@@ -1,7 +1,8 @@
 // (longshot) The headset (vk_headset.h, docs/dev/reference/headset.md): the OpenXR loader and the runtime's session on the
 // renderer's device, and the thread that runs it. The game's picture is shown on a screen set in the room: the newest one the GPU
 // has done (vk_headset_picture.cpp) copied into the screen's swapchain when it is another than the one there, and a frame ended
-// each time the runtime asks for one, whatever the game's own rate.
+// each time the runtime asks for one, whatever the game's own rate. While the Insert menu is open its panel is shown over that
+// (vk_headset_panel.cpp: the menu's own picture), with the controller's laser on it.
 //
 // The loader (Khronos' openxr_loader, third_party/openxr) is opened at run time, and only when the Headset row is on: the
 // system's or the one beside the game (headset_rules.h loader_places), so a run without the headset loads none.
@@ -25,9 +26,11 @@
 #include <dlfcn.h>
 #endif
 
+#include "headset_panel.h"
 #include "headset_rules.h"
 #include "longshot_env.h"
 #include "vk_headset_controls.h"
+#include "vk_headset_panel.h"
 #include "vk_headset_picture.h"
 #include "vk_internal.h"
 #include "vk_paths.h"
@@ -104,6 +107,14 @@ struct State {
     XrTime place_at = 0;         // (and again from then on: the runtime's recenter; 0 none)
     XrTime aims_jump_at = 0;     // (the same recenter, for the controllers: their poses jump from then on; 0 none)
     rules::Pose place{{}, {0, 0, -rules::kScreenMetres}};
+    // The Insert menu's panel (docs/dev/reference/headset.md#the-menus-panel)
+    Screen panel;                // (its picture's swapchain, made as it is first shown)
+    Screen light;                // (the laser's: its dot and its strip, painted once)
+    uint64_t panel_opening = 0;  // (the opening of the menu it is up for, panel::opening; 0 not up)
+    uint64_t panel_drawn = 0;    // (the opening whose picture is in its swapchain)
+    uint64_t panel_shown = 0;    // (that picture: Picture::value)
+    bool panel_placing = false;  // (set in front of the head at the next frame shown)
+    rules::Pose panel_place;
     // Third person (the headset's thread's): the eyes as located for the frame, their boxes, the picture in the swapchain's
     // pose, whether the frame before projected, and what the 10 s line says
     bool fov_fixed = false;      // (the runtime's FOV is not mutable: every view at exactly the located FOV)
@@ -609,8 +620,10 @@ bool submit_and_wait(const Picture* p) {
     return ok(r, "vkWaitForFences");
 }
 
-/// The next image of the screen's swapchain: the picture (the first layer of it, bit for bit), or black with none
-bool fill(Screen& c, const Picture* p) {
+/// The next image of a swapchain, drawn by draw(image), which finds and leaves it in TRANSFER_DST_OPTIMAL, after the picture p
+/// it reads (none: nothing to wait for)
+template <class Draw>
+bool write(Screen& c, const Picture* p, Draw draw) {
     State& s = st();
     uint32_t index = 0;
     const XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -624,20 +637,28 @@ bool fill(Screen& c, const Picture* p) {
         return false;
     const VkImage dst = c.images[index];
     barrier(s.cmd, dst, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    if (p) {
-        VkImageCopy copy{};
-        copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.extent = {c.w, c.h, 1};
-        vkCmdCopyImage(s.cmd, p->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-    } else {
-        const VkClearColorValue black{{0, 0, 0, 1}};
-        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCmdClearColorImage(s.cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
-    }
+    draw(dst);
     barrier(s.cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     if (!ok(vkEndCommandBuffer(s.cmd), "vkEndCommandBuffer") || !submit_and_wait(p)) return false;
     const XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     return ok(HELD(xrReleaseSwapchainImage, c.chain, &ri), "xrReleaseSwapchainImage");
+}
+
+/// The next image of a swapchain: the picture (the first layer of it, bit for bit), or black with none
+bool fill(Screen& c, const Picture* p) {
+    const VkCommandBuffer cmd = st().cmd;
+    return write(c, p, [&](VkImage dst) {
+        if (p) {
+            VkImageCopy copy{};
+            copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.extent = {c.w, c.h, 1};
+            vkCmdCopyImage(cmd, p->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        } else {
+            const VkClearColorValue black{{0, 0, 0, 1}};
+            const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+        }
+    });
 }
 
 /// The screen with another picture in it (black before the first), in a swapchain of that picture's size
@@ -666,18 +687,82 @@ bool show_newest() {
     return true;
 }
 
+/// Where the head is at time, in the room
+bool head_at(XrTime time, rules::Pose& head) {
+    State& s = st();
+    XrSpaceLocation l{XR_TYPE_SPACE_LOCATION};
+    if (XR_FAILED(xrLocateSpace(s.head, s.room, time, &l)) || !(l.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) return false;
+    head = {quat(l.pose.orientation), {}};
+    if (l.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) head.place = vec(l.pose.position);
+    return true;
+}
+
 /// The screen set in front of the head: at the first frame shown, after the headset was taken off, and after a recenter
 void place(XrTime time) {
     State& s = st();
-    if (s.place_at && time >= s.place_at) s.place_at = 0, s.placing = true;
-    if (!s.placing) return;
-    XrSpaceLocation l{XR_TYPE_SPACE_LOCATION};
-    if (XR_FAILED(xrLocateSpace(s.head, s.room, time, &l)) || !(l.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) return;
+    if (s.place_at && time >= s.place_at) s.place_at = 0, s.placing = s.panel_placing = true;
     rules::Pose head;
-    head.turn = {l.pose.orientation.x, l.pose.orientation.y, l.pose.orientation.z, l.pose.orientation.w};
-    if (l.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) head.place = {l.pose.position.x, l.pose.position.y, l.pose.position.z};
+    if (!s.placing || !head_at(time, head)) return;
     s.place = rules::screen_place(head);
     s.placing = false;
+}
+
+// ---- the Insert menu's panel (docs/dev/reference/headset.md#the-menus-panel) ----
+
+/// The panel is up in this frame: set in front of the head as the menu opens (and where the screen is set again), and the
+/// menu's newest picture in its swapchain. false: a call failed
+bool panel_step(XrTime time, bool& up) {
+    State& s = st();
+    const uint64_t opening = panel::opening();
+    if (opening != s.panel_opening) s.panel_opening = opening, s.panel_placing = true;
+    if (!opening) return true;
+    rules::Pose head;
+    if (s.panel_placing && head_at(time, head))
+        s.panel_place = rules::place_ahead(head, headset_panel::kMetresAway), s.panel_placing = false;
+    Picture p;
+    if (panel::picture_take(opening, s.panel_shown, p)) {
+        if (!s.panel.chain && !make_screen(s.panel, p.w, p.h)) return false;
+        if (!fill(s.panel, &p)) return false;   // (not given back: the GPU may still read it)
+        panel::picture_give();
+        s.panel_shown = p.value, s.panel_drawn = opening;
+    }
+    up = s.panel_drawn == opening && !s.panel_placing;   // (never another opening's page)
+    return true;
+}
+
+/// The laser's dot and strip, painted once into a swapchain of their own
+bool light_ready() {
+    State& s = st();
+    if (s.light.chain) return true;
+    namespace hp = headset_panel;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation memory = nullptr;
+    void* map = nullptr;
+    const uint64_t size = (uint64_t)hp::kLightWide * hp::kLightHigh * 4;
+    if (!create_buffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, buffer, memory, &map)) return ok(VK_ERROR_OUT_OF_HOST_MEMORY, "the laser's buffer");
+    hp::paint_light((uint8_t*)map, s.format == VK_FORMAT_R8G8B8A8_SRGB || s.format == VK_FORMAT_B8G8R8A8_SRGB);
+    flush_mapped(memory, size);
+    const bool made = make_screen(s.light, hp::kLightWide, hp::kLightHigh) && write(s.light, nullptr, [&](VkImage dst) {
+        VkBufferImageCopy copy{};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {hp::kLightWide, hp::kLightHigh, 1};
+        vkCmdCopyBufferToImage(s.cmd, buffer, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    });
+    if (!s.in_flight) destroy_buffer(buffer, memory);   // (else the GPU may still read it)
+    return made;
+}
+
+/// A quad in the room showing r of a swapchain's picture
+XrCompositionLayerQuad quad(const Screen& c, const headset_panel::Rect& r, const rules::Pose& at, const rules::Size& size, bool blends) {
+    XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    if (blends) q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    q.space = st().room;
+    q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    q.subImage.swapchain = c.chain;
+    q.subImage.imageRect = {{r.x, r.y}, {r.w, r.h}};
+    q.pose = {xr(at.turn), {at.place.x, at.place.y, at.place.z}};
+    q.size = {size.w, size.h};
+    return q;
 }
 
 /// Each eye as the runtime locates it, said once: what a report of a wrong picture needs
@@ -714,7 +799,10 @@ bool frame() {
     else third_off();
     if (fs.shouldRender) place(fs.predictedDisplayTime), say_eyes(fs.predictedDisplayTime);
     if (s.aims_jump_at && fs.predictedDisplayTime >= s.aims_jump_at) s.aims_jump_at = 0, controls::recentred();
-    controls::frame(s.room, fs.predictedDisplayTime);
+    bool panel_up = false;
+    if (fs.shouldRender && !panel_step(fs.predictedDisplayTime, panel_up)) return false;
+    const controls::Laser laser = controls::frame(s.room, fs.predictedDisplayTime, panel_up ? &s.panel_place : nullptr);
+    if (laser.on && !light_ready()) return false;
     if ((fs.shouldRender || !s.screen.chain) && !show_newest()) return false;
     // (Third person: the picture as each eye's view of it, when it has a pose; else the screen in the room, put in front of the
     // head again when the views end)
@@ -723,32 +811,28 @@ bool frame() {
     if (s.projecting && !projecting) s.placing = true, place(fs.predictedDisplayTime);
     s.projecting = projecting;
     if (third_on) s.said.flat += !projecting, third_line();
-    if (projecting) {
-        XrCompositionLayerProjection pl{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
-        pl.space = s.room;
-        pl.viewCount = 2;
-        pl.views = views;
-        const XrCompositionLayerBaseHeader* const layers[] = {(const XrCompositionLayerBaseHeader*)&pl};
-        XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
-        ei.displayTime = fs.predictedDisplayTime;
-        ei.environmentBlendMode = s.blend;
-        ei.layerCount = 1;
-        ei.layers = layers;
-        return ok(HELD(xrEndFrame, s.session, (const XrFrameEndInfo*)&ei), "xrEndFrame");
-    }
-    XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    q.space = s.room;
-    q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-    q.subImage.swapchain = s.screen.chain;
-    q.subImage.imageRect.extent = {(int32_t)s.screen.w, (int32_t)s.screen.h};
-    q.pose = {{s.place.turn.x, s.place.turn.y, s.place.turn.z, s.place.turn.w}, {s.place.place.x, s.place.place.y, s.place.place.z}};
-    const rules::Size size = rules::screen_size(s.screen.w, s.screen.h);
-    q.size = {size.w, size.h};
-    const XrCompositionLayerBaseHeader* const layers[] = {(const XrCompositionLayerBaseHeader*)&q};
+    XrCompositionLayerProjection pl{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+    pl.space = s.room;
+    pl.viewCount = 2;
+    pl.views = views;
+    const XrCompositionLayerQuad screen = quad(s.screen, {0, 0, (int32_t)s.screen.w, (int32_t)s.screen.h}, s.place,
+                                               rules::screen_size(s.screen.w, s.screen.h), false);
+    // (each layer over those before it: the game, the menu's panel, the laser to it, its dot)
+    const XrCompositionLayerBaseHeader* layers[4];
     XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
+    const auto add = [&](const auto& layer) { layers[ei.layerCount++] = (const XrCompositionLayerBaseHeader*)&layer; };
+    if (projecting) add(pl);
+    else add(screen);
+    XrCompositionLayerQuad menu, strip, dot;
+    if (panel_up) add(menu = quad(s.panel, {0, 0, (int32_t)s.panel.w, (int32_t)s.panel.h}, s.panel_place, headset_panel::kSize, true));
+    if (laser.on) {
+        rules::Pose head;
+        const auto way = head_at(fs.predictedDisplayTime, head) ? headset_panel::strip(laser.from, laser.to, head.place) : headset_panel::Strip{};
+        if (way.ok) add(strip = quad(s.light, headset_panel::kStrip, way.pose, {headset_panel::kStripMetres, way.metres}, true));
+        add(dot = quad(s.light, headset_panel::kDot, {s.panel_place.turn, laser.to}, {headset_panel::kDotMetres, headset_panel::kDotMetres}, true));
+    }
     ei.displayTime = fs.predictedDisplayTime;
     ei.environmentBlendMode = s.blend;
-    ei.layerCount = 1;
     ei.layers = layers;
     return ok(HELD(xrEndFrame, s.session, (const XrFrameEndInfo*)&ei), "xrEndFrame");
 }
@@ -756,7 +840,7 @@ bool frame() {
 void session_state(XrSessionState state) {
     State& s = st();
     logf("vk: headset: session state %d", (int)state);
-    if (rules::session_places((int)state)) s.placing = true;
+    if (rules::session_places((int)state)) s.placing = s.panel_placing = true;
     switch (rules::session_act((int)state)) {
     case rules::Act::Begin: {
         XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
@@ -777,6 +861,7 @@ void session_state(XrSessionState state) {
     case rules::Act::None: break;
     }
     picture_wanted(s.running);
+    panel::running(s.running);
 }
 
 void events() {
@@ -819,6 +904,7 @@ void run() {
             else if (!frame()) break;
         }
     picture_wanted(false);
+    panel::running(false);
     third_off();
     // (a copy the GPU may still be making into the screen's swapchain, a close's or a lost device's: the session, which owns
     // the swapchain, and the copy's pool and fence are left for the process's exit, which follows)

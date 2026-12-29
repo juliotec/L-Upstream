@@ -80,6 +80,7 @@ VkResult vkCreateFence(int, const VkFenceCreateInfo*, void*, VkFence* made) { *m
 VkResult vkEndCommandBuffer(VkCommandBuffer) { return VK_SUCCESS; }
 #include "cut/held_helpers.inc"
 
+void panel_alone(Frame&) {}   // (the menu's panel in a headset: present_image_free.cpp counts it)
 void present(Frame& f) {
   const int64_t fence_t0 = 0;
   (void)fence_t0;
@@ -90,6 +91,8 @@ void present(Frame& f) {
     if (!create_swapchain(dev.swap_extent.width, dev.swap_extent.height)) return;
   }
 #include "cut/held_acquire.inc"
+VkSemaphoreSubmitInfo panel_signal{};   // (no menu panel in a headset)
+const bool panel_drawn = false;
 #include "cut/free_submit.inc"
   (void)si;
   ++submits;

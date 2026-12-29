@@ -55,6 +55,8 @@ pub mod flag {
     /// The mouse did not move (over the window or not, [`POINTER_IN`]): a new [`super::Input::pointer`] is the window's
     /// doing (moved, resized, made fullscreen).
     pub const POINTER_STILL: u32 = 1024;
+    /// The target is the Insert menu's panel in the headset, not the window ([`crate::menu_layout::Screen::panel`]).
+    pub const PANEL: u32 = 2048;
 }
 
 /// A window the host shows popped out, in a window of the system's own, this present.

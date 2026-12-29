@@ -60,7 +60,7 @@ const struct LsUiFrame *game_ui_present(const struct LsUiInput *in, uint32_t wid
 | `LsUiFrame` | |
 |---|---|
 | `version` | `LS_UI_VERSION` |
-| `width`, `height` | the target it was laid out for, pixels. A resize on its way: draw it at this size into the target's top-left, cut to the target (the next frame has the new size) |
+| `width`, `height` | the target it was laid out for, pixels. A resize on its way: draw it at this size into the target's top-left, cut to the target (the next frame has the new size). While the menu is on [a headset's panel](headset.md#the-menus-panel) it is the panel's size: the window shows it scaled to fit, in its middle |
 | `same` | 1: its lists (quads, vertices, indices, clips, batches) are those of the last frame taken. A renderer that uploaded them may draw what it uploaded again; the pointers still point to the whole lists, so one that keeps nothing draws them as given |
 | `serial` | changes with every new list (a renderer may key its uploads by it) |
 | `quads`, `nquads` | [quads](#quads) |
@@ -310,6 +310,8 @@ output's `seen` names the newest one it answers).
 
 - `LS_UI_IN_POINTER_STILL`: the mouse did not move since the last present (`LsVkPointer.moves`). A new `pointer` is then
   the window's doing (moved, resized, made fullscreen), and the keys' focus ring stays.
+- `LS_UI_IN_PANEL`: the target is the Insert menu's panel in the headset ([the menu's panel](headset.md#the-menus-panel)),
+  which the menu's frame and page are laid out for.
 - `repeat_keys` and `nrepeat_keys` carry the focused pop-out's navigation repeats. The UI applies them after
   pointer dispatch, so a click that starts a Keybind listening leaves it waiting for a fresh press.
 - **The renderer says nothing of the Insert menu.** Whether it is open, what it hosts and its size are the game's: it

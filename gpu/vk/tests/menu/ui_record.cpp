@@ -21,6 +21,8 @@ struct { std::vector<VkImageView> swap_views; std::vector<VkImage> swap_images; 
 struct LsSettings { int hdr_paper_white = 200; int hdr_overlay_brightness = 100; } now_settings;   // (the game's snapshot)
 const LsSettings& settings_now() { return now_settings; }
 int64_t presents = 0;
+constexpr int kRing = 3;
+struct FrameBuffers { size_t used = 0; } panel_ring[kRing], *current_buffers = nullptr;
 uint64_t capture_until = 0;
 uint64_t vk_retirement_value() { return 61; }
 void start_lists(bool) {}
@@ -188,6 +190,19 @@ TEST_CASE("the overlays' pass: textures, barrier in, load and store, barrier out
     record(cmd, 1, 640, 360, 0);
     CHECK((!pause_layer.visible && !hud_layer.visible && !offscreen_was_drawn));
 }
+
+TEST_CASE("the headset's panel: drawn on nothing, so the world shows where nothing is drawn, and left to be copied") {
+    Texture atlas{1};
+    live = {&atlas};
+    calls.clear(), barriers.clear(), srgb_target = true;
+    REQUIRE(record_panel((VkCommandBuffer)0x10, (VkImage)0x300, (VkImageView)0x400, 1440, 1080, VK_FORMAT_R8G8B8A8_UNORM, 0, false));
+    srgb_target = false;
+    CHECK_MESSAGE(calls == "UB[SD]B", "expected the textures, then one pass between two barriers, its colours sRGB-encoded; seen ", calls);
+    CHECK(attachment.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR);
+    for (float c : attachment.clearValue.color.float32) CHECK_MESSAGE(c == 0, "expected a clear with no colour and no alpha; seen ", c);
+    CHECK((barriers[1].image == (VkImage)0x300 && barriers[1].newLayout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL));
+}
+
 }  // namespace rec
 
 namespace view {
@@ -264,11 +279,12 @@ void draw_batches(List* list, const LsUiFrame*, uint32_t first, uint32_t) {
     list->draw(picture.y + 0.25f * picture.w, picture.x + first * 0.25f * picture.z, first);
     list->PopClipRect();
 }
-void draw_ui(List* list, const Vec4* shot);
+void draw_ui(List* list, const Vec4* shot, Vec2 in);
 #include "cut/uiv_capture.inc"
 #include "cut/uiv_pause.inc"
-void draw_ui(List* list, const Vec4* shot) {
-    REQUIRE(shot != nullptr);
+bool live_draw = false;
+void draw_ui(List* list, const Vec4* shot, Vec2) {
+    REQUIRE((shot != nullptr) == !live_draw);
     if (frame->nroots) {
         const float pic[4]{picture.x, picture.y, picture.z, picture.w};
         draw_pause(list, frame, pic, shot);
@@ -321,6 +337,19 @@ TEST_CASE("the capture draws the UI in its own viewport") {
     list.PushClipRectFullScreen();
     list.draw(710);
     CHECK((list.CmdBuffer.v.back().ClipRect.w == 720));
+}
+
+TEST_CASE("the window shows a frame laid out for the headset's panel whole, in its middle, as a live draw") {
+    LsUiFrame f{0, 1440, 1080};
+    List list;
+    list.reset(1920, 720);
+    live_draw = true;
+    draw_fitted(&list, &f, 1920, 720, false);
+    live_draw = false;
+    // (1440 x 1080 in 1920 x 720: two thirds of its size, 480 pixels free on each side)
+    REQUIRE(list.CmdBuffer.Size == 2);
+    const auto full = list.CmdBuffer[1].ClipRect;
+    CHECK_MESSAGE((full.x == 480 && full.z == 1440 && full.y == 0 && full.w == 720), "expected it 480 to 1440 across, 0 to 720 down; seen ", full.x, " to ", full.z);
 }
 
 TEST_CASE("an annotated shot maps the pause groups and their clips to the picture, with ordinary UI fitted separately") {

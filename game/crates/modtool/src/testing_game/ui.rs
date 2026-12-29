@@ -88,7 +88,7 @@ impl Default for Inner {
 fn menu_screen(size: [u32; 2], compact: bool) -> Screen {
     #[allow(clippy::cast_precision_loss)]
     let (w, h) = (size[0] as f32, size[1] as f32);
-    Screen { w, h, unit: h / 720.0 * 0.9, safe: h * 0.025, compact, bar: false }
+    Screen { w, h, unit: h / 720.0 * 0.9, safe: h * 0.025, compact, ..Screen::default() }
 }
 
 /// A settings page's host as the menu hosts one: in its card, its tabs and its power menu in the banner.

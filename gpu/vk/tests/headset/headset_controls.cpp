@@ -3,6 +3,7 @@
 // controller that has them, an extension's profile offered only with it on, an aim only while it is tracked; each rule broken
 // on purpose (mutants).
 #include "check.h"
+#include <bit>
 #include <cctype>
 #include <cstring>
 #include <iterator>
@@ -171,6 +172,59 @@ TEST_CASE("a hand's active word") {
     RULE("the Frame a gamepad", hand_active(true, frame) == (LSVK_ACTIVE_CONTROLLER | LSVK_ACTIVE_GAMEPAD));
     RULE("Touch a controller alone", hand_active(true, touch) == LSVK_ACTIVE_CONTROLLER);
     RULE("a profile not in the tables a controller alone", hand_active(true, nullptr) == LSVK_ACTIVE_CONTROLLER);
+}
+
+TEST_CASE("the right stick's click opens the menu on every controller with a stick that clicks") {
+    // (all but the Vive wands, whose trackpad's press is the click, and the simple controller, which has no stick)
+    int sticks = 0;
+    for (const Profile& p : kProfiles) {
+        CAPTURE(p.path);
+        const bool none = !std::strcmp(p.path, "/interaction_profiles/htc/vive_controller") || !std::strcmp(p.path, "/interaction_profiles/khr/simple_controller");
+        RULE("a stick that clicks, and no trackpad", stick_opens_menu(&p) == !none);
+        sticks += stick_opens_menu(&p);
+    }
+    RULE("all but two", sticks == (int)std::size(kProfiles) - 2);
+    RULE("a controller not in the tables: no", !stick_opens_menu(nullptr));
+}
+
+TEST_CASE("what makes a press of the right stick's click no hold") {
+    LsVkHeadsetPad p{};
+    RULE("nothing down: nothing beside it", beside_stick_click(p) == 0);
+    p.hand[1].buttons = LSVK_HAND_STICK;
+    RULE("its own click: nothing beside it", beside_stick_click(p) == 0);
+    for (int h = 0; h < 2; h++)
+        for (const ButtonBit& b : kButtonBits) {
+            if (h == 1 && b.in == kStickClick) continue;
+            CAPTURE(h);
+            CAPTURE(kActions[b.in].name);
+            LsVkHeadsetPad q = p;
+            q.hand[h].buttons |= b.bit;
+            RULE("any other button of either hand", beside_stick_click(q) != 0);
+        }
+    for (int h = 0; h < 2; h++)
+        for (float LsVkHeadsetHand::*pull : {&LsVkHeadsetHand::trigger, &LsVkHeadsetHand::squeeze}) {
+            CAPTURE(h);
+            LsVkHeadsetPad q = p;
+            q.hand[h].*pull = 0.6f;
+            RULE("a trigger or a grip pulled", beside_stick_click(q) != 0);
+            q.hand[h].*pull = 0.3f;
+            RULE("a finger resting on one", beside_stick_click(q) == 0);
+        }
+    LsVkHeadsetPad all{};   // (each its own bit, for a press during Menu's to be seen beside what was held before)
+    all.hand[0].trigger = all.hand[0].squeeze = all.hand[1].trigger = all.hand[1].squeeze = 1;
+    RULE("the four pulls four bits", std::popcount(down_but_menu(all)) == 4);
+    all.hand[0].buttons = all.hand[1].buttons = LSVK_HAND_MENU;
+    RULE("Menu none of what is beside Menu", std::popcount(down_but_menu(all)) == 4);
+    const struct { float x, y; bool pushed; } at[] = {{0.3f, 0, true}, {-0.3f, 0, true}, {0, 0.3f, true}, {0, -0.3f, true}, {0.2f, -0.2f, true}, {0.15f, 0.1f, false}};
+    for (const auto& a : at) {
+        CAPTURE(a.x);
+        CAPTURE(a.y);
+        LsVkHeadsetPad q = p;
+        q.hand[1].stick[0] = a.x, q.hand[1].stick[1] = a.y;
+        RULE("the stick out of its middle", (beside_stick_click(q) != 0) == a.pushed);
+        q.hand[1].stick[0] = q.hand[1].stick[1] = 0, q.hand[0].stick[0] = a.x, q.hand[0].stick[1] = a.y;
+        RULE("the left stick walks on", beside_stick_click(q) == 0);
+    }
 }
 
 TEST_CASE("an input only made where an offered profile binds it") {

@@ -127,7 +127,7 @@ TEST_CASE("vk_work.h routes every packed call and drains before every boundary")
     // (the files that call vkCmd* or a boundary without vk_work.h, and why that is right)
     const std::set<std::string> unwrapped_ok = {"vk_coopmat.cpp", "vk_headset.cpp", "vk_paint.cpp", "vk_pcie_link.cpp"};
     const std::set<std::string> unbounded_ok = {"vk_coopmat.cpp", "vk_pcie_link.cpp", "vk_main.cpp", "vk_shader.cpp", "vk_progcache.cpp",
-                                                "vk_headset.cpp", "vk_paint.cpp"};
+                                                "vk_headset.cpp", "vk_headset_panel.cpp", "vk_paint.cpp"};
     // (headers that are a part of one .cpp, included after its vk_work.h: their calls are routed by it)
     const std::map<std::string, std::string> part_of = {{"ahead_draw.h", "vk_draw.cpp"}};
     const std::set<std::string> packed_set(packed.begin(), packed.end()), bound_set(bounds.begin(), bounds.end());
@@ -171,7 +171,7 @@ TEST_CASE("the ray tracing scene's capture waits for the recorder no more than i
 }
 
 static const char* const kDirect = "::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);";
-static const std::string kUi = R"(\bui\s*::\s*record(?:_to|_capture)?\s*\()";
+static const std::string kUi = R"(\bui\s*::\s*record(?:_to|_capture|_panel)?\s*\()";
 static const std::string kNgx = R"(\b(?:ngx_(?:sr|fg)_(?:create|evaluate)|ngx_(?:create|evaluate))\s*\()"
                                 R"(|\bd\s*\.\s*(?:create|evaluate)\s*\(\s*d\s*\.\s*model_(?:create|evaluate)\b)";
 static const std::string kFfx = R"(\bl\s*\.\s*dispatch\s*\()", kXess = R"(\bl\s*\.\s*execute\s*\()";

@@ -79,9 +79,9 @@ inline Entry first_loader(const std::vector<std::string>& places, Open open, Get
 constexpr float kScreenMetres = 3.5f;             // how far ahead of the head it stands
 constexpr float kScreenHalfWidth = 0.70020754f;   // tan 35 degrees: it is 70 degrees wide from there
 
-/// The screen set in front of a head: level and upright, at the head's height, whatever its pitch and roll (looking straight
-/// up or down: the way the top or the bottom of the head then points)
-inline Pose screen_place(const Pose& head) {
+/// Something flat set metres in front of a head: level and upright, at the head's height, whatever its pitch and roll (looking
+/// straight up or down: the way the top or the bottom of the head then points)
+inline Pose place_ahead(const Pose& head, float metres) {
     Vec3 ahead = rotate(head.turn, {0, 0, -1});
     float flat = std::hypot(ahead.x, ahead.z);
     if (flat < 0.05f) {
@@ -91,8 +91,10 @@ inline Pose screen_place(const Pose& head) {
     ahead = {ahead.x / flat, 0, ahead.z / flat};
     const float yaw = std::atan2(-ahead.x, -ahead.z);
     return {{0, std::sin(yaw / 2), 0, std::cos(yaw / 2)},
-            {head.place.x + ahead.x * kScreenMetres, head.place.y, head.place.z + ahead.z * kScreenMetres}};
+            {head.place.x + ahead.x * metres, head.place.y, head.place.z + ahead.z * metres}};
 }
+/// The screen's place
+inline Pose screen_place(const Pose& head) { return place_ahead(head, kScreenMetres); }
 
 struct Size {
     float w = 0, h = 0;

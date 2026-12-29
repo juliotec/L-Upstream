@@ -22,7 +22,10 @@
 // While a field is typed into, the input method's composition comes from the host (LsVkHost.text_compose, version 66) and its
 // windows are placed by the field's caret (text_area); a field's selection copied or cut goes on the clipboard (clipboard_put).
 // Headless (no window), the UI is ticked with no input at the shots' size and drawn into each shot by record_overlays_image, as
-// the overlays are. Not done: the Colour vision mod's correction (it applies, as to the painter's other vertex colours).
+// the overlays are. With the headset on and the Insert menu open, every root is laid out for the menu's panel there
+// (headset_panel.h kWide x kHigh; docs/dev/reference/headset.md#the-menus-panel): ui_draw_panel draws it for the headset, and the
+// window shows the same frame fitted into it, its mouse taken back the same way.
+// Not done: the Colour vision mod's correction (it applies, as to the painter's other vertex colours).
 #include "vk_ui.h"
 
 #include <algorithm>
@@ -34,13 +37,18 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
+#include "headset_panel.h"
 #include "ui_draw.h"
 #include "vk_game_font.h"   // (the game's own menu font, for the UI's fallbacks)
 #include "vk_dlss.h"        // (dlss_probe, dlss_fg_probe: asked as the game's page first opens)
 #include "vk_fsr4.h"        // (fsr4_probe)
 #include "vk_fsr4_fg.h"     // (fsr4_fg_probe)
+#include "vk_headset.h"
+#include "vk_headset_controls.h"   // (the laser, a held Menu button or stick click)
+#include "vk_headset_panel.h"      // (the menu's panel in the headset)
 #include "vk_xess.h"        // (xess_probe)
 #include "vk_paint.h"       // (the lists; user_texture, user_texture_kept: the pages' and images' textures)
 #include "settings/options.h"        // (settings_now: the Menu theme)
@@ -90,6 +98,14 @@ ui_keys::HeldRepeats pad_repeats[4];   // (the D-pad held, or the left stick in 
 int repeat_vks[] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 'W', 'A', 'S', 'D', VK_PRIOR, VK_NEXT};
 ui_keys::HeldRepeats key_repeats[std::size(repeat_vks)];
 bool told_version = false, told_room = false;
+bool laser_last = false;   // (the menu's pointer is the headset's laser, in use: the controller's glyphs all the same)
+headset_panel::Turn pointer_turn;   // (which has the menu's pointer: the laser or the mouse, and where the laser is told)
+bool laser_down = false;   // (its press is the menu's button held)
+uint64_t panel_opening = 0;   // (the opening pointer_turn is of)
+struct PanelDrawn {
+    uint64_t serial = 0, textures = 0, opening = 0;
+    int colour_vision = 0;
+} panel_drawn;   // (what the panel's last picture was drawn from)
 uint32_t shot_size[2] = {1280, 720};   // (headless: the size the shots are drawn at: the replay's RX_VK_SHOT_W/H, told once they are read)
 float ime_told[4] = {-1, -1, -1, -1};   // (the caret's box last given to the host: text_area once it moves)
 uint32_t cursor_told = LS_UI_CURSOR_DEFAULT;   // (the cursor's shape last given to the host: cursor once it changes)
@@ -158,6 +174,15 @@ void take_textures(const LsUiFrame& f) {
         let_go(images, im.id);
         if (paint::Texture* t = ui::user_texture((int)im.width, (int)im.height, im.rgba)) images[im.id] = t;
     }
+}
+
+/// The size of the picture the UI is drawn over: the window's, headless the shots'
+Vec2 picture_size() {
+    return dev.offscreen ? Vec2((float)shot_size[0], (float)shot_size[1]) : Vec2((float)dev.swap_extent.width, (float)dev.swap_extent.height);
+}
+/// A frame laid out for the menu's panel in the headset: shown in a picture of another size it is fitted, centred
+bool for_panel(const LsUiFrame* f) {
+    return headset::on() && f && f->width == headset_panel::kWide && f->height == headset_panel::kHigh;
 }
 
 paint::Texture* texture_of(uint32_t code) {
@@ -679,10 +704,13 @@ bool ui_captures_input() {
 bool ui_owns_text() { return (asked.load(std::memory_order_relaxed) & LS_UI_OUT_TEXT) != 0; }
 
 /// The cursor in the window's pixels as one in the window's image's (the swapchain's: the same size as a rule, but not
-/// while a resize is on its way)
-static void to_image(const LsVkPointer& p, int* x, int* y) {
+/// while a resize is on its way); panel: as one in the frame laid out for the headset's panel, which that image shows fitted
+static void to_image(const LsVkPointer& p, bool panel, int* x, int* y) {
     *x = p.width > 0 ? (int)((long long)p.x * (int)dev.swap_extent.width / p.width) : p.x;
     *y = p.height > 0 ? (int)((long long)p.y * (int)dev.swap_extent.height / p.height) : p.y;
+    if (!panel) return;
+    const auto fit = headset_panel::fit_in((float)dev.swap_extent.width, (float)dev.swap_extent.height);
+    *x = (int)std::floor(headset_panel::to_frame(fit, (float)*x, fit.x)), *y = (int)std::floor(headset_panel::to_frame(fit, (float)*y, fit.y));
 }
 
 static uint32_t nav_of(int vk) {
@@ -824,12 +852,49 @@ static uint32_t pointer_flags(bool inside, uint32_t moves) {
     return (inside ? LS_UI_IN_POINTER_IN : 0u) | (pointer_still(moves) ? LS_UI_IN_POINTER_STILL : 0u);
 }
 
+/// The laser no longer the menu's pointer: a press of its own is let go where it was, not where the mouse is
+static void laser_gone(LsUiInput& in) {
+    if (!std::exchange(laser_down, false)) return;
+    in.flags &= ~(uint32_t)LS_UI_IN_WHEEL_AT;
+    in.pointer_in = 0, in.buttons = in.pressed = 0, in.released = LS_UI_BUTTON_LEFT, in.wheel[1] = 0;
+    in.pointer[0] = pointer_turn.x, in.pointer[1] = pointer_turn.y;
+}
+
+/// The menu's pointer while its panel is up in the headset: the laser's, over the mouse's already in `in`, while it was used
+/// last. The laser at rest moves nothing, so the pad's and the keys' ring stays where they put it
+static void laser_pointer(LsUiInput& in, bool hosting, bool mouse_used, bool mouse_held) {
+    const auto laser = headset::controls::pointer();   // (read all the same: what it did is cleared)
+    if (const uint64_t opening = headset::panel::opening(); opening != panel_opening) panel_opening = opening, pointer_turn.menu_opened();
+    if (!hosting) return laser_gone(in);
+    if (mouse_used && !laser_down) pointer_turn.mouse_used();
+    if (!mouse_held || laser_down) pointer_turn.step(laser.on, laser.x, laser.y, laser.pressed, laser.wheel != 0);
+    laser_last = pointer_turn.laser && pointer_turn.awake;
+    if (!pointer_turn.laser) return laser_gone(in);
+    in.flags &= ~(uint32_t)(LS_UI_IN_POINTER_IN | LS_UI_IN_POINTER_STILL | LS_UI_IN_WHEEL_AT);
+    in.pointer_in = 0;
+    // (a Keybind for a key takes a mouse button or the wheel as its key: the laser's are none, and its press stops the Keybind)
+    const uint32_t last = asked.load(std::memory_order_relaxed);
+    const bool key = (last & LS_UI_OUT_LISTENS) && !(last & LS_UI_OUT_LISTENS_PAD);
+    if (key && laser.pressed) in.nav |= LS_UI_NAV_BACK;
+    in.buttons = laser.held && !key ? LS_UI_BUTTON_LEFT : 0u, in.pressed = laser.pressed && !key ? LS_UI_BUTTON_LEFT : 0u;
+    in.released = laser.released && !laser.held ? LS_UI_BUTTON_LEFT : 0u;
+    in.wheel[1] = laser.on && !key ? laser.wheel : 0;
+    in.pointer[0] = pointer_turn.x, in.pointer[1] = pointer_turn.y;
+    laser_down = in.buttons != 0;
+    if (laser.on) in.flags |= LS_UI_IN_POINTER_IN;
+    if (!pointer_turn.awake) in.flags |= LS_UI_IN_POINTER_STILL;
+    else if (laser.on) pad_last = false;
+}
+
 bool ui_modal() { return modal_now.load(std::memory_order_relaxed); }
 
 /// The present's start with the game (LsVkHost.ui_begin): LS_UI_SHELL_*, and the keys that are its own
 static uint32_t begin_present(bool front) {
     if (!host->ui_begin) return 0;
-    const uint32_t shell = host->ui_begin((front ? LS_UI_BEGIN_FRONT : 0u) | (dev.offscreen ? LS_UI_BEGIN_OFFSCREEN : 0u),
+    const bool typing = (asked.load(std::memory_order_relaxed) & (LS_UI_OUT_TEXT | LS_UI_OUT_LISTENS)) != 0;
+    const bool menu_held = headset::on() && headset::controls::menu_held(typing);
+    const uint32_t shell = host->ui_begin((front ? LS_UI_BEGIN_FRONT : 0u) | (dev.offscreen ? LS_UI_BEGIN_OFFSCREEN : 0u) |
+                                              (menu_held ? LS_UI_BEGIN_MENU : 0u),
                                           reserved_keys);
     const bool modal = (shell & LS_UI_SHELL_MODAL) != 0;
     if (modal && !modal_now.load(std::memory_order_relaxed)) {
@@ -903,7 +968,7 @@ void ui_tick() {
     char compose[256];
     int compose_caret = -1, ncompose = 0;
     const auto glyphs = [](int face) {
-        if (!pad_last) return 0u;
+        if (!pad_last && !laser_last) return 0u;
         switch (face) {
         case HOS_PROMPT_XBOX: return 1u;
         case HOS_PROMPT_PS4: case HOS_PROMPT_PS5: return 2u;
@@ -916,7 +981,11 @@ void ui_tick() {
     // ((RX_VK_UI_PROMPTS=pad or keys: the prompts for screenshots of test runs, which have no controller and no focus))
     static const char* force_prompts = getenv("RX_VK_UI_PROMPTS");
     if (force_prompts) pad_last = !strcmp(force_prompts, "pad");
-    const uint32_t tw = dev.offscreen ? shot_size[0] : dev.swap_extent.width, th = dev.offscreen ? shot_size[1] : dev.swap_extent.height;
+    // (the menu open with the headset on: laid out for its panel there, which the window shows fitted)
+    const bool panel = headset::on() && headset::panel::open(modal);
+    const uint32_t tw = panel ? headset_panel::kWide : (uint32_t)picture_size().x, th = panel ? headset_panel::kHigh : (uint32_t)picture_size().y;
+    bool mouse_used = false, mouse_held = false;
+    if (!panel) laser_last = false;
     // (the game's page, while it asks one: the input's then, and its hosting is the game's to say (game_ui_present))
     hosted_asked = modal || debug;
     const bool hosting = hosted_asked && ui_hosted();
@@ -934,6 +1003,10 @@ void ui_tick() {
         // (headless: no window, no input; the UI laid out at the shots' size, drawn into each by record_image; the
         //  control bridge's menu_key presses come through the window's queue)
         if (hosting && host->take_key_press) take_keys(in, keys);
+        if (panel) laser_pointer(in, hosting, false, false);
+        else laser_gone(in);
+        in.released |= held_buttons & ~in.buttons;
+        held_buttons = in.buttons;
     } else if (modal && !hosting) {   // (the game has every input and no page yet: UI gives up its field's keyboard)
         LsVkPointer ptr{};
         if (host->pointer && host->pointer(&ptr)) in.pressed = ptr.pressed & 7u;   // (a right click: the game's)
@@ -942,6 +1015,8 @@ void ui_tick() {
             host->take_text(HOS_TEXT_OFF, drop, 64), text_on = false;
         }
         held_buttons = 0;
+        if (panel) laser_pointer(in, hosting, false, false);
+        else laser_gone(in);
     } else {
         // the mouse, read once a present (its read clears its presses)
         LsVkPointer ptr{};
@@ -954,13 +1029,16 @@ void ui_tick() {
             in.buttons = pop_ptr->held & LS_UI_BUTTONS;
             in.pressed = pop_ptr->pressed & LS_UI_BUTTONS;
             in.wheel[1] = (float)pop_ptr->wheel;
+            mouse_held = in.buttons != 0, mouse_used = in.pressed || pop_ptr->wheel || mouse_held;
             if (in.pressed || pop_ptr->wheel) pad_last = false;
         } else if (in_game) {
             int mx = 0, my = 0;
-            to_image(ptr, &mx, &my);
+            to_image(ptr, panel, &mx, &my);
             // (a mouse moved over a page: the mouse's look, not the controller's. Not the first read: a cursor resting
             //  over a page as it opens leaves the look alone)
-            if (modal && menu_pointer_moved(false, mx, my) && !(in.flags & LS_UI_IN_POINTER_STILL)) pad_last = false;
+            const bool moved = modal && menu_pointer_moved(false, mx, my) && !(in.flags & LS_UI_IN_POINTER_STILL);
+            if (moved) pad_last = false;
+            mouse_held = (ptr.held & LS_UI_BUTTONS) != 0, mouse_used = moved || mouse_held || (ptr.pressed & LS_UI_BUTTONS) || ptr.wheel;
             in.pointer[0] = (float)mx, in.pointer[1] = (float)my;
             in.buttons = ptr.held & LS_UI_BUTTONS;   // (HOS_MOUSE_* are LS_UI_BUTTON_*)
             in.pressed = ptr.pressed & LS_UI_BUTTONS;
@@ -969,13 +1047,15 @@ void ui_tick() {
                 LsVkPointer at = ptr;
                 at.x = ptr.wheel_x, at.y = ptr.wheel_y, at.width = ptr.wheel_width, at.height = ptr.wheel_height;
                 int wx = 0, wy = 0;
-                to_image(at, &wx, &wy);
+                to_image(at, panel, &wx, &wy);
                 in.flags |= LS_UI_IN_WHEEL_AT;
                 in.wheel_at[0] = (float)wx, in.wheel_at[1] = (float)wy;
             }
             if (in.pressed || ptr.wheel) pad_last = false;
         }
-        in.released = (held_buttons & ~in.buttons) | (pop_ptr ? pop_ptr->released & LS_UI_BUTTONS & ~in.buttons : 0u) |
+        if (panel) laser_pointer(in, hosting, mouse_used, mouse_held);
+        else laser_gone(in);
+        in.released |= (held_buttons & ~in.buttons) | (pop_ptr ? pop_ptr->released & LS_UI_BUTTONS & ~in.buttons : 0u) |
                       (!pop_ptr && in_game ? ptr.released & LS_UI_BUTTONS & ~in.buttons : 0u);   // (a tap's release too)
         held_buttons = in.buttons;
         // (the keyboard's state as the system has it)
@@ -1001,7 +1081,7 @@ void ui_tick() {
             if (face_press >> back & 1) in.nav |= LS_UI_NAV_BACK;
             if (press >> HOS_PAD_LSHOULDER & 1) in.nav |= LS_UI_NAV_TAB_PREV;
             if (press >> HOS_PAD_RSHOULDER & 1) in.nav |= LS_UI_NAV_TAB_NEXT;
-            if (press) pad_last = true;
+            if (press & ~(panel ? (uint32_t)HOS_PAD_RS_MASK : 0u)) pad_last = true;   // (the panel's right stick scrolls: the laser's)
         }
         if (ours && !pass) {
             if (pop_focus) {
@@ -1039,6 +1119,7 @@ void ui_tick() {
             if ((in.nav & pair) == pair) in.nav &= ~pair;
         if (pad_last) in.flags |= LS_UI_IN_PAD;
     }
+    if (panel && (in.nav || !keys.empty())) pointer_turn.pad_used();
     // (the window takes text only for a field)
     if (host->take_text && !ui_owns_text()) {
         uint32_t typed_before[64];
@@ -1060,6 +1141,7 @@ void ui_tick() {
     in.compose_caret = ncompose > 0 ? compose_caret : -1;
     LsUiOutput out{};
     // (the host hands a frame's texture changes over until told they were taken: a present with no draw loses none)
+    if (panel) in.flags |= LS_UI_IN_PANEL;
     if (took_any) in.flags |= LS_UI_IN_TAKEN, in.taken = serial_taken;
     // (each present numbered: the output says the newest it answers, so a press handed in is known answered or not)
     static uint64_t in_serial, press_serial;
@@ -1071,7 +1153,15 @@ void ui_tick() {
         // (the input method's windows by the field's caret, when it moved; the selection copied, on the clipboard)
         if ((out.flags & LS_UI_OUT_TEXT) && memcmp(out.ime_rect, ime_told, sizeof ime_told) != 0) {
             memcpy(ime_told, out.ime_rect, sizeof ime_told);
-            host->text_area(out.ime_rect, tw, th);
+            if (panel) {   // (where the window shows it)
+                const Vec2 size = picture_size();
+                const auto fit = headset_panel::fit_in(size.x, size.y);
+                float r[4];
+                for (int i = 0; i < 4; i++) r[i] = headset_panel::to_picture(fit, out.ime_rect[i], i & 1 ? fit.y : fit.x);
+                host->text_area(r, (uint32_t)size.x, (uint32_t)size.y);
+            } else {
+                host->text_area(out.ime_rect, tw, th);
+            }
         }
         if ((out.flags & LS_UI_OUT_COPY) && out.copy && out.ncopy) host->clipboard_put((const char*)out.copy, out.ncopy);
     }
@@ -1374,10 +1464,11 @@ void draw_popout(const LsUiFrame* f, const LsUiRoot& g) {
 }  // namespace
 
 namespace {
+constexpr uint32_t kHostedKinds[] = {LS_UI_ROOT_HOSTED, LS_UI_ROOT_OVER_HOSTED, LS_UI_ROOT_HOSTED_BAR};
 /// The game's page and what goes with it (the root the game hosts, what it draws over it (its prompts, over the page that
 /// scrolls under them), its bar): one run (Runs)
 void draw_hosted(paint::List* dl, const LsUiFrame* f) {
-    for (const uint32_t kind : {(uint32_t)LS_UI_ROOT_HOSTED, (uint32_t)LS_UI_ROOT_OVER_HOSTED, (uint32_t)LS_UI_ROOT_HOSTED_BAR})
+    for (const uint32_t kind : kHostedKinds)
         for (uint32_t i = 0; f->roots && i < f->nroots; i++)
             if (f->roots[i].kind == kind && !runs.add(i)) draw_batches(dl, f, f->roots[i].first, f->roots[i].count);
     runs.close();
@@ -1436,13 +1527,20 @@ void draw_pause(paint::List* dl, const LsUiFrame* f, const float pic[4], const V
 }
 }  // namespace
 
-static void draw_ui(paint::List* dl, const Vec4* shot) {
+/// The textures the frame made, changed or let go, taken once (a `same` frame says nothing new of them)
+static void take_frame(const LsUiFrame& f) {
+    if (!f.same || f.serial != serial_taken) take_textures(f);
+    serial_taken = f.serial, took_any = true;
+}
+
+/// The frame taken into dl; in: the size of the picture it is shown in, which a frame laid out for the headset's panel is fitted
+/// into (any other is that picture's own size)
+static void draw_ui(paint::List* dl, const Vec4* shot, Vec2 in) {
     if (!usable() || !dl) return;
     const bool draw_popouts = !shot;
     const LsUiFrame* f = frame;
     if (!f) return;
-    if (!f->same || f->serial != serial_taken) take_textures(*f);   // (a `same` frame says nothing new of them)
-    serial_taken = f->serial, took_any = true;
+    take_frame(*f);
     presents++;
     const int64_t now = prof_now();
     const float dt = world_last ? (float)std::min((now - world_last) / 1e9, 0.25) : 0.0f;
@@ -1467,7 +1565,15 @@ static void draw_ui(paint::List* dl, const Vec4* shot) {
     }
     if (world || !occlusion.empty()) occlusion_tick(f, scene);
     float pic[4];
-    picture_rect((float)f->width, (float)f->height, host->aspect_ratio ? host->aspect_ratio() : 0.0f, pic);
+    const float aspect = host->aspect_ratio ? host->aspect_ratio() : 0.0f;
+    if (for_panel(f)) {   // (the picture stands where the shown one has it, round the fitted frame)
+        const auto fit = headset_panel::fit_in(in.x, in.y);
+        picture_rect(in.x, in.y, aspect, pic);
+        pic[0] = headset_panel::to_frame(fit, pic[0], fit.x), pic[1] = headset_panel::to_frame(fit, pic[1], fit.y);
+        pic[2] /= fit.k, pic[3] /= fit.k;
+    } else {
+        picture_rect((float)f->width, (float)f->height, aspect, pic);
+    }
     // (nothing of its own: the frame's lists alone, so the menu paints nothing outside its cards and banner, whatever
     //  the bars round a picture not of the window's shape)
     // With Insert closed, a hosted root belongs to a debug page. The pause body has a group of its own.
@@ -1555,11 +1661,8 @@ bool ui_hosted() {
     return false;
 }
 
-void ui_draw(paint::List* dl) { draw_ui(dl, nullptr); }
-
-void ui_draw_capture(paint::List* dl, uint32_t w, uint32_t h) {
-    const LsUiFrame* f = usable() ? frame : nullptr;
-    if (!dl || !f || !f->width || !f->height || !w || !h) return;
+/// The frame, of another size than the picture's w x h, drawn into it fitted and centred; shot: a capture's
+static void draw_fitted(paint::List* dl, const LsUiFrame* f, uint32_t w, uint32_t h, bool capture) {
     const float source_w = (float)f->width, source_h = (float)f->height;
     const float scale = std::min(w / source_w, h / source_h);
     const Vec2 offset((w - source_w * scale) * 0.5f, (h - source_h * scale) * 0.5f);
@@ -1568,9 +1671,45 @@ void ui_draw_capture(paint::List* dl, uint32_t w, uint32_t h) {
     dl->set_full_clip(source_w, source_h);
     // Position and size of the whole shot in the source space, before the window fit below.
     const Vec4 shot{-offset.x / scale, -offset.y / scale, w / scale, h / scale};
-    draw_ui(dl, &shot);
+    draw_ui(dl, capture ? &shot : nullptr, Vec2((float)w, (float)h));
     transform_since(dl, 0, 0, {0.0f, 0.0f}, offset, {scale, scale}, 1.0f);
     dl->set_full_clip((float)w, (float)h);
+}
+
+void ui_draw(paint::List* dl) {
+    const Vec2 size = picture_size();
+    if (dl && usable() && for_panel(frame) && size.x > 0 && size.y > 0) return draw_fitted(dl, frame, (uint32_t)size.x, (uint32_t)size.y, false);
+    draw_ui(dl, nullptr, size);
+}
+
+void ui_draw_capture(paint::List* dl, uint32_t w, uint32_t h) {
+    const LsUiFrame* f = usable() ? frame : nullptr;
+    if (!dl || !f || !f->width || !f->height || !w || !h) return;
+    draw_fitted(dl, f, w, h, true);
+}
+
+bool ui_panel_changed(uint64_t opening, int colour_vision) {
+    const LsUiFrame* f = usable() ? frame : nullptr;
+    if (!f || !for_panel(f) || !ui_modal() || !ui_hosted()) return false;
+    const PanelDrawn& d = panel_drawn;
+    return d.serial != f->serial || d.textures != textures_gen || d.opening != opening || d.colour_vision != colour_vision;
+}
+
+/// The menu as the window has it, without what stands in the game's picture (the World roots, the layer under its HUD) or in a
+/// window of its own
+void ui_draw_panel(paint::List* dl) {
+    const LsUiFrame* f = usable() ? frame : nullptr;
+    if (!dl || !f) return;
+    if (!took_any || f->serial != serial_taken) take_frame(*f);   // (headless: no shot drew it before)
+    for (uint32_t i = 0; f->roots && i < f->nroots; i++)
+        if (f->roots[i].kind == LS_UI_ROOT_SCREEN) draw_batches(dl, f, f->roots[i].first, f->roots[i].count);
+    for (const uint32_t kind : kHostedKinds)
+        for (uint32_t i = 0; f->roots && i < f->nroots; i++)
+            if (f->roots[i].kind == kind) draw_batches(dl, f, f->roots[i].first, f->roots[i].count);
+}
+
+void ui_panel_drawn(uint64_t opening, int colour_vision) {
+    panel_drawn = {serial_taken, textures_gen, opening, colour_vision};
 }
 
 }  // namespace lsvk

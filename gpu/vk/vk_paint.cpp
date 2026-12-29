@@ -1154,7 +1154,7 @@ struct Ring {
 struct FrameBuffers {
     size_t used = 0;
     std::deque<Ring> buffers;
-} ring[kRing], capture_buffers;
+} ring[kRing], capture_buffers, panel_ring[kRing];
 FrameBuffers* current_buffers = nullptr;
 
 void start_lists(bool live_frame) {
@@ -1879,6 +1879,38 @@ void record_to(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w,
 
 bool record_capture(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h, int mode) {
     return record_target(cmd, image, view, w, h, mode, VK_FORMAT_R8G8B8A8_UNORM, false, false);
+}
+
+bool record_panel(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h, VkFormat format, int mode, bool no_window) {
+    if (!ready) return false;
+    if (dev.offscreen || no_window) presents++, reap(false);   // (a window's present was counted by its own record)
+    // (buffers of its own: the window's draws of this present are in the ring's already)
+    current_buffers = &panel_ring[presents % kRing];
+    current_buffers->used = 0;
+    for (Texture* t : live)
+        if (!upload(cmd, *t)) return false;   // (out of memory: said by record; drawn at a later present)
+    Colours colours;
+    colours.srgb = false, colours.mode = mode;
+    layout(cmd, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0,
+           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    ca.imageView = view;
+    ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    ca.clearValue.color = VkClearColorValue{};   // (see-through: the menu's frame draws its ground; premultiplied, as the blend leaves it)
+    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea = {{0, 0}, {w, h}};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &ca;
+    vkCmdBeginRendering(cmd, &ri);
+    const bool drew = draw(cmd, frame, w, h, format, colours);
+    vkCmdEndRendering(cmd);
+    layout(cmd, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+           VK_ACCESS_2_TRANSFER_READ_BIT);
+    return drew;
 }
 
 void record(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h, int mode) {

@@ -152,6 +152,13 @@ void record_overlays(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h
 /// (headless shots, RX_VK_SHOT_MENU) What record_overlays draws over the window, the same way, over another image:
 /// TRANSFER_DST_OPTIMAL before and after, R8G8B8A8_UNORM with colour-attachment use, view a view of it
 void record_overlays_image(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h, int colour_vision = 0);
+/// The Insert menu drawn for its panel in the headset (vk_headset_panel.h), when it is up and the menu changed since: once a present,
+/// after record_overlays. replay_value: headless, the replay's timeline value cmd is done at; 0 a window's present, whose submit
+/// then signals `signal` too; no_window: that present has no window's image, so record_overlays was not called. false: no picture made.
+/// With the headset off: one test
+bool record_headset_panel(VkCommandBuffer cmd, int colour_vision, uint64_t replay_value, VkSemaphoreSubmitInfo& signal, bool no_window = false);
+/// Whether it would draw one now
+bool headset_panel_due(int colour_vision);
 bool test_hud_enabled();
 bool record_test_capture(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h);
 /// (longshot) The start-up screen while the shaders are prepared (vk_main.cpp, vk_progress.h), drawn by record_overlays under the

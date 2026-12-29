@@ -21,7 +21,8 @@ eval "$(python -I scripts/dev.py fake-headset env)"  # this shell's game runs us
 
 - **`dev.py smoke --headset`** is [the smoke run](../developing.md#a-smoke-run) with the VR Headset row on and the fake
   runtime as its headset. Once the game is in play it has the runtime press the right controller's A and trigger and
-  push the left stick up for 1.5 s, and after the frames it dumps what each eye sees. Besides the smoke run's own checks
+  push the left stick up for 1.5 s, and after the frames it dumps what each eye sees and holds the left
+  Menu button, which opens the menu (Insert does without a headset). Besides the smoke run's own checks
   it prints a report, a line each: that the game reached the runtime, its session got to FOCUSED, frames were ended, the
   runtime refused no call, the controllers were bound and the game took them as a pad, the presses reached the game's
   controller No.1 together (a face button, ZR and the left stick up in its [input recording](input.md#input-recordings),

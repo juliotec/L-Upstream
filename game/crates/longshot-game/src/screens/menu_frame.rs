@@ -94,6 +94,8 @@ pub struct FrameIn {
     pub hints: Vec<(String, String, String)>,
     /// The control with the focus was paged out of view, none lit (`Output::unseen`): no hint of what acts on it.
     pub unseen: bool,
+    /// It is laid out for the menu's panel in the headset (`flag::PANEL`): its ground, its see-through cards.
+    pub panel: bool,
 }
 
 impl FrameIn {
@@ -112,6 +114,7 @@ impl FrameIn {
             safe: self.safe.max(0.0),
             compact: self.compact,
             bar: self.keys,
+            panel: self.panel,
         }
     }
 }
@@ -220,12 +223,26 @@ fn place(r: [f32; 4]) -> String {
 /// How the parts ease from one place to another: the page's own easing (`game_ui::core::DENSITY_EASE`).
 const EASE: &str = "{\"duration\":0.18,\"easing\":\"ease-out\"}";
 
+/// How much of the world the ground of the headset's panel hides: with a card over it ($cardCompact, 70%), a tenth of the
+/// world comes through behind the text, and a third between the cards.
+const PANEL_GROUND: f32 = 0.67;
+
+/// The colour of the frame's own boxes: the cards', and with `solid` the banner's and the bar's, solid but on the
+/// headset's panel.
+fn box_color(f: &FrameIn, solid: bool) -> &'static str {
+    match (f.panel, solid) {
+        (false, true) => "$backdrop",
+        (false, false) if !f.compact => "$card",
+        _ => "$cardCompact",
+    }
+}
+
 /// A card's style (the page's, the help's): the theme's card colour over the game, the theme's corners and its soft shadow.
 fn card_style(f: &FrameIn, v: &dyn Fn(f32) -> f32) -> String {
     let d = dp(f.unit);
     format!(
         "\"background\":\"{}\",\"borderRadius\":{:.1},\"boxShadow\":{{\"x\":0,\"y\":{:.1},\"blur\":{:.1},\"color\":\"$shade\"}}",
-        if f.compact { "$cardCompact" } else { "$card" },
+        box_color(f, false),
         v(f.card_radius.unwrap_or_else(|| Theme::by_number(f.theme, 0).size(SizeToken::RadiusCard))
             * d
             * f.screen().density()),
@@ -247,27 +264,29 @@ fn page_card_style(f: &FrameIn, v: &dyn Fn(f32) -> f32) -> String {
     )
 }
 
-/// The controller bar's style: its height eases in and out (0.18 s ease-out). Solid black, the whole width, its hints
-/// from the card's content's start.
+/// The controller bar's style: its height eases in and out (0.18 s ease-out). Solid black (see-through as the cards on the
+/// headset's panel), the whole width, its hints from the card's content's start.
 fn bar_style(f: &FrameIn, v: &dyn Fn(f32) -> f32) -> String {
     let m = f.screen();
     format!(
-        "\"position\":\"absolute\",\"inset\":{{\"left\":0,\"bottom\":0}},\"size\":{{\"width\":\"100%\",\"height\":{:.1}}},\"flexDirection\":\"row\",\"alignItems\":\"center\",\"gap\":{:.1},\"padding\":{{\"left\":{:.1}}},\"background\":\"$backdrop\",\"overflow\":\"hidden\",\"transition\":{{\"size\":{EASE}}}",
+        "\"position\":\"absolute\",\"inset\":{{\"left\":0,\"bottom\":0}},\"size\":{{\"width\":\"100%\",\"height\":{:.1}}},\"flexDirection\":\"row\",\"alignItems\":\"center\",\"gap\":{:.1},\"padding\":{{\"left\":{:.1}}},\"background\":\"{}\",\"overflow\":\"hidden\",\"transition\":{{\"size\":{EASE}}}",
         v(m.bar()[3]),
         v(24.0 * dp(m.unit)),
         v(m.edge()),
+        box_color(f, true),
     )
 }
 
-/// The help card's style: beside the page's card, their bottoms level, as tall as its text (up to its room); its place
-/// by its translate, so it eases as the page's card does.
+/// The help card's style: beside the page's card, their bottoms level, as tall as its text (up to its room; the
+/// headset's panel: all of it, under the page's card); its place by its translate, so it eases as the page's card does.
 fn help_style(f: &FrameIn, v: &dyn Fn(f32) -> f32) -> String {
     let m = f.screen();
     let [x, y, w, h] = m.help();
     let k = dp(m.unit) * m.density();
     let (pad, p2) = (v(24.0 * k), v(20.0 * k));
+    let least = if f.panel { format!("\"minSize\":{{\"height\":{:.1}}},", v(h)) } else { String::new() };
     format!(
-        "\"position\":\"absolute\",\"inset\":{{\"left\":0,\"bottom\":0}},\"size\":{{\"width\":{:.1}}},\"maxSize\":{{\"height\":{:.1}}},\"flexDirection\":\"column\",\"gap\":{:.1},\"padding\":{{\"left\":{pad:.1},\"right\":{pad:.1},\"top\":{p2:.1},\"bottom\":{p2:.1}}},{},\"overflow\":\"hidden\",\"translate\":{{\"x\":{:.1},\"y\":{:.1}}},\"transition\":{{\"size\":{EASE},\"translate\":{EASE},\"background\":{EASE}}}",
+        "\"position\":\"absolute\",\"inset\":{{\"left\":0,\"bottom\":0}},\"size\":{{\"width\":{:.1}}},{least}\"maxSize\":{{\"height\":{:.1}}},\"flexDirection\":\"column\",\"gap\":{:.1},\"padding\":{{\"left\":{pad:.1},\"right\":{pad:.1},\"top\":{p2:.1},\"bottom\":{p2:.1}}},{},\"overflow\":\"hidden\",\"translate\":{{\"x\":{:.1},\"y\":{:.1}}},\"transition\":{{\"size\":{EASE},\"translate\":{EASE},\"background\":{EASE}}}",
         v(w),
         v(h),
         v(8.0 * k),
@@ -281,6 +300,8 @@ fn help_style(f: &FrameIn, v: &dyn Fn(f32) -> f32) -> String {
 #[derive(Debug, Clone, Default)]
 struct Built {
     tree: Tree,
+    /// The ground of the headset's panel, under all the rest.
+    ground: Option<u32>,
     root: u32,
     cards: u32,
     over: u32,
@@ -320,7 +341,11 @@ fn build(f: &FrameIn) -> Built {
     let k = d * m.density();
     let size = |full: f32| v(text_px(full, f.compact));
     let mut t = Tree::default();
-    // (no backdrop of its own: the game stays visible round the cards; the root is clear and draws at full opacity)
+    let ground = f.panel.then(|| {
+        let own = r#""size":{"width":"100%","height":"100%"},"background":"$backdrop""#;
+        t.node(0, "Box", &format!("{own},\"opacity\":{PANEL_GROUND}"), "")
+    });
+    // (no other backdrop: the game stays visible round the cards; the root is clear and draws at full opacity)
     let root = t.node(0, "Box", r#""size":{"width":"100%","height":"100%"}"#, "");
     // The UI can hide both cards in the same tick a banner dialog replaces the page.
     let cards = t.node(0, "Box", r#""size":{"width":"100%","height":"100%"}"#, "");
@@ -336,8 +361,9 @@ fn build(f: &FrameIn) -> Built {
         root,
         "Box",
         &format!(
-            r#""position":"absolute","inset":{{"left":0,"top":0}},"size":{{"width":"100%","height":{:.1}}},"background":"$backdrop","flexDirection":"row","alignItems":"center","justifyContent":"spaceBetween","padding":{{"left":{p:.1},"right":{p:.1}}}"#,
+            r#""position":"absolute","inset":{{"left":0,"top":0}},"size":{{"width":"100%","height":{:.1}}},"background":"{}","flexDirection":"row","alignItems":"center","justifyContent":"spaceBetween","padding":{{"left":{p:.1},"right":{p:.1}}}"#,
             v(pane.height),
+            box_color(f, true),
             p = v(m.safe)
         ),
         "",
@@ -558,7 +584,7 @@ fn build(f: &FrameIn) -> Built {
         );
         t.text(p, &format!("\"fontSize\":{:.1},\"color\":\"$sand\"", v(19.0 * d)), label);
     }
-    Built { tree: t, root, cards, over, ribbon }
+    Built { tree: t, ground, root, cards, over, ribbon }
 }
 
 /// The batch of the frame's line while it hosts no page, "The menu is starting." in the column, its root's id with it
@@ -648,7 +674,7 @@ impl MenuFrame {
             ops = built.tree.restyle(&self.tree, &mut self.styles, &mut self.next_style);
         }
         if ops.is_none() {
-            mount = Some((built.root, built.cards, built.over));
+            mount = Some((built.ground, built.root, built.cards, built.over));
             let n = u32::try_from(built.tree.nodes.len()).unwrap_or(u32::MAX);
             self.styles = (1..=n).collect();
             self.next_style = n.saturating_add(1);
@@ -670,7 +696,9 @@ impl MenuFrame {
                 changes.push(Change::Draw(ribbon, Arc::new(ribbon_draw(size))));
             }
         }
-        if let Some((root, cards, over)) = mount {
+        if let Some((ground, root, cards, over)) = mount {
+            // (first: under the others)
+            changes.extend(ground.map(|id| Change::Mount(id, Surface::Screen)));
             changes.push(Change::Mount(cards, Surface::MenuCards));
             changes.push(Change::Mount(root, Surface::Screen));
             changes.push(Change::Mount(over, Surface::ScreenOverHost));
@@ -730,6 +758,7 @@ mod tests {
             dropdown: false,
             hints: Vec::new(),
             unseen: false,
+            panel: false,
         }
     }
 
@@ -1003,6 +1032,83 @@ mod tests {
         assert!(full.contains("\"width\":768.0"), "two fifths: {full}");
         assert!(compact.contains("\"width\":480.0,\"height\":540.0"), "a quarter, half the height: {compact}");
         assert!(full.contains("\"fontSize\":21.0") && compact.contains("\"fontSize\":13.1"), "the help's text smaller");
+    }
+
+    /// The menu's frame on the headset's panel (headset_panel.h kWide x kHigh).
+    fn on_panel() -> FrameIn {
+        FrameIn { panel: true, ..input(true, false, 1440.0) }
+    }
+
+    #[test]
+    fn on_the_headsets_panel_the_help_card_keeps_its_room_whatever_it_says() {
+        use game_ui::{core::Core, input::Input};
+
+        let longest = "Seven hundred letters are the longest help there is. ".repeat(14);
+        for compact in [false, true] {
+            let mut core = Core::new();
+            let mut frame = MenuFrame::default();
+            for help in ["Short.", longest.as_str()] {
+                let f = FrameIn { help: help.into(), compact, ..on_panel() };
+                let (v, m) = (virtual_px(&f), f.screen());
+                frame.tick(Some(f.clone()), &mut |x| core.apply(x));
+                core.tick(&Input { dt: 1.0, ..Input::default() }, 1440, 1080).unwrap();
+                let text = frame.tree.nodes.iter().position(|n| n.text.as_deref() == Some(help)).unwrap();
+                let card = core.layout_of(SERIAL, frame.tree.nodes[text].parent).unwrap();
+                let line = core.layout_of(SERIAL, u32::try_from(text + 1).unwrap()).unwrap();
+                let room = m.help();
+                assert!((card[3] - v(room[3])).abs() < 1.0, "expected {} high, saw {}", v(room[3]), card[3]);
+                assert!((card[2] - v(room[2])).abs() < 1.0, "expected {} wide, saw {}", v(room[2]), card[2]);
+                assert!(line[1] + line[3] <= card[1] + card[3], "expected the whole help inside its card: {line:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn on_the_headsets_panel_the_world_shows_through_the_ground_and_the_text_stays_solid() {
+        use game_ui::{core::Core, input::Input, style::Color, style::ColorToken};
+
+        for theme in 0..3 {
+            let f = FrameIn { theme, keys: true, ..on_panel() };
+            let built = build(&f);
+            let ops = built.tree.ops();
+            // (its ground first, under the rest; no box of the frame's own solid, no text or picture faded)
+            assert_eq!(built.ground, Some(1), "expected the ground made");
+            assert_eq!(ops.matches("\"background\":\"$backdrop\"").count(), 1, "expected the ground's alone solid");
+            assert!(!ops.contains("\"$card\""), "expected no card of the window's 90%");
+            for n in built.tree.nodes.iter().skip(1).filter(|n| n.def.contains("\"opacity\"")) {
+                assert_eq!(
+                    n.text.as_deref(),
+                    Some(f.run_name.as_str()),
+                    "expected nothing faded that the window has not"
+                );
+            }
+            let card = Theme::by_number(theme, 0).color(Color::Token(ColorToken::CardCompact))[3];
+            let through = (1.0 - card) * (1.0 - PANEL_GROUND);
+            assert!((0.08..=0.12).contains(&through), "expected a tenth of the world behind the text, saw {through}");
+        }
+        // (drawn first of the frame's groups: the renderer keeps their order)
+        let mut core = Core::new();
+        let f = on_panel();
+        let built = build(&f);
+        MenuFrame::default().tick(Some(f), &mut |m| core.apply(m));
+        let drawn = core.tick(&Input::default(), 1440, 1080).unwrap();
+        let place = |id: u32| drawn.roots.iter().position(|r| r.key == (u64::from(SERIAL) << 32 | u64::from(id)));
+        let ground = place(built.ground.unwrap()).expect("the ground drawn");
+        assert!(
+            ground < place(built.root).unwrap() && ground < place(built.cards).unwrap(),
+            "expected it under the rest"
+        );
+    }
+
+    #[test]
+    fn in_the_window_the_frame_has_no_ground_and_its_own_cards() {
+        for compact in [false, true] {
+            let built = build(&FrameIn { keys: true, compact, ..input(true, false, 1440.0) });
+            let ops = built.tree.ops();
+            assert!(built.ground.is_none() && built.root == 1, "expected no ground, compact {compact}");
+            assert_eq!(ops.matches("\"background\":\"$backdrop\"").count(), 2, "expected the banner and the bar solid");
+            assert_eq!(ops.matches("\"minSize\":{\"height\"").count(), 0, "expected the help as tall as its text");
+        }
     }
 
     #[test]

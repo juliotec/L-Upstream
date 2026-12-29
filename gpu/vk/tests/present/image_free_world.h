@@ -30,7 +30,9 @@ void engine_lets_go() {   // (the window seen again: every image handed back is 
   for (const Pending& p : pending) let_go(p);
   pending.clear();
 }
+bool no_image = false;   // (a Wayland compositor and a hidden window: the acquire itself gives none in its time)
 VkResult vkAcquireNextImageKHR(int, VkSwapchainKHR, uint64_t, VkSemaphore semaphore, VkFence fence, uint32_t* index) {
+  if (no_image) return VK_TIMEOUT;
   ++acquires;
   if (!semaphore && !fence) problem("an acquire with neither a semaphore nor a fence");
   if (fence && (has(in_use_fences, fence) || has(signaled_fences, fence)))
@@ -67,10 +69,14 @@ void vkDestroyFence(int, VkFence, void*) {}
 // ---- a present: the acquire, then (when it goes on) the copy's submission, read as the queue would run it ----
 int submits = 0, copied_into = -1;
 bool queue_held = false;   // (a submission waits on the GPU for a semaphore nothing has signaled: the replay's queue stops there)
+int panels_alone = 0;   // (presents that ended with no window image: the menu's panel drawn all the same)
+void panel_alone(Frame&) { panels_alone++; }
 void present(Frame& f) {
   const int64_t fence_t0 = 0;
   (void)fence_t0;
 #include "cut/free_acquire.inc"
+VkSemaphoreSubmitInfo panel_signal{};   // (no menu panel in a headset)
+const bool panel_drawn = false;
 #include "cut/free_submit.inc"
   ++submits, copied_into = (int)index;
   for (uint32_t i = 0; i < si.waitSemaphoreInfoCount; i++) {
@@ -86,6 +92,7 @@ int run() {
   // 1. the window seen: each present acquires once and copies, and nothing waits
   for (int i = 0; i < 6; i++) present(f);
   if (acquires != 6 || submits != 6 || queue_held) problem("a present with the window seen did not copy at once");
+  if (panels_alone) problem("the menu's panel drawn apart at a present that copied");
   // 2. the window behind another one: the engine keeps the next image
   shown = false;
   const int image = next_image;
@@ -97,6 +104,7 @@ int run() {
   if (!queue_held) {
     const int a = acquires;
     for (int i = 0; i < 5; i++) present(f);
+    if (panels_alone != 6) problem("the menu's panel not drawn once at each of the 6 presents without an image");
     if (acquires != a) problem("another image acquired while one is held (the swapchain has only so many to spare)");
     if (submits != 6 || queue_held) problem("a held image was copied into before the system gave it back");
     // 3. the window seen again: the held image is the next one copied into
@@ -118,6 +126,15 @@ int run() {
     if (submits != s + 1 || queue_held) problem("no copy after the swapchain was made again while an image was held");
     present(f);
     if (submits != s + 2) problem("the second present on the new swapchain did not copy");
+#ifndef _WIN32
+    no_image = true;
+    const int alone = panels_alone;
+    present(f);
+    if (submits != s + 2 || panels_alone != alone + 1) problem("no image from the acquire: not the menu's panel alone drawn");
+    no_image = false;
+    present(f);
+    if (submits != s + 3) problem("the acquire giving images again: no copy");
+#endif
     // 5. a lost device while the image is waited for: reported
     fence_lost = true;
     bool thrown = false;

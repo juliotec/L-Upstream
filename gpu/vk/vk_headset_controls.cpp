@@ -3,16 +3,22 @@
 // headset's session. The headset's thread reads them each frame (frame) and keeps a copy under a lock; the game side takes it
 // as one more controller (lsvk_headset_pad: host/headset_pad.c) and asks for the vibration (lsvk_headset_rumble), which the
 // same thread plays. The game never waits for the headset, nor it for the game.
+// What is the Insert menu's never reaches that copy: a trigger pulled on the menu's panel (the laser's), and the Menu button until
+// it is let go, when a tap is the pad's Start (headset_panel.h). The right stick's click is the game's at once, until a hold of
+// it is the menu's. The presenting thread asks for them (pointer, menu_held).
 #include "vk_headset_controls.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <utility>
 
 #include "headset_controls.h"
+#include "headset_panel.h"
 #include "vk_api.h"
 #include "vk_headset.h"
 #include "vk_internal.h"
@@ -35,6 +41,8 @@ XR_CONTROL_CALLS(XR_POINTER)
 
 constexpr int64_t kStaleNs = 200'000'000;     // (no frame read them for this long: no controllers, the game's own pads only)
 constexpr int64_t kRumbleLapseNs = 100'000'000;   // (a vibration not asked again for this long stops)
+constexpr int64_t kHeldLapseNs = 1'000'000'000;   // (a hold no present took for this long, the window minimized: dropped)
+constexpr float kWheelMost = 3;                  // (the scroll gathered between two presents, in a wheel's notches)
 constexpr int64_t kRumbleAgainNs = 40'000'000;    // (a vibration playing is asked again this often)
 constexpr XrDuration kRumbleLength = 80'000'000;  // (each ask plays this long: longer than kRumbleAgainNs, so it never gaps)
 
@@ -57,11 +65,19 @@ const hc::Profile* bound[2] = {};   // (each hand's profile, as the runtime last
 bool profiles_due = false;   // (the runtime's event says a controller was bound: then named in the log)
 float rumble_playing[2] = {};
 int64_t rumble_sent_ns[2] = {};
+headset_panel::Laser laser;            // (the headset's thread's, as these)
+headset_panel::MenuButton menu_button[2];
+headset_panel::MenuButton stick_button;   // (the right stick's click)
+int64_t read_ns = 0;                   // (when a frame last read the controllers)
 
 // what the game side reads
 std::mutex mu;
 LsVkHeadsetPad shared{};   // (under mu)
 int64_t shared_ns = 0;      // (under mu: when a frame last read them; 0 none since the session stopped)
+Pointer menu_pointer;       // (under mu: the Insert menu's, what it did gathered until pointer() takes it)
+int64_t menu_toggle_ns = 0;  // (under mu: when a hold asked for the menu, until menu_held() takes it; 0 none)
+bool menu_toggle_stick = false;   // (under mu: that hold was the right stick's click's)
+headset_panel::HeldClick stick_click;   // (under mu: the right stick's click as the game side reads it)
 std::atomic<uint32_t> recentres{0};
 // the vibration the game side asks for: each hand's amplitude and when it was asked
 std::atomic<float> rumble_amp[2] = {0.0f, 0.0f};
@@ -217,15 +233,18 @@ void make(PFN_xrGetInstanceProcAddr proc, XrInstance instance, XrSession s) {
     logf("vk: headset: controllers: bindings for %d controllers, %zu from extensions", took, extensions_on.size());
 }
 
-void frame(XrSpace room, XrTime time) {
-    if (!set) return;
+// doc: docs/dev/reference/headset.md#the-menus-panel
+Laser frame(XrSpace room, XrTime time, const headset_rules::Pose* panel) {
+    if (!set) return {};
     const int64_t now = now_ns();
     const XrActiveActionSet active{set, XR_NULL_PATH};
     XrActionsSyncInfo sy{XR_TYPE_ACTIONS_SYNC_INFO};
     sy.countActiveActionSets = 1, sy.activeActionSets = &active;
-    if (XR_FAILED(xrSyncActions(session, &sy))) return;   // (XR_SESSION_NOT_FOCUSED succeeds: each action then reads inactive)
+    if (XR_FAILED(xrSyncActions(session, &sy))) return {};   // (XR_SESSION_NOT_FOCUSED succeeds: each action then reads inactive)
     if (profiles_due) profiles_due = false, say_profiles();
     LsVkHeadsetPad pad{};
+    headset_panel::Hand aims[2];
+    bool toggle = false;
     for (int h = 0; h < 2; h++) {
         LsVkHeadsetHand& o = pad.hand[h];
         bool live = false;
@@ -246,17 +265,63 @@ void frame(XrSpace room, XrTime time) {
             o.aimed = 1;
             o.aim[0] = l.pose.orientation.x, o.aim[1] = l.pose.orientation.y, o.aim[2] = l.pose.orientation.z,
             o.aim[3] = l.pose.orientation.w;
+            aims[h].aimed = live && (l.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
+            aims[h].aim = {{o.aim[0], o.aim[1], o.aim[2], o.aim[3]}, {l.pose.position.x, l.pose.position.y, l.pose.position.z}};
         }
+        aims[h].trigger = o.trigger, aims[h].there = live;
     }
+    const bool click = (pad.hand[1].buttons & LSVK_HAND_STICK) != 0;
+    // (whatever is down beside it, from before too, makes it no hold: a chord of the player's own, both sticks' clicks)
+    const bool stick_toggle = stick_button.step(aims[1].there, click && hc::stick_opens_menu(bound[1]), now, hc::beside_stick_click(pad), ~0u).toggle;
+    const uint32_t others = hc::down_but_menu(pad);
+    for (int h = 0; h < 2; h++) {
+        LsVkHeadsetHand& o = pad.hand[h];
+        const auto menu = menu_button[h].step(aims[h].there, (o.buttons & LSVK_HAND_MENU) != 0, now, others, LSVK_HAND_VIEW << 16 | LSVK_HAND_VIEW);
+        o.buttons = (o.buttons & ~(uint32_t)LSVK_HAND_MENU) | (menu.start ? LSVK_HAND_MENU : 0);
+        toggle |= menu.toggle;
+    }
+    const auto edge = laser.step(panel != nullptr, panel ? *panel : headset_rules::Pose{}, aims);
+    for (int h = 0; h < 2; h++)
+        if (laser.owns(h)) pad.hand[h].trigger = 0;
+    const float wheel = panel ? headset_panel::scrolled(pad.hand[1].stick[1], (float)(now - read_ns) * 1e-9f) : 0;
+    read_ns = now;
     pad.recentres = recentres.load(std::memory_order_relaxed);
     pad.time_ns = time;   // (XrTime: nanoseconds)
     {
         std::lock_guard lk(mu);
+        if (toggle || stick_toggle) menu_toggle_ns = now, menu_toggle_stick = !toggle;
+        if (stick_toggle) stick_click.asks();
+        const bool waiting = menu_toggle_stick && menu_toggle_ns && now - menu_toggle_ns <= kHeldLapseNs;
+        const bool down = stick_click.step(aims[1].there, click, now, waiting);
+        pad.hand[1].buttons = (pad.hand[1].buttons & ~(uint32_t)LSVK_HAND_STICK) | (down ? LSVK_HAND_STICK : 0);
         pad.seq = shared.seq + 1;
         shared = pad, shared_ns = now;
+        Pointer& p = menu_pointer;
+        p.on = laser.hit.on || laser.held || edge.released;
+        p.x = laser.u * (float)headset_panel::kWide, p.y = laser.v * (float)headset_panel::kHigh;
+        p.held = laser.held, p.pressed |= edge.pressed, p.released |= edge.released;
+        p.wheel = panel ? std::clamp(p.wheel + wheel, -kWheelMost, kWheelMost) : 0;
     }
     const bool asked = now - rumble_at.load(std::memory_order_acquire) < kRumbleLapseNs;
     for (int h = 0; h < 2; h++) rumble(h, asked && pad.hand[h].active ? rumble_amp[h].load(std::memory_order_relaxed) : 0, now);
+    if (!laser.hit.on) return {};
+    const headset_rules::Pose& from = aims[laser.hand].aim;
+    return {true, from.place, headset_panel::plus(from.place, headset_panel::ahead_of(from), laser.hit.metres)};
+}
+
+Pointer pointer() {
+    std::lock_guard lk(mu);
+    const Pointer p = menu_pointer;
+    menu_pointer.pressed = menu_pointer.released = false, menu_pointer.wheel = 0;
+    return shared_ns && now_ns() - shared_ns <= kStaleNs ? p : Pointer{};
+}
+bool menu_held(bool typing) {
+    std::lock_guard lk(mu);
+    const int64_t at = std::exchange(menu_toggle_ns, 0);
+    if (!at || now_ns() - at > kHeldLapseNs) return false;
+    const bool held = !(typing && menu_toggle_stick);
+    if (menu_toggle_stick) stick_click.told(held);
+    return held;
 }
 
 void recentred() { recentres.fetch_add(1, std::memory_order_relaxed); }
@@ -266,6 +331,8 @@ void profile_changed() { profiles_due = true; }
 void stopped() {
     std::lock_guard lk(mu);
     shared_ns = 0;
+    menu_pointer = {}, menu_toggle_ns = 0;
+    laser.lost(), menu_button[0] = menu_button[1] = stick_button = {}, stick_click = {};   // (what is held now is no press of the next session's)
     rumble_playing[0] = rumble_playing[1] = 0;   // (a session's end stops its vibration)
 }
 

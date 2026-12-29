@@ -8,6 +8,8 @@
 #define XR_NO_PROTOTYPES
 #include "../../third_party/openxr/include/openxr/openxr.h"
 
+#include "headset_rules.h"
+
 namespace lsvk::headset::controls {
 
 /// Before the instance is made: the controllers' extensions the runtime lists, added to names
@@ -17,13 +19,34 @@ void no_extensions();
 /// The session is made: the actions, each profile's bindings and the aim spaces, attached to it. Failing, the headset goes on
 /// without its controllers (one line says why)
 void make(PFN_xrGetInstanceProcAddr proc, XrInstance instance, XrSession session);
-/// Each frame the headset's thread ends: the actions read and the aims located at time in room, and the vibration played
-void frame(XrSpace room, XrTime time);
+/// The laser that points at the Insert menu's panel, for the headset's thread to show: from the controller to the panel, in room
+struct Laser {
+    bool on = false;
+    headset_rules::Vec3 from, to;
+};
+/// Each frame the headset's thread ends: the actions read and the aims located at time in room, and the vibration played.
+/// panel: the Insert menu's panel where it is up (headset.md#the-menus-panel), none with nullptr
+Laser frame(XrSpace room, XrTime time, const headset_rules::Pose* panel);
 /// The runtime moved the room's space (a recenter), from this frame on: the aims jump
 void recentred();
 /// The runtime bound another controller (XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED): said in the log
 void profile_changed();
 /// The session stops or is over: no controllers until a frame reads them again
 void stopped();
+
+// ---- the presenting thread's, for the Insert menu ----
+
+/// The laser as the menu's pointer: where it is on the panel's picture (its pixels), its press, and what it did since the last
+/// call
+struct Pointer {
+    bool on = false;     // (on the panel, or a press begun there still held)
+    float x = 0, y = 0;
+    bool held = false, pressed = false, released = false;
+    float wheel = 0;     // (the right stick's, in a mouse wheel's notches, up over 0)
+};
+Pointer pointer();
+/// A controller's Menu button, or the right stick's click, was held since the last call: the Insert menu opens or closes. typing:
+/// a text field has the keys, or a Keybind listens: the stick's hold does nothing then
+bool menu_held(bool typing);
 
 }  // namespace lsvk::headset::controls

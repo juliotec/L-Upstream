@@ -284,6 +284,8 @@ bar, laid out from the window's size, the Menu size's unit and margin (`menu_inp
   (`compact_menu`): UI counts the key's asks (`Output::compacts`), the present flips the setting once for each. It ignores the key while a text field is typed into or a Keybind listens, and
   eases the change in 0.18 s: the page is laid out once at its new density and its picture scaled from the old. The banner
   stays at the top, at its density.
+- **On the headset's panel** (`LS_UI_IN_PANEL`, `Screen::panel`): the card the whole width between the margins, the help
+  card under it, both the same in compact; see-through ([the menu's panel](headset.md#the-menus-panel)).
 - **The controller bar**: the whole width at the bottom, solid black, 48 design px; it shows with the keys and the pad
   (the last input not the pointer's: `LS_UI_OUT_POINTER` clear; the keys' caps or the pad's glyphs) and slides in and
   out (0.18 s ease-out); none with the pointer. The menu opens in the keys' mode (a key or a button opened it), the bar

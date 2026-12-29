@@ -4,9 +4,12 @@ ls_test(headset_close_gpu SOURCES headset_close_gpu.cpp CUTS headset_close_gpu F
         -Wno-missing-field-initializers)
 ls_test(headset_start_close SOURCES headset_start_close.cpp NO_DOCTEST CUTS headset_life headset_start_close NEEDS unix
         FLAGS -Wall -Wextra -Wno-unused-parameter)
+ls_test(headset_panel SOURCES headset_panel.cpp CUTS headset_panel INCLUDES "${REPO}/gpu/vk" FLAGS -Wall -Wextra)
 ls_test(headset_controls SOURCES headset_controls.cpp CUTS headset_controls INCLUDES "${REPO}/gpu/vk" FLAGS -Wall -Wextra)
 ls_test(headset_controls_reader SOURCES headset_controls_reader.cpp CUTS headset_controls headset_controls_reader
         INCLUDES "${REPO}/gpu/vk" FLAGS -Wall -Wextra -Wno-unused-parameter -Wno-unused-const-variable -Wno-unused-function)
+ls_test(headset_laser_pointer SOURCES headset_laser_pointer.cpp CUTS headset_laser_pointer FLAGS -Wall -Wextra -Wno-missing-field-initializers)
+ls_test(headset_panel_picture SOURCES headset_panel_picture.cpp CUTS headset_panel_picture FLAGS -Wall -Wextra -Wno-missing-field-initializers)
 ls_test(headset_queue SOURCES headset_queue.cpp CUTS headset_queue_mutex headset_queue_hold headset_held FLAGS -Wall -Wextra
         -Wno-unused-parameter)
 # The fake OpenXR runtime (scripts/fake_headset, docs/dev/reference/fake-headset.md): its rules without a GPU, and a whole

@@ -292,6 +292,7 @@ def add_commands(sub):
 # left stick up, held 1.5 s; and later (DUMP, once the frames are presented: not the fade into play) a dump of each eye
 INPUT = "press 0:RA+RTRIGGER+LUP/1500\n"
 DUMP = "dump\n"
+MENU = "press 0:LMENU/700\n"   # (the left Menu button held past half a second: Longshot's menu, on its panel)
 
 LIT = 16             # (a pixel is lit when a channel is over this: the room is 0)
 SCREEN_MIN = 0.02    # (the screen covers at least this share of an eye: main's is 70 degrees wide, about 0.2)

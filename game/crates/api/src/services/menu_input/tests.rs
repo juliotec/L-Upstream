@@ -466,6 +466,53 @@ fn the_ui_hears_the_controller_s_buttons_only_with_the_game_in_front() {
 }
 
 #[test]
+fn a_vr_controllers_held_menu_button_opens_and_closes_it_whatever_is_in_front() {
+    let mut r = Rig::new();
+    r.at.front = false; // (in the headset another window is usually in front)
+    let hold = |r: &mut Rig| {
+        r.at.menu_held = true;
+        let shell = r.begin();
+        r.frame(0, false);
+        r.at.menu_held = false;
+        shell
+    };
+    let shell = hold(&mut r);
+    assert!(r.m.is_open(), "expected the first hold to open the menu, saw it closed");
+    assert!(shell.modal && shell.pad_used, "expected the menu up with the controller's look, saw {shell:?}");
+    assert!(r.tick(), "expected it to stay open once the hold was told, saw it closed");
+    r.m.hold_close(true);
+    hold(&mut r);
+    assert!(r.m.is_open() && r.m.close_asked(), "expected the restart question to hold the close, saw none asked");
+    r.m.hold_close(false);
+    hold(&mut r);
+    assert!(!r.m.is_open(), "expected the next hold to close the menu, saw it open");
+    hold(&mut r);
+    r.begin();
+    r.frame(out::FOCUS | out::LISTENS | out::LISTENS_PAD, false);
+    hold(&mut r);
+    assert!(r.m.is_open(), "expected a listening pad Keybind to keep the menu open, saw it closed");
+}
+
+/// The right stick's click bound to Open menu by itself: held on a VR controller it is the hold's, and its let-go right
+/// after is no tap of it.
+#[test]
+fn a_vr_controllers_hold_of_the_open_menu_button_opens_it_once() {
+    let mut r = Rig::new();
+    r.at.menu_pad = 1 << pad::RSTICK;
+    r.at.pad = 1 << pad::RSTICK;
+    assert!(!r.tick(), "pressed: expected nothing yet, saw the menu open");
+    r.at.menu_held = true;
+    assert!(r.tick(), "held: expected the menu open, saw it closed");
+    r.at.menu_held = false;
+    r.at.pad = 0;
+    assert!(r.tick(), "let go: expected the menu still open, saw it closed");
+    r.at.pad = 1 << pad::RSTICK;
+    r.tick();
+    r.at.pad = 0;
+    assert!(!r.tick(), "a tap after: expected the player's own button to close it, saw it open");
+}
+
+#[test]
 fn the_page_s_back_closes_it_and_a_held_close_asks_first() {
     let mut r = Rig::new();
     r.press(vk::F1);

@@ -83,7 +83,16 @@ parts = [{between = ["struct Offscreen {", "bool draw_offscreen("]}, {block = "s
 [uir_record]
 source = "gpu/vk/vk_paint.cpp"
 parts = [{block = "bool is_srgb("}, {block = "void layout(VkCommandBuffer cmd,"}, {block = "static bool record_target(VkCommandBuffer cmd,"},
-         {block = "void record_to(VkCommandBuffer cmd,"}, {block = "bool record_capture(VkCommandBuffer cmd,"}, {block = "void record(VkCommandBuffer cmd,"}]
+         {block = "void record_to(VkCommandBuffer cmd,"}, {block = "bool record_capture(VkCommandBuffer cmd,"}, {block = "bool record_panel(VkCommandBuffer cmd,"},
+         {block = "void record(VkCommandBuffer cmd,"}]
+
+[[uir_record.mutant]]
+name = "the headset's panel on a solid ground"
+replace = [["ca.clearValue.color = VkClearColorValue{};", "ca.clearValue.color = VkClearColorValue{{0.0f, 0.0f, 0.0f, 1.0f}};"]]
+
+[[uir_record.mutant]]
+name = "the headset's panel over its last picture"
+replace = [["ca.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;", "ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;"]]
 
 [[uir_record.mutant]]
 name = "a capture advances the window's retirement clock"
@@ -104,7 +113,7 @@ parts = [{block = "bool same(const Vec4&"}, {block = "void List::reset("}, {bloc
 
 [uiv_capture]
 source = "gpu/vk/vk_ui.cpp"
-parts = [{block = "void transform_since("}, {block = "void publish_under_game_hud("}, {block = "void ui_draw_capture("}]
+parts = [{block = "void transform_since("}, {block = "void publish_under_game_hud("}, {block = "static void draw_fitted("}, {block = "void ui_draw_capture("}]
 
 [uiv_pause]
 source = "gpu/vk/vk_ui.cpp"
@@ -487,6 +496,25 @@ name = "a successful pause draw leaves the fallback active"
 replace = [["pause_body_recorded();", ""]]
 output = "commands == body"
 
+[headless_tick]
+source = "gpu/vk/vk_replay.cpp"
+between = ["            // (and with the headset on, whose controllers", "            // (RX_VK_SHOT_MADE=1:"]
+
+[[headless_tick.mutant]]
+name = "with no window the headset's menu waits for a debug switch"
+replace = [[" || headset::on())", ")"]]
+output = "commands == \"tick \""
+
+[[headless_tick.mutant]]
+name = "a window's present ticks the UI twice"
+replace = [[" && dev.offscreen) renderer_tick", ") renderer_tick"]]
+output = "commands.empty"
+
+[[headless_tick.mutant]]
+name = "a headless run with no headset ticks the UI unasked"
+replace = [["(shot_menu || test_hud_enabled() || headset::on()) && ", ""]]
+output = "commands.empty"
+
 [pause_present]
 source = "gpu/vk/vk_replay.cpp"
 parts = [
@@ -521,3 +549,13 @@ replace = [
   ["if (!present_pause_display && tex", "if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop, head}, value);\n        if (!present_pause_display && tex"],
 ]
 output = "commands == expected"
+
+[[pause_present.mutant]]
+name = "the game's present draws the menu's panel for a window too"
+replace = [["if (VkSemaphoreSubmitInfo panel; dev.offscreen)", "if (VkSemaphoreSubmitInfo panel; true)"]]
+output = "commands == body"
+
+[[pause_present.mutant]]
+name = "with no window the menu's panel is never drawn"
+replace = [["if (VkSemaphoreSubmitInfo panel; dev.offscreen)", "if (VkSemaphoreSubmitInfo panel; false)"]]
+output = "commands == body"

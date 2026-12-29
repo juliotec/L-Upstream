@@ -123,6 +123,7 @@ bool present_out(uint32_t index, std::unique_lock<QueueLock>&, OutputTrialSource
 #include "cut/free_helpers.inc"
 
 uint32_t frame_index = 0;
+void panel_alone(Frame&) {}   // (no menu panel in a headset)
 void present_image(Frame* frames, VkImage src) {
   const uint32_t slot = frame_index % 3;   // (3 slots: frame generation off)
   Frame& f = frames[slot];
@@ -133,6 +134,8 @@ void present_image(Frame* frames, VkImage src) {
   const int64_t fence_t0 = 0;
 #include "cut/copy_wait.inc"
 #include "cut/free_acquire.inc"
+VkSemaphoreSubmitInfo panel_signal{};   // (no menu panel in a headset)
+const bool panel_drawn = false;
 #include "cut/free_submit.inc"
   std::unique_lock qk(dev.present_mu);
 #include "cut/copy_after.inc"

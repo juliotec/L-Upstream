@@ -2,6 +2,9 @@
 // (record_overlays: UI's frame).
 #include "settings/fog.h"
 #include "settings/internal.h"
+#include "headset_panel.h"
+#include "vk_headset.h"
+#include "vk_headset_panel.h"
 #include <cfloat>
 
 namespace lsvk {
@@ -140,6 +143,24 @@ void record_overlays_image(VkCommandBuffer cmd, VkImage image, VkImageView view,
     ui_draw(ui::frame_list());
     ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
     ui::record_to(cmd, image, view, w, h, colour_vision);
+}
+
+// doc: docs/dev/reference/headset.md#the-menus-panel
+bool headset_panel_due(int colour_vision) {
+    if (!headset::on()) return false;
+    const uint64_t opening = headset::panel::opening();
+    return opening && ui_panel_changed(opening, colour_vision);
+}
+bool record_headset_panel(VkCommandBuffer cmd, int colour_vision, uint64_t replay_value, VkSemaphoreSubmitInfo& signal, bool no_window) {
+    headset::panel::Target t;
+    if (!headset_panel_due(colour_vision) || !headset::panel::target(t)) return false;
+    if (!ui::begin(headset_panel::kWide, headset_panel::kHigh)) return false;
+    ui_draw_panel(ui::frame_list());
+    ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
+    const bool drew = ui::record_panel(cmd, t.image, t.view, headset_panel::kWide, headset_panel::kHigh, t.format, colour_vision, no_window);
+    if (drew) ui_panel_drawn(headset::panel::opening(), colour_vision);
+    signal = headset::panel::drawn(t, replay_value, drew);   // (not drawn whole: cmd may use the image all the same)
+    return true;
 }
 
 bool record_test_capture(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h) {

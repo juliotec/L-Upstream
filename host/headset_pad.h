@@ -5,8 +5,8 @@
    The pad: a standard pad's places, the letters where they are printed on Touch. The right hand's lower button (A) is the pad's
    bottom face button, its upper (B) the right one; the left hand's lower (X) the left one, its upper (Y) the top one. The
    triggers are the pad's triggers (ZL, ZR by default), the grips its shoulders (L, R), the sticks and their clicks the
-   pad's, the left Menu button Start (Plus). A gamepad-like controller (the Steam Frame) has a pad's own: its right X and Y
-   the left and top face buttons, its D-pad the pad's, its bumpers the shoulders, View Back (Minus).
+   pad's, a tap of the left Menu button Start (Plus). A gamepad-like controller (the Steam Frame) has a pad's own: its right
+   X and Y the left and top face buttons, its D-pad the pad's, its bumpers the shoulders, View Back (Minus).
 
    The motion: SDL's pad frame is +X right, +Y out of the face buttons, +Z toward the player; OpenXR's aim pose is +X right,
    +Y up, -Z along the ray. A controller held pointing ahead is a pad held flat pointing ahead, so the axes are the same. The

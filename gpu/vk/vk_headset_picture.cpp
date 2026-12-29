@@ -70,6 +70,7 @@ void picture_setup(VkFormat format, uint32_t max_w, uint32_t max_h) {
     State& s = st();
     s.format = format, s.max_w = max_w, s.max_h = max_h;
 }
+VkFormat picture_format() { return st().format; }
 void picture_wanted(bool yes) { st().wanted.store(yes, std::memory_order_release); }
 
 // doc: docs/dev/reference/headset.md#the-picture

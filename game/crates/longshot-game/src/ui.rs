@@ -314,6 +314,7 @@ pub unsafe extern "C" fn game_ui_present(
         if input.is_null() { (0.0, 0.0, 1.0) } else { crate::menu_input::input(&mut inp, width, height) };
     let settings = host_sys::settings_link::now();
     let compact = settings.is_some_and(|s| s.compact_menu != 0);
+    let panel = inp.has(game_ui::input::flag::PANEL);
     // (the Insert menu's frame while the menu hosts its page: its help from the last tick's asks)
     let open = inp.host.as_ref().is_some_and(|h| h.surface == 1 && unit > 0.0);
     let pointer = p.asked.flags & game_ui::input::out::POINTER != 0;
@@ -361,6 +362,7 @@ pub unsafe extern "C" fn game_ui_present(
                 })
                 .collect(),
             unseen: p.asked.unseen,
+            panel,
         }
     });
     // Place the page and its interactive header slots from this present's frame.

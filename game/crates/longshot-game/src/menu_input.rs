@@ -23,6 +23,7 @@ pub extern "C" fn game_insert_menu_open() -> c_int {
 /// `LS_UI_BEGIN_*` (`gpu/vk/vk_api.h`).
 const BEGIN_FRONT: u32 = 1;
 const BEGIN_OFFSCREEN: u32 = 2;
+const BEGIN_MENU: u32 = 4;
 /// `LS_UI_SHELL_*`.
 const SHELL_MODAL: u32 = 1;
 const SHELL_DEBUG: u32 = 2;
@@ -98,6 +99,7 @@ fn begin(flags: u32) -> Shell {
         list_keys,
         places,
         offscreen: flags & BEGIN_OFFSCREEN != 0,
+        menu_held: flags & BEGIN_MENU != 0,
         now_ns: clock_ns(),
         // (the shortcuts' keybinds: each its key's code and its chord, the controller's own inputs; none without a
         // snapshot but Esc, as the menu's own default)

@@ -27,6 +27,8 @@ why = "the report's link opens the bug report form"
 # (test_fps_overlay_order: the headless shot path ticks the menu and UI and draws the overlays with the window's mode)
 [[rule]]
 file = "gpu/vk/vk_replay.cpp"
-has = ["if ((shot_menu || test_hud_enabled()) && dev.offscreen) renderer_tick();",
-       "record_overlays_image(r.cmd, shot_image, shot_view, kShotW, kShotH,\n                                      fx_output_ran_of(\"system/colour-vision\") ? colour_vision_mode() : 0);"]
+has = ["if ((shot_menu || test_hud_enabled() || headset::on()) && dev.offscreen) renderer_tick();",
+       "record_overlays_image(r.cmd, shot_image, shot_view, kShotW, kShotH, overlay_colour_vision());",
+       "int overlay_colour_vision() { return fx_output_ran_of(\"system/colour-vision\") ? colour_vision_mode() : 0; }",
+       "const int overlay_colours = overlay_colour_vision();\n    record_overlays(f.cmd, index, dev.swap_extent.width, dev.swap_extent.height, overlay_colours);"]
 why = "a headless shot ticks UI and draws its overlays with the window's Colour vision mode"

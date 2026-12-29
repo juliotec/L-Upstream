@@ -16,6 +16,7 @@ docs/dev/reference/fake-headset.md), and it also checks, once in play, that:
   - the game reached the runtime, its session got to FOCUSED and frames were ended, and the runtime refused no call;
   - the controllers were bound and the presses the runtime made (the right controller's A and trigger, the left stick
     up) reached the game as its pad: the run's input recording has them on controller No.1;
+  - the menu opens by the left controller's Menu button held, in place of Insert, with no debug switch set;
   - a dump of each eye, taken after the frames, was written and is right: the screen in it, the room round it black, the
     game's picture on it (not black, not one flat colour), and both eyes the same screen.
 The headset's checks print as a report, a line each: ok, or FAIL with what was expected and what was seen.
@@ -95,8 +96,10 @@ def plan_of(a, fake=None):
     third = headset and getattr(a, "view", "screen") == "third"
     desc = a.desc or "smoke%s: %s, save %s" % (" with the fake headset" + (" in Third person" if third else "") if headset else "",
                                                os.path.basename(runtime), a.save)
-    env = dict(gametests.COMMON_ENV, LONGSHOT_SET=SKIP_TITLE, RX_VK_SHOT_MENU="1")
-    if headset:
+    env = dict(gametests.COMMON_ENV, LONGSHOT_SET=SKIP_TITLE)
+    if not headset:   # (with it on the menu is ticked by itself, as a player's run has it)
+        env.update(RX_VK_SHOT_MENU="1")
+    else:
         env.update(fakeheadset.env_of(fake or os.path.join(fakeheadset.folder(), "<build>")))
         sets = [fakeheadset.HEADSET_ON] + ([fakeheadset.THIRD_PERSON] if third else [])
         env.update(LONGSHOT_SET=runset.joined(SKIP_TITLE, sets), FAKE_XR_LOG=os.path.join(folder, "fake_xr.txt"),
@@ -119,10 +122,10 @@ def bad_lines(log):
         return []
 
 
-def verdict(in_play, play, menu, bad, *, frames, shot):
+def verdict(in_play, play, menu, bad, *, frames, shot, by="Insert"):
     """The run's failures from what it saw: in_play (the wait's reply was ok), play and menu (the status replies after
-    the frames and after Insert, or None), bad (bad_lines), frames and shot (the frame wait's and the screenshot's
-    replies were ok). [] is a PASS"""
+    the frames and after what opens the menu (by), or None), bad (bad_lines), frames and shot (the frame wait's and the
+    screenshot's replies were ok). [] is a PASS"""
     fails = []
     if not in_play:
         fails.append("it did not reach play from the save")
@@ -135,7 +138,7 @@ def verdict(in_play, play, menu, bad, *, frames, shot):
     if in_play and not shot:
         fails.append("the screenshot was not taken")
     if in_play and not overlays.get("menu_open"):
-        fails.append("Insert did not open the menu")
+        fails.append("%s did not open the menu" % by)
     elif in_play and overlays.get("hosted") != "system/menu":
         fails.append("the menu opened without its page (hosted: %s)" % overlays.get("hosted"))
     fails += ["its log: " + line for line in bad]
@@ -176,8 +179,11 @@ def run(plan):
                 fake_input(plan, fakeheadset.DUMP)
                 ask("wait", timeout=30, event="present", frames=30)
             play = ask("status")
-            ask("menu_key", key="insert")
-            ask("wait", timeout=30, event="present", frames=60)
+            if plan["headset"]:   # (as in the headset: a controller's Menu button held)
+                fake_input(plan, fakeheadset.MENU)
+            else:
+                ask("menu_key", key="insert")
+            ask("wait", timeout=30, event="present", frames=180 if plan["headset"] else 60)
             menu = ask("status")
             shot_path = os.path.join(plan["folder"], "menu.png")
             shot = ask("shot", path=shot_path) is not None and os.path.isfile(shot_path)
@@ -194,7 +200,8 @@ def run(plan):
     log = info.get("log")
     if log and os.path.isfile(log):
         shutil.copyfile(log, os.path.join(plan["folder"], "longshot_log.txt"))
-    fails = verdict(in_play, play, menu, bad_lines(log) if log else [], frames=frames, shot=shot)
+    fails = verdict(in_play, play, menu, bad_lines(log) if log else [], frames=frames, shot=shot,
+                    by="the held Menu button" if plan["headset"] else "Insert")
     if plan["headset"] and in_play:   # (the headset's checks, a line each, and where the pictures are)
         failed = 0
         for ok, what, detail in headset_report(plan["folder"], plan.get("third", False)):

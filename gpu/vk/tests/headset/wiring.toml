@@ -22,8 +22,25 @@ has = ["int lsvk_headset_pad(LsVkHeadsetPad* out) {", "void lsvk_headset_rumble(
 why = "the renderer exports them under the names the host looks up, and a controller aims only while its orientation is tracked"
 [[rule]]
 file = "gpu/vk/vk_headset.cpp"
-has = ["controls::make(s.proc, s.instance, s.session);", "controls::frame(s.room, fs.predictedDisplayTime);"]
+has = ["controls::make(s.proc, s.instance, s.session);", "controls::frame(s.room, fs.predictedDisplayTime, panel_up ? &s.panel_place : nullptr);"]
 why = "the controllers' actions are made on the session and read each frame"
+# (the menu's panel: see-through)
+[[rule]]
+file = "gpu/vk/vk_headset.cpp"
+has = ["s.panel_place, headset_panel::kSize, true));", "if (blends) q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;"]
+why = "the runtime blends the panel by its alpha, its colours premultiplied (no UNPREMULTIPLIED flag): the painter's blend leaves them so"
+[[rule]]
+file = "gpu/vk/vk_ui.cpp"
+has = ["if (panel) in.flags |= LS_UI_IN_PANEL;"]
+why = "the menu's frame and page are laid out for the panel only while it is up"
+[[rule]]
+file = "gpu/vk/vk_ui.cpp"
+has = ["const bool typing = (asked.load(std::memory_order_relaxed) & (LS_UI_OUT_TEXT | LS_UI_OUT_LISTENS)) != 0;", "headset::controls::menu_held(typing);"]
+why = "a hold of the right stick's click opens or closes nothing while text is typed or a Keybind listens"
+[[rule]]
+file = "gpu/vk/vk_ui.cpp"
+has = ["if (panel) laser_pointer(in, hosting, false, false);"]
+why = "with no window the laser works the menu on its panel all the same"
 # (the loader: the order headset_rules.h checks, and only with the row on)
 [[rule]]
 file = "gpu/vk/vk_headset.cpp"

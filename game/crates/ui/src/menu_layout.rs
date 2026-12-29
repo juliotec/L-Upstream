@@ -19,6 +19,8 @@ pub struct Screen {
     pub compact: bool,
     /// The controller bar shows.
     pub bar: bool,
+    /// The window is the menu's panel in the headset (`input::flag::PANEL`): the card the whole width, the help under it.
+    pub panel: bool,
 }
 
 /// The Insert menu's one full-width header. Its engine frame and interactive page use
@@ -58,6 +60,10 @@ const TAB_SPAN: f32 = 1290.0;
 
 /// One key prompt and its spacing, in design pixels.
 pub(crate) const TAB_PROMPT: f32 = 72.0;
+
+/// The help card's height on the headset's panel, design px: its label and six lines of its text, which hold the longest
+/// help at the panel's width.
+const PANEL_HELP: f32 = 248.0;
 
 /// The controller bar's height when it shows, pixels (vk_paint.h `prompt_bar_top`).
 #[must_use]
@@ -100,9 +106,13 @@ impl Screen {
         (24.0 * dp(self.unit)).max(self.safe).floor()
     }
 
-    /// The card's width: two fifths of the window, at least 640 design px, at most 60% of it; compact: a quarter.
+    /// The card's width: two fifths of the window, at least 640 design px, at most 60% of it; compact: a quarter; the
+    /// headset's panel: all of it between its edges.
     #[must_use]
     pub fn card_w(&self) -> f32 {
+        if self.panel {
+            return (self.w - 2.0 * self.edge()).max(0.0);
+        }
         if self.compact {
             return (self.w * 0.25).floor();
         }
@@ -111,16 +121,34 @@ impl Screen {
 
     /// The card the page is in, `[left, top, width, height]`: under the banner at the left, to the controller bar or
     /// the screen's bottom; compact: half the screen high, at the bottom left, its bottom margin the left one's, pushed
-    /// up above the controller bar while the bar shows (the frame eases it there and back).
+    /// up above the controller bar while the bar shows (the frame eases it there and back); the headset's panel: the help
+    /// card's room left under it, compact or not.
     #[must_use]
     pub fn card(&self) -> [f32; 4] {
         let w = self.card_w();
-        if self.compact {
+        if self.lifts() {
             let tall = (self.h * 0.5).floor();
             return [self.edge(), self.h - self.bar_now() - self.edge() - tall, w, tall];
         }
         let top = self.banner_h() + (24.0 * dp(self.unit)).floor();
-        [self.edge(), top, w, (self.h - self.bar_now() - self.edge() - top).max(0.0)]
+        let under = if self.panel { self.panel_help_h() + self.gap() } else { 0.0 };
+        [self.edge(), top, w, (self.h - self.bar_now() - self.edge() - under - top).max(0.0)]
+    }
+
+    /// Compact's card is half the screen high and moves up as the bar slides in; the headset's panel keeps the full
+    /// size's places in compact too.
+    fn lifts(&self) -> bool {
+        self.compact && !self.panel
+    }
+
+    /// The room between the card and the help card.
+    fn gap(&self) -> f32 {
+        (16.0 * dp(self.unit)).floor()
+    }
+
+    /// The help card's height on the headset's panel, the same whatever it says: the rows over it stay where they are.
+    fn panel_help_h(&self) -> f32 {
+        (PANEL_HELP * dp(self.unit) * self.density()).min(self.h * 0.4).floor()
     }
 
     /// The hosted page's rect in the card (left, top, right, bottom), the controller bar not shown (the UI makes room
@@ -135,13 +163,16 @@ impl Screen {
     }
 
     /// The help card's room `[left, top, width, height]`: at the card's right, their bottoms level;
-    /// its height is its text's, up to this one, drawn from its bottom.
+    /// its height is its text's, up to this one, drawn from its bottom. On the headset's panel: under the card, as wide
+    /// as it, and all of this room.
     #[must_use]
     pub fn help(&self) -> [f32; 4] {
         let (d, k) = (dp(self.unit), self.density());
         let [x, y, w, h] = self.card();
-        let gap = (16.0 * d).floor();
-        let left = x + w + gap;
+        if self.panel {
+            return [x, y + h + self.gap(), w, self.panel_help_h()];
+        }
+        let left = x + w + self.gap();
         let width = (720.0 * d * k).min(self.w - self.edge() - left).max(0.0);
         let bottom = y + h;
         let tall = (self.h * 0.4).min(bottom - y).max(0.0);
@@ -178,7 +209,7 @@ impl Screen {
         host.banner_dialog = Some([self.edge(), top, pane.action[2], self.h - self.edge()]);
         host.hint_bar = self.hint_bar();
         // In compact the hint bar pushes the whole card up.
-        host.lift = self.compact;
+        host.lift = self.lifts();
         host.density = self.density() * share;
     }
 
@@ -223,9 +254,9 @@ mod tests {
             [(1280.0, 720.0), (1280.0, 800.0), (1920.0, 1080.0), (2560.0, 1080.0), (2560.0, 1440.0), (3440.0, 1440.0)];
         sizes.into_iter().flat_map(|(w, h)| {
             [(0.78, 0.025), (0.9, 0.025), (1.2, 0.05)].into_iter().flat_map(move |(k, safe)| {
-                [(false, false), (false, true), (true, false), (true, true)]
-                    .into_iter()
-                    .map(move |(compact, bar)| Screen { w, h, unit: h / 720.0 * k, safe: h * safe, compact, bar })
+                [(false, false), (false, true), (true, false), (true, true)].into_iter().map(move |(compact, bar)| {
+                    Screen { w, h, unit: h / 720.0 * k, safe: h * safe, compact, bar, panel: false }
+                })
             })
         })
     }
@@ -314,6 +345,35 @@ mod tests {
             assert!(other[0] == x && other[2] == w2 && other[3] == h2, "only its place moves: {m:?}");
             let full = Screen { compact: false, ..m };
             assert!(m.banner_h() < full.banner_h() && m.help()[2] < full.help()[2] + 0.5, "{m:?}");
+        }
+    }
+
+    #[test]
+    fn on_the_headsets_panel_the_rows_are_the_whole_width_and_the_help_is_under_them() {
+        // (the renderer's panel: headset_panel.h kWide x kHigh; every Menu size and safe margin)
+        for m in
+            screens().map(|m| Screen { w: 1440.0, h: 1080.0, unit: 1.5 * (m.unit * 720.0 / m.h), panel: true, ..m })
+        {
+            let at = format!("{m:?}");
+            let [cx, cy, cw, ch] = m.card();
+            let [hx, hy, hw, hh] = m.help();
+            assert_eq!((cx, cx + cw), (m.edge(), m.w - m.edge()), "expected the card from margin to margin: {at}");
+            assert_eq!((hx, hw), (cx, cw), "expected the help card as wide as the rows' card: {at}");
+            let gap = hy - (cy + ch);
+            assert!(gap > 0.0 && gap <= 24.0 * dp(m.unit), "expected the help just under the card, saw {gap} px: {at}");
+            let foot = m.h - m.bar()[3] - m.edge();
+            assert!((hy + hh - foot).abs() < 1.0, "expected the help's bottom at the margin over the bar: {at}");
+            assert!(ch > hh && cy > m.banner_h(), "expected more room for rows than for help: {at}");
+            // (the page the rows are in, the bar's room taken off its bottom as the host does)
+            let p = m.page();
+            assert!(p[0] > cx && p[2] < cx + cw && p[1] >= cy, "expected the page inside its card: {at}");
+            let bottom = p[3] - m.bar()[3];
+            assert!(bottom <= cy + ch && bottom < hy, "expected no row over the help, saw the page to {bottom}: {at}");
+            // (the page's host: moved by nothing as the bar slides in, compact or not)
+            let mut host = crate::core::Host::default();
+            m.place_page(&mut host, 1.0);
+            assert!(!host.lift && host.rect == p, "expected the page to stay as the bar shows: {at}");
+            assert!((host.density - m.density()).abs() < 1e-6, "expected compact's smaller text all the same: {at}");
         }
     }
 

@@ -1,9 +1,9 @@
 //! Whether the Insert menu is open, and every way it opens and closes: its keys (F1, Insert, and Esc where the Menu
-//! shortcut row says), the controller's menu button (Home, a back button or the touchpad), Select with Start, the
-//! hosted page's Back and `@close`, the restart question that holds a close, a mod's permission prompt, a mod's debug
-//! page, the compact key and the test runs' script (`RX_VK_MENU_SCRIPT`). The renderer knows no menu: it asks what the
-//! UI hosts and which keys are the game's ([`Menu::begin`]), hands over the present's input ([`Menu::present`]) and the
-//! UI's answer ([`Menu::presented`]).
+//! shortcut row says), the controller's menu button (Home, a back button or the touchpad), Select with Start, a VR
+//! controller's Menu button or right stick's click held, the hosted page's Back and `@close`, the restart question that
+//! holds a close, a mod's permission prompt, a mod's debug page, the compact key and the test runs' script
+//! (`RX_VK_MENU_SCRIPT`). The renderer knows no menu: it asks what the UI hosts and which keys are the game's
+//! ([`Menu::begin`]), hands over the present's input ([`Menu::present`]) and the UI's answer ([`Menu::presented`]).
 //!
 //! One state behind one `Mutex` ([`with`]): the renderer's presents come one at a time (its present lock), the game's
 //! thread asks to hold or close it and reads whether it is open, the control bridge's reads its status. Nothing under
@@ -346,6 +346,9 @@ pub struct Begin {
     pub places: [u8; 6],
     /// No window: a headless run.
     pub offscreen: bool,
+    /// A VR controller's Menu button or right stick's click was held: the menu opens or closes, whatever window is in
+    /// front.
+    pub menu_held: bool,
     /// A clock, ns.
     pub now_ns: u64,
     /// The Open menu keybind's key (`menu_shortcut`: a virtual-key code, 0 none). F1 always opens it too.
@@ -675,7 +678,9 @@ impl Menu {
         let chord_hit = |mask: u32| pad_free && mask != 0 && pads & mask == mask && begin_was & mask != mask;
         let chord_now = chord_hit(chord);
         self.pad_begin = pads;
-        shell.pad_used = pressed != 0;
+        // (a VR controller's hold, as a chord: a pad Keybind that listens takes the button itself)
+        let menu_held = pad_free && i.menu_held;
+        shell.pad_used = pressed != 0 || i.menu_held;
         let hit = |p: i32| pad_free && pressed >> p & 1 != 0;
         palette |= !self.open && chord_hit(i.palette_pad);
         // (one button: as it is let go alone. Held as it became the shortcut, it waits for its next press)
@@ -683,13 +688,15 @@ impl Menu {
         if self.pad_alone.0 != one {
             self.pad_alone = (one, HeldAlone { held: begin_was & one != 0, alone: false });
         }
-        // (another button pressed meanwhile, the press that made Select with Start or the palette's chord, or a chord
-        //  that took it (pad_taken): a stick turning is no button. A present behind, or the first back in front, drops
-        //  the press: leaving is no let-go, and a press made or held behind is no tap)
+        // (another button pressed meanwhile, the press that made Select with Start or the palette's chord, a chord that
+        //  took it (pad_taken), or a VR controller's hold, which may be this button's: a stick turning is no button. A
+        //  present behind, or the first back in front, drops the press: leaving is no let-go, and a press made or held
+        //  behind is no tap)
         let taken = std::mem::take(&mut self.pad_taken);
-        let other = pressed & !one & binds::chord::INPUTS != 0 || chord_now || palette || taken;
+        let other = pressed & !one & binds::chord::INPUTS != 0 || chord_now || palette || taken || i.menu_held;
         let one_let_go = self.pad_alone.1.tick(pads & one != 0, pad_free && i.front && was_front, other);
-        let mut toggle = f1 || insert || (one == 0 && chord_hit(menu_pad)) || one_let_go || chord_now || palette;
+        let mut toggle =
+            f1 || insert || (one == 0 && chord_hit(menu_pad)) || one_let_go || chord_now || palette || menu_held;
         let (confirm_button, back_button) = confirm_back(i.bound.0, i.bound.1);
         let mut back = self.open && hit(back_button);
 

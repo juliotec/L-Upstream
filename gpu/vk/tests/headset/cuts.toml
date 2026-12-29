@@ -217,9 +217,218 @@ replace = [
   ["close_asked = true;", ""],
 ]
 
+# The Insert menu's panel, its laser and the holds that open it (headset_panel.cpp)
+[headset_panel]
+source = "gpu/vk/headset_panel.h"
+whole = true
+
+[[headset_panel.mutant]]
+name = "the panel hit from behind"
+replace = [["    h.front = from.z > 0;", "    h.front = true;"]]
+
+[[headset_panel.mutant]]
+name = "the laser's height upside down"
+replace = [["    h.v = 0.5f - (from.y", "    h.v = 0.5f + (from.y"]]
+
+[[headset_panel.mutant]]
+name = "the laser's hits past the edge counted"
+replace = [["h.on = h.u >= 0 && h.u <= 1 && h.v >= 0 && h.v <= 1;", "h.on = true;"]]
+
+[[headset_panel.mutant]]
+name = "a pull the menu's from its click alone"
+replace = [["            else if (rested[h] && at[h].on) owned[h] = true;", "            else if (hands[h].trigger >= kPress && at[h].on) owned[h] = true;"]]
+
+[[headset_panel.mutant]]
+name = "a pull the game's again as the menu closes"
+replace = [["        if (!up) return held = false, hit = {}, e;", "        if (!up) return held = owned[0] = owned[1] = false, hit = {}, e;"]]
+
+[[headset_panel.mutant]]
+name = "a pull the game's again from its release's click point"
+replace = [["            if (rests) owned[h] = false;", "            if (hands[h].trigger < kRelease && down[h]) owned[h] = false;"]]
+
+[[headset_panel.mutant]]
+name = "a trigger held as the menu opens a press"
+replace = [["} else if (pressed[hand] && owned[hand] && at[hand].on) {", "} else if (down[hand] && at[hand].on) {"]]
+
+[[headset_panel.mutant]]
+name = "a click at the edge flickers"
+replace = [["hands[h].trigger >= (was ? kRelease : kPress);", "hands[h].trigger >= kPress;"]]
+
+[[headset_panel.mutant]]
+name = "a drag held at the panel's edge"
+replace = [["(hit.on || held || e.released)", "hit.on"]]
+
+[[headset_panel.mutant]]
+name = "the press that brings the laser over a click too"
+replace = [["                hand = other;", "                hand = other, held = e.pressed = pressed[other];"]]
+
+[[headset_panel.mutant]]
+name = "the laser taken in the other hand's drag"
+replace = [["        if (!was_held) {", "        if (true) {"]]
+
+[[headset_panel.mutant]]
+name = "the strip's back to the eyes"
+replace = [["    Vec3 z = plus(to_eye, y, -dot(to_eye, y));", "    Vec3 z = plus({}, plus(to_eye, y, -dot(to_eye, y)), -1);"]]
+
+[[headset_panel.mutant]]
+name = "the panel's frame stretched to the window's larger side"
+replace = [["std::min(w / (float)kWide, h / (float)kHigh)", "std::max(w / (float)kWide, h / (float)kHigh)"]]
+
+[[headset_panel.mutant]]
+name = "the mouse not taken back through the fit"
+replace = [["{ return (p - at) / f.k; }", "{ return p / f.k; }"]]
+
+[[headset_panel.mutant]]
+name = "the stick's rest scrolling"
+replace = [["(std::fabs(y) - kStickDead) / (1 - kStickDead)", "std::fabs(y)"]]
+
+[[headset_panel.mutant]]
+name = "a hand's tremble moving the menu"
+replace = [["constexpr float kWake = 24;", "constexpr float kWake = 2;"]]
+
+[[headset_panel.mutant]]
+name = "the laser awake through the pad's use"
+replace = [["void pad_used() { awake = placed = false; }", "void pad_used() {}"]]
+
+[[headset_panel.mutant]]
+name = "a pull the game's once the controller comes back"
+replace = [["rested[h] = pressed[h] = false, down[h] = true;", "rested[h] = pressed[h] = owned[h] = false, down[h] = true;"]]
+
+[[headset_panel.mutant]]
+name = "a drag held on with the controller not read"
+replace = [["held && hands[hand].there && down[hand]", "held && down[hand]"]]
+
+[[headset_panel.mutant]]
+name = "a resting laser's tremble told"
+replace = [["told && (!awake ||", "told && ("]]
+
+[[headset_panel.mutant]]
+name = "the pointer at 0, 0 with the controllers not read"
+replace = [["        if (!on) return;\n        if (!placed)", "        if (!placed)"]]
+
+[[headset_panel.mutant]]
+name = "a scroll under a trembling pointer"
+replace = [["(scrolls && !trigger && std::hypot(to_x - x, to_y - y) <= kWake)", "false"]]
+
+[[headset_panel.mutant]]
+name = "the mouse never given the pointer"
+replace = [["void mouse_used() { laser = awake = placed = false; }", "void mouse_used() {}"]]
+
+[[headset_panel.mutant]]
+name = "Plus after a long hold too"
+replace = [["start_until = spent ? start_until : now + kTapNs;", "start_until = now + kTapNs;"]]
+
+[[headset_panel.mutant]]
+name = "Plus from the press"
+replace = [["        o.start = chord || now < start_until;", "        o.start = chord || now < start_until || (down && !spent);"]]
+
+[[headset_panel.mutant]]
+name = "the menu toggled each frame of a hold"
+replace = [["if (down && !spent && now - since >= kHoldNs) spent = o.toggle = true;", "if (down && !spent && now - since >= kHoldNs) o.toggle = true;"]]
+
+[[headset_panel.mutant]]
+name = "a press the controller went in kept"
+replace = [["return down = spent = true, chord = false, start_until = 0, o;", "return o;"]]
+
+[[headset_panel.mutant]]
+name = "Select with Start never a chord"
+replace = [["before = others & ~pairs;", "before = others;"]]
+
+[[headset_panel.mutant]]
+name = "a chord that opens the menu too"
+replace = [["(others & ~before)) spent = chord = true;", "(others & ~before)) chord = true;"]]
+
+[[headset_panel.mutant]]
+name = "a button held from before a chord"
+replace = [["(others & ~before)) spent", "others) spent"]]
+
+[[headset_panel.mutant]]
+name = "a new click taken with the hold before it"
+replace = [["taken = menu && !gone;", "taken = menu;"]]
+
+[[headset_panel.mutant]]
+name = "the stick's click never the menu's"
+replace = [["taken = menu && !gone;", "taken = false;"]]
+
+[[headset_panel.mutant]]
+name = "a hold that did nothing takes the click"
+replace = [["taken = menu && !gone;", "taken = !gone;"]]
+
+[[headset_panel.mutant]]
+name = "the stick's let-go read before its hold is told"
+replace = [["again |= gone && down, true;", "again |= gone && down, down;"]]
+
+[[headset_panel.mutant]]
+name = "a new click read as the old one held on"
+replace = [["gone = false, up_until = now + kTapNs;", "gone = false;"]]
+
+[[headset_panel.mutant]]
+name = "a new click over before the hold was told lost"
+replace = [["again |= gone && down, true;", "true;"]]
+
+[[headset_panel.mutant]]
+name = "a new click just after the hold was told lost"
+replace = [["return again |= down, false;", "return false;"]]
+
+[[headset_panel.mutant]]
+name = "the click the game's again while still held"
+replace = [["taken = taken && (down || !there);", "taken = false;"]]
+
+[[headset_panel.mutant]]
+name = "the click never the game's again"
+replace = [["        taken = taken && (down || !there);\n", ""]]
+
+[[headset_panel.mutant]]
+name = "the click the game's as the controller comes back"
+replace = [["(down || !there)", "down"]]
+
+[[headset_panel.mutant]]
+name = "the controller away read as a let-go"
+replace = [["gone |= there && !down", "gone |= !down"]]
+
 [headset_controls]
 source = "gpu/vk/headset_controls.h"
 whole = true
+
+[[headset_controls.mutant]]
+name = "a wand's trackpad press opening the menu"
+replace = [["click && !std::strncmp(click, \"input/thumbstick/\", 17)", "click"]]
+
+[[headset_controls.mutant]]
+name = "the left hand's buttons not beside the stick's click"
+replace = [["for (int h = 0; h < 2; h++) {\n        const LsVkHeadsetHand& x", "for (int h = 1; h < 2; h++) {\n        const LsVkHeadsetHand& x"]]
+
+[[headset_controls.mutant]]
+name = "the right hand's buttons not beside it"
+replace = [["for (int h = 0; h < 2; h++) {\n        const LsVkHeadsetHand& x", "for (int h = 0; h < 1; h++) {\n        const LsVkHeadsetHand& x"]]
+
+[[headset_controls.mutant]]
+name = "the stick's click beside itself"
+replace = [["(down_but_menu(p) & ~(uint32_t)LSVK_HAND_STICK)", "down_but_menu(p)"]]
+
+[[headset_controls.mutant]]
+name = "the triggers not beside it"
+replace = [["(x.trigger >= kPulled ? 1u << 12 : 0u)", "0u"]]
+
+[[headset_controls.mutant]]
+name = "the grips not beside it"
+replace = [["(x.squeeze >= kPulled ? 1u << 13 : 0u)", "0u"]]
+
+[[headset_controls.mutant]]
+name = "Menu not beside it"
+replace = [["(menu ? 1u << 14 : 0u)", "0u"]]
+
+[[headset_controls.mutant]]
+name = "the stick turned no matter"
+replace = [["(x * x + y * y >= kPushed * kPushed ? 1u << 15 : 0u)", "0u"]]
+
+[[headset_controls.mutant]]
+name = "a stick read by its side to side alone"
+replace = [["x * x + y * y >=", "x * x >="]]
+
+[[headset_controls.mutant]]
+name = "a thumb's lean a push"
+replace = [["kPushed = 0.25f", "kPushed = 0.1f"]]
 
 [[headset_controls.mutant]]
 name = "Touch's A and B swapped"
@@ -692,3 +901,158 @@ replace = [["o.buttons = hc::hand_buttons(", "o.buttons = 0 & hc::hand_buttons("
 [[headset_controls_reader.mutant]]
 name = "the Frame's hands not named a gamepad's"
 replace = [["o.active = hc::hand_active(live, bound[h]);", "o.active = hc::hand_active(live, nullptr);"]]
+
+[[headset_controls_reader.mutant]]
+name = "the Menu button's press Plus at once"
+replace = [["(menu.start ? LSVK_HAND_MENU : 0)", "(o.buttons & LSVK_HAND_MENU)"]]
+
+[[headset_controls_reader.mutant]]
+name = "the laser's pull the game's too"
+replace = [["if (laser.owns(h)) pad.hand[h].trigger = 0;", ";"]]
+
+[[headset_controls_reader.mutant]]
+name = "a press in the menu told at every read"
+replace = [["menu_pointer.pressed = menu_pointer.released = false, ", ""]]
+
+[[headset_controls_reader.mutant]]
+name = "a hold in a minimized window opens the menu once the window is back"
+replace = [["!at || now_ns() - at > kHeldLapseNs)", "!at)"]]
+
+[[headset_controls_reader.mutant]]
+name = "the laser forgotten as the session stops"
+replace = [["    laser.lost(), menu_button", "    laser = {}, menu_button"]]
+
+[[headset_controls_reader.mutant]]
+name = "the stick's click held back until its let-go"
+replace = [["(down ? LSVK_HAND_STICK : 0);", "0;"]]
+
+[[headset_controls_reader.mutant]]
+name = "the stick's hold the game's too"
+replace = [["(down ? LSVK_HAND_STICK : 0)", "(down || click ? LSVK_HAND_STICK : 0)"]]
+
+[[headset_controls_reader.mutant]]
+name = "a second hold taken for the first one's new click"
+replace = [["        if (stick_toggle) stick_click.asks();\n", ""]]
+
+[[headset_controls_reader.mutant]]
+name = "what the menu took of the stick's click kept over the session's stop"
+replace = [["stick_button = {}, stick_click = {};", "stick_button = {};"]]
+
+[[headset_controls_reader.mutant]]
+name = "the stick's hold not asked for"
+replace = [["if (toggle || stick_toggle) menu_toggle_ns", "if (toggle) menu_toggle_ns"]]
+
+[[headset_controls_reader.mutant]]
+name = "a button held from before the stick's click no matter"
+replace = [["hc::beside_stick_click(pad), ~0u)", "hc::beside_stick_click(pad))"]]
+
+[[headset_controls_reader.mutant]]
+name = "whatever is down beside the stick's click no matter"
+replace = [["hc::beside_stick_click(pad), ~0u)", "0)"]]
+
+[[headset_controls_reader.mutant]]
+name = "the stick's let-go told before its hold"
+replace = [["click, now, waiting);", "click, now, false);"]]
+
+[[headset_controls_reader.mutant]]
+name = "the stick's hold heard while text is typed"
+replace = [["!(typing && menu_toggle_stick)", "true"]]
+
+[[headset_controls_reader.mutant]]
+name = "the Menu button's hold not heard while text is typed"
+replace = [["(typing && menu_toggle_stick)", "typing"]]
+
+[[headset_controls_reader.mutant]]
+name = "the stick's click let go for the game where its hold does nothing"
+replace = [["stick_click.told(held);", "stick_click.told(true);"]]
+
+[[headset_controls_reader.mutant]]
+name = "a stick held over the session's stop a hold"
+replace = [["menu_button[1] = stick_button = {}", "menu_button[1] = {}"]]
+
+[[headset_controls_reader.mutant]]
+name = "a Menu button held over the session's stop a hold"
+replace = [["menu_button[0] = menu_button[1] = stick_button = {}", "stick_button = {}"]]
+
+[[headset_controls_reader.mutant]]
+name = "View no pair of Menu's"
+replace = [["now, others, LSVK_HAND_VIEW << 16 | LSVK_HAND_VIEW", "now"]]
+
+[[headset_controls_reader.mutant]]
+name = "a pull during the Menu button's press no chord"
+replace = [["const uint32_t others = hc::down_but_menu(pad);", "const uint32_t others = hc::down_but_menu(pad) & ~0x30003000u;"]]
+
+# (the menu's pointer, the laser's or the mouse's: headset_laser_pointer.cpp)
+[headset_laser_pointer]
+source = "gpu/vk/vk_ui.cpp"
+parts = [{ block = "static void laser_gone(LsUiInput& in) {" }, { block = "static void laser_pointer(LsUiInput& in, bool hosting, bool mouse_used, bool mouse_held) {" }]
+
+[[headset_laser_pointer.mutant]]
+name = "the laser's press a Keybind's key"
+replace = [["const bool key = (last & LS_UI_OUT_LISTENS) && !(last & LS_UI_OUT_LISTENS_PAD);", "const bool key = false;"]]
+
+[[headset_laser_pointer.mutant]]
+name = "no laser while a controller's button is listened for"
+replace = [[" && !(last & LS_UI_OUT_LISTENS_PAD);", ";"]]
+
+[[headset_laser_pointer.mutant]]
+name = "the laser's press leaving a Keybind listening"
+replace = [["    if (key && laser.pressed) in.nav |= LS_UI_NAV_BACK;\n", ""]]
+
+[[headset_laser_pointer.mutant]]
+name = "a drag the menu closed in never let go"
+replace = [["in.released = LS_UI_BUTTON_LEFT, in.wheel[1] = 0;", "in.wheel[1] = 0;"]]
+
+[[headset_laser_pointer.mutant]]
+name = "a drag let go at the mouse"
+replace = [["    in.pointer[0] = pointer_turn.x, in.pointer[1] = pointer_turn.y;\n}", "}"]]
+
+[[headset_laser_pointer.mutant]]
+name = "a drag let go at every present after"
+replace = [["if (!std::exchange(laser_down, false)) return;", ""]]
+
+[[headset_laser_pointer.mutant]]
+name = "the mouse taking the laser's drag"
+replace = [["if (mouse_used && !laser_down)", "if (mouse_used)"]]
+
+[[headset_laser_pointer.mutant]]
+name = "the laser taking the mouse's drag"
+replace = [["if (!mouse_held || laser_down) pointer_turn.step", "pointer_turn.step"]]
+
+[[headset_laser_pointer.mutant]]
+name = "the mouse's turn kept at the menu's next opening"
+replace = [[", pointer_turn.menu_opened();", ";"]]
+
+# (the menu panel's pictures between the two threads: headset_panel_picture.cpp)
+[headset_panel_picture]
+source = "gpu/vk/vk_headset_panel.cpp"
+parts = [
+  { between = ["constexpr int kSlots = 4;", "/// The timeline the pictures are done on."] },
+  { block = "bool open(bool menu) {" },
+  { block = "bool target(Target& out) {" },
+  { block = "VkSemaphoreSubmitInfo drawn(const Target& t, uint64_t replay_value, bool whole) {" },
+  { block = "void running(bool yes) {" },
+  { block = "uint64_t opening() {" },
+  { block = "bool picture_take(uint64_t opening, uint64_t after, Picture& out) {" },
+  { block = "void picture_give() {" },
+]
+
+[[headset_panel_picture.mutant]]
+name = "another opening's picture shown"
+replace = [[" || s.opened[k] != opening) return false;", ") return false;"]]
+
+[[headset_panel_picture.mutant]]
+name = "a picture not drawn whole shown"
+replace = [["whole ? s.opening.load(std::memory_order_relaxed) : 0;", "s.opening.load(std::memory_order_relaxed);"]]
+
+[[headset_panel_picture.mutant]]
+name = "the picture being read drawn into"
+replace = [["    s.reading = k;\n", ""]]
+
+[[headset_panel_picture.mutant]]
+name = "the same picture given again"
+replace = [["s.values[k] <= after || ", ""]]
+
+[[headset_panel_picture.mutant]]
+name = "the menu's next opening no other"
+replace = [["up ? ++s.openings : 0", "up ? 1 : 0"]]

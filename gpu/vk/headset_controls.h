@@ -153,6 +153,36 @@ inline uint32_t hand_active(bool live, const Profile* bound) {
     return !live ? 0 : LSVK_ACTIVE_CONTROLLER | (bound && bound->gamepad ? LSVK_ACTIVE_GAMEPAD : 0);
 }
 
+/// Whether a hold of the right hand's stick click opens the Insert menu (headset_panel.h MenuButton): on a stick that
+/// clicks, not a wand's trackpad, whose press moves too
+inline bool stick_opens_menu(const Profile* bound) {
+    const char* click = bound ? bound->hand[1][kStickClick] : nullptr;
+    return click && !std::strncmp(click, "input/thumbstick/", 17);
+}
+
+/// What is down on both hands, a bit each: the buttons but Menu as they are read (the right hand's from bit 0, the left's from
+/// 16), and the triggers and grips pulled, which are a pad's buttons too (from bit 12: a hand's own bits end below)
+inline constexpr float kPulled = 0.5f;
+inline uint32_t down_but_menu(const LsVkHeadsetPad& p) {
+    uint32_t down = 0;
+    for (int h = 0; h < 2; h++) {
+        const LsVkHeadsetHand& x = p.hand[h];
+        const uint32_t pulls = (x.trigger >= kPulled ? 1u << 12 : 0u) | (x.squeeze >= kPulled ? 1u << 13 : 0u);
+        down |= ((x.buttons & ~(uint32_t)LSVK_HAND_MENU) | pulls) << (h ? 0 : 16);
+    }
+    return down;
+}
+static_assert(LSVK_HAND_VIEW < 1 << 12);
+
+/// What makes a press of the right stick's click no hold for the menu, a bit each: anything else down on either hand (Menu too),
+/// the stick itself out of its middle, as far as turns the camera
+inline constexpr float kPushed = 0.25f;
+inline uint32_t beside_stick_click(const LsVkHeadsetPad& p) {
+    const float x = p.hand[1].stick[0], y = p.hand[1].stick[1];
+    const bool menu = ((p.hand[0].buttons | p.hand[1].buttons) & LSVK_HAND_MENU) != 0;
+    return (down_but_menu(p) & ~(uint32_t)LSVK_HAND_STICK) | (menu ? 1u << 14 : 0u) | (x * x + y * y >= kPushed * kPushed ? 1u << 15 : 0u);
+}
+
 /// OpenXR's XrSpaceLocationFlags for the orientation (XR_SPACE_LOCATION_ORIENTATION_VALID_BIT and _TRACKED_BIT:
 /// vk_headset_controls.cpp checks they are OpenXR's)
 inline constexpr uint64_t kOrientationValid = 0x1, kOrientationTracked = 0x4;

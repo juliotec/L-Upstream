@@ -77,6 +77,7 @@ template <class F, class... A> auto held(const char*, F call, A... args) { const
 #define HELD(call, ...) held(#call, call, __VA_ARGS__)
 bool ok(VkResult r, const char*) { return r == VK_SUCCESS || (st().over = true, false); }
 void picture_wanted(bool) {}
+namespace panel { void running(bool) {} }
 using HANDLE = void*;
 HANDLE GetCurrentThread() { return nullptr; }
 void SetThreadDescription(HANDLE, const wchar_t*) {}

@@ -250,6 +250,12 @@ void record(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h, int col
 /// shots' RGBA: vk_replay.cpp RX_VK_SHOT_MENU)
 void record_to(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h, int colour_vision = 0);
 bool record_capture(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h, int colour_vision);
+/// The frame's drawing into an image of its own (the headset's menu panel): w x h, of format (8-bit UNORM, its values
+/// sRGB-encoded), what nothing covers see-through, premultiplied by its alpha, left in TRANSFER_SRC_OPTIMAL. Once a
+/// present, after record in a window, or without it where the present has no window's image (no_window: cmd is of that
+/// present's slot all the same). false: not all of it could be drawn
+bool record_panel(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h, VkFormat format, int colour_vision,
+                  bool no_window);
 /// A present with nothing drawn: what record let go is destroyed once the GPU is done with it, all the same
 void idle();
 

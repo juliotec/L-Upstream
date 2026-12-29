@@ -2325,7 +2325,8 @@ fn banner_extra_titles_stay_between_the_original_prompts() {
         let mut u = Ui::new();
         u.commit(json!([["create", 1, "Box", null], ["create", 2, "Tabs", {"titles": titles}],
             ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
-        let m = crate::menu_layout::Screen { w: 3440.0, h: 1440.0, unit: 1.8, safe: 36.0, compact, bar: false };
+        let m =
+            crate::menu_layout::Screen { w: 3440.0, h: 1440.0, unit: 1.8, safe: 36.0, compact, ..Default::default() };
         let mut input = menu_input(compact, 0);
         m.place_page(input.host.as_mut().unwrap(), 1.0);
         let bounds = |u: &mut Ui| {
@@ -4960,7 +4961,7 @@ fn a_reveal_keeps_the_next_row_in_view_too() {
 
 /// The Insert menu's host on a 1920 x 1080 target, full size or compact (`menu_layout`).
 fn menu_of(compact: bool) -> Host {
-    let m = crate::menu_layout::Screen { w: 1920.0, h: 1080.0, unit: 1.35, safe: 27.0, compact, bar: false };
+    let m = crate::menu_layout::Screen { w: 1920.0, h: 1080.0, unit: 1.35, safe: 27.0, compact, ..Default::default() };
     let mut host = Host { mod_id: "test".into(), surface: 1, ..Host::default() };
     m.place_page(&mut host, 1.0);
     host

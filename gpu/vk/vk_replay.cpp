@@ -6902,6 +6902,8 @@ struct Frame {
     VkSemaphore retired_acquire = VK_NULL_HANDLE;
 };
 Frame frames[kPresentSlotsMax];   // (present_image uses present_slots_for of them)
+/// The overlays' own correction: the Colour vision mod's mode while its output effect corrects the picture under them
+int overlay_colour_vision() { return fx_output_ran_of("system/colour-vision") ? colour_vision_mode() : 0; }
 uint32_t frame_index = 0;
 int64_t presents = 0;
 
@@ -8705,7 +8707,8 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
             // this ticks both at each present (renderer_tick, ui_tick first) and draws into the shots what a window's present
             // draws over the game (record_overlays_image: the mods' HUDs, windows and world labels, then the menu and its page))
             static const bool shot_menu = env_on("RX_VK_SHOT_MENU");
-            if ((shot_menu || test_hud_enabled()) && dev.offscreen) renderer_tick();
+            // (and with the headset on, whose controllers open the menu on its panel there, window or none)
+            if ((shot_menu || test_hud_enabled() || headset::on()) && dev.offscreen) renderer_tick();
             // (RX_VK_SHOT_MADE=1: the frame interpolation made before it too, written beside it as vk_N_made.png)
             static const bool shot_made = env_on("RX_VK_SHOT_MADE");
             uint32_t mw = 0, mh = 0;
@@ -8736,8 +8739,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
                 if (fx_img) full_barrier(r.cmd), blit_crop(r.cmd, fx_img, kShotW, kShotH, nullptr, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);
                 else blit_crop(r.cmd, src, sw, sh, crop, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);
                 if (shot_menu && dev.offscreen)   // (headless: the window's overlays over the shot, as present_image's record_overlays)
-                    record_overlays_image(r.cmd, shot_image, shot_view, kShotW, kShotH,
-                                      fx_output_ran_of("system/colour-vision") ? colour_vision_mode() : 0);
+                    record_overlays_image(r.cmd, shot_image, shot_view, kShotW, kShotH, overlay_colour_vision());
                 image_barrier(r.cmd, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
                 const VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {kShotW, kShotH, 1}};
                 vkCmdCopyImageToBuffer(r.cmd, shot_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shot_bufs[presents & 1], 1, &c);
@@ -8764,6 +8766,8 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         }
         // The headset takes the live game image too, after the clean copies and before window effects.
         if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop, head}, value);
+        if (VkSemaphoreSubmitInfo panel; dev.offscreen)   // (headless, the replay's own timeline says when it is done)
+            record_headset_panel(r.cmd, overlay_colour_vision(), value, panel);
         memory_end_submission(r.cmd, r.part);
         full_barrier(r.cmd);
         submit_recording(r);   // (nothing is stopped at a present: drain)
@@ -9925,6 +9929,36 @@ void present_image(VkImage src, uint32_t sw, uint32_t sh, const int crop[4], VkI
 }
 
 namespace {
+/// The menu's panel in the headset, at a present that ends with no image of the window's (hidden: another workspace, its screen
+/// asleep): drawn all the same, in that present's own slot, whose last copy is done
+void panel_alone(Frame& f) {
+    const int colours = overlay_colour_vision();
+    if (!headset_panel_due(colours)) return;
+    const VkCommandBuffer cmd = f.cmd;
+    ui::popouts_fence_done(f.done);
+    if (vkResetFences(dev.device, 1, &f.done) == VK_ERROR_DEVICE_LOST) device_lost();
+    if (vkResetCommandPool(dev.device, f.pool, 0) == VK_ERROR_DEVICE_LOST) device_lost();
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (vkBeginCommandBuffer(cmd, &bi) == VK_ERROR_DEVICE_LOST) device_lost();
+    full_barrier(cmd);
+    VkSemaphoreSubmitInfo signal{};
+    const bool drawn = record_headset_panel(cmd, colours, 0, signal, true);
+    if (vkEndCommandBuffer(cmd) == VK_ERROR_DEVICE_LOST) device_lost();
+    VkCommandBufferSubmitInfo cb{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+    cb.commandBuffer = cmd;
+    VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    si.commandBufferInfoCount = 1, si.pCommandBufferInfos = &cb;
+    si.signalSemaphoreInfoCount = drawn ? 1 : 0, si.pSignalSemaphoreInfos = &signal;
+    std::unique_lock qk(dev.present_mu);
+    queue_flush_locked();
+    const VkResult res = frame_tail_submit(si, f.done, frame_tail_open, !frame_tail_open);   // (in order: the timeline only goes up)
+    if (res == VK_ERROR_DEVICE_LOST) device_lost();
+    frame_tail_open = false;
+    // (as the window's copy, never dropped: what it uploads counts as made, and the slot's next present waits for its fence)
+    if (res != VK_SUCCESS) replay_fatal("the graphics driver refused to draw the menu's panel in the headset");
+}
+
 void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int crop[4], VkImageView view,
                               bool source_srgb, bool allow_scale, OutputTrialSource trial, VkFormat framegen_format) {
 #ifdef TRACY_ENABLE
@@ -10084,6 +10118,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
         if (image_count) image_waits_note(fps_clock() - image_t0);   // (the 100 ms waited, though no frame is shown)
         if (!unseen) logf("vk: the window is not shown (no image back in 100 ms): frames are not shown until it is");
         unseen = true;
+        panel_alone(f);
         return;
     }
     if (unseen && (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR)) {
@@ -10123,6 +10158,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
                 if (told) said++, logf("vk: the window's image was not given back in 250 ms (the window hidden?): frames are not "
                                        "shown until it is");
             }
+            panel_alone(f);
             held_image = {true, index, dev.swapchain_generation, false};
             if (held_remake_due(now - held_since, remakes)) {   // (#1482: never given back; a new swapchain, as F11 makes)
                 if (said_remakes < 16)
@@ -10264,8 +10300,10 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     // (longshot) The painter's overlays, over all of it: their own palette corrected for the Colour vision mod's mode (its
     // setting, colour_vision_mode) while its output effect corrects the picture under them
     ui::popouts_fence(f.done);
-    record_overlays(f.cmd, index, dev.swap_extent.width, dev.swap_extent.height,
-                fx_output_ran_of("system/colour-vision") ? colour_vision_mode() : 0);
+    const int overlay_colours = overlay_colour_vision();
+    record_overlays(f.cmd, index, dev.swap_extent.width, dev.swap_extent.height, overlay_colours);
+    VkSemaphoreSubmitInfo panel_signal{};   // (the menu's panel in the headset, when it was drawn: done with this copy)
+    const bool panel_drawn = record_headset_panel(f.cmd, overlay_colours, 0, panel_signal);
     image_barrier(f.cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     probe_copy_stamp(f.cmd, index, present_defer_into != nullptr);   // (RX_VK_PRESENT_PROBE: when the copy is done)
     // Allocate the trial backing before submitting this copy, so allocation cannot hold up its presenter hand-off.
@@ -10288,6 +10326,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
     signal.semaphore = dev.swap_rendered[index];
     signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    const VkSemaphoreSubmitInfo signals[] = {signal, panel_signal};
     VkCommandBufferSubmitInfo cb{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
     cb.commandBuffer = f.cmd;
     VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
@@ -10295,8 +10334,8 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     si.pCommandBufferInfos = &cb;
     si.waitSemaphoreInfoCount = acquire_wait_count;
     si.pWaitSemaphoreInfos = acquire_waits;
-    si.signalSemaphoreInfoCount = 1;
-    si.pSignalSemaphoreInfos = &signal;
+    si.signalSemaphoreInfoCount = panel_drawn ? 2 : 1;
+    si.pSignalSemaphoreInfos = signals;
     std::unique_lock qk(dev.present_mu);
     if (!pend.cbs.empty()) flush_reason = FR_PRESENT;
     queue_flush_locked();

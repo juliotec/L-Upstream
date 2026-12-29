@@ -154,6 +154,20 @@ void present(VkCommandBuffer c, const Source& src, uint64_t read) {
     commands += "headset ";
 }
 }
+bool headless;   // (no window: the game's present draws the menu's panel in the headset itself)
+int overlay_colour_vision() { return 3; }
+bool record_headset_panel(VkCommandBuffer c, int colours, uint64_t at, VkSemaphoreSubmitInfo&) {
+    CHECK((c == cmd && colours == 3 && at == value));
+    commands += "panel ";
+    return true;
+}
+bool test_hud;
+bool test_hud_enabled() { return test_hud; }
+void renderer_tick() { commands += "tick "; }
+void tick(bool shot_menu) {
+    struct { bool offscreen; } dev{headless};
+#include "cut/headless_tick.inc"
+}
 bool framegen_overlay;
 void reflex_game_submitted() {}
 void framegen_queue(uint64_t read, uint64_t display) {
@@ -164,7 +178,7 @@ void framegen_queue(uint64_t read, uint64_t display) {
 void present(bool interpolated = false, const int* crop = nullptr) {
     Texture* tex = &target;
     const int t = 0;
-    struct { bool offscreen = false; } dev;
+    struct { bool offscreen; } dev{headless};
     const int headless_fx = 0, src = 1, full[4] = {};
     const headset::Stamp head{};   // (the picture's pose: do_present takes it with the present)
     if (!crop) crop = full;
@@ -326,6 +340,37 @@ TEST_CASE("a missing marker leaves the live body to the presenter without insert
             CHECK(framegen_overlay == interpolated);
         }
     }
+}
+TEST_CASE("the game's present draws the menu's panel with no window, once, after the headset has its picture") {
+    capture = false;
+    available = upload = headset::enabled = true;
+    for (bool window : {false, true}) {
+        headless = !window;
+        commands.clear();
+        insert(true);
+        present();
+        CHECK(commands == body + (window ? "headset grade" : "headset panel grade"));
+    }
+    headset::enabled = false;
+}
+TEST_CASE("with no window the UI is ticked for the headset, and for each debug switch, else not") {
+    for (int on = 0; on < 8; on++) {
+        const bool shot_menu = on & 1;
+        test_hud = on & 2, headset::enabled = on & 4;
+        CAPTURE(shot_menu);
+        CAPTURE(test_hud);
+        CAPTURE(headset::enabled);
+        headless = true;
+        commands.clear();
+        tick(shot_menu);
+        if (on) CHECK(commands == "tick ");
+        else CHECK(commands.empty());
+        headless = false;
+        commands.clear();
+        tick(shot_menu);
+        CHECK_MESSAGE(commands.empty(), "a window: expected its own present to tick it");
+    }
+    test_hud = headset::enabled = false;
 }
 TEST_CASE("clean captures restore the published surface before output grading") {
     available = upload = true;

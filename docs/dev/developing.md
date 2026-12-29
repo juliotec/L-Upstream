@@ -138,7 +138,8 @@ one, or used without `--headset`.
 
 A change to the headset's code (`gpu/vk/vk_headset*`, `host/headset_pad.c`) also runs `dev.py smoke --headset` (Linux):
 the same run with the VR Headset row on and [the fake headset](reference/fake-headset.md), an OpenXR runtime with no
-headset, which also checks the session, its frames, the controllers' presses as the game's pad and a dump of each eye.
+headset, which also checks the session, its frames, the controllers' presses as the game's pad and a dump of each eye, and
+opens the menu by a controller's held Menu button.
 `--fake NAME=VALUE` asks that runtime for one of its own switches by the name it gives them, repeated as needed:
 `--fake FOV_FIXED=1` is the run of a headset whose FOV cannot change.
 

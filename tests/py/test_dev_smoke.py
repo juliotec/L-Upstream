@@ -28,6 +28,8 @@ class Verdict(unittest.TestCase):
     def test_menu(self):
         closed, no_page = {"overlays": {"menu_open": False}}, {"overlays": {"menu_open": True, "hosted": None}}
         self.assertIn("did not open the menu", smoke.verdict(True, PLAY, closed, [], frames=True, shot=True)[0])
+        self.assertEqual(smoke.verdict(True, PLAY, closed, [], frames=True, shot=True, by="the held Menu button"),
+                         ["the held Menu button did not open the menu"])
         self.assertIn("without its page", smoke.verdict(True, PLAY, no_page, [], frames=True, shot=True)[0])
         self.assertIn("did not open the menu", smoke.verdict(True, PLAY, None, [], frames=True, shot=True)[0])
 
@@ -59,6 +61,7 @@ class Plan(unittest.TestCase):
         self.assertEqual(p["runtime"], os.path.abspath("/x/rt-mine"))
         self.assertTrue(p["headless"])
         self.assertEqual(p["env"]["LONGSHOT_SET"], smoke.SKIP_TITLE)
+        self.assertEqual(p["env"]["RX_VK_SHOT_MENU"], "1")
         self.assertIn("rt-mine", p["desc"])
         self.assertIn(os.path.join("runs", "smoke"), p["folder"])
 
@@ -100,6 +103,7 @@ class FakeSwitches(unittest.TestCase):
         self.assertTrue(p["env"]["FAKE_XR_LOG"].endswith("fake_xr.txt"))
         self.assertEqual(p["env"]["FAKE_XR_DUMP"], os.path.dirname(p["env"]["FAKE_XR_LOG"]))
         self.assertNotIn("FAKE_XR_PRESS", p["env"])
+        self.assertNotIn("RX_VK_SHOT_MENU", p["env"])   # (the menu opens in the headset with no debug switch)
         self.assertIn("FOV_FIXED=1", p["desc"])   # (a comparison's runs tell apart in the queue)
 
     def test_the_switches_show_in_the_generated_name_only(self):

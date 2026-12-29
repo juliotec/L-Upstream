@@ -12,6 +12,7 @@ namespace lsvk::headset {
 
 /// The copies' format, and the most pixels one has: before on()
 void picture_setup(VkFormat format, uint32_t max_w, uint32_t max_h);
+VkFormat picture_format();
 /// The session runs, or not: pictures are copied only while it does
 void picture_wanted(bool yes);
 

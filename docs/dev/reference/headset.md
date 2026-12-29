@@ -79,7 +79,7 @@ Output resolution list shows each size's picture at that shape, and the renderer
 game's own output too. The widescreen system mod's hidden HUD area (`hud_area_width`, `hud_area_height`) keeps the HUD's
 sides and corners in the middle of the picture instead of out at its edges ([its README](../../../game/mods/widescreen/README.md)).
 
-What is drawn at the window is not in it: the Insert menu, mod overlays, the Window scaling filter and the mods'
+What is drawn at the window is not in it: mod overlays, the Insert menu ([a panel of its own](#the-menus-panel)), the Window scaling filter and the mods'
 output effects (Colour vision, the CRT filter: they run in the window's scaling pass, at its size; one warn line says so). With
 the headset on there is no HDR surface (`hdr_sdr_headset`), no frame generation, and V-Sync Auto is Off.
 
@@ -219,7 +219,7 @@ thread reads them at each frame it runs and keeps a copy; with no frame for 200 
 | Triggers | triggers | ZL, ZR |
 | Grips | shoulders | L, R |
 | Sticks, their clicks | sticks, their clicks | the sticks |
-| Left Menu | Start | Plus |
+| Left Menu, a tap ([held](#the-menus-panel), it is Longshot's menu, as the right stick's click is) | Start | Plus |
 
 The Steam Frame (`XR_VALVE_frame_controller_interaction`) has a gamepad's buttons, each where a pad has them. Without that
 extension, SteamVR offers the Frame as Touch and lays Touch's bindings over it. Its letters are an Xbox pad's, so with no
@@ -234,14 +234,16 @@ offers its profile: on another runtime the frames read nothing more than before.
 | Bumpers | shoulders | L, R |
 | Triggers | triggers | ZL, ZR |
 | Sticks, their clicks | sticks, their clicks | the sticks |
-| Right Menu, left View | Start, Back | Plus, Minus |
+| Right Menu (a tap, as above), left View | Start, Back | Plus, Minus |
 | Grips | (unbound: a hand holding the controller presses them) | |
 
 The sticks take the Controls page's Stick dead zone, Stick range and Invert camera as a pad's do. Touch-style
 controllers give no Back (Minus) and no D-pad, so not the Insert menu's Back and Start pair either: the Bindings page puts
-the game's Minus or D-pad on one of their buttons, and the menu opens from the keyboard. The Steam Frame's give both,
-but the pair opens the menu only with the game's window in front: the menu reads no pad behind another window, and in
-the headset another window is usually in front. While they are there the pads count with the
+the game's Minus or D-pad on one of their buttons, and the menu opens from a held Menu button or right stick click
+([the menu's panel](#the-menus-panel)). The Steam Frame's give both, but the pair opens the menu only with the game's
+window in front, as a chord of the player's own on Open menu does: the menu reads no pad behind another window, and in
+the headset another window is usually in front.
+While they are there the pads count with the
 game's window behind another one (unless `HOS_INPUT_BACKGROUND` says otherwise): the player is in the headset. The
 ocarina's note rows then play from the pads there too, the keyboard's not (`oc_pad_word`). The right trigger's pull is a
 pad's R2 for the Hookshot's Squeeze to fire and Let go to cancel (`hos_headset_hookshot`), the deeper of it and the
@@ -287,13 +289,74 @@ Hookshot's read of the trigger pull, once a frame; and in SDL's pad poll, every 
 controls on, the Aim hand's. Each vibration value the game sends also keeps its side's strongest motor in a float, stored
 atomically (`hos_headset_rumble_side`), headset or not.
 
+## The menu's panel
+
+While Longshot's menu is open it also stands in the room, in both Views, on a panel: 1.2 m wide, 4:3, level and upright,
+1.2 m from the head toward where it looked as the menu opened. It stays there until the menu closes; a recenter, and
+putting the headset back on, place it again. The rules and the numbers are `gpu/vk/headset_panel.h`'s, checked without a
+game by `gpu/vk/tests/headset/headset_panel.cpp`; its pictures are `gpu/vk/vk_headset_panel.cpp`'s.
+
+- **One layout.** While the panel is up the UI is laid out once a present at the panel's own 1440 x 1080, not the
+  window's size. The panel shows that frame one to one, and the window the same frame scaled to fit, in its middle, with
+  the mouse mapped back (`vk_ui.cpp` `for_panel`, `draw_fitted`). The panel leaves out what stands in the game's picture
+  (World roots, the layer under its HUD) and the popped-out windows. So the panel is as sharp with a small window as
+  with a large one, and nothing is laid out or drawn twice a present for two shapes. With the menu closed or no session
+  running the UI is the window's, as without a headset.
+- **The rows are the panel's whole width**, between the menu's usual margins, and the help card is under them, as wide:
+  248 design px high whatever it says, so the rows stay where they are and nothing covers them. It is the menu's own
+  layout (`game_ui::menu_layout`, `Screen::panel`, from `LS_UI_IN_PANEL`): the page, its scroll bar, tabs, questions
+  and the laser's places all follow. Compact has its smaller text there, in the same places.
+- **The world shows through a little.** The menu's frame draws a ground under itself in the theme's `$backdrop`
+  (`menu_frame.rs` `PANEL_GROUND`), and its cards, banner and controller bar in `$cardCompact` over it; text, icons and
+  what a page fills itself stay as they are. The picture is cleared to nothing, so it is premultiplied by its alpha, as
+  the quad's blend takes it. A runtime blends in linear light and the window does not, so the same amount looks stronger in
+  the headset than in the window, which has the same ground and cards over the game.
+- **Its picture** is drawn by the UI's painter on the thread that presents (`record_headset_panel`, `ui::record_panel`),
+  only when the UI changed, into one of up to four images, each made when first needed. With a window it goes in the
+  present's command buffer, whose submit also signals a timeline of the panel's own; a present that ends with no image
+  of a hidden window's submits it alone (`panel_alone`). Headless it goes in the replay's, under the replay's timeline:
+  with the headset on the UI is ticked there at each present, no switch set.
+  The headset's thread takes the newest one the GPU has finished, copies it into the panel's swapchain and gives the
+  image back once its copy is done. No image free: that present draws none, and the next one does.
+- **The laser** comes from the controller whose trigger was pulled last (the right one at first; the other when that one
+  is not tracked). It ends at the panel, with a dot there, and is not drawn when it points past it. On the panel it is
+  the menu's mouse (`LsVkPointer`): it hovers, its trigger clicks and drags, and the right stick scrolls. The mouse
+  takes over again when it moves or is pressed, and the laser when it moves, pulls or scrolls, but never in the other's
+  drag. After the pad or the keys it rests where it was until it moves 24 pixels (`Turn`). A Keybind that listens for a
+  key takes no laser press as its key: the press stops it.
+- **A pull begun on the panel is the menu's** until the trigger is let go, even past the menu's close or the headset
+  taken off meanwhile, and is taken out of the pad the host is given (`Laser::owns`): neither ZR nor the Hookshot's
+  assist sees it. A trigger held as the menu opens clicks nothing until it was let go. One pulled off the panel stays
+  the pad's, so the Bindings page can still take a trigger; the host keeps the pad from the game while the menu is open,
+  as any pad.
+- **The Menu button** (left; the Steam Frame's right one, the Index's left trackpad press) opens and closes the menu
+  when held half a second, whatever window is in front. Let go sooner it is Start, the game's Plus, pressed for 100 ms
+  from the let-go: a tap's Plus comes as the button is let go, and a hold never sends one (`MenuButton`). With View
+  held, or another button, a trigger or a grip pressed during it, it is Start at once and as long as it is held, so the
+  Steam Frame's View and Menu pair and a shortcut that starts with Start work as on a pad, and no hold is counted. The
+  hold reaches the game side as `LS_UI_BEGIN_MENU` (`api` `services/menu_input.rs`). No other pad's Start goes through
+  this. A minimized window has no presents, so nothing opens the menu then, nor when it is back.
+- **The right stick's click**, held half a second by itself, does the same, for a runtime that keeps the Menu button
+  (SteamVR lists Touch's as its own System button). Its press is the game's at once, as on a pad (a click of it puts the
+  game's camera back), so no click is late; once the hold is told it is let go for the game, until it really is.
+  Let go and pressed again before a late present told it, the new press is the game's own, 100 ms after the first one's
+  let-go (`HeldClick`).
+  No hold is counted for a press with anything beside it, from before it or during it (`beside_stick_click`): another
+  button of either hand, a trigger or a grip pulled, the stick itself 0.25 out of its middle. So both sticks' clicks stay
+  the Progress window's, a chord with it the player's, and turning the camera with a firm thumb opens nothing. While a
+  text field has the keys or a Keybind listens the hold does nothing, and the click stays the game's. Only a stick that
+  clicks counts (`stick_opens_menu`): not the Vive wands' trackpad, nor a controller the tables do not have. What the
+  player bound to it still acts on the press and is let go at the half second; as the one Open menu button it opens the
+  menu once, by the tap or by the hold.
+
 ## The thread
 
-It ends a frame each time the runtime asks for one, with one layer: in Third person a projection layer of the eyes while
+It ends a frame each time the runtime asks for one, with one layer for the game: in Third person a projection layer of the eyes while
 the picture has a pose ([Third person](#third-person)), else a quad: the screen, 70 degrees wide from 3.5 m, level, set
 in front of the head when the first frame is shown, after the headset was taken off, and after a recenter. The quad's
 swapchain is written only when there is a newer picture; a runtime shows the image released last. Before the first picture
-the screen is black, so a frame always has a layer.
+the screen is black, so a frame always has a layer. While the menu is open its panel, the laser and the laser's dot are
+three quads after it ([the menu's panel](#the-menus-panel)).
 
 The session has a queue of its own: the replay family's next one (`dev.headset_queue`), which the device makes with the row
 on when the family has one to spare (`headset_rules::session_queue`). The runtime may use that queue inside the calls

@@ -1272,7 +1272,7 @@ and each setting goes where its declaration's `place` says (`view.ts` `laidOut`)
 
 The renderer knows no menu. Whether it is open, and every way it opens and closes, is the game's (`api`
 `services/menu_input.rs`: its keys, the controller's button, the page's Back, the held close, a permission prompt, debug
-pages, the compact key, the test script), and so is the hosted page ([settings declarations](settings-declarations.md#hosting-the-menus-frame)).
+pages, the compact key, a VR controller's [held Menu button or stick click](headset.md#the-menus-panel), the test script), and so is the hosted page ([settings declarations](settings-declarations.md#hosting-the-menus-frame)).
 Each present the renderer calls `LsVkHost.ui_begin` before it takes the UI's keys (`game_ui_begin`: whether the game's
 page has every input, and which keys are the game's), hands the input to `ui_present`, where the game says what is
 hosted and reads the page's answer, and draws the frame it gets back. The state is one `Mutex`: presents come one at a

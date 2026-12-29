@@ -32,6 +32,11 @@ uint64_t pause_scene_display();
 /// The frame taken drawn into dl (the painter's frame list: over the game), the game's page last, its textures' changes taken first. Call it every present the frame was taken, so no change is missed
 void ui_draw(paint::List* dl);
 void ui_draw_capture(paint::List* dl, uint32_t w, uint32_t h);
+/// The Insert menu's panel in the headset, of this opening: whether the frame taken has the menu laid out for it and changed since
+/// the picture last drawn of it; drawn into dl (kWide x kHigh of headset_panel.h); and that it was recorded
+bool ui_panel_changed(uint64_t opening, int colour_vision);
+void ui_draw_panel(paint::List* dl);
+void ui_panel_drawn(uint64_t opening, int colour_vision);
 /// Headless: the size the shots are drawn at (record_overlays_image), which the UI is laid out for from the next tick
 void ui_shot_size(uint32_t w, uint32_t h);
 /// The frame taken has the page the game hosts (its settings page, or a mod's debug page)

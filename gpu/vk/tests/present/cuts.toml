@@ -139,6 +139,14 @@ replace = [["probe.reader = nullptr;   // (joined", "(void)0;   // (joined"]]
 source = "gpu/vk/vk_replay.cpp"
 between = ["    uint32_t index = 0;\n    const int64_t acquire_t0", "    if (vkResetCommandPool(dev.device, f.pool, 0)"]
 
+[[free_acquire.mutant]]
+name = "the menu's panel not drawn while an image is held back"
+replace = [["            panel_alone(f);\n            held_image", "            held_image"]]
+
+[[free_acquire.mutant]]
+name = "the menu's panel not drawn as the acquire gives no image"
+replace = [["        unseen = true;\n        panel_alone(f);", "        unseen = true;"]]
+
 [free_submit]
 source = "gpu/vk/vk_replay.cpp"
 between = ["    if (vkEndCommandBuffer(f.cmd) == VK_ERROR_DEVICE_LOST) device_lost();", "    std::unique_lock qk(dev.present_mu);"]

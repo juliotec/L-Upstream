@@ -18,8 +18,9 @@ extern "C" {
    (host/control.c's key command). A bridge press is the game's whatever has the desktop's focus: a windowed test run
    is seldom focused; a real press counts only while the game's window has the focus. */
 enum { LS_VK_KEY_PRESS_OWN = 1, LS_VK_KEY_PRESS_BRIDGE = 2 };
-/* (LsVkHost.ui_begin's flags) a window of the game's is in front; a headless run */
-enum { LS_UI_BEGIN_FRONT = 1, LS_UI_BEGIN_OFFSCREEN = 2 };
+/* (LsVkHost.ui_begin's flags) a window of the game's is in front; a headless run; a VR controller's Menu button or right
+   stick's click was held (it opens or closes the Insert menu, as F1, whatever window is in front) */
+enum { LS_UI_BEGIN_FRONT = 1, LS_UI_BEGIN_OFFSCREEN = 2, LS_UI_BEGIN_MENU = 4 };
 /* (LsVkHost.ui_begin's answer) the game's screen has every input (it holds the game's input, and its page is UI's);
    a debug page of the game's is up in play; a key, or a controller's button, of the game's own was pressed.
    The native pause menu can host a mod page while continuing to own its controls. */

@@ -104,11 +104,21 @@ headset answering at the start, the Output resolution you chose is used. The log
 runtime answered.
 
 **The headset's controllers** play as a gamepad: A and B on the right controller, X and Y on the left, the triggers ZL and
-ZR, the grips L and R, the sticks and their clicks, and the left Menu button Plus. They have no Minus and no D-pad: the
+ZR, the grips L and R, the sticks and their clicks, and a tap of the left Menu button Plus. They have no Minus and no D-pad: the
 Controls tab's **Bindings** page rebinds their buttons as it does any controller's, for example Minus (the map) onto a
-stick click. The Insert menu opens from the keyboard (Insert) as before: the controllers have no Back and Start pair for
-it. **Aim hand** (the VR tab) picks the controller that aims where the game uses motion, as a gyroscope does; Off
+stick click. **Aim hand** (the VR tab) picks the controller that aims where the game uses motion, as a gyroscope does; Off
 turns that off. The game's rumble plays on them.
+
+**Longshot's menu in the headset:** hold the left Menu button for half a second to open or close it (the right one on a
+Steam Frame, the left trackpad's press on an Index), or press the right stick in and hold it as long, with no other button
+and without tilting it (not on Vive wands). SteamVR keeps the left Menu button of some controllers for itself: use the
+stick there. A control you hold, such as Sprint, does not suit the right stick's click, because the menu opens after half
+a second. A button or chord of your own on **Open menu** works only while the game's window is in front. The keyboard
+opens the menu as before.
+
+It opens on a panel in front of you, and shows on your monitor too. Point a controller at it: the trigger clicks and
+drags, the right stick scrolls. A gamepad, the keyboard and the mouse still work it. Recentering the headset puts the
+panel in front of you again.
 
 ## Switches: longshot_env.txt
 

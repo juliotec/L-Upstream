@@ -235,6 +235,7 @@ bool present_out(uint32_t index, std::unique_lock<QueueLock>& qk, OutputTrialSou
   return true;
 }
 
+void panel_alone(Frame&) {}   // (the menu's panel in a headset: present_image_free.cpp counts it)
 void present(Frame& f, bool game = true) {
   if (resize_asked) {   // (present_image's swap_resize: the presenter idle first, then the swapchain made again)
     resize_asked = false;
@@ -247,6 +248,8 @@ void present(Frame& f, bool game = true) {
   const int log_slot = 0;
   (void)log_slot;
 #include "cut/aa_acquire.inc"
+VkSemaphoreSubmitInfo panel_signal{};   // (no menu panel in a headset)
+const bool panel_drawn = false;
 #include "cut/free_submit.inc"
   ++submits, copied_into = (int)index;
   if ((!model_nvidia && si.waitSemaphoreInfoCount) || (model_nvidia && !si.waitSemaphoreInfoCount))
