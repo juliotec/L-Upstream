@@ -33,6 +33,15 @@ static HosFiber *fiber_of_ft(uint64_t ft) {
     return f;
 }
 static void DeleteFiber(void *h) { (void)h; }
+/* (the SDK's own fields, which a game may read: the thread's state, the fiber's function and argument) */
+enum { TT_MADE = 1 };
+static uint64_t state_of, fiber_fn, fiber_arg;
+static int state;
+static void thread_state(uint64_t tt, uint8_t to) { state_of = tt, state = to; }
+static void fiber_type_fill(uint64_t ft, uint64_t fn, uint64_t arg, uint64_t stack, uint64_t size) {
+    (void)ft, (void)stack, (void)size;
+    fiber_fn = fn, fiber_arg = arg;
+}
 static void hos_setjmp_forget(const void *c) { (void)c; }
 static void fiber_main(void *f) { (void)f; }
 static void *CreateFiberEx(size_t commit, size_t reserve, int flags, void (*f)(void *), void *arg) {
@@ -47,12 +56,14 @@ static unsigned long GetLastError(void) { return 0; }
 static void thread(uint64_t stack, uint64_t size) {
     HosThread *t = hos_thread_create(0x5000, 0x80000000, 7, stack, size, 44, 1);
     CHECK(t->stack == stack && t->stack_size == size && t->arg == 7);
+    CHECK(state_of == 0x5000 && state == TT_MADE);
     free(t);
 }
 static void fiber(uint64_t stack, uint64_t size) {
     Ctx c = {{0x6000, 0x80001000, 9, stack, size, 0}};
     _ZN2nn2os15InitializeFiberEPNS0_9FiberTypeEPFS2_PvES3_S3_mi(&c);
     CHECK(fibers && fibers->stack == stack && fibers->size == size);
+    CHECK(fiber_fn == 0x80001000 && fiber_arg == 9);
 }
 int main(void) {
     void (*const set_up[])(uint64_t, uint64_t) = {thread, fiber};

@@ -25,6 +25,16 @@ replace = [["static void slashes(", "static BOOL fail_errno(void) { last_error =
 source = "host/nn_fs.c"
 parts = [{block = "static int guest_path_ok(const char *rest) {"}, {block = "static void delete_tree(const char *dir) {"}]
 
+# (path_mounted: what the SDK's C library asks before it opens a file)
+[fs_path_mounted]
+source = "host/nn_fs.c"
+parts = [{between = ["#define R_NOT_MOUNTED ", "\n"]}, {between = ["#define FS_PATH_MAX ", "\n"]},
+         {between = ["HLE(_ZN2nn2fs13IsPathMountedEPKc) {", "/* ---- directories: DirectoryEntry"]}]
+
+[[fs_path_mounted.mutant]]
+name = "every path said to be mounted"
+replace = [["path, sizeof path, NULL) != 0);", "path, sizeof path, NULL) != 2);"]]
+
 [fs_guest_path_win]
 source = "host/nn_fs.c"
 block = "static int guest_path_ok(const char *rest) {"

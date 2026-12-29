@@ -103,6 +103,9 @@ static void drain(Dec *d) {
     out_pts_n = 0;
 }
 
+typedef long LONG;
+static LONG InterlockedIncrement(volatile LONG *p) { return ++*p; }
+#define HLE(n) static void n(Ctx *c)
 #include "cut/video_input_code.inc"
 
 static int bad;
@@ -253,6 +256,26 @@ int main(int argc, char **argv) {
     check(event_state[first] == 1, "a decoder that ends leaves its event signalled");
     fresh();
     check(ready() == first && events_made == made, "the next decoder takes the same event: none is leaked per movie");
+
+    /* the newer SDK's forms of two calls: the event through a pointer, and the properties with a colour space before the
+       time, so the picture's index is the ninth argument, on the stack */
+    uint64_t event_out = 0;
+    memset(&c, 0, sizeof c);
+    c.x[0] = (uint64_t)(uintptr_t)&event_out, c.x[1] = 1;
+    _ZN2nn5codec33GetVp9DecoderSubmissionReadyEventEPPNS_2os15SystemEventTypeEPNS0_14Vp9DecoderTypeE(&c);
+    check(c.x[0] == 0 && event_out == first, "the ready event given through its pointer is the decoder's");
+    uint16_t size[4] = {0, 0, 0, 0};
+    uint32_t colour = 0x5a5a5a5a, stack[2] = {3, 0};
+    uint64_t pts = 0;
+    uint8_t last = 0;
+    dec.slots[3] = 2, dec.slot_pts[3] = 123456789, dec.slot_last[3] = 1;
+    memset(&c, 0, sizeof c);
+    for (int i = 0; i < 4; i++) c.x[i] = (uint64_t)(uintptr_t)&size[i];
+    c.x[4] = (uint64_t)(uintptr_t)&colour, c.x[5] = (uint64_t)(uintptr_t)&pts, c.x[6] = (uint64_t)(uintptr_t)&last;
+    c.x[7] = 1, c.x[31] = (uint64_t)(uintptr_t)stack;
+    _ZN2nn5codec35GetVp9DecoderOutputBufferPropertiesEPtS1_S1_S1_PNS_5movie10ColorSpaceEPNS_8TimeSpanEPbPNS0_14Vp9DecoderTypeEj(&c);
+    check(c.x[0] == 0 && size[0] == 4 && size[3] == 4, "the picture's size, by the index on the stack");
+    check(pts == 123456789 && last == 1 && colour == 0x5a5a5a5a, "its time and end mark; the colour space left as it was");
     if (!bad) puts("ok");
     return bad;
 }

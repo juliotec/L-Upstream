@@ -39,7 +39,15 @@ parts = [{block = "static int input_limit(void) {"},
          {between = ["static SRWLOCK ready_lock", "static void ready_event_give_back("]},
          {block = "static void ready_event_give_back(uint64_t event) {"},
          {block = "static uint64_t ready_event_new(void) {"},
-         {block = "static uint64_t ready_event(Ctx *c) {"}]
+         {block = "static uint64_t ready_event_of(uint64_t decoder) {"},
+         {between = ["static uint64_t ready_event(Ctx *c) {", "\n"]},
+         {block = "static void dec_properties_of(Ctx *c, uint64_t pts, uint64_t last, uint64_t decoder, uint32_t i) {"},
+         {block = "HLE(_ZN2nn5codec33GetVp9DecoderSubmissionReadyEventEPPNS_2os15SystemEventTypeEPNS0_14Vp9DecoderTypeE) {"},
+         {block = "HLE(_ZN2nn5codec35GetVp9DecoderOutputBufferPropertiesEPtS1_S1_S1_PNS_5movie10ColorSpaceEPNS_8TimeSpanEPbPNS0_14Vp9DecoderTypeEj) {"}]
+
+[[video_input_code.mutant]]
+name = "the index read from a register, not the stack"
+replace = [["ARG(7), G32(c->x[31]));", "ARG(7), (uint32_t)ARG(4));"]]
 
 [[video_input_code.mutant]]
 name = "every submission taken: no input limit"

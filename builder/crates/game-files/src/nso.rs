@@ -82,6 +82,9 @@ pub enum RelocKind {
     GlobDat,
     /// The same, for a PLT slot (R_AARCH64_JUMP_SLOT).
     JumpSlot,
+    /// A thread-local variable's (R_AARCH64_TLS_DTPMOD, _DTPREL, _TPREL and TLSDESC), by its number. The loader leaves
+    /// it as the file has it: the SDK's C library writes it when the module starts (`__nnmusl_init_dso`).
+    Tls(u32),
     /// Another type, by its number (the image refuses it).
     Other(u32),
 }
@@ -93,6 +96,7 @@ impl RelocKind {
             1025 => RelocKind::GlobDat,
             1026 => RelocKind::JumpSlot,
             1027 => RelocKind::Relative,
+            1028..=1031 => RelocKind::Tls(t),
             other => RelocKind::Other(other),
         }
     }

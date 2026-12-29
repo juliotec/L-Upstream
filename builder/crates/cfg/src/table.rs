@@ -109,6 +109,8 @@ enum Loc {
 const WINDOW: u64 = 32;
 const MAX_EXTENT: u64 = 0x40000;
 const MAX_AROUND: u64 = 0x8000;
+/// The most entries a table is taken to hold.
+const MAX_ENTRIES: u64 = 4096;
 
 impl Discovery<'_> {
     fn word(&self, pc: u64) -> u32 {
@@ -304,7 +306,7 @@ impl Discovery<'_> {
             let flow = Flow { preds: &preds, start: lo, open: &open, entered: &entered };
             self.index_bound(&flow, load_pc, *index, &mut Vec::new())
         };
-        let count = bound().filter(|&c| 0 < c && c <= 4096);
+        let count = bound().filter(|&c| 0 < c && c <= MAX_ENTRIES);
         let read = |table: u64, limit: u64, strict: bool, end: &mut u64| -> Option<Vec<u64>> {
             let mut out = Vec::new();
             for i in 0..limit {
@@ -342,7 +344,7 @@ impl Discovery<'_> {
                         out_of_function += 1;
                     }
                     bounded = false;
-                    read(table, 1024, false, &mut end).unwrap_or_default()
+                    read(table, MAX_ENTRIES, false, &mut end).unwrap_or_default()
                 }
             };
             if end > table {
@@ -527,11 +529,12 @@ impl Discovery<'_> {
     }
 
     /// A number the value in `reg` is below at `before` (the table's load), from what wrote it on every path that
-    /// reaches `before` in the function (its predecessors: fall-through, branches, the jump tables found so far): an AND
-    /// with a low mask, an unsigned bitfield extract or insert, an ORR of two such values, a move of one, or from the
-    /// range check the path comes through ([`Self::checked_bound`]). Any path that reaches the function's start, crosses
-    /// a call or an SVC (a caller-saved register) or ends at another write bounds nothing, as does an entry (its callers'
-    /// values) or where code outside the function goes into it (`flow.entered`).
+    /// reaches `before` in the function (its predecessors: fall-through, branches, the jump tables found so far): an
+    /// AND with a low mask (or another mask of a value already bounded), an unsigned bitfield extract or insert, an ORR
+    /// of two such values, a move of one, or from the range check the path comes through ([`Self::checked_bound`]). Any
+    /// path that reaches the function's start, crosses a call or an SVC (a caller-saved register) or ends at another
+    /// write bounds nothing, as does an entry (its callers' values) or where code outside the function goes into it
+    /// (`flow.entered`).
     /// Other code no known edge reaches is reached from the function's open BRs (`flow.open`).
     /// (`active`: the searches this one is inside; one of them again is a copy going round a loop, which adds no
     /// value of its own: 0)
@@ -648,6 +651,11 @@ impl Discovery<'_> {
                 if imm < 4096 && (imm + 1).is_power_of_two() =>
             {
                 Some(imm + 1)
+            }
+            // (a mask of any other bits of the low word leaves no more than the value checked before it: `and x17, x17,
+            // #0xffffffff` between the range check and the load, the index's upper half cleared)
+            Insn::LogicalImm { op: LogicOp::And | LogicOp::Ands, imm, rn, .. } if imm <= u64::from(u32::MAX) => {
+                self.index_bound(flow, pc, u32::from(rn.0), active)
             }
             Insn::Bitfield { op: BitfieldOp::Ubfm, sf, immr, imms, .. } => {
                 let (immr, imms, size) = (u32::from(immr), u32::from(imms), if sf { 64 } else { 32 });

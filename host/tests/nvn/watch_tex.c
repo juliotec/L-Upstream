@@ -55,7 +55,14 @@ static int hos_mem_region(uint64_t a, uint64_t n) {
 }
 static HosThread *hos_self(void) { return (HosThread *)stack_mem; }
 static void hos_thread_stack(HosThread *t, uint64_t *addr, uint64_t *size) { (void)t; *addr = STACK_G, *size = sizeof stack_mem; }
+/* (the fiber type's own fields are written here too: into words of their own, which no case reads) */
+#undef G64
+static uint64_t fiber_type_mem[16];
+#define GP(a) ((void *)((char *)fiber_type_mem + ((a) & 0x7f)))
+#define G64(a) (*(uint64_t *)GP(a))
 #include "cut/wt_fibers.inc"
+#undef G64
+#define G64(a) guest64(a)
 static void hos_log(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);

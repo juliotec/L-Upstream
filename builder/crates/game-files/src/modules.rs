@@ -140,7 +140,7 @@ fn refusal_parsed(nso: &Nso) -> Option<String> {
         ));
     }
     for r in &nso.relocs {
-        if let RelocKind::Other(t) = r.kind {
+        if let RelocKind::Tls(t) | RelocKind::Other(t) = r.kind {
             return Some(format!("it has a relocation of a kind the build does not apply ({t})"));
         }
     }

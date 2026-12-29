@@ -123,6 +123,11 @@ struct HosThread {
 /* The SDK's own mutexes (InternalCriticalSection) tag a lock word with the owner's handle, read from
    ThreadType+0x1B0 through TLR+0x1F8 (sdk+0x13186c). Every thread gets a unique handle there. */
 #define TT_HANDLE 0x1B0
+/* ThreadType's state byte, which a game may read itself (a sound engine takes 0 for "no thread was made" and frees what its
+   running thread uses): kept as the SDK's ThreadManager keeps it */
+#define TT_STATE 0x40
+enum { TT_NONE = 0, TT_MADE = 1, TT_STARTED = 3, TT_ENDED = 4 };
+static void thread_state(uint64_t tt, uint8_t state) { *(uint8_t *)GP(tt + TT_STATE) = state; }
 static volatile LONG next_handle = 0x10000;
 uint32_t hos_thread_handle(HosThread *t) { return t->kernel_handle; }
 
@@ -775,6 +780,22 @@ int hos_darwin_guest_thread_name(uint64_t id, char *out, size_t cap) {
 }
 #endif
 
+/* a guest context's calls, by its frame chain */
+static void guest_calls(const Ctx *c, char *bt, size_t size) {
+    size_t n = 0;
+    bt[0] = 0;
+    uint64_t fp = c->x[29];
+    for (int k = 0; k < 12 && fp && !(fp & 15) && fp < HOS_GUEST_SPACE && n < size - 24; k++) {
+        MEMORY_BASIC_INFORMATION mbi;
+        if (!VirtualQuery(GP(fp), &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) break;
+        n += (size_t)snprintf(bt + n, size - n, " %#llx", (unsigned long long)G64(fp + 8));
+        const uint64_t next = G64(fp);
+        if (next <= fp) break;
+        fp = next;
+    }
+}
+static void fiber_dump(void);
+
 /* (mkw-recomp) Every guest thread's name and guest registers as of its last call out of lifted code, with its
    frame chain from x29: what each thread of a stalled game waits in (host_glue.c, HOS_STATS_AFTER). */
 void hos_thread_dump(void) {
@@ -782,17 +803,7 @@ void hos_thread_dump(void) {
     for (int i = 0; i < nthreads; i++) {
         const Ctx *c = &threads[i]->ctx;
         char bt[400];
-        int n = 0;
-        uint64_t fp = c->x[29];
-        for (int k = 0; k < 12 && fp && !(fp & 15) && fp < HOS_GUEST_SPACE && n < (int)sizeof bt - 24; k++) {
-            MEMORY_BASIC_INFORMATION mbi;
-            if (!VirtualQuery(GP(fp), &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) break;
-            n += snprintf(bt + n, sizeof bt - n, " %#llx", (unsigned long long)G64(fp + 8));
-            const uint64_t next = G64(fp);
-            if (next <= fp) break;
-            fp = next;
-        }
-        bt[n] = 0;
+        guest_calls(c, bt, sizeof bt);
         hos_log("thread %-24s lr %#llx sp %#llx x0 %#llx; frames%s", threads[i]->name, (unsigned long long)c->x[30],
                 (unsigned long long)c->x[31], (unsigned long long)c->x[0], bt);
         /* registers (current at the call out), with the text a register (or the word it points to) leads to */
@@ -812,6 +823,7 @@ void hos_thread_dump(void) {
         }
     }
     ReleaseSRWLockShared(&threads_lock);
+    fiber_dump();
 }
 
 /* One guest thread's place in the game, logged for a wait that does not end (hos_sync_native_stuck): its id, which tells
@@ -993,6 +1005,7 @@ static DWORD WINAPI thread_main(void *p) {
         hos_game_icall(c, hook);
     }
     if (hos_trace) hos_log("thread exit");
+    thread_state(t->guest_tt, TT_ENDED);   /* (before a join of it returns: its maker may free the object then) */
     hos_vcore_away();
     return 0;
 }
@@ -1018,6 +1031,7 @@ HosThread *hos_thread_create(uint64_t guest_tt, uint64_t entry, uint64_t arg, ui
     t->id = InterlockedIncrement64(&next_id);
     snprintf(t->name, sizeof t->name, "Thread_%llx", (unsigned long long)entry);
     setup_guest(t);   /* FPCR starts at 0, as the kernel does it; TOTK sets FZ itself (nnMain+0x474, thread entries) */
+    thread_state(guest_tt, TT_MADE);
     track(t);
     return t;
 }
@@ -1025,6 +1039,7 @@ HosThread *hos_thread_create(uint64_t guest_tt, uint64_t entry, uint64_t arg, ui
 void hos_thread_start(HosThread *t) {
     if (t->started) return;
     t->started = 1;
+    thread_state(t->guest_tt, TT_STARTED);   /* (before it runs: its end writes the next one) */
     /* Host stack: lifted code nests a C call per guest call, so give it plenty. */
     t->handle = CreateThread(NULL, 64 << 20, thread_main, t, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (!t->handle) hos_fatal(NULL, "CreateThread failed for %s", t->name);
@@ -1847,6 +1862,7 @@ HLE(_ZN2nn2os13DestroyThreadEPNS0_10ThreadTypeE) {
     HOS_TRACE_CALL("DestroyThread");
     HosThread *t = thread_arg(c, ARG(0));
     hos_thread_join(t);
+    thread_state(t->guest_tt, TT_NONE);
     hos_thread_destroy(t);
 }
 
@@ -2237,7 +2253,7 @@ static int core_tls_alias_now(void) {
 }
 
 /* nn::os::AllocateTlsSlot(TlsSlot*, void (*)(unsigned long)) -> Result */
-HLE(_ZN2nn2os15AllocateTlsSlotEPNS0_7TlsSlotEPFvmE) {
+static void allocate_tls_slot(Ctx *c) {
     for (int i = 0; i < HOS_TLS_SLOTS; i++) {
         if (!InterlockedCompareExchange(&slot_used[i], 1, 0)) {
             G32(ARG(0)) = (uint32_t)i;
@@ -2253,6 +2269,10 @@ HLE(_ZN2nn2os15AllocateTlsSlotEPNS0_7TlsSlotEPFvmE) {
     }
     RET(0x2C01);   /* os::ResultOutOfResource */
 }
+HLE(_ZN2nn2os15AllocateTlsSlotEPNS0_7TlsSlotEPFvmE) { allocate_tls_slot(c); }
+/* (the SDK's own slots, its pthread keys' among them, are read by the same GetTlsValue: from the same slots here. Its own code
+   locks a field of the SDK's thread object, which our threads do not fill in: it waited for good) */
+HLE(_ZN2nn2os18SdkAllocateTlsSlotEPNS0_7TlsSlotEPFvmE) { allocate_tls_slot(c); }
 
 HLE(_ZN2nn2os11FreeTlsSlotENS0_7TlsSlotE) {
     if ((uint32_t)ARG(0) < HOS_TLS_SLOTS) {
@@ -2340,6 +2360,19 @@ typedef struct HosFiber {
 static SRWLOCK fibers_lock = SRWLOCK_INIT;
 static HosFiber *fibers;
 
+/* nn::os::FiberType's own fields, as the SDK's InitializeFiber leaves them: a job system may tell by the function and the
+   argument whether it runs in one of its fibers, and blocks the thread when it does not find them */
+enum { FT_STATE = 0x20, FT_FUNCTION = 0x28, FT_ARGUMENT = 0x30, FT_STACK = 0x38, FT_STACK_MAPPED = 0x40, FT_STACK_SIZE = 0x48 };
+enum { FIBER_NONE = 0, FIBER_READY = 1, FIBER_RUNS = 2 };
+static void fiber_state(uint64_t ft, uint8_t state) { *(uint8_t *)GP(ft + FT_STATE) = state; }
+static void fiber_type_fill(uint64_t ft, uint64_t fn, uint64_t arg, uint64_t stack, uint64_t size) {
+    G64(ft + FT_FUNCTION) = fn;
+    G64(ft + FT_ARGUMENT) = arg;
+    G64(ft + FT_STACK) = G64(ft + FT_STACK_MAPPED) = stack;
+    G64(ft + FT_STACK_SIZE) = size;
+    fiber_state(ft, FIBER_READY);
+}
+
 static HosFiber *fiber_of_ft(uint64_t ft) {
     AcquireSRWLockShared(&fibers_lock);
     HosFiber *f = fibers;
@@ -2407,6 +2440,8 @@ static void fiber_switch(Ctx *from, HosFiber *to) {
     dst->tpidrro_el0 = t->ctx.tpidrro_el0;
     dst->thread = t->ctx.thread;
     if (from->poll) dst->poll = 1;   /* (a pending virtual-core request follows the thread) */
+    if (from != &t->ctx) fiber_state(((HosFiber *)from)->ft, FIBER_READY);   /* (a fiber's context is its first member) */
+    if (to) fiber_state(to->ft, FIBER_RUNS);
     t->run_ctx = to ? &to->ctx : NULL;
 #ifdef TRACY_ENABLE
     /* (the zones from here on are the fiber's, or the thread's own again: a fiber's open zones follow it to the thread
@@ -2437,6 +2472,7 @@ HLE(_ZN2nn2os15InitializeFiberEPNS0_9FiberTypeEPFS2_PvES3_S3_mi) {
     memset(&f->ctx, 0, sizeof f->ctx);
     f->fn = ARG(1), f->arg = ARG(2), f->stack = ARG(3), f->size = ARG(4);
     stack_given(f->stack, f->size);
+    fiber_type_fill(f->ft, f->fn, f->arg, f->stack, f->size);
     f->started = f->done = 0;
     f->host = CreateFiberEx(64 << 10, 64 << 20, FIBER_FLAG_FLOAT_SWITCH, fiber_main, f);
     if (!f->host) hos_fatal(c, "CreateFiberEx failed (%lu)", GetLastError());
@@ -2449,12 +2485,31 @@ HLE(_ZN2nn2os15InitializeFiberEPNS0_9FiberTypeEPFS2_PvES3_S3_mi) {
 
 HLE(_ZN2nn2os13FinalizeFiberEPNS0_9FiberTypeE) {
     HosFiber *f = fiber_of_ft(ARG(0));
-    if (f && f->host && &f->ctx != c) { DeleteFiber(f->host); f->host = NULL; f->done = 1; hos_setjmp_forget(&f->ctx); }
+    if (f && f->host && &f->ctx != c) { fiber_state(f->ft, FIBER_NONE); DeleteFiber(f->host); f->host = NULL; f->done = 1; hos_setjmp_forget(&f->ctx); }
 }
 
 HLE(_ZN2nn2os15GetCurrentFiberEv) {
     HosFiber *f = c == &cur->ctx ? NULL : fiber_of_ctx(c);
     RET(f ? f->ft : 0);
+}
+
+/* (hos_thread_dump) the fibers that have run and are not on a thread now: what a job that never ends waits in */
+static int fiber_runs(const HosFiber *f) {
+    int runs = 0;
+    AcquireSRWLockShared(&threads_lock);
+    for (int i = 0; i < nthreads && !runs; i++) runs = threads[i]->run_ctx == &f->ctx;
+    ReleaseSRWLockShared(&threads_lock);
+    return runs;
+}
+static void fiber_dump(void) {
+    AcquireSRWLockShared(&fibers_lock);
+    for (const HosFiber *f = fibers; f; f = f->next) {
+        if (!f->started || f->done || fiber_runs(f)) continue;
+        char bt[400];
+        guest_calls(&f->ctx, bt, sizeof bt);
+        hos_log("stats: fiber %#llx, suspended: lr %#llx:%s", (unsigned long long)f->ft, (unsigned long long)f->ctx.x[30], bt);
+    }
+    ReleaseSRWLockShared(&fibers_lock);
 }
 
 /* SwitchToFiber(FiberType*): NULL goes back to the thread's own context */

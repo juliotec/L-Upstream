@@ -1094,15 +1094,29 @@ static int path_absolute(const char *p) { return (p[0] && p[1] == ':') || p[0] =
 static int path_absolute(const char *p) { return p[0] == '/'; }
 #define CTL_SEP '/'
 #endif
+static void make_dir(const char *path) {
+#ifdef _WIN32
+    CreateDirectoryA(path, NULL);
+#else
+    mkdir(path, 0700);
+#endif
+}
+/* (the folder staged files go in, made when it is not there: the user folder's temp/ is otherwise only made for a game that
+   mounts its temporary storage) */
+static const char *stage_dir(void) {
+    const char *dir = G.game->stage_dir ? G.game->stage_dir() : NULL;
+    if (!dir || !*dir) return NULL;
+    make_dir(dir);
+    return dir;
+}
 /* The folder shots go to when no path is given: shots/ beside the socket, made the first time (this user's only) */
 static int shots_dir_ready(char *err, size_t cap) {
+    make_dir(G.shots_dir);
 #ifdef _WIN32
-    CreateDirectoryA(G.shots_dir, NULL);
     const DWORD a = GetFileAttributesA(G.shots_dir);
     if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT))
         return snprintf(err, cap, "%.200s is not a folder", G.shots_dir), 0;
 #else
-    mkdir(G.shots_dir, 0700);
     struct stat st;
     if (lstat(G.shots_dir, &st) || !S_ISDIR(st.st_mode) || st.st_uid != getuid())
         return snprintf(err, cap, "%.200s is not a folder of this user's", G.shots_dir), 0;
@@ -1121,8 +1135,8 @@ static void cmd_shot(int ci, const JDoc *d, int req, const char *id) {
         int good = strlen(stage) == 41 && !strncmp(stage, "shot-", 5) && !strcmp(stage + 37, ".png");
         for (int i = 5; good && i < 37; i++) good = isxdigit((unsigned char)stage[i]) && !isupper((unsigned char)stage[i]);
         if (!good) return reply_error(c, id, "bad_request", "stage: shot-<32 hex>.png");
-        const char *dir = G.game->stage_dir ? G.game->stage_dir() : NULL;
-        if (dir && *dir) snprintf(full, sizeof full, "%.1000s%c%s", dir, CTL_SEP, stage);
+        const char *dir = stage_dir();
+        if (dir) snprintf(full, sizeof full, "%.1000s%c%s", dir, CTL_SEP, stage);
         else snprintf(full, sizeof full, "%.1000s%s", G.base_dir, stage);
     } else if (path && *path) {
         /* (a relative path is the run folder's (the socket's), not the game's: the game runs in its own folder) */
@@ -1840,8 +1854,8 @@ static void cmd_re(int ci, const JDoc *d, int req, const char *id, const char *c
         const char *name = str_arg(d, req, "name");
         if (!name || !re_name_ok(name))
             return reply_error(c, id, "bad_request", "name: 1 to 64 of A-Z, a-z, 0-9, _, . and -, not first a .");
-        const char *dir = G.game->stage_dir ? G.game->stage_dir() : NULL;
-        if (dir && *dir) snprintf(path, sizeof path, "%.1000s%cre-%s.%s", dir, CTL_SEP, name, cmd);
+        const char *dir = stage_dir();
+        if (dir) snprintf(path, sizeof path, "%.1000s%cre-%s.%s", dir, CTL_SEP, name, cmd);
         else snprintf(path, sizeof path, "%.1000sre-%s.%s", G.base_dir, name, cmd);
         at = path;
     } else if (watch) {

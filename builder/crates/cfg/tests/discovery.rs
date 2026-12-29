@@ -255,6 +255,55 @@ fn a_mask_after_the_table_s_load_bounds_nothing() {
 }
 
 #[test]
+fn a_range_check_bounds_an_index_whose_upper_half_is_cleared_after_it() {
+    // `cmp w0, #2; b.hi 1034; and x0, x0, #0xffffffff` before the load: three entries, the compare's, not until a target
+    // leaves the function
+    let img = program_with_words(&[
+        (0x1000, 0x7100_081f),
+        (0x1004, 0x5400_0188),
+        (0x1008, 0x9240_7c00),
+        (0x100c, 0x9000_0001),
+        (0x1010, 0x9104_0021),
+        (0x1014, 0x3860_4822),
+        (0x1018, 0x1000_0043),
+        (0x101c, 0x8b02_0863),
+        (0x1020, 0xd61f_0060),
+    ]);
+    let mut d = Discovery::new(&img, inputs());
+    d.run();
+    let p = d.plan("image.bin".as_ref());
+    assert_eq!(p.jump_tables[&0x1020].len(), 3);
+    assert_eq!(d.stats.counts.get("jt_bounded"), Some(&1));
+}
+
+#[test]
+fn an_unbounded_table_of_more_than_1024_entries_is_read_whole() {
+    // (a switch over 1500 cases, each entry the first case: all of them read, up to one that leaves the function)
+    let mut words = vec![(0x1000, 0xd000_0001u32), (0x1004, 0x9100_0021)];
+    words.extend(dispatch(0x1008));
+    words.push((0x1018, 0xd65f_03c0));
+    let mut entries = vec![0u8; 1500];
+    entries.push(0xff);
+    let mut mem = vec![0u8; 0x2800];
+    for &(pc, w) in &words {
+        let at = (pc - BASE) as usize;
+        mem[at..at + 4].copy_from_slice(&w.to_le_bytes());
+    }
+    // (`adrp x1, 3000`: the table a page into the data)
+    mem[(0x3000 - BASE) as usize..][..entries.len()].copy_from_slice(&entries);
+    let segment = |name: &str, addr, size| Segment { name: name.into(), addr, size };
+    let module = Module {
+        name: "main".into(),
+        base: BASE,
+        size: 0x2800,
+        build_id: String::new(),
+        segments: vec![segment(".text", BASE, 0x20), segment(".rodata", 0x3000, 0x800)],
+    };
+    let img = Image::new(BASE, mem, vec![module]).unwrap();
+    assert_eq!(tables(&img, &[0x1000, 0x1020])[&0x1014].len(), 1500);
+}
+
+#[test]
 fn a_compare_of_another_register_does_not_cut_a_masked_table_short() {
     // `cmp w5, #1; b.hi 1030` (a range check of w5: 2) then `and w0, w0, #3; adr x1, 1100`: the index is masked to
     // four entries, the window's last compare says two of another register; the larger is read (not cases 2 and 3 left

@@ -3,6 +3,7 @@ ls_test(file_layer_long_paths SOURCES long_paths.cpp CUTS fs_whole_utf8 NEEDS wi
 ls_test(fs_path_utf8 SOURCES path_utf8.c NO_DOCTEST CUTS fs_wide FLAGS -std=c11 WARN NEEDS windows)
 ls_test(fs_links SOURCES links.c NO_DOCTEST CUTS fs_links fs_links_nn INCLUDES "${REPO}/host/posix" DEFINES _GNU_SOURCE
         FLAGS -std=gnu11 -Wno-unused-function NEEDS linux)
+ls_test(fs_path_mounted SOURCES path_mounted.c NO_DOCTEST CUTS fs_path_mounted FLAGS -std=gnu11 WARN)
 ls_test(fs_win_names SOURCES win_names.c NO_DOCTEST CUTS fs_guest_path_win FLAGS -std=gnu11 -Wno-unused-function NEEDS unix)
 # (batch 35-36: hos_zs_keep leaves a file that holds the bytes already; zs.c with zstd's decoder and the RomFS reader)
 set(zs_zstd "${REPO}/third_party/zstd/lib")

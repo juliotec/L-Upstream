@@ -5,6 +5,14 @@
 use super::tests::synthetic;
 use super::*;
 
+/// The synthetic module with the type of its GLOB_DAT relocation (0x350) another, with no symbol
+fn with_kind(kind: u64) -> Nso {
+    let mut raw = synthetic();
+    raw[0x100 + 0x180 + 48 + 8..0x100 + 0x180 + 48 + 16].copy_from_slice(&kind.to_le_bytes());
+    raw[0x100 + 0x350..0x100 + 0x358].copy_from_slice(&0x1122u64.to_le_bytes()); // (what the file has at 0x350)
+    Nso::parse("main".into(), &raw).unwrap()
+}
+
 /// The synthetic module with its GLOB_DAT (0x350) and JUMP_SLOT (0x358) bound to `exp`, with these addends.
 fn with_addends(glob_dat: u64, jump_slot: u64) -> Nso {
     let mut raw = synthetic();
@@ -28,4 +36,14 @@ fn glob_dat_and_jump_slot_add_their_addend() {
 
     let img = Image::build(vec![super::tests::module("rtld"), with_addends(0, 0)], &[], &Options::default()).unwrap();
     assert_eq!(img.u64_at(img.modules[1].base + 0x358).unwrap(), exp, "JUMP_SLOT: S + 0");
+}
+
+#[test]
+fn a_thread_local_relocation_is_left_for_the_sdk() {
+    let build = |kind| Image::build(vec![super::tests::module("rtld"), with_kind(kind)], &[], &Options::default());
+    for kind in 1028..=1031 {
+        let img = build(kind).unwrap();
+        assert_eq!(img.u64_at(img.modules[1].base + 0x350).unwrap(), 0x1122, "type {kind}: the file's word");
+    }
+    assert!(build(1032).unwrap_err().to_string().contains("relocation type 1032"), "IRELATIVE: nothing would write it");
 }

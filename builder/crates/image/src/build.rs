@@ -416,6 +416,7 @@ impl Image {
                         let w = weak.get(&sym).copied().unwrap_or(false);
                         self.resolve(&sym, w, exports, hle).wrapping_add_signed(r.addend)
                     }
+                    RelocKind::Tls(_) => continue,
                     RelocKind::Other(t) => {
                         return Err(Error::format(
                             &name,

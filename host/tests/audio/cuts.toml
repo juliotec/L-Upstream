@@ -71,7 +71,7 @@ parts = [{between = ["#define FRAME 240", "/* ---- wave buffers"]}, {block = "st
 
 [audio_biquad]
 source = "host/nn_audio.c"
-parts = [{between = ["#define FRAME 240", "static int mix_depth("]}, {between = ["/* ---- parameter updates", "/* The mixer's next deadline."]},
+parts = [{between = ["#define FRAME 240", "/* A sub mix into a splitter:"]}, {between = ["/* ---- parameter updates", "/* The mixer's next deadline."]},
          {between = ["/* ---- splitters ", "/* ---- the device sink:"]}, {block = "HLE(_ZN2nn5audio29SetVoiceBiquadFilterParameterEPNS0_9VoiceTypeEiRKNS0_21BiquadFilterParameterE)"}, {block = "HLE(_ZN2nn5audio29SetVoiceBiquadFilterParameterEPNS0_9VoiceTypeEiRKNS0_22TBiquadFilterParameterIfEE)"}]
 
 [audio_effects]
@@ -156,9 +156,33 @@ name = "a read does not move the ring's start"
 replace = [["m->start = (m->start + n) % m->cap, m->len -= n;", "m->len -= n;"]]
 
 # (test_audio_native_dsp: the mixer from its constants to render_frame's end, on its C loops and on the Rust kernels)
+[audio_device_volume]
+source = "host/nn_audio.c"
+parts = [{block = "static float audio_apply_gain("}, {between = ["#define MAIN_OUTPUT", "\n/* Whether the game's window counts as in front"]}]
+
+[[audio_device_volume.mutant]]
+name = "the device's volume kept for the game alone"
+replace = [["const float want = device_volume_of(MAIN_OUTPUT);", "const float want = 1.0f;"]]
+
+[[audio_device_volume.mutant]]
+name = "a volume over 1 wraps a loud sample around"
+replace = [["(int16_t)(x > 32767.0f ? 32767.0f : x < -32768.0f ? -32768.0f : x)", "(int16_t)(int)x"]]
+
+[[audio_device_volume.mutant]]
+name = "any output's volume taken for this one's"
+replace = [["return name && !strncmp(name, MAIN_OUTPUT, 256);", "return name != 0;"]]
+
 [audio_native_dsp]
 source = "host/nn_audio.c"
 between = ["#define FRAME 240", "/* (the output's platform parts"]
+
+[[audio_native_dsp.mutant]]
+name = "a sub mix into a splitter goes nowhere"
+replace = [["        if (s->dest_kind == DEST_SPLITTER && splitters[s->dest].used) mix_to_splitter(order[k]);\n", ""]]
+
+[[audio_native_dsp.mutant]]
+name = "a splitter's destinations not counted in the order of the mixes"
+replace = [["mixes[to].depth >= depth) depth = 1 + mixes[to].depth;", "mixes[to].depth >= depth) depth = 0;"]]
 
 [[audio_native_dsp.mutant]]
 name = "a run's source frames not counted as played"

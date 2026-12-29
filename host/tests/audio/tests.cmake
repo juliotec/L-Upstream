@@ -83,7 +83,7 @@ elseif(NOT TARGET ls_hos_audio_dsp)
   add_dependencies(ls_hos_audio_dsp ls_hos_audio_dsp_build)
 endif()
 if(TARGET ls_hos_audio_dsp)
-  ls_test(audio_native_dsp SOURCES native_dsp.c NO_DOCTEST CUTS audio_native_dsp LIBS ls_hos_audio_dsp
+  ls_test(audio_native_dsp SOURCES native_dsp.c NO_DOCTEST CUTS audio_native_dsp audio_device_volume LIBS ls_hos_audio_dsp
           INCLUDES "${REPO}/host" FLAGS -std=c11 -O2 -ffp-contract=off $<$<NOT:$<PLATFORM_ID:Windows>>:-D_POSIX_C_SOURCE=200809L>
           -include "${REPO}/gpu/vk/compat/longshot_env.h" -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter
           -Wno-unused-but-set-variable WARN TIMEOUT 600)

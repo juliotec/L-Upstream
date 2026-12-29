@@ -211,12 +211,16 @@ HLE(_ZN2nn5codec5video8FinalizeEv) { RET(0); }
 
 /* ---- image pools ---- */
 /* MakeDecodeImagePreference(u16 w, u16 h, OutputFormat, TilingMode) -> the preference (returned through x8) */
-HLE(_ZN2nn5codec25MakeDecodeImagePreferenceEttNS0_24VideoDecoderOutputFormatENS0_15ImageTilingModeE) {
+static void image_preference(Ctx *c) {
     const uint64_t out = c->x[8];
     Pref p = {PREF_MAGIC, (uint16_t)ARG(0), (uint16_t)ARG(1), (uint32_t)ARG(2), (uint32_t)ARG(3)};
     if (out) memcpy(GP(out), &p, sizeof p);
     RET(out);
 }
+HLE(_ZN2nn5codec25MakeDecodeImagePreferenceEttNS0_24VideoDecoderOutputFormatENS0_15ImageTilingModeE) { image_preference(c); }
+/* (longshot, a newer SDK) the same with a CodecMode in the tiling mode's place, and the SDK's own copy of it */
+HLE(_ZN2nn5codec25MakeDecodeImagePreferenceEttNS0_24VideoDecoderOutputFormatENS0_9CodecModeE) { image_preference(c); }
+HLE(_ZN2nn5codec3sdk34MakeDecodeImagePreferenceForCompatEttNS0_24VideoDecoderOutputFormatENS0_9CodecModeE) { image_preference(c); }
 /* CalculateDecoderImagePoolBuffer(u64* size, u64* alignment, Preference const&, u32 count) */
 HLE(_ZN2nn5codec31CalculateDecoderImagePoolBufferEPmS1_RKNS0_27VideoDecoderImagePreferenceEj) {
     const Pref *p = (const Pref *)GP(ARG(2));
@@ -226,7 +230,7 @@ HLE(_ZN2nn5codec31CalculateDecoderImagePoolBufferEPmS1_RKNS0_27VideoDecoderImage
     RET(0);
 }
 /* InitializeDecoderImagePool(pool, void* memory, size, Preference const&, u32 count) */
-HLE(_ZN2nn5codec26InitializeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeEPvmRKNS0_27VideoDecoderImagePreferenceEj) {
+static void image_pool_init(Ctx *c) {
     const Pref *p = (const Pref *)GP(ARG(3));
     Pool *o = (Pool *)hos_xcalloc(1, sizeof *o, "video: image pool");
     o->w = p->magic == PREF_MAGIC && p->w ? p->w : 1280, o->h = p->magic == PREF_MAGIC && p->h ? p->h : 720;
@@ -255,6 +259,9 @@ HLE(_ZN2nn5codec26InitializeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeEPv
     set_host(ARG(0), POOL_MAGIC, o);
     RET(0);
 }
+HLE(_ZN2nn5codec26InitializeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeEPvmRKNS0_27VideoDecoderImagePreferenceEj) { image_pool_init(c); }
+/* (longshot, a newer SDK) and a CodecMode after the count */
+HLE(_ZN2nn5codec26InitializeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeEPvmRKNS0_27VideoDecoderImagePreferenceEjNS0_9CodecModeE) { image_pool_init(c); }
 HLE(_ZN2nn5codec24FinalizeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeE) {
     Pool *o = (Pool *)host_of(ARG(0), POOL_MAGIC);
     if (o && o->sws) sws_freeContext(o->sws);
@@ -1103,17 +1110,16 @@ static void dec_release(Ctx *c) {
 }
 /* GetXDecoderOutputBufferProperties(u16* w, u16* h, u16* display w, u16* display h, TimeSpan* pts, bool* last,
    decoder, u32 index) */
-static void dec_properties(Ctx *c) {
-    Dec *d = (Dec *)host_of(ARG(6), DEC_MAGIC);
-    const uint32_t i = (uint32_t)ARG(7);
+static void dec_properties_of(Ctx *c, uint64_t pts, uint64_t last, uint64_t decoder, uint32_t i) {
+    Dec *d = (Dec *)host_of(decoder, DEC_MAGIC);
     const Pool *o = d && i < MAX_SLOTS ? (const Pool *)host_of(d->slots[i], POOL_MAGIC) : NULL;
     const uint16_t w = o ? (uint16_t)o->w : 0, h = o ? (uint16_t)o->h : 0;
     if (ARG(0)) *(uint16_t *)GP(ARG(0)) = w;
     if (ARG(1)) *(uint16_t *)GP(ARG(1)) = h;
     if (ARG(2)) *(uint16_t *)GP(ARG(2)) = w;
     if (ARG(3)) *(uint16_t *)GP(ARG(3)) = h;
-    if (ARG(4)) G64(ARG(4)) = d && i < MAX_SLOTS ? (uint64_t)d->slot_pts[i] : 0;
-    if (ARG(5)) *(uint8_t *)GP(ARG(5)) = d && i < MAX_SLOTS ? (uint8_t)d->slot_last[i] : 0;
+    if (pts) G64(pts) = d && i < MAX_SLOTS ? (uint64_t)d->slot_pts[i] : 0;
+    if (last) *(uint8_t *)GP(last) = d && i < MAX_SLOTS ? (uint8_t)d->slot_last[i] : 0;
     {   /* (HOS_VIDEO_LOG) the first times the game is told a picture is the last */
         static volatile LONG n;
         if (video_log() && d && i < MAX_SLOTS && d->slot_last[i] && InterlockedIncrement(&n) <= 8)
@@ -1122,6 +1128,7 @@ static void dec_properties(Ctx *c) {
     }
     RET(0);
 }
+static void dec_properties(Ctx *c) { dec_properties_of(c, ARG(4), ARG(5), ARG(6), (uint32_t)ARG(7)); }
 /* (longshot) GetXDecoderSubmissionReadyEvent(decoder): the decoder's own event, signalled while it has room (input_room).
    It was one event for all, signalled for ever. The events are never freed (hos_sys_xalloc), so a decoder that ends
    gives its event back, signalled, for the next one: a game still holding it sees "ready", as before */
@@ -1146,8 +1153,8 @@ static uint64_t ready_event_new(void) {
     hos_system_event_signal(event);
     return event;
 }
-static uint64_t ready_event(Ctx *c) {
-    Dec *d = (Dec *)host_of(ARG(0), DEC_MAGIC);
+static uint64_t ready_event_of(uint64_t decoder) {
+    Dec *d = (Dec *)host_of(decoder, DEC_MAGIC);
     if (!d) {   /* (a decoder this file does not know: an event that is always ready, as before) */
         static uint64_t event;
         if (!event) event = ready_event_new();
@@ -1163,6 +1170,8 @@ static uint64_t ready_event(Ctx *c) {
     ReleaseSRWLockExclusive(&d->lock);
     return event;
 }
+
+static uint64_t ready_event(Ctx *c) { return ready_event_of(ARG(0)); }
 
 /* VP9 */
 HLE(_ZN2nn5codec36InitializeVp9DecoderByTransferMemoryEPNS0_14Vp9DecoderTypeEPvmmttjNS0_23VideoDecoderInputFormatENS0_24VideoDecoderOutputFormatENS0_22VideoDecoderOutputModeE) { dec_init(c, AV_CODEC_ID_VP9, "VP9"); }
@@ -1183,6 +1192,29 @@ HLE(_ZN2nn5codec36SubmitEncryptedVp9DecoderInputBufferEPmPNS0_14Vp9DecoderTypeEP
 HLE(_ZN2nn5codec29AcquireVp9DecoderOutputBufferEPjPNS_2gs16NativeSyncHandleEPNS0_14Vp9DecoderTypeE) { dec_acquire(c); }
 HLE(_ZN2nn5codec29ReleaseVp9DecoderOutputBufferEPNS0_14Vp9DecoderTypeEjNS_2gs16NativeSyncHandleE) { dec_release(c); }
 HLE(_ZN2nn5codec35GetVp9DecoderOutputBufferPropertiesEPtS1_S1_S1_PNS_8TimeSpanEPbPNS0_14Vp9DecoderTypeEj) { dec_properties(c); }
+/* (longshot, a newer SDK) VP9's calls as its movie player makes them, on the same decoder:
+   Initialize(decoder, memory, size, bitstream size, u16 w, u16 h, buffers, input format, output format), and without the memory;
+   CalculateWorkBuffer(u64* size, u64* alignment, bitstream size, u16 w, u16 h): the memory is the caller's to allocate and not
+   used here; the ready event through a pointer; the properties with a ColorSpace* before the pts (left as the caller set it: its
+   values are not known here), so the index is on the stack */
+HLE(_ZN2nn5codec20InitializeVp9DecoderEPNS0_14Vp9DecoderTypeEPvmmttjNS0_23VideoDecoderInputFormatENS0_24VideoDecoderOutputFormatE) {
+    dec_init_sized(c, AV_CODEC_ID_VP9, "VP9", (int)(uint16_t)ARG(4), (int)(uint16_t)ARG(5));
+}
+HLE(_ZN2nn5codec20InitializeVp9DecoderEPNS0_14Vp9DecoderTypeEmmttjNS0_23VideoDecoderInputFormatENS0_24VideoDecoderOutputFormatE) {
+    dec_init_sized(c, AV_CODEC_ID_VP9, "VP9", (int)(uint16_t)ARG(3), (int)(uint16_t)ARG(4));
+}
+HLE(_ZN2nn5codec29CalculateVp9DecoderWorkBufferEPmS1_mtt) {
+    if (ARG(0)) G64(ARG(0)) = 0x100000;
+    if (ARG(1)) G64(ARG(1)) = 0x1000;
+    RET(0);
+}
+HLE(_ZN2nn5codec33GetVp9DecoderSubmissionReadyEventEPPNS_2os15SystemEventTypeEPNS0_14Vp9DecoderTypeE) {
+    if (ARG(0)) G64(ARG(0)) = ready_event_of(ARG(1));
+    RET(0);
+}
+HLE(_ZN2nn5codec35GetVp9DecoderOutputBufferPropertiesEPtS1_S1_S1_PNS_5movie10ColorSpaceEPNS_8TimeSpanEPbPNS0_14Vp9DecoderTypeEj) {
+    dec_properties_of(c, ARG(5), ARG(6), ARG(7), G32(c->x[31]));
+}
 
 /* (longshot) AV1: the game's movies. FFmpeg's AV1 decoder if the build has one, else dav1d (host/dav1d_av1.c) when the build has
    it, else Media Foundation (host/mf_av1.c).

@@ -187,6 +187,27 @@ int main(void) {
     fill(1, 1); effects_frame(0);
     CHECK(read_samples(FRAME * 2) == FRAME * 2 && data[0] == 16384); /* reverb first, then Aux */
 
+    /* A Capture: what is in the mix is read out, and the mix is left as it is, on or off. */
+    setup();
+    AUX_REMOVE(&(Ctx){.x = {0, (uintptr_t)&aux_object}});
+    static uint64_t capture;
+    c = (Ctx){0};
+    c.x[1] = (uintptr_t)&capture, c.x[2] = (uintptr_t)&mix_object, c.x[3] = (uintptr_t)send_storage, c.x[4] = buffer_bytes;
+    imp__ZN2nn5audio10AddCaptureEPNS0_19AudioRendererConfigEPNS0_11CaptureTypeEPNS0_10SubMixTypeEPvm(&c);
+    CHECK(c.x[0] == 0 && capture);
+    int8_t picked[2] = {1, 0};
+    call(imp__ZN2nn5audio15SetCaptureInputEPNS0_11CaptureTypeEPKai, (uintptr_t)&capture, (uintptr_t)picked, 2);
+    commit();
+#define CAPTURED(n) call(imp__ZN2nn5audio17ReadCaptureBufferEPNS0_11CaptureTypeEPii, (uintptr_t)&capture, (uintptr_t)data, n)
+    CHECK(call(imp__ZN2nn5audio21GetCaptureSampleCountEPKNS0_11CaptureTypeE, (uintptr_t)&capture, 0, 0) == FRAME * 4);
+    fill(0.5f, -0.25f); effects_frame(0);
+    CHECK(mixes[0].buf[0][0] == 0.5f && mixes[0].buf[1][FRAME - 1] == -0.25f);
+    CHECK(CAPTURED(FRAME * 4) == FRAME * 2 && data[0] == -8192 && data[FRAME] == 16384);
+    call(imp__ZN2nn5audio17SetCaptureEnabledEPNS0_11CaptureTypeEb, (uintptr_t)&capture, 0, 0); commit();
+    fill(0.5f, -0.25f); effects_frame(0);
+    CHECK(mixes[0].buf[0][0] == 0.5f && CAPTURED(FRAME * 2) == 0);
+    CHECK(call(imp__ZN2nn5audio18IsCaptureRemovableEPKNS0_11CaptureTypeE, (uintptr_t)&capture, 0, 0) == 1);
+
     free(cmds);
     return 0;
 }

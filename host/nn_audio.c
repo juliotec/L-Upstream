@@ -80,6 +80,9 @@ typedef struct {
     float to[MAX_BUF][MAX_BUF];                /* [src buffer][dst buffer] volume to the destination mix */
     float buf[MAX_BUF][FRAME];
     int depth;                                 /* (processing order: deeper first) */
+    /* Into a splitter: this mix's own filter history on each of its routes, as a voice's (split_bq_z below) */
+    float split_bq_z[MAX_SPLIT_DESTS][2][MAX_CH][2];
+    uint64_t split_bq_epoch[MAX_SPLIT_DESTS][2];
 } Mix;
 
 typedef struct {
@@ -445,6 +448,7 @@ typedef struct {
 } AuxRing;
 typedef struct {
     int used, released, mix, enabled, active_enabled, n, active_n, sample_count;
+    int capture;                               /* (a Capture: the send alone, the mix left as it is) */
     int8_t in[MAX_BUF], out[MAX_BUF], active_in[MAX_BUF], active_out[MAX_BUF];
     uint64_t order, sent_frames, returned_frames, underruns, overruns;
     AuxRing send, ret;
@@ -491,6 +495,7 @@ static void aux_frame(Aux *a, Mix *m) {
         if (b >= 0 && b < m->buffers) memcpy(input[ch], m->buf[b], sizeof input[ch]);
         else memset(input[ch], 0, sizeof input[ch]);
     }
+    if (a->capture && !a->active_enabled) return;
     if (!a->active_enabled) {
         for (int ch = 0; ch < n; ch++) {
             const int b = a->active_out[ch];
@@ -504,6 +509,7 @@ static void aux_frame(Aux *a, Mix *m) {
         aux_ring_write(&a->send, pcm, count);
         a->sent_frames++;
     } else a->overruns++;
+    if (a->capture) return;
     if (a->ret.count >= count) {
         aux_ring_read(&a->ret, pcm, count);
         a->returned_frames++;
@@ -1462,9 +1468,65 @@ static void render_voice(Voice *v) {
     memcpy(v->ramp_vol, v->vol, sizeof v->ramp_vol);   /* (splitters catch up in render_frame) */
 }
 
-static int mix_depth(int i, int guard) {   /* how many sub mixes lie between this one and the final mix */
-    if (guard > MAX_MIXES || mixes[i].final_mix || mixes[i].dest_kind != DEST_MIX) return 0;
-    return 1 + mix_depth(mixes[i].dest, guard + 1);
+/* A sub mix into a splitter: its buffer n is the splitter's channel n, into each destination by that destination's
+   filters and volumes, ramped over the frame as a voice's are (render_voice), and by the mix's own volume.
+   (from BlueShell 31bab1f, with the filters and the ramps) */
+static void mix_to_splitter(int self) {
+    Mix *m = &mixes[self];
+    const Splitter *s = &splitters[m->dest];
+    for (int d = 0; d < s->dests; d++) {
+        const int mi = s->dest_mix[d];
+        if (mi < 0 || !mixes[mi].used || mi == self) continue;
+        Mix *to = &mixes[mi];
+        for (int f = 0; f < 2; f++)
+            if (m->split_bq_epoch[d][f] != s->bq_epoch[d][f]) {
+                memset(m->split_bq_z[d][f], 0, sizeof m->split_bq_z[d][f]);
+                m->split_bq_epoch[d][f] = s->bq_epoch[d][f];
+            }
+        for (int ch = 0; ch < m->buffers && ch < s->channels && ch < MAX_CH; ch++) {
+            float filtered[FRAME];
+            const float *samples = m->buf[ch];
+            if (s->bq_on[d][0] || s->bq_on[d][1]) {
+                memcpy(filtered, m->buf[ch], sizeof filtered);
+                for (int f = 0; f < 2; f++)
+                    if (s->bq_on[d][f]) biquad_frame(filtered, s->bq_b[d][f], s->bq_a[d][f], m->split_bq_z[d][f][ch]);
+                samples = filtered;
+            }
+            for (int b = 0; b < to->buffers; b++) {
+                const float g0 = s->ramp[d][ch][b] * m->volume, g1 = s->vol[d][ch][b] * m->volume;
+                if (g0 == 0.0f && g1 == 0.0f) continue;
+                const float dg = (g1 - g0) / FRAME;
+#ifdef HOS_AUDIO_DSP_H
+                if (au_native) {
+                    hos_audio_dsp_mix_ramp(to->buf[b], samples, FRAME, g0, dg);
+                    continue;
+                }
+#endif
+                for (int i = 0; i < FRAME; i++) to->buf[b][i] += samples[i] * (g0 + dg * (float)(i + 1));
+            }
+        }
+    }
+}
+
+/* How many sub mixes lie between each sub mix and the final mix, by the longest way (a splitter has several). Passes over
+   the mixes until none changes: a chain takes as many as it is long, and a loop, which has no answer, ends at the last. */
+static void mix_depths(void) {
+    for (int m = 0; m < MAX_MIXES; m++) mixes[m].depth = 0;
+    for (int pass = 0, changed = 1; changed && pass < MAX_MIXES; pass++) {
+        changed = 0;
+        for (int i = 0; i < MAX_MIXES; i++) {
+            Mix *m = &mixes[i];
+            int depth = 0;
+            if (!m->used || m->final_mix) continue;
+            if (m->dest_kind == DEST_MIX) depth = 1 + mixes[m->dest].depth;
+            else if (m->dest_kind == DEST_SPLITTER && splitters[m->dest].used)
+                for (int d = 0; d < splitters[m->dest].dests; d++) {
+                    const int to = splitters[m->dest].dest_mix[d];
+                    if (to >= 0 && mixes[to].used && to != i && mixes[to].depth >= depth) depth = 1 + mixes[to].depth;
+                }
+            if (depth > m->depth) m->depth = depth, changed = 1;
+        }
+    }
 }
 
 static void render_frame(int16_t *pcm, int channels) {   /* 240 frames of the device's 2 or 6 channels */
@@ -1489,20 +1551,18 @@ static void render_frame(int16_t *pcm, int channels) {   /* 240 frames of the de
         if (voices[i].used) render_voice(&voices[i]);
     tv_delay_frame();
     /* (the controller's frame is written by renderer_main, after the player's volume and Mute in background) */
-    for (int i = 0; i < MAX_SPLITTERS; i++)   /* (the splitters' volume ramps: once a frame, whichever voices use them) */
-        if (splitters[i].used)
-            for (int d = 0; d < splitters[i].dests; d++)
-                memcpy(splitters[i].ramp[d], splitters[i].vol[d], sizeof splitters[i].ramp[d]);
     /* sub mixes, deepest first */
+    mix_depths();
     int order[MAX_MIXES], n = 0;
     for (int m = 0; m < MAX_MIXES; m++)
-        if (mixes[m].used && !mixes[m].final_mix) { mixes[m].depth = mix_depth(m, 0); order[n++] = m; }
+        if (mixes[m].used && !mixes[m].final_mix) order[n++] = m;
     for (int a = 0; a < n; a++)
         for (int b = a + 1; b < n; b++)
             if (mixes[order[b]].depth > mixes[order[a]].depth) { const int t = order[a]; order[a] = order[b]; order[b] = t; }
     for (int k = 0; k < n; k++) {
         Mix *s = &mixes[order[k]];
         effects_frame(order[k]);
+        if (s->dest_kind == DEST_SPLITTER && splitters[s->dest].used) mix_to_splitter(order[k]);
         if (s->dest_kind != DEST_MIX || !mixes[s->dest].used) continue;
         Mix *d = &mixes[s->dest];
         for (int src = 0; src < s->buffers; src++)
@@ -1518,6 +1578,10 @@ static void render_frame(int16_t *pcm, int channels) {   /* 240 frames of the de
                 for (int i = 0; i < FRAME; i++) d->buf[dst][i] += s->buf[src][i] * g;
             }
     }
+    for (int i = 0; i < MAX_SPLITTERS; i++)   /* (the splitters' volume ramps: once a frame, whichever voices and mixes use them) */
+        if (splitters[i].used)
+            for (int d = 0; d < splitters[i].dests; d++)
+                memcpy(splitters[i].ramp[d], splitters[i].vol[d], sizeof splitters[i].ramp[d]);
     /* the final mix through the sink's channel map: FL FR FC LFE RL RR, as it is to a 5.1 device (the same order on
        Windows' and SDL's 5.1), else down to stereo */
     const int six = channels == 6;
@@ -1575,8 +1639,9 @@ static void render_frame(int16_t *pcm, int channels) {   /* 240 frames of the de
                 double e = 0;
                 for (int k = 0; k < mixes[m].buffers; k++)
                     for (int i = 0; i < FRAME; i++) e += mixes[m].buf[k][i] * mixes[m].buf[k][i];
-                n += snprintf(b + n, sizeof b - n, " %d%s(%d->%d v%.2f e%.3g)", m, mixes[m].final_mix ? "F" : "",
-                              mixes[m].buffers, mixes[m].dest_kind == DEST_MIX ? mixes[m].dest : -1, mixes[m].volume, e);
+                n += snprintf(b + n, sizeof b - n, " %d%s(%d->%s%d v%.2f e%.3g)", m, mixes[m].final_mix ? "F" : "",
+                              mixes[m].buffers, mixes[m].dest_kind == DEST_SPLITTER ? "s" : "",   /* (s: a splitter's number) */
+                              mixes[m].dest_kind == DEST_NONE ? -1 : mixes[m].dest, mixes[m].volume, e);
             }
             hos_log("%s", b);
             {   /* rate x pitch of the playing voices */
@@ -2260,9 +2325,9 @@ static void apply(const Cmd *k) {   /* (with the lock held) */
             fx_mix_released(k->idx);   /* (its reverb, delay and biquad filters too) */
             break;
         case OP_MIX_VOLUME: m->volume = k->f; break;
-        case OP_MIX_DEST:   /* (a sub mix into a splitter: not used by TOTK so far) */
-            m->dest = k->i0 == DEST_MIX ? tgt_mix : -1;
-            m->dest_kind = m->dest >= 0 ? DEST_MIX : DEST_NONE;
+        case OP_MIX_DEST:
+            m->dest = k->i0 == DEST_MIX ? tgt_mix : k->tgt >= 0 && k->tgt < MAX_SPLITTERS && splitters[k->tgt].used ? k->tgt : -1;
+            m->dest_kind = m->dest >= 0 ? k->i0 : DEST_NONE;
             break;
         case OP_MIX_MIX_VOLUME: m->to[k->i0][k->i1] = k->f; break;
         }
@@ -2291,7 +2356,11 @@ static void apply(const Cmd *k) {   /* (with the lock held) */
     Splitter *s = &splitters[k->idx];
     if (!s->used) return;
     switch (k->op) {
-    case OP_SPLIT_RELEASE: s->used = 0; break;
+    case OP_SPLIT_RELEASE:
+        s->used = 0;
+        for (int m = 0; m < MAX_MIXES; m++)   /* (the next splitter of this number is not theirs) */
+            if (mixes[m].dest_kind == DEST_SPLITTER && mixes[m].dest == k->idx) mixes[m].dest_kind = DEST_NONE, mixes[m].dest = -1;
+        break;
     case OP_SPLIT_DEST:
         if (s->dest_mix[k->i0] != tgt_mix)
             for (int f = 0; f < 2; f++) s->bq_epoch[k->i0][f] = ++split_bq_epoch;
@@ -2369,6 +2438,40 @@ static float audio_apply_gain(int16_t *pcm, int frames, int channels, float from
 static void audio_apply_gain_mono(float *s, int frames, float from, float want) {
     if (from == 1.0f && want == 1.0f) return;
     for (int i = 0; i < frames; i++) s[i] *= from + (want - from) * (float)(i + 1) / (float)frames;
+}
+
+/* The output device's volume, which the game sets (SetAudioDeviceOutputVolume): 0 to 128, the SDK's range (1:
+   as mixed; what passes a sample's range is held to it), on top of the player's own. There is one output, MAIN_OUTPUT, the name the
+   calls below give; a volume for another changes nothing heard. Set and read on the game's threads, applied to each frame on
+   the mixer's, step by step over the frame as the player's is. host/tests/audio/native_dsp.c */
+#define MAIN_OUTPUT "MainAudioOut"
+static float device_volume = 1.0f;   /* (__atomic: the threads') */
+static int device_is_main(const char *name) { return name && !strncmp(name, MAIN_OUTPUT, 256); }
+static void device_volume_set(const char *name, float volume) {
+    if (!device_is_main(name) || !isfinite(volume)) return;
+    volume = volume < 0.0f ? 0.0f : volume > 128.0f ? 128.0f : volume;
+    __atomic_store(&device_volume, &volume, __ATOMIC_RELAXED);
+}
+static float device_volume_of(const char *name) {
+    float volume = 1.0f;
+    if (device_is_main(name)) __atomic_load(&device_volume, &volume, __ATOMIC_RELAXED);
+    return volume;
+}
+static void device_volume_frame(int16_t *pcm, int frames, int channels) {
+    static float gain = 1.0f;   /* (the last frame ended at) */
+    const float want = device_volume_of(MAIN_OUTPUT);
+    if (gain <= 1.0f && want <= 1.0f) {
+        gain = audio_apply_gain(pcm, frames, channels, gain, want);
+        return;
+    }
+    for (int i = 0; i < frames; i++) {
+        const float g = gain + (want - gain) * (float)(i + 1) / (float)frames;
+        for (int k = 0; k < channels; k++) {
+            const float x = (float)pcm[i * channels + k] * g;
+            pcm[i * channels + k] = (int16_t)(x > 32767.0f ? 32767.0f : x < -32768.0f ? -32768.0f : x);
+        }
+    }
+    gain = want;
 }
 
 /* Whether the game's window counts as in front, as host/nn_hid.c's game_in_front decides it: the game's own window does,
@@ -2502,6 +2605,7 @@ static DWORD WINAPI renderer_main(void *p) {
         hos_audio_streams_mix(pcm, FRAME, out_channels);
         void game_audio_mix(int16_t *pcm, size_t frames, int channels);   /* (longshot) game/game.h: the mods' sounds */
         game_audio_mix(pcm, FRAME, out_channels);
+        device_volume_frame(pcm, FRAME, out_channels);
         if (gain_frames-- <= 0) gain_want = audio_player_gain(), gain_frames = 20;   /* (the menu read every 100 ms) */
         if (held) gain_want = 0.0f, gain_frames = 0;
         const float gain_from = gain;
@@ -2567,6 +2671,10 @@ HLE(_ZN2nn5audio43GetRequiredBufferSizeForAuxSendReturnBufferEPKNS0_22AudioRende
     const uint64_t bytes = (uint64_t)frames * channels * samples * sizeof(int32_t);
     RET(((bytes + 63) & ~63ULL) + 128);  /* cache-line-aligned samples plus two cursor blocks */
 }
+/* (one buffer of the same layout) */
+HLE(_ZN2nn5audio31GetRequiredBufferSizeForCaptureEPKNS0_22AudioRendererParameterEii) {
+    imp__ZN2nn5audio43GetRequiredBufferSizeForAuxSendReturnBufferEPKNS0_22AudioRendererParameterEii(c);
+}
 
 /* AudioRendererParameter: sampleRate, sampleCount, mixBufferCount, subMixCount, voiceCount, sinkCount, effectCount,
    performanceFrameCount, isVoiceDropEnabled, splitterCount, splitterSendChannelCount, renderingDevice,
@@ -2604,7 +2712,6 @@ HLE(_ZN2nn5audio25ListAudioOutputDeviceNameEPNS0_15AudioDeviceNameEi) {
     }
     RET((int)ARG(1) > 0 ? 1 : 0);
 }
-HLE(_ZN2nn5audio26SetAudioDeviceOutputVolumeEPKNS0_15AudioDeviceNameEf) {}
 
 /* GetSampleByteSize(SampleFormat): PcmInt8 1, PcmInt16 2, PcmInt24 3, PcmInt32 4, PcmFloat 4 (ADPCM: no fixed size).
    The game steps through sample buffers by it: 0 kept the main thread looping (f_089d3588) while Great Sky Island
@@ -2702,7 +2809,7 @@ static void set_mix_dest(uint64_t obj, int kind, uint64_t dest) {
     AUT("audio: sub mix %d destination %s %#llx (mix %d, splitter %d)", mix_index(obj), kind == DEST_MIX ? "mix" : "splitter",
         (unsigned long long)dest, mix_index(dest), get_handle(dest, K_SPLITTER));
     if (mix_of(obj)) {
-        const Cmd k = {.op = OP_MIX_DEST, .idx = mix_index(obj), .tgt = kind == DEST_MIX ? mix_index(dest) : -1, .i0 = kind};
+        const Cmd k = {.op = OP_MIX_DEST, .idx = mix_index(obj), .tgt = !dest ? -1 : kind == DEST_MIX ? mix_index(dest) : splitter_index(dest), .i0 = kind};
         submit(&k);
     }
     au_unlock();
@@ -2739,6 +2846,7 @@ HLE(_ZN2nn5audio15AcquireSplitterEPNS0_19AudioRendererConfigEPNS0_12SplitterType
     splitters[i].dests = (int)ARG(4) > MAX_SPLIT_DESTS ? MAX_SPLIT_DESTS : (int)ARG(4);
     for (int d = 0; d < MAX_SPLIT_DESTS; d++) splitters[i].dest_mix[d] = -1;
     put_handle(ARG(1), K_SPLITTER, i);
+    AUT("audio: splitter %d: %d channels, %d destinations", i, (int)ARG(3), (int)ARG(4));
     au_unlock();
     RET(1);
 }
@@ -3151,6 +3259,91 @@ HLE(_ZN2nn5audio17GetAuxSampleCountEPKNS0_7AuxTypeE) {
     au_unlock();
 }
 
+/* ---- Capture: an Aux with its send alone ------------------------------------------------------------------------
+   The renderer copies the chosen mix buffers out each frame and leaves the mix as it is. An aux_of() object whose capture
+   is set; the calls of either kind on the other's object do nothing. */
+static Aux *capture_of(uint64_t obj) { Aux *a = aux_of(obj); return a && a->capture ? a : NULL; }
+/* AddCapture(config, CaptureType*, mix, void* buffer, size_t size) */
+static void add_capture(Ctx *c) {
+    au_lock();
+    int e = 0;
+    while (e < MAX_EFFECTS && auxes[e].used) e++;
+    const int m = mix_index(ARG(2));
+    const uint64_t bytes = ARG(4);
+    if (e == MAX_EFFECTS || m < 0 || !ARG(1) || !ARG(3) || bytes < 128 + FRAME * sizeof(int32_t) || bytes > INT32_MAX) {
+        au_unlock();
+        RET(0x1A9 << 9 | 153);
+        return;
+    }
+    Aux *a = &auxes[e];
+    memset(a, 0, sizeof *a);
+    a->used = a->enabled = a->capture = 1;
+    a->mix = m;
+    a->order = ++effect_order;
+    a->sample_count = (int)(((bytes - 128) / sizeof(int32_t)) & ~15ULL) / FRAME * FRAME;
+    memset(GP(ARG(3)), 0, (size_t)bytes);
+    a->send.data = (int32_t *)GP(ARG(3) + 128);
+    put_handle(ARG(1), K_AUX, e);
+    const Cmd k = {.op = OP_AUX_ENABLE, .idx = e, .i0 = 1};
+    submit(&k);
+    AUT("audio: capture %d on mix %d, %d samples", e, m, a->sample_count);
+    au_unlock();
+    RET(0);
+}
+HLE(_ZN2nn5audio10AddCaptureEPNS0_19AudioRendererConfigEPNS0_11CaptureTypeEPNS0_10SubMixTypeEPvm) { add_capture(c); }
+HLE(_ZN2nn5audio10AddCaptureEPNS0_19AudioRendererConfigEPNS0_11CaptureTypeEPNS0_12FinalMixTypeEPvm) { add_capture(c); }
+HLE(_ZN2nn5audio13RemoveCaptureEPNS0_19AudioRendererConfigEPNS0_11CaptureTypeEPNS0_10SubMixTypeE) { remove_aux(c); }
+HLE(_ZN2nn5audio13RemoveCaptureEPNS0_19AudioRendererConfigEPNS0_11CaptureTypeEPNS0_12FinalMixTypeE) { remove_aux(c); }
+HLE(_ZN2nn5audio15SetCaptureInputEPNS0_11CaptureTypeEPKai) {
+    au_lock();
+    Aux *a = capture_of(ARG(0));
+    int n = (int)ARG(2);
+    if (a && a->mix >= 0 && n >= 0 && n <= MAX_BUF && (n == 0 || ARG(1))) {
+        if (n > mixes[a->mix].buffers) n = mixes[a->mix].buffers;
+        Cmd k = {.op = OP_AUX_MAP, .idx = (int)(a - auxes), .i0 = n};
+        if (n) memcpy(k.in, GP(ARG(1)), (size_t)n), memcpy(k.out, k.in, (size_t)n);
+        a->n = n;
+        memcpy(a->in, k.in, (size_t)n);
+        memcpy(a->out, k.out, (size_t)n);
+        submit(&k);
+    }
+    au_unlock();
+}
+HLE(_ZN2nn5audio17SetCaptureEnabledEPNS0_11CaptureTypeEb) {
+    au_lock();
+    Aux *a = capture_of(ARG(0));
+    if (a) {
+        a->enabled = (int)ARG(1) & 1;
+        const Cmd k = {.op = OP_AUX_ENABLE, .idx = (int)(a - auxes), .i0 = a->enabled};
+        submit(&k);
+    }
+    au_unlock();
+}
+HLE(_ZN2nn5audio16IsCaptureEnabledEPKNS0_11CaptureTypeE) {
+    au_lock();
+    const Aux *a = capture_of(ARG(0));
+    RET(a ? a->enabled : 0);
+    au_unlock();
+}
+HLE(_ZN2nn5audio18IsCaptureRemovableEPKNS0_11CaptureTypeE) {
+    au_lock();
+    const Aux *a = capture_of(ARG(0));
+    RET(a && !a->enabled && !a->active_enabled);
+    au_unlock();
+}
+HLE(_ZN2nn5audio17ReadCaptureBufferEPNS0_11CaptureTypeEPii) {
+    au_lock();
+    Aux *a = capture_of(ARG(0));
+    RET(a && ARG(1) ? aux_ring_read(&a->send, (int32_t *)GP(ARG(1)), (int)ARG(2)) : 0);
+    au_unlock();
+}
+HLE(_ZN2nn5audio21GetCaptureSampleCountEPKNS0_11CaptureTypeE) {
+    au_lock();
+    const Aux *a = capture_of(ARG(0));
+    RET(a ? a->sample_count : 0);
+    au_unlock();
+}
+
 /* ---- other effects --------------------------------------------------------------------------------------------- */
 HLE(_ZN2nn5audio17IsReverbRemovableEPKNS0_10ReverbTypeE) { RET(1); }
 HLE(_ZN2nn5audio22IsBufferMixerRemovableEPKNS0_15BufferMixerTypeE) { RET(1); }
@@ -3205,6 +3398,15 @@ static void ret_float(Ctx *c, float f) {
     memset(&c->vreg[0], 0, sizeof c->vreg[0]);
     memcpy(&c->vreg[0][0], &bits, 4);
 }
+static float voice_drop_parameter = 1.0f;
+static int volume_auto_tune;
+HLE(_ZN2nn5audio26SetAudioDeviceOutputVolumeEPKNS0_15AudioDeviceNameEf) { device_volume_set(ARG(0) ? GP(ARG(0)) : NULL, farg(c, 0)); }
+HLE(_ZN2nn5audio26GetAudioDeviceOutputVolumeEPKNS0_15AudioDeviceNameE) { ret_float(c, device_volume_of(ARG(0) ? GP(ARG(0)) : NULL)); }
+HLE(_ZN2nn5audio40SetDeviceOutputVolumeAutoTuneModeEnabledEb) { volume_auto_tune = (int)ARG(0) & 1; }
+HLE(_ZN2nn5audio39IsDeviceOutputVolumeAutoTuneModeEnabledEv) { RET(volume_auto_tune); }
+/* (no voice is dropped for time here: the parameter is kept for the game to read) */
+HLE(_ZN2nn5audio34SetAudioRendererVoiceDropParameterENS0_19AudioRendererHandleEf) { if (isfinite(farg(c, 0))) voice_drop_parameter = farg(c, 0); }
+HLE(_ZN2nn5audio34GetAudioRendererVoiceDropParameterENS0_19AudioRendererHandleE) { ret_float(c, voice_drop_parameter); }
 #define REVERB_FLOAT(NAME, field) \
     HLE(_ZN2nn5audio##NAME##EPNS0_15I3dl2ReverbTypeEf) { Reverb *rv = reverb_of(ARG(0)); if (rv) rv->field = farg(c, 0); }
 #define REVERB_FLOAT_GET(NAME, field) \

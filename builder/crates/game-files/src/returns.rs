@@ -283,7 +283,7 @@ fn module_entries(main: &Nso, files: &[PatchFile], body: &HashSet<u64>) -> Resul
                     enter(value.wrapping_add_signed(r.addend));
                 }
             }
-            RelocKind::Other(_) => {}
+            RelocKind::Tls(_) | RelocKind::Other(_) => {}
         }
     }
     let mut tables = vec![4..8, main.mod0..main.mod0 + 28];

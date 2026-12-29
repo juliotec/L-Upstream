@@ -63,6 +63,7 @@ int hos_pad_speaker_route_rumble(int route) { return 100 - route; }
 void hos_pad_speaker_quiet_seen(int percent) { (void)percent; }
 int hos_pad_speaker_tv_delay(void) { return pad_tv_delay; }
 #include "cut/audio_native_dsp.inc"
+#include "cut/audio_device_volume.inc"
 
 static uint32_t seed;
 static uint32_t rnd(void) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; }
@@ -501,6 +502,85 @@ static void drop_hos_switches(void) {
     CHECK(!getenv("HOS_NATIVE_AUDIO_DSP"));
 }
 
+/* A sub mix into a splitter, whatever the numbers of the mixes: what a voice puts in it reaches each destination by the
+   splitter's volumes, filters and ramps and the mix's volume, in the same frame. */
+static void near(float got, float want) { if (fabsf(got - want) > 1e-5f) { fprintf(stderr, "FAIL: %f, not %f\n", got, want); exit(1); } }
+static float into(int m, int b, int i) { return mixes[m].buf[b][i]; }
+static void sub_mix_to_splitter(int native) {
+    static int16_t pcm[FRAME * 6];
+    reset();
+    native_now = native, pad_on = 0, pad_tv_delay = 0, sink_mix = 0, sink_n = 0;
+    /* 5 -> the splitter -> 3 (-> the final mix) and the final mix; 3 comes before 5 by its number */
+    for (int m = 0; m < 6; m++) if (m == 0 || m == 3 || m == 5) mixes[m].used = 1, mixes[m].buffers = 2, mixes[m].volume = 1;
+    mixes[0].final_mix = 1, mixes[0].dest = -1;
+    mixes[3].dest_kind = DEST_MIX, mixes[3].dest = 0, mixes[3].to[0][0] = 1;
+    mixes[5].dest_kind = DEST_SPLITTER, mixes[5].dest = 1, mixes[5].volume = 0.5f;
+    Splitter *s = &splitters[1];
+    s->used = 1, s->channels = 2, s->dests = 3;
+    s->dest_mix[0] = 3, s->dest_mix[1] = 0, s->dest_mix[2] = 5;   /* (the third is the mix itself: left out) */
+    s->vol[0][0][0] = s->ramp[0][0][0] = 0.5f, s->vol[1][0][1] = 1;
+    s->vol[2][0][0] = s->ramp[2][0][0] = 1;
+    Voice *v = &voices[0];
+    v->used = 1, v->state = PLAY_STARTED, v->snap = 1, v->format = FMT_FLOAT, v->channels = 1, v->rate = 48000, v->pitch = 1, v->volume = 1;
+    v->dest_kind = DEST_MIX, v->dest = 5, v->vol[0][0] = 1;
+    static float ones[FRAME * 4];
+    for (int i = 0; i < FRAME * 4; i++) ones[i] = 1;
+    v->wb[0] = 1, v->wbc[0] = (WB){.buffer = (uintptr_t)ones, .size = sizeof ones, .end = FRAME * 4}, v->nwb = 1;
+    render_frame(pcm, 6);
+    const int late = FRAME - 1;
+    near(into(5, 0, late), 1), near(into(3, 0, late), 0.25f);
+    near(into(0, 0, late), 0.25f);   /* (through 3, in the same frame) */
+    near(into(0, 1, FRAME / 2 - 1), 0.25f), near(into(0, 1, late), 0.5f);   /* (a volume from 0: ramped over the frame) */
+    s->bq_on[1][0] = 1, s->bq_b[1][0][0] = 0.5f, s->bq_epoch[1][0] = 9;   /* (one route's filter: that route alone) */
+    render_frame(pcm, 6);
+    near(into(0, 1, 0), 0.25f), near(into(3, 0, 0), 0.25f);
+    s->used = 0;
+    render_frame(pcm, 6);
+    near(into(3, 0, 0), 0), near(into(0, 1, 0), 0);
+    /* a loop of two mixes through splitters ends */
+    s->used = 1, s->dest_mix[1] = -1, mixes[3].dest_kind = DEST_SPLITTER, mixes[3].dest = 2;
+    splitters[2].used = 1, splitters[2].channels = 2, splitters[2].dests = 1, splitters[2].dest_mix[0] = 5;
+    render_frame(pcm, 6);
+}
+
+/* The output device's volume on what the mixer renders: muted within a frame, silent after it, and the same samples as without it once
+   restored. A name that is not the output's changes nothing. */
+static void device_volume_on_a_frame(void) {
+    static int16_t pcm[FRAME * 2], as_rendered[FRAME * 2];
+    reset();
+    native_now = 1, pad_on = 0, pad_tv_delay = 0, sink_mix = 0, sink_n = 2, sink_in[0] = 0, sink_in[1] = 1, lim_enabled = 0;
+    mixes[0].used = 1, mixes[0].final_mix = 1, mixes[0].dest = -1, mixes[0].buffers = 2, mixes[0].volume = 1;
+    static float tone[FRAME * 12];
+    for (int i = 0; i < FRAME * 12; i++) tone[i] = i & 8 ? 0.25f : -0.2f;
+    Voice *v = &voices[0];
+    v->used = 1, v->state = PLAY_STARTED, v->snap = 1, v->format = FMT_FLOAT, v->channels = 1, v->rate = 48000, v->pitch = 1, v->volume = 1;
+    v->dest_kind = DEST_MIX, v->dest = 0, v->vol[0][0] = v->vol[0][1] = 1;
+    v->wb[0] = 1, v->wbc[0] = (WB){.buffer = (uintptr_t)tone, .size = sizeof tone, .end = FRAME * 12}, v->nwb = 1;
+    enum { PLAIN, OTHER, MUTING, MUTED, RESTORING, RESTORED, LOUDER, LOUD, FULL, FRAMES };
+    for (int f = 0; f < FRAMES; f++) {
+        if (f == OTHER) device_volume_set("SomeOtherOutput", 0.0f), device_volume_set(NULL, 0.0f), device_volume_set(MAIN_OUTPUT, NAN);
+        if (f == MUTING) device_volume_set(MAIN_OUTPUT, 0.0f);
+        if (f == RESTORING) device_volume_set(MAIN_OUTPUT, 1.0f);
+        if (f == LOUDER) device_volume_set(MAIN_OUTPUT, 2.0f);   /* (the SDK takes up to 128) */
+        if (f == FULL) device_volume_set(MAIN_OUTPUT, 1000.0f);
+        render_frame(pcm, 2);
+        memcpy(as_rendered, pcm, sizeof pcm);
+        int loud = 0, left = 0;
+        for (int i = 0; i < FRAME * 2; i++) loud |= pcm[i] != 0;
+        CHECK(loud);
+        device_volume_frame(pcm, FRAME, 2);
+        for (int i = 0; i < FRAME * 2; i++) left |= pcm[i] != 0;
+        const int same = !memcmp(as_rendered, pcm, sizeof pcm);
+        CHECK(same == (f == PLAIN || f == OTHER || f == RESTORED));
+        CHECK(left == (f != MUTED));
+        if (f == MUTING) CHECK(!pcm[2 * FRAME - 1] && !pcm[2 * FRAME - 2] && abs(pcm[0] - as_rendered[0]) < 100);
+        const float volume = f == MUTING || f == MUTED ? 0.0f : f < LOUDER ? 1.0f : f < FULL ? 2.0f : 128.0f;
+        CHECK(device_volume_of(MAIN_OUTPUT) == volume);
+        if (f == LOUD) for (int i = 0; i < FRAME * 2; i++) CHECK(pcm[i] == 2 * as_rendered[i]);
+        if (f == FULL) for (int i = FRAME; i < FRAME * 2; i++) CHECK(pcm[i] == (as_rendered[i] < 0 ? -32768 : 32767));   /* (held, not wrapped) */
+        CHECK(device_volume_of("SomeOtherOutput") == 1.0f);
+    }
+}
 int main(int argc, char **argv) {
     drop_hos_switches();
     top = hos_audio_dsp_tier_cap(4);
@@ -513,6 +593,10 @@ int main(int argc, char **argv) {
     compare(2, 1, 480, 0);
     calls();
     if (argc > 1 && !strcmp(argv[1], "--bench")) bench();
+    sub_mix_to_splitter(0), sub_mix_to_splitter(1);
+    printf("  a sub mix into a splitter reaches its destinations by their volumes, filters and ramps\n");
+    device_volume_on_a_frame();
+    printf("  the output's volume, as the game sets it, reaches what is played\n");
     /* the line of a first frame on the kernels: the level they run at */
     static int16_t pcm[FRAME * 6];
     char want[200];

@@ -2461,6 +2461,31 @@ HLE(_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc) {
     RET(0);
 }
 
+/* What the SDK's C library asks of a path's mount before it opens it (fopen, open, stat, opendir): its own answers come from the
+   SDK's table of mounts, which is empty here, so every C file call failed with no file asked for. A path and a name in it are up to
+   0x300 bytes; no limit is counted in UTF-16 (that is a PC folder's, mounted by the console's development tools) */
+HLE(_ZN2nn2fs13IsPathMountedEPKc) {
+    char path[HOS_FS_PATH];
+    RET(host_path(gstr(ARG(0)), path, sizeof path, NULL) != 0);
+}
+static void length_max(Ctx *c) {   /* (unsigned long *length, char const *path) */
+    char path[HOS_FS_PATH];
+    if (!host_path(gstr(ARG(1)), path, sizeof path, NULL)) { RET(R_NOT_MOUNTED); return; }
+    G64(ARG(0)) = FS_PATH_MAX - 2;
+    RET(0);
+}
+static void utf16_length_max(Ctx *c) {   /* (bool *limited, unsigned long *length, char const *path) */
+    char path[HOS_FS_PATH];
+    if (!host_path(gstr(ARG(2)), path, sizeof path, NULL)) { RET(R_NOT_MOUNTED); return; }
+    *(uint8_t *)GP(ARG(0)) = 0;
+    G64(ARG(1)) = 0;
+    RET(0);
+}
+HLE(_ZN2nn2fs16GetPathLengthMaxEPmPKc) { length_max(c); }
+HLE(_ZN2nn2fs21GetEntryNameLengthMaxEPmPKc) { length_max(c); }
+HLE(_ZN2nn2fs21GetUtf16PathLengthMaxEPbPmPKc) { utf16_length_max(c); }
+HLE(_ZN2nn2fs26GetUtf16EntryNameLengthMaxEPbPmPKc) { utf16_length_max(c); }
+
 /* ---- directories: DirectoryEntry = { char name[0x301]; pad[3]; s8 type at 0x304 (0 directory, 1 file); pad[3]; s64 size at 0x308 } ---- */
 static void add_extra(void *arg, const char *name, int is_dir, uint64_t size) {
     Handle *dh = (Handle *)arg;

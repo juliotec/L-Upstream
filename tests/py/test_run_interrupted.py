@@ -14,8 +14,13 @@ import unittest
 # the game start; "starting": the game is up, its first frame not; "playing": the game never gets into play; "failing": the run
 # failed and its game is being stopped; "locked": Ctrl+C as the manifest's lock is let go, raised here at that very place; "stopping": the same, the game not answering the quit it was asked for
 DRIVER = r'''
-import argparse, json, os, sys, time
+import argparse, json, os, signal, sys, time
 from unittest import mock
+# (as from a terminal: the tests may themselves run under nohup or in a shell's background, which ignore these signals for
+# all they start, and the scripts leave an ignored signal so)
+signal.signal(signal.SIGINT, signal.default_int_handler)
+for sig in (signal.SIGTERM, signal.SIGHUP):
+    signal.signal(sig, signal.SIG_DFL)
 root, tool, stage, d = sys.argv[1:]
 sys.path.insert(0, os.path.join(root, "scripts"))
 import longshot_bridge, release_bench

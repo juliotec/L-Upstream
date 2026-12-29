@@ -300,6 +300,9 @@ static int fake_watch(uint64_t addr, uint64_t size, const char *stop_path, char 
     snprintf(out, cap, "\"hits\":0");
     return 1;
 }
+/* (the game's stage folder: none until a check names one, and never made by the game) */
+static char stage_folder[1024];
+static const char *fake_stage_dir(void) { return stage_folder[0] ? stage_folder : NULL; }
 static HosControlGame game = {
     .trace = fake_trace, .watch = fake_watch,
     .frame = fake_frame, .frame_info = fake_frame_info, .shot = fake_shot,
@@ -310,7 +313,7 @@ static HosControlGame game = {
     .teleport = fake_teleport, .teleport_result = fake_teleport_result, .teleport_cancel = fake_teleport_cancel,
     .age = fake_age, .game_state = fake_state, .game_sample_ask = fake_sample_ask,
     .game_sample_cancel = fake_sample_cancel, .game_sample = fake_sample, .picture = fake_picture, .key = fake_key,
-    .pointer = fake_pointer};
+    .pointer = fake_pointer, .stage_dir = fake_stage_dir};
 
 static void *game_thread(void *unused) {
     (void)unused;
@@ -1177,6 +1180,14 @@ int main(int argc, char **argv) {
             sizeof line, 3000);
         path_of(line, path, sizeof path);
         CHECK(strstr(line, "\"ok\":true") && file_exists(path) && strstr(path, "shot-0123456789abcdef0123456789abcdef.png"));
+        /* (a stage folder that is not there yet, as of a game that mounts no temporary storage: the bridge makes it) */
+        snprintf(stage_folder, sizeof stage_folder, "%s/stage", argv[1]);
+        CHECK(!file_exists(stage_folder));
+        ask(c, "{\"id\":122,\"cmd\":\"shot\",\"stage\":\"shot-0123456789abcdef0123456789abcdef.png\"}\n", "122", line,
+            sizeof line, 3000);
+        path_of(line, path, sizeof path);
+        CHECK(strstr(line, "\"ok\":true") && file_exists(path) && strstr(path, "stage"));
+        stage_folder[0] = 0;
         static const char *const bad[] = {"x.png", "shot-0123456789abcdef0123456789abcdeF.png", "shot-../../0123456789abcdef0123456.png",
                                           "shot-0123456789abcdef0123456789abcdef.png/x"};
         for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {

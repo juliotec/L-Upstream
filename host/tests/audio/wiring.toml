@@ -92,3 +92,11 @@ file = "game/mods/audio/mod.toml"
 has = ["id = \"microphone_gain\"\ntype = \"slider\"\nmin = 0\nmax = 400\nstep = 10\n",
        "]\ntype = \"button\"\nlabel = \"Test microphone\"\n"]
 why = "system/audio declares the gain (0-400 by 10, saved) and the test (a button, nothing saved) on the Audio tab"
+
+# (audio_native_dsp has the volume itself)
+[[rule]]
+file = "host/nn_audio.c"
+has = ["""        game_audio_mix(pcm, FRAME, out_channels);
+        device_volume_frame(pcm, FRAME, out_channels);
+"""]
+why = "the output's volume, as the game sets it, is on every frame the mixer plays, the player's own after it"
