@@ -70,8 +70,9 @@ struct Texture {
     bool bc = false;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
 };
-Texture src, dst;
-nvn_tex source, destination;
+Texture src, dst, sheet_image;
+nvn_tex source, destination, sheet, buffer;   // (sheet: another pass's image in a slot the program does not use; buffer: the network's own)
+bool with_sheet = false, with_buffer = false;
 bool override_view = false, movie = false, pipeline_ok = true;
 bool psycho = false;
 bool missing_storage = false, missing_sample = false, missing_linear = false;
@@ -87,15 +88,15 @@ struct {
 struct {
     int hdr = 0;
 } opts;
-void cs_slot_counts(const NvnState &, uint32_t *t, uint32_t *i) { *t = *i = 1; }
+void cs_slot_counts(const NvnState &, uint32_t *t, uint32_t *i) { *t = with_buffer ? 2 : 1, *i = with_buffer ? 3 : with_sheet ? 2 : 1; }
 bool texture_of(int h, nvn_tex *t, nvn_view *v, bool *hv) {
-    assert(h == 1 || h == 2);
-    *t = h == 1 ? source : destination;
+    assert(h == 1 || h == 2 || (h == 3 && with_sheet) || (h == 4 && with_buffer));
+    *t = h == 1 ? source : h == 2 ? destination : h == 3 ? sheet : buffer;
     *v = {};
     *hv = override_view;
     return true;
 }
-Texture *texture_get(const nvn_tex *t, bool) { return t->gpu == 10 ? &src : &dst; }
+Texture *texture_get(const nvn_tex *t, bool) { return t->gpu == 10 ? &src : t->gpu == 30 ? &sheet_image : &dst; }
 void vkGetPhysicalDeviceFormatProperties(VkPhysicalDevice, VkFormat format, VkFormatProperties *p) {
     p->optimalTilingFeatures = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
                                VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
@@ -253,6 +254,11 @@ static bool fixed_share_upscale(VkCommandBuffer, VkImageView input, VkImageView 
 }
 void vkCmdBlitImage(VkCommandBuffer, VkImage a, VkImageLayout al, VkImage b, VkImageLayout bl,
                     uint32_t n, const VkImageBlit *r, VkFilter filter) {
+    if (with_sheet && b == (VkImage)33) {
+        printf("RED: the picture went into the sheet\n");
+        fflush(stdout);
+        _Exit(15);
+    }
     assert(a == src.image && b == dst.image && al == VK_IMAGE_LAYOUT_GENERAL &&
            bl == VK_IMAGE_LAYOUT_GENERAL && n == 1 && filter == VK_FILTER_LINEAR);
     assert(r->srcSubresource.mipLevel == 0 && r->srcSubresource.baseArrayLayer == 0 &&
@@ -357,6 +363,34 @@ static int run_case(const std::string &mode) {
     NvnState state;
     state.tex[5][0] = 1;
     state.img[5][0] = 2;
+    // (another image larger than the picture, in the slot before the output or after it: the picture is not stretched into it)
+    if (mode.rfind("sheet-", 0) == 0) {
+        with_sheet = true;
+        sheet.gpu = 30, sheet.d.format = 1, sheet.d.width = 512, sheet.d.height = 1408;
+        sheet_image.image = (VkImage)33, sheet_image.format = VK_FORMAT_R8G8B8A8_UNORM;
+        sheet_image.width = 512, sheet_image.height = 1408;
+        state.img[5][mode == "sheet-after" ? 1 : 0] = 3;
+        state.img[5][mode == "sheet-after" ? 0 : 1] = 2;
+        // (a buffer the network both samples and writes has the sheet's shape: it is no picture)
+        if (mode == "sheet-buffer") {
+            with_buffer = true;
+            sheet.d.width = sheet_image.width = 1024, sheet.d.height = sheet_image.height = 1024;
+            buffer.gpu = 40, buffer.d.format = 1, buffer.d.width = 16, buffer.d.height = 16;
+            state.tex[5][1] = 4, state.img[5][2] = 4;
+        }
+        // (an image of the picture's shape, but smaller than it, beside an output of another shape)
+        if (mode == "sheet-small") {
+            sheet.d.width = sheet_image.width = source.d.width / 2, sheet.d.height = sheet_image.height = source.d.height / 2;
+            destination.d.height = dst.height = destination.d.height * 5 / 4;
+        }
+        const bool drawn = upscale_stub((VkCommandBuffer)5, state, key);
+        if (!drawn || blits || writes != 1 || aa_calls != 1) {
+            printf("RED: %s: the picture went into the sheet (%u blits)\n", mode.c_str(), blits);
+            return 15;
+        }
+        printf("PASS: %s\n", mode.c_str());
+        return 0;
+    }
     // (Skip Upscaler Wait's row off, or no program bound: nothing to note, whichever path draws the upscale)
     if (mode.find("row-off") != std::string::npos)
         row_on = false;
@@ -542,7 +576,7 @@ static int run_case(const std::string &mode) {
 }
 
 TEST_CASE("each upscale case") {
-    for (const char *c : {"captured", "world-depth", "k67", "k58", "k50", "k42", "near50", "near42", "aa-failure", "other", "r11", "movie", "view",
+    for (const char *c : {"captured", "sheet-before", "sheet-after", "sheet-buffer", "sheet-small", "world-depth", "k67", "k58", "k50", "k42", "near50", "near42", "aa-failure", "other", "r11", "movie", "view",
                           "skip", "mip", "swizzle", "fd", "fd-r11", "fd-view", "fd-pipeline-failure", "fd-no-storage",
                           "fd-no-e5-sample", "fd-no-e5-linear", "fd-null-input-view", "fd-null-output-view", "9dc", "9dc-same",
                           "9dc-same-world-depth",

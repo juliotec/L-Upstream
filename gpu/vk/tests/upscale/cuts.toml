@@ -337,6 +337,21 @@ name = "another program's pass is noted as the gameplay upscale"
 replace = [["if (!(gameplay_network(key) || fixed_share_network(key)) || !s.has_prog", "if (!s.has_prog"]]
 output = "RED: other: the gameplay upscale drawn here is noted"
 
+[[upfb_stub.mutant]]
+name = "the largest image is the output, whatever its shape"
+replace = [["const bool like = shaped(t);", "const bool like = false;"]]
+output = "the picture went into the sheet"
+
+[[upfb_stub.mutant]]
+name = "the network's own buffer counts as a picture"
+replace = [["if (t.d.depth <= 1 && !own)", "if (t.d.depth <= 1)"]]
+output = "the picture went into the sheet"
+
+[[upfb_stub.mutant]]
+name = "a smaller image of the picture's shape comes before the output"
+replace = [["t.d.width >= tex_w[i] && ", ""]]
+output = "sheet-small: the picture went into the sheet"
+
 [upfb_stub_key]
 source = "gpu/vk/vk_draw.cpp"
 between = ["const uint64_t stub_key =", "if (stub && upscale_stub("]

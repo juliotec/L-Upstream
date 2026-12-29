@@ -20595,25 +20595,46 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
     nvn_tex out{}, in{};
     uint64_t out_area = 0, in_area = 0, in_h = 0, out_h = 0;
     uint64_t img_gpu[32]{}, tex_gpu[128]{};
+    uint64_t tex_w[128]{}, tex_h[128]{};   // (0: a volume or the network's own buffer, never the picture)
+    bool out_shaped = false;
     int nimg = 0, ntex = 0;
     uint32_t ntex_slots = 0, nimg_slots = 0;   // (the program's own slots: later ones hold other passes' bindings)
     cs_slot_counts(s, &ntex_slots, &nimg_slots);
     ntex_slots = std::min(ntex_slots, 128u), nimg_slots = std::min(nimg_slots, 32u);
+    for (uint32_t i = 0; i < nimg_slots; i++) {
+        nvn_tex t;
+        nvn_view v;
+        bool hv = false;
+        if (s.img[5][i] && texture_of((int)(s.img[5][i] & 0xFFFFF), &t, &v, &hv)) img_gpu[nimg++] = t.gpu;
+    }
     for (uint32_t i = 0; i < ntex_slots; i++) {   // (what the pass samples: an image it also samples is an input, not the output)
         nvn_tex t;
         nvn_view v;
         bool hv = false;
-        if (s.tex[5][i] && texture_of((int)(s.tex[5][i] & 0xFFFFF), &t, &v, &hv)) tex_gpu[ntex++] = t.gpu;
+        if (!s.tex[5][i] || !texture_of((int)(s.tex[5][i] & 0xFFFFF), &t, &v, &hv)) continue;
+        const bool own = std::find(img_gpu, img_gpu + nimg, t.gpu) != img_gpu + nimg;   // (the network's own buffer)
+        if (t.d.depth <= 1 && !own) tex_w[ntex] = t.d.width, tex_h[ntex] = t.d.height;
+        tex_gpu[ntex++] = t.gpu;
     }
+    // (a slot the program does not use can hold another pass's image, and a larger one than the output: the picture was
+    // stretched into it, over what it held. An image of a sampled picture's shape, within 2%, and no smaller comes before any other)
+    const auto shaped = [&](const nvn_tex& t) {
+        for (int i = 0; i < ntex; i++) {
+            const uint64_t a = (uint64_t)t.d.width * tex_h[i], b = (uint64_t)t.d.height * tex_w[i];
+            if (a && b && t.d.width >= tex_w[i] && (a > b ? a - b : b - a) * 50 <= b) return true;
+        }
+        return false;
+    };
     for (uint32_t i = 0; i < nimg_slots; i++) {
         nvn_tex t;
         nvn_view v;
         bool hv = false;
         if (!s.img[5][i] || !texture_of((int)(s.img[5][i] & 0xFFFFF), &t, &v, &hv)) continue;
-        img_gpu[nimg++] = t.gpu;
         if (std::find(tex_gpu, tex_gpu + ntex, t.gpu) != tex_gpu + ntex) continue;
         const uint64_t a = (uint64_t)t.d.width * t.d.height;
-        if (t.d.depth <= 1 && a > out_area) out = t, out_area = a, out_h = s.img[5][i];
+        if (t.d.depth > 1) continue;
+        const bool like = shaped(t);
+        if (like == out_shaped ? a > out_area : like) out = t, out_area = a, out_h = s.img[5][i], out_shaped = like;
     }
     if (!out_area) return false;
     for (uint32_t i = 0; i < ntex_slots; i++) {
