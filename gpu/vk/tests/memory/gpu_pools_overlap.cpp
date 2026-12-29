@@ -6,6 +6,7 @@
 #include "self_run.h"
 #include "source_text.h"
 #include "gpu/vk/page_table_census.h"
+#include "gpu/vk/pools_ever.h"
 
 namespace lsvk {
 // (stand-ins: no log, a plain mutex, a host that lists the pools a case gives it)
@@ -44,6 +45,9 @@ uint32_t generation = ~0u;
 uint64_t align = 4096;
 std::mutex page_census_mu;
 PageTableCensus page_census;
+// (the mirrors told of a pool's memory: mirrors_first_pooled.cpp)
+std::vector<uint32_t> mirrors_first_pooled(const std::vector<std::pair<uint64_t, uint64_t>>&) { return {}; }
+void shadow_written_collected(const uint32_t*, int64_t) {}
 
 #include "cut/memory_pools_sync.inc"
 } // namespace lsvk

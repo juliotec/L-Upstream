@@ -59,3 +59,9 @@ why = "retired imports go back by retired_give_back's rule (default by OS and ve
 file = "gpu/vk/vk_vma.cpp"
 has = ["env_on_or(\"RX_VK_BUFFER_BUDGET\", 1)"]
 why = "RX_VK_BUFFER_BUDGET is read, on when unset (#1879; submit_oom_placement stands in for it)"
+
+# (mirrors_first_pooled: the pool table's refresh asks it, with what is new to every pool)
+[[rule]]
+file = "gpu/vk/vk_memory.cpp"
+has = ["ever.add(p.lo, p.hi,", "stale = mirrors_first_pooled(first);"]
+why = "memory_sync reads again what a mirror holds of a pool's memory from before the pool was made"

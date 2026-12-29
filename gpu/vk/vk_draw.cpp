@@ -3647,7 +3647,7 @@ bool note_sane(PipeNote& n) {
 /// after an update then knew nothing of what play had drawn. Stamped now by how a note is laid out: kNotesFormat, raised with any
 /// change to PipeNote, NvnState or the NVN structs NvnState holds (gpu/vk/tests/pipeline/notes_format.cpp holds their fingerprint and fails
 /// until it is). A file of this translator stamped as before (pipelines_stamp_ok) is read too, and stamped anew when read
-constexpr uint32_t kNotesFormat = 1;
+constexpr uint32_t kNotesFormat = 3;
 uint64_t notes_stamp() {
     static const uint64_t stamp = [] {
         uint64_t h = 0xCBF29CE484222325ull;
@@ -6637,6 +6637,13 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
         std::memset(cur->mapped + at, 0, n);
         std::memcpy(cur->mapped + at, st.c1.data(), st.c1.size());
         cur->c1_at[key] = {cur->stream, at};
+        return {cur->stream, at, n};
+    }
+    if (index == kGraphicsPushBank) {   // what the command buffer pushed for its draws
+        const uint32_t n = std::clamp<uint32_t>((used + 15) & ~15u, 16, sizeof s.gfx_push.bytes);
+        const uint64_t at = stream_alloc(n, align);
+        if (at == UINT64_MAX) return bi;
+        std::memcpy(cur->mapped + at, s.gfx_push.bytes, n);
         return {cur->stream, at, n};
     }
     if (index >= 3 && index < 3 + 16) {
@@ -20594,13 +20601,15 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
     stub_input_format = VK_FORMAT_UNDEFINED;
     nvn_tex out{}, in{};
     uint64_t out_area = 0, in_area = 0, in_h = 0, out_h = 0;
-    uint64_t img_gpu[32]{}, tex_gpu[128]{};
-    uint64_t tex_w[128]{}, tex_h[128]{};   // (0: a volume or the network's own buffer, never the picture)
+    uint64_t img_gpu[32]{}, tex_gpu[160]{};
+    uint64_t tex_w[160]{}, tex_h[160]{};   // (0: a volume or the network's own buffer, never the picture)
     bool out_shaped = false;
     int nimg = 0, ntex = 0;
-    uint32_t ntex_slots = 0, nimg_slots = 0;   // (the program's own slots: later ones hold other passes' bindings)
-    cs_slot_counts(s, &ntex_slots, &nimg_slots);
-    ntex_slots = std::min(ntex_slots, 128u), nimg_slots = std::min(nimg_slots, 32u);
+    uint32_t nown = 0, nsep = 0, nimg_slots = 0;   // (the program's own slots: later ones hold other passes' bindings)
+    cs_slot_counts(s, &nown, &nimg_slots, &nsep);
+    nown = std::min(nown, 32u), nsep = std::min(nsep, 128u), nimg_slots = std::min(nimg_slots, 32u);
+    const uint32_t ntex_slots = nown + nsep;
+    const auto tex_slot = [&](uint32_t i) { return i < nown ? s.tex[5][i] : s.sep_tex[5][i - nown]; };
     for (uint32_t i = 0; i < nimg_slots; i++) {
         nvn_tex t;
         nvn_view v;
@@ -20611,7 +20620,7 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
         nvn_tex t;
         nvn_view v;
         bool hv = false;
-        if (!s.tex[5][i] || !texture_of((int)(s.tex[5][i] & 0xFFFFF), &t, &v, &hv)) continue;
+        if (!tex_slot(i) || !texture_of((int)(tex_slot(i) & 0xFFFFF), &t, &v, &hv)) continue;
         const bool own = std::find(img_gpu, img_gpu + nimg, t.gpu) != img_gpu + nimg;   // (the network's own buffer)
         if (t.d.depth <= 1 && !own) tex_w[ntex] = t.d.width, tex_h[ntex] = t.d.height;
         tex_gpu[ntex++] = t.gpu;
@@ -20641,11 +20650,11 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
         nvn_tex t;
         nvn_view v;
         bool hv = false;
-        if (!s.tex[5][i] || !texture_of((int)(s.tex[5][i] & 0xFFFFF), &t, &v, &hv)) continue;
+        if (!tex_slot(i) || !texture_of((int)(tex_slot(i) & 0xFFFFF), &t, &v, &hv)) continue;
         if (t.d.depth > 1 || t.d.target != out.d.target) continue;
         if (std::find(img_gpu, img_gpu + nimg, t.gpu) != img_gpu + nimg) continue;   // (the network's own buffers)
         const uint64_t a = (uint64_t)t.d.width * t.d.height;
-        if (a > in_area) in = t, in_area = a, in_h = s.tex[5][i];
+        if (a > in_area) in = t, in_area = a, in_h = tex_slot(i);
     }
     // (an output no larger than the input is no upscale, except for the gameplay networks: at 100% Render resolution the
     // full-size pass, 9dc98871eb7fc101, reads the 3D at the output's own size and writes the picture. Left out on a GPU
@@ -24427,6 +24436,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             };
             for (int i = 0; i < 8; i++) desc("img", s.img[5][i]);
             for (int i = 0; i < 16; i++) desc("tex", s.tex[5][i]);
+            for (int i = 0; i < 16; i++) desc("separate tex", s.sep_tex[5][i]);
             for (int i = 0; i < 16; i++)
                 if (s.ssbo[5][i].addr && n < (int)sizeof line - 64)
                     n += snprintf(line + n, sizeof line - n, " ssbo%d %#llx+%#llx;", i, (unsigned long long)s.ssbo[5][i].addr,
@@ -24507,7 +24517,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         if (want && !done && !strncmp(hex, want, strlen(want))) {
             done = true;
             char line[1600];
-            int n = snprintf(line, sizeof line, "vk: program %s: %u bytes pushed; c0:", hex, s.cs_push_n);
+            int n = snprintf(line, sizeof line, "vk: program %s: %u bytes pushed; c0:", hex, s.cs_push.n);
             for (uint32_t off = 0; off < 0x100 && n < (int)sizeof line - 16; off += 4)
                 n += snprintf(line + n, sizeof line - n, " %08x", driver_bank_word(s, 0, 5, off));
             logf("%s", line);

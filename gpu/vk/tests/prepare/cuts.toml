@@ -236,6 +236,10 @@ replace = [["!p->failed", "true"]]
 source = "gpu/vk/vk_bank.cpp"
 parts = [{between = ["struct CsLayout {", "\nCsLayout cs_layout_of("]}, {block = "CsLayout cs_layout_of("}, {block = "bool seed_cs_buffer_word("}]
 
+[[seed_cs_layout.mutant]]
+name = "images right after the textures"
+replace = [["samp_at() + 8 * samp;", "tex_at() + 8 * tex;"]]
+
 [seed_types]
 source = "gpu/vk/vk_shader.h"
 parts = [{between = ["struct Stage {", "\n/// A texture handle the stage reads"]}, {block = "struct Program {"}]

@@ -8,7 +8,9 @@
 #include "std_all.h"
 #include <cctype>
 
-static const std::map<int, std::string> kRecorded = {{1, "6391e622ca8a3cb1"}};
+static const std::map<int, std::string> kRecorded = {{1, "6391e622ca8a3cb1"},
+                                                 {2, "b001c46aa60d87cc"},    // (separate textures in a table of their own)
+                                                 {3, "ea2c5b63aee272e8"}};   // (the graphics push constants)
 
 static std::string normal(const std::string& t) {   // (comments out, spacing collapsed)
     std::string out;

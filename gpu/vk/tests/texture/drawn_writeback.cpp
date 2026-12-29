@@ -18,27 +18,35 @@ int main() {
     using drawn_writeback::When;
     const uint64_t tile = 214016;   // (260 x 260 RG8, nine levels, as the game lays it out: 209 KB)
 
-    expect(noted(0x116aec2000ull, tile, 9), "a terrain normal tile");
-    expect(!noted(0x116aec2000ull, tile, 1), "one level: a frame's render target, not a baked map");
-    expect(!noted(0x116aec2000ull, 8ull << 20, 9), "8 MB with a mip chain: too large");
-    expect(noted(0x116aec2000ull, 1ull << 20, 2), "1 MB with two levels: the limit itself");
-    expect(!noted(0x10003c78600ull, tile, 9), "a virtual pool's texture");
-    expect(!noted(0x116aec2000ull, 0, 9), "no storage");
+    expect(noted(0x116aec2000ull, tile, 9, false), "a terrain normal tile");
+    expect(!noted(0x116aec2000ull, tile, 1, false), "one level: a frame's render target, not a baked map");
+    expect(!noted(0x116aec2000ull, 8ull << 20, 9, false), "8 MB with a mip chain: too large");
+    expect(noted(0x116aec2000ull, 1ull << 20, 2, false), "1 MB with two levels: the limit itself");
+    expect(!noted(0x10003c78600ull, tile, 9, false), "a virtual pool's texture");
+    expect(!noted(0x116aec2000ull, 0, 9, false), "no storage");
+    // (41 bones of a 123 frame animation, RGBA16F, a frame to a row of 0x80 bytes)
+    expect(noted(0x110b3ac000ull, 0x3d80, 1, true), "a linear texture has one level, and a CPU reads it");
+    expect(noted(0x110c04d000ull, 0x2f600, 1, true), "a long animation");
+    expect(!noted(0x110c04d000ull, 8ull << 20, 1, true), "a linear picture of 8 MB: too large");
+    expect(!noted(0x10003c78600ull, 0x3d80, 1, true), "a linear one of a virtual pool");
 
     // (frame, first_written, last_written, done_for, gpu_written, only_cleared, other_written)
-    expect(due(100, 100, 100, 0, true, false, 0) == When::Wait, "the frame it was drawn in");
-    expect(due(101, 100, 100, 0, true, false, 0) == When::Wait, "one frame later");
-    expect(due(102, 100, 100, 0, true, false, 0) == When::Now, "two frames later");
-    expect(due(500, 100, 100, 0, true, false, 0) == When::Now, "long after, never written back");
-    expect(due(102, 100, 100, 100, true, false, 0) == When::Never, "written back for this drawing already");
-    expect(due(302, 300, 300, 100, true, false, 0) == When::Now, "drawn anew after a finalize: written back again");
-    expect(due(102, 99, 100, 0, true, false, 0) == When::Never, "drawn in two frames: a render target in use");
-    expect(due(102, 100, 100, 0, false, false, 0) == When::Never, "uploaded over since: its memory is its content");
-    expect(due(102, 100, 100, 0, true, true, 0) == When::Never, "only cleared: a font cache, its glyphs come from the CPU");
-    expect(due(102, 100, 100, 0, true, false, 101) == When::Never, "another image drawn over its storage the frame after");
-    expect(due(102, 100, 100, 0, true, false, 100) == When::Never, "another image drawn over its storage in the same frame");
-    expect(due(102, 100, 100, 0, true, false, 40) == When::Now, "another image there, drawn before it: its own texels are the newest");
-    expect(due(101, 100, 100, 0, true, false, 40) == When::Wait, "the same, a frame early");
+    expect(due(100, 100, 100, 0, true, false, 0, false) == When::Wait, "the frame it was drawn in");
+    expect(due(101, 100, 100, 0, true, false, 0, false) == When::Wait, "one frame later");
+    expect(due(102, 100, 100, 0, true, false, 0, false) == When::Now, "two frames later");
+    expect(due(500, 100, 100, 0, true, false, 0, false) == When::Now, "long after, never written back");
+    expect(due(102, 100, 100, 100, true, false, 0, false) == When::Never, "written back for this drawing already");
+    expect(due(302, 300, 300, 100, true, false, 0, false) == When::Now, "drawn anew after a finalize: written back again");
+    expect(due(102, 99, 100, 0, true, false, 0, false) == When::Never, "drawn in two frames: a render target in use");
+    expect(due(102, 100, 100, 0, false, false, 0, false) == When::Never, "uploaded over since: its memory is its content");
+    expect(due(102, 100, 100, 0, true, true, 0, false) == When::Never, "only cleared: a font cache, its glyphs come from the CPU");
+    expect(due(102, 100, 100, 0, true, false, 101, false) == When::Never, "another image drawn over its storage the frame after");
+    expect(due(102, 100, 100, 0, true, false, 100, false) == When::Never, "another image drawn over its storage in the same frame");
+    expect(due(102, 100, 100, 0, true, false, 40, false) == When::Now, "another image there, drawn before it: its own texels are the newest");
+    expect(due(101, 100, 100, 0, true, false, 40, false) == When::Wait, "the same, a frame early");
+    expect(due(100, 100, 100, 0, true, false, 0, true) == When::Wait, "a linear one, the frame it was drawn in");
+    expect(due(101, 100, 100, 0, true, false, 0, true) == When::Now, "a linear one a frame later: the CPU is about to read it");
+    expect(due(101, 100, 101, 0, true, false, 0, true) == When::Never, "a linear one drawn every frame: a render target");
     // (why Never, for the log: the first written, the last, done_for, gpu_written, only_cleared, other_written)
     using drawn_writeback::Miss;
     using drawn_writeback::missed;
@@ -52,7 +60,7 @@ int main() {
         expect(std::strcmp(drawn_writeback::describe((Miss)i), "none") != 0, "each reason has its words");
     for (const uint64_t first : {99ull, 100ull})
         for (const uint64_t other : {0ull, 40ull, 100ull, 101ull})
-            expect((due(500, first, 100, 0, true, false, other) == When::Never) ==
+            expect((due(500, first, 100, 0, true, false, other, false) == When::Never) ==
                    (missed(first, 100, 0, true, false, other) != Miss::None), "a drawn texture left out always has its reason");
     using drawn_writeback::all_zero;
     uint8_t mem[4096] = {};
@@ -80,6 +88,7 @@ int main() {
     expect(may_write(texels, sizeof texels, own), "its own last write-back still there: drawn again with no clear");
     expect(!may_write(texels, sizeof texels, 0), "bytes there and no write-back of its own: the CPU's");
     expect(!may_write(other, sizeof other, own), "other bytes over its last write-back: the CPU's since");
+    expect(may_write(other, sizeof other, hash(other, sizeof other)), "a linear one's memory as its drawing began: a former owner's bytes");
 
     // the write itself: compare and write against the snapshot the check saw
     using drawn_writeback::swap_words;

@@ -111,7 +111,7 @@ struct State {
     nvn_prog prog{};
     bool has_prog = false;
     uint64_t bind_gen = 0;
-    uint32_t cs_push_n = 0;
+    struct { uint32_t n = 0; } cs_push;
 };
 using NvnState = State;
 static State state;   // (the replay's: the default queue's state and the others')

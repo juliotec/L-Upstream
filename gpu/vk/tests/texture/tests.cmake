@@ -1,6 +1,7 @@
 # The texture code's checks (tests/README.md): ASTC decode and re-encode, BC scratches and copies, image creation.
 set(texdecode_astc "${REPO}/gpu/vk/texdecode/astc.cpp")
 ls_test(view_3d_flags SOURCES view_3d_flags.cpp CUTS tex_3d_view_flags WARN)
+ls_test(presented_view SOURCES presented_view.cpp CUTS tex_presented_view NEEDS vulkan_headers WARN)
 ls_test(astc_bc_policy SOURCES astc_bc_policy.cpp WARN)
 ls_test(astc_opaque SOURCES astc_opaque.cpp ${texdecode_astc} INCLUDES "${REPO}/gpu/vk" WARN)
 ls_test(astc_cpu_860m SOURCES astc_cpu_860m.cpp CUTS policy_astc_on_cpu WARN)
@@ -32,7 +33,7 @@ ls_test(bc_storage_views SOURCES bc_storage_views.cpp CUTS tex_bc_view_flags tex
         LABELS gpu)
 ls_test(evict_reason SOURCES evict_reason.cpp WARN)
 ls_test(evict_retire SOURCES evict_retire.cpp WARN)
-ls_test(write_texels_guest SOURCES write_texels_guest.cpp CUTS tex_written_ever tex_flush_to_guest tex_read_texels
+ls_test(write_texels_guest SOURCES write_texels_guest.cpp CUTS tex_vw_list tex_written_ever tex_flush_to_guest tex_read_texels
         tex_texels_written INCLUDES "${REPO}/gpu/vk" WARN)
 # (batch 04: block-compressed textures over render targets' storage, cube compatibility)
 ls_test(compressed_over_rt SOURCES compressed_over_rt.cpp CUTS tex_compressed_decision FLAGS -Wno-unused-function WARN)
@@ -92,6 +93,7 @@ ls_test(texture_decode SOURCES texture_decode.cpp "${REPO}/gpu/vk/texture_decode
         INCLUDES "${REPO}/gpu/vk" "${REPO}/host/posix" NO_DOCTEST FLAGS -std=c++20 -O1 WARN)
 # (batch 37: block-compressed sizes padded to halve evenly)
 ls_test(bc_levels SOURCES bc_levels.cpp WARN)
+ls_test(bc_region SOURCES bc_region.cpp WARN)
 # The device checks (LS_GPU=1): the copy layout and the ASTC decoder on a GPU
 ls_test(copy_span_gpu SOURCES copy_span_gpu.cpp NO_DOCTEST CUTS xfer_sub xfer_copy_layout NEEDS vulkan_headers LIBS ${CMAKE_DL_LIBS}
         FLAGS -O1 -Wno-missing-field-initializers WARN LABELS gpu TIMEOUT 20)

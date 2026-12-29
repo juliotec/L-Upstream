@@ -3133,13 +3133,15 @@ template <bool kReal, class Gens, class Cond>
         break;
     }
     case NOP_BIND_TEX: case NOP_BIND_SAMP: case NOP_BIND_IMG: {
-        struct { int32_t stage, first, n, pad_; uint64_t src; } bh;
+        struct { int32_t stage, first, n, separate; uint64_t src; } bh;
         payload_head(bh, offsetof(nvn_p_bind_handles, h), a, avail);
         // (deferred: the handles as of the submit, as the ranges above)
         if (kReal && bh.stage >= kNvnStages) log_stage_bind(op, bh.stage);
         if (bh.stage < 0 || bh.stage >= kNvnStages || bh.first < 0) break;
-        uint64_t* to = op == NOP_BIND_TEX ? s.tex[bh.stage] : op == NOP_BIND_SAMP ? s.samp[bh.stage] : s.img[bh.stage];
-        const int lim = op == NOP_BIND_IMG ? 32 : 128;
+        const bool sep_tex = op == NOP_BIND_TEX && bh.separate;
+        uint64_t* to = sep_tex ? s.sep_tex[bh.stage] : op == NOP_BIND_TEX ? s.tex[bh.stage]
+                     : op == NOP_BIND_SAMP ? s.samp[bh.stage] : s.img[bh.stage];
+        const int lim = sep_tex || op == NOP_BIND_SAMP ? 128 : 32;
         const int n = bh.first < lim ? std::clamp(bh.n, 0, std::min(32, lim - bh.first)) : 0;
         uint64_t h[32];
         payload_elems(h, n, a, avail, offsetof(nvn_p_bind_handles, h));
@@ -3228,15 +3230,14 @@ template <bool kReal, class Gens, class Cond>
         for (int k = 0; k < kNvnStages; k++) s.tex_gen[k] = s.bind_gen;
         break;
     case NOP_COPY_STRIDE: s.copy_stride = payload<nvn_p_copy_stride>(a, avail).stride; break;
-    case NOP_PUSH_CONST: {   // (longshot) compute push constants, kept in the state (vk_bank.cpp serves them from c0)
+    case NOP_PUSH_CONST: {   // (longshot) push constants, kept in the state (push_area.h)
         const auto u = payload<nvn_p_push_const>(a, avail);
-        if (u.size && u.size <= avail - sizeof u && (uint64_t)u.offset + u.size <= sizeof s.cs_push) {
-            const uint8_t* src = a + sizeof u;
-            const bool same = (uint64_t)u.offset + u.size <= s.cs_push_n && std::memcmp(s.cs_push + u.offset, src, u.size) == 0;
-            std::memcpy(s.cs_push + u.offset, src, u.size);
-            s.cs_push_n = std::max<uint32_t>(s.cs_push_n, u.offset + u.size);
-            if (!same) s.bind_gen++;
-        }
+        if (u.size > avail - sizeof u || !(u.graphics ? s.gfx_push : s.cs_push).push(u.offset, u.size, a + sizeof u)) break;
+        s.bind_gen++;
+        // (every stage may read them, texture handles among them: a draw after other ones builds all its descriptors again, as after
+        // another texture pool. The generations of the stages are what it goes by: vk_draw.cpp desc_stages_match)
+        if (u.graphics)
+            for (int k = 0; k < kNvnStages; k++) s.tex_gen[k] = s.bind_gen;
         break;
     }
     default: return false;
@@ -4229,13 +4230,13 @@ const struct {
     const char* name;
     size_t at, n;
 } kPlanFields[] = {
-    PLAN_FIELD(prog), PLAN_FIELD(has_prog), PLAN_FIELD(ubo), PLAN_FIELD(ssbo), PLAN_FIELD(tex), PLAN_FIELD(samp), PLAN_FIELD(img),
+    PLAN_FIELD(prog), PLAN_FIELD(has_prog), PLAN_FIELD(ubo), PLAN_FIELD(ssbo), PLAN_FIELD(tex), PLAN_FIELD(sep_tex), PLAN_FIELD(samp), PLAN_FIELD(img),
     PLAN_FIELD(blend), PLAN_FIELD(color), PLAN_FIELD(chmask), PLAN_FIELD(ms), PLAN_FIELD(poly), PLAN_FIELD(ds), PLAN_FIELD(vattr),
     PLAN_FIELD(nvattr), PLAN_FIELD(vstream), PLAN_FIELD(vbuf), PLAN_FIELD(rt), PLAN_FIELD(rt_serial), PLAN_FIELD(bind_gen),
     PLAN_FIELD(tex_gen), PLAN_FIELD(ssbo_gen), PLAN_FIELD(viewport), PLAN_FIELD(depth_near), PLAN_FIELD(depth_far),
     PLAN_FIELD(scissor), PLAN_FIELD(stencil_value_mask), PLAN_FIELD(stencil_mask), PLAN_FIELD(stencil_ref),
     PLAN_FIELD(poly_offset), PLAN_FIELD(blend_color), PLAN_FIELD(restart), PLAN_FIELD(restart_index), PLAN_FIELD(depth_clamp),
-    PLAN_FIELD(raster_discard), PLAN_FIELD(render_enabled), PLAN_FIELD(copy_stride), PLAN_FIELD(cs_push), PLAN_FIELD(cs_push_n),
+    PLAN_FIELD(raster_discard), PLAN_FIELD(render_enabled), PLAN_FIELD(copy_stride), PLAN_FIELD(cs_push), PLAN_FIELD(gfx_push),
     PLAN_FIELD(samples_passed), PLAN_FIELD(occ_next), PLAN_FIELD(occ_first), PLAN_FIELD(occ_limit), PLAN_FIELD(occ_on),
     PLAN_FIELD(occ_overflow), PLAN_FIELD(occ_color),
 };
@@ -8638,7 +8639,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         if (tex && !dev.offscreen && (direct_scale || hudless_view)) {
             // Keep the sampled view with the same cached image as the direct present, before advancing its age.
             VkFormat sampled_format = VK_FORMAT_UNDEFINED;
-            direct_view = texture_view(tex, t, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, &sampled_format);
+            direct_view = presented_view(tex, t, &sampled_format);
             source_srgb = sampled_format == VK_FORMAT_R8G8B8A8_SRGB || sampled_format == VK_FORMAT_B8G8R8A8_SRGB ||
                           sampled_format == VK_FORMAT_A8B8G8R8_SRGB_PACK32;
             tex->last_frame = texture_frame_no();
@@ -8654,7 +8655,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
                              trial.native_generation != output_kept_generation.load(std::memory_order_acquire);
         const bool fg_after = !preview && framegen_on() && tex && !fg_inline;
         interpolated = !preview && framegen_on() && tex && fg_inline &&
-                       framegen_record(r.cmd, texture_view(tex, t, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample), sw,
+                       framegen_record(r.cmd, presented_view(tex, t), sw,
                                        sh, crop, present_native_pq.load(std::memory_order_relaxed), game_at, game_wait);
         texture_frame(retired ? swept_upto : completed());
         full_barrier(r.cmd);
@@ -8689,7 +8690,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
                 // No swapchain exists here. Exercise the same output effects on every frame, at the
                 // requested capture size, not only when a screenshot is due. Off keeps the original blit.
                 if (fx_output_on() && tex)
-                    headless_fx = framegen_scale(r.cmd, texture_view(tex, t, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample),
+                    headless_fx = framegen_scale(r.cmd, presented_view(tex, t),
                                                  src, sw, sh, crop, kShotW, kShotH,
                                                  present_native_pq.load(std::memory_order_relaxed));
                 if (headless_fx)
@@ -8728,7 +8729,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
                 // shot, and it is not under present_image_mu, which frame generation's display thread takes for the same pass)
                 static const bool shot_fx = env_on("RX_VK_SHOT_FX");
                 // (pq as the window's present has it: Native HDR's picture through the 10-bit pass, not a format switch each shot)
-                const VkImage fx_img = headless_fx ? headless_fx : shot_fx && tex ? framegen_scale(r.cmd, texture_view(tex, t, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample),
+                const VkImage fx_img = headless_fx ? headless_fx : shot_fx && tex ? framegen_scale(r.cmd, presented_view(tex, t),
                                                                        src, sw, sh, crop, kShotW, kShotH,
                                                                        present_native_pq.load(std::memory_order_relaxed))
                                                         : VK_NULL_HANDLE;
@@ -8775,7 +8776,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
             // (its slot is free again once the next submit's value is reached: that one comes after it)
             Recording& g = begin_recording(value + 1);
             checkpoint_mark(g.cmd, value, 'F');   // (named in a lost device's report)
-            interpolated = framegen_record(g.cmd, texture_view(tex, t, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample),
+            interpolated = framegen_record(g.cmd, presented_view(tex, t),
                                            sw, sh, crop, present_native_pq.load(std::memory_order_relaxed), game_at, game_wait);
             submit_recording(g, false);
         }
@@ -10176,8 +10177,8 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     const VkImage scaled = allow_scale && src && view ? framegen_scale(f.cmd, view, src, sw, sh, crop, rect.w, rect.h, native_pq) : VK_NULL_HANDLE;
     // (longshot) the Insert menu's HDR: the picture (scaled, or the game's own with its crop) to HDR10, copied in as the SDR one is.
     // The mods' output effects (the CRT filter's, Colour vision's) are in `scaled` already, and in the HDR pass's nits
-    // (source_srgb: an sRGB view of the game's picture, which the scale pass and the output effects read decoded, as the
-    // SDR CRT filter always did; the game presents UNORM pictures, which they read as the display shows them)
+    // (source_srgb: an sRGB view of the picture, which the scale pass and the output effects would read decoded; do_present's
+    // is never one: presented_view, so they read the picture as the display shows it)
     (void)source_srgb;
     const VkImage hdr_image = dev.hdr && src && view
         ? (scaled ? framegen_hdr(f.cmd, framegen_scaled_view(), rect.w, rect.h, nullptr, rect.w, rect.h, native_pq)
@@ -10999,21 +11000,23 @@ bool swapchain_made_ready() {
 namespace {
 
 void set_texture_pool_size(int) {}
+/// nvnTextureReadTexels: a region of a texture into the game's buffer. On the console the texels the GPU drew are in the
+/// texture's memory once the work is done; here they are in its image, so they go into that memory first.
 void read_texels(const nvn_tex* t, unsigned level, unsigned layer0, const NVNcopyRegion* r, uint8_t* dst, uint64_t row,
                  uint64_t img) {
     finish();   // (what the submits before it wrote)
     std::lock_guard lk(replay_mu);
+    const bool drawn = t && t->gpu && texture_gpu_written_in(t->gpu, t->L.size);
+    if (drawn) texture_flush_to_guest(t->gpu, t->L.size);
     {   // (RX_VK_LOG_READ_TEXELS=1: the CPU reading textures back, 200 lines: are they ones the GPU wrote?)
         static const bool log_reads = env_on("RX_VK_LOG_READ_TEXELS");
         static int logged;
         if (log_reads && t && logged < 200) {
             logged++;
-            Texture* tex = texture_get(t, false);
             logf("vk: ReadTexels %#llx %ux%ux%u NVN %#x level %u layer %u region (%d,%d,%d %dx%dx%d) row %llu: %s", (unsigned long long)t->gpu,
                  t->d.width, t->d.height, t->d.depth, t->d.format, level, layer0, r ? r->xoffset : 0, r ? r->yoffset : 0,
                  r ? r->zoffset : 0, r ? r->width : 0, r ? r->height : 0, r ? r->depth : 0, (unsigned long long)row,
-                 !tex ? "no image" : tex->gpu_written ? (tex->released ? "rendered, finalized" : "RENDERED (guest memory is stale)")
-                                                     : "uploaded");
+                 drawn ? "the GPU's texels, written back first" : "guest memory's");
         }
     }
     texture_read_texels(t, level, layer0, r, dst, row, img, false);

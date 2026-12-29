@@ -5,6 +5,7 @@
 // played twice, with the images kept and with every moved texture made anew, as before: a draw that is right without the change
 // has to be right with it. Not modelled: the GPU's writes, real threads (steps are whole; other threads' come between them).
 #include "check.h"
+#include "gpu/vk/flush_left.h"
 #include "gpu/vk/tex_move.h"
 #include "source_text.h"
 
@@ -136,6 +137,7 @@ struct Texture {
     uint64_t gpu = 0, guest = 0, guest_size = 0, upload_gen = 0, checked_epoch = 0, last_value = 0, gpu_wrote_seen = 0;
     uint32_t id = 0, width = 0;
     bool uploaded = false, image_empty = false, gpu_written = false, sparse = false, vw_listed = false;
+    lsvk::FlushLeft vw_left;
     int samples = VK_SAMPLE_COUNT_1_BIT;
     std::vector<int> block_attachments, shows;   // (shows: the image, a number a KB)
 };

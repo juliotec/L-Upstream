@@ -11,7 +11,7 @@ struct Program;
 constexpr int kNvnStages = 8;
 struct nvn_p_bind_buf { uint64_t addr, size; };
 struct NvnState {
-    uint64_t tex[kNvnStages][128]{}, img[kNvnStages][32]{}, samp[kNvnStages][128]{};
+    uint64_t tex[kNvnStages][32]{}, sep_tex[kNvnStages][128]{}, img[kNvnStages][32]{}, samp[kNvnStages][128]{};
     uint64_t tex_gen[kNvnStages]{}, ssbo_gen[kNvnStages]{}, bind_gen{};
     uint32_t grid[3]{};
 };

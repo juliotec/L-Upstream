@@ -123,7 +123,7 @@ replace = [["wb_ever.mark(", "if (0) wb_ever.mark("]]
 
 [quick_vw]
 source = "gpu/vk/vk_texture.cpp"
-parts = [{between = ["constexpr uint64_t kFlushMax", "bool flushable("]}, {block = "void vw_note("}, {block = "void vw_forget(const Texture& t) {"},
+parts = [{between = ["constexpr uint64_t kFlushMax", "bool flushable("]}, {block = "void vw_forget(const Texture& t) {"}, {block = "void vw_list("}, {block = "void vw_note("},
          {block = "bool texture_gpu_written_in("}, {block = "bool texture_gpu_written_ever("}]
 
 [quick_decide]
@@ -309,6 +309,18 @@ parts = [{between = ["[[gnu::noinline, gnu::cold]] void payload_short(", "templa
 [part_occ_struct]
 source = "gpu/vk/vk_replay.cpp"
 block = "struct OccRun {"
+
+[pd_apply_state]
+source = "gpu/vk/vk_replay.cpp"
+between = ["template <bool kReal, class Gens, class Cond>", "\n// ---- the part plan (RX_VK_PART_PLAN): a walk"]
+
+[[pd_apply_state.mutant]]
+name = "a push leaves the stages' generations alone"
+replace = [["for (int k = 0; k < kNvnStages; k++) s.tex_gen[k] = s.bind_gen;\n        break;\n    }", "(void)0;\n        break;\n    }"]]
+
+[pd_desc_bound]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{between = ["struct DescBound {", "int64_t st_desc_slotgen_saves;"]}, {block = "void desc_stages_record("}, {block = "bool desc_stages_match("}]
 
 [part_walk]
 source = "gpu/vk/vk_replay.cpp"
@@ -679,6 +691,18 @@ replace = [["        t_queue_call = nullptr, t_queue_call_ns = 0, t_hold_said_ns
 [[qhw_watch.mutant]]
 name = "a long hold said before the lock is let go"
 replace = [["if (ns >= kQueueHoldLongMs * 1000000) t_hold_said_ns = ns;", "if (ns >= kQueueHoldLongMs * 1000000) queue_hold_said(ns, t_queue_call, t_queue_call_ns);"]]
+
+[read_texels]
+source = "gpu/vk/vk_replay.cpp"
+block = "void read_texels(const nvn_tex* t, unsigned level,"
+
+[[read_texels.mutant]]
+name = "a drawn texture is read from its guest memory as it is"
+replace = [["if (drawn) texture_flush_to_guest(t->gpu, t->L.size);", ""]]
+
+[[read_texels.mutant]]
+name = "every texture is written back"
+replace = [["t && t->gpu && texture_gpu_written_in(t->gpu, t->L.size)", "t && t->gpu"]]
 
 # (write_texels_no_wait: the switch read at every call, so one process plays each mode)
 [write_texels]

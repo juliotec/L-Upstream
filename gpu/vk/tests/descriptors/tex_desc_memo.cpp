@@ -17,8 +17,10 @@ struct CsLayout {
     uint32_t ubo_at() const { return 0x80; }
     uint32_t ssbo_at() const { return 0x180; }
     uint32_t tex_at() const { return 0x280; }
-    uint32_t img_at() const { return 0x680; }
-    uint32_t end() const { return 0x780; }
+    uint32_t sep_tex_at() const { return 0x380; }
+    uint32_t samp_at() const { return 0x780; }
+    uint32_t img_at() const { return 0x7c0; }
+    uint32_t end() const { return 0x800; }
 };
 CsLayout cs_layout(const NvnState&) { return {}; }
 #include "cut/tdm_bank.inc"
@@ -130,7 +132,8 @@ TEST_CASE("the memo answers as the real resolution does") {
     NvnState s{};
     for (int st = 0; st < kNvnStages; st++) {
         for (int i = 0; i < 128; i++) {
-            s.tex[st][i] = 0x100 + st * 300 + i;
+            if (i < 32) s.tex[st][i] = 0x100 + st * 300 + i;
+            s.sep_tex[st][i] = 0x4000 + st * 300 + i;
             s.samp[st][i] = 0x10 + ((st + i) & 15);
         }
         for (int i = 0; i < 32; i++) s.img[st][i] = 0x200 + i;
@@ -170,6 +173,11 @@ TEST_CASE("the memo answers as the real resolution does") {
             }
         }
     }
+    // (compute's bank 0: a separate texture's or sampler's word is its own table's, not the textures' or images')
+    CHECK(driver_bank_word(s, 0, 5, 0x280 + 8 * 3) == (uint32_t)s.tex[5][3]);
+    CHECK(driver_bank_word(s, 0, 5, 0x380 + 8 * 3) == (uint32_t)s.sep_tex[5][3]);
+    CHECK(driver_bank_word(s, 0, 5, 0x780 + 8 * 3) == (uint32_t)s.samp[5][3]);
+    CHECK(driver_bank_word(s, 0, 5, 0x7c0 + 8 * 3) == (uint32_t)s.img[5][3]);
     // 2. Unit checks: handle == 0, non-zero dummy, key_flags, gpu_written, RX_VK_EXACT_STALE, generations, SSBO stamp
     const VkImageView kDummy2D = 0xDEAD0001ull;
     const VkImageView kDummyCube = 0xDEAD0003ull;

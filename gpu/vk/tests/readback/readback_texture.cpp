@@ -2,6 +2,7 @@
 // resubmitted, evicted without its texels or freed (and the image a timed-out copy reads stays until the GPU is past
 // it); a pool whose command buffer failed is made again, not used half made. Stub Vulkan, the real code.
 #include "check.h"
+#include "gpu/vk/flush_left.h"
 #include <vulkan/vulkan_core.h>
 #include "std_all.h"
 #include "gpu/vk/sieve_evict.h"
@@ -70,6 +71,7 @@ std::deque<Dead> dead;
 #include "cut/rb_state.inc"
 struct WrittenBack {};
 enum class FlushFor { Eviction, Read };
+using lsvk::FlushLeft;
 #include "cut/rb_flush.inc"
 ;
 bool flush_record(Flush& f, VkCommandBuffer = VK_NULL_HANDLE) { f.buf = obj<VkBuffer>(7); return f.ok = true; }

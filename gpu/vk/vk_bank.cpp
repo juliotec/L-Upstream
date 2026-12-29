@@ -57,22 +57,26 @@ std::unique_ptr<std::atomic<uint32_t>[]> slot_versions{new std::atomic<uint32_t>
 constexpr int kSampVersions = 1 << 12;
 std::unique_ptr<std::atomic<uint32_t>[]> samp_versions{new std::atomic<uint32_t>[kSampVersions]()};
 
-// NVN2 compute's c0: the workgroup counts at 0, then the uniform buffer table, the storage buffer table, texture
-// handles and image handles, as many slots of each as the control section says (+0xb1, +0xb2, +0xb3, +0xb6)
+// NVN2 compute's c0: the workgroup counts at 0, then the uniform buffer table, the storage buffer table, and the handles
+// of textures, separate textures, separate samplers and images, as many slots of each as the control section says (+0xb1 to
+// +0xb6 in that order)
 // (longshot) with push constants first, right after the counts: +0xa9 is their size in words (the game's NV12 -> RGBA
 // shader: 15, reading 0x10..0x4b; its upscaler's last pass: 21), the area rounded to 16 bytes; +0xba is the whole
 // bank's size (0x10 + push area + the tables), which this matches for every program the game dispatches.
 struct CsLayout {
-    uint32_t ubo = 0, ssbo = 0, tex = 0, img = 0, push = 0;
+    uint32_t ubo = 0, ssbo = 0, tex = 0, sep_tex = 0, samp = 0, img = 0, push = 0;
     uint32_t ubo_at() const { return 0x10 + push; }
     uint32_t ssbo_at() const { return ubo_at() + 16 * ubo; }
     uint32_t tex_at() const { return ssbo_at() + 16 * ssbo; }
-    uint32_t img_at() const { return tex_at() + 8 * tex; }
+    uint32_t sep_tex_at() const { return tex_at() + 8 * tex; }
+    uint32_t samp_at() const { return sep_tex_at() + 8 * sep_tex; }
+    uint32_t img_at() const { return samp_at() + 8 * samp; }
     uint32_t end() const { return img_at() + 8 * img; }
 };
 CsLayout cs_layout_of(const uint8_t* c) {   // (c: the control section from +0x58)
     CsLayout l;
     l.ubo = c[0xb1 - 0x58], l.ssbo = c[0xb2 - 0x58], l.tex = c[0xb3 - 0x58], l.img = c[0xb6 - 0x58];
+    l.sep_tex = c[0xb4 - 0x58], l.samp = c[0xb5 - 0x58];
     l.push = ((uint32_t)c[0xa9 - 0x58] * 4 + 15) & ~15u;
     return l;
 }
@@ -94,6 +98,15 @@ CsLayout cs_layout(const NvnState& s) {
         host->gpu_read(s.prog.sd[i].control + 0x56, &st, 2);
         if (magic != 0x98761234 || st != 5) continue;
         l = cs_layout_of(c);
+        // (the tables are the whole bank: a size other than the program's own means handles read from the wrong place)
+        uint8_t size[2]{};
+        host->gpu_read(s.prog.sd[i].control + 0xba, size, sizeof size);
+        const uint32_t whole = size[0] | (uint32_t)size[1] << 8;
+        static std::atomic<int> told{0};
+        if (whole != l.end() && told.load(std::memory_order_relaxed) < 20 && told++ < 20)
+            logf("vk: a compute program's bank 0 is %#x bytes by its control section and %#x as laid out (ubo %u ssbo %u tex %u "
+                 "separate tex %u samplers %u img %u push %u): its handles may be wrong", whole, l.end(), l.ubo, l.ssbo, l.tex,
+                 l.sep_tex, l.samp, l.img, l.push);
         static const bool log_cs = env_on("RX_VK_LOG_CS");   // (longshot) the control bytes 0xb0..0xbf
         if (log_cs) {
             char hex[700];
@@ -101,8 +114,8 @@ CsLayout cs_layout(const NvnState& s) {
             uint8_t wide[0xc0]{};
             host->gpu_read(s.prog.sd[i].control + 0x58, wide, sizeof wide);
             for (int j = 0; j < 0xc0; j++) k += snprintf(hex + k, sizeof hex - k, "%s%02x", j % 16 ? "" : " |", wide[j]);
-            logf("vk: compute control %#llx: %s(ubo %u ssbo %u tex %u img %u; push constants %u bytes)",
-                 (unsigned long long)s.prog.sd[i].control, hex, l.ubo, l.ssbo, l.tex, l.img, s.cs_push_n);
+            logf("vk: compute control %#llx: %s(ubo %u ssbo %u tex %u separate tex %u samplers %u img %u; push constants %u bytes)",
+                 (unsigned long long)s.prog.sd[i].control, hex, l.ubo, l.ssbo, l.tex, l.sep_tex, l.samp, l.img, s.cs_push.n);
         }
         break;
     }
@@ -125,10 +138,11 @@ void cs_layout_forget(uint64_t serial) {
 
 /// (EvilOOT) where the bound compute program's storage buffer table is in c0, and how many slots it has (vk_shader.cpp gives
 /// them to the translator: Eden's Maxwell layout had it at 0x310, NVN2 compute right after the uniform buffer table)
-uint32_t compute_ssbo_table(const NvnState& s, uint32_t* count, uint32_t* layout_end) {
+uint32_t compute_ssbo_table(const NvnState& s, uint32_t* count, uint32_t* layout_end, uint32_t* ubo_table) {
     const CsLayout l = cs_layout(s);
     if (count) *count = l.ssbo;
     if (layout_end) *layout_end = l.end();
+    if (ubo_table) *ubo_table = l.ubo_at();   // (which ends where the storage buffers' starts)
     return l.ssbo_at();
 }
 
@@ -345,7 +359,7 @@ void driver_bank_fill(const NvnState& s, int bank, int stage, uint8_t* d, uint32
     if (bank == 2) {   // (driver_bank_word's layout: handles' low words, 8 bytes a slot)
         for (uint32_t i = 0; i < 32 && 0x20 + 8 * i < n; i++) put(0x20 + 8 * i, (uint32_t)s.tex[stage][i]);
         for (uint32_t i = 0; i < 9 && 0x120 + 8 * i < n; i++) put(0x120 + 8 * i, (uint32_t)s.img[stage][i]);
-        for (uint32_t i = 0; i < 128 && 0x168 + 8 * i < n; i++) put(0x168 + 8 * i, (uint32_t)s.tex[stage][i]);
+        for (uint32_t i = 0; i < 128 && 0x168 + 8 * i < n; i++) put(0x168 + 8 * i, (uint32_t)s.sep_tex[stage][i]);
         for (uint32_t i = 0; i < 128 && 0x568 + 8 * i < n; i++) put(0x568 + 8 * i, (uint32_t)s.samp[stage][i]);
         return;
     }
@@ -354,13 +368,13 @@ void driver_bank_fill(const NvnState& s, int bank, int stage, uint8_t* d, uint32
         const CsLayout l = cs_layout(s);
         for (uint32_t i = 0; i < 3; i++) put(4 * i, s.grid[i]);
         for (uint32_t o = 0; o + 4 <= l.push && 0x10 + o + 4 <= n; o += 4) {   // (longshot) the push area
-            uint32_t v = 0;
-            if (o + 4 <= s.cs_push_n) std::memcpy(&v, s.cs_push + o, 4);
-            put(0x10 + o, v);
+            put(0x10 + o, s.cs_push.word(o));
         }
         for (uint32_t i = 0; i < std::min(l.ubo, 16u); i++) entry(l.ubo_at() + 16 * i, s.ubo[5][i]);
         for (uint32_t i = 0; i < std::min(l.ssbo, 16u); i++) entry(l.ssbo_at() + 16 * i, s.ssbo[5][i]);
-        for (uint32_t i = 0; i < l.tex && l.tex_at() + 8 * i < n; i++) put(l.tex_at() + 8 * i, (uint32_t)s.tex[5][std::min(i, 127u)]);
+        for (uint32_t i = 0; i < l.tex && l.tex_at() + 8 * i < n; i++) put(l.tex_at() + 8 * i, (uint32_t)s.tex[5][std::min(i, 31u)]);
+        for (uint32_t i = 0; i < l.sep_tex && l.sep_tex_at() + 8 * i < n; i++) put(l.sep_tex_at() + 8 * i, (uint32_t)s.sep_tex[5][std::min(i, 127u)]);
+        for (uint32_t i = 0; i < l.samp && l.samp_at() + 8 * i < n; i++) put(l.samp_at() + 8 * i, (uint32_t)s.samp[5][std::min(i, 127u)]);
         for (uint32_t i = 0; i < l.img && l.img_at() + 8 * i < n; i++) put(l.img_at() + 8 * i, (uint32_t)s.img[5][std::min(i, 31u)]);
         // (EvilOOT) compute programs read through pointers kept in their small storage buffers too (the game's culling passes:
         // their object lists, reached through the setup pass's records): the same table as task and mesh programs get, at
@@ -388,9 +402,10 @@ void driver_bank_fill(const NvnState& s, int bank, int stage, uint8_t* d, uint32
 }
 
 /// (longshot) the bound compute program's texture and image slot counts (its control section's)
-void cs_slot_counts(const NvnState& s, uint32_t* tex, uint32_t* img) {
+void cs_slot_counts(const NvnState& s, uint32_t* tex, uint32_t* img, uint32_t* sep_tex) {
     const CsLayout l = cs_layout(s);
     *tex = l.tex, *img = l.img;
+    if (sep_tex) *sep_tex = l.sep_tex;
 }
 
 uint32_t driver_bank_word(const NvnState& s, int bank, int stage, uint32_t offset) {
@@ -400,7 +415,7 @@ uint32_t driver_bank_word(const NvnState& s, int bank, int stage, uint32_t offse
     if (bank == 2) {
         if (offset & 7) return 0;
         if (offset >= 0x568 && offset < 0x568 + 8 * 128) return lo(s.samp[stage][(offset - 0x568) / 8]);
-        if (offset >= 0x168 && offset < 0x168 + 8 * 128) return lo(s.tex[stage][(offset - 0x168) / 8]);
+        if (offset >= 0x168 && offset < 0x168 + 8 * 128) return lo(s.sep_tex[stage][(offset - 0x168) / 8]);
         if (offset >= 0x120 && offset < 0x120 + 8 * 9) return lo(s.img[stage][(offset - 0x120) / 8]);
         if (offset >= 0x20 && offset < 0x20 + 8 * 32) return lo(s.tex[stage][(offset - 0x20) / 8]);
         return 0;
@@ -412,16 +427,14 @@ uint32_t driver_bank_word(const NvnState& s, int bank, int stage, uint32_t offse
         auto entry = [&](const nvn_p_bind_buf& e, uint32_t in) -> uint32_t {
             return in == 0 ? lo(e.addr) : in == 4 ? hi(e.addr) : in == 8 ? (uint32_t)e.size : 0;
         };
-        if (offset < l.ubo_at()) {   // (longshot) the push area
-            uint32_t v = 0;
-            if (offset - 0x10 + 4 <= s.cs_push_n) std::memcpy(&v, s.cs_push + (offset - 0x10), 4);
-            return v;
-        }
+        if (offset < l.ubo_at()) return s.cs_push.word(offset - 0x10);   // (longshot) the push area
         if (offset < l.ssbo_at())
             return (offset - l.ubo_at()) / 16 < 16 ? entry(s.ubo[5][(offset - l.ubo_at()) / 16], (offset - l.ubo_at()) % 16) : 0;
         if (offset < l.tex_at())
             return (offset - l.ssbo_at()) / 16 < 16 ? entry(s.ssbo[5][(offset - l.ssbo_at()) / 16], (offset - l.ssbo_at()) % 16) : 0;
-        if (offset < l.img_at()) return (offset & 7) ? 0 : lo(s.tex[5][std::min<uint32_t>((offset - l.tex_at()) / 8, 127)]);
+        if (offset < l.sep_tex_at()) return (offset & 7) ? 0 : lo(s.tex[5][std::min<uint32_t>((offset - l.tex_at()) / 8, 31)]);
+        if (offset < l.samp_at()) return (offset & 7) ? 0 : lo(s.sep_tex[5][std::min<uint32_t>((offset - l.sep_tex_at()) / 8, 127)]);
+        if (offset < l.img_at()) return (offset & 7) ? 0 : lo(s.samp[5][std::min<uint32_t>((offset - l.samp_at()) / 8, 127)]);
         if (offset < l.end()) return (offset & 7) ? 0 : lo(s.img[5][std::min<uint32_t>((offset - l.img_at()) / 8, 31)]);
         // (EvilOOT) compute's pointer table, as task and mesh programs' (translate_program.cpp AddGlobalTables): past the
         // layout's end only

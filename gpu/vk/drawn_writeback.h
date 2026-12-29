@@ -12,13 +12,16 @@ namespace drawn_writeback {
 // it: its terrain bakes each chunk's normal tile on the GPU (260 x 260 RG8, nine levels), and later moves the chunk's
 // tiles into another block with a CPU copy of their memory. Here the drawn texels are only in the Vulkan image, so
 // without a write-back the copy of a drawn tile is all zero, and the ground under it comes out garbled until a restart.
+// Another game bakes its animations the same way, each into a linear texture, a frame of it to a row, and its CPU reads the
+// bones' rotations from there: unwritten, it read zeros, or what the memory's last owner left (a mesh over the whole screen).
 constexpr uint64_t kMaxBytes = 1ull << 20;   // (the tiles are 209 KB; a frame's render targets are far larger)
 constexpr uint64_t kFrames = 2;              // (frames after the drawing: the game's work that wrote it is done)
+constexpr uint64_t kLinearFrames = 1;        // (a linear one: the CPU reads it as soon as the console's GPU would be done)
 
-// A texture whose GPU contents begin now: noted for a write-back when it is small, has a mip chain (a baked map, not
-// a frame's render target) and lies in a pool's own memory (not a virtual pool's)
-inline bool noted(uint64_t gpu, uint64_t guest_size, uint32_t levels) {
-    return gpu < (1ull << 40) && guest_size && guest_size <= kMaxBytes && levels > 1;
+// A texture whose GPU contents begin now: noted for a write-back when it is small, is no frame's render target (it has a mip
+// chain, a baked map, or is linear, the layout a CPU reads) and lies in a pool's own memory (not a virtual pool's)
+inline bool noted(uint64_t gpu, uint64_t guest_size, uint32_t levels, bool linear) {
+    return gpu < (1ull << 40) && guest_size && guest_size <= kMaxBytes && (levels > 1 || linear);
 }
 
 enum class When { Wait, Now, Never };
@@ -27,12 +30,12 @@ enum class When { Wait, Now, Never };
 // cache's glyphs follow from the CPU), it was drawn again in a later frame (a render target in use), its texels went
 // into memory for this drawing already, or another image whose storage overlaps its own was drawn in that frame or
 // since (other_written: the newest such drawing's frame, 0 for none; that memory is the other image's now). Now: drawn
-// in one frame, kFrames ago or more
+// in one frame, kFrames ago or more (kLinearFrames for a linear one)
 inline When due(uint64_t frame, uint64_t first_written, uint64_t last_written, uint64_t done_for, bool gpu_written,
-                bool only_cleared, uint64_t other_written) {
+                bool only_cleared, uint64_t other_written, bool linear) {
     if (!gpu_written || only_cleared || done_for == last_written || first_written != last_written) return When::Never;
     if (other_written && other_written >= last_written) return When::Never;
-    return frame >= last_written + kFrames ? When::Now : When::Wait;
+    return frame >= last_written + (linear ? kLinearFrames : kFrames) ? When::Now : When::Wait;
 }
 
 // Why a drawn texture's texels never reached its memory. The game's later copy of that memory is then not what the GPU drew,
@@ -60,8 +63,9 @@ inline Miss missed(uint64_t first_written, uint64_t last_written, uint64_t done_
 }
 
 // The write-back itself goes only into memory that is still as the drawing left it, read right before the write: all
-// zero (the game clears a tile's slot before it draws the tile), or the texture's own texels from its last write-back
-// (a tile drawn again with no clear between). Anything else there was written by the CPU since, and stays: the page
+// zero (the game clears a tile's slot before it draws the tile), the texture's own texels from its last write-back
+// (a tile drawn again with no clear between), or for a linear one what it was as the drawing began (own_hash too: such a
+// texture's memory is not cleared first). Anything else there was written by the CPU since, and stays: the page
 // generations the write-back otherwise goes by know a write only once its capture was taken, and old texels over
 // newer scene data crashed the game before
 inline bool all_zero(const uint8_t* p, size_t n) {

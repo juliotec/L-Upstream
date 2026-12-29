@@ -1,11 +1,13 @@
 // The two production loops that fill the BC3 scratch, cut out of vk_texture.cpp with a spy in place of Vulkan:
 // texture_copy_into_bc() whole, and the lines of upload_astc_gpu() that form a run. No run is larger than the scratch
 // (bc_layers()), each starts at its first layer, and a larger request (9 layers, dirty layers with gaps) comes out whole
-// and in order as several runs.
+// and in order as several runs. A copy off the block grid reads the blocks it touches first, and encodes them whole.
 #include "check.h"
 #include "std_all.h"
+#include "gpu/vk/bc_region.h"
 #include <utility>
 
+using namespace lsvk;
 typedef void* VkCommandBuffer;
 typedef void* VkImage;
 enum { VK_IMAGE_ASPECT_COLOR_BIT = 1, VK_IMAGE_LAYOUT_GENERAL = 1, VK_SAMPLE_COUNT_1_BIT = 1, VK_FILTER_NEAREST = 0 };
@@ -51,11 +53,23 @@ template <class... A> void logf(const char*, A...) {}
 
 struct Run { uint32_t src_layer, n, dst_layer, scratch_first; bool to_scratch, resized, encoded; };
 static std::vector<Run> runs;
+struct Rect {
+    int x, y, w, h;
+    bool operator==(const Rect& o) const { return x == o.x && y == o.y && w == o.w && h == o.h; }
+};
+static std::vector<Rect> kept, placed, written;   // (what was read of the destination, put into the scratch, and encoded)
 void vkCmdCopyImage(VkCommandBuffer, VkImage, int, VkImage dst, int, uint32_t, const VkImageCopy* cp) {
     runs.push_back({cp->srcSubresource.baseArrayLayer, cp->srcSubresource.layerCount, 0, cp->dstSubresource.baseArrayLayer,
                     dst == bc_scratch && cp->dstSubresource.layerCount == cp->srcSubresource.layerCount, false, false});
+    placed.push_back({cp->dstOffset.x, cp->dstOffset.y, (int)cp->extent.width, (int)cp->extent.height});
 }
-void vkCmdBlitImage(VkCommandBuffer, VkImage, int, VkImage dst, int, uint32_t, const VkImageBlit* bl, int) {
+static VkImage blocks_of = nullptr;   // (the destination whose blocks a copy may read)
+void vkCmdBlitImage(VkCommandBuffer, VkImage from, int, VkImage dst, int, uint32_t, const VkImageBlit* bl, int) {
+    if (blocks_of && from == blocks_of) {
+        const auto& a = bl->srcOffsets;
+        kept.push_back({a[0].x, a[0].y, a[1].x - a[0].x, a[1].y - a[0].y});
+        return;
+    }
     blits++;
     runs.push_back({bl->srcSubresource.baseArrayLayer, bl->srcSubresource.layerCount, 0, bl->dstSubresource.baseArrayLayer,
                     dst == bc_scratch, false, false});
@@ -67,7 +81,10 @@ static void encoded(uint32_t n, uint32_t layer, bool resized) {
     }
     runs.back().dst_layer = layer, runs.back().resized = resized, runs.back().encoded = true;
 }
-void bc_encode_into(VkCommandBuffer, uint32_t, uint32_t, uint32_t n, Texture&, uint32_t, uint32_t layer, int, int) { encoded(n, layer, false); }
+void bc_encode_into(VkCommandBuffer, uint32_t w, uint32_t h, uint32_t n, Texture&, uint32_t, uint32_t layer, int x, int y) {
+    encoded(n, layer, false);
+    written.push_back({x, y, (int)w, (int)h});
+}
 void bc_encode_resized(VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t n, Texture&, uint32_t, uint32_t layer) {
     encoded(n, layer, true);
 }
@@ -125,7 +142,28 @@ TEST_CASE("no run is larger than the scratch, and a larger request comes out who
         src.astc = true, dst.bc = true, dst.width = dst.d.width = 512, dst.height = dst.d.height = 256;
         const bool odd = texture_copy_into_bc(nullptr, &src, 0, 0, 0, 0, &dst, 0, 0, 2, 0, 512, 256, 4);
         const bool wide = texture_copy_into_bc(nullptr, &src, 0, 0, 0, 0, &dst, 0, 0, 0, 0, kBcDim + 4, 256, 4);
-        check(!odd && !wide && runs.empty(), "a copy the scratch cannot take (off the block grid, wider than it) writes nothing into it");
+        check(!odd && !wide && runs.empty(), "a copy past its level, or wider than the scratch, writes nothing into it");
+    }
+    {   // (a region that starts or ends inside a block)
+        static int blocks;
+        capacity = 1, blocks_of = &blocks;
+        const auto copy = [](int x, int y, uint32_t w, uint32_t h, int features) {
+            runs.clear(), kept.clear(), placed.clear(), written.clear();
+            Texture src, dst;
+            src.astc = true, src.image = &dummy;
+            dst.bc = true, dst.image = &blocks, dst.format = features;
+            dst.width = dst.d.width = 2048, dst.height = dst.d.height = 2048;
+            return texture_copy_into_bc(nullptr, &src, 0, 0, 0, 0, &dst, 0, 0, x, y, w, h, 2);
+        };
+        using Rects = std::vector<Rect>;
+        check(copy(0, 0, 2048, 2042, 1) && kept == Rects(2, {0, 0, 2048, 2044}) && placed == Rects(2, {0, 0, 2048, 2042}) &&
+                  written == Rects(2, {0, 0, 2048, 2044}),
+              "one that ends inside a block: the blocks read, the region over them, whole blocks written, a layer at a time");
+        check(copy(6, 5, 4, 2, 1) && kept[0] == Rect{4, 4, 8, 4} && placed[0] == Rect{2, 1, 4, 2} && written[0] == Rect{4, 4, 8, 4},
+              "one that starts inside a block keeps its place in it");
+        check(copy(0, 0, 2048, 2040, 1) && kept.empty() && written[0] == Rect{0, 0, 2048, 2040}, "one of whole blocks reads none");
+        check(!copy(0, 0, 2048, 2042, 0) && runs.empty(), "blocks the GPU cannot read back are left alone");
+        blocks_of = nullptr;
     }
     {   // (sources other than decoded ASTC: 4-byte texels bit for bit, others by a blit where the format filters linearly)
         capacity = 1;

@@ -36,6 +36,9 @@ ls_test(part_plan SOURCES part_plan.cpp CUTS part_max_parts part_occ_run part_oc
 # (batch 21-22: the same binding kept, a split submission's uniform updates and plain-draw ends, Skip Upscaler Wait, slow
 # frames logged, the status line)
 ls_test(same_bind SOURCES same_bind.cpp CUTS same_bind WARN)
+ls_test(push_area SOURCES push_area.cpp INCLUDES "${REPO}/gpu/vk" WARN)
+ls_test(push_draws SOURCES push_draws.cpp CUTS part_occ_report part_payload pd_apply_state pd_desc_bound INCLUDES "${REPO}/gpu/vk"
+        FLAGS -Wno-unused-function WARN)
 ls_test(split_ub_flush SOURCES split_ub_flush.cpp CUTS split_ub_decision NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk")
 ls_test(skip_tail_wait SOURCES skip_tail_wait.cpp NO_DOCTEST CUTS skip_tail_before_draw skip_tail_note skip_tail_on skip_tail_wait
         FLAGS -O1 -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter WARN)
@@ -64,6 +67,8 @@ ls_test(sync_watch_event SOURCES sync_watch_event.cpp CUTS swe_kick swe_fns swe_
 ls_test(sync_watch_switch SOURCES sync_watch_switch.cpp CUTS swe_switch NO_DOCTEST)
 ls_test(queue_hold_watch SOURCES queue_hold_watch.cpp CUTS qhw_queue_mutex qhw_watch FLAGS -Wall -Wextra -Wno-unused-parameter
         -Wno-unused-function)
+# (a ReadTexels of a texture the GPU drew)
+ls_test(read_texels_drawn SOURCES read_texels_drawn.cpp CUTS read_texels WARN)
 # (RX_VK_TEXELS_NO_WAIT: a WriteTexels with the render thread waits for no GPU work)
 ls_test(write_texels_no_wait SOURCES write_texels_no_wait.cpp CUTS write_texels texels_written_job texels_written_case WARN)
 # (#1513: nvnCommandBufferReportValue writes {value, 0, timestamp} in replay order)

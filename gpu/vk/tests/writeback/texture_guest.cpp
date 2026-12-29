@@ -10,6 +10,7 @@
 #include <bit>
 #include <utility>
 #include "gpu/vk/drawn_writeback.h"
+#include "gpu/vk/flush_left.h"
 #include "gpu/vk/guarded_write.h"
 #include "gpu/vk/tex_move.h"
 #include "gpu/vk/texdecode/texdecode.h"
@@ -171,6 +172,7 @@ using GuestRanges = std::vector<std::pair<uint64_t, uint64_t>>;
 #include "cut/wg_memory.inc"
 
 namespace {
+using lsvk::FlushLeft;
 #include "cut/wg_flush.inc"
 ;
 #include "cut/wg_finish.inc"
@@ -293,6 +295,20 @@ TEST_CASE("memory the game left alone takes every texel, its padding kept") {
     CHECK(differs(want) == 0);
     // (its pages are written ones from here on: a texture made over them uploads them)
     CHECK((marks[index_of(Host::gpu_guest(t.gpu))] && marks[index_of(Host::gpu_guest(t.gpu + t.guest_size - 1))]));
+}
+
+TEST_CASE("of a flush of several ranges, what lies between them stays") {
+    reset(0x5a);
+    Texture t = block_texture(1024, 1000, 1, 4);
+    t.gpu = kLo + 0x1200;
+    Flush f = make_flush(t, t.gpu + 0x2000, t.gpu + 0x120000);
+    f.only = {{t.gpu + 0x2000, t.gpu + 0x3010}, {t.gpu + 0x9000, t.gpu + 0xa000}, {t.gpu + 0x70000, t.gpu + 0x120000}};
+    const auto before = now(), all = with_texels(f, before);
+    auto want = before;
+    for (const auto& [a, b] : f.only) std::copy(all.begin() + (a - kLo), all.begin() + (b - kLo), want.begin() + (a - kLo));
+    CHECK(write_back(f, false));
+    CHECK(differs(want) == 0);
+    CHECK(!marks[index_of(t.gpu + 0x5000)]);
 }
 
 TEST_CASE("a page the game wrote since the drawing keeps the game's bytes") {

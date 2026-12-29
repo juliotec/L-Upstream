@@ -4,6 +4,7 @@
 
 #include <cstdint>
 
+#include "push_area.h"
 #include "vk_api.h"
 
 namespace lsvk {
@@ -15,7 +16,9 @@ struct NvnState {
     nvn_prog prog{};
     bool has_prog = false;
     nvn_p_bind_buf ubo[kNvnStages][16]{}, ssbo[kNvnStages][16]{};
-    uint64_t tex[kNvnStages][128]{}, samp[kNvnStages][128]{}, img[kNvnStages][32]{};
+    // (tex: a texture with its sampler, BindTextures; sep_tex and samp: one alone, BindSeparateTextures and Samplers. Slot n of
+    // one is not slot n of another: a program may read both)
+    uint64_t tex[kNvnStages][32]{}, sep_tex[kNvnStages][128]{}, samp[kNvnStages][128]{}, img[kNvnStages][32]{};
     nvn_blend_st blend[8]{};
     nvn_color_st color{};
     nvn_chmask_st chmask{0xffffffffu};
@@ -29,7 +32,7 @@ struct NvnState {
     nvn_p_set_rt rt{};
     uint64_t rt_serial = 0;      // bumped at each NOP_SET_RT (the draw path resolves the targets once per change)
     uint64_t bind_gen = 0;       // bumped when a binding the descriptors read changes (a rebind of the same values does not)
-    // (longshot) what bind_gen was when a stage's textures, samplers or images (tex_gen) or its storage buffers (ssbo_gen) last changed: the
+    // (longshot) what bind_gen was when a stage's textures, samplers, images or pushed constants (tex_gen) or its storage buffers (ssbo_gen) last changed: the
     // driver banks c2 and c0 of a graphics stage are made from those alone, so a draw after another uniform buffer's bind keeps its banks
     uint64_t tex_gen[kNvnStages] = {}, ssbo_gen[kNvnStages] = {};
     float viewport[16][4]{};
@@ -42,8 +45,7 @@ struct NvnState {
     uint32_t restart_index = 0;
     bool depth_clamp = false, raster_discard = false, render_enabled = true;
     int64_t copy_stride = 0;
-    uint8_t cs_push[0x400]{};   // (longshot) compute push constants (PushComputeConstants), c0 from 0x10
-    uint32_t cs_push_n = 0;
+    PushArea cs_push, gfx_push;   // (longshot) what was pushed for compute programs (c0 from 0x10) and for graphics programs (c24)
     uint32_t grid[3]{};          // the dispatch being made (compute programs read it from c0)
     uint64_t samples_passed = 0;
     // (longshot) real occlusion counts (vk_replay.cpp, RX_VK_OCC_QUERIES): the draws from a samples-passed reset to its report
@@ -67,7 +69,7 @@ void register_sampler_copy(int id, const nvn_samp_par& p);
 const void* descriptor_ok(const void* p, size_t n);
 void texture_released(uint64_t serial);
 bool texture_of(int id, nvn_tex* t, nvn_view* v, bool* has_view);
-void cs_slot_counts(const NvnState& s, uint32_t* tex, uint32_t* img);   // (longshot) the compute program's slot counts
+void cs_slot_counts(const NvnState& s, uint32_t* tex, uint32_t* img, uint32_t* sep_tex = nullptr);   // (longshot) the compute program's slot counts
 /// (longshot) set while a seed compute program is translated: its control section, which the c0 layout is read from in place of
 /// the bound program's (vk_bank.cpp)
 extern thread_local const uint8_t* seed_cs_control;

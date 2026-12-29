@@ -299,7 +299,9 @@ struct MeshInfo {
 
 struct Info {
     static constexpr size_t MAX_INDIRECT_CBUFS{14};
-    static constexpr size_t MAX_CBUFS{18};
+    // (longshot: every bank an instruction can name, five bits. 18 left out the banks past a program's 15 uniform buffers:
+    // NVN2's graphics push constants, bank 24, were counted past the end of the lists)
+    static constexpr size_t MAX_CBUFS{32};
     // (longshot, as Lichii #434: 64. Fritchii's pass binds every candidate pointer of an ambiguous access; the back end's
     // layouts are built from the list, gpu/vk/vk_draw.cpp ensure_layout)
     static constexpr size_t MAX_SSBOS{64};

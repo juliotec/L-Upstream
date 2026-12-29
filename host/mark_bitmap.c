@@ -5,7 +5,7 @@
    frame faster when moving (the chain run: that time is on the frame's critical path). A page's bit is set when a GPU mapping
    covering it is made (nvdrv.c map_add, at whatever GPU address), before the mapping counts, and is never cleared: a page once GPU memory is marked
    for good, the same as without the bitmap. Writes made before the mapping need no mark: the renderer imports a new pool's
-   memory as it is.
+   memory as it is, and reads again what a copy made earlier holds of it (gpu/vk/pools_ever.h).
    16 MB of zeroed static data for the 512 GB window, only the heap's part ever touched (~210 KB). HOS_MARK_BITMAP_ALL=1 sets
    every bit at the start (host/game_module.c, when the module's table is taken): every store marks, as without the
    bitmap, plus the test's cost (the control of an A/B). */

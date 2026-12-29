@@ -21,3 +21,15 @@ TEST_CASE("the seed's compute programs take c0's uniform and storage buffer tabl
     const std::string ask = repo_block("gpu/vk/vk_shader.cpp", "bool IsCbufStorageBufferPointer(u32 index, u32 offset) override {");
     src_in_order(ask, {"seed_cs_control", "seed_cs_buffer_word(offset)", "ReadCbufValue("});
 }
+TEST_CASE("compute's handle tables follow one another: textures, separate textures, separate samplers, images") {
+    // (with the separate ones left out, every image handle was read from the wrong place, and a pass that had them wrote nothing)
+    uint8_t control[0xd8]{};
+    control[0xa9] = 5, control[0xb1] = 2, control[0xb2] = 3;
+    control[0xb3] = 4, control[0xb4] = 3, control[0xb5] = 2, control[0xb6] = 1;
+    const CsLayout l = cs_layout_of(control + 0x58);
+    CHECK(l.tex_at() == 0x80);
+    CHECK(l.sep_tex_at() == 0x80 + 8 * 4);
+    CHECK(l.samp_at() == l.sep_tex_at() + 8 * 3);
+    CHECK(l.img_at() == l.samp_at() + 8 * 2);
+    CHECK(l.end() == l.img_at() + 8 * 1);
+}

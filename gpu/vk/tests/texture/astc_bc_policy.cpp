@@ -24,3 +24,15 @@ TEST_CASE("the cards that keep every large ASTC texture as BC3") {
     expect(!all(15000 * MB, false) && all(7133 * MB, false) && !all(0, false), "a card: by what it is allowed, as before");
     std::printf("astc bc policy: all checks passed\n");
 }
+
+TEST_CASE("what a decoded ASTC texture is kept as") {
+    using astc_bc_policy::kept;
+    using astc_bc_policy::Kept;
+    expect(kept(true, false, true) == Kept::Bc5, "a normal map, x in the gray and y in the alpha: not BC3's 5 bits for x");
+    expect(kept(true, true, true) == Kept::Bc1, "a gray mask, all opaque: half the size");
+    expect(kept(true, true, false) == Kept::Bc1, "a colour texture, all opaque");
+    expect(kept(true, false, false) == Kept::Bc3, "colour and alpha");
+    expect(kept(false, false, true) == Kept::Bc5, "a fine gray one, else RGBA8: a quarter");
+    expect(kept(false, true, false) == Kept::Rgba8, "a fine colour one keeps its colour, opaque or not");
+    expect(kept(false, false, false) == Kept::Rgba8, "a fine one of colour and alpha");
+}

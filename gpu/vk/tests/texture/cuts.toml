@@ -639,13 +639,42 @@ block = "bool texture_gpu_written_ever(uint64_t lo, uint64_t size) {"
 name = "a virtual pool's texture not known"
 replace = [["return true;", "return false;"]]
 
+[tex_vw_list]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{between = ["constexpr uint64_t kFlushMax", "bool flushable("]}, {block = "void vw_forget(const Texture& t) {"}, {block = "void vw_list("},
+         {block = "void vw_note("}, {block = "bool texture_gpu_written_in("}]
+
+[[tex_vw_list.mutant]]
+name = "a texture drawn again after a flush of a part not listed whole"
+replace = [["    t.vw_left.reset();", "    "]]
+
 [tex_flush_to_guest]
 source = "gpu/vk/vk_texture.cpp"
 block = "int texture_flush_to_guest(uint64_t lo, uint64_t size) {"
 
 [[tex_flush_to_guest.mutant]]
+name = "what a flush left is off the list"
+replace = [["        vw_list(*t);", "        "]]
+
+[[tex_flush_to_guest.mutant]]
+name = "a read-back that did not come taken for written"
+replace = [["if (f != Flushed::No)   //", "//"]]
+
+[[tex_flush_to_guest.mutant]]
+name = "the image stays the content when the last part is written alone"
+replace = [["if (!t->vw_left.finished()) continue;", "if (t->gpu < lo || t->gpu + t->guest_size > hi) continue;"]]
+
+[[tex_flush_to_guest.mutant]]
+name = "a CPU write between two parts not seen"
+replace = [["more ? t->vw_left.since() : memory_generation()", "((void)more, memory_generation())"]]
+
+[[tex_flush_to_guest.mutant]]
+name = "texels with no memory taken for written"
+replace = [["t->vw_left.take(all, r, f == Flushed::All, ", "t->vw_left.take(all, r, true, "]]
+
+[[tex_flush_to_guest.mutant]]
 name = "a texture copied in part no longer the GPU's"
-replace = [["|| t->gpu + t->guest_size > hi) continue;   // (a part", "&& t->gpu + t->guest_size > hi) continue;   // (a part"]]
+replace = [["if (!t->vw_left.finished()) continue;", ""]]
 
 [tex_read_texels]
 source = "gpu/vk/vk_texture.cpp"
@@ -666,3 +695,12 @@ block = "void texture_texels_written(const nvn_tex* t) {"
 [[tex_texels_written.mutant]]
 name = "the texture still the GPU's after the write"
 replace = [["it->second->gpu_written = false, ", ""]]
+
+# (presented_view: how a present reads the game's picture)
+[tex_presented_view]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "int encoded_nvn_format("}, {block = "VkImageView presented_view("}]
+
+[[tex_presented_view.mutant]]
+name = "the picture read through its own sRGB view"
+replace = [["v.format = encoded_nvn_format(t->d.format)", "v.format = t->d.format"]]

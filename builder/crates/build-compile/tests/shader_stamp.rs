@@ -14,6 +14,7 @@ fn tree(name: &str) -> PathBuf {
         ("vk_shader.cpp", "#include \"vk_state.h\"\nint shader;\n"),
         ("vk_bank.cpp", "int bank;\n"),
         ("vk_state.h", "struct State { int a; };\n"),
+        ("push_area.h", "constexpr int kBank = 24;\n"),
         ("game_upscale_policy.h", "inline bool network_left_out() { return false; }\n"),
         ("vk_stats.cpp", "int stats = 1;\n"),
     ] {
@@ -43,6 +44,7 @@ fn the_stamp_covers_the_translator_and_nothing_else() {
             "vk_shader.cpp",
             "vk_bank.cpp",
             "vk_state.h",
+            "push_area.h",
             "game_upscale_policy.h",
         ]
     );
@@ -63,5 +65,7 @@ fn the_stamp_covers_the_translator_and_nothing_else() {
     assert_ne!(notes, changed, "a file that is not C, byte for byte");
     let state_changed = edit(&vk, "vk_state.h", "struct State { int a, b; };\n");
     assert_ne!(state_changed, notes);
-    assert_ne!(edit(&vk, "game_upscale_policy.h", "inline bool network_left_out() { return true; }\n"), state_changed);
+    let bank_changed = edit(&vk, "push_area.h", "constexpr int kBank = 25;\n");
+    assert_ne!(bank_changed, state_changed);
+    assert_ne!(edit(&vk, "game_upscale_policy.h", "inline bool network_left_out() { return true; }\n"), bank_changed);
 }

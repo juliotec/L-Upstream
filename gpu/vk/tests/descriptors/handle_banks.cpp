@@ -2,10 +2,12 @@
 // synthetic constant banks: inline c1, bound user banks as the stream's place sees them (ub_read, never the game's
 // memory now), the driver's c0/c2, bounds, shifts, secondary words, and the VM's handle programs.
 #include "check.h"
+#include "gpu/vk/push_area.h"
 #include "std_all.h"
 constexpr int kNvnStages = 8;
 struct nvn_p_bind_buf { uint64_t addr = 0, size = 0; };
-struct NvnState { nvn_p_bind_buf ubo[kNvnStages][16]{}; };
+using lsvk::kGraphicsPushBank;
+struct NvnState { nvn_p_bind_buf ubo[kNvnStages][16]{}; lsvk::PushArea gfx_push; };
 struct Stage { int nvn_stage = 2; std::vector<uint8_t> c1; };
 namespace Shader {
 struct TextureDescriptor {
@@ -39,6 +41,8 @@ TEST_CASE("handles read from every kind of bank") {
   s.ubo[2][0] = {4096, 16};
   Shader::TextureDescriptor t;
   Shader::ImageDescriptor i;
+  const uint32_t pushed = 77;
+  s.gfx_push.push(8, 4, reinterpret_cast<const uint8_t*>(&pushed));
   auto all = [&](uint32_t bank, uint32_t offset, uint32_t want, const char* label) {
     INFO(label);
     t = {}, i = {}, t.cbuf_index = i.cbuf_index = bank, t.cbuf_offset = i.cbuf_offset = offset;
@@ -47,6 +51,8 @@ TEST_CASE("handles read from every kind of bank") {
     CHECK(descriptor_handle(s, st, t) == want);
     CHECK(descriptor_handle(s, st, i) == want);
   };
+  all(kGraphicsPushBank, 8, 77, "the graphics push constants");
+  all(kGraphicsPushBank, 12, 0, "past what was pushed");
   all(1, 4, 5, "inline c1");
   all(3, 4, 6, "bound user bank");
   all(0, 4, driver_bank_word(s, 0, 2, 4), "driver c0");

@@ -236,6 +236,23 @@ parts = [{between = ["std::mutex cpu_words_mu;", "void cut_cpu_words_baseline("]
          {block = "void shadow_written_collected(const uint32_t* pages, int64_t n) {"},
          {block = "void guest_cpu_wrote(uint64_t gpu, uint64_t n) {"}]
 
+# The mirrors' copies of memory that is in a pool for the first time (mirrors_first_pooled.cpp).
+[mirrors_first_pooled]
+source = "gpu/vk/vk_memory.cpp"
+block = "std::vector<uint32_t> mirrors_first_pooled(const std::vector<std::pair<uint64_t, uint64_t>>& first) {"
+
+[[mirrors_first_pooled.mutant]]
+name = "a page stamped since the sync stamped again"
+replace = [["if (page_gen(page) <= p.synced_gen) pages", "pages"]]
+
+[[mirrors_first_pooled.mutant]]
+name = "the pages left as they are"
+replace = [["for (const uint32_t page : pages) stamp_page(page, g);", ""]]
+
+[[mirrors_first_pooled.mutant]]
+name = "every retired pool's mirror"
+replace = [[" && nh.mapped().inherit_pending", ""]]
+
 # (mirror_pause_idle: the idle mirrors given back, through the game's pause menu, issue 3851)
 [mirror_give_back]
 source = "gpu/vk/vk_memory.cpp"

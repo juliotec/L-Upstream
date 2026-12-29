@@ -260,7 +260,8 @@ block = "bool MeetsBias(const StorageBufferAddr& storage_buffer, const Bias& bia
 
 [sbt_track]
 source = "gpu/vk/eden/shader_recompiler/ir_opt/global_memory_to_storage_buffer_pass.cpp"
-block = "std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias"
+parts = [{block = "std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias"},
+         {block = "std::optional<StorageBufferAddr> TrackOutsideTable("}]
 
 # ---- vendor_translation.cpp: the translation's vendor fixes ----
 [vt_is_nan]

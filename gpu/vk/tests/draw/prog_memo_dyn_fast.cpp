@@ -58,7 +58,7 @@ namespace tex_desc_memo {
 [[gnu::always_inline]] inline uint32_t c2_read_word(const NvnState& s, int stage, uint32_t offset) {
     if ((unsigned)stage >= (unsigned)kNvnStages || offset + 4 > 0xA00u || (offset & 7u)) return 0;
     if (offset >= 0x568u && offset < 0x568u + 8u * 128u) return (uint32_t)s.samp[stage][(offset - 0x568u) >> 3];
-    if (offset >= 0x168u && offset < 0x168u + 8u * 128u) return (uint32_t)s.tex[stage][(offset - 0x168u) >> 3];
+    if (offset >= 0x168u && offset < 0x168u + 8u * 128u) return (uint32_t)s.sep_tex[stage][(offset - 0x168u) >> 3];
     if (offset >= 0x120u && offset < 0x120u + 8u * 9u) return (uint32_t)s.img[stage][(offset - 0x120u) >> 3];
     if (offset >= 0x20u && offset < 0x20u + 8u * 32u) return (uint32_t)s.tex[stage][(offset - 0x20u) >> 3];
     return 0;
@@ -350,7 +350,7 @@ TEST_CASE("program_for_fast validates c2 texture binds via FastSlotAns without c
     s.nvattr = 2;
     s.vattr[0] = 0x111u;
     s.vattr[1] = 0x222u;
-    s.tex[1][0] = 1;
+    s.sep_tex[1][0] = 1;
     s.tex_gen[1] = 5;
     uint8_t ct[8]{1, 0, 0, 0, 0, 0, 0, 0};
 
@@ -364,7 +364,7 @@ TEST_CASE("program_for_fast validates c2 texture binds via FastSlotAns without c
     CHECK(fx_program_for_calls == 1);
 
     // Bind a DIFFERENT 2D float texture (handle 2, tex_gen bumped) -> FastSlotAns validates -> STILL hits without program_for!
-    s.tex[1][0] = 2;
+    s.sep_tex[1][0] = 2;
     s.tex_gen[1] = 6;
     CHECK(program_for_fast(s, ProgramKind::Graphics, ct, false) == &p_float);
     CHECK(fx_program_for_calls == 1);
@@ -377,20 +377,20 @@ TEST_CASE("program_for_fast validates c2 texture binds via FastSlotAns without c
     CHECK(fx_texture_of_calls == tex_of_before);
 
     // Now bind 2D INT texture (handle 3, tex_gen bumped) -> validation rejects p_float -> calls program_for -> stores p_int in way 1!
-    s.tex[1][0] = 3;
+    s.sep_tex[1][0] = 3;
     s.tex_gen[1] = 7;
     fx_program_for_ret = &p_int;
     CHECK(program_for_fast(s, ProgramKind::Graphics, ct, false) == &p_int);
     CHECK(fx_program_for_calls == 2);
 
     // Switch back to handle 1 (2D float) -> way 1 rejects p_int, way 0 validates p_float -> ZERO program_for calls!
-    s.tex[1][0] = 1;
+    s.sep_tex[1][0] = 1;
     s.tex_gen[1] = 8;
     CHECK(program_for_fast(s, ProgramKind::Graphics, ct, false) == &p_float);
     CHECK(fx_program_for_calls == 2);
 
     // Switch back to handle 3 (2D int) -> hits p_int in way 1 -> ZERO program_for calls!
-    s.tex[1][0] = 3;
+    s.sep_tex[1][0] = 3;
     s.tex_gen[1] = 9;
     CHECK(program_for_fast(s, ProgramKind::Graphics, ct, false) == &p_int);
     CHECK(fx_program_for_calls == 2);
@@ -502,7 +502,7 @@ TEST_CASE("ProgFastMru serves generation-guarded hits directly and invalidates o
     s.prog.nstage = 2;
     s.nvattr = 1;
     s.vattr[0] = 0x444u;
-    s.tex[1][0] = 1;
+    s.sep_tex[1][0] = 1;
     s.tex_gen[1] = 10;
     uint8_t ct[8]{1, 0, 0, 0, 0, 0, 0, 0};
 
@@ -527,7 +527,7 @@ TEST_CASE("ProgFastMru serves generation-guarded hits directly and invalidates o
     CHECK(prog_fast_mru_tls().p == &p_b);
 
     // Texture generation bump invalidates ProgFastMru and re-validates via table / program_for.
-    s.tex[1][0] = 1;
+    s.sep_tex[1][0] = 1;
     s.tex_gen[1] = 11;
     fx_program_for_ret = &p_a;
     CHECK(program_for_fast(s, ProgramKind::Graphics, ct, false) == &p_a);

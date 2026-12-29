@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "flush_left.h"
 #include "vk_internal.h"
 
 namespace lsvk {
@@ -84,7 +85,7 @@ struct Texture {
     uint64_t written_back_for = 0; // (the last_written its texels went into guest memory for: drawn_writeback.h)
     bool writeback_noted = false;  // (in the list of textures waiting for that)
     bool retiring = false;         // (evicted, its write-back's copies on the GPU: evict_retire.h; still found and used as any)
-    uint64_t written_back_hash = 0; // (its memory's hash after that write-back: still its own texels there, or the CPU's since)
+    uint64_t written_back_hash = 0; // (its memory's hash after that write-back, or before a linear one's first: still that there, or the CPU's since)
     uint64_t verify_hash = 0;      // (RX_VK_VERIFY_DIM: its guest memory's hash when last uploaded)
     uint64_t blocks_hash = 0;      // (longshot) decoded ASTC: its blocks' hash at its last whole upload, 0 when unknown (astc_reuse.h)
     bool freed_listed = false;     // (finalized by the game and listed by blocks_hash: its image may serve a new texture)
@@ -103,6 +104,7 @@ struct Texture {
     uint64_t owned_frame = 0; // (the present its storage was last noted as render targets' (gpu_owned))
     uint32_t key_layout = 0, key_cls = 0;   // (the key's storage layout and format class)
     bool vw_listed = false;   // (in the list of GPU-written textures of virtual pools: texture_flush_to_guest)
+    FlushLeft vw_left;        // (and what of it a flush has not written yet)
     uint64_t pool_key = 0;    // (a render target's image: its create info's key in the pool it goes to when the texture does)
     uint64_t live_key = 0;    // (RX_VK_DYNAMIC_TARGET_POOL_HOLD: counted alive under this key until it goes)
     std::unordered_map<uint64_t, VkImageView> views;
@@ -239,6 +241,9 @@ inline int scene_view_format(int tex_nvn, int view_nvn) {
 VkFormat attachment_format(int tex_nvn, int view_nvn);
 /// The view format an NVN texture and view sample / render in
 int view_nvn_format(const nvn_tex* t, const nvn_view* v);
+/// The picture a game presents, sampled as its bytes are: what the display shows. The window's texture may be an sRGB one, whose
+/// own view hands on light, and every pass after a present takes the encoded picture.
+VkImageView presented_view(Texture* tex, const nvn_tex* t, VkFormat* format = nullptr);
 /// The level and layer a view starts at (the texture's levels)
 unsigned view_level(const nvn_view* v);
 /// The image level of a texture level (the levels a texture left out read as its first)

@@ -6,6 +6,7 @@
 #include <regex>
 #include "std_all.h"
 #include "gpu/vk/compat/longshot_env.h"
+#include "gpu/vk/flush_left.h"
 #include "gpu/vk/page_marks.h"
 #include <random>
 
@@ -22,10 +23,12 @@ namespace {
 namespace vwt {
 struct Texture {
     uint64_t gpu = 0, guest_size = 0;
+    uint32_t id = 0;
     bool vw_listed = false;
+    lsvk::FlushLeft vw_left;
 };
 bool flushable(const Texture&) { return true; }
-std::unordered_multimap<uint64_t, Texture*> by_gpu;
+using lsvk::FlushLeft;
 #include "cut/quick_vw.inc"
 }   // namespace vwt
 
@@ -84,8 +87,8 @@ static bool vw_agrees(uint64_t g, uint64_t size) {
     bool listed = false;
     if (size) {
         std::lock_guard lk(vwt::vw_mu);
-        for (const auto& [lo, hi] : vwt::vw)
-            if (lo < g + size && hi > g) { listed = true; break; }
+        for (const auto& [at, hi] : vwt::vw)
+            if (at.first < g + size && hi > g) { listed = true; break; }
     }
     return !listed || vwt::texture_gpu_written_ever(g, size);
 }
@@ -126,29 +129,26 @@ static void agree_vw() {
     vwt::vw_ever.mark(0x14, 0x14);
     {
         std::lock_guard lk(vwt::vw_mu);
-        vwt::vw[0x14000] = 0x16000;
+        vwt::vw[{0x14000, 1}] = 0x16000;
     }
     CHECK((vw_agrees(0x14000, 1) && !vw_agrees(0x15000, 1)));
     {
         std::lock_guard lk(vwt::vw_mu);
-        vwt::vw.erase(0x14000);
-        vwt::vw.erase(covered.gpu);
+        vwt::vw.erase({0x14000, 1});
     }
+    vwt::vw_forget(covered);
     auto addr = [&] { return r() % 4 ? r() % (64ull << 20) : top - (r() % (8ull << 20)); };   // (some at 512 GB's edge)
     for (int round = 0; round < 6000; round++) {
         const unsigned k = (unsigned)(r() % 10);
         if (k < 3) {   // (a texture the GPU wrote, listed)
             auto t = std::make_unique<vwt::Texture>();
             t->gpu = addr() & ~0xffull, t->guest_size = 0x100 + r() % (2ull << 20);
-            vwt::by_gpu.emplace(t->gpu, t.get());
+            t->id = (uint32_t)round + 1;
             vwt::vw_note(*t);
             ts.push_back(std::move(t));
         } else if (k == 3 && !ts.empty()) {   // (one destroyed: off the list)
             const size_t i = r() % ts.size();
             vwt::vw_forget(*ts[i]);
-            auto [a, b] = vwt::by_gpu.equal_range(ts[i]->gpu);
-            for (auto it = a; it != b; ++it)
-                if (it->second == ts[i].get()) { vwt::by_gpu.erase(it); break; }
             ts.erase(ts.begin() + (long)i);
         } else if (k == 4 && !vwt::vw.empty()) {   // (texels written back: texture_flush_to_guest takes the entry off)
             std::lock_guard lk(vwt::vw_mu);
@@ -278,11 +278,10 @@ TEST_CASE("the marks are set under the tables' locks, and invalidate waits only 
     CHECK(src_at(note, "wb_ever.mark(") < src_at(note, "wb_pages.set("));
     CHECK(src_count(memory, "wb_pages.set(") == 1);
     CHECK(uses(memory, R"(\bwb_ever\.\w+)") == std::vector<std::string>{"wb_ever.mark", "wb_ever.any"});
-    const std::string listing = src_block(texture, "void vw_note(");
+    const std::string listing = src_block(texture, "void vw_list(");
     CHECK(src_at(listing, "std::lock_guard lk(vw_mu);") < src_at(listing, "vw_ever.mark("));
-    CHECK(src_at(listing, "vw_ever.mark(") < src_at(listing, "vw[t.gpu]"));
-    CHECK(src_count(texture, "vw[t.gpu]") == 2);
-    CHECK(src_has(src_block(texture, "void vw_forget(const Texture& t) {"), "vw[t.gpu]"));
+    CHECK(src_at(listing, "vw_ever.mark(") < src_at(listing, "vw[{lo, t.id}] = hi"));
+    CHECK(uses(texture, R"(\bvw\[)").size() == 1);   // (nothing else lists one)
     CHECK(uses(texture, R"(\bvw_ever\.\w+)") == std::vector<std::string>{"vw_ever.mark", "vw_ever.any"});
     const std::string inv = src_block(replay, "void invalidate(uint64_t gpu, uint64_t size) {");
     CHECK(src_has(inv, "(memory_writeback_value(host->gpu_guest(gpu), size, &ever), ever)"));

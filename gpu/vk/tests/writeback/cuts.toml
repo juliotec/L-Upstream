@@ -162,6 +162,10 @@ source = "gpu/vk/vk_texture.cpp"
 parts = [{block = "bool guest_swap("}, {block = "bool flush_finish("}]
 
 [[wg_finish.mutant]]
+name = "what lies between a flush's ranges written too"
+replace = [["if (f.only.empty()) return publish(lo, hi);", "return publish(lo, hi);"]]
+
+[[wg_finish.mutant]]
 name = "a page an unmapped texture shares is asked for its mark"
 replace = [["gone ? 0 : t.gpu,", "0,"], ["gone ? UINT64_MAX : t.gpu + t.guest_size;", "UINT64_MAX;"]]
 

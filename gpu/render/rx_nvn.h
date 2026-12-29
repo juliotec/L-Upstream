@@ -166,7 +166,7 @@ enum {
     NOP_DRAW_INDIRECT, NOP_DISPATCH_INDIRECT,   /* (mkw-recomp: NVN2's GPU-driven draws) */
     NOP_DRAW_MESH,                              /* (mkw-recomp: NVN2 mesh shading; the WebGPU replay leaves it out) */
     NOP_WAIT_EVENT,                             /* (mkw-recomp: a wait for an event another queue's work signals) */
-    NOP_PUSH_CONST,                             /* (longshot: nvnCommandBufferPushComputeConstants) */
+    NOP_PUSH_CONST,                             /* (longshot: nvnCommandBufferPushComputeConstants, PushGraphicsConstants) */
     NOP_CLEAR_BUF,                              /* (longshot: nvnCommandBufferClearBuffer) */
     NOP_DISCARD,                                /* (longshot, PerfInstr: nvnCommandBufferDiscard*, recorded only with RX_VK_PERF_LINES; counted, nothing done) */
     NOP_COUNT_
@@ -188,7 +188,8 @@ typedef struct { int32_t first, n; nvn_vs_st st[16]; } nvn_p_bind_vstream;
 typedef struct { int32_t first, n; NVNbufferRange r[16]; } nvn_p_bind_vbuf;
 typedef struct { int32_t stage, index; uint64_t addr, size; } nvn_p_bind_buf;   /* uniform / storage buffer */
 /* src: deferred binds keep the game's handle array (guest address) and read it at submit; 0: immediate */
-typedef struct { int32_t stage, first, n, pad_; uint64_t src; uint64_t h[32]; } nvn_p_bind_handles;
+/* separate: of a texture bind, the separate textures' table (BindSeparateTextures), not the combined ones' */
+typedef struct { int32_t stage, first, n, separate; uint64_t src; uint64_t h[32]; } nvn_p_bind_handles;
 /* deferred uniform / storage buffer ranges: read from the game's array (src, guest address) at submit */
 typedef struct { int32_t ssbo, stage, first, n; uint64_t src; NVNbufferRange r[16]; } nvn_p_bind_bufs;
 typedef struct { int32_t face, value_mask, mask, ref, which; } nvn_p_stencil;   /* which: 0 value mask 1 write mask 2 reference */
@@ -212,8 +213,8 @@ typedef struct { uint64_t addr; uint32_t value, pad; } nvn_p_report_value;
 #define NVN_COUNTER_WRITTEN (1ull << 32)   /* (type: the report's counter word is in memory already: a clear flag, host/nvn_native.c) */
 typedef struct { uint64_t src, dst, size; } nvn_p_copy_bb;
 typedef struct { uint64_t dst, size; /* data follows */ } nvn_p_update_ub;
-/* (longshot) compute push constants: the bytes at offset in the compute driver bank's push area */
-typedef struct { uint32_t offset, size; /* data follows */ } nvn_p_push_const;
+/* (longshot) push constants: the bytes at offset of the graphics programs' (graphics 1) or the compute programs' (0) */
+typedef struct { uint32_t offset, size, graphics, pad; /* data follows */ } nvn_p_push_const;
 /* (longshot) a buffer range filled with a 32-bit value */
 typedef struct { uint64_t dst, size; uint32_t value, pad; } nvn_p_clear_buf;
 /* (longshot, PerfInstr) nvnCommandBufferDiscardColor (depth 0: the colour target at index) or DiscardDepthStencil (depth 1) */

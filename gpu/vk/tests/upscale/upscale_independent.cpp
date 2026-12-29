@@ -464,7 +464,7 @@ TEST_CASE("the window scaler in each frame generation, log, menu-change and firs
 TEST_CASE("the direct-present view is aged after its capture, under the replay lock; one framegen_scale for every build") {
     const std::string present = repo_block("gpu/vk/vk_replay.cpp", "void do_present(");
     for (const char* mid : {"tex->last_frame = texture_frame_no();", "tex->last_value = std::max(tex->last_value, value);"})
-        src_in_order(present, {"std::lock_guard lk(replay_mu)", "direct_view = texture_view(", mid,
+        src_in_order(present, {"std::lock_guard lk(replay_mu)", "direct_view = presented_view(", mid,
                                "texture_frame(retired ? swept_upto : completed());"});
     CHECK(src_has(present, "present_image_with_trial(src, sw, sh, crop, direct_view, source_srgb, direct_scale, trial);"));
     std::istringstream scaler(repo_block("gpu/vk/vk_framegen.cpp", "VkImage framegen_scale("));

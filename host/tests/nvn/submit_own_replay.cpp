@@ -102,7 +102,7 @@ struct State {
     nvn_prog prog{};
     bool has_prog = false;
     uint64_t bind_gen = 0;
-    uint64_t tex[kNvnStages][128]{}, samp[kNvnStages][128]{}, img[kNvnStages][32]{};
+    uint64_t tex[kNvnStages][32]{}, sep_tex[kNvnStages][128]{}, samp[kNvnStages][128]{}, img[kNvnStages][32]{};
     uint64_t tex_gen[kNvnStages]{};
     NVNbufferRange bufs[2]{};   // (the fixture's: the deferred ranges as the replay found them in the record)
 };
@@ -149,9 +149,9 @@ static State replay_job(uint64_t i) {   // (the render thread reaches submission
     return s;
 }
 static void own(const State &s, uint64_t k, const char *which) {   // (the handles and ranges of fx_arrays(k))
-    CHECK(s.tex[1][0] == 0x100 * k + 1 && s.tex[1][1] == 0x100 * k + 2,
+    CHECK(s.sep_tex[1][0] == 0x100 * k + 1 && s.sep_tex[1][1] == 0x100 * k + 2,
           "FAIL: own: %s replays texture handles %#llx %#llx, its submit's were %#llx %#llx", which,
-          (unsigned long long)s.tex[1][0], (unsigned long long)s.tex[1][1], (unsigned long long)(0x100 * k + 1),
+          (unsigned long long)s.sep_tex[1][0], (unsigned long long)s.sep_tex[1][1], (unsigned long long)(0x100 * k + 1),
           (unsigned long long)(0x100 * k + 2));
     CHECK(s.bufs[0].address == 0x10000 * k && s.bufs[1].address == 0x10000 * k + 0x100 && s.bufs[0].size == 0x40 * k &&
           s.bufs[1].size == 0x80 * k,
@@ -441,8 +441,8 @@ int submit_own_case(const char *k) {
         CHECK(fx_pushed == 2, "FAIL: %llu submissions pushed, not 2", (unsigned long long)fx_pushed);
         if (fails) return 1;
         const State s = replay_job(1);
-        CHECK(s.tex[1][0] == 0x101 && s.bufs[0].address == 0x20000, "FAIL: own: the resubmit replays handle %#llx and range %#llx, "
-              "its submit's were 0x101 and 0x20000", (unsigned long long)s.tex[1][0], (unsigned long long)s.bufs[0].address);
+        CHECK(s.sep_tex[1][0] == 0x101 && s.bufs[0].address == 0x20000, "FAIL: own: the resubmit replays handle %#llx and range %#llx, "
+              "its submit's were 0x101 and 0x20000", (unsigned long long)s.sep_tex[1][0], (unsigned long long)s.bufs[0].address);
         fx_free_dead();
         CHECK(fx_frees == 1, "FAIL: %d blocks let go after the replay passed the resubmit, 1 wanted", fx_frees);
         if (!fails) std::printf("PASS: %s: a recording released during a resubmit's look at it is let go after its replay\n", k);

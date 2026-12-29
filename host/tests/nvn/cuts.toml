@@ -38,7 +38,8 @@ parts = [
   {block = "static const void *bind_span(Ctx *c, int i, int n, size_t elem) {"},
   {block = "static void bind_bufs_deferred(Ctx *c, int ssbo) {"},
   {between = ["NV(nvnCommandBufferBindUniformBuffersDeferred)", "\n"]},
-  {block = "static void bind_handles("},
+  {block = "static nvn_p_bind_handles *bind_handles("},
+  {block = "static void bind_separate_textures("},
   {block = "static const uint64_t *bind_array(Ctx *c) {"},
   {between = ["NV(nvnCommandBufferBindSeparateTexturesDeferred)", "\n"]},
   {between = ["/* ---- submit ---- */", "/* ---- window ---- */"]},
@@ -292,7 +293,8 @@ parts = [
   {between = ["#define RECN(o, OP, T, ARR, N)", "\n"]},
   {block = "NV(nvnCommandBufferBindProgram) {"},
   {block = "static const void *bind_span(Ctx *c, int i, int n, size_t elem) {"},
-  {block = "static void bind_handles("},
+  {block = "static nvn_p_bind_handles *bind_handles("},
+  {block = "static void bind_separate_textures("},
   {block = "static const uint64_t *bind_array(Ctx *c) {"},
   {between = ["NV(nvnCommandBufferBindSeparateTexturesDeferred)", "\n"]},
   {between = ["/* ---- submit ---- */", "/* ---- window ---- */"]},
@@ -611,7 +613,7 @@ parts = [{between = ["#define NV(name)", "\n"]}, {between = ["#define NVN_OBJ_MI
          {block = "static void cmd_reserve_rec("}, {block = "static uint8_t *cmd_alloc("}, {block = "static void hw_fix("},
          {block = "static void *rec(nvn_cmd *o, uint32_t op, size_t payload) {"}, {between = ["#define REC(o, OP, T)", "\n"]},
          {between = ["#define RECN(", "\n"]}, {between = ["NV(nvnCommandBufferBindVertexStreamState)", "static void bind_buf("]},
-         {between = ["static void bind_handles(", "static void stencil("]}]
+         {between = ["static nvn_p_bind_handles *bind_handles(", "static void stencil("]}]
 
 [[bs_nvn.mutant]]
 name = "a handle bind's count not checked"

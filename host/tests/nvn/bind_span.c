@@ -211,10 +211,10 @@ static int record_ok(int e, const uint8_t *p, size_t len, int first, int n, uint
         nvn_p_bind_handles b;
         memcpy(&b, payload, head);
         const uint64_t src = ENTRIES[e].deferred ? array : 0;   /* (Deferred: the game's array, read again at submit) */
-        if (b.stage != STAGE || b.first != FIRST || b.n != n || b.src != src) {
-            fprintf(stderr, "FAIL: %s, %s: recorded stage %d, first %d, %d handles, source %#llx, not %d, %d, %d, "
-                    "%#llx\n", entry_name, case_name, b.stage, b.first, b.n, (unsigned long long)b.src, STAGE, FIRST, n,
-                    (unsigned long long)src);
+        if (b.stage != STAGE || b.first != FIRST || b.n != n || b.src != src || b.separate != (strstr(entry_name, "SeparateTexture") != NULL)) {
+            fprintf(stderr, "FAIL: %s, %s: recorded stage %d, first %d, %d handles, source %#llx, separate %d, not %d, %d, "
+                    "%d, %#llx\n", entry_name, case_name, b.stage, b.first, b.n, (unsigned long long)b.src, b.separate, STAGE,
+                    FIRST, n, (unsigned long long)src);
             return 0;
         }
         want = n ? GP(array) : NULL;

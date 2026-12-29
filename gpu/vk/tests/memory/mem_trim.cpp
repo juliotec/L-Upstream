@@ -18,7 +18,7 @@ TEST_CASE("the trims keep their streams, scratch, budget and capture buffers") {
     CHECK(src_has(src_block(tex, "bool upload_astc_gpu("), "if (!bc_scratch_layout(cmd, tex.bc_resized))"));
     const std::string copy = src_block(tex, "bool texture_copy_into_bc(");
     CHECK(src_has(copy, "if (!bc_scratch_layout(cmd, dst->bc_resized)) return false;"));
-    CHECK(src_at(copy, "if (!dst->bc_resized && (((w & 3) && dx + w != ow) || ((h & 3) && dy + h != oh))) return false;") <
+    CHECK(src_at(copy, "if (!dst->bc_resized && ((uint32_t)dx + w > ow || (uint32_t)dy + h > oh)) return false;") <
           src_at(copy, "bc_scratch_layout("));
     const std::string idle = src_block(tex, "void bc_scratch_idle(");
     CHECK((src_has(idle, "bc_have = false") && src_has(idle, "dead.push_back")));

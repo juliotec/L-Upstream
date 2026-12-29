@@ -77,6 +77,7 @@
 #include "host_shaders/bc3_from_texels_comp_spv.h"
 #include "host_shaders/bc7_encoder_comp_spv.h"
 #include "bc_levels.h"
+#include "bc_region.h"
 #include "astc_bc_policy.h"
 #include "astc_opaque.h"
 #include "astc_reuse.h"
@@ -1817,7 +1818,7 @@ bool is_bc1(const Texture& t) { return t.bc && t.format == VK_FORMAT_BC1_RGBA_UN
 // gray endpoints; astc_opaque.h) kept as BC5, the gray in its red channel and the alpha in its green, its sampled views swizzled
 // back (gray, gray, gray, alpha): two channels of BC4's precision each, 8 bits a texel. The fine footprints (4x4, 5x5), which
 // stay RGBA8 under 64 MB to keep their colour, go BC5 from astc_bc_min_mb (any size by default): a quarter of RGBA8; the game's gray masks
-// (1536 x 1536, 5x5) are most of them. Not sRGB (BC5 has none); only by the texel route. An upload whose blocks are no longer
+// (1536 x 1536, 5x5) are most of them. The coarse ones go BC5 too, not BC3: the same size, their gray finer (astc_bc_policy::kept). Not sRGB (BC5 has none); only by the texel route. An upload whose blocks are no longer
 // all gray makes it BC3 (bc_remake), as does a copy into it or out of it (texture_for_copy). On unless =0
 bool astc_bc5_on() {
     static const bool on = [] { const char* e = getenv("RX_VK_ASTC_BC5"); return !(e && env_value_off(e)); }();
@@ -4916,9 +4917,9 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
         const bool bc_candidate = astc && !(x.skip && x.layers == 1 && !astc_bc_trimmed_on()) && x.type == VK_IMAGE_TYPE_2D &&
                                   x.samples == VK_SAMPLE_COUNT_1_BIT && x.width <= kBcDim && x.height <= kBcDim &&
                                   px * x.layers * 4 >= min_bytes;
-        // (RX_VK_ASTC_BC5: one that would stay RGBA8, from `low` whatever its footprint; not sRGB, not resized for AMD, not
-        // sparse. Never in a BC3's place, the same size: a card that keeps every large one as BC3 (astc_bc_policy) reads none)
-        const bool bc5_candidate = astc_bc5_on() && !bc_candidate && astc && !(x.skip && x.layers == 1 && !astc_bc_trimmed_on()) && x.type == VK_IMAGE_TYPE_2D &&
+        // (RX_VK_ASTC_BC5: from `low` whatever its footprint, one that would stay RGBA8 or be BC3 (astc_bc_policy::kept); not
+        // sRGB, not resized for AMD, not sparse)
+        const bool bc5_candidate = astc_bc5_on() && astc && !(x.skip && x.layers == 1 && !astc_bc_trimmed_on()) && x.type == VK_IMAGE_TYPE_2D &&
                                    x.samples == VK_SAMPLE_COUNT_1_BIT && x.width <= kBcDim && x.height <= kBcDim &&
                                    px * x.layers * 4 >= low && !x.sparse && !astc_nvn_srgb(d.format) && !(uneven && amd_fix) &&
                                    bc3t_ready();
@@ -4955,8 +4956,10 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
             const bool bc1_ok = bc_candidate && astc_bc1_on() && !bc7_enabled() && !x.sparse && bc3t_ready();
             const uint32_t want = (bc1_ok ? astc_opaque::kAstcOpaque : 0u) | (bc5_candidate ? astc_opaque::kAstcGray : 0u);
             const uint32_t kinds = want ? storage_kinds(t->gpu, t->L.size, (uint32_t)bw, (uint32_t)bh, want) : 0u;
-            const bool bc5 = bc5_candidate && (kinds & astc_opaque::kAstcGray);
-            if (bc_candidate || bc5) {
+            const auto kept = astc_bc_policy::kept(bc_candidate, bc1_ok && (kinds & astc_opaque::kAstcOpaque),
+                                                   bc5_candidate && (kinds & astc_opaque::kAstcGray));
+            const bool bc5 = kept == astc_bc_policy::Kept::Bc5;
+            if (kept != astc_bc_policy::Kept::Rgba8) {
                 x.bc = true;
                 x.format = bc5 ? VK_FORMAT_BC5_UNORM_BLOCK : bc7_enabled() ? VK_FORMAT_BC7_UNORM_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK;
             }
@@ -4964,7 +4967,8 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
                 uint64_t bytes = 0;
                 for (uint32_t l = 0; l < x.levels; l++)
                     bytes += (uint64_t)((std::max(1u, x.width >> l) + 3) / 4) * ((std::max(1u, x.height >> l) + 3) / 4) * 16 * x.layers;
-                const uint64_t saved = px * x.layers * 4 - std::min(px * x.layers * 4, bytes);   // (against RGBA8)
+                // (against RGBA8; nothing against BC3)
+                const uint64_t saved = bc_candidate ? 0 : px * x.layers * 4 - std::min(px * x.layers * 4, bytes);
                 const int64_t n = ++st_bc5_made;
                 st_bc5_saved_bytes += (int64_t)saved;
                 if (n <= 4 || n % 200 == 0)
@@ -4972,7 +4976,7 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
                          "than RGBA8)", (unsigned long long)t->gpu, x.width, x.height, x.layers, bw, bh, (long long)n,
                          (long long)(st_bc5_saved_bytes.load() >> 20));
             }
-            if (x.format == VK_FORMAT_BC3_UNORM_BLOCK && bc1_ok && (kinds & astc_opaque::kAstcOpaque)) {
+            if (kept == astc_bc_policy::Kept::Bc1) {
                 x.format = VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
                 uint64_t half = 0;   // (what it would have taken as BC3, less: half)
                 for (uint32_t l = 0; l < x.levels; l++)
@@ -6541,7 +6545,7 @@ void drawn_miss(drawn_writeback::Miss why, uint64_t gpu, const Texture* t) {
 }
 /// A texture sampled with its whole storage just uploaded, or (uploaded false) with nothing uploaded, as over storage the GPU drew
 void drawn_copy_check(const Texture& t, bool uploaded) {
-    if (!drawn_writeback::noted(t.gpu, t.guest_size, t.levels)) return;
+    if (!drawn_writeback::noted(t.gpu, t.guest_size, t.levels, nvn_tex_is_linear(&t.d))) return;
     static int logged;   // (drawn_log_mu)
     {
         std::lock_guard lk(drawn_log_mu);
@@ -6933,6 +6937,20 @@ bool texture_sampled_moves_rgb(const Texture* tex, const nvn_tex* t, const nvn_v
     sampled_swizzle(*tex, view_nvn_format(t, v), t, v, sw, pack_sw);
     return sw[0] != NVN_TEXTURE_SWIZZLE_R || sw[1] != NVN_TEXTURE_SWIZZLE_G || sw[2] != NVN_TEXTURE_SWIZZLE_B;
 }
+int encoded_nvn_format(int format) {
+    switch (format) {
+    case NVN_FORMAT_RGBX8_SRGB: return NVN_FORMAT_RGBX8;
+    case NVN_FORMAT_RGBA8_SRGB: return NVN_FORMAT_RGBA8;
+    case NVN_FORMAT_BGRX8_SRGB: return NVN_FORMAT_BGRX8;
+    case NVN_FORMAT_BGRA8_SRGB: return NVN_FORMAT_BGRA8;
+    default: return format;
+    }
+}
+VkImageView presented_view(Texture* tex, const nvn_tex* t, VkFormat* format) {
+    nvn_view v{};
+    v.set_format = true, v.format = encoded_nvn_format(t->d.format);
+    return texture_view(tex, t, &v, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, format);
+}
 
 VkImageView texture_view(Texture* tex, const nvn_tex* t, const nvn_view* v, VkImageViewType type, ViewUse use,
                          VkFormat* format_out, VkFormat force_format) {
@@ -7158,8 +7176,7 @@ bool texture_for_copy(Texture* tex) {
 bool texture_copy_into_bc(VkCommandBuffer cmd, Texture* src, uint32_t src_level, uint32_t src_layer, int sx, int sy,
                           Texture* dst, uint32_t dst_level, uint32_t dst_layer, int dx, int dy, uint32_t w, uint32_t h,
                           uint32_t layers) {
-    if (!src || !dst || !dst->bc || src->bc || !bc_ready() || w > kBcDim || h > kBcDim || (dx & 3) || (dy & 3))
-        return false;
+    if (!src || !dst || !dst->bc || src->bc || !bc_ready() || w > kBcDim || h > kBcDim || dx < 0 || dy < 0) return false;
     if (is_bc1(*dst) || is_bc5(*dst)) return false;   // (this path encodes BC3 blocks: texture_for_copy made it BC3)
     // (the source into the RGBA8 scratch as it would go into a destination kept as RGBA8: decoded ASTC and 4-byte texels bit for
     // bit, other colour formats by a blit, which only one that filters linearly may make into UNORM: never an integer one)
@@ -7180,24 +7197,39 @@ bool texture_copy_into_bc(VkCommandBuffer cmd, Texture* src, uint32_t src_level,
             return false;
         }
     }
-    // (the blocks are copied in with the region's extent: whole 4x4 blocks, or reaching the level's edge. A region of
-    // another size, from an ASTC 6x6 or 10x10 source, is left to the copy's other paths)
-    if (!dst->bc_resized && (((w & 3) && dx + w != ow) || ((h & 3) && dy + h != oh))) return false;
+    // (the blocks are copied in with the region's extent: whole 4x4 blocks, or reaching the level's edge. A region that ends or
+    // starts inside a block (from an ASTC 6x6 or 10x10 source; or a lower level of a page not a power of two high: 2048 x 2042
+    // of a 2048 x 2048 layer of baked light, left out, was black ground) is encoded with the whole blocks it touches, the
+    // rest of them as the image has it)
+    if (!dst->bc_resized && ((uint32_t)dx + w > ow || (uint32_t)dy + h > oh)) return false;
+    const bc_region::Blocks b = bc_region::blocks((uint32_t)dx, (uint32_t)dy, w, h, ow, oh);
+    const bool keeps = !dst->bc_resized && b.partial;
+    if (keeps && !(format_props(dst->format).optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT)) return false;
+    const int ix = keeps ? (int)b.inside_x : 0, iy = keeps ? (int)b.inside_y : 0;   // (the region's place in the scratch)
     if (!bc_scratch_layout(cmd, dst->bc_resized)) return false;
     for (uint32_t l0 = 0; l0 < layers; l0 += bc_layers()) {   // (a run is the scratch's layers: one, as an upload's)
         const uint32_t n = std::min(bc_layers(), layers - l0);
         full_barrier(cmd);
+        if (keeps) {   // (the blocks as they are, under the region)
+            const VkImageBlit was{{VK_IMAGE_ASPECT_COLOR_BIT, dst_level, dst_layer + l0, n},
+                                  {{(int)b.x, (int)b.y, 0}, {(int)(b.x + b.w), (int)(b.y + b.h), 1}},
+                                  {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, n}, {{0, 0, 0}, {(int)b.w, (int)b.h, 1}}};
+            vkCmdBlitImage(cmd, dst->image, VK_IMAGE_LAYOUT_GENERAL, bc_scratch, VK_IMAGE_LAYOUT_GENERAL, 1, &was, VK_FILTER_NEAREST);
+            full_barrier(cmd);
+        }
         const VkImageCopy cp{{VK_IMAGE_ASPECT_COLOR_BIT, src_level, src_layer + l0, n}, {sx, sy, 0},
-                             {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, n}, {0, 0, 0}, {w, h, 1}};
+                             {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, n}, {ix, iy, 0}, {w, h, 1}};
         if (bit_for_bit) {
             vkCmdCopyImage(cmd, src->image, VK_IMAGE_LAYOUT_GENERAL, bc_scratch, VK_IMAGE_LAYOUT_GENERAL, 1, &cp);
         } else {
             const VkImageBlit bl{cp.srcSubresource, {{sx, sy, 0}, {sx + (int)w, sy + (int)h, 1}},
-                                 cp.dstSubresource, {{0, 0, 0}, {(int)w, (int)h, 1}}};
+                                 cp.dstSubresource, {{ix, iy, 0}, {ix + (int)w, iy + (int)h, 1}}};
             vkCmdBlitImage(cmd, src->image, VK_IMAGE_LAYOUT_GENERAL, bc_scratch, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_NEAREST);
         }
         if (dst->bc_resized)
             bc_encode_resized(cmd, w, h, ow, oh, n, *dst, dst_level, dst_layer + l0);
+        else if (keeps)
+            bc_encode_into(cmd, b.w, b.h, n, *dst, dst_level, dst_layer + l0, (int)b.x, (int)b.y);
         else
             bc_encode_into(cmd, w, h, n, *dst, dst_level, dst_layer + l0, dx, dy);
     }
@@ -7218,7 +7250,8 @@ bool texture_copy_into_bc(VkCommandBuffer cmd, Texture* src, uint32_t src_level,
 namespace {
 constexpr uint64_t kFlushMax = 16ull << 20;   // (the small ones: render targets that size and more are not)
 std::mutex vw_mu;
-std::map<uint64_t, uint64_t> vw;   // (storage start -> end of the GPU-written textures of virtual pools that may be flushed)
+/// The storage of the GPU-written textures that may be flushed, as far as it is not written yet: {start, the texture's id} -> end
+std::map<std::pair<uint64_t, uint32_t>, uint64_t> vw;
 // (longshot) and the 4 KB pages (GPU addresses below 512 GB) of every texture ever listed there, read without vw_mu: for
 // invalidate_quick (vk_replay.cpp), on the game's thread with its virtual core held. Marked under vw_mu as a texture is listed,
 // never taken off (page_marks.h: the order)
@@ -7235,24 +7268,23 @@ bool flushable(const Texture& t) {
     widened(t.d.format ? vk_format(t.nvn_format).format : t.format, &from);
     return !from;   // (the image's texels as the storage's: no 3-byte formats kept as four)
 }
-void vw_note(Texture& t) {
-    if (t.vw_listed || !flushable(t)) return;
-    std::lock_guard lk(vw_mu);
-    vw_ever.mark(t.gpu >> 12, (t.gpu + t.guest_size - 1) >> 12);
-    uint64_t& end = vw[t.gpu];
-    end = std::max(end, t.gpu + t.guest_size);
-    t.vw_listed = true;
-}
-void vw_forget(const Texture& t) {   // (the entry goes; other listed textures at that start stay listed)
+void vw_forget(const Texture& t) {   // (its entries go; other textures' stay, at the same start too)
     if (!t.vw_listed) return;
     std::lock_guard lk(vw_mu);
-    vw.erase(t.gpu);
-    auto [a, b] = by_gpu.equal_range(t.gpu);
-    for (auto it = a; it != b; ++it)
-        if (it->second != &t && it->second->vw_listed) {
-            uint64_t& end = vw[t.gpu];
-            end = std::max(end, t.gpu + it->second->guest_size);
-        }
+    for (const auto& [lo, hi] : t.vw_left.within({t.gpu, t.gpu + t.guest_size}, 0, UINT64_MAX)) vw.erase({lo, t.id});
+}
+/// What a flush left of a texture, listed (nothing left: off the list)
+void vw_list(Texture& t) {
+    const std::vector<FlushLeft::Range> left = t.vw_left.within({t.gpu, t.gpu + t.guest_size}, 0, UINT64_MAX);
+    std::lock_guard lk(vw_mu);
+    for (const auto& [lo, hi] : left) vw_ever.mark(lo >> 12, (hi - 1) >> 12), vw[{lo, t.id}] = hi;
+    t.vw_listed = !left.empty();
+}
+void vw_note(Texture& t) {
+    if ((t.vw_listed && !t.vw_left.in_part()) || !flushable(t)) return;
+    vw_forget(t);
+    t.vw_left.reset();   // (drawn anew: what was written is old)
+    vw_list(t);
 }
 // (a command buffer of its own for the read-backs, submitted and waited for at once)
 VkCommandPool rb_pool = VK_NULL_HANDLE;
@@ -7342,6 +7374,7 @@ enum class FlushFor { Eviction, Read };
 struct Flush {
     Texture* t;
     uint64_t clip_lo, clip_hi;
+    std::vector<FlushLeft::Range> only;   // (of the clip, these alone: what an earlier flush left; none: all of it)
     struct Part { uint32_t level, layer; uint64_t at, n; LevelGeo g; };
     std::vector<Part> parts;
     uint64_t total = 0;
@@ -7350,6 +7383,7 @@ struct Flush {
     void* map = nullptr;
     uint64_t ring = UINT64_MAX;   // (write-position ring_mark after flush_record's copy: RetiredCompleted)
     bool ok = false;
+    bool read_back = false;        // (the image's texels came: what is not written then has no memory)
     bool busy = false;             // (not written back: a read-back is still on the GPU (rb_pending), to be tried again later)
     bool only_untouched = false;   // (drawn_writeback.h: only into memory still all zero, or holding its own last write-back)
     bool touched = false;          // (and it was neither, or a guest thread wrote it during the write: the CPU's, nothing written)
@@ -7471,8 +7505,15 @@ bool flush_finish(Flush& f, bool gpu_ok, FlushFor why, WrittenBack& back) {
         std::memset(was.data() + span, 0, (size_t)(n - span));
         std::memcpy(sw.data(), was.data(), (size_t)n);
         if (!texels(sw)) return false;
-        if (!f.only_untouched)
-            return memory_publish(lo, was.data() + (lo - at), sw.data() + (lo - at), hi - lo, t.gpu_gen, marks_lo, marks_hi, !gone, kept_cpu, back);
+        const auto publish = [&](uint64_t a, uint64_t b) {
+            return a >= b || memory_publish(a, was.data() + (a - at), sw.data() + (a - at), b - a, t.gpu_gen, marks_lo, marks_hi, !gone, kept_cpu, back);
+        };
+        if (!f.only_untouched) {
+            if (f.only.empty()) return publish(lo, hi);
+            bool all = true;
+            for (const auto& [a, b] : f.only) all &= publish(std::max(lo, a), std::min(hi, b));
+            return all;
+        }
         std::memcpy(staged.data() + (lo - t.gpu), sw.data() + (lo - at), (size_t)(hi - lo));
         return true;
     };
@@ -7594,13 +7635,17 @@ void flush_textures(std::vector<Flush>& fs, FlushFor why, WrittenBack& back) {
         }
     }
     const bool busy = rb_pending && (!begun || (any && !gpu_ok));   // (this batch's wait timed out, or one before it is still running)
-    for (Flush& f : fs) f.ok = flush_finish(f, gpu_ok, why, back), f.busy = busy && !f.ok;
+    for (Flush& f : fs) f.read_back = f.ok && gpu_ok, f.ok = flush_finish(f, gpu_ok, why, back), f.busy = busy && !f.ok;
 }
-bool flush_texture(Texture& t, uint64_t clip_lo, uint64_t clip_hi, WrittenBack& back) {
+/// How much of the ranges a flush wrote: none (the image was not read back: to be tried again), what is mapped of it, or all
+enum class Flushed { No, Part, All };
+/// The ranges in order; one read-back for all of them
+Flushed flush_texture(Texture& t, const std::vector<FlushLeft::Range>& ranges, WrittenBack& back) {
     std::vector<Flush> one;
-    one.push_back(Flush{&t, clip_lo, clip_hi});
+    one.push_back(Flush{&t, ranges.front().first, ranges.back().second});
+    if (ranges.size() > 1) one[0].only = ranges;
     flush_textures(one, FlushFor::Read, back);
-    return one[0].ok;
+    return one[0].ok ? Flushed::All : one[0].read_back ? Flushed::Part : Flushed::No;
 }
 // (longshot) Small mip-chained textures the GPU drew in one frame: their texels into their memory, from two frames later
 // (drawn_writeback.h has the rule and why: the game copies a drawn terrain tile's memory on the CPU, and the copy was all
@@ -7619,8 +7664,13 @@ struct DrawnBatch {
 std::deque<DrawnBatch> drawn_batches;
 constexpr size_t kDrawnBatches = 4;   // (open at once: with the GPU that far behind, the textures due wait)
 void drawn_writeback_note(Texture* tex) {
-    if (tex->writeback_noted || !drawn_writeback::noted(tex->gpu, tex->guest_size, tex->levels)) return;
+    const bool linear = nvn_tex_is_linear(&tex->d);
+    if (tex->writeback_noted || !drawn_writeback::noted(tex->gpu, tex->guest_size, tex->levels, linear)) return;
     tex->writeback_noted = true;
+    if (linear) {   // (its memory as the drawing begins: not cleared, so what is there is not the CPU's answer to it)
+        static thread_local std::vector<uint8_t> scratch;
+        tex->written_back_hash = drawn_writeback::hash(guest_bytes(tex->gpu, tex->guest_size, scratch), (size_t)tex->guest_size);
+    }
     std::lock_guard lk(drawn_mu);
     drawn_noted.push_back({tex->gpu, tex});
 }
@@ -7718,7 +7768,7 @@ void drawn_writeback_frame(WrittenBack& back) {
     for (size_t i = 0; i < cands.size(); i++) {
         Texture* t = cands[i].second;
         const drawn_writeback::When when = drawn_writeback::due(frame_no, t->first_written, t->last_written, t->written_back_for,
-                                                                t->gpu_written, t->only_cleared, other[i]);
+                                                                t->gpu_written, t->only_cleared, other[i], nvn_tex_is_linear(&t->d));
         if (when == drawn_writeback::When::Wait) {
             wait.push_back(cands[i]);
             continue;
@@ -7794,7 +7844,7 @@ bool texture_gpu_written_in(uint64_t lo, uint64_t size) {
     if (size && !texture_gpu_written_ever(lo, size)) return false;
     const uint64_t hi = lo + size;
     std::lock_guard lk(vw_mu);
-    for (auto it = vw.lower_bound(lo > kFlushMax ? lo - kFlushMax : 0); it != vw.end() && it->first < hi; ++it)
+    for (auto it = vw.lower_bound({lo > kFlushMax ? lo - kFlushMax : 0, 0}); it != vw.end() && it->first.first < hi; ++it)
         if (it->second > lo) return true;
     return false;
 }
@@ -7816,25 +7866,28 @@ int texture_flush_to_guest(uint64_t lo, uint64_t size) {
     for (auto& kv : textures) {
         Texture* t = kv.second.get();
         if (t->gpu >= hi || t->gpu + t->guest_size <= lo) continue;
-        t->vw_listed = false;
+        vw_forget(*t), t->vw_listed = false;
         if (t->gpu_written && flushable(*t)) todo.push_back(t);
-    }
-    {
-        std::lock_guard lk(vw_mu);
-        for (auto it = vw.lower_bound(lo > kFlushMax ? lo - kFlushMax : 0); it != vw.end() && it->first < hi;)
-            it = it->second > lo ? vw.erase(it) : std::next(it);
     }
     int done = 0;
     uint64_t bytes = 0;
     WrittenBack back;
     for (Texture* t : todo) {
-        if (!flush_texture(*t, lo, hi, back)) continue;
+        const FlushLeft::Range all{t->gpu, t->gpu + t->guest_size};
+        const bool more = t->vw_left.in_part();   // (a part was written before)
+        const std::vector<FlushLeft::Range> ranges = t->vw_left.within(all, lo, hi);
+        const Flushed f = ranges.empty() ? Flushed::No : flush_texture(*t, ranges, back);
+        if (f != Flushed::No)   // (not mapped in places: the texels of those have no memory to go to)
+            for (const FlushLeft::Range& r : ranges) t->vw_left.take(all, r, f == Flushed::All, memory_generation());
+        vw_list(*t);   // (what no range asked for, or the GPU did not give, is still only in the image)
+        if (f != Flushed::All) continue;
         done++, bytes += t->guest_size;
-        if (t->gpu < lo || t->gpu + t->guest_size > hi) continue;   // (a part of it: the rest is still only in the image)
-        // (its memory is its content now: CPU writes to it count again, and an image made over it uploads it)
+        if (!t->vw_left.finished()) continue;
+        // (its memory is its content now: CPU writes to it count again, those since its first part was written too, and an image
+        // made over it uploads it)
         t->gpu_written = false;
         t->uploaded = true;
-        t->upload_gen = memory_generation();
+        t->upload_gen = more ? t->vw_left.since() : memory_generation();
         watch_tex(t, "written back into its memory");
     }
     static int64_t flushes, all_bytes;
@@ -10650,6 +10703,7 @@ void texture_moved(const nvn_tex* t, uint64_t from, uint64_t watch, bool stopped
         Texture* x = it->second.get();
         reuse_drop(*x);
         vw_forget(*x), x->vw_listed = false;   // (drawn before its last upload: listed by its old address; the next draw lists it by the new one)
+        x->vw_left.reset();   // (addresses of the old place)
         {
             std::lock_guard lk(gpu_wrote_mu);
             const int mode = tex_btree_fast_cur_mode();
@@ -10719,8 +10773,8 @@ bool texels_fit(const nvn_tex* t, const NVNcopyRegion* r, uint64_t row, uint64_t
 }
 
 /// ReadTexels / WriteTexels: the CPU's copy of a region in guest memory (block linear, the Switch 2 GOB swizzle).
-/// A write also stamps the pages, so the image is uploaded again; a texture the GPU wrote is read from guest memory
-/// as it is (its newest texels are in the image: not yet read back). False: nothing copied (no texture, region or block size)
+/// A write also stamps the pages, so the image is uploaded again; a read takes guest memory as
+/// it is: what the GPU drew is written back there first by the caller (vk_replay.cpp read_texels). False: nothing copied (no texture, region or block size)
 bool texture_read_texels(const nvn_tex* t, unsigned level, unsigned layer0, const NVNcopyRegion* r, uint8_t* data,
                          uint64_t row, uint64_t img, bool write, bool bookkeeping) {
     if (!t || !t->gpu || !r) return false;

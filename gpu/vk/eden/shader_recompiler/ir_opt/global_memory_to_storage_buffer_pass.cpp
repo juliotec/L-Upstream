@@ -49,6 +49,8 @@ thread_local PointerDiag g_pointer_diag{};
 // (collect_shader_info_pass.cpp: NVN2 compute's storage buffer slots for the program translated on this thread, 0: not compute)
 extern thread_local u32 g_nvn2_compute_ssbo_base;
 extern thread_local u32 g_nvn2_compute_ssbo_count;
+extern thread_local u32 g_nvn2_compute_ubo_begin;
+extern thread_local u32 g_nvn2_compute_ubo_end;
 extern thread_local bool g_all_global_this;   // (RX_VK_ALL_GLOBAL_PROGS, vk_shader.cpp: no access of this program bound)
 extern thread_local bool g_gm_port_this;      // (EDEN_NX2_GM_PORT_PROGS, vk_shader.cpp: the port for this program)
 
@@ -500,6 +502,20 @@ std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias,
         return operand;
     };
     return BreadthFirstSearch(value, pred, stop_at_memory);
+}
+
+/// (longshot) The base of an address with no storage buffer slot in it: the nearest constant buffer word, unless that is another
+/// bank's and the address is also built from an entry of the uniform buffer table (c0's [ubo_begin, ubo_end)). That entry is a
+/// buffer's address for certain, the other bank's word may be any number: a register that held a float on a path that does not
+/// reach the access, met first, was taken for the base, and the access read zeros
+std::optional<StorageBufferAddr> TrackOutsideTable(const IR::Value& value, u32 ubo_begin, u32 ubo_end) {
+    const std::optional<StorageBufferAddr> nearest{Track(value, nullptr)};
+    if (!nearest || nearest->index == 0 || ubo_begin >= ubo_end) {
+        return nearest;
+    }
+    const Bias uniform_table{.index = 0, .offset_begin = ubo_begin, .offset_end = ubo_end, .alignment = 16};
+    const std::optional<StorageBufferAddr> entry{Track(value, &uniform_table)};
+    return entry ? entry : nearest;
 }
 
 /// (longshot) A low address read from a storage buffer table: GetCbuf(index, x * 16 + base), x a run-time value
@@ -1411,7 +1427,8 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
         if (const auto it = cache.find(start); it != cache.end()) {
             return it->second;
         }
-        const std::optional<StorageBufferAddr> result{Track(low_addr, bias)};
+        const std::optional<StorageBufferAddr> result{
+            bias ? Track(low_addr, bias) : TrackOutsideTable(low_addr, g_nvn2_compute_ubo_begin, g_nvn2_compute_ubo_end)};
         cache.emplace(start, result);
         return result;
     };

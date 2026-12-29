@@ -434,6 +434,11 @@ budget; presents slower than 2 fps count as at 2 fps). The eviction's own wait s
 drew is kept at least 120, since the game samples some textures at intervals measured in frames.
 `RX_VK_EVICT_BY_PRESENTS=1` keeps every wait in presents; at 60 fps or above they are the same either way.
 
+A small texture the GPU drew in one frame is written into the game's memory soon after, when it has a mip chain (a baked
+map, two frames later) or is linear, the layout a CPU reads (a frame later): a game copies the one with its CPU, and may
+read an animation it baked on the GPU from the other. A frame's render targets are neither. The texels go in only while
+the memory is still zero or, for a linear one, still what it held as the drawing began (`gpu/vk/drawn_writeback.h`).
+
 A texture the GPU drew that an eviction lets go is written back into the game's memory first, since its image holds the
 only copy of its texels. Its copies go into the present's uploads and nothing waits for them: the texture stays in the
 cache, *retiring*, its bytes counted as already gone, until a later present finds the GPU past the copies. Then its

@@ -2750,17 +2750,21 @@ NV(nvnCommandBufferWaitSync) {
    constants, which NVN2 compute programs read from their driver bank (c0) after the workgroup counts. The game pushes a
    colour matrix (0x40 bytes) for the shader that turns its movie's NV12 planes into RGBA. Copied at record time, as
    UpdateUniformBuffer; the replay keeps them in the compute state (vk_bank.cpp serves them). */
-NV(nvnCommandBufferPushComputeConstants) {
-    const uint64_t off = U64(2), n = U32(3);
-    if (!P(4) || !n || n > 0x400 || off > 0x400) return;
-    nvn_cmd *o = CB(P(0));
+static void push_constants(Ctx *c, uint32_t graphics) {
+    const uint64_t off = U64(2);
+    const uint32_t n = U32(3);
+    if (!P(4) || !n || n > 0x400 || off > 0x400 - n) return;
     const uint32_t sz = (uint32_t)(8 + sizeof(nvn_p_push_const) + n);
-    uint8_t *p = cmd_alloc(o, sz);
+    uint8_t *p = cmd_alloc(CB(P(0)), sz);
     put_hdr(p, NOP_PUSH_CONST, (sz + 7) & ~7u);
-    nvn_p_push_const u = {(uint32_t)off, (uint32_t)n};
+    const nvn_p_push_const u = {(uint32_t)off, n, graphics, 0};
     memcpy(p + 8, &u, sizeof u);
     memcpy(p + 8 + sizeof u, PN(4, n), n);
 }
+NV(nvnCommandBufferPushComputeConstants) { push_constants(c, 0); }
+/* The same for a draw's programs, which read them from a constant bank of their own (gpu/vk/push_area.h): a game may push
+   the size of its picture there (16 bytes: 1/w, 1/h, w, h) for the programs that smooth its edges. */
+NV(nvnCommandBufferPushGraphicsConstants) { push_constants(c, 1); }
 /* (longshot) nvnQueueWaitSync(queue, sync): the queue's later work waits on the GPU for the sync's fence. Every
    NVN queue replays in one stream in submit order, so a fence submitted before this already came first; a sync not
    fenced yet (a wait on a fence another queue submits later) cannot be honored that way and is logged. */
@@ -3053,13 +3057,18 @@ static void bind_bufs_deferred(Ctx *c, int ssbo) {
 }
 NV(nvnCommandBufferBindUniformBuffersDeferred) { bind_bufs_deferred(c, 0); }
 NV(nvnCommandBufferBindStorageBuffersDeferred) { bind_bufs_deferred(c, 1); }
-static void bind_handles(nvn_cmd *o, uint32_t op, int stage, int first, int n, const uint64_t *h, uint64_t src,
-                         uint64_t hw) {
+static nvn_p_bind_handles *bind_handles(nvn_cmd *o, uint32_t op, int stage, int first, int n, const uint64_t *h, uint64_t src,
+                                        uint64_t hw) {
     if (n < 0 || n > 32) die("bind of %d handles", n);
     nvn_p_bind_handles *r = RECN(o, op, nvn_p_bind_handles, h, n);
-    r->stage = stage, r->first = first, r->n = n, r->src = src;
+    r->stage = stage, r->first = first, r->n = n, r->separate = 0, r->src = src;
     memcpy(r->h, h, 8 * (size_t)n);
     hw_fix(o, hw ? hw : 16 + 4 * (uint64_t)n);
+    return r;
+}
+/* a separate texture's slot is not the combined one's of the same number: a shader reads them from two tables */
+static void bind_separate_textures(nvn_cmd *o, int stage, int first, int n, const uint64_t *h, uint64_t src, uint64_t hw) {
+    bind_handles(o, NOP_BIND_TEX, stage, first, n, h, src, hw)->separate = 1;
 }
 /* HOS_NVN_WATCH_TEX=<handle hex> (debugging): who binds that texture handle, as guest call chains (frame pointers),
    each new chain logged once (64 of them, then one line says new ones no longer are). Every texture bind tests
@@ -3133,15 +3142,15 @@ NV(nvnCommandBufferBindTexture) { const uint64_t h = U64(3); watch_tex(c, &h, 1)
 NV(nvnCommandBufferBindTextures) { const uint64_t *h = bind_array(c); watch_tex(c, h, I(3)); bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), I(3), h, 0, 0); }
 NV(nvnCommandBufferBindImage) { const uint64_t h = U64(3); bind_handles(CB(P(0)), NOP_BIND_IMG, I(1), I(2), 1, &h, 0, 24); }
 NV(nvnCommandBufferBindImages) { bind_handles(CB(P(0)), NOP_BIND_IMG, I(1), I(2), I(3), bind_array(c), 0, 16 + 8 * (uint64_t)I(3)); }
-NV(nvnCommandBufferBindSeparateTexture) { const uint64_t h = U64(3); bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), 1, &h, 0, 24); }
-NV(nvnCommandBufferBindSeparateTextures) { bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), I(3), bind_array(c), 0, 16 + 8 * (uint64_t)I(3)); }
+NV(nvnCommandBufferBindSeparateTexture) { const uint64_t h = U64(3); bind_separate_textures(CB(P(0)), I(1), I(2), 1, &h, 0, 24); }
+NV(nvnCommandBufferBindSeparateTextures) { bind_separate_textures(CB(P(0)), I(1), I(2), I(3), bind_array(c), 0, 16 + 8 * (uint64_t)I(3)); }
 NV(nvnCommandBufferBindSeparateSampler) { const uint64_t h = U64(3); bind_handles(CB(P(0)), NOP_BIND_SAMP, I(1), I(2), 1, &h, 0, 24); }
 NV(nvnCommandBufferBindSeparateSamplers) { bind_handles(CB(P(0)), NOP_BIND_SAMP, I(1), I(2), I(3), bind_array(c), 0, 16 + 8 * (uint64_t)I(3)); }
 /* NVN 55 *Deferred binds (what the inline fast paths call: always, see nvn_cmd.inline_cur): the console driver only
    records the game's handle array and reads it at submit; the game fills material tables after recording */
 NV(nvnCommandBufferBindTexturesDeferred) { const uint64_t *h = bind_array(c); watch_tex(c, h, I(3)); bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), I(3), h, U64(4), 0); }
 NV(nvnCommandBufferBindImagesDeferred) { bind_handles(CB(P(0)), NOP_BIND_IMG, I(1), I(2), I(3), bind_array(c), U64(4), 16 + 8 * (uint64_t)I(3)); }
-NV(nvnCommandBufferBindSeparateTexturesDeferred) { bind_handles(CB(P(0)), NOP_BIND_TEX, I(1), I(2), I(3), bind_array(c), U64(4), 16 + 8 * (uint64_t)I(3)); }
+NV(nvnCommandBufferBindSeparateTexturesDeferred) { bind_separate_textures(CB(P(0)), I(1), I(2), I(3), bind_array(c), U64(4), 16 + 8 * (uint64_t)I(3)); }
 NV(nvnCommandBufferBindSeparateSamplersDeferred) { bind_handles(CB(P(0)), NOP_BIND_SAMP, I(1), I(2), I(3), bind_array(c), U64(4), 16 + 8 * (uint64_t)I(3)); }
 static void stencil(Ctx *c, int which) {
     nvn_p_stencil *r = REC(CB(P(0)), NOP_STENCIL, nvn_p_stencil);
@@ -4690,6 +4699,7 @@ static const nvn_impl impls[] = {
     {"nvnCommandBufferWaitSync", n_nvnCommandBufferWaitSync},
     {"nvnQueueWaitSync", n_nvnQueueWaitSync},
     {"nvnCommandBufferPushComputeConstants", n_nvnCommandBufferPushComputeConstants},
+    {"nvnCommandBufferPushGraphicsConstants", n_nvnCommandBufferPushGraphicsConstants},
     {"nvnCommandBufferResetCounter", n_nvnCommandBufferResetCounter},
     {"nvnCommandBufferReportCounter", n_nvnCommandBufferReportCounter},
     {"nvnCommandBufferReportValue", n_nvnCommandBufferReportValue},

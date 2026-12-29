@@ -54,7 +54,7 @@ TEST_CASE("every gpu/vk header a stamped file includes is stamped or changes no 
                                            "switches.h", "vk_api.h", "vk_draw.h", "vk_internal.h", "vk_jobs.h",
                                            "settings/options.h", "vk_new.h", "vk_paths.h", "vk_progcache.h",
                                            "vk_program_hooks.h", "vk_shader.h", "setting_text.h", "spirv_profile.h"};
-  const std::set<std::string> stamped = {"vk_shader.cpp", "vk_bank.cpp", "vk_state.h", "game_upscale_policy.h"};
+  const std::set<std::string> stamped = {"vk_shader.cpp", "vk_bank.cpp", "vk_state.h", "push_area.h", "game_upscale_policy.h"};
   std::set<std::string> found;
   const std::regex inc("(^|\\n)#include \"([^\"]+)\"");
   for (const auto& f : stamped) {

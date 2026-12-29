@@ -373,9 +373,10 @@ SegSig seg_sig_of(const NvnState& s, const Program& p, bool* refused) {
 /// image, each made as it is resolved) and, when it offers the frame to the temporal upscaler (temporal_rejected_network), the
 /// actor motion's buffers
 void upscale_stub_demands(const NvnState& s, DemandList& out) {
-    uint32_t ntex = 0, nimg = 0;
-    cs_slot_counts(s, &ntex, &nimg);
-    for (uint32_t i = 0; i < std::min(ntex, 128u); i++) texture_demand((uint32_t)s.tex[5][i], out);
+    uint32_t ntex = 0, nimg = 0, nsep = 0;
+    cs_slot_counts(s, &ntex, &nimg, &nsep);
+    for (uint32_t i = 0; i < std::min(ntex, 32u); i++) texture_demand((uint32_t)s.tex[5][i], out);
+    for (uint32_t i = 0; i < std::min(nsep, 128u); i++) texture_demand((uint32_t)s.sep_tex[5][i], out);
     for (uint32_t i = 0; i < std::min(nimg, 32u); i++) texture_demand((uint32_t)s.img[5][i], out);
     if (temporal_wanted() || temporal_spatial()) temporal_actor_demands(out);
 }

@@ -980,6 +980,10 @@ void GatherInfoFromHeader(Environment& env, Info& info) {
 /// draw lists all came out empty: no foliage, grass, falling leaves or fireflies). 0: Maxwell's.
 thread_local u32 g_nvn2_compute_ssbo_base{0};
 thread_local u32 g_nvn2_compute_ssbo_count{16};
+/// (longshot) and its uniform buffer table there, as [begin, end) (0, 0: none): a program may read a uniform buffer through its
+/// address (global_memory_to_storage_buffer_pass.cpp TrackOutsideTable)
+thread_local u32 g_nvn2_compute_ubo_begin{0};
+thread_local u32 g_nvn2_compute_ubo_end{0};
 /// (and where that layout ends: 0 unknown. Below 0x880 the program gets the back end's pointer table there, as task and
 /// mesh programs do: translate_program.cpp AddGlobalTables, vk_bank.cpp pointer_table)
 thread_local u32 g_nvn2_compute_layout_end{0};

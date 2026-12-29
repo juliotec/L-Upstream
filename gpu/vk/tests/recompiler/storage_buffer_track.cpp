@@ -110,6 +110,21 @@ TEST_CASE("the storage buffer search takes no base that only a truth value leads
         const auto found{Track(IR::Value{add(either, imm(64))}, nullptr)};
         CHECK_UNARY(found && found->offset == 0x790);
     }
+    {   // an address whose register held a float (c6[0x220]) on another path, met before the uniform buffer's address (c0[0x60])
+        using Optimization::TrackOutsideTable;
+        IR::Inst* const real{add(add(cbuf(0, 0x60), imm(4)), vertex)};
+        IR::Value const address{mk(Op::Phi, Ty::U32, {real, cbuf(6, 0x220)})};
+        const auto nearest{Track(address, nullptr)};
+        CHECK_UNARY(nearest && nearest->index == 6);
+        const auto found{TrackOutsideTable(address, 0x10, 0x70)};
+        CHECK_UNARY(found && found->index == 0 && found->offset == 0x60);
+        // outside the table, or with none known, the nearest word, as before; and c0's own word is never searched past
+        const auto past{TrackOutsideTable(address, 0x10, 0x60)}, none{TrackOutsideTable(address, 0, 0)};
+        CHECK_UNARY(past && past->index == 6);
+        CHECK_UNARY(none && none->index == 6);
+        const auto own{TrackOutsideTable(IR::Value{add(cbuf(0, 0x790), real)}, 0x10, 0x70)};
+        CHECK_UNARY(own && own->index == 0 && own->offset == 0x790);
+    }
     {   // and, as before, a pointer loaded from memory is not followed back to its own descriptor
         CHECK_UNARY(!Track(IR::Value{add(pointer, imm(64))}, nullptr));
     }

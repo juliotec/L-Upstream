@@ -57,7 +57,7 @@ struct nvn_tex {
 };
 struct nvn_view {};
 struct NvnState {
-    uint64_t tex[6][128]{}, img[6][32]{};
+    uint64_t tex[6][32]{}, sep_tex[6][128]{}, img[6][32]{};
     struct { uint64_t serial = 7; struct { uint64_t data = 9; } sd[6]; } prog;   // (the bound program: rx_nvn.h nvn_prog's two fields read)
     bool has_prog = true;
 };
@@ -88,7 +88,10 @@ struct {
 struct {
     int hdr = 0;
 } opts;
-void cs_slot_counts(const NvnState &, uint32_t *t, uint32_t *i) { *t = with_buffer ? 2 : 1, *i = with_buffer ? 3 : with_sheet ? 2 : 1; }
+void cs_slot_counts(const NvnState &, uint32_t *t, uint32_t *i, uint32_t *sep = nullptr) {
+    *t = with_buffer ? 2 : 1, *i = with_buffer ? 3 : with_sheet ? 2 : 1;
+    if (sep) *sep = 0;
+}
 bool texture_of(int h, nvn_tex *t, nvn_view *v, bool *hv) {
     assert(h == 1 || h == 2 || (h == 3 && with_sheet) || (h == 4 && with_buffer));
     *t = h == 1 ? source : h == 2 ? destination : h == 3 ? sheet : buffer;

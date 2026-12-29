@@ -22,6 +22,8 @@ ls_test(import_write_watch SOURCES import_write_watch.cpp NO_DOCTEST CUTS import
 ls_test(imports_outside_pools SOURCES imports_outside_pools.cpp CUTS import_log_guest_pool imports_line FLAGS -O1 WARN)
 # The VRAM mirrors: their rules (budget, inheritance, trims), their code cut from vk_memory.cpp, and the GPU's data kept
 ls_test(mirror_rules SOURCES mirror_rules.cpp WARN)
+ls_test(pools_ever SOURCES pools_ever.cpp WARN)
+ls_test(mirrors_first_pooled SOURCES mirrors_first_pooled.cpp CUTS mirrors_first_pooled WARN)
 ls_test(mirror_cuts SOURCES mirror_cuts.cpp CUTS mirror_budget_rule mirror_trims_settle mirror_bookkeeping INCLUDES "${REPO}/gpu/vk"
         FLAGS -Wno-unused-function WARN)
 ls_test(mirror_source SOURCES mirror_source.cpp)

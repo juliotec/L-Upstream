@@ -1,5 +1,5 @@
 // Which cards keep every large decoded ASTC texture as BC3, the finer blocks (UI, characters) too (vk_texture.cpp).
-// gpu/vk/tests/texture/astc_bc_policy.cpp
+// And what a decoded ASTC texture is kept as. gpu/vk/tests/texture/astc_bc_policy.cpp
 #pragma once
 #include <cstdint>
 
@@ -19,6 +19,18 @@ inline bool all_by_vram(uint64_t allowed) {
 // there; in Kokiri Forest every large one as BC3 is 930 MB less decoded ASTC (2510 -> 1579 MB) at the same GPU time
 inline bool all(uint64_t allowed, bool integrated) {
     return integrated || all_by_vram(allowed);
+}
+
+enum class Kept { Rgba8, Bc3, Bc1, Bc5 };
+
+/// What a texture is kept as. `bc`: it is to be BC3 (or BC7) rather than RGBA8. `bc1`, `bc5`: it may be those, and its blocks are
+/// all opaque, all gray. BC5 goes before BC3, the same size: BC3 has a gray in 5 bits and 4 steps a block, BC5 in 8 and 8.
+/// Normal maps are such textures in many games, x in the gray and y in the alpha: in BC3 a nearly flat one is a mosaic
+/// under a light at a low angle. BC1 goes before BC5, half the size
+inline Kept kept(bool bc, bool bc1, bool bc5) {
+    if (bc && bc1) return Kept::Bc1;
+    if (bc5) return Kept::Bc5;
+    return bc ? Kept::Bc3 : Kept::Rgba8;
 }
 
 } // namespace astc_bc_policy

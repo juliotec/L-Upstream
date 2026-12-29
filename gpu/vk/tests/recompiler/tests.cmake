@@ -18,7 +18,7 @@ ls_test(guest_page_fast32 SOURCES guest_page_fast32.cpp CUTS gp_constants gp_psb
         FLAGS -O2 TIMEOUT 300)
 # The Ampere -> Maxwell lowering (header only: lower_to_maxwell.h), one check per instruction form
 foreach(t atomg_cas cs2r_depbar end_at_closing_branch immediate_not_register imnmx_wide_immediate isberd_output
-          ldg_uniform_order lds_after_sts lea_hi_constant mufu_uniform_modifiers r2ur_one_register suld_1d tld_ms)
+          ldg_uniform_order lds_after_sts lea_hi_constant mufu_uniform_modifiers r2ur_one_register suld_1d tld_ms txd_bindless)
   ls_test(lower_${t} SOURCES lower_${t}.cpp INCLUDES ${eden_inc} FLAGS -w)
 endforeach()
 # Source-text checks: an order, a count or a function's scope a wiring.toml rule cannot say
@@ -56,6 +56,8 @@ ls_test(shifted_texture_handle SOURCES shifted_texture_handle.cpp CUTS sth_handl
         sth_decoder_declaration sth_decoder_shift sth_track sth_texture_descriptor_add sth_buffer_descriptor_add FLAGS -w)
 ls_test(storage_buffer_track SOURCES storage_buffer_track.cpp CUTS sbt_bfs sbt_storage_buffer_addr sbt_bias sbt_meets_bias
         sbt_track INCLUDES "${REPO}/gpu/compat" FLAGS -w)
+# A bank past every uniform buffer's, through the real info pass and back end
+ls_test(push_bank SOURCES push_bank.cpp LIBS ls_recompiler NEEDS spirv_headers spirv_val)
 # The real texture pass and back end on synthetic IR
 ls_test(texture_phi_dominance SOURCES texture_phi_dominance.cpp LIBS ls_recompiler NEEDS spirv_headers spirv_val)
 ls_test(unsigned_image_types SOURCES unsigned_image_types.cpp LIBS ls_recompiler NEEDS spirv_headers spirv_val)

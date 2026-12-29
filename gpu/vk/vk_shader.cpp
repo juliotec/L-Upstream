@@ -85,6 +85,8 @@ extern thread_local PointerDiag g_pointer_diag;
 // where its c0 layout ends: a pointer table at 0x880 when it ends before)
 extern thread_local uint32_t g_nvn2_compute_ssbo_base;
 extern thread_local uint32_t g_nvn2_compute_ssbo_count;
+extern thread_local uint32_t g_nvn2_compute_ubo_begin;
+extern thread_local uint32_t g_nvn2_compute_ubo_end;
 extern thread_local uint32_t g_nvn2_compute_layout_end;
 extern thread_local bool g_nvn2_miss_log_this;
 extern thread_local bool g_all_global_this;
@@ -92,7 +94,7 @@ extern thread_local bool g_gm_port_this;
 }
 namespace lsvk {
 struct NvnState;
-uint32_t compute_ssbo_table(const NvnState& s, uint32_t* count, uint32_t* layout_end);   // (vk_bank.cpp)
+uint32_t compute_ssbo_table(const NvnState& s, uint32_t* count, uint32_t* layout_end, uint32_t* ubo_table = nullptr);   // (vk_bank.cpp)
 void cs_layout_forget(uint64_t serial);   // (vk_bank.cpp)
 bool seed_cs_buffer_word(uint32_t offset);   // (vk_bank.cpp)
 bool key_listed(const char* hex, const char* var);   // (below)
@@ -658,6 +660,7 @@ public:
         if (forced && index == 0 && nvn.stage == 5 && offset >= forced->lo && offset < forced->hi && !(offset & 7))
             return 0x8000 | offset;   // (a slot's token: nothing is bound in the seed)
         if (index == 0 || index == 2) return driver_bank_word(s, (int)index, nvn.stage, offset);
+        if (index == kGraphicsPushBank) return s.gfx_push.word(offset);
         if (index >= 3 && index < 3 + 16) {
             const nvn_p_bind_buf& u = s.ubo[nvn.stage][index - 3];
             uint32_t v = 0;
@@ -1075,6 +1078,7 @@ uint32_t stage_cbuf_word(const NvnState& s, const Stage& st, uint32_t index, uin
         return v;
     }
     if (index == 0 || index == 2) return driver_bank_word(s, (int)index, st.nvn_stage, offset);
+    if (index == kGraphicsPushBank) return s.gfx_push.word(offset);
     if (index >= 3 && index < 3 + 16 && st.nvn_stage >= 0 && st.nvn_stage < kNvnStages) {
         const nvn_p_bind_buf& u = s.ubo[st.nvn_stage][index - 3];
         uint32_t v = 0;
@@ -2317,8 +2321,9 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
         if (csc) {
             Env env{s, *csc, Shader::Stage::Compute};
             {   // (EvilOOT) where this program's storage buffer table is in c0 (NVN2's layout, not Maxwell's 0x310)
-                uint32_t count = 0, end = 0;
-                const uint32_t base = compute_ssbo_table(s, &count, &end);
+                uint32_t count = 0, end = 0, ubo_table = 0;
+                const uint32_t base = compute_ssbo_table(s, &count, &end, &ubo_table);
+                Shader::Optimization::g_nvn2_compute_ubo_begin = ubo_table, Shader::Optimization::g_nvn2_compute_ubo_end = base;
                 Shader::Optimization::g_nvn2_compute_ssbo_base = count ? base : 0;   // (no table found: Maxwell's, as before)
                 Shader::Optimization::g_nvn2_compute_ssbo_count = count ? count : 16;
                 Shader::Optimization::g_nvn2_compute_layout_end = count ? end : 0;
@@ -2345,6 +2350,7 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
                 ~ResetTable() {
                     Shader::Optimization::g_nvn2_compute_ssbo_base = 0, Shader::Optimization::g_nvn2_compute_ssbo_count = 16;
                     Shader::Optimization::g_nvn2_compute_layout_end = 0;
+                    Shader::Optimization::g_nvn2_compute_ubo_begin = 0, Shader::Optimization::g_nvn2_compute_ubo_end = 0;
                     Shader::Optimization::g_all_global_this = false;
                     Shader::Optimization::g_gm_port_this = false;
                 }

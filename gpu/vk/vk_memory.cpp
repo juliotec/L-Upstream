@@ -50,6 +50,7 @@
 #include "import_grow.h"   // (RX_VK_ASYNC_IMPORT next to an import: import_in_background, bg_drain)
 #include "mirror_budget.h"   // (mirror_budget's rule, by the card)
 #include "mirror_trim.h"
+#include "pools_ever.h"   // (the parts of a new pool a mirror may hold an old copy of: memory_sync)
 #include "span_segments.h"   // (longshot: SegMem's cuts, below with the admission)
 #include "wb_learn.h"
 #include "wb_cpu_words_fast.h"
@@ -1385,7 +1386,10 @@ void page_table_census_log(const char* when) {
     logf("%s", page_census.summary(when).c_str());
 }
 
-/// Refresh the guest's pool table (no Vulkan work: pools are imported as they are used)
+std::vector<uint32_t> mirrors_first_pooled(const std::vector<std::pair<uint64_t, uint64_t>>& first);   // (below, by mirror_sync)
+void shadow_written_collected(const uint32_t* pages, int64_t n);   // (the write-back's diff, below)
+/// Refresh the guest's pool table (no Vulkan work: pools are imported as they are used), before a submission's writes are
+/// taken (submit_memory_work, its one caller)
 std::atomic<int64_t> memsync_lock_wait_ns{0};
 std::atomic<int64_t> memsync_part_ns[3];
 void memory_sync() {
@@ -1422,13 +1426,20 @@ void memory_sync() {
         std::lock_guard ck(page_census_mu);
         for (const std::string& line : page_census.refresh(next)) logf("%s", line.c_str());
     }
+    static PoolsEver ever;   // (sync_mu)
+    std::vector<std::pair<uint64_t, uint64_t>> first;
+    for (const GuestPool& p : next) ever.add(p.lo, p.hi, [&](uint64_t lo, uint64_t hi) { first.push_back({lo, hi}); });
+    std::vector<uint32_t> stale;
     const auto w1 = std::chrono::steady_clock::now();
-    std::lock_guard lk(pools_mu);
+    std::unique_lock lk(pools_mu);
     memsync_lock_wait_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - w1).count();
     guest_pools.swap(next);
     guest_pools_gen.fetch_add(1, std::memory_order_relaxed);
     last_pool = nullptr;
     std::fill(std::begin(pool_cache), std::end(pool_cache), nullptr);
+    stale = mirrors_first_pooled(first);
+    lk.unlock();
+    shadow_written_collected(stale.data(), (int64_t)stale.size());
     static int logged;
     if (logged++ < 8) logf_at(log_debug, "vk: %zu pools mapped", guest_pools.size());
 }
@@ -7122,6 +7133,32 @@ void mem_check_probes_resolve() {
     }
 }
 
+} // namespace
+/// The pages of `first` (memory in a pool for the first time: pools_ever.h) that a mirror holds a copy of, stamped as
+/// written, so that its next sync, or the mirror that takes it over, reads what the game wrote there before the pool was
+/// made. Those stamped since the mirror's sync are read again as they are (pools_mu held)
+std::vector<uint32_t> mirrors_first_pooled(const std::vector<std::pair<uint64_t, uint64_t>>& first) {
+    std::vector<uint32_t> pages;
+    if (first.empty()) return pages;
+    const auto held = [&](const Pool& p) {
+        for (const auto& [lo, hi] : first)
+            for (uint64_t page = std::max(lo, p.lo) >> kPageShift; page << kPageShift < std::min(hi, p.hi); page++)
+                if (page_gen(page) <= p.synced_gen) pages.push_back((uint32_t)page);
+    };
+    for (const auto& [lo, p] : imported)
+        if (p.mstate == Pool::MIRROR_ON) held(p);
+    for (auto& nh : retired_pools)
+        if (nh.mapped().mstate == Pool::MIRROR_ON && nh.mapped().inherit_pending) held(nh.mapped());
+    if (pages.empty()) return pages;
+    const uint64_t g = ++gen_now;
+    for (const uint32_t page : pages) stamp_page(page, g);
+    cap_view_bump();
+    static uint64_t told, n;
+    n += pages.size();
+    if (n >= told) logf("vk: %llu pages the game wrote before their pool was made, read again for a mirror made earlier", (unsigned long long)n), told = 4 * n;
+    return pages;
+}
+namespace {
 /// The pages of the pool the CPU wrote since its mirror's sync, copied in (the upload command buffer)
 void mirror_sync(Pool& p) {
 #ifdef TRACY_ENABLE
