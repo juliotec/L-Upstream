@@ -262,7 +262,7 @@ static std::string code(const std::string& t, bool strings) {   // (comments bla
     }
     return o;
 }
-static const char* kNgx = R"(\bNGX_(?:VULKAN_\w+_EXT|VK_\w+_DLSSG)\s*\()";
+static const char* kNgx = R"(\bngx_(?:sr|fg)_(?:create|evaluate)\s*\()";
 static const std::string kLibrary = std::string(kNgx) + R"(|\bl\s*\.\s*(?:dispatch|execute)\s*\(|\bnr_(?:create|evaluate)_feature\s*\(|(?:^|[^\w.>:])(?:as_build|mm_build)\s*\()";
 static const std::regex kNoteOther(R"((?:^|[^\w:])(?:::\s*lsvk\s*::\s*)?note_other_work\s*\(\s*\)\s*;)"),
     kNoteWork(R"((?:^|[^\w:])(?:::\s*lsvk\s*::\s*)?note_work\s*\(\s*\)\s*;)");

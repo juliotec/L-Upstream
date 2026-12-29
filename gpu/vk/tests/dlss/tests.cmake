@@ -5,7 +5,8 @@ ls_test(dlss_math_c SOURCES dlss_math_c.c NO_DOCTEST WARN)
 ls_test(dlss_actor SOURCES actor.cpp WARN)
 ls_test(dlss_shader_headers SOURCES shader_headers.cpp NEEDS glslang)
 ls_test(dlss_checks SOURCES dlss_checks.cpp WARN)
-ls_test(dlss_feature_size SOURCES feature_size.cpp CUTS dlss_prepare dlss_async_evaluate dlss_release dlss_retry INCLUDES "${REPO}/gpu/vk" WARN)
+ls_test(dlss_feature_size SOURCES feature_size.cpp CUTS dlss_prepare dlss_async_evaluate dlss_release dlss_retry INCLUDES "${REPO}/gpu/vk"
+        NEEDS vulkan_headers WARN)
 ls_test(dlss_native_transition SOURCES native_transition.cpp CUTS dlss_reuse temporal_dispatch WARN)
 ls_test(dlss_game_aa SOURCES game_aa.cpp CUTS dlss_game_aa_left_out NO_DOCTEST)
 ls_test(dlss_drawing SOURCES dlss_drawing.cpp CUTS dlss_drew)
@@ -22,6 +23,25 @@ ls_test(dlss_capture_flow SOURCES capture_flow.cpp CUTS capture_flow_phase_step 
 ls_test(dlss_turf SOURCES turf.cpp INCLUDES "${REPO}/gpu/vk" WARN)
 # (#1449, the mesh capture: the arena's layout, the runs' parameters, the upscale's push constants)
 ls_test(dlss_meshcap SOURCES meshcap.cpp INCLUDES "${REPO}/gpu/vk" WARN)
+# The DLSS plugin (dlss_plugin.h): opened, refused, missing; and nothing of NVIDIA's in the renderer. Fake plugins, in C
+if(LS_HAVE_vulkan_headers)
+  foreach(kind good other_abi other_size no_entry)
+    add_library(ls_dlss_plugin_${kind} SHARED "${CMAKE_CURRENT_LIST_DIR}/fake_plugin.c")
+    set_target_properties(ls_dlss_plugin_${kind} PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
+                          RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+    target_include_directories(ls_dlss_plugin_${kind} PRIVATE "${REPO}")
+    string(TOUPPER "FAKE_${kind}" fake)
+    target_compile_definitions(ls_dlss_plugin_${kind} PRIVATE ${fake})
+    list(APPEND LS_DLSS_PLUGINS "${fake}=\"$<TARGET_FILE:ls_dlss_plugin_${kind}>\"")
+    set_property(GLOBAL APPEND PROPERTY LS_TARGETS_renderer ls_dlss_plugin_${kind})
+  endforeach()
+endif()
+ls_test(dlss_plugin SOURCES plugin.cpp INCLUDES "${REPO}/gpu/vk" NEEDS vulkan_headers LIBS ${CMAKE_DL_LIBS}
+        DEFINES ${LS_DLSS_PLUGINS} WARN)
+if(TARGET renderer.dlss_plugin)   # (a run of this check alone builds them too)
+  add_dependencies(renderer.dlss_plugin ls_dlss_plugin_good ls_dlss_plugin_other_abi ls_dlss_plugin_other_size
+                   ls_dlss_plugin_no_entry)
+endif()
 # DLSS Frame Generation (NGX)
 ls_test(dlss_fg_exit SOURCES fg_exit.cpp CUTS fg_image fg_hint fg_struct fg_fgs fg_release fg_frames fg_idle fg_let_go fg_close
         fg_exit_temporal temporal_idle_start FLAGS -Wno-unused-parameter -Wno-unused-function WARN)
@@ -49,6 +69,7 @@ target_compile_options(ls_dlss_nr_forwarder PRIVATE -x c -O2 -g0 -Wall -Wextra -
 set_property(GLOBAL APPEND PROPERTY LS_TARGETS_renderer ls_dlss_nr_forwarder)
 ls_test(dlss_nr_forwarder_calls SOURCES nr_forwarder_calls.cpp FLAGS -O2 LIBS ${CMAKE_DL_LIBS}
         DEFINES "NR_FORWARDER=\"$<TARGET_FILE:ls_dlss_nr_forwarder>\"" WARN)
+add_dependencies(renderer.dlss_nr_forwarder_calls ls_dlss_nr_forwarder)
 ls_test(dlss_nr_back_ends SOURCES nr_back_ends.cpp CUTS nr_direct nr_back_ends NEEDS windows
         DEFINES "NR_FORWARDER=\"$<TARGET_FILE:ls_dlss_nr_forwarder>\"" FLAGS -Wno-unused-function -Wno-unused-const-variable WARN)
 ls_test(dlss_nr_forwarder_names SOURCES nr_forwarder_names.cpp)

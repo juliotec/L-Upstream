@@ -1,5 +1,5 @@
-// NVIDIA DLSS Super Resolution, one of the temporal upscaler's engines (vk_temporal.h; vk_dlss.cpp). Built in only with
-// NVIDIA's NGX SDK (LONGSHOT_NGX, scripts/fetch.py dlss: Linux and Windows); without it these say DLSS is not there and the
+// NVIDIA DLSS Super Resolution, one of the temporal upscaler's engines (vk_temporal.h; vk_dlss.cpp). NGX is reached through
+// the DLSS plugin (dlss_plugin.h; Linux and Windows); without it these say DLSS is not there and the
 // game's network runs.
 #pragma once
 
@@ -50,7 +50,7 @@ bool dlss_async_tail_any();
 void dlss_async_wrote(uint32_t id);   // (an image written: noted while the tail is recorded)
 void dlss_async_drawn(uint32_t id);   // (a pass with draws into it ended)
 
-/// Whether this build has DLSS in it (LONGSHOT_NGX)
+/// Whether this build has DLSS in it: its plugin is beside the game and is this build's (dlss_plugin.h)
 bool dlss_built();
 
 // ---- DLSS 5 (NVIDIA's neural rendering, NGX feature 18): after the temporal upscaler, before the HUD ----

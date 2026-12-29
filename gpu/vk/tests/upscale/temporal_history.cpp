@@ -29,13 +29,13 @@ Decision temporal(State& s, const Camera& cam, uint64_t now, Engine engine) {
   (void)show_motion, (void)moved, (void)projection;   // (a mutant may leave them unused)
   struct { bool reset; } f{};
 #include "cut/th_chain_sink.inc"
-  struct { unsigned InReset; } ep{};
+  struct { unsigned reset; } ep{};
   struct { bool reset; } d{};
   struct { unsigned resetHistory; } p{};
 #include "cut/th_dlss_sink.inc"
 #include "cut/th_fsr4_sink.inc"
 #include "cut/th_xess_sink.inc"
-  return {engine == FSR4 ? d.reset : engine == XESS ? p.resetHistory != 0 : ep.InReset != 0, motion};
+  return {engine == FSR4 ? d.reset : engine == XESS ? p.resetHistory != 0 : ep.reset != 0, motion};
 }
 Decision dlss(State& s, const Camera& cam, uint64_t now = 100) { return temporal(s, cam, now, DLSS); }
 Decision fsr4(State& s, const Camera& cam, uint64_t now = 100) { return temporal(s, cam, now, FSR4); }

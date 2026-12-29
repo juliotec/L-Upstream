@@ -273,7 +273,7 @@ const DLSS_LINUX: [File; 3] = [
     ),
 ];
 const DLSS_WINDOWS: [File; 3] = [
-    // (the static NGX loader built against the static C runtime (/MT); llvm-mingw links it with vk_ngx_msvc_rt.cpp)
+    // (the static NGX loader built against the static C runtime (/MT); llvm-mingw links it with dlss_plugin/ngx_msvc_rt.cpp)
     f(
         "lib/Windows_x86_64/x64/nvsdk_ngx_s.lib",
         "7b9a5239c1145af5f645ab472aa066f9ea79db36ac819562312aae69d65f3765",

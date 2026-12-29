@@ -364,15 +364,22 @@ fn finished_files(
         files.push((vk.clone(), game_dir.join(vk.file_name().unwrap_or_default())));
     }
     // (SDL2.dll is sdl2-compat: it loads SDL3.dll from beside the exe, else no controller works. DLSS 5's forwarder
-    // beside the renderer, which loads it from its own folder: a Windows build with NVIDIA's NGX SDK makes it. The
+    // beside the renderer, which loads it from its own folder: a Windows build with NVIDIA's NGX SDK makes it. The DLSS
+    // plugin likewise, on Windows and Linux: every build with that SDK makes it. The
     // OpenXR loader, the headset's, on Windows and Linux alone: the compile put tools.lock's beside the game)
     let macos = cfg!(target_os = "macos") && !windows;
     let beside: &[&str] = if windows {
-        &["SDL2.dll", "SDL3.dll", build_compile::NR_FORWARDER, build_compile::OPENXR_LOADER_DLL]
+        &[
+            "SDL2.dll",
+            "SDL3.dll",
+            build_compile::NR_FORWARDER,
+            build_compile::dlss_plugin_name(true),
+            build_compile::OPENXR_LOADER_DLL,
+        ]
     } else if macos {
         MACOS_BESIDE
     } else {
-        &["libSDL2-2.0.so.0", build_compile::OPENXR_LOADER_SO]
+        &["libSDL2-2.0.so.0", build_compile::dlss_plugin_name(false), build_compile::OPENXR_LOADER_SO]
     };
     let mut names: Vec<String> = beside.iter().map(|s| s.to_string()).collect();
     if windows {
@@ -869,7 +876,10 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
             // macOS file)
             let loader = !(cfg!(target_os = "macos") && !windows)
                 && (rel == build_compile::OPENXR_LOADER_SO || rel == build_compile::OPENXR_LOADER_DLL);
+            // (the DLSS plugin of an earlier build with DLSS: the game would still offer it)
+            let dlss = [true, false].iter().any(|w| rel == build_compile::dlss_plugin_name(*w));
             made || noted
+                || dlss
                 || library
                 || runtime
                 || loader

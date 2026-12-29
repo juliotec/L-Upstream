@@ -12,46 +12,31 @@ using namespace lsvk;
 namespace fs = std::filesystem;
 #include "cut/dlss_why_enum.inc"
 std::atomic<int> g_why{-1};
-// ---- a stand-in NGX (the results' values are nvsdk_ngx_defs.h's)
-enum NVSDK_NGX_Result : unsigned {
-    NVSDK_NGX_Result_Success = 1, NVSDK_NGX_Result_FAIL_FeatureNotSupported = 0xBAD00001u,
-    NVSDK_NGX_Result_FAIL_PlatformError = 0xBAD00002u, NVSDK_NGX_Result_FAIL_FeatureNotFound = 0xBAD00004u,
-    NVSDK_NGX_Result_FAIL_OutOfDate = 0xBAD0000Cu
+// ---- a stand-in NGX (the results' values are dlss_plugin.h's, NGX's own)
+enum LsNgxResult : unsigned {
+    LS_NGX_OK = 1, LS_NGX_NOT_SUPPORTED = 0xBAD00001u,
+    PLATFORM_ERROR = 0xBAD00002u, LS_NGX_NOT_FOUND = 0xBAD00004u,
+    LS_NGX_OUT_OF_DATE = 0xBAD0000Cu
 };
-bool NVSDK_NGX_FAILED(NVSDK_NGX_Result r) { return ((unsigned)r & 0xFFF00000u) == 0xBAD00000u; }
-struct NVSDK_NGX_Parameter {};
-struct NVSDK_NGX_FeatureCommonInfo {
-    struct { const wchar_t** Path; unsigned Length; } PathListInfo;
-    struct { void (*LoggingCallback)(); int MinimumLoggingLevel; bool DisableOtherLoggingSinks; } LoggingInfo;
-};
-enum { NVSDK_NGX_LOGGING_LEVEL_OFF, NVSDK_NGX_LOGGING_LEVEL_ON, NVSDK_NGX_ENGINE_TYPE_CUSTOM };
-#define NVSDK_NGX_Parameter_SuperSampling_Available "available"
-#define NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver "needs_driver"
-#define NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMajor "major"
-#define NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMinor "minor"
-#define NVSDK_NGX_Parameter_SuperSampling_FeatureInitResult "init"
-NVSDK_NGX_Result start_answer, caps_answer;
+bool ngx_failed(LsNgxResult r) { return ((unsigned)r & 0xFFF00000u) == 0xBAD00000u; }
+struct LsNgxParams {};
+struct LsNgxStart {};
+LsNgxStart ngx_start_of(const std::wstring&, const std::vector<const wchar_t*>&) { return {}; }
+struct LsNgxCaps { int available = 0, needs_driver = 0; unsigned init = 0, driver_major = 0, driver_minor = 0; };
+LsNgxResult start_answer, caps_answer;
 int available, needs_driver_now;
 unsigned init_answer;
-NVSDK_NGX_Parameter block_of_ngx;
-NVSDK_NGX_Result NVSDK_NGX_VULKAN_Init_with_ProjectID(const char*, int, const char*, const wchar_t*, void*, void*, void*,
-                                                      void*, void*, NVSDK_NGX_FeatureCommonInfo*) { return start_answer; }
-NVSDK_NGX_Result NVSDK_NGX_VULKAN_GetCapabilityParameters(NVSDK_NGX_Parameter** p) { return *p = &block_of_ngx, caps_answer; }
-NVSDK_NGX_Result NVSDK_NGX_VULKAN_AllocateParameters(NVSDK_NGX_Parameter** p) {
-    return *p = &block_of_ngx, NVSDK_NGX_Result_Success;
+LsNgxParams block_of_ngx;
+LsNgxResult ngx_start(const LsNgxStart&) { return start_answer; }
+LsNgxResult ngx_capabilities(LsNgxParams** p) { return *p = &block_of_ngx, caps_answer; }
+LsNgxResult ngx_new_params(LsNgxParams** p) {
+    return *p = &block_of_ngx, LS_NGX_OK;
 }
-void NVSDK_NGX_Parameter_GetI(NVSDK_NGX_Parameter*, const char* key, int* v) {
-    *v = !strcmp(key, "available") ? available : !strcmp(key, "needs_driver") ? needs_driver_now : (int)init_answer;
-}
-void NVSDK_NGX_Parameter_GetUI(NVSDK_NGX_Parameter*, const char*, unsigned* v) { *v = 0; }
+LsNgxCaps ngx_sr_caps(LsNgxParams*) { return {available, needs_driver_now, init_answer}; }
 // ---- the renderer's
-struct State { bool ngx_tried = false, ngx_ok = false; NVSDK_NGX_Parameter *caps = nullptr, *params = nullptr; };
+struct State { bool ngx_tried = false, ngx_ok = false; LsNgxParams *caps = nullptr, *params = nullptr; };
 State the_state;
 State& st() { return the_state; }
-struct { void *instance = nullptr, *physical = nullptr, *device = nullptr; } dev;
-void* instance_proc() { return nullptr; }
-void* vkGetDeviceProcAddr = nullptr;
-void ngx_log() {}
 // (NGX's own lines, kept for the log of a start that failed: what ngx_init_locked sets and calls of them)
 std::mutex g_ngx_log_mu;
 bool g_ngx_live = false;
@@ -119,7 +104,7 @@ TEST_CASE("why DLSS does not run: each answer of NGX's has its own line") {
     fs::create_directories(game_folder);
     const char *rtx = "need an NVIDIA RTX GPU", *files = "runtime was not found", *driver = "need a newer NVIDIA driver",
                *start = "NGX could not start DLSS";
-    const NVSDK_NGX_Result ok = NVSDK_NGX_Result_Success, platform = NVSDK_NGX_Result_FAIL_PlatformError;
+    const LsNgxResult ok = LS_NGX_OK, platform = PLATFORM_ERROR;
     for (const bool there : {false, true}) {
         // (with no runtime there is no ngx folder at all, as in the sandbox, where the game cannot make it)
         fs::remove_all(game_folder / "ngx");
@@ -132,15 +117,15 @@ TEST_CASE("why DLSS does not run: each answer of NGX's has its own line") {
         start_answer = platform;
         need(there ? "NGX's start failed, the runtime there" : "NGX's start failed, no runtime", line(), there ? start : files);
         CHECK_MESSAGE(said.find("0xbad00002") != std::string::npos, "the log does not hold NGX's answer");
-        start_answer = NVSDK_NGX_Result_FAIL_FeatureNotSupported;
+        start_answer = LS_NGX_NOT_SUPPORTED;
         need("NGX: not supported here", line(), rtx);
-        start_answer = NVSDK_NGX_Result_FAIL_OutOfDate;
+        start_answer = LS_NGX_OUT_OF_DATE;
         need("NGX: the driver is older than it needs", line(), driver);
         start_answer = ok, caps_answer = platform;
         need(there ? "no capabilities, the runtime there" : "no capabilities, no runtime", line(), there ? start : files);
-        caps_answer = ok, available = 0, init_answer = (unsigned)NVSDK_NGX_Result_FAIL_FeatureNotSupported;
+        caps_answer = ok, available = 0, init_answer = (unsigned)LS_NGX_NOT_SUPPORTED;
         need(there ? "not available: not supported" : "not available, no runtime", line(), there ? rtx : files);
-        init_answer = (unsigned)NVSDK_NGX_Result_FAIL_FeatureNotFound;
+        init_answer = (unsigned)LS_NGX_NOT_FOUND;
         // (0xbad00004: the runtime is there and NGX did not load it, as with the sandbox before #3061)
         need(there ? "not available: NGX did not load the runtime" : "not found, no runtime", line(), there ? start : files);
         streamline = true;
@@ -155,7 +140,7 @@ TEST_CASE("why DLSS does not run: each answer of NGX's has its own line") {
         fs::remove_all(game_folder / "ngx");
         fs::create_directories(folder ? game_folder / "ngx" / name : game_folder / "ngx");
         if (!folder) std::ofstream(game_folder / "ngx" / name) << "x";
-        available = 0, init_answer = (unsigned)NVSDK_NGX_Result_FAIL_FeatureNotFound;
+        available = 0, init_answer = (unsigned)LS_NGX_NOT_FOUND;
         return line();
     };
     const std::string runtime = kRuntime;

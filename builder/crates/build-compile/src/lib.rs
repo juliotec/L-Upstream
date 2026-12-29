@@ -670,8 +670,8 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
     let tell = o
         .early
         .as_ref()
-        .filter(|_| p.link_game && tc.windows == cfg!(windows) && units.iter().any(|u| u.module == Module::Renderer));
-    let wanted = |u: &Unit| u.module == Module::Renderer || in_prepare(u);
+        .filter(|_| p.link_game && tc.windows == cfg!(windows) && units.iter().any(|u| u.module.graphics()));
+    let wanted = |u: &Unit| u.module.graphics() || in_prepare(u);
     // (the game's Rust, cargo's build of it a minute cold, on a thread of its own beside the C: the links take it)
     let rust = RustLink::default();
     let c = std::thread::scope(|sc| {
@@ -738,7 +738,7 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
             f.objects = units
                 .iter()
                 .enumerate()
-                .filter(|(_, u)| (u.module == Module::Renderer) == renderer)
+                .filter(|(_, u)| u.module.graphics() == renderer)
                 .filter_map(|(i, _)| key[i].clone())
                 .collect();
             Ok(Outcome::Failed(f))
@@ -887,7 +887,7 @@ pub fn compile_all(units: &[Unit], keys: &Keys, s: &Session) -> Result<Compiled>
     };
     let mut record = |i: usize, made: &Made, secs: f64, peak: u64, again: bool| {
         let u = &units[i];
-        if u.module == Module::Renderer {
+        if u.module.graphics() {
             seconds_by.1 += secs
         } else {
             seconds_by.0 += secs
@@ -1755,9 +1755,6 @@ fn link_renderer(
         }
         cmd.extend(linux_file_wraps());
         cmd.push(format!("@{}", vrsp.display()));
-        if let Some(sdk) = &p.ngx {
-            cmd.push(packages::ngx_library(sdk, true).display().to_string());
-        }
         cmd.extend(["-ldl", "-lpthread", "-lm"].map(String::from));
     } else {
         cmd = vec![tc.cc.display().to_string()];
@@ -1771,14 +1768,6 @@ fn link_renderer(
         }
         if tc.mingw.is_some() {
             cmd.extend(["-lc++".into(), "-lunwind".into()]);
-        }
-        if let Some(sdk) = &p.ngx {
-            // (NVIDIA's library and the registry calls it makes; with llvm-mingw not the C++ runtime it names:
-            // vk_ngx_msvc_rt.cpp has what it needs of it)
-            cmd.extend([packages::ngx_library(sdk, false).display().to_string(), "-ladvapi32".into()]);
-            if tc.mingw.is_some() {
-                cmd.push("-Wl,-Xlink=/nodefaultlib:libcpmt".into());
-            }
         }
         if s.tracy {
             cmd.push(l.out.join("longshot_tracy.lib").display().to_string());
@@ -1819,6 +1808,9 @@ fn link_renderer(
     if let Err(f) = link_forwarder(r, tc, l, p, cc_id)? {
         return Ok(Err(f));
     }
+    if let Err(f) = link_dlss_plugin(r, tc, l, p, cc_id)? {
+        return Ok(Err(f));
+    }
     Ok(Ok(Some(vdll)))
 }
 
@@ -1835,8 +1827,8 @@ pub const NR_FORWARDER: &str = "longshot_nvngx.dll_nr.dll";
 
 /// [`NR_FORWARDER`] linked in the build's folder (or found as the last link left it): its one C file,
 /// gpu/vk/dlss_nr_forwarder.c, compiled and linked in one command, run again only when that command or the file
-/// changed ([`link::run`]'s record names the source). Only a Windows build with NVIDIA's NGX SDK makes it: the direct
-/// path that loads it is under `LONGSHOT_NGX`. `/Brepro`: no time stamp in it, so the same source makes the same bytes
+/// changed ([`link::run`]'s record names the source). Only a Windows build with NVIDIA's NGX SDK makes it: DLSS 5 runs
+/// with the DLSS plugin alone ([`link_dlss_plugin`]). `/Brepro`: no time stamp in it, so the same source makes the same bytes
 /// (a pack brings it only when it changed). `None` elsewhere
 fn link_forwarder(
     r: &Reporter,
@@ -1860,6 +1852,72 @@ fn link_forwarder(
     if !res.ok {
         let text = compile::short(&res.said, 3000);
         r.trace(|| tracing::error!(code = "link_failed", output = NR_FORWARDER, "{NR_FORWARDER} link FAILED"));
+        r.log(text.as_str());
+        return Ok(Err(Failure { stopped: Stopped::RendererLink, units: Vec::new(), text, objects: Vec::new() }));
+    }
+    if !res.skipped {
+        let kb = std::fs::metadata(&dst).map_or(0, |m| m.len() >> 10);
+        r.log(format!("linked {}: {kb} KB ({:.1}s)", dst.display(), compile::since(t)));
+    }
+    Ok(Ok(Some(dst)))
+}
+
+/// The renderer's DLSS plugin, beside it (gpu/vk/dlss_plugin.h `LS_NGX_PLUGIN`).
+pub fn dlss_plugin_name(windows: bool) -> &'static str {
+    if windows { "longshot_dlss.dll" } else { "longshot_dlss.so" }
+}
+
+/// [`dlss_plugin_name`] linked in the build's folder (or found as the last link left it): NVIDIA's static library and the
+/// glue over it, exporting one function. `None` in a build without DLSS, and one an earlier build left there is removed:
+/// the renderer has DLSS wherever its plugin is.
+fn link_dlss_plugin(
+    r: &Reporter,
+    tc: &toolchain::Toolchain,
+    l: &Layout,
+    p: &plan::Plan,
+    cc_id: &str,
+) -> Result<std::result::Result<Option<PathBuf>, Failure>> {
+    let name = dlss_plugin_name(tc.windows);
+    let dst = l.out.join(name);
+    let Some(sdk) = &p.ngx else {
+        build_base::fsx::remove_file(&dst)?;
+        return Ok(Ok(None));
+    };
+    let objects = p.units.iter().filter(|u| u.module == Module::DlssPlugin).map(|u| u.object.display().to_string());
+    let library = packages::ngx_library(sdk, !tc.windows).display().to_string();
+    let mut cmd = vec![tc.cxx.display().to_string()];
+    if tc.windows {
+        cmd = vec![tc.cc.display().to_string()];
+        cmd.extend(tc.native_target.iter().cloned());
+        cmd.extend(tc.native_link.iter().cloned());
+        cmd.extend(["-shared".into(), "-o".into(), dst.display().to_string()]);
+        cmd.extend(objects);
+        if tc.mingw.is_some() {
+            cmd.extend(["-lc++".into(), "-lunwind".into()]);
+        }
+        // (the registry calls NVIDIA's library makes; with llvm-mingw not the C++ runtime it names: ngx_msvc_rt.cpp has
+        // what it needs of it)
+        cmd.extend([library, "-luser32".into(), "-ladvapi32".into(), tc.link_opt("/Brepro")]);
+        if tc.mingw.is_some() {
+            cmd.push("-Wl,-Xlink=/nodefaultlib:libcpmt".into());
+        }
+    } else {
+        // (its C++ runtime inside, as the renderer's. Its file calls are the executable's exported ones, the confined
+        // game's file layer: nothing to wrap here)
+        cmd.extend(tc.cxx_mode.iter().cloned());
+        cmd.extend(tc.target.iter().cloned());
+        cmd.extend(["-fuse-ld=lld".into(), "-shared".into(), "-o".into(), dst.display().to_string()]);
+        cmd.extend(["-Wl,-Bsymbolic", "-Wl,--gc-sections", "-Wl,--exclude-libs,ALL", "-Wl,-z,defs"].map(String::from));
+        cmd.extend(["-static-libstdc++".into(), "-static-libgcc".into()]);
+        cmd.extend(objects);
+        cmd.push(library);
+        cmd.extend(["-ldl", "-lpthread", "-lm"].map(String::from));
+    }
+    let t = Instant::now();
+    let res = link::run(&cmd, &dst, cc_id, &|t: &str| r.log(t))?;
+    if !res.ok {
+        let text = compile::short(&res.said, 3000);
+        r.trace(|| tracing::error!(code = "link_failed", output = name, "{name} link FAILED"));
         r.log(text.as_str());
         return Ok(Err(Failure { stopped: Stopped::RendererLink, units: Vec::new(), text, objects: Vec::new() }));
     }

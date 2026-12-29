@@ -32,7 +32,7 @@ back in `settings.toml` so a downgrade still reads the file.
 | Value (`Upscaler`) | Legacy INI ID(s) | Upscaler | Code | Needs |
 |---|---|---|---|---|
 | `0` (`Game`) | `0` | The game's own network | — | Nothing. The TAAU stand-in replaces it where the network would run on software multiplies (`RX_VK_TAAU_KEYS`). Where a fixed share's network is left out, [its fallback](#where-a-fixed-shares-network-is-left-out) draws |
-| `1` (`Dlss`) | `1`, `2` (DLAA at `100%`) | NVIDIA DLSS | [`vk_dlss.cpp`](../../../gpu/vk/vk_dlss.cpp) | A build with NVIDIA's NGX SDK (`LONGSHOT_NGX`), an RTX GPU, NGX's runtime |
+| `1` (`Dlss`) | `1`, `2` (DLAA at `100%`) | NVIDIA DLSS | [`vk_dlss.cpp`](../../../gpu/vk/vk_dlss.cpp) | The [DLSS plugin](#the-dlss-plugin) (a build with NVIDIA's NGX SDK), an RTX GPU, NGX's runtime |
 | `2` (`Fsr3`) | `3` | AMD FSR 3.1 | [`vk_fsr3.cpp`](../../../gpu/vk/vk_fsr3.cpp) | Nothing extra. AMD's shaders are compiled into every build (the `gen-shaders` crate) |
 | `3` (`Fsr4`) | `4`, `5` (Native AA at `100%`) | AMD FSR 4 | [`vk_fsr4.cpp`](../../../gpu/vk/vk_fsr4.cpp) | A build with `--upscaler fsr4` and AMD's FSR 4 library on the player's PC |
 | `4` (`Xess`) | `7`, `8` (Native AA at `100%`) | Intel XeSS | [`vk_xess.cpp`](../../../gpu/vk/vk_xess.cpp) | Windows, and Intel's `libxess.dll` beside the game |
@@ -246,6 +246,29 @@ Radeon AMD names for none) and the Lite provider is hooked, `load` asks the list
 FSR 4 is listed then, runs every context on it (`g_standin`): FSR 4 is offered, the model row is not shown, AMD GPUs tune
 it (selective Wave64 and direct unrolling; `LONGSHOT_SET=system/upscaling-settings:fsr4_tune=Off` disables tuning), non-AMD GPUs run AMD's own shaders, and the
 log says `INT8 Lite stands in`. `RX_VK_FSR4_STANDIN=0` leaves FSR 4 off there, as it was.
+
+### The DLSS plugin
+
+The renderer has nothing of NVIDIA's SDK in it, headers included: `longshot_vk` is the same with DLSS and without. NGX's
+calls are in a small library of their own, `longshot_dlss.so` / `longshot_dlss.dll`, beside the renderer:
+
+| File | What |
+|---|---|
+| [`dlss_plugin.h`](../../../gpu/vk/dlss_plugin.h) | The line between them: one C table of calls (`LsNgxApi`), plain types, versioned by `LS_NGX_ABI`. Change anything in it and raise that number |
+| [`dlss_plugin/`](../../../gpu/vk/dlss_plugin) | The plugin: each call handed to NGX, the numbers the renderer names checked against the SDK as it compiles; for llvm-mingw also what NVIDIA's library asks of Microsoft's C++ runtime (`ngx_msvc_rt.cpp`) |
+| [`dlss_loader.h`](../../../gpu/vk/dlss_loader.h) | The renderer's side: the plugin opened once from the game folder, refused when it is of another version |
+| [`dlss_ngx.h`](../../../gpu/vk/dlss_ngx.h) | The calls by name, as `vk_dlss.cpp` makes them |
+
+Every decision stays in `vk_dlss.cpp`: sizes, presets, when a feature is made or let go, what the log says. A new NGX call is a
+function in the table, not logic in the plugin.
+
+`dlss_built()` is whether the plugin opened. Without one the renderer is a build without DLSS and says nothing; one it can't
+use is named in the log with the reason (`vk: NVIDIA DLSS: longshot_dlss.so is beside the game but is not used: ...`).
+
+The plugin holds NVIDIA's static library, so it is only ever built on the player's PC, after they accepted NVIDIA's
+licence, and never leaves it. On Linux its file calls are the executable's exported ones, so NGX goes through the confined
+game's file layer as it did inside the renderer. Streamline (Windows) and DLSS 5's forwarder need nothing of the SDK and stay
+where they were. Checked without a GPU or the SDK by `gpu/vk/tests/dlss/plugin.cpp`, with fake plugins.
 
 ### DLSS's log and memory
 

@@ -172,7 +172,7 @@ TEST_CASE("the ray tracing scene's capture waits for the recorder no more than i
 
 static const char* const kDirect = "::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);";
 static const std::string kUi = R"(\bui\s*::\s*record(?:_to|_capture)?\s*\()";
-static const std::string kNgx = R"(\b(?:NGX_(?:VULKAN_\w+_EXT|VK_\w+_DLSSG)|NVSDK_NGX_VULKAN_(?:CreateFeature|EvaluateFeature))\s*\()"
+static const std::string kNgx = R"(\b(?:ngx_(?:sr|fg)_(?:create|evaluate)|ngx_(?:create|evaluate))\s*\()"
                                 R"(|\bd\s*\.\s*(?:create|evaluate)\s*\(\s*d\s*\.\s*model_(?:create|evaluate)\b)";
 static const std::string kFfx = R"(\bl\s*\.\s*dispatch\s*\()", kXess = R"(\bl\s*\.\s*execute\s*\()";
 static const std::string kRt = R"((?:^|[^\w.>:])(?:as_build|mm_build)\s*\()";

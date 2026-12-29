@@ -1211,7 +1211,7 @@ launcher's id or a folder.
 
 | `--upscaler` | Vendor | What the game folder gets |
 |---|---|---|
-| `dlss` | NVIDIA, DLSS v310.9.16 | DLSS built in from NVIDIA's SDK (`LONGSHOT_NGX_SDK` overrides the downloaded one, and then nothing of NVIDIA's DLSS SDK is downloaded); on Windows, DLSS Frame Generation through Streamline compiled from `third_party/streamline` (above), and for a profile that takes Streamline, its runtime and NVIDIA's licenses beside `longshot-game.exe`; DLSS's and DLSS Frame Generation's runtimes in `ngx/` |
+| `dlss` | NVIDIA, DLSS v310.9.16 | The renderer's [DLSS plugin](upscalers.md#the-dlss-plugin), built from NVIDIA's SDK (`LONGSHOT_NGX_SDK` overrides the downloaded one, and then nothing of NVIDIA's DLSS SDK is downloaded); on Windows, DLSS Frame Generation through Streamline compiled from `third_party/streamline` (above), and for a profile that takes Streamline, its runtime and NVIDIA's licenses beside `longshot-game.exe`; DLSS's and DLSS Frame Generation's runtimes in `ngx/` |
 | `fsr4` | AMD, FSR SDK v2.4.0 | FSR 4 built in from AMD's MIT headers; on Windows, AMD's Vulkan DLLs and licence beside the game. On Linux nothing is downloaded: the player's own Vulkan FSR 4 library is loaded |
 | `xess` | Intel, XeSS 2.0.2.68 | Windows only: `libxess.dll` and Intel's licence and notices beside the game (XeSS is in every Windows build) |
 

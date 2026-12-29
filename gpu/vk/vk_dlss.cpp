@@ -14,8 +14,10 @@
 // quality mode). RX_VK_DLSS_PRESET=<letter> (or 0) over it.
 // RX_VK_DLSS_LOG=1: NGX's own log in ours.
 //
-// NVIDIA's NGX SDK is not part of Longshot (NVIDIA's license): a local build fetches it (scripts/fetch.py dlss) and builds with
-// LONGSHOT_NGX_SDK, which compiles this file with LONGSHOT_NGX. Without it only the stubs at the end are here.
+// NVIDIA's NGX SDK is not part of Longshot (NVIDIA's license), and nothing of it is in this file or the renderer: NGX's calls
+// go through the DLSS plugin (dlss_plugin.h), which a local build makes beside the renderer from the SDK it fetched
+// (scripts/fetch.py dlss, LONGSHOT_NGX_SDK). Without the plugin DLSS is not there (dlss_built), and on macOS, which NGX
+// does not run on, only the stubs at the end are.
 // NGX's core is the driver's (Windows: _nvngx.dll, which NVIDIA's loader finds in the driver's own folder; Linux:
 // libnvidia-ngx.so). It is never put beside the game: a copy there would be loaded in place of the driver's.
 #include "vk_dlss.h"
@@ -41,6 +43,8 @@
 #endif
 
 #include "dlss_checks.h"
+#include "dlss_loader.h"
+#include "dlss_ngx.h"
 #include "dlss_nr_model.h"
 #include "vk_builtin_spv.h"
 #include "vk_dump.h"
@@ -60,15 +64,9 @@
 #include "vk_temporal.h"
 #include "vk_texture.h"
 
-#ifdef LONGSHOT_NGX
-#include "nvsdk_ngx_vk.h"
-#include "nvsdk_ngx_helpers.h"
-#include "nvsdk_ngx_helpers_vk.h"
-#include "nvsdk_ngx_helpers_dlssg_vk.h"   // (DLSS Frame Generation: its parameters and the create/evaluate helpers)
 #include <cfloat>
 #include <deque>
 #include "dlss_math.h"
-#endif
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace lsvk {
@@ -145,7 +143,19 @@ bool dlss_fg_uir() {
     return on && dlss_fg_hudless_wanted();
 }
 
-#ifdef LONGSHOT_NGX
+#ifndef __APPLE__
+
+const LsNgxApi* ngx_api() {
+    static const LsNgxApi* const api = [] {   // (once a run: the build puts it there before the game starts)
+        const std::filesystem::path dir = game_dir_path();
+        if (dir.empty() || dir.is_relative()) return (const LsNgxApi*)nullptr;
+        std::string why;
+        const LsNgxApi* a = dlss_loader::open(dir / LS_NGX_PLUGIN, why);
+        if (!a && !why.empty()) logf("vk: NVIDIA DLSS: " LS_NGX_PLUGIN " is beside the game but is not used: %s", why.c_str());
+        return a;
+    }();
+    return api;
+}
 
 namespace {
 
@@ -208,8 +218,8 @@ struct State {
     VkPipelineLayout nr_layout = VK_NULL_HANDLE;
     VkPipeline nr_comp = VK_NULL_HANDLE;
     int nr_last_debug = 0;
-    NVSDK_NGX_Parameter* nr_params = nullptr;
-    NVSDK_NGX_Handle* nr_feature = nullptr;
+    LsNgxParams* nr_params = nullptr;
+    LsNgxFeature* nr_feature = nullptr;
     std::shared_ptr<std::atomic<bool>> nr_retiring;
     bool nr_replacing = false, nr_restore = false;
     uint32_t nr_width = 0, nr_height = 0, nr_render_w = 0, nr_render_h = 0;
@@ -233,9 +243,9 @@ struct State {
 
     std::mutex mu;
     bool ngx_tried = false, ngx_ok = false;
-    NVSDK_NGX_Parameter* caps = nullptr;
-    NVSDK_NGX_Parameter* params = nullptr;
-    NVSDK_NGX_Handle* feature = nullptr;
+    LsNgxParams* caps = nullptr;
+    LsNgxParams* params = nullptr;
+    LsNgxFeature* feature = nullptr;
     uint32_t feature_rw = 0, feature_rh = 0, feature_ow = 0, feature_oh = 0;   // (its largest render size, its output)
     uint32_t min_rw = 0, min_rh = 0;
     unsigned feature_preset = ~0u;   // (the preset it was made with: another one from the menu makes it again)
@@ -260,7 +270,7 @@ struct State {
     // again after a bounded interval (dlss_checks::retry). 0: none failed)
     dlss_checks::retry::Refusal refusal;
     // (the last evaluation's result, and how many times in a row it failed that way: what its log line is spaced by)
-    NVSDK_NGX_Result eval_result = NVSDK_NGX_Result_Success;
+    LsNgxResult eval_result = LS_NGX_OK;
     uint64_t eval_repeats = 0;
 };
 State& st() {
@@ -304,9 +314,8 @@ constexpr bool nr_direct() { return false; }
 /// What the log says DLSS 5 runs
 const char* nr_path_name() { return nr_direct() ? "the community FP16 file, direct" : "NVIDIA's file through NGX"; }
 
-NVSDK_NGX_Resource_VK resource(const TemporalImage& im, bool write) {
-    return NVSDK_NGX_Create_ImageView_Resource_VK(im.view, im.image, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, im.format,
-                                                  im.width, im.height, write);
+LsNgxResource resource(const TemporalImage& im, bool write) {
+    return ngx_image(im.view, im.image, im.format, im.width, im.height, write);
 }
 
 void drop_image(Image& im) {
@@ -393,42 +402,42 @@ bool nr_preflight() {
 // The two back ends (NGX's, NVIDIA's signed file; the direct path, NrDirect, the FP16 file): the parameter block, the feature
 // made, evaluated and let go. The direct path's feature is the model's own handle, held as an NGX one: only these take it.
 /// A new parameter block: NGX's capability block, as before; for the direct path one NGX allocates, as the Bloodborne port's
-NVSDK_NGX_Result nr_new_params(NVSDK_NGX_Parameter** params) {
-    return nr_direct() ? NVSDK_NGX_VULKAN_AllocateParameters(params) : NVSDK_NGX_VULKAN_GetCapabilityParameters(params);
+LsNgxResult nr_new_params(LsNgxParams** params) {
+    return nr_direct() ? ngx_new_params(params) : ngx_capabilities(params);
 }
 /// An integer parameter: unsigned for NGX's path, as before; signed for the direct path, as the Bloodborne port gives the FP16
 /// file (its check of the OptiScaler fork's parameter slots found the signed setter on Vulkan, in every run on an RTX 5090)
-void nr_set_int(NVSDK_NGX_Parameter* params, const char* key, unsigned value) {
-    if (nr_direct()) NVSDK_NGX_Parameter_SetI(params, key, (int)value);
-    else NVSDK_NGX_Parameter_SetUI(params, key, value);
+void nr_set_int(LsNgxParams* params, const char* key, unsigned value) {
+    if (nr_direct()) ngx_set_int(params, key, (int)value);
+    else ngx_set_uint(params, key, value);
 }
-NVSDK_NGX_Result nr_create_feature(VkCommandBuffer cmd,NVSDK_NGX_Parameter* params,NVSDK_NGX_Handle** feature){
+LsNgxResult nr_create_feature(VkCommandBuffer cmd,LsNgxParams* params,LsNgxFeature** feature){
 #ifdef _WIN32
     if (nr_direct()) {
         NrDirect& d = nrd();
         void* handle = nullptr;
         ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (the model records into cmd itself, as NGX does)
         const int r = d.create(d.model_create, cmd, 18, params, &handle);
-        *feature = static_cast<NVSDK_NGX_Handle*>(handle);
-        return r == NVSDK_NGX_Result_Success && !handle ? NVSDK_NGX_Result_Fail : (NVSDK_NGX_Result)r;
+        *feature = static_cast<LsNgxFeature*>(handle);
+        return (LsNgxResult)r == LS_NGX_OK && !handle ? LS_NGX_FAIL : (LsNgxResult)r;
     }
 #endif
     ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
-    return NVSDK_NGX_VULKAN_CreateFeature(cmd,(NVSDK_NGX_Feature)18,params,feature);
+    return ngx_create(cmd, 18, params, feature);
 }
-NVSDK_NGX_Result nr_evaluate_feature(VkCommandBuffer cmd,const NVSDK_NGX_Handle* feature,const NVSDK_NGX_Parameter* params){
+LsNgxResult nr_evaluate_feature(VkCommandBuffer cmd,const LsNgxFeature* feature,const LsNgxParams* params){
 #ifdef _WIN32
     if (nr_direct()) {
         NrDirect& d = nrd();
         ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
-        return (NVSDK_NGX_Result)d.evaluate(d.model_evaluate, cmd, const_cast<NVSDK_NGX_Handle*>(feature),
-                                            const_cast<NVSDK_NGX_Parameter*>(params), nullptr);
+        return (LsNgxResult)d.evaluate(d.model_evaluate, cmd, const_cast<LsNgxFeature*>(feature),
+                                            const_cast<LsNgxParams*>(params), nullptr);
     }
 #endif
     ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
-    return NVSDK_NGX_VULKAN_EvaluateFeature(cmd,feature,params,nullptr);
+    return ngx_evaluate(cmd, feature, params);
 }
-void nr_release_feature(NVSDK_NGX_Handle* feature){
+void nr_release_feature(LsNgxFeature* feature){
 #ifdef _WIN32
     if (nr_direct()) {
         NrDirect& d = nrd();
@@ -436,7 +445,7 @@ void nr_release_feature(NVSDK_NGX_Handle* feature){
         return;
     }
 #endif
-    NVSDK_NGX_VULKAN_ReleaseFeature(feature);
+    ngx_release(feature);
 }
 
 void drop_nr() {
@@ -444,12 +453,12 @@ void drop_nr() {
     State& s = st();
     s.nr_replacing = s.nr_restore = false;
     if (s.nr_feature || s.nr_params) {
-        NVSDK_NGX_Handle* feature = s.nr_feature;
-        NVSDK_NGX_Parameter* params = s.nr_params;
+        LsNgxFeature* feature = s.nr_feature;
+        LsNgxParams* params = s.nr_params;
         auto retired = s.nr_retiring = std::make_shared<std::atomic<bool>>(false);
         temporal_later([feature, params, retired] {
             if (feature) nr_release_feature(feature);
-            if (params) NVSDK_NGX_VULKAN_DestroyParameters(params);
+            if (params) ngx_free_params(params);
             retired->store(true, std::memory_order_release);
         });
         s.nr_feature = nullptr, s.nr_params = nullptr;
@@ -558,11 +567,11 @@ bool neural_render(VkCommandBuffer cmd, uint32_t width, uint32_t height, bool& r
     const bool rebuild = s.nr_feature && settled && s.nr_frames - s.nr_created_frame >= 32 &&
         (!s.nr_rejected || !(wanted.clamped() == s.nr_rejected_value));
     const bool pending = !(s.nr_edits.pending == s.nr_edits.applied);
-    const auto refused = [&](const char* operation, NVSDK_NGX_Result result) {
+    const auto refused = [&](const char* operation, LsNgxResult result) {
         logf("vk: DLSS 5 Neural Rendering: %s failed (%#x); the temporal upscaler continues without NR", operation, (unsigned)result);
         s.nr_failed = true;
-        nr_issue_set(result == NVSDK_NGX_Result_FAIL_OutOfGPUMemory ? dlss_nr::Issue::out_of_memory :
-                     result == NVSDK_NGX_Result_FAIL_FeatureNotSupported ? dlss_nr::Issue::unsupported_gpu : dlss_nr::Issue::render_failed);
+        nr_issue_set(result == LS_NGX_OUT_OF_MEMORY ? dlss_nr::Issue::out_of_memory :
+                     result == LS_NGX_NOT_SUPPORTED ? dlss_nr::Issue::unsupported_gpu : dlss_nr::Issue::render_failed);
         s.nr_checked = false;
         reset = true;
         drop_nr();
@@ -584,21 +593,21 @@ bool neural_render(VkCommandBuffer cmd, uint32_t width, uint32_t height, bool& r
         reset = true;
         temporal_later([old, old_params, retired] {
             if (old) nr_release_feature(old);
-            if (old_params) NVSDK_NGX_VULKAN_DestroyParameters(old_params);
+            if (old_params) ngx_free_params(old_params);
             retired->store(true, std::memory_order_release);
         });
         g_nr_status = NR_PENDING;
         return false;
     }
     if (!s.nr_feature || dimensions || rebuild) {
-        NVSDK_NGX_Parameter* candidate_params = nullptr;
-        NVSDK_NGX_Handle* candidate = nullptr;
-        NVSDK_NGX_Result r = nr_new_params(&candidate_params);
+        LsNgxParams* candidate_params = nullptr;
+        LsNgxFeature* candidate = nullptr;
+        LsNgxResult r = nr_new_params(&candidate_params);
         const dlss_nr::Settings controls = s.nr_restore ? s.nr_edits.applied : s.nr_edits.pending;
         const auto t0 = std::chrono::steady_clock::now();
-        if (NVSDK_NGX_SUCCEED(r) && candidate_params) {
+        if (!ngx_failed(r) && candidate_params) {
             const auto ui = [&](const char* key, unsigned value) { nr_set_int(candidate_params, key, value); };
-            const auto fp = [&](const char* key, float value) { NVSDK_NGX_Parameter_SetF(candidate_params, key, value); };
+            const auto fp = [&](const char* key, float value) { ngx_set_float(candidate_params, key, value); };
             ui("DLSSNR.Enabled", 1), ui("DLSSNR.Width", s.color.width), ui("DLSSNR.Height", s.color.height);
             ui("CreationNodeMask", 1), ui("VisibilityNodeMask", 1);
             ui("DLSSNR.Hint.Render.Preset", controls.preset), ui("DLSSNR.Style", controls.style);
@@ -617,16 +626,16 @@ bool neural_render(VkCommandBuffer cmd, uint32_t width, uint32_t height, bool& r
             constexpr int reject_intensity = -1;
 #endif
             ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
-            r = reject_intensity >= 0 && controls.intensity == reject_intensity ? NVSDK_NGX_Result_FAIL_InvalidParameter :
+            r = reject_intensity >= 0 && controls.intensity == reject_intensity ? LS_NGX_INVALID_PARAMETER :
                 nr_create_feature(cmd, candidate_params, &candidate);
             note_other_work();
             full_barrier(cmd);
         }
-        if (NVSDK_NGX_FAILED(r) || !candidate) {
+        if (ngx_failed(r) || !candidate) {
             auto retired = s.nr_retiring = std::make_shared<std::atomic<bool>>(false);
             temporal_later([candidate, candidate_params, retired] {
                 if (candidate) nr_release_feature(candidate);
-                if (candidate_params) NVSDK_NGX_VULKAN_DestroyParameters(candidate_params);
+                if (candidate_params) ngx_free_params(candidate_params);
                 retired->store(true, std::memory_order_release);
             });
             if (!s.nr_replacing || s.nr_restore) return refused("candidate feature creation", r);
@@ -661,15 +670,15 @@ bool neural_render(VkCommandBuffer cmd, uint32_t width, uint32_t height, bool& r
         }
     }
     const auto ui = [&](const char* key, unsigned value) { nr_set_int(s.nr_params,key,value); };
-    const auto fp = [&](const char* key, float value) { NVSDK_NGX_Parameter_SetF(s.nr_params,key,value); };
+    const auto fp = [&](const char* key, float value) { ngx_set_float(s.nr_params,key,value); };
     if (!make_image(cmd, s.nr_output, VK_FORMAT_R16G16B16A16_SFLOAT, s.nr_width, s.nr_height, VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
-        return refused("output image creation", NVSDK_NGX_Result_Fail);
-    NVSDK_NGX_Resource_VK color = resource(s.color, false), depth = resource(s.depth, false),
+        return refused("output image creation", LS_NGX_FAIL);
+    LsNgxResource color = resource(s.color, false), depth = resource(s.depth, false),
                           motion = resource(s.motion, false), output = resource(s.nr_output, true);
-    NVSDK_NGX_Parameter_SetVoidPointer(s.nr_params, "DLSSNR.Color", &color);
-    NVSDK_NGX_Parameter_SetVoidPointer(s.nr_params, "DLSSNR.Depth", &depth);
-    NVSDK_NGX_Parameter_SetVoidPointer(s.nr_params, "DLSSNR.MVec", &motion);
-    NVSDK_NGX_Parameter_SetVoidPointer(s.nr_params, "DLSSNR.Output", &output);
+    ngx_set_resource(s.nr_params, "DLSSNR.Color", &color);
+    ngx_set_resource(s.nr_params, "DLSSNR.Depth", &depth);
+    ngx_set_resource(s.nr_params, "DLSSNR.MVec", &motion);
+    ngx_set_resource(s.nr_params, "DLSSNR.Output", &output);
     // (the upscaler's picture, after it: no jitter, which DLSSNR has no known key for)
     const bool nr_reset = reset || !s.nr_running || width != s.nr_render_w || height != s.nr_render_h;
     ui("DLSSNR.DepthInverted", 0), ui("DLSSNR.Reset", nr_reset ? 1 : 0);
@@ -684,11 +693,11 @@ bool neural_render(VkCommandBuffer cmd, uint32_t width, uint32_t height, bool& r
     full_barrier(cmd);
     ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
     const NrSpan span = nr_time_begin(cmd);
-    const NVSDK_NGX_Result r = nr_evaluate_feature(cmd, s.nr_feature, s.nr_params);
-    nr_time_end(cmd, span, NVSDK_NGX_SUCCEED(r));
+    const LsNgxResult r = nr_evaluate_feature(cmd, s.nr_feature, s.nr_params);
+    nr_time_end(cmd, span, !ngx_failed(r));
     note_other_work();
     full_barrier(cmd);
-    if (NVSDK_NGX_FAILED(r)) return refused("evaluation", r);
+    if (ngx_failed(r)) return refused("evaluation", r);
     reset |= !s.nr_running;   // (the model's first evaluation after a stop: its history starts again)
     s.nr_running = true;
     s.nr_last_eval = texture_frame_no();
@@ -713,7 +722,7 @@ constexpr size_t kNgxKept = 64;
 std::mutex g_ngx_log_mu;
 std::deque<std::string> g_ngx_kept;
 bool g_ngx_live = false;
-void NVSDK_CONV ngx_log(const char* message, NVSDK_NGX_Logging_Level, NVSDK_NGX_Feature) {
+void ngx_log(const char* message) {
     std::string m(message ? message : "");
     while (!m.empty() && (m.back() == '\n' || m.back() == '\r')) m.pop_back();
     std::lock_guard lk(g_ngx_log_mu);
@@ -832,6 +841,18 @@ std::vector<fs::path> runtime_dirs(const fs::path& game) {
 /// (a project id of Longshot's own: NGX wants one with the custom engine type, any GUID)
 constexpr const char* kProjectId = "7b2f5d0c-6a1e-4c39-9f84-3d5e2a1b0c96";
 
+/// How NGX is started here: its files in `data`, its runtimes looked for in `paths` (both kept by the caller through the call)
+LsNgxStart ngx_start_of(const std::wstring& data, const std::vector<const wchar_t*>& paths) {
+    LsNgxStart s{};
+    s.project_id = kProjectId, s.engine_version = "1.0";
+    s.data_dir = data.c_str();
+    s.runtime_dirs = paths.data(), s.runtime_dir_count = (uint32_t)paths.size();
+    s.instance = dev.instance, s.physical = dev.physical, s.device = dev.device;
+    s.instance_proc = instance_proc(), s.device_proc = vkGetDeviceProcAddr;
+    s.log = ngx_log;
+    return s;
+}
+
 /// Whether DLSS's runtime is a file in one of the folders: kRuntime itself (Windows: in any case), or on Linux with a version
 /// after it (.310.9.16), not a name that only starts so (a backup). *loadable: in one NGX can load it from (Linux: by its
 /// real path, ASCII only, wide()). A folder that cannot be read through holds what was read of it
@@ -892,9 +913,6 @@ bool ngx_init_locked() {
     std::error_code made;   // (not the throwing overload: a folder that cannot be made, read-only or so, must not end the game)
     fs::create_directories(data, made);   // (NGX's logs and its own files: the game folder's, not /usr/share)
     const std::wstring wdata = wide(data);
-    NVSDK_NGX_FeatureCommonInfo info{};
-    info.PathListInfo.Path = paths.data();
-    info.PathListInfo.Length = (unsigned)paths.size();
     static const bool verbose = env_switch("RX_VK_DLSS_LOG") > 0;
     {
         std::lock_guard lk(g_ngx_log_mu);
@@ -902,21 +920,17 @@ bool ngx_init_locked() {
     }
     // (always NGX's lines to ngx_log: live with RX_VK_DLSS_LOG=1, else kept for a failed start. Never its own log files: the
     // data folder is read only in the sandbox)
-    info.LoggingInfo.LoggingCallback = ngx_log;
-    info.LoggingInfo.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_ON;
-    info.LoggingInfo.DisableOtherLoggingSinks = true;
+    const LsNgxStart start = ngx_start_of(wdata, paths);
     std::string where;
     for (const auto& d : dirs) where += (where.empty() ? "" : ", ") + shown(d);
     // (for the menu: the runtime is looked for when DLSS does not run. The GPU is the reason only where NGX says the system
     // does not support it: an RTX 3080 whose NGX answered 0xbad00002 (a platform error) was told it needs an RTX GPU)
     bool loadable = false;
-    NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_Init_with_ProjectID(kProjectId, NVSDK_NGX_ENGINE_TYPE_CUSTOM,
-                                                              "1.0", wdata.c_str(), dev.instance, dev.physical, dev.device,
-                                                              instance_proc(), vkGetDeviceProcAddr, &info);
-    if (NVSDK_NGX_FAILED(r)) {
+    LsNgxResult r = ngx_start(start);
+    if (ngx_failed(r)) {
         const bool runtime = runtime_there(dirs, &loadable);
-        g_why = r == NVSDK_NGX_Result_FAIL_FeatureNotSupported ? DLSS_NEEDS_RTX
-              : r == NVSDK_NGX_Result_FAIL_OutOfDate ? DLSS_NEEDS_DRIVER : !runtime ? DLSS_NO_RUNTIME : DLSS_NOT_STARTED;
+        g_why = r == LS_NGX_NOT_SUPPORTED ? DLSS_NEEDS_RTX
+              : r == LS_NGX_OUT_OF_DATE ? DLSS_NEEDS_DRIVER : !runtime ? DLSS_NO_RUNTIME : DLSS_NOT_STARTED;
         logf("vk: NVIDIA DLSS: NGX did not start (%#x): %s (%s in %s)", (unsigned)r,
              g_why == DLSS_NEEDS_RTX ? "this GPU or its driver does not support it"
              : g_why == DLSS_NEEDS_DRIVER ? "it needs a newer driver" : "not said to be the GPU",
@@ -924,33 +938,27 @@ bool ngx_init_locked() {
         ngx_log_failed("NGX did not start");
         return false;
     }
-    r = NVSDK_NGX_VULKAN_GetCapabilityParameters(&s.caps);
-    if (NVSDK_NGX_FAILED(r) || !s.caps) {
+    r = ngx_capabilities(&s.caps);
+    if (ngx_failed(r) || !s.caps) {
         g_why = runtime_there(dirs, &loadable) ? DLSS_NOT_STARTED : DLSS_NO_RUNTIME;
         logf("vk: NVIDIA DLSS: NGX has no capabilities for this device (%#x; %s in %s)", (unsigned)r,
              g_why == DLSS_NO_RUNTIME ? "no runtime" : kRuntime, where.c_str());
         ngx_log_failed("no capabilities");
         return false;
     }
-    // (NGX's C functions, not NVSDK_NGX_Parameter's virtual ones: its object comes from NVIDIA's MSVC-built library, whose
-    // vtable order is not the Itanium ABI's that llvm-mingw calls with. The overloads only lined up by luck)
-    int available = 0, needs_driver = 0;
-    unsigned major = 0, minor = 0;
-    NVSDK_NGX_Parameter_GetI(s.caps, NVSDK_NGX_Parameter_SuperSampling_Available, &available);
-    NVSDK_NGX_Parameter_GetI(s.caps, NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &needs_driver);
-    NVSDK_NGX_Parameter_GetUI(s.caps, NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMajor, &major);
-    NVSDK_NGX_Parameter_GetUI(s.caps, NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMinor, &minor);
-    if (!available) {
+    const LsNgxCaps can = ngx_sr_caps(s.caps);
+    const bool needs_driver = can.needs_driver != 0;
+    const unsigned major = can.driver_major, minor = can.driver_minor;
+    if (!can.available) {
         // (for the menu: a runtime found in none of the folders is the likely reason; with one there, the GPU (a GTX))
-        int init = 0;
-        NVSDK_NGX_Parameter_GetI(s.caps, NVSDK_NGX_Parameter_SuperSampling_FeatureInitResult, &init);
+        const unsigned init = can.init;
         // (Linux: a runtime only in folders whose path is not ASCII is not loaded (wide()), FeatureInitResult 0xbad00004,
         // though the GPU runs DLSS)
         const bool runtime = runtime_there(dirs, &loadable);
-        // (0xbad00004, NVSDK_NGX_Result_FAIL_FeatureNotFound, while NVIDIA Streamline runs (DLSS FG, vk_dlssg.cpp): NGX
+        // (0xbad00004, LS_NGX_NOT_FOUND, while NVIDIA Streamline runs (DLSS FG, vk_dlssg.cpp): NGX
         // did not find the runtime, though one is there. NGX keeps the folders of its first start in the process, which is
         // Streamline's then, and vk_dlssg.cpp names these folders to it too: a folder NGX was not told of, not the GPU)
-        const bool not_found = (unsigned)init == (unsigned)NVSDK_NGX_Result_FAIL_FeatureNotFound && dlssg_loaded();
+        const bool not_found = (unsigned)init == LS_NGX_NOT_FOUND && dlssg_loaded();
         if (needs_driver) logf("vk: NVIDIA DLSS: needs NVIDIA's driver %u.%u or newer", major, minor);
         else if (!runtime) logf("vk: NVIDIA DLSS: not available: no %s in %s (scripts/fetch.py dlss fetches it)", kRuntime, where.c_str());
         else if (!loadable)
@@ -961,17 +969,17 @@ bool ngx_init_locked() {
             logf("vk: NVIDIA DLSS: not available: NGX did not find %s (%#x, feature not found), though it is in %s: NVIDIA "
                  "Streamline (DLSS FG) started NGX first, and NGX looks only in the folders that start named",
                  kRuntime, (unsigned)init, where.c_str());
-        else if ((unsigned)init == (unsigned)NVSDK_NGX_Result_FAIL_FeatureNotFound)
+        else if ((unsigned)init == LS_NGX_NOT_FOUND)
             logf("vk: NVIDIA DLSS: not available: NGX did not load %s (%#x, feature not found), though it is in %s", kRuntime,
                  (unsigned)init, where.c_str());
         else logf("vk: NVIDIA DLSS: not available on this GPU (%#x): DLSS needs an NVIDIA RTX GPU", (unsigned)init);
         g_why = needs_driver ? DLSS_NEEDS_DRIVER : !runtime ? DLSS_NO_RUNTIME : !loadable ? DLSS_RUNTIME_NOT_ASCII
               : not_found ? DLSS_NO_RUNTIME
-              : (unsigned)init == (unsigned)NVSDK_NGX_Result_FAIL_FeatureNotFound ? DLSS_NOT_STARTED : DLSS_NEEDS_RTX;
+              : (unsigned)init == LS_NGX_NOT_FOUND ? DLSS_NOT_STARTED : DLSS_NEEDS_RTX;
         ngx_log_failed("not available");
         return false;
     }
-    if (NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_AllocateParameters(&s.params)) || !s.params) {
+    if (ngx_failed(ngx_new_params(&s.params)) || !s.params) {
         ngx_log_failed("NGX's parameters could not be made");
         return false;
     }
@@ -1064,7 +1072,7 @@ std::shared_future<NrFiles>& nr_files_future() {
     }).share());
     return *files;
 }
-void nr_files_begin() { (void)nr_files_future(); }
+void nr_files_begin() { if (dlss_built()) (void)nr_files_future(); }
 const NrFiles& nr_files() { return nr_files_future().get(); }
 bool nr_files_ready() { return nr_files_future().wait_for(std::chrono::seconds(0)) == std::future_status::ready; }
 /// Which file runs DLSS 5 (dlss_nr_model.h pick): the files found, an RTX 50 (Blackwell) or not, the DLSS 5 model row as the
@@ -1175,7 +1183,7 @@ dlss_nr::Issue nr_direct_load(const NrFiles& files) {
     const std::wstring data = wide(game_dir() / "ngx");
     const int r = d.init(d.model_init, 0, data.c_str(), (void*)dev.instance, (void*)dev.physical, (void*)dev.device, nullptr,
                          kNrSdkVersion);
-    if (r != NVSDK_NGX_Result_Success) {   // (kept loaded: a model that began to start is not unloaded under it)
+    if ((LsNgxResult)r != LS_NGX_OK) {   // (kept loaded: a model that began to start is not unloaded under it)
         char text[96];
         snprintf(text, sizeof text, "the model would not start on this GPU (%#x)", (unsigned)r);
         logf("vk: DLSS 5 (FP16): %s", text);
@@ -1269,27 +1277,27 @@ dlss_nr::Issue nr_check_locked(bool refresh) {
         return s.nr_support;
     }
 #endif
-    NVSDK_NGX_Parameter* caps = nullptr;
-    const NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_GetCapabilityParameters(&caps);
+    LsNgxParams* caps = nullptr;
+    const LsNgxResult r = ngx_capabilities(&caps);
     int available = 0, init = 0, needs_driver = 0;
-    NVSDK_NGX_Result queried = NVSDK_NGX_Result_Fail;
-    if (NVSDK_NGX_SUCCEED(r) && caps) {
-        queried = NVSDK_NGX_Parameter_GetI(caps, "DLSSNR.Available", &available);
-        NVSDK_NGX_Parameter_GetI(caps, "DLSSNR.FeatureInitResult", &init);
+    LsNgxResult queried = LS_NGX_FAIL;
+    if (!ngx_failed(r) && caps) {
+        queried = ngx_get_int(caps, "DLSSNR.Available", &available);
+        ngx_get_int(caps, "DLSSNR.FeatureInitResult", &init);
         // Optional key: older NR runtimes need not supply it; missing does not mean a driver failure.
-        NVSDK_NGX_Parameter_GetI(caps, "DLSSNR.NeedsUpdatedDriver", &needs_driver);
+        ngx_get_int(caps, "DLSSNR.NeedsUpdatedDriver", &needs_driver);
     }
 #if defined(__linux__) && !defined(_WIN32)
-    s.nr_support = dlss_nr::linux_capability(NVSDK_NGX_SUCCEED(queried), available != 0,
-                                      (unsigned)init == NVSDK_NGX_Result_FAIL_FeatureNotSupported, needs_driver != 0);
+    s.nr_support = dlss_nr::linux_capability(!ngx_failed(queried), available != 0,
+                                      (unsigned)init == LS_NGX_NOT_SUPPORTED, needs_driver != 0);
 #else
-    s.nr_support = dlss_nr::capability(NVSDK_NGX_SUCCEED(queried), available != 0,
-                                      (unsigned)init == NVSDK_NGX_Result_FAIL_FeatureNotSupported, needs_driver != 0);
+    s.nr_support = dlss_nr::capability(!ngx_failed(queried), available != 0,
+                                      (unsigned)init == LS_NGX_NOT_SUPPORTED, needs_driver != 0);
 #endif
     s.nr_checked = true;
     logf("vk: DLSS 5 preflight: nvngx_dlssnr.dll %s; available %d, init %#x, query %#x, driver update %d: %s", s.nr_version.c_str(),
          available, (unsigned)init, (unsigned)queried, needs_driver, s.nr_support == Issue::none ? "ready" : dlss_nr::message(s.nr_support));
-    if (caps) NVSDK_NGX_VULKAN_DestroyParameters(caps);
+    if (caps) ngx_free_params(caps);
     return s.nr_support;
 }
 
@@ -1456,36 +1464,35 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
     // (the quality mode whose range of render sizes holds this one: the network's 3/4 is DLSS's MaxQuality range; one it
     // misses by a little, a rounded size, takes it too: at most 1/64 of the range's largest size on each axis (2 pixels
     // at the least), dlss_checks.h mode_for. DLAA's when the render size is the output's)
-    static const NVSDK_NGX_PerfQuality_Value scaled[] = {NVSDK_NGX_PerfQuality_Value_MaxQuality, NVSDK_NGX_PerfQuality_Value_DLAA,
-                                                        NVSDK_NGX_PerfQuality_Value_Balanced, NVSDK_NGX_PerfQuality_Value_MaxPerf,
-                                                        NVSDK_NGX_PerfQuality_Value_UltraPerformance};
+    static const LsDlssMode scaled[] = {LS_DLSS_QUALITY, LS_DLSS_DLAA,
+                                                        LS_DLSS_BALANCED, LS_DLSS_PERFORMANCE,
+                                                        LS_DLSS_ULTRA_PERFORMANCE};
     // (longshot, RX_VK_DLSS_PREWARM, on by default) DLSS, not fixed 100% Native AA (native_aa false), at a full-size frame:
     // the scaled mode whose range holds the full size too (MaxQuality's, 1280x720 to 2560x1440 at a 2560x1440 output),
     // DLAA's only where none does. Under host DRS, drs_active_now() forces prefer_scaled even if RX_VK_DLSS_PREWARM=0.
-    NVSDK_NGX_PerfQuality_Value mode = NVSDK_NGX_PerfQuality_Value_DLAA;
+    LsDlssMode mode = LS_DLSS_DLAA;
     unsigned max_w = ow, max_h = oh, min_w = ow, min_h = oh;   // (DLAA: the render size is the output's, one size)
     unsigned create_w = ow, create_h = oh;
     if (!aa) {
         dlss_checks::ModeRange ranges[5];
-        NVSDK_NGX_PerfQuality_Value which[5];
+        LsDlssMode which[5];
         unsigned optimal[5][2]{};
         int n = 0;
         // (the row's own mode first: mode_for takes the first range that holds the size)
-        static const NVSDK_NGX_PerfQuality_Value asked[] = {
-            NVSDK_NGX_PerfQuality_Value_MaxQuality, NVSDK_NGX_PerfQuality_Value_MaxQuality,
-            NVSDK_NGX_PerfQuality_Value_Balanced, NVSDK_NGX_PerfQuality_Value_MaxPerf,
-            NVSDK_NGX_PerfQuality_Value_UltraPerformance};
-        NVSDK_NGX_PerfQuality_Value order[5];
+        static const LsDlssMode asked[] = {
+            LS_DLSS_QUALITY, LS_DLSS_QUALITY,
+            LS_DLSS_BALANCED, LS_DLSS_PERFORMANCE,
+            LS_DLSS_ULTRA_PERFORMANCE};
+        LsDlssMode order[5];
         int ordered = 0;
         order[ordered++] = asked[wanted];
-        for (const NVSDK_NGX_PerfQuality_Value m : scaled)
+        for (const LsDlssMode m : scaled)
             if (m != asked[wanted]) order[ordered++] = m;
-        for (const NVSDK_NGX_PerfQuality_Value m : order) {
-            unsigned w = 0, h = 0, xw = 0, xh = 0, nw = 0, nh = 0;
-            float sharp = 0;
-            if (NVSDK_NGX_FAILED(NGX_DLSS_GET_OPTIMAL_SETTINGS(s.caps, ow, oh, m, &w, &h, &xw, &xh, &nw, &nh, &sharp)) || !w) continue;
-            optimal[n][0] = w, optimal[n][1] = h;
-            ranges[n] = {nw, nh, xw, xh}, which[n++] = m;
+        for (const LsDlssMode m : order) {
+            LsDlssSizes z{};
+            if (ngx_failed(ngx_sr_sizes(s.caps, ow, oh, m, &z)) || !z.width) continue;
+            optimal[n][0] = z.width, optimal[n][1] = z.height;
+            ranges[n] = {z.min_width, z.min_height, z.max_width, z.max_height}, which[n++] = m;
         }
         dlss_checks::ModeRange took;
         const int k = dlss_checks::mode_for(rw, rh, ow, oh, ranges, n, &took);
@@ -1517,7 +1524,7 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
             logf("vk: NVIDIA DLSS: the render size %ux%u is a little outside quality mode %d's range (%ux%u to %ux%u): taken by "
                  "it (a rounded size)", rw, rh, (int)mode, ranges[k].min_w, ranges[k].min_h, ranges[k].max_w, ranges[k].max_h);
     }
-    const bool quality = mode == NVSDK_NGX_PerfQuality_Value_MaxQuality;
+    const bool quality = mode == LS_DLSS_QUALITY;
     const unsigned preset = preset_for_mode(quality);
     // (the quality mode with them: the Render resolution row asks for another feature of the same output)
     const uint64_t key = (uint64_t)ow << 44 ^ (uint64_t)oh << 24 ^ (uint64_t)((int)mode & 7) << 8 ^ (uint64_t)preset << 1 ^
@@ -1530,58 +1537,49 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
         logf("vk: NVIDIA DLSS: its feature is tried again (%u of %u) after it was refused for want of video memory",
              s.refusal.tries + 1, dlss_checks::retry::kMaxTries);
     if (s.feature) {   // (the old one, once a new one is to be made)
-        NVSDK_NGX_Handle* old = s.feature;
-        temporal_later([old] { NVSDK_NGX_VULKAN_ReleaseFeature(old); });
+        LsNgxFeature* old = s.feature;
+        temporal_later([old] { ngx_release(old); });
         s.feature = nullptr;
         feature_quality.store(false, std::memory_order_relaxed);
         note_drawn(0);
     }
     // (each mode's hint comes from the settled model and the heap rule. 0: NVIDIA's own per mode)
-    static_assert(NVSDK_NGX_DLSS_Hint_Render_Preset_K == 11 && NVSDK_NGX_DLSS_Hint_Render_Preset_L == 12 &&
-                  NVSDK_NGX_DLSS_Hint_Render_Preset_M == 13 && NVSDK_NGX_DLSS_Hint_Render_Preset_Default == 0 &&
-                  NVSDK_NGX_DLSS_Hint_Render_Preset_E == upscaler_rows::kPresetE);
-    NVSDK_NGX_Parameter_SetUI(s.params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality, preset_for_mode(true));
-    const unsigned other_preset = preset_for_mode(false);
-    for (const char* k : {NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced,
-                          NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance,
-                          NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance,
-                          NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQuality})
-        NVSDK_NGX_Parameter_SetUI(s.params, k, other_preset);
-    NVSDK_NGX_DLSS_Create_Params cp{};
+    static_assert(LS_DLSS_PRESET_E == upscaler_rows::kPresetE);
+    LsDlssCreate cp{};
+    cp.preset_quality = preset_for_mode(true), cp.preset_other = preset_for_mode(false);
     // Feature creation takes the mode's recommended size; the input images still cover its dynamic range.
-    cp.Feature.InWidth = create_w, cp.Feature.InHeight = create_h, cp.Feature.InTargetWidth = ow, cp.Feature.InTargetHeight = oh;
-    cp.Feature.InPerfQualityValue = mode;
-    // (LDR colour, already tonemapped: no exposure; motion at the render size, not jittered; depth not reversed. With the
-    // game's native HDR the colour goes past 1: an HDR feature, given linear light, with DLSS's own exposure)
-    cp.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
-                              (hdr ? NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure : 0);
+    cp.in_width = create_w, cp.in_height = create_h, cp.out_width = ow, cp.out_height = oh;
+    cp.mode = mode;
+    // (LDR colour, already tonemapped: no exposure. With the game's native HDR the colour goes past 1: an HDR feature, given
+    // linear light, with DLSS's own exposure)
+    cp.hdr = hdr;
     const auto t0 = std::chrono::steady_clock::now();
     ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (NGX records into cmd itself: what this thread recorded through vk_work.h reaches cmd first)
-    NVSDK_NGX_Result r = NGX_VULKAN_CREATE_DLSS_EXT(cmd, 1, 1, &s.feature, s.params, &cp);
+    LsNgxResult r = ngx_sr_create(cmd, s.params, cp, &s.feature);
     const double made_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     note_other_work();   // (NGX's own commands, which vk_work.h does not see: the next full_barrier is not left out)
     // (RX_VK_DLSS_FAIL_CREATE=<result>[:<times>]: a test's forced creation result, so the out-of-video-memory retry can
-    // run on any GPU; 0xBAD0000D is NVSDK_NGX_Result_FAIL_OutOfGPUMemory. A feature the real call made is let go.)
+    // run on any GPU; 0xBAD0000D is LS_NGX_OUT_OF_MEMORY. A feature the real call made is let go.)
     if (const char* fail = getenv("RX_VK_DLSS_FAIL_CREATE"); fail && *fail) {
         static unsigned long long tried = 0;
         char* end = nullptr;
         const unsigned long long result = strtoull(fail, &end, 0);
         const unsigned long long times = end && *end == ':' ? strtoull(end + 1, nullptr, 0) : ~0ull;
         if (tried++ < times) {
-            if (s.feature) NVSDK_NGX_VULKAN_ReleaseFeature(s.feature);
+            if (s.feature) ngx_release(s.feature);
             s.feature = nullptr;
             note_drawn(0);
-            r = (NVSDK_NGX_Result)result;
+            r = (LsNgxResult)result;
         }
     }
-    if (NVSDK_NGX_FAILED(r) || !s.feature) {
+    if (ngx_failed(r) || !s.feature) {
         logf("vk: NVIDIA DLSS: its feature was not made (%#x) for %ux%u -> %ux%u", (unsigned)r, max_w, max_h, ow, oh);
         s.feature = nullptr;
         note_drawn(0);
         // (out of video memory while menu switches had old features still waiting to be let go is often temporary: tried
         // again after a bounded interval. Any other failure, or the last of them, keeps the game's upscale until a DLSS
         // setting changes)
-        const bool out_of_memory = r == NVSDK_NGX_Result_FAIL_OutOfGPUMemory;
+        const bool out_of_memory = r == LS_NGX_OUT_OF_MEMORY;
         if (dlss_checks::retry::failed(s.refusal, key, out_of_memory, texture_frame_no()) && out_of_memory)
             logf("vk: NVIDIA DLSS: its feature was not made %u times for want of video memory: DLSS stays off until a DLSS "
                  "setting changes", s.refusal.tries);
@@ -1594,7 +1592,7 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
     s.feature_size = largest;
     s.feature_hdr = hdr;
     dlss_checks::retry::made(s.refusal);
-    s.feature_aa = mode == NVSDK_NGX_PerfQuality_Value_DLAA;
+    s.feature_aa = mode == LS_DLSS_DLAA;
     s.feature_want_aa = aa;
     feature_quality.store(quality, std::memory_order_relaxed);
     // (the drawn preset stays clear until an evaluation of this feature succeeds: not the old feature's, not this one's made)
@@ -1616,28 +1614,25 @@ bool start() { return ngx_init(); }
 void release();
 bool evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
     State& s = st();
-    NVSDK_NGX_Resource_VK color = resource(f.color, false), depth = resource(f.depth, false), mv = resource(f.motion, false),
+    LsNgxResource color = resource(f.color, false), depth = resource(f.depth, false), mv = resource(f.motion, false),
                           output = resource(f.output, true);
-    NVSDK_NGX_VK_DLSS_Eval_Params ep{};
-    ep.Feature.pInColor = &color, ep.Feature.pInOutput = &output;
-    ep.pInDepth = &depth, ep.pInMotionVectors = &mv;
-    ep.InJitterOffsetX = f.jitter[0], ep.InJitterOffsetY = f.jitter[1];   // (render pixels, x right and y down)
-    ep.InRenderSubrectDimensions = {f.render_w, f.render_h};
-    ep.InReset = f.reset ? 1 : 0;
-    ep.InMVScaleX = ep.InMVScaleY = 1.0f;
+    LsDlssEvaluate ep{};
+    ep.color = &color, ep.output = &output, ep.depth = &depth, ep.motion = &mv;
+    ep.jitter[0] = f.jitter[0], ep.jitter[1] = f.jitter[1];   // (render pixels, x right and y down)
+    ep.render_width = f.render_w, ep.render_height = f.render_h;
+    ep.reset = f.reset ? 1 : 0;
     // (what the scene's transparent draws changed, when RX_VK_REACTIVE asks for it and there were any (vk_reactive.h):
     // DLSS's mask of where to lean on this frame's colour, as large as the chain's inputs. Without one the parameter stays
     // null, as before)
-    NVSDK_NGX_Resource_VK bias{};
+    LsNgxResource bias{};
     if (reactive::Mask m; reactive::mask(cmd, f.render_w, f.render_h, f.color.width, f.color.height, f.color.view, m)) {
-        bias = NVSDK_NGX_Create_ImageView_Resource_VK(m.view, m.image, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, m.format,
-                                                      m.image_width, m.image_height, false);
-        ep.pInBiasCurrentColorMask = &bias;
+        bias = ngx_image(m.view, m.image, m.format, m.image_width, m.image_height, false);
+        ep.bias = &bias;
     }
     ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (NGX records into cmd itself: what this thread recorded through vk_work.h reaches cmd first)
-    const NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, s.feature, s.params, &ep);
+    const LsNgxResult r = ngx_sr_evaluate(cmd, s.feature, s.params, ep);
     note_other_work();   // (as at its creation: the barrier after it, and the game's next one, are recorded)
-    if (NVSDK_NGX_FAILED(r)) {
+    if (ngx_failed(r)) {
         // (the chain tries again at the next frame, kEngine's retry: one that keeps failing says so when its result changes
         // and every 600th time, as the chain's own reason does, not on every frame)
         if (r != s.eval_result || ++s.eval_repeats % 600 == 0)
@@ -1651,7 +1646,7 @@ bool evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
         }
         return false;
     }
-    s.eval_result = NVSDK_NGX_Result_Success;
+    s.eval_result = LS_NGX_OK;
     note_drawn(s.feature_preset);
     {
         VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
@@ -1671,8 +1666,8 @@ void release() {
     async_release();
     s.refusal = {};   // (another engine chosen, or the chain idle: DLSS asked again makes its feature again)
     if (!s.feature) return;
-    NVSDK_NGX_Handle* old = s.feature;
-    temporal_later([old] { NVSDK_NGX_VULKAN_ReleaseFeature(old); });
+    LsNgxFeature* old = s.feature;
+    temporal_later([old] { ngx_release(old); });
     s.feature = nullptr;
     feature_quality.store(false, std::memory_order_relaxed);
     note_drawn(0);
@@ -1681,8 +1676,8 @@ void release() {
 
 uint64_t memory() {
     State& s = st();
-    unsigned long long ngx = 0;
-    return s.caps && NVSDK_NGX_SUCCEED(NGX_DLSS_GET_STATS(s.caps, &ngx)) ? (uint64_t)ngx : 0;
+    uint64_t bytes = 0;
+    return s.caps && !ngx_failed(ngx_sr_memory(s.caps, &bytes)) ? bytes : 0;
 }
 
 /// Its feature takes HDR colour (made for the game's native HDR): the chain gives it linear light, unclamped
@@ -1696,10 +1691,12 @@ const TemporalEngine kEngine{"NVIDIA DLSS", "DLSS", start, prepare, evaluate, re
 }  // namespace
 
 dlss_nr::Issue dlss_nr_check(bool refresh) {
+    if (!dlss_built()) return nr_issue_set(dlss_nr::Issue::not_built), dlss_nr::Issue::not_built;
     if (refresh) nr_refresh.store(true, std::memory_order_relaxed);
     return dlss_nr_issue();
 }
 bool dlss_nr_offered() {
+    if (!dlss_built()) return false;
 #ifdef _WIN32
     if (!nr_files_ready()) return false;
     static const bool found = [] {   // (once a run: the menu asks at each drawing)
@@ -1743,8 +1740,9 @@ void dlss_nr_idle() {
     if (!temporal_wanted() && texture_frame_no()-st().nr_last_eval>120) drop_nr();
 }
 // (no feature of DLSS's own is needed: the chain gives the upscaler's picture, depth and motion, whichever engine upscaled)
-bool dlss_nr_running() { return nr_metrics.requested.load(std::memory_order_relaxed) || nr_resources.load(std::memory_order_relaxed); }
+bool dlss_nr_running() { return dlss_built() && (nr_metrics.requested.load(std::memory_order_relaxed) || nr_resources.load(std::memory_order_relaxed)); }
 bool dlss_nr_chain(VkCommandBuffer cmd, TemporalFrame& f, bool native_hdr, TemporalImage& result) {
+    if (!dlss_built()) return false;
     // (Off with nothing of DLSS 5's made: no lock taken, so a frame never waits behind NGX's start on another thread)
     if (!nr_metrics.requested.load(std::memory_order_relaxed) && !nr_resources.load(std::memory_order_relaxed)) return false;
     State& s=st();
@@ -1914,20 +1912,19 @@ bool async_start() {
     return true;
 }
 bool async_evaluate(VkCommandBuffer c, const TemporalFrame& f) {
-    NVSDK_NGX_Resource_VK color = resource(f.color, false), depth = resource(f.depth, false), mv = resource(f.motion, false),
+    LsNgxResource color = resource(f.color, false), depth = resource(f.depth, false), mv = resource(f.motion, false),
                           output = resource(f.output, true);
-    NVSDK_NGX_VK_DLSS_Eval_Params ep{};
-    ep.Feature.pInColor = &color, ep.Feature.pInOutput = &output, ep.pInDepth = &depth, ep.pInMotionVectors = &mv;
-    ep.InJitterOffsetX = f.jitter[0], ep.InJitterOffsetY = f.jitter[1];
-    ep.InRenderSubrectDimensions = {f.render_w, f.render_h};
-    ep.InReset = f.reset;
-    ep.InMVScaleX = ep.InMVScaleY = 1.0f;
+    LsDlssEvaluate ep{};
+    ep.color = &color, ep.output = &output, ep.depth = &depth, ep.motion = &mv;
+    ep.jitter[0] = f.jitter[0], ep.jitter[1] = f.jitter[1];
+    ep.render_width = f.render_w, ep.render_height = f.render_h;
+    ep.reset = f.reset;
     ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);
-    const NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSS_EXT(c, st().feature, st().params, &ep);
+    const LsNgxResult r = ngx_sr_evaluate(c, st().feature, st().params, ep);
     note_other_work();
     async_barrier(c);
-    note_drawn(NVSDK_NGX_FAILED(r) ? 0 : st().feature_preset);
-    return !NVSDK_NGX_FAILED(r) || async_fail("its evaluation failed", (unsigned)r);
+    note_drawn(ngx_failed(r) ? 0 : st().feature_preset);
+    return !ngx_failed(r) || async_fail("its evaluation failed", (unsigned)r);
 }
 /// The kept job to the compute queue, behind the recording with its inputs (after, on the recordings' timeline)
 void async_send(uint64_t after) {
@@ -2028,8 +2025,8 @@ void dlss_async_due(uint64_t sent) {
     if (a.due && sent >= a.due) async_send(a.due);
 }
 
-bool dlss_built() { return true; }
-const TemporalEngine* dlss_engine() { return &kEngine; }
+bool dlss_built() { return ngx_api() != nullptr; }
+const TemporalEngine* dlss_engine() { return dlss_built() ? &kEngine : nullptr; }
 bool dlss_feature_quality() { return feature_quality.load(std::memory_order_relaxed); }
 unsigned dlss_feature_preset(long long max_age_ns) {
     // (0 unless an evaluation succeeded within max_age_ns, a couple of frames: a frame the game's upscale drew, with no
@@ -2039,7 +2036,7 @@ unsigned dlss_feature_preset(long long max_age_ns) {
 }
 
 void dlss_instance_extensions(std::vector<const char*>& want, const std::vector<VkExtensionProperties>& all) {
-    if (env_switch("RX_VK_DLSS") == 0) return;
+    if (!dlss_built() || env_switch("RX_VK_DLSS") == 0) return;
     for (const auto& e : all)
         if (!strcmp(e.extensionName, VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)) {
             want.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
@@ -2051,7 +2048,7 @@ void dlss_device_extensions(std::vector<const char*>& want, const std::vector<Vk
     // (NGX's: VK_NVX_binary_import and VK_NVX_image_view_handle, with push descriptors and buffer device addresses,
     // which the replay enables already: core 1.2's bufferDeviceAddress stands for VK_EXT_buffer_device_address. The NVX ones
     // are on whenever the device has them, so the Insert menu's row needs no restart)
-    if (env_switch("RX_VK_DLSS") == 0) return;
+    if (!dlss_built() || env_switch("RX_VK_DLSS") == 0) return;
     bool both = true;
     for (const char* name : {VK_NVX_BINARY_IMPORT_EXTENSION_NAME, VK_NVX_IMAGE_VIEW_HANDLE_EXTENSION_NAME}) {
         bool have = false, listed = false;
@@ -2117,8 +2114,8 @@ struct Fg {
     std::mutex mu;
     bool tried = false, ok = false;   // (NGX's answer: once)
     unsigned most = 1;                // (the most frames it makes between two of the game's: MultiFrameCountMax)
-    NVSDK_NGX_Parameter* params = nullptr;
-    NVSDK_NGX_Handle* feature = nullptr;
+    LsNgxParams* params = nullptr;
+    LsNgxFeature* feature = nullptr;
     VkFormat color_format = VK_FORMAT_UNDEFINED;
     uint32_t fw = 0, fh = 0;          // (the picture its feature was made for)
     int create_failures = 0;
@@ -2161,7 +2158,7 @@ Fg& fgs() {
 
 /// Whether DLSS-G may run in this process at all: not with DLSS off for the run (RX_VK_DLSS=0) or RX_VK_DLSS_FG=0
 bool fg_possible() {
-    static const bool yes = env_switch("RX_VK_DLSS_FG") != 0 && env_switch("RX_VK_DLSS") != 0;
+    static const bool yes = dlss_built() && env_switch("RX_VK_DLSS_FG") != 0 && env_switch("RX_VK_DLSS") != 0;
     return yes;
 }
 /// Whether DLSS FG is chosen now: RX_VK_DLSS_FG=1 for the run, else the Frame generation by row (read each time: it
@@ -2229,22 +2226,17 @@ bool fg_start(Fg& g) {
         return false;
     }
     State& s = st();
-    int available = 0, needs_driver = 0, init = 0;
-    unsigned major = 0, minor = 0, most = 0;
-    NVSDK_NGX_Parameter_GetI(s.caps, NVSDK_NGX_Parameter_FrameGeneration_Available, &available);
-    NVSDK_NGX_Parameter_GetI(s.caps, NVSDK_NGX_Parameter_FrameGeneration_NeedsUpdatedDriver, &needs_driver);
-    NVSDK_NGX_Parameter_GetI(s.caps, NVSDK_NGX_Parameter_FrameGeneration_FeatureInitResult, &init);
-    NVSDK_NGX_Parameter_GetUI(s.caps, NVSDK_NGX_Parameter_FrameGeneration_MinDriverVersionMajor, &major);
-    NVSDK_NGX_Parameter_GetUI(s.caps, NVSDK_NGX_Parameter_FrameGeneration_MinDriverVersionMinor, &minor);
-    NVSDK_NGX_Parameter_GetUI(s.caps, NVSDK_NGX_DLSSG_Parameter_MultiFrameCountMax, &most);
-    if (!available) {
-        if (needs_driver) logf("vk: DLSS Frame Gen (NGX): needs NVIDIA's driver %u.%u or newer: off", major, minor);
+    const LsNgxCaps can = ngx_fg_caps(s.caps);
+    const unsigned most = can.most_frames;
+    if (!can.available) {
+        if (can.needs_driver)
+            logf("vk: DLSS Frame Gen (NGX): needs NVIDIA's driver %u.%u or newer: off", can.driver_major, can.driver_minor);
         else
             logf("vk: DLSS Frame Gen (NGX): not available (%#x): nvngx_dlssg.dll is looked for where DLSS's runtime is (the game "
-                 "folder's ngx first), and it needs an RTX 40 or newer: off", (unsigned)init);
+                 "folder's ngx first), and it needs an RTX 40 or newer: off", can.init);
         return false;
     }
-    if (NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_AllocateParameters(&g.params)) || !g.params) {
+    if (ngx_failed(ngx_new_params(&g.params)) || !g.params) {
         logf("vk: DLSS Frame Gen (NGX): no parameter block: off");
         return false;
     }
@@ -2349,7 +2341,7 @@ void fg_release(Fg& g) {
         std::lock_guard qk(dev.present_mu);
         device_wait_idle_locked();
     }
-    NVSDK_NGX_VULKAN_ReleaseFeature(g.feature);
+    ngx_release(g.feature);
     g.feature = nullptr;
     g.held = false;
     g.fw = g.fh = 0;
@@ -2368,12 +2360,14 @@ int skip(int why) {
 
 int dlss_fg_skip(unsigned* most) {
     if (most) *most = fg_skip_most.load(std::memory_order_relaxed);
+    if (!dlss_built()) return FG_SKIP_NOT_BUILT;
     return fg_skip.load(std::memory_order_relaxed);
 }
 
 bool dlss_fg_wanted() { return fg_asked(); }
 
 int dlss_fg_unavailable() {
+    if (!dlss_built()) return FG_SKIP_NOT_BUILT;
     if (dlssg_active()) return FG_SKIP_NONE;   // (NVIDIA Streamline makes its frames in this run, vk_dlssg.cpp: NGX is not asked)
     if (dlss_why() != DLSS_OK) return FG_SKIP_DEVICE;   // (RX_VK_DLSS=0 too: dlss_why's DLSS_ENV_OFF)
     if (!fg_possible()) return FG_SKIP_OFF;
@@ -2391,6 +2385,7 @@ bool dlss_fg_forced() {
 bool dlss_fg_runtime_found() {
     // (once a run: the build or the launcher puts it there before the game starts)
     static const bool found = [] {
+        if (!dlss_built()) return false;
         const fs::path game = game_dir();
         if (game.empty() || game.is_relative()) return false;
         for (const fs::path& d : runtime_dirs(game)) {
@@ -2471,28 +2466,13 @@ void dlss_fg_device_extensions(std::vector<const char*>& want, const std::vector
     std::vector<const wchar_t*> paths;
     for (const auto& d : wdirs) paths.push_back(d.c_str());
     const std::wstring wdata = wide(game / "ngx");
-    NVSDK_NGX_FeatureCommonInfo info{};
-    info.PathListInfo.Path = paths.data();
-    info.PathListInfo.Length = (unsigned)paths.size();
     // (NGX's lines kept, and written under a failed answer: 0xbad00001 is both "not on this GPU" (an RTX 30's answer) and
     // "the GPU's architecture could not be learnt" (_nvngx.dll's NGXCheckArchitectureSupport, through NvAPI: "unsupported hw
     // detected"), and the launcher's log, which stops at the start-up screen, has no line of DLSS's own start)
-    info.LoggingInfo.LoggingCallback = ngx_log;
-    info.LoggingInfo.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_ON;
-    info.LoggingInfo.DisableOtherLoggingSinks = true;
-    NVSDK_NGX_FeatureDiscoveryInfo d{};
-    d.SDKVersion = NVSDK_NGX_Version_API;
-    d.FeatureID = NVSDK_NGX_Feature_FrameGeneration;
-    d.Identifier.IdentifierType = NVSDK_NGX_Application_Identifier_Type_Project_Id;
-    d.Identifier.v.ProjectDesc.ProjectId = kProjectId;
-    d.Identifier.v.ProjectDesc.EngineType = NVSDK_NGX_ENGINE_TYPE_CUSTOM;
-    d.Identifier.v.ProjectDesc.EngineVersion = "1.0";
-    d.ApplicationDataPath = wdata.c_str();
-    d.FeatureInfo = &info;
     uint32_t n = 0;
     VkExtensionProperties* props = nullptr;
-    const NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements(dev.instance, dev.physical, &d, &n, &props);
-    if (NVSDK_NGX_FAILED(r)) {
+    const LsNgxResult r = ngx_fg_extensions(ngx_start_of(wdata, paths), &n, &props);
+    if (ngx_failed(r)) {
         logf("vk: DLSS Frame Gen (NGX): NGX did not say which device extensions it needs (%#x)", (unsigned)r);
         ngx_log_failed("DLSS Frame Gen's requirements");
         return;
@@ -2631,23 +2611,17 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
     if (g.feature && (g.fw != w || g.fh != h || g.color_format != color_format || g.uir != uir)) fg_release(g);
     if (!g.feature) {
         if (g.create_failures >= 3) return g.refused++, skip(FG_SKIP_REFUSED);
-        NVSDK_NGX_DLSSG_Create_Params cp{};
-        cp.Width = w, cp.Height = h;
-        cp.NativeBackbufferFormat = color_format;   // (the window's picture, vk_framegen.cpp's frames)
-        cp.RenderWidth = g.rw, cp.RenderHeight = g.rh;
-        // (frame generation's own size keys, which NGX takes over the generic ones the helper sets: it warned about those)
-        NVSDK_NGX_Parameter_SetUI(g.params, NVSDK_NGX_DLSSG_Parameter_Width, w);
-        NVSDK_NGX_Parameter_SetUI(g.params, NVSDK_NGX_DLSSG_Parameter_Height, h);
-        NVSDK_NGX_Parameter_SetUI(g.params, NVSDK_NGX_DLSSG_Parameter_InternalWidth, g.rw);
-        NVSDK_NGX_Parameter_SetUI(g.params, NVSDK_NGX_DLSSG_Parameter_InternalHeight, g.rh);
-        NVSDK_NGX_Parameter_SetUI(g.params, NVSDK_NGX_DLSSG_Parameter_DynamicResolution, 0u);
+        LsDlssgCreate cp{};
+        cp.width = w, cp.height = h;
+        cp.format = color_format;   // (the window's picture, vk_framegen.cpp's frames)
+        cp.render_width = g.rw, cp.render_height = g.rh;
         // (#1075, RX_VK_DLSS_FG_UIR=1: its frames made from the HUD-less picture alone and the HUD laid back over them, from
-        // the HUD alone given with it each set (pUI). Asked at the creation only, as NGX has it: uir above)
-        NVSDK_NGX_Parameter_SetUI(g.params, NVSDK_NGX_DLSSG_Parameter_UserInterfaceRecompositionEnabled, uir ? 1u : 0u);
+        // the HUD alone given with it each set (ui). Asked at the creation only, as NGX has it: uir above)
+        cp.ui_recomposition = uir;
         ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (NGX records into cmd itself)
-        const NVSDK_NGX_Result r = NGX_VK_CREATE_DLSSG(cmd, 1, 1, &g.feature, g.params, &cp);
+        const LsNgxResult r = ngx_fg_create(cmd, g.params, cp, &g.feature);
         note_other_work();
-        if (NVSDK_NGX_FAILED(r) || !g.feature) {
+        if (ngx_failed(r) || !g.feature) {
             g.feature = nullptr;
             g.create_failures++;
             logf("vk: DLSS Frame Gen (NGX): the feature was not made for %ux%u (%#x)%s", w, h, (unsigned)r,
@@ -2668,67 +2642,56 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
              : g.uir_changes >= kFgUirChangesOff      ? "off for this run (the HUD alone came and went)"
                                                       : "off (no HUD alone with this set)");
     }
-    const VkImageSubresourceRange one{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    NVSDK_NGX_Resource_VK back = NVSDK_NGX_Create_ImageView_Resource_VK(color_view, color, one, color_format, w, h, false);
-    NVSDK_NGX_Resource_VK depth = NVSDK_NGX_Create_ImageView_Resource_VK(g.depth.view, g.depth.image, one, g.depth.format, g.rw,
-                                                                         g.rh, false);
-    NVSDK_NGX_Resource_VK mvecs = NVSDK_NGX_Create_ImageView_Resource_VK(g.motion.view, g.motion.image, one, g.motion.format,
-                                                                         g.rw, g.rh, false);
-    NVSDK_NGX_DLSSG_Opt_Eval_Params o{};
-    fg_put(o.cameraViewToClip, g.view_to_clip);
-    fg_put(o.clipToCameraView, g.clip_to_view);
+    const LsNgxResource back = ngx_image(color_view, color, color_format, w, h, false);
+    const LsNgxResource depth = ngx_image(g.depth.view, g.depth.image, g.depth.format, g.rw, g.rh, false);
+    const LsNgxResource mvecs = ngx_image(g.motion.view, g.motion.image, g.motion.format, g.rw, g.rh, false);
+    LsDlssgEvaluate ep{};
+    ep.back = &back, ep.depth = &depth, ep.motion = &mvecs;
+    fg_put(ep.view_to_clip, g.view_to_clip);
+    fg_put(ep.clip_to_view, g.clip_to_view);
     static const float id[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    fg_put(o.clipToLensClip, id);
-    fg_put(o.clipToPrevClip, g.to_prev);
-    fg_put(o.prevClipToClip, g.from_prev);
-    o.jitterOffset[0] = g.jitter[0], o.jitterOffset[1] = g.jitter[1];
+    fg_put(ep.clip_to_lens, id);
+    fg_put(ep.clip_to_prev, g.to_prev);
+    fg_put(ep.prev_to_clip, g.from_prev);
+    ep.jitter[0] = g.jitter[0], ep.jitter[1] = g.jitter[1];
     // (the motion as it is, render pixels: scale 1, as DLSS's own evaluation takes it. nvsdk_ngx_defs_dlssg.h says the scale
     // normalizes to [-1, 1], which is Streamline's convention: with 1 / render size here DLSS-G sees no motion and every made
     // frame is a cross-fade of the two game frames; with scale 1 they are moved pictures between them. RX_VK_DLSS_FG_MV_SCALE=<x> multiplies it, for checks)
     static const float mv_scale = getenv("RX_VK_DLSS_FG_MV_SCALE") ? (float)atof(getenv("RX_VK_DLSS_FG_MV_SCALE")) : 1.0f;
-    o.mvecScale[0] = o.mvecScale[1] = mv_scale;
-    o.cameraPinholeOffset[0] = o.cameraPinholeOffset[1] = 0.0f;
-    std::memcpy(o.cameraPos, g.pos, sizeof g.pos), std::memcpy(o.cameraUp, g.up, sizeof g.up);
-    std::memcpy(o.cameraRight, g.right, sizeof g.right), std::memcpy(o.cameraFwd, g.fwd, sizeof g.fwd);
-    o.cameraNear = g.near_z, o.cameraFar = g.far_z, o.cameraFOV = g.fov, o.cameraAspectRatio = g.aspect;
-    o.colorBuffersHDR = color_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32;
-    o.depthInverted = g.depth_reversed;   // (the chain's depth: [0, 1], reversed for FSR 3.1 on the chain: depth_reversed)
-    o.cameraMotionIncluded = true;      // (its motion is the whole of it: camera and actors)
+    ep.motion_scale[0] = ep.motion_scale[1] = mv_scale;
+    std::memcpy(ep.position, g.pos, sizeof g.pos), std::memcpy(ep.up, g.up, sizeof g.up);
+    std::memcpy(ep.right, g.right, sizeof g.right), std::memcpy(ep.forward, g.fwd, sizeof g.fwd);
+    ep.near_z = g.near_z, ep.far_z = g.far_z, ep.fov = g.fov, ep.aspect = g.aspect;
+    ep.hdr = color_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+    ep.depth_reversed = g.depth_reversed;   // (the chain's depth: [0, 1], reversed for FSR 3.1 on the chain: depth_reversed)
     // (a new history after a present NGX did not make, a cut the chain saw, or a new feature)
-    o.reset = g.inputs_reset || !g.last_sequence || sequence != g.last_sequence + 1;
-    g.resets += o.reset;
+    ep.reset = g.inputs_reset || !g.last_sequence || sequence != g.last_sequence + 1;
+    g.resets += ep.reset;
     {   // (the camera's clip to the frame before's: identity when it did not move, or when the chain had no frame before)
         bool id_to_prev = true;
         for (int i = 0; i < 16; i++) id_to_prev &= std::fabs(g.to_prev[i] - ((i % 5) == 0 ? 1.0f : 0.0f)) < 1e-6f;
         g.still += id_to_prev;
     }
-    o.automodeOverrideReset = false;
-    o.notRenderingGameFrames = false;
-    o.orthoProjection = false;
     // (no value stands for "no motion here": RX_VK_DLSS_FG_INVALID=0 makes zero motion that, as Streamline has it)
     static const bool zero_invalid = env_switch("RX_VK_DLSS_FG_INVALID") == 0;
-    o.motionVectorsInvalidValue = zero_invalid ? 0.0f : FLT_MAX;
-    o.motionVectorsDilated = false;
-    o.menuDetectionEnabled = false;
-    o.multiFrameCount = (unsigned)count;
-    NVSDK_NGX_VK_DLSSG_Eval_Params ep{};
-    ep.pBackbuffer = &back, ep.pDepth = &depth, ep.pMVecs = &mvecs;
+    ep.motion_invalid = zero_invalid ? 0.0f : FLT_MAX;
+    ep.count = (uint32_t)count;
     // (#1075) The game draws its HUD into the same picture as the scene: given that picture alone, DLSS-G can move the
     // hearts, the minimap and its arrow and the button prompts with the scene in the frames it makes. The picture from
     // before the HUD, the back buffer itself wherever no HUD is (NGX's HUDLess), lets it tell the HUD from the scene;
     // with UI recomposition asked at creation (dlss_fg_uir), the HUD alone too, which it lays back over each made frame
-    NVSDK_NGX_Resource_VK hudless{}, ui{};
+    LsNgxResource hudless{}, ui{};
     if (hud && hud->hudless) {
-        hudless = NVSDK_NGX_Create_ImageView_Resource_VK(hud->hudless_view, hud->hudless, one, color_format, w, h, false);
-        ep.pHudless = &hudless;
+        hudless = ngx_image(hud->hudless_view, hud->hudless, color_format, w, h, false);
+        ep.hudless = &hudless;
         if (g.uir && hud->ui) {
-            ui = NVSDK_NGX_Create_ImageView_Resource_VK(hud->ui_view, hud->ui, one, VK_FORMAT_R8G8B8A8_UNORM, w, h, false);
-            ep.pUI = &ui;
+            ui = ngx_image(hud->ui_view, hud->ui, VK_FORMAT_R8G8B8A8_UNORM, w, h, false);
+            ep.ui = &ui;
         }
     }
-    NVSDK_NGX_Parameter_SetULL(g.params, NVSDK_NGX_DLSSG_Parameter_BackbufferFrameID, sequence);
+    ep.frame_id = sequence;
     // (NGX's hint that this set should not be shown: a byte it writes, read back a few sets later for the count)
-    NVSDK_NGX_Resource_VK no_interp{};
+    LsNgxResource no_interp{};
     if (!g.hint[0].buffer)
         for (auto& b : g.hint)
             if (!create_buffer_cached(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, b.buffer, b.alloc,
@@ -2743,19 +2706,18 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
         }
         vkCmdFillBuffer(cmd, hint.buffer, 0, 16, 0);
         hint.pending = true;
-        no_interp = NVSDK_NGX_Create_Buffer_Resource_VK(hint.buffer, 16, true);
-        ep.pOutputDisableInterpolation = &no_interp;
+        no_interp = ngx_buffer(hint.buffer, 16, true);
+        ep.do_not_show = &no_interp;
     }
     fg_barrier(cmd);
     for (int k = 1; k <= count; k++) {
-        NVSDK_NGX_Resource_VK made = NVSDK_NGX_Create_ImageView_Resource_VK(out_views[k - 1], out[k - 1], one,
-                                                                            color_format, w, h, true);
-        ep.pOutputInterpFrame = &made;
-        o.multiFrameIndex = (unsigned)k;
+        const LsNgxResource made = ngx_image(out_views[k - 1], out[k - 1], color_format, w, h, true);
+        ep.output = &made;
+        ep.index = (uint32_t)k;
         ::lsvk::rec::boundary(::lsvk::rec::B_DIRECT);   // (NGX records into cmd itself)
-        const NVSDK_NGX_Result r = NGX_VK_EVALUATE_DLSSG(cmd, g.feature, g.params, &ep, &o);
+        const LsNgxResult r = ngx_fg_evaluate(cmd, g.feature, g.params, ep);
         note_other_work();
-        if (NVSDK_NGX_FAILED(r)) {
+        if (ngx_failed(r)) {
             static int told = 0;
             if (told++ < 8) logf("vk: DLSS Frame Gen (NGX): frame %d of %d was refused (%#x)", k, count, (unsigned)r);
             g.last_sequence = 0;
@@ -2775,8 +2737,8 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
     g.last_sequence = sequence;
     g.made++;
     g.sets_made++;
-    if (ep.pHudless) g.hudless++;   // (#1075: counted with the sets DLSS-G made, as the 600-present line says)
-    if (ep.pUI) g.ui++;
+    if (ep.hudless) g.hudless++;   // (#1075: counted with the sets DLSS-G made, as the 600-present line says)
+    if (ep.ui) g.ui++;
     skip(FG_SKIP_NONE);
     return count;
 }
@@ -2784,7 +2746,7 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
 void dlss_fg_idle() {
     Fg& g = fgs();
     if (!g.held.load(std::memory_order_relaxed)) return;
-    NVSDK_NGX_Handle* feature = nullptr;
+    LsNgxFeature* feature = nullptr;
     std::shared_ptr<std::atomic<bool>> retired;
     {
         std::lock_guard lk(g.mu);
@@ -2801,7 +2763,7 @@ void dlss_fg_idle() {
     // device idle here on the present's path: 39-69 ms at each Off or Auto's 0 (vk_framegen.h). Outside g.mu: the chain's
     // lock, which temporal_later_unheld takes, is taken before g.mu where both are held (temporal_idle, dlss_fg_let_go))
     temporal_later_unheld([feature, retired] {
-        NVSDK_NGX_VULKAN_ReleaseFeature(feature);
+        ngx_release(feature);
         retired->store(true, std::memory_order_release);
     });
     logf("vk: DLSS Frame Gen (NGX): frame generation Off or Auto: its feature let go");
@@ -2814,8 +2776,8 @@ void dlss_fg_let_go() {
     if (!g.feature && !g.params) return;
     auto retired = g.retiring = std::make_shared<std::atomic<bool>>(false);
     temporal_later([feature = g.feature, params = g.params, retired] {
-        if (feature) NVSDK_NGX_VULKAN_ReleaseFeature(feature);
-        if (params) NVSDK_NGX_VULKAN_DestroyParameters(params);
+        if (feature) ngx_release(feature);
+        if (params) ngx_free_params(params);
         retired->store(true, std::memory_order_release);
     });
     g.feature = nullptr, g.params = nullptr;
@@ -2838,7 +2800,7 @@ void dlss_fg_close() {
         std::unique_lock lock(g.mu, std::try_to_lock);
         if (!lock.owns_lock()) return Seen::busy;
         if (!g.feature && g.params) {   // (no frame uses them: a set's command buffer reads them only as it is recorded)
-            NVSDK_NGX_VULKAN_DestroyParameters(g.params);
+            ngx_free_params(g.params);
             g.params = nullptr;
         }
         std::erase_if(g.idle_retiring, [](const auto& r) { return r->load(std::memory_order_acquire); });
@@ -2869,7 +2831,8 @@ void dlss_fg_close() {
               stalled ? "no frame presented for 0.5 s" : "its frames not done on the GPU within 2 s");
 }
 
-#else  // (no NGX SDK in this build: DLSS is not there)
+#else  // (macOS: NGX does not run there)
+const LsNgxApi* ngx_api() { return nullptr; }
 namespace {
 void nr_files_begin() {}
 } // namespace

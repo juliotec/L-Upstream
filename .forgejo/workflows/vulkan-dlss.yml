@@ -1,5 +1,5 @@
 # NVIDIA DLSS is a local build's option: NVIDIA's SDK is never part of Longshot or its downloads. This only checks that
-# longshot_vk.dll still compiles and links with it, through llvm-mingw as players build it. It runs by hand only (Actions >
+# longshot_vk.dll and its DLSS plugin, longshot_dlss.dll, still compile and link, through llvm-mingw as players build them. It runs by hand only (Actions >
 # Run workflow), when the DLSS or FSR 4 code changes. scripts/fetch.py
 # dlss fetches the SDK at its pinned release, SHA-256 checked, without DLSS's runtime: NVIDIA's license is accepted for that run
 # alone (--accept-nvidia-license), and nothing of it is uploaded or cached.
@@ -91,9 +91,11 @@ jobs:
       # Streamline's, sl.interposer.dll and the plugins, at run time from beside longshot-game.exe, its signature checked first)
       - name: Imports
         run: |
-          dll="$RUNNER_TEMP/vk-work/build/longshot_vk.dll"
-          "$LONGSHOT_MINGW/bin/llvm-objdump" -p "$dll" | sed -n 's/^ *DLL Name: //p' | tr -d '\r' | sort -u | tee "$RUNNER_TEMP/imports.txt"
+          for dll in longshot_vk.dll longshot_dlss.dll; do
+            "$LONGSHOT_MINGW/bin/llvm-objdump" -p "$RUNNER_TEMP/vk-work/build/$dll" > "$RUNNER_TEMP/dump.txt"
+            sed -n 's/^ *DLL Name: //p' "$RUNNER_TEMP/dump.txt"
+          done | tr -d '\r' | sort -u | tee "$RUNNER_TEMP/imports.txt"
           if grep -viE '^(kernel32|user32|gdi32|advapi32)\.dll$|^api-ms-win-crt-[a-z0-9-]+\.dll$' "$RUNNER_TEMP/imports.txt"; then
-            echo "::error::longshot_vk.dll with NVIDIA DLSS imports a DLL that is not Windows' own (above)"
+            echo "::error::longshot_vk.dll or longshot_dlss.dll imports a DLL that is not Windows' own (above)"
             exit 1
           fi

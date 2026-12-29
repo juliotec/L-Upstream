@@ -63,11 +63,11 @@ one driver's own path (AMD's Windows driver, NVIDIA's) instead needs one run, on
 
 # Each upscaler, on what runs it (docs/dev/reference/upscalers.md, "The engines").
 [[testing]]
-paths = ["gpu/vk/*dlss*", "gpu/vk/*ngx*", "gpu/vk/shaders/dlss_*"]   # (vk_ngx_msvc_rt.cpp: NGX's runtime shim for
+paths = ["gpu/vk/*dlss*", "gpu/vk/*ngx*", "gpu/vk/shaders/dlss_*"]   # (dlss_plugin/ngx_msvc_rt.cpp: NGX's shim for
                                                                       # MinGW, built with NGX on Windows)
 exclude = ["gpu/vk/tests/*", "*.md"]
 needs = """a run with DLSS (or its frame generation, for vk_dlssg*) on an NVIDIA RTX GPU: a build with NVIDIA's NGX SDK \
-(LONGSHOT_NGX) and NGX's runtime; frame generation through Streamline on Windows also needs its runtime beside the game"""
+(--upscaler dlss) and NGX's runtime; frame generation through Streamline on Windows also needs its runtime beside the game"""
 
 [[testing]]
 paths = ["gpu/vk/*fsr3*", "gpu/vk/shaders/fsr3_*"]

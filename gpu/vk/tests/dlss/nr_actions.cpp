@@ -20,6 +20,8 @@ std::atomic<dlss_nr::Issue> issue{dlss_nr::Issue::missing_runtime};
 auto dlss_nr_issue() { return issue.load(); }
 void nr_issue_set(dlss_nr::Issue v) { issue=v; }
 int probes=0;
+bool plugin=true;   // (the DLSS plugin beside the game)
+bool dlss_built() { return plugin; }
 bool refreshed=false;
 dlss_nr::Issue available=dlss_nr::Issue::none;
 auto nr_check_locked(bool refresh) { ++probes; refreshed=refresh; return available; }
@@ -37,6 +39,14 @@ void free_dead(bool) { CHECK((false)); }
 void dlss_fg_let_go() { CHECK((false)); }
 #include "cut/temporal_idle_start.inc"
 }
+}
+
+TEST_CASE("without the DLSS plugin DLSS 5 is not built, and nothing is probed") {
+    plugin=false;
+    CHECK(dlss_nr_check(true)==dlss_nr::Issue::not_built);
+    CHECK(issue.load()==dlss_nr::Issue::not_built);
+    CHECK((probes==0 && !nr_refresh.load()));
+    plugin=true, issue=dlss_nr::Issue::missing_runtime;
 }
 
 TEST_CASE("DLSS 5's checks never wait on the renderer's lock; Retry serviced by the idle hook") {

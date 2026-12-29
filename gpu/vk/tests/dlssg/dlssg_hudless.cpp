@@ -32,6 +32,7 @@ constexpr int kMaxMult = 8;
 struct { int framegen = 2, framegen_by = 0, hdr = 0; } opts;   // (framegen_by 0: DLSS FG; the paper white: hdr_paper_white)
 struct { bool hdr = false; std::mutex present_mu; VkDevice device = VK_NULL_HANDLE; } dev;
 void logf(const char*, ...) {}
+bool dlss_built() { return true; }   // (the DLSS plugin is there)
 int env_switch(const char* name) {   // (vk_dlss.cpp's: -1 unset)
     const char* e = std::getenv(name);
     return e && *e ? std::atoi(e) : -1;
@@ -42,12 +43,12 @@ template <class T> T handle() { return (T)(uintptr_t)(next_handle += 0x10); }
 ;
 #include "cut/hl_dlss_fg_hud.inc"
 ;
-using NVSDK_NGX_Result = int;
-constexpr NVSDK_NGX_Result NGX_OK = 1;
-#define NVSDK_NGX_FAILED(r) ((r) != NGX_OK)
-struct NVSDK_NGX_Parameter { std::map<std::string, unsigned long long> ui; };
-struct NVSDK_NGX_Handle { int id; };
-struct NVSDK_NGX_Resource_VK {
+// (NGX, behind the plugin's calls: dlss_ngx.h's names over spies, the resources and parameters the plugin's own types)
+#include "dlss_plugin.h"
+bool ngx_failed(LsNgxResult r) { return r != LS_NGX_OK; }
+struct LsNgxParams {};
+struct LsNgxFeature { int id; };
+struct Resource {   // (what a spied LsNgxResource names)
     VkImageView view = VK_NULL_HANDLE;
     VkImage image = VK_NULL_HANDLE;
     VkFormat format = VK_FORMAT_UNDEFINED;
@@ -55,72 +56,40 @@ struct NVSDK_NGX_Resource_VK {
     bool rw = false;
     VkBuffer buffer = VK_NULL_HANDLE;
 };
-NVSDK_NGX_Resource_VK NVSDK_NGX_Create_ImageView_Resource_VK(VkImageView view, VkImage image, VkImageSubresourceRange,
-                                                             VkFormat format, unsigned w, unsigned h, bool rw) {
-    NVSDK_NGX_Resource_VK r;
-    r.view = view, r.image = image, r.format = format, r.w = w, r.h = h, r.rw = rw;
-    return r;
+static_assert(sizeof(Resource) <= sizeof(LsNgxResource));
+LsNgxResource held(const Resource& r) {
+    LsNgxResource out{};
+    std::memcpy(&out, &r, sizeof r);
+    return out;
 }
-NVSDK_NGX_Resource_VK NVSDK_NGX_Create_Buffer_Resource_VK(VkBuffer buffer, unsigned, bool rw) {
-    NVSDK_NGX_Resource_VK r;
-    r.buffer = buffer, r.rw = rw;
-    return r;
+Resource named(const LsNgxResource* r) {
+    Resource out;
+    if (r) std::memcpy(&out, r, sizeof out);
+    return out;
 }
-struct NVSDK_NGX_DLSSG_Create_Params {
-    unsigned int Width, Height, NativeBackbufferFormat, RenderWidth, RenderHeight;
-    bool DynamicResolutionScaling;
-};
-struct NVSDK_NGX_DLSSG_Opt_Eval_Params {
-    unsigned int multiFrameCount = 1, multiFrameIndex = 1;
-    float cameraViewToClip[4][4], clipToCameraView[4][4], clipToLensClip[4][4], clipToPrevClip[4][4], prevClipToClip[4][4];
-    float jitterOffset[2], mvecScale[2], cameraPinholeOffset[2], cameraPos[3], cameraUp[3], cameraRight[3], cameraFwd[3];
-    float cameraNear, cameraFar, cameraFOV, cameraAspectRatio, motionVectorsInvalidValue;
-    bool depthInverted, cameraMotionIncluded, reset, automodeOverrideReset, notRenderingGameFrames, orthoProjection,
-        motionVectorsDilated, menuDetectionEnabled, colorBuffersHDR;
-};
-struct NVSDK_NGX_VK_DLSSG_Eval_Params {
-    NVSDK_NGX_Resource_VK* pBackbuffer;
-    NVSDK_NGX_Resource_VK* pDepth;
-    NVSDK_NGX_Resource_VK* pMVecs;
-    NVSDK_NGX_Resource_VK* pHudless;
-    NVSDK_NGX_Resource_VK* pUI;
-    NVSDK_NGX_Resource_VK* pUIAlpha;
-    NVSDK_NGX_Resource_VK* pBidirectionalDistortionField;
-    NVSDK_NGX_Resource_VK* pOutputInterpFrame;
-    NVSDK_NGX_Resource_VK* pOutputRealFrame;
-    NVSDK_NGX_Resource_VK* pOutputDisableInterpolation;
-};
-#define NVSDK_NGX_DLSSG_Parameter_Width "DLSSG.Width"
-#define NVSDK_NGX_DLSSG_Parameter_Height "DLSSG.Height"
-#define NVSDK_NGX_DLSSG_Parameter_InternalWidth "DLSSG.InternalWidth"
-#define NVSDK_NGX_DLSSG_Parameter_InternalHeight "DLSSG.InternalHeight"
-#define NVSDK_NGX_DLSSG_Parameter_DynamicResolution "DLSSG.DynamicResolution"
-#define NVSDK_NGX_DLSSG_Parameter_BackbufferFrameID "DLSSG.BackbufferFrameID"
-#define NVSDK_NGX_DLSSG_Parameter_UserInterfaceRecompositionEnabled "DLSSG.UserInterfaceRecompositionEnabled"
-void NVSDK_NGX_Parameter_SetUI(NVSDK_NGX_Parameter* p, const char* name, unsigned v) { p->ui[name] = v; }
-void NVSDK_NGX_Parameter_SetULL(NVSDK_NGX_Parameter* p, const char* name, unsigned long long v) { p->ui[name] = v; }
-// (what NGX was asked: each feature made, with the parameters it was made with; each frame evaluated, with its inputs)
-struct Made { unsigned w, h, format; std::map<std::string, unsigned long long> params; };
+LsNgxResource ngx_image(VkImageView view, VkImage image, VkFormat format, uint32_t w, uint32_t h, bool write) {
+    return held({view, image, format, w, h, write, VK_NULL_HANDLE});
+}
+LsNgxResource ngx_buffer(VkBuffer buffer, uint32_t, bool write) {
+    Resource r;
+    r.buffer = buffer, r.rw = write;
+    return held(r);
+}
+// (what NGX was asked: each feature made, with what it was made with; each frame evaluated, with its inputs)
+struct Made { unsigned w, h, format; bool uir; };
 std::vector<Made> made_features;
-struct Eval { NVSDK_NGX_Resource_VK back, hudless, ui, ui_alpha; bool has_hudless, has_ui, has_ui_alpha; uint64_t sequence; };
+struct Eval { Resource back, hudless, ui; bool has_hudless, has_ui; uint64_t sequence; };
 std::vector<Eval> evals;
-NVSDK_NGX_Handle feature_store{1};
-NVSDK_NGX_Result NGX_VK_CREATE_DLSSG(VkCommandBuffer, unsigned, unsigned, NVSDK_NGX_Handle** out, NVSDK_NGX_Parameter* p,
-                                     NVSDK_NGX_DLSSG_Create_Params* cp) {
-    made_features.push_back({cp->Width, cp->Height, cp->NativeBackbufferFormat, p->ui});
+LsNgxFeature feature_store{1};
+LsNgxResult ngx_fg_create(VkCommandBuffer, LsNgxParams*, const LsDlssgCreate& cp, LsNgxFeature** out) {
+    made_features.push_back({cp.width, cp.height, (unsigned)cp.format, cp.ui_recomposition != 0});
     *out = &feature_store;
-    return NGX_OK;
+    return LS_NGX_OK;
 }
-NVSDK_NGX_Result NGX_VK_EVALUATE_DLSSG(VkCommandBuffer, NVSDK_NGX_Handle*, NVSDK_NGX_Parameter* p,
-                                       NVSDK_NGX_VK_DLSSG_Eval_Params* ep, NVSDK_NGX_DLSSG_Opt_Eval_Params*) {
-    FX_CHECK(ep->pBackbuffer && ep->pOutputInterpFrame);
-    Eval e{*ep->pBackbuffer, {}, {}, {}, ep->pHudless != nullptr, ep->pUI != nullptr, ep->pUIAlpha != nullptr,
-           p->ui[NVSDK_NGX_DLSSG_Parameter_BackbufferFrameID]};
-    if (ep->pHudless) e.hudless = *ep->pHudless;
-    if (ep->pUI) e.ui = *ep->pUI;
-    if (ep->pUIAlpha) e.ui_alpha = *ep->pUIAlpha;
-    evals.push_back(e);
-    return NGX_OK;
+LsNgxResult ngx_fg_evaluate(VkCommandBuffer, LsNgxFeature*, LsNgxParams*, const LsDlssgEvaluate& ep) {
+    FX_CHECK(ep.back && ep.output);
+    evals.push_back({named(ep.back), named(ep.hudless), named(ep.ui), ep.hudless != nullptr, ep.ui != nullptr, ep.frame_id});
+    return LS_NGX_OK;
 }
 namespace lsvk::rec { enum Boundary { B_DIRECT }; inline void boundary(Boundary) {} }
 inline void note_other_work() {}
@@ -144,7 +113,7 @@ void vkCmdFillBuffer(VkCommandBuffer, VkBuffer, VkDeviceSize, VkDeviceSize, uint
 std::atomic<int> fg_skip{0};
 std::atomic<unsigned> fg_skip_most{0};
 #include "cut/hl_dlss_state.inc"
-NVSDK_NGX_Parameter params_store;
+LsNgxParams params_store;
 bool fg_start(Fg& g) {
     g.tried = g.ok = true, g.most = 3, g.params = &params_store;
     g.most_known.store(3), g.answered.store(true);
@@ -380,10 +349,7 @@ template <class H> size_t ui_passes(H& h) {
         return (size_t)std::count_if(passes.begin(), passes.end(), [&](const Pass& p) { return p.pipe == &h.ui_pipe; });
     else return 0;
 }
-bool uir_of(const Made& f) {
-    const auto it = f.params.find(NVSDK_NGX_DLSSG_Parameter_UserInterfaceRecompositionEnabled);
-    return it != f.params.end() && it->second != 0;
-}
+bool uir_of(const Made& f) { return f.uir; }
 // (its pass's pipeline refused by the driver: hudless_pq makes none from then on; on false, made again)
 template <class H> void refuse_pq(H& h, bool on = true) {
     if constexpr (requires { h.pq_failed; }) h.pq_failed = on;
@@ -436,8 +402,7 @@ static int run_case(const char* name) {
     const Pass* mask = last_mask();
     FX_CHECK(made_features.size() == 1 && made_features[0].w == 2560 && made_features[0].h == 1440);
     FX_CHECK(made_features[0].format == VK_FORMAT_R8G8B8A8_UNORM);
-    const auto uir = made_features[0].params.find(NVSDK_NGX_DLSSG_Parameter_UserInterfaceRecompositionEnabled);
-    const bool uir_asked = uir != made_features[0].params.end() && uir->second != 0;
+    const bool uir_asked = uir_of(made_features[0]);
     const Eval& e = evals.back();
     FX_CHECK(e.back.image != VK_NULL_HANDLE && e.back.format == VK_FORMAT_R8G8B8A8_UNORM && e.back.w == 2560);
     if (mode == "off") {
@@ -456,7 +421,7 @@ static int run_case(const char* name) {
                "DLSS-G's HUD-less picture is not the back buffer's size and format (NGX's HUDLess)");
         if (mode == "uir") {
             EXPECT(uir_asked, "RX_VK_DLSS_FG_UIR=1: NGX's UI recomposition is not asked at the feature's creation");
-            EXPECT(e.has_ui && !e.has_ui_alpha, "RX_VK_DLSS_FG_UIR=1: DLSS-G is given no UI (the HUD alone, pUI)");
+            EXPECT(e.has_ui, "RX_VK_DLSS_FG_UIR=1: DLSS-G is given no UI (the HUD alone, pUI)");
             const Pass* ui = last_ui(hud);
             FX_CHECK(ui && ui->views.size() == 5);
             EXPECT(e.ui.view == ui->views[4] && e.ui.w == 2560 && e.ui.h == 1440 &&
@@ -492,7 +457,7 @@ static int run_case(const char* name) {
                    "RX_VK_DLSS_FG_UIR=1: the HUD alone coming and going makes a feature again and again");
             reset_uir_changes(g);   // (the cap reached on purpose: the cases below with UI recomposition back)
         } else {
-            EXPECT(!uir_asked && !e.has_ui && !e.has_ui_alpha,
+            EXPECT(!uir_asked && !e.has_ui,
                    "UI recomposition asked, or a UI given, without RX_VK_DLSS_FG_UIR=1");
         }
     }
@@ -561,8 +526,7 @@ static int run_case(const char* name) {
             EXPECT(!p.has_ui, "Native HDR gives DLSS-G the HUD alone (its UI recomposition is SDR's and Expanded HDR's)");
             {   // (the feature made again for the RGB10A2 back buffer: no UI recomposition asked, no HUD alone comes)
                 const Made& f = made_features.back();
-                const auto it = f.params.find(NVSDK_NGX_DLSSG_Parameter_UserInterfaceRecompositionEnabled);
-                EXPECT(f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 && it != f.params.end() && it->second == 0,
+                EXPECT(f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 && !f.uir,
                        "Native HDR: NGX's UI recomposition is asked at the feature's creation, but no HUD alone is "
                        "given there (NGX wants one with each HUD-less picture)");
             }

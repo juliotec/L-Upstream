@@ -4,9 +4,9 @@
 // waited for. The real code (cut) against a fake renderer whose GPU finishes two submissions later.
 #include "check.h"
 #include "std_all.h"
-struct NVSDK_NGX_Handle { bool released = false; };
-struct NVSDK_NGX_Parameter { int x = 0; };
-struct Recording { std::vector<NVSDK_NGX_Handle*> uses; uint64_t signal = 0; };
+struct LsNgxFeature { bool released = false; };
+struct LsNgxParams { int x = 0; };
+struct Recording { std::vector<LsNgxFeature*> uses; uint64_t signal = 0; };
 using VkCommandBuffer = Recording*;
 std::deque<Recording> sent;         // (submitted, not done yet)
 Recording cur;                      // (frame generation's own recording, not submitted yet)
@@ -15,7 +15,7 @@ uint64_t frame_no = 0, signaled = 0, completed = 0;
 int ran_on_released = 0;
 void gpu_run(size_t behind) {
     while (!gpu_stuck && sent.size() > behind) {
-        for (NVSDK_NGX_Handle* f : sent.front().uses) ran_on_released += f->released;
+        for (LsNgxFeature* f : sent.front().uses) ran_on_released += f->released;
         if (sent.front().signal) completed = sent.front().signal;
         sent.pop_front();
     }
@@ -63,7 +63,7 @@ void device_wait_idle_locked() { gpu_run(0); }   // (what was submitted, done: n
 int made = 0, released = 0, params_freed = 0, evaluated_after_close = 0, sleeps = 0, freed_in_use = 0;
 std::string last_log;
 void logf(const char* fmt, ...) { char b[512]; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a); last_log = b; }
-void NVSDK_NGX_VULKAN_ReleaseFeature(NVSDK_NGX_Handle* f) {
+void ngx_release(LsNgxFeature* f) {
     ++released;
     f->released = true;
     const auto in_use = [f](const Recording& r) { for (auto* u : r.uses) if (u == f) return true; return false; };
@@ -71,7 +71,7 @@ void NVSDK_NGX_VULKAN_ReleaseFeature(NVSDK_NGX_Handle* f) {
     for (const Recording& r : sent) used |= in_use(r);
     freed_in_use += used;
 }
-void NVSDK_NGX_VULKAN_DestroyParameters(NVSDK_NGX_Parameter* p) { ++params_freed; delete p; }
+void ngx_free_params(LsNgxParams* p) { ++params_freed; delete p; }
 #include "cut/fg_image.inc"
 ;
 #include "cut/fg_hint.inc"
@@ -81,9 +81,9 @@ void NVSDK_NGX_VULKAN_DestroyParameters(NVSDK_NGX_Parameter* p) { ++params_freed
 ;
 #include "cut/fg_fgs.inc"
 void fg_make(Fg& g) {
-    g.feature = new NVSDK_NGX_Handle;   // (kept to the end of the test, so a late use is seen, not a crash)
+    g.feature = new LsNgxFeature;   // (kept to the end of the test, so a late use is seen, not a crash)
     g.held = true;
-    if (!g.params) g.params = new NVSDK_NGX_Parameter;
+    if (!g.params) g.params = new LsNgxParams;
 }
 #include "cut/fg_release.inc"
 #include "cut/fg_frames.inc"

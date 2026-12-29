@@ -191,7 +191,7 @@ Each takes another folder as its last argument. A player's build needs none of t
 --accept-licenses ...` downloads the same pinned files itself ([the upscalers' runtimes](reference/build.md#the-upscalers-runtimes)).
 `dev.py`'s builds take DLSS when they find an NGX SDK, and FSR 4 with `--fsr`.
 
-Never share a game folder built with the DLSS SDK or with Streamline's. On Windows, never put NGX's core (`_nvngx.dll`)
+Never share a game folder built with the DLSS SDK or with Streamline's, nor its `longshot_dlss` library, which holds NVIDIA's. On Windows, never put NGX's core (`_nvngx.dll`)
 beside the game.
 A change to the pinned DLSS release updates `scripts/fetch.py` (`DLSS_COMMIT` and its table), `tests/py/test_ngx_sdk.py`
 and the release named in the Longshot Launcher's license text (`src/game/licenses.rs` and

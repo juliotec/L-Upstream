@@ -36,7 +36,7 @@ class FrameGen(unittest.TestCase):
         frames = function(src, "int dlss_fg_frames(")
         started = frames.index("if (!fg_start(g) || count < 1) return skip(dlss_why() != DLSS_OK ? FG_SKIP_DEVICE : FG_SKIP_START);")
         given_up = frames.find("if (g.refusals >= kFgRefusalsOff) {")
-        self.assertTrue(started < given_up < frames.index("NGX_VK_CREATE_DLSSG("))
+        self.assertTrue(started < given_up < frames.index("ngx_fg_create("))
         self.assertIn("if (g.feature) fg_release(g);", frames[given_up:frames.index("}", given_up)])
         self.assertIn("return g.refused++, skip(FG_SKIP_REFUSED);", frames[given_up:given_up + 300])
         refused = frames.index("was refused (%#x)")

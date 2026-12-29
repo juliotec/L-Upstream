@@ -9,24 +9,23 @@ namespace lsvk {
 namespace dlss_nr { enum class Model { none, nvidia, fp16 }; enum class Issue { none }; }
 namespace rec { enum { B_DIRECT }; inline void boundary(int) {} }
 using VkCommandBuffer = void*;
-struct NVSDK_NGX_Parameter { int id; };
-struct NVSDK_NGX_Handle { int id; };
-enum NVSDK_NGX_Result : unsigned { NVSDK_NGX_Result_Success = 0x1, NVSDK_NGX_Result_Fail = 0xBAD00000 };
-enum NVSDK_NGX_Feature { NVSDK_NGX_Feature_Reserved18 = 18 };
+struct LsNgxParams { int id; };
+struct LsNgxFeature { int id; };
+enum LsNgxResult : unsigned { LS_NGX_OK = 0x1, LS_NGX_FAIL = 0xBAD00000 };
 std::string ngx;   // (what of NGX's was called, in order)
-NVSDK_NGX_Parameter block_ngx{1}, block_alloc{2};
-NVSDK_NGX_Handle handle_ngx{3};
-NVSDK_NGX_Result NVSDK_NGX_VULKAN_GetCapabilityParameters(NVSDK_NGX_Parameter** p) { ngx += "caps "; *p = &block_ngx; return NVSDK_NGX_Result_Success; }
-NVSDK_NGX_Result NVSDK_NGX_VULKAN_AllocateParameters(NVSDK_NGX_Parameter** p) { ngx += "alloc "; *p = &block_alloc; return NVSDK_NGX_Result_Success; }
-void NVSDK_NGX_Parameter_SetUI(NVSDK_NGX_Parameter*, const char* k, unsigned v) { ngx += "UI:" + std::string(k) + "=" + std::to_string(v) + " "; }
-void NVSDK_NGX_Parameter_SetI(NVSDK_NGX_Parameter*, const char* k, int v) { ngx += "I:" + std::string(k) + "=" + std::to_string(v) + " "; }
-NVSDK_NGX_Result NVSDK_NGX_VULKAN_CreateFeature(VkCommandBuffer, NVSDK_NGX_Feature f, NVSDK_NGX_Parameter*, NVSDK_NGX_Handle** h) {
-    ngx += "create" + std::to_string((int)f) + " "; *h = &handle_ngx; return NVSDK_NGX_Result_Success;
+LsNgxParams block_ngx{1}, block_alloc{2};
+LsNgxFeature handle_ngx{3};
+LsNgxResult ngx_capabilities(LsNgxParams** p) { ngx += "caps "; *p = &block_ngx; return LS_NGX_OK; }
+LsNgxResult ngx_new_params(LsNgxParams** p) { ngx += "alloc "; *p = &block_alloc; return LS_NGX_OK; }
+void ngx_set_uint(LsNgxParams*, const char* k, unsigned v) { ngx += "UI:" + std::string(k) + "=" + std::to_string(v) + " "; }
+void ngx_set_int(LsNgxParams*, const char* k, int v) { ngx += "I:" + std::string(k) + "=" + std::to_string(v) + " "; }
+LsNgxResult ngx_create(VkCommandBuffer, unsigned f, LsNgxParams*, LsNgxFeature** h) {
+    ngx += "create" + std::to_string(f) + " "; *h = &handle_ngx; return LS_NGX_OK;
 }
-NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer, const NVSDK_NGX_Handle*, const NVSDK_NGX_Parameter*, void*) {
-    ngx += "evaluate "; return NVSDK_NGX_Result_Success;
+LsNgxResult ngx_evaluate(VkCommandBuffer, const LsNgxFeature*, const LsNgxParams*) {
+    ngx += "evaluate "; return LS_NGX_OK;
 }
-NVSDK_NGX_Result NVSDK_NGX_VULKAN_ReleaseFeature(NVSDK_NGX_Handle*) { ngx += "release "; return NVSDK_NGX_Result_Success; }
+LsNgxResult ngx_release(LsNgxFeature*) { ngx += "release "; return LS_NGX_OK; }
 struct State { dlss_nr::Model nr_model = dlss_nr::Model::none; };
 State& st() { static State s; return s; }
 // (the model's exports: what reached them, and from where)
@@ -51,12 +50,12 @@ TEST_CASE("DLSS 5's back ends: NGX's calls for NVIDIA's file, the model's throug
     // NVIDIA's file: NGX's own calls, as before
     st().nr_model = dlss_nr::Model::nvidia;
     CHECK((!nr_direct()));
-    NVSDK_NGX_Parameter* p = nullptr;
-    NVSDK_NGX_Handle* h = nullptr;
-    CHECK((nr_new_params(&p) == NVSDK_NGX_Result_Success && p == &block_ngx));
+    LsNgxParams* p = nullptr;
+    LsNgxFeature* h = nullptr;
+    CHECK((nr_new_params(&p) == LS_NGX_OK && p == &block_ngx));
     nr_set_int(p, "DLSSNR.Width", 1712);
-    CHECK((nr_create_feature((void*)0x9, p, &h) == NVSDK_NGX_Result_Success && h == &handle_ngx));
-    CHECK((nr_evaluate_feature((void*)0x9, h, p) == NVSDK_NGX_Result_Success));
+    CHECK((nr_create_feature((void*)0x9, p, &h) == LS_NGX_OK && h == &handle_ngx));
+    CHECK((nr_evaluate_feature((void*)0x9, h, p) == LS_NGX_OK));
     nr_release_feature(h);
     CHECK((ngx == "caps UI:DLSSNR.Width=1712 create18 evaluate release " && model.empty()));
     // the FP16 file: the model's exports through the forwarder, and nothing of NGX's feature calls
@@ -71,10 +70,10 @@ TEST_CASE("DLSS 5's back ends: NGX's calls for NVIDIA's file, the model's throug
     d.release = reinterpret_cast<NrDirect::Release>(reinterpret_cast<void*>(GetProcAddress(d.forwarder, "longshot_nr_release")));
     REQUIRE((d.create && d.evaluate && d.release));
     d.model_create = (void*)fake_create, d.model_evaluate = (void*)fake_evaluate, d.model_release = (void*)fake_release;
-    CHECK((nr_new_params(&p) == NVSDK_NGX_Result_Success && p == &block_alloc));
+    CHECK((nr_new_params(&p) == LS_NGX_OK && p == &block_alloc));
     nr_set_int(p, "DLSSNR.Width", 1712);
-    CHECK((nr_create_feature((void*)0x9, p, &h) == NVSDK_NGX_Result_Success && (void*)h == &model_handle));
-    CHECK((nr_evaluate_feature((void*)0x9, h, p) == NVSDK_NGX_Result_Success));
+    CHECK((nr_create_feature((void*)0x9, p, &h) == LS_NGX_OK && (void*)h == &model_handle));
+    CHECK((nr_evaluate_feature((void*)0x9, h, p) == LS_NGX_OK));
     nr_release_feature(h);
     CHECK((ngx == "alloc I:DLSSNR.Width=1712 "));
     CHECK((model == "create18:alloc evaluate release "));
@@ -82,5 +81,5 @@ TEST_CASE("DLSS 5's back ends: NGX's calls for NVIDIA's file, the model's throug
     model_handle = 0;
     d.model_create = (void*)+[](void*, int, void*, void** out) -> int { *out = nullptr; return 1; };
     h = &handle_ngx;
-    CHECK((nr_create_feature((void*)0x9, p, &h) == NVSDK_NGX_Result_Fail && h == nullptr));
+    CHECK((nr_create_feature((void*)0x9, p, &h) == LS_NGX_FAIL && h == nullptr));
 }

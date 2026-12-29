@@ -177,6 +177,7 @@ that changed are made again.
 |---|---|
 | `longshot-game` / `longshot-game.exe` | The game (`build_core::game_layout::program_name`), which the builder starts; a player never does (a folder built by the old Windows Builder had it as `bin/longshot.exe`, which `host/hos_paths.h` still reads) |
 | `longshot_vk.so` / `longshot_vk.dll` | The renderer, beside the game |
+| `longshot_dlss.so` / `longshot_dlss.dll` | A build with NVIDIA's NGX SDK: the renderer's [DLSS plugin](upscalers.md#the-dlss-plugin), the only file with NVIDIA's code in it that a build links; `gpu/vk/dlss_plugin`, linked by `build-compile`'s `link_dlss_plugin`, and taken out again by a build without DLSS |
 | `longshot_nvngx.dll_nr.dll` | Windows, a build with NVIDIA's NGX SDK: DLSS 5's forwarder beside the renderer, through which it calls the community FP16 model ([DLSS 5](../../user/dlss5.md)); `gpu/vk/dlss_nr_forwarder.c`, linked by `build-compile`'s `link_forwarder` |
 | `libSDL2-2.0.so.0` / `SDL2.dll`, `SDL3.dll` | The controllers' library, beside the game; on Windows a shared FFmpeg's DLLs too |
 | `libopenxr_loader.so.1` / `openxr_loader.dll` | Khronos' OpenXR loader, the headset's (tools.lock's `openxr`; on Linux the system's comes first: [headset](headset.md#the-loader)) |

@@ -237,7 +237,7 @@ they stay on this PC, in the SDK folder and the game folder's ngx folder. Never 
         },
         "windows": {
             # (the static NGX loader built against the static C runtime (/MT); llvm-mingw links it with
-            # gpu/vk/vk_ngx_msvc_rt.cpp)
+            # gpu/vk/dlss_plugin/ngx_msvc_rt.cpp)
             "library": ("lib/Windows_x86_64/x64/nvsdk_ngx_s.lib",
                         "7b9a5239c1145af5f645ab472aa066f9ea79db36ac819562312aae69d65f3765"),
             "runtime": ("lib/Windows_x86_64/rel/nvngx_dlss.dll",

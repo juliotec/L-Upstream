@@ -20,15 +20,15 @@ State& st() { static State s; return s; }
 #include "cut/temporal_idle_holding.inc"
 }
 }  // namespace tp
-struct NVSDK_NGX_Handle { int x = 0; };
-struct NVSDK_NGX_Parameter { int x = 0; };
+struct LsNgxFeature { int x = 0; };
+struct LsNgxParams { int x = 0; };
 using VkCommandBuffer = int;
 struct TemporalFrame {};
 struct TemporalImage {};
 struct State {
     std::mutex mu;
-    NVSDK_NGX_Handle* nr_feature = nullptr;
-    NVSDK_NGX_Parameter* nr_params = nullptr;
+    LsNgxFeature* nr_feature = nullptr;
+    LsNgxParams* nr_params = nullptr;
     std::shared_ptr<std::atomic<bool>> nr_retiring;
     bool nr_replacing = false, nr_restore = false;
     uint64_t nr_last_eval = 0;
@@ -42,18 +42,19 @@ bool closing_started = false;
 uint64_t last_use = 0, completed_at_release = 0;
 std::string last_log;
 void logf(const char* fmt, ...) { char b[512]; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a); last_log = b; }
+bool dlss_built() { return true; }   // (the DLSS plugin is there)
 bool nr_preflight() { return true; }
 bool temporal_wanted() { return true; }
 void temporal_later(std::function<void()> f) { tp::later(std::move(f)); }
-void nr_release_feature(NVSDK_NGX_Handle* f) { ++released; completed_at_release = completed; delete f; }
-void NVSDK_NGX_VULKAN_DestroyParameters(NVSDK_NGX_Parameter* p) { delete p; }
+void nr_release_feature(LsNgxFeature* f) { ++released; completed_at_release = completed; delete f; }
+void ngx_free_params(LsNgxParams* p) { delete p; }
 bool dlss_nr_pending() { return nr_refresh.load(std::memory_order_relaxed); }
 #include "cut/nr_exit_drop.inc"
 }
 #include "cut/nr_exit_idle.inc"
 #include "cut/nr_exit_chain.inc"
     if (!nr_metrics.requested.load()) return false;
-    if (!s.nr_feature) { s.nr_feature = new NVSDK_NGX_Handle{}; s.nr_params = new NVSDK_NGX_Parameter{}; ++made; }
+    if (!s.nr_feature) { s.nr_feature = new LsNgxFeature{}; s.nr_params = new LsNgxParams{}; ++made; }
     nr_resources.store(true);
     s.nr_last_eval = texture_frame_no();
     if (closing_started) ++evaluated_after_close;

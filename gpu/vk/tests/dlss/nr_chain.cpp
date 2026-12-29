@@ -45,6 +45,7 @@ int checks=0,drops=0,allocations=0,dispatches=0,evaluations=0,composites=0,barri
 bool image_ok=true,pipeline_ok=true,evaluate_ok=true,eval_reset=false;
 uint32_t eval_w=0,eval_h=0;
 int pushed[5]{};
+bool dlss_built() { return true; }   // (the DLSS plugin is there)
 bool nr_preflight() {
     if (state.nr_failed) return false;
     const auto now=std::chrono::steady_clock::now();

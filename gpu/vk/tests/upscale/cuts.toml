@@ -281,7 +281,7 @@ between = ["f.reset = reset;", "\n"]
 
 [th_dlss_sink]
 source = "gpu/vk/vk_dlss.cpp"
-between = ["ep.InReset = f.reset ? 1 : 0;", "\n"]
+between = ["ep.reset = f.reset ? 1 : 0;", "\n"]
 
 [th_fsr4_sink]
 source = "gpu/vk/vk_fsr4.cpp"

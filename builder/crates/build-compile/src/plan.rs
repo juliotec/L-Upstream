@@ -25,6 +25,15 @@ pub enum Module {
     GameModule,
     /// The renderer's module.
     Renderer,
+    /// The renderer's DLSS plugin ([`crate::dlss_plugin_name`]), with NVIDIA's NGX SDK in it: a build with DLSS alone.
+    DlssPlugin,
+}
+
+impl Module {
+    /// Whether the unit is of the graphics side, compiled and linked with the renderer: the renderer or its plugin.
+    pub fn graphics(self) -> bool {
+        matches!(self, Module::Renderer | Module::DlssPlugin)
+    }
 }
 
 /// What a unit is, for its memory need, its time estimate and the failure's account.
@@ -701,15 +710,56 @@ pub fn vk_sources(gpu: &Path) -> Vec<PathBuf> {
                 .map(|r| base.join(r)),
         );
     }
-    out.extend(sorted_files(&vk, |f| f.ends_with(".cpp") && f != NGX_MSVC_RT));
+    out.extend(sorted_files(&vk, |f| f.ends_with(".cpp")));
     out.extend(sorted_files(&vk.join("settings"), |f| f.ends_with(".cpp")));
     out.extend(sorted_files(&vk.join("texdecode"), |f| f.ends_with(".cpp")));
     out.sort();
     out
 }
 
-/// llvm-mingw: what NVIDIA's static library asks of Microsoft's C++ runtime.
-const NGX_MSVC_RT: &str = "vk_ngx_msvc_rt.cpp";
+/// The renderer's DLSS plugin (gpu/vk/dlss_plugin): the one part of a build that NVIDIA's NGX SDK is compiled into, so
+/// the renderer is the same bytes with DLSS and without. Its own small flags: it shares only dlss_plugin.h with the
+/// renderer.
+fn plan_dlss_plugin(i: &Inputs, p: &mut Plan, sdk: &Path, vkh: &Path) {
+    let (tc, l) = (i.tc, i.layout);
+    let from = l.r("gpu/vk/dlss_plugin");
+    let mut unit = |cc: &Path, source: PathBuf, object: &str, flags: Vec<String>| {
+        p.units.push(Unit {
+            name: file_name(&source),
+            module: Module::DlssPlugin,
+            kind: Kind::Tree,
+            compiler: cc.to_path_buf(),
+            source,
+            object: l.obj.join(object),
+            flags,
+            extra: Vec::new(),
+            depfile: true,
+            third_party: false,
+            listed: None,
+        });
+    };
+    let mut f = [tc.target.clone(), tc.cpu.clone()].concat();
+    if !tc.windows {
+        f.push("-fPIC".into());
+    }
+    f.extend(s(&[
+        "-std=c++20",
+        "-O2",
+        "-g0",
+        "-DNDEBUG",
+        "-Wno-everything",
+        "-DVK_NO_PROTOTYPES",
+        "-fvisibility=hidden",
+    ]));
+    f.extend([inc(&vkh.join("include")), inc(&sdk.join("include"))]);
+    unit(&tc.cxx, from.join("dlss_plugin.cpp"), "dlss_plugin.o", f.clone());
+    if tc.mingw.is_some() {
+        // (NVIDIA's library was built with Microsoft's compiler for its static runtime: what it asks of that runtime)
+        unit(&tc.cxx, from.join("ngx_msvc_rt.cpp"), "dlss_plugin_msvc_rt.o", f);
+        let c = [tc.target.clone(), s(&["-O2", "-g0", "-Wno-everything"])].concat();
+        unit(&tc.cc, l.r("host/mingw_msvc_shims.c"), "dlss_plugin_msvc_shims.o", c);
+    }
+}
 
 fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()> {
     let (o, tc, l) = (i.options, i.tc, i.layout);
@@ -749,14 +799,11 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()>
     if let Some(why) = ngx.1 {
         p.notes.push(why);
     }
-    p.ngx = ngx.0.clone();
-    let ngx_flags: Vec<String> = match &p.ngx {
-        Some(sdk) => {
-            p.notes.push(format!("the Vulkan back end: with NVIDIA DLSS (NVIDIA's NGX SDK in {})", sdk.display()));
-            vec!["-DLONGSHOT_NGX".into(), inc(&sdk.join("include"))]
-        }
-        None => vec![],
-    };
+    p.ngx = ngx.0.filter(|_| !tc.macos); // (NVIDIA has no NGX for macOS)
+    if let Some(sdk) = p.ngx.clone() {
+        p.notes.push(format!("the Vulkan back end: with NVIDIA DLSS (NVIDIA's NGX SDK in {})", sdk.display()));
+        plan_dlss_plugin(i, p, &sdk, &vkh);
+    }
     let sl = packages::sl_sdk(st, &l.r("third_party/streamline"), p.ngx.is_some());
     if let Some(why) = sl.1 {
         p.notes.push(why);
@@ -854,7 +901,6 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()>
             "vk_shader.cpp" => f.push(shader_stamp.clone()),
             "vk_version.cpp" => f.push(i.version.clone()),
             "vk_main.cpp" => f.push(i.api_version.clone()),
-            "vk_dlss.cpp" => f.extend(ngx_flags.iter().cloned()),
             "vk_fsr4.cpp" | "vk_fsr4_fg.cpp" => f.extend(fsr_flags.iter().cloned()),
             "vk_xess.cpp" => f.extend(xess_flags.iter().cloned()),
             b if SL_SOURCES.contains(&b) => f.extend(sl_flags.iter().cloned()),
@@ -909,31 +955,6 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()>
     zf.extend(s(&["-O2", "-g0", "-DNDEBUG", "-Wno-everything", "-fvisibility=hidden"]));
     zf.push(inc(&zbic));
     p.units.push(vu("zstd.c".into(), Kind::ThirdParty, cc, zbic.join("zstd.c"), "vk_zstd.o".into(), zf, true));
-    if p.ngx.is_some() && tc.mingw.is_some() {
-        // (NVIDIA's library was built with Microsoft's compiler for its static runtime: what it asks of that runtime)
-        let f = [vf.clone(), ngx_flags.clone()].concat();
-        p.units.push(vu(
-            NGX_MSVC_RT.into(),
-            Kind::Tree,
-            cxx,
-            vk.join(NGX_MSVC_RT),
-            "vk_ngx_msvc_rt.o".into(),
-            f,
-            false,
-        ));
-        let mut f = tc.target.clone();
-        f.extend(s(&["-O2", "-g0", "-Wno-everything"]));
-        let src = l.r("host/mingw_msvc_shims.c");
-        p.units.push(vu(
-            "mingw_msvc_shims.c".into(),
-            Kind::Tree,
-            cc,
-            src,
-            "vk_ngx_mingw_msvc_shims.o".into(),
-            f,
-            false,
-        ));
-    }
     let posix = l.r("host/posix");
     if linux {
         // (the module's own copy of the Win32 calls on POSIX)
@@ -1166,7 +1187,7 @@ mod tests {
         let gpu = crate::testdir("vk-sources");
         for f in [
             "vk/vk_draw.cpp",
-            "vk/vk_ngx_msvc_rt.cpp",
+            "vk/dlss_plugin/dlss_plugin.cpp",
             "vk/settings/threads.cpp",
             "vk/texdecode/astc.cpp",
             "vk/texdecode/block_linear.cpp",
@@ -1411,6 +1432,67 @@ mod tests {
         let kept = std::fs::read_dir(d.join("lto")).unwrap().flatten();
         assert_eq!(kept.filter(|e| e.file_name().to_string_lossy().starts_with("llvmcache-")).count(), 2);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// NVIDIA's SDK reaches the DLSS plugin alone: the renderer's units are the same with DLSS and without, so a renderer
+    /// built where nothing of NVIDIA's is can be the one of a player with DLSS.
+    #[test]
+    fn nvidia_s_sdk_is_the_dlss_plugin_s_alone() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        for windows in [false, true] {
+            let d = crate::testdir(&format!("plan-dlss-{windows}"));
+            let sdk = d.join("ngx");
+            let lib = packages::ngx_library(&sdk, !windows);
+            std::fs::create_dir_all(lib.parent().unwrap()).unwrap();
+            std::fs::write(lib, "").unwrap();
+            let tc = Toolchain {
+                windows,
+                mingw: windows.then(|| "llvm-mingw".into()),
+                macos: false,
+                arch: "x86_64".into(),
+                cc: "clang".into(),
+                cxx: "clang++".into(),
+                cxx_mode: vec![],
+                target: vec![],
+                native_target: vec![],
+                native_link: vec![],
+                cpu: s(&["-march=x86-64-v3"]),
+                third_party_cpu: s(&["-march=x86-64-v3"]),
+                native_cpu: None,
+                native_features: vec![],
+            };
+            let plan = |ngx_sdk: Option<PathBuf>| {
+                let mut o = Options::new(&root, &d);
+                o.mode = Mode::RendererOnly;
+                (o.settings.windows, o.settings.ngx_sdk) = (windows, ngx_sdk);
+                let inputs = Inputs {
+                    options: &o,
+                    tc: &tc,
+                    layout: &Layout::of(&o),
+                    version: "-DV".into(),
+                    api_version: "-DA".into(),
+                    shader_stamp: None,
+                    vk_pgo: Pgo::Off,
+                };
+                let headers = Some([d.join("vkh"), d.join("spv"), d.join("vma")]);
+                let mut p = Plan { vk_headers: headers, ..Plan::default() };
+                plan_renderer(&inputs, &mut p, &[]).unwrap();
+                p.units
+            };
+            let (without, with) = (plan(None), plan(Some(sdk.clone())));
+            // (Streamline's two files, Windows: its MIT headers, still taken only with DLSS)
+            let renderer = |units: &[Unit]| -> Vec<(String, Vec<String>)> {
+                let own = units.iter().filter(|u| u.module == Module::Renderer);
+                let own = own.filter(|u| !SL_SOURCES.contains(&u.name.as_str()));
+                own.map(|u| (u.name.clone(), u.flags.clone())).collect()
+            };
+            assert!(renderer(&with).len() > 50 && renderer(&without) == renderer(&with), "windows {windows}");
+            let sdk = sdk.display().to_string();
+            let taken: Vec<&Unit> = with.iter().filter(|u| u.flags.iter().any(|f| f.contains(&sdk))).collect();
+            assert!(!taken.is_empty() && taken.iter().all(|u| u.module == Module::DlssPlugin), "{taken:?}");
+            let plugin = |units: &[Unit]| units.iter().filter(|u| u.module == Module::DlssPlugin).count();
+            assert_eq!((plugin(&without), plugin(&with)), (0, if windows { 3 } else { 1 }));
+        }
     }
 
     #[test]

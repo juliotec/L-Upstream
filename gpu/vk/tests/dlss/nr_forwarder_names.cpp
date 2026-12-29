@@ -27,6 +27,6 @@ TEST_CASE("the forwarder's name and exports agree everywhere") {
     }
     CHECK_MESSAGE(src_count(forwarder, "volatile int result") == 4, "each result goes through a volatile");
     CHECK(src_has(forwarder, "disable_tail_calls"));
-    CHECK_MESSAGE(src_has(plan, "sorted_files(&vk, |f| f.ends_with(\".cpp\") && f != NGX_MSVC_RT)"),
+    CHECK_MESSAGE(src_has(plan, "sorted_files(&vk, |f| f.ends_with(\".cpp\"))"),
                   "build-compile's plan may take dlss_nr_forwarder.c into longshot_vk.dll");
 }
