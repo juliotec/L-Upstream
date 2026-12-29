@@ -858,15 +858,17 @@ mod tests {
 
     #[test]
     fn a_compile_alone_checks_its_lift_s_module_abi_before_it_compiles() {
-        // (build.rs compile_only, read as code, its comments, strings' text and spaces out: the check inside the block for
+        // (build.rs compile_with, all of compile_only, read as code, its comments, strings' text and spaces out: the check inside the block for
         // the game's compiles itself, beside the hot split's, that block a statement of the function itself, before the
         // compile; commented out, past the block (which would refuse a renderer alone an older lift it never reads), or
         // either under a condition of its own, fails)
         let src = include_str!("build.rs");
-        let f = fn_code(src, "pub fn compile_only(");
-        let at = |s: &str| f.find(s).unwrap_or_else(|| panic!("compile_only no longer has {s}: {f}"));
+        let only = fn_code(src, "pub fn compile_only(");
+        assert!(only.ends_with("{compile_with(p,upscalers,mode,None,st,r)}"), "compile_only does more: {only}");
+        let f = fn_code(src, "fn compile_with(");
+        let at = |s: &str| f.find(s).unwrap_or_else(|| panic!("compile_with no longer has {s}: {f}"));
         let gate_head = "ifmatches!(c.mode,build_compile::Mode::Game|build_compile::Mode::GameOnly){";
-        // (the game's block a statement of compile_only itself: not under a condition of its own, a mode given say; the
+        // (the game's block a statement of compile_with itself: not under a condition of its own, a mode given say; the
         // mode it reads set once, before it, from the one asked, the game's by default)
         let gate = statement_of(&f, f.find('{').unwrap(), gate_head);
         let mode = statement_of(&f, f.find('{').unwrap(), "c.mode=mode.unwrap_or(build_compile::Mode::Game);");

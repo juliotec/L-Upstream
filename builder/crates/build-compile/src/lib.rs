@@ -675,12 +675,13 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
     let tell = o
         .early
         .as_ref()
-        .filter(|_| p.link_game && tc.windows == cfg!(windows) && units.iter().any(|u| u.module.graphics()));
+        .filter(|_| p.link_game && tc.windows == cfg!(windows))
+        .filter(|_| o.over_runtime().is_some() || units.iter().any(|u| u.module.graphics()));
     let wanted = |u: &Unit| u.module.graphics() || in_prepare(u);
     // (the game's Rust, cargo's build of it a minute cold, on a thread of its own beside the C: the links take it)
     let rust = RustLink::default();
     let c = std::thread::scope(|sc| {
-        if p.link_game && !matches!(o.mode, Mode::ThirdPartySet(_)) {
+        if p.link_game && o.over_runtime().is_none() && !matches!(o.mode, Mode::ThirdPartySet(_)) {
             let (tc, l, rust) = (&tc, &l, &rust);
             sc.spawn(move || rust.start(o, r, tc, l));
         }
@@ -689,6 +690,16 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
             let (tc, l, p, cc_id, rust) = (&tc, &l, &p, &cc_id, &rust);
             sc.spawn(move || {
                 let t = Instant::now();
+                if let Some(rt) = o.over_runtime() {
+                    match runtime_prepare(rt, tc, l, p) {
+                        Ok(driver) => {
+                            r.log("the prebuilt runtime prepares the shaders: the preparation starts");
+                            tell.0.ready(&rt.join(renderer_name(tc)), &driver);
+                        }
+                        Err(e) => r.log(format!("the shader preparation's driver: {e}")),
+                    }
+                    return;
+                }
                 let module = match link_renderer(o, r, tc, l, p, cc_id, jobs) {
                     Ok(Ok(Some(m))) => m,
                     _ => return, // (the link after the compile says why)
@@ -735,7 +746,10 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
     }
 
     // ---- the links
-    let linked = links(o, r, &tc, &l, &p, &cc_id, jobs, &rust)?;
+    let linked = match o.over_runtime() {
+        Some(rt) => links_over_runtime(o, r, &tc, &l, &p, &cc_id, jobs, rt)?,
+        _ => links(o, r, &tc, &l, &p, &cc_id, jobs, &rust)?,
+    };
     let _ = state.save();
     match linked {
         Err(mut f) => {
@@ -1253,6 +1267,120 @@ fn link_failure(stopped: Stopped, text: String) -> Links {
     Err(Failure { stopped, units: Vec::new(), text, objects: Vec::new() })
 }
 
+/// The linker's own threads: a link runs alone, after the compile, with the build's workers.
+fn link_threads(tc: &toolchain::Toolchain, jobs: usize) -> Vec<String> {
+    tc.linker(&[if tc.windows {
+        format!("/threads:{jobs}")
+    } else if tc.macos {
+        String::new()
+    } else {
+        format!("--threads={jobs}")
+    }])
+}
+
+/// The renderer's module's file name.
+fn renderer_name(tc: &toolchain::Toolchain) -> &'static str {
+    if tc.macos {
+        "longshot_vk.dylib"
+    } else if tc.windows {
+        "longshot_vk.dll"
+    } else {
+        "longshot_vk.so"
+    }
+}
+
+/// The libraries the game loads from beside it, put in the build's folder (Linux and Windows).
+fn place_libraries(o: &Options, tc: &toolchain::Toolchain, l: &Layout, p: &plan::Plan) -> Result<()> {
+    let s = &o.settings;
+    if !tc.windows {
+        if let Some(sdl) = s.sdl2.as_ref().filter(|p| p.exists()) {
+            std::fs::copy(sdl, l.out.join("libSDL2-2.0.so.0")).at(sdl)?; // (tools.lock's sdl)
+        }
+        return place_loader(s.openxr.as_deref(), &l.out, OPENXR_LOADER_SO);
+    }
+    ffmpeg_dlls_into(p, &l.out)?;
+    // (SDL2.dll is sdl2-compat over SDL3, the controllers' library: host/pad_sdl.c. The builder's sdl tool, else
+    // the tree's third_party/sdl2)
+    let sdl = s.sdl_dir.clone().unwrap_or_else(|| o.root.join("third_party/sdl2"));
+    for f in ["SDL2.dll", "SDL3.dll"] {
+        beside(&sdl.join(f), &l.out.join(f))?;
+    }
+    place_loader(s.openxr.as_deref(), &l.out, OPENXR_LOADER_DLL)
+}
+
+/// (Linux) Whether every import of the game module is one of the executable `exe`'s exports: the module would not load
+/// otherwise, RTLD_NOW naming one symbol at a time.
+fn module_fits(r: &Reporter, exe: &Path, imports: &link::Imports) -> Result<std::result::Result<(), Failure>> {
+    let missing = link::missing_exports(exe, imports)?;
+    if !missing.is_empty() {
+        let text = format!(
+            "link FAILED: the game module needs {} symbol(s) the game's executable does not export: {}",
+            missing.len(),
+            missing.iter().take(60).cloned().collect::<Vec<_>>().join(", ")
+        );
+        r.log(text.as_str());
+        return Ok(link_failure_of(text));
+    }
+    r.log(format!(
+        "the game module's {} imports ({} weak) are the executable's exports",
+        imports.strong.len() + imports.weak.len(),
+        imports.weak.len()
+    ));
+    Ok(Ok(()))
+}
+
+/// The links of a build over the prebuilt runtime in `rt`: the game module against its executable, and the DLSS plugin.
+/// The executable and the renderer are the runtime's own files, where they are.
+#[allow(clippy::too_many_arguments)]
+fn links_over_runtime(
+    o: &Options,
+    r: &Reporter,
+    tc: &toolchain::Toolchain,
+    l: &Layout,
+    p: &plan::Plan,
+    cc_id: &str,
+    jobs: usize,
+    rt: &Path,
+) -> Result<Links> {
+    let threads = link_threads(tc, jobs);
+    let exe = rt.join(game_exe_name(!tc.windows));
+    let module = l.out.join(if tc.windows { GAME_MODULE_DLL } else { GAME_MODULE_SO });
+    let linked = if tc.windows {
+        link_game_module_windows(r, tc, l, p, cc_id, &threads, &exe, &module)?
+    } else {
+        match link_game_module(r, tc, l, p, cc_id, &threads, &module)? {
+            Ok(imports) => module_fits(r, &exe, &imports)?,
+            Err(f) => Err(f),
+        }
+    };
+    if let Err(f) = linked {
+        return Ok(Err(f));
+    }
+    place_libraries(o, tc, l, p)?;
+    if let Err(f) = link_forwarder(r, tc, l, p, cc_id)? {
+        return Ok(Err(f));
+    }
+    if let Err(f) = link_dlss_plugin(r, tc, l, p, cc_id)? {
+        return Ok(Err(f));
+    }
+    Ok(Ok(Linked { game: Some(exe), game_module: Some(module), renderer: Some(rt.join(renderer_name(tc))) }))
+}
+
+/// The shader preparation's driver of a build over the prebuilt runtime in `rt`: its executable, which has no game in it
+/// already. On Windows a copy in a folder of its own, a shared FFmpeg's DLLs, which it imports, beside it.
+fn runtime_prepare(rt: &Path, tc: &toolchain::Toolchain, l: &Layout, p: &plan::Plan) -> Result<PathBuf> {
+    let exe = rt.join(game_exe_name(!tc.windows));
+    if !tc.windows {
+        return Ok(exe);
+    }
+    let dir = l.out.join("runtime-prepare");
+    std::fs::create_dir_all(&dir).at(&dir)?;
+    let to = dir.join(game_exe_name(!tc.windows));
+    beside(&exe, &to)?;
+    ffmpeg_dlls_into(p, &dir)?;
+    Ok(to)
+}
+
 /// The game's executable and the renderer's module, linked (or found as the last links left them).
 #[allow(clippy::too_many_arguments)]
 fn links(
@@ -1269,14 +1397,7 @@ fn links(
     let linux = !tc.windows && !tc.macos;
     let log = |t: &str| r.log(t);
     let objs = |m: Module| p.units.iter().filter(|u| u.module == m).map(|u| u.object.clone()).collect::<Vec<_>>();
-    // (lld's own threads: the link runs alone, after the compile, with the build's workers)
-    let threads = tc.linker(&[if linux {
-        format!("--threads={jobs}")
-    } else if tc.windows {
-        format!("/threads:{jobs}")
-    } else {
-        String::new()
-    }]);
+    let threads = link_threads(tc, jobs);
     // (Windows' are WINDOWS_HOST_LIBS, in windows_exe_link)
     let host_libs: Vec<String> =
         if linux { ["-lpthread", "-ldl", "-lm"].map(String::from).to_vec() } else { Vec::new() };
@@ -1428,32 +1549,14 @@ fn links(
                 return Ok(Err(f));
             }
             game_module = Some(dll);
-        } else if p.split && linux {
-            // (the design's export-list check: every import of the module defined by the executable, else the module
-            // would not load, RTLD_NOW naming one symbol at a time)
-            let missing = link::missing_exports(&exe, &imports)?;
-            if !missing.is_empty() {
-                let text = format!(
-                    "link FAILED: the game module needs {} symbol(s) the game's executable does not export: {}",
-                    missing.len(),
-                    missing.iter().take(60).cloned().collect::<Vec<_>>().join(", ")
-                );
-                r.log(text.as_str());
-                let _ = std::fs::remove_file(&exe);
-                return Ok(link_failure(Stopped::GameLink, text));
-            }
-            r.log(format!(
-                "the game module's {} imports ({} weak) are the executable's exports",
-                imports.strong.len() + imports.weak.len(),
-                imports.weak.len()
-            ));
+        } else if p.split
+            && linux
+            && let Err(f) = module_fits(r, &exe, &imports)?
+        {
+            let _ = std::fs::remove_file(&exe);
+            return Ok(Err(f));
         }
-        if linux {
-            if let Some(sdl) = s.sdl2.as_ref().filter(|p| p.exists()) {
-                std::fs::copy(sdl, l.out.join("libSDL2-2.0.so.0")).at(sdl)?; // (tools.lock's sdl)
-            }
-            place_loader(s.openxr.as_deref(), &l.out, OPENXR_LOADER_SO)?;
-        } else if tc.macos {
+        if tc.macos {
             // (the runtime dylibs beside the game: SDL by name, MoltenVK directly or under the loader, SDL3 for the compat SDL2;
             // FFmpeg stays where the compile linked it (an absolute prefix), for this Mac's own build)
             for (path, name) in [
@@ -1487,14 +1590,7 @@ fn links(
                 }
             }
         } else {
-            ffmpeg_dlls_into(p, &l.out)?;
-            // (SDL2.dll is sdl2-compat over SDL3, the controllers' library: host/pad_sdl.c. The builder's sdl tool, else
-            // the tree's third_party/sdl2)
-            let sdl = s.sdl_dir.clone().unwrap_or_else(|| o.root.join("third_party/sdl2"));
-            for f in ["SDL2.dll", "SDL3.dll"] {
-                beside(&sdl.join(f), &l.out.join(f))?;
-            }
-            place_loader(s.openxr.as_deref(), &l.out, OPENXR_LOADER_DLL)?;
+            place_libraries(o, tc, l, p)?;
         }
         game = Some(exe);
     }
@@ -1815,20 +1911,8 @@ fn link_renderer(
     if vk_objs.is_empty() {
         return Ok(Ok(None));
     }
-    let threads = tc.linker(&[if linux {
-        format!("--threads={jobs}")
-    } else if tc.windows {
-        format!("/threads:{jobs}")
-    } else {
-        String::new()
-    }]);
-    let vdll = l.out.join(if tc.macos {
-        "longshot_vk.dylib"
-    } else if linux {
-        "longshot_vk.so"
-    } else {
-        "longshot_vk.dll"
-    });
+    let threads = link_threads(tc, jobs);
+    let vdll = l.out.join(renderer_name(tc));
     let vrsp = l.out.join("vk_objs.rsp");
     link::response_file(&vrsp, &vk_objs)?;
     let mut cmd: Vec<String>;

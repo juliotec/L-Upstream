@@ -36,7 +36,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -54,6 +54,16 @@ pub const PENDING_MAX: usize = 16;
 #[must_use]
 pub fn stamp_matches(game: &str, builder: &str) -> bool {
     !game.is_empty() && game == builder
+}
+
+/// What the game in `folder`, started by builder `builder`, is to say in its `hello`: `builder`, or a prebuilt runtime's
+/// [`crate::prebuilt_runtime::STAMP`] when the folder's record says that this builder built it over one.
+#[must_use]
+pub fn stamp_expected(folder: Option<&Path>, builder: &str) -> String {
+    let over_runtime = folder
+        .and_then(|f| crate::folder::Record::read(f).ok())
+        .is_some_and(|rec| rec.runtime.is_some() && rec.stamp.is_some_and(|s| stamp_matches(&s.builder, builder)));
+    if over_runtime { crate::prebuilt_runtime::STAMP } else { builder }.to_string()
 }
 
 /// The ops the builder answers itself.
@@ -578,7 +588,8 @@ pub fn serve_with(
             // (the game says the stamp of the builder that built it: another builder's game, or one with no stamp,
             // is refused)
             let stamp = req.get("stamp").and_then(Value::as_str).unwrap_or("");
-            let reply = if !shared.cfg.any_stamp && !stamp_matches(stamp, &shared.cfg.builder) {
+            let expected = stamp_expected(shared.cfg.game.as_deref(), &shared.cfg.builder);
+            let reply = if !shared.cfg.any_stamp && !stamp_matches(stamp, &expected) {
                 Reply::err(
                     "refused",
                     format!("this game was built by builder {stamp:?}, not this one ({:?})", shared.cfg.builder),

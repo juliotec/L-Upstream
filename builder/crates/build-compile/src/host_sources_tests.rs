@@ -107,6 +107,7 @@ fn the_game_s_cpp_is_compiled_as_cpp_and_only_from_game() {
         early: None,
         gate: None,
         carried_rust: None,
+        runtime: None,
     };
     let l = Layout::of(&o);
     for windows in [false, true] {

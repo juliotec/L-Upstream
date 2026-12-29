@@ -523,7 +523,7 @@ fn update_text(why: RebuildReason, new_release: bool) -> Option<&'static str> {
             "Longshot is preparing the shaders for your graphics driver (a few minutes). The game starts by \
              itself when it's done.",
         ),
-        RebuildReason::NoStamp | RebuildReason::Builder | RebuildReason::Repair => None,
+        RebuildReason::NoStamp | RebuildReason::Builder | RebuildReason::Repair | RebuildReason::Runtime => None,
     }
 }
 

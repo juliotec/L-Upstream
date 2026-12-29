@@ -1697,20 +1697,29 @@ void fsr4_prepare_shaders() {
 
 void fsr4_close() { tune::close(); }
 
+bool fsr4_library_there() {
+    for (const std::string& dir : library_dirs()) {
+#ifdef _WIN32
+        if (GetFileAttributesA((dir + "\\" + kLoader).c_str()) != INVALID_FILE_ATTRIBUTES) return true;
+#else
+        if (access((dir + "/" + kLoader).c_str(), R_OK) == 0) return true;
+#endif
+    }
+    return false;
+}
+
 bool fsr4_wants_descriptor_buffer() {
 #ifdef _WIN32
     return false;
 #else
-    if (fsr4_why() == FSR_ENV_OFF) return false;
-    for (const std::string& dir : library_dirs())
-        if (access((dir + "/" + kLoader).c_str(), R_OK) == 0) return true;
-    return false;
+    return fsr4_why() != FSR_ENV_OFF && fsr4_library_there();
 #endif
 }
 
 #else  // (no LONGSHOT_FSR in this build: FSR is not there)
 
 bool fsr4_built() { return false; }
+bool fsr4_library_there() { return false; }
 const TemporalEngine* fsr4_engine() { return nullptr; }
 void fsr4_probe() {}
 void fsr4_prepare_shaders() {}

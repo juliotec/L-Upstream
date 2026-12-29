@@ -33,7 +33,7 @@ struct Hardware {
     bool rtx = false;           // (an NVIDIA RTX card: DLSS's tensor cores)
     bool rdna4 = false;         // (an AMD RDNA 4 card, an RX 9000 or Radeon AI PRO: FSR 4)
     bool dlss_built = false;    // (the game was built with NVIDIA's DLSS SDK)
-    bool fsr4_built = false;    // (with AMD's FSR 4 runtime)
+    bool fsr4_built = false;    // (with AMD's FSR 4 runtime, its library there)
     bool xess_ready = false;    // (Intel's libxess.dll found and loaded: Intel XeSS on the Upscaler row. Only said in the
                                 // choice's why, never chosen, and not part of the fingerprint)
     uint32_t vram_mb = 0;

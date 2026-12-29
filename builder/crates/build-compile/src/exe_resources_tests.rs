@@ -23,6 +23,7 @@ fn options(name: &str) -> Options {
         early: None,
         gate: None,
         carried_rust: None,
+        runtime: None,
     }
 }
 

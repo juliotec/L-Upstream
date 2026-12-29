@@ -1001,7 +1001,7 @@ fn run(a: &Args, r: &Reporter) -> Result<bool> {
             };
             let upscalers = a.upscalers.as_deref().unwrap_or_default();
             let b = match &a.runtime_out {
-                Some(dir) => build::runtime_only(&p, upscalers, dir, &st, r)?,
+                Some(dir) => build::runtime_only(&p, upscalers, None, dir, &st, r)?,
                 None => build::compile_only(&p, upscalers, mode, &st, r)?,
             };
             r.log(format!("compile: {} of {} units compiled now", b.compiled, b.units));

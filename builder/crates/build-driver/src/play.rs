@@ -850,6 +850,8 @@ pub enum RebuildReason {
     /// An upscaler the last build left out (its files could not be downloaded: the record's `left_out`) has its files on
     /// this PC now ([`crate::runtimes::files_cached`]).
     Upscaler,
+    /// `LONGSHOT_PREBUILT_RUNTIME` is not as it was at the last build ([`crate::prebuilt_runtime::switch`]).
+    Runtime,
 }
 
 impl RebuildReason {
@@ -867,6 +869,7 @@ impl RebuildReason {
             RebuildReason::Repair => "damaged files to put back",
             RebuildReason::Streamline => "NVIDIA Streamline's files were left out of the last build",
             RebuildReason::Upscaler => "an upscaler left out of the last build has its files now",
+            RebuildReason::Runtime => "LONGSHOT_PREBUILT_RUNTIME changed",
         }
     }
 }
@@ -948,6 +951,9 @@ fn rebuild_reason(
     let copy_gone = now.game.is_empty() && plays_without(folder, &rec.game);
     if !copy_gone && (now.game.is_empty() || was.game != now.game) {
         return Some(RebuildReason::Game);
+    }
+    if !copy_gone && rec.runtime_switch != crate::prebuilt_runtime::switch(&get) {
+        return Some(RebuildReason::Runtime);
     }
     if now.mods.is_some() && was.mods != now.mods {
         return Some(RebuildReason::Mods);
@@ -1652,6 +1658,8 @@ mod tests {
         let on = mods_stamp(&prof).expect("an accepted copy: a build of its own");
         build("switch\t0\tlocal/my-mod\nwrite\t10\t00\tgame\nwrite\t10\t01\t0\n");
         assert_eq!(check(&d, &prof, &p, "b1", no_prepare), None, "built, the copy on");
+        let over = |n: &str| (n == crate::prebuilt_runtime::SWITCH).then(|| "1".to_string()).or_else(|| no_prepare(n));
+        assert_eq!(check(&d, &prof, &p, "b1", over), Some(RebuildReason::Runtime), "the prebuilt runtime asked for");
         set(false);
         assert_eq!(mods_stamp(&prof).as_deref(), Some(on.as_str()), "the copy turned off: the same game folder");
         assert_eq!(check(&d, &prof, &p, "b1", no_prepare), Some(RebuildReason::Mods), "the original comes in");

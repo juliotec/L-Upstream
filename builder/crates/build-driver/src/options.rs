@@ -274,6 +274,8 @@ pub struct BuildOptions {
     /// `dev runtime`'s build (crate::dev_runtime): the base's files linked where they are the same, the caches seeded
     /// before and published after a preparation. `None`: an ordinary build.
     pub runtime: Option<crate::dev_runtime::Runtime>,
+    /// The prebuilt runtime asked for ([`crate::prebuilt_runtime::switch`], as the environment has it).
+    pub prebuilt_runtime: Option<String>,
 }
 
 impl BuildOptions {
@@ -300,6 +302,7 @@ impl BuildOptions {
             shaders_only: false,
             cache_only: false,
             runtime: None,
+            prebuilt_runtime: crate::prebuilt_runtime::switch(crate::env),
         }
     }
 }

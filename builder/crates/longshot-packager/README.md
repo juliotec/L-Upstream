@@ -15,7 +15,7 @@ cargo run --release -p longshot-packager -- ...   # a developer's
 ```
 longshot-packager tools check | install | add | make        (tools.lock)
 longshot-packager release sources | unpack | attach | dry-run | last-objects | fetch-bases | deltas | files | recomplauncher
-longshot-packager compile --work <dir> --third-party-objects <dir> | --runtime <dir> | --dry-run
+longshot-packager compile --work <dir> --third-party-objects <dir> | --runtime <dir> [--game-rust <library>] | --dry-run
 ```
 
 Each takes `--output json`: the builder's JSON Lines events on stdout and nothing else, as `longshot-builder dev` says

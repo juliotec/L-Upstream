@@ -2,14 +2,14 @@
 //! executable and the renderer's module, and [`MANIFEST`], which says what they are. The host's libraries (FFmpeg, SDL,
 //! OpenXR's loader) are not among them: every build takes those from tools.lock's.
 //!
-//! [`write`] makes the folder and reads it back with [`open`], as a builder that carries it will, so a release whose
-//! runtime does not fit its own builder stops where it is made.
+//! [`write`] makes the folder and reads it back with [`open`], as the builder that carries it does ([`chosen`]), so a
+//! release whose runtime does not fit its own builder stops where it is made.
 
 use build_base::key::sha256_file;
 use build_core::{Error, IoContext, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The manifest's file, in the runtime's folder.
 pub const MANIFEST: &str = "runtime.json";
@@ -19,6 +19,47 @@ const FORMAT: u32 = 1;
 
 /// The CPU level a runtime for every player is built at.
 pub const CPU: &str = "x86-64-v3";
+
+/// The switch: unset or off, the runtime is compiled on this PC; on (`1`), the one the program carries is used
+/// ([`carried`]); a folder, the one there.
+pub const SWITCH: &str = "LONGSHOT_PREBUILT_RUNTIME";
+
+/// What a prebuilt runtime says in its `hello` for the stamp of the builder that built the game: it is every builder's.
+/// Whose game the folder is, its record says ([`crate::folder::Record::runtime`]).
+pub const STAMP: &str = "prebuilt";
+
+/// [`SWITCH`] as it is set now, `None` for off: what the record keeps, so a play after it changed builds again.
+pub fn switch(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let v = get(SWITCH)?.trim().to_string();
+    match build_core::switch(&v) {
+        _ if v.is_empty() => None,
+        Some(false) => None,
+        Some(true) => Some("1".into()),
+        None => Some(v),
+    }
+}
+
+/// Where the tree a release carries holds the runtime for its platform (`longshot-packager release sources --add`,
+/// each file by its name). A checkout never has it.
+pub fn carried(root: &Path, windows: bool) -> PathBuf {
+    root.join("prebuilt_runtime").join(platform(windows))
+}
+
+/// The runtime a build from the tree at `root` is made over, checked, and its manifest: the one `switch` names or the
+/// program carries. `None`: none asked for, or none carried (a checkout's builder), and everything is compiled here.
+pub fn chosen(root: &Path, windows: bool, switch: Option<&str>) -> Result<Option<(PathBuf, Manifest)>> {
+    let dir = match switch {
+        None => return Ok(None),
+        Some("1") => carried(root, windows),
+        Some(dir) => PathBuf::from(dir),
+    };
+    // (none carried is no folder at all: one there without its manifest is a damaged runtime, which `open` refuses)
+    if switch == Some("1") && !dir.try_exists().at(&dir)? {
+        return Ok(None);
+    }
+    let m = open(&dir, windows)?;
+    Ok(Some((dir, m)))
+}
 
 /// One of the runtime's files.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,5 +193,29 @@ mod tests {
         std::fs::write(out.join(vk), "another file").unwrap();
         refused("is not the file it names");
         assert!(make(&[&from[0]]).unwrap_err().to_string().contains("it has no"), "the renderer missing");
+    }
+
+    #[test]
+    fn the_switch_takes_the_carried_runtime_or_a_folder_s() {
+        let set = |v: &'static str| switch(move |n| (n == SWITCH).then(|| v.to_string()));
+        assert_eq!((switch(|_| None), set(""), set("0"), set("off")), (None, None, None, None));
+        assert_eq!((set(" 1 "), set("on"), set("/a/b")), (Some("1".into()), Some("1".into()), Some("/a/b".into())));
+
+        let d = crate::scratch("prebuilt-runtime-chosen");
+        let (exe, vk) = (d.join(build_core::game_layout::program_name(false)), d.join(renderer(false)));
+        std::fs::write(&exe, "the executable").unwrap();
+        std::fs::write(&vk, "the renderer").unwrap();
+        assert!(chosen(&d, false, None).unwrap().is_none());
+        assert!(chosen(&d, false, Some("1")).unwrap().is_none(), "none carried: compiled here");
+        assert!(chosen(&d, false, Some(&d.display().to_string())).is_err(), "a folder named that has none");
+        let at = carried(&d, false);
+        let m = write(&at, &[&exe, &vk], false, "v1".into(), CPU.into()).unwrap();
+        assert!(chosen(&d, false, None).unwrap().is_none(), "carried, not asked for");
+        assert_eq!(chosen(&d, false, Some("1")).unwrap(), Some((at.clone(), m.clone())));
+        assert_eq!(chosen(Path::new("/none"), false, Some(&at.display().to_string())).unwrap(), Some((at.clone(), m)));
+        std::fs::write(at.join(renderer(false)), "damaged").unwrap();
+        assert!(chosen(&d, false, Some("1")).is_err(), "a damaged one stops the build");
+        std::fs::remove_file(at.join(MANIFEST)).unwrap();
+        assert!(chosen(&d, false, Some("1")).is_err(), "one without its manifest is not taken for none");
     }
 }

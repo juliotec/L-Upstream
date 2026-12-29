@@ -2836,7 +2836,7 @@ void auto_profile() {
     hw.deck = gpu_clock::deck_variant(deck_identity(), p.deviceName);
     hw.handheld = (deck && atoi(deck) == 1 && hw.integrated) || hw.deck != gpu_clock::kNotDeck;
     hw.dlss_built = dlss_built();
-    hw.fsr4_built = fsr4_built();
+    hw.fsr4_built = fsr4_built() && fsr4_library_there();
     hw.xess_ready = xess_library_loaded();
     hw.threads = (int)std::thread::hardware_concurrency();
 #ifdef _WIN32

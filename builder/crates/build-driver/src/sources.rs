@@ -893,9 +893,10 @@ pub const LEFT_OUT: [&str; 7] = [
 ];
 /// The zstd program's arguments for a member: one thread and its checksum, so the same files give the same bytes.
 pub const MEMBER_ZSTD: [&str; 5] = ["-19", "-T1", "-q", "-c", "--check"];
-/// The member that holds the game's Rust: one large library that most releases change in places.
-pub const RSYNCABLE_MEMBER: &str = "tree/longshot-rs";
-/// What [`RSYNCABLE_MEMBER`] is compressed with besides [`MEMBER_ZSTD`]: the frame cut into blocks where the content
+/// The members that hold the game's Rust and the prebuilt runtime ([`crate::prebuilt_runtime`]): large files that most
+/// releases change in places.
+pub const RSYNCABLE_MEMBERS: [&str; 2] = ["tree/longshot-rs", "tree/prebuilt_runtime"];
+/// What [`RSYNCABLE_MEMBERS`] are compressed with besides [`MEMBER_ZSTD`]: the frame cut into blocks where the content
 /// says, not every so many bytes (`--rsyncable`; still one frame, which every reader takes), so a change leaves the
 /// compressed bytes of what is far from it as they were, and a delta between releases resends less of the member: for
 /// 0.4 to 0.7 MB more of it. `-B256KB` asks for the smallest blocks; zstd raises it to its own least (512 KB since
@@ -904,7 +905,7 @@ pub const RSYNCABLE_ZSTD: [&str; 2] = ["--rsyncable", "-B256KB"];
 
 /// The zstd program's arguments for the member `name`.
 pub fn member_args(name: &str) -> Vec<&'static str> {
-    let extra: &[&str] = if name == RSYNCABLE_MEMBER { &RSYNCABLE_ZSTD } else { &[] };
+    let extra: &[&str] = if RSYNCABLE_MEMBERS.contains(&name) { &RSYNCABLE_ZSTD } else { &[] };
     MEMBER_ZSTD.iter().chain(extra).copied().collect()
 }
 
@@ -2060,7 +2061,7 @@ mod tests {
     fn the_game_rust_member_alone_is_rsyncable_and_its_key_says_so() {
         assert_eq!(member_args("tree/host"), MEMBER_ZSTD, "no other member's bytes or key change");
         assert_eq!(member_settings("zstd 1", "tools/llvm"), "zstd 1; -19 -T1 -q -c --check");
-        let own = member_settings("zstd 1", RSYNCABLE_MEMBER);
+        let own = member_settings("zstd 1", RSYNCABLE_MEMBERS[0]);
         assert_eq!(own, "zstd 1; -19 -T1 -q -c --check --rsyncable -B256KB");
         assert_ne!(member_key(b"raw", &own), member_key(b"raw", &member_settings("zstd 1", "tree/host")));
     }
@@ -2085,7 +2086,8 @@ mod tests {
             })
             .collect();
         let tree = entries(&[("longshot-rs/prebuilt/linux-x64/liblongshot_rs.a", &library)]);
-        assert_eq!(group(&tree[0].path), RSYNCABLE_MEMBER);
+        assert_eq!(group(&tree[0].path), RSYNCABLE_MEMBERS[0]);
+        assert_eq!(group("prebuilt_runtime/linux-x64/longshot-game"), RSYNCABLE_MEMBERS[1]);
         let pack = |name: &str| {
             let out = d.join(name);
             let p = Packing { zstd: &compress, settings: Some(release_settings().unwrap()), reuse: &[], jobs: 1 };

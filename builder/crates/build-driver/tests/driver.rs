@@ -1696,6 +1696,9 @@ struct RuntimeCompile;
 impl Compile for RuntimeCompile {
     fn compile(&self, o: &build_compile::Options, _: &Reporter) -> Result<Outcome> {
         assert_eq!((&o.mode, o.settings.march.is_some()), (&build_compile::Mode::Runtime, true));
+        assert!(o.settings.release, "as a player's build");
+        assert_eq!(o.settings.build_stamp.as_deref(), Some(build_driver::prebuilt_runtime::STAMP));
+        assert!(o.carried_rust.as_ref().is_some_and(|c| c.library.ends_with("liblongshot_rs.a")));
         assert!(o.gen_dir.join("rt/a64.h").is_file() && o.gen_dir.join("rt/a64_fp.c").is_file());
         std::fs::create_dir_all(&o.build_dir).unwrap();
         let exe = o.build_dir.join(build_core::game_layout::program_name(o.settings.windows));
@@ -1722,8 +1725,72 @@ fn a_runtime_alone_leaves_the_lift_in_its_work_folder() {
     let st = Stages { game: &game, lift: &lift, compile: &RuntimeCompile, assets: &PendingAssets };
     let r = Reporter::to(Format::Json, Box::new(Buf::default()));
     let out = d.join("runtime");
-    build::runtime_only(&p, &[], &out, &st, &r).unwrap();
+    let rust = d.join("liblongshot_rs.a");
+    assert!(build::runtime_only(&p, &[], Some(&rust), &out, &st, &r).is_err(), "no such library");
+    std::fs::write(&rust, b"the game's Rust").unwrap();
+    build::runtime_only(&p, &[], Some(&rust), &out, &st, &r).unwrap();
     assert!(build_driver::prebuilt_runtime::open(&out, cfg!(windows)).is_ok());
     assert_eq!(std::fs::read_to_string(&header).unwrap(), old);
-    assert!(build::runtime_only(&p, &[build_driver::Upscaler::Dlss], &out, &st, &r).is_err(), "NVIDIA's SDK");
+    assert!(build::runtime_only(&p, &[build_driver::Upscaler::Dlss], None, &out, &st, &r).is_err(), "NVIDIA's SDK");
+}
+
+/// A stand-in compile over a prebuilt runtime, or without one: what the real one gives in each case.
+struct EitherCompile;
+
+impl Compile for EitherCompile {
+    fn compile(&self, o: &build_compile::Options, r: &Reporter) -> Result<Outcome> {
+        let Some(rt) = &o.runtime else {
+            return FakeCompile { fail: AtomicBool::new(false) }.compile(o, r);
+        };
+        std::fs::create_dir_all(&o.build_dir).unwrap();
+        let w = o.settings.windows;
+        let module = o.build_dir.join(if w { build_compile::GAME_MODULE_DLL } else { build_compile::GAME_MODULE_SO });
+        std::fs::write(&module, b"the module").unwrap();
+        Ok(Outcome::Built(Compiled {
+            game: Some(rt.join(build_core::game_layout::program_name(w))),
+            renderer: Some(rt.join(if w { "longshot_vk.dll" } else { "longshot_vk.so" })),
+            game_module: Some(module),
+            ..Compiled::default()
+        }))
+    }
+}
+
+/// A build over the runtime the tree carries puts that runtime's files and the module in the game folder and says so in
+/// its record; the next one, the switch off, compiles everything and takes the module out.
+#[test]
+fn a_build_over_the_carried_runtime_installs_it_and_one_without_takes_the_module_out() {
+    use build_driver::prebuilt_runtime as rt;
+    let w = cfg!(windows);
+    let d = scratch("over-runtime");
+    let root = tree(&d);
+    let nup = d.join("game.nup");
+    std::fs::write(&nup, b"stand-in").unwrap();
+    let (exe, vk) = (build_core::game_layout::program_name(w), if w { "longshot_vk.dll" } else { "longshot_vk.so" });
+    let from = [d.join(exe), d.join(vk)];
+    std::fs::write(&from[0], b"the prebuilt executable").unwrap();
+    std::fs::write(&from[1], b"the prebuilt renderer").unwrap();
+    rt::write(&rt::carried(&root, w), &[&from[0], &from[1]], w, "v9.9-test".into(), rt::CPU.into()).unwrap();
+    let out = d.join("Longshot");
+    let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
+    (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
+    (o.language, o.prepare_shaders) = (Some("en-US".into()), false);
+    let (game, lift) = (FakeGame { romfs_done: AtomicBool::new(false) }, build_driver::stages::LiftStage);
+    let st = Stages { game: &game, lift: &lift, compile: &EitherCompile, assets: &PendingAssets };
+    let r = Reporter::to(Format::Json, Box::new(Buf::default()));
+    let module = out.join(if w { build_compile::GAME_MODULE_DLL } else { build_compile::GAME_MODULE_SO });
+
+    o.prebuilt_runtime = Some("1".into());
+    build::build(&o, &places(&o), &st, &r).unwrap();
+    assert_eq!(std::fs::read(out.join(exe)).unwrap(), b"the prebuilt executable");
+    assert_eq!(std::fs::read(out.join(vk)).unwrap(), b"the prebuilt renderer");
+    assert_eq!(std::fs::read(&module).unwrap(), b"the module");
+    let rec = build_driver::folder::Record::read(&out).unwrap();
+    assert_eq!((rec.runtime.as_deref(), rec.runtime_switch.as_deref()), (Some("v9.9-test"), Some("1")));
+
+    o.prebuilt_runtime = None;
+    build::build(&o, &places(&o), &st, &r).unwrap();
+    assert_ne!(std::fs::read(out.join(exe)).unwrap(), b"the prebuilt executable");
+    assert!(!module.exists(), "the module of the build before");
+    let rec = build_driver::folder::Record::read(&out).unwrap();
+    assert_eq!((rec.runtime, rec.runtime_switch), (None, None));
 }

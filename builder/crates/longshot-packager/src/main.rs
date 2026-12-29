@@ -6,7 +6,7 @@
 //! longshot-packager tools check | install | add ...   (tools.lock: build-driver's tools::cli)
 //! longshot-packager release sources | unpack | attach | dry-run | last-objects | fetch-bases | deltas | files |
 //!                           recomplauncher ...               (release_cmd.rs)
-//! longshot-packager compile --work <dir> (--third-party-objects <dir> | --dry-run) ...   (compile.rs)
+//! longshot-packager compile --work <dir> (--third-party-objects <dir> | --runtime <dir> | --dry-run) ...   (compile.rs)
 //! ```
 //!
 //! `--output json` (anywhere before a `--`) makes every command speak as `longshot-builder dev` does: JSON Lines events
@@ -27,7 +27,8 @@ mod release_objects;
 const USAGE: &str = "usage: longshot-packager tools [--lock <file>] check|install|add ...
        longshot-packager release sources|unpack|attach|dry-run|last-objects|fetch-bases|deltas|files|recomplauncher ...
                                                                                             (release --help)
-       longshot-packager compile --work <dir> (--third-party-objects <dir> | --dry-run) [--root <tree>] [--store <dir>]
+       longshot-packager compile --work <dir> (--third-party-objects <dir> | --runtime <dir> [--game-rust <library>] |
+                                 --dry-run) [--root <tree>] [--store <dir>]
                                  [--jobs N] [--upscaler dlss,fsr4,xess|none] [--cache <folder>]
 Every command takes --output json|text (json: the events as JSON Lines on stdout and nothing else)";
 

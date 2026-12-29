@@ -20,6 +20,9 @@ void fsr4_set_model(Fsr4Model model);
 
 /// Whether this build has FSR in it (LONGSHOT_FSR)
 bool fsr4_built();
+/// Whether AMD's library is where this build looks for it: a prebuilt renderer has FSR in it for every player, and the
+/// library is there for those who chose FSR 4. Looks for the file alone, loads nothing
+bool fsr4_library_there();
 /// Why FSR 4 cannot be chosen here (the Upscaler row says it), FSR_OK when it can or is not known yet
 enum FsrWhy { FSR_OK, FSR_NOT_BUILT, FSR_ENV_OFF, FSR_NO_LIBRARY, FSR_NO_MODEL, FSR_WHY_COUNT };
 FsrWhy fsr4_why();

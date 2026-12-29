@@ -662,6 +662,18 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
     // (the builder's stamp, which the game says in its hello: the builder that starts it refuses another's)
     compile_opts.settings.build_stamp = o.stamp.as_ref().map(|s| s.builder.clone());
     let windows = compile_opts.settings.windows;
+    let prebuilt = crate::prebuilt_runtime::chosen(&p.root, windows, o.prebuilt_runtime.as_deref())
+        .map_err(|e| damaged_tools(p, r).unwrap_or(e))?;
+    match &prebuilt {
+        Some((dir, m)) => {
+            r.log(format!("the prebuilt runtime: {} for {} ({}), from {}", m.version, m.platform, m.cpu, dir.display()))
+        }
+        None if o.prebuilt_runtime.is_some() => {
+            r.log("no prebuilt runtime in this builder: the runtime is compiled on this PC")
+        }
+        None => {}
+    }
+    compile_opts.runtime = prebuilt.as_ref().map(|(dir, _)| dir.clone());
     if windows {
         // (the game's own name, as the read stage kept it, as the name Windows shows for the exe: the compile links
         // `<work>/longshot_game.res` beside Longshot's icon; none, and the exe is named Longshot)
@@ -876,9 +888,12 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
             // macOS file)
             let loader = !(cfg!(target_os = "macos") && !windows)
                 && (rel == build_compile::OPENXR_LOADER_SO || rel == build_compile::OPENXR_LOADER_DLL);
+            // (the game module of an earlier build that had the lifted game apart)
+            let module = rel == build_compile::GAME_MODULE_SO || rel == build_compile::GAME_MODULE_DLL;
             // (the DLSS plugin of an earlier build with DLSS: the game would still offer it)
             let dlss = [true, false].iter().any(|w| rel == build_compile::dlss_plugin_name(*w));
             made || noted
+                || module
                 || dlss
                 || library
                 || runtime
@@ -1081,6 +1096,8 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
     record.mods =
         Some(game_files::code_mods::stamp(o.profile.as_deref(), Some(&crate::play::mod_store()), &patches.switches));
     record.streamline = fetched.streamline.map(str::to_string);
+    record.runtime_switch = o.prebuilt_runtime.clone();
+    record.runtime = prebuilt.map(|(_, m)| m.version);
     record.write(&p.out)?;
     clock.done("finish");
     let total = clock.t0.elapsed().as_secs_f64();
@@ -1331,6 +1348,18 @@ pub fn compile_only(
     st: &Stages,
     r: &Reporter,
 ) -> Result<build_compile::Built> {
+    compile_with(p, upscalers, mode, None, st, r)
+}
+
+/// [`compile_only`], the game's Rust `rust` linked, a library made already, when it is given.
+fn compile_with(
+    p: &Places,
+    upscalers: &[Upscaler],
+    mode: Option<build_compile::Mode>,
+    rust: Option<&Path>,
+    st: &Stages,
+    r: &Reporter,
+) -> Result<build_compile::Built> {
     let _lock = build_base::lock::WorkLock::take(&p.work.dir)?;
     r.stage(Stage::Compile, "Compiling the game");
     let mut c = compile_options(p, upscalers, None)?;
@@ -1349,6 +1378,24 @@ pub fn compile_only(
         c.gen_dir = p.work.dir.join("runtime-gen");
         lift::whole::write_runtime(&c.gen_dir)?;
         c.settings.march.get_or_insert_with(|| crate::prebuilt_runtime::CPU.into());
+        c.settings.build_stamp = Some(crate::prebuilt_runtime::STAMP.into());
+        // (as a player's build is: no console window, the shaders prepared before the title)
+        c.settings.release = true;
+        if let Some(library) = rust {
+            if !library.is_file() {
+                return Err(Error::format(library.display().to_string(), "no such library: the game's Rust"));
+            }
+            use build_compile::rust::{Carried, Target};
+            let target = if c.settings.windows { Target::WindowsGnu } else { Target::this_system() };
+            c.carried_rust = Some(Carried { target, library: library.to_path_buf() });
+        }
+    }
+    // (a release's check: the runtime the program carries, whole and its own)
+    if c.mode == build_compile::Mode::DryRun {
+        r.log(match crate::prebuilt_runtime::chosen(&p.root, c.settings.windows, Some("1"))? {
+            Some((_, m)) => format!("dry run: the prebuilt runtime: carried, {}", m.version),
+            None => "dry run: the prebuilt runtime: not carried".into(),
+        });
     }
     // (the units' texts the lift did not write, made again as the compile needs them; only where it compiles the
     // lifted units, so that the lift's switches are not read, nor refused, for the renderer alone or a dry run)
@@ -1394,10 +1441,12 @@ pub fn compile_only(
 }
 
 /// The runtime with no game in it ([`build_compile::Mode::Runtime`]), compiled and written to `dir`
-/// ([`crate::prebuilt_runtime`]).
+/// ([`crate::prebuilt_runtime`]). `rust`: the game's Rust, made already (a release's job); else cargo's build of the
+/// tree's.
 pub fn runtime_only(
     p: &Places,
     upscalers: &[Upscaler],
+    rust: Option<&Path>,
     dir: &Path,
     st: &Stages,
     r: &Reporter,
@@ -1405,7 +1454,7 @@ pub fn runtime_only(
     if upscalers.contains(&Upscaler::Dlss) {
         return Err(Error::format("--runtime", "NVIDIA's DLSS SDK never goes into a runtime for every player"));
     }
-    let b = compile_only(p, upscalers, Some(build_compile::Mode::Runtime), st, r)?;
+    let b = compile_with(p, upscalers, Some(build_compile::Mode::Runtime), rust, st, r)?;
     let s = ToolVars::of_tree(&p.root).settings();
     let files: Vec<&Path> = [&b.game, &b.renderer].into_iter().flatten().map(PathBuf::as_path).collect();
     let version = build_compile::generated::version::describe(&p.root, s.version.as_deref());

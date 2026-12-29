@@ -1202,6 +1202,12 @@ pub struct Record {
     /// when it starts. `None` in a record of an earlier builder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mods: Option<mods_stamp::Stamp>,
+    /// The version of the prebuilt runtime the game was built over ([`crate::prebuilt_runtime`]); `None`: compiled here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    /// [`crate::prebuilt_runtime::switch`] at the build: another now builds again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_switch: Option<String>,
 }
 
 /// The stamp of a game folder's last build for a profile (the record's `stamp`): each part a string compared whole.
@@ -1231,6 +1237,8 @@ impl Record {
             features: Vec::new(),
             streamline: None,
             mods: None,
+            runtime: None,
+            runtime_switch: None,
         }
     }
 

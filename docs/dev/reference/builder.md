@@ -653,10 +653,15 @@ links it, and compiles no Rust; a build of any other tree, a checkout's, takes t
 its inputs' key, or compiles it there once with cargo ([the game's Rust in the
 store](build.md#the-games-rust-in-the-store)), on a thread of its own beside the C's compile, the links waiting for it. `longshot-builder dev sources` says whether the program carries it (`the game's Rust: carried for <platform>`).
 
+In it too, where the release makes one, is **the prebuilt runtime** at `prebuilt_runtime/<platform>/`: the host, that game
+Rust and the renderer, linked with no game in them (`longshot-packager compile --runtime <dir> --upscaler fsr4 --game-rust
+<library>`, then `release sources --add` for each file), for [a build over it](#the-runtime). `release dry-run` checks that
+it is whole and fits the builder.
+
 The pack is made of members, each a zstd frame of its own (`tree/<part>`, `tools/<name>`), so that a release whose tools
 or most of whose sources did not change has the same bytes there, and a delta from the last release is small (about
 760 KB for a one-file change). The game's Rust is one library in a member of its own, `tree/longshot-rs`, which most
-changes rewrite in places: it alone is compressed with `zstd --rsyncable`, so a delta resends part of it, not all. At the first use the tree is unpacked into `<cache>/sources/<the members' hash>/`, each
+changes rewrite in places: it and the prebuilt runtime are compressed with `zstd --rsyncable`, so a delta resends part of it, not all. At the first use the tree is unpacked into `<cache>/sources/<the members' hash>/`, each
 file checked against its SHA-256 and the folder renamed into place once whole; each tool once into
 `<cache>/tools/<name>-<hash>/`, linked from there, so a release with the same tool unpacks nothing of it. That takes
 about 2 s. `longshot-builder dev sources` unpacks it now and prints the folders (a launcher can do it ahead of the first
@@ -816,7 +821,19 @@ carries a runtime built in CI). The lifted game is linked apart, as `game.so` (`
   player's own build's. `<dir>/runtime.json` (`build_driver::prebuilt_runtime`) says the version, the platform, the CPU
   level, the module ABI and each file's SHA-256, and the builder that wrote it reads it back, so a runtime that does not
   fit its own builder stops there.
-- **Not yet**: a release that carries the runtime, and play from the store.
+- **A build over a prebuilt runtime** (`LONGSHOT_PREBUILT_RUNTIME=1`, off by default; `Options::runtime`): the program
+  carries the runtime in its tree at `prebuilt_runtime/<platform>/` (`longshot-packager release sources --add`, a file
+  each), and the build compiles the game module alone, and the DLSS plugin for a player who chose DLSS. The module is
+  linked against the runtime's executable, which is installed as it is with the renderer. Neither the host's sources
+  nor the renderer's are in a module's keys, so a release that changes only those compiles nothing of the game. The
+  runtime's executable, with no game in it, is also the shader preparation's driver, so the preparation starts at
+  once. A runtime that is damaged or does not fit stops the build; a builder that carries none (a checkout's) compiles
+  everything, and says so in the log.
+- **What a runtime for everyone cannot have compiled in**: the builder's stamp (its `hello` says `prebuilt`, taken
+  only in a folder whose record says that this builder built it over a prebuilt runtime: `channel::stamp_expected`);
+  the game's name in the Windows executable's properties, which is Longshot there; a choice of upscaler (FSR 4's code
+  is in it for everyone, and the automatic settings pick FSR 4 only where AMD's library is in the game folder).
+- **Not yet**: the runtime by default, a runtime for a builder made by `from-source`, and play from the store.
 
 ## The guest profile
 

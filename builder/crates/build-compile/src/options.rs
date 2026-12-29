@@ -332,6 +332,10 @@ pub struct Options {
     /// The game's Rust the program carries, given only for a build of the tree it carries (build-driver's): linked
     /// instead of cargo's build when it is the game's platform's ([`crate::rust`]).
     pub carried_rust: Option<crate::rust::Carried>,
+    /// A runtime built with no game in it ([`Mode::Runtime`]), its folder: a [`Mode::Game`] compile then makes the game
+    /// module and the DLSS plugin alone, and gives the runtime's executable and renderer as they are. The caller has
+    /// checked that it fits (build-driver's `prebuilt_runtime::open`).
+    pub runtime: Option<PathBuf>,
 }
 
 /// What is told the renderer is ready before the game is: its module and the preparation's driver (lib.rs
@@ -387,6 +391,21 @@ impl Options {
             early: None,
             gate: None,
             carried_rust: None,
+            runtime: None,
+        }
+    }
+
+    /// The prebuilt runtime a build of the game is made over ([`Options::runtime`]).
+    pub fn over_runtime(&self) -> Option<&PathBuf> {
+        self.runtime.as_ref().filter(|_| self.mode == Mode::Game)
+    }
+
+    /// The game's link: the module's, whatever `RX_GAME_MODULE` says, where the runtime is made or used apart from it.
+    pub fn game_link(&self) -> GameLink {
+        if self.mode == Mode::Runtime || self.over_runtime().is_some() {
+            GameLink::Module { libc_in_module: true }
+        } else {
+            self.settings.game_link
         }
     }
 

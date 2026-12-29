@@ -265,8 +265,7 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
     // its loads of its own data stay direct: the version script makes every symbol but ls_game_module local, so lld
     // binds them inside the module and relaxes their GOT loads; only the runtime's functions and data are imported)
     p.alone = o.mode == Mode::Runtime;
-    let game_link = if p.alone { GameLink::Module { libc_in_module: true } } else { st.game_link };
-    p.split = match game_link {
+    p.split = match o.game_link() {
         GameLink::Static => false,
         // (Windows: x86-64 COFF is position-independent as it is, and a global the IR only declares is reached through
         // a pointer the import fills. llvm-mingw's linker and import libraries, no other's)
@@ -513,6 +512,9 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
     if p.alone {
         p.units.retain(|u| u.module != Module::GameModule);
     }
+    if o.over_runtime().is_some() {
+        p.units.retain(|u| matches!(u.module, Module::GameModule | Module::DlssPlugin));
+    }
     Ok(p)
 }
 
@@ -681,7 +683,7 @@ fn plan_host(
         // tables: not the runtime's side of rt/a64.h)
         let libc_in_module = p.split
             && name == "nn_libc.c"
-            && (p.alone || matches!(st.game_link, GameLink::Module { libc_in_module: true }));
+            && matches!(i.options.game_link(), GameLink::Module { libc_in_module: true });
         if libc_in_module {
             f.retain(|x| x != "-DA64_RUNTIME");
             f.extend(module_c_flags(linux));
@@ -1264,6 +1266,18 @@ mod tests {
 
     /// [`game_plan`] in `mode`, with stand-in header packages.
     fn plan_of(mode: Mode, link: Option<&str>, windows: bool, lto: Option<&str>, more: &str) -> Result<Plan> {
+        plan_over(mode, link, windows, lto, more, false)
+    }
+
+    /// [`plan_of`], over a prebuilt runtime with `runtime`.
+    fn plan_over(
+        mode: Mode,
+        link: Option<&str>,
+        windows: bool,
+        lto: Option<&str>,
+        more: &str,
+        runtime: bool,
+    ) -> Result<Plan> {
         let d = crate::testdir(&format!("module-plan-{}-{windows}", link.unwrap_or("static")));
         let (gen_dir, ffmpeg) = (d.join("gen"), d.join("ffmpeg"));
         std::fs::create_dir_all(&gen_dir).unwrap();
@@ -1285,6 +1299,7 @@ mod tests {
         let mut o = Options::new(&root, &d);
         o.gen_dir = gen_dir;
         o.mode = mode;
+        o.runtime = runtime.then(|| d.join("runtime"));
         let ffmpeg = ffmpeg.display().to_string();
         o.settings = crate::Settings::from_lookup(|n| match n {
             "RX_GAME_MODULE" => link.map(String::from),
@@ -1339,6 +1354,26 @@ mod tests {
             let lifted: Vec<&str> =
                 alone.units.iter().filter(|u| u.kind.from_lift()).map(|u| u.name.as_str()).collect();
             assert_eq!(lifted, ["a64_fp.c"]);
+        }
+    }
+
+    /// Over a prebuilt runtime, whatever `RX_GAME_MODULE` says: the split build's module, each unit built as there, and
+    /// nothing of the host or the renderer.
+    #[test]
+    fn a_build_over_a_prebuilt_runtime_compiles_the_module_alone() {
+        for windows in [false, true] {
+            let split = module_plan(Some("1"), windows).unwrap();
+            let over = plan_over(Mode::Game, None, windows, None, "", true).unwrap();
+            assert!(over.split && over.link_game && !over.alone);
+            let units = |p: &Plan, all: bool| -> Vec<(String, Vec<String>)> {
+                p.units
+                    .iter()
+                    .filter(|u| all || u.module == Module::GameModule)
+                    // (each plan's own scratch folder aside)
+                    .map(|u| (u.name.clone(), u.flags.iter().map(|f| f.replace("plan-static", "plan-1")).collect()))
+                    .collect()
+            };
+            assert_eq!(units(&over, true), units(&split, false), "windows {windows}");
         }
     }
 

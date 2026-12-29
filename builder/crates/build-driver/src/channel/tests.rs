@@ -394,6 +394,36 @@ fn restart_names_the_builder_for_a_windows_foreground_handoff() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
+/// A prebuilt runtime is every builder's, so its `hello` names none: taken in a folder whose record says that this
+/// builder built it over one, and in no other.
+#[test]
+fn a_prebuilt_runtime_s_hello_is_taken_in_the_folder_this_builder_built() {
+    let hello = format!(r#"{{"id":1,"op":"hello","v":2,"stamp":"{}"}}"#, crate::prebuilt_runtime::STAMP);
+    for (name, builder, runtime, taken) in [
+        ("own", "test-builder", Some("v1"), true),
+        ("another", "another-builder", Some("v1"), false),
+        ("compiled", "test-builder", None, false),
+    ] {
+        let (d, mut cfg) = profile(&format!("prebuilt-{name}"));
+        let game = d.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        let mut rec = crate::folder::Record::new("v1", &crate::GameSource::Nup(d.join("g.nup")), &[]);
+        rec.stamp = Some(crate::folder::Stamp {
+            builder: builder.into(),
+            profile: String::new(),
+            game: String::new(),
+            mods: None,
+        });
+        rec.runtime = runtime.map(str::to_string);
+        rec.write(&game).unwrap();
+        cfg.game = Some(game);
+        let mut g = Game::plain(cfg);
+        assert_eq!(g.ask(&hello)["ok"], taken, "{name}");
+        g.end();
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
 /// `longshot-builder game` (any game's hello) builds nothing: a `restart` asking a build is taken as a start again
 /// as it is, its answer saying so (`build: false`).
 #[test]

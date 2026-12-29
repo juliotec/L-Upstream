@@ -3,7 +3,8 @@
 //! the keys a player's build asks for:
 //!
 //! - `--third-party-objects <dir>`: the release's third-party set, written to `<dir>`;
-//! - `--runtime <dir>`: the runtime with no game in it, for every player's game module (`build_driver::prebuilt_runtime`);
+//! - `--runtime <dir>`: the runtime with no game in it, for every player's game module (`build_driver::prebuilt_runtime`),
+//!   with the release's own game Rust (`--game-rust <liblongshot_rs.a>`), else cargo's build of the tree's;
 //! - `--dry-run`: what a player's build would compile and which of its files are missing, nothing compiled (`release
 //!   dry-run` runs it for a tree whose own builder can't run here: Windows', cross-built on Linux).
 
@@ -24,6 +25,7 @@ struct Args {
     output: Option<build_driver::modhook::Output>,
     third_party_objects: Option<PathBuf>,
     runtime: Option<PathBuf>,
+    game_rust: Option<PathBuf>,
     dry_run: bool,
 }
 
@@ -51,6 +53,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--output" => a.output = Some(build_driver::modhook::Output::parse(value()?)?),
             "--third-party-objects" => a.third_party_objects = Some(value()?.into()),
             "--runtime" => a.runtime = Some(value()?.into()),
+            "--game-rust" => a.game_rust = Some(value()?.into()),
             "--dry-run" => a.dry_run = true,
             other => return Err(format!("unknown argument {other:?}")),
         }
@@ -60,6 +63,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
     }
     if [a.third_party_objects.is_some(), a.runtime.is_some(), a.dry_run].iter().filter(|x| **x).count() != 1 {
         return Err("--third-party-objects <dir>, --runtime <dir> or --dry-run is needed, one of them".into());
+    }
+    if a.game_rust.is_some() && a.runtime.is_none() {
+        return Err("--game-rust goes with --runtime".into());
     }
     Ok(a)
 }
@@ -72,7 +78,7 @@ fn compile(a: &Args, r: &Reporter) -> build_core::Result<()> {
         (Some(dir), _) => {
             compile(CompileMode::ThirdPartySet(std::path::absolute(dir).unwrap_or_else(|_| dir.clone())))?
         }
-        (None, Some(dir)) => build::runtime_only(&p, &a.upscalers, dir, &Stages::real(), r)?,
+        (None, Some(dir)) => build::runtime_only(&p, &a.upscalers, a.game_rust.as_deref(), dir, &Stages::real(), r)?,
         (None, None) => compile(CompileMode::DryRun)?,
     };
     r.log(format!("compile: {} of {} units compiled now", b.compiled, b.units));
@@ -125,6 +131,8 @@ mod tests {
         assert!(args("--work w --dry-run --third-party-objects o").is_err());
         assert!(args("--work w --runtime o --dry-run").is_err());
         assert_eq!(args("--work w --runtime o --upscaler fsr4").unwrap().runtime, Some("o".into()));
+        assert_eq!(args("--work w --runtime o --game-rust l.a").unwrap().game_rust, Some("l.a".into()));
+        assert!(args("--work w --dry-run --game-rust l.a").is_err());
         assert!(args("--work w --only renderer").is_err());
     }
 }
