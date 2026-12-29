@@ -169,8 +169,8 @@ A row's dependencies follow from its data: the facts and settings its rules name
 
 `system/menu` (`game/mods/menu`) lays the menu out: its tabs, the pages their links open, and their headings and own
 lines (`src/layout.ts`). Every row goes where its declaration's place says, as a player's mod's row does (`view.ts`
-`laidOut`). A link may show only with a row (`shownWith`). It keeps each page's declarations, laid out, until the
-generation moves on (`longshot/settings-host/store` `decls`): the generation covers every field a declaration gives the menu
+`laidOut`). A link or a tab may show only with a row (`shownWith`: the VR tab, with VR Headset). It keeps each page's
+declarations, laid out, until the generation moves on (`longshot/settings-host/store` `decls`): the generation covers every field a declaration gives the menu
 (`generation_of`), so a mod started, stopped or declared again, the language or the renderer's lists moving lays the
 pages out again. A page is read over two
 frames (its declarations, its rows) and drawn out of sight until it is whole (`Pages`); the tabs not yet visited are made
@@ -189,7 +189,9 @@ on it, with the rows placed after or before one of them, and the tab's link to i
 Graphics' Post-processing page and Debug's Developer page are such: the mods' `place`s name the tab and section, a
 player's mod's too. Other pages take the rows placed on them by the page's key: Customize HDR (`hdr_custom`), Customize
 HUD Placement (`hud_custom`) and Customize FPS Counter (`fps_details`), each linked while its rows can show (the link's
-`shownWith`), so a mod's row there is `place = { tab = "hdr_custom" }`. Detail, Accessibility and the GPU device are
+`shownWith`), so a mod's row there is `place = { tab = "hdr_custom" }`. The VR tab (`vr`) holds the headset's
+rows of more than one mod (the graphics mod's, the controls mod's Aim hand); while VR Headset is off it is out of the
+strip and the search, and a player's mod's rows there are on its page of the Mods tab alone. Detail, Accessibility and the GPU device are
 sections of the tabs now (Graphics' `detail` and `more`, Display's `accessibility`); a row placed in a section a tab
 has not (Graphics' old `hdr`, `screen`, `framegen`, `accessibility` or `gpu`) goes to that tab's end.
 

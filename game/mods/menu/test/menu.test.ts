@@ -11,7 +11,7 @@
 
 import { BIND, FIXED_RESOLUTION_DEFAULT, MENU_OWN, takesKey, UPSCALER, optionTexts, askingOf, drsMinChoices, fitHelp, helpOf,
   hintLeads, laidOut, leadOf, pageLines, percentOfTwelfth, resolutionChoices, resolutionStops, snapRenderResolution, swapOf, tabShown,
-  upscalerEngines, upscalerLabels, valuesOf } from "../src/view.ts";
+  tabsShown, upscalerEngines, upscalerLabels, valuesOf } from "../src/view.ts";
 import { textsOf } from "../src/shared.ts";
 import { isModsKeybind } from "../src/mods.ts";
 import { PAGES, TABS } from "../src/layout.ts";
@@ -200,8 +200,22 @@ const PROGRESS = "system/debug-progress";
 /** Frames enough for a change the menu did not make (the renderer's own) to be pushed and drawn. */
 const reread = (game: Game) => game.frames(3);
 
+/** The tabs always in the strip: all but those a row shows (VR, with VR Headset, which is off as a test starts). */
+const ALWAYS: readonly Panel[] = TABS.filter((t) => !t.shownWith);
+
+/** The tabs in the strip as drawn. */
+const strip = (game: Game): readonly Panel[] =>
+  (game.ui.find({ kind: "Tabs" }).props.options.length === TABS.length ? TABS : ALWAYS);
+
+/** Tab `key`'s place in the strip as drawn (-1: not there). */
+const tabAt = (game: Game, key: string): number => strip(game).findIndex((t) => t.key === key);
+
+/** The tab shown, by its key. */
+const tabShownOn = (game: Game): string | undefined =>
+  strip(game)[game.ui.find({ kind: "Tabs" }).props.selected ?? 0]?.key;
+
 /** The layout's tab `key` shown (the menu opens on its first, Graphics). */
-const showTabOf = (game: Game, key: string) => showTab(game, TABS.findIndex((t) => t.key === key));
+const showTabOf = (game: Game, key: string) => showTab(game, tabAt(game, key));
 
 async function showTab(game: Game, index: number) {
   game.ui.change(game.ui.find({ kind: "Tabs" }), index);
@@ -403,7 +417,7 @@ const STEADY_FRAMES = 60;
 
 // (the settings page's table, docs/user/graphics-and-controls.md: a line for each row of these tabs and the Controls
 //  page, in the layout's order; the Debug tab's lines end it, unchecked here but for Damage taken)
-const TABLE_PAGES = ["display", "hdr_custom", "graphics", "gameplay", "hud_custom", "audio", "controls",
+const TABLE_PAGES = ["display", "hdr_custom", "graphics", "vr", "gameplay", "hud_custom", "audio", "controls",
   "controls_page", "nfc"];
 // (Save, Restart and Quit are actions with no choice to list; the menu's own lines by their labels)
 const ACTIONS = new Set(["Save", "Restart", "Quit"]);
@@ -464,9 +478,11 @@ const PLACED: Record<string, readonly string[]> = {
     "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "variable_rate_shading", "vrs_focal_protection", "bloom_resolution", "depth_of_field", "shadow_resolution", "shadow_steady_fit",
     "character_shadow_bias", "sun_shadow_bias", "> sim_turf_settings", "fluid_simulation_off",
     "ground_mist_off", "> fog_settings",
-    "tree_shadow_smoothing", "tree_shadow_radius", "# more", "gpu_device", "headset", "headset_view", "headset_move",
+    "tree_shadow_smoothing", "tree_shadow_radius", "# more", "gpu_device", "headset",
     "# benchmark", "benchmark_preset", "run_benchmark", "last_benchmark",
   ],
+  // (the VR tab, 2026-12-29: the rows VR Headset shows, from Graphics' More graphics settings and the Motion page)
+  vr: ["headset_view", "# movement", "headset_move", "headset_aim_hand"],
   audio: [
     "volume", "mute_in_background", "output_device", "audio_output", "> controller_speaker", "microphone",
     "microphone_gain", "test_microphone", "= microphone_level",
@@ -553,7 +569,7 @@ const PLACED: Record<string, readonly string[]> = {
   ],
   motion: [
     "motion_controls", "motion_sensitivity_x", "motion_sensitivity_y", "invert_motion_x", "invert_motion_y",
-    "motion_deadzone", "headset_aim_hand", "recalibrate_gyro", "motion_style", "gyro_active", "gyro_space",
+    "motion_deadzone", "recalibrate_gyro", "motion_style", "gyro_active", "gyro_space",
     "horizontal_sensitivity", "vertical_sensitivity", "gyro_dead_zone", "gyro_tightening", "touchpad_pauses_gyro",
   ],
   controller_speaker: [
@@ -701,8 +717,8 @@ export default {
     assert: Assert) => {
     const decls = menuDecls(game);
     await started(game, decls);
-    assert.deepEqual(game.ui.find({ kind: "Tabs" }).props.options, TABS.map((t) => t.label), "the layout's tabs");
-    for (const [i, tab] of TABS.entries()) {
+    assert.deepEqual(game.ui.find({ kind: "Tabs" }).props.options, ALWAYS.map((t) => t.label), "the layout's tabs");
+    for (const [i, tab] of ALWAYS.entries()) {
       await showTab(game, i);
       if (tab.key === "mods") {
         assert.equal(game.ui.findAll({ kind: "Slot", name: "mods" }).length, 1,
@@ -1025,7 +1041,7 @@ export default {
     await game.frames(STEADY_FRAMES);
     const idle = medianSince(game, idleFrom);
     // (each tab switched to, first shown and shown again, then each page a link opens: read, then drawn)
-    const tabs = TABS;
+    const tabs = ALWAYS;
     let serial = 0;
     const fresh = () => [{ ...decls[0]!, label: `${decls[0]!.label} ${++serial}` }, ...decls.slice(1)];
     const switches: string[] = [];
@@ -1124,7 +1140,7 @@ export default {
     let worst = 0;
     for (const shut of [false, true]) {
       for (const key of ["graphics", "controls", "gameplay", "debug"]) {
-        const i = TABS.findIndex((t) => t.key === key);
+        const i = tabAt(game, key);
         await showTab(game, i);
         if (shut)
           for (const n of page(game).filter((x) => x.props?.focusKey?.startsWith("@section:") && x.props.selected))
@@ -1299,7 +1315,7 @@ export default {
     for (const l of links()) {
       // (a page another page links: that page first)
       const via = links().find((x) => x.opens === l.from);
-      const at = TABS.findIndex((t) => t.key === (via ? via.from : l.from));
+      const at = tabAt(game, via ? via.from : l.from);
       if (at < 0)
         continue;
       await showTab(game, at);
@@ -1317,44 +1333,218 @@ export default {
     }
   },
 
-  "Aim hand: on the Motion page while the VR Headset is on, gone while it is off": async (game: Game, assert: Assert) => {
+  "VR tab: not in the menu while VR Headset is off, right after Graphics as soon as it is on": async (game: Game,
+    assert: Assert) => {
     await started(game, menuDecls(game));
-    // (the page that opens Motion, as the layout test reaches a linked page: its tab, then its link)
-    const l = links().find((x) => x.opens === "motion")!;
-    assert.ok(l, "a link opens the Motion page");
-    const via = links().find((x) => x.opens === l.from);
-    await showTab(game, TABS.findIndex((t) => t.key === (via ? via.from : l.from)));
-    if (via)
-      await press(game, via.link);
-    await press(game, l.link);
-    assert.ok(!drawnKeys(game).includes("headset_aim_hand"), `VR Headset off: no Aim hand: ${drawnKeys(game)}`);
+    const titles = () => game.ui.find({ kind: "Tabs" }).props.options;
+    const without = ["Display", "Graphics", "Gameplay", "Audio", "Controls", "NFC", "Mods", "Debug"];
+    assert.deepEqual(titles(), without, "VR Headset off: no VR");
+    await showTabOf(game, "graphics");
+    assert.deepEqual(drawnKeys(game).filter((k) => k.startsWith("headset")), ["headset"], "its switch is on Graphics, alone");
+    await focusOn(game, "headset");
     game.menu.setRow("headset", { value: 1 });
     await reread(game);
-    assert.ok(drawnKeys(game).includes("headset_aim_hand"), `VR Headset on: Aim hand: ${drawnKeys(game)}`);
+    assert.deepEqual(titles(), ["Display", "Graphics", "VR", ...without.slice(2)], "VR Headset on: VR at once");
+    assert.equal(tabShownOn(game), "graphics", "Graphics still shown");
+    assert.equal(focusedKey(game), "headset", "the focus still on the switch");
+    game.menu.setRow("headset", { value: 0 });
+    await reread(game);
+    assert.deepEqual(titles(), without, "off again: gone at once");
   },
 
-  "View: on the Graphics tab after VR Headset while it is on, gone while it is off": async (game: Game, assert: Assert) => {
-    await started(game, menuDecls(game));
-    await showTab(game, TABS.findIndex((t) => t.key === "graphics"));
-    assert.ok(!drawnKeys(game).includes("headset_view"), `VR Headset off: no View: ${drawnKeys(game)}`);
-    game.menu.setRow("headset", { value: 1 });
-    await reread(game);
-    const keys = drawnKeys(game);
-    assert.ok(keys.indexOf("headset_view") === keys.indexOf("headset") + 1, `VR Headset on: View after it: ${keys}`);
+  "VR tab: VR Headset hidden or not known yet keeps it out, whatever its value": async (_game: Game, assert: Assert) => {
+    const shownWith = (row: { value: number; shown: boolean } | null) =>
+      tabsShown((key) => (key === "headset" ? row as never : null)).some((t) => t.key === "vr");
+    assert.equal(shownWith({ value: 1, shown: true }), true, "shown and on: VR");
+    assert.equal(shownWith({ value: 0, shown: true }), false, "shown and off: none");
+    assert.equal(shownWith({ value: 1, shown: false }), false, "on and hidden: none");
+    assert.equal(shownWith(null), false, "no such row (its mod not running): none");
   },
 
-  "Move direction: after View while View is Third person, gone with Screen in the room or VR Headset off": async (
-    game: Game, assert: Assert) => {
+  "VR tab: its rows as View shows them, every one reached with the D-pad": async (game: Game, assert: Assert) => {
     await started(game, menuDecls(game));
-    await showTab(game, TABS.findIndex((t) => t.key === "graphics"));
-    assert.ok(!drawnKeys(game).includes("headset_move"), `VR Headset off: no Move direction: ${drawnKeys(game)}`);
     game.menu.setRow("headset", { value: 1 });
     await reread(game);
-    assert.ok(!drawnKeys(game).includes("headset_move"), `Screen in the room: no Move direction: ${drawnKeys(game)}`);
+    await showTabOf(game, "vr");
+    // (a heading as "# title", a row by its key, as drawn)
+    const seen = () => page(game).map((n) => n.props?.focusKey).filter((k): k is string => typeof k === "string"
+      && (k.startsWith("headset") || k.startsWith("@section:vr:"))).map((k) => k.replace("@section:vr:", "# "));
+    assert.deepEqual(seen(), ["headset_view", "# Movement and aiming", "headset_aim_hand"],
+      "Screen in the room: no Move direction");
     game.menu.setRow("headset_view", { value: 1 });
     await reread(game);
-    const keys = drawnKeys(game);
-    assert.ok(keys.indexOf("headset_move") === keys.indexOf("headset_view") + 1, `Third person: Move direction after View: ${keys}`);
+    assert.deepEqual(seen(), ["headset_view", "# Movement and aiming", "headset_move", "headset_aim_hand"],
+      "Third person: every row");
+    assert.ok(await rowsLight(game, assert, "vr", "settings") >= 3, "its rows light whole");
+    const r = game.ui.reachable({ surface: "settings" });
+    assert.deepEqual(r.missed.map((n: Node) => n.props?.focusKey ?? n.kind), [], "every row reached with the D-pad");
+  },
+
+  "VR tab: Q and R stop at it only while VR Headset is on": async (game: Game, assert: Assert) => {
+    await started(game, menuDecls(game));
+    // (the tabs R shows from Display on, then Q back)
+    const walk = async (key: string, times: number) => {
+      const seen: (string | undefined)[] = [];
+      for (let i = 0; i < times; i++) {
+        game.ui.nav(key);
+        await drawn(game);
+        seen.push(tabShownOn(game));
+      }
+      return seen;
+    };
+    assert.deepEqual(await walk("tabNext", 3), ["graphics", "gameplay", "audio"], "off, R: Graphics to Gameplay");
+    assert.deepEqual(await walk("tabPrev", 3), ["gameplay", "graphics", "display"], "off, Q: and back");
+    game.menu.setRow("headset", { value: 1 });
+    await reread(game);
+    assert.deepEqual(await walk("tabNext", 3), ["graphics", "vr", "gameplay"], "on, R: VR between them");
+    assert.deepEqual(await walk("tabPrev", 3), ["vr", "graphics", "display"], "on, Q: and back");
+  },
+
+  "VR tab: VR Headset off while it is shown lands on Graphics, drawn whole, and stays there": async (game: Game,
+    assert: Assert) => {
+    await started(game, menuDecls(game));
+    game.menu.setRow("headset", { value: 1 });
+    await reread(game);
+    await showTabOf(game, "vr");
+    await focusOn(game, "headset_aim_hand");
+    game.menu.setRow("headset", { value: 0 });
+    // (at every frame: VR's rows or Graphics' whole, never a blank page)
+    const graphics = wantKeys("graphics");
+    for (let f = 1; f <= 10; f++) {
+      await game.frames(1);
+      if (tabShownOn(game) === "graphics")
+        assert.deepEqual(drawnKeys(game), graphics, `frame ${f}: Graphics whole`);
+      else
+        assert.ok(tabAt(game, "vr") > 0 && drawnKeys(game).length > 0, `frame ${f}: still VR: ${drawnKeys(game)}`);
+    }
+    await drawn(game);
+    assert.equal(tabShownOn(game), "graphics", "on Graphics, where the switch is");
+    game.ui.nav("down");
+    await game.frames(2);
+    assert.ok(drawnKeys(game).includes(focusedKey(game) ?? "") || String(focusedKey(game)).startsWith("@section:"),
+      `the keys go on from there: ${focusedKey(game)}`);
+    game.menu.setRow("headset", { value: 1 });
+    await reread(game);
+    assert.equal(tabShownOn(game), "graphics", "on again: the player stays on Graphics");
+  },
+
+  "VR tab: chosen in the frame it comes back in, it is shown with its rows, never blank": async (game: Game,
+    assert: Assert) => {
+    await started(game, menuDecls(game));
+    game.menu.setRow("headset", { value: 1 });
+    await reread(game);
+    await showTabOf(game, "vr");
+    await showTabOf(game, "graphics");
+    game.menu.setRow("headset", { value: 0 });
+    await reread(game);
+    game.menu.setRow("headset", { value: 1 });
+    for (let f = 0; f < 10 && tabAt(game, "vr") < 0; f++)
+      await game.frames(1);
+    game.ui.change(game.ui.find({ kind: "Tabs" }), tabAt(game, "vr"));
+    for (let f = 1; f <= 20; f++) {
+      await game.frames(1);
+      const want = tabShownOn(game) === "vr" ? ["headset_view", "headset_aim_hand"] : wantKeys("graphics");
+      assert.deepEqual(drawnKeys(game), want, `frame ${f}: ${tabShownOn(game)} whole`);
+    }
+    assert.equal(tabShownOn(game), "vr", "VR shown in the end");
+  },
+
+  "VR tab: the menu closed on it and opened with VR Headset off opens on Graphics": async (game: Game, assert: Assert) => {
+    await started(game, menuDecls(game));
+    game.menu.setRow("headset", { value: 1 });
+    await reread(game);
+    await showTabOf(game, "vr");
+    const reopen = async (headset: number) => {
+      game.menu.open(false);
+      game.ui.host(null);
+      await game.frames(3);
+      game.menu.setRow("headset", { value: headset });
+      await game.frames(3);
+      game.menu.open(true);
+      game.ui.host(MENU);
+      await drawn(game);
+    };
+    await reopen(1);
+    assert.equal(tabShownOn(game), "vr", "VR Headset still on: the tab it was closed on");
+    await reopen(0);
+    assert.equal(tabAt(game, "vr"), -1, "off: no VR in the strip");
+    assert.equal(tabShownOn(game), "graphics", "off: Graphics");
+    assert.deepEqual(drawnKeys(game), wantKeys("graphics"), "its rows drawn, nothing blank");
+  },
+
+  "VR tab: the search finds its rows while VR Headset is on, and only the switch while it is off": async (game: Game,
+    assert: Assert) => {
+    await started(game, menuDecls(game));
+    const results = async (words: string) => {
+      await showTabOf(game, "display");
+      game.ui.change(input(game, "@search"), words);
+      await game.frames(300);   // (every page read and made searchable)
+      await drawn(game);
+      return drawnKeys(game).filter((k) => k.startsWith("@result:")).map((k) => k.slice(8));
+    };
+    const rows = [["third person", "headset_view", "VR"], ["move direction", "headset_move", "VR › Movement and aiming"],
+      ["aim hand", "headset_aim_hand", "VR › Movement and aiming"]] as const;
+    for (const [words, key] of rows)
+      assert.ok(!(await results(words)).includes(key), `VR Headset off: ${key} not found by "${words}"`);
+    assert.ok((await results("vr headset")).includes("headset"), "off: the switch found");
+    await press(game, "@result:headset");
+    assert.equal(tabShownOn(game), "graphics", "the switch: on Graphics");
+    assert.equal(focusedKey(game), "headset", "on its row");
+    game.menu.setRow("headset", { value: 1 });
+    game.menu.setRow("headset_view", { value: 1 });
+    await reread(game);
+    for (const [words, key, where] of rows) {
+      const found = await results(words);
+      assert.ok(found.includes(key), `on, "${words}": ${key} in ${found}`);
+      const said = game.ui.text(input(game, `@result:${key}`));
+      assert.ok(said.includes(where), `${words}: where it is, ${where}: ${said}`);
+      await press(game, `@result:${key}`);
+      assert.equal(tabShownOn(game), "vr", `${words}: the VR tab`);
+      assert.equal(focusedKey(game), key, `${words}: on its row`);
+    }
+    // (a result of a tab after it: the strip's places moved by one)
+    assert.ok((await results("master volume")).length + (await results("volume")).length > 0, "a row of Audio found");
+    await press(game, "@result:volume");
+    assert.equal(tabShownOn(game), "audio", "a tab after VR: the right one");
+  },
+
+  "VR tab: a player's mod's row placed there shows with it, and does not bring the tab up on its own": async (game: Game,
+    assert: Assert) => {
+    await started(game, [...menuDecls(game), { page: "vr", section: "movement", kind: "toggle", key: "snap_turn",
+      label: "Snap turn", opens: "", order: 1, mod: "local/comfort" }]);
+    assert.equal(tabAt(game, "vr"), -1, "VR Headset off: no VR tab");
+    for (const tab of ALWAYS.filter((t) => t.key !== "mods")) {
+      await showTabOf(game, tab.key);
+      assert.ok(!drawnKeys(game).includes("snap_turn"), `off: not on ${tab.key} either`);
+    }
+    game.menu.setRow("headset", { value: 1 });
+    await reread(game);
+    await showTabOf(game, "vr");
+    assert.deepEqual(drawnKeys(game), ["headset_view", "headset_aim_hand", "snap_turn"], `on: after Longshot's, by its order: ${drawnKeys(game)}`);
+  },
+
+  "VR tab: while it is out, a player's mod's row placed there is found on the mod's page of the Mods tab": async (
+    game: Game, assert: Assert) => {
+    game.addMod("../mods-tab");
+    game.modsTab.put({ mods: [{ id: "local/comfort", name: "Comfort", page: { permissions: [], settings: [
+      { key: "snap_turn", label: "Snap turn", kind: "toggle" }] } }] });
+    await started(game, [...menuDecls(game), { page: "vr", section: "movement", kind: "toggle", key: "snap_turn",
+      label: "Snap turn", opens: "", mod: "local/comfort" }]);
+    const found = async () => {
+      await showTabOf(game, "display");
+      game.ui.change(input(game, "@search"), "snap turn");
+      for (let i = 0; i < 400 && (i < 300 || shows(game, "Searching…")); i++)
+        await game.frames(1);
+      await drawn(game);
+      return drawnKeys(game).filter((k) => k.startsWith("@result:")).map((k) => game.ui.text(input(game, k)))
+        .filter((said) => said.startsWith("Snap turn"));
+    };
+    const off = await found();
+    assert.ok(off.length === 1 && off[0]!.includes("Mods"), `VR Headset off: once, on the Mods tab: ${JSON.stringify(off)}`);
+    game.menu.setRow("headset", { value: 1 });
+    await reread(game);
+    const on = await found();
+    assert.ok(on.length === 1 && on[0]!.includes("VR › Movement and aiming"), `on: once, on the VR tab: ${JSON.stringify(on)}`);
   },
 
   "DLSS 5: its settings link shows while DLSS 5 is shown and On, and opens its page, the preset at the top": async (
@@ -1556,7 +1746,7 @@ export default {
     await type("frame pacing");
     assert.ok(results().includes("frame_pacing"), `under Debug's Developer page: ${results()}`);
     await press(game, "@result:frame_pacing");
-    assert.equal(game.ui.find({ kind: "Tabs" }).props.selected, TABS.findIndex((x) => x.key === "debug"));
+    assert.equal(game.ui.find({ kind: "Tabs" }).props.selected, tabAt(game, "debug"));
     assert.equal(focusedKey(game), "frame_pacing");
     await type("zzzz");
     assert.ok(shows(game, "Nothing matches."));
@@ -1673,7 +1863,7 @@ export default {
     game.addMod("../mods-tab");
     game.modsTab.put(FOUND);
     await started(game, menuDecls(game));
-    const modsTab = TABS.findIndex((x) => x.key === "mods");
+    const modsTab = tabAt(game, "mods");
     const results = () => drawnKeys(game).filter((k) => k.startsWith("@result:")).map((k) => k.slice(8));
     const type = async (text: string) => {
       // (from whichever tab is shown: its page's search)
@@ -1917,7 +2107,7 @@ export default {
     assert: Assert) => {
     // (the page's rows are the host's recordings: none yet)
     await started(game, [{ page: "debug", kind: "button", key: "record_input", label: "Record input", opens: "" }]);
-    await showTab(game, TABS.findIndex((t) => t.key === "debug"));
+    await showTab(game, tabAt(game, "debug"));
     await press(game, "play_recording");
     await reread(game);
     assert.deepEqual(drawnKeys(game), ["@back", "no_recordings"], "only the empty line");
@@ -1956,7 +2146,7 @@ export default {
 
   "Back on a page is its @back control's; on the tabs it is the menu's own": async (game: Game, assert: Assert) => {
     await started(game, [{ page: "motion", kind: "choice", key: "motion_controls", label: "Motion controls", opens: "" }]);
-    await showTab(game, TABS.findIndex((t) => t.key === "controls"));
+    await showTab(game, tabAt(game, "controls"));
     await press(game, "motion");
     game.ui.nav("back");
     await drawn(game);
@@ -1965,7 +2155,7 @@ export default {
 
   "Back from a link's page gives the focus to that link: Enter opens it again": async (game: Game, assert: Assert) => {
     await started(game, [{ page: "motion", kind: "choice", key: "motion_controls", label: "Motion controls", opens: "" }]);
-    await showTab(game, TABS.findIndex((t) => t.key === "controls"));
+    await showTab(game, tabAt(game, "controls"));
     await openLink(game, "motion");
     game.ui.nav("back");
     await drawn(game);
@@ -1981,7 +2171,7 @@ export default {
     // (a page is drawn out of sight over as many frames as it takes, then shown: no row appears after another)
     const decls = menuDecls(game);
     await started(game, decls);
-    const tabs = TABS;
+    const tabs = ALWAYS;
     const keysOf = (tab: Panel) => tab.key === "mods" ? [] : [...wantKeys(tab.key), ...(tab.key === "debug" ? ["@about"] : [])];
     const watch = async (what: string, before: string[], after: string[]) => {
       for (let f = 1; f <= 8 || (game.ui.pending && f <= 80); f++) {
@@ -2167,7 +2357,7 @@ export default {
     // (the renderer's upscaler by its id: the Upscaler row's text, in any language or wording, says nothing)
     game.menu.setRow("dlss", { value: 3 });
     game.menu.upscaler("fsr");
-    await showTab(game, TABS.findIndex((t) => t.key === "debug"));
+    await showTab(game, tabAt(game, "debug"));
     await press(game, "@about");
     assert.ok(shows(game, "Credits"), "the credits");
     assert.ok(shows(game, "QuickJS-ng: MIT. https://github.com/quickjs-ng/quickjs"), "a part with its licence");
@@ -2285,7 +2475,7 @@ export default {
     assert.equal(game.ui.focused().control, power.id, "Q on the first tab: the power menu");
     game.ui.nav("tabPrev");
     await game.frames(2);
-    assert.equal(game.ui.find({ kind: "Tabs" }).props.selected, TABS.length - 1, "Q from it: on round to the last tab");
+    assert.equal(game.ui.find({ kind: "Tabs" }).props.selected, ALWAYS.length - 1, "Q from it: on round to the last tab");
     assert.equal(game.ui.focused().control, tabs.id, "on the tab bar");
     game.ui.nav("tabNext");
     await game.frames(2);
@@ -2671,7 +2861,7 @@ export default {
     assert: Assert) => {
     await started(game, menuDecls(game));
     let checked = 0;
-    for (const [i, tab] of TABS.entries()) {
+    for (const [i, tab] of ALWAYS.entries()) {
       if (tab.key === "mods")
         continue;   // (the Mods tab's own test, system/mods-tab)
       await showTab(game, i);
@@ -2679,7 +2869,7 @@ export default {
     }
     for (const l of links()) {
       const via = links().find((x) => x.opens === l.from);
-      const at = TABS.findIndex((t) => t.key === (via ? via.from : l.from));
+      const at = tabAt(game, via ? via.from : l.from);
       if (at < 0)
         continue;
       await showTab(game, at);
@@ -2697,7 +2887,7 @@ export default {
   "a link's row is lit whole: the link's own fills reach the row's edges": async (game: Game, assert: Assert) => {
     await started(game, menuDecls(game));
     let checked = 0;
-    for (const [i, tab] of TABS.entries()) {
+    for (const [i, tab] of ALWAYS.entries()) {
       await showTab(game, i);
       for (const l of links().filter((x) => x.from === tab.key)) {
         await focusOn(game, l.link);
@@ -2716,7 +2906,7 @@ export default {
   "every page a link opens has the header, a Back button before its title; no tab's page has one": async (
     game: Game, assert: Assert) => {
     await started(game, menuDecls(game));
-    for (const [i, tab] of TABS.entries()) {
+    for (const [i, tab] of ALWAYS.entries()) {
       if (tab.key === "mods")
         continue;
       await showTab(game, i);
@@ -2724,7 +2914,7 @@ export default {
     }
     for (const l of links()) {
       const via = links().find((x) => x.opens === l.from);
-      const at = TABS.findIndex((t) => t.key === (via ? via.from : l.from));
+      const at = tabAt(game, via ? via.from : l.from);
       if (at < 0)
         continue;
       await showTab(game, at);
@@ -3162,10 +3352,10 @@ export default {
       // (Home and End, in a sub-page too: from Graphics' page, Gameplay, then Graphics)
       game.ui.key(END);
       await drawn(game);
-      assert.equal(game.ui.find({ kind: "Tabs" }).props.selected, TABS.findIndex((t) => t.key === "gameplay"), `${where}: End: the next tab`);
+      assert.equal(game.ui.find({ kind: "Tabs" }).props.selected, tabAt(game, "gameplay"), `${where}: End: the next tab`);
       game.ui.key(HOME);
       await drawn(game);
-      assert.equal(game.ui.find({ kind: "Tabs" }).props.selected, TABS.findIndex((t) => t.key === "graphics"), `${where}: Home: the one before`);
+      assert.equal(game.ui.find({ kind: "Tabs" }).props.selected, tabAt(game, "graphics"), `${where}: Home: the one before`);
       await showTab(game, 0);
       game.ui.key(HOME);
       await drawn(game);
@@ -3244,7 +3434,7 @@ export default {
       assert.ok(m.banner.height < full.banner.height, `${where}: the banner lower`);
       // (layout's units: virtual px of the screen)
       const px = width / height >= 16 / 9 ? height / 1080 : width / 1920;
-      for (const i of [0, TABS.findIndex((t) => t.key === "controls"), TABS.findIndex((t) => t.key === "debug")]) {
+      for (const i of [0, tabAt(game, "controls"), tabAt(game, "debug")]) {
         await showTab(game, i);
         await game.frames(3);
         const scroll = game.ui.layout(game.ui.findAll({ kind: "Scroll" })[0]!);
@@ -3263,7 +3453,7 @@ export default {
     game.ui.host(MENU);
     await game.frames(3);
     assert.ok(game.ui.menu().compact, "kept");
-    for (const [i, tab] of TABS.entries()) {
+    for (const [i, tab] of ALWAYS.entries()) {
       if (tab.key === "mods")
         continue;
       await showTab(game, i);
@@ -3800,7 +3990,7 @@ export default {
     await started(game, decls);
     const switchTo = async (key: string) => {
       const before = game.menu.reads;
-      game.ui.change(game.ui.find({ kind: "Tabs" }), TABS.findIndex((t) => t.key === key));
+      game.ui.change(game.ui.find({ kind: "Tabs" }), tabAt(game, key));
       await drawn(game);
       const after = game.menu.reads;
       return { decls: after.decls - before.decls, rows: after.rows - before.rows };
@@ -3811,7 +4001,7 @@ export default {
     // (shown again: its declarations and rows as kept by the store, the rows' changes pushed by the game: nothing read,
     //  and drawn in the first frame)
     const before = game.menu.reads;
-    game.ui.change(game.ui.find({ kind: "Tabs" }), TABS.findIndex((t) => t.key === "audio"));
+    game.ui.change(game.ui.find({ kind: "Tabs" }), tabAt(game, "audio"));
     await game.frames(1);
     assert.ok(drawnKeys(game).includes("mute_in_background"), "the Audio tab drawn again in the first frame");
     await drawn(game);
@@ -3976,7 +4166,7 @@ export default {
       { page: "audio", kind: "button", key: "test_microphone", label: "Test microphone", opens: "" },
       { page: "audio", kind: "toggle", key: "mute_in_background", label: "Mute in background", opens: "" },
     ]);
-    await showTab(game, TABS.findIndex((t) => t.key === "audio"));
+    await showTab(game, tabAt(game, "audio"));
     await game.frames(2, { dt: 0 });
     for (const [f, level] of [10, 20, 30].entries()) {
       const reads = game.menu.reads.rows;
@@ -4018,7 +4208,7 @@ export default {
     // (the Controller speaker link goes after Audio output, which this test has not: at the top's end, where the
     //  layout's own lines come before the rows of the same order)
     const after = ["controller_speaker", "volume", "mute_in_background"];
-    game.ui.change(game.ui.find({ kind: "Tabs" }), TABS.findIndex((t) => t.key === "audio"));
+    game.ui.change(game.ui.find({ kind: "Tabs" }), tabAt(game, "audio"));
     const seen: string[][] = [];
     for (let f = 0; f < 5; f++) {
       await game.frames(1, { dt: 0 });
@@ -4219,14 +4409,14 @@ export default {
       assert.deepEqual(r.missed.map((n: Node) => n.props?.focusKey ?? n.props?.label ?? n.kind), [],
         `${where}: the controls the keys and pad never reach`);
     };
-    for (const [i, tab] of TABS.entries()) {
+    for (const [i, tab] of ALWAYS.entries()) {
       if (tab.key === "mods")
         continue;   // (system/mods-tab's own: its tests walk it)
       await showTab(game, i);
       missed(`the ${tab.key} tab`);
     }
     for (const l of links()) {
-      const at = TABS.findIndex((x) => x.key === l.from);
+      const at = tabAt(game, l.from);
       if (at < 0)
         continue;
       await showTab(game, at);

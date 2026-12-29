@@ -132,9 +132,9 @@ test('HDR Native condition accepts current prose but remains required', () => {
 
 test('the tabs follow the table in the menu\'s order, Display first, and Debug stays out', () => {
   const groups = readGraphicsSettings(page, menu);
-  assert.deepEqual([...new Set(groups.map(group => group.tab))], ['Display', 'Graphics', 'Gameplay', 'Audio', 'Controls', 'NFC']);
-  // (Gameplay's top, before its first heading: Christmas's switch, a group of the tab's name)
-  assert.deepEqual(groups.filter(group => group.name === group.tab).map(group => group.name), ['Gameplay', 'Audio', 'Controls', 'NFC']);
+  assert.deepEqual([...new Set(groups.map(group => group.tab))], ['Display', 'Graphics', 'VR', 'Gameplay', 'Audio', 'Controls', 'NFC']);
+  // (VR's and Gameplay's tops, before their first heading: View, Christmas's switch, each a group of the tab's name)
+  assert.deepEqual(groups.filter(group => group.name === group.tab).map(group => group.name), ['VR', 'Gameplay', 'Audio', 'Controls', 'NFC']);
   assert(groups.find(group => group.name === 'Controls').settings.some(setting => setting.name === 'Vibration strength'));
   assert.equal(new Set(groups.flatMap(group => group.settings).map(setting => setting.id)).size, groups.flatMap(group => group.settings).length);
 });
@@ -152,9 +152,9 @@ test('the Custom output size text field keeps its choices, and its restart on bo
   assert.throws(() => readGraphicsSettings(wrongRestart, menu), /restart mismatch at Custom output size/);
 });
 
-test('all Display and Graphics rows follow the source sections and preserve the table\'s choices/defaults', () => {
+test('all Display, Graphics and VR rows follow the source sections and preserve the table\'s choices/defaults', () => {
   const groups = readGraphicsSettings(page, menu);
-  for (const [tab, next] of [['Display', 'Graphics'], ['Graphics', 'Gameplay']]) {
+  for (const [tab, next] of [['Display', 'Graphics'], ['Graphics', 'VR'], ['VR', 'Gameplay']]) {
     const settings = groups.filter(group => group.tab === tab).flatMap(group => group.settings);
     const lines = page.slice(page.indexOf(`| ${tab} |`), page.indexOf(`| ${next} |`)).trim().split('\n');
     assert.equal(settings.length, lines.length, tab);
@@ -165,6 +165,10 @@ test('all Display and Graphics rows follow the source sections and preserve the 
   }
   const settings = groups.flatMap(group => group.settings);
   assert.equal(groups.find(group => group.name === 'Screen').settings.find(setting => setting.name === 'HDR').id, 'setting-hdr');
+  // (VR Headset is on Graphics; the rows it shows on the VR tab keep the anchors they had there)
+  assert.equal(groups.find(group => group.name === 'More graphics settings').settings.find(setting => setting.name === 'VR Headset').id, 'setting-vr-headset');
+  assert.deepEqual(groups.filter(group => group.tab === 'VR').flatMap(group => group.settings).map(setting => setting.id),
+    ['setting-view', 'setting-move-direction', 'setting-aim-hand']);
   assert.equal(groups.find(group => group.name === 'Customize HDR').settings[0].name, 'HDR paper white');
   assert.equal(groups.find(group => group.name === 'Customize HUD Placement').tab, 'Gameplay');
   assert.equal(settings.find(setting => setting.name === 'Output resolution').restart, true);
@@ -187,6 +191,7 @@ test('upstream value, label and section-name edits flow through without another 
     headings('graphics'));
   assert.deepEqual(groups.filter(group => group.tab === 'Display').map(group => group.name),
     [...headings('display'), ...pages(['hdr_custom'])]);
+  assert.deepEqual(groups.filter(group => group.tab === 'VR').map(group => group.name), ['VR', ...headings('vr')]);
   // (Gameplay's top first, before its first heading: Christmas's switch, a group of the tab's name)
   assert.deepEqual(groups.filter(group => group.tab === 'Gameplay').map(group => group.name),
     ['Gameplay', ...headings('gameplay'), ...pages(['hud_custom'])]);
@@ -338,7 +343,7 @@ test('cards retain markup, stable anchors, conditions and a readable no-JS fallb
   // (a row of links, one a tab, to that tab's heading; each Graphics section keeps its anchor)
   const nav = result.match(/<nav class="graphics-tabs"[\s\S]*?<\/nav>/)[0];
   assert.deepEqual([...nav.matchAll(/<a href="#([^"]+)">([^<]+)<\/a>/g)].map(m => [m[1], m[2]]),
-    [['settings-display', 'Display'], ['settings-graphics', 'Graphics'], ['settings-gameplay', 'Gameplay'], ['settings-audio', 'Audio'], ['settings-controls', 'Controls'], ['settings-nfc', 'NFC']]);
+    [['settings-display', 'Display'], ['settings-graphics', 'Graphics'], ['settings-vr', 'VR'], ['settings-gameplay', 'Gameplay'], ['settings-audio', 'Audio'], ['settings-controls', 'Controls'], ['settings-nfc', 'NFC']]);
   for (const [, id] of nav.matchAll(/href="#([^"]+)"/g)) assert(result.includes(`<h3 class="graphics-tab-title" id="${id}">`), id);
   const groups = readGraphicsSettings(page, menu);
   for (const group of groups) assert(result.includes(`id="${group.id}"`), group.id);

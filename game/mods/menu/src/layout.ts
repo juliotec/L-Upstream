@@ -38,6 +38,9 @@ export interface Panel {
   readonly key: string;
   readonly label: string;
   readonly entries: readonly Entry[];
+  /** A tab's, as a link's: a row's key: the tab is in the strip only while that row is shown and on (VR, while VR
+   *  Headset is). */
+  readonly shownWith?: string;
   /** Its rows drawn as the kit's Checklist: what Link has, a row each (the inventory's pages). */
   readonly checklist?: boolean;
   /** A page that holds a tab's section: the rows whose place names that tab and section are laid out on this page, and
@@ -97,6 +100,11 @@ export const TABS: readonly Panel[] = [
     { heading: "more", label: "More graphics settings" },
     // (the Benchmark mod's rows: its settings, Run benchmark, Last results)
     { heading: "benchmark", label: "Benchmark" },
+  ] },
+  // (the headset's rows, whichever mod's, while it is on; VR Headset itself is on Graphics, by the graphics card)
+  { key: "vr", label: "VR", shownWith: "headset", entries: [
+    // (first: how the game is shown in it)
+    { heading: "movement", label: "Movement and aiming" },
   ] },
   { key: "gameplay", label: "Gameplay", entries: [
     // (first, within a seasonal event's dates: that event's switch, system/seasonal-events's)

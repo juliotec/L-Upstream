@@ -12,16 +12,16 @@ const TABLE = /^\| Tab \| Option \| Choices \| Default \|\r?\n\|[-| :]+\|\r?\n((
 // The tabs a player sees, by the menu's keys (game/mods/menu/src/layout.ts), as the table names them; the Button
 // mapping page's rows (controls_page) are listed with the Controls tab's, and another page's (Motion, DLSS 5 settings)
 // on its link's line. The Debug tab is for testing, not here.
-const TAB_NAMES = { display: 'Display', graphics: 'Graphics', gameplay: 'Gameplay', audio: 'Audio', controls: 'Controls',
-  controls_page: 'Controls', nfc: 'NFC' };
+const TAB_NAMES = { display: 'Display', graphics: 'Graphics', vr: 'VR', gameplay: 'Gameplay', audio: 'Audio',
+  controls: 'Controls', controls_page: 'Controls', nfc: 'NFC' };
 // (the tabs whose cards are grouped under the menu's section titles; the others' are one group a tab)
-const SECTIONED = ['Display', 'Graphics', 'Gameplay'];
+const SECTIONED = ['Display', 'Graphics', 'VR', 'Gameplay'];
 const OTHER_TABS = ['Audio', 'Controls', 'NFC'];
 // (a sectioned tab's lines need a default too, but Gameplay's, whose buttons have none)
-const STRICT = ['Display', 'Graphics'];
-// (a sectioned tab's cards' anchors: the rows Display took from Graphics keep theirs, `setting-<name>`; Gameplay's keep
+const STRICT = ['Display', 'Graphics', 'VR'];
+// (a sectioned tab's cards' anchors: the rows Display and VR took from Graphics keep theirs, `setting-<name>`; Gameplay's keep
 // theirs, `setting-gameplay-<name>`)
-const CARD_PREFIX = { Display: 'setting-', Graphics: 'setting-', Gameplay: 'setting-gameplay-' };
+const CARD_PREFIX = { Display: 'setting-', Graphics: 'setting-', VR: 'setting-', Gameplay: 'setting-gameplay-' };
 // (cards whose row was renamed: each keeps the anchor its first name gave it, so links to it still open)
 const KEPT_IDS = { 'setting-controls-button-mapping': 'setting-controls-controls',
   'setting-controls-bindings': 'setting-controls-controls' };
@@ -188,7 +188,7 @@ export function readGraphicsSettings(page, manifests) {
     return { ...setting, summary: summaryOf(row.help), restart: row.restart, badges: badges.map(badge => badge.label) };
   };
 
-  // A sectioned tab (Display, Graphics, Gameplay): the table's lines, in the menu's order (game/mods/menu/test/menu.test.ts
+  // A sectioned tab (Display, Graphics, VR, Gameplay): the table's lines, in the menu's order (game/mods/menu/test/menu.test.ts
   // holds the table to the menu's layout), under the menu's section titles; rows before its first section (a mod's placed
   // on the tab with none) are a group of the tab's name.
   const groupsOf = tabName => {

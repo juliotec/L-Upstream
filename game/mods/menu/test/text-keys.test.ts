@@ -70,6 +70,7 @@ const SAME_IN_SOME: Record<string, string[]> = {
   "Minus": ["de", "pl"],
   "Plus": ["de", "fr", "nl", "pl"],
   "Restart": ["pl"],
+  "VR": ["de", "fr", "it", "ja", "ko", "nl", "pl", "ru", "zh-Hans", "zh-Hant"],
   "Volume": ["fr", "it", "nl", "pt-BR"],
 };
 

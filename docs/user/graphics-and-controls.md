@@ -142,11 +142,12 @@ preset.
 | | Tree shadow bound | 0 to 4: keeps the smoothed tree shadows within a (2r+1) x (2r+1) square of this frame's; 0 not bounded (for this run only) | 0 |
 | | GPU device | Auto, or each graphics card by name (after a restart) | Auto |
 | | VR Headset | Off, On: the game on a screen in an OpenXR headset (after a restart; [what it needs](advanced.md#headset)) | Off |
-| | View | Screen in the room, Third person: how the game is shown in the headset (shown with VR Headset on; [Headset](advanced.md#headset)) | Screen in the room |
-| | Move direction | Camera, Headset, Controller: which way the left stick moves Link in Third person: by the game's camera, where you face, where your left controller points (shown with View Third person; [Headset](advanced.md#headset)) | Camera |
 | | Benchmark settings | Your settings, 720p, 1080p, 1440p, 4K: what Run benchmark measures with. A preset is that output resolution with no upscaler and no frame generation, for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap ([the benchmark](#the-benchmark)) | 1080p |
 | | Run benchmark | Starts the game again into the benchmark, then back into your game with its results ([the benchmark](#the-benchmark)) | — |
 | | Last results | Shows the last benchmark's results (only once a benchmark has run) | — |
+| VR | View | Screen in the room, Third person: how the game is shown in the headset (shown with VR Headset on; [Headset](advanced.md#headset)) | Screen in the room |
+| | Move direction | Camera, Headset, Controller: which way the left stick moves Link in Third person: by the game's camera, where you face, where your left controller points (shown with View Third person; [Headset](advanced.md#headset)) | Camera |
+| | Aim hand | Off, Left, Right: the VR controller that aims where the game uses motion (shown with VR Headset on; [Headset](advanced.md#headset)) | Right |
 | Gameplay | Christmas | Off, On: Longshot's Christmas event (shown on 24 and 25 December; the same switch as on the Seasonal events page; [Seasonal events](#seasonal-events)) | On |
 | | HUD layout | Screen's edges, Middle 16:9 or Custom | Screen's edges |
 | | Customize HUD Placement | Opens the Customize HUD Placement page: the hearts and magic, the item buttons and the minimap, each moved and sized on its own, and Reset HUD placement (shown while HUD layout is Middle 16:9 or Custom) | — |
@@ -226,7 +227,7 @@ preset.
 | | Touchpad opens Map and Pause | Off, On | Off |
 | | Hookshot: squeeze to fire | Off, On | Off |
 | | Hookshot: let go to cancel | Off, On | Off |
-| | Motion | Opens the Motion page: Motion controls (Off, On; On), Motion sensitivity X (10% to 600%) and Y (10% to 300%, in steps of 10; 100%), Invert motion X and Y (Off, On; Off), Motion deadzone (Low, Standard, High; Standard), Aim hand (Off, Left, Right; Right: shown with VR Headset on, [Headset](advanced.md#headset)), Recalibrate gyro, and Motion style (Original, Custom; Original) | |
+| | Motion | Opens the Motion page: Motion controls (Off, On; On), Motion sensitivity X (10% to 600%) and Y (10% to 300%, in steps of 10; 100%), Invert motion X and Y (Off, On; Off), Motion deadzone (Low, Standard, High; Standard), Recalibrate gyro, and Motion style (Original, Custom; Original) | |
 | | DualSense: accent each note | Off, On | On |
 | | Lift weak rumble | 0% to 100%, in steps of 5 | 0% |
 | | Xbox direct rumble | Off, On | Off |
@@ -291,7 +292,7 @@ while HDR is on), the **Output** (with NVIDIA Reflex and AMD Anti-Lag 2), **Fram
 **Picture** (including ReShade presets) and **Accessibility**. The **Graphics** tab starts with **Global**: the Quality preset,
 the Profile, GPU performance, the frame rate cap and the **FPS counter** (its position, size and lines on the **Customize FPS Counter** page, shown while it is on); then
 **Upscaling**, **Neural Rendering** (DLSS 5, only where it runs), **Detail**, and **More graphics settings**: the graphics
-card and the **VR Headset**. The **Gameplay** tab starts, on a seasonal event's days, with that event's switch ([Seasonal events](#seasonal-events)),
+card and the **VR Headset**. The **VR** tab, shown while the VR Headset is on, has the rest of the [headset's rows](advanced.md#headset). The **Gameplay** tab starts, on a seasonal event's days, with that event's switch ([Seasonal events](#seasonal-events)),
 then the **HUD** (each part of it moved and sized on the **Customize HUD Placement** page, shown from **Middle 16:9**
 on), then the menu's own size, theme and languages under **Interface**, then the game's own rows under **General**.
 
@@ -735,7 +736,7 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   (and Edge) and the Steam Deck's own controls (Windows, Linux and SteamOS), whose motion Longshot reads beside Steam:
   Steam keeps your layout for the buttons and sticks, and Longshot turns the controller's gyro on even when that layout
   doesn't use it. With several of them on, the one whose buttons or sticks you used last aims. Set the pad down for a
-  second if the aim creeps. With the VR Headset on, **Aim hand** makes a VR controller aim the same way (Right by
+  second if the aim creeps. With the VR Headset on, **Aim hand** (the VR tab) makes a VR controller aim the same way (Right by
   default; [Headset](advanced.md#headset)).
 - **Walk mode** and **Walk speed:** while the Walk key is held (<kbd>Caps Lock</kbd> unless you change it), the movement
   keys tilt the stick only Walk speed of the way. With Toggle, one press walks and the next runs.

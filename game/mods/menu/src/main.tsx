@@ -21,14 +21,15 @@ import { Link, Note, Page, PageBody, Pages, SubPage, Tabs } from "longshot/ui/ki
 import * as host from "longshot/settings-host";
 import { event } from "longshot/mods";
 import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
-import { showing, useDecls, warm, useMenu, useRows, useStatus, useStatusOf } from "longshot/settings-host/store";
+import { keptRow, showing, useDecls, warm, useMenu, useRows, useStatus, useStatusOf } from "longshot/settings-host/store";
 import { t } from "longshot/i18n";
 import log from "longshot/log";
-import { bindingOf, fitKey, MODS_SLOT, MODS_TAB, SHOWN_WITH_ROWS, SLOT_FILLERS, START, isChecklist, pageKeys, pageModOf,
-  pickOf, playersRow, slotOf, sourceOf, tabShown } from "./view.ts";
+import { bindingOf, fitKey, MODS_SLOT, MODS_TAB, SHOWN_WITH_ROWS, SLOT_FILLERS, START, TAB_ROWS, isChecklist, pageKeys,
+  pageModOf, pickOf, playersRow, slotOf, sourceOf, tabShown, tabsShown, viewOn } from "./view.ts";
 import type { Power, View } from "./view.ts";
 import type { ModsPlace } from "./mods.ts";
 import { TABS } from "./layout.ts";
+import type { Panel as Tab } from "./layout.ts";
 import { checkMods, lay, modRuns, modsNow, modsSubscribe, st } from "./shared.ts";
 import type { Act, Go } from "./shared.ts";
 import { BindingPage, ChecklistRows, POWER_KEYS, PageRows, PickRows } from "./rows.tsx";
@@ -290,8 +291,16 @@ function PanelOf({ tab, sub, shown, open, again, go, onWhole, target, searching,
 }
 const Panel = memo(PanelOf);
 
+const NO_ROWS: readonly string[] = [];
+
+/** The tabs in the strip, drawn again only when one comes or goes. The menu closed: those it had, no row read. */
+function useTabs(open: boolean): readonly Tab[] {
+  const had = useRef(tabsShown(() => null));
+  return had.current = useRows(open ? TAB_ROWS : NO_ROWS, () => (open ? tabsShown(keptRow) : had.current));
+}
+
 function Menu() {
-  const [view, dispatch] = useReducer(step, START);
+  const [was, dispatch] = useReducer(step, START);
   const go = useMemo(() => (a: Act) => {
     // (a tab chosen or a result gone to ends the search)
     if (a.kind === "search")
@@ -304,6 +313,13 @@ function Menu() {
   }, []);
   const searching = useSearching();
   const { menuOpen } = useMenu();
+  // (the tab shown gone from the strip as its row went off: the one before it, from this frame on)
+  const tabs = useTabs(menuOpen);
+  const view = viewOn(was, tabs);
+  useEffect(() => {
+    if (view !== was)
+      go({ kind: "tab", tab: view.tab });
+  }, [view !== was]);
   // (the mods some links show with, looked at each frame the menu is open: one switched off or stopped takes them away)
   useFrame(() => {
     if (menuOpen)
@@ -324,13 +340,18 @@ function Menu() {
   //  then; the others are made ready one at a time after it, out of sight, so that they are there when they are chosen)
   const [whole, setWhole] = useState<readonly string[]>([]);
   const onWhole = useMemo(() => (tab: string) => setWhole((w) => (w.includes(tab) ? w : [...w, tab])), []);
+  // (a tab gone from the strip is made ready again when it comes back)
+  useEffect(() => setWhole((w) => {
+    const there = w.filter((key) => tabs.some((tab) => tab.key === key));
+    return there.length === w.length ? w : there;
+  }), [tabs]);
   // (a mod's permission prompt waiting: the Mods tab, which draws it, whatever tab the player chose; theirs again after)
   const picked = TABS[Math.min(view.tab, TABS.length - 1)]!.key;
   const chosen = tabShown(picked, status.prompt);
   const last = useRef(chosen);
-  if (whole.includes(chosen))
+  if (whole.includes(chosen) || !tabs.some((tab) => tab.key === last.current))
     last.current = chosen;
-  const next = menuOpen && whole.includes(chosen) ? TABS.find((tab) => !whole.includes(tab.key))?.key : undefined;
+  const next = menuOpen && whole.includes(chosen) ? tabs.find((tab) => !whole.includes(tab.key))?.key : undefined;
   const question = gameQuestion(status);
   const power = menuOpen && !question ? view.power : null;
   const q = question
@@ -347,9 +368,9 @@ function Menu() {
     <Page banner={!!power} hints={view.page && (view.page.id === "controls_page" || bindingOf(view.page.id) !== null)
       ? [{ action: "key", keyName: "Del", label: t("Reset") }] : undefined}>
       <Box style={q ? own.gone : st.fill}>
-        <Tabs titles={TABS.map((tab) => t(tab.label))} selected={TABS.findIndex((tab) => tab.key === last.current)}
-          style={st.fill} onChange={(i) => go({ kind: "tab", tab: i })}>
-          {TABS.map(({ key }) => (
+        <Tabs titles={tabs.map((tab) => t(tab.label))} selected={tabs.findIndex((tab) => tab.key === last.current)}
+          style={st.fill} onChange={(i) => go({ kind: "tab", tab: TABS.indexOf(tabs[i]!) })}>
+          {tabs.map(({ key }) => (
             <Box key={key} style={st.fill}>
               {key === chosen || key === next || whole.includes(key) ? (
                 <Panel tab={key} sub={key === chosen && key === picked ? view.page : null}
@@ -372,6 +393,7 @@ if (!now.channel)
   log.info(`the menu waits for the renderer: ${now.why ?? ""}`);
 // (the strings files read at the start, under its longer budget, not at the first open's first lookup)
 t("Back");
-// (the tabs' declarations laid out while the menu is closed, a tab a frame, so the first open draws its list at once)
-warm(TABS.filter((tab) => tab.key !== MODS_TAB).map((tab) => readOf(tab.key)), lay, pageKeys);
+// (the tabs' declarations laid out while the menu is closed, a tab a frame, so the first open draws its list at once; one
+//  that shows with a row on: as it is made ready)
+warm(TABS.filter((tab) => tab.key !== MODS_TAB && !tab.shownWith).map((tab) => readOf(tab.key)), lay, pageKeys);
 mount(<Menu />, { surface: "settings" });

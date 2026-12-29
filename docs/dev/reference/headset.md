@@ -85,8 +85,8 @@ the headset on there is no HDR surface (`hdr_sdr_headset`), no frame generation,
 
 ## Third person
 
-The **View** row (key `headset_view`, beside VR Headset, shown with it on): **Screen in the room** (0, the default) is the
-screen above; **Third person** (1) puts the game around the player, the game's camera turned and moved by the head, each
+The **View** row (key `headset_view`, first on the menu's VR tab, which shows with VR Headset on): **Screen in the
+room** (0, the default) is the screen above; **Third person** (1) puts the game around the player, the game's camera turned and moved by the head, each
 eye cut from the one picture. Read live by the headset's thread (each frame) and the game's camera (each update): a change
 shows at once. The picture's shape is the start's: the eye's in Third person ([the picture](#the-picture)). With the VR
 Headset row off the View's line is left alone and nothing of it runs. `dev.py smoke --headset --view third` runs it with
@@ -163,8 +163,8 @@ says what each counts).
 
 The game moves Link by the view it draws: with the head on camera zero his stick's forward is where the head looks
 (turn the head 90 degrees left, push forward, and he runs 90 degrees left of the game's camera), not where the game's
-camera points. The **Move direction** row (key `headset_move`, after View, shown with VR Headset on and View Third
-person) says which way it is. **Camera** (0, the default) is the game camera's own forward, as on a screen: the head's
+camera points. The **Move direction** row (key `headset_move`, shown with VR Headset on and View Third person)
+says which way it is. **Camera** (0, the default) is the game camera's own forward, as on a screen: the head's
 turn taken back. **Headset** (1) is where the player faces; **Controller** (2) where the left VR controller points (its
 aim pose, in the same room as the head), wherever the head looks. Yaw only: the heading on the room's floor, pitch and
 roll left out (looking down at Link's feet does not change it); within about 6 degrees of straight up or down there is
@@ -264,7 +264,7 @@ pose no older than 100 ms by the headset's own clock (`hos_headset_aim_live`), w
 go with its own poll. A touchpad's Map and Pause press comes with the pads' buttons in the same reading too, and lets go after 100 ms
 without a poll, as it always has. A replay's frames go by the assist, which starts again after; a recording's don't.
 
-**Aim hand** (Controls > Motion, key `headset_aim_hand`: Off, Left, Right) makes that controller's aim a pad's motion sensors
+**Aim hand** (the VR tab, key `headset_aim_hand`: Off, Left, Right) makes that controller's aim a pad's motion sensors
 (`host/pad_sdl.c motion_poll`, `host/headset_pad.h`): the turn between two of its poses as the gyroscope, the room's up in its
 frame as the accelerometer, over the poses' own times, smoothed, through the motion rows' filter, sensitivity and inversion.
 Each new pose is a reading of its own, held still or not, and the reading the game gets covers that pose's time. It takes

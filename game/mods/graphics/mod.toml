@@ -455,7 +455,7 @@ store = "options"
 presetExempt = true
 hideWhen = "headset == 0"
 abi = ["renderer", "host"]
-place = { tab = "graphics", section = "more", after = "headset" }
+place = { tab = "vr" }
 
 # (Third person's movement direction: docs/dev/reference/headset.md#move-direction. The game moves Link by the view it
 # draws, the head's; the game's camera works out the left stick's turn to the way asked at each update
@@ -476,7 +476,7 @@ store = "options"
 presetExempt = true
 hideWhen = "headset == 0 || headset_view != 1"
 abi = ["host"]
-place = { tab = "graphics", section = "more", after = "headset_view" }
+place = { tab = "vr", section = "movement" }
 
 [[settings]]
 id = "ultrawide"

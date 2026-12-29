@@ -82,14 +82,14 @@ If you turned the sandbox on:
 
 The log's `vk: headset:` lines say whether it started, and why not.
 
-**The View** row (beside VR Headset, shown with it on) says how the game is shown in the headset. **Screen in the room**
+**The View** row (the VR tab, which shows with VR Headset on) says how the game is shown in the headset. **Screen in the room**
 (the default) puts it on a screen 3.5 m ahead of you. **Third person** puts it around you: the game's camera turns and
 moves with your head, on top of where the game points it, in play, in cutscenes and in the pause menu. Movies, the title,
 the file select and loads stay on the screen. A change shows at once. While your head drives the camera, model detail
 stays steady as you look around (as Steady model detail does), and so does the sun's nearest shadow map (as Steady sun
 shadows' Always does, unless it is Off); your rows are not changed.
 
-**Move direction** (beside View, shown in Third person) says which way the left stick's forward moves Link. **Camera**
+**Move direction** (on the same tab, shown in Third person) says which way the left stick's forward moves Link. **Camera**
 (the default) moves him by the game's camera, as on a screen, wherever you look. **Headset** moves him where you face:
 turn your head and push forward, and he runs that way. **Controller** moves him where your left VR controller points.
 Only the turn left and right counts, not looking up or down. In menus, conversations, cutscenes and first-person aiming
@@ -107,7 +107,7 @@ runtime answered.
 ZR, the grips L and R, the sticks and their clicks, and the left Menu button Plus. They have no Minus and no D-pad: the
 Controls tab's **Bindings** page rebinds their buttons as it does any controller's, for example Minus (the map) onto a
 stick click. The Insert menu opens from the keyboard (Insert) as before: the controllers have no Back and Start pair for
-it. **Aim hand** (Controls > Motion) picks the controller that aims where the game uses motion, as a gyroscope does; Off
+it. **Aim hand** (the VR tab) picks the controller that aims where the game uses motion, as a gyroscope does; Off
 turns that off. The game's rumble plays on them.
 
 ## Switches: longshot_env.txt

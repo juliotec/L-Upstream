@@ -20,6 +20,20 @@ const SHOWN_WITH: ReadonlyMap<string, { readonly key: string; readonly any: bool
   p.entries.flatMap((e) => ("link" in e && e.shownWith
     ? [[e.link, { key: e.shownWith, any: e.whateverValue === true }] as const] : []))));
 
+/** Whether row `w` lets what shows with it (`shownWith`) show: shown itself, and on (`any`: whatever its value). */
+const showsWith = (w: SettingsHostRow | null, any = false): boolean => !!w && w.shown && (any || w.value !== 0);
+
+/** The rows a tab shows with (layout.ts `shownWith`), each once. */
+export const TAB_ROWS: readonly string[] = [...new Set(TABS.flatMap((t) => (t.shownWith ? [t.shownWith] : [])))];
+
+/** Whether tab or page `p` is there now: a page and most tabs always, a tab with `shownWith` while that row is on. */
+const isThere = (p: Panel, stateOf: (key: string) => SettingsHostRow | null): boolean =>
+  !p.shownWith || showsWith(stateOf(p.shownWith));
+
+/** The tabs in the strip now, in order. */
+export const tabsShown = (stateOf: (key: string) => SettingsHostRow | null): readonly Panel[] =>
+  TABS.filter((t) => isThere(t, stateOf));
+
 /** The links' entries of the layout, by key. */
 const LINKS = new Map([...TABS, ...PAGES].flatMap((p) => p.entries.flatMap((e) => ("link" in e ? [[e.link, e] as const] : []))));
 
@@ -434,7 +448,7 @@ export interface Found {
 
 /** Where a result is. */
 export interface Place {
-  /** Its tab's place in the strip, and the page it is on (null: the tab's own). */
+  /** Its tab's place in the layout's TABS, and the page it is on (null: the tab's own). */
   readonly tab: number;
   readonly page: View["page"];
   /** Its tab, pages and heading, in the menu's language ("Graphics › HDR"). */
@@ -447,7 +461,8 @@ export interface Place {
 export interface SearchPart {
   readonly entries: readonly Found[];
   readonly links: readonly { readonly opens: string; readonly panel: string; readonly label: string }[];
-  /** `<mod>:<key>` of every setting declared on those pages, shown or not: the Mods tab's entry for one is left out. */
+  /** `<mod>:<key>` of every setting declared on those pages, shown or not (a player's mod's, while their tab is in the
+   *  strip): the Mods tab's entry for one is left out. */
   readonly declared?: readonly string[];
 }
 
@@ -496,7 +511,7 @@ export function searchPart(source: string, decls: readonly SettingsHostDecl[],
   const entries: Found[] = [];
   const links: { opens: string; panel: string; label: string }[] = [];
   for (const panel of [...TABS, ...PAGES]) {
-    if (sourceOf(panel.key) !== source)
+    if (sourceOf(panel.key) !== source || !isThere(panel, stateOf))
       continue;
     let heading = "";
     if (pageModOf(panel.key) !== undefined && !runs(pageModOf(panel.key)!))
@@ -518,8 +533,10 @@ export function searchPart(source: string, decls: readonly SettingsHostDecl[],
         panel: panel.key, heading, focus: row.key });
     }
   }
+  // (a player's mod's row on a tab out of the strip is found on the Mods tab, its mod's page there)
+  const gone = TABS.some((t) => t.key === source && !isThere(t, stateOf));
   return { entries, links,
-    declared: decls.filter((d) => d.mod !== MENU_OWN).map((d) => `${d.mod}:${d.key}`) };
+    declared: decls.filter((d) => d.mod !== MENU_OWN && !(gone && playersRow(d))).map((d) => `${d.mod}:${d.key}`) };
 }
 
 /** Every row and link a search can find in the pages read (`parts`), those on a page a shown link leads to, and where
@@ -578,6 +595,7 @@ export function searchIndex(parts: readonly SearchPart[], tr: (english: string) 
 
 /** What is shown: a tab of the strip, a page a link opened (from that tab), a question in the page's stead. */
 export interface View {
+  /** Its place in the layout's TABS, whichever of them are in the strip. */
   readonly tab: number;
   /** The page a link opened, and the page that link was on (Back goes there; none: the tab). */
   readonly page: { readonly id: string; readonly label: string; readonly parent?: View["page"] } | null;
@@ -591,6 +609,15 @@ export interface View {
 }
 
 export const START: View = { tab: 0, page: null, asking: null };
+
+/** The view with its tab among `tabs`, those in the strip: one no longer there gives way to the one before it, at its
+ *  top (VR to Graphics, where VR Headset is). The same view while its tab is there. */
+export function viewOn(v: View, tabs: readonly Panel[]): View {
+  let tab = v.tab;
+  while (tab > 0 && !tabs.includes(TABS[tab]!))
+    tab--;
+  return tab === v.tab ? v : { ...v, tab, page: null, asking: null, target: undefined };
+}
 
 /** The rows whose hint may lead their help box ({@link leadOf}), `<mod>:<key>`: Longshot's own Frame gen. multiplier,
  *  for MFG Unlocker's line (api facts.rs mfg_unlocker_line). Any other row's hint is shown as it is, a `^` and all. */
@@ -958,11 +985,8 @@ export function pageLines(decls: readonly SettingsHostDecl[], page: string,
     if (mod !== undefined && !runs(mod))
       continue;
     const withKey = d.kind === "link" ? SHOWN_WITH.get(d.key) : undefined;
-    if (withKey !== undefined) {
-      const w = stateOf(withKey.key);
-      if (!w || !w.shown || (!withKey.any && w.value === 0))
-        continue;
-    }
+    if (withKey !== undefined && !showsWith(stateOf(withKey.key), withKey.any))
+      continue;
     if (pending) {
       out.push({ heading: pending });
       pending = null;
