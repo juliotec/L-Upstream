@@ -161,6 +161,10 @@ The `build` job builds what the later jobs would each build, and keeps it as the
 The checks read those variables before they fall back to cargo, so a local run is unchanged. `renderer` and
 `tests-extra` take it; `tests-cpp` and `tests-py` do not wait for it ([below](#the-checks-programs)).
 
+The upload goes through Cloudflare, which answers 524 when the forge takes too long over one piece of it, and the upload
+action does not try that again. So `build` makes the whole upload a second time when the first fails; only when both
+fail does the job.
+
 ### The checks' programs
 
 The `tests-cpp` and `tests-py` jobs start with the plan, beside `build`, not after it: each restores its cargo cache

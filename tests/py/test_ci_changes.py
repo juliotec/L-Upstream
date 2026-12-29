@@ -539,6 +539,15 @@ class WorkflowTestProgramsTests(unittest.TestCase):
         self.jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", self.text))
         self.script = (ROOT / "scripts" / "ci_test_programs.sh").read_text(encoding="utf-8")
 
+    def test_a_failed_build_upload_is_made_again(self):
+        steps = re.split(r"(?m)^(?=      - name: )", self.jobs["build"])
+        first, again = [s for s in steps if "upload-artifact@" in s]
+        self.assertIn("\n        id: upload-build\n        continue-on-error: true\n", first)
+        self.assertIn("if: ${{ steps.upload-build.outcome == 'failure' }}", again)
+        self.assertNotIn("continue-on-error", again)   # (the second one failing fails the job)
+        with_ = [re.search(r"(?ms)^        with:\n((?:          .*\n)+)", s).group(1) for s in (first, again)]
+        self.assertEqual(with_[0], with_[1])
+
     def test_tests_needs_only_the_plan(self):
         self.assertNotIn("tests", self.jobs)   # (two jobs, a part of tests/test.py each)
         for job, part, cache in (("tests-cpp", "cpp", "tools"), ("tests-py", "py", "programs")):

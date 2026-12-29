@@ -614,7 +614,19 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/build-artifact"
           scripts/ci_build_artifact.sh pack "$RUNNER_TEMP/build-artifact/build.tar"
+      # (a stalled piece of the upload is answered 524 by Cloudflare, which the action does not try again: the whole
+      # upload is made once more. Forgejo keeps the artifact's row and joins only the pieces the second upload lists)
       - name: Upload build-${{ github.sha }}
+        id: upload-build
+        continue-on-error: true
+        uses: https://data.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e   # v4 (as website's)
+        with:
+          name: build-${{ github.sha }}
+          path: ${{ runner.temp }}/build-artifact/build.tar
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload build-${{ github.sha }} again
+        if: ${{ steps.upload-build.outcome == 'failure' }}
         uses: https://data.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e   # v4 (as website's)
         with:
           name: build-${{ github.sha }}
