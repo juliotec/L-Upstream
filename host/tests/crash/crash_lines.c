@@ -90,7 +90,7 @@ static void crash(Ctx *c) {
     rec.ExceptionCode = 0xc0000005, rec.NumberParameters = 2;
     rec.ExceptionInformation[0] = 1, rec.ExceptionInformation[1] = (ULONG_PTR)(uintptr_t)GP(0x1230);
     ctx.Rip = (uint64_t)(uintptr_t)&crash;
-    ctx.Rbx = (uint64_t)(uintptr_t)GP(0x210008), ctx.R12 = 0x220000;   /* (a host address in the guest's window, a guest one) */
+    ctx.Rbx = (uint64_t)(uintptr_t)GP(0x210008), ctx.R12 = 0x1f0000;   /* (a host address in the guest's window, a guest one: below 0x200000, where lld puts this program) */
     ctx.Rdi = 0x5a5a5a5a5a5aull;                                       /* (a value that is no address) */
     EXCEPTION_POINTERS info = {&rec, &ctx};
     guest_now = c, logged_len = 0, logged[0] = 0;
@@ -123,7 +123,7 @@ int main(void) {
     CHECK(strstr(logged, "CRASH: guest backtrace: lr 0x80001234 0x80005678 0x80009abc\n"));
 
     CHECK(strstr(logged, "CRASH: a mod's code module is in: x5 mod0.subsdk7+0\n"));
-    CHECK(strstr(logged, "CRASH: the game's memory is pointed to by: rbx 0x210008 r12 0x220000\n"));
+    CHECK(strstr(logged, "CRASH: the game's memory is pointed to by: rbx 0x210008 r12 0x1f0000\n"));
     CHECK(!strstr(logged, "5a5a5a"));
     CHECK(strstr(logged, "CRASH: asked for the shaders of x19 at 0x113000, 0x120 bytes\n"));
     CHECK(strstr(logged, "CRASH: asked for the shaders of rbx at 0x210000, 0x80 bytes\n"));
