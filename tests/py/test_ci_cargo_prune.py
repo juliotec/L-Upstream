@@ -65,6 +65,18 @@ class CargoPrune(unittest.TestCase):
         built = [m for m in map(json.loads, again.splitlines()) if m["reason"] == "compiler-artifact"]
         self.assertTrue(built and all(m["fresh"] for m in built), again)
 
+    def test_keep_leaves_the_record_of_the_sources(self):
+        # (target/release is itself a profile's folder, saved as a cache of its own with ci_source_times.py's record in
+        # it: without the record, a later run can't tell which files changed since)
+        self.tree = t = temp_repo(self, {"target/release/.fingerprint/a-0123456789abcdef/lib-a": "x",
+                                         "target/release/.fingerprint/b-fedcba9876543210/lib-b": "x",
+                                         "target/release/old-program": "x", "target/release/source-hashes.json": "{}"})
+        used = {"reason": "compiler-artifact", "filenames": [str(t / "target/release/deps/liba-0123456789abcdef.rlib")]}
+        (t / "used.json").write_text(json.dumps(used) + "\n", encoding="utf-8")
+        self.prune("--keep", "used.json", "target/release")
+        self.assertEqual(sorted(p.name for p in (t / "target/release").iterdir()), [".fingerprint", "source-hashes.json"])
+        self.assertEqual([p.name for p in (t / "target/release/.fingerprint").iterdir()], ["a-0123456789abcdef"])
+
     def test_keep_with_no_unit_named_removes_nothing(self):
         self.tree = t = temp_repo(self, {"target/debug/.fingerprint/a-0123456789abcdef/lib-a": "x", "used.json": ""})
         good = {"reason": "compiler-artifact", "filenames": [str(t / "target/debug/deps/libb-fedcba9876543210.rlib")]}

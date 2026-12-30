@@ -592,13 +592,18 @@ jobs:
           key: cargo-release-builder-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             cargo-release-builder-${{ needs.plan.outputs.rust }}-
-      # (a file is dated back only when both restored builds have it as it is: scripts/ci_source_times.py)
+      # (a file is dated back only when both restored builds have it as it is: scripts/ci_source_times.py. target/release
+      # is named only when its own cache was restored over it: what cargo-programs has there is in target's record)
       - name: The cached builds' unchanged files dated back
-        run: python3 -I scripts/ci_source_times.py apply target target/release
+        env:
+          RELEASE_BUILD: ${{ steps.release-cache.outputs.cache-matched-key != '' && 'target/release' || '' }}
+        run: |
+          echo "RELEASE_BUILD=$RELEASE_BUILD" >> "$GITHUB_ENV"
+          python3 -I scripts/ci_source_times.py apply target ${RELEASE_BUILD:+"$RELEASE_BUILD"}
       - name: The generated shaders
         run: |
           scripts/ci_shaders.sh
-          python3 -I scripts/ci_source_times.py apply target target/release
+          python3 -I scripts/ci_source_times.py apply target ${RELEASE_BUILD:+"$RELEASE_BUILD"}
       - name: longshot-builder (dev; release on main) and record_child
         env:
           RELEASE: ${{ needs.plan.outputs.tier == 'main' }}

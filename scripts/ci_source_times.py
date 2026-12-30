@@ -13,11 +13,12 @@ gen/shaders/ and each output its STAMP names (`out  <path>`). Build scripts watc
 recorded and dated the same way, or api and every crate above it, the builder too, would compile again on each run.
 
   record <target dir>          tracked and generated files' SHA-256, to <target dir>/source-hashes.json
-  apply  <target dir> [...]    unchanged files dated 2000-01-01
+  apply  <target dir> [...]    unchanged files dated 2000-01-01 (none, when a folder has no record)
 
 A job that restores two caches built at different commits (CI's build job: the dev builds' target/ and the release
-builder's target/release) applies both at once: a file is dated back only when it is the same as every record found,
-since a file dated back for one build that is changed for the other would leave that build stale.
+builder's target/release) applies both at once: a file is dated back only when it is the same in every record,
+since a file dated back for one build that is changed for the other would leave that build stale. A folder named here
+with no record may hold a build of any sources, so no file is dated back: name a folder only when it was restored.
 
 Python's standard library and git only.
 """
@@ -75,10 +76,8 @@ def main(argv: list[str]) -> int:
                 try:
                     records.append(json.loads(pathlib.Path(target, NAME).read_text(encoding="utf-8")))
                 except (OSError, ValueError):
-                    print(f"no recorded files in {target}: nothing in it is taken as built")
-            if not records:
-                print("no recorded files in the restored target folder: every file is new")
-                return 0
+                    print(f"no recorded files in {target}: nothing is taken as built, every file is new")
+                    return 0
             same = changed = 0
             for p in files():
                 d = digest(p)

@@ -332,7 +332,9 @@ new, so the build records each tracked file's SHA-256 in the target folder (`scr
 dates unchanged files back after a restore (`apply`). The generated shaders (`gen/shaders/` and the outputs its `STAMP`
 names) are written anew in each run and watched by build scripts (`game/crates/api`'s), so they are recorded and dated
 the same way: without it, api and every crate above it, the builder too, compile again on each run. A stable restores
-and saves the downloads alone: no target folder ([releases](releases.md)). `ci.yml`'s cargo caches do the same.
+and saves the downloads alone: no target folder ([releases](releases.md)). `ci.yml`'s cargo caches do the same; where
+a job restores two of them, a file is dated back only when both records have it as it is, and none is when a restored
+folder has no record.
 
 ### What a pull request runs
 

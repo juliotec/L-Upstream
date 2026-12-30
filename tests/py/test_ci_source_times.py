@@ -66,3 +66,14 @@ class SourceTimes(unittest.TestCase):
         (t / "gpu/vk/shaders/blit_spv.h").unlink()
         self.run_tool("record", str(target))
         self.run_tool("apply", str(target))
+
+    def test_a_named_folder_with_no_record_dates_nothing_back(self):
+        # (CI's build job restores target/ and target/release from two caches: a release build of older sources whose
+        # record is gone would be taken as built from this checkout, were its files dated back by target/'s alone)
+        self.tree = t = temp_repo(self, {"src/lib.rs": "pub fn a() {}\n"})
+        (t / "target/release").mkdir(parents=True)
+        self.run_tool("record", "target")
+        self.run_tool("apply", "target", "target/release")
+        self.assertFalse(self.dated("src/lib.rs"))
+        self.run_tool("apply", "target")
+        self.assertTrue(self.dated("src/lib.rs"))

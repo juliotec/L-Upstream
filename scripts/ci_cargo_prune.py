@@ -30,6 +30,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+# (ci_source_times.py's record of the sources, in the folder that is saved: target/release is a profile's folder too)
+RECORD = "source-hashes.json"
 # (<name>-<16 hex digits>, then an extension or nothing: cargo's metadata hash in an output's name)
 HASHED = re.compile(r"^(?P<stem>.+)-[0-9a-f]{16}(?:\..*)?$")
 
@@ -139,7 +141,7 @@ def keep_units(profile: Path, hashes: set[str], files: set[tuple[int, int]]) -> 
                 gone.append(entry)
     for folder in (profile, profile / "examples"):
         for f in folder.glob("*"):
-            if f.is_file() and not unit_hash(f.name) and f.suffix != ".d" and not f.name.startswith("."):
+            if f.is_file() and not unit_hash(f.name) and f.suffix != ".d" and not f.name.startswith(".") and f.name != RECORD:
                 if file_id(f) not in files:
                     gone.append(f)
     for entry in gone:
