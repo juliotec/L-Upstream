@@ -83,6 +83,26 @@ TEST_CASE("a sparse mirror's blocks: those a pool is in, spans, runs, copies cli
     CHECK_MESSAGE(out.empty(), "a range over the whole copy");
     out = sparse_mirror::cut_src({{0, 0, K}}, {{2 * K, 3 * K}, {K, K}});
     CHECK_MESSAGE((out.size() == 1 && out[0].size == K), "ranges past it, and an empty one, leave it whole");
+
+    // split_resident: resident mirror blocks route through VRAM (src == dst); unbound blocks fall back to host/capture src
+    {
+        std::vector<sparse_mirror::Copy> fm, fs;
+        sparse_mirror::split_resident({{0, 100, K}, {K, 100 + K, K}, {500, 900, 0}}, 0, all, fm, fs);
+        CHECK((fm.size() == 1 && fm[0].src == 100 && fm[0].dst == 100 && fm[0].size == 2 * K && fs.empty()));
+
+        fm.clear(), fs.clear();
+        const uint8_t res[] = {1, 0, 1};
+        sparse_mirror::split_resident({{4096, 0, 3 * K}}, K, [&](uint64_t d) { return res[d / K] != 0; }, fm, fs);
+        CHECK((fm.size() == 2 && fm[0].src == 0 && fm[0].dst == 0 && fm[0].size == K &&
+               fm[1].src == 2 * K && fm[1].dst == 2 * K && fm[1].size == K));
+        CHECK((fs.size() == 1 && fs[0].src == 4096 + K && fs[0].dst == K && fs[0].size == K));
+
+        // Mid-copy block boundary split
+        fm.clear(), fs.clear();
+        sparse_mirror::split_resident({{0, K / 2, K}}, K, [&](uint64_t d) { return d >= K; }, fm, fs);
+        CHECK((fs.size() == 1 && fs[0].src == 0 && fs[0].dst == K / 2 && fs[0].size == K / 2));
+        CHECK((fm.size() == 1 && fm[0].src == K && fm[0].dst == K && fm[0].size == K / 2));
+    }
 }
 
 namespace release {

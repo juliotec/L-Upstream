@@ -87,6 +87,44 @@ std::vector<Copy> clip(const std::vector<Copy>& in, uint64_t block, SrcHas src_h
     return out;
 }
 
+/// Splits copies into parts whose destination offset lies in a resident mirror block (from_mirror: src = dst,
+/// copied VRAM->VRAM after the mirror write) and parts whose destination block is unbound (from_src: original src,
+/// copied from host/capture RAM so unbound sparse blocks never write zeros into a shadow).
+template <class DstHas>
+void split_resident(const std::vector<Copy>& in, uint64_t block, DstHas dst_has,
+                    std::vector<Copy>& from_mirror, std::vector<Copy>& from_src) {
+    for (const Copy& c : in) {
+        if (!c.size) continue;
+        if (!block) {
+            if (!from_mirror.empty() && from_mirror.back().dst + from_mirror.back().size == c.dst &&
+                from_mirror.back().src + from_mirror.back().size == c.dst)
+                from_mirror.back().size += c.size;
+            else
+                from_mirror.push_back({c.dst, c.dst, c.size});
+            continue;
+        }
+        uint64_t at = 0;
+        while (at < c.size) {
+            const uint64_t s = c.src + at, d = c.dst + at;
+            const uint64_t step = std::min(c.size - at, block - d % block);
+            if (dst_has(d)) {
+                if (!from_mirror.empty() && from_mirror.back().dst + from_mirror.back().size == d &&
+                    from_mirror.back().src + from_mirror.back().size == d)
+                    from_mirror.back().size += step;
+                else
+                    from_mirror.push_back({d, d, step});
+            } else {
+                if (!from_src.empty() && from_src.back().dst + from_src.back().size == d &&
+                    from_src.back().src + from_src.back().size == s)
+                    from_src.back().size += step;
+                else
+                    from_src.push_back({s, d, step});
+            }
+            at += step;
+        }
+    }
+}
+
 /// The copies with every part whose source lies in one of `ranges` ([lo, hi) source offsets) cut out
 inline std::vector<Copy> cut_src(const std::vector<Copy>& in, const std::vector<std::pair<uint64_t, uint64_t>>& ranges) {
     std::vector<Copy> cur = in;

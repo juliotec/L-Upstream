@@ -7159,6 +7159,18 @@ std::vector<uint32_t> mirrors_first_pooled(const std::vector<std::pair<uint64_t,
     return pages;
 }
 namespace {
+/// Whether mirror_sync copies into p.shadow from p.mirror (VRAM->VRAM) instead of re-reading host/capture RAM over PCIe.
+/// Auto: on discrete GPUs without resizable BAR (PCIe-constrained); explicit RX_VK_SHADOW_FROM_MIRROR=0/1 overrides.
+bool shadow_from_mirror_on() {
+    static const bool on = [] {
+        const char* e = getenv("RX_VK_SHADOW_FROM_MIRROR");
+        const bool v = (e && *e) ? !env_value_off(e) : (dev.facts.discrete() && !dev.facts.rebar);
+        if (v) logf("vk: write-back shadow syncs copy from resident VRAM mirror (RX_VK_SHADOW_FROM_MIRROR)");
+        return v;
+    }();
+    return on;
+}
+
 /// The pages of the pool the CPU wrote since its mirror's sync, copied in (the upload command buffer)
 void mirror_sync(Pool& p) {
 #ifdef TRACY_ENABLE
@@ -7250,15 +7262,41 @@ void mirror_sync(Pool& p) {
     // These uploads supersede prior mirror-only writes. Pending GPU work still has its timeline notes.
     if (!p.u8_hidden.empty())
         for (const auto& r : runs) p.u8_reveal(p.lo + r.dstOffset, p.lo + r.dstOffset + r.size);
+    const bool vram_shadow = shadow_from_mirror_on() && p.shadow != VK_NULL_HANDLE;
+    const uint64_t mirror_blk = p.sparse ? sparse_block(p) : 0;
+    const auto split_for_shadow = [&](const std::vector<VkBufferCopy>& rs, std::vector<VkBufferCopy>& from_mirror,
+                                      std::vector<VkBufferCopy>& from_src) {
+        std::vector<sparse_mirror::Copy> in, fm, fs;
+        in.reserve(rs.size());
+        for (const VkBufferCopy& r : rs) in.push_back({r.srcOffset, r.dstOffset, r.size});
+        sparse_mirror::split_resident(
+            in, mirror_blk,
+            [&](uint64_t d) { return !p.sparse || (mirror_blk && d / mirror_blk < p.has.size() && block_has(p, (size_t)(d / mirror_blk))); },
+            fm, fs);
+        for (const auto& c : fm) from_mirror.push_back({c.src, c.dst, c.size});
+        for (const auto& c : fs) from_src.push_back({c.src, c.dst, c.size});
+    };
+    std::vector<VkBufferCopy> deferred_shadow_mirror;
     for (const auto& [buf, rs] : cap_runs) {
         if (!p.u8_hidden.empty())
             for (const auto& r : rs) p.u8_reveal(p.lo + r.dstOffset, p.lo + r.dstOffset + r.size);
         if (msync_pass_on() && msync_pass_add(p, buf, rs)) {   // (as the pass's chunks: dispatched below, or after the presync's loop)
             if (p.shadow) {   // (RX_VK_PASS_TIMING: a span of their own; the copies' span below times both)
-                GprofSpan gp(upload_command_buffer(), "msync shadow copies (CPU pages from a capture -> shadow)");
-                gp.items = (int)rs.size();
-                for (const VkBufferCopy& r : rs) gp.bytes += r.size;
-                shadow_sync_copy(upload_command_buffer(), buf, p, rs);   // (the shadow as the mirror, as below: the pass writes the mirror only)
+                if (vram_shadow) {
+                    std::vector<VkBufferCopy> from_src;
+                    split_for_shadow(rs, deferred_shadow_mirror, from_src);
+                    if (!from_src.empty()) {
+                        GprofSpan gp(upload_command_buffer(), "msync shadow copies (CPU pages from a capture -> shadow)");
+                        gp.items = (int)from_src.size();
+                        for (const VkBufferCopy& r : from_src) gp.bytes += r.size;
+                        shadow_sync_copy(upload_command_buffer(), buf, p, from_src);
+                    }
+                } else {
+                    GprofSpan gp(upload_command_buffer(), "msync shadow copies (CPU pages from a capture -> shadow)");
+                    gp.items = (int)rs.size();
+                    for (const VkBufferCopy& r : rs) gp.bytes += r.size;
+                    shadow_sync_copy(upload_command_buffer(), buf, p, rs);   // (the shadow as the mirror, as below: the pass writes the mirror only)
+                }
             }
             for (const VkBufferCopy& r : rs) st_sync_bytes += (int64_t)r.size;
             st_sync_copies += (int64_t)rs.size();
@@ -7267,18 +7305,41 @@ void mirror_sync(Pool& p) {
         GprofSpan gp(upload_command_buffer(), "msync copies (CPU pages from a capture -> mirror)");
         gp.items = (int)rs.size();
         vkCmdCopyBuffer(upload_command_buffer(), buf, p.mirror, (uint32_t)rs.size(), rs.data());
-        shadow_sync_copy(upload_command_buffer(), buf, p, rs);   // (the shadow as the mirror: see shadow_sync_copy)
+        if (vram_shadow) {
+            std::vector<VkBufferCopy> from_src;
+            split_for_shadow(rs, deferred_shadow_mirror, from_src);
+            if (!from_src.empty()) shadow_sync_copy(upload_command_buffer(), buf, p, from_src);
+        } else {
+            shadow_sync_copy(upload_command_buffer(), buf, p, rs);   // (the shadow as the mirror: see shadow_sync_copy)
+        }
         for (const VkBufferCopy& r : rs) st_sync_bytes += (int64_t)r.size, gp.bytes += r.size;
         st_sync_copies += (int64_t)rs.size();
     }
     msync_pass_flush();
+    if (!deferred_shadow_mirror.empty()) {
+        transfer_barrier(upload_command_buffer());
+        GprofSpan gp(upload_command_buffer(), "msync shadow copies (mirror -> shadow)");
+        gp.items = (int)deferred_shadow_mirror.size();
+        for (const VkBufferCopy& r : deferred_shadow_mirror) gp.bytes += r.size;
+        shadow_sync_copy(upload_command_buffer(), p.mirror, p, deferred_shadow_mirror);
+    }
     if (runs.empty()) return;
     checkpoint_mark(upload_command_buffer(), p.lo, 'm');
     GprofSpan gp(upload_command_buffer(), "msync copies (CPU pages live from guest memory -> mirror)");
     gp.items = (int)runs.size();
     note_in_place_read();   // (these pages as guest memory has them when the GPU gets here)
     vkCmdCopyBuffer(upload_command_buffer(), p.buffer, p.mirror, (uint32_t)runs.size(), runs.data());
-    shadow_sync_copy(upload_command_buffer(), p.buffer, p, runs);
+    if (vram_shadow) {
+        std::vector<VkBufferCopy> from_mirror, from_src;
+        split_for_shadow(runs, from_mirror, from_src);
+        if (!from_src.empty()) shadow_sync_copy(upload_command_buffer(), p.buffer, p, from_src);
+        if (!from_mirror.empty()) {
+            transfer_barrier(upload_command_buffer());
+            shadow_sync_copy(upload_command_buffer(), p.mirror, p, from_mirror);
+        }
+    } else {
+        shadow_sync_copy(upload_command_buffer(), p.buffer, p, runs);
+    }
     for (const VkBufferCopy& r : runs) st_sync_bytes += (int64_t)r.size, gp.bytes += r.size;
     st_sync_copies += (int64_t)runs.size();
 }
