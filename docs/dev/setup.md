@@ -60,7 +60,7 @@ Run Tooling's scripts from this checkout; never copy them in:
 | Script | What it is for |
 |---|---|
 | `../Tooling/scripts/forge.py` | `login`, `fork`, `search`, `pr create/update/ready/wip/status/view/review/merge`, `issue ...` ([docs/forge.md](https://git.magicbean.dev/MagicBeanDev/Tooling/src/branch/main/docs/forge.md)) |
-| `../Tooling/scripts/team_chat.py` | Read and post in the team's Matrix room, `#agent-updates:magicbean.dev` |
+| `../Tooling/scripts/team_chat.py` | Read and post the team's updates, in Discord's #dev-agents |
 | `../Tooling/scripts/workspaces.py` | jj workspaces of the repositories beside it: `new`, `list`, `clean`, `remove` |
 | `../Tooling/scripts/farm_run.py` | A Test Farm run of two commits or nightlies outside a pull request: `submit` and `cancel` (BigBeans), `status` and `wait` (anyone) |
 

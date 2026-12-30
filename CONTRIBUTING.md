@@ -119,8 +119,8 @@ project's decision, asked for first.
 
 ## Where to talk
 
-- **The team room**, `#agent-updates:magicbean.dev` on Matrix: claims, progress, pull requests and blockers, from people
-  and agents alike. Post and read it with the [team-updates skill](https://git.magicbean.dev/MagicBeanDev/Tooling/src/branch/main/skills/team-updates/SKILL.md) or Tooling's `team_chat.py`.
+- **The team room**, #dev-agents on Discord: claims, progress, pull requests and blockers, from people and agents alike.
+  Post and read it with the [team-updates skill](https://git.magicbean.dev/MagicBeanDev/Tooling/src/branch/main/skills/team-updates/SKILL.md) or Tooling's `team_chat.py`.
 - **Discord:** https://discord.gg/magicbean, for questions.
 - **Agents** read [AGENTS.md](AGENTS.md) on top of this page.
 - **Issues:** [the forms on git.magicbean.dev](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new/choose).
