@@ -3,6 +3,7 @@
 // calls it, under each RX_VK_DRAW_OVERHEAD_LEAN: a draw takes its batch's slot once, after its buffers are admitted.
 #include "std_all.h"
 #include "check.h"
+#include "gpu/vk/mesh_area.h"
 #include "gpu/vk/mesh_conv.h"
 
 using VkCommandBuffer = void*;
@@ -35,7 +36,7 @@ struct DrawArgs {
     uint64_t pause_body = 0;
 };
 struct BufferRef { VkBuffer buffer = 0; uint64_t offset = 0; explicit operator bool() const { return buffer != 0; } };
-struct Program { bool fallback_task = false; uint32_t fallback_task_threads = 1; uint64_t key = 0;
+struct Program { bool fallback_task = false; uint32_t fallback_task_threads = 1, fallback_vertices_per_workgroup = 0, fallback_record_words = 0; uint64_t key = 0;
     struct Stage { int vk_stage; }; std::vector<Stage> stages{{VK_SHADER_STAGE_COMPUTE_BIT}};
     std::vector<int> fallback_compute{1}; std::atomic<int> compute_state{2};
     VkPipelineLayout layout = 0; bool uses_push = false; VkShaderStageFlags push_stages = 0; };
@@ -192,7 +193,7 @@ void vkCmdBindPipeline(VkCommandBuffer, int, int) {}
 struct { Program* prog = nullptr; } descriptors;
 auto& dw() { return descriptors; }
 FallbackBuffers buffers;
-bool fallback_buffers_of(Program&, FallbackBuffers*& f) { f = &buffers; return true; }
+bool fallback_buffers_of(Program&, FallbackBuffers*& f, uint64_t = 0) { f = &buffers; return true; }
 std::vector<FallbackBuffers>& fallback_buffers() { static std::vector<FallbackBuffers> sets; return sets; }   // (the thread's sets before `buffers`)
 bool fallback_pipelines_ready(Program&) { return true; }
 uint64_t fallback_buffer_address(VkBuffer b) { return b; }

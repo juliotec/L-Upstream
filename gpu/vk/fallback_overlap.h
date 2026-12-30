@@ -10,7 +10,8 @@
 // barrier, then the draws. The stages find their slice by the records address they are pushed and its size in the slice's
 // header (emit_spirv.h MESH_FALLBACK_AREA_WORD: the area's words >> shift, over a record's words: emit_spirv_mesh.cpp
 // FallbackFit), so a slice never writes past its end: records past it are left out, as past the whole area they always were.
-// The slices are cut from the first area (MESH_FALLBACK_RECORD_WORDS), whatever the records area grew to. A draw takes a slice only when
+// The slices are cut from the initial area (mesh_area::first_words: 32 MiB at <= 2048 MiB scaling to 128 MiB / MESH_FALLBACK_RECORD_WORDS
+// at >= 3584 MiB on discrete GPUs), whatever the records area grew to. A draw takes a slice only when
 // every record it may write is sure to fit (records_bound): one whose count the GPU makes (indirect) is drawn alone.
 #pragma once
 #include <cstdint>
@@ -28,6 +29,15 @@ inline uint32_t slice_shift(uint32_t draws) {
     uint32_t s = 0;
     while (s < kMaxShift && (2u << s) <= draws) s++;
     return s;
+}
+
+/// Default batch width for RX_VK_FALLBACK_OVERLAP when unset: 4 on <= 3.5 GiB discrete GPUs (slice_shift floors 4..7
+/// to 4 anyway, halving extra slot payloads and doubling per-slice records room alongside mesh_area::first_words);
+/// 8 elsewhere (integrated, > 3.5 GiB, or unknown heap).
+inline int default_draws(bool fallback_all, bool integrated, uint64_t vram_heap) {
+    if (!fallback_all) return 0;
+    if (!integrated && vram_heap && vram_heap <= (3584ull << 20)) return 4;
+    return 8;
 }
 
 /// A slice's bytes: the header and the area's words >> shift. With a header of 8 words and an area a multiple of 64 words each

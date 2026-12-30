@@ -150,8 +150,8 @@ TEST_CASE("the draw dispatches, shares and aligns the records") {
     CHECK(src_has(fb, "!(it->records_address & 15)"));
     CHECK(src_has(fb, "!(sets.back().records_address & 15)"));
     CHECK(src_has(fb, "(f.records_address & 15)"));
-    CHECK_MESSAGE(src_has(must_block(draw, "bool fallback_buffers_of(const Program& p, FallbackBuffers*& out) {"),
-                          "VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT"), "the records buffer cannot be read as indirect arguments");
+    CHECK_MESSAGE(src_has(fb, "VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT"),
+                  "the records buffer cannot be read as indirect arguments");
     // (#3920: the count of meshlets left out, copied out of the thread's newest payload once in 600 frames: the copy reaches
     // the host through a barrier, is read only once the timeline has passed its recording, and is zero until then; the
     // payload buffers are readable by a copy, and the count is set when a payload is first used)

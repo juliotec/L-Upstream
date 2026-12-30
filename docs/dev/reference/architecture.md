@@ -232,10 +232,11 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
   only), where it compiles and draws right. On AMD's Windows driver on GCN, whose compiler took minutes over each such
   stage, and on Mesa's Intel driver, a 32-invocation stage with no warp operation in a loop has its ballots, votes and
   shuffles go through workgroup memory instead (`device_policy.h` `mesh_shared_warp`, `RX_VK_MESH_SHARED_WARP`).
-  Where every task and mesh draw takes the fallback, its draws go in batches of up to 8 (`RX_VK_FALLBACK_OVERLAP`,
-  [`fallback_overlap.h`](../../../gpu/vk/fallback_overlap.h)): the game's plants are many draws of a few workgroups each,
-  which one after another behind their barriers left a GCN GPU idle. A batch's draws each take a slice of the one records
-  area (their stages are pushed its address and a shift of their records' stride), their task stages and then their mesh
+  Where every task and mesh draw takes the fallback, its draws go in batches of up to 8 (4 on discrete GPUs with `<= 3584 MiB` VRAM;
+  `RX_VK_FALLBACK_OVERLAP`, [`fallback_overlap.h`](../../../gpu/vk/fallback_overlap.h)): the game's plants are many draws of a few workgroups each,
+  which one after another behind their barriers left a GCN GPU idle. Each batch's draws take a slice of the initial records
+  area (`mesh_area::first_words`: 32 MiB at `<= 2048 MiB` scaling to 128 MiB at `>= 3584 MiB` on discrete GPUs, with cold draws
+  that may exceed the smaller area sizing up to 128 MiB before dispatch; their stages are pushed its address and a shift of their records' stride), their task stages and then their mesh
   stages run side by side behind one barrier each, and their draws follow in order. Only a direct draw whose records
   surely fit a slice, with at most 64 task workgroups, whose task and mesh stages read no image and no stage writes memory,
   joins; any other draws the batch first and goes alone, and a draw the batch took has its after-draw work (a mod's

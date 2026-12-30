@@ -45,13 +45,16 @@ static uint64_t need_words = 0, frame_now = 1;
 static bool allowance_known = false;
 static unsigned vram_asks = 0;   // (how often the allowance was asked)
 namespace mesh_area {
+constexpr uint64_t kFirstWords = Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS;
 uint64_t words_for(uint64_t need) {
     return need <= Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS ? Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS
                                                                       : Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS * 4;
 }
+uint64_t words_for_base(uint64_t need, uint64_t) { return words_for(need); }
 uint64_t words_within(uint64_t, uint64_t, uint64_t) { return Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS * 64; }
 bool affordable(uint64_t, uint64_t, uint64_t allowed) { return allowed != 0; }
 }
+uint64_t fallback_first_words() { return Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS; }
 uint64_t mesh_area_need() { return need_words; }
 uint64_t fallback_records_most_bytes() { return 0; }   // (the device's largest buffer: unknown)
 std::atomic<bool> mesh_area_held{false};

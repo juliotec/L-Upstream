@@ -6,6 +6,7 @@ ls_test(fallback_lanes SOURCES fallback_lanes.cpp WARN)
 ls_test(fallback_size_policy SOURCES fallback_size_policy.cpp WARN)
 ls_test(fallback_loaded SOURCES fallback_loaded.cpp WARN)
 ls_test(fallback_overlap SOURCES fallback_overlap.cpp WARN)
+ls_test(mesh_area_test SOURCES mesh_area_test.cpp WARN)
 ls_test(fallback_depth_hold SOURCES fallback_depth_hold.cpp CUTS fallback_hold FLAGS -Wno-unused-function)
 ls_test(fallback_capacity SOURCES fallback_capacity.cpp NO_DOCTEST CUTS fallback_capacity_buffers LIBS ls_recompiler_ir
         INCLUDES "${REPO}/gpu/vk" NEEDS spirv_headers)

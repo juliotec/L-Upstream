@@ -17,16 +17,52 @@
 namespace mesh_area {
 
 constexpr uint64_t kFirstWords = 32ull << 20;            // (the first area: 128 MB, emit_spirv.h MESH_FALLBACK_RECORD_WORDS; more grows it)
+constexpr uint64_t kLowVramMinWords = 8ull << 20;        // (32 MB on <= 2048 MiB discrete GPUs, ramping to kFirstWords at 3584 MiB)
+constexpr uint64_t kLowVramLoHeap = 2048ull << 20;
+constexpr uint64_t kLowVramHiHeap = 3584ull << 20;
 // (the stages make a word's byte offset in 32 bits, emit_spirv_mesh.cpp BufferWordAt: the header's 16 words and the area within 4 GB)
 constexpr uint64_t kMostWords = (1ull << 30) - 64;
 
-/// The area's words for the most words a draw needed (the census's, 0: none yet): the first area, else the need rounded up to a
-/// power of two (a few growths, each kept: earlier recordings may still read the smaller), at most kMostWords
-constexpr uint64_t words_for(uint64_t need) {
-    if (need <= kFirstWords) return kFirstWords;
-    uint64_t w = kFirstWords;
+/// Initial records area words by GPU heap: scales continuously from 32 MiB (8 Mi words) at <= 2048 MiB up to
+/// kFirstWords (128 MiB) at >= 3584 MiB on discrete GPUs, aligned to 64 words so fallback_overlap slices stay
+/// 16-byte aligned. Integrated GPUs and unknown heaps (0) keep kFirstWords unchanged.
+constexpr uint64_t first_words(uint64_t vram_heap, bool integrated) {
+    if (integrated || !vram_heap || vram_heap >= kLowVramHiHeap) return kFirstWords;
+    if (vram_heap <= kLowVramLoHeap) return kLowVramMinWords;
+    const uint64_t span = kFirstWords - kLowVramMinWords;
+    const uint64_t scaled = kLowVramMinWords + (vram_heap - kLowVramLoHeap) * span / (kLowVramHiHeap - kLowVramLoHeap);
+    return scaled & ~uint64_t{63};
+}
+
+/// The area's words for the most words a draw needed (the census's, 0: none yet), doubled from `base` (at most kMostWords)
+constexpr uint64_t words_for_base(uint64_t need, uint64_t base) {
+    const uint64_t b = base ? base : kFirstWords;
+    if (need <= b) return b;
+    uint64_t w = b;
     while (w < need && w < kMostWords) w <<= 1;
     return w < kMostWords ? w : kMostWords;
+}
+
+/// The area's words for the most words a draw needed (the census's, 0: none yet): the first area, else the need rounded up to a
+/// power of two (a few growths, each kept: earlier recordings may still read the smaller), at most kMostWords
+constexpr uint64_t words_for(uint64_t need) { return words_for_base(need, kFirstWords); }
+
+/// Conservative pre-dispatch word bound for a cold draw (capped at kFirstWords so draws fitting in main's 128 MiB
+/// baseline never lose geometry on their first dispatch before mesh_area_need() observes them).
+/// Indirect and count draws have unknown GPU workgroup counts and therefore reserve kFirstWords.
+constexpr uint64_t cold_draw_bound_words(bool indirect, bool count_draw, bool task, int32_t groups,
+                                         uint32_t task_threads, uint32_t per_workgroup, uint32_t record_words) {
+    if (indirect || count_draw) return kFirstWords;
+    if (groups <= 0 || !per_workgroup) return 0;
+    const uint64_t g = (uint64_t)groups;
+    const uint64_t tt = task ? (task_threads ? uint64_t{task_threads} : 1) : 1;
+    if (g > kFirstWords / tt) return kFirstWords;
+    const uint64_t workgroups = g * tt;
+    if (workgroups > kFirstWords / per_workgroup) return kFirstWords;
+    const uint64_t recs = workgroups * per_workgroup;
+    const uint64_t rw = record_words ? uint64_t{record_words} : 1;
+    if (recs > kFirstWords / rw) return kFirstWords;
+    return recs * rw;
 }
 
 /// The most area words a records buffer holds where the device allows one buffer at most `most_bytes` (the smaller of its

@@ -47,12 +47,26 @@ static uint64_t vkGetBufferDeviceAddress(int, const VkBufferDeviceAddressInfo* i
 // (MeshCountDraws: the records area's growth, mesh_area.h: here it stays the fixed area, MESH_FALLBACK_RECORD_WORDS, the census has
 // no need and no allowance is known, so no growth is tried)
 template <class... T> void logf(const char*, T...) {}
+static uint64_t first_words_cfg = SPV::MESH_FALLBACK_RECORD_WORDS;
+static uint64_t census_need_cfg = 0;
+static bool dynamic_capacity_cfg = false;
 namespace mesh_area {
+constexpr uint64_t kFirstWords = SPV::MESH_FALLBACK_RECORD_WORDS;
 uint64_t words_for(uint64_t) { return SPV::MESH_FALLBACK_RECORD_WORDS; }
-uint64_t words_within(uint64_t, uint64_t, uint64_t) { return SPV::MESH_FALLBACK_RECORD_WORDS; }
+uint64_t words_for_base(uint64_t need, uint64_t base) {
+    if (!dynamic_capacity_cfg) return SPV::MESH_FALLBACK_RECORD_WORDS;
+    if (need <= base) return base;
+    uint64_t w = base;
+    while (w < need && w < ((1ull << 30) - 64)) w <<= 1;
+    return w;
+}
+uint64_t words_within(uint64_t, uint64_t, uint64_t) {
+    return dynamic_capacity_cfg ? ((1ull << 30) - 64) : SPV::MESH_FALLBACK_RECORD_WORDS;
+}
 bool affordable(uint64_t, uint64_t, uint64_t) { return false; }
 }
-uint64_t mesh_area_need() { return 0; }
+uint64_t fallback_first_words() { return first_words_cfg; }
+uint64_t mesh_area_need() { return census_need_cfg; }
 uint64_t fallback_records_most_bytes() { return 0; }   // (the device's largest buffer: unknown)
 std::atomic<bool> mesh_area_held{false};
 uint64_t texture_frame_no() { return 1; }   // (the growth's cooldown: no growth is tried here)
@@ -143,6 +157,57 @@ void Buffers(bool pool, bool warp) {
                 "the records buffer has no room for the pool or the counters past the records");
     }
 }
+void ColdDraw40MB() {
+    // Low-VRAM 32 MiB initial area (8 Mi words), unknown budget (vram_usage false, mesh_area_need == 0):
+    // a cold draw needing 40 MiB (10 Mi words) must size upfront to 64 MiB (16 Mi words) instead of dropping records.
+    first_words_cfg = 8ull << 20;
+    dynamic_capacity_cfg = true;
+    Program p;
+    p.fallback_task = false;
+    p.fallback_record_words = kBladeWords;
+    FallbackBuffers* small = nullptr;
+    Require(fallback_buffers_of(p, small, 0) && small && small->area_words == (8ull << 20),
+            "expected 32 MiB initial area when no cold draw bound is passed");
+    constexpr uint64_t kFortyMBWords = 10ull << 20;
+    constexpr uint64_t kLoad = kFortyMBWords / kBladeWords;
+    Require(Drawn(kBladeWords, kLoad, kWorkgroup, small->area_words) < kLoad,
+            "expected 32 MiB area to truncate a 40 MiB cold draw");
+    FallbackBuffers* grown = nullptr;
+    Require(fallback_buffers_of(p, grown, kFortyMBWords) && grown && grown->area_words >= (16ull << 20),
+            "cold 40 MiB draw did not size upfront to >= 64 MiB before dispatch");
+    Require(Drawn(kBladeWords, kLoad, kWorkgroup, grown->area_words) == kLoad,
+            "cold 40 MiB draw lost records even after pre-dispatch sizing");
+}
+void ColdDraw3GBNoOvershoot() {
+    // 3 GiB-class 96 MiB base (24 Mi words), cold draw needing 128 MiB (32 Mi words):
+    // must cap at kFirstWords (128 MiB), never double past 128 MiB to 192 MiB.
+    first_words_cfg = 24ull << 20;
+    census_need_cfg = 0;
+    dynamic_capacity_cfg = true;
+    Program p;
+    p.fallback_task = false;
+    p.fallback_record_words = kBladeWords;
+    FallbackBuffers* out = nullptr;
+    Require(fallback_buffers_of(p, out, SPV::MESH_FALLBACK_RECORD_WORDS) && out && out->area_words == SPV::MESH_FALLBACK_RECORD_WORDS,
+            "cold 128 MiB draw on a 96 MiB base did not cap at 128 MiB (overshot past kFirstWords)");
+}
+void ColdDrawCensusOverBudget() {
+    // 32 MiB base (8 Mi words), cold draw needing 40 MiB (10 Mi words), census asking 256 MiB (64 Mi words),
+    // unknown budget (refuses 256 MiB): must still allocate >= 64 MiB (16 Mi words) instead of dropping back to 32 MiB.
+    first_words_cfg = 8ull << 20;
+    census_need_cfg = 64ull << 20;
+    dynamic_capacity_cfg = true;
+    Program p;
+    p.fallback_task = false;
+    p.fallback_record_words = kBladeWords;
+    constexpr uint64_t kFortyMBWords = 10ull << 20;
+    constexpr uint64_t kLoad = kFortyMBWords / kBladeWords;
+    FallbackBuffers* out = nullptr;
+    Require(fallback_buffers_of(p, out, kFortyMBWords) && out && out->area_words == (16ull << 20),
+            "refused 256 MiB census request dropped a cold 40 MiB draw below its 64 MiB floor");
+    Require(Drawn(kBladeWords, kLoad, kWorkgroup, out->area_words) == kLoad,
+            "cold 40 MiB draw lost records when census request exceeded budget");
+}
 } // namespace
 static int run_case(const std::string& name) {
     try {
@@ -151,6 +216,9 @@ static int run_case(const std::string& name) {
         else if (name == "turf_max") TurfMax();                  // (the turf's colour programs at its max: the grown area)
         else if (name == "far_trees_one_line") FarTrees(32);     // (a payload of one 128-byte line)
         else if (name == "far_trees_25_lines") FarTrees(800);    // (25 lines: the size MESH_FALLBACK_CAPACITY's note measured)
+        else if (name == "cold_draw_40mb") ColdDraw40MB();       // (cold 40 MiB draw on a 32 MiB low-VRAM base)
+        else if (name == "cold_draw_3gb_no_overshoot") ColdDraw3GBNoOvershoot();
+        else if (name == "cold_draw_census_over_budget") ColdDrawCensusOverBudget();
         else Buffers(name.find("pool") != std::string::npos, name.find("warp") != std::string::npos);
         return 0;
     } catch (const std::exception& e) {
@@ -160,7 +228,7 @@ static int run_case(const std::string& name) {
 }
 
 TEST_CASE("the grass pair, and the records buffer with the pool and the counters off and on") {   // (one process a case)
-    for (const char* c : {"grass_pair_measured", "grass_pair_cap", "turf_max", "buffers", "buffers_pool", "buffers_warp", "buffers_pool_warp"}) {
+    for (const char* c : {"grass_pair_measured", "grass_pair_cap", "turf_max", "cold_draw_40mb", "cold_draw_3gb_no_overshoot", "cold_draw_census_over_budget", "buffers", "buffers_pool", "buffers_warp", "buffers_pool_warp"}) {
         const SelfRun r = run_self(c);
         CHECK_MESSAGE(r.status == 0, c, ": ", r.out);
     }

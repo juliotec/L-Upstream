@@ -40,5 +40,28 @@ TEST_CASE("the batches' slices, their room and the draws that take one") {
     const uint64_t fit = slice_fit(kArea, 10, 3);
     CHECK(fits_slice(false, false, (int32_t)fit, 32, 1, 10, kArea, 3));
     CHECK(!fits_slice(false, false, (int32_t)fit + 1, 32, 1, 10, kArea, 3));
+
+    // (default batch width: 4 on <= 3.5 GiB discrete GPUs matching slice_shift's floor, 8 elsewhere)
+    constexpr uint64_t MB = 1ull << 20;
+    CHECK(default_draws(false, false, 2048 * MB) == 0);
+    CHECK(default_draws(true, false, 0) == 8);
+    CHECK(default_draws(true, true, 2048 * MB) == 8);
+    CHECK(default_draws(true, false, 2048 * MB) == 4);
+    CHECK(default_draws(true, false, 2560 * MB) == 4);
+    CHECK(default_draws(true, false, 3072 * MB) == 4);
+    CHECK(default_draws(true, false, 3584 * MB) == 4);
+    CHECK(default_draws(true, false, 3585 * MB) == 8);
+    CHECK(default_draws(true, false, 4096 * MB) == 8);
+
+    // (scaled low-VRAM areas: 8 Mi words (32 MiB) and 24 Mi words (96 MiB) with kHeader = 16 stay 16-byte aligned and fit)
+    for (uint32_t area : {8u << 20, 24u << 20}) {
+        constexpr uint32_t kHdr = 16;
+        for (uint32_t shift = 0; shift <= 2; shift++) {
+            const uint64_t bytes = slice_bytes(kHdr, area, shift);
+            CHECK(bytes % 16 == 0);
+            CHECK((bytes << shift) <= (uint64_t)(kHdr + area) * 4 + 4096);
+            CHECK(fits_slice(false, true, 2, 32, 378, 24, area, shift));
+        }
+    }
 }
 #include "fn_text.h"
