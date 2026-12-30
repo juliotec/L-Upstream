@@ -5,7 +5,7 @@
    guest main thread, run every module's DT_INIT in rtld's order (the SDK crt's _init: TLS registration with musl,
    then the module's constructors), then nninitStartup and nnMain.
 
-   Usage: <game>.exe [image.bin] [--romfs <dir>] [--user <dir>] [--trace] [--prepare-shaders] [--compile-shaders all|most]
+   Usage: <game>.exe [image.bin] [--romfs <dir>] [--nup <file>] [--user <dir>] [--trace] [--prepare-shaders] [--compile-shaders all|most]
    Environment: HOS_TRACE=1 (log HLE calls), HOS_MEMORY_MB (memory the game is told it has),
                 HOS_NVN_CONTINUE=1 (go on past nvnBootstrapLoader). */
 #include "hos.h"
@@ -742,6 +742,8 @@ static int game_main(int argc, char **argv) {
     void hos_control_start(const char *version);
     hos_control_start(LONGSHOT_VERSION);   /* (HOS_CONTROL=<socket>: the control bridge, host/control.c) */
     const char *image = NULL;
+    static const char *hos_nup_path;
+    hos_nup_path = NULL;
     /* (longshot) --compile-shaders all or most: what a preparation of this run builds (gpu/vk/vk_draw.cpp compile_all), over
        compile_shaders= in longshot_options.ini; as RX_VK_COMPILE_SHADERS, set before --prepare-shaders runs, wherever it stands */
     for (int i = 1; i + 1 < argc; i++)
@@ -757,6 +759,7 @@ static int game_main(int argc, char **argv) {
     hos_prepare_args_env(argc, argv);   /* (longshot) a supervised preparation's journal, skips and limit: prepare_args.h */
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--romfs") && i + 1 < argc) hos_romfs_dir = argv[++i];
+        else if (!strcmp(argv[i], "--nup") && i + 1 < argc) hos_nup_path = argv[++i];
         else if (!strcmp(argv[i], "--compile-shaders") && i + 1 < argc) i++;   /* (taken above) */
         else if (hos_prepare_arg_switch(argv[i]) && i + 1 < argc) i++;         /* (taken above) */
         else if (!strcmp(argv[i], "--user") && i + 1 < argc) i++;   /* (the builder's choice: user_dir_early) */
@@ -785,6 +788,29 @@ static int game_main(int argc, char **argv) {
     }
     const int romfs_given = hos_romfs_dir != NULL;
     static char beside_image[HOS_PATH_CAP], beside_romfs[HOS_PATH_CAP];
+    static char resolved_nup[HOS_ROMFS_PATH];
+    if (hos_nup_path) {
+        if (!hos_nup_path[0])
+            hos_fatal(NULL, "nup_moved: --nup requires a non-empty path");
+        /* (resolve relative --nup before SetCurrentDirectoryA(dir) below) */
+#ifdef _WIN32
+        const DWORD rn = GetFullPathNameA(hos_nup_path, (DWORD)sizeof resolved_nup, resolved_nup, NULL);
+        if (!rn || rn >= sizeof resolved_nup)
+            hos_fatal(NULL, "nup_moved: the game file path cannot be resolved (%s)", hos_nup_path);
+        hos_nup_path = resolved_nup;
+#else
+        if (hos_nup_path[0] != '/') {
+            char cwd[HOS_ROMFS_PATH];
+            const DWORD cwd_n = GetCurrentDirectoryA(sizeof cwd, cwd);
+            if (!cwd_n || cwd_n >= sizeof cwd)
+                hos_fatal(NULL, "nup_moved: the working directory path cannot be resolved for --nup (%s)", hos_nup_path);
+            const int w = snprintf(resolved_nup, sizeof resolved_nup, "%s%s%s", cwd, cwd[cwd_n - 1] == '/' ? "" : "/", hos_nup_path);
+            if (w <= 0 || (size_t)w >= sizeof resolved_nup)
+                hos_fatal(NULL, "nup_moved: the game file path is too long (%s)", hos_nup_path);
+            hos_nup_path = resolved_nup;
+        }
+#endif
+    }
     if (!image) {   /* (longshot) started with nothing, as a game is: everything beside the executable (the builder's folder) */
         char dir[HOS_PATH_CAP];
         const DWORD len = hos_game_path_a(dir, HOS_PATH_CAP);
@@ -801,7 +827,7 @@ static int game_main(int argc, char **argv) {
         }
     }
     if (!image) {
-        fprintf(stderr, "usage: %s [image.bin] [--romfs <dir>] [--user <dir>] [--trace] [--prepare-shaders] [--compile-shaders all|most]\n",
+        fprintf(stderr, "usage: %s [image.bin] [--romfs <dir>] [--nup <file>] [--user <dir>] [--trace] [--prepare-shaders] [--compile-shaders all|most]\n",
                 argv[0]);
         return 2;
     }
@@ -816,18 +842,20 @@ static int game_main(int argc, char **argv) {
         /* (a dump the builder could not link into the game folder, read where it is: it names it beside the image. Before
            a romfs folder there: the note goes in and out with a build's swap, a folder may be half made or half removed) */
         static char noted[HOS_PATH_CAP];
-        if (!romfs_given && hos_romfs_dir_noted(image, noted, sizeof noted)) {
+        if (!romfs_given && !hos_nup_path && hos_romfs_dir_noted(image, noted, sizeof noted)) {
             if (!hos_romfs_is_dir(noted))
                 hos_fatal(NULL, "romfs_moved: the game reads its files from %s, which is not there. Put your dump back "
                                 "there, or build the game again from where it is now.", noted);
             hos_romfs_dir = noted;
             hos_log("romfs: read in place from the dump's folder %s", noted);
         }
-        if (hos_romfs_dir && GetFileAttributesA(hos_romfs_dir) == INVALID_FILE_ATTRIBUTES &&
-            GetFileAttributesA(index_path) != INVALID_FILE_ATTRIBUTES) {
+        const int want_index = (hos_nup_path && !romfs_given) ||
+            (hos_romfs_dir && GetFileAttributesA(hos_romfs_dir) == INVALID_FILE_ATTRIBUTES &&
+             GetFileAttributesA(index_path) != INVALID_FILE_ATTRIBUTES);
+        if (want_index) {
             extern HosRomfsIndex *hos_romfs_index;   /* nn_fs.c */
             char why[1536];
-            hos_romfs_index = hos_romfs_index_open(index_path, why, sizeof why);
+            hos_romfs_index = hos_romfs_index_open_nup(index_path, hos_nup_path, why, sizeof why);
             if (!hos_romfs_index) hos_fatal(NULL, "%s", why);
             hos_log("romfs: %u files read in place from %s", hos_romfs_index_count(hos_romfs_index), hos_romfs_index_nup(hos_romfs_index));
         }
@@ -1191,7 +1219,7 @@ int main(int argc, char **argv) {
     int prepare_shaders = 0;
     for (int i = 1; i < argc; i++) {
         if (i == 1 && !strcmp(argv[i], "--prepare-shaders")) prepare_shaders = 1;
-        else if (!strcmp(argv[i], "--romfs") || !strcmp(argv[i], "--user") || !strcmp(argv[i], "--compile-shaders") ||
+        else if (!strcmp(argv[i], "--romfs") || !strcmp(argv[i], "--nup") || !strcmp(argv[i], "--user") || !strcmp(argv[i], "--compile-shaders") ||
                  hos_settings_arg(argv[i]) == 2) i++;
     }
 #ifndef __EMSCRIPTEN__

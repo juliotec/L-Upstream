@@ -1436,7 +1436,9 @@ pub fn gather(
         None if game.join("longshot_romfs.idx").exists() => game.join("longshot_romfs.idx"),
         None => game.join("data/longshot_romfs.idx"),
     };
-    i.nup = nup_named(&index).map(|n| if n.is_absolute() { n } else { index_dir.as_ref().unwrap_or(&game).join(n) });
+    i.nup = whole(a.nup.as_deref(), cwd).or_else(|| {
+        nup_named(&index).map(|n| if n.is_absolute() { n } else { index_dir.as_ref().unwrap_or(&game).join(n) })
+    });
 
     // (the default tags' folder, made only when it is the one the game uses: no LONGSHOT_NFC_DIR)
     let default_nfc = var(env, "LONGSHOT_NFC_DIR").is_none();

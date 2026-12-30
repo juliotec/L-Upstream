@@ -446,7 +446,11 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
         romfs: romfs.filter(|r| is_dir(Some(r))),
         romfs_note: noted.map(|n| n.0),
         image: image.filter(|i| exists(i)),
-        nup: nup_of(image_arg(&a, &cwd).as_deref(), &game, &cwd),
+        nup: a
+            .nup
+            .as_deref()
+            .and_then(|n| whole(Some(n), &cwd))
+            .or_else(|| nup_of(image_arg(&a, &cwd).as_deref(), &game, &cwd)),
         local_appdata: local.clone(),
         gpu_vendors: gpu_vendors(crate::machine_registry),
         nfc_dir,

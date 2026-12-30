@@ -388,6 +388,10 @@ static RomfsFile nup_open(const char *path, int *denied, int *passed) {
 }
 
 HosRomfsIndex *hos_romfs_index_open(const char *index_path, char *why, size_t cap) {
+    return hos_romfs_index_open_nup(index_path, NULL, why, cap);
+}
+
+HosRomfsIndex *hos_romfs_index_open_nup(const char *index_path, const char *nup_path, char *why, size_t cap) {
     HosRomfsIndex *ix = (HosRomfsIndex *)calloc(1, sizeof *ix);
     if (!ix) return NULL;
     ix->file = ROMFS_NO_FILE;
@@ -411,8 +415,17 @@ HosRomfsIndex *hos_romfs_index_open(const char *index_path, char *why, size_t ca
         fail(why, cap, "romfs_index_bad: %s is damaged: build the game again", index_path);
         goto bad;
     }
-    memcpy(ix->nup, r + HEADER, path_n);
-    ix->nup[path_n] = 0;
+    if (nup_path && nup_path[0]) {
+        const size_t override_n = strlen(nup_path);
+        if (override_n >= PATH_CAP) {
+            fail(why, cap, "nup_moved: the game file path is too long (%s)", nup_path);
+            goto bad;
+        }
+        memcpy(ix->nup, nup_path, override_n + 1);
+    } else {
+        memcpy(ix->nup, r + HEADER, path_n);
+        ix->nup[path_n] = 0;
+    }
     ix->table = r + table_at;
     ix->names = (const char *)r + names_at;
     if (!entries_sane(ix, rd64(r + 0x10))) {

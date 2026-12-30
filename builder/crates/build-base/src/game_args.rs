@@ -13,6 +13,8 @@ pub struct GameArgs<S> {
     pub image: Option<S>,
     /// `--romfs <dir>`.
     pub romfs: Option<S>,
+    /// `--nup <file>`.
+    pub nup: Option<S>,
     /// `--user <dir>`.
     pub user: Option<S>,
     /// `--mod-tests <folder>`: the test mode's folder (game/crates/longshot-game/src/mod_tests.rs `game_start_args`).
@@ -27,16 +29,18 @@ impl<S: AsRef<OsStr> + Clone> GameArgs<S> {
     /// The arguments after the program's name. A switch that takes a value with none after it is a word as any other,
     /// as is `--prepare-shaders` past the first; `--set`, `--settings` and `--mod-tests` never are.
     pub fn read(args: &[S]) -> Self {
-        let mut a = Self { image: None, romfs: None, user: None, mod_tests: None, mod_dev: false, prepare: false };
+        let mut a =
+            Self { image: None, romfs: None, nup: None, user: None, mod_tests: None, mod_dev: false, prepare: false };
         let mut it = args.iter().enumerate().peekable();
         while let Some((i, arg)) = it.next() {
             let b = arg.as_ref().as_encoded_bytes();
             let valued = it.peek().is_some();
             match b {
-                b"--romfs" | b"--user" | b"--compile-shaders" if valued => {
+                b"--romfs" | b"--nup" | b"--user" | b"--compile-shaders" if valued => {
                     let v = it.next().map(|(_, v)| v.clone());
                     match b {
                         b"--romfs" => a.romfs = v,
+                        b"--nup" => a.nup = v,
                         b"--user" => a.user = v,
                         _ => {}
                     }
@@ -76,6 +80,7 @@ pub fn mod_tests_folder<'a, T: AsRef<OsStr> + ?Sized>(arg: Option<&'a T>, env: O
 #[doc(hidden)]
 pub const SWITCHES: &[&[&str]] = &[
     &["--romfs", "r"],
+    &["--nup", "g.nup"],
     &["--user", "u"],
     &["--compile-shaders", "most"],
     &["--prepare-journal", "j"],
@@ -104,6 +109,7 @@ mod tests {
         let o = GameArgs {
             image: back(o.image),
             romfs: back(o.romfs),
+            nup: back(o.nup),
             user: back(o.user),
             mod_tests: back(o.mod_tests),
             mod_dev: o.mod_dev,
@@ -118,6 +124,7 @@ mod tests {
         GameArgs {
             image: own(image),
             romfs: own(romfs),
+            nup: None,
             user: own(user),
             mod_tests: own(mod_tests),
             mod_dev: false,
@@ -140,8 +147,12 @@ mod tests {
     fn every_switch_with_and_without_an_image() {
         for s in SWITCHES {
             let value = |name: &str| (s.len() == 2 && s[0] == name).then(|| s[1]);
-            let (romfs, user, tests) = (value("--romfs"), value("--user"), value("--mod-tests"));
-            let of = |image| GameArgs { mod_dev: s[0] == "--mod-dev", ..of(image, romfs, user, tests) };
+            let (romfs, nup, user, tests) = (value("--romfs"), value("--nup"), value("--user"), value("--mod-tests"));
+            let of = |image| GameArgs {
+                nup: nup.map(str::to_owned),
+                mod_dev: s[0] == "--mod-dev",
+                ..of(image, romfs, user, tests)
+            };
             assert_eq!(read(s), of(None), "{s:?} alone");
             let mut after = s.to_vec();
             after.push("img.bin");
@@ -159,13 +170,14 @@ mod tests {
         assert!(!a.prepare && a.image.as_deref() == Some("img.bin"), "anywhere else, a word");
         assert_eq!(read(&["--trace", "--prepare-shaders"]), of(Some("--prepare-shaders"), None, None, None));
         // (a switch whose value is missing: a word, but for the settings' and the tests', which never are)
-        for s in ["--romfs", "--user", "--compile-shaders", "--prepare-journal", "--prepare-entry-limit"] {
+        for s in ["--romfs", "--nup", "--user", "--compile-shaders", "--prepare-journal", "--prepare-entry-limit"] {
             assert_eq!(read(&[s]), of(Some(s), None, None, None), "{s} with no value");
         }
         for s in ["--set", "--settings", "--mod-tests"] {
             assert_eq!(read(&[s]), of(None, None, None, None), "{s} with no value");
         }
         assert_eq!(read(&["--romfs", "a", "--romfs", "b"]), of(None, Some("b"), None, None), "the last");
+        assert_eq!(read(&["--nup", "a.nup", "--nup", "b.nup"]).nup.as_deref(), Some("b.nup"), "the last");
         assert_eq!(read(&["--mod-tests", "a", "--mod-tests", "b"]), of(None, None, None, Some("b")), "the last");
         // (a value that reads as a switch is the value)
         assert_eq!(read(&["--user", "--mod-tests", "m"]), of(Some("m"), None, Some("--mod-tests"), None));

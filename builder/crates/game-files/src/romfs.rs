@@ -1009,7 +1009,9 @@ mod tests {
             assert!(!run.status.success() && err.contains("nup_moved:") && err.contains("which is not there"), "{err}");
             std::fs::rename(&kept, &p).unwrap();
         }
-        // another .nup where the index's was: refused with its code
+        // another .nup where the index's was: refused with its code; moved original opened through --nup override succeeds
+        let moved = d.join("moved.nup");
+        std::fs::copy(&p, &moved).unwrap();
         let mut other = sample();
         other.titles[1].3.pop();
         std::fs::write(&p, other.build()).unwrap();
@@ -1019,6 +1021,10 @@ mod tests {
             .arg(d.join("list.txt"))
             .output()
             .unwrap();
+        assert!(!run.status.success() && String::from_utf8_lossy(&run.stderr).contains("nup_moved:"));
+        let run = std::process::Command::new(&exe).arg("nup").arg(game.join(INDEX_FILE)).arg(&moved).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let run = std::process::Command::new(&exe).arg("nup").arg(game.join(INDEX_FILE)).arg(&p).output().unwrap();
         assert!(!run.status.success() && String::from_utf8_lossy(&run.stderr).contains("nup_moved:"));
         std::fs::remove_dir_all(&d).unwrap();
     }

@@ -28,8 +28,10 @@ typedef struct {
 } HosRomfsEntry;
 
 /* The index at index_path (UTF-8), its .nup opened and checked to be the one it was made from (its size and its TOC's
-   SHA-256, from the .nup's header). NULL on failure, with why (stable code first: "nup_moved: ...", "romfs_index_bad: ...") */
+   SHA-256, from the .nup's header). NULL on failure, with why (stable code first: "nup_moved: ...", "romfs_index_bad: ...").
+   hos_romfs_index_open_nup uses nup_path when non-NULL and non-empty instead of the path stored in the index. */
 HosRomfsIndex *hos_romfs_index_open(const char *index_path, char *why, size_t cap);
+HosRomfsIndex *hos_romfs_index_open_nup(const char *index_path, const char *nup_path, char *why, size_t cap);
 void hos_romfs_index_close(HosRomfsIndex *ix);
 
 /* rel: 1 a file (*out filled), 2 a folder, 0 neither */

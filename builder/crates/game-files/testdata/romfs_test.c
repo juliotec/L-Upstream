@@ -175,6 +175,13 @@ int main(int argc, char **argv) {
         printf("%s\n", ix ? "opened" : why);
         return !ix && !strncmp(why, "romfs_index_bad:", 16) ? 0 : 1;
     }
+    if (argc == 4 && !strcmp(argv[1], "nup")) {   /* (an overridden .nup path: opened and reported as the index's .nup) */
+        HosRomfsIndex *ix = hos_romfs_index_open_nup(argv[2], argv[3], why, sizeof why);
+        if (!ix) { fprintf(stderr, "open: %s\n", why); return 1; }
+        const int ok = !strcmp(hos_romfs_index_nup(ix), argv[3]) && hos_romfs_index_count(ix) > 0;
+        hos_romfs_index_close(ix);
+        return ok ? 0 : 1;
+    }
     if (argc != 4) return 2;
     snprintf(root, sizeof root, "%s", argv[2]);
     FILE *list = fopen(argv[3], "r");

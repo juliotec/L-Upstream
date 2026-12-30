@@ -159,6 +159,7 @@ builds it and starts it again ([updates and saves](updates-and-saves.md#the-fold
 |---|---|
 | `--user <folder>` | Where the game keeps your recordings, the mouse's sensitivity and its temporary files. Default: `%APPDATA%\Longshot` on Windows, `~/.local/share/longshot` on Linux; with a portable launcher, the profile's `user` folder. Your saves and settings stay with your profile either way |
 | `--romfs <folder>` | Read the game's files from an unpacked RomFS folder instead of your `.nup` |
+| `--nup <file>` | Read the game's files from this `.nup` (or `.nx`) instead of the path stored in `longshot_romfs.idx` (must match the file the game was built from) |
 
 ```sh
 cd ~/.local/share/longshot/versions/<version>

@@ -3,6 +3,7 @@
 #include "check.h"
 #include "prepare_args.h"
 static const char* hos_romfs_dir;
+static const char* hos_nup_path;
 static int hos_trace;
 int rx_prepare_shaders(void) { return 0; }
 static int arg_loop(int argc, char** argv, const char*& image) {
@@ -16,7 +17,7 @@ static std::string image_of(std::vector<std::string> args) {
     v.push_back(nullptr);
     const char* image = NULL;
     CHECK(arg_loop((int)args.size(), v.data(), image) == -1);
-    (void)hos_romfs_dir, (void)hos_trace;
+    (void)hos_romfs_dir, (void)hos_nup_path, (void)hos_trace;
     return image ? image : "(none)";
 }
 
@@ -24,6 +25,7 @@ TEST_CASE("the image among the arguments") {
     const std::pair<std::vector<std::string>, const char*> cases[] = {
         {{"image.bin"}, "image.bin"}, {{"--mod-dev"}, "(none)"}, {{"--mod-dev", "image.bin"}, "image.bin"},
         {{"image.bin", "--mod-dev"}, "image.bin"}, {{"--mod-tests", "a-folder"}, "(none)"},
-        {{"--mod-tests", "a-folder", "image.bin"}, "image.bin"}, {{"--romfs", "a-folder", "--set", "a/b:c=1", "--mod-dev"}, "(none)"}};
+        {{"--mod-tests", "a-folder", "image.bin"}, "image.bin"}, {{"--romfs", "a-folder", "--set", "a/b:c=1", "--mod-dev"}, "(none)"},
+        {{"--nup", "game.nup"}, "(none)"}, {{"--nup", "game.nup", "image.bin"}, "image.bin"}};
     for (const auto& [args, want] : cases) CHECK(image_of(args) == want);
 }
