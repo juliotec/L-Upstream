@@ -198,6 +198,7 @@ regex = "=1.13.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
 miniz_oxide = "0.8"
+libloading = "0.8"
 # (mod shaders: a screen effect's GLSL to SPIR-V with glslang inside the builder, linked statically, so no player or
 #  author installs it; naga's GLSL reader takes no combined sampler2D, the template's picture. The library is tools.lock's
 #  `shaderc`, this crate's own C++ built once (builder/tools/<system>/shaderc.sh), named by SHADERC_LIB_DIR

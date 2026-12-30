@@ -38,6 +38,12 @@ pub(crate) fn files(dir: &Path) -> Vec<String> {
 }
 
 fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
+    // (a folder whose index.json is marked is `mod catalog`'s: every file under it is the game's, its models and
+    // textures carrying no mark of their own)
+    if is_game_data(&dir.join("index.json")) && !rel.is_empty() {
+        all(dir, rel, depth, out);
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -49,6 +55,20 @@ fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
         if kind.is_dir() && depth < DEPTH_MAX {
             walk(&entry.path(), &sub, depth + 1, out);
         } else if kind.is_file() && is_game_data(&entry.path()) {
+            out.push(sub);
+        }
+    }
+}
+
+/// Every file under `dir` (links not followed).
+fn all(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let sub = format!("{rel}/{}", entry.file_name().to_string_lossy());
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() && depth < DEPTH_MAX {
+            all(&entry.path(), &sub, depth + 1, out);
+        } else if kind.is_file() {
             out.push(sub);
         }
     }
@@ -73,5 +93,18 @@ mod tests {
         s.write("node_modules/x/names.json", &doc);
         s.write("src/main.ts", "export {};\n");
         assert_eq!(files(s.path()), [".hidden/copy.json", "notes/names.json"]);
+    }
+
+    #[test]
+    fn a_catalog_folder_is_refused_whole() {
+        let s = Scratch::new("gamedata-catalog");
+        s.write("catalog/index.json", format!("{{\"catalog\": 1, \"notice\": \"{NOTICE}\"}}"));
+        s.write("catalog/game/models/Obj_Pot_A_01.glb", "glTF");
+        s.write("catalog/game/textures/Pot_Alb.png", "png");
+        s.write("src/main.ts", "export {};\n");
+        assert_eq!(
+            files(s.path()),
+            ["catalog/game/models/Obj_Pot_A_01.glb", "catalog/game/textures/Pot_Alb.png", "catalog/index.json"]
+        );
     }
 }

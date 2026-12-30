@@ -119,6 +119,7 @@ fn mod_commands() -> Vec<(String, Vec<&'static str>)> {
                 "emulators",
                 "gc",
                 "asset",
+                "catalog",
             ],
         ),
         (

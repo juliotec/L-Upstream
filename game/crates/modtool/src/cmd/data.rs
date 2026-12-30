@@ -43,7 +43,7 @@ const NAME_FILES: [&str; 3] = ["ActorMsg/PouchContent.msbt", "ActorMsg/Enemy.msb
 /// The place names' file (`content.read.mapName`'s).
 const LOCATION_FILE: &str = "LocationMsg/Location.msbt";
 
-type Row = Map<String, Value>;
+pub(crate) type Row = Map<String, Value>;
 
 /// Runs `mod data`.
 pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
@@ -105,39 +105,85 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     Ok(())
 }
 
+/// The game's files, opened, and where they were found.
+pub(crate) struct GameFiles {
+    /// The files.
+    pub(crate) romfs: Box<dyn Romfs>,
+    /// What was opened: a romfs index, or a dump's folder.
+    pub(crate) source: PathBuf,
+    /// The game folder they were found by (its renderer library is there); `None`: the game input's dump, no game built.
+    pub(crate) game: Option<PathBuf>,
+}
+
 /// The game's files: the profile's build's romfs index, else its `romfs/`, else the same at the version folder's top
 /// (a flat layout), else the game input's dump folder (`mod types --game` and `mod skeleton` read them too).
 pub(crate) fn open_romfs(cx: &BuilderCx<'_>) -> Result<Box<dyn Romfs>> {
-    let failed = |e: build_core::Error| Error::Failed(format!("the game's files: {e}"));
+    Ok(open_game(cx)?.romfs)
+}
+
+/// [`open_romfs`], with where the files were found.
+pub(crate) fn open_game(cx: &BuilderCx<'_>) -> Result<GameFiles> {
     if let Some(v) = &cx.version_dir {
         // the profile's game folder first (`builds/<stamp>`, else `builds/default`), as its next start plays it
         // (`mods_state::Places`, the builder's play's rule): a launcher's version keeps the game's files there, the
         // index of a `.nup` in its data folder, an unpacked dump's romfs linked in it. Files left at the version
         // folder's top are read only without them: a stale one there must not stand for the build played
         let game = crate::mods_state::Places::of(cx, cx.profile_dir.clone()).game_dir;
-        for (data, romfs) in [(build_core::game_layout::data(&game), game.join("romfs")), (v.clone(), v.join("romfs"))]
-        {
-            // (a dump read where it is, which the game reads before anything else)
-            if let Some(dump) = build_core::game_layout::romfs_noted(&data.join(build_core::game_layout::ROMFS_NOTE)) {
-                return Ok(Box::new(Folder::new(&dump).map_err(failed)?));
-            }
-            let idx = data.join(game_files::romfs::INDEX_FILE);
-            if idx.is_file() {
-                return Ok(Box::new(Indexed(game_files::romfs::Index::open(&idx).map_err(failed)?)));
-            }
-            if romfs.is_dir() {
-                return Ok(Box::new(Folder::new(&romfs).map_err(failed)?));
+        for (folder, data) in [(&game, build_core::game_layout::data(&game)), (v, v.clone())] {
+            if let Some((romfs, source)) = open_at(&data, &folder.join("romfs"))? {
+                return Ok(GameFiles { romfs, source, game: Some(folder.clone()) });
             }
         }
     }
     if let Some(input) = cx.game_input.as_deref().filter(|p| p.is_dir()) {
         let romfs = input.join("romfs");
-        return Ok(Box::new(Folder::new(if romfs.is_dir() { &romfs } else { input }).map_err(failed)?));
+        let source = if romfs.is_dir() { romfs } else { input.to_owned() };
+        return Ok(GameFiles { romfs: folder_at(&source)?, source, game: None });
     }
     Err(Error::Failed(
         "no game's files to read: build the game first (Longshot.exe builds it from your game), or give --profile"
             .into(),
     ))
+}
+
+/// The files of the game folder `dir` itself (`--game DIR`), whatever this builder built: its romfs index or its
+/// `romfs/`, there or in its `data/`.
+pub(crate) fn open_game_at(dir: &Path) -> Result<GameFiles> {
+    for data in [dir.join("data"), dir.to_owned()] {
+        if let Some((romfs, source)) = open_at(&data, &data.join("romfs"))? {
+            return Ok(GameFiles { romfs, source, game: Some(dir.to_owned()) });
+        }
+    }
+    Err(Error::Failed(format!(
+        "--game {}: no game's files there ({} or romfs/, in it or in its data/)",
+        dir.display(),
+        game_files::romfs::INDEX_FILE
+    )))
+}
+
+/// The game's files a data folder holds or names (`None`: neither), and what was opened: the dump its note names (read
+/// where it is, which the game reads before anything else), else its romfs index, else the folder `romfs`.
+fn open_at(data: &Path, romfs: &Path) -> Result<Option<(Box<dyn Romfs>, PathBuf)>> {
+    if let Some(dump) = build_core::game_layout::romfs_noted(&data.join(build_core::game_layout::ROMFS_NOTE)) {
+        return Ok(Some((folder_at(&dump)?, dump)));
+    }
+    let idx = data.join(game_files::romfs::INDEX_FILE);
+    if idx.is_file() {
+        let index = game_files::romfs::Index::open(&idx).map_err(unread)?;
+        return Ok(Some((Box::new(Indexed(index)), idx)));
+    }
+    if romfs.is_dir() {
+        return Ok(Some((folder_at(romfs)?, romfs.to_owned())));
+    }
+    Ok(None)
+}
+
+fn folder_at(dir: &Path) -> Result<Box<dyn Romfs>> {
+    Ok(Box::new(Folder::new(dir).map_err(unread)?))
+}
+
+fn unread(e: build_core::Error) -> Error {
+    Error::Failed(format!("the game's files: {e}"))
 }
 
 /// A decoder of the romfs's `.zs` files: with the game's zstd dictionaries when it has them.
@@ -285,12 +331,12 @@ fn obj(pairs: &[(&str, Value)]) -> Row {
     pairs.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect()
 }
 
-fn row_id(r: &Row) -> String {
+pub(crate) fn row_id(r: &Row) -> String {
     r.get("__RowId").and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
 /// The romfs's files as the lists read them: `.zs` files unpacked with the game's dictionaries.
-struct Reader<'r> {
+pub(crate) struct Reader<'r> {
     romfs: &'r dyn Romfs,
     files: Vec<String>,
     decoder: Decoder,
@@ -304,7 +350,7 @@ struct Reader<'r> {
 }
 
 impl<'r> Reader<'r> {
-    fn new(romfs: &'r dyn Romfs) -> Result<Self> {
+    pub(crate) fn new(romfs: &'r dyn Romfs) -> Result<Self> {
         let files = romfs.files().map_err(|e| Error::Failed(format!("the game's files: {e}")))?;
         let decoder = decoder(romfs)?;
         let rsdb = newest(&files, "RSDB", "rstbl.byml.zs");
@@ -319,24 +365,24 @@ impl<'r> Reader<'r> {
         })
     }
 
-    fn read(&mut self, rel: &str) -> Result<Vec<u8>> {
+    pub(crate) fn read(&mut self, rel: &str) -> Result<Vec<u8>> {
         let raw = self.romfs.read(rel).map_err(|e| Error::Failed(format!("{rel}: it cannot be read ({e})")))?;
         self.decoder.unpack(&raw, rel).map_err(|e| Error::Failed(format!("{rel}: it does not decompress ({e})")))
     }
 
     /// A BYML document read as the game's `content.read` gives it (JSON).
-    fn byml(&mut self, rel: &str) -> Result<Value> {
+    pub(crate) fn byml(&mut self, rel: &str) -> Result<Value> {
         let bytes = self.read(rel)?;
         let text = content::read::doc_json_max(&bytes, DOC_JSON).map_err(|e| Error::Failed(format!("{rel}: {e}")))?;
         serde_json::from_str(&text).map_err(|e| Error::Failed(format!("{rel}: {e}")))
     }
 
-    fn under(&self, dir: &str) -> Vec<String> {
+    pub(crate) fn under(&self, dir: &str) -> Vec<String> {
         self.files.iter().filter(|f| in_dir(f, dir)).cloned().collect()
     }
 
     /// A table's rows (each a dictionary with its `__RowId`), read once.
-    fn table(&mut self, name: &str) -> Result<Vec<Row>> {
+    pub(crate) fn table(&mut self, name: &str) -> Result<Vec<Row>> {
         if let Some(t) = self.tables.get(name) {
             return Ok(t.clone());
         }
@@ -468,6 +514,18 @@ impl<'r> Reader<'r> {
                 row
             })
             .collect())
+    }
+
+    /// Every map's placement files by the map's name (`maps`' rows: child and adult, each variant), whatever folder of
+    /// `Banc/` they are in (a boss's stage is not in one of its name).
+    pub(crate) fn map_files(&self) -> BTreeMap<String, Vec<String>> {
+        let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for r in self.maps() {
+            let Some(name) = r.get("name").and_then(Value::as_str) else { continue };
+            let files = r.get("files").and_then(Value::as_array).into_iter().flatten();
+            out.entry(name.to_owned()).or_default().extend(files.filter_map(|f| f.as_str().map(str::to_owned)));
+        }
+        out
     }
 
     fn maps(&self) -> Vec<Row> {

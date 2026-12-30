@@ -106,6 +106,9 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
     asset files [prefix] | json <path>  the game's paths in the RomFS; a BYML file of the game's as JSON
     skeleton --model <ModelProjectName>.<FmdbName> [--out FILE.skeleton.gltf]
                                         a model's skeleton from your own game, to animate against (never ship it)
+    catalog [folder] [--out DIR] [--game DIR] [--actors A,B] [--maps M,N | --all-maps] [--renderer FILE]
+                                        the game's models and textures the mod names, from your own game, for
+                                        Blender (a local folder: never ship or commit it)
     shapes --model <ModelProjectName>.<FmdbName>
                                         a model's shapes and materials from your own game: the parts a mod can
                                         hide (keep the list on this PC)
@@ -230,6 +233,7 @@ fn dispatch(command: &str, rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out)
         "anim" => cmd::anim::run(rest, cx, out),
         "mesh" => cmd::mesh::run(rest, cx, out),
         "skeleton" => cmd::skeleton::run(rest, cx, out),
+        "catalog" => cmd::catalog::run(rest, cx, out),
         "shapes" => cmd::shapes::run(rest, cx, out),
         "sites" => cmd::sites::run(rest, cx, out),
         "data" => cmd::data::run(rest, cx, out),

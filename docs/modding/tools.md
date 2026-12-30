@@ -382,6 +382,51 @@ must end in `.skeleton.gltf`: the file is made of your game's model, so **never 
 
 Result: `{"file", "bones"}`.
 
+### catalog
+
+```text
+Longshot.exe mod catalog [folder] [--out DIR] [--game DIR] [--actors A,B,...] [--maps M,N,...] [--all-maps] [--renderer FILE]
+```
+
+The game's models and textures a mod names, from **your own copy of the game**, as a local catalog for Blender: a map's
+`actor = "<Actor>"` empties and its `game_texture` materials then show the game's own model and picture while you work
+(the mod's own Blender tools do that part). The names are gathered from the mod's own files with no rule per key: every
+word with an underscore of its text files (`.ts`, `.js`, `.json`, `.py`, `.toml`, `.md`) and of its `.glb`s' JSON that
+is an actor of the game's `ActorInfo` or a texture of its `Tex/` (`vendor/`, `node_modules/`, `dist/` and a catalog's
+own folder left out); `--actors` adds names, the only way for an actor without an underscore that no map places.
+`--maps` adds whole game maps (as `mod data --lists maps` names them, `KakarikoVillage_Child`): `game/maps/<map>.json`,
+each placement of its `_Static` and `_Dynamic` files with its actor, its `hash` (its `Hash`, `"0x"` and 16 hex digits:
+what a [placement patch](files.md#rows-placements-texts-flags-and-rails) names it by), its layer, its place, turn
+(radians) and size, its links (`links`: `{to, name}`, `to` the linked placement's hash: a character's `AnchorAction<n>`
+places) and the rails it follows (`rails`: their hashes), the map's rails (`rails`: `{hash, layer, closed, points}`),
+and all their actors' models: an overlay to lay a mod's map out against. Each character the maps place (an `Npc_` actor)
+gets `game/characters/<Actor>.json`: its schedule file (`file`, from its pack's `AIScheduleRef`), the actors of the game
+whose schedule is that same file (`shares`: a schedule or a talk given to one is theirs too), and its schedules
+(`schedules`: the default, then each story state's with its `condition` flag and `reverse`), each with its rows
+(`division`, `kind`, `start` `"H:MM"`, null for `Always`, `arrival` its arrival animation; a hash the catalog cannot
+name is `"0x"` and 8 hex digits) and the events it starts (`events`: `type` `OnPlayerTalk`, `OnNearPlayer`,
+`OnActorGathering`..., `row` the EventSetting row): what a mod changing a character's day ([`schedule`](content.md)) or
+talk reads first. `--all-maps` adds every map the game has (child and adult, each variant, the boss stages); the maps a
+run before wrote stay in the index, with the actors they place. The game is read where the builder has your game's files (as [`data`](#data) reads
+them), or in `--game`'s folder (a built game's: its romfs index there or in its `data/`; this builder's own game is then
+not read).
+
+It writes `game/models/<Actor>.glb` (each shape's first LOD in the model's space, a material each, its albedo
+`../textures/<Tex>.png`, the normal map's name in the material's extras: the game's hold two channels),
+`game/textures/<Tex>.png` (level 0, decoded by the game's own renderer library `longshot_vk` found in the game folder,
+or `--renderer`; without it the models are written untextured) and `index.json` (name to file, what is missing: a map, a
+character's schedule, a model, one of its shapes or a texture that does not read is named there with its reason, and
+the rest goes on; a map or a schedule stays named until a run that names the map reads it). A name given to `--actors` or `--maps` that the game has not, and a `--renderer` that does not load,
+are refused before anything is written. An entry already written from the same build of the game is not made again; a
+catalog of another build, or of another game, is made again, its maps too, the files its index lists removed first.
+`--out` defaults to the builder's cache (`<cache>/catalog/<mod id>`) and is refused inside a mod's folder, where an
+`index.json` is something else's, or where one of the catalog's own folders is a link: like
+[`data`](#data)'s output the catalog is your game's, so **never commit or ship it**: its `index.json` carries the same
+notice, and `check` and `pack` refuse a folder holding it, every file under it.
+
+Result: `{"folder", "made", "kept", "missing"}`; `index.json` names the maps too (`"maps": {map: {"file", "placements"}}`)
+and the characters (`"characters": {actor: file}`).
+
 ### shapes
 
 ```text

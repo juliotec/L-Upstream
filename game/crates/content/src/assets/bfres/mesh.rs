@@ -113,7 +113,6 @@ pub(crate) fn half_float(v: f32) -> u16 {
 }
 
 /// An IEEE half as an f32.
-#[cfg(test)]
 pub(crate) fn half_to_f32(h: u16) -> f32 {
     let sign = u32::from(h >> 15) << 31;
     let exp = u32::from((h >> 10) & 0x1F);

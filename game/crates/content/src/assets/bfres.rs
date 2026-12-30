@@ -17,7 +17,10 @@
 
 mod mesh;
 #[cfg(test)]
-pub(crate) use mesh::tests::template as mesh_template;
+pub(crate) use mesh::half_float;
+pub(crate) use mesh::half_to_f32;
+#[cfg(test)]
+pub(crate) use mesh::tests::{template as mesh_template, template_of as mesh_template_of};
 pub use mesh::{MODEL_VERSION, Mesh, material_textures, mesh_bounds, model_mesh, static_mesh};
 
 use std::collections::HashSet;

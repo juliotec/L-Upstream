@@ -26,6 +26,8 @@ ed25519-dalek.workspace = true
 #  the .zs files with the game's zstd dictionaries)
 build-assets.workspace = true
 game-files.workspace = true
+# (mod catalog: the game's own texture decoder, mkwvk_texture_decode, from its renderer library)
+libloading.workspace = true
 code-mods.workspace = true
 mod-format.workspace = true
 # (mod shaders: a screen effect's GLSL compiled to the SPIR-V the game checks)
