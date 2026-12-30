@@ -226,7 +226,7 @@ Longshot can also run without the launcher, from a folder holding a release's `L
 [RecompLauncher](https://recomplauncher.com) uses it. Each release has a
 `longshot-builder-<version>-<system>-recomplauncher.zip` for it.
 
-- **First start:** `Longshot.exe --game "D:\Games\game.nup"` builds the game (about 10 minutes on a fast PC, longer
+- **First start:** `Longshot.exe --game "D:\Games\game.nup"` builds the game (about 4 minutes on a fast PC, longer
   on a slower one) and starts it.
   RecompLauncher's Easy Setup does this for you.
 - **Always start `Longshot.exe`**: the game it builds in `builds/default/` can't start by itself.

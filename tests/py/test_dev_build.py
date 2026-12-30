@@ -426,6 +426,7 @@ class Both(unittest.TestCase):
             self.assertIs(p.parse_args(argv).func, func, argv)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             p.parse_args(["game", "--quick", "--timing"])   # (a -O1 build is never measured)
+        self.assertEqual([p.parse_args(["rt"] + a).split for a in ([], ["--split"], ["--split=game"])], [None, "all", "game"])
         a = p.parse_args(["packs", "base", "b", "--game", "g.nup", "--tree", "t", "--seed", "s", "--upscaler", "fsr4"])
         self.assertEqual((a.what, a.dir, a.game, a.tree, a.seed, a.upscaler), ("base", "b", "g.nup", "t", "s", "fsr4"))
         a = p.parse_args(["builder", "--tree", "t"])
@@ -465,11 +466,12 @@ class Both(unittest.TestCase):
                     return True
             except BlockingIOError:
                 return False
-        queued = []
+        queued, envs = [], []
         def run(name, mode, cmd, **kw):
             queued.append((free(), cmd))
+            envs.append(kw.get("environ") or {})
             return 0
-        made = {"commit": "abc", "game": "g", "work": "w"}
+        made = {"commit": "abc", "game": "g", "work": "w", "upscalers": ["dlss", "fsr4"]}
         stands = [(jobqueue, "run", {"new": run}), (packs, "why_direct", {"return_value": None}),
                   (db, "base_for", {"return_value": base}), (db, "base_dir", {"return_value": base}),
                   (db, "resolve", {"return_value": "abc"}), (db, "own_dir", {"return_value": d}), (db, "not_on_ram", {}),
@@ -485,17 +487,37 @@ class Both(unittest.TestCase):
             patch.start()
         try:
             with contextlib.redirect_stdout(io.StringIO()):
-                db.cmd_rt(mock.Mock(empty=False, re=False))
-                db.cmd_rt(mock.Mock(empty=True, re=False))
+                db.cmd_rt(mock.Mock(empty=False, re=False, split=False))
+                db.cmd_rt(mock.Mock(empty=True, re=False, split=False))
                 db.cmd_base(mock.Mock(rev="abc"))
+                db.cmd_rt(mock.Mock(empty=False, re=False, split="all"))
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    db.cmd_rt(mock.Mock(empty=False, re=True, split="all"))
         finally:
             for patch in reversed(patches):
                 patch.stop()
-        self.assertEqual([was_free for was_free, _ in queued], [True] * 4, "the base lock held while a job was queued")
+        with mock.patch.object(db, "die", side_effect=SystemExit) as died, self.assertRaises(SystemExit):
+            db.split_runtime(d, made, {}, "rt", False, True)
+        self.assertIn("no runtime made yet", died.call_args[0][0])
+        os.makedirs(os.path.join(d + "-runtime", "runtime"))
+        with open(os.path.join(d + "-runtime", "runtime", "runtime.json"), "w"):
+            pass
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(jobqueue, "run") as job:
+            self.assertEqual(db.split_runtime(d, made, {}, "rt", False, True), os.path.join(d + "-runtime", "runtime"))
+        job.assert_not_called()   # (--split=game: the runtime made last, as it is)
+        self.assertEqual([was_free for was_free, _ in queued], [True] * 7, "the base lock held while a job was queued")
         dev = os.path.join(ROOT, "scripts", "dev.py")
         for _, cmd in queued[:3]:   # (rt's build, its shaders' preparation, rt --empty's copy: each takes the lock itself)
             self.assertEqual(cmd[:6], [sys.executable, "-I", dev, "base-locked", base, "--"])
         self.assertEqual(queued[3][1], [sys.executable, "-I", dev, "base", "abc"])   # (the base: the whole command, a job)
+        # (--split: the runtime with no game in it first, without DLSS, whose SDK no runtime takes; then the module over it,
+        # each in a work folder of its own)
+        (_, first), (_, second), _ = queued[4:]
+        folder = os.path.join(d + "-runtime", "runtime")
+        self.assertEqual([first[first.index(o) + 1] for o in ("--runtime", "--work", "--upscaler")], [folder, d + "-runtime", "fsr4"])
+        self.assertEqual(second[second.index("--work") + 1], d + "-split")
+        self.assertTrue(second[second.index("runtime") + 1].endswith("-split"))
+        self.assertEqual([e.get("LONGSHOT_PREBUILT_RUNTIME") for e in envs], [None] * 5 + [folder] * 2)
 
     def test_base_locked_holds_the_lock_for_its_command(self):
         d = str(tmpdir(self))

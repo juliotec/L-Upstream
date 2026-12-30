@@ -1,9 +1,9 @@
 //! The Rust the game links: `liblongshot_rs.a`, the workspace's one staticlib (longshot-rs/, over game/crates/).
 //!
-//! A player's build compiles no Rust: a release's longshot-builder carries the library for its own platform, built from
-//! the tree it carries, in that tree (`longshot-rs/prebuilt/<platform>/`, build-driver's `sources::carried_rust_path`),
-//! and a build of that tree for that platform links it ([`Carried`], which build-driver gives only for the carried
-//! tree). Any other build (a checkout's: a developer's tree, whatever its Rust; another platform's; a program that
+//! A release's longshot-builder carries the runtime this library is linked into, and its builds need neither. A builder
+//! that `from-source` made carries the library for its own platform, built from the tree it carries, in that tree
+//! (`longshot-rs/prebuilt/<platform>/`, build-driver's `sources::carried_rust_path`), and a build of that tree for that
+//! platform links it ([`Carried`], which build-driver gives only for the carried tree). Any other build (a checkout's: a developer's tree, whatever its Rust; another platform's; a program that
 //! carries none) takes it from the object store by a key of its Rust inputs, or builds it there with cargo
 //! (`cargo build -p longshot-rs --profile game --target <the game's>`) in one shared folder for the PC
 //! ([`crate::rust_store`]): a second checkout of the same Rust runs no cargo, and a change builds only its crates.
@@ -434,9 +434,12 @@ fn flags_text(flags: &[String]) -> OsString {
 /// The file beside the game's Rust's target folder that records the C compilers cargo was last given ([`cc_env`]).
 const CC_STAMP: &str = "cc-env.txt";
 
-/// `cc` as one text: what [`CC_STAMP`] holds.
+/// `cc` as one text: what [`CC_STAMP`] holds. Without rustc's own flags, which no C build reads: cargo keeps the builds of
+/// two CPU levels apart itself, so a checkout's ordinary and split runtimes (`native` and `x86-64-v3`) take turns in one
+/// folder and drop nothing of each other's.
 fn cc_text(cc: &[(String, OsString)]) -> String {
-    let mut lines: Vec<String> = cc.iter().map(|(k, v)| format!("{k}={}", v.to_string_lossy())).collect();
+    let c = cc.iter().filter(|(k, _)| !k.ends_with("_RUSTFLAGS"));
+    let mut lines: Vec<String> = c.map(|(k, v)| format!("{k}={}", v.to_string_lossy())).collect();
     lines.sort();
     lines.join("\n") + "\n"
 }
@@ -570,6 +573,12 @@ mod tests {
         assert!(!profile.join("build/shaderc-sys-0a").exists() && profile.join("build/serde-1b").is_dir());
         std::fs::create_dir_all(profile.join("build/shaderc-sys-0a/out")).unwrap();
         assert_eq!(drop_stale_sys(&d, Target::Linux, &cc).unwrap(), 0);
+        // (another CPU level for rustc is not another C compiler)
+        let level = |l: &str| ("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS".to_string(), OsString::from(l));
+        for flags in ["-Ctarget-cpu=native", "-Ctarget-cpu=x86-64-v3"] {
+            let cc: Vec<_> = cc.iter().cloned().chain([level(flags)]).collect();
+            assert_eq!(drop_stale_sys(&d, Target::Linux, &cc).unwrap(), 0, "{flags}");
+        }
         assert!(profile.join("build/shaderc-sys-0a").is_dir());
     }
 

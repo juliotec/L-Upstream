@@ -645,8 +645,9 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
         };
         r.log(format!("dry run: {} files to compile besides the lift's, {} missing", units.len(), missing.len()));
         // (a release's check: the program carries the game's Rust for this tree and platform, so a player's build
-        // compiles no Rust; `longshot-builder dev release dry-run` looks for the line)
-        if rust::has_rust(&o.root) {
+        // compiles no Rust; `longshot-builder dev release dry-run` looks for the line. Over a prebuilt runtime the build
+        // links none: it is in the runtime)
+        if rust::has_rust(&o.root) && o.over_runtime().is_none() {
             let held = rust::carried_for(o.carried_rust.as_ref(), rust::Target::of(&tc)).is_some();
             r.log(format!(
                 "dry run: the game's Rust: {}",

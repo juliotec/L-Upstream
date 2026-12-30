@@ -4,6 +4,7 @@
 //! ```text
 //! sources --out <pack> --version <name> [--root <checkout>] [--third-party-objects <folder>]
 //!         [--add <path in the tree>=<file> ...] [--tool <name>=<folder> ...] [--tools <folder> ...] [--reuse <pack>]
+//!         [--program <program>]
 //!                      the pack a release's longshot-builder carries (build_driver::sources' writer, its format there):
 //!                      the checkout's tracked tree, VERSION, the third-party objects, the files added (RenHDrum's
 //!                      library), each tool (--tools: each folder of a bundle's tools/), every member compressed
@@ -11,9 +12,11 @@
 //!                      same files give the same bytes. --reuse: the last release's pack (last-objects keeps it, its
 //!                      signature checked): each member of it whose key is this one's (its raw bytes, the zstd program
 //!                      and its arguments) is taken as it is, not compressed again; a pack that can't be read is said,
-//!                      and everything compressed
-//! unpack <pack> <folder>
-//!                      a pack's files written into a folder, checked, as the program reads them
+//!                      and everything compressed. --program: the program the pack is attached to, as it is then: the
+//!                      larger files it holds (the built-in mods' models, the emoji font) are taken from it, not held
+//!                      by the pack again (build_driver::sources::shared)
+//! unpack <pack or program> <folder>
+//!                      a pack's files, or those of the pack a program carries (one made with --program needs it), written into a folder, checked, as the program reads them
 //! attach <program> <pack> --out <file>
 //!                      the program a release ships: <program> (a linked longshot-builder that carries none) with the
 //!                      pack appended and its trailer after it (build_driver::sources' format), read back and checked
@@ -57,8 +60,8 @@ use std::process::{Command, ExitCode};
 
 const USAGE: &str = "usage: longshot-packager release sources --out <pack> --version <name> [--root <checkout>]
                          [--third-party-objects <folder>] [--add <path>=<file> ...] [--tool <name>=<folder> ...]
-                         [--tools <folder> ...] [--reuse <pack>]
-       longshot-packager release unpack <pack> <folder>
+                         [--tools <folder> ...] [--reuse <pack>] [--program <program>]
+       longshot-packager release unpack <pack or program> <folder>
        longshot-packager release attach <program> <pack> --out <file>
        longshot-packager release dry-run <program> --work <folder> [--root <tree>] [--cache <folder>] [--clean]
        longshot-packager release last-objects --version <tag> --platform <p> --out <folder> [--api <url>]
@@ -77,7 +80,7 @@ const COMMANDS: [(&str, usize, &[&str], &[&str]); 9] = [
         "sources",
         0,
         &["--out", "--version"],
-        &["--root", "--third-party-objects", "--add", "--tool", "--tools", "--reuse"],
+        &["--root", "--third-party-objects", "--add", "--tool", "--tools", "--reuse", "--program"],
     ),
     ("unpack", 2, &[], &[]),
     ("attach", 2, &["--out"], &[]),
@@ -215,12 +218,17 @@ fn sources_cmd(a: &Args) -> Result<(), String> {
             }
         },
     };
+    let program = match a.one("--program") {
+        None => None,
+        Some(p) => Some(std::fs::read(p).map_err(|e| format!("{p}: {e}"))?),
+    };
     let jobs = std::thread::available_parallelism().map_or(1, usize::from);
     let p = sources::Packing {
         zstd: &sources::compress,
         settings: Some(sources::release_settings()?),
         reuse: &reuse,
         jobs,
+        program: program.as_deref(),
     };
     let started = std::time::Instant::now();
     let w = sources::write_with(out, &tree, &tools, &p)?;
@@ -237,12 +245,20 @@ fn sources_cmd(a: &Args) -> Result<(), String> {
         w.reused_raw >> 20,
         started.elapsed().as_secs_f64()
     ));
+    if program.is_some() {
+        say(format!("{} files ({} MB) are taken from the program, not held again", w.shared.0, w.shared.1 >> 20));
+    }
     Ok(())
 }
 
 fn unpack_cmd(a: &Args) -> Result<(), String> {
-    let pack = std::fs::read(&a.words[0]).map_err(|e| format!("{}: {e}", a.words[0]))?;
-    let n = sources::unpack_into(&pack, Path::new(&a.words[1])).map_err(|e| e.to_string())?;
+    let file = std::fs::read(&a.words[0]).map_err(|e| format!("{}: {e}", a.words[0]))?;
+    let (pack, program): (&[u8], &[u8]) = if file.starts_with(sources::PACK_MAGIC) {
+        (&file, &[])
+    } else {
+        (sources::verify(&file).map_err(|e| e.to_string())?, &file)
+    };
+    let n = sources::unpack_into(pack, program, Path::new(&a.words[1])).map_err(|e| e.to_string())?;
     say(format!("{n} files into {}", a.words[1]));
     Ok(())
 }
@@ -310,24 +326,29 @@ fn objects_line(out: &str) -> Option<(String, String)> {
 const RUST_LINE: &str = "dry run: the game's Rust: ";
 /// That line when the program carries `liblongshot_rs.a` for the tree and the platform.
 const RUST_CARRIED: &str = "dry run: the game's Rust: carried for this tree";
+/// The dry run's line when the tree it reads carries a prebuilt runtime, whole and this builder's: a build of that tree is made over it.
+const RUNTIME_CARRIED: &str = "dry run: the prebuilt runtime: carried, ";
 
 /// What a dry run's two outputs (without and with AMD FSR 4) must show; the first thing wrong. With `rust` (the dry run
 /// read the tree the program carries, and the checkout it runs in has the game's Rust) or either output speaking of it,
 /// the program must carry the game's Rust (`longshot-rs`) for it in both runs, or a player's build would need cargo.
 /// Without `rust` the Rust lines are not checked: a dry run of another tree (`--root`) links no carried library.
+/// A run over a prebuilt runtime ([`RUNTIME_CARRIED`]) links no such library, and may compile no third-party file.
 fn check_dry_runs(none: &str, fsr4: &str, rust: Option<bool>) -> Result<(), String> {
     let rust = rust.is_some_and(|r| r || none.contains(RUST_LINE) || fsr4.contains(RUST_LINE));
     for (up, out) in [("none", none), ("fsr4", fsr4)] {
-        if rust && !out.contains(RUST_CARRIED) {
+        let runtime = out.contains(RUNTIME_CARRIED);
+        if rust && !runtime && !out.contains(RUST_CARRIED) {
             return Err(format!(
-                "the dry run ({up}): the program carries no liblongshot_rs.a for its tree: a player's build would need cargo"
+                "the dry run ({up}): the program carries no prebuilt runtime and no liblongshot_rs.a for its tree: a \
+                 player's build would need cargo"
             ));
         }
         if !files_line(out) {
             return Err(format!("the dry run ({up}): files missing, or none to compile"));
         }
         match objects_line(out) {
-            Some((a, b)) if a == b && a != "0" => {}
+            Some((a, b)) if a == b && (runtime || a != "0") => {}
             _ => return Err(format!("the dry run ({up}): a third-party object a player's build would compile")),
         }
     }
@@ -711,6 +732,14 @@ mod tests {
         // (a dry run of another tree (--root): no carried library to check, the rest checked as ever)
         assert_eq!(check_dry_runs(&cargo, &cargo_fsr, None), Ok(()));
         assert!(check_dry_runs(&cargo, &cargo, None).is_err(), "no AMD FSR 4 where it is asked for");
+        // (over a prebuilt runtime: no library, no third-party file; in both runs)
+        let over = format!("{zero}{RUNTIME_CARRIED}v1 (source abc)\n");
+        let over_fsr = format!("{over}with AMD FSR 4\n");
+        assert_eq!(check_dry_runs(&over, &over_fsr, Some(true)), Ok(()));
+        assert_eq!(check_dry_runs(&over, &over_fsr, None), Ok(()));
+        assert!(check_dry_runs(&over, &fsr, Some(true)).is_err(), "carried in one run only");
+        let partly = over.replace("0 of 0", "1 of 2");
+        assert!(check_dry_runs(&partly, &over_fsr, Some(true)).is_err(), "a third-party file it would compile");
     }
 
     #[test]

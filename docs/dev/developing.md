@@ -13,6 +13,7 @@ fine.
 | Build | How | Use it for |
 |---|---|---|
 | Against a base | `dev.py rt` ([below](#test-a-change-against-a-base)) | Any change you want to run in the game |
+| Split, as a release is | `dev.py rt --split` ([below](#work-on-one-part)) | The lifter alone, or anything where the game and its runtime meet |
 | Renderer only | `dev.py vk` | A change under `gpu/vk/` that the game isn't built from |
 | Again, in place | `longshot-builder dev build --game <file.nup> --out <game folder>` again | Your own game folder after a change: only the units and files the change touched compile |
 | Fast | `dev.py game --quick`, or `RX_HOT_OPT=O1` | Checking that something works: a start, a menu, a log, a screenshot |
@@ -25,6 +26,37 @@ work folder already lifted.
 `dev.py` is `scripts/dev.py`: run it with `python -I scripts/dev.py ...` (`mise run dev -- ...` is the same).
 `dev.py --help` lists its commands. `longshot-builder` is `target/release/longshot-builder` once built (`cargo build
 --release -p longshot-builder`); its commands and options are in [the build](reference/build.md).
+
+### Work on one part
+
+The game is made of parts that build apart ([how they fit](reference/builder.md#the-game-and-its-runtime-apart)), and a
+change to one compiles nothing of the others. Pick your part:
+
+| You change | In | Run | What builds again | One small change, start to finish |
+|---|---|---|---|---|
+| The lifter, the hook sites | `builder/crates/lift*/`, `builder/rt/` | `dev.py rt --split=game` | The builder, the lift, the units whose text changed, the game module's link | 43 s (58 s with `dev.py rt`), and the units |
+| The host | `host/` | `dev.py rt` | The files that read what changed, and the link | 22 s |
+| The game's Rust | `game/crates/`, `longshot-rs/` | `dev.py rt` | The crate and those that depend on it (cargo's slow part is the last crate, optimised across all), and the link | 1 to 2 min |
+| The renderer | `gpu/vk/` | `dev.py rt`; `dev.py vk` to see that it compiles, with no game | The files that read what changed, and the renderer's link | 23 s |
+| A system mod | `game/mods/` | Nothing: play with `HOS_SYSTEM_MODS_DIR=<checkout>/game/mods` | Nothing: a saved file shows in the running game ([system mods](../modding/system-mods.md#working-on-a-system-mod-hos_system_mods_dir)) | None |
+| The builder, not the lift | `builder/crates/` | `cargo test -p <crate>`, then `dev.py rt` | The builder | 20 to 40 s for the builder |
+
+(Ryzen 9 7900X, nothing else running; `dev.py rt` with nothing changed takes 10 s.)
+
+`dev.py rt` links the host, the game's Rust and the lifted game into one program. `dev.py rt --split` makes them as a
+release does, in `build-linux/rt-<checkout>-split/`: first the runtime (host, Rust and renderer, no game in it), then
+the game module over it. Use it when a change touches where the two meet: the module's table (`rt/a64_module.c`), what
+the runtime exports, or a build over a prebuilt runtime.
+
+- **`--split=game` keeps the runtime as it was last made**, whatever has changed in `host/`, `game/` or `gpu/` since: only
+  the module is built. It needs one `dev.py rt --split` first. A runtime the new module does not fit (another
+  `A64_MODULE_ABI`, a name it lacks) stops the build; run `--split` again.
+- **The two kinds share the stores** but have work folders of their own (`work/<checkout>`, `-split` and `-runtime`), so going
+  from one to the other builds only what changed since. The first `--split` compiles everything once: the runtime's code is
+  x86-64-v3, as a release's; the module's is this PC's own level, as a player's. For numbers, compare builds of one kind.
+- **Name it to run it**: `dev.py smoke --runtime build-linux/rt-<checkout>-split`, and the same for `game-tests`, `ab` and the
+  others. Without `--runtime` they take the ordinary `rt-<checkout>`.
+- **DLSS** is a plugin built with the module, as for a player.
 
 ### What is kept between builds
 
@@ -79,7 +111,7 @@ python -I scripts/dev.py bases            # the bases and when each was last use
 | `dev.py` | What it does |
 |---|---|
 | `base [REV]` | Build `REV`'s base (default: where this checkout left `main`) unless someone has: one per commit, in the development folder's `bases/`. Agree with the PC's other users before anyone builds a newer one |
-| `rt [--empty \| --re]` | This checkout's runtime: `dev runtime build-linux/rt-<checkout> --base <base>/game`, built in this checkout's own work folder (`work/<checkout>` in the development folder, seeded once from the base's as copy-on-write clones), refreshed in place every time: its caches, logs, saves and settings stay. Two jobs under the base's lock: the build (`build` mode, `--no-prepare-shaders`), then `dev runtime --prepare-only` (`shared` mode: the GPU), which prepares only when the caches it took are not this translator's. `--empty`: a copy of the base, every build file hard-linked, one `shared` job. `--re`: `build-linux/rt-<checkout>-re`, the [reverse-engineering](reference/reverse-engineering.md) build (the trace's counters, `--guest-profile generate`, and the write-watch, `LONGSHOT_WATCH_STORES=1`) in a work folder of its own (`work/<checkout>-re`), never measured |
+| `rt [--empty \| --re \| --split[=game]]` | This checkout's runtime: `dev runtime build-linux/rt-<checkout> --base <base>/game`, built in this checkout's own work folder (`work/<checkout>` in the development folder, seeded once from the base's as copy-on-write clones), refreshed in place every time: its caches, logs, saves and settings stay. Two jobs under the base's lock: the build (`build` mode, `--no-prepare-shaders`), then `dev runtime --prepare-only` (`shared` mode: the GPU), which prepares only when the caches it took are not this translator's. `--empty`: a copy of the base, every build file hard-linked, one `shared` job. `--re`: `build-linux/rt-<checkout>-re`, the [reverse-engineering](reference/reverse-engineering.md) build (the trace's counters, `--guest-profile generate`, and the write-watch, `LONGSHOT_WATCH_STORES=1`) in a work folder of its own (`work/<checkout>-re`), never measured. `--split`: `build-linux/rt-<checkout>-split`, the runtime and the game module apart ([work on one part](#work-on-one-part)) |
 | `builder [--tree T] -- ARGS` | This checkout's `longshot-builder` (or T's) with `ARGS`, the tree as its `--root`, the PC's stores as its `--store` and the tree's own work folder, a build as a job of the queue (`mise run build` and `build-dev` are this) |
 | `bases` | The shared bases and when each was last used |
 | `game [--quick \| --timing] [--fsr]` | A whole game folder, `build-linux/game/` (`--quick`: `-O1` hot code; `--timing`: a measured build) |

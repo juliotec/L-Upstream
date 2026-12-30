@@ -257,6 +257,16 @@ fn missing_v3_of_cpuinfo() -> Vec<&'static str> {
     missing_v3(true, |f| flags.contains(&f))
 }
 
+/// Refuses (`cpu_too_old`) a build over a prebuilt x86-64-v3 runtime on a CPU of a lower `level` ([`this_cpu_level`]):
+/// `RX_MARCH` names the game module's level alone, and [`cpu_flags`] takes it unchecked.
+pub fn runtime_needs_v3(level: &str) -> Result<()> {
+    if level == "x86-64-v3" {
+        return Ok(());
+    }
+    let missing = missing_v3_of_cpuinfo();
+    Err(cpu_too_old(if missing.is_empty() { &["AVX2 or another x86-64-v3 feature"] } else { &missing }))
+}
+
 /// Whether the CPU this program runs on has every feature of [`V3`] its OS has enabled ([`this_cpu_level`]):
 /// `from-source` makes no x86-64-v3 third-party set for a CPU that could not use it.
 pub fn this_cpu_has_v3() -> bool {
@@ -600,6 +610,17 @@ mod tests {
     fn a_releases_build_on_a_cpu_without_v3_is_refused_even_unprobed() {
         assert_eq!(choose_for(Build::Release, cpu(NOT_V3), &[]).unwrap_err().code(), "cpu_too_old");
         assert_eq!(choose_for(Build::Release, None, &["AVX2"]).unwrap_err().code(), "cpu_too_old");
+    }
+
+    #[test]
+    fn a_prebuilt_runtime_is_refused_below_v3_whatever_rx_march_says() {
+        // (RX_MARCH's level is taken as it is: the check that would refuse this CPU is not reached)
+        let (game, ..) = choose(Some("x86-64-v2"), Build::Release, cpu(NOT_V3), Vec::new, &|_| {}).unwrap();
+        assert!(game.contains(&"-march=x86-64-v2".to_string()));
+        assert!(runtime_needs_v3("x86-64-v3").is_ok());
+        for level in ["x86-64-v2", "x86-64"] {
+            assert_eq!(runtime_needs_v3(level).unwrap_err().code(), "cpu_too_old");
+        }
     }
 
     #[test]

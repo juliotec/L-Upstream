@@ -274,7 +274,8 @@ pub struct BuildOptions {
     /// `dev runtime`'s build (crate::dev_runtime): the base's files linked where they are the same, the caches seeded
     /// before and published after a preparation. `None`: an ordinary build.
     pub runtime: Option<crate::dev_runtime::Runtime>,
-    /// The prebuilt runtime asked for ([`crate::prebuilt_runtime::switch`], as the environment has it).
+    /// The folder of a prebuilt runtime to build over in place of the tree's ([`crate::prebuilt_runtime::switch`], as the
+    /// environment has it).
     pub prebuilt_runtime: Option<String>,
 }
 

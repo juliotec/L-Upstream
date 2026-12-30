@@ -47,7 +47,7 @@ Then:
 2. **Optional modules:** add NVIDIA DLSS, AMD FSR 4 or Intel XeSS (Windows) to your build if you want them. They're off
    unless you turn them on ([optional upscalers](advanced.md#optional-upscalers)).
 3. **Press Build Longshot.** The launcher downloads the builder, checks its signature, and builds the game on your PC.
-   It takes about 10 minutes on a fast PC, longer on a slower one; you can keep using your PC meanwhile.
+   It takes about 4 minutes on a fast PC, longer on a slower one; you can keep using your PC meanwhile.
 4. **Press Play.**
 
 <a href="images/guide/launcher-build.png">

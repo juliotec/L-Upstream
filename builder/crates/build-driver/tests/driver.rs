@@ -1759,7 +1759,7 @@ impl Compile for EitherCompile {
 }
 
 /// A build over the runtime the tree carries puts that runtime's files and the module in the game folder and says so in
-/// its record; the next one, the switch off, compiles everything and takes the module out.
+/// its record; the next one, of a tree that carries none, compiles everything and takes the module out.
 #[test]
 fn a_build_over_the_carried_runtime_installs_it_and_one_without_takes_the_module_out() {
     use build_driver::prebuilt_runtime as rt;
@@ -1775,22 +1775,22 @@ fn a_build_over_the_carried_runtime_installs_it_and_one_without_takes_the_module
     rt::write(&rt::carried(&root, w), &[&from[0], &from[1]], w, "v9.9-test".into(), rt::CPU.into()).unwrap();
     let out = d.join("Longshot");
     let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
-    (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
+    (o.root, o.work, o.store, o.jobs) = (Some(root.clone()), Some(d.join("work")), Some(d.join("store")), Some(2));
     (o.language, o.prepare_shaders) = (Some("en-US".into()), false);
     let (game, lift) = (FakeGame { romfs_done: AtomicBool::new(false) }, build_driver::stages::LiftStage);
     let st = Stages { game: &game, lift: &lift, compile: &EitherCompile, assets: &PendingAssets };
     let r = Reporter::to(Format::Json, Box::new(Buf::default()));
     let module = out.join(if w { build_compile::GAME_MODULE_DLL } else { build_compile::GAME_MODULE_SO });
 
-    o.prebuilt_runtime = Some("1".into());
+    o.prebuilt_runtime = None;
     build::build(&o, &places(&o), &st, &r).unwrap();
     assert_eq!(std::fs::read(out.join(exe)).unwrap(), b"the prebuilt executable");
     assert_eq!(std::fs::read(out.join(vk)).unwrap(), b"the prebuilt renderer");
     assert_eq!(std::fs::read(&module).unwrap(), b"the module");
     let rec = build_driver::folder::Record::read(&out).unwrap();
-    assert_eq!((rec.runtime.as_deref(), rec.runtime_switch.as_deref()), (Some("v9.9-test"), Some("1")));
+    assert_eq!((rec.runtime.as_deref(), rec.runtime_switch.as_deref()), (Some("v9.9-test"), None));
 
-    o.prebuilt_runtime = None;
+    std::fs::remove_dir_all(rt::carried(&root, w)).unwrap();
     build::build(&o, &places(&o), &st, &r).unwrap();
     assert_ne!(std::fs::read(out.join(exe)).unwrap(), b"the prebuilt executable");
     assert!(!module.exists(), "the module of the build before");

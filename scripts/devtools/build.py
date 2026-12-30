@@ -6,7 +6,7 @@ docs/dev/developing.md, *Test a change against a base*.
 
     dev.py base [REV]           the shared base of REV (default: where this checkout left main), built once by whoever
                                 asks first (`dev.py packs base`, run by a checkout of that commit)
-    dev.py rt [--empty | --re]  build-linux/rt-<checkout>/, a game folder to run: this checkout built over the nearest base
+    dev.py rt [--empty | --re | --split[=game]]  build-linux/rt-<checkout>/, a game folder to run: this checkout built over the nearest base
                                 in its history (`longshot-builder dev runtime --base`: what it shares with the base's
                                 game folder hard-linked, its shader caches seeded from it), in this checkout's own work
                                 folder; --empty: build-linux/rt-base/, a copy of the base, the other half of an A/B
@@ -376,10 +376,11 @@ def cmd_base(a):
 FAR = 200   # (commits past the base after which a runtime is said to rebuild much: `dev.py base` of a newer main helps)
 
 
-def runtime_dir(empty=False, re_tools=False):
-    """This checkout's runtime, build-linux/rt-<checkout>, the base's copy, build-linux/rt-base (--empty), or the
-    reverse-engineering build, build-linux/rt-<checkout>-re (--re)"""
-    return os.path.join(own_dir(), "rt-" + ("base" if empty else pack_name() + ("-re" if re_tools else "")))
+def runtime_dir(empty=False, re_tools=False, split=False):
+    """This checkout's runtime, build-linux/rt-<checkout>, the base's copy, build-linux/rt-base (--empty), the
+    reverse-engineering build, build-linux/rt-<checkout>-re (--re), or the split one, build-linux/rt-<checkout>-split"""
+    return os.path.join(own_dir(), "rt-" + ("base" if empty else pack_name() + (
+        "-re" if re_tools else "-split" if split else "")))
 
 
 def default_runtime():
@@ -440,9 +441,10 @@ def cmd_rt(a):
     d = base_for()
     b = packs.read_base(d)
     re_tools = getattr(a, "re", False)
-    if re_tools and a.empty:
-        die("rt: --re or --empty, not both")
-    rt = runtime_dir(a.empty, re_tools)
+    split = getattr(a, "split", False)
+    if bool(re_tools) + bool(split) + bool(a.empty) > 1:
+        die("rt: one of --empty, --re and --split")
+    rt = runtime_dir(a.empty, re_tools, split)
     not_on_ram(rt, "the runtime")
     existed = os.path.isdir(rt)
     stamp = runtime_stamp(a.empty, d, b)   # (before the build: what it was made from, an edit during it is not)
@@ -469,6 +471,12 @@ def cmd_rt(a):
         work += "-re"
         extra = ["--guest-profile", "generate"]
         env = dict(env, LONGSHOT_WATCH_STORES="1")
+    if split:
+        # (as a release is: the host, the game's Rust and the renderer made with no game in them, then the game module
+        # over them. Each has a work folder of its own, so what a change does not reach is found as it was left, and the
+        # ordinary runtime's objects, compiled to be linked in one program, stay as they are)
+        env = dict(env, LONGSHOT_PREBUILT_RUNTIME=split_runtime(work, b, env, rt, existed, split == "game"))
+        work += "-split"
     not_on_ram(work, "the work folder")
     # (a first build in this checkout's work folder starts from the base's: it lifts and compiles only what changed)
     seeded = packs.seed_work(work, [b["work"]])
@@ -485,7 +493,29 @@ def cmd_rt(a):
         ROOT, "dev", "runtime", rt, "--prepare-only", "--base", b["game"])), environ=env, cwd=ROOT), rt, existed)
     # (the builder that starts it: never the one an older dev.py's runtime named)
     made_from(rt, b, [pack_name()], stamp, builder=os.environ.get("LONGSHOT_BUILD") or builder_program())
+    if split:   # (a game run with none named takes rt-<checkout>: default_runtime)
+        say("to run it: dev.py smoke --runtime %s" % rt)
     return 0
+
+
+def split_runtime(work, b, env, rt, existed, keep):
+    """This checkout's host, game's Rust and renderer made (or found current) with no game in them, by a job of the queue:
+    their folder, which `dev runtime` builds the game module over (docs/dev/developing.md, *Work on one part*). keep: the
+    one made last as it is, whatever changed since; the builder refuses one the module does not fit"""
+    work += "-runtime"
+    made_at = os.path.join(work, "runtime")
+    if keep:
+        if not os.path.isfile(os.path.join(made_at, "runtime.json")):
+            die("no runtime made yet to keep: dev.py rt --split makes it")
+        touch(work)   # (its last use, by which `dev.py disk --prune` lets it go)
+        say("the host, the game's Rust and the renderer as last made: %s" % made_at)
+        return made_at
+    not_on_ram(work, "the work folder")
+    ups = [u for u in b.get("upscalers") or [] if u != "dlss"]   # (DLSS is a plugin of the game folder's own build)
+    made(jobqueue.run("rt-runtime-" + pack_name(), "build", builder_cmd(
+        ROOT, "dev", "compile", "--runtime", made_at, "--work", work, "--upscaler", ",".join(ups) or "none"),
+        environ=env, cwd=ROOT), rt, existed)
+    return made_at
 
 
 def made(rc, rt, existed):
@@ -733,6 +763,9 @@ def add_commands(sub):
     s.add_argument("--empty", action="store_true", help="a copy of the base alone, the other half of an A/B")
     s.add_argument("--re", action="store_true", help="the reverse-engineering build, rt-<checkout>-re: the trace's "
                    "counters and the write-watch (docs/dev/reference/reverse-engineering.md); never measure it")
+    s.add_argument("--split", nargs="?", const="all", choices=("all", "game"), help="as a release is, rt-<checkout>-split: "
+                   "the host, the game's Rust and the renderer apart from the game module. --split=game: the module alone, "
+                   "over the others as last made (work on the lifter)")
     s = add("game", cmd_game, "a whole game folder from this checkout (longshot-builder)")
     speed = s.add_mutually_exclusive_group()
     speed.add_argument("--quick", action="store_true", help="-O1 hot units: faster to build, slower to run; never measure it")

@@ -19,15 +19,15 @@ One Forgejo release of MagicBeanDev/Longshot: a tag, a page with the notes, and 
 
 | File | What it is |
 |---|---|
-| `longshot-builder-<v>-linux-x64`, `longshot-builder-<v>-windows-x64.exe` | the builder, one self-contained program per platform (about 225 MB and 155 MB): the sources it builds the game from (`host/`, `gpu/`, the `third_party/` and assets the build reads, `VERSION`), the prebuilt third-party objects and the build tools, in one pack appended to the program after it is linked ([what it carries](builder.md#what-a-release-carries)); the Rust crates' licence notices among them (`assets/licenses/rust-crates.txt`, made by `scripts/longshot_builder.py game-rust` in the tree before the pack, never committed; each game folder gets it as `data/licenses/rust-crates.txt`) |
+| `longshot-builder-<v>-linux-x64`, `longshot-builder-<v>-windows-x64.exe` | the builder, one self-contained program per platform (about 250 MB): the prebuilt runtime, the sources it builds the game from, the prebuilt third-party objects and the build tools, in one pack appended to the program after it is linked ([what it carries](builder.md#what-a-release-carries)) |
 | `longshot-builder-<from>-to-<v>-<platform>.zst-patch` | a delta to it from each of the channel's last 3 releases, and a nightly's from the latest stable with the platform's file too (a player on a stable who switches to nightlies): `zstd --patch-from=<that release's file> --long=30`, about 760 KB for a one-file change |
 | `longshot-builder-<v>-<platform>.json` | the manifest: the full file's name, size and SHA-256, and each delta's, with the file it applies to |
 | `longshot-builder-<v>-<platform>-recomplauncher.zip` | for [RecompLauncher](#recomplauncher): the same program, as `Longshot.exe` (made a windowed program) or `Longshot`, and `recomplauncher.json`, stored |
 | `longshot-builder-<v>-<platform>-symbols.tar.xz` | for developers: [the symbols](#symbols) of what ships without them (about 30 MB). No launcher downloads it |
 | `SHA256SUMS`, `SHA256SUMS.sig` | each file's SHA-256 (`sha256sum` format), and its signature by the release key |
 
-A release carries no game and no Vulkan back end: the player's own build compiles the back end from the sources for
-their PC. A release's files never change: a fix is the next version. Never put game files, keys, builds or anything
+A release carries no game: its runtime (the host, the game's Rust and the renderer, for x86-64-v3) has none in it, and
+the player's PC compiles the game's own code from their files. A release's files never change: a fix is the next version. Never put game files, keys, builds or anything
 made from a dump in a release ([CONTRIBUTING.md](../../../CONTRIBUTING.md#the-rule-with-no-exceptions)).
 
 Players build through the Longshot Launcher only. It follows a channel and installs a new `longshot-builder` by asking
@@ -94,7 +94,7 @@ run there by hand with its tag and **publish** on:
 | Job | What it does | Run by |
 |---|---|---|
 | The version | names the version: a tag is checked; a push gets the nightly name, after waiting for more merges and only when it brings something for the notes | `release.py check-tag`, `nightly-age`, `nightly-news`, `nightly-name` |
-| longshot-builder (Linux) | builds [`longshot-packager`](../../../builder/crates/longshot-packager/README.md), the job's tool, for itself (`scripts/longshot_builder.py packager`: the release profile, never shipped); checks `tools.lock` has every tool the packs carry and every line's archive is in Longshot's store with its size and SHA-256 (a release uploads no tool, and stops on a line whose archive isn't there: [bumping a tool](#bumping-a-tool)); compiles the program it ships once (the dist profile, linked by tools.lock's clang against its sysroot, glibc 2.35, the game's floor; `scripts/longshot_builder.py link-tools` fetches both first, each checked by its size and SHA-256), which carries nothing yet; installs `tools.lock`'s linux-x64 tools, builds the third-party objects (a nightly takes the unchanged ones from the last release), builds the game's Rust from the same tree with the pinned Rust (`scripts/longshot_builder.py game-rust`), packs the sources, objects, that library (at `longshot-rs/prebuilt/linux-x64/`, which a build of the carried tree alone links) and tools (`release sources`, in a nightly taking each member that did not change from the last release's pack), and appends the pack to a copy of the program, the release's file (`release attach`, read back; its headers then checked); then starts a player's build's dry run from that file, makes the stamps, the deltas from the channel's last 2 releases and a nightly's from the latest stable (their full files through the server's LAN address; fewer than 2 while more releases have the platform's files is a warning, and so is the latest stable's file that could not be had, though no stable with it yet is not) and the manifest, and uploads all of it (over the LAN: the workflow's `lan_artifacts.py`). Only the release's own caches are restored ([ci](ci.md#the-releases-cache)) | *Linux*: `scripts/longshot_builder.py packager`, `build`; `longshot-packager tools check`, `tools check --require`, `tools install`, `release last-objects` (nightlies), `compile --third-party-objects`, `scripts/longshot_builder.py game-rust`, `release sources`, `release attach`, `scripts/longshot_builder.py check`, `longshot-packager release dry-run`, `release fetch-bases --keep`, `longshot-builder dev stamps`, `release deltas` (what `release files` runs together) |
+| longshot-builder (Linux) | builds [`longshot-packager`](../../../builder/crates/longshot-packager/README.md), the job's tool, for itself (`scripts/longshot_builder.py packager`: the release profile, never shipped); checks `tools.lock` has every tool the packs carry and every line's archive is in Longshot's store with its size and SHA-256 (a release uploads no tool, and stops on a line whose archive isn't there: [bumping a tool](#bumping-a-tool)); compiles the program it ships once (the dist profile, linked by tools.lock's clang against its sysroot, glibc 2.35, the game's floor; `scripts/longshot_builder.py link-tools` fetches both first, each checked by its size and SHA-256), which carries nothing yet; installs `tools.lock`'s linux-x64 tools, builds the third-party objects (a nightly takes the unchanged ones from the last release), builds the game's Rust from the same tree with the pinned Rust (`scripts/longshot_builder.py game-rust`), makes the runtime with it (`compile --runtime`), packs the sources, objects, runtime and tools (`release sources --program`, which leaves out what the program holds, in a nightly taking each member that did not change from the last release's pack), and appends the pack to a copy of the program, the release's file (`release attach`, read back; its headers then checked); then starts a player's build's dry run from that file, makes the stamps, the deltas from the channel's last 2 releases and a nightly's from the latest stable (their full files through the server's LAN address; fewer than 2 while more releases have the platform's files is a warning, and so is the latest stable's file that could not be had, though no stable with it yet is not) and the manifest, and uploads all of it (over the LAN: the workflow's `lan_artifacts.py`). Only the release's own caches are restored ([ci](ci.md#the-releases-cache)) | *Linux*: `scripts/longshot_builder.py packager`, `build`; `longshot-packager tools check`, `tools check --require`, `tools install`, `release last-objects` (nightlies), `compile --third-party-objects`, `scripts/longshot_builder.py game-rust`, `release sources`, `release attach`, `scripts/longshot_builder.py check`, `longshot-packager release dry-run`, `release fetch-bases --keep`, `longshot-builder dev stamps`, `release deltas` (what `release files` runs together) |
 | longshot-builder (Windows) | the same for windows-x64, beside the Linux job, not after it: it builds its own `longshot-packager` for its Linux runner, cross-builds the program it ships once, on Linux with llvm-mingw's Linux build, attaches its pack and checks it under Wine. The dry run of a player's Windows build is the packager's own `compile --dry-run` (the builder's code, from the same commit) over the pack's tree, unpacked | *Windows*: `scripts/longshot_builder.py llvm-mingw`, `packager`, `build`, `check`; `longshot-packager tools`, `release last-objects` (nightlies), `compile`, `scripts/longshot_builder.py game-rust`, `release sources`, `attach`, `unpack`, `dry-run`, `fetch-bases`, `deltas` |
 | Sign and publish | compiling nothing: makes RecompLauncher's zips from the two builders, checks every platform's files are there, writes and signs `SHA256SUMS`, checks the signature with the key the launcher trusts, writes the notes, uploads everything to a draft and publishes it; records its `SHA256SUMS` and signature ([records](#records-of-every-release)); a nightly then deletes the nightlies past the newest 20 that are 5 days old or more | `release.py sums`, `sign`, `verify`, `notes`, `publish`, Release's `record.py`, `release.py prune` |
 
@@ -129,7 +129,7 @@ run there by hand with its tag and **publish** on:
   pack (`<out>/sources.pack`), read from the file its signed sums named, and `release sources --reuse` takes from it
   each member whose key is this build's: every member of a release's pack ends with a zstd skippable frame holding the
   SHA-256 of its raw bytes and of what compressed them (the zstd program's `-V` and the member's arguments,
-  `MEMBER_ZSTD`, with `--rsyncable` for the game's Rust's), and
+  `MEMBER_ZSTD`, with `--rsyncable` for the prebuilt runtime's; `TOOL_ZSTD` for a tool's), and
   one is taken only when that key is this member's and its frame, decompressed, is this member's raw bytes, compared
   whole. Those are the bytes compressing it again would give, so the pack is the same either way; the tools (llvm,
   the sysroot, headers, ffmpeg, SDL), most of its bytes, change only with `tools.lock`. The rest are compressed several at
@@ -138,6 +138,10 @@ run there by hand with its tag and **publish** on:
   release's members carry no key) and compresses all of them, about 8 minutes on the release runner; after it, a
   release that changes no tool compresses its source members alone. Nothing to be had (no pack kept, one that can't be
   read) is said, and every member is compressed.
+- **The pack takes from the program what the program holds.** `release sources --program <the linked builder>` leaves the
+  larger files it has inside (the built-in mods' models, the emoji font) out of the pack ([what a release
+  carries](builder.md#what-a-release-carries)). The program is the one `release attach` then takes, stripped already;
+  another is refused.
 - **The program ships without debug info or symbols, the game's Rust without debug info** ([symbols](#symbols)). The
   dist profile (`Cargo.toml`: thin LTO, 16 codegen units) generates no debug info (`debug = false`) and strips what
   the standard library brings (`strip = "debuginfo"`).
@@ -151,7 +155,7 @@ Players download less because two things a release ships are stripped, each by `
 | What ships | What is taken out | What the symbols file holds |
 |---|---|---|
 | the program (`build --symbols`) | its symbol table (16 MB on Linux, 18 MB on Windows) | `longshot-builder.debug` (`longshot-builder.exe.debug`): the symbols and section headers, no code. There is no file or line information: the dist profile makes none |
-| the carried `liblongshot_rs.a` (`game-rust --symbols`) | its debug info (files and lines); its symbols stay | `liblongshot_rs.a` as it was built, with its debug info |
+| the game's Rust the runtime is linked with, `liblongshot_rs.a` (`game-rust --symbols`) | its debug info (files and lines); its symbols stay | `liblongshot_rs.a` as it was built, with its debug info |
 
 Both are Longshot's own code and its libraries, compiled by CI from the source alone: no game is on the release
 runners, so nothing in them is made from one. They are made from the tree and toolchain of that build only; use the
@@ -161,7 +165,7 @@ What stays without them:
 
 - A panic, of the builder or of the game's Rust, still says its message, file and line. A backtrace of the game
   (`RUST_BACKTRACE=1`) still names its Rust functions, now without files and lines.
-- A player's build links the same code, and `HOS_PROFILE`, `perf.py` and the crash report's `module+offset` lines work
+- The runtime is linked from the same code, and `HOS_PROFILE`, `perf.py` and the crash report's `module+offset` lines work
   as before. A developer's own build keeps everything.
 - A native crash of the builder (a coredump, Windows' event log), or a profiler on it, shows addresses and no names.
 

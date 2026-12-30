@@ -32,7 +32,7 @@ build`, `work/` in your development folder (`~/.local/share/longshot-dev`, `%LOC
    | Hooks | Installs the pre-commit and commit-msg hooks |
    | Checks' tools | On Linux, fetches the pinned Vulkan and SPIR-V headers and glslang that the game-free checks use, and installs their pinned Python packages into mise's Python (the same pins as `requirements.txt`) |
    | Claude Code | If `claude` is installed and the `magicbean` plugin isn't, prints the two commands to install it |
-   | Rust | Checks that `cargo` is mise.toml's pinned Rust, which compiles longshot-builder and, in a developer's game build, the game's Rust (`longshot-rs`, for Linux or `x86_64-pc-windows-gnullvm`; a player's build links the library its release's builder carries) |
+   | Rust | Checks that `cargo` is mise.toml's pinned Rust, which compiles longshot-builder and, in a developer's game build, the game's Rust (`longshot-rs`, for Linux or `x86_64-pc-windows-gnullvm`; a player's build compiles none: it is in the runtime its release's builder carries) |
    | Build tools | Says whether the checkout's `tools/` has `tools.lock`'s build tools, and `mise run tools` when it hasn't |
 
 4. **Sign in** once, from this checkout: `python -I ../Tooling/scripts/forge.py login`. Click **Sign in with Discord**
@@ -90,7 +90,7 @@ themselves in this checkout.
 ## 3. Set up the compiler
 
 The build makes two modules: the game (`longshot-game.exe`, `longshot-game` on Linux) and the Vulkan renderer (`longshot_vk.dll`,
-`longshot_vk.so`). Every build compiles the renderer, so its headers and clang++ are always needed. The builder itself,
+`longshot_vk.so`). Every checkout's build compiles the renderer, so its headers and clang++ are always needed. The builder itself,
 `longshot-builder`, is Rust 1.99.1, which `mise install` puts in (pinned in `mise.toml`, with rustfmt, clippy and the Windows
 target, `x86_64-pc-windows-gnullvm`). Everything else it and the game's build take is [tools.lock](reference/releases.md#toolslock)'s,
 which `mise run tools` installs: the compilers, the libraries, `shaderc` (the mods' shader compiler, linked into the

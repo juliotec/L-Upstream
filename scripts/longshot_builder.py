@@ -362,7 +362,7 @@ def strip_archive(data, strip):
 
 def strip_library(bin_dir, library, out):
     """library's objects without their debug info (their symbols stay: a panic's backtrace names its functions, and a
-    player's build links them the same), at out"""
+    link takes them the same), at out"""
     with tempfile.TemporaryDirectory(dir=os.path.dirname(out)) as work:
         def strip(body):
             fd, was = tempfile.mkstemp(dir=work)
@@ -566,9 +566,9 @@ GAME_RUST_TARGETS = {"linux": "x86_64-unknown-linux-gnu", "windows": "x86_64-pc-
 
 def cmd_game_rust(a):
     """liblongshot_rs.a, the game's Rust (longshot-rs over game/crates), for target, with the pinned Rust and the
-    crates Cargo.lock pins, offline: the library a player's build links instead of compiling Rust (build-compile's
-    rust.rs). The release adds it to the pack at longshot-rs/prebuilt/<platform>/ (`longshot-packager release sources
-    --add`), and a build of the tree the program carries links it (build-driver's sources::carried_rust). Windows: the
+    crates Cargo.lock pins, offline: what the release links its prebuilt runtime with (`longshot-packager compile
+    --runtime --game-rust`), and what a builder made by from-source carries at longshot-rs/prebuilt/<platform>/, for a
+    build of its own tree to link (build-driver's sources::carried_rust, build-compile's rust.rs). Windows: the
     crates' C (QuickJS-ng) compiled by llvm-mingw (--llvm-mingw, else LONGSHOT_MINGW). Then the Rust crates' licence
     notices, made in the tree for the pack (rust_notices): a release fails when they can't be made."""
     target = a.target or rust_toolchain.host()

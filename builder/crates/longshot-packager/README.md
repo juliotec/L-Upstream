@@ -24,7 +24,8 @@ them (build-core's [`report::console`](../build-core/src/report/console.rs)).
 - [`src/main.rs`](src/main.rs): the commands. `tools` is build-driver's `tools::cli`, the code of
   `longshot-builder dev tools`.
 - [`src/release_cmd.rs`](src/release_cmd.rs): `release`, a release's packaging: `sources` (the pack the shipped program
-  carries, by build-driver's `sources` writer: the same files give the same bytes), `unpack` (a pack into a plain
+  carries, by build-driver's `sources` writer: the same files give the same bytes; with `--program`, less what that
+  program holds already), `unpack` (a pack, or the one a program carries, into a plain
   folder, checked), `attach` (the pack appended to a linked program and read back), `dry-run <program>` (a player's
   build's dry run, with and without AMD FSR 4, checked), `recomplauncher <full file>` (RecompLauncher's zip: the program
   as `Longshot.exe`, made a windowed program, or `Longshot`, stored, the same files giving the same bytes; the release workflow's publish job makes the same zip

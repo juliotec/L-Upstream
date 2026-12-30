@@ -1028,7 +1028,15 @@ fn run(a: &Args, r: &Reporter) -> Result<bool> {
             for (name, dir) in &u.tools {
                 r.log(format!("tool {name}: {}", dir.display()));
             }
-            // (the game's Rust it links a build of that tree with: a release's check looks for the line)
+            // (the runtime a build of that tree is made over: a release's check looks for the line)
+            // (one damaged since it was unpacked is said, not an error here: the next build unpacks it again)
+            r.log(match build_driver::prebuilt_runtime::chosen(&u.dir, cfg!(windows), None) {
+                Ok(None) => "the prebuilt runtime: none carried".to_string(),
+                Ok(Some((_, m))) => format!("the prebuilt runtime: carried for {} ({})", m.platform, m.version),
+                Err(e) => format!("the prebuilt runtime: not usable: {e}"),
+            });
+            // (the game's Rust it links a build of that tree with, where it carries no runtime: a builder made from a
+            // commit's source)
             r.log(match build_driver::sources::carried_rust(&u.dir) {
                 None => "the game's Rust: none carried".to_string(),
                 Some(c) => format!(

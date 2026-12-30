@@ -1666,8 +1666,9 @@ mod tests {
         let on = mods_stamp(&prof).expect("an accepted copy: a build of its own");
         build("switch\t0\tlocal/my-mod\nwrite\t10\t00\tgame\nwrite\t10\t01\t0\n");
         assert_eq!(check(&d, &prof, &p, "b1", no_prepare), None, "built, the copy on");
-        let over = |n: &str| (n == crate::prebuilt_runtime::SWITCH).then(|| "1".to_string()).or_else(|| no_prepare(n));
-        assert_eq!(check(&d, &prof, &p, "b1", over), Some(RebuildReason::Runtime), "the prebuilt runtime asked for");
+        let over =
+            |n: &str| (n == crate::prebuilt_runtime::SWITCH).then(|| "/rt".to_string()).or_else(|| no_prepare(n));
+        assert_eq!(check(&d, &prof, &p, "b1", over), Some(RebuildReason::Runtime), "another runtime named");
         set(false);
         assert_eq!(mods_stamp(&prof).as_deref(), Some(on.as_str()), "the copy turned off: the same game folder");
         assert_eq!(check(&d, &prof, &p, "b1", no_prepare), Some(RebuildReason::Mods), "the original comes in");

@@ -104,9 +104,10 @@ def checkouts():
 
 def keys_of(tree):
     """The names a checkout's folders have in the development folder: its cargo target folders (cargo/, target-shared/)
-    and its work folders (work/, work-windows/)"""
-    return {os.path.basename(packs.builder_target(tree)), os.path.basename(cargoenv.target_dir(tree)),
-            os.path.basename(common.work_dir(tree, windows=False)), os.path.basename(common.work_dir(tree, windows=True))}
+    and its work folders (work/, work-windows/), those of `dev.py rt --re` and `--split` among them"""
+    works = {os.path.basename(common.work_dir(tree, windows=w)) for w in (False, True)}
+    return ({os.path.basename(packs.builder_target(tree)), os.path.basename(cargoenv.target_dir(tree))}
+            | {w + kind for w in works for kind in ("",) + common.WORK_KINDS})
 
 
 # ---- the listing ----

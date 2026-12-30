@@ -31,6 +31,9 @@
 //!              member's key ([`member_key`], [`key_frame`]), which every reader passes over
 //! ```
 //!
+//! A release's pack leaves out the larger files the program itself holds (the built-in mods' models, the emoji font),
+//! and names them: [`shared`] says how.
+//!
 //! The program carries its pack at the end of its file, past everything its headers name (Linux: the ELF's segments,
 //! sections and section headers; Windows: the PE's overlay, past its sections), then a trailer of [`TRAILER_LEN`]
 //! bytes, the file's last ([`trailer`]):
@@ -64,6 +67,9 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+pub mod shared;
+use shared::{Blocks, Shared};
+
 /// The pack's first bytes, its format's version in them.
 pub const PACK_MAGIC: &[u8; 8] = b"LSPAK02\n";
 /// A member's first bytes (after its zstd frame is undone).
@@ -80,8 +86,17 @@ pub const TRAILER_VERSION: u32 = 1;
 /// The trailer's size: the last bytes of a program that carries a pack.
 pub const TRAILER_LEN: usize = 64;
 
-/// The pack the running program carries: its bytes, and the SHA-256 its trailer gives them.
-static CARRIED: OnceLock<(&'static [u8], [u8; 32])> = OnceLock::new();
+/// What the running program carries ([`load_carried`]).
+struct Carried {
+    /// The pack's bytes.
+    pack: &'static [u8],
+    /// The SHA-256 its trailer gives them.
+    sha: [u8; 32],
+    /// The program before them, which the pack takes blocks from ([`shared`]).
+    program: &'static [u8],
+}
+
+static CARRIED: OnceLock<Carried> = OnceLock::new();
 /// The carried pack's SHA-256 checked (once a process): why not, when it is wrong.
 static CARRIED_CHECKED: OnceLock<std::result::Result<(), String>> = OnceLock::new();
 /// The folder the carried pack was unpacked into ([`unpack_embedded`]): the tree the program carries.
@@ -90,7 +105,7 @@ static TOOLS: Mutex<BTreeMap<String, PathBuf>> = Mutex::new(BTreeMap::new());
 
 /// The pack the program carries; empty when it carries none (a developer's build, or before [`load_carried`]).
 pub fn embedded() -> &'static [u8] {
-    CARRIED.get().map_or(&[], |c| c.0)
+    CARRIED.get().map_or(&[], |c| c.pack)
 }
 
 /// The pack the running program carries, found at the end of its own file (std::env::current_exe), mapped, not read:
@@ -107,7 +122,7 @@ pub fn load_carried() -> Result<()> {
     }
     let map: &'static memmap2::Mmap = Box::leak(Box::new(map_file(&file).at(&exe)?));
     if let Some((range, sha)) = carried_in(map)? {
-        let _ = CARRIED.set((&map[range], sha));
+        let _ = CARRIED.set(Carried { program: &map[..range.start], pack: &map[range], sha });
     }
     Ok(())
 }
@@ -123,7 +138,7 @@ fn map_file(file: &std::fs::File) -> std::io::Result<memmap2::Mmap> {
 /// The carried pack's SHA-256 checked against its trailer's, once a process (it hashes the pack whole, so only when
 /// something is unpacked from it). Ok when the program carries none.
 fn check_carried() -> Result<()> {
-    let Some((pack, want)) = CARRIED.get() else { return Ok(()) };
+    let Some(Carried { pack, sha: want, .. }) = CARRIED.get() else { return Ok(()) };
     CARRIED_CHECKED
         .get_or_init(|| if Sha256::digest(pack).as_slice() == want { Ok(()) } else { Err(DAMAGED.into()) })
         .clone()
@@ -145,7 +160,8 @@ pub fn trailer(offset: u64, pack: &[u8]) -> [u8; TRAILER_LEN] {
 }
 
 /// `program` (a linked longshot-builder that carries none) with `pack` appended and its trailer after it. Refused for a
-/// program that carries something past its image already, or whose headers this does not read.
+/// program that carries something past its image already, or whose headers this does not read, and for a pack that takes
+/// blocks from another program ([`shared`]).
 pub fn attach(program: &[u8], pack: &[u8]) -> std::result::Result<Vec<u8>, String> {
     if pack.get(..8) != Some(&PACK_MAGIC[..]) {
         return Err("not a pack of this format".into());
@@ -157,6 +173,9 @@ pub fn attach(program: &[u8], pack: &[u8]) -> std::result::Result<Vec<u8>, Strin
         }
         Some(_) => {}
     }
+    // (the blocks the pack takes from the program: another program than the one it was made for has them elsewhere)
+    let held = members(pack).and_then(|all| Shared::read(&all, program)).and_then(|s| s.check());
+    held.map_err(|e| format!("the pack was made for another program: {e}"))?;
     let mut out = Vec::with_capacity(program.len() + pack.len() + TRAILER_LEN);
     out.extend_from_slice(program);
     out.extend_from_slice(pack);
@@ -226,15 +245,15 @@ pub fn find_pack(file: &[u8]) -> Option<&[u8]> {
     None
 }
 
-/// One member of `pack` written into `folder`, its SHA-256 and every file's checked: its files (paths in the tree, as
-/// [`unpack_into`] writes them).
-pub fn unpack_member(pack: &[u8], name: &str, folder: &Path) -> Result<u64> {
+/// One member of `pack`, which `program` carries, written into `folder`, its SHA-256 and every file's checked: its files
+/// (paths in the tree, as [`unpack_into`] writes them).
+pub fn unpack_member(pack: &[u8], program: &[u8], name: &str, folder: &Path) -> Result<u64> {
     let all = members(pack)?;
     let m = all.iter().find(|m| m.name == name).ok_or_else(|| bad(format!("no member {name}")))?;
     if hex(&Sha256::digest(m.bytes)) != m.sha {
         return Err(bad(format!("{name} is damaged")));
     }
-    write_files(m, folder)
+    write_files(m, &Shared::read(&all, program)?, folder)
 }
 
 fn at_u16(b: &[u8], at: usize) -> Option<usize> {
@@ -319,7 +338,7 @@ pub fn image_end(file: &[u8]) -> Option<usize> {
 /// The pack the program carries, unpacked into `cache` ([`unpack`]); its folder is the tree the program carries from
 /// then on ([`carried_rust`]).
 pub fn unpack_embedded(cache: &Path) -> Result<Unpacked> {
-    let u = unpack(embedded(), cache)?;
+    let u = unpack_from(embedded(), CARRIED.get().map_or(&[], |c| c.program), cache)?;
     let _ = CARRIED_TREE.set(u.dir.clone());
     Ok(u)
 }
@@ -452,7 +471,7 @@ fn members(pack: &[u8]) -> Result<Vec<Member<'_>>> {
         at += 48;
         let bytes = pack.get(off..off.checked_add(n).ok_or_else(short)?).ok_or_else(short)?;
         let ok = name.strip_prefix("tree/").or_else(|| name.strip_prefix("tools/")).is_some_and(path_ok);
-        if !ok {
+        if !ok && name != shared::TABLE {
             return Err(bad(format!("a member named {name:?}")));
         }
         out.push(Member { name, bytes, sha: want });
@@ -461,8 +480,14 @@ fn members(pack: &[u8]) -> Result<Vec<Member<'_>>> {
 }
 
 /// `members` unpacked together into `dir` with `links` (a folder's files linked at a path in it), unless it is there
-/// already, complete with `key`; whether it was unpacked now, and its files.
-fn place(members: &[&Member<'_>], key: &str, dir: &Path, links: &[(PathBuf, PathBuf)]) -> Result<(bool, u64)> {
+/// already, complete with `key`, the blocks they name taken from `shared`; whether it was unpacked now, and its files.
+fn place(
+    members: &[&Member<'_>],
+    shared: &Shared<'_>,
+    key: &str,
+    dir: &Path,
+    links: &[(PathBuf, PathBuf)],
+) -> Result<(bool, u64)> {
     let complete = |d: &Path| {
         let note = std::fs::read_to_string(d.join(COMPLETE)).unwrap_or_default();
         let mut w = note.split_whitespace();
@@ -483,7 +508,7 @@ fn place(members: &[&Member<'_>], key: &str, dir: &Path, links: &[(PathBuf, Path
     let _ = fsx::remove_tree(&part);
     let mut files = 0;
     for m in members {
-        match write_files(m, &part) {
+        match write_files(m, shared, &part) {
             Ok(n) => files += n,
             Err(e) => {
                 let _ = fsx::remove_tree(&part);
@@ -544,7 +569,7 @@ pub fn carried_release(pack: &[u8]) -> Option<(String, String)> {
     if hex(&Sha256::digest(files.bytes)) != files.sha {
         return None;
     }
-    let mut z = ruzstd::decoding::StreamingDecoder::new(files.bytes).ok()?;
+    let mut z = frame(files.bytes).ok()?;
     if read_exact(&mut z, MAGIC.len()).ok()? != MAGIC {
         return None;
     }
@@ -577,6 +602,11 @@ pub fn carried_version() -> Option<String> {
 /// builders at once each unpack into a folder of their own and the first rename wins; a stopped one leaves a folder
 /// with no [`COMPLETE`] note, never taken for a finished one.
 pub fn unpack(pack: &[u8], cache: &Path) -> Result<Unpacked> {
+    unpack_from(pack, &[], cache)
+}
+
+/// [`unpack`] of a pack that takes blocks from `program`, which carries it ([`shared`]).
+fn unpack_from(pack: &[u8], program: &[u8], cache: &Path) -> Result<Unpacked> {
     let all = members(pack)?;
     let tree: Vec<&Member<'_>> = all.iter().filter(|m| m.name.starts_with("tree/")).collect();
     if tree.is_empty() {
@@ -596,6 +626,7 @@ pub fn unpack(pack: &[u8], cache: &Path) -> Result<Unpacked> {
         .collect();
     // (each tool once in the cache: the tree links its files)
     let complete_tree = unpacked_as(&dir, &hash);
+    let mut held = Shared::default();
     if !complete_tree {
         // (the carried pack hashed whole, once: a download cut short or damaged is said as such)
         if !pack.is_empty() && std::ptr::eq(pack.as_ptr(), embedded().as_ptr()) {
@@ -609,16 +640,17 @@ pub fn unpack(pack: &[u8], cache: &Path) -> Result<Unpacked> {
                  is using it. Build again once that build has ended.",
             ));
         }
+        held = Shared::read(&all, program)?;
         for m in &tool_members {
             let name = &m.name["tools/".len()..];
             let at = tool_cache(cache, m);
-            fresh += usize::from(place(&[*m], &m.sha, &at, &[])?.0);
+            fresh += usize::from(place(&[*m], &held, &m.sha, &at, &[])?.0);
             cached.insert(name.to_string(), at);
         }
     }
     let links: Vec<(PathBuf, PathBuf)> =
         cached.iter().map(|(name, at)| (at.clone(), PathBuf::from("tools").join(name))).collect();
-    let (fresh_tree, files) = place(&tree, &hash, &dir, &links)?;
+    let (fresh_tree, files) = place(&tree, &held, &hash, &dir, &links)?;
     fresh += usize::from(fresh_tree);
     *TOOLS.lock().unwrap_or_else(|p| p.into_inner()) = tools.clone();
     // (this release's folders marked used: the cache's budget keeps them by it, crate::storage)
@@ -661,7 +693,7 @@ pub fn damaged(pack: &[u8], dir: &Path) -> Result<Vec<Damaged>> {
         Ok(out)
     };
     let found: Vec<Result<Vec<Damaged>>> = std::thread::scope(|s| {
-        let running: Vec<_> = all.iter().map(|m| s.spawn(|| of(m))).collect();
+        let running: Vec<_> = all.iter().filter(|m| m.name != shared::TABLE).map(|m| s.spawn(|| of(m))).collect();
         // (a panic there ends the process, as any of the builder's: join returns its result)
         running.into_iter().map(|t| t.join().expect("the check returns or the process ends")).collect()
     });
@@ -721,10 +753,8 @@ fn recorded(m: &Member<'_>) -> Result<Vec<Recorded>> {
     if hex(&Sha256::digest(m.bytes)) != m.sha {
         return Err(rel_err("damaged".into()));
     }
-    let mut z = ruzstd::decoding::StreamingDecoder::new(m.bytes).map_err(|e| rel_err(e.to_string()))?;
-    if read_exact(&mut z, MAGIC.len())? != MAGIC {
-        return Err(rel_err("not a member of this format".into()));
-    }
+    let mut z = frame(m.bytes).map_err(rel_err)?;
+    let pieces = names_blocks(&mut z)?.ok_or_else(|| rel_err("not a member of this format".into()))?;
     let mut out = Vec::new();
     loop {
         let len = u16::from_le_bytes(read_exact(&mut z, 2)?.try_into().unwrap_or_default()) as usize;
@@ -736,10 +766,19 @@ fn recorded(m: &Member<'_>) -> Result<Vec<Recorded>> {
         let mode = read_exact(&mut z, 1)?[0];
         let size = le_u64(&read_exact(&mut z, 8)?);
         let sha = hex(&read_exact(&mut z, 32)?);
-        let passed = std::io::copy(&mut z.by_ref().take(size), &mut std::io::sink())
-            .map_err(|e| rel_err(format!("{path}: {e}")))?;
-        if passed != size {
-            return Err(rel_err(format!("{path}: the member ends early")));
+        let (mode, pieces) = file_mode(mode, pieces);
+        let mut left = size;
+        while left > 0 {
+            let own = if pieces { shared::own_length(&mut z, left)? } else { left };
+            let passed = std::io::copy(&mut z.by_ref().take(own), &mut std::io::sink())
+                .map_err(|e| rel_err(format!("{path}: {e}")))?;
+            if passed != own {
+                return Err(rel_err(format!("{path}: the member ends early")));
+            }
+            left -= own;
+            if left > 0 {
+                left -= shared::block_named(&mut z, left)?.0;
+            }
         }
         out.push(Recorded { path, mode, size, sha });
     }
@@ -769,13 +808,23 @@ pub fn link_dir(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// A member's files written under `dir`, each checked; how many.
-fn write_files(m: &Member<'_>, dir: &Path) -> Result<u64> {
+/// A member's first bytes read from `z`: whether its files may name blocks ([`shared::MAGIC`]); `None` for neither
+/// format's.
+fn names_blocks(z: &mut impl Read) -> Result<Option<bool>> {
+    let magic = read_exact(z, MAGIC.len())?;
+    Ok(if magic == MAGIC { Some(false) } else { (magic == shared::MAGIC).then_some(true) })
+}
+
+/// A file's [`Entry::mode`] and whether its bytes are pieces, from its mode in a member that `names_blocks` or not.
+fn file_mode(mode: u8, names_blocks: bool) -> (u8, bool) {
+    if names_blocks && mode & shared::SHARED != 0 { (mode & !shared::SHARED, true) } else { (mode, false) }
+}
+
+/// A member's files written under `dir`, each checked, the blocks they name taken from `held`; how many.
+fn write_files(m: &Member<'_>, held: &Shared<'_>, dir: &Path) -> Result<u64> {
     let rel_err = |e: String| bad(format!("{}: {e}", m.name));
-    let mut z = ruzstd::decoding::StreamingDecoder::new(m.bytes).map_err(|e| rel_err(e.to_string()))?;
-    if read_exact(&mut z, MAGIC.len())? != MAGIC {
-        return Err(rel_err("not a member of this format".into()));
-    }
+    let mut z = frame(m.bytes).map_err(rel_err)?;
+    let sharing = names_blocks(&mut z)?.ok_or_else(|| rel_err("not a member of this format".into()))?;
     let mut n = 0u64;
     let mut buf = vec![0u8; 1 << 20];
     loop {
@@ -792,7 +841,7 @@ fn write_files(m: &Member<'_>, dir: &Path) -> Result<u64> {
         if !path_ok(&rel) {
             return Err(rel_err(format!("a path outside its folder: {rel:?}")));
         }
-        let mode = read_exact(&mut z, 1)?[0];
+        let (mode, pieces) = file_mode(read_exact(&mut z, 1)?[0], sharing);
         let size = le_u64(&read_exact(&mut z, 8)?);
         let want = hex(&read_exact(&mut z, 32)?);
         let path = dir.join(&rel);
@@ -828,11 +877,21 @@ fn write_files(m: &Member<'_>, dir: &Path) -> Result<u64> {
         let mut h = Sha256::new();
         let mut left = size;
         while left > 0 {
-            let take = left.min(buf.len() as u64) as usize;
-            z.read_exact(&mut buf[..take]).map_err(|e| rel_err(format!("{rel}: {e}")))?;
-            h.update(&buf[..take]);
-            out.write_all(&buf[..take]).at(&path)?;
-            left -= take as u64;
+            let mut own = if pieces { shared::own_length(&mut z, left)? } else { left };
+            left -= own;
+            while own > 0 {
+                let take = own.min(buf.len() as u64) as usize;
+                z.read_exact(&mut buf[..take]).map_err(|e| rel_err(format!("{rel}: {e}")))?;
+                h.update(&buf[..take]);
+                out.write_all(&buf[..take]).at(&path)?;
+                own -= take as u64;
+            }
+            if left > 0 {
+                let block = shared::block_bytes(held, &shared::block_named(&mut z, left)?)?;
+                h.update(block);
+                out.write_all(block).at(&path)?;
+                left -= block.len() as u64;
+            }
         }
         if hex(&h.finalize()) != want {
             return Err(rel_err(format!("{rel} is not the file it should be")));
@@ -903,10 +962,26 @@ pub const RSYNCABLE_MEMBERS: [&str; 2] = ["tree/longshot-rs", "tree/prebuilt_run
 /// 1.5, 1 MB before). It needs a zstd built with threads, as the distributions' are.
 pub const RSYNCABLE_ZSTD: [&str; 2] = ["--rsyncable", "-B256KB"];
 
+/// The arguments for a build tool's member (`tools/<name>`), in place of [`MEMBER_ZSTD`]: the smallest zstd makes, with
+/// a window ([`MAX_WINDOW`]) that reaches from one program of a tool to the next, which share much of their code (llvm's
+/// clang and lld are 117 MB apart: 13 of the member's 57 MB). It takes twice the time, once: a tool changes with
+/// `tools.lock` alone, and a member that did not change is not compressed again.
+pub const TOOL_ZSTD: [&str; 7] = ["--ultra", "-22", "--long=27", "-T1", "-q", "-c", "--check"];
+/// The largest window the reader takes: [`TOOL_ZSTD`]'s, 128 MB, which it holds in memory while it unpacks.
+const MAX_WINDOW: u64 = 1 << 27;
+
 /// The zstd program's arguments for the member `name`.
 pub fn member_args(name: &str) -> Vec<&'static str> {
+    if name.starts_with("tools/") {
+        return TOOL_ZSTD.to_vec();
+    }
     let extra: &[&str] = if RSYNCABLE_MEMBERS.contains(&name) { &RSYNCABLE_ZSTD } else { &[] };
     MEMBER_ZSTD.iter().chain(extra).copied().collect()
+}
+
+/// The reader of a member's zstd frame.
+fn frame(bytes: &[u8]) -> std::result::Result<impl Read + '_, String> {
+    ruzstd::decoding::StreamingDecoder::new_with_max_window_size(bytes, MAX_WINDOW).map_err(|e| e.to_string())
 }
 
 /// A member's file: its bytes from a file or given.
@@ -1137,26 +1212,40 @@ pub fn group(rel: &str) -> String {
     }
 }
 
+impl Body {
+    /// Its bytes.
+    fn read(&self) -> std::result::Result<std::borrow::Cow<'_, [u8]>, String> {
+        match self {
+            Body::Bytes(b) => Ok(b.into()),
+            Body::File(p) => std::fs::read(p).map(Into::into).map_err(|err| format!("{}: {err}", p.display())),
+        }
+    }
+}
+
 /// A member's bytes before compression: [`MAGIC`], its files, the end (the format above).
 pub fn member_bytes(entries: &[Entry]) -> std::result::Result<Vec<u8>, String> {
+    member_bytes_sharing("", entries, &Blocks::default())
+}
+
+/// [`member_bytes`] of the member `name`, its files' bytes that are in `blocks` named, not held ([`shared`]): the same
+/// bytes as [`member_bytes`] when it has none.
+fn member_bytes_sharing(name: &str, entries: &[Entry], blocks: &Blocks<'_>) -> std::result::Result<Vec<u8>, String> {
+    let member = name;
     let mut out = MAGIC.to_vec();
     for e in entries {
-        let read;
-        let data: &[u8] = match &e.body {
-            Body::Bytes(b) => b,
-            Body::File(p) => {
-                read = std::fs::read(p).map_err(|err| format!("{}: {err}", p.display()))?;
-                &read
-            }
-        };
+        let data = e.body.read()?;
+        let pieces = if e.mode == 2 { None } else { blocks.encode(member, &data) };
+        if pieces.is_some() {
+            out[..MAGIC.len()].copy_from_slice(shared::MAGIC);
+        }
         let name = e.path.as_bytes();
         let len = u16::try_from(name.len()).map_err(|_| format!("{}: a path too long", e.path))?;
         out.extend(len.to_le_bytes());
         out.extend(name);
-        out.push(e.mode);
+        out.push(e.mode | if pieces.is_some() { shared::SHARED } else { 0 });
         out.extend((data.len() as u64).to_le_bytes());
-        out.extend(Sha256::digest(data));
-        out.extend(data);
+        out.extend(Sha256::digest(&data));
+        out.extend(pieces.as_deref().unwrap_or(&data));
     }
     out.extend(0u16.to_le_bytes());
     out.extend((entries.len() as u64).to_le_bytes());
@@ -1313,6 +1402,9 @@ pub struct Packing<'a> {
     pub reuse: &'a [(String, Vec<u8>)],
     /// How many members are made at once (each by one zstd of one thread); at least 1.
     pub jobs: usize,
+    /// The program the pack is for, as it is attached to ([`attach`]): the files it holds are taken from it ([`shared`]).
+    /// None: every file is in the pack.
+    pub program: Option<&'a [u8]>,
 }
 
 /// What [`write`] made.
@@ -1332,6 +1424,8 @@ pub struct Written {
     pub reused: usize,
     /// Their bytes before compression.
     pub reused_raw: u64,
+    /// The files taken from the program ([`Packing::program`]), and their bytes.
+    pub shared: (usize, u64),
 }
 
 /// The members of a pack, each checked by its table's SHA-256 (one that fails is left out): what [`Packing::reuse`]
@@ -1347,11 +1441,11 @@ pub fn reusable(pack: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
 /// `old`'s bytes when they are `raw` compressed as `key` says: its key frame's key `key`, and its frame decompressed
 /// `raw`, compared whole (so a key that lied is never taken).
 fn reuse_of(old: &[u8], raw: &[u8], key: &[u8; 32]) -> Option<Vec<u8>> {
-    let (frame, k) = split_key(old)?;
+    let (compressed, k) = split_key(old)?;
     if &k != key {
         return None;
     }
-    let mut z = ruzstd::decoding::StreamingDecoder::new(frame).ok()?;
+    let mut z = frame(compressed).ok()?;
     let mut back = Vec::with_capacity(raw.len());
     z.read_to_end(&mut back).ok()?;
     (back == raw).then(|| old.to_vec())
@@ -1367,7 +1461,7 @@ pub fn write(
     zstd: Compressor<'_>,
 ) -> std::result::Result<Written, String> {
     let jobs = std::thread::available_parallelism().map_or(1, usize::from);
-    write_with(out, tree, tools, &Packing { zstd, settings: None, reuse: &[], jobs })
+    write_with(out, tree, tools, &Packing { zstd, settings: None, reuse: &[], jobs, program: None })
 }
 
 /// [`write`] as `p` says: the members made by a pool of `p.jobs` threads (each its raw bytes, then the member of
@@ -1391,9 +1485,13 @@ pub fn write_with(
         todo.push((format!("tools/{name}"), tool_entries(folder)?));
     }
     let files = todo.iter().map(|(_, e)| e.len()).sum::<usize>();
+    let blocks = p.program.map_or_else(|| Ok(Blocks::default()), |program| Blocks::find(program, tree))?;
+    if !blocks.is_empty() {
+        todo.push((shared::TABLE.into(), vec![blocks.table()]));
+    }
     let old: BTreeMap<&str, &[u8]> = p.reuse.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
     let make = |(name, entries): &(String, Vec<Entry>)| -> Made {
-        let raw = member_bytes(entries)?;
+        let raw = member_bytes_sharing(name, entries, &blocks)?;
         let Some(version) = &p.settings else {
             return Ok(((p.zstd)(name, &raw)?, raw.len() as u64, false));
         };
@@ -1451,23 +1549,26 @@ pub fn write_with(
         sha256: hex(&Sha256::digest(&data)),
         reused,
         reused_raw,
+        shared: blocks.count(),
     })
 }
 
 /// A pack's tree written into `folder` and each tool into `folder/tools/<name>`, every member's and file's SHA-256
 /// checked (as a release's program unpacks it, into a plain folder: a release's check of what it carries); the tree's
-/// files.
-pub fn unpack_into(pack: &[u8], folder: &Path) -> Result<u64> {
+/// files. `program`: what carries it, for the blocks it takes from there ([`shared`]); empty for a pack that takes none.
+pub fn unpack_into(pack: &[u8], program: &[u8], folder: &Path) -> Result<u64> {
     let mut n = 0;
-    for m in members(pack)? {
+    let all = members(pack)?;
+    let held = Shared::read(&all, program)?;
+    for m in all.iter().filter(|m| m.name != shared::TABLE) {
         if hex(&Sha256::digest(m.bytes)) != m.sha {
             return Err(bad(format!("{} is damaged", m.name)));
         }
         match m.name.strip_prefix("tools/") {
             Some(tool) => {
-                write_files(&m, &folder.join("tools").join(tool))?;
+                write_files(m, &held, &folder.join("tools").join(tool))?;
             }
-            None => n += write_files(&m, folder)?,
+            None => n += write_files(m, &held, folder)?,
         }
     }
     Ok(n)
@@ -1931,7 +2032,7 @@ mod tests {
         assert_eq!(std::fs::read(&out).unwrap(), first);
         assert_eq!(carried_release(&first).unwrap().0, "nightly-7");
         let into = d.join("carried");
-        assert_eq!(unpack_into(&first, &into).unwrap(), tree.len() as u64);
+        assert_eq!(unpack_into(&first, &[], &into).unwrap(), tree.len() as u64);
         assert_eq!(std::fs::read(into.join("host/a.c")).unwrap(), b"host/a.c");
         assert_eq!(std::fs::read(into.join("third_party_objects/linux/a.o")).unwrap(), b"obj");
         assert_eq!(std::fs::read(into.join("third_party/added/lib.so")).unwrap(), b"lib");
@@ -1939,7 +2040,7 @@ mod tests {
         let clang = into.join("tools/clang");
         assert_eq!(std::fs::metadata(clang.join("clang")).unwrap().permissions().mode() & 0o777, 0o755);
         assert_eq!(std::fs::read_link(clang.join("lib")).unwrap(), Path::new("usr/lib"));
-        assert!(unpack_into(&first, &into).is_err(), "nothing written over what is there");
+        assert!(unpack_into(&first, &[], &into).is_err(), "nothing written over what is there");
         // (and the cache's unpack, a player's, reads the same pack)
         let _one = serial();
         let u = unpack(&first, &d.join("cache")).unwrap();
@@ -1971,7 +2072,7 @@ mod tests {
             fast_zstd(name, raw)
         };
         let out = d.join("sources.pack");
-        let p = Packing { zstd: &zstd, settings: Some(settings.into()), reuse, jobs };
+        let p = Packing { zstd: &zstd, settings: Some(settings.into()), reuse, jobs, program: None };
         let w = write_with(&out, tree, &[], &p).unwrap();
         (std::fs::read(&out).unwrap(), w, calls.into_inner())
     }
@@ -1998,7 +2099,7 @@ mod tests {
         assert_eq!(again, fresh, "the same bytes as compressing them again");
         assert_eq!((calls, w2.reused, w2.reused_raw), (0, 5, w.raw));
         let into = d.join("carried");
-        assert_eq!(unpack_into(&again, &into).unwrap(), 5, "and the reader reads it, key frames and all");
+        assert_eq!(unpack_into(&again, &[], &into).unwrap(), 5, "and the reader reads it, key frames and all");
         assert_eq!(std::fs::read(into.join("gpu/vk/a.cpp")).unwrap(), b"gpu");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -2058,9 +2159,37 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_s_programs_share_what_is_far_apart_and_the_reader_takes_it() {
+        if crate::tools::pack::zstd().is_err() {
+            eprintln!("no zstd program: skipped");
+            return;
+        }
+        let d = scratch("tool-window");
+        // (a program the other holds whole, further away than any level's own window without --long reaches: 64 MB)
+        let mut x = 1u32;
+        let noise = std::iter::repeat_with(|| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        });
+        let code: Vec<u8> = noise.take(300_000).collect();
+        let first = [&code[..], &vec![0; 70 << 20]].concat();
+        let files = entries(&[("bin/clang", &first), ("bin/lld", &code)]);
+        let made = compress("tools/llvm", &member_bytes(&files).unwrap()).unwrap();
+        assert!(made.len() < 400_000, "the second program is the first's bytes: {}", made.len());
+        assert_eq!(
+            unpack_into(&pack(&[("tools/llvm", made), ("tree/x", member(&[("a", b"a")]))]), &[], &d).unwrap(),
+            1
+        );
+        assert!(std::fs::read(d.join("tools/llvm/bin/lld")).unwrap() == code);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn the_game_rust_member_alone_is_rsyncable_and_its_key_says_so() {
         assert_eq!(member_args("tree/host"), MEMBER_ZSTD, "no other member's bytes or key change");
-        assert_eq!(member_settings("zstd 1", "tools/llvm"), "zstd 1; -19 -T1 -q -c --check");
+        assert_eq!(member_settings("zstd 1", "tools/llvm"), "zstd 1; --ultra -22 --long=27 -T1 -q -c --check");
         let own = member_settings("zstd 1", RSYNCABLE_MEMBERS[0]);
         assert_eq!(own, "zstd 1; -19 -T1 -q -c --check --rsyncable -B256KB");
         assert_ne!(member_key(b"raw", &own), member_key(b"raw", &member_settings("zstd 1", "tree/host")));
@@ -2090,14 +2219,20 @@ mod tests {
         assert_eq!(group("prebuilt_runtime/linux-x64/longshot-game"), RSYNCABLE_MEMBERS[1]);
         let pack = |name: &str| {
             let out = d.join(name);
-            let p = Packing { zstd: &compress, settings: Some(release_settings().unwrap()), reuse: &[], jobs: 1 };
+            let p = Packing {
+                zstd: &compress,
+                settings: Some(release_settings().unwrap()),
+                reuse: &[],
+                jobs: 1,
+                program: None,
+            };
             write_with(&out, &tree, &[], &p).unwrap();
             std::fs::read(&out).unwrap()
         };
         let first = pack("a.pack");
         assert_eq!(pack("b.pack"), first);
         // (the product's reader, ruzstd, key frame and all)
-        assert_eq!(unpack_into(&first, &d.join("out")).unwrap(), 1);
+        assert_eq!(unpack_into(&first, &[], &d.join("out")).unwrap(), 1);
         assert!(std::fs::read(d.join("out").join(&tree[0].path)).unwrap() == library, "the library's bytes");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -2108,12 +2243,12 @@ mod tests {
         // (tests/test_unpack_links.py's, which checked the Python unpacker this replaces)
         let d = scratch("plain-links");
         let hostile = member_modes(&[("a/b", 2, b".."), ("a/b/c", 2, b".."), ("a/b/c/escaped", 0, b"x")]);
-        assert!(unpack_into(&pack(&[("tree/x", hostile)]), &d.join("h")).is_err());
+        assert!(unpack_into(&pack(&[("tree/x", hostile)]), &[], &d.join("h")).is_err());
         assert!(!d.join("escaped").exists() && !d.parent().unwrap().join("escaped").exists());
         let over = member_modes(&[("a/l", 2, b"x"), ("a/l", 0, b"y")]);
-        assert!(unpack_into(&pack(&[("tree/x", over)]), &d.join("o")).is_err());
+        assert!(unpack_into(&pack(&[("tree/x", over)]), &[], &d.join("o")).is_err());
         let fine = member_modes(&[("usr/lib/a.so", 0, b"a"), ("lib", 2, b"usr/lib")]);
-        assert_eq!(unpack_into(&pack(&[("tree/x", fine)]), &d.join("f")).unwrap(), 2);
+        assert_eq!(unpack_into(&pack(&[("tree/x", fine)]), &[], &d.join("f")).unwrap(), 2);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -2213,10 +2348,10 @@ mod tests {
         assert_eq!(find_pack(&old), Some(&p[..]));
         assert_eq!(find_pack(&tiny_elf(200)), None);
         let d = scratch("one-member");
-        assert_eq!(unpack_member(&p, "tree/third_party_objects", &d).unwrap(), 1);
+        assert_eq!(unpack_member(&p, &[], "tree/third_party_objects", &d).unwrap(), 1);
         assert_eq!(std::fs::read(d.join("third_party_objects/set.json")).unwrap(), b"{}");
         assert!(!d.join("VERSION").exists(), "that member alone");
-        assert!(unpack_member(&p, "tree/nothing", &d).is_err());
+        assert!(unpack_member(&p, &[], "tree/nothing", &d).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -668,10 +668,10 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
         Some((dir, m)) => {
             r.log(format!("the prebuilt runtime: {} for {} ({}), from {}", m.version, m.platform, m.cpu, dir.display()))
         }
-        None if o.prebuilt_runtime.is_some() => {
-            r.log("no prebuilt runtime in this builder: the runtime is compiled on this PC")
-        }
-        None => {}
+        None => r.log("no prebuilt runtime in this tree: the host and the renderer are compiled on this PC"),
+    }
+    if prebuilt.is_some() && windows == cfg!(windows) {
+        build_compile::toolchain::runtime_needs_v3(build_compile::toolchain::this_cpu_level())?;
     }
     compile_opts.runtime = prebuilt.as_ref().map(|(dir, _)| dir.clone());
     if windows {
@@ -1397,12 +1397,18 @@ fn compile_with(
             c.carried_rust = Some(Carried { target, library: library.to_path_buf() });
         }
     }
-    // (a release's check: the runtime the program carries, whole and its own)
-    if c.mode == build_compile::Mode::DryRun {
-        r.log(match crate::prebuilt_runtime::chosen(&p.root, c.settings.windows, Some("1"))? {
-            Some((_, m)) => format!("dry run: the prebuilt runtime: carried, {}", m.version),
-            None => "dry run: the prebuilt runtime: not carried".into(),
-        });
+    // (over the runtime a build of this tree is made over)
+    if matches!(c.mode, build_compile::Mode::Game | build_compile::Mode::DryRun) {
+        let named = crate::prebuilt_runtime::switch(env);
+        let runtime = crate::prebuilt_runtime::chosen(&p.root, c.settings.windows, named.as_deref())?;
+        // (a release's check: the runtime the program carries, whole and its own)
+        if c.mode == build_compile::Mode::DryRun {
+            r.log(match &runtime {
+                Some((_, m)) => format!("dry run: the prebuilt runtime: carried, {}", m.version),
+                None => "dry run: the prebuilt runtime: not carried".into(),
+            });
+        }
+        c.runtime = runtime.map(|(dir, _)| dir);
     }
     // (the units' texts the lift did not write, made again as the compile needs them; only where it compiles the
     // lifted units, so that the lift's switches are not read, nor refused, for the renderer alone or a dry run)

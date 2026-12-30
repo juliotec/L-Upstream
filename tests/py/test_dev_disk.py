@@ -219,4 +219,5 @@ class Disk(unittest.TestCase):
         self.assertEqual(disk.keys_of(self.me), {os.path.basename(packs.builder_target(self.me)),
                                                  os.path.basename(cargoenv.target_dir(self.me)),
                                                  os.path.basename(common.work_dir(self.me, windows=False)),
-                                                 os.path.basename(common.work_dir(self.me, windows=True))})
+                                                 os.path.basename(common.work_dir(self.me, windows=True))} | {
+            os.path.basename(common.work_dir(self.me)) + kind for kind in ("-re", "-split", "-runtime")})

@@ -116,7 +116,7 @@ fn take(
     let pack = build_driver::sources::find_pack(&bytes).ok_or("its program carries no pack this reads")?;
     let into = l.out.join("objects");
     let _ = build_base::fsx::remove_tree(&into);
-    let n = build_driver::sources::unpack_member(pack, MEMBER, &into).map_err(|e| e.to_string())?;
+    let n = build_driver::sources::unpack_member(pack, &bytes, MEMBER, &into).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&file);
     let dir = into.join("third_party_objects");
     if !dir.join("set.json").is_file() {

@@ -23,6 +23,8 @@ game-files.workspace = true
 image.workspace = true
 launcher-profile.workspace = true
 lift.workspace = true
+# (sources/shared.rs: the pack\'s files found in the program)
+memchr = "2.8.2"
 # (mod: the Mod API's tools and its channel ops, modhook.rs; the store of source mods in the storage budget)
 mod-store.workspace = true
 modtool.workspace = true
@@ -40,7 +42,8 @@ serde_json.workspace = true
 sha2.workspace = true
 # (`runtimes import`: a vendor's repository ZIP read as it is, on every system: build-tools' version and features)
 zip = { version = "9.1", default-features = false, features = ["deflate-flate2"] }
-ruzstd.workspace = true
+# (build-tools' own: the workspace's takes no window over 100 MB, which a pack's tools need, sources.rs MAX_WINDOW)
+ruzstd = "=0.9.1"
 # (the script system mods' shipped files: the rule the game's table of them is hashed by)
 schema.workspace = true
 memmap2.workspace = true

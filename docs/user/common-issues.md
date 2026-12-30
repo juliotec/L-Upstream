@@ -50,7 +50,7 @@ A false alarm on unsigned programs: Longshot isn't code-signed yet.
 
 ### The build is very slow, or runs out of space
 
-1. **Expect about 10 minutes on a fast PC for the first build, longer on a slower one.** Most of the time is
+1. **Expect about 4 minutes on a fast PC for the first build, longer on a slower one.** Most of the time is
    compiling, which uses every CPU thread but one, so a PC with fewer cores takes longer. An update that changes little
    takes seconds. A hard drive works, but builds are much slower than on an SSD.
 2. **Free 10 GB** before the first build ([requirements](requirements.md)). The builder keeps its work (about 2 GB:

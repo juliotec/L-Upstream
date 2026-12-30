@@ -207,7 +207,7 @@ For developers, to run and time a stage alone. Each takes `--output json`.
 | `... compile --only renderer\|game` | The renderer alone (no lift needed: `dev.py vk`), or the game without the renderer |
 | `... compile --dry-run` | What it would compile, and which files it reads are missing; nothing compiled |
 | `... compile --third-party-objects <dir>` | The release's prebuilt third-party set, written to `<dir>`; no game needed |
-| `... compile --runtime <dir>` | [The runtime with no game in it](builder.md#the-runtime), for any `game.so` or `game.dll` of the same module ABI, written to `<dir>` with its manifest; no game needed, and a lift in `--work` left as it is. At `x86-64-v3` unless `RX_MARCH` says another level |
+| `... compile --runtime <dir>` | [The runtime with no game in it](builder.md#the-game-and-its-runtime-apart), for any `game.so` or `game.dll` of the same module ABI, written to `<dir>` with its manifest; no game needed, and a lift in `--work` left as it is. At `x86-64-v3` unless `RX_MARCH` says another level |
 
 `dev` also holds the lifter's parts alone (`lift`, `discover`, `sites`,
 `profile`, `site-hooks`, `words`, `decode`; [the builder](builder.md#the-whole-lift)) and `tools` (`tools.lock`). A
@@ -896,10 +896,12 @@ Everything is cached by exactly what makes it ([the builder](builder.md#the-lift
   `host/version.c` and `gpu/vk/vk_version.cpp` carry the version line, so they compile again when the version or the
   sources' fingerprint changes.
 - **A link** is skipped when nothing it reads changed.
-- **The game's Rust** (`liblongshot_rs.a`, `longshot-rs/` over `game/crates/`) is never compiled in a player's build: a
-  release's `longshot-builder` carries the library for its own platform, built from the tree it carries, and links a
-  build of that tree with it (`builder/crates/build-compile/src/rust.rs`). A build of any other tree (a checkout, or
-  `--root`), or for another platform, takes it from the object store by its inputs' key, or builds it there once with
+- **The host, the game's Rust and the renderer** are not compiled at all in a build with a release's builder, which carries them made
+  ([the game and its runtime, apart](builder.md#the-game-and-its-runtime-apart)). The rest of this list is what a build
+  that compiles them does.
+- **The game's Rust** (`liblongshot_rs.a`, `longshot-rs/` over `game/crates/`): a builder that `from-source` made carries
+  the library for its own platform and links a build of its own tree with it (`builder/crates/build-compile/src/rust.rs`).
+  A build of any other tree (a checkout, or `--root`), or for another platform, takes it from the object store by its inputs' key, or builds it there once with
   cargo ([the game's Rust in the store](#the-games-rust-in-the-store)): mise.toml's Rust, or `LONGSHOT_CARGO`'s. A
   tree without `builder/` (a release's, named with `--root`) can't be built by cargo, and stops with `rust_missing`.
 
@@ -1059,12 +1061,12 @@ winning over its variable. Every other variable here is a developer's or a test'
 | `LONGSHOT_HOT_SPLIT=0` | The hot units' blocks the guest profile never saw run stay where LLVM puts them, as before the splitting. On by default (unset, `1` or any word but an off one), they move out of the hot code: the lift weights each branch of the hot units that ran but was never taken 0 (1 when it goes to a block that ran through another edge; else such a branch has no weights); the compile builds the hot units with LLVM's hot-cold splitting for those regions alone ([builder](builder.md#the-guest-profile)). `LONGSHOT_HOT_SPLIT_SKIP=<entries>` (hex, comma-separated) leaves functions out, as the functions the edits change always are: they get no new zero weights (their other weights are kept from a probability that would make a block that ran cold, as every function's in a hot unit). The compile's flags are a whole hot unit's, so LLVM can still move out such a function's region at a call of a cold helper (a float's slow path). Both are in the lift's key; a `longshot-builder dev compile` on its own refuses a lift made with the switch otherwise. At `0`, the IR, the compile's flags and every key are as without the splitting |
 | `RX_HOT_LTO=0` | The guest profile's hot units compiled each to an object, as the others. Default (unset, or any word but an off one; x86-64 Linux and llvm-mingw): ThinLTO bitcode, optimised together at the link of the executable (or of `game.so`), which is given their CPU, its features (what the PC has switched off stays off), level and LLVM options; a function of another unit is inlined there up to 40 instructions. The link keeps what it made in the work folder's `lto/`, which LLVM prunes, so a link again compiles only what changed; a failed link of the game empties it, as lld takes a damaged entry as it is |
 | `RX_A64_RT_O2=0` | The lift's runtime (`gen/rt`) at the lifted units' level instead of `-O2` |
-| `LONGSHOT_PREBUILT_RUNTIME=1\|<dir>` | The host, the game's Rust and the renderer taken ready-made: the ones the program carries (`1`), or `compile --runtime`'s in a folder (Linux, and Windows with llvm-mingw). Only the game's code is compiled, and the DLSS plugin with DLSS; `RX_GAME_MODULE` and the switches that change the host or the renderer are not read. Off by default; changing it builds the game again at the next play ([a build over a prebuilt runtime](builder.md#the-runtime)) |
-| `RX_GAME_MODULE=1\|runtime-libc` | (Linux, and Windows with llvm-mingw; development) The lifted game linked apart as `game.so` (`game.dll`) beside the executable, the guest libc's hooks inside it (`1`) or left in the runtime (`runtime-libc`): [the game module's link](builder.md#the-runtime) |
+| `LONGSHOT_PREBUILT_RUNTIME=<dir>` | (development; Linux, and Windows with llvm-mingw) The host, the game's Rust and the renderer taken ready-made from `compile --runtime`'s folder, as a release's builder always takes its own: only the game's code is compiled, and the DLSS plugin with DLSS; `RX_GAME_MODULE` and the switches that change the host or the renderer are not read. Changing it builds the game again at the next play ([a build over a prebuilt runtime](builder.md#the-game-and-its-runtime-apart)) |
+| `RX_GAME_MODULE=1\|runtime-libc` | (Linux, and Windows with llvm-mingw; development) The lifted game linked apart as `game.so` (`game.dll`) beside the executable, the guest libc's hooks inside it (`1`) or left in the runtime (`runtime-libc`): [the game module's link](builder.md#the-modules-link) |
 | `LONGSHOT_FP_NATIVE=0` | Every float add, subtract, multiply, divide, fused multiply-add and square root keeps its check for a NaN or a subnormal, as before the switch ([the lift](#the-lift-switches), below). On by default (unset, `1` or any word but an off one) |
 | `LONGSHOT_SLIM=0\|<parts>` | The lifted code not written smaller, as before ([the lift](#the-lift-switches), below); a list names the parts that are (`marks`, `slow`, `sync`, `summaries`, `loop_polls`, `mark_widths`, `cold_sites`, `sparse_registers`, `table_indices`, `compact_hot`, with commas between; any other word stops the lift). On by default (unset, `1` or any on word): all of them |
 | `LONGSHOT_WATCH_STORES=1` | (development) Every guest store the lift writes tests the write-watch's range, for the control bridge's `watch` ([reverse engineering](reverse-engineering.md#the-write-watch); `dev.py rt --re` sets it). Off (unset, or anything but `1`), the IR and every key are as without it. Never measured |
-| `RX_MARCH=<level>` | The game's CPU level ([building for another PC](#build-on-one-pc-for-another)). Default: this PC's CPU (`-march=native`); `cpu_unknown` when clang cannot say what that is. A release's build (its tools' `BUILD_ORIGIN` `release`) on a CPU without x86-64-v3 (as LLVM defines it: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE and v2's) fails with `cpu_too_old`; a build from source (a checkout, `from-source`) on such a CPU is built at native, its third-party code too, without the prebuilt set. A build from source's carried game Rust (`from-source`) compiles the cloth's kernels at `RX_MARCH`'s level, else this PC's x86-64 level (`LONGSHOT_CLOTH_CPU`), fixed when the version folder is made: a later game build at a lower level, or the folder moved to an older PC, keeps them. `RX_MARCH` is not checked |
+| `RX_MARCH=<level>` | The game's CPU level; over a prebuilt runtime, the game module's alone: the runtime is x86-64-v3, and a CPU without it is refused (`cpu_too_old`) whatever this says ([building for another PC](#build-on-one-pc-for-another)). Default: this PC's CPU (`-march=native`); `cpu_unknown` when clang cannot say what that is. A release's build (its tools' `BUILD_ORIGIN` `release`) on a CPU without x86-64-v3 (as LLVM defines it: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE and v2's) fails with `cpu_too_old`; a build from source (a checkout, `from-source`) on such a CPU is built at native, its third-party code too, without the prebuilt set. A build from source's carried game Rust (`from-source`) compiles the cloth's kernels at `RX_MARCH`'s level, else this PC's x86-64 level (`LONGSHOT_CLOTH_CPU`), fixed when the version folder is made: a later game build at a lower level, or the folder moved to an older PC, keeps them. `RX_MARCH` is not checked |
 | `RX_VK_PGO=gen\|<file>` | The renderer counts branches for a profile, or builds with this one. Default: `assets/profiles/longshot_vk.profdata.xz` ([recording one](../developing.md#record-the-renderers-play-profile)) |
 | `RX_VK_LTO=0` | The renderer's own files built each on its own, not as ThinLTO bitcode optimised together at its link. Default: ThinLTO on Linux (Market, RTX 3090: +0.7 % fps at 720p, +1.2 % at 4K, the link ~5 s longer on 24 threads); Windows builds file by file |
 | `RX_RELEASE=1` | A release build: no console window, shaders prepared before the title. `build`, play's builds and `dev build` always are; `dev compile` only with it |
@@ -1392,25 +1394,35 @@ A profile changes the game's code layout and levels: measure it like any perf ch
 
 ## Build times
 
-Measured on a Ryzen 9 7900X (12 cores, 24 threads, 30 GB), NVMe SSD, Linux, at the default jobs (23: every thread but
-one), from `build_times.json` in the work folder, with the giant-function split and the compile caps (above) and no unit
-texts kept. A **first build** with a cold lift took 180 s (lift 5 s, compile 164 s, finish 9 s). It compiles about
-1,000 units: the lifted game's 495 (the lift's units, [the builder](builder.md#the-units-texts)) and the host's, the
-renderer's and the third-party code's, which a release's prebuilt objects mostly spare. Its work folder then holds
-1.7 GB. An **update with nothing changed** takes about 2 s (the read 1 s, the finish 1 s: the romfs index and the assets kept,
-nothing copied in), with or without the .nup in the disk cache. The functions the guest profile saw never run are
-built at `-O1` (`RX_COLD_OPT`): on a Ryzen 7 5700X3D (8 cores, 15 jobs, Windows) a first build's compile took 243 s
-against 187 s with them at `-O0` (the compilers' time summed 2,485 s against 1,642 s), for an executable of 435 MB
-against 540 MB and code that is no slower where the profile's scenes did not reach. The shader preparation comes after and is
-not in these times: about 5 minutes on an RTX 3090 with `most`.
+Measured on a Ryzen 9 7900X (12 cores, 24 threads, 30 GB), NVMe SSD, RTX 3090, Linux, from `build_times.json` in the work
+folder:
+
+| Build | Time | Of it |
+|---|---|---|
+| A player's **first build**, with a release's builder, at 8 jobs | 195 s | lift 21 s, compile 171 s (414 units, all of the game module), finish 2 s; the shader preparation (`most`, 194 s) runs beside the lift and the compile, and the build waited 24 s for its end. With the tools' unpacking and the start: 221 s |
+| A checkout's **first build**, everything compiled (about 1,000 units), at 23 jobs (the default: every thread but one) | 180 s | lift 5 s, compile 164 s, finish 9 s; the shader preparation comes after and is not in it: about 5 minutes with `most` |
+| An **update with nothing changed** | 2 s | the read 1 s, the finish 1 s, with or without the .nup in the disk cache |
+
+A runtime in the program lets the preparation start with the build, since its executable runs it; a build that compiles its
+own has none until the link. What one change costs a checkout: [work on one part](../developing.md#work-on-one-part).
+
+The functions the guest profile saw never run are built at `-O1` (`RX_COLD_OPT`): on a Ryzen 7 5700X3D (8 cores, 15
+jobs, Windows) a first build's compile took 243 s against 187 s with them at `-O0` (the compilers' time summed 2,485 s
+against 1,642 s), for an executable of 435 MB against 540 MB and code that is no slower where the profile's scenes did
+not reach.
 
 ### Disk space
 
-A first build needs **about 5 GB free** (and the cache keeps itself within [its budget](#the-caches-budget), 12 GB): the work folder ends at 1.7 GB, the game folder about 0.6 GB (and the romfs's
-index, 16 MB), a release's
-longshot-builder unpacks what it carries into its cache (about 0.6 GB: the sources and the build tools), and the builder
-warns (`low_disk_space`) below 3 GB free for a first build ([where things are](#where-things-are)). This is the one
-place the number is worked out: the player docs ([requirements](../../user/requirements.md)) link here.
+A first build needs **about 5 GB free**; the cache then keeps itself within [its budget](#the-caches-budget), 12 GB. It
+writes:
+
+- the work folder: 1.1 GB with a release's builder, 1.7 GB when the build compiles everything;
+- what a release's builder unpacks into its cache, about 0.6 GB: the runtime, the sources and the build tools;
+- the game folder, about 0.6 GB, with the romfs's index (16 MB);
+- the prepared shaders, in the game folder's `cache/` and the shared shader store.
+
+The builder warns (`low_disk_space`) below 3 GB free for a first build ([where things are](#where-things-are)). This is
+the one place the number is worked out: the player docs ([requirements](../../user/requirements.md)) link here.
 
 The player docs (`docs/user/`) quote these figures and link here: change them together. How to measure them again:
 [developing](../developing.md#measure-the-build-time).

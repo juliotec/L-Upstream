@@ -62,8 +62,9 @@ only where the host keeps one already (the control bridge's `HosControlGame`). T
 host's flags into the same game binary; any C++ of the game's (`game/*.cpp`) too, with `-std=c++17 -fno-exceptions
 -fno-rtti` added, and since the C driver links the game it may use nothing of the C++ runtime (no `new`, `throw`,
 `typeid` or the standard library's compiled parts). The game's Rust is linked into it through `longshot-rs`, the one
-staticlib: two would each carry Rust's standard library. A player's build compiles no Rust: a release's builder carries
-`liblongshot_rs.a` built from the tree it carries for its platform (`builder/crates/build-compile/src/rust.rs`).
+staticlib: two would each carry Rust's standard library. A player's build compiles neither the host, this Rust nor the
+renderer: a release's builder carries them linked, with no game in them, and the player's PC makes the lifted game as a
+module beside them ([the game and its runtime, apart](builder.md#the-game-and-its-runtime-apart)).
 
 ### From dump to game folder
 

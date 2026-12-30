@@ -397,7 +397,7 @@ impl Options {
 
     /// The prebuilt runtime a build of the game is made over ([`Options::runtime`]).
     pub fn over_runtime(&self) -> Option<&PathBuf> {
-        self.runtime.as_ref().filter(|_| self.mode == Mode::Game)
+        self.runtime.as_ref().filter(|_| matches!(self.mode, Mode::Game | Mode::DryRun))
     }
 
     /// The game's link: the module's, whatever `RX_GAME_MODULE` says, where the runtime is made or used apart from it.

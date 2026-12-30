@@ -109,6 +109,10 @@ def dev_path(rel):
     return new
 
 
+# (what follows a checkout's work folder's name in its others: the reverse-engineering build's, and a split runtime's two)
+WORK_KINDS = ("-re", "-split", "-runtime")
+
+
 def work_dir(tree, windows=None):
     """A checkout's own work folder for `mise run build`, `dev.py builder` and `dev.py rt` (longshot-builder's --work): work/<checkout>
     (work-windows/ for the Windows game built on Linux, RX_TARGET=windows), keyed by the checkout's folder, so two checkouts
