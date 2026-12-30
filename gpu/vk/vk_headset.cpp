@@ -81,8 +81,16 @@ constexpr auto kCloseWait = std::chrono::seconds(2);   // (how long the game's c
 
 struct Screen {
     XrSwapchain chain = XR_NULL_HANDLE;
-    uint32_t w = 0, h = 0;
+    uint32_t w = 0, h = 0, layers = 1;   // (2: one for each eye)
     std::vector<VkImage> images;
+};
+
+/// The head as located for one of the game's pictures, by its number
+struct HeadPose {
+    uint64_t n = 0;
+    rules::Pose head;          // (in the room, LOCAL)
+    XrTime at = 0;             // (the time it was located for)
+    float eye_x[2] = {0, 0};   // (each eye's place sideways from it, metres: where a picture for each eye is drawn from)
 };
 
 struct State {
@@ -126,9 +134,9 @@ struct State {
     rules::Vec3 eye_place[2];    // (each eye's place from the head, metres)
     bool eyes_known = false;
     Stamp shown_head;            // (the picture in the screen's swapchain: its stamp, and the pose it names, found once as it
-    rules::Pose shown_pose;      // came, so it keeps it while it is shown however long the game stalls)
-    XrTime shown_pose_at = 0;
+    HeadPose shown_pose;         // came, so it keeps it while it is shown however long the game stalls)
     bool shown_posed = false;
+    uint32_t shown_eyes = 1;     // (its Picture::eyes)
     bool projecting = false;
     uint64_t first_shown = 0;    // (the newest pose a picture of it was shown for: the lead learns from each new one)
     int64_t lead = 0;            // (how far ahead of a frame's display the pose is located, ns)
@@ -385,11 +393,6 @@ bool make_session() {
 
 constexpr int kPoses = 64;                       // (the poses kept: a picture's pose is found here by its number)
 
-struct HeadPose {
-    uint64_t n = 0;
-    rules::Pose head;   // (in the room, LOCAL)
-    XrTime at = 0;      // (the time it was located for)
-};
 /// What the game's threads and the headset's share: a leaf lock, never held across an OpenXR call
 struct Third {
     std::mutex mu;
@@ -477,7 +480,7 @@ void third_head(XrTime display, XrDuration period) {
     Third& t = third();
     std::lock_guard lk(t.mu);
     const uint64_t n = ++t.newest;
-    t.poses[n % kPoses] = {n, head, at};
+    t.poses[n % kPoses] = {n, head, at, {s.eye_place[0].x, s.eye_place[1].x}};
     t.lens = lens, t.eyes[0] = eyes[0], t.eyes[1] = eyes[1];
     t.driving = true;
 }
@@ -492,13 +495,15 @@ bool pose_of(uint64_t n, HeadPose& out) {
 }
 
 /// The picture in the screen's swapchain as each eye's view of it: two projection views, posed where the picture's head was
-/// (each at its eye's place), each the eye's rectangle of the picture and the FOV of it. false: it has no pose (the game's own
-/// camera, a pose no longer kept), or an eye cannot be cut from it: the screen in the room instead
+/// (each at its eye's place; a picture for each eye at the place it was drawn from), each the eye's rectangle of the picture and
+/// the FOV of it. false: it has no pose (the game's own camera, a pose no longer kept), or an eye cannot be cut from it: the
+/// screen in the room instead
 bool third_views(XrTime display, XrCompositionLayerProjectionView views[2]) {
     State& s = st();
     const Stamp& h = s.shown_head;
     if (!s.eyes_known || s.fixed_turned || !s.shown_posed || !(h.p00 > 0.05f) || !(h.p11 > 0.05f)) return false;
-    const HeadPose drawn{h.pose, s.shown_pose, s.shown_pose_at};
+    const HeadPose& drawn = s.shown_pose;
+    const bool two = s.shown_eyes == 2;
     const rules::Lens pic{1 / h.p00, 1 / h.p11};
     rules::Cut cut[2];
     for (int e = 0; e < 2; e++) {
@@ -507,12 +512,13 @@ bool third_views(XrTime display, XrCompositionLayerProjectionView views[2]) {
         if (!cut[e].ok) return false;
     }
     for (int e = 0; e < 2; e++) {
-        const rules::Vec3 at = rules::eye_place(drawn.head, s.eye_place[e]);
+        const rules::Vec3 at = rules::eye_place(drawn.head, two ? rules::Vec3{drawn.eye_x[e], 0, 0} : s.eye_place[e]);
         views[e] = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
         views[e].pose = {xr(drawn.head.turn), {at.x, at.y, at.z}};
         views[e].fov = xr(cut[e].fov);
         views[e].subImage.swapchain = s.screen.chain;
         views[e].subImage.imageRect = {{cut[e].x, cut[e].y}, {cut[e].w, cut[e].h}};
+        views[e].subImage.imageArrayIndex = two ? e : 0;
     }
     // (what the line says: how long after its pose's time the picture is shown (the lead's miss), the turn since, and whether
     // an eye sees past its view)
@@ -576,7 +582,8 @@ bool make_screen(Screen& c, uint32_t w, uint32_t h) {
     ci.format = s.format;
     ci.sampleCount = 1;
     ci.width = w, ci.height = h;
-    ci.faceCount = ci.arraySize = ci.mipCount = 1;
+    ci.arraySize = c.layers;
+    ci.faceCount = ci.mipCount = 1;
     if (!ok(HELD(xrCreateSwapchain, s.session, (const XrSwapchainCreateInfo*)&ci, &c.chain), "xrCreateSwapchain")) return false;
     uint32_t n = 0;
     xrEnumerateSwapchainImages(c.chain, 0, &n, nullptr);
@@ -649,29 +656,32 @@ bool write(Screen& c, const Picture* p, Draw draw) {
     return ok(HELD(xrReleaseSwapchainImage, c.chain, &ri), "xrReleaseSwapchainImage");
 }
 
-/// The next image of a swapchain: the picture (the first layer of it, bit for bit), or black with none
+/// The next image of a swapchain: the picture (a layer for each eye it has, bit for bit), or black with none
 bool fill(Screen& c, const Picture* p) {
     const VkCommandBuffer cmd = st().cmd;
     return write(c, p, [&](VkImage dst) {
         if (p) {
             VkImageCopy copy{};
-            copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, p->eyes};
             copy.extent = {c.w, c.h, 1};
             vkCmdCopyImage(cmd, p->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
         } else {
             const VkClearColorValue black{{0, 0, 0, 1}};
-            const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, c.layers};
             vkCmdClearColorImage(cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
         }
     });
 }
 
-/// The screen with another picture in it (black before the first), in a swapchain of that picture's size
+/// The screen with another picture in it (black before the first), in a swapchain of that picture's size. From the first picture
+/// for each eye on it has a layer for each; one for both then goes in the first (no new swapchain at a menu or a movie)
 bool show(const Picture* p) {
     State& s = st();
     const uint32_t w = p ? p->w : 16, h = p ? p->h : 9;
-    if (s.screen.chain && s.screen.w == w && s.screen.h == h) return fill(s.screen, p);
+    const uint32_t layers = std::max(p ? p->eyes : 1, s.screen.layers);
+    if (s.screen.chain && s.screen.w == w && s.screen.h == h && s.screen.layers == layers) return fill(s.screen, p);
     Screen c;
+    c.layers = layers;
     if (!make_screen(c, w, h) || !fill(c, p)) return false;
     if (s.screen.chain) HELD(xrDestroySwapchain, s.screen.chain);
     s.screen = std::move(c);
@@ -686,9 +696,8 @@ bool show_newest() {
     picture_give();
     s.shown = p.value;
     s.shown_head = p.head;
-    HeadPose hp;
-    s.shown_posed = pose_of(p.head.pose, hp);
-    s.shown_pose = hp.head, s.shown_pose_at = hp.at;
+    s.shown_eyes = p.eyes;
+    s.shown_posed = pose_of(p.head.pose, s.shown_pose);
     return true;
 }
 

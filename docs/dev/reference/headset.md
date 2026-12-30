@@ -128,14 +128,18 @@ however long it is shown (a stall). The game's 10 s line counts the fills that f
 found an older one, and warns when none was found; the renderer's counts presents that took a pose a present before had
 and poses no present took (each a picture posed a frame off).
 
-**The eyes.** A picture with a pose that is still kept is shown as a projection layer of two views on its swapchain: each
-view posed where that head was, at its eye's place; its rectangle the eye's box of the picture widened by the margin and
-kept inside it, whole pixels outward; its FOV those pixels' (`eye_cut`). The runtime turns it to the head at display. Both
-eyes see the same picture (no parallax): stereo is later. A runtime whose FOV is fixed (`fovMutable` false) gets each
-eye's located FOV exactly, its rectangle to the nearest pixel; when its eyes are also turned no rectangle of one picture is
-an eye's view: said once (`vk: headset: third person: the runtime fixes each eye's FOV and the eyes are turned ...`), and
-the game stays on the screen in the room that run. A picture with no pose (the game's own camera, a stale stamp, a pose
-no longer kept) is the screen in the room, put in front of the head when the views end.
+**The eyes.** A picture with a pose that is still kept is shown as a projection layer of two views on its swapchain:
+each view posed where that head was, at its eye's place; its rectangle the eye's box of the picture widened by the
+margin and kept inside it, whole pixels outward; its FOV those pixels' (`eye_cut`). The runtime turns it to the head at
+display. Both eyes see the same picture (no parallax): nothing draws one for each eye yet. A present that hands over two
+layers (`Source::layers`) has them shown an eye each: the copies and the swapchain have a layer for each eye from the
+first such picture on, and each view is posed where its picture was drawn from, the eye's place kept with the pose
+(`HeadPose::eye_x`), not where the eye is by then. Shown on the screen in the room it is the left eye's. A runtime whose
+FOV is fixed (`fovMutable` false) gets each eye's located FOV exactly, its rectangle to the nearest pixel; when its eyes
+are also turned no rectangle of one picture is an eye's view: said once (`vk: headset: third person: the runtime fixes
+each eye's FOV and the eyes are turned ...`), and the game stays on the screen in the room that run. A picture with no
+pose (the game's own camera, a stale stamp, a pose no longer kept) is the screen in the room, put in front of the head
+when the views end.
 
 Every 10 s: `vk: headset: third person: 900 frames head-tracked, 0 on the screen; pictures shown 3.3 ms after their pose's
 time (lead 33.5 ms), turned 0.04 degrees on average to their display (most 0.14), past an eye's view in 0 frames; presents

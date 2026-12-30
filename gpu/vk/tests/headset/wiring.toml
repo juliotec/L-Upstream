@@ -95,7 +95,7 @@ why = "the host looks Third person's two exports up by name when the back end lo
 [[rule]]
 file = "gpu/vk/vk_headset.cpp"
 has = ["int lsvk_headset_head(LsVkHeadsetHead* out) {", "void lsvk_headset_drawn(uint64_t pose, float p00, float p11) {",
-       "s.shown_posed = pose_of(p.head.pose, hp);"]
+       "s.shown_posed = pose_of(p.head.pose, s.shown_pose);"]
 why = "the renderer exports them under the names the host looks up, and a picture keeps the pose it came with"
 [[rule]]
 file = "gpu/vk/vk_replay.cpp"

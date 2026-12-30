@@ -24,7 +24,8 @@ struct Slot {
     VkImage image = VK_NULL_HANDLE;
     VmaAllocation memory = nullptr;
     uint32_t w = 0, h = 0, layers = 0;
-    Stamp head;   // (the picture's pose: under State::mu with its value)
+    Stamp head;          // (the picture's pose and its layers in use, Picture::eyes: under State::mu with its value)
+    uint32_t eyes = 1;
 };
 
 struct State {
@@ -48,9 +49,9 @@ void barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayo
     vkCmdPipelineBarrier2(cmd, &d);
 }
 
-/// A slot's image at this size (the slot is free: nothing recorded or submitted uses the one it has)
+/// A slot's image at this size with these layers at least (the slot is free: nothing recorded or submitted uses the one it has)
 bool fit(Slot& sl, VkFormat format, uint32_t w, uint32_t h, uint32_t layers) {
-    if (sl.image && sl.w == w && sl.h == h && sl.layers == layers) return true;
+    if (sl.image && sl.w == w && sl.h == h && sl.layers >= layers) return true;
     if (sl.image) destroy_image(sl.image, sl.memory);
     sl = {};
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -115,7 +116,7 @@ void present(VkCommandBuffer cmd, const Source& src, uint64_t value) {
     {
         std::lock_guard lk(s.mu);
         s.values[k] = value;
-        sl.head = src.head;
+        sl.head = src.head, sl.eyes = src.layers;
     }
     s.any.store(true, std::memory_order_release);
 }
@@ -129,7 +130,7 @@ bool picture_take(uint64_t after, Picture& out) {
     if (k < 0 || s.values[k] <= after) return false;
     s.reading = k;
     const Slot& sl = s.slots[k];
-    out = {sl.image, sl.w, sl.h, s.values[k], vk_timeline(), sl.head};
+    out = {sl.image, sl.w, sl.h, s.values[k], vk_timeline(), sl.head, sl.eyes};
     return true;
 }
 void picture_give() {

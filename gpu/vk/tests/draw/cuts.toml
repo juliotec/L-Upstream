@@ -448,7 +448,8 @@ replace = [
 [unseen_stamp]
 source = "gpu/vk/vk_headset.cpp"
 parts = [
-  { between = ["struct HeadPose {", "Third& third() {"] },
+  { between = ["struct HeadPose {", "struct State {"] },
+  { between = ["struct Third {", "Third& third() {"] },
   { block = "Stamp stamp_now() {" },
   { block = "float left_out_drawn() {" },
   { block = "static float left_out_of(" },

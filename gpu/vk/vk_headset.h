@@ -40,7 +40,8 @@ Stamp stamp_now();
 /// stamp_now has none
 float left_out_drawn();
 
-/// The picture the game presents (in GENERAL); layers: 1, an eye each where it has more; head: its stamp (stamp_now at its present)
+/// The picture the game presents (in GENERAL); layers: 1, or 2: the left eye's and the right's, each drawn from its eye's place
+/// sideways of the head's pose (vk_headset.cpp HeadPose::eye_x); head: its stamp (stamp_now at its present)
 struct Source {
     VkImage image;
     uint32_t w, h, layers;

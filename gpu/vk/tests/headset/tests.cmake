@@ -13,6 +13,8 @@ ls_test(headset_laser_pointer SOURCES headset_laser_pointer.cpp CUTS headset_las
 ls_test(headset_panel_picture SOURCES headset_panel_picture.cpp CUTS headset_panel_picture FLAGS -Wall -Wextra -Wno-missing-field-initializers)
 ls_test(headset_queue SOURCES headset_queue.cpp CUTS headset_queue_mutex headset_queue_hold headset_held FLAGS -Wall -Wextra
         -Wno-unused-parameter)
+ls_test(headset_eyes SOURCES headset_eyes.cpp CUTS headset_eyes_type headset_eyes_layouts headset_eyes_copies headset_eyes_kept headset_eyes_shown
+        headset_eyes_pose headset_eyes_barrier headset_eyes_write headset_eyes_frame NEEDS vulkan_headers INCLUDES "${REPO}/third_party/openxr/include" FLAGS -Wall -Wextra -Wno-missing-field-initializers)
 # The fake OpenXR runtime (scripts/fake_headset, docs/dev/reference/fake-headset.md): its rules without a GPU, and a whole
 # session on a Vulkan device (LS_GPU=1). Linux's alone, as the runtime is (its Vulkan loader's name, stat's fields); by the
 # system's name, which every CMake this file takes has (LINUX comes with 3.25)

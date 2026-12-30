@@ -784,6 +784,123 @@ replace = [["    if (ns >= kSlowCallMs * 1000000) slow_call(name, ns);\n", ""]]
 name = "a slow runtime call said under the queue's lock"
 replace = [["        ns = named.ns();\n    }\n    if (ns >= kSlowCallMs * 1000000) slow_call(name, ns);", "        ns = named.ns();\n        if (ns >= kSlowCallMs * 1000000) slow_call(name, ns);\n    }"]]
 
+# A picture for each eye on its way to the headset (headset_eyes.cpp)
+[headset_eyes_type]
+source = "gpu/vk/vk_headset_picture.h"
+between = ["struct Picture {", "/// The newest picture"]
+
+[headset_eyes_layouts]
+source = "gpu/vk/vk_headset_picture.h"
+block = "inline VkImageMemoryBarrier2 layout_change(VkImage image, VkImageLayout from, VkImageLayout to) {"
+
+[[headset_eyes_layouts.mutant]]
+name = "a barrier over the left eye's layer alone"
+replace = [["VK_REMAINING_ARRAY_LAYERS", "1"]]
+output = "layer 1 in the wrong layout"
+
+[headset_eyes_copies]
+source = "gpu/vk/vk_headset_picture.cpp"
+parts = [
+  { between = ["struct Slot {", "State& st() {"] },
+  { block = "State& st() {" },
+  { block = "void barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to) {" },
+  { block = "bool fit(Slot& sl, VkFormat format, uint32_t w, uint32_t h, uint32_t layers) {" },
+  { block = "void present(VkCommandBuffer cmd, const Source& src, uint64_t value) {" },
+  { block = "bool picture_take(uint64_t after, Picture& out) {" },
+  { block = "void picture_give() {" },
+]
+
+[[headset_eyes_copies.mutant]]
+name = "the left eye's picture alone copied"
+replace = [["{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, src.layers}", "{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}"]]
+output = "the right view's colour"
+
+[[headset_eyes_copies.mutant]]
+name = "every picture shown as one for both eyes"
+replace = [["sl.head = src.head, sl.eyes = src.layers;", "sl.head = src.head;"]]
+output = "the right view's colour"
+
+[[headset_eyes_copies.mutant]]
+name = "the copies made anew at each change between one picture and two"
+replace = [["sl.layers >= layers", "sl.layers == layers"]]
+output = "copies made, expected none more"
+
+[headset_eyes_kept]
+source = "gpu/vk/vk_headset.cpp"
+between = ["struct Screen {", "struct State {"]
+
+[headset_eyes_shown]
+source = "gpu/vk/vk_headset.cpp"
+between = ["    Stamp shown_head;", "    bool projecting = false;"]
+
+[headset_eyes_pose]
+source = "gpu/vk/vk_headset.cpp"
+between = ["    t.poses[n % kPoses] = {n, head, at", "    t.lens = lens"]
+
+[[headset_eyes_pose.mutant]]
+name = "the eyes' places not kept with the pose"
+replace = [[", {s.eye_place[0].x, s.eye_place[1].x}};", "};"]]
+output = "the left view's place"
+
+[headset_eyes_barrier]
+source = "gpu/vk/vk_headset.cpp"
+block = "void barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to) {"
+
+[headset_eyes_write]
+source = "gpu/vk/vk_headset.cpp"
+between = ["    barrier(s.cmd, dst, VK_IMAGE_LAYOUT_UNDEFINED", "    if (!ok(vkEndCommandBuffer(s.cmd)"]
+
+[headset_eyes_frame]
+source = "gpu/vk/vk_headset.cpp"
+parts = [
+  { block = "bool pose_of(uint64_t n, HeadPose& out) {" },
+  { block = "bool third_views(XrTime display, XrCompositionLayerProjectionView views[2]) {" },
+  { block = "bool make_screen(Screen& c, uint32_t w, uint32_t h) {" },
+  { block = "bool fill(Screen& c, const Picture* p) {" },
+  { block = "bool show(const Picture* p) {" },
+  { block = "bool show_newest() {" },
+]
+
+[[headset_eyes_frame.mutant]]
+name = "both eyes shown the left eye's picture"
+replace = [["imageArrayIndex = two ? e : 0;", "imageArrayIndex = 0;"]]
+output = "the right view's colour"
+
+[[headset_eyes_frame.mutant]]
+name = "the eyes' pictures swapped"
+replace = [["imageArrayIndex = two ? e : 0;", "imageArrayIndex = two ? 1 - e : 0;"]]
+output = "the left view's colour"
+
+[[headset_eyes_frame.mutant]]
+name = "a picture for each eye placed where the eyes are now"
+replace = [["two ? rules::Vec3{drawn.eye_x[e], 0, 0} : s.eye_place[e]", "s.eye_place[e]"]]
+output = "the left view's place"
+
+[[headset_eyes_frame.mutant]]
+name = "one picture for both eyes placed where the eyes were"
+replace = [["two ? rules::Vec3{drawn.eye_x[e], 0, 0} : s.eye_place[e]", "rules::Vec3{drawn.eye_x[e], 0, 0}"]]
+output = "the left view's place"
+
+[[headset_eyes_frame.mutant]]
+name = "the left eye's picture alone in the swapchain"
+replace = [["{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, p->eyes}", "{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}"]]
+output = "the right view's colour"
+
+[[headset_eyes_frame.mutant]]
+name = "a swapchain with a layer for each eye always"
+replace = [["std::max(p ? p->eyes : 1, s.screen.layers)", "2u"]]
+output = "a swapchain's layers with no picture for each eye"
+
+[[headset_eyes_frame.mutant]]
+name = "a new swapchain at each change between one picture and two"
+replace = [["std::max(p ? p->eyes : 1, s.screen.layers)", "p ? p->eyes : 1"]]
+output = "swapchains made, expected none more"
+
+[[headset_eyes_frame.mutant]]
+name = "black in the left eye alone"
+replace = [["range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, c.layers}", "range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}"]]
+output = "black over two layers"
+
 # The fake OpenXR runtime, whole (fake_headset.cpp, fake_headset_vulkan.cpp): a development tool's one file
 [fake_openxr]
 source = "scripts/fake_headset/fake_openxr.cpp"
