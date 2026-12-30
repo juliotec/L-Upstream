@@ -68,14 +68,18 @@ int rh_usb_token(void) { return vib_owner && vib_alive ? vib_token : -1; }
 static int vib_want = -1, vib_gain = -1;   /* (what the speaker last asked of the vibration's stream: RenHDrum's to open) */
 int rh_usb_speaker(int want, int gain) { vib_want = want, vib_gain = gain; return 1; }
 /* the vibration over Bluetooth: whether the pad's reports can carry the speaker, and what was written to them */
-static int bt_ready, bt_frames;
-static float bt_peak;
+static int bt_ready, bt_frames, bt_capture, bt_buf_len;
+static float bt_peak, bt_buf[8192];
 static FILE *bt_dump_file;
 int rh_bt_speaker_ready(void *pad) { return pad && bt_ready; }
 static int bt_jack_told = -1;   /* (what the vibration was told of a Bluetooth pad's jack) */
 void rh_bt_jack(const void *pad, int plugged) { (void)pad; bt_jack_told = plugged; }
 void rh_bt_speaker_write(const float *mono, int frames) {
     if (bt_dump_file) CHECK(fwrite(mono, sizeof(float), (size_t)frames, bt_dump_file) == (size_t)frames);
+    if (bt_capture) {
+        for (int i = 0; i < frames && bt_buf_len < (int)(sizeof bt_buf / sizeof bt_buf[0]); i++)
+            bt_buf[bt_buf_len++] = mono[i];
+    }
     for (int i = 0; i < frames; i++)
         if (fabsf(mono[i]) > bt_peak) bt_peak = fabsf(mono[i]);
     bt_frames += frames;
@@ -196,13 +200,119 @@ int main(int argc, char **argv) {
         hos_pad_speaker_pad(&pad_a, 0);
         CHECK(bt_jack_told == 0);
         CHECK(hos_pad_speaker_active());
+        /* Controller sync > 0 delays Bluetooth speaker samples by sync ms (0 ms adds no delay); < 0 delays the TV */
+        menu_volume = 100;
+        hos_pad_speaker_pad(&pad_a, 0);
+        InterlockedExchange(&test_left, 0);
+        {
+            static float zeros[600], impulse[600];
+            impulse[0] = 0.25f;
+            menu_sync = 0;
+            hos_pad_speaker_pad(&pad_a, 0);
+            CHECK(hos_pad_speaker_tv_delay() == 0);
+            bt_capture = 1, bt_buf_len = 0;
+            hos_pad_speaker_write(impulse, 600);
+            CHECK(bt_buf_len == 600 && fabsf(bt_buf[0] - 0.5f) < 1e-6f && ring_fill() == 0);
+
+            menu_sync = 50;
+            hos_pad_speaker_pad(&pad_a, 0);
+            CHECK(hos_pad_speaker_tv_delay() == 0);
+            /* volume preview tone plays immediately without waiting behind the BT sync delay ring */
+            bt_buf_len = 0;
+            CHECK(hos_pad_speaker_test());
+            hos_pad_speaker_write(zeros, 600);
+            {
+                float tone_peak = 0.0f;
+                for (int i = 0; i < 256; i++)
+                    if (fabsf(bt_buf[i]) > tone_peak) tone_peak = fabsf(bt_buf[i]);
+                CHECK(tone_peak > 0.1f);
+            }
+            InterlockedExchange(&test_left, 0);
+            bt_buf_len = 0;
+            hos_pad_speaker_write(impulse, 600);
+            for (int k = 0; k < 5; k++) hos_pad_speaker_write(zeros, 600);
+            CHECK(bt_buf_len == 3600);
+            for (int i = 0; i < 2400; i++) CHECK(bt_buf[i] == 0.0f);
+            CHECK(fabsf(bt_buf[2400] - 0.5f) < 1e-6f);
+            for (int i = 2401; i < 3600; i++) CHECK(bt_buf[i] == 0.0f);
+
+            /* lowering sync live trims old queued samples to the new delay without overflow */
+            menu_sync = 20;
+            hos_pad_speaker_pad(&pad_a, 0);
+            bt_buf_len = 0;
+            hos_pad_speaker_write(impulse, 600);
+            for (int k = 0; k < 3; k++) hos_pad_speaker_write(zeros, 600);
+            CHECK(bt_buf_len == 2400);
+            for (int i = 0; i < 960; i++) CHECK(bt_buf[i] == 0.0f);
+            CHECK(fabsf(bt_buf[960] - 0.5f) < 1e-6f);
+            for (int i = 961; i < 2400; i++) CHECK(bt_buf[i] == 0.0f);
+
+            /* returning to 0 discards queued delay samples immediately */
+            menu_sync = 0;
+            hos_pad_speaker_pad(&pad_a, 0);
+            bt_buf_len = 0;
+            hos_pad_speaker_write(impulse, 600);
+            CHECK(bt_buf_len == 600 && fabsf(bt_buf[0] - 0.5f) < 1e-6f && ring_fill() == 0);
+
+            /* below 0 holds the TV back instead, adding no delay over Bluetooth */
+            menu_sync = -30;
+            hos_pad_speaker_pad(&pad_a, 0);
+            CHECK(hos_pad_speaker_tv_delay() == 48 * 30);
+            bt_buf_len = 0;
+            hos_pad_speaker_write(impulse, 600);
+            CHECK(bt_buf_len == 600 && fabsf(bt_buf[0] - 0.5f) < 1e-6f && ring_fill() == 0);
+
+            /* above 150 ms clamps to 150 ms (7200 samples) */
+            menu_sync = 900;
+            hos_pad_speaker_pad(&pad_a, 0);
+            CHECK(hos_pad_speaker_tv_delay() == 0);
+            bt_buf_len = 0;
+            hos_pad_speaker_write(impulse, 600);
+            for (int k = 0; k < 12; k++) hos_pad_speaker_write(zeros, 600);
+            CHECK(bt_buf_len == 7800);
+            for (int i = 0; i < 7200; i++) CHECK(bt_buf[i] == 0.0f);
+            CHECK(fabsf(bt_buf[7200] - 0.5f) < 1e-6f);
+            for (int i = 7201; i < 7800; i++) CHECK(bt_buf[i] == 0.0f);
+
+            /* ring_w and ring_r wrap cleanly across UINT32_MAX while delaying over Bluetooth */
+            menu_sync = 50;
+            hos_pad_speaker_pad(&pad_a, 0);
+            InterlockedExchange((volatile LONG *)&ring_w, (LONG)(UINT32_MAX - 119));
+            InterlockedExchange((volatile LONG *)&ring_r, (LONG)(UINT32_MAX - 119));
+            bt_buf_len = 0;
+            hos_pad_speaker_write(impulse, 600);
+            for (int k = 0; k < 5; k++) hos_pad_speaker_write(zeros, 600);
+            CHECK(bt_buf_len == 3600);
+            for (int i = 0; i < 2400; i++) CHECK(bt_buf[i] == 0.0f);
+            CHECK(fabsf(bt_buf[2400] - 0.5f) < 1e-6f);
+            for (int i = 2401; i < 3600; i++) CHECK(bt_buf[i] == 0.0f);
+            CHECK(ring_fill() == 2400);
+
+            /* toggling 50 -> 0 -> 50 with no intervening mixer writes clears stale queued samples */
+            menu_sync = 0;
+            hos_pad_speaker_pad(&pad_a, 0);
+            CHECK(ring_fill() == 0);
+            menu_sync = 50;
+            hos_pad_speaker_pad(&pad_a, 0);
+            CHECK(ring_fill() == 0);
+
+            bt_capture = 0;
+            menu_sync = 0;
+            hos_pad_speaker_pad(&pad_a, 0);
+        }
         routes_off();
         hos_pad_speaker_pad(&pad_a, 0);
         CHECK(!hos_pad_speaker_active());   /* (no sound is sent there) */
         routes_default();
+        menu_sync = 50;
         hos_pad_speaker_pad(&pad_a, 0);
+        {
+            static float zeros[600];
+            hos_pad_speaker_write(zeros, 600);
+            CHECK(ring_fill() == 600);
+        }
         hos_pad_speaker_forget(&pad_a);
-        CHECK(!hos_pad_speaker_active());
+        CHECK(!hos_pad_speaker_active() && ring_fill() == 0);
         return 0;
     }
     if (!strcmp(argv[1], "reject")) {

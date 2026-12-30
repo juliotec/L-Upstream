@@ -4861,4 +4861,22 @@ export default {
       }
     }
   },
+
+  "Controller sync stacks its full-width label under an uncluttered slider track": async (game: Game, assert: Assert) => {
+    const decls = menuDecls(game).map((d) => (d.key === "pad_speaker_sync"
+      ? { ...d, lo: -100, hi: 150, step: 10, default: 0, unit: null } : d));
+    await started(game, decls);
+    await showTabOf(game, "audio");
+    await openLink(game, "controller_speaker");
+
+    for (const [value, text] of [[-100, "TV waits 100 ms"], [0, "0 ms"], [150, "Controller waits 150 ms"]] as const) {
+      game.menu.setRow("pad_speaker_sync", { value });
+      await reread(game);
+      const row = input(game, "pad_speaker_sync");
+      assert.equal(row.kind, "Slider", "pad_speaker_sync stays a Slider");
+      assert.equal(row.props.options, undefined, "no inline options inside the cramped slider value column");
+      assert.equal(row.props.unit, undefined, "no inline unit inside the cramped slider value column");
+      assert.ok(texts(game).includes(text), `shows full label "${text}"`);
+    }
+  },
 };

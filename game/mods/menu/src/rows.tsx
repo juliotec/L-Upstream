@@ -656,6 +656,23 @@ function SettingLineOf(props: RowProps): UiNode {
     case "slider": {
       if ((d.presets ?? []).length > 0)
         return <PresetRow {...props} />;
+      if (d.key === "pad_speaker_sync") {
+        const unit = d.unit;
+        const step = Math.max(d.step, 1);
+        const value = s.text || (unit === null ? textsOf(d, [s.value])[0]! : `${s.value}${unit}`);
+        return (
+          <Field label={d.label}>
+            <Column gap="$space.1" style={st.syncStack}>
+              <Slider label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
+                style={st.syncSlider} value={s.value} min={d.lo} max={d.hi} step={step}
+                commitOnRelease={d.flags.commitOnRelease || undefined}
+                onReset={() => resetRow(d)}
+                onChange={(v) => set(d, Math.round(v))} />
+              <Text style={disabled ? [st.syncValue, st.muted] : st.syncValue} maxLines={1}>{value}</Text>
+            </Column>
+          </Field>
+        );
+      }
       const unit = d.unit;   // (the renderer's: its values' texts the number and it, or null: texts of their own)
       // (texts of its own (Native, Auto): a Slider showing them, when it has few enough values; else its numbers)
       const values = unit === null ? valuesOf(d, CHOICES) : null;

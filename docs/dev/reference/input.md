@@ -137,8 +137,9 @@ effects are on the physical R2, whatever it is bound to. The game's input is nev
 **The controller speaker over Bluetooth:** with HD Haptics on, a Bluetooth DualSense's report `0x36` carries the
 [Controller speaker](switches.md)'s sounds too: `host/pad_speaker.c` hands its mono mix to RenHDrum
 (`rh_bt_speaker_write`, `renhdrum_game_audio_push`), which filters, limits and Opus-encodes it. The speaker's volume
-and a Controller sync below 0 apply; a sync above 0, the half vibration under instrument sounds, the preamp gain and the
-ring switches are the cable's. With headphones in the pad's jack (read from its input report, `0x31` over Bluetooth)
+and Controller sync (below 0 holding the TV back, above 0 buffering the controller stream in `host/pad_speaker.c`'s
+`ring[]` without adding USB's 20 ms clock buffer) apply; the half vibration under instrument sounds, the preamp gain and
+the ring switches are the cable's. With headphones in the pad's jack (read from its input report, `0x31` over Bluetooth)
 the sounds stay on the TV and HD Haptics' speaker taps are silent: over Bluetooth the report plays the speaker only,
 which RenHDrum offers no headphone route for. (The jack is read for one Bluetooth pad, the one the Controller speaker
 follows; the builder reads every other Bluetooth pad's too.) With HD Haptics off there is no speaker over Bluetooth:

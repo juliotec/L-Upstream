@@ -19,6 +19,11 @@ export const st = styles({
   bindInput: { flexShrink: 1, minSize: { width: 0 } },
   fogSlider: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
   fogValue: { minSize: { width: 112 }, flexShrink: 0, color: "$ink" },
+  /** Controller sync: compact full-width slider over a small full-width label so long phrases never clip. */
+  syncStack: { alignSelf: "stretch", minSize: { width: 0 }, padding: { top: "$space.1", bottom: "$space.1" } },
+  syncSlider: { minSize: { height: 36 } },
+  syncValue: { color: "$ink", fontSize: "$text.small", textAlign: "end", padding: { left: 0, right: 24 },
+    textWrapMode: "noWrap" },
   /** A line of a page's own (a meter), from where the rows' labels start. */
   line: { padding: { left: 14, right: 14 } },
   muted: { color: "$muted" },

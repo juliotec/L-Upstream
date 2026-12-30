@@ -374,7 +374,7 @@
   "Let mods set my Discord status": "모드가 내 Discord 상태를 설정하도록 허용",
   "Lets DLSS's runtime pick for each mode: what it picks can change with a runtime update.": "DLSS 런타임이 모드마다 선택합니다. 런타임 업데이트에 따라 선택이 바뀔 수 있습니다.",
   "Limits frames rendered by the game. Generated frames are additional. Changes at once. Past 60 is experimental: the game keeps real time, but some cutscenes and bosses can misbehave (Gohma, the intro's narration). 60 is the safe choice. Uncapped: as fast as the PC can, still at real time; with V-Sync on, the display's refresh rate is the limit. Sub-60 caps (30-59 FPS) use real-time game speed, even when Game speed is Per frame.": "게임이 렌더링하는 프레임을 제한합니다. 생성 프레임은 별도로 더해집니다. 즉시 적용됩니다. 60 초과는 실험적입니다. 게임은 실시간을 유지하지만 일부 컷신과 보스가 오작동할 수 있습니다(Gohma, 인트로 내레이션). 60이 안전한 선택입니다. 제한 없음: PC가 낼 수 있는 최대 속도로 실행하며, 여전히 실시간으로 진행됩니다. V-Sync가 켜져 있으면 디스플레이 주사율이 한도입니다. 60 미만 제한(30-59 FPS)에서는 게임 속도가 프레임 단위여도 항상 실제 시간을 따릅니다.",
-  "Lines up the sounds set to Controller + TV. If the controller plays later than the TV, go below 0: the TV waits. If the TV plays later, go above 0: the controller waits.": "컨트롤러 + TV로 설정한 소리를 맞춥니다. 컨트롤러가 TV보다 늦으면 0 아래로: TV가 기다립니다. TV가 늦으면 0 위로: 컨트롤러가 기다립니다.",
+  "Lines up the sounds set to Controller + TV. If the controller plays later than the TV, go below 0: the TV waits. If the TV plays later, go above 0: the controller waits (applies on USB and Bluetooth).": "컨트롤러 + TV로 설정한 소리를 맞춥니다. 컨트롤러가 TV보다 늦으면 0 아래로: TV가 기다립니다. TV가 늦으면 0 위로: 컨트롤러가 기다립니다(USB 및 Bluetooth에 적용).",
   "Lite (INT8)": "Lite(INT8)",
   "Local structure": "국소 구조",
   "Local tone": "국소 톤",

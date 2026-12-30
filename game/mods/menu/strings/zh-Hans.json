@@ -373,7 +373,7 @@
   "Let mods set my Discord status": "允许模组设置我的 Discord 状态",
   "Lets DLSS's runtime pick for each mode: what it picks can change with a runtime update.": "由DLSS运行时为每种模式选择：其选择可能随运行时更新而改变。",
   "Limits frames rendered by the game. Generated frames are additional. Changes at once. Past 60 is experimental: the game keeps real time, but some cutscenes and bosses can misbehave (Gohma, the intro's narration). 60 is the safe choice. Uncapped: as fast as the PC can, still at real time; with V-Sync on, the display's refresh rate is the limit. Sub-60 caps (30-59 FPS) use real-time game speed, even when Game speed is Per frame.": "限制游戏渲染的帧数。生成帧另外计算。立即生效。超过60属于实验性设置：游戏仍按真实时间运行，但部分过场动画和头目战可能出现异常（Gohma、开场旁白）。60是稳妥的选择。无上限：以电脑能达到的最快速度运行，仍按真实时间；开启V-Sync时，以显示器的刷新率为上限。 低于 60 FPS 的上限（30-59 FPS） 均使用实时游戏速度，即使游戏速度设为按帧运行。",
-  "Lines up the sounds set to Controller + TV. If the controller plays later than the TV, go below 0: the TV waits. If the TV plays later, go above 0: the controller waits.": "对齐设为“手柄 + 电视”的声音。若手柄比电视晚，调到 0 以下：电视等待。若电视更晚，调到 0 以上：手柄等待。",
+  "Lines up the sounds set to Controller + TV. If the controller plays later than the TV, go below 0: the TV waits. If the TV plays later, go above 0: the controller waits (applies on USB and Bluetooth).": "对齐设为“手柄 + 电视”的声音。若手柄比电视晚，调到 0 以下：电视等待。若电视更晚，调到 0 以上：手柄等待（适用于 USB 和蓝牙）。",
   "Lite (INT8)": "Lite（INT8）",
   "Local structure": "局部结构",
   "Local tone": "局部色调",

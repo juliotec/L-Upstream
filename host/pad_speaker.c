@@ -101,6 +101,7 @@ static volatile LONG route_state;       /* 0 off, 1 routed sounds, 2 all sound *
 static LONG atomic_read(volatile LONG *p) { return InterlockedCompareExchange(p, 0, 0); }
 static volatile LONG volume = 100, any_route;
 static volatile LONG target = HOS_PAD_SPEAKER_RATE * 20 / 1000;   /* (the ring's, in samples: see "the ring") */
+static volatile LONG bt_delay;                                     /* (the Controller sync above 0 over Bluetooth, in samples) */
 static volatile LONG tv_delay;                                     /* (the Controller sync below 0, in samples) */
 static volatile LONG hp_mode = HOS_PAD_HEADPHONES_ALL, hp_volume = 80;   /* (the menu's Headphones rows) */
 static volatile LONG hp_plugged;                                   /* (what the pad says, or the switch) */
@@ -131,7 +132,15 @@ static void settings(void) {
     int sync = HOS_SETTING(pad_speaker_sync, 0);
     sync = sync < -100 ? -100 : sync > 150 ? 150 : sync;   /* (below 0: the TV waits, above: the pad) */
     const int ms = setting_int(PAD_SETTING(pad_speaker_buffer_ms), 0, low_latency() ? 20 : 40, 5, 100) + (sync > 0 ? sync : 0);
+    const LONG bt_goal = sync > 0 ? HOS_PAD_SPEAKER_RATE / 1000 * sync : 0;
     InterlockedExchange(&target, HOS_PAD_SPEAKER_RATE / 1000 * ms);
+    InterlockedExchange(&bt_delay, bt_goal);
+    if (atomic_read(&over_bt) && bt_goal == 0) {
+        AcquireSRWLockExclusive(&ring_lock);
+        InterlockedExchange((volatile LONG *)&ring_r, ring_w);
+        InterlockedExchange(&primed, 0);
+        ReleaseSRWLockExclusive(&ring_lock);
+    }
     InterlockedExchange(&tv_delay, sync < 0 ? HOS_PAD_SPEAKER_RATE / 1000 * -sync : 0);
     const int hm = HOS_SETTING(pad_speaker_headphones, HOS_PAD_HEADPHONES_ALL);
     InterlockedExchange(&hp_mode, hm < 0 ? 0 : hm > 2 ? 2 : hm);
@@ -238,23 +247,55 @@ static LONG fill_n;
 static uint32_t ring_fill(void) { return (uint32_t)ring_w - (uint32_t)ring_r; }
 
 /* Over Bluetooth there is no sound card: the samples go to RenHDrum, which filters, limits and Opus-encodes them into
-   the pad's report 0x36 (host/rumble_renhdrum.c), so only the volume is ours. RenHDrum 0.7.2+ (including 0.8.0) halves
-   GameAudioMixer's output itself (SPEAKER_FULL_SCALE = 0.5, #3044), so double here only (never in speaker_scale, which
-   USB shares). The mixer thread's. */
+   the pad's report 0x36 (host/rumble_renhdrum.c), so only the volume and positive Controller sync delay (buffered in
+   ring[][0] before the test tone is mixed) are ours. RenHDrum 0.7.2+ (including 0.8.0) halves GameAudioMixer's output
+   itself (SPEAKER_FULL_SCALE = 0.5, #3044), so double here only (never in speaker_scale, which USB shares). The mixer thread's. */
 static void bt_write(const float *mono, int frames) {
     float out[256];
     const float scale = speaker_scale() * 2.0f;
+    const LONG delay = atomic_read(&bt_delay);
     for (int at = 0; at < frames;) {
-        int n = 0;
-        for (; n < (int)(sizeof out / sizeof out[0]) && at < frames; n++, at++) {
-            float v = mono[at];
+        const int n = frames - at > (int)(sizeof out / sizeof out[0]) ? (int)(sizeof out / sizeof out[0]) : frames - at;
+        AcquireSRWLockExclusive(&ring_lock);
+        if (!atomic_read(&over_bt)) { ReleaseSRWLockExclusive(&ring_lock); return; }
+        uint32_t w = (uint32_t)ring_w, r = (uint32_t)ring_r;
+        if (delay <= 0) {
+            if (w != r) InterlockedExchange((volatile LONG *)&ring_r, (LONG)w);
+            ReleaseSRWLockExclusive(&ring_lock);
+            for (int i = 0; i < n; i++) out[i] = mono[at + i];
+        } else {
+            const uint32_t goal = (uint32_t)delay < (uint32_t)(RING - 256) ? (uint32_t)delay : (uint32_t)(RING - 256);
+            uint32_t fill = w - r;
+            if (fill + (uint32_t)n > RING) r = w + (uint32_t)n - RING;
+            for (int i = 0; i < n; i++) ring[(w + (uint32_t)i) & (RING - 1)][0] = mono[at + i];
+            w += (uint32_t)n;
+            fill = w - r;
+            if (fill > goal) {
+                uint32_t avail = fill - goal;
+                if (avail > (uint32_t)n) { r += avail - (uint32_t)n; avail = (uint32_t)n; }
+                const int silent = n - (int)avail;
+                for (int i = 0; i < silent; i++) out[i] = 0.0f;
+                for (int i = silent; i < n; i++) {
+                    out[i] = ring[r & (RING - 1)][0];
+                    r++;
+                }
+            } else {
+                for (int i = 0; i < n; i++) out[i] = 0.0f;
+            }
+            InterlockedExchange((volatile LONG *)&ring_w, (LONG)w);
+            InterlockedExchange((volatile LONG *)&ring_r, (LONG)r);
+            ReleaseSRWLockExclusive(&ring_lock);
+        }
+        for (int i = 0; i < n; i++) {
+            float v = out[i];
             if (atomic_read(&test_left) > 0) {   /* (the test's tone, 880 Hz) */
                 const LONG left = InterlockedDecrement(&test_left);
                 v += 0.25f * sinf((float)(TEST_FRAMES - left) * (6.2831853f * 880.0f / HOS_PAD_SPEAKER_RATE));
             }
-            out[n] = v * scale;
+            out[i] = v * scale;
         }
         rh_bt_speaker_write(out, n);
+        at += n;
     }
 }
 
@@ -436,6 +477,10 @@ static void close_bt(const char *why) {
     InterlockedExchange(&route_state, 0);
     InterlockedExchange(&over_bt, 0);
     InterlockedExchange(&test_left, 0);
+    AcquireSRWLockExclusive(&ring_lock);
+    InterlockedExchange((volatile LONG *)&ring_r, ring_w);
+    InterlockedExchange(&primed, 0);
+    ReleaseSRWLockExclusive(&ring_lock);
     stream_pad = NULL;
     hos_log("pad speaker: no longer over Bluetooth (%s)", why);
 }
@@ -517,6 +562,10 @@ static void speaker_pad(void *pad, int wired) {
     if (bt) {
         close_endpoint("the pad is not on a cable");
         if (!atomic_read(&over_bt)) {
+            AcquireSRWLockExclusive(&ring_lock);
+            InterlockedExchange((volatile LONG *)&ring_r, ring_w);
+            InterlockedExchange(&primed, 0);
+            ReleaseSRWLockExclusive(&ring_lock);
             stream_pad = pad;
             InterlockedExchange(&route_all, 0), InterlockedExchange(&route_hp, 0);
             InterlockedExchange(&over_bt, 1);

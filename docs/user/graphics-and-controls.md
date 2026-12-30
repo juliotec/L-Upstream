@@ -695,7 +695,7 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   plays these sounds alone. On a USB cable (Windows), Windows must identify its sound card as belonging to the
   controller; the speaker is unavailable over the cable when the two cannot be matched. On Linux the card is found by its
   name: with several DualSense cards and Vibration off, none is chosen. Over Bluetooth the speaker works with **DualSense HD
-  Haptics** on; headphones in the jack and a Controller sync above 0 are for the cable. Several DualSenses on the same
+  Haptics** on; headphones in the jack are for the cable, while **Controller sync** works over both USB and Bluetooth. Several DualSenses on the same
   kind of connection play the same sounds; with some on a cable and some on Bluetooth, the cabled ones do. The sounds are told apart by the archives of your own copy of the game, read at
   the start.
 - **Mouse camera:** Native turns the camera with the mouse one to one, as in a PC game: the camera that follows your character,
