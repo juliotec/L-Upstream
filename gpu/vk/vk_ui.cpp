@@ -52,6 +52,7 @@
 #include "vk_xess.h"        // (xess_probe)
 #include "vk_paint.h"       // (the lists; user_texture, user_texture_kept: the pages' and images' textures)
 #include "settings/options.h"        // (settings_now: the Menu theme)
+#include "unseen_rows.h"   // (the window's part of Third person's picture)
 #include "vk_ui_keys.h"   // (the buttons that confirm and go back, a held key's repeats)
 #include "vk_world_depth.h"  // (World roots tested against the scene's depth)
 #include "vk_world_layer.h"  // (World roots drawn in the scene: occlude "depth")
@@ -1566,14 +1567,17 @@ static void draw_ui(paint::List* dl, const Vec4* shot, Vec2 in) {
     }
     if (world || !occlusion.empty()) occlusion_tick(f, scene);
     float pic[4];
-    const float aspect = host->aspect_ratio ? host->aspect_ratio() : 0.0f;
+    const unseen_rows::Window shown = unseen_rows::window();   // (Third person's rows no eye is shown: above the window's part)
+    const float aspect = shown.shape(host->aspect_ratio ? host->aspect_ratio() : 0.0f);
     if (for_panel(f)) {   // (the picture stands where the shown one has it, round the fitted frame)
         const auto fit = headset_panel::fit_in(in.x, in.y);
         picture_rect(in.x, in.y, aspect, pic);
+        shown.whole(pic);
         pic[0] = headset_panel::to_frame(fit, pic[0], fit.x), pic[1] = headset_panel::to_frame(fit, pic[1], fit.y);
         pic[2] /= fit.k, pic[3] /= fit.k;
     } else {
         picture_rect((float)f->width, (float)f->height, aspect, pic);
+        shown.whole(pic);
     }
     // (nothing of its own: the frame's lists alone, so the menu paints nothing outside its cards and banner, whatever
     //  the bars round a picture not of the window's shape)

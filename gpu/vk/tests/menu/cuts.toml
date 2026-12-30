@@ -529,7 +529,7 @@ output = "commands == \\(due"
 
 [[pause_present.mutant]]
 name = "the restored body stretches over padding outside the picture"
-replace = [["present_source_rect(sw, sh, crop)", "present_source_rect(sw, sh, nullptr)"]]
+replace = [["present_source_rect(sw, sh, whole)", "present_source_rect(sw, sh, nullptr)"]]
 output = "viewport.x == 16"
 
 [[pause_present.mutant]]
@@ -545,8 +545,8 @@ output = "commands == expected"
 [[pause_present.mutant]]
 name = "the headset takes the clean picture before the body is restored"
 replace = [
-  ["if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop, head}, value);", ""],
-  ["if (!present_pause_display && tex", "if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop, head}, value);\n        if (!present_pause_display && tex"],
+  ["if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, head.pose ? whole : crop, head}, value);", ""],
+  ["if (!present_pause_display && tex", "if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, head.pose ? whole : crop, head}, value);\n        if (!present_pause_display && tex"],
 ]
 output = "commands == expected"
 

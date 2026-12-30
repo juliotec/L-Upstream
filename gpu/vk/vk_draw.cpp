@@ -94,6 +94,7 @@
 #include "vk_fsr3_inputs.h"
 #include "jitter_tie_bias.h"   // (dynamic_state: the see-through effects laid on a surface, with the jitter on)
 #include "sun_jitter_bias.h"   // (dynamic_state: the sun's shadow maps, with the jitter on)
+#include "unseen_rows.h"   // (dynamic_state: Third person's rows neither eye is shown)
 #include "reactive_policy.h"
 #include "upscaler_rows.h"
 #include "linux_pressure.h"
@@ -9698,6 +9699,7 @@ struct DynFast {
     uint64_t hooks_gen = 0;   // (the pipeline hooks' generation it was made under; 0 none)
     bool tie = false;         // (the tie bias was on for it: tie_bias_wanted)
     float sun = 0.0f;         // (the sun maps' jitter bias it had, 0 none: sun_bias_slope)
+    uint32_t unseen = 0;      // (the rows left out at its top: unseen_of)
     uint64_t dyn_gen = 0;
     uint64_t rt_serial = ~0ull;
     uint64_t tex_dgen = 0;
@@ -10093,6 +10095,34 @@ bool restart_in_use(bool restart, VkPrimitiveTopology topo) {
            topo != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && topo != VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
 }
 
+/// (longshot) The rows of the draw's target neither eye is shown (unseen_rows.h). As the sun's bias: the packed state does not hold it,
+/// so the fast paths compare it. 0 in one test but while Third person's picture has such rows.
+/// (A draw that writes colour is cut though the game counts it: such a run is always reported visible, vk_replay.cpp occ_take)
+inline uint32_t unseen_of(const NvnState& s, const Targets& at) {
+    const uint64_t v = unseen_rows::now.load(std::memory_order_relaxed);
+    if (__builtin_expect(v == 0, 1)) return 0;
+    return unseen_rows::of(v, at.width, at.height, !at.n && at.depth_format == VK_FORMAT_D16_UNORM, s.occ_on && !s.chmask.mask);
+}
+
+/// (longshot) The rows left out black in the targets of the scene's light, each once a frame, before its first draw there: the glow is
+/// made from the whole target, and a sky left in them by an earlier view shone into the eyes' top rows. Inside the draw's pass (a draw
+/// before it that reads them there reads rows no eye is shown)
+void unseen_black(VkCommandBuffer cmd, const Targets& at, uint32_t rows) {
+    const uint64_t frame = texture_frame_no();
+    for (int i = 0; i < at.n; i++) {
+        Texture* const t = at.color[i];
+        if (!t || t->unseen_black == frame ||
+            (at.color_format[i] != VK_FORMAT_B10G11R11_UFLOAT_PACK32 && at.color_format[i] != VK_FORMAT_R16G16B16A16_SFLOAT))
+            continue;
+        t->unseen_black = frame;
+        VkClearAttachment black{};
+        black.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, black.colorAttachment = (uint32_t)i;
+        const VkClearRect strip{{{0, 0}, {at.width, rows}}, 0, 1};
+        vkCmdClearAttachments(cmd, 1, &black, 1, &strip);
+        pass().written |= (uint16_t)(1u << i);
+    }
+}
+
 #ifdef LSVK_IN_VK_DRAW
 [[gnu::noinline]] void dyn_fast_note_gen(DynFast& f, const NvnState& s, const Targets& at, VkPrimitiveTopology topo,
                                          bool mesh, const Program& p) noexcept {
@@ -10121,6 +10151,7 @@ inline bool dynamic_state_gen_hit(const NvnState& s, const Targets& at, VkPrimit
     if (cb.dyn_fast.hooks_gen != hooks_gen) return false;
     if (cb.dyn_fast.tie != tie_bias_wanted(s, at, p, hooks, pipeline_hooks)) return false;
     if (cb.dyn_fast.sun != sun_bias_slope(s, at, p, hooks, pipeline_hooks)) return false;
+    if (cb.dyn_fast.unseen != unseen_of(s, at)) return false;
     Pass& ps = pass();
     ps.wm_or |= cb.dyn_fast.wm0, ps.wm_n = cb.dyn_fast.wm_n;
     FINE_N(FC_DYN_FAST, 1);
@@ -10144,8 +10175,10 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     const uint64_t hooks_gen = pipeline_hooks ? hooks->generation : 0;
     const bool tie = tie_bias_wanted(s, at, p, hooks, pipeline_hooks);   // (the packed state does not hold it: compared too)
     const float sun = sun_bias_slope(s, at, p, hooks, pipeline_hooks);   // (the same)
+    const uint32_t unseen = unseen_of(s, at);   // (the same)
     if (!dump_on() && !(pipeline_hooks && hooks->pipelines_by_program) && cb.dyn_valid && cb.dyn_fast.on &&
-        cb.dyn_fast.hooks_gen == hooks_gen && cb.dyn_fast.tie == tie && cb.dyn_fast.sun == sun && cb.dyn_fast.nb == nb &&
+        cb.dyn_fast.hooks_gen == hooks_gen && cb.dyn_fast.tie == tie && cb.dyn_fast.sun == sun && cb.dyn_fast.unseen == unseen &&
+        cb.dyn_fast.nb == nb &&
         dyn_same(df, kDynF, du, kDynU, db, nb, cb.dyn_fast.fp, cb.dyn_fast.up, cb.dyn_fast.raw)) {
         ps.wm_or |= cb.dyn_fast.wm0, ps.wm_n = cb.dyn_fast.wm_n;   // (the pass trace still sees the masks)
         FINE_N(FC_DYN_FAST, 1);
@@ -10179,6 +10212,11 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
         const int32_t x1 = std::min<int32_t>(s.scissor[0] + s.scissor[2], (int32_t)at.width);
         const int32_t y1 = std::min<int32_t>(s.scissor[1] + s.scissor[3], (int32_t)at.height);
         d.sc = {{x0, y0}, {(uint32_t)std::max(0, x1 - x0), (uint32_t)std::max(0, y1 - y0)}};
+    }
+    if (unseen) {   // (row 0 is the picture's top: the viewport above is the one upside down)
+        const int32_t y1 = d.sc.offset.y + (int32_t)d.sc.extent.height;
+        d.sc.offset.y = std::max(d.sc.offset.y, (int32_t)unseen);
+        d.sc.extent.height = (uint32_t)std::max(0, y1 - d.sc.offset.y);
     }
     std::memcpy(d.blend, s.blend_color, sizeof d.blend);
     for (int f = 0; f < 2; f++)
@@ -10317,6 +10355,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     cb.dyn = d;
     cb.dyn_valid = true;
     cb.dyn_fast.on = true, cb.dyn_fast.nb = nb, cb.dyn_fast.hooks_gen = hooks_gen, cb.dyn_fast.tie = tie, cb.dyn_fast.sun = sun;
+    cb.dyn_fast.unseen = unseen;
     std::memcpy(cb.dyn_fast.fp, df, sizeof df);
     std::memcpy(cb.dyn_fast.up, du, sizeof du);
     std::memcpy(cb.dyn_fast.raw, db, (size_t)nb);
@@ -20048,6 +20087,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (!dynamic_state_gen_hit(s, at, topo, d.mesh && !p.fallback, p))
             dynamic_state(cmd, s, at, topo, d.mesh && !p.fallback, p);
     }
+    if (cb.dyn_fast.unseen) [[unlikely]] unseen_black(cmd, at, cb.dyn_fast.unseen);
     if (glass) [[unlikely]] glass_check_depth(cb, at);
     if (dev.vrs) vrs_apply_draw(cmd, cb, p, at, s, d);
     if (trace_tex_hit && texture_frame_no() % 30 == 0) {

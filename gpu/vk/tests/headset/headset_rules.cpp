@@ -180,6 +180,11 @@ TEST_CASE("Third person's eye cut") {
     const float pic_y = std::max(lens.y, lens.x * h / w);
     const Lens pic{pic_y * w / h, pic_y};
     const Cut c = eye_cut(lb, left, kThirdMargin, pic, w, h, false);
+    const float unseen = unseen_top(lb, rb, kThirdMargin, pic.y);
+    RULE("the rows no eye is shown end where the first eye's cut begins",
+         unseen > 0.1f && std::fabs(unseen * h - (float)std::min(c.y, eye_cut(rb, right, kThirdMargin, pic, w, h, false).y)) <= 1);
+    RULE("eyes that look as far up as the picture leave none", unseen_top(lb, rb, kThirdMargin, lb.u * kThirdMargin) == 0 &&
+                                                                  unseen_top(lb, rb, kThirdMargin, 0) == 0);
     RULE("the left eye's cut is inside the picture", c.ok && c.x >= 0 && c.y >= 0 && c.x + c.w <= (int32_t)w && c.y + c.h <= (int32_t)h);
     RULE("it holds the eye's own FOV and the margin", std::tan(c.fov.left) <= std::tan(left.left) * kThirdMargin + 1e-3f &&
                                                           std::tan(c.fov.right) >= std::tan(left.right) * kThirdMargin - 1e-3f &&

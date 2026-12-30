@@ -112,6 +112,7 @@
 #define RT_HOME_CLOCK 1   // (the guard's clocks: QueryThreadCycleTime and the idle counts are in the TSC's units on x86, measured 20-21 Nov)
 #endif
 #include "shader_recompiler/backend/spirv/mma_layout.h"   // (graphics_table_loads, mesh_fallback_pages: replay_start)
+#include "unseen_rows.h"   // (Third person's rows neither eye is shown: each submission's, and the window's part)
 #include "vk_perf.h"   // (PerfInstr: RX_VK_PERF_LINES, RX_VK_GPU_TIMELINE, RX_VK_BENCH_AB)
 #include "settings/settings.h"   // (settings_start: the hidden settings read once below)
 #include "present_depth.h"
@@ -5258,6 +5259,11 @@ struct ReplayPin {
     ReplayPin& operator=(const ReplayPin&) = delete;
 };
 
+// (longshot, unseen_rows.h) What each submission's draws leave out, noted as it comes to the replay (the head of its own frame)
+// and read again at its picture's present, and the size of the picture its targets are told by: the newest shown with a head
+unseen_rows::Submissions unseen_shares;
+uint32_t unseen_w = 0, unseen_h = 0;
+
 /// A submission's command buffers from command buffer cb (op p; null: its start) on, into recordings of its own,
 /// submitted: true when it finished; false when it stopped at a wait not met (may_stop), its place kept in qruns.
 /// memory_work: its memory work first (else done as it came). occ_list: its reports, listed at its submit (occ_visible_ahead)
@@ -5295,6 +5301,8 @@ bool run_submit(const uint64_t* handles, int n, uint64_t value, uint64_t queue, 
         texture_ahead_run();   // (longshot, RX_VK_TEX_AHEAD: into this recording's uploads, while the frames are light)
         temporal_prewarm(first.cmd);   // (longshot, RX_VK_DLSS_PREWARM: DLSS's feature, in a light frame before the first 3D one)
     }
+    // (each piece again: another submission's may have run since it stopped)
+    if (unseen_rows::begins(headset::on(), unseen_shares.of(value), unseen_w, unseen_h)) unseen_shares.cut(value);
     VkCommandBuffer cmd = rec_cur->cmd;
     const uint8_t* stop = nullptr;
     for (; cb < n; cb++, p = nullptr) {
@@ -8543,6 +8551,8 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         { std::lock_guard mk(rec_map_mu); }   // (as skip_tail_split's note)
         rec_map_cv.notify_all();
     }
+    int part[4];                    // (the window's part of the picture, when it is not all of it)
+    const int* const whole = crop;
     OutputTrialSource trial;
     trial.native_generation = native_generation;
     trial.generation = output_trial_generation.load(std::memory_order_acquire);
@@ -8627,6 +8637,19 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         const bool retired = rec::retired_on();
         const uint64_t swept_upto = retired ? completed() : 0;   // (the sweep's reading, below)
         if (tex) src = tex->image, sw = tex->width, sh = tex->height;
+        // (longshot) What the window, its shots and what is drawn over it show of the picture: all but the rows no eye is shown,
+        // which its own submissions did not draw (unseen_rows.h), whether or not its pose still stands. The headset cuts the eyes
+        // from it whole, and without a pose shows on its screen what the window does
+        float window_share = 0;
+        if (head.pose && src) unseen_w = sw, unseen_h = sh;
+        if (const float left_out = unseen_shares.picture(value); left_out > 0 && src) {
+            const PresentSourceRect all = present_source_rect(sw, sh, crop);
+            if (const uint32_t top = unseen_rows::rows(left_out, all.h)) {
+                part[0] = (int)all.x, part[1] = (int)(all.y + top), part[2] = (int)all.w, part[3] = (int)(all.h - top);
+                crop = part, window_share = (float)top / (float)all.h;
+            }
+        }
+        unseen_rows::window_share.store(window_share, std::memory_order_relaxed);
         if (tex && retired) tex->last_value = std::max(tex->last_value, std::max(value, swept_upto + 1));
         if (t && !dropped_output) temporal_note_present(t->d.width, t->d.height);   // (RX_VK_DLSS_PREWARM: the size its feature is made for)
         if (trial.generation && t) {
@@ -8784,14 +8807,14 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         if (!present_pause_display && tex && pause_marked && !dev.offscreen && !interpolated &&
             tex->samples == VK_SAMPLE_COUNT_1_BIT && (tex->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) {
             const auto at = texture_attachment(tex, t, nullptr);
-            const auto picture = present_source_rect(sw, sh, crop);
+            const auto picture = present_source_rect(sw, sh, whole);
             if (at.view && !at.blocks && record_pause_body(r.cmd, at.view, at.format, picture, value, pause_marker, true)) {
                 texture_written(tex);
                 present_pause_display = pause_marker;
             }
         }
         // The headset takes the live game image too, after the clean copies and before window effects.
-        if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop, head}, value);
+        if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, head.pose ? whole : crop, head}, value);
         if (VkSemaphoreSubmitInfo panel; dev.offscreen)   // (headless, the replay's own timeline says when it is done)
             record_headset_panel(r.cmd, overlay_colour_vision(), value, panel);
         memory_end_submission(r.cmd, r.part);
@@ -10217,7 +10240,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     VkImage dst = dev.swap_images[index];
     full_barrier(f.cmd);   // (after the game's work for the frame: earlier submits on this queue)
     image_barrier(f.cmd, dst, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    const PresentAspect aspect{src && host && host->aspect_ratio ? host->aspect_ratio() : 0.0f};
+    const PresentAspect aspect{src && host && host->aspect_ratio ? unseen_rows::window().shape(host->aspect_ratio()) : 0.0f};
     const PresentRect rect = present_rect(sw, sh, crop, dev.swap_extent.width, dev.swap_extent.height, aspect);
     // (longshot: where the game's picture is in the image, for DLSS Frame Generation through Streamline, vk_dlssg.cpp)
     if (src) dlssg_backbuffer(rect.x, rect.y, rect.w, rect.h, dev.swap_extent.width, dev.swap_extent.height);
@@ -11201,6 +11224,7 @@ struct Job {
     int64_t signal_wait = 0;    // (and the part of game_wait for the main thread's signal, present_tagged: the present pacer's)
     int64_t perf_host = 0;      // (PerfInstr T1: a present's game call on T1's CPU clock, perf_present_called; 0: not known)
     headset::Stamp head;        // (a present: the pose its picture was drawn with, at the game's present: vk_headset.h stamp_now)
+    float left_out = 0;         // (a submit: the rows its frame's draws leave out, left_out_drawn)
     std::vector<uint64_t> occ_list;   // (a submit's samples-passed reports, listed at the submit: occ_visible_ahead)
     bool occ_listed = false;          // (a complete list, which may be empty; otherwise replay walks)
 };
@@ -12214,6 +12238,7 @@ void replay_thread_main() {
         switch (j.kind) {
         case JOB_SUBMIT: {
             memory_check_expect_capture(j.cap_seq);   // (RX_VK_MEM_CHECK: its take is of the capture its submit made)
+            unseen_shares.note(j.value, j.left_out);
             submit_job(j.handles, j.value, j.queue, j.turf_actor, j.focal_state, j.occ_listed ? &j.occ_list : nullptr);
             const bool log_recycle = j.occ_list.capacity() && occ_log_on();
             const auto t0 = log_recycle ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -12560,6 +12585,7 @@ void submit_q(const uint64_t* handles, int n, uint64_t queue) {
                 value_queue[value] = queue;
                 while (value_queue.size() > 8192) value_queue.erase(value_queue.begin());
             }
+            unseen_shares.note(value, headset::left_out_drawn());
             submit_job(h, value, queue, turf_actor, focal_state);
             update_blocked();
             return;
@@ -12570,6 +12596,7 @@ void submit_q(const uint64_t* handles, int n, uint64_t queue) {
     Job j{JOB_SUBMIT};
     j.turf_actor = capture_turf_actor();
     j.focal_state = capture_focal_state();
+    j.left_out = headset::left_out_drawn();   // (Third person: with the head its frame is drawn with)
     memory_capture_submit();   // (the pages as they are now, on the game's thread: vk_memory.cpp)
     // (RX_VK_OCC_LIST: list reports in the wait scan once replay has set up the query pool)
     const bool occ_log = occ_log_on();

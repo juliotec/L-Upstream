@@ -293,6 +293,185 @@ replace = [
   ["if (sun != 0.0f) d.bias[0]", "if (false) d.bias[0]"],
 ]
 
+[unseen_header]
+source = "gpu/vk/unseen_rows.h"
+whole = true
+
+[[unseen_header.mutant]]
+name = "every small target of the picture's shape is cut"
+replace = [
+  ["if ((int64_t)th * 2 <= h) return 0;", ""],
+]
+
+[[unseen_header.mutant]]
+name = "a box the game counts is cut"
+replace = [
+  ["|| shadow_map || counted)", "|| shadow_map)"],
+]
+
+[[unseen_header.mutant]]
+name = "a shadow map of the picture's shape is cut"
+replace = [
+  ["|| shadow_map || counted)", "|| counted)"],
+]
+
+[[unseen_header.mutant]]
+name = "no guard kept"
+replace = [
+  ["(share - kGuard) * 512", "share * 512"],
+]
+
+[[unseen_header.mutant]]
+name = "the share follows every tremble of the eyes' angles"
+replace = [
+  ["(float)(int)((share - kGuard) * 512) / 512", "share - kGuard"],
+]
+
+[[unseen_header.mutant]]
+name = "the last share stays when the headset is lost"
+replace = [
+  ["const uint64_t v = headset ? pack(share, w, h) : 0;", "const uint64_t v = headset ? pack(share, w, h) : now.load();"],
+]
+
+[[unseen_header.mutant]]
+name = "a submission long gone answers with a later one's share"
+replace = [
+  ["o.value == value ? o.out : 0", "o.out"],
+]
+
+[[unseen_header.mutant]]
+name = "a picture has its last submission's share alone"
+replace = [
+  ["most = std::max(most, o.cut)", "most = o.cut"],
+]
+
+[[unseen_header.mutant]]
+name = "a later picture's submission counts for a held present"
+replace = [
+  ["v < value; v++)", "v < value + 8; v++)"],
+]
+
+[[unseen_header.mutant]]
+name = "a picture presented again shows the rows it has not"
+replace = [
+  ["if (drawn) shown_ = most;", "shown_ = most;"],
+]
+
+[[unseen_header.mutant]]
+name = "the window's labels stay on the cut part"
+replace = [
+  ["rect[1] -= h - rect[3], rect[3] = h;", "(void)h;"],
+]
+
+[unseen_of]
+source = "gpu/vk/vk_draw.cpp"
+block = "inline uint32_t unseen_of("
+
+[[unseen_of.mutant]]
+name = "a counted draw that writes colour is whole"
+replace = [
+  ["s.occ_on && !s.chmask.mask", "s.occ_on"],
+]
+
+[unseen_black]
+source = "gpu/vk/vk_draw.cpp"
+block = "void unseen_black("
+
+[[unseen_black.mutant]]
+name = "the scene's light keeps an earlier view in the rows left out"
+replace = [
+  ["at.color_format[i] != VK_FORMAT_B10G11R11_UFLOAT_PACK32 && ", ""],
+]
+
+[[unseen_black.mutant]]
+name = "black once, not each frame"
+replace = [
+  ["t->unseen_black == frame", "t->unseen_black != ~0ull"],
+]
+
+[unseen_gen_hit]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "[[gnu::noinline]] void dyn_fast_note_gen(" },
+  { block = "inline bool dynamic_state_gen_hit(" },
+]
+
+[[unseen_gen_hit.mutant]]
+name = "the generations' fast path ignores the rows left out"
+replace = [
+  ["if (cb.dyn_fast.unseen != unseen_of(s, at)) return false;", ""],
+]
+
+[unseen_state_head]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["    const uint32_t unseen = unseen_of(", "\n"] },
+  { between = ["    if (!dump_on() && !(pipeline_hooks", "    FINE_N(FC_DYN_FULL, 1);"] },
+]
+
+[[unseen_state_head.mutant]]
+name = "the fast path ignores the rows left out"
+replace = [
+  ["cb.dyn_fast.unseen == unseen &&", ""],
+]
+
+[unseen_state_tail]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["    if (unseen) {", "    std::memcpy(d.blend"] },
+  { between = ["    cb.dyn = d;\n    cb.dyn_valid = true;", "}\n#undef DYN_CHANGED"] },
+]
+
+[[unseen_state_tail.mutant]]
+name = "the scissor is never cut"
+replace = [
+  ["if (unseen) {", "if (false) {"],
+]
+
+# (the share from the game's fill to the window: the stamp's, the replay's and the present's own lines)
+[unseen_stamp]
+source = "gpu/vk/vk_headset.cpp"
+parts = [
+  { between = ["struct HeadPose {", "Third& third() {"] },
+  { block = "Stamp stamp_now() {" },
+  { block = "float left_out_drawn() {" },
+  { block = "static float left_out_of(" },
+  { block = "int lsvk_headset_head(LsVkHeadsetHead* out) {" },
+  { block = "void lsvk_headset_drawn(uint64_t pose, float p00, float p11) {" },
+]
+
+[[unseen_stamp.mutant]]
+name = "the game's HUD takes the share of the last picture drawn, a menu's too"
+replace = [
+  ["left_out_of(t, t.posed_p11 > 0 ? t.posed_p11 : t.lens.y > 0 ? 1 / t.lens.y : 0)", "t.left_out"],
+]
+
+[[unseen_stamp.mutant]]
+name = "a picture with no pose leaves rows out"
+replace = [
+  ["pose ? left_out_of(t, t.drawn.p11) : 0", "left_out_of(t, t.drawn.p11)"],
+]
+
+[unseen_replay]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    if (unseen_rows::begins(", "\n"]
+
+[[unseen_replay.mutant]]
+name = "the present is told what was asked for, not what was drawn"
+replace = [
+  ["if (unseen_rows::begins(headset::on(), unseen_shares.of(value), unseen_w, unseen_h)) unseen_shares.cut(value);", "unseen_rows::begins(headset::on(), unseen_shares.of(value), unseen_w, unseen_h), unseen_shares.cut(value);"],
+]
+
+[unseen_present]
+source = "gpu/vk/vk_replay.cpp"
+between = ["        float window_share = 0;", "        if (tex && retired) tex->last_value"]
+
+[[unseen_present.mutant]]
+name = "the window's part goes with the pose, gone after a stall"
+replace = [
+  ["left_out > 0 && src", "left_out > 0 && src && head.pose"],
+]
+
 [mask_retire]
 source = "gpu/vk/vk_draw.cpp"
 between = [

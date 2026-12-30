@@ -56,6 +56,7 @@ CmdBound& bound() { return cb; }
 struct Pass { uint32_t wm_or = 0, wm_n = 0; } ps;
 Pass& pass() { return ps; }
 bool dump_on() { return false; }
+uint32_t unseen_of(const NvnState&, const Targets&) { return 0; }   // (unseen_rows.cpp's)
 #define LSVK_IN_VK_DRAW   // (the draw path's own: it notes the generations)
 #include "cut/sun_gen_hit.inc"
 int gen_hits = 0;
@@ -78,6 +79,7 @@ void draw(const NvnState& s, const Targets& at, const Program& p, const program_
     uint8_t db[160] = {};
     const int nb = 16;
     const bool pipeline_hooks = hooks != nullptr, tie = false;
+    const uint32_t unseen = 0;
     const uint64_t hooks_gen = hooks ? 1 : 0;
 #include "cut/sun_state_head.inc"
     DynState d;

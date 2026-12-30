@@ -26,6 +26,8 @@ void spawn_needed(const char*, void(*)()) {}
 }
 namespace headset {   // (Third person's stamp, as vk_headset.h has it: the cut's job carries one)
 struct Stamp { uint64_t pose = 0; float p00 = 0, p11 = 0; };
+float newest = 0;   // (the newest fill's share left out)
+float left_out_drawn() { return newest; }
 }
 namespace snapshot_test {
 #include "cut/turf_actor_struct.inc"
@@ -79,6 +81,7 @@ struct {
 } occ_list_st;
 void occ_list_take(std::vector<uint64_t>&) {}
 TurfActorSnapshot synchronous_snapshot;
+struct { float last = -1; void note(uint64_t, float out) { last = out; } } unseen_shares;   // (Third person's rows no eye is shown)
 FocalSnapshot capture_focal_state() { return {}; }
 void submit_job(std::vector<uint64_t>&, uint64_t, uint64_t, const TurfActorSnapshot& snapshot,
                 const FocalSnapshot&, const std::vector<uint64_t>* = nullptr) {
@@ -95,7 +98,9 @@ void check() {
     const uint64_t commands = 123;
     live_x = 10;
     live_valid = true;
+    headset::newest = 0.1f;
     submit_q(&commands, 1, 7);
+    CHECK(unseen_shares.last == 0.1f);
     CHECK((synchronous_snapshot.valid && synchronous_snapshot.position[0] == 10 &&
            synchronous_snapshot.position[1] == 11 && synchronous_snapshot.position[2] == 12));
     ordered = false;
@@ -108,7 +113,9 @@ void check() {
     live_valid = true;
     submit_q(&commands, 1, 7);
     const Job first = std::move(pending);
+    headset::newest = 0.2f;
     submit_q(&commands, 1, 7);
+    CHECK((first.left_out == 0.1f && pending.left_out == 0.2f));   // (each with its own frame's head)
     CHECK((first.turf_actor.actor_turf && first.turf_actor.valid && first.turf_actor.position[0] == 30 &&
            first.handles[0] == commands));
     CHECK((pending.turf_actor.actor_turf && !pending.turf_actor.valid));

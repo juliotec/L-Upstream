@@ -159,6 +159,37 @@ play ends it at once. While it stands, the Detail mod's 30 s line ends with a ch
 model looks seen again, how many changed their steady size and how many their size by the game's own rule (its README
 says what each counts).
 
+### The rows no eye is shown
+
+One picture, symmetric up and down, holds both eyes, so an eye that looks further down than up (a Quest 3's: 44 degrees
+up, 55 down) leaves rows at its top that neither eye's cut reaches: 16 % of them there. They are not drawn
+(`gpu/vk/unseen_rows.h`; `RX_VK_UNSEEN_ROWS=0` draws them):
+
+- **How many.** At the fill (`lsvk_headset_drawn`) `headset_rules.h unseen_top` gives the share of the picture above
+  both eyes' cuts for the lens drawn; less a guard of 1.45 % of the height (32 rows of 2208), which the filters over the
+  scene read, it is what that frame's submissions leave out (`left_out_drawn`). An eye that looks as far up as down has
+  none, and nothing changes.
+- **The draws.** Each submission carries its own frame's share to its replay, one stopped at a wait too, and each draw's
+  scissor starts below those rows (`vk_draw.cpp dynamic_state`). Only in targets of the picture's shape and more than
+  half its height, the scene's and the picture's own; the glow's and the effects' smaller ones, the shadow maps, and the
+  depth-only boxes the game counts the samples of (what is behind one would be missing as the head turns up to it) are
+  whole. Dispatches and copies are not cut.
+- **The glow** is made from the whole of the scene's light, so its targets (B10G11R11, R16G16B16A16) have those rows
+  made black once a frame, before their first draw (`unseen_black`): without it the sky of an earlier view shone into
+  the eyes' top rows. What is past the top then gives no glow, as past the picture's other edges.
+- **The window** shows the rows drawn, at their own shape (`do_present`'s crop), and so do its shots. What it leaves out
+  is what the picture's own submissions left out as they were replayed (`Submissions::picture`), not the pose's to say:
+  a game that stalls between a submission and its present, or a session lost there, has a picture with no pose and those
+  rows not drawn. The mods' labels over the picture stay on what they name (`Window::whole`), and the mods' d-pad icons
+  on the game's own (`game_core::camera::lens::placed`). The headset's copy takes the picture whole, and with no pose,
+  for the screen in the room, what the window shows. The pause menu's picture has no pose of the head: the window shows
+  all of it, so the mouse and the mods' pages there are placed as without a headset.
+- **The HUD** has its top at the first row drawn: the game asks for the share with the head (`LsVkHeadsetHead.left_out`,
+  `game_core::camera::head::left_out`), the next picture's, so it stands there from the first frame after a menu, and
+  the widescreen mod's HUD area stops there (`HudArea::below`).
+
+With VR Headset off or the View Screen in the room the share is 0: one test a draw.
+
 ### Move direction
 
 The game moves Link by the view it draws: with the head on camera zero his stick's forward is where the head looks

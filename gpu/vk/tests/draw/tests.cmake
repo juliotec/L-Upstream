@@ -17,6 +17,10 @@ ls_test(jitter_tie_bias_replay SOURCES jitter_tie_bias.cpp NO_DOCTEST CUTS tie_c
         FLAGS -Wno-unused-variable -Wno-unused-parameter -Wno-unused-function WARN)
 ls_test(sun_jitter_bias SOURCES sun_jitter_bias.cpp NO_DOCTEST CUTS sun_fns tie_dyn_types sun_state_head sun_gen_hit sun_state_tail
         NEEDS vulkan_headers FLAGS -Wno-unused-variable -Wno-unused-parameter -Wno-unused-function WARN)
+# (Third person's rows no eye is shown: the header's rules, and dynamic_state's scissor over draws)
+ls_test(unseen_rows SOURCES unseen_rows.cpp CUTS unseen_header tie_dyn_types unseen_of unseen_black unseen_gen_hit unseen_state_head unseen_state_tail
+        unseen_stamp unseen_replay unseen_present
+        NEEDS vulkan_headers FLAGS -Wno-unused-variable -Wno-unused-parameter -Wno-unused-function WARN)
 ls_test(mask_history_retire SOURCES mask_history_retire.cpp CUTS mask_retire)
 ls_test(history_view_failure SOURCES history_view_failure.cpp CUTS mask_retire history_blend taau_typed_upscale
         NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk"

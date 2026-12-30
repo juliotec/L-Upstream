@@ -182,6 +182,7 @@ void present(bool interpolated = false, const int* crop = nullptr) {
     const int headless_fx = 0, src = 1, full[4] = {};
     const headset::Stamp head{};   // (the picture's pose: do_present takes it with the present)
     if (!crop) crop = full;
+    const int* const whole = crop;   // (the headset's crop: do_present's before the rows left out)
     constexpr uint32_t kShotW = 1280, kShotH = 720;
     bool shot_ui_lock = false;
     struct { VkCommandBuffer cmd; } r{cmd};

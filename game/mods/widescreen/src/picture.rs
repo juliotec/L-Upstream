@@ -93,11 +93,14 @@ pub struct HudArea {
     pub w: f32,
     /// The share of its height.
     pub h: f32,
+    /// The share of its height, at its top, that is not drawn (a headset's: neither eye is shown it): the HUD's top
+    /// stops where the rest begins.
+    pub left_out: f32,
 }
 
 impl HudArea {
     /// The whole picture.
-    pub const WHOLE: HudArea = HudArea { w: 1.0, h: 1.0 };
+    pub const WHOLE: HudArea = HudArea { w: 1.0, h: 1.0, left_out: 0.0 };
     /// The smallest share either way: a HUD smaller than a fifth of the picture could not be read.
     pub const SMALLEST: f32 = 0.2;
 
@@ -105,7 +108,14 @@ impl HudArea {
     #[must_use]
     pub fn new(w: f32, h: f32) -> Self {
         let share = |v: f32| if v.is_nan() { 1.0 } else { v.clamp(Self::SMALLEST, 1.0) };
-        HudArea { w: share(w), h: share(h) }
+        HudArea { w: share(w), h: share(h), left_out: 0.0 }
+    }
+
+    /// The area with `left_out` of the picture's height not drawn at its top (none for a share that is no share, or half
+    /// or more).
+    #[must_use]
+    pub fn below(self, left_out: f32) -> Self {
+        HudArea { left_out: if left_out > 0.0 && left_out < 0.5 { left_out } else { 0.0 }, ..self }
     }
 
     /// Whether it is the whole picture.
@@ -150,7 +160,7 @@ pub fn hud_area() -> HudArea {
         return HudArea::WHOLE;
     }
     #[allow(clippy::cast_possible_truncation, reason = "the two halves of the word")]
-    HudArea { w: f32::from_bits(bits as u32), h: f32::from_bits((bits >> 32) as u32) }
+    HudArea { w: f32::from_bits(bits as u32), h: f32::from_bits((bits >> 32) as u32), left_out: 0.0 }
 }
 
 /// The picture's size as the size sites write it (`{w, h}` in two words), 0 for the game's own.
@@ -355,8 +365,8 @@ mod tests {
 
     #[test]
     fn a_hud_area_is_held_to_its_shares() {
-        assert_eq!(HudArea::new(0.6, 0.5), HudArea { w: 0.6, h: 0.5 });
-        assert_eq!(HudArea::new(0.05, 2.0), HudArea { w: HudArea::SMALLEST, h: 1.0 }, "held");
+        assert_eq!(HudArea::new(0.6, 0.5), HudArea { w: 0.6, h: 0.5, left_out: 0.0 });
+        assert_eq!(HudArea::new(0.05, 2.0), HudArea { w: HudArea::SMALLEST, h: 1.0, left_out: 0.0 }, "held");
         assert!(HudArea::new(1.0, f32::NAN).whole());
         assert!(!HudArea::new(1.0, 0.99).whole());
     }

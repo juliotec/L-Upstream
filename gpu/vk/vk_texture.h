@@ -65,6 +65,7 @@ struct Texture {
     // contents
     bool uploaded = false;    // from guest memory, as of upload_gen
     uint64_t upload_gen = 0;
+    uint64_t unseen_black = ~0ull;   // (longshot) the frame its rows no eye is shown were made black in (vk_draw.cpp unseen_black)
     uint64_t retry_frame = 0;   // (longshot) an image whose upload failed: tried again from this frame (vk_texture.cpp)
     std::vector<std::pair<uint64_t, uint64_t>> retry_dirty;   // (and, over one the GPU wrote, the ranges that upload had to take)
     uint64_t map_sig = 0;     // (a texture in a virtual pool: its pages' mapping when last uploaded)

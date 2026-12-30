@@ -859,6 +859,7 @@ SW(RX_VK_UNDRAWN_RELEASE_S, kill, int, "60: in a start that loads every listed p
 SW(RX_VK_UNEVEN_BC, attempt, bool, "AMD uneven-BC-level fix off: BC3 as in v2.0.4", "=0 turns on resizing of ASTC-as-BC3 textures whose mip block grids do not halve evenly (the AMD seam-lines fix), on every card.")
 SW(RX_VK_UNEVEN_RGBA8, attempt, bool, "off: uneven textures are resized (when the fix is on)", "With RX_VK_UNEVEN_BC=0, keeps uneven-level textures as RGBA8 instead of resizing them for BC3.")
 SW(RX_VK_UNIFIED_BUDGET, kill, bool, "on for unified memory (Apple): one budget for device and host memory", "0 keeps the heaps' own budgets.")
+SW(RX_VK_UNSEEN_ROWS, kill, bool, "on: in VR Headset's Third person the rows at the picture's top that neither eye is shown are not drawn", "0 draws every row, and the window shows the whole picture (HOS_AB may flip it).")
 SW(RX_VK_UNSWIZZLE_CHECK, diag, bool, "off: no check", "=1 checks each threaded unswizzle against a single-thread one and logs whether they match.")
 SW(RX_VK_UNSWIZZLE_IMPORT_MB, tune, int, "64 MB", "Below this size a big texture whose pool is not imported yet is unswizzled on the CPU, not imported for the GPU's unswizzle; 0 imports it as before.")
 SW(RX_VK_UPSCALE_LOD_BIAS, kill, bool, "on (upscalers add a texture LOD bias for their render share)", "0 turns off the extra texture LOD bias added for DLSS, FSR 3.1, FSR 4 and XeSS.")

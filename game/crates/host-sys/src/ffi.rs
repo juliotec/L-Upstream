@@ -266,9 +266,9 @@ unsafe extern "C" {
     pub fn hos_headset_eye(w: *mut u32, h: *mut u32) -> c_int;
     /// host/rx_backend.c: Third person (docs/dev/reference/headset.md#third-person): the head's newest pose for the game's
     /// camera, from the renderer's headset thread: its number in *pose (from 1), and in out its turn in the room (x y z w: x
-    /// right, y up, -z ahead), its place (x y z, metres) and the lens both eyes fit in (its half-width and half-height in
-    /// tangents). 1 filled, 0 none (the View not Third person, no session running, no renderer). No OpenXR call: a short
-    /// lock, held elsewhere only to copy.
+    /// right, y up, -z ahead), its place (x y z, metres), the lens both eyes fit in (its half-width and half-height in
+    /// tangents), and the share of the picture's height, at its top, that is not drawn. 1 filled, 0 none (the View not Third
+    /// person, no session running, no renderer). No OpenXR call: a short lock, held elsewhere only to copy.
     pub fn hos_headset_head(pose: *mut u64, out: *mut f32) -> c_int;
     /// host/rx_backend.c: the game's scene camera now copied for the GPU was drawn with pose (0: none, the game's own camera),
     /// and the projection's P00 and P11: the next present's picture is that pose's.

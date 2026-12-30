@@ -106,7 +106,7 @@ pub fn present(forced: Option<u32>, world: Option<bool>) -> Sides {
         keep_mask: picture::present_mask(sides::keep_mask(wide_menus), forced, ratio),
         keep_forced: forced.is_some(),
         placements: [0, 1, 2].map(|g| PLACEMENTS[g].load(Ordering::Relaxed)),
-        hud_area: picture::hud_area(),
+        hud_area: picture::hud_area().below(game_core::camera::head::left_out()),
     };
     // (RUNNING again under the planner's lock: `release` resets the prompt scales under it, so a present that
     //  began before the stop cannot install a scale after it)

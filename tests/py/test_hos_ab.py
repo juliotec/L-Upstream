@@ -59,6 +59,9 @@ WIRED = {
     "RX_VK_VRS": "gpu/vk/vk_draw.cpp",
     "RX_VK_VRS_PRESET": "gpu/vk/vk_draw.cpp",
     "RX_VK_COAT": "gpu/vk/vk_coat.cpp",
+    # (read as a frame's head is drawn for; its stamp carries the share to that frame's own draws, window and headset, so a
+    # frame is whole one way or the other)
+    "RX_VK_UNSEEN_ROWS": "gpu/vk/vk_headset.cpp",
 }
 
 def wiring_checks():

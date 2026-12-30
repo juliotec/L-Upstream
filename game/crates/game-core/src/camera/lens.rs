@@ -86,6 +86,18 @@ pub fn picture() -> f32 {
     if ratio > 0.0 { ratio } else { layout::SIXTEEN_NINE }
 }
 
+/// Where a window of `w` x `h` has the whole picture of `ratio` (x, y, width, height), as the renderer places it
+/// (`vk_ui.cpp picture_rect` and `unseen_rows.h Window`): fitted, with `left_out` of its height at the top not shown
+/// ([`super::head::left_out`]), so the rest fills the window and the picture's top is above it.
+#[must_use]
+pub fn placed(w: f32, h: f32, ratio: f32, left_out: f32) -> [f32; 4] {
+    let shown = 1.0 - left_out;
+    let ratio = ratio / shown;
+    let (width, height) = if w > h * ratio { ((h * ratio).round(), h) } else { (w, (w / ratio).round()) };
+    let whole = height / shown;
+    [((w - width) * 0.5).floor(), ((h - height) * 0.5).floor() + height - whole, width, whole]
+}
+
 /// How many times the 16:9 frame's height a picture of `ratio` shows: above 1 on one narrower than 16:9 (the frame's
 /// width kept), 1 on any other (its height kept).
 #[must_use]

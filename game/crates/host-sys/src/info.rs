@@ -138,6 +138,8 @@ pub struct HeadsetHead {
     pub tan_x: f32,
     /// See `tan_x`.
     pub tan_y: f32,
+    /// The share of the picture's height, at its top, that is not drawn: neither eye is shown it.
+    pub left_out: f32,
 }
 
 /// The head's newest pose from the renderer's headset thread; `None` when the View is not Third person, no session runs,
@@ -145,8 +147,8 @@ pub struct HeadsetHead {
 #[must_use]
 pub fn headset_head() -> Option<HeadsetHead> {
     let mut pose = 0u64;
-    let mut out = [0f32; 9];
-    // SAFETY: a local and nine floats the host writes.
+    let mut out = [0f32; 10];
+    // SAFETY: a local and ten floats the host writes.
     let got = unsafe { crate::host::hos_headset_head(&raw mut pose, out.as_mut_ptr()) };
     (got != 0 && pose != 0).then_some(HeadsetHead {
         pose,
@@ -154,6 +156,7 @@ pub fn headset_head() -> Option<HeadsetHead> {
         place: [out[4], out[5], out[6]],
         tan_x: out[7],
         tan_y: out[8],
+        left_out: out[9],
     })
 }
 

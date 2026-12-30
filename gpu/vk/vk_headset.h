@@ -36,6 +36,10 @@ struct Stamp {
 /// picture of play can be (a load, a screen with no camera). The game's presenting thread
 Stamp stamp_now();
 
+/// What a submission of the newest fill's frame leaves out at the picture's top (unseen_rows.h: a share of its height); 0 when
+/// stamp_now has none
+float left_out_drawn();
+
 /// The picture the game presents (in GENERAL); layers: 1, an eye each where it has more; head: its stamp (stamp_now at its present)
 struct Source {
     VkImage image;

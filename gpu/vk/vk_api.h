@@ -745,7 +745,7 @@ typedef struct LsVkHeadsetHead {
     float turn[4];       /* the head's turn in the room (x y z w): x right, y up, -z ahead; the room's LOCAL space */
     float place[3];      /* its place in the room, metres from the room's origin (where the head was at the start or a recenter) */
     float tan_x, tan_y;  /* the lens both eyes fit in, the margin with them: its half-width and half-height in tangents */
-    uint32_t reserved;
+    float left_out;      /* the share of the picture's height, at its top, that is not drawn: neither eye is shown it (unseen_rows.h) */
 } LsVkHeadsetHead;
 #ifdef __cplusplus
 static_assert(sizeof(LsVkHeadsetHead) == 48, "LsVkHeadsetHead's layout is the export's");

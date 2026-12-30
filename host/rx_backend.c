@@ -1139,16 +1139,17 @@ void hos_log_gpu_writers(const char *reg, uint64_t lo, uint64_t hi) {
                 (unsigned long long)w[i].age, (unsigned long long)w[i].count);
 }
 /* (longshot) Third person: the head's newest pose for the game's camera (vk_api.h lsvk_headset_head_fn): its number in *pose,
-   and in out its turn (x y z w), place (x y z, metres) and the lens both eyes fit in (half-width, half-height in tangents).
+   and in out its turn (x y z w), place (x y z, metres), the lens both eyes fit in (half-width, half-height in tangents)
+   and the share of the picture's height left out at its top.
    1 filled, 0 none (no renderer yet, an older one, the View not Third person, no session running). Any thread */
-int hos_headset_head(uint64_t *pose, float out[9]) {
+int hos_headset_head(uint64_t *pose, float out[10]) {
     void *const f = InterlockedCompareExchangePointer((PVOID *)&headset_head_fn, NULL, NULL);
     LsVkHeadsetHead h;
     if (!f || !((lsvk_headset_head_fn)f)(&h)) return 0;
     *pose = h.pose;
     for (int i = 0; i < 4; i++) out[i] = h.turn[i];
     for (int i = 0; i < 3; i++) out[4 + i] = h.place[i];
-    out[7] = h.tan_x, out[8] = h.tan_y;
+    out[7] = h.tan_x, out[8] = h.tan_y, out[9] = h.left_out;
     return 1;
 }
 /* (longshot) the scene camera now copied for the GPU was drawn with pose (0: none), its projection's P00 and P11

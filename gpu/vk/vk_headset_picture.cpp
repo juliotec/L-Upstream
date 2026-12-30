@@ -7,6 +7,7 @@
 #include <atomic>
 
 #include "headset_rules.h"
+#include "unseen_rows.h"
 #include "vk_effects.h"
 #include "vk_headset.h"
 #include "vk_present_rect.h"
@@ -79,7 +80,8 @@ void present(VkCommandBuffer cmd, const Source& src, uint64_t value) {
     if (!s.wanted.load(std::memory_order_acquire)) return;   // (and picture_setup's are there)
     const PresentSourceRect from = present_source_rect(src.w, src.h, src.crop);
     if (!from.w || !from.h) return;
-    const PresentAspect aspect{host && host->aspect_ratio ? host->aspect_ratio() : 0.0f};
+    const float shape = host && host->aspect_ratio ? host->aspect_ratio() : 0.0f;
+    const PresentAspect aspect{src.head.pose ? shape : unseen_rows::window().shape(shape)};   // (no pose: src.crop is the window's part)
     const PresentRect size = present_rect(src.w, src.h, src.crop, std::min(from.w, s.max_w), std::min(from.h, s.max_h), aspect);
     const uint64_t done = vk_timeline_completed();
     int k;

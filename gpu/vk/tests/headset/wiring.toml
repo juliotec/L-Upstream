@@ -100,8 +100,14 @@ why = "the renderer exports them under the names the host looks up, and a pictur
 [[rule]]
 file = "gpu/vk/vk_replay.cpp"
 has = ["j.head = headset::stamp_now();", "present_head = headset::stamp_now();", "present_head = held_present.head;",
-       "present_head = j.head;", "headset::present(r.cmd, {src, sw, sh, 1, crop, head}, value);"]
-why = "every present, sync, async or held, carries the pose its picture was drawn with to the headset's copy"
+       "present_head = j.head;", "headset::present(r.cmd, {src, sw, sh, 1, head.pose ? whole : crop, head}, value);"]
+why = "every present, sync, async or held, carries the pose its picture was drawn with to the headset's copy, which takes the picture whole, and with no pose what the window shows"
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+has = ["j.left_out = headset::left_out_drawn();", "unseen_shares.note(j.value, j.left_out);", "unseen_shares.note(value, headset::left_out_drawn());",
+       "if (unseen_rows::begins(headset::on(), unseen_shares.of(value), unseen_w, unseen_h)) unseen_shares.cut(value);",
+       "const float left_out = unseen_shares.picture(value);"]
+why = "each submission's draws leave out the rows its own frame's head leaves out, a stopped one's when it goes on too, and its picture's window what they left out"
 [[rule]]
 file = "game/crates/game-core/src/debug.rs"
 has = ["crate::camera::head::on_view(view);\n    record_matrix(view);"]

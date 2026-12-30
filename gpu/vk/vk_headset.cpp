@@ -29,6 +29,7 @@
 #include "headset_panel_move.h"
 #include "headset_rules.h"
 #include "longshot_env.h"
+#include "unseen_rows.h"
 #include "vk_headset_controls.h"
 #include "vk_headset_panel.h"
 #include "vk_headset_picture.h"
@@ -395,8 +396,11 @@ struct Third {
     HeadPose poses[kPoses];   // (pose n at n % kPoses)
     uint64_t newest = 0;
     rules::Lens lens;         // (both eyes' lens with the margin: the game's camera is drawn with it)
+    rules::Tangents eyes[2];  // (each eye's box it was made from)
     bool driving = false;     // (the View is Third person, the session running, a pose located: lsvk_headset_head answers)
     Stamp drawn;              // (the newest fill's: lsvk_headset_drawn)
+    float left_out = 0;       // (what its frame's draws leave out: left_out_of)
+    float posed_p11 = 0;      // (the P11 of the newest fill with a pose: the next one's, for the game's HUD)
     int64_t drawn_at = 0;     // (its time, ns: now_ns)
     // (for the 10 s line: whether each present took the fill of its own frame. taken: the pose the last present took;
     // repeats: presents that took a pose a present before had; skips: fills of a pose no present took before the next)
@@ -468,13 +472,13 @@ void third_head(XrTime display, XrDuration period) {
         return third_off();
     rules::Pose head{quat(l.pose.orientation), {}};
     if (l.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) head.place = vec(l.pose.position);
-    const rules::Lens lens = rules::enclosing(rules::eye_box(s.eye_fov[0], s.eye_turn[0]), rules::eye_box(s.eye_fov[1], s.eye_turn[1]),
-                                              rules::kThirdMargin);
+    const rules::Tangents eyes[2] = {rules::eye_box(s.eye_fov[0], s.eye_turn[0]), rules::eye_box(s.eye_fov[1], s.eye_turn[1])};
+    const rules::Lens lens = rules::enclosing(eyes[0], eyes[1], rules::kThirdMargin);
     Third& t = third();
     std::lock_guard lk(t.mu);
     const uint64_t n = ++t.newest;
     t.poses[n % kPoses] = {n, head, at};
-    t.lens = lens;
+    t.lens = lens, t.eyes[0] = eyes[0], t.eyes[1] = eyes[1];
     t.driving = true;
 }
 
@@ -1007,6 +1011,25 @@ Stamp stamp_now() {
     return t.drawn;
 }
 
+float left_out_drawn() {
+    if (!on()) return 0;
+    Third& t = third();
+    std::lock_guard lk(t.mu);
+    return rules::stamp_fresh(now_ns(), t.drawn_at) ? t.left_out : 0;
+}
+
+/// RX_VK_UNSEEN_ROWS=0: every row drawn (HOS_AB may flip it)
+bool unseen_rows_on() {
+    static const int env = env_on_or("RX_VK_UNSEEN_ROWS", true) ? 1 : 0;
+    return (host && host->ab_value ? host->ab_value("RX_VK_UNSEEN_ROWS", env) : env) != 0;
+}
+
+/// What a picture drawn with the head and this P11 leaves out (under t.mu)
+static float left_out_of(const Third& t, float p11) {
+    if (!(p11 > 0.05f) || !unseen_rows_on()) return 0;
+    return unseen_rows::left_out(rules::unseen_top(t.eyes[0], t.eyes[1], rules::kThirdMargin, 1 / p11));
+}
+
 }  // namespace headset
 }  // namespace lsvk
 
@@ -1029,6 +1052,9 @@ int lsvk_headset_head(LsVkHeadsetHead* out) {
     out->turn[0] = p.head.turn.x, out->turn[1] = p.head.turn.y, out->turn[2] = p.head.turn.z, out->turn[3] = p.head.turn.w;
     out->place[0] = p.head.place.x, out->place[1] = p.head.place.y, out->place[2] = p.head.place.z;
     out->tan_x = t.lens.x, out->tan_y = t.lens.y;
+    // (for the picture the camera asks this for, not the last one drawn: after a menu, whose picture is whole, the HUD is at the
+    // first row drawn from its first frame)
+    out->left_out = left_out_of(t, t.posed_p11 > 0 ? t.posed_p11 : t.lens.y > 0 ? 1 / t.lens.y : 0);
     return 1;
 }
 
@@ -1046,5 +1072,7 @@ void lsvk_headset_drawn(uint64_t pose, float p00, float p11) {
     // (a fill of another pose while the last one's was never taken by a present: a frame's picture went with another's)
     if (pose != t.drawn.pose && t.drawn.pose && t.drawn.pose != t.taken) t.skips++;
     t.drawn = {pose, std::fabs(p00), std::fabs(p11)};
+    if (pose) t.posed_p11 = t.drawn.p11;
+    t.left_out = pose ? left_out_of(t, t.drawn.p11) : 0;
     t.drawn_at = now_ns();
 }

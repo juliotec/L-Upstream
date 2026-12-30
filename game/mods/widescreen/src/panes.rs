@@ -862,6 +862,36 @@ mod tests {
     }
 
     #[test]
+    fn the_hearts_stop_at_the_first_row_drawn_and_the_minimap_stays() {
+        // (an eye's picture whose top 14.7% neither eye is shown and the renderer leaves out)
+        let corners = |area: HudArea| {
+            let mut mem = hud();
+            let ui = in_area(&mut mem, 0.9, area, 0, [DEFAULT_PLACEMENT; 3], &[]);
+            (bounds(&mem, HEARTS), bounds(&mem, MAP), ui)
+        };
+        let qy = tick_in(&mut Ui::new(), &hud(), 0.9, HudArea::WHOLE).qy;
+        let left_out = 0.147_f32;
+        // (row 0 at 1, the last at -1: the first row drawn)
+        let edge = 1.0 - 2.0 * left_out;
+        for area in [HudArea::WHOLE, HudArea::new(0.6, 0.9)] {
+            let (hearts, map, ui) = corners(area);
+            let (below, map_below, ui_below) = corners(area.below(left_out));
+            assert!(hearts[3] / CANVAS_HALF_Y * qy > edge, "without: in the rows left out");
+            assert!(below[3] / CANVAS_HALF_Y * qy <= edge, "with: below them");
+            assert_eq!([below[0], below[1]], [hearts[0], hearts[1]], "the hearts keep their side");
+            assert_eq!(map_below, map, "the minimap stays at the bottom");
+            assert_eq!(ui_below.shape().hud_ey, ui.shape().hud_ey);
+        }
+        // (an area already below them: nothing more)
+        let low = HudArea::new(0.6, 0.5);
+        assert_eq!(corners(low.below(left_out)).0, corners(low).0);
+        // (a share that is none)
+        for none in [0.0, -0.1, 0.5, f32::NAN] {
+            assert_eq!(HudArea::WHOLE.below(none), HudArea::WHOLE);
+        }
+    }
+
+    #[test]
     fn a_hud_area_on_a_16_9_picture_moves_the_corners_in_and_nothing_else() {
         let mem = hud();
         // (90% x 90%, as a TV's safe area: the sides 192 and the top and bottom 108 canvas units in, the projection and

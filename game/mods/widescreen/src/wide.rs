@@ -149,6 +149,14 @@ impl UiShape {
         self
     }
 
+    /// The picture's upper edge in canvas units from the middle, `left_out` of its height at the top not drawn
+    /// (a headset's: `game_core::camera::head::left_out`); `edge` when that is nearer.
+    #[must_use]
+    pub fn upper_edge(&self, left_out: f32, edge: f32) -> f32 {
+        let qy = if self.qy > 0.0 { self.qy } else { 1.0 };
+        edge.min((1.0 - 2.0 * left_out) * layout::CANVAS_HALF_Y / qy)
+    }
+
     /// A spanning HUD pane's width factor.
     #[must_use]
     pub fn wx(&self) -> f32 {

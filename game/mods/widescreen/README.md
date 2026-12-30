@@ -25,7 +25,9 @@ Gameplay tab, HUD (`hud_layout` first, then `ultrawide_menus` and `fill_title_sc
   is the whole picture and nothing changes. For a picture whose edges are hard to read: a headset's eye, where the
   lenses blur toward their edges, or a screen that cuts its edges off. Set with
   `--set system/widescreen:hud_area_width=60` or by a mod; read at each present, so a change shows at once. The HUD's
-  size, the menus, a dialog's choices, the fades and movies are the picture's, as without one.
+  size, the menus, a dialog's choices, the fades and movies are the picture's, as without one. In VR Headset's Third
+  person its top also stops where the picture drawn begins
+  ([the rows no eye is shown](../../../docs/dev/reference/headset.md#the-rows-no-eye-is-shown)).
 
 The HUD toggle's key reaches it through the host.
 

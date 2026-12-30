@@ -378,6 +378,7 @@ struct TurfActorSnapshot {};
 struct FocalSnapshot {};
 namespace headset {   // (Third person's stamp, as vk_headset.h has it: the cut's job carries one)
 struct Stamp { uint64_t pose = 0; float p00 = 0, p11 = 0; };
+float left_out_drawn() { return 0; }
 }
 #include "cut/occ_queues.inc"
 
@@ -414,6 +415,7 @@ uint64_t memory_check_capture_seq() { return 0; }
 void memory_check_expect_capture(uint64_t) {}
 TurfActorSnapshot capture_turf_actor() { return {}; }
 FocalSnapshot capture_focal_state() { return {}; }
+struct { void note(uint64_t, float) {} } unseen_shares;   // (Third person's rows no eye is shown: turf_budget.cpp)
 void submit_memory_work(uint64_t value) { memory_values.push_back(value); }
 
 const uint8_t* replay_handle(VkCommandBuffer, const uint8_t* op, const TurfActorSnapshot&, const FocalSnapshot&, bool may_stop) {

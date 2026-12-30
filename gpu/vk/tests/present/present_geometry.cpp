@@ -6,6 +6,7 @@
 #include <limits>
 #include "gpu/vk/vk_present_rect.h"
 #include "gpu/vk/vk_present_trace.h"
+#include "gpu/vk/unseen_rows.h"
 using namespace lsvk;
 using VkImage = uint64_t;
 using VkImageView = uint64_t;
@@ -144,6 +145,20 @@ TEST_CASE("the host's aspect, crops, filters and HDR fit the picture with bars")
     present(0, 1600, 1000, nullptr, 0);   // the start, no game image: one full clear
     CHECK((clears == 1 && blits == 0 && scales == 0 && barriers == 0 && tells == 0));
     hdr_ready = filtered = false, dev.swap_extent = {1720, 720}, ratio = 43.0f / 18.0f, messages.clear(), aspect_calls = 0;
+}
+
+TEST_CASE("Third person's picture without the rows no eye is shown fills the window's height at its own shape") {
+    hdr_ready = false, dev.hdr = false;
+    const int part[4] = {0, 324, 2064, 1884};
+    ratio = 2064.0f / 2208, filtered = false, dev.swap_extent = {2560, 1440};
+    unseen_rows::window_share = 324.0f / 2208;
+    present(1, 2064, 2208, part);
+    unseen_rows::window_share = 0;
+    CHECK(drawn.h == 1440);
+    CHECK(std::abs((int)drawn.w - 1440 * 2064 / 1884) <= 1);   // (not squeezed into the whole picture's 1346)
+    CHECK(std::abs((int)(drawn.x * 2 + drawn.w) - 2560) <= 1);
+    CHECK(drawn_crop == part);
+    dev.swap_extent = {1720, 720}, ratio = 43.0f / 18.0f, messages.clear(), aspect_calls = 0;
 }
 #endif
 

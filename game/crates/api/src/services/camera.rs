@@ -296,17 +296,17 @@ pub fn dpad_icon_anchor(direction: DpadHudDirection) -> Option<[f32; 2]> {
     let ([w, h], scale) = super::ui::screen_now()?;
     let point = game_core::hud::dpad::anchor(direction)?;
     let aspect = (!super::menu_input::offscreen()).then(game_core::camera::lens::picture);
-    Some(dpad_screen_point(point, w as f32, h as f32, aspect, scale))
+    Some(dpad_screen_point(point, w as f32, h as f32, aspect, game_core::camera::head::left_out(), scale))
 }
 
 // Match the renderer's picture_rect in vk_ui.cpp, including which side gets the odd pixel.
 // The native HUD occupies the picture, but mod HUD coordinates span the entire target.
-fn dpad_screen_point([x, y]: [f32; 2], w: f32, h: f32, aspect: Option<f32>, scale: f32) -> [f32; 2] {
-    // vk_replay.cpp blits the source across the full offscreen shot before recording overlays.
-    let Some(aspect) = aspect else { return [x * w / scale, y * h / scale] };
-    let (pw, ph) = if w / h > aspect { ((h * aspect).round(), h) } else { (w, (w / aspect).round()) };
-    let left = ((w - pw) * 0.5).floor();
-    let top = ((h - ph) * 0.5).floor();
+fn dpad_screen_point([x, y]: [f32; 2], w: f32, h: f32, aspect: Option<f32>, left_out: f32, scale: f32) -> [f32; 2] {
+    // vk_replay.cpp blits the source (what the window shows of it) across the full offscreen shot before recording overlays.
+    let [left, top, pw, ph] = match aspect {
+        Some(aspect) => game_core::camera::lens::placed(w, h, aspect, left_out),
+        None => [0.0, h - h / (1.0 - left_out), w, h / (1.0 - left_out)],
+    };
     [(left + x * pw) / scale, (top + y * ph) / scale]
 }
 
@@ -1219,15 +1219,25 @@ mod tests {
     #[test]
     fn dpad_centres_follow_the_picture_inside_the_target() {
         let aspect = Some(16.0 / 9.0);
-        assert_eq!(dpad_screen_point([0.25, 0.5], 3440.0, 1440.0, aspect, 2.0), [540.0, 360.0]);
-        assert_eq!(dpad_screen_point([0.25, 0.5], 3440.0, 1440.0, Some(3440.0 / 1440.0), 2.0), [430.0, 360.0]);
-        assert_eq!(dpad_screen_point([0.0, 0.25], 1920.0, 1201.0, aspect, 1.0), [0.0, 330.0]);
-        assert_eq!(dpad_screen_point([1.0, 1.0], 3441.0, 1440.0, aspect, 1.0), [3000.0, 1440.0]);
+        assert_eq!(dpad_screen_point([0.25, 0.5], 3440.0, 1440.0, aspect, 0.0, 2.0), [540.0, 360.0]);
+        assert_eq!(dpad_screen_point([0.25, 0.5], 3440.0, 1440.0, Some(3440.0 / 1440.0), 0.0, 2.0), [430.0, 360.0]);
+        assert_eq!(dpad_screen_point([0.0, 0.25], 1920.0, 1201.0, aspect, 0.0, 1.0), [0.0, 330.0]);
+        assert_eq!(dpad_screen_point([1.0, 1.0], 3441.0, 1440.0, aspect, 0.0, 1.0), [3000.0, 1440.0]);
+    }
+
+    #[test]
+    fn dpad_centres_stay_on_a_picture_whose_top_quarter_is_not_shown() {
+        // (100 x 100 with its lower 75 rows shown: at 4:3 over the window's height, or over the whole shot)
+        for (aspect, x) in [(Some(1.0), 1600.0 / 2.0), (None, 1600.0 / 2.0)] {
+            assert_eq!(dpad_screen_point([0.5, 0.25], 1600.0, 900.0, aspect, 0.25, 1.0), [x, 0.0]);
+            assert_eq!(dpad_screen_point([0.5, 1.0], 1600.0, 900.0, aspect, 0.25, 1.0), [x, 900.0]);
+        }
+        assert_eq!(dpad_screen_point([0.0, 0.25], 1600.0, 900.0, Some(1.0), 0.25, 1.0), [200.0, 0.0]);
     }
 
     #[test]
     fn dpad_centres_follow_the_full_offscreen_blit() {
-        assert_eq!(dpad_screen_point([0.25, 0.5], 3440.0, 1440.0, None, 2.0), [430.0, 360.0]);
+        assert_eq!(dpad_screen_point([0.25, 0.5], 3440.0, 1440.0, None, 0.0, 2.0), [430.0, 360.0]);
     }
 
     #[test]

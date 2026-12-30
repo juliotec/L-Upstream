@@ -152,6 +152,13 @@ inline Lens enclosing(const Tangents& a, const Tangents& b, float margin) {
     return {most(a.l, a.r, b.l, b.r) * margin, most(a.u, a.d, b.u, b.d) * margin};
 }
 
+/// The share of a picture's rows, from the top, that neither eye's cut (eye_cut, its margin in) reaches in a picture drawn pic_y
+/// tangents up and down
+inline float unseen_top(const Tangents& a, const Tangents& b, float margin, float pic_y) {
+    if (!(pic_y > 0.05f) || !usable(a) || !usable(b)) return 0;
+    return std::clamp((1 - std::max(a.u, b.u) * margin / pic_y) * 0.5f, 0.0f, 1.0f);
+}
+
 /// One eye's view of the picture: the rectangle of its pixels (x, y from the top left; w x h) and the FOV those pixels hold
 struct Cut {
     int32_t x = 0, y = 0, w = 0, h = 0;

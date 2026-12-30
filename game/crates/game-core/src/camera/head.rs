@@ -41,6 +41,8 @@ static ON: AtomicBool = AtomicBool::new(false);
 /// The lens both eyes fit in, as the last camera update had it (two f32s' bits, 0: none: the game's lens).
 static LENS_X: AtomicU32 = AtomicU32::new(0);
 static LENS_Y: AtomicU32 = AtomicU32::new(0);
+/// [`left_out`]'s bits.
+static LEFT_OUT: AtomicU32 = AtomicU32::new(0);
 
 /// One camera update's decision: the matrix camera zero's view was given, the head's pose it has (0: the game's own).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +177,19 @@ pub fn lens() -> Option<f32> {
     exact_angle(x, y, super::lens::picture())
 }
 
+/// The share of the picture's height, at its top, that is not drawn while the head drives the camera: neither eye is shown
+/// it, and the window shows the rest (docs/dev/reference/headset.md#the-rows-no-eye-is-shown). 0 with none. The last camera
+/// update's: paused, when there is none, it stays while the window shows the menu's picture whole.
+#[must_use]
+pub fn left_out() -> f32 {
+    f32::from_bits(LEFT_OUT.load(Ordering::Relaxed))
+}
+
+/// The share the camera update now has ([`left_out`]).
+pub(crate) fn set_left_out(share: f32) {
+    LEFT_OUT.store(share.to_bits(), Ordering::Relaxed);
+}
+
 /// The lens the next camera updates take (`None`: the game's); said once when the eyes' lens is wider than the game takes.
 pub(super) fn set_lens(lens: Option<(f32, f32)>) {
     static SAID: AtomicBool = AtomicBool::new(false);
@@ -260,6 +275,7 @@ pub fn on_view(view: u64) {
     if !third {
         if was {
             set_lens(None);
+            set_left_out(0.0);
             super::steady::stop();
             super::move_dir::stop("off: the View is not Third person");
             lock().why_not = "-";
@@ -277,6 +293,7 @@ pub fn on_view(view: u64) {
         debug::write_matrix(out, m);
     }
     set_lens(head.filter(|_| d.pose != 0).map(|h| (h.tan_x, h.tan_y)));
+    set_left_out(head.filter(|_| d.pose != 0).map_or(0.0, |h| h.left_out));
     let now = host_sys::time::now_ns();
     if asks_steady(&d) {
         super::steady::posed(now);
@@ -520,7 +537,14 @@ mod tests {
     }
 
     fn head(pose: u64, deg: f64) -> host_sys::info::HeadsetHead {
-        host_sys::info::HeadsetHead { pose, turn: about([0.0, 1.0, 0.0], deg), place: [0.0; 3], tan_x: 1.3, tan_y: 1.4 }
+        host_sys::info::HeadsetHead {
+            pose,
+            turn: about([0.0, 1.0, 0.0], deg),
+            place: [0.0; 3],
+            tan_x: 1.3,
+            tan_y: 1.4,
+            left_out: 0.0,
+        }
     }
 
     #[test]

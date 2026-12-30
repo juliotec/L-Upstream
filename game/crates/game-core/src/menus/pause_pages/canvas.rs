@@ -98,7 +98,8 @@ pub struct Canvas {
 }
 
 impl Canvas {
-    /// Match the renderer's aspect fit for the current client, including letterbox and pillarbox space.
+    /// Match the renderer's aspect fit for the current client, including letterbox and pillarbox space. Paused, the picture is
+    /// the menu's own and the window shows all of it, also when play leaves rows out (`crate::camera::head::left_out`).
     #[must_use]
     pub fn current(w: f32, h: f32) -> Self {
         Self::new(w, h, picture_aspect(), menu_projection(), crate::menus::tab_spread())
@@ -208,6 +209,16 @@ mod tests {
                 assert!((canvas.point(left, top)[1] - header_y).abs() < 0.001);
             }
         }
+    }
+
+    #[test]
+    fn the_pause_menu_is_on_the_whole_picture_after_play_left_rows_out() {
+        let before = Canvas::current(1600.0, 900.0);
+        crate::camera::head::set_left_out(322.0 / 2208.0);
+        let after = Canvas::current(1600.0, 900.0);
+        crate::camera::head::set_left_out(0.0);
+        assert_eq!(after.bounds(), before.bounds(), "the menu's place");
+        assert_eq!(after.point(800.0, 300.0), before.point(800.0, 300.0), "the mouse's");
     }
 
     #[test]

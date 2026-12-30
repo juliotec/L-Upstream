@@ -132,11 +132,15 @@ mod tests {
             assert_eq!(d.default, SettingValue::Int(100), "{}: the whole picture", d.key);
         }
         assert!(hud_area(100, 100).whole());
-        assert_eq!(hud_area(60, 50), crate::picture::HudArea { w: 0.6, h: 0.5 });
+        assert_eq!(hud_area(60, 50), crate::picture::HudArea { w: 0.6, h: 0.5, left_out: 0.0 });
         #[allow(clippy::cast_possible_truncation, reason = "a fifth")]
         let smallest = (crate::picture::HudArea::SMALLEST * 100.0).round() as i64;
         assert_eq!(AREA_RANGE.0, smallest, "the rows stop where the area does");
-        assert_eq!(hud_area(5, 500), crate::picture::HudArea { w: crate::picture::HudArea::SMALLEST, h: 1.0 }, "held");
+        assert_eq!(
+            hud_area(5, 500),
+            crate::picture::HudArea { w: crate::picture::HudArea::SMALLEST, h: 1.0, left_out: 0.0 },
+            "held"
+        );
     }
 
     #[test]

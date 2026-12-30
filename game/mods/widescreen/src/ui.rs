@@ -187,8 +187,10 @@ pub struct Shape {
     /// The canvas units the HUD's own side panes move out (below 0: in): to its area's sides
     /// ([`crate::picture::HudArea`]), [`Shape::ex`] with the whole picture.
     pub hud_ex: f32,
-    /// The same up and down.
+    /// The same down, and up unless rows at the picture's top are not drawn.
     pub hud_ey: f32,
+    /// The same up ([`crate::picture::HudArea::left_out`]): to the first row drawn.
+    pub hud_up: f32,
     /// A spanning HUD pane's width factor.
     pub wx: f32,
     /// A menu's root is drawn this much smaller to fit a narrower screen.
@@ -243,6 +245,7 @@ impl Default for Shape {
             ey: 0.0,
             hud_ex: 0.0,
             hud_ey: 0.0,
+            hud_up: 0.0,
             wx: 1.0,
             fit: 1.0,
             fill_x: 1.0,
@@ -376,10 +379,12 @@ pub struct Ui {
     group_size: [[f32; 2]; 3],
     /// How far, in canvas units from the middle, the custom placement keeps its groups: the HUD area's edges.
     pub(crate) viewport: (f32, f32),
+    /// Its upper edge, where rows at the picture's top are not drawn ([`Ui::viewport`]'s without).
+    viewport_up: f32,
     pub(crate) group_plan: [HudTransform; 3],
     /// The minimap's placement, packed.
     pub(crate) minimap_placement: i32,
-    last: Option<[u32; 20]>,
+    last: Option<[u32; 21]>,
     /// How far the HUD's own side panes reach in from the canvas's edges, across and up, as the last plan measured them
     /// (within half a unit): its area is never smaller than holds them ([`UiShape::area_edges`]).
     hud_reach: [f32; 2],
@@ -414,6 +419,7 @@ impl Ui {
             group_placement: [DEFAULT_PLACEMENT; 3],
             group_size: [[0.0; 2]; 3],
             viewport: (CANVAS_HALF, CANVAS_HALF_Y),
+            viewport_up: CANVAS_HALF_Y,
             group_plan: [IDENTITY; 3],
             minimap_placement: DEFAULT_PLACEMENT,
             last: None,
@@ -524,6 +530,9 @@ impl Ui {
         let minimap = if custom && inp.placements[2] != DEFAULT_PLACEMENT { [0.0; 2] } else { MINIMAP_REACH };
         let reach = [0, 1].map(|a| self.hud_reach[a].max(minimap[a]).max(custom_reach[a]));
         let hud = ui.in_area(area.w, area.h, reach);
+        // (... and its top where the picture drawn begins)
+        let up_edge = |edge: f32| if area.left_out > 0.0 { ui.upper_edge(area.left_out, edge) } else { edge };
+        let hud_up = up_edge(CANVAS_HALF_Y + hud.ey) - CANVAS_HALF_Y;
         let mut keep_mask = inp.keep_mask;
         // (the system overlay's screen is squeezed with the others where the menus are placed; a mask forced by the
         // switch stands, and the overlay's layout is planned as its bit says)
@@ -542,6 +551,7 @@ impl Ui {
         if custom {
             // (the groups placed are the HUD's: kept inside its area)
             self.viewport = ui.area_edges(area.w, area.h, reach);
+            self.viewport_up = up_edge(self.viewport.1);
             self.group_placement = [inp.placements[0], inp.placements[1], inp.placements[1]];
         }
         let map_placement = if custom { inp.placements[2] } else { DEFAULT_PLACEMENT };
@@ -555,6 +565,7 @@ impl Ui {
             || ui.ey != 0.0
             || hud.ex != 0.0
             || hud.ey != 0.0
+            || hud_up != 0.0
             || ui.fit != 1.0
             || ui.fill_x != 1.0
             || ui.fill_y != 1.0
@@ -581,6 +592,7 @@ impl Ui {
             hud.ey,
             area.w,
             area.h,
+            area.left_out,
         ]
         .map(f32::to_bits);
         // (the menus' prompt clicks: the system overlay's units span the whole picture while it is kept whole)
@@ -606,6 +618,7 @@ impl Ui {
                 ey: ui.ey,
                 hud_ex: hud.ex,
                 hud_ey: hud.ey,
+                hud_up,
                 wx: hud.wx(),
                 fit: ui.fit,
                 fill_x: ui.fill_x,
@@ -638,11 +651,14 @@ impl Ui {
             self.force = 3;
             let size = if ui.qy > 0.0 { ui.qy * 100.0 } else { 100.0 };
             let menus = if ui.qy > 0.0 { ui.qy * ui.fit * 100.0 } else { 100.0 };
-            let area_note = if area.whole() {
+            let mut area_note = if area.whole() {
                 String::new()
             } else {
                 format!(" in a HUD area of {:.0}% x {:.0}%", area.w * 100.0, area.h * 100.0)
             };
+            if area.left_out > 0.0 {
+                area_note += &format!(", below the top {:.1}%", area.left_out * 100.0);
+            }
             line = Some(format!(
                 "wide ui: picture {r:.4}: the HUD at {size:.0}% of its 16:9 size, its sides moved {:.0} and its top and \
                  bottom {:.0} canvas units{area_note}; the menus at {menus:.0}%",
@@ -785,7 +801,17 @@ impl Ui {
     pub(crate) fn minimap_transform(&self) -> HudTransform {
         let [x0, x1, y0, y1] = crate::screen::MINIMAP_FRAME;
         let (ex, ey) = (self.shape.hud_ex, self.shape.hud_ey);
-        hud_transform(self.minimap_placement, x0 + ex, x1 + ex, y0 - ey, y1 - ey, self.viewport.0, self.viewport.1)
+        self.place_group(self.minimap_placement, [x0 + ex, x1 + ex], [y0 - ey, y1 - ey])
+    }
+
+    /// A group's custom placement ([`hud_transform`]), the group spanning `x` and `y`: kept inside the HUD's area, below
+    /// the rows at the picture's top that are not drawn.
+    fn place_group(&self, placement: i32, x: [f32; 2], y: [f32; 2]) -> HudTransform {
+        // (the area's middle, which those rows move down)
+        let (half, mid) = ((self.viewport_up + self.viewport.1) * 0.5, (self.viewport_up - self.viewport.1) * 0.5);
+        let mut t = hud_transform(placement, x[0], x[1], y[0] - mid, y[1] - mid, self.viewport.0, half);
+        t.y += mid * (1.0 - t.scale);
+        t
     }
 
     /// Whether a pane is one of the HUD's own, moved to its area's sides: not the loading fade's icon or a held
@@ -1021,7 +1047,7 @@ impl Ui {
                     if !self.in_placed_group(&n) {
                         self.s.reach[1] = self.s.reach[1].max(e - if up { inner } else { -inner });
                     }
-                    self.shape.hud_ey
+                    if up { self.shape.hud_up } else { self.shape.hud_ey }
                 } else {
                     self.shape.ey
                 };
@@ -1080,15 +1106,7 @@ impl Ui {
             if size.iter().zip(self.group_size[g]).any(|(now, was)| (now - was).abs() >= 0.5) {
                 self.group_size[g] = size;
             }
-            let next = hud_transform(
-                self.group_placement[g],
-                left[g],
-                right[g],
-                bottom[g],
-                top[g],
-                self.viewport.0,
-                self.viewport.1,
-            );
+            let next = self.place_group(self.group_placement[g], [left[g], right[g]], [bottom[g], top[g]]);
             let old = &mut self.group_plan[g];
             if next.scale != old.scale || (next.x - old.x).abs() >= 0.5 || (next.y - old.y).abs() >= 0.5 {
                 *old = next;
@@ -1178,7 +1196,12 @@ impl Ui {
                     && n.class.lkind != LayoutKind::Whole
                 {
                     self.visit(i, 0);
-                    if n.in_hud && (if Self::in_area(&n) { self.shape.hud_ey } else { self.shape.ey }) != 0.0 {
+                    let moves = if Self::in_area(&n) {
+                        self.shape.hud_ey != 0.0 || self.shape.hud_up != 0.0
+                    } else {
+                        self.shape.ey != 0.0
+                    };
+                    if n.in_hud && moves {
                         self.visit_y(i, 0);
                     }
                 }

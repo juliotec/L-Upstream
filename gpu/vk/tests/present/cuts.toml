@@ -62,7 +62,11 @@ parts = [{between = ["    const PresentAspect aspect{src && host", "    if (src 
 
 [[present_geometry.mutant]]
 name = "the whole window, not the host's aspect"
-replace = [["const PresentAspect aspect{src && host && host->aspect_ratio ? host->aspect_ratio() : 0.0f};", "const PresentAspect aspect{0.0f};"]]
+replace = [["const PresentAspect aspect{src && host && host->aspect_ratio ? unseen_rows::window().shape(host->aspect_ratio()) : 0.0f};", "const PresentAspect aspect{0.0f};"]]
+
+[[present_geometry.mutant]]
+name = "Third person's rows drawn squeezed into the whole picture's shape"
+replace = [["unseen_rows::window().shape(host->aspect_ratio())", "host->aspect_ratio()"]]
 
 [[present_geometry.mutant]]
 name = "Native's picture blitted in its image's format"
