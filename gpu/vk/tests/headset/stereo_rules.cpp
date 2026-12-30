@@ -5,7 +5,12 @@
 #include <cmath>
 #include <cstring>
 #include <vector>
+// (windows.h defines these two as nothing, before the renderer includes the rules: a rule with one of them as a name does not compile)
+#define near
+#define far
 #include "cut/stereo_rules.inc"
+#undef near
+#undef far
 using namespace lsvk::stereo_rules;
 
 namespace {

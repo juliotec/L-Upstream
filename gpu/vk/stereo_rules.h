@@ -38,8 +38,8 @@ inline bool bloom_width(uint32_t w) {
 inline bool same_shape(uint32_t w, uint32_t h, uint32_t W, uint32_t H) {
     if (w < 16 || h < 16 || w >= W || h >= H) return false;
     if ((W > H ? W - H : H - W) * 32 <= std::max(W, H) && !bloom_width(w)) return false;
-    const auto near = [](uint64_t v, uint64_t of, uint64_t up, uint64_t down) { return v == of * up / down || v == (of * up + down - 1) / down; };
-    return near(h, w, H, W) || near(w, h, W, H);
+    const auto rounded = [](uint64_t v, uint64_t of, uint64_t up, uint64_t down) { return v == of * up / down || v == (of * up + down - 1) / down; };
+    return rounded(h, w, H, W) || rounded(w, h, W, H);
 }
 /// Whether an image is a picture of an eye's view: the output's size or the 3D's (scene; 0 when not known), a step of one, or drawn
 /// into and of the output's shape. Never a shadow map, a cube, an array, or a texture with levels: only what is drawn into may have
@@ -147,10 +147,10 @@ inline bool is_product(const float* m, const float* a, const float* b) {
 
 /// Whether a 4x4 takes some space to the scene's lens (an object's own matrix, baked): its depth is the lens's of its distance
 inline bool to_lens(const float* m, const Scene& s) {
-    const float far = std::max({std::fabs(m[12]), std::fabs(m[13]), std::fabs(m[14])});
-    if (!s.known || !(far > 1e-6f) || s.depth_at == 0) return false;
+    const float reach = std::max({std::fabs(m[12]), std::fabs(m[13]), std::fabs(m[14])});
+    if (!s.known || !(reach > 1e-6f) || s.depth_at == 0) return false;
     for (int i = 0; i < 3; i++)
-        if (!(std::fabs(m[8 + i] + s.depth_by * m[12 + i]) <= 1e-4f * far)) return false;
+        if (!(std::fabs(m[8 + i] + s.depth_by * m[12 + i]) <= 1e-4f * reach)) return false;
     return std::fabs(m[11] + s.depth_by * m[15] - s.depth_at) <= 1e-3f * std::fabs(s.depth_at) + 1e-6f * std::fabs(m[15]);
 }
 
