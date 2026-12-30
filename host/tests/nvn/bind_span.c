@@ -149,6 +149,7 @@ static void *copy_checked(void *d, const void *s, size_t n) {
 #include "cut/bs_types.inc"
 static cmd_rec host_rec;
 static cmd_rec *cmd_host(nvn_cmd *o) { (void)o; return &host_rec; }
+static void item_read(cmd_rec *r, const void *payload) { (void)r, (void)payload; }   /* (the submit's list of deferred reads: no submit here) */
 #include "cut/bs_nvn.inc"
 
 typedef void (*Entry)(Ctx *, void *);

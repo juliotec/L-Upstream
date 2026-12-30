@@ -3457,14 +3457,16 @@ int capture_copy_helpers() {   // (copy_pages and copy_pairs share one pool of h
         : (env_on("RX_VK_LOW_SPEC") ? 0 : std::thread::hardware_concurrency() >= 12 ? 4 : 2);   // (four where the threads are spare)
     return helpers;
 }
-/// (longshot) whole's n copies in helpers + 1 parts: the first on the calling thread, the others queued for the helpers.
+/// (longshot) whole's n copies in parts: the first on the calling thread, the others queued for the helpers.
 /// Under 128 copies (512 KB) all on the calling thread: waking the helpers costs more than they save. Its own parts no
 /// helper has taken yet the caller runs itself once its first is done, rather than waiting behind what another caller
 /// queued before them (copy_pairs runs with pools_mu and shadow_mu held, copy_pages' guest copies can take milliseconds)
 void copy_split(CopyPart whole, int64_t n) {
     const int helpers = capture_copy_helpers();
     if (!helpers || n < 128) { whole.i0 = 0, whole.i1 = n; return copy_part(whole); }
-    const int k = helpers + 1;
+    // (parts of ~32 copies, four a thread at most: the helpers wake ~10 us apart, and with one part a thread the caller waited
+    // for the last one's whole part. Whoever is awake takes the next)
+    const int k = (int)std::clamp<int64_t>(n / 32, helpers + 1, 4 * (helpers + 1));
     int left = k - 1;
     auto part = [&](int i) {
         CopyPart w = whole;
@@ -3491,6 +3493,12 @@ void copy_split(CopyPart whole, int64_t n) {
         copy_part(w);
         lk.lock();
         --left;
+    }
+    // (what is left is being copied now, a few us: looked at a little before a sleep, which costs more)
+    for (int i = 0; i < 64 && left; i++) {
+        lk.unlock();
+        for (int p = 0; p < 16; p++) LONGSHOT_PAUSE();
+        lk.lock();
     }
     copy_helpers.done.wait(lk, [&] { return left == 0; });
 }

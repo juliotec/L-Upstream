@@ -14,6 +14,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 #include "rx_nvn.h"
 #include "longshot_env.h"
 #include "../../../gpu/vk/split_program.h"
@@ -72,6 +73,10 @@ int fx_release_end_like(uint64_t h);
 uint64_t fx_handle_serial(uint64_t h, unsigned i);
 uint64_t fx_tail(int k, uint8_t **seg, size_t *cap, size_t *n, size_t *left, uint8_t *snap, size_t snap_cap);
 uint64_t fx_small_taken(void);
+void fx_tree(int ref, uint64_t h[4], uint64_t *hw, uint64_t *used);
+void fx_tree_left(uint64_t h);
+uint32_t fx_refs(uint64_t h);
+long fx_kept(void);
 extern void *fx_last_put;
 size_t fx_prefix(void);
 extern uint64_t fx_pushed, fx_replayed;
@@ -155,7 +160,7 @@ static State replay_job(uint64_t i) {   // (the render thread reaches submission
     int n = 0;
     const uint64_t *h = fx_job(i, &n);
     State s;
-    for (int k = 0; k < n; k++) replay(reinterpret_cast<const uint8_t *>(h[k]), s);
+    for (int k = 0; k < n; k++) nvn_late_fill(h[k]), replay(reinterpret_cast<const uint8_t *>(h[k]), s);
     fx_replayed = i + 1;
     return s;
 }
@@ -189,6 +194,70 @@ static bool walk_big(const uint8_t *p, size_t n, int calls, bool prog) {
         if (h.op == NOP_BIND_TEX || h.op == NOP_BIND_BUFS) binds++;
     }
 }
+// (HOS_NVN_CALL_REF) The bytes the replay reads of a submission whose recordings call others by reference are those of the same
+// recordings copied at each call, with its own submit's binds; the recordings called stay while a caller or a submission names
+// them, released or not, and every block goes back once the replay passed the submission
+static std::vector<uint8_t> job_bytes(uint64_t i) {
+    int n = 0;
+    const uint64_t *h = fx_job(i, &n);
+    std::vector<uint8_t> all;
+    for (int k = 0; k < n; k++) {
+        nvn_late_fill(h[k]);
+        const uint8_t *p = reinterpret_cast<const uint8_t *>(h[k]);
+        for (nvn_op_hdr o{NOP_BEGIN, 0}; o.op != NOP_END; p += o.size) {
+            std::memcpy(&o, p, sizeof o);
+            if (o.size < 8) return {};
+            all.insert(all.end(), p, p + o.size);
+        }
+    }
+    return all;
+}
+static int call_ref_case(const char *k) {
+    nvn_prog *p = fx_prog();
+    p->magic = 0x474f5250, p->nstage = 2, p->sd[0] = {0x7000, 0x8000}, p->sd[1] = {0x7100, 0x8100};
+    uint64_t ref[5], copied[5], hw[2], used[2];
+    fx_arrays(1);
+    fx_tree(0, copied, &hw[0], &used[0]);
+    fx_tree(1, ref, &hw[1], &used[1]);
+    CHECK(hw[0] == hw[1] && used[0] == used[1], "FAIL: a recording that calls by reference counts %llu hardware and %llu command "
+          "bytes, copied %llu and %llu", (unsigned long long)hw[1], (unsigned long long)used[1], (unsigned long long)hw[0],
+          (unsigned long long)used[0]);
+    CHECK(fx_handle_bytes(ref[3]) * 4 < fx_handle_bytes(copied[3]), "FAIL: the setup: %zu bytes by reference, %zu copied",
+          fx_handle_bytes(ref[3]), fx_handle_bytes(copied[3]));
+    fx_tree_left(ref[0]);   // (the caller begun again: it names the leaf no more)
+    CHECK(fx_refs(ref[0]) == 5 && fx_refs(ref[1]) == 0 && fx_refs(ref[2]) == 2 && fx_refs(ref[4]) == 0,
+          "FAIL: named %u, %u, %u and %u times, not 5, 0, 2 and 0", fx_refs(ref[0]), fx_refs(ref[1]), fx_refs(ref[2]), fx_refs(ref[4]));
+    const int named = fx_frees;
+    fx_release(ref[0]);   // (its control memory taken back before any caller is submitted, nothing left to replay)
+    fx_free_dead();
+    CHECK(fx_frees == named, "FAIL: own: a recording let go while others name it");
+    if (fails) return 1;   // (what is submitted next would read it)
+    fx_arrays(2);
+    fx_submit(copied[3]);
+    fx_submit(ref[3]);
+    CHECK(fx_sync_fenced(0), "FAIL: a sync fenced in a recording that calls by reference is not fenced at its submit");
+    fx_arrays(3);
+    fx_submit(ref[3]);   // (again, the first waiting: each has its own binds)
+    const int before = fx_frees;
+    for (int i = 1; i < 5; i++) fx_release(ref[i]);   // (the game takes their control memory back, and a walk)
+    fx_free_dead();
+    CHECK(fx_frees == before, "FAIL: own: %d blocks let go while two submissions name them", fx_frees - before);
+    const std::vector<uint8_t> want = job_bytes(0), got = job_bytes(1), again = job_bytes(2);
+    CHECK(!want.empty() && got == want, "FAIL: own: the submission by reference replays %zu bytes, not the %zu of the copied one's",
+          got.size(), want.size());
+    CHECK(again.size() == want.size() && again != want, "FAIL: own: the second submission replays the first one's binds");
+    own(replay_job(1), 2, "the submission by reference");
+    fx_free_dead();
+    CHECK(fx_refs(ref[3]) == 1, "FAIL: the top recording named %u times once the replay passed one of its two submissions",
+          fx_refs(ref[3]));
+    own(replay_job(2), 3, "the second submission by reference");
+    for (int i = 0; i < 4; i++) fx_free_dead();   // (a caller, then what it called)
+    for (const uint64_t h : copied) fx_release(h);
+    fx_free_dead();
+    CHECK(fx_kept() == 1, "FAIL: %ld blocks not given back, the command buffer's own among them", fx_kept());
+    if (!fails) std::printf("PASS: %s: called by reference, replayed as copied\n", k);
+    return fails ? 1 : 0;
+}
 static int handover_case(const char *k) {
     const bool on = env_on_or("HOS_NVN_REC_HANDOVER", 1);
     static uint8_t snap[1 << 18], snap2[1 << 18];
@@ -216,7 +285,8 @@ static int handover_case(const char *k) {
         CHECK(handed == on, "FAIL: expected %s for tight-tail recording", on ? "handed over" : "copied");
         CHECK(fx_handle_inline_node(h) == (on ? 0 : 1),
               "FAIL: inline rec_node flag was %d, expected %d", fx_handle_inline_node(h), on ? 0 : 1);
-        fx_call(h, nullptr);   // exercises lazy recording_hw_bytes() when handed over
+        fx_call(h, nullptr);   // (its prefix's hw_bytes, as handed over)
+        fx_small_taken();      // (another recording begun: the caller, never ended, names it no more)
         fx_submit(h);
         const int was_inline = fx_release_end_like(h);   // production recording_node_alloc(): heap when handed over, inline when copied
         CHECK(was_inline == (on ? 0 : 1),
@@ -308,6 +378,7 @@ static int handover_case(const char *k) {
 int submit_own_case(const char *k) {
     fx_open();
     if (!std::strncmp(k, "handover", 8)) return handover_case(k);
+    if (!std::strcmp(k, "call-ref")) return call_ref_case(k);
     if (!std::strcmp(k, "draws")) {
         constexpr uint64_t pages[] = {0x100000011ULL, 0, 0x200000011ULL, 0};
         for (int copy : {0, 1}) {

@@ -746,7 +746,7 @@ int program_keep_case(const char *k) {
         CHECK(copied && before == 1 && after == 1, "FAIL: own count: copies_after's walk let no copy go (the last submit %s; "
               "%zu copies let go before it, %zu after, 1 and 1 wanted)", copied ? "copied" : "did not copy", before, after);
         fx_free_dead();   // (the next walk: nothing copies_after's walk listed is left)
-        if (!fails) std::printf("PASS: %s: a copy copies_after lets go is counted down when it lets copy_lock go\n", k);
+        if (!fails) std::printf("PASS: %s: a copy copies_after lets go is counted down when it lets the lock go\n", k);
         return fails ? 1 : 0;
     }
     if (!std::strcmp(k, "deferred")) {   // (a release between a let-go's unlock and its count down)
@@ -759,7 +759,7 @@ int program_keep_case(const char *k) {
         const int many = nvn_program_bound(a);
         CHECK(many == 1, "FAIL: own count: program %#llx answered %d after 300 let-go copies' count down, 1 wanted",
               (unsigned long long)a, many);
-        fx_kill(fx_record(0));   // (its copy let go at the next walk: counted down after copy_lock)
+        fx_kill(fx_record(0));   // (its copy let go at the next walk: counted down after the lock)
         fx_settle = [] {   // (the walk's unlock passed, the count down not yet: the release, and the look)
             if (!(unlocked = fx_copy_lock_free())) return;   // (counted down under the lock: nothing more under it)
             q = nvn_program_bound(at);
@@ -768,7 +768,7 @@ int program_keep_case(const char *k) {
         };
         fx_free_dead();
         CHECK(!fx_settle, "FAIL: own count: no count down after the let-go's unlock");
-        CHECK(unlocked == 1, "FAIL: own count: the let-go copies counted down with copy_lock held");
+        CHECK(unlocked == 1, "FAIL: own count: the let-go copies counted down with a shard's lock held");
         CHECK(q == 2, "FAIL: own count: program %#llx answered %d between the let-go's unlock and its count down, 2 wanted",
               (unsigned long long)a, q);
         CHECK(held == 1, "FAIL: own memory: program %#llx's code not kept at its release between the let-go's unlock and its count "

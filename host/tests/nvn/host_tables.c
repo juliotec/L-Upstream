@@ -40,8 +40,9 @@ static void *hos_xmalloc(size_t s, const char *what) { void *p = malloc(s); if (
 static void *hos_xcalloc(size_t n, size_t s, const char *what) { void *p = calloc(n, s); if (!p) { fprintf(stderr, "%s\n", what); exit(3); } return p; }
 static void *hos_xrealloc(void *o, size_t s, const char *what) { void *p = realloc(o, s); if (!p) { fprintf(stderr, "%s\n", what); exit(3); } return p; }
 #include "cut/bs_range.inc"
-static volatile LONG64 seg_bytes, seg_count;
 #include "cut/nvn_host_tables.inc"
+static int items_gone;
+static void rec_items_let_go(cmd_rec *r) { (void)r; items_gone++; }   /* (a recording's calls: submit_own.cpp's) */
 
 static void require(int ok, const char *m) { if (!ok) { fprintf(stderr, "FAIL: %s\n", m); exit(1); } }
 static int dies(void *(*f)(uint64_t, uint64_t), uint64_t a, uint64_t n) {
@@ -84,7 +85,10 @@ int main(void) {
     a->slot = a_slot;
     require(cmd_host(a) == ra, "the object's own slot was not found again");
     puts_count = 0;
+    ra->largest = 300000;
+    const uint32_t *hint = seg_hint(ra);
     cmd_release(a);
+    require(*hint == 300000 && items_gone == 1, "Finalize did not keep the recording's size, or let its calls go");
     require(puts_count == 1 && a->slot == 0 && ra->owner == 0, "Finalize did not give the slot and buffer back");
     b->slot = a_slot;   /* a freed slot is no one's */
     require(cmd_host(b) != NULL && cmd_host(b)->seg == NULL, "a freed slot's buffer was used");

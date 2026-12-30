@@ -61,6 +61,8 @@ TEST_CASE("each submission replays its own binds") {
         {"inline", {}, true, nullptr, nullptr},
         {"inline", {{"HOS_NVN_PROG_COPY", "0"}}, true, nullptr, nullptr},
         {"draws", {}, true, nullptr, nullptr},
+        {"call-ref", {}, true, nullptr, nullptr},
+        {"call-ref", {{"HOS_NVN_REC_HANDOVER", "0"}}, true, nullptr, nullptr},
         {"handover", {}, true, "handed over", nullptr},
         {"handover", {{"HOS_NVN_REC_HANDOVER", "0"}}, true, "copied", "handed over"},
         {"handover-grow", {}, true, "handed over", nullptr},

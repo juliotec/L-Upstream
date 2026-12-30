@@ -210,6 +210,10 @@ name = "the list built with the wrong command buffer"
 replace = [["occ_list->push_back((uint64_t)cb),", "occ_list->push_back((uint64_t)cb + 1),"]]
 
 [[occ_bh.mutant]]
+name = "an unfilled recording's report listed at its place in the list"
+replace = [["at = r.at, o = listed", "o = listed"]]
+
+[[occ_bh.mutant]]
 name = "the slot listed in 32 bits"
 replace = [["occ_list->push_back(addr);", "occ_list->push_back((uint32_t)addr);"]]
 

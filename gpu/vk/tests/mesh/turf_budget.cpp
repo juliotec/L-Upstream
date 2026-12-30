@@ -38,6 +38,7 @@ struct nvn_tex {};
 struct nvn_view {};
 struct nvn_samp_par {};
 struct nvn_prog {};
+void nvn_late_fill(uint64_t) {}   // (host/tests/nvn/submit_own.cpp's)
 #include "cut/turf_job.inc"
 ;
 

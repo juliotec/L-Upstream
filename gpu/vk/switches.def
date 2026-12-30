@@ -145,6 +145,7 @@ SW(HOS_NO_PRIORITIES, kill, bool, "Windows: boosted threads get above-normal or 
 SW(HOS_NO_RENDERER_WAIT, kill, bool, "the game's first GPU work waits for the renderer", "Non-zero skips the wait for the renderer before the game's first GPU work, as before lighting-fix.")
 SW(HOS_NO_SDL, kill, bool, "SDL controllers on", "SDL's controller thread is never started: no SDL pads, only XInput.")
 SW(HOS_NO_THP, attempt, bool, "off: THP as the system sets it outside the guest window", "=1 disables transparent huge pages for the whole process (PR_SET_THP_DISABLE).")
+SW(HOS_NVN_CALL_REF, kill, bool, "on: a called command recording of more than 1 KB is named in its caller, and the submission's records are put together once, on the replay's thread (off with RX_VK_BENCH, which replays a frame's submissions after they may be gone)", "=0 copies every called recording into its caller at the call, as before.")
 SW(HOS_NVN_CHMASK_LOG, diag, bool, "off", "Logs the first 40 nvnChannelMaskStateSetChannelMask calls' arguments.")
 SW(HOS_NVN_DEFER_COPY, kill, bool, "on: a recording submitted again while an earlier submission of it may still wait for the replay, its deferred binds' arrays changed since, is replayed from a copy for the new submission", "=0 rewrites its deferred binds in place, as before: the earlier submission replays the later one's binds (logged either way: nvn: recording ... submitted again).")
 SW(HOS_NVN_DEVINFO_LOG, diag, bool, "off", "Logs every nvnDeviceGetInteger query and its answer.")

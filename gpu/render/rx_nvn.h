@@ -13,6 +13,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "nvn_api.h"
 
 #ifdef __cplusplus
@@ -173,6 +174,40 @@ enum {
     NOP_FENCE_SYNC,                             /* (nvnCommandBufferFenceSync: the submit reads it, nothing for the replay to do) */
     NOP_COUNT_
 };
+/* (longshot) A submitted recording that calls others by reference reaches the replay unfilled: a buffer of its whole size that
+   begins with a NOP_CALL whose payload is the address of an nvn_late, in place of its NOP_BEGIN. The submitting thread reads
+   only its reads: the ops whose arguments the submit reads or lists (waits, counter reports, sync fences, deferred binds with
+   their arrays' values at the submit), each at its offset in the whole. The replay's thread fills it once, before it reads it:
+   the pieces and the reads, which are in none of them */
+typedef struct { uint64_t src; uint32_t at, n; } nvn_late_seg;
+typedef struct { uint32_t at, size; } nvn_late_read;   /* (then the op's record, size bytes) */
+typedef struct {
+    uint64_t top;                          /* the host's: the recording it holds */
+    const nvn_late_seg *segs;
+    const uint8_t *reads;                  /* nvn_late_read and record, reads_bytes in all */
+    uint32_t nsegs, reads_bytes, cls, pad;
+} nvn_late;
+NVN_STATIC_ASSERT(sizeof(nvn_late_seg) == 16 && sizeof(nvn_late_read) == 8, "nvn_late's lists");
+static inline const nvn_late *nvn_late_of(uint64_t handle) {   /* (NULL: a recording as it is) */
+    nvn_op_hdr h;
+    uint64_t late;
+    memcpy(&h, (const void *)(uintptr_t)handle, sizeof h);
+    if (h.op != NOP_CALL) return NULL;
+    memcpy(&late, (const uint8_t *)(uintptr_t)handle + 8, sizeof late);
+    return (const nvn_late *)(uintptr_t)late;
+}
+static inline void nvn_late_fill(uint64_t handle) {
+    const nvn_late *l = nvn_late_of(handle);
+    uint8_t *to = (uint8_t *)(uintptr_t)handle;
+    if (!l) return;
+    for (uint32_t i = 0; i < l->nsegs; i++) memcpy(to + l->segs[i].at, (const void *)(uintptr_t)l->segs[i].src, l->segs[i].n);
+    for (uint32_t i = 0; i < l->reads_bytes;) {
+        nvn_late_read r;
+        memcpy(&r, l->reads + i, sizeof r);
+        memcpy(to + r.at, l->reads + i + sizeof r, r.size);
+        i += (uint32_t)sizeof r + r.size;
+    }
+}
 typedef struct { int32_t n; const nvn_tex *color[8]; nvn_view cview[8]; uint8_t has_cview[8]; const nvn_tex *depth; nvn_view dview; uint8_t has_dview; } nvn_p_set_rt;
 typedef struct { int32_t index, mask; float rgba[4]; } nvn_p_clear_color;
 typedef struct { float depth; int32_t depth_mask, stencil, stencil_mask; } nvn_p_clear_ds;

@@ -88,6 +88,20 @@ pub(crate) fn key_of(a: &Actor) -> String {
     format!("{}.{}", a.handle.id, a.handle.generation)
 }
 
+/// Whether a running mod listens to an event the actors' list tells.
+fn list_heard(scripts: &dyn ScriptHost) -> bool {
+    [
+        EventId::ActorsSpawned,
+        EventId::ActorsRemoved,
+        EventId::ActorsDied,
+        EventId::ActorsLifted,
+        EventId::ActorsThrown,
+        EventId::ActorsDropped,
+    ]
+    .iter()
+    .any(|&ev| scripts.listened(ev as u16))
+}
+
 fn v3f(v: [f32; 3]) -> Vec3 {
     Vec3 { x: f64::from(v[0]), y: f64::from(v[1]), z: f64::from(v[2]) }
 }
@@ -772,18 +786,33 @@ impl Services {
         Ok(queued)
     }
 
+    /// The frame's end, after the last of the mods' code: a mod that began to listen to the list's events in this frame hears
+    /// of what changes from now on, so a list whose polls are put off is made now, not at the next frame's poll (an enemy
+    /// felled between the two would be dead in the first list, and its death told to no one).
+    pub(crate) fn actors_frame_end(&mut self, main: &MainThread, scripts: &dyn ScriptHost) {
+        if game_core::actors::putting_off(main) && list_heard(scripts) {
+            game_core::actors::ask(main);
+        }
+    }
+
     /// The actors' frame, after the items' events: the list watched and polled, its events fired; spawns followed.
     pub(crate) fn actors_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
         // (whether a mod wants Link's gait: a mod that requires it may have started or stopped)
         self.gait_wanted_publish();
         let mut read = self.held_by_any_p(Permission::ActorsRead);
-        {
+        // (what the services themselves follow in the list)
+        let follows = {
             let s = self.actors.get_mut();
-            read |= s.spawned.iter().any(|x| x.owner.is_some() && x.key.is_none() && !x.removing);
-            read |= !s.attachments.is_empty() || !s.hooks.is_empty();
-            read |= !s.posings.is_empty() || !s.holdings.is_empty() || !s.hidings.is_empty();
-            read |= !s.anims.is_empty() || !s.directings.is_empty();
-        }
+            s.spawned.iter().any(|x| x.owner.is_some() && x.key.is_none() && !x.removing)
+                || !s.attachments.is_empty()
+                || !s.hooks.is_empty()
+                || !s.posings.is_empty()
+                || !s.holdings.is_empty()
+                || !s.hidings.is_empty()
+                || !s.anims.is_empty()
+                || !s.directings.is_empty()
+        };
+        read |= follows;
         let f = game_core::actors::features();
         let watch = read && f.contains(game_core::actors::Features::LIST);
         if watch != game_core::actors::watching() {
@@ -815,7 +844,10 @@ impl Services {
         if noting != game_core::anim::watching() {
             game_core::anim::watch(main, noting);
         }
-        if watch {
+        // (a poll is for an event a mod hears, for the services, or for a mod that has asked for the list: none yet, it waits
+        // for the first question)
+        let heard = follows || damage || guard || noting || list_heard(scripts);
+        if watch && (heard || !game_core::actors::put_off(main, self.frame_no())) {
             let mut seen = Seen::default();
             game_core::actors::poll(main, &mut seen, self.frame_no());
             self.actors.get_mut().polls += 1;

@@ -191,6 +191,34 @@ Noted note(const Submission& s, std::vector<uint64_t>* list) {
     for (const BhWait& w : bh_waits) r.gpu.push_back(w.gpu), r.mode.push_back(w.mode), r.value.push_back(w.value), r.open.push_back(w.open);
     return r;
 }
+/// The same submission as its replay's thread puts it together (nvn_late): what the submit reads listed, not in place yet
+struct Late {
+    std::vector<std::vector<uint8_t>> reads;
+    std::vector<nvn_late> late;
+    std::vector<std::array<uint64_t, 2>> first;
+    Submission s;   // (its handles alone)
+    explicit Late(const Submission& of) : reads(of.handles.size()), late(of.handles.size()), first(of.handles.size()) {
+        for (size_t cb = 0; cb < of.handles.size(); cb++) {
+            s.handles.push_back(0);
+            if (!of.handles[cb]) continue;
+            const uint8_t* base = reinterpret_cast<const uint8_t*>(of.handles[cb]);
+            for (const size_t off : of.ops[cb]) {
+                nvn_op_hdr h;
+                std::memcpy(&h, base + off, sizeof h);
+                if (h.op != NOP_WAIT_EVENT && h.op != NOP_REPORT_COUNTER) continue;
+                const nvn_late_read r{(uint32_t)off, h.size};
+                const uint8_t* rb = reinterpret_cast<const uint8_t*>(&r);
+                reads[cb].insert(reads[cb].end(), rb, rb + sizeof r);
+                reads[cb].insert(reads[cb].end(), base + off, base + off + h.size);
+            }
+            late[cb] = {}, late[cb].reads = reads[cb].data(), late[cb].reads_bytes = (uint32_t)reads[cb].size();
+            const nvn_op_hdr call{NOP_CALL, 16};
+            std::memcpy(&first[cb][0], &call, sizeof call);
+            first[cb][1] = (uint64_t)(uintptr_t)&late[cb];
+            s.handles[cb] = (uint64_t)(uintptr_t)first[cb].data();
+        }
+    }
+};
 size_t mismatch_logs() {
     size_t k = 0;
     for (const std::string& l : logged) k += l.find("RX_VK_OCC_LIST=check: the list differs") != std::string::npos;
@@ -210,6 +238,9 @@ void equivalence() {
         const Noted without = note(s, nullptr);
         const Noted with = note(s, &list);
         EXPECT(with == without);   // (the waits noted as before)
+        const Late unfilled(s);
+        std::vector<uint64_t> late_list;
+        EXPECT(note(unfilled.s, &late_list) == without && late_list == list);   // (read from its list: the same)
         EXPECT(list.size() == 3 * s.reports.size());
         empty_lists += list.empty();
         for (const Stop& st : stops_of(s, rng)) {

@@ -175,6 +175,7 @@ impl Services {
         game_sites::cost_step!("services.ui_frame_end", self.ui_frame_end(main));
         game_sites::cost_step!("services.frame_end", scripts.frame_end(main));
         game_sites::cost_step!("services.items_sync_watch", self.items_sync_watch(main, scripts));
+        game_sites::cost_step!("services.actors_frame_end", self.actors_frame_end(main, scripts));
     }
 }
 

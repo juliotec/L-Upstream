@@ -12267,6 +12267,8 @@ void replay_thread_main() {
         case JOB_SUBMIT: {
             memory_check_expect_capture(j.cap_seq);   // (RX_VK_MEM_CHECK: its take is of the capture its submit made)
             unseen_shares.note(j.value, j.left_out);
+            for (const uint64_t h : j.handles)
+                if (h) nvn_late_fill(h);
             submit_job(j.handles, j.value, j.queue, j.turf_actor, j.focal_state, j.occ_listed ? &j.occ_list : nullptr);
             const bool log_recycle = j.occ_list.capacity() && occ_log_on();
             const auto t0 = log_recycle ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -12518,15 +12520,25 @@ bool bh_note_waits(const uint64_t* handles, int n, std::vector<uint64_t>* occ_li
     for (int cb = 0; cb < n; cb++) {
         if (!handles[cb]) continue;
         const uint8_t* const base = reinterpret_cast<const uint8_t*>(handles[cb]);
-        for (const uint8_t* o = base;; o = op_next(o)) {
+        // (a recording the replay's thread puts together, nvn_late: its waits and reports are listed, each with its place)
+        const nvn_late* const late = nvn_late_of(handles[cb]);
+        const uint8_t *listed = late ? late->reads : nullptr, *const listed_end = late ? listed + late->reads_bytes : nullptr;
+        for (const uint8_t* o = base;; o = late ? o : op_next(o)) {
             nvn_op_hdr h;
+            uint64_t at = late ? 0 : (uint64_t)(o - base);
+            if (late) {
+                if (listed == listed_end) break;
+                nvn_late_read r;
+                std::memcpy(&r, listed, sizeof r);
+                at = r.at, o = listed + sizeof r, listed = o + r.size;
+            }
             std::memcpy(&h, o, sizeof h);
             if (h.op == NOP_END) break;
             uint64_t addr;
             if (occ_list && occ_ahead_report(o, h, &addr)) {
                 if (occ_list->capacity() - occ_list->size() < 3 && !occ_list_grow(*occ_list)) occ_list = nullptr;
                 if (occ_list)
-                    occ_list->push_back((uint64_t)cb), occ_list->push_back((uint64_t)(o - base)), occ_list->push_back(addr);
+                    occ_list->push_back((uint64_t)cb), occ_list->push_back(at), occ_list->push_back(addr);
             }
             if (h.op != NOP_WAIT_EVENT) continue;
             const auto w = payload<nvn_p_wait_event>(o + 8, h.size - 8);
@@ -12582,6 +12594,8 @@ void submit_q(const uint64_t* handles, int n, uint64_t queue) {
     FpsRender fr;   // (the FPS counter's Breakdown: the replay, on this thread)
     if (!async_on()) {
         std::lock_guard order(sync_order_mu);
+        for (int i = 0; i < n; i++)
+            if (handles[i]) nvn_late_fill(handles[i]);
         ReplayPin pin;   // (the capture and the replay on the replay's core)
         const TurfActorSnapshot turf_actor = capture_turf_actor();
         const FocalSnapshot focal_state = capture_focal_state();

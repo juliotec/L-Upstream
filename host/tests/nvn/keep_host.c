@@ -101,15 +101,15 @@ static uint32_t cmd_next = 2;
 static cmd_rec *cmd_slot(uint32_t s) { return s == 1 ? &host_rec : NULL; }
 void (*fx_settle)(void);   /* (a case's: once, in copy_unlock_let_go, between the unlock and the count down) */
 int fx_copy_lock_free(void);
-static void fx_down_locked(void) {   /* (progs_count's: a count down with copy_lock held, which no caller may make) */
-    printf("FAIL: own count: serials counted down with copy_lock held (copy_unlock_let_go counts after its unlock)\n");
+static void fx_down_locked(void) {   /* (progs_count's: a count down with a shard's lock held, which no caller may make) */
+    printf("FAIL: own count: serials counted down with a shard's lock held (copy_unlock_let_go counts after its unlock)\n");
     fflush(stdout);
     _Exit(1);
 }
 static void live_handle_remove(uint64_t h) { (void)h; }   /* (release_copies' and the sweep's: no recording's block goes) */
 static uint64_t held_count(void);   /* (release_copies' and the sweep's: defined with the held submits, later) */
 static void fx_left_behind(void) {   /* (free_dead_copies': an earlier walk's serials still listed at a walk's start) */
-    printf("FAIL: own count: an earlier walk's let-go serials still listed: copy_lock let go without copy_unlock_let_go\n");
+    printf("FAIL: own count: an earlier walk's let-go serials still listed: a shard's lock let go without copy_unlock_let_go\n");
     fflush(stdout);
     _Exit(1);
 }
@@ -273,25 +273,35 @@ void fx_submit(uint64_t h) {   /* (the game's nvnQueueSubmitCommands of one hand
 }
 void fx_kill(uint64_t h) {   /* (AddControlMemory over the recording's block: release_copies' lines for one copy) */
     copy_prefix *p = (copy_prefix *)(uintptr_t)h - 1;
-    AcquireSRWLockExclusive(&copy_lock);
+    copy_shard *s = shard_of(rec_bucket(1));   /* (fx_free_dead's walk) */
+    AcquireSRWLockExclusive(&s->lock);
     p->magic = 0;
-    dead_copy_add(p, rx_nvn_pushed() + held_count(), 0);
-    ReleaseSRWLockExclusive(&copy_lock);
+    dead_copy_add(s, p, rx_nvn_pushed() + held_count(), 0);
+    ReleaseSRWLockExclusive(&s->lock);
 }
 void fx_free_dead(void) {   /* (the walk: release_copies itself, over a range no recording holds) */
     if (!rec_buckets) rec_buckets = (rec_node **)calloc(REC_BUCKETS, sizeof *rec_buckets);
+    walk_replayed_at = ~0ull;   /* (asked again: the replay went on with nothing pushed) */
     release_copies(1, 2);
+    AcquireSRWLockExclusive(&own_shard->lock);   /* (and the submissions' copies: the sweep's, copies_after's walk) */
+    free_dead_copies(own_shard, rx_nvn_replayed());
+    copy_unlock_let_go(own_shard);
 }
-void fx_sweep(void) {   /* (EndRecording's every 1024th: the sweep under its copy_lock, let go through copy_unlock_let_go) */
+void fx_sweep(void) {   /* (EndRecording's every SWEEP_EVERYth: every slice once) */
     if (!rec_buckets) rec_buckets = (rec_node **)calloc(REC_BUCKETS, sizeof *rec_buckets);
-    AcquireSRWLockExclusive(&copy_lock);
-    sweep_overwritten_copies();
-    copy_unlock_let_go();
+    walk_replayed_at = ~0ull;
+    for (unsigned k = 0; k < REC_BUCKETS / SWEEP_SLICE; k++) sweep_overwritten_copies();
 }
-size_t fx_ndead(void) { return ndead; }   /* (the copies let go, not yet freed) */
-int fx_copy_lock_free(void) {   /* (copy_lock held by none) */
-    if (!TryAcquireSRWLockExclusive(&copy_lock)) return 0;
-    ReleaseSRWLockExclusive(&copy_lock);
+size_t fx_ndead(void) {   /* (the copies let go, not yet freed) */
+    size_t n = 0;
+    for (const copy_shard *s = copy_shards; s <= own_shard; s++) n += s->ndead + s->dead_to - s->dead_from;
+    return n;
+}
+int fx_copy_lock_free(void) {   /* (no shard's lock held) */
+    for (copy_shard *s = copy_shards; s <= own_shard; s++) {
+        if (!TryAcquireSRWLockExclusive(&s->lock)) return 0;
+        ReleaseSRWLockExclusive(&s->lock);
+    }
     return 1;
 }
 static uint64_t fx_moving;

@@ -129,7 +129,7 @@ void hos_renderer_wait(void) {}
    its own class. Frees counted (not freed: a block a broken build lets go early stays readable) ---- */
 #define POOL_MIN 6
 #define POOL_MAX 26
-int fx_frees;
+int fx_frees, fx_list_frees;   /* (the copies' and segments', the lists') */
 static volatile LONG64 seg_bytes, seg_count;
 static int pool_off(void) { return 0; }
 static unsigned pool_class(size_t n) {
@@ -137,17 +137,16 @@ static unsigned pool_class(size_t n) {
     while (c <= POOL_MAX && ((size_t)1 << c) < n) c++;
     return c;
 }
-static struct { void *b; unsigned cls; } fx_ledger[4096];
+static struct { void *b; unsigned cls; int list; } fx_ledger[4096];   /* (list: no copy's, a recording's calls or a submission's) */
 static volatile LONG fx_nledger;
 static void *pool_get(size_t n, unsigned *cls, const char *what) {
-    (void)what;
     *cls = pool_class(n);
     const size_t bytes = *cls > POOL_MAX ? n : (size_t)1 << *cls;
     void *b = malloc(bytes);
     if (b) memset(b, 0xa5, bytes);   /* (no byte a check wants by chance: a field left unwritten reads as 0xa5..) */
     const LONG i = __atomic_fetch_add(&fx_nledger, 1, __ATOMIC_SEQ_CST);
     if (!b || i >= 4096) exit(4);
-    fx_ledger[i].b = b, fx_ledger[i].cls = *cls;
+    fx_ledger[i].b = b, fx_ledger[i].cls = *cls, fx_ledger[i].list = strstr(what, "calls") != NULL;
     return b;
 }
 void *fx_last_put;
@@ -159,6 +158,10 @@ static void pool_put(void *b, unsigned cls) {
         printf("FAIL: own pool: block %p given back as class %u, the pool gave it as %s %u\n", b, cls, i == n ? "no block, class" : "class",
                i == n ? 0u : fx_ledger[i].cls);
         exit(1);
+    }
+    if (fx_ledger[i].list) {
+        fx_list_frees++;
+        return;
     }
     fx_last_put = b;
     fx_frees++;
@@ -209,7 +212,8 @@ static uint64_t fx_end(nvn_cmd *o) {   /* (EndRecording's END and copy; the live
     put_hdr(cmd_alloc(o, 8), NOP_END, 8);
     o->hw_used -= 8;
     o->recording = 0;
-    return (uint64_t)(uintptr_t)flatten(host_rec.seg, (size_t)(host_rec.cur - host_rec.seg), NULL, 0);
+    return (uint64_t)(uintptr_t)flatten(host_rec.seg, (size_t)(host_rec.cur - host_rec.seg), NULL, 0,
+                                        recording_hw_bytes(&host_rec, (size_t)(host_rec.cur - host_rec.seg)));
 }
 /* (HOS_NVN_REC_HANDOVER) EndRecording's END and take: the recording handed over as its handle, or copied (recording_copy) */
 static uint64_t fx_end_taken(nvn_cmd *o) {
@@ -285,15 +289,15 @@ int fx_release_end_like(uint64_t h) {   /* (EndRecording's production rec_node a
     rec_node *n = recording_node_alloc((uint8_t *)(uintptr_t)h);
     const int was_inline = (n->marked & 2) != 0;
     n->ctl = CTL_G, n->copy = (uint8_t *)(uintptr_t)h, n->hidx = 0;
-    AcquireSRWLockExclusive(&copy_lock);
     if (!rec_buckets) rec_buckets = (rec_node **)calloc(REC_BUCKETS, sizeof *rec_buckets);
     if (!rec_buckets) exit(4);
     const unsigned b = rec_bucket(CTL_G);
+    AcquireSRWLockExclusive(&shard_of(b)->lock);
     n->next = rec_buckets[b], rec_buckets[b] = n;
     rec_nonempty[b >> 6] |= 1ull << (b & 63);
     ncopies++;
     live_handle_add(h);
-    ReleaseSRWLockExclusive(&copy_lock);
+    ReleaseSRWLockExclusive(&shard_of(b)->lock);
     release_copies(CTL_G, CTL_G + 64);
     return was_inline;
 }
@@ -377,6 +381,70 @@ const uint8_t *fx_pause_stack(uint64_t page) {
     n_nvnCommandBufferDrawArraysInstanced(&c, NULL);
     return (const uint8_t *)(uintptr_t)fx_end((nvn_cmd *)(fx_mem + CMD_G));
 }
+/* Recordings that call others three deep (rec_items): a leaf of the game's deferred binds and a program, more than CALL_REF_MIN
+   bytes; a small one; a middle one of both, binds of its own between them; the top one of those, a sync's fence and more. h:
+   leaf, small, middle, top; hw, used: the top one's GetCommandMemoryUsed and command bytes. ref: called by reference, or copied */
+static void fx_tree_binds(Ctx *c, int n) {
+    for (int i = 0; i < n; i++) {
+        c->x[1] = 1, c->x[2] = 0, c->x[3] = 2, c->x[4] = TEX_G;
+        n_nvnCommandBufferBindSeparateTexturesDeferred(c, NULL);
+        c->x[4] = BUFS_G;
+        n_nvnCommandBufferBindUniformBuffersDeferred(c, NULL);
+    }
+}
+static void fx_tree_call(Ctx *c, int n, const uint64_t *h) {
+    memcpy(fx_mem + LIST_G, h, 8 * (size_t)n);
+    c->x[1] = (uint64_t)n, c->x[2] = LIST_G;
+    n_nvnCommandBufferCallCommands(c, NULL);
+}
+static void fx_tree_prog(Ctx *c) {
+    c->x[1] = PROG_G, c->x[2] = 0x1f;
+    n_nvnCommandBufferBindProgram(c, NULL);
+}
+void fx_tree(int ref, uint64_t h[5], uint64_t *hw, uint64_t *used) {
+    Ctx c;
+    memset(&c, 0, sizeof c);
+    nvn_cmd *o = (nvn_cmd *)(fx_mem + CMD_G);
+    c.x[0] = CMD_G;
+    call_ref_seen = ref;
+    n_nvnCommandBufferBeginRecording(&c, NULL);
+    fx_tree_prog(&c);
+    fx_tree_binds(&c, 20);
+    h[0] = fx_end_taken(o);
+    n_nvnCommandBufferBeginRecording(&c, NULL);
+    fx_tree_binds(&c, 1);
+    h[1] = fx_end_taken(o);
+    n_nvnCommandBufferBeginRecording(&c, NULL);
+    fx_tree_call(&c, 3, (const uint64_t[]){h[1], h[0], h[1]});
+    fx_tree_binds(&c, 8);
+    fx_tree_call(&c, 2, (const uint64_t[]){h[0], h[0]});
+    h[2] = fx_end_taken(o);
+    n_nvnCommandBufferBeginRecording(&c, NULL);
+    fx_tree_binds(&c, 1);
+    fx_tree_call(&c, 1, &h[0]);   /* (small itself: copied into its caller, its call too) */
+    h[4] = fx_end_taken(o);
+    o->hw_used = o->cmd_used = 0;
+    n_nvnCommandBufferBeginRecording(&c, NULL);
+    fx_tree_prog(&c);
+    fx_tree_call(&c, 3, (const uint64_t[]){h[2], h[4], h[1]});
+    c.x[1] = SYNC_G;
+    n_nvnCommandBufferFenceSync(&c, NULL);
+    fx_tree_call(&c, 1, &h[2]);
+    fx_tree_prog(&c);
+    h[3] = fx_end_taken(o);
+    *hw = o->hw_used, *used = o->cmd_used;
+}
+void fx_tree_left(uint64_t h) {   /* (a recording that calls h, begun again before its end) */
+    Ctx c;
+    memset(&c, 0, sizeof c);
+    c.x[0] = CMD_G;
+    call_ref_seen = 1;
+    n_nvnCommandBufferBeginRecording(&c, NULL);
+    fx_tree_call(&c, 1, &h);
+    n_nvnCommandBufferBeginRecording(&c, NULL);
+}
+uint32_t fx_refs(uint64_t h) { return ((const copy_prefix *)(uintptr_t)h - 1)->refs; }
+long fx_kept(void) { return __atomic_load_n(&fx_nledger, __ATOMIC_SEQ_CST) - fx_frees - fx_list_frees; }
 void fx_submit(uint64_t h) {   /* (the game's nvnQueueSubmitCommands of one handle) */
     Ctx c;
     memset(&c, 0, sizeof c);
@@ -425,9 +493,11 @@ uint64_t fx_sync_position(int i) { return sync_position(fx_sync(i)); }   /* (nvn
 void fx_queue_fence(int i) { sync_fenced(fx_sync(i), queue_fence(QUEUE_G)); }   /* (nvnQueueFenceSync) */
 const uint64_t *fx_job(uint64_t i, int *n) { *n = i < fx_pushed ? fx_jobs[i].n : 0; return fx_jobs[i].h; }
 void fx_free_dead(void) {
-    AcquireSRWLockExclusive(&copy_lock);
-    free_dead_copies(0);
-    ReleaseSRWLockExclusive(&copy_lock);
+    for (unsigned k = 0; k <= COPY_SHARDS; k++) {
+        AcquireSRWLockExclusive(&copy_shards[k].lock);
+        free_dead_copies(&copy_shards[k], rx_nvn_replayed());
+        copy_unlock_let_go(&copy_shards[k]);
+    }
 }
 uint64_t fx_token_now(void) { return SUBMIT_MARK | (uint64_t)submit_tokens; }   /* (the last submission's token) */
 void fx_token_on(uint64_t h) { ((copy_prefix *)(uintptr_t)h - 1)->queued = fx_token_now(); }
@@ -438,16 +508,16 @@ void fx_before_hold(void (*f)(void)) {   /* (f, once, right before the next take
     __atomic_store_n(&fx_take_at, &held_lock, __ATOMIC_SEQ_CST);
 }
 void fx_release(uint64_t h) {   /* (EndRecording's entry of the recording at its control memory, then AddControlMemory over it) */
-    AcquireSRWLockExclusive(&copy_lock);
     if (!rec_buckets) rec_buckets = (rec_node **)calloc(REC_BUCKETS, sizeof *rec_buckets);
     rec_node *n = (rec_node *)calloc(1, sizeof *n);
     if (!rec_buckets || !n) exit(4);
     const unsigned b = rec_bucket(CTL_G);
+    AcquireSRWLockExclusive(&shard_of(b)->lock);
     n->ctl = CTL_G, n->copy = (uint8_t *)(uintptr_t)h, n->next = rec_buckets[b], rec_buckets[b] = n;
     rec_nonempty[b >> 6] |= 1ull << (b & 63);
     ncopies++;
     live_handle_add(h);
-    ReleaseSRWLockExclusive(&copy_lock);
+    ReleaseSRWLockExclusive(&shard_of(b)->lock);
     release_copies(CTL_G, CTL_G + 64);
 }
 int fx_slots_taken(void) {   /* (the reader slots taken now) */

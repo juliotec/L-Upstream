@@ -885,6 +885,8 @@ fn update_site() -> Option<SiteId> {
 /// Everything the main thread keeps of the actors.
 struct State {
     list: ActorList,
+    /// Whether anything has asked for the list since the watch began: until then its polls are put off ([`put_off`]).
+    asked: bool,
     writes: writes::WriteQueue,
     lights: lights::Lights,
 }
@@ -894,9 +896,23 @@ static TICKETS: Tickets = Tickets::new();
 
 static STATE: MainCell<State> = MainCell::new(State {
     list: ActorList::new(),
+    asked: false,
     writes: writes::WriteQueue::new(&TICKETS),
     lights: lights::Lights::new(),
 });
+
+impl State {
+    /// The list, for a question or a poll: from the first one on, every frame's poll is made. The list of the polls put off
+    /// is made now (its values are read now, not in the last of those frames: what changed between it and the first poll is
+    /// told as no event).
+    fn list(&mut self) -> &mut ActorList {
+        if !self.asked {
+            self.asked = true;
+            self.list.poll_kept(features());
+        }
+        &mut self.list
+    }
+}
 
 /// Publishes a data rule's table (`None`: the rule off): `false` when this host has no table of that name.
 pub(crate) fn publish_rule<T: Send + Sync + 'static>(name: &str, table: Option<Box<T>>) -> bool {
@@ -929,7 +945,9 @@ pub fn watch(main: &MainThread, on: bool) {
             let _ = chain::set_owner(site, None);
         }
         WATCHING.store(false, Ordering::Release);
-        STATE.borrow(main).list.clear();
+        let mut st = STATE.borrow(main);
+        st.list.clear();
+        st.asked = false;
     }
 }
 
@@ -946,46 +964,74 @@ pub fn poll(main: &MainThread, sink: &mut dyn ActorsSink, frame: i64) {
     if !watching() {
         return;
     }
-    let events = STATE.borrow(main).list.poll(&SEEN, features(), frame);
+    let events = {
+        let mut st = STATE.borrow(main);
+        // (one put off is made first, its events unheard: a mod that listens from now on is not told of the actors there
+        // before it)
+        st.list().poll(&SEEN, features(), frame)
+    };
     events.fire(sink);
+}
+
+/// Puts this frame's poll off when nothing has asked for the list yet, and says whether it did: a running mod may read the
+/// actors and never do so (the Christmas mod outside its days), and a poll reads some 20 values of each of a few hundred
+/// actors, on the main thread. Only which actors there are is kept, for the first question ([`State::list`]).
+pub fn put_off(main: &MainThread, frame: i64) -> bool {
+    let mut st = STATE.borrow(main);
+    if st.asked || !watching() {
+        return false;
+    }
+    st.list.keep(&SEEN, frame);
+    true
+}
+
+/// Whether the list's polls are being put off: watched, and nothing has asked for it yet ([`put_off`]).
+#[must_use]
+pub fn putting_off(main: &MainThread) -> bool {
+    watching() && !STATE.borrow(main).asked
+}
+
+/// The first question, with no answer wanted: the list made now if its polls were put off, each frame's made from now on.
+pub fn ask(main: &MainThread) {
+    STATE.borrow(main).list();
 }
 
 /// How many actors the list holds (`game_actors_count`).
 #[must_use]
 pub fn count(main: &MainThread) -> usize {
-    STATE.borrow(main).list.count()
+    STATE.borrow(main).list().count()
 }
 
 /// The `i`-th actor of the list, in the order they were first seen (`game_actors_at`).
 #[must_use]
 pub fn at(main: &MainThread, i: usize) -> Option<Actor> {
-    STATE.borrow(main).list.at(i).cloned()
+    STATE.borrow(main).list().at(i).cloned()
 }
 
 /// The actor of that handle while it is in the list (`game_actors_find`).
 #[must_use]
 pub fn find(main: &MainThread, handle: Handle) -> Option<Actor> {
-    STATE.borrow(main).list.find(handle).cloned()
+    STATE.borrow(main).list().find(handle).cloned()
 }
 
 /// The listed actor whose life component that is, as the last poll read it (`game_actors_by_life`): a hit names the
 /// component.
 #[must_use]
 pub fn by_life(main: &MainThread, life_component: u64) -> Option<Actor> {
-    STATE.borrow(main).list.by_life(life_component).cloned()
+    STATE.borrow(main).list().by_life(life_component).cloned()
 }
 
 /// The listed actor at this address with this serial (a serial of 0 matches any) (`game_actors_by_address`): a hit's
 /// source and owner, a lifter, a target.
 #[must_use]
 pub fn by_address(main: &MainThread, address: u64, serial: u32) -> Option<Actor> {
-    STATE.borrow(main).list.by_address(address, serial).cloned()
+    STATE.borrow(main).list().by_address(address, serial).cloned()
 }
 
 /// Whether the listed actor can take that write now (`game_actor_can_write`): see [`ActorList::can_write`].
 #[must_use]
 pub fn can_write(main: &MainThread, handle: Handle, what: WriteKinds) -> bool {
-    STATE.borrow(main).list.can_write(handle, what, features())
+    STATE.borrow(main).list().can_write(handle, what, features())
 }
 
 /// The frame's writes (`game_actors_writes`; the acquire phase, after the mods' update): each resolved to its actor
@@ -997,6 +1043,9 @@ pub fn writes(main: &MainThread, w: &[ActorWrite]) -> usize {
     let features = features();
     let mut guard = STATE.borrow(main);
     let st = &mut *guard;
+    if !w.is_empty() {
+        st.list();
+    }
     st.writes.writes(&st.list, features, w, &mut |t| publish_rule(writes::TABLE, t))
 }
 
@@ -1024,7 +1073,7 @@ pub fn writes_counts(main: &MainThread) -> WriteCounts {
 /// the query is in their trees).
 #[must_use]
 pub fn can_light(main: &MainThread, handle: Handle) -> bool {
-    STATE.borrow(main).list.can_light(handle, features())
+    STATE.borrow(main).list().can_light(handle, features())
 }
 
 /// Lights it (`game_actors_light`): answered lit from the next frame for [`LIGHT_FRAMES`] frames (again: from now).
@@ -1033,6 +1082,7 @@ pub fn light(main: &MainThread, handle: Handle) -> bool {
     let features = features();
     let mut guard = STATE.borrow(main);
     let st = &mut *guard;
+    st.list();
     st.lights.light(&st.list, handle, features)
 }
 
@@ -1169,6 +1219,29 @@ mod tests {
         assert!(out.len() <= SET_SLOTS, "each actor at most once");
         let mut out = Vec::new();
         assert!(seen.take(&mut out), "counted for that take only: the next is whole");
+    }
+
+    #[test]
+    fn the_polls_wait_for_the_first_question() {
+        world();
+        put_actor(0, 1);
+        let main = MainThread::for_tests();
+        assert!(!put_off(&main, 1), "not watched");
+        WATCHING.store(true, Ordering::Release);
+        SEEN.record(actor(0));
+        assert!(put_off(&main, 2));
+        assert!(putting_off(&main));
+        assert_eq!(STATE.borrow(&main).list.count(), 0, "not read");
+        assert_eq!(count(&main), 1, "a question reads it");
+        assert_eq!(at(&main, 0).map(|a| a.first_frame), Some(2));
+        assert!(!putting_off(&main) && !put_off(&main, 3), "each frame's from then on");
+        WATCHING.store(false, Ordering::Release);
+        *STATE.borrow(&main) = State {
+            list: ActorList::new(),
+            asked: false,
+            writes: writes::WriteQueue::new(&TICKETS),
+            lights: lights::Lights::new(),
+        };
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The list of live actors the poll makes of the site's record, and the events of each poll.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     ACTORS_MAX, ActorRef, Features, GONE_FRAMES, Handle, Lift, NAME_MAX, SeenSets, finite_within, floats,
@@ -163,6 +163,15 @@ struct Entry {
     life: u64,
 }
 
+/// An actor of a frame whose poll was put off.
+#[derive(Debug)]
+struct Kept {
+    address: u64,
+    /// As [`Entry::missed`].
+    missed: u32,
+    first_frame: i64,
+}
+
 /// The list of live actors, as the last poll made it.
 #[derive(Debug, Default)]
 pub struct ActorList {
@@ -178,6 +187,9 @@ pub struct ActorList {
     told_lost: bool,
     /// The poll's scratch: the addresses the site recorded.
     seen: Vec<u64>,
+    /// The actors of the frames whose poll was put off ([`ActorList::keep`]), and what the last of those frames recorded.
+    kept: Vec<Kept>,
+    kept_seen: Vec<u64>,
 }
 
 impl ActorList {
@@ -192,6 +204,8 @@ impl ActorList {
             told_full: false,
             told_lost: false,
             seen: Vec::new(),
+            kept: Vec::new(),
+            kept_seen: Vec::new(),
         }
     }
 
@@ -201,6 +215,8 @@ impl ActorList {
             self.slots[slot] = None;
         }
         self.by_address.clear();
+        self.kept.clear();
+        self.kept_seen.clear();
     }
 
     /// How many actors it holds.
@@ -286,22 +302,89 @@ impl ActorList {
     /// What the site recorded since the last poll, made into the list (the acquire phase): see [`super::poll`].
     pub fn poll(&mut self, seen: &SeenSets, features: Features, frame: i64) -> PollEvents {
         let mut events = PollEvents::default();
-        let mut addresses = core::mem::take(&mut self.seen);
-        addresses.clear();
-        // (an actor the set had no room for is not in it: this frame's misses are not counted, so none is removed)
-        let whole = seen.take(&mut addresses);
-        if !whole && !self.told_lost {
-            self.told_lost = true;
-            host_sys::log::info(
-                "actors: more actors updated in a frame than the record holds: such a frame removes none",
-            );
-        }
+        let whole = self.take_seen(seen);
+        let addresses = core::mem::take(&mut self.seen);
         // (a frame where no actor was updated (paused, loading, a menu) changes nothing: no actor is removed for it)
         if !addresses.is_empty() {
             self.poll_seen(&addresses, whole, features, frame, &mut events);
         }
         self.seen = addresses;
         events
+    }
+
+    /// The frame's actors into `seen`; whether the record had room for every one.
+    fn take_seen(&mut self, seen: &SeenSets) -> bool {
+        self.seen.clear();
+        // (an actor the set had no room for is not in it: this frame's misses are not counted, so none is removed)
+        let whole = seen.take(&mut self.seen);
+        if !whole && !self.told_lost {
+            self.told_lost = true;
+            host_sys::log::info(
+                "actors: more actors updated in a frame than the record holds: such a frame removes none",
+            );
+        }
+        whole
+    }
+
+    /// In place of a frame's poll while nothing asks for the list (it is empty): which actors there are, in the order they
+    /// were first seen, and the frames each was missed, as the poll counts them, none of their values read. The list is made
+    /// of them by [`ActorList::poll_kept`].
+    pub fn keep(&mut self, seen: &SeenSets, frame: i64) {
+        let whole = self.take_seen(seen);
+        // (the same actors as the frame before, each of them seen: nearly every frame)
+        if self.seen.is_empty() || (self.seen == self.kept_seen && self.kept.iter().all(|k| k.missed == 0)) {
+            return;
+        }
+        core::mem::swap(&mut self.kept_seen, &mut self.seen);
+        let now: BTreeSet<u64> = self.kept_seen.iter().copied().collect();
+        self.kept.retain_mut(|k| {
+            k.missed = if now.contains(&k.address) { 0 } else { k.missed + u32::from(whole) };
+            k.missed < GONE_FRAMES && has_actor_vtable(k.address)
+        });
+        let known: BTreeSet<u64> = self.kept.iter().map(|k| k.address).collect();
+        for &address in &self.kept_seen {
+            if !known.contains(&address) && has_actor_vtable(address) {
+                self.kept.push(Kept { address, missed: 0, first_frame: frame });
+            }
+        }
+    }
+
+    /// The actors kept, made into the list with their values now (no events: nothing listened).
+    pub fn poll_kept(&mut self, features: Features) {
+        self.kept_seen.clear();
+        let mut events = PollEvents::default();
+        for k in core::mem::take(&mut self.kept) {
+            if !self.spawn(k.address, features, k.first_frame, &mut events) {
+                break;
+            }
+            if let Some(e) = self.by_address.get(&k.address).and_then(|&slot| self.slots[slot].as_mut()) {
+                e.missed = k.missed;
+            }
+        }
+    }
+
+    /// A new actor at that address into the list, unless it is in it or is no `GameActor`: `false` when the list is full.
+    fn spawn(&mut self, a: u64, features: Features, frame: i64, events: &mut PollEvents) -> bool {
+        if self.by_address.contains_key(&a) || !has_actor_vtable(a) {
+            return true;
+        }
+        let Some(slot) = self.free_slot() else {
+            if !self.told_full {
+                self.told_full = true;
+                host_sys::log::info(&format!(
+                    "actors: the list is full ({ACTORS_MAX} actors): later ones are left out"
+                ));
+            }
+            return false;
+        };
+        let id = u32::try_from(slot + 1).expect("at most ACTORS_MAX slots");
+        let mut actor = Actor { handle: Handle { id, generation: 0 }, address: a, ..Actor::default() };
+        let (components, life) = read_actor(&mut actor, features);
+        self.slots[slot] = Some(Entry { actor, missed: 0, dead: false, components: 0, life: 0 });
+        self.order.push(slot);
+        self.by_address.insert(a, slot);
+        self.begin(slot, frame, components, life, events);
+        true
     }
 
     #[allow(clippy::needless_range_loop, reason = "the walk of the order calls begin, which needs the whole list")]
@@ -336,25 +419,9 @@ impl ActorList {
         }
         // the spawned. Past ACTORS_MAX the rest are left out (said once), and the list keeps the ones it has
         for &a in seen {
-            if self.by_address.contains_key(&a) || !has_actor_vtable(a) {
-                continue;
-            }
-            let Some(slot) = self.free_slot() else {
-                if !self.told_full {
-                    self.told_full = true;
-                    host_sys::log::info(&format!(
-                        "actors: the list is full ({ACTORS_MAX} actors): later ones are left out"
-                    ));
-                }
+            if !self.spawn(a, features, frame, events) {
                 break;
-            };
-            let id = u32::try_from(slot + 1).expect("at most ACTORS_MAX slots");
-            let mut actor = Actor { handle: Handle { id, generation: 0 }, address: a, ..Actor::default() };
-            let (components, life) = read_actor(&mut actor, features);
-            self.slots[slot] = Some(Entry { actor, missed: 0, dead: false, components: 0, life: 0 });
-            self.order.push(slot);
-            self.by_address.insert(a, slot);
-            self.begin(slot, frame, components, life, events);
+            }
         }
         // each one's values now; another actor at a known address is the old one removed and a new one spawned; died
         for k in 0..self.order.len() {
@@ -598,6 +665,53 @@ mod tests {
             assert!(frame(&mut list, &seen, n, &[]).is_empty(), "paused: nothing changes");
         }
         assert_eq!(list.count(), 1);
+    }
+
+    /// The list the kept frames make when it is asked for is the one their polls would have made.
+    #[test]
+    fn the_frames_kept_make_the_list_their_polls_make() {
+        world();
+        for k in 0..4 {
+            put_actor(k, u32::try_from(k).unwrap() + 1);
+        }
+        let seen = Box::new(SeenSets::new());
+        // (which actors each frame saw)
+        let cases: [&[&[u64]]; 7] = [
+            &[&[0, 1], &[1]],
+            &[&[2], &[0, 1, 2], &[0, 1]],
+            &[&[0, 1], &[1], &[], &[1]],
+            &[&[0, 1], &[1], &[1], &[1]],
+            &[&[0, 1], &[1], &[1], &[0, 1], &[1]],
+            &[&[3, 1], &[3, 1], &[3, 1, 0], &[3, 1, 0]],
+            &[&[0, 1], &[1], &[1], &[1], &[0, 1]],
+        ];
+        for (c, frames) in cases.iter().enumerate() {
+            let (mut polled, mut kept) = (ActorList::new(), ActorList::new());
+            let mut n = 0;
+            for f in *frames {
+                n += 1;
+                for &k in *f {
+                    seen.record(actor(k));
+                }
+                polled.poll(&seen, super::super::features(), n);
+                for &k in *f {
+                    seen.record(actor(k));
+                }
+                kept.keep(&seen, n);
+            }
+            assert_eq!(kept.count(), 0, "case {c}: none read yet");
+            kept.poll_kept(super::super::features());
+            let of = |l: &ActorList| l.iter().map(|a| (a.address, a.serial, a.first_frame)).collect::<Vec<_>>();
+            assert_eq!(of(&kept), of(&polled), "case {c}");
+            // (and the misses go on from there)
+            for m in 1..=3 {
+                assert_eq!(
+                    frame(&mut kept, &seen, n + m, &[actor(2)]).iter().filter(|e| e.0 == "removed").count(),
+                    frame(&mut polled, &seen, n + m, &[actor(2)]).iter().filter(|e| e.0 == "removed").count(),
+                    "case {c}, {m} frames later"
+                );
+            }
+        }
     }
 
     #[test]
