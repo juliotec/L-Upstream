@@ -913,6 +913,33 @@ pub fn blank_save_with_data(values: &[(u32, u32)], keys: &[u64], data: usize) ->
     d
 }
 
+/// The save `d` with young Epona taken out of the owned horses, for adult Link's save; `None` when nothing is to change.
+///
+/// The game never makes her Link's, a mod can (Ride Child Epona 0.1.0 and 0.1.1): she then stayed his horse as an adult,
+/// with the mod removed too, and adult Epona did not come to the song. Child Link's save is left as it is. Only the
+/// bytes of her name are zeroed (an empty slot, as a save that owns no horse has it): the length is the same.
+#[must_use]
+pub fn release_foal_horse(d: &[u8]) -> Option<Vec<u8>> {
+    const FOAL: &[u8] = b"Animal_Epona_Child\0";
+    const NAME: usize = 64;
+    let save = Save::read(d)?;
+    if save.values.get(&hash(b"Sequence_IsChildhood")) != Some(&0) {
+        return None;
+    }
+    // (an array's value in the table is where it is: a count, then each name in 64 bytes)
+    let at = *save.values.get(&hash(b"OwnedHorseList.ActorName"))? as usize;
+    let names = d.get(at.checked_add(4)?..)?.get(..(word(d, at)? as usize).checked_mul(NAME)?)?;
+    let mut out = d.to_vec();
+    let mut released = false;
+    for (i, name) in names.as_chunks::<NAME>().0.iter().enumerate() {
+        if name.starts_with(FOAL) {
+            out[at + 4 + i * NAME..][..NAME].fill(0);
+            released = true;
+        }
+    }
+    released.then_some(out)
+}
+
 /// Whether the save meets a test (a value missing from the save reads as the test's default).
 pub fn check(t: &Test, s: &Save) -> bool {
     let value = |h: &u32, d: &u32| *s.values.get(h).unwrap_or(d);

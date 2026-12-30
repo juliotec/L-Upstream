@@ -34,6 +34,7 @@ static const char *gstr(uint64_t a) { return (const char *)(uintptr_t)a; }
 
 /* the thread's virtual core, as hos_vcore_away / hos_vcore_back keep it (host/hos_thread.c) */
 static int held, takes;
+static void game_save_repair(const char *path) { (void)path; }
 int hos_vcore_away(void) { if (!held) return 0; held = 0; return 1; }
 void hos_vcore_back(void) { if (!held) held = 1, takes++; }
 

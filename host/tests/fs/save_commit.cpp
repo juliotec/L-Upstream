@@ -9,6 +9,7 @@ extern "C" {
 #include "../../romfs.h"
 #include "../../romfs_index.h"
 }
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
@@ -60,6 +61,18 @@ extern "C" void game_save_write_started(uint64_t write, int slot, uint64_t mount
 }
 extern "C" void game_save_note(int kind, const char* rel, uint64_t mount) {
   file_notes.emplace_back(kind, rel ? rel : "", mount);
+}
+static std::vector<std::string> repaired_saves;
+static bool repair_writes;
+extern "C" void game_save_repair(const char* path) {
+  repaired_saves.emplace_back(path);
+  if (!repair_writes) return;
+  std::string file = path;
+  std::replace(file.begin(), file.end(), '\\', '/');
+  if (FILE* f = fopen(file.c_str(), "wb")) {
+    fputs("repaired", f);
+    fclose(f);
+  }
 }
 extern "C" void game_save_slot_deleted(const char* uid, int slot, uint64_t mount) {
   deleted_slot_notes.emplace_back(uid ? uid : "", slot, mount);
@@ -1553,6 +1566,23 @@ TEST_CASE("a linked save folder reports a known staged load and an unknown in-pl
   CHECK(staged.read(progress, 8) == "updated!");
   staged.close(progress);
   CHECK(file_notes == std::vector<FileNote>{{1, "slot_31/progress.sav", staged_mount}});
+  // (a slot about to be loaded: the game may repair it first)
+  REQUIRE(!repaired_saves.empty());
+  std::string last = repaired_saves.back();   // (the host's paths may hold Windows' separators)
+  std::replace(last.begin(), last.end(), '\\', '/');
+  INFO(last);
+  CHECK(last.ends_with("slot_31/progress.sav"));
+  // (made before the read, in the file the game then reads; no other file's open asks for it)
+  repaired_saves.clear();
+  repair_writes = true;
+  const auto again = staged.open("slot_31/progress.sav", 1);
+  CHECK(staged.read(again, 8) == "repaired");
+  staged.close(again);
+  repair_writes = false;
+  CHECK(repaired_saves.size() == 1);
+  repaired_saves.clear();
+  staged.close(staged.open("slot_31/caption.sav", 1));
+  CHECK(repaired_saves.empty());
   staged.unmount();
 
   Fs direct = fresh("linked-direct-load");
@@ -1569,10 +1599,30 @@ TEST_CASE("a linked save folder reports a known staged load and an unknown in-pl
   CHECK(hos_fs_save_user(uid, sizeof uid) == 0);
   const auto direct_mount = hos_fs_save_mount();
   file_notes.clear();
+  repaired_saves.clear();
   direct.close(direct.open("slot_32/progress.sav", 1));
   CHECK(file_notes == std::vector<FileNote>{{5, "slot_32/progress.sav", direct_mount}});
+  CHECK(repaired_saves.empty());   // (a linked save folder: a repair's rename would part it)
   direct.unmount();
   direct.call(H_unmount, {alias});
+}
+
+TEST_CASE("a linked slot is never handed to the game's save repair") {
+  Fs f = fresh("linked-slot-repair");
+  for (const char* slot : {"slot_40", "slot_42"}) fs::create_directories(f.c / slot);
+  wr(f.c / "slot_40/progress.sav", "progress");
+  wr(f.root / "elsewhere.sav", "progress");
+  fs::create_directory_symlink(f.c / "slot_40", f.c / "slot_41");   // (a link: the folder is mounted in place)
+  fs::create_hard_link(f.root / "elsewhere.sav", f.c / "slot_42/progress.sav");
+  f.mount();
+  REQUIRE_FALSE(there(f.w));
+  repaired_saves.clear();
+  f.close(f.open("slot_41/progress.sav", 1));
+  f.close(f.open("slot_42/progress.sav", 1));
+  CHECK(repaired_saves.empty());
+  f.close(f.open("slot_40/progress.sav", 1));
+  CHECK(repaired_saves.size() == 1);
+  f.unmount();
 }
 
 TEST_CASE("a staged slot deletion reaches storage once its Commit succeeds") {

@@ -1970,6 +1970,15 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
         return;
     }
     if (access.mode == MOUNT_DIRECT) save_kept_retry();
+    /* (before the game reads the slot, the game's own repairs of it: of a file that is this path's alone. A linked folder
+       or file is the player's arrangement, and a file renamed over it would part it) */
+    if (slot_read && !rom && !strcmp(path, mounted_path) && (save || !save_path_aliased(access.owner, relative))) {
+        HANDLE in = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                                FILE_ATTRIBUTE_NORMAL, NULL);
+        const int alone = in != INVALID_HANDLE_VALUE && !save_file_aliased(in);
+        if (in != INVALID_HANDLE_VALUE) CloseHandle(in);
+        if (alone) game_save_repair(path);
+    }
     if (rom) h = NULL;
     else if (h == INVALID_HANDLE_VALUE)
         h = CreateFileA(path, GENERIC_READ | (want_write ? GENERIC_WRITE : 0), FILE_SHARE_READ | FILE_SHARE_WRITE,

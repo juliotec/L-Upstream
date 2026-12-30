@@ -1,4 +1,5 @@
-//! A held owned horse whose copy was torn down is released before the scene load waits on it (owned.horseWait).
+//! The owned horse, where a mod made young Epona it: released from an adult's save before the game reads it
+//! ([`repair_save`]), and a held copy that was torn down released before the scene load waits on it (owned.horseWait).
 //!
 //! Registering a horse (EventCopyAndRegisterOwnedHorse) makes a copy of its actor, keeps the copy's handle in the
 //! owned horse manager's slot and marks the copy held. At the next map change the copy is torn down with the map, but
@@ -18,6 +19,10 @@
 //! checks the state again there. A register racing the scene load's wait is not a case the game itself guards against.
 
 use std::sync::atomic::{AtomicU32, Ordering};
+
+use std::fs;
+use std::io::Write;
+use std::path::Path;
 
 use game_sites::{SiteCx, SiteFn};
 use guest::GuestCtx;
@@ -64,6 +69,59 @@ fn tell(state: u32) {
     if TOLD.fetch_add(1, Ordering::Relaxed) < 8 {
         host_sys::log::info(&format!("game: owned horse: released a handle observed in teardown state {state}"));
     }
+}
+
+/// The slot's `progress.sav` at `path`, which the game is about to read, repaired when it is an adult's that owns young
+/// Epona ([`progress::release_foal_horse`]). Written beside it, flushed and renamed over it, so a failure or a power cut
+/// leaves the save as it was or repaired. A linked file (a symlink, or one with more names) is the player's own
+/// arrangement, which a rename would part: it is left as it is. True when it was repaired.
+pub fn repair_save(path: &Path) -> bool {
+    if !plain_file(path) {
+        return false;
+    }
+    let Some(fixed) = fs::read(path).ok().and_then(|d| progress::release_foal_horse(&d)) else { return false };
+    // (a name of this write's own, made only if nothing is there: a file or a link already at it is never written
+    // through, nor removed)
+    static WRITES: AtomicU32 = AtomicU32::new(0);
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    let beside = path.with_extension(format!("sav.repair.{}.{n}", std::process::id()));
+    let failed = |e: std::io::Error| {
+        host_sys::log::info(&format!("game: owned horse: young Epona could not be taken out of the adult save: {e}"));
+        false
+    };
+    let mut file = match fs::File::create_new(&beside) {
+        Ok(file) => file,
+        Err(e) => return failed(e),
+    };
+    let written = file.write_all(&fixed).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = written.and_then(|()| fs::rename(&beside, path)) {
+        let _ = fs::remove_file(&beside);
+        return failed(e);
+    }
+    sync_folder(path);
+    host_sys::log::info("game: owned horse: young Epona taken out of the adult save being loaded");
+    true
+}
+
+/// Whether `path` is a file of one name, not a link.
+fn plain_file(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else { return false };
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::nlink(&meta) > 1 {
+        return false;
+    }
+    meta.is_file()
+}
+
+/// The rename in `path`'s folder made durable, where the system asks for it (a failure leaves the repaired file).
+fn sync_folder(path: &Path) {
+    #[cfg(unix)]
+    if let Some(folder) = path.parent() {
+        let _ = fs::File::open(folder).and_then(|f| f.sync_all());
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 fn wait_site(g: &mut GuestCtx<'_>) -> i32 {
@@ -207,6 +265,68 @@ mod tests {
         let mut g = GuestCtx::new(&mut raw);
         assert_eq!(release_torn_down(&mut g, MGR), 0);
         assert_eq!(slot(), HANDLE);
+    }
+
+    /// A synthetic adult save (no game data) whose first owned horse is `name`.
+    fn adults_save(name: &str) -> Vec<u8> {
+        let table =
+            |at: u32| [(progress::hash(b"Sequence_IsChildhood"), 0), (progress::hash(b"OwnedHorseList.ActorName"), at)];
+        let blank = progress::blank_save_with_data(&table(0), &[], 68);
+        let end = u32::from_le_bytes(blank[8..12].try_into().unwrap());
+        let mut d = progress::blank_save_with_data(&table(end), &[], 68);
+        let names = &mut d[end as usize..][..68];
+        names.fill(0);
+        names[0] = 1;
+        names[4..4 + name.len()].copy_from_slice(name.as_bytes());
+        d
+    }
+
+    #[test]
+    fn a_bugged_save_is_rewritten_and_a_linked_one_left() {
+        let dir = std::env::temp_dir().join(format!("owned-horse-repair-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("progress.sav");
+        let bugged = adults_save("Animal_Epona_Child");
+        std::fs::write(&path, &bugged).unwrap();
+        // (something already at the name the repair once wrote to: neither it nor what it links to is touched)
+        #[cfg(unix)]
+        {
+            std::fs::write(dir.join("other.sav"), b"another slot").unwrap();
+            std::os::unix::fs::symlink(dir.join("other.sav"), dir.join("progress.sav.repair")).unwrap();
+        }
+        assert!(repair_save(&path));
+        #[cfg(unix)]
+        {
+            assert_eq!(std::fs::read(dir.join("other.sav")).unwrap(), b"another slot");
+            assert!(std::fs::symlink_metadata(dir.join("progress.sav.repair")).unwrap().is_symlink());
+            std::fs::remove_file(dir.join("progress.sav.repair")).unwrap();
+            std::fs::remove_file(dir.join("other.sav")).unwrap();
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), adults_save(""));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        #[cfg(unix)]
+        {
+            let link = dir.join("linked.sav");
+            std::fs::write(&path, &bugged).unwrap();
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert!(!repair_save(&link));
+            assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+            assert_eq!(std::fs::read(&path).unwrap(), bugged);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_save_with_nothing_to_repair_is_not_written() {
+        let dir = std::env::temp_dir().join(format!("owned-horse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("progress.sav");
+        std::fs::write(&path, b"not a save").unwrap();
+        assert!(!repair_save(&path));
+        assert!(!repair_save(&dir.join("missing.sav")));
+        assert_eq!(std::fs::read(&path).unwrap(), b"not a save");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

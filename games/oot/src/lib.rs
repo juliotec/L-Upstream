@@ -19,6 +19,7 @@ mod rules;
 pub const CODE: GameCode = GameCode {
     parts: Some(game_core::parts),
     skip_title: Some(skip_title),
+    save_read: Some(save_read),
     romfs: Some(game_core::title_skip::served),
     services: Some(services),
     longshot_chain: Some(grapple_reach::chain),
@@ -36,6 +37,11 @@ fn skip_title(to: SkipTo) {
         SkipTo::Save => game_core::title_skip::skip(api::system::loads_at_start("system/save-slots")),
         SkipTo::NewGame => game_core::title_skip::new_game(),
     };
+}
+
+/// A slot about to be read: young Epona taken out of an adult's save.
+fn save_read(path: &std::path::Path) {
+    game_core::fixes::owned_horse::repair_save(path);
 }
 
 /// The services of its own part of the mod API (`modapi/schema/`).

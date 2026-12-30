@@ -39,6 +39,9 @@ pub struct GameCode {
     pub parts: Option<fn() -> GameParts>,
     /// Skips the title this run, asked at the start, before the game reads its title.
     pub skip_title: Option<fn(SkipTo)>,
+    /// The game's own repair of a save file the host is about to open for the game to read (a slot's `progress.sav`):
+    /// any thread.
+    pub save_read: Option<fn(&std::path::Path)>,
     /// The host file for a `RomFS` path in place of the mods', or none: any thread, at every file the game opens.
     pub romfs: Option<fn(&str, FindFile<'_>) -> Option<PathBuf>>,
     /// The services of its own part of the mod API (`games/<id>/modapi/schema/`), made for each of the API's.
@@ -65,6 +68,7 @@ impl GameCode {
         presented: None,
         parts: None,
         skip_title: None,
+        save_read: None,
         romfs: None,
         services: None,
         longshot_chain: None,
@@ -120,6 +124,13 @@ pub fn parts() -> GameParts {
 pub fn skip_title(to: SkipTo) {
     if let Some(f) = running().and_then(|g| g.skip_title) {
         f(to);
+    }
+}
+
+/// The running game's [`GameCode::save_read`].
+pub fn save_read(path: &std::path::Path) {
+    if let Some(f) = running().and_then(|g| g.save_read) {
+        f(path);
     }
 }
 

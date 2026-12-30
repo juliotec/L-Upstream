@@ -1853,6 +1853,13 @@ void game_save_slot_deleted(const char *uid, int slot, uint64_t mount);
 // Record the opening name and the active generation that can supply its snapshot, or zero if unrelated.
 void game_save_write_started(uint64_t write, int slot, uint64_t mount, int64_t at_ns, uint64_t active_mount);
 
+// The host is about to open a slot's `progress.sav` to read it: the game's repairs of a save are made first.
+//
+// # Safety
+//
+// `path` must point to a NUL-terminated path for the duration of this call, or be null.
+void game_save_repair(const char *path);
+
 // Queue a load or directory change on its original mount. Writes take the identified path below.
 //
 // # Safety

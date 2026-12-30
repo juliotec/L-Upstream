@@ -122,6 +122,23 @@ pub extern "C" fn game_save_write_started(
     trace_write("started", write, slot);
 }
 
+/// The host is about to open a slot's `progress.sav` to read it: the game's repairs of a save are made first.
+///
+/// # Safety
+///
+/// `path` must point to a NUL-terminated path for the duration of this call, or be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_save_repair(path: *const core::ffi::c_char) {
+    if path.is_null() {
+        return;
+    }
+    // SAFETY: The caller supplies a NUL-terminated path and the null case returned above.
+    if let Ok(path) = unsafe { core::ffi::CStr::from_ptr(path) }.to_str() {
+        // (the host's paths may hold Windows' separators on Linux too)
+        game_code::save_read(std::path::Path::new(&path.replace('\\', "/")));
+    }
+}
+
 /// Queue a load or directory change on its original mount. Writes take the identified path below.
 ///
 /// # Safety

@@ -1735,3 +1735,37 @@ fn a_value_read_at_its_place_is_the_files_own() {
     past[end..end + 8].copy_from_slice(&[b.to_le_bytes(), 9u32.to_le_bytes()].concat());
     assert_eq!(read(&past, Place { at: end, ..place }, past.len() as u64, b), None, "a place past the table");
 }
+
+/// A synthetic save with the age switch and the owned horses' names (a count, then 64 bytes each), no game data.
+fn horses(childhood: u32, names: &[&str]) -> Vec<u8> {
+    let array = 4 + 64 * names.len();
+    let table = |at: u32| [(hash(b"Sequence_IsChildhood"), childhood), (hash(b"OwnedHorseList.ActorName"), at)];
+    let end = word(&blank_save_with_data(&table(0), &[7], array), 8).unwrap();
+    let mut d = blank_save_with_data(&table(end), &[7], array);
+    let at = end as usize;
+    d[at..at + array].fill(0);
+    d[at..at + 4].copy_from_slice(&u32::try_from(names.len()).unwrap().to_le_bytes());
+    for (i, name) in names.iter().enumerate() {
+        d[at + 4 + 64 * i..][..name.len()].copy_from_slice(name.as_bytes());
+    }
+    d
+}
+
+#[test]
+fn an_adults_save_lets_go_of_young_epona() {
+    let bugged = horses(0, &["Animal_Epona_Child", "", "Animal_Horse"]);
+    assert_eq!(release_foal_horse(&bugged), Some(horses(0, &["", "", "Animal_Horse"])));
+}
+
+#[test]
+fn other_saves_are_left_alone() {
+    // (child Link may own her: a mod's)
+    assert_eq!(release_foal_horse(&horses(1, &["Animal_Epona_Child"])), None);
+    assert_eq!(release_foal_horse(&horses(0, &["Animal_Epona_Adult", "Animal_Epona_Childish"])), None);
+    assert_eq!(release_foal_horse(&horses(0, &[])), None);
+    assert_eq!(release_foal_horse(&blank_save(&[(hash(b"Sequence_IsChildhood"), 0)], &[])), None);
+    assert_eq!(release_foal_horse(b"not a save"), None);
+    // (cut inside the names)
+    let whole = horses(0, &["Animal_Epona_Child"]);
+    assert_eq!(release_foal_horse(&whole[..whole.len() - 40]), None);
+}
