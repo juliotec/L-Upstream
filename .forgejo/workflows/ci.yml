@@ -1360,6 +1360,8 @@ jobs:
         if: ${{ !cancelled() && needs.plan.outputs.tier == 'main' }}
         run: |
           set -o pipefail
+          # (the game's Rust for Windows: the image's Rust has Linux's target alone)
+          scripts/ci_rust.sh '' x86_64-pc-windows-gnullvm
           win="$RUNNER_TEMP/win-tools"
           "$BUILDER" dev tools install "$PWD" --system linux-x64 --cache "$RUNNER_TEMP/tools-cache" \
             --only llvm sysroot headers ffmpeg sdl openxr

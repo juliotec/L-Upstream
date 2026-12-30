@@ -61,6 +61,8 @@ class WindowsOnLinuxTests(unittest.TestCase):
         self.assertEqual(job.count('"$BUILDER" dev compile --runtime'), 1)
         self.assertEqual(re.findall(r"runtime (\w+) \|\| failed=1", job), ["linux", "windows"])
         self.assertRegex(job, r"RX_TARGET=windows LONGSHOT_MINGW=")
+        # (which compiles the game's Rust for it: a target the CI image's Rust has not)
+        self.assertLess(job.index("scripts/ci_rust.sh '' x86_64-pc-windows-gnullvm"), job.index('dev compile --runtime'))
         windows = ci[ci.index("\n  windows-compile:\n"):]
         windows = windows[:windows.index("\n\n  # ")]
         self.assertIn("--dirs host,game,gpu", windows)
