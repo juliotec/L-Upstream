@@ -900,7 +900,7 @@ void rh_bt_speaker_write(const float *mono, int frames) {
 #define RH_SV_TAIL_NS 100000000LL   /* (silent reports sent this long after the last that carried vibration) */
 static void *sv_hid;
 static HANDLE sv_thread;
-static volatile LONG sv_run, sv_failed;
+static volatile LONG sv_run, sv_failed, sv_playing;   /* (sv_playing: a grip report known to have gone through) */
 static uint8_t sv_format;
 static DWORD WINAPI sv_main(LPVOID unused) {
     (void)unused;
@@ -911,7 +911,12 @@ static DWORD WINAPI sv_main(LPVOID unused) {
                                                                                       : RENHDRUM_VALVE_GRIP_PERIOD_NS_4K);
     uint8_t report[RENHDRUM_VALVE_GRIP_REPORT_SIZE], modes[RENHDRUM_VALVE_GRIP_MODE_REPORTS_SIZE];
     int64_t next = hos_now_ns(), loud_at = 0;
+    /* (fails: writes failed in a row; until a grip report is known to have gone through, 3 are enough to fall back to
+       Steam's rumble at once: with the builder's pads the device only opens with the first report, and a failure is heard
+       of one write late. What went through, and which channels' mode is ours: g) */
     int fails = 0, stalled = 0;
+    VibGrips g;
+    vibration_grips_init(&g);
     while (sv_run) {
         next += period;
         int r = -1, m = 0;
@@ -924,34 +929,45 @@ static DWORD WINAPI sv_main(LPVOID unused) {
         stalled = 0;
         const int64_t now = hos_now_ns();
         /* (its mode: on at the first vibration and every 3 s, at once after a stalled write, off after 100 ms quiet) */
+        int wrote = 0, failed = 0;
         if (m == RENHDRUM_VALVE_GRIP_MODE_REPORT_COUNT)
-            for (int k = 0; k < m; k++)
-                if (hos_sdl_hid_write(sv_hid, modes + k * RENHDRUM_VALVE_GRIP_MODE_REPORT_SIZE,
-                                      RENHDRUM_VALVE_GRIP_MODE_REPORT_SIZE) < 0)
-                    stalled = 1;
+            for (int k = 0; k < m; k++) {
+                const uint8_t *mode = modes + k * RENHDRUM_VALVE_GRIP_MODE_REPORT_SIZE;
+                const int ok = hos_sdl_hid_write(sv_hid, mode, RENHDRUM_VALVE_GRIP_MODE_REPORT_SIZE) >= 0;
+                vibration_grips_wrote(&g, mode, RENHDRUM_VALVE_GRIP_MODE_REPORT_SIZE, ok);
+                wrote = 1, failed |= !ok;
+            }
         if (r == 1) loud_at = now;
         /* (2: RenHDrum skips one for its clock's drift; silent ones only just after the last that played) */
         if (r >= 0 && r != RENHDRUM_VALVE_GRIP_SKIP && loud_at && now - loud_at < RH_SV_TAIL_NS) {
-            if (hos_sdl_hid_write(sv_hid, report, (int)sizeof report) < 0) {
-                stalled = 1;
-                if (++fails >= 100) {
-                    hos_log("vibration: the Steam Controller's grip reports keep failing: its motors instead");
-                    InterlockedExchange(&sv_failed, 1);
-                    break;
-                }
-            } else {
-                fails = 0;
+            const int ok = hos_sdl_hid_write(sv_hid, report, (int)sizeof report) >= 0;
+            vibration_grips_wrote(&g, report, (int)sizeof report, ok);
+            wrote = 1, failed |= !ok;
+        }
+        if (g.grips && !sv_playing) InterlockedExchange(&sv_playing, 1);
+        if (failed) {
+            stalled = 1;
+            if (++fails >= (g.grips ? 100 : 3)) {
+                hos_log(g.grips ? "vibration: the Steam Controller's grip reports keep failing: its motors instead"
+                                : "vibration: the Steam Controller's grip reports don't go through: its motors instead");
+                InterlockedExchange(&sv_failed, 1);
+                break;
             }
+        } else if (wrote) {
+            fails = 0;
         }
         const int64_t after_write = hos_now_ns();
         if (after_write > next + 4 * period) next = after_write;
         rh_wait_until(timer, next);
     }
     if (timer) CloseHandle(timer);
-    /* (every way out: its mode off, so it is not left waiting for grip audio) */
-    if (rh.valve_grip_mode_off(sv_format, modes) == RENHDRUM_VALVE_GRIP_MODE_REPORT_COUNT)
-        for (int k = 0; k < RENHDRUM_VALVE_GRIP_MODE_REPORT_COUNT; k++)
-            hos_sdl_hid_write(sv_hid, modes + k * RENHDRUM_VALVE_GRIP_MODE_REPORT_SIZE, RENHDRUM_VALVE_GRIP_MODE_REPORT_SIZE);
+    /* (every way out: the mode off on each grip whose mode Longshot turned on and still holds, so it is not left waiting
+       for grip audio; a grip it never turned on, or turned off again after 100 ms quiet, is left as Steam set it) */
+    if ((g.held[0] || g.held[1]) && rh.valve_grip_mode_off(sv_format, modes) == RENHDRUM_VALVE_GRIP_MODE_REPORT_COUNT)
+        for (int k = 0; k < RENHDRUM_VALVE_GRIP_MODE_REPORT_COUNT; k++) {
+            const uint8_t *mode = modes + k * RENHDRUM_VALVE_GRIP_MODE_REPORT_SIZE;
+            if (g.held[mode[2] == 5]) hos_sdl_hid_write(sv_hid, mode, RENHDRUM_VALVE_GRIP_MODE_REPORT_SIZE);
+        }
     return 0;
 }
 static void sv_close_locked(DWORD timeout);
@@ -971,7 +987,7 @@ int rh_steam_open(void *pad, int cable) {
             ReleaseSRWLockExclusive(&lk);
             sv_hid = hid, sv_pad = pad;
             sv_format = cable ? RENHDRUM_VALVE_GRIP_FORMAT_MULAW_8K : RENHDRUM_VALVE_GRIP_FORMAT_MULAW_4K;
-            InterlockedExchange(&sv_run, 1), InterlockedExchange(&sv_failed, 0);
+            InterlockedExchange(&sv_run, 1), InterlockedExchange(&sv_failed, 0), InterlockedExchange(&sv_playing, 0);
             sv_thread = CreateThread(NULL, 0, sv_main, NULL, 0, NULL);
             ok = sv_thread != NULL;
         }
@@ -992,6 +1008,7 @@ int rh_steam_open(void *pad, int cable) {
     return ok;
 }
 int rh_steam_alive(void) { return sv_thread && !sv_failed; }
+int rh_steam_playing(void) { return sv_thread && !sv_failed && sv_playing; }
 static void sv_close_locked(DWORD timeout) {   /* (life held) */
     if (!rh_join_writer(&sv_thread, &sv_run, timeout)) return;
     if (sv_hid) hos_sdl_hid_close(sv_hid);

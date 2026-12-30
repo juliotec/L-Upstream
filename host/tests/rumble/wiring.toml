@@ -11,3 +11,18 @@ file = "host/pad_sdl.c"
 has = ["if (rumble_due(lo, hi, pads[i].rumble_lo, pads[i].rumble_hi, now, pads[i].rumble_ns)) {", "pads[i].rumble_ns = now"]
 lacks = ["last_lo"]
 why = "each controller is sent its own rumble, again before it lapses (not one shared last strength)"
+
+# (a Steam Controller (2026)'s grips beside Steam Input, host/vibration.h's vibration_steam_*)
+[[rule]]
+file = "host/pad_sdl.c"
+has = ['env_on("HOS_STEAM_CONTROLLER_HAPTICS")',
+       "vibration_steam_roles(MAX_PADS, kinds, ins, reals, steam_haptics, steam_grips_play, NULL, steam_role);",
+       "vib_choose(i, mode, now, steam_role[i]);", "vib_choose(i, mode, now, VIB_STEAM_GRIPS_ONLY);",
+       "return pads[i].motion_only && pads[i].vib == VIB_RH_STEAM && rh_steam_playing();"]
+why = "the grips beside Steam Input are opt-in (they bypass Steam's rumble settings), each pad takes its own part (only the pair's stand-in goes quiet), and Steam's rumble stays until a grip report is known to have gone through"
+
+[[rule]]
+file = "host/rumble_renhdrum.c"
+has = ["vibration_grips_wrote(&g, report, (int)sizeof report, ok);", "if (++fails >= (g.grips ? 100 : 3)) {",
+       "if (g.held[mode[2] == 5]) hos_sdl_hid_write(sv_hid, mode, RENHDRUM_VALVE_GRIP_MODE_REPORT_SIZE);"]
+why = "the grips' writer falls back at once when nothing ever went through, and at the end turns off only the grips whose mode Longshot holds"

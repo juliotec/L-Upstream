@@ -231,7 +231,8 @@ impl Out {
         let dualsense = kind.ty == PS5;
         let sony = dualsense && kind.vendor == SONY;
         let switch = (SWITCH_PRO..=JOYCON_PAIR).contains(&kind.ty);
-        let steam = u64::from(kind.vendor) == VALVE && (0x1302..=0x1304).contains(&kind.product);
+        // (0x1302 its cable, 0x1303 Bluetooth, 0x1304 its Puck, 0x1305 a Steam Machine's own receiver)
+        let steam = u64::from(kind.vendor) == VALVE && (0x1302..=0x1305).contains(&kind.product);
         let switch2 = kind.vendor == crate::switch2::VID && kind.product == crate::switch2::PID_PRO;
         let switch_pro = kind.ty == SWITCH_PRO && kind.vendor == NINTENDO && kind.product == PRO_CONTROLLER;
         let first = self.data.first().copied().unwrap_or(0);
@@ -2229,6 +2230,15 @@ mod tests {
         assert_eq!(takers(&out(1, op::HID_WRITE, &report(0x88, 64))), [steam]);
         assert_eq!(takers(&out(1, op::HID_WRITE, &report(0x86, 4))), [steam]);
         assert_eq!(takers(&out(1, op::DECK_HAPTICS, &[0; 32])), [deck], "the Deck's haptics: its own controls' pad");
+        let machine = Kind { ty: 1, vendor: 0x28de, product: 0x1305 };
+        assert!(
+            out(1, op::HID_WRITE, &report(0x88, 64)).fits(&machine),
+            "a Steam Controller through a Steam Machine's receiver takes its grips"
+        );
+        assert!(
+            !out(1, op::HID_WRITE, &report(0x88, 64)).fits(&Kind { product: 0x1306, ..machine }),
+            "nor a Valve pad past it"
+        );
         let procon = Kind { ty: 7, vendor: 0x057e, product: 0x2009 };
         assert!(
             out(1, op::HID_WRITE, &report(0x10, 64)).fits(&procon)

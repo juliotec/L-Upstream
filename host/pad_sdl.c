@@ -845,7 +845,14 @@ static int deck_ask(void *gc, int64_t now) {
     }
     return deck_found == 1;
 }
-static void vib_choose(int i, int mode, int64_t now) {
+/* (longshot) whether the real Steam Controller at i plays its grips beside Steam Input: motion-only, its grips chosen,
+   and a grip report known to have reached it (host/vibration.h vibration_steam_roles) */
+static int steam_grips_play(int i, void *unused) {
+    (void)unused;
+    return pads[i].motion_only && pads[i].vib == VIB_RH_STEAM && rh_steam_playing();
+}
+/* steam: the pad's part under Steam Input (host/vibration.h vibration_steam_input; VIB_STEAM_AS_ALWAYS for any other) */
+static void vib_choose(int i, int mode, int64_t now, int steam) {
     void *gc = pads[i].gc;
     /* (Steam's stand-in learns its handle and the pad behind it after it opens: the Deck's controls by the ids it gives
        now, whatever it was taken for at open, its old backend let go first) */
@@ -903,6 +910,7 @@ static void vib_choose(int i, int mode, int64_t now) {
         env_on("HOS_SWITCH2_HD") && vib_force != VIB_FORCE_MOTORS && vib_force != VIB_FORCE_HD && rh_load())
         want = VIB_RH_SWITCH2;
     if (want == pads[i].vib_failed && now < pads[i].vib_retry_ns) want = VIB_MOTORS;   /* (it would not open: not yet) */
+    want = vibration_steam_pick(steam, want);   /* (longshot) a Steam Controller under Steam Input: its grips, or Steam's */
     if (want == pads[i].vib) return;
     vib_leave(i, now);
     int ok = 1;
@@ -919,11 +927,14 @@ static void vib_choose(int i, int mode, int64_t now) {
     }
     if (want != VIB_MOTORS || pads[i].vib_kind != VIB_PAD_OTHER)
         hos_log("vibration: \"%s\": %s", hos_sdl_pad_name(gc),
+                want == VIB_NONE && steam == VIB_STEAM_QUIET ? "nothing: the Steam Controller's own grips play it" :
+                want == VIB_NONE && steam == VIB_STEAM_GRIPS_ONLY ? "Steam Input's pad plays it (no grips)" :
                 want == VIB_NONE ? "off" : want == VIB_MOTORS ? "its motors" : want == VIB_HD ? "its own HD rumble" :
                 want == VIB_RH_DS_USB ? "fine haptics on its cable (RenHDrum)" :
                 want == VIB_RH_DS_BT ? "fine haptics over Bluetooth (RenHDrum)" :
                 want == VIB_RH_XBOX ? "four motors (RenHDrum)" :
-                want == VIB_RH_STEAM ? "its grips (RenHDrum, experimental)" :
+                want == VIB_RH_STEAM ? (steam == VIB_STEAM_GRIPS_ONLY ? "its grips beside Steam Input (RenHDrum, experimental)"
+                                                                      : "its grips (RenHDrum, experimental)") :
                 want == VIB_DECK ? "the Steam Deck's trackpad haptics, each side at its own pitch" : "HD rumble (RenHDrum)");
     pads[i].vib = (int8_t)want;
 }
@@ -1297,6 +1308,21 @@ static void pads_poll(void) {
         int deck_builtin = 0;   /* (longshot) the Deck's built-in controls give gameplay input: its mouse must not */
         for (int i = 0; i < MAX_PADS; i++)
             stand_in |= pads[i].gc && steam_pads_stand_in(pads[i].vendor, pads[i].product, pads[i].steam);
+        /* (longshot) a real Steam Controller (2026)'s grips beside Steam Input (HOS_STEAM_CONTROLLER_HAPTICS=1,
+           experimental): only with its stand-in known for certain (host/vibration.h vibration_steam_roles), which keeps
+           Steam's rumble until a grip report is known to have reached the controller (the poll before's choice) */
+        static int steam_haptics = -1;
+        if (steam_haptics < 0) steam_haptics = env_on("HOS_STEAM_CONTROLLER_HAPTICS");
+        int steam_role[MAX_PADS];
+        {
+            int kinds[MAX_PADS], ins[MAX_PADS], reals[MAX_PADS];
+            for (int i = 0; i < MAX_PADS; i++) {
+                kinds[i] = pads[i].gc ? pads[i].vib_kind : VIB_PAD_OTHER;
+                ins[i] = pads[i].gc && steam_pads_stand_in(pads[i].vendor, pads[i].product, pads[i].steam);
+                reals[i] = pads[i].gc && steam_pads_motion_only(pads[i].vendor, pads[i].product, pads[i].steam, stand_in);
+            }
+            vibration_steam_roles(MAX_PADS, kinds, ins, reals, steam_haptics, steam_grips_play, NULL, steam_role);
+        }
         for (int i = 0; i < MAX_PADS; i++) {
             void *gc = pads[i].gc;
             if (!gc) continue;
@@ -1321,6 +1347,12 @@ static void pads_poll(void) {
             }
             if (motion_only) {
                 motion_only_used(i, now);
+                /* (longshot) a Steam Controller (2026)'s grips, on its own HID device beside Steam Input: its own thread
+                   plays them (host/rumble_renhdrum.c); any other motion-only pad's vibration is Steam's */
+                if (steam_role[i] == VIB_STEAM_GRIPS_ONLY)
+                    vib_choose(i, mode, now, VIB_STEAM_GRIPS_ONLY);
+                else if (pads[i].vib >= 0)
+                    vib_leave(i, now);   /* (no longer the pair's: Steam plays it) */
                 continue;
             }
             if (steam_pads_deck_builtin(pads[i].vendor, pads[i].product, pads[i].steam)) deck_builtin = 1;
@@ -1394,7 +1426,7 @@ static void pads_poll(void) {
                 presses |= pads[i].touch_press;
                 if (pads[i].touch_press) b &= ~(1ULL << HOS_PAD_TOUCHPAD);   /* (no finger read: the menu's, as before) */
             }
-            vib_choose(i, mode, now);
+            vib_choose(i, mode, now, steam_role[i]);
             if (pads[i].used_ns >= status_used) status_used = pads[i].used_ns, status_pad = i;
             if (pads[i].vib == VIB_NONE) continue;
             if (pads[i].vib == VIB_HD && hd_poll(i, side, now)) continue;   /* (refused: its motors, and chosen again) */
@@ -1432,7 +1464,9 @@ static void pads_poll(void) {
             int st = vibration_status(VIB_PAD_OTHER, VIB_SAY_NO_PAD);
             if (status_pad >= 0) {
                 const int k = pads[status_pad].vib_kind;
-                st = vibration_status(k, vibration_say(pads[status_pad].vib, k, pads[status_pad].wireless, vib_rh_for(k),
+                /* (longshot) Steam's stand-in for a Steam Controller whose own grips play: what the page says is them */
+                const int quiet = steam_role[status_pad] == VIB_STEAM_QUIET;
+                st = vibration_status(k, vibration_say(quiet && pads[status_pad].vib == VIB_NONE ? VIB_RH_STEAM : pads[status_pad].vib, k, pads[status_pad].wireless, vib_rh_for(k),
                                                        mode));
             }
             __atomic_store_n(&vibration_status_now, st, __ATOMIC_RELAXED);

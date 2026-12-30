@@ -92,6 +92,23 @@ pad's headphone jack. An output adds one round trip on the pads connection (tens
 waits too while a poll is on it, at most the poll's own time); the builder writes HID reports on a thread of its own,
 so neither the game nor its polls wait for a Bluetooth write.
 
+Under Steam Input the builder's SDL opens Steam's stand-in pad, which can carry a Steam Controller (2026)'s ids, and the
+real controller beside it, which gives its motion only ([`host/steam_pads.h`](../../../host/steam_pads.h)). By default
+Steam plays its vibration through the stand-in, as Steam's settings say; a stand-in never tries the grips itself, since
+its node is not the controller's. `HOS_STEAM_CONTROLLER_HAPTICS=1` (experimental) writes the grips to the real
+controller's own HID device instead, and the stand-in for it gets no rumble once a grip report is known to have reached
+the controller (`vibration_steam_roles`, `VibGrips`: a write is known once the write after it succeeds too), so the
+controller doesn't get the same vibration twice; until then Steam's rumble plays too, and when nothing goes through
+(three failed writes before any did) Steam's rumble takes over at once. That needs the stand-in known for certain
+(`vibration_steam_pair`): one real Steam Controller, and one stand-in with a Steam Controller's ids. A stand-in without
+them (`28de:11ff`, or another pad's ids) may be another controller's, so with it there are no grips, and with two Steam
+Controllers, or any doubt, Steam plays them all. When the game ends, the grips' mode goes off only on the grips whose
+mode Longshot turned on and still holds. The grips follow Longshot's Vibration rows, not Steam's: neither Steam's rumble
+intensity nor a controller's Game rumble switch in Steam's settings (which applies only to what goes through its
+stand-in pad, and which no file of Steam's holds) reaches them, which is why they are opt-in. The controller is a Steam
+Controller by its ids on a cable, over Bluetooth, through its Puck (`0x1304`) or a Steam Machine's own receiver
+(`0x1305`); the builder writes grip reports only to those (`Out::fits` in `build_core::pads`).
+
 DualSense HD Haptics (`dualsense_hd_haptics=`, on by default) is RenHDrum's for a DualSense
 it plays: its speaker taps (channel 1 of the cable's sound card, or Opus inside Bluetooth report `0x36`) and a held L2 or
 R2 kicks back (`rh_ds_triggers`, effects blocks through SDL's `SendGamepadEffect` on the cable, inside `0x36` over

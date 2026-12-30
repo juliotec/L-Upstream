@@ -81,6 +81,9 @@ void rh_bt_speaker_write(const float *mono, int frames);
    0 Bluetooth's or its dongle's 4 kHz) */
 int rh_steam_open(void *pad, int cable);
 int rh_steam_alive(void);
+/* its grips known to play: alive, and a grip report known to have reached the controller (host/vibration.h VibGrips).
+   Under Steam Input its stand-in keeps Steam's rumble until then */
+int rh_steam_playing(void);
 void rh_steam_close(void);
 void *rh_steam_owner(void);
 

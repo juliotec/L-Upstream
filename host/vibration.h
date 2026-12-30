@@ -29,10 +29,12 @@ enum { VIB_FORCE_AUTO = 0, VIB_FORCE_MOTORS, VIB_FORCE_HD, VIB_FORCE_RENHDRUM };
 enum { VIB_PAD_OTHER = 0, VIB_PAD_DUALSENSE, VIB_PAD_XBOX, VIB_PAD_SWITCH, VIB_PAD_STEAM, VIB_PAD_DECK };
 enum { VIB_NONE = 0, VIB_MOTORS, VIB_HD, VIB_RH_DS_USB, VIB_RH_DS_BT, VIB_RH_XBOX, VIB_RH_SWITCH, VIB_RH_STEAM, VIB_RH_SWITCH2,
        VIB_DECK };
-/* A Steam Controller (2026) by its USB ids (Valve's 0x28de): 0x1302 on a cable, 0x1303 Bluetooth, 0x1304 its dongle */
-enum { VIB_STEAM_VENDOR = 0x28de, VIB_STEAM_CABLE = 0x1302, VIB_STEAM_BLUETOOTH = 0x1303, VIB_STEAM_DONGLE = 0x1304 };
+/* A Steam Controller (2026) by its USB ids (Valve's 0x28de): 0x1302 on a cable, 0x1303 Bluetooth, 0x1304 through its
+   dongle (the Puck), 0x1305 through a Steam Machine's own receiver (Nereid: host/hid_imu.h reads its motion there too) */
+enum { VIB_STEAM_VENDOR = 0x28de, VIB_STEAM_CABLE = 0x1302, VIB_STEAM_BLUETOOTH = 0x1303, VIB_STEAM_DONGLE = 0x1304,
+       VIB_STEAM_MACHINE = 0x1305 };
 static inline int vibration_steam_2026(unsigned vendor, unsigned product) {
-    return vendor == VIB_STEAM_VENDOR && product >= VIB_STEAM_CABLE && product <= VIB_STEAM_DONGLE;
+    return vendor == VIB_STEAM_VENDOR && product >= VIB_STEAM_CABLE && product <= VIB_STEAM_MACHINE;
 }
 
 /* The Steam Deck's built-in controls (their own ids, or those Steam Input's stand-in pad for them gives) */
@@ -60,9 +62,10 @@ static inline int vibration_force(const char *env) {
 
 /* A pad, from SDL's type for it (sdl: 2 or 3, whose numbers differ), its name and its USB ids: a DualSense or DualSense
    Edge, an Xbox One or Series pad (an Xbox 360 pad has no trigger motors: it is any other pad here), a Switch Pro
-   Controller or Joy-Con, a Steam Controller (2026) (by its ids: Steam's stand-in pad for it has others), the Steam Deck's
-   built-in controls (by their ids, which Steam's stand-in for them gives too). A DualShock 4 is
-   Sony's too, but its sound card is two channels and it has no voice coils: another pad. */
+   Controller or Joy-Con, a Steam Controller (2026) (by its ids: Steam's stand-in pad for it has them too, when Steam
+   gives SDL the controller's ids, and vibration_steam_input then decides), the Steam Deck's built-in controls (by their
+   ids, which Steam's stand-in for them gives too). A DualShock 4 is Sony's too, but its sound card is two channels and
+   it has no voice coils: another pad. */
 static inline int vibration_pad_kind(int sdl, int type, const char *name, unsigned vendor, unsigned product) {
     if (vibration_steam_2026(vendor, product)) return VIB_PAD_STEAM;
     if (vibration_steam_deck(vendor, product)) return VIB_PAD_DECK;
@@ -101,6 +104,82 @@ static inline int vibration_pick(int mode, int force, int kind, int wireless, in
     case VIB_PAD_DECK: return hid ? VIB_DECK : VIB_MOTORS;   /* (not RenHDrum's: =hd keeps it) */
     default: return VIB_MOTORS;
     }
+}
+
+/* (longshot) A Steam Controller (2026) under Steam Input (host/steam_pads.h): SDL opens Steam's stand-in pad, which can
+   carry the controller's ids but whose HID device is not the controller's (its grip reports fail there), and the real
+   controller beside it, which gives its motion only. With HOS_STEAM_CONTROLLER_HAPTICS=1 (experimental, off: the grips
+   would bypass Steam's own Game rumble switch and intensity, which no file of Steam's holds) its grips are written to
+   the real controller's own HID device, and its stand-in gets no rumble once they are known to play, so the controller
+   does not get the same vibration twice. Only when that stand-in is known for certain (vibration_steam_pair): one real
+   Steam Controller, and one stand-in with a Steam Controller's ids. A stand-in without them (28de:11ff, or another
+   pad's ids) can be another controller's, so with it alone there are no grips. Otherwise, and without the switch, Steam
+   plays it through its stand-in, as before; a stand-in with a Steam Controller's ids never tries the grips itself.
+   Which pad is the real Steam Controller and which its stand-in (indexes into the pads, -1: none): kind from
+   vibration_pad_kind, stand_in from steam_pads_stand_in, real from steam_pads_motion_only. Two real Steam Controllers,
+   two stand-ins with Steam Controller ids, or none: no pair. */
+static inline int vibration_steam_pair(int n, const int *kind, const int *stand_in, const int *real, int *real_out) {
+    int reals = 0, real_at = -1, steam_ins = 0, steam_at = -1;
+    for (int i = 0; i < n; i++) {
+        if (real[i] && kind[i] == VIB_PAD_STEAM) reals++, real_at = i;
+        if (stand_in[i] && kind[i] == VIB_PAD_STEAM) steam_ins++, steam_at = i;
+    }
+    if (reals != 1 || steam_ins != 1) return *real_out = -1, -1;
+    return *real_out = real_at, steam_at;
+}
+/* What a pad does, from its kind, whether it is a stand-in or a motion-only pad, the switch, whether it is half of the
+   pair vibration_steam_pair found, and whether the real controller's grips are known to play (the poll before's): */
+enum {
+    VIB_STEAM_AS_ALWAYS = 0,   /* any other pad: vibration_pick alone */
+    VIB_STEAM_GRIPS_ONLY,      /* the real Steam Controller of the pair: its grips, or nothing (Steam's motors) */
+    VIB_STEAM_NOT_HERE,        /* another motion-only pad: nothing here, Steam plays it */
+    VIB_STEAM_NO_GRIPS,        /* a stand-in with a Steam Controller's ids: its motors through Steam, never grips */
+    VIB_STEAM_QUIET,           /* the pair's stand-in while the real controller's grips play: nothing */
+};
+static inline int vibration_steam_input(int kind, int stand_in, int motion_only, int haptics, int paired, int grips_play) {
+    if (motion_only) return kind == VIB_PAD_STEAM && haptics && paired ? VIB_STEAM_GRIPS_ONLY : VIB_STEAM_NOT_HERE;
+    if (stand_in && kind == VIB_PAD_STEAM) return haptics && paired && grips_play ? VIB_STEAM_QUIET : VIB_STEAM_NO_GRIPS;
+    return VIB_STEAM_AS_ALWAYS;
+}
+/* Every pad's part at once (role[i], what pads_poll hands vib_choose): the pair from vibration_steam_pair, and only its
+   two pads paired. Returns the pair's real controller (-1: none); grips_play is asked of it (its grips' writer), given
+   that index, through grips_of (NULL: none play). */
+static inline int vibration_steam_roles(int n, const int *kind, const int *stand_in, const int *real, int haptics,
+                                        int (*grips_of)(int real_at, void *ctx), void *ctx, int *role) {
+    int real_at = -1;
+    const int in_at = vibration_steam_pair(n, kind, stand_in, real, &real_at);
+    const int grips_play = real_at >= 0 && grips_of && grips_of(real_at, ctx);
+    for (int i = 0; i < n; i++)
+        role[i] = vibration_steam_input(kind[i], stand_in[i], real[i], haptics, i == in_at || i == real_at, grips_play);
+    return real_at;
+}
+/* vibration_pick's answer for such a pad */
+static inline int vibration_steam_pick(int steam, int want) {
+    if (steam == VIB_STEAM_NOT_HERE || steam == VIB_STEAM_QUIET) return VIB_NONE;
+    if (steam == VIB_STEAM_GRIPS_ONLY && want != VIB_RH_STEAM) return VIB_NONE;
+    if (steam == VIB_STEAM_NO_GRIPS && want == VIB_RH_STEAM) return VIB_MOTORS;
+    return want;
+}
+/* A Steam Controller's grips' writer (host/rumble_renhdrum.c), what it knows went through: a write is known to have
+   reached the controller once the write after it succeeds too (the builder hears of a failure one write late; SDL's
+   own write says at once, so one later is right there too). held: the grip channels (left 2, right 5) whose PCM mode
+   Longshot turned on and has not turned off, so the end turns off only those; grips: a grip report (0x88) went
+   through. Fed each write's bytes and whether it returned >= 0. */
+typedef struct {
+    int held[2], grips;
+    int pending;   /* (the last write, not yet known: -1 none or failed, 0x88, or a mode report's op << 8 | channel) */
+} VibGrips;
+static inline void vibration_grips_init(VibGrips *g) { g->held[0] = g->held[1] = 0, g->grips = 0, g->pending = -1; }
+static inline void vibration_grips_wrote(VibGrips *g, const unsigned char *report, int size, int ok) {
+    if (ok && g->pending == 0x88) g->grips = 1;
+    if (ok && g->pending > 0xff) {
+        const int ch = g->pending & 0xff, op = g->pending >> 8;
+        if ((ch == 2 || ch == 5) && (op == 1 || op == 2)) g->held[ch == 5] = op == 2;   /* (op 2 on, 1 off) */
+    }
+    g->pending = !ok || !report || size < 1 ? -1
+               : report[0] == 0x88 ? 0x88
+               : report[0] == 0x86 && size >= 3 ? report[1] << 8 | report[2]
+                                                : -1;
 }
 
 /* What the Controls page says, as one number (hos_vibration_status): the pad's kind times 16, plus one of these. */
