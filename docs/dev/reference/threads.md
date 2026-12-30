@@ -174,6 +174,24 @@ The barrier bookkeeping is the recording thread's own (`vk_work.h`: `work_epoch`
   so a thread without the lock waits, at its boundary calls and recorded calls, for what was published before them
   (`foreign_wait`).
 
+### A pass run again
+
+Groundwork for drawing a picture for each eye; nothing calls it yet. The recorder can run a stretch of its packets a second
+time with other image views, buffer places and query numbers, so the render thread writes a pass once and both eyes get
+it (`vk_recorder.h` "The echo", `echo_tables.h`).
+
+- **The render thread** opens a range right after the pass's `vkCmdBeginRendering` (`range_begin`), ends it with the last
+  packet (`range_end`), begins the second pass and posts the echo (`range_echo`). Dispatches outside a pass have a kind
+  of range of their own.
+- **What changes** comes from two tables the recorder reads without a lock: places in buffers, one table a recording, and
+  image views, one for the run. Everything else runs as it was written.
+- **The ring keeps a range** until its echo has run. A range that takes the whole ring is let go, never waited for:
+  `range_long` says when to cut the pass in two before that.
+- **A range that can't be run again is refused**, and the pass has been drawn once, as without it: it holds a call Vulkan
+  does not allow twice or in a pass, a push of raw bytes, a call made directly, a query not begun and ended in it, or one
+  whose number for the right eye is a number the left has. Each is counted and named in the log once (`EchoCounts`).
+- **A new fast packet** needs its line in `fast_echo`: without one it does not compile.
+
 ## Where the threads run
 
 - **The render thread** is pinned to the core the host keeps from the game's threads (`host/hos_thread.c`, on machines

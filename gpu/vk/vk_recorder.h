@@ -57,6 +57,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <thread>
@@ -66,6 +67,7 @@
 #include <immintrin.h>
 #endif
 
+#include "echo_tables.h"   // (the echo: the right eye's places and views)
 #include "thread_stack.h"   // (before vk_loader.h: tls_rec_includes cuts up to it)
 #include "vk_loader.h"
 #include "vk_new.h"   // (NewNothrow: the ring's and the arena's nothrow new keep their null at the commit limit)
@@ -123,7 +125,11 @@ enum Op : uint16_t {
     OP_COUNT,
     OP_PART = OP_COUNT,   // (RX_VK_RECORDER_PARTS: a part's end and submit, post_part; no vkCmd* call)
     OP_UPDATE_SET,        // (vkUpdateDescriptorSetWithTemplate + vkCmdBindDescriptorSets)
-    OP_SLOT_BEGIN         // (RX_VK_RECORDER_SLOT_BEGIN: a recording slot's own resets and begins, post_slot_begin)
+    OP_SLOT_BEGIN,        // (RX_VK_RECORDER_SLOT_BEGIN: a recording slot's own resets and begins, post_slot_begin)
+    OP_SET_PAIR,          // (the echo: a set for each eye, written and bound where it runs, bind_set_pair)
+    OP_DISPATCH_PAIR,     // (the echo: an indirect dispatch with each eye's own group counts, dispatch_indirect_pair)
+    OP_ECHO,              // (the echo: a range of packets run again, range_echo)
+    OP_ALL
 };
 inline const char* op_name(uint32_t op) {
     static const char* const names[] = {
@@ -133,7 +139,10 @@ inline const char* op_name(uint32_t op) {
     };
     return op < OP_COUNT ? names[op] : op == OP_PART ? "a part's end and submit"
          : op == OP_UPDATE_SET ? "descriptor set template update+bind"
-         : op == OP_SLOT_BEGIN ? "a recording slot's resets and begins" : "?";
+         : op == OP_SLOT_BEGIN ? "a recording slot's resets and begins"
+         : op == OP_SET_PAIR ? "a descriptor set for each eye"
+         : op == OP_DISPATCH_PAIR ? "an indirect dispatch for each eye"
+         : op == OP_ECHO ? "an echo" : "?";
 }
 
 /// (THREAD) where the producer waited for the recorder: each boundary call, then the recorder's own reasons
@@ -300,7 +309,86 @@ struct alignas(16) Packet {
     Packet* next;                 // (DEFER) the next held packet
     uint32_t op;                  // Op, for diagnostics
     uint32_t size;                // bytes of the closure after the header
+    const void* cb;               // (THREAD, a closure's packet: its command buffer. A fast packet's is its payload's first word)
 };
+static_assert(sizeof(void*) != 8 || sizeof(Packet) == 32);
+
+// ---- (THREAD) the echo: a range of the ring's packets run again, for the right eye ----
+/// What a range holds: draws inside one pass, or dispatches outside any (their binds and pushes with them, no barrier)
+enum class RangeOf : uint8_t { pass, dispatches };
+/// Whether a closure's packet may be run again as it is. Not: what Vulkan refuses inside a pass, what would count or capture twice,
+/// and a call the echo has to change but cannot read in this form (its fast packet it can: swap_packet)
+constexpr bool echo_reruns(uint32_t op, RangeOf of) {
+    switch (op) {
+    case OP_vkCmdDispatch: case OP_vkCmdDispatchIndirect: case OP_DISPATCH_PAIR: return of == RangeOf::dispatches;
+    case OP_vkCmdDraw: case OP_vkCmdDrawIndexed: case OP_vkCmdDrawIndirect: case OP_vkCmdDrawIndexedIndirect:
+    case OP_vkCmdDrawIndirectCount: case OP_vkCmdDrawIndexedIndirectCount: case OP_vkCmdDrawMeshTasksEXT:
+    case OP_vkCmdDrawMeshTasksIndirectEXT: case OP_vkCmdDrawMeshTasksIndirectCountEXT: return of == RangeOf::pass;
+    case OP_vkCmdBindPipeline: case OP_vkCmdBindDescriptorSets: case OP_vkCmdBindIndexBuffer: case OP_vkCmdBindIndexBuffer2KHR:
+    case OP_vkCmdBindVertexBuffers2: case OP_vkCmdPushConstants: case OP_vkCmdSetBlendConstants: case OP_vkCmdSetStencilReference:
+    case OP_vkCmdSetStencilCompareMask: case OP_vkCmdSetStencilWriteMask: case OP_vkCmdSetStencilOp: case OP_vkCmdSetDepthBias:
+    case OP_vkCmdSetDepthBiasEnable: case OP_vkCmdSetLineWidth: case OP_vkCmdSetDepthBoundsTestEnable: case OP_vkCmdSetCullMode:
+    case OP_vkCmdSetFrontFace: case OP_vkCmdSetPrimitiveTopology: case OP_vkCmdSetPrimitiveRestartEnable:
+    case OP_vkCmdSetDepthTestEnable: case OP_vkCmdSetDepthWriteEnable: case OP_vkCmdSetDepthCompareOp:
+    case OP_vkCmdSetStencilTestEnable: case OP_vkCmdSetRasterizerDiscardEnable: case OP_vkCmdSetPolygonModeEXT:
+    case OP_vkCmdSetDepthClampEnableEXT: case OP_vkCmdSetAlphaToCoverageEnableEXT: case OP_vkCmdSetColorBlendEnableEXT:
+    case OP_vkCmdSetColorBlendEquationEXT: case OP_vkCmdSetColorWriteMaskEXT: case OP_vkCmdSetFragmentShadingRateKHR:
+    case OP_vkCmdSetViewport: case OP_vkCmdSetScissor: case OP_vkCmdSetViewportWithCount: case OP_vkCmdSetScissorWithCount:
+    case OP_vkCmdClearAttachments: case OP_vkCmdSetCheckpointNV: case OP_vkCmdWriteBufferMarkerAMD: case OP_SET_PAIR: return true;
+    default: return false;   // (echo_reruns: the end of the list)
+    }
+}
+/// What the echo does with a call's fast packet (a closure's: echo_reruns)
+enum class FastEcho : uint8_t { unknown, as_is, push, query, refused };
+constexpr FastEcho fast_echo(uint32_t op) {
+    switch (op) {
+    case OP_vkCmdPushDescriptorSetKHR: return FastEcho::push;
+    case OP_vkCmdBeginQuery: case OP_vkCmdEndQuery: return FastEcho::query;          // (the producer notes the pool: note_query)
+    case OP_vkCmdPushDescriptorSetWithTemplateKHR: return FastEcho::refused;         // (by the producer: note_template_push)
+    default: return echo_reruns(op, RangeOf::pass) ? FastEcho::as_is : FastEcho::unknown;
+    }
+}
+void the_echo_has_no_line_for_this_fast_packet();   // (never defined: FastOp's error)
+/// A fast packet's op, known to the echo: one with no line in fast_echo does not compile, as the recorder would meet it only in the
+/// right eye's open pass, too late to refuse the range
+struct FastOp {
+    Op op;
+    consteval FastOp(Op o) : op(o) {
+        if (fast_echo(o) == FastEcho::unknown) the_echo_has_no_line_for_this_fast_packet();
+    }
+};
+/// What the echo counts. refused, lost, unknown, direct and no_twin must stay 0
+enum class EchoCount : uint8_t {
+    ranges, echoes,                 // ranges begun, and run again
+    refused, lost,                  // ranges that ended unfit to be run again; ranges let go for want of ring room
+    unknown, direct,                // calls in a range the echo does not know; calls made directly, past the ring
+    packets, bytes,                 // run again, and the ring's bytes held for them
+    others,                         // packets in a range for another command buffer: passed over
+    places, views, queries, sets,   // swapped
+    same_sets,                      // sets bound again as they are (vkCmdBindDescriptorSets): any eye's thing in one is the left's
+    no_twin,                        // eye views met without a twin: the left eye's picture shown to the right
+    ns,                             // the recorder's time in echoes
+    all
+};
+struct EchoCounts {
+    uint64_t n[(size_t)EchoCount::all] = {};
+    uint64_t operator[](EchoCount of) const { return n[(size_t)of]; }
+};
+inline constinit std::atomic<uint64_t> g_echo_counts[(size_t)EchoCount::all]{};
+inline void echo_count(EchoCount of, uint64_t n = 1) { g_echo_counts[(size_t)of].fetch_add(n, std::memory_order_relaxed); }
+/// (any thread) the counts since the last call
+inline EchoCounts echo_counts_take() {
+    EchoCounts c;
+    for (size_t i = 0; i < (size_t)EchoCount::all; i++) c.n[i] = g_echo_counts[i].exchange(0, std::memory_order_relaxed);
+    return c;
+}
+inline constinit std::atomic<bool> g_echo_told[OP_ALL]{};
+/// A call in a range that cannot be run again: counted, and named in the log the first time
+inline void echo_unknown(uint32_t op) {
+    echo_count(EchoCount::unknown);
+    if (op < OP_ALL && !g_echo_told[op].exchange(true, std::memory_order_relaxed))
+        ::lsvk::logf("vk: echo: %s in an eye's range cannot be run again: that range is not (counted; logged once a call)", op_name(op));
+}
 
 /// The thread's packets. Chunks in a fixed table, each from the non-throwing aligned new: alloc never throws and never loses a
 /// block. It returns null when the table is full, the hard budget would be passed, or the system has no memory; the encoder then
@@ -509,6 +597,51 @@ struct Recorder {
                           "for that lock for a part's submit: not waited for (counted in the stats line; logged once)",
                           bound_name(k));
     }
+    // ---- (the producer) the echo: the ring kept past R while a range in it is still to be run again
+    struct Range {
+        bool open = false, waiting = false;   // being written; ended, its echo not posted yet
+        bool bad = false;                     // holds something the echo cannot run again
+        bool queries = false, pools = false;  // queries begun in it, from more than one pool
+        RangeOf of = RangeOf::pass;
+        bool begun = false;                   // the last query, not ended yet
+        const void* cb = nullptr;             // its command buffer: packets for others are passed over
+        uint64_t a = 0, b = 0, query_pool = 0;
+        bool live() const { return open || waiting; }
+    } range;
+    struct Held {
+        uint64_t from, until;   // the ring from here is kept until R is past there (the echo's own packet)
+    };
+    static constexpr uint32_t kHeld = 64;
+    Held held[kHeld] = {};
+    uint32_t held_first = 0, held_n = 0;
+
+    /// Up to where the producer may write again, with the recorder at r. R itself is not held back: every wait for "has it run"
+    /// reads it
+    uint64_t free_to(uint64_t r) {
+        while (held_n && held[held_first].until <= r) held_first = (held_first + 1) % kHeld, held_n--;
+        if (held_n) r = std::min(r, held[held_first].from);
+        if (range.live()) r = std::min(r, range.a);
+        return r;
+    }
+    // (the numbers of the queries begun in the range: queries_apart)
+    std::unique_ptr<uint32_t[]> query;
+    uint32_t query_n = 0, query_cap = 0;
+    bool keep_query(uint32_t q) {   // (false: no memory)
+        if (query_n == query_cap) {
+            const uint32_t more = query_cap ? query_cap * 2 : 1024;
+            std::unique_ptr<uint32_t[]> at(new (std::nothrow) uint32_t[more]);
+            if (!at) return false;
+            std::copy_n(query.get(), query_n, at.get());
+            query = std::move(at), query_cap = more;
+        }
+        return query[query_n++] = q, true;
+    }
+    void hold(uint64_t from, uint64_t until) {   // (in order; no place left: the last hold goes on to the new end)
+        if (held_n == kHeld) held[(held_first + held_n - 1) % kHeld].until = until;
+        else held[(held_first + held_n++) % kHeld] = {from, until};
+    }
+    void range_unknown(uint32_t op) { range.bad = true, echo_unknown(op); }
+    void range_direct() { range.bad = true, echo_count(EchoCount::direct); }
     void kick() {   // (the recorder asleep with work published: a wake-up the packet's cheap check may have missed)
         std::atomic_thread_fence(std::memory_order_seq_cst);
         if (sleeping.load(std::memory_order_relaxed)) wake();
@@ -635,11 +768,13 @@ struct Recorder {
     /// (the producer) `need` contiguous-or-not free bytes: waits for the recorder (backpressure) when the ring has less
     void wait_room(uint64_t need) {
         if (cap - (w - r_seen) >= need) [[likely]] return;
-        r_seen = R.load(std::memory_order_acquire);
+        if (range.live() && cap - (w - range.a) < need) [[unlikely]]   // (no wait would free it: the range is let go, not run again)
+            range = {}, echo_count(EchoCount::lost);
+        r_seen = free_to(R.load(std::memory_order_acquire));
         if (cap - (w - r_seen) >= need) return;
         flush();   // (what the recorder is to make room by running)
         const uint64_t t0 = now_ns();
-        spin([&] { return cap - (w - (r_seen = R.load(std::memory_order_acquire))) >= need; });
+        spin([&] { return cap - (w - (r_seen = free_to(R.load(std::memory_order_acquire)))) >= need; });
         note_wait(B_RING_FULL, now_ns() - t0, true);
     }
     /// (the producer) `need` contiguous 16-aligned bytes (sizeof(Packet) <= need <= room); wraps cleanly at tail
@@ -729,6 +864,7 @@ inline bool Recorder::start() {   // (the producer, its first packet)
     // a restart still sees R reach it. Anything a stopped recorder left unrun is dropped, as a fresh ring did; offsets are & mask)
     const uint64_t at = W.load(std::memory_order_acquire);
     R.store(at, std::memory_order_release), w = w_pub = r_seen = at, stop_req.store(false);
+    range = {}, held_n = 0;
     batch = std::min(g_publish_bytes, room);
     spin_limit = 0;   // (set by the recorder: g_spin_ns, or adaptive)
     if (g_idle_wait && (!g_wait_on_address || !g_wake_by_address)) {
@@ -843,6 +979,8 @@ struct PodPushConstants { VkCommandBuffer cb; VkPipelineLayout layout; VkShaderS
 struct PodBindVertexBuffers2 { VkCommandBuffer cb; uint32_t first, n; uint8_t has_bufs, has_offs, has_sizes, has_strides; };
 struct PodCountArray { VkCommandBuffer cb; uint32_t n; uint8_t has_data; };
 struct PodFirstCountArray { VkCommandBuffer cb; uint32_t first, n; uint8_t has_data; };
+struct PodBeginQuery { VkCommandBuffer cb; VkQueryPool pool; uint32_t q; VkQueryControlFlags flags; };
+struct PodEndQuery { VkCommandBuffer cb; VkQueryPool pool; uint32_t q; };
 struct PodPushDescriptorSet { VkCommandBuffer cb; VkPipelineLayout layout; VkPipelineBindPoint bp; uint32_t set, n, ptr_mask; };
 struct PodWriteDesc { uint32_t dstBinding, dstArrayElement, descriptorCount; VkDescriptorType descriptorType; };
 struct PodPushDescriptorTemplate { VkCommandBuffer cb; VkDescriptorUpdateTemplate tpl; VkPipelineLayout layout; uint32_t set, size; };
@@ -989,6 +1127,16 @@ inline void dispatch_fast(const Packet* p) {
     case OP_vkCmdSetScissorWithCount: {
         const auto* h = reinterpret_cast<const PodCountArray*>(p + 1);
         ::vkx::vkCmdSetScissorWithCount(h->cb, h->n, h->has_data ? reinterpret_cast<const VkRect2D*>(h + 1) : nullptr);
+        break;
+    }
+    case OP_vkCmdBeginQuery: {
+        const auto* a = reinterpret_cast<const PodBeginQuery*>(p + 1);
+        ::vkx::vkCmdBeginQuery(a->cb, a->pool, a->q, a->flags);
+        break;
+    }
+    case OP_vkCmdEndQuery: {
+        const auto* a = reinterpret_cast<const PodEndQuery*>(p + 1);
+        ::vkx::vkCmdEndQuery(a->cb, a->pool, a->q);
         break;
     }
     case OP_vkCmdSetColorBlendEnableEXT: {
@@ -1469,7 +1617,8 @@ inline void settle(Bound k) {
 
 /// A call that is not packed (a pNext chain, an unknown descriptor type): what is held goes first, then the call itself
 template <class F>
-inline void fallback(const F& direct) {
+inline void fallback(const void* cb, const F& direct) {
+    if (Recorder* g = t_prod; g && g->range.open && cb == g->range.cb) g->range_direct();
     if (g_mode.load(std::memory_order_relaxed) == THREAD) settle(B_FALLBACK);
     else drain();
     t_arena().fallbacks++;
@@ -1499,12 +1648,13 @@ inline uint64_t post_part(const F& f) {
     if (!parts_wanted() || t_queue_held || t_recorder) return 0;   // (the caller does not post under a queue lock: post_part_submit)
     Recorder* g = t_prod;
     if (!g || (!g->ready.load(std::memory_order_relaxed) && !g->start()) || !g->parts) return 0;
+    if (g->range.live()) [[unlikely]] g->range_unknown(OP_PART), g->range = {};   // (its command buffer ends here)
     uint8_t* lim;
     Packet* hdr = g->reserve(lim);
     uint8_t* at = align_up(reinterpret_cast<uint8_t*>(hdr + 1), alignof(Packet));
     if (at > lim || (size_t)(lim - at) < sizeof(F)) return 0;   // (a few dozen bytes: never, with the room a packet is given)
     new (static_cast<void*>(at)) F(f);
-    hdr->run = &thunk_at<F>, hdr->op = OP_PART, hdr->size = (uint32_t)(at - reinterpret_cast<uint8_t*>(hdr));
+    hdr->run = &thunk_at<F>, hdr->op = OP_PART, hdr->cb = nullptr, hdr->size = (uint32_t)(at - reinterpret_cast<uint8_t*>(hdr));
     uint8_t* end = align_up(at + sizeof(F), alignof(Packet));
     hdr->next = reinterpret_cast<Packet*>(end);
     const uint64_t ticket = g->parts_sent.load(std::memory_order_relaxed) + 1;
@@ -1531,7 +1681,7 @@ inline bool post_slot_begin(const F& f) {
     Packet* hdr = g->reserve_exact(need);
     new (static_cast<void*>(hdr + 1)) F(f);
     hdr->run = &thunk_at<F>, hdr->op = OP_SLOT_BEGIN, hdr->size = sizeof(Packet);
-    hdr->next = reinterpret_cast<Packet*>(reinterpret_cast<uint8_t*>(hdr) + need);
+    hdr->next = reinterpret_cast<Packet*>(reinterpret_cast<uint8_t*>(hdr) + need), hdr->cb = nullptr;
     g->w += need;
     g->flush();
     return true;
@@ -1554,8 +1704,9 @@ struct Enc {
     Recorder* g = nullptr;   // (THREAD) the ring, its packet's header, where the copies go and how far they may
     Packet* hdr = nullptr;
     uint8_t *cur = nullptr, *lim = nullptr;
+    const void* cb;   // (the call's command buffer: the packet's, for the echo)
 
-    Enc() {
+    explicit Enc(const void* c = nullptr) : cb(c) {
         if (md == THREAD) {
             begin_thread();
             return;
@@ -1646,6 +1797,7 @@ struct Enc {
         }
         if (!at || at > lim || (size_t)(lim - at) < sizeof(F)) [[unlikely]] {   // (nothing published: the recorder idle, then direct)
             g->wait_idle(B_NOMEM);
+            if (g->range.open && cb == g->range.cb) g->range_direct();
             g->direct.fetch_add(1, std::memory_order_relaxed);
             if (!g->logged_direct.exchange(true, std::memory_order_relaxed))
                 ::lsvk::logf("vk: RX_VK_RECORDER=thread: %s did not fit in the room a packet is given (%zu bytes): made directly once "
@@ -1656,6 +1808,8 @@ struct Enc {
         }
         new (static_cast<void*>(at)) F(f);
         hdr->run = &thunk_at<F>, hdr->op = op, hdr->size = (uint32_t)(at - reinterpret_cast<uint8_t*>(hdr));
+        hdr->cb = cb;
+        if (g->range.open && cb == g->range.cb && !echo_reruns(op, g->range.of)) g->range_unknown(op);
         uint8_t* end = align_up(at + sizeof(F), alignof(Packet));
         hdr->next = reinterpret_cast<Packet*>(end);
         g->publish(hdr, end);
@@ -1687,15 +1841,15 @@ inline Packet* begin_fast(Recorder*& g, size_t need) {
     if (need > g->room) [[unlikely]] return nullptr;
     return g->reserve_exact(need);
 }
-inline void finish_fast(Recorder* g, Packet* hdr, Op op, size_t need) {
+inline void finish_fast(Recorder* g, Packet* hdr, FastOp op, size_t need) {
     hdr->run = &fast_pod_sentinel;
     hdr->next = reinterpret_cast<Packet*>(reinterpret_cast<uint8_t*>(hdr) + need);
-    hdr->op = op;
+    hdr->op = op.op;
     hdr->size = (uint32_t)need;
     g->publish_bytes(need);
 }
 template <class T>
-inline bool try_fast_pod(Op op, const T& pod) {
+inline bool try_fast_pod(FastOp op, const T& pod) {
     static_assert(std::is_trivially_copyable_v<T> && alignof(T) <= alignof(Packet));
     constexpr size_t need = (sizeof(Packet) + sizeof(T) + alignof(Packet) - 1) & ~(alignof(Packet) - 1);
     Recorder* g = nullptr;
@@ -1706,7 +1860,7 @@ inline bool try_fast_pod(Op op, const T& pod) {
     return true;
 }
 template <class Hdr, class Elem>
-inline bool try_fast_arr(Op op, const Hdr& hdr_val, const Elem* data, uint32_t n) {
+inline bool try_fast_arr(FastOp op, const Hdr& hdr_val, const Elem* data, uint32_t n) {
     static_assert(std::is_trivially_copyable_v<Hdr> && std::is_trivially_copyable_v<Elem>);
     const size_t bytes = (data && n) ? (size_t)n * sizeof(Elem) : 0;
     const size_t need = (sizeof(Packet) + sizeof(Hdr) + bytes + alignof(Packet) - 1) & ~(alignof(Packet) - 1);
@@ -1772,6 +1926,35 @@ inline bool fast_pack_v(OpTag<OP_vkCmdSetDepthBoundsTestEnable>, VkCommandBuffer
 inline bool fast_pack_v(OpTag<OP_vkCmdSetRasterizerDiscardEnable>, VkCommandBuffer cb, VkBool32 v) {
     return try_fast_pod(OP_vkCmdSetRasterizerDiscardEnable, PodCbU32{cb, v});
 }
+/// (the echo) a range's query, its number kept: the right eye's must be none of them (queries_apart). One begun before the range or
+/// ended after it (range_end) cannot be run again: the right eye's would be ended but never begun, or begun and never ended.
+/// (Vulkan has one query of a kind active at a time, and a pool holds one kind: begins and ends of a pool come in turn)
+RX_REC_PACKER void range_query(Recorder* g, Op op, VkQueryPool pool, uint32_t q) {
+    Recorder::Range& r = g->range;
+    if (r.bad) return;
+    const uint64_t of = (uint64_t)(uintptr_t)pool;
+    if (op == OP_vkCmdEndQuery) {
+        if (!r.begun || r.query_pool != of || g->query[g->query_n - 1] != q) return g->range_unknown(op);
+        r.begun = false;
+        return;
+    }
+    r.pools |= r.queries && r.query_pool != of;
+    r.queries = r.begun = true, r.query_pool = of;
+    if (!g->keep_query(q)) g->range_unknown(op);
+}
+inline void note_query(Op op, VkCommandBuffer cb, VkQueryPool pool, uint32_t q) {
+    if (Recorder* g = t_prod; g->range.open && g->range.cb == cb) [[unlikely]] range_query(g, op, pool, q);
+}
+inline bool fast_pack_v(OpTag<OP_vkCmdBeginQuery>, VkCommandBuffer cb, VkQueryPool pool, uint32_t q, VkQueryControlFlags f) {
+    if (!try_fast_pod(OP_vkCmdBeginQuery, PodBeginQuery{cb, pool, q, f})) return false;
+    note_query(OP_vkCmdBeginQuery, cb, pool, q);
+    return true;
+}
+inline bool fast_pack_v(OpTag<OP_vkCmdEndQuery>, VkCommandBuffer cb, VkQueryPool pool, uint32_t q) {
+    if (!try_fast_pod(OP_vkCmdEndQuery, PodEndQuery{cb, pool, q})) return false;
+    note_query(OP_vkCmdEndQuery, cb, pool, q);
+    return true;
+}
 
 template <auto& F, auto& PK, class Sig = std::remove_cv_t<std::remove_reference_t<decltype(F)>>>
 struct Route;
@@ -1787,6 +1970,8 @@ struct Route<F, PK, void(VKAPI_PTR*)(P...)> {
 // ---- V: value arguments only. The closure holds them as the call's own parameter types (converted at the wrapper, as the direct call
 // converts them). A pointer to const data here would be a pointer kept past the call: refused at compile time (handles are pointers to
 // non-const opaque types and pass)
+template <class T, class... More>
+constexpr T first_of(T first, More...) { return first; }   // (a vkCmd*'s command buffer)
 template <auto& F, Op OP, class Sig = std::remove_cv_t<std::remove_reference_t<decltype(F)>>>
 struct Value;
 template <auto& F, Op OP, class... P>
@@ -1801,13 +1986,14 @@ struct Value<F, OP, void(VKAPI_PTR*)(P...)> {
                OP == OP_vkCmdSetPrimitiveTopology || OP == OP_vkCmdSetPrimitiveRestartEnable ||
                OP == OP_vkCmdSetStencilTestEnable || OP == OP_vkCmdSetStencilReference ||
                OP == OP_vkCmdSetDepthBias || OP == OP_vkCmdSetDepthBiasEnable ||
-               OP == OP_vkCmdSetDepthBoundsTestEnable || OP == OP_vkCmdSetRasterizerDiscardEnable;
+               OP == OP_vkCmdSetDepthBoundsTestEnable || OP == OP_vkCmdSetRasterizerDiscardEnable ||
+               OP == OP_vkCmdBeginQuery || OP == OP_vkCmdEndQuery;
     }
     RX_REC_PACKER static void pack(P... p) {
         if constexpr (is_fast()) {
             if (fast_pack_v(OpTag<OP>{}, p...)) return;
         }
-        Enc e;
+        Enc e(first_of(p...));
         const auto call = [=] { F(p...); };
         e.emit(OP, call, call);
     }
@@ -1830,8 +2016,8 @@ RX_REC_PACKER void pk_vkCmdPipelineBarrier2(VkCommandBuffer cb, const VkDependen
     if (di->pNext || chained(di->pMemoryBarriers, di->memoryBarrierCount) ||
         chained(di->pBufferMemoryBarriers, di->bufferMemoryBarrierCount) ||
         chained(di->pImageMemoryBarriers, di->imageMemoryBarrierCount))
-        return fallback([&] { ::vkx::vkCmdPipelineBarrier2(cb, di); });
-    Enc e;
+        return fallback(cb, [&] { ::vkx::vkCmdPipelineBarrier2(cb, di); });
+    Enc e(cb);
     VkDependencyInfo c = *di;
     c.pMemoryBarriers = e.dup(di->pMemoryBarriers, di->memoryBarrierCount);
     c.pBufferMemoryBarriers = e.dup(di->pBufferMemoryBarriers, di->bufferMemoryBarrierCount);
@@ -1853,15 +2039,15 @@ RX_REC_PACKER void pk_vkCmdBeginRendering(VkCommandBuffer cb, const VkRenderingI
             fsr = reinterpret_cast<const VkRenderingFragmentShadingRateAttachmentInfoKHR*>(next);
         else {
             g_begin_rendering_fallbacks.fetch_add(1, std::memory_order_relaxed);
-            return fallback([&] { ::vkx::vkCmdBeginRendering(cb, ri); });
+            return fallback(cb, [&] { ::vkx::vkCmdBeginRendering(cb, ri); });
         }
     }
     if (chained(ri->pColorAttachments, ri->colorAttachmentCount) || (ri->pDepthAttachment && ri->pDepthAttachment->pNext) ||
         (ri->pStencilAttachment && ri->pStencilAttachment->pNext)) {
         g_begin_rendering_fallbacks.fetch_add(1, std::memory_order_relaxed);
-        return fallback([&] { ::vkx::vkCmdBeginRendering(cb, ri); });
+        return fallback(cb, [&] { ::vkx::vkCmdBeginRendering(cb, ri); });
     }
-    Enc e;
+    Enc e(cb);
     VkRenderingInfo c = *ri;
     c.pNext = fsr ? e.dup(fsr, 1) : nullptr;
     c.pColorAttachments = e.dup(ri->pColorAttachments, ri->colorAttachmentCount);
@@ -1875,14 +2061,14 @@ RX_REC_PACKER void pk_vkCmdBeginRendering(VkCommandBuffer cb, const VkRenderingI
 inline constexpr auto& rx_vkCmdBeginRendering = Route<::vkx::vkCmdBeginRendering, pk_vkCmdBeginRendering>::call;
 
 RX_REC_PACKER void pk_vkCmdCopyBuffer(VkCommandBuffer cb, VkBuffer src, VkBuffer dst, uint32_t n, const VkBufferCopy* r) {
-    Enc e;
+    Enc e(cb);
     const VkBufferCopy* c = e.dup(r, n);
     e.emit(OP_vkCmdCopyBuffer, [=] { ::vkx::vkCmdCopyBuffer(cb, src, dst, n, c); }, [&] { ::vkx::vkCmdCopyBuffer(cb, src, dst, n, r); });
 }
 inline constexpr auto& rx_vkCmdCopyBuffer = Route<::vkx::vkCmdCopyBuffer, pk_vkCmdCopyBuffer>::call;
 
 RX_REC_PACKER void pk_vkCmdExecuteCommands(VkCommandBuffer cb, uint32_t n, const VkCommandBuffer* cbs) {   // (MeshBatch's segments)
-    Enc e;
+    Enc e(cb);
     const VkCommandBuffer* c = e.dup(cbs, n);
     e.emit(OP_vkCmdExecuteCommands, [=] { ::vkx::vkCmdExecuteCommands(cb, n, c); }, [&] { ::vkx::vkCmdExecuteCommands(cb, n, cbs); });
 }
@@ -1890,7 +2076,7 @@ inline constexpr auto& rx_vkCmdExecuteCommands = Route<::vkx::vkCmdExecuteComman
 
 RX_REC_PACKER void pk_vkCmdCopyBufferToImage(VkCommandBuffer cb, VkBuffer src, VkImage dst, VkImageLayout layout, uint32_t n,
                                       const VkBufferImageCopy* r) {
-    Enc e;
+    Enc e(cb);
     const VkBufferImageCopy* c = e.dup(r, n);
     e.emit(OP_vkCmdCopyBufferToImage, [=] { ::vkx::vkCmdCopyBufferToImage(cb, src, dst, layout, n, c); },
            [&] { ::vkx::vkCmdCopyBufferToImage(cb, src, dst, layout, n, r); });
@@ -1899,7 +2085,7 @@ inline constexpr auto& rx_vkCmdCopyBufferToImage = Route<::vkx::vkCmdCopyBufferT
 
 RX_REC_PACKER void pk_vkCmdCopyImageToBuffer(VkCommandBuffer cb, VkImage src, VkImageLayout layout, VkBuffer dst, uint32_t n,
                                       const VkBufferImageCopy* r) {
-    Enc e;
+    Enc e(cb);
     const VkBufferImageCopy* c = e.dup(r, n);
     e.emit(OP_vkCmdCopyImageToBuffer, [=] { ::vkx::vkCmdCopyImageToBuffer(cb, src, layout, dst, n, c); },
            [&] { ::vkx::vkCmdCopyImageToBuffer(cb, src, layout, dst, n, r); });
@@ -1908,7 +2094,7 @@ inline constexpr auto& rx_vkCmdCopyImageToBuffer = Route<::vkx::vkCmdCopyImageTo
 
 RX_REC_PACKER void pk_vkCmdCopyImage(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkImage dst, VkImageLayout dl, uint32_t n,
                               const VkImageCopy* r) {
-    Enc e;
+    Enc e(cb);
     const VkImageCopy* c = e.dup(r, n);
     e.emit(OP_vkCmdCopyImage, [=] { ::vkx::vkCmdCopyImage(cb, src, sl, dst, dl, n, c); },
            [&] { ::vkx::vkCmdCopyImage(cb, src, sl, dst, dl, n, r); });
@@ -1917,7 +2103,7 @@ inline constexpr auto& rx_vkCmdCopyImage = Route<::vkx::vkCmdCopyImage, pk_vkCmd
 
 RX_REC_PACKER void pk_vkCmdBlitImage(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkImage dst, VkImageLayout dl, uint32_t n,
                               const VkImageBlit* r, VkFilter filter) {
-    Enc e;
+    Enc e(cb);
     const VkImageBlit* c = e.dup(r, n);
     e.emit(OP_vkCmdBlitImage, [=] { ::vkx::vkCmdBlitImage(cb, src, sl, dst, dl, n, c, filter); },
            [&] { ::vkx::vkCmdBlitImage(cb, src, sl, dst, dl, n, r, filter); });
@@ -1926,7 +2112,7 @@ inline constexpr auto& rx_vkCmdBlitImage = Route<::vkx::vkCmdBlitImage, pk_vkCmd
 
 RX_REC_PACKER void pk_vkCmdResolveImage(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkImage dst, VkImageLayout dl, uint32_t n,
                                  const VkImageResolve* r) {
-    Enc e;
+    Enc e(cb);
     const VkImageResolve* c = e.dup(r, n);
     e.emit(OP_vkCmdResolveImage, [=] { ::vkx::vkCmdResolveImage(cb, src, sl, dst, dl, n, c); },
            [&] { ::vkx::vkCmdResolveImage(cb, src, sl, dst, dl, n, r); });
@@ -1935,7 +2121,7 @@ inline constexpr auto& rx_vkCmdResolveImage = Route<::vkx::vkCmdResolveImage, pk
 
 RX_REC_PACKER void pk_vkCmdClearColorImage(VkCommandBuffer cb, VkImage image, VkImageLayout layout, const VkClearColorValue* color, uint32_t n,
                                     const VkImageSubresourceRange* ranges) {
-    Enc e;
+    Enc e(cb);
     const VkClearColorValue* col = e.dup(color, 1);
     const VkImageSubresourceRange* c = e.dup(ranges, n);
     e.emit(OP_vkCmdClearColorImage, [=] { ::vkx::vkCmdClearColorImage(cb, image, layout, col, n, c); },
@@ -1945,7 +2131,7 @@ inline constexpr auto& rx_vkCmdClearColorImage = Route<::vkx::vkCmdClearColorIma
 
 RX_REC_PACKER void pk_vkCmdClearDepthStencilImage(VkCommandBuffer cb, VkImage image, VkImageLayout layout, const VkClearDepthStencilValue* ds,
                                            uint32_t n, const VkImageSubresourceRange* ranges) {
-    Enc e;
+    Enc e(cb);
     const VkClearDepthStencilValue* v = e.dup(ds, 1);
     const VkImageSubresourceRange* c = e.dup(ranges, n);
     e.emit(OP_vkCmdClearDepthStencilImage, [=] { ::vkx::vkCmdClearDepthStencilImage(cb, image, layout, v, n, c); },
@@ -1954,7 +2140,7 @@ RX_REC_PACKER void pk_vkCmdClearDepthStencilImage(VkCommandBuffer cb, VkImage im
 inline constexpr auto& rx_vkCmdClearDepthStencilImage = Route<::vkx::vkCmdClearDepthStencilImage, pk_vkCmdClearDepthStencilImage>::call;
 
 RX_REC_PACKER void pk_vkCmdClearAttachments(VkCommandBuffer cb, uint32_t na, const VkClearAttachment* att, uint32_t nr, const VkClearRect* rects) {
-    Enc e;
+    Enc e(cb);
     const VkClearAttachment* a = e.dup(att, na);
     const VkClearRect* r = e.dup(rects, nr);
     e.emit(OP_vkCmdClearAttachments, [=] { ::vkx::vkCmdClearAttachments(cb, na, a, nr, r); },
@@ -1963,7 +2149,7 @@ RX_REC_PACKER void pk_vkCmdClearAttachments(VkCommandBuffer cb, uint32_t na, con
 inline constexpr auto& rx_vkCmdClearAttachments = Route<::vkx::vkCmdClearAttachments, pk_vkCmdClearAttachments>::call;
 
 RX_REC_PACKER void pk_vkCmdUpdateBuffer(VkCommandBuffer cb, VkBuffer dst, VkDeviceSize offset, VkDeviceSize size, const void* data) {
-    Enc e;
+    Enc e(cb);
     const void* d = e.dup_bytes(data, (size_t)size);
     e.emit(OP_vkCmdUpdateBuffer, [=] { ::vkx::vkCmdUpdateBuffer(cb, dst, offset, size, d); },
            [&] { ::vkx::vkCmdUpdateBuffer(cb, dst, offset, size, data); });
@@ -1972,7 +2158,7 @@ inline constexpr auto& rx_vkCmdUpdateBuffer = Route<::vkx::vkCmdUpdateBuffer, pk
 
 RX_REC_PACKER void pk_vkCmdBindDescriptorSets(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout layout, uint32_t first, uint32_t n,
                                        const VkDescriptorSet* sets, uint32_t nd, const uint32_t* dyn) {
-    Enc e;
+    Enc e(cb);
     const VkDescriptorSet* s = e.dup(sets, n);
     const uint32_t* d = e.dup(dyn, nd);
     e.emit(OP_vkCmdBindDescriptorSets, [=] { ::vkx::vkCmdBindDescriptorSets(cb, bp, layout, first, n, s, nd, d); },
@@ -2001,7 +2187,7 @@ RX_REC_PACKER void pk_vkCmdBindVertexBuffers2(VkCommandBuffer cb, uint32_t first
             return;
         }
     }
-    Enc e;
+    Enc e(cb);
     const VkBuffer* b = e.dup(buffers, n);
     const VkDeviceSize* o = e.dup(offsets, n);
     const VkDeviceSize* s = e.dup(sizes, n);     // (null stays null: the whole buffer)
@@ -2016,7 +2202,7 @@ RX_REC_PACKER void pk_vkCmdPushConstants(VkCommandBuffer cb, VkPipelineLayout la
     if (size <= 256 && try_fast_arr(OP_vkCmdPushConstants, PodPushConstants{cb, layout, stages, offset, size, (uint8_t)(values && size)},
                                     static_cast<const uint8_t*>(values), size))
         return;
-    Enc e;
+    Enc e(cb);
     const void* v = e.dup_bytes(values, size);
     e.emit(OP_vkCmdPushConstants, [=] { ::vkx::vkCmdPushConstants(cb, layout, stages, offset, size, v); },
            [&] { ::vkx::vkCmdPushConstants(cb, layout, stages, offset, size, values); });
@@ -2027,7 +2213,7 @@ RX_REC_PACKER void pk_vkCmdPushDescriptorSetKHR(VkCommandBuffer cb, VkPipelineBi
                                          const VkWriteDescriptorSet* w) {
     for (uint32_t i = 0; i < n; i++)
         if (w[i].pNext || !write_kind(w[i].descriptorType))
-            return fallback([&] { ::vkx::vkCmdPushDescriptorSetKHR(cb, bp, layout, set, n, w); });
+            return fallback(cb, [&] { ::vkx::vkCmdPushDescriptorSetKHR(cb, bp, layout, set, n, w); });
     if (n > 0 && n <= 32 && w) {
         size_t data_bytes = 0;
         uint32_t ptr_mask = 0;
@@ -2076,7 +2262,7 @@ RX_REC_PACKER void pk_vkCmdPushDescriptorSetKHR(VkCommandBuffer cb, VkPipelineBi
             }
         }
     }
-    Enc e;
+    Enc e(cb);
     VkWriteDescriptorSet* c = n ? e.alloc<VkWriteDescriptorSet>(n) : nullptr;
     for (uint32_t i = 0; c && i < n; i++) {   // (no memory: emit makes the direct call)
         c[i] = w[i];
@@ -2093,20 +2279,25 @@ RX_REC_PACKER void pk_vkCmdPushDescriptorSetKHR(VkCommandBuffer cb, VkPipelineBi
 inline constexpr auto& rx_vkCmdPushDescriptorSetKHR = Route<::vkx::vkCmdPushDescriptorSetKHR, pk_vkCmdPushDescriptorSetKHR>::call;
 
 inline thread_local size_t g_template_bytes = 0;
+/// (the echo) a template's push is raw bytes, which the echo cannot read the views and places out of: bind_descriptors makes a plain
+/// push in a range
+inline void note_template_push(VkCommandBuffer cb) {
+    if (Recorder* g = t_prod; g->range.open && g->range.cb == cb) g->range_unknown(OP_vkCmdPushDescriptorSetWithTemplateKHR);
+}
 
 RX_REC_PACKER void pk_vkCmdPushDescriptorSetWithTemplateKHR(VkCommandBuffer cb, VkDescriptorUpdateTemplate tpl,
                                                             VkPipelineLayout layout, uint32_t set, const void* data) {
     const size_t n = g_template_bytes;
     g_template_bytes = 0;
     if (!data || !n)
-        return fallback([&] { ::vkx::vkCmdPushDescriptorSetWithTemplateKHR(cb, tpl, layout, set, data); });
+        return fallback(cb, [&] { ::vkx::vkCmdPushDescriptorSetWithTemplateKHR(cb, tpl, layout, set, data); });
     if (n <= (1u << 20)) {
         if (try_fast_arr(OP_vkCmdPushDescriptorSetWithTemplateKHR,
                          PodPushDescriptorTemplate{cb, tpl, layout, set, static_cast<uint32_t>(n)},
                          static_cast<const uint8_t*>(data), static_cast<uint32_t>(n)))
-            return;
+            return note_template_push(cb);
     }
-    Enc e;
+    Enc e(cb);
     const void* c = e.dup_bytes(data, n);
     e.emit(OP_vkCmdPushDescriptorSetWithTemplateKHR,
            [=] { ::vkx::vkCmdPushDescriptorSetWithTemplateKHR(cb, tpl, layout, set, c); },
@@ -2120,7 +2311,7 @@ RX_REC_PACKER void push_descriptor_set_with_template(VkCommandBuffer cb, VkDescr
                                                      const Pack& pack) {
     const int md = mode();
     if (!data_bytes) {
-        if (md != OFF) fallback([&] { ::vkx::vkCmdPushDescriptorSetWithTemplateKHR(cb, tpl, layout, set, nullptr); });
+        if (md != OFF) fallback(cb, [&] { ::vkx::vkCmdPushDescriptorSetWithTemplateKHR(cb, tpl, layout, set, nullptr); });
         else ::vkx::vkCmdPushDescriptorSetWithTemplateKHR(cb, tpl, layout, set, nullptr);
         return;
     }
@@ -2133,7 +2324,7 @@ RX_REC_PACKER void push_descriptor_set_with_template(VkCommandBuffer cb, VkDescr
             *h = PodPushDescriptorTemplate{cb, tpl, layout, set, static_cast<uint32_t>(data_bytes)};
             pack(reinterpret_cast<uint8_t*>(h + 1));
             finish_fast(g, hdr, OP_vkCmdPushDescriptorSetWithTemplateKHR, need);
-            return;
+            return note_template_push(cb);
         }
     }
     if (md == OFF) {
@@ -2144,7 +2335,7 @@ RX_REC_PACKER void push_descriptor_set_with_template(VkCommandBuffer cb, VkDescr
         ::vkx::vkCmdPushDescriptorSetWithTemplateKHR(cb, tpl, layout, set, tmp);
         return;
     }
-    Enc e;
+    Enc e(cb);
     uint8_t* dst = e.alloc<uint8_t>(data_bytes);
     if (dst) pack(dst);
     e.emit(OP_vkCmdPushDescriptorSetWithTemplateKHR,
@@ -2162,7 +2353,7 @@ template <class Pack>
 RX_REC_PACKER void update_and_bind_descriptor_set(VkDevice dev, VkDescriptorSet set, VkDescriptorUpdateTemplate tpl,
                                                    VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout layout,
                                                    size_t data_bytes, const Pack& pack) {
-    Enc e;
+    Enc e(cb);
     uint8_t* dst = e.alloc<uint8_t>(data_bytes);
     if (dst) pack(dst);
     e.emit(OP_UPDATE_SET,
@@ -2181,14 +2372,14 @@ RX_REC_PACKER void update_and_bind_descriptor_set(VkDevice dev, VkDescriptorSet 
 }
 
 RX_REC_PACKER void pk_vkCmdSetViewport(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkViewport* v) {
-    Enc e;
+    Enc e(cb);
     const VkViewport* c = e.dup(v, n);
     e.emit(OP_vkCmdSetViewport, [=] { ::vkx::vkCmdSetViewport(cb, first, n, c); }, [&] { ::vkx::vkCmdSetViewport(cb, first, n, v); });
 }
 inline constexpr auto& rx_vkCmdSetViewport = Route<::vkx::vkCmdSetViewport, pk_vkCmdSetViewport>::call;
 
 RX_REC_PACKER void pk_vkCmdSetScissor(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkRect2D* r) {
-    Enc e;
+    Enc e(cb);
     const VkRect2D* c = e.dup(r, n);
     e.emit(OP_vkCmdSetScissor, [=] { ::vkx::vkCmdSetScissor(cb, first, n, c); }, [&] { ::vkx::vkCmdSetScissor(cb, first, n, r); });
 }
@@ -2197,7 +2388,7 @@ inline constexpr auto& rx_vkCmdSetScissor = Route<::vkx::vkCmdSetScissor, pk_vkC
 RX_REC_PACKER void pk_vkCmdSetViewportWithCount(VkCommandBuffer cb, uint32_t n, const VkViewport* v) {
     if (n <= 16 && try_fast_arr(OP_vkCmdSetViewportWithCount, PodCountArray{cb, n, (uint8_t)(v && n)}, v, n))
         return;
-    Enc e;
+    Enc e(cb);
     const VkViewport* c = e.dup(v, n);
     e.emit(OP_vkCmdSetViewportWithCount, [=] { ::vkx::vkCmdSetViewportWithCount(cb, n, c); },
            [&] { ::vkx::vkCmdSetViewportWithCount(cb, n, v); });
@@ -2207,7 +2398,7 @@ inline constexpr auto& rx_vkCmdSetViewportWithCount = Route<::vkx::vkCmdSetViewp
 RX_REC_PACKER void pk_vkCmdSetScissorWithCount(VkCommandBuffer cb, uint32_t n, const VkRect2D* r) {
     if (n <= 16 && try_fast_arr(OP_vkCmdSetScissorWithCount, PodCountArray{cb, n, (uint8_t)(r && n)}, r, n))
         return;
-    Enc e;
+    Enc e(cb);
     const VkRect2D* c = e.dup(r, n);
     e.emit(OP_vkCmdSetScissorWithCount, [=] { ::vkx::vkCmdSetScissorWithCount(cb, n, c); },
            [&] { ::vkx::vkCmdSetScissorWithCount(cb, n, r); });
@@ -2217,7 +2408,7 @@ inline constexpr auto& rx_vkCmdSetScissorWithCount = Route<::vkx::vkCmdSetScisso
 RX_REC_PACKER void pk_vkCmdSetBlendConstants(VkCommandBuffer cb, const float blend[4]) {
     if (blend && try_fast_pod(OP_vkCmdSetBlendConstants, PodBlendConstants{cb, {blend[0], blend[1], blend[2], blend[3]}}))
         return;
-    Enc e;
+    Enc e(cb);
     const float* c = e.dup(blend, 4);
     e.emit(OP_vkCmdSetBlendConstants, [=] { ::vkx::vkCmdSetBlendConstants(cb, c); }, [&] { ::vkx::vkCmdSetBlendConstants(cb, blend); });
 }
@@ -2226,7 +2417,7 @@ inline constexpr auto& rx_vkCmdSetBlendConstants = Route<::vkx::vkCmdSetBlendCon
 RX_REC_PACKER void pk_vkCmdSetColorBlendEnableEXT(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBool32* en) {
     if (n <= 8 && try_fast_arr(OP_vkCmdSetColorBlendEnableEXT, PodFirstCountArray{cb, first, n, (uint8_t)(en && n)}, en, n))
         return;
-    Enc e;
+    Enc e(cb);
     const VkBool32* c = e.dup(en, n);
     e.emit(OP_vkCmdSetColorBlendEnableEXT, [=] { ::vkx::vkCmdSetColorBlendEnableEXT(cb, first, n, c); },
            [&] { ::vkx::vkCmdSetColorBlendEnableEXT(cb, first, n, en); });
@@ -2234,7 +2425,7 @@ RX_REC_PACKER void pk_vkCmdSetColorBlendEnableEXT(VkCommandBuffer cb, uint32_t f
 inline constexpr auto& rx_vkCmdSetColorBlendEnableEXT = Route<::vkx::vkCmdSetColorBlendEnableEXT, pk_vkCmdSetColorBlendEnableEXT>::call;
 
 RX_REC_PACKER void pk_vkCmdSetColorBlendEquationEXT(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkColorBlendEquationEXT* eq) {
-    Enc e;
+    Enc e(cb);
     const VkColorBlendEquationEXT* c = e.dup(eq, n);
     e.emit(OP_vkCmdSetColorBlendEquationEXT, [=] { ::vkx::vkCmdSetColorBlendEquationEXT(cb, first, n, c); },
            [&] { ::vkx::vkCmdSetColorBlendEquationEXT(cb, first, n, eq); });
@@ -2244,7 +2435,7 @@ inline constexpr auto& rx_vkCmdSetColorBlendEquationEXT = Route<::vkx::vkCmdSetC
 RX_REC_PACKER void pk_vkCmdSetColorWriteMaskEXT(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkColorComponentFlags* wm) {
     if (n <= 8 && try_fast_arr(OP_vkCmdSetColorWriteMaskEXT, PodFirstCountArray{cb, first, n, (uint8_t)(wm && n)}, wm, n))
         return;
-    Enc e;
+    Enc e(cb);
     const VkColorComponentFlags* c = e.dup(wm, n);
     e.emit(OP_vkCmdSetColorWriteMaskEXT, [=] { ::vkx::vkCmdSetColorWriteMaskEXT(cb, first, n, c); },
            [&] { ::vkx::vkCmdSetColorWriteMaskEXT(cb, first, n, wm); });
@@ -2253,7 +2444,7 @@ inline constexpr auto& rx_vkCmdSetColorWriteMaskEXT = Route<::vkx::vkCmdSetColor
 
 RX_REC_PACKER void pk_vkCmdSetFragmentShadingRateKHR(VkCommandBuffer cb, const VkExtent2D* fragmentSize,
                                                      const VkFragmentShadingRateCombinerOpKHR combinerOps[2]) {
-    Enc e;
+    Enc e(cb);
     const VkExtent2D size = fragmentSize ? *fragmentSize : VkExtent2D{1, 1};
     const VkFragmentShadingRateCombinerOpKHR c0 = combinerOps ? combinerOps[0] : VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
     const VkFragmentShadingRateCombinerOpKHR c1 = combinerOps ? combinerOps[1] : VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
@@ -2268,14 +2459,14 @@ inline constexpr auto& rx_vkCmdSetFragmentShadingRateKHR = Route<::vkx::vkCmdSet
 
 /// (the marker is an opaque value the driver hands back, never read through: kept as the pointer value)
 RX_REC_PACKER void pk_vkCmdSetCheckpointNV(VkCommandBuffer cb, const void* marker) {
-    Enc e;
+    Enc e(cb);
     e.emit(OP_vkCmdSetCheckpointNV, [=] { ::vkx::vkCmdSetCheckpointNV(cb, marker); }, [&] { ::vkx::vkCmdSetCheckpointNV(cb, marker); });
 }
 inline constexpr auto& rx_vkCmdSetCheckpointNV = Route<::vkx::vkCmdSetCheckpointNV, pk_vkCmdSetCheckpointNV>::call;
 
 RX_REC_PACKER void pk_vkCmdBindTransformFeedbackBuffersEXT(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBuffer* b,
                                                            const VkDeviceSize* off, const VkDeviceSize* size) {
-    Enc e;
+    Enc e(cb);
     const VkBuffer* cbuf = e.dup(b, n);
     const VkDeviceSize *coff = e.dup(off, n), *csize = e.dup(size, n);
     e.emit(OP_vkCmdBindTransformFeedbackBuffersEXT, [=] { ::vkx::vkCmdBindTransformFeedbackBuffersEXT(cb, first, n, cbuf, coff, csize); },
@@ -2284,7 +2475,7 @@ RX_REC_PACKER void pk_vkCmdBindTransformFeedbackBuffersEXT(VkCommandBuffer cb, u
 inline constexpr auto& rx_vkCmdBindTransformFeedbackBuffersEXT = Route<::vkx::vkCmdBindTransformFeedbackBuffersEXT, pk_vkCmdBindTransformFeedbackBuffersEXT>::call;
 
 RX_REC_PACKER void pk_vkCmdBeginTransformFeedbackEXT(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBuffer* b, const VkDeviceSize* off) {
-    Enc e;
+    Enc e(cb);
     const VkBuffer* cbuf = e.dup(b, n);
     const VkDeviceSize* coff = e.dup(off, n);
     e.emit(OP_vkCmdBeginTransformFeedbackEXT, [=] { ::vkx::vkCmdBeginTransformFeedbackEXT(cb, first, n, cbuf, coff); },
@@ -2293,12 +2484,267 @@ RX_REC_PACKER void pk_vkCmdBeginTransformFeedbackEXT(VkCommandBuffer cb, uint32_
 inline constexpr auto& rx_vkCmdBeginTransformFeedbackEXT = Route<::vkx::vkCmdBeginTransformFeedbackEXT, pk_vkCmdBeginTransformFeedbackEXT>::call;
 
 RX_REC_PACKER void pk_vkCmdEndTransformFeedbackEXT(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBuffer* b, const VkDeviceSize* off) {
-    Enc e;
+    Enc e(cb);
     const VkBuffer* cbuf = e.dup(b, n);
     const VkDeviceSize* coff = e.dup(off, n);
     e.emit(OP_vkCmdEndTransformFeedbackEXT, [=] { ::vkx::vkCmdEndTransformFeedbackEXT(cb, first, n, cbuf, coff); },
            [&] { ::vkx::vkCmdEndTransformFeedbackEXT(cb, first, n, b, off); });
 }
 inline constexpr auto& rx_vkCmdEndTransformFeedbackEXT = Route<::vkx::vkCmdEndTransformFeedbackEXT, pk_vkCmdEndTransformFeedbackEXT>::call;
+
+// ---- (THREAD) The echo: an eye's pass written once by the producer and run twice by the recorder.
+//
+//   left pass:   begin(left views)   A packets B   end
+//   echo:        begin(right views)  the same packets, changed by Swaps   end
+//
+// How the pass's code uses it (the producer, all of it):
+//   range_begin(cb)      right after the pass's vkCmdBeginRendering. false: no echo here (no recorder thread, RX_VK_RECORDER_FAST=0,
+//                        RX_VK_RECORDER_POISON=1): one eye. From here every state the pass's draws need must be given again, as nothing
+//                        of what was set before A is run again
+//   range_long()         before a draw: the range holds half the ring. End the pass, echo it, begin it again
+//   range_end()          the last packet written. false: it cannot be run again (an unknown call, a direct one, a query begun or
+//                        ended outside it, no ring room), and it is let go
+//   range_echo(swaps)    the packets run again where this is posted: right after range_end() (dispatches), or after the right
+//                        eye's vkCmdBeginRendering (a pass). Once for a range. false: not posted, nothing is run again (a right query
+//                        with a left one's number)
+//   range_drop()         an ended range not wanted after all
+// After an echo the command buffer has the right eye's state: what the caller remembers as bound is to be forgotten.
+//
+// The packets are changed in place, in the ring: a range runs again once, and nothing reads them after it.
+
+/// What the echo gives a packet in place of the left eye's
+struct Swaps {
+    const PlaceTable* places = nullptr;   // uniform and storage buffers by their place (buffer, offset); the range stays
+    const ViewTable* views = nullptr;     // image views; the sampler and layout stay
+    VkQueryPool query_pool = VK_NULL_HANDLE;
+    // query q of query_pool becomes (q + query_add) % query_count (the pool's size): numbers the caller has kept free for the right
+    // eye, as every query is begun once between its resets. One that the range's own left queries have is refused (queries_apart)
+    uint32_t query_add = 0, query_count = 0;
+    uint32_t right_query(uint32_t q) const { return (uint32_t)(((uint64_t)q + query_add) % query_count); }
+};
+
+/// (the producer) a range is open on cb: a draw's sets and pushes are to be made so that the echo can read them
+inline bool range_open(VkCommandBuffer cb) {
+    const Recorder* g = t_prod;
+    return g && g->range.open && g->range.cb == cb;
+}
+inline void range_drop() {
+    if (Recorder* g = t_prod) g->range = {};
+}
+inline bool range_begin(VkCommandBuffer cb, RangeOf of = RangeOf::pass) {
+    if (g_mode.load(std::memory_order_relaxed) != THREAD || !fast_active() || g_poison.load(std::memory_order_relaxed)) return false;
+    Recorder* g = t_prod;
+    if (!g || (!g->ready.load(std::memory_order_relaxed) && !g->start())) return false;
+    g->range = {};
+    g->range.open = true, g->range.of = of, g->range.cb = cb, g->range.a = g->w, g->query_n = 0;
+    echo_count(EchoCount::ranges);
+    return true;
+}
+inline bool range_long() {
+    const Recorder* g = t_prod;
+    return g && g->range.open && g->w - g->range.a > g->cap / 2;
+}
+inline bool range_end() {
+    Recorder* g = t_prod;
+    if (!g || !g->range.open) return false;   // (let go for want of room, or by a part's end: counted there)
+    g->range.open = false;
+    if (g->range.begun && !g->range.bad) g->range_unknown(OP_vkCmdBeginQuery);   // (ended after the range)
+    if (g->range.bad) {
+        g->range = {};
+        echo_count(EchoCount::refused);
+        return false;
+    }
+    g->range.waiting = true, g->range.b = g->w;
+    return true;
+}
+
+struct EchoTally {
+    uint64_t places = 0, views = 0, queries = 0, sets = 0, no_twin = 0;
+};
+inline void swap_view(VkImageView& v, const Swaps& s, EchoTally& t) {
+    if (!s.views || !v) return;
+    uint64_t to = 0;
+    switch (s.views->find((uint64_t)(uintptr_t)v, to)) {
+    case ViewTable::Found::twin: v = (VkImageView)(uintptr_t)to, t.views++; break;
+    case ViewTable::Found::no_twin: t.no_twin++; break;
+    case ViewTable::Found::nothing: break;
+    }
+}
+inline void swap_place(VkDescriptorBufferInfo& b, const Swaps& s, uint64_t turn, EchoTally& t) {
+    Place to;
+    if (!s.places || !s.places->find({(uint64_t)(uintptr_t)b.buffer, b.offset}, turn, to)) return;
+    b.buffer = (VkBuffer)(uintptr_t)to.buffer, b.offset = to.offset, t.places++;
+}
+/// A fast packet changed for the right eye. false: one the echo cannot run again
+inline bool swap_packet(Packet* p, const Swaps& s, uint64_t turn, EchoTally& t) {
+    switch (fast_echo(p->op)) {
+    case FastEcho::push: {
+        auto* h = reinterpret_cast<PodPushDescriptorSet*>(p + 1);
+        const auto* wd = reinterpret_cast<const PodWriteDesc*>(h + 1);
+        uint8_t* at = reinterpret_cast<uint8_t*>(h + 1) + h->n * sizeof(PodWriteDesc);
+        for (uint32_t i = 0; i < h->n; i++) {
+            if (!(h->ptr_mask & (1u << i))) continue;
+            const uint32_t n = wd[i].descriptorCount;
+            switch (write_kind(wd[i].descriptorType)) {
+            case 1:
+                for (uint32_t k = 0; k < n; k++) swap_view(reinterpret_cast<VkDescriptorImageInfo*>(at)[k].imageView, s, t);
+                at += n * sizeof(VkDescriptorImageInfo);
+                break;
+            case 2:
+                for (uint32_t k = 0; k < n; k++) swap_place(reinterpret_cast<VkDescriptorBufferInfo*>(at)[k], s, turn, t);
+                at += n * sizeof(VkDescriptorBufferInfo);
+                break;
+            default: at += n * sizeof(VkBufferView); break;
+            }
+        }
+        return true;
+    }
+    case FastEcho::query: {
+        uint32_t& q = p->op == OP_vkCmdBeginQuery ? reinterpret_cast<PodBeginQuery*>(p + 1)->q : reinterpret_cast<PodEndQuery*>(p + 1)->q;
+        q = s.right_query(q);   // (range_echo: the range's one pool is s.query_pool)
+        t.queries += p->op == OP_vkCmdBeginQuery;
+        return true;
+    }
+    case FastEcho::as_is: return true;   // (nothing of an eye's in it)
+    case FastEcho::refused: case FastEcho::unknown: break;
+    }
+    return false;
+}
+
+/// A set for each eye: the left one written and bound where the packet runs, its twin in the echo, with the same writes swapped
+struct SetPair {
+    VkDevice dev;
+    VkCommandBuffer cb;
+    VkPipelineBindPoint bp;
+    VkPipelineLayout layout;
+    VkDescriptorSet set, twin;
+    uint32_t n;
+    VkWriteDescriptorSet* w;   // (the packet's own, with their infos)
+    void operator()() const {
+        for (uint32_t i = 0; i < n; i++) w[i].dstSet = set;
+        ::vkx::vkUpdateDescriptorSets(dev, n, w, 0, nullptr);
+        ::vkx::vkCmdBindDescriptorSets(cb, bp, layout, 0, 1, &set, 0, nullptr);
+    }
+    void swap(const Swaps& s, uint64_t turn, EchoTally& t) {
+        set = twin, t.sets++;
+        for (uint32_t i = 0; i < n; i++)
+            for (uint32_t k = 0; k < w[i].descriptorCount; k++) {
+                if (w[i].pImageInfo) swap_view(const_cast<VkDescriptorImageInfo*>(w[i].pImageInfo)[k].imageView, s, t);
+                if (w[i].pBufferInfo) swap_place(const_cast<VkDescriptorBufferInfo*>(w[i].pBufferInfo)[k], s, turn, t);
+            }
+    }
+};
+/// (the producer, in a range) set 0 of a program too big for a push: set and twin are both fresh from the recording's pool
+RX_REC_PACKER void bind_set_pair(VkDevice dev, VkDescriptorSet set, VkDescriptorSet twin, VkCommandBuffer cb, VkPipelineBindPoint bp,
+                                 VkPipelineLayout layout, uint32_t n, const VkWriteDescriptorSet* w) {
+    const auto direct = [&] {
+        ::vkx::vkUpdateDescriptorSets(dev, n, w, 0, nullptr);   // (the caller's writes name the left set)
+        ::vkx::vkCmdBindDescriptorSets(cb, bp, layout, 0, 1, &set, 0, nullptr);
+    };
+    if (!twin || twin == set) return fallback(cb, direct);   // (the echo would write a set the left's draws use)
+    for (uint32_t i = 0; i < n; i++)   // (a chain or a type whose things are not copied below: made now, the range not run again)
+        if (w[i].pNext || !write_kind(w[i].descriptorType)) return fallback(cb, direct);
+    Enc e(cb);
+    VkWriteDescriptorSet* c = e.alloc<VkWriteDescriptorSet>(n);
+    for (uint32_t i = 0; c && i < n; i++) {
+        c[i] = w[i];
+        const int kind = write_kind(w[i].descriptorType);
+        c[i].pImageInfo = kind == 1 ? e.dup(w[i].pImageInfo, w[i].descriptorCount) : nullptr;
+        c[i].pBufferInfo = kind == 2 ? e.dup(w[i].pBufferInfo, w[i].descriptorCount) : nullptr;
+        c[i].pTexelBufferView = kind == 3 ? e.dup(w[i].pTexelBufferView, w[i].descriptorCount) : nullptr;
+    }
+    e.emit(OP_SET_PAIR, SetPair{dev, cb, bp, layout, set, twin, n, c}, direct);
+}
+
+/// An indirect dispatch for each eye: the left's group counts where the packet runs, the right's in the echo
+struct DispatchPair {
+    VkCommandBuffer cb;
+    Place at, twin;
+    void operator()() const { ::vkx::vkCmdDispatchIndirect(cb, (VkBuffer)(uintptr_t)at.buffer, at.offset); }
+    void swap(EchoTally& t) { at = twin, t.places++; }
+};
+/// (the producer, in a range of dispatches)
+RX_REC_PACKER void dispatch_indirect_pair(VkCommandBuffer cb, Place at, Place twin) {
+    Enc e(cb);
+    e.emit(OP_DISPATCH_PAIR, DispatchPair{cb, at, twin}, [&] { DispatchPair{cb, at, twin}(); });
+}
+
+/// (the recorder) the packets [a, b) for cb run again, as loop() runs them
+inline void echo_run(Recorder& g, uint64_t a, uint64_t b, const void* cb, const Swaps& s, uint64_t turn) {
+    const uint64_t t0 = now_ns();
+    EchoTally t;
+    uint64_t n = 0, others = 0, same_sets = 0;
+    for (uint64_t r = a; r != b;) {
+        const size_t off = (size_t)(r & g.mask), tail = g.cap - off;
+        Packet* p = reinterpret_cast<Packet*>(g.base + off);
+        if (tail < sizeof(Packet) || !p->run) {
+            r += tail;
+            continue;
+        }
+        const bool fast = p->run == &fast_pod_sentinel;
+        r += fast ? p->size : (size_t)(reinterpret_cast<const uint8_t*>(p->next) - reinterpret_cast<const uint8_t*>(p));
+        if ((fast ? *reinterpret_cast<const void* const*>(p + 1) : p->cb) != cb) {
+            others++;
+            continue;
+        }
+        n++;
+        if (fast) {
+            if (!swap_packet(p, s, turn, t)) {
+                echo_unknown(p->op);
+                continue;
+            }
+#ifndef RX_EXIT_DLL
+            dispatch_fast(p);
+#endif
+        } else {
+            if (p->op == OP_SET_PAIR) reinterpret_cast<SetPair*>(reinterpret_cast<uint8_t*>(p) + p->size)->swap(s, turn, t);
+            if (p->op == OP_DISPATCH_PAIR) reinterpret_cast<DispatchPair*>(reinterpret_cast<uint8_t*>(p) + p->size)->swap(t);
+            same_sets += p->op == OP_vkCmdBindDescriptorSets;
+            p->run(p);
+        }
+    }
+    echo_count(EchoCount::packets, n), echo_count(EchoCount::others, others);
+    echo_count(EchoCount::places, t.places), echo_count(EchoCount::views, t.views), echo_count(EchoCount::queries, t.queries);
+    echo_count(EchoCount::sets, t.sets), echo_count(EchoCount::same_sets, same_sets), echo_count(EchoCount::no_twin, t.no_twin);
+    echo_count(EchoCount::ns, now_ns() - t0);
+}
+struct EchoPacket {
+    Recorder* g;
+    uint64_t a, b, turn;
+    const void* cb;
+    Swaps s;
+    void operator()() const { echo_run(*g, a, b, cb, s, turn); }
+};
+/// (the producer) the ended range's queries are all in the pool, and no right one is one of the left's
+inline bool queries_apart(Recorder& g, const Swaps& s) {
+    if (g.range.pools || g.range.query_pool != (uint64_t)(uintptr_t)s.query_pool) return false;
+    uint32_t* const first = g.query.get();
+    uint32_t* const last = first + g.query_n;
+    std::sort(first, last);
+    if (last[-1] >= s.query_count) return false;
+    return std::none_of(first, last, [&](uint32_t q) { return std::binary_search(first, last, s.right_query(q)); });
+}
+inline bool range_echo(const Swaps& s) {
+    Recorder* g = t_prod;
+    if (!g || !g->range.waiting || !g->ready.load(std::memory_order_relaxed)) return false;
+    const Recorder::Range had = g->range;
+    if (had.queries && !queries_apart(*g, s)) {
+        echo_unknown(OP_vkCmdBeginQuery);
+        echo_count(EchoCount::refused);
+        g->range = {};
+        return false;
+    }
+    constexpr size_t need = (sizeof(Packet) + sizeof(EchoPacket) + alignof(Packet) - 1) & ~(alignof(Packet) - 1);
+    Packet* hdr = g->reserve_exact(need);
+    if (!g->range.waiting) return false;   // (no room but the range's own: let go, counted)
+    new (static_cast<void*>(hdr + 1)) EchoPacket{g, had.a, had.b, s.places ? s.places->now() : 0, had.cb, s};
+    hdr->run = &thunk_at<EchoPacket>, hdr->op = OP_ECHO, hdr->size = sizeof(Packet), hdr->cb = had.cb;
+    hdr->next = reinterpret_cast<Packet*>(reinterpret_cast<uint8_t*>(hdr) + need);
+    g->hold(had.a, g->w + need);
+    g->range = {};
+    g->publish_bytes(need);
+    echo_count(EchoCount::echoes), echo_count(EchoCount::bytes, had.b - had.a);
+    return true;
+}
 
 } // namespace lsvk::rec

@@ -142,6 +142,199 @@ replace = [["::vkx::vkCmdDrawIndexed(a->cb, a->a, a->b, a->c, a->d, a->e);", "::
 name = "a stale array pointer instead of the copy in try_fast_arr"
 replace = [["    if (bytes) std::memcpy(static_cast<void*>(h + 1), data, bytes);", "    (void)data;"]]
 
+# ---- recorder_echo: an eye's range of packets kept and run again for the other eye
+[rec_echo_work]
+source = "gpu/vk/vk_work.h"
+whole = true
+replace = [['#include "vk_recorder.h"', '#include "cut/rec_echo_recorder.inc"'], ['#include "vk_loader.h"', '#include "cut/rec_loader.inc"']]
+
+[rec_echo_tables]
+source = "gpu/vk/echo_tables.h"
+whole = true
+
+[[rec_echo_tables.mutant]]
+name = "a cleared table of places still finds the last recording's"
+replace = [["    void clear() { turn.fetch_add(1, std::memory_order_relaxed), n = 0; }", "    void clear() { n = 0; }"]]
+
+[[rec_echo_tables.mutant]]
+name = "a place found by its offset alone"
+replace = [["            if (s.from() == from) return to = s.to(), true;", "            if (s.from().offset == from.offset) return to = s.to(), true;"]]
+
+[[rec_echo_tables.mutant]]
+name = "a destroyed view's pair kept"
+replace = [["s.to.store(kGone, std::memory_order_release), live--;", "live--;"]]
+
+[[rec_echo_tables.mutant]]
+name = "the slots of dropped views never made free again"
+replace = [["if (used - live >= kDropped && !tidy()) return false;", "if (used == kMost + kDropped) return false;"]]
+output = "a view not taken with"
+
+[[rec_echo_tables.mutant]]
+name = "more views taken than are counted for"
+replace = [["            if (live == kMost) return false;\n", ""]]
+output = "one more than the most"
+
+[[rec_echo_tables.mutant]]
+name = "a dropped view still counted as alive"
+replace = [["s.to.store(kGone, std::memory_order_release), live--;", "s.to.store(kGone, std::memory_order_release);"]]
+output = "a view not taken with"
+
+[[rec_echo_tables.mutant]]
+name = "a view dropped twice counted twice"
+replace = [["            if (s.to.load(std::memory_order_relaxed) == kGone) return;\n", ""]]
+output = "dropped twice"
+
+[[rec_echo_tables.mutant]]
+name = "a lookup during the table's tidying believed"
+replace = [["if (before & 1 || tidied.load(std::memory_order_relaxed) != before) {", "if (false) {"], ["before & 1 ? kGone : look(all, from)", "look(all, from)"]]
+output = "a view alive all along was not found"
+
+[rec_echo_recorder]
+source = "gpu/vk/vk_recorder.h"
+whole = true
+replace = [['#include "vk_loader.h"', '#include "cut/rec_loader.inc"'], ['#include "echo_tables.h"', '#include "cut/rec_echo_tables.inc"']]
+
+[[rec_echo_recorder.mutant]]
+name = "the ring's room does not look at the held ranges"
+replace = [["        if (held_n) r = std::min(r, held[held_first].from);\n", ""]]
+output = "one let go before its echo has run"
+
+[[rec_echo_recorder.mutant]]
+name = "a range as long as the ring is waited for"
+replace = [["            range = {}, echo_count(EchoCount::lost);\n", "            (void)0;\n"]]
+output = "watchdog"
+
+[[rec_echo_recorder.mutant]]
+name = "buffer places not swapped"
+replace = [["    b.buffer = (VkBuffer)(uintptr_t)to.buffer, b.offset = to.offset, t.places++;", "    t.places++;"]]
+output = "places"
+
+[[rec_echo_recorder.mutant]]
+name = "image views not swapped"
+replace = [["    case ViewTable::Found::twin: v = (VkImageView)(uintptr_t)to, t.views++; break;", "    case ViewTable::Found::twin: t.views++; break;"]]
+output = "views"
+
+[[rec_echo_recorder.mutant]]
+name = "query numbers not swapped"
+replace = [["        q = s.right_query(q);", "        (void)q;"]]
+output = "queries"
+
+[[rec_echo_recorder.mutant]]
+name = "a query's number past the pool's end"
+replace = [["(uint32_t)(((uint64_t)q + query_add) % query_count)", "q + query_add"]]
+output = "queries"
+
+[[rec_echo_recorder.mutant]]
+name = "the left eye's set bound again"
+replace = [["        set = twin, t.sets++;", "        t.sets++;"]]
+output = "sets"
+
+[[rec_echo_recorder.mutant]]
+name = "the left eye's group counts dispatched again"
+replace = [["    void swap(EchoTally& t) { at = twin, t.places++; }", "    void swap(EchoTally& t) { t.places++; }"]]
+output = "group counts"
+
+[[rec_echo_recorder.mutant]]
+name = "an unknown call let through"
+replace = [["    default: return false;   // (echo_reruns: the end of the list)", "    default: return true;"]]
+output = "range_end took a range it cannot run again: a barrier"
+
+[[rec_echo_recorder.mutant]]
+name = "a fast packet the echo has no line for"
+replace = [["    case OP_vkCmdBeginQuery: case OP_vkCmdEndQuery: return FastEcho::query; ", "    case OP_vkCmdBeginQuery: return FastEcho::query; "]]
+build_fails = true   # (FastOp refuses it: the recorder would meet it only in the right eye's open pass)
+build_error = "call to consteval function 'lsvk::rec::FastOp::FastOp' is not a constant expression"
+
+[[rec_echo_recorder.mutant]]
+name = "an unknown call refused but not counted"
+replace = [["    void range_unknown(uint32_t op) { range.bad = true, echo_unknown(op); }", "    void range_unknown(uint32_t) { range.bad = true; }"]]
+output = "the unknown call counted: a barrier"
+
+[[rec_echo_recorder.mutant]]
+name = "a direct call not noticed"
+replace = [["            if (g->range.open && cb == g->range.cb) g->range_direct();\n", ""]]
+output = "range_end took a range it cannot run again: a call too big"
+
+[[rec_echo_recorder.mutant]]
+name = "a template's push let through"
+replace = [["    if (Recorder* g = t_prod; g->range.open && g->range.cb == cb) g->range_unknown(OP_vkCmdPushDescriptorSetWithTemplateKHR);", "    (void)cb;"]]
+output = "range_end took a range it cannot run again: a push of raw bytes"
+
+[[rec_echo_recorder.mutant]]
+name = "another command buffer's packets run again too"
+replace = [["            others++;\n            continue;\n", "            others++;\n"]]
+output = "an upload in the range"
+
+[[rec_echo_recorder.mutant]]
+name = "a query begun twice for want of a number"
+replace = [["    if (had.queries && !queries_apart(*g, s)) {", "    if (false) {"]]
+output = "range_echo took a query shift of 0"
+
+[[rec_echo_recorder.mutant]]
+name = "a shift of the whole pool, each query its own right one, let through"
+replace = [["    if (had.queries && !queries_apart(*g, s)) {", "    if (had.queries && !(s.query_add % s.query_count ? queries_apart(*g, s) : s.query_add != 0)) {"]]
+output = "range_echo took a query shift of 64"
+
+[[rec_echo_recorder.mutant]]
+name = "a right query that is another of the left's let through"
+replace = [["std::binary_search(first, last, s.right_query(q))", "s.right_query(q) == q"]]
+output = "range_echo took a query shift of 1 with the left's 10 11"
+
+[[rec_echo_recorder.mutant]]
+name = "the left's queries taken as all from the first to the last"
+replace = [["std::binary_search(first, last, s.right_query(q))", "(s.right_query(q) >= *first && s.right_query(q) <= last[-1])"]]
+output = "range_echo refused a query shift of 1 with the left's 10 12 14"
+
+[[rec_echo_recorder.mutant]]
+name = "the left's queries looked up in the order they were begun"
+replace = [["    std::sort(first, last);\n", ""]]
+output = "range_echo took a query shift of 1 with the left's 11 10"
+
+[[rec_echo_recorder.mutant]]
+name = "a query past the pool's size let through"
+replace = [["    if (last[-1] >= s.query_count) return false;\n", ""]]
+output = "range_echo took a query shift of 1 with the left's 70"
+
+[[rec_echo_recorder.mutant]]
+name = "the last range's queries kept for the next"
+replace = [["g->range.a = g->w, g->query_n = 0;", "g->range.a = g->w;"]]
+output = "range_echo refused a query shift of 2 with the left's 10 11"
+
+[[rec_echo_recorder.mutant]]
+name = "the end of another query taken for the open one's"
+replace = [[" || g->query[g->query_n - 1] != q) return", ") return"]]
+output = "range_end took the end of another query"
+
+[[rec_echo_recorder.mutant]]
+name = "a query begun in the range and ended after it"
+replace = [["    if (g->range.begun && !g->range.bad) g->range_unknown(OP_vkCmdBeginQuery);   // (ended after the range)\n", ""]]
+output = "range_end took a query that is not ended"
+
+[[rec_echo_recorder.mutant]]
+name = "one set for both eyes"
+replace = [["    if (!twin || twin == set) return fallback(cb, direct);", "    if (!twin) return fallback(cb, direct);"]]
+output = "range_end took a range it cannot run again: the left eye's set as the right's"
+
+[[rec_echo_recorder.mutant]]
+name = "a right eye's set that could not be made"
+replace = [["    if (!twin || twin == set) return fallback(cb, direct);", "    if (twin == set) return fallback(cb, direct);"]]
+output = "range_end took a range it cannot run again: no set for the right eye"
+
+[[rec_echo_recorder.mutant]]
+name = "the ranges past the most that are held apart not held"
+replace = [["        if (held_n == kHeld) held[(held_first + held_n - 1) % kHeld].until = until;", "        if (held_n == kHeld) return;"]]
+output = "more ranges than are held apart"
+
+[[rec_echo_recorder.mutant]]
+name = "a query's end not noted"
+replace = [["    if (!try_fast_pod(OP_vkCmdEndQuery, PodEndQuery{cb, pool, q})) return false;\n    note_query(OP_vkCmdEndQuery, cb, pool, q);\n", "    if (!try_fast_pod(OP_vkCmdEndQuery, PodEndQuery{cb, pool, q})) return false;\n"]]
+output = "range_end took a query that was begun before the range"
+
+[[rec_echo_recorder.mutant]]
+name = "a chained write kept for the recorder"
+replace = [["        if (w[i].pNext || !write_kind(w[i].descriptorType)) return fallback(cb, direct);", "        (void)i;"]]
+output = "range_end took a range it cannot run again: a set for each eye"
+
 # ---- recorder_own_idle: RX_VK_RECORDER_OWN and RX_VK_RECORDER_IDLE=wait (test_recorder_own_idle)
 [rec_own_work]
 source = "gpu/vk/vk_work.h"

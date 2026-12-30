@@ -412,7 +412,7 @@ RX_FAKE(vkWaitSemaphores) RX_FAKE(vkGetQueueCheckpointDataNV) RX_FAKE(vkGetDevic
 // (a broken recorder that hangs ends the check in a minute, not at ctest's timeout)
 [[maybe_unused]] static const bool g_watchdog = (std::thread([] {
     std::this_thread::sleep_for(std::chrono::seconds(60));
-    std::printf("FAIL: watchdog: still running after 60 s\n");
+    std::fprintf(stderr, "FAIL: watchdog: still running after 60 s\n");   // (_Exit writes no buffered stdout)
     std::_Exit(1);
 }).detach(), true);
 
@@ -421,7 +421,7 @@ static void poison(T* p, size_t n = 1) {
     std::memset((void*)p, 0xCD, sizeof(T) * n);
 }
 static void compare(const char* what, const std::vector<Call>& ref, const std::vector<Call>& got) {
-    INFO(what);
+    INFO(std::string(what));   // (doctest shows a const char* as its address)
     size_t i = 0;
     while (i < ref.size() && i < got.size() && ref[i] == got[i]) i++;
     CHECK_MESSAGE(i == std::max(ref.size(), got.size()), "call ", i, " of ", ref.size(), "/", got.size(), ": expected ",

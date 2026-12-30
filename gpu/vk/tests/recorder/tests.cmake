@@ -3,6 +3,7 @@ set(rec_args DEFINES VK_NO_PROTOTYPES RX_REC_TEST_HOOKS INCLUDES "${REPO}/gpu/vk
              WARN FLAGS -Wno-unused-function -Wno-missing-field-initializers)
 ls_test(recorder_sync OPTIMIZE SOURCES recorder_sync.cpp CUTS rec_loader rec_sync_work rec_sync_recorder rec_sync_xfb_capture ${rec_args} TIMEOUT 300)
 ls_test(recorder_fast SOURCES recorder_fast.cpp CUTS rec_loader rec_fast_work rec_fast_recorder ${rec_args} TIMEOUT 120)
+ls_test(recorder_echo SOURCES recorder_echo.cpp CUTS rec_loader rec_echo_tables rec_echo_work rec_echo_recorder ${rec_args} TIMEOUT 120)
 ls_test(recorder_own_idle SOURCES recorder_own_idle.cpp CUTS rec_loader rec_own_work rec_own_recorder ${rec_args} TIMEOUT 120)
 ls_test(recorder_parts SOURCES recorder_parts.cpp ${rec_args} TIMEOUT 300
         CUTS rec_loader rec_parts_work rec_parts_recorder rec_parts_queue_mutex rec_parts_slot_begin rec_parts_recording_state rec_parts_recording_reuse)
