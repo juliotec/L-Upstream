@@ -150,4 +150,29 @@ TEST_CASE("the learned cap's rules") {
         CHECK((!P(e, 0x50000040, 0x50000040 + 2 * MB, cap, keep)));
         CHECK((e.followed(0x50000040, 0x50001000)));
     }
+    {   // continuous PCIe D2H scaling: 256 KB at <= 3.0 GB/s -> 1024 KB at >= 8.0 GB/s (or unknown/<=0); probation stays 8
+        CHECK((auto_max_bytes(0.0) == 1024 * KB));
+        CHECK((auto_max_bytes(-2.0) == 1024 * KB));
+        CHECK((auto_max_bytes(0.0 / 0.0) == 1024 * KB));
+        CHECK((auto_max_bytes(2.0) == 256 * KB));
+        CHECK((auto_max_bytes(3.0) == 256 * KB));
+        CHECK((auto_max_bytes(5.5) == 640 * KB));
+        CHECK((auto_max_bytes(8.0) == 1024 * KB));
+        CHECK((auto_max_bytes(16.0) == 1024 * KB));
+        // Monotonic sweep across narrow -> desktop PCIe links
+        uint64_t prev_cap = 0;
+        for (double g : {2.0, 3.0, 3.2, 4.0, 5.5, 7.0, 8.0, 16.0}) {
+            const uint64_t c = auto_max_bytes(g);
+            CHECK((c >= prev_cap && c >= 256 * KB && c <= 1024 * KB));
+            prev_cap = c;
+        }
+        // Default probation stays at 8 submissions so a binding read on submission 5..8 is still written back whole
+        Table t;
+        CHECK((t.probation == 8));
+        const uint64_t lo = 0x117a000000, hi = lo + 512 * KB;
+        const uint64_t cap_32 = auto_max_bytes(3.2);
+        CHECK((cap_32 < 512 * KB));
+        for (int i = 0; i < 5; i++) CHECK((!P(t, lo, hi, cap_32, keep)));
+        CHECK((!t.read(lo, hi)));   // (read after submission 5: still in probation, nothing stale)
+    }
 }

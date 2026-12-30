@@ -296,10 +296,11 @@ void pcie_link_probe(bool pci_bus_info) {
         n.why = "the driver has no VK_EXT_pci_bus_info";
     }
     char measured[160], os[512];
-    if (m.up > 0 || m.down > 0)
+    if (m.up > 0 || m.down > 0) {
+        pcie_link::set_measured_gbps(m.up, m.down);
         snprintf(measured, sizeof measured, "measured %.1f GB/s host to device, %.1f device to host (%u MB, best of %u rounds, %.0f ms)",
                  m.up, m.down, (unsigned)(kProbeBytes >> 20), kRounds, ms);
-    else
+    } else
         snprintf(measured, sizeof measured, "not measured (%s)", m.why);
     pcie_link::os_text(os, sizeof os, n);
     logf("vk: pcie link: %s; %s", measured, os);

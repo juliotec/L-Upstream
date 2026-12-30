@@ -590,7 +590,7 @@ scene's parts, the two memory budgets, the debug pictures and the log) are liste
 | `RX_VK_TEST_RAM_MB=<MiB>` | Treat the PC as having at most this much RAM where the renderer chooses by it (programs before the title, the shader modules kept, the pipeline cache's file read, the texture budget and the small-VRAM texture rules, the Auto preset), to play a smaller PC's choices; its memory stays the PC's |
 | `RX_VK_TEST_ALLOWED_MB=<MiB>` | Cap the VRAM allowance the renderer sees, to exercise eviction |
 | `RX_VK_LOW_SPEC=1` | A first run (no settings file yet) starts on Minimum (4GB) with frame generation and the upscaling filter off, keeps no staging blocks and uses no capture copy helpers |
-| `RX_VK_WB_MAX_KB=<KB>` | Size from which a GPU-written binding is written back only where the CPU reads or writes it (1024; `0`: every written binding written back whole) |
+| `RX_VK_WB_MAX_KB=<KB>` | Size from which a GPU-written binding is written back only where the CPU reads or writes it (auto: 256..1024 by measured PCIe D2H GB/s; 1024 when unknown or `>= 8 GB/s`; `0`: every written binding written back whole) |
 | `RX_VK_WB_PROBATION=<n>` | Submissions that write such a binding back whole before it may be left out (8) |
 | `RX_VK_ASTC_BC7=1` | Re-encode big ASTC textures as BC7 instead of BC3: the same memory, better gradients and alpha. the ASTC as RGBA8 row wins over it |
 | `RX_VK_ASTC_CHUNK_MPX=<n>`, `RX_VK_ASTC_CPU=1` | Decoded megatexels per GPU ASTC upload submission before flushing (16; `0`: one submission), or decode ASTC on the CPU to RGBA8 instead |

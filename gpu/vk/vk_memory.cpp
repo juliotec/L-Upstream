@@ -52,6 +52,7 @@
 #include "mirror_trim.h"
 #include "pools_ever.h"   // (the parts of a new pool a mirror may hold an old copy of: memory_sync)
 #include "span_segments.h"   // (longshot: SegMem's cuts, below with the admission)
+#include "pcie_link.h"
 #include "wb_learn.h"
 #include "wb_cpu_words_fast.h"
 #include "mem_check.h"   // (RX_VK_MEM_CHECK: the memory sync's rules, counted)
@@ -7349,18 +7350,19 @@ void mirror_sync(Pool& p) {
 // ---- (longshot) Large written bindings the CPU does not read: no write-back (RX_VK_WB_MAX_KB, wb_learn.h) ----
 // The table is fed from the bindings (wb_leave_out, the replay's threads, pools_mu held), the CPU's reads (memory_note_cpu_read,
 // invalidate on the game's threads) and the CPU's writes that a mirror sync copies (mirror_sync); its own mutex, taken last.
-// RX_VK_WB_MAX_KB=<KB>: the size from which a binding may be left out (1024 when unset;
-// 0: every written binding written back); RX_VK_WB_PROBATION=<submissions>: how many submissions write it whole before it is (8)
+// RX_VK_WB_MAX_KB=<KB>: the size from which a binding may be left out (auto: 256..1024 KB by measured PCIe D2H GB/s;
+// 0: every written binding written back); RX_VK_WB_PROBATION=<submissions>: submissions written whole first (8)
 std::mutex wb_learn_mu;
 wb_learn::Table wb_table;
 int64_t st_wb_left, st_wb_left_bytes, st_wb_stale;
 uint64_t wb_cap() {
     static const uint64_t v = [] {
-        // (hookshot) Default to 1024 KB cap to prevent ~68 MB/frame of unread culling write-backs over PCIe
+        // (hookshot) Default 256..1024 KB cap (scaled by measured PCIe D2H GB/s; 1024 KB unknown/>= 8 GB/s) to prevent unread write-backs over PCIe
         // (the writeback_max_kb setting, RX_VK_WB_MAX_KB: 0 Auto, else n + 1, the switch's text through wb_learn::max_bytes;
-        // writeback_probation, RX_VK_WB_PROBATION: 0 Auto, the table's)
+        // writeback_probation, RX_VK_WB_PROBATION: 0 Auto, the table's 8)
+        const double pcie_down = lsvk::pcie_link::measured_gbps().down;
         const SettingText max_kb = setting_number(settings_start().writeback_max_kb, 1);
-        const uint64_t b = max_kb.c_str() ? wb_learn::max_bytes(max_kb.c_str()) : (1024ull << 10);
+        const uint64_t b = max_kb.c_str() ? wb_learn::max_bytes(max_kb.c_str()) : wb_learn::auto_max_bytes(pcie_down);
         if (settings_start().writeback_probation > 0) wb_table.probation = (uint32_t)settings_start().writeback_probation;
         if (b) logf("vk: written bindings over %llu KB are written back only where the CPU reads or writes them, after %u submissions "
                     "whole (RX_VK_WB_MAX_KB)", (unsigned long long)(b >> 10), wb_table.probation);
@@ -8299,7 +8301,7 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written, bool may_co
     if (p->synced_epoch != mirror_epoch) mirror_sync(*p);
     if (written) {
         p->gpu_written = true;   // (its mirror kept: mirrors_give_back)
-        // (longshot) a binding over RX_VK_WB_MAX_KB (1024 when unset; 0 turns it off) that the CPU has not read through its
+        // (longshot) a binding over RX_VK_WB_MAX_KB (auto: 256..1024 KB by measured PCIe D2H GB/s; 0 turns it off) that the CPU has not read through its
         // probation queues no write-back: the game writes tens of MB of culling lists and per-frame buffers through the GPU that
         // the CPU never reads, and copying them back is most of a submit's memory sync (in Hyrule Field 68 -> 18 MB written
         // back a frame). Learned, not a plain size cap: the CPU does read

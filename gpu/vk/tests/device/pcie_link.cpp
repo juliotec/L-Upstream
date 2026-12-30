@@ -128,4 +128,18 @@ TEST_CASE("the link's rules and its line") {
         os_text(line, sizeof line, n);
         CHECK(!strcmp(line, "the OS's link not read (sysfs gives no link speed)"));
     }
+    {   // measured_gbps getter/setter: defaults to 0, clamps negative/NaN/+inf to 0
+        CHECK(measured_gbps().up == 0.0);
+        CHECK(measured_gbps().down == 0.0);
+        set_measured_gbps(3.1, 3.2);
+        CHECK(measured_gbps().up == 3.1);
+        CHECK(measured_gbps().down == 3.2);
+        set_measured_gbps(-1.0, 0.0 / 0.0);
+        CHECK(measured_gbps().up == 0.0);
+        CHECK(measured_gbps().down == 0.0);
+        set_measured_gbps(1.0 / 0.0, 2.5);
+        CHECK(measured_gbps().up == 0.0);
+        CHECK(measured_gbps().down == 2.5);
+        set_measured_gbps(0.0, 0.0);
+    }
 }

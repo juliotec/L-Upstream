@@ -4,12 +4,15 @@
 // ports had none on the PCs checked, so the link's ceiling and a narrower one further up are not known there). One
 // "vk: pcie link:" line says all of it, for a player's report: the mirrors (vk_memory.cpp mirror_sync) bring the pages the
 // CPU wrote to VRAM every submission, and the write-backs bring the GPU's back, and on a card behind a narrow link (a
-// laptop's x8, a x4 slot, an eGPU) that traffic costs a lot more than on a x16 one. Nothing changes with the link: the
-// line only says what it is. RX_VK_PCIE_PROBE=0 leaves the probe out (a driver that mishandles it). The idea of a measured
+// laptop's x8, a x4 slot, an eGPU) that traffic costs a lot more than on a x16 one. The measured D2H GB/s is published via
+// pcie_link::measured_gbps() so wb_learn scales its default cap/probation on narrow (< 8 GB/s) links. RX_VK_PCIE_PROBE=0 leaves
+// the probe out (a driver that mishandles it). The idea of a measured
 // probe is HeyListen's (Sacrappy, GPL-3) and ProjectReLink's; no code was taken, it is Longshot's own. Plain code with no
 // Vulkan calls: gpu/vk/tests/device/pcie_link.cpp runs it.
 #pragma once
 
+#include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -22,6 +25,24 @@ namespace lsvk {
 void pcie_link_probe(bool pci_bus_info);
 
 namespace pcie_link {
+
+/// Measured H2D/D2H bandwidth in GB/s published by pcie_link_probe() (0: unmeasured / integrated GPU).
+struct MeasuredGbps {
+    double up = 0;
+    double down = 0;
+};
+namespace detail {
+inline std::atomic<double>& up_gbps() { static std::atomic<double> v{0.0}; return v; }
+inline std::atomic<double>& down_gbps() { static std::atomic<double> v{0.0}; return v; }
+} // namespace detail
+inline void set_measured_gbps(double up, double down) {
+    detail::up_gbps().store(std::isfinite(up) && up > 0 ? up : 0.0, std::memory_order_relaxed);
+    detail::down_gbps().store(std::isfinite(down) && down > 0 ? down : 0.0, std::memory_order_relaxed);
+}
+inline MeasuredGbps measured_gbps() {
+    return {detail::up_gbps().load(std::memory_order_relaxed),
+            detail::down_gbps().load(std::memory_order_relaxed)};
+}
 
 /// A link's speed in GT/s from Linux's current_link_speed or max_link_speed ("16.0 GT/s PCIe", "8 GT/s", "2.5 GT/s PCIe");
 /// 0 for anything else ("Unknown", empty)

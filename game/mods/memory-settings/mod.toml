@@ -342,7 +342,7 @@ max = 1048577
 step = 1
 default = 0
 label = "Write-back whole limit"
-help = "The size in KB from which a GPU-written binding is written back only where the CPU reads or writes it. 0 Auto: 1024; else the value minus one (1: off). Applies after a restart."
+help = "The size in KB from which a GPU-written binding is written back only where the CPU reads or writes it. 0 Auto: 256..1024 by measured PCIe D2H GB/s (1024 when unknown or >= 8 GB/s); else the value minus one (1: off). Applies after a restart."
 store = "options"
 restart = true
 presetExempt = true

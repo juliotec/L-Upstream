@@ -27,12 +27,32 @@
 namespace wb_learn {
 
 // The cap from a set RX_VK_WB_MAX_KB=<KB>: empty or 0, none (every written binding written back). With the switch unset,
-// vk_memory.cpp uses 1024 KB.
+// vk_memory.cpp uses auto_max_bytes(pcie_down) (256 KB at <= 3.0 GB/s -> 1024 KB at >= 8.0 GB/s or unknown).
 inline uint64_t max_bytes(const char* env) {
     if (!env || !*env) return 0;
     unsigned long long kb = 0;
     for (const char* c = env; *c >= '0' && *c <= '9'; c++) kb = kb * 10 + (unsigned long long)(*c - '0');
     return (uint64_t)kb << 10;
+}
+
+constexpr uint64_t kDefaultMaxBytes = 1024ull << 10;
+constexpr uint64_t kMinNarrowMaxBytes = 256ull << 10;
+constexpr double kNarrowLoGbps = 3.0;
+constexpr double kNarrowHiGbps = 8.0;
+
+/// Normalises measured PCIe D2H bandwidth into [0.0, 1.0] across [3.0, 8.0] GB/s (1.0 when unknown/<= 0 or >= 8.0 GB/s).
+inline double narrow_t(double d2h_gbps) {
+    if (!(d2h_gbps > 0.0) || d2h_gbps >= kNarrowHiGbps) return 1.0;
+    if (d2h_gbps <= kNarrowLoGbps) return 0.0;
+    return (d2h_gbps - kNarrowLoGbps) / (kNarrowHiGbps - kNarrowLoGbps);
+}
+
+/// Default write-back cap scaled continuously by measured PCIe D2H bandwidth:
+/// 256 KB at <= 3.0 GB/s ramping linearly to 1024 KB at >= 8.0 GB/s; 1024 KB when unknown (<= 0).
+inline uint64_t auto_max_bytes(double d2h_gbps) {
+    constexpr uint64_t kLoKB = kMinNarrowMaxBytes >> 10, kHiKB = kDefaultMaxBytes >> 10;
+    const uint64_t kb = kLoKB + (uint64_t)(narrow_t(d2h_gbps) * (double)(kHiKB - kLoKB) + 0.5);
+    return std::clamp<uint64_t>(kb, kLoKB, kHiKB) << 10;
 }
 
 class Table {
