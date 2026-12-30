@@ -1963,6 +1963,50 @@ if (has("rules.grappleReach.add")) {
 }
 
 #[test]
+fn grapple_material_only_expands_the_selected_bounces() {
+    let s = a_mod(
+        "grapple-material",
+        r#"import { grappleBounces } from "longshot/rules";
+import log from "longshot/log";
+for (const material of ["", "   ", "anything"]) {
+  try { grappleBounces.add({ longshot: true, material }); }
+  catch (e) { log.info(e.name); }
+}
+grappleBounces.add({ longshot: true, material: "wood" });
+grappleBounces.add({ hookshot: true, longshot: true, material: "FaBrIc" });"#,
+        r#"export default {
+  "only matched bounces": async (game, assert) => {
+    game.allowGrappleBounces(["wood", "stone", "fabric"]).enterMap("test-field");
+    await game.frames(2);
+    assert.equal(game.logs.filter(l => l.text === "ArgumentError").length, 3);
+    const shot = (o) => game.grappleContact("longshot", o);
+    assert.ok(shot({ material: "wood" }));
+    assert.equal(shot({ material: "stone" }), false);
+    assert.equal(shot(), false);
+    assert.ok(shot({ material: "stone", result: "latch" }));
+    assert.equal(shot({ material: "wood", link: false }), false);
+    for (const result of ["miss", "outOfRange", "cancel", "blocked", "interaction"]) {
+      assert.equal(shot({ material: "wood", result }), false);
+    }
+    assert.ok(shot({ material: "fabric" }));
+    assert.ok(game.grappleContact("hookshot", { material: "fabric" }));
+    assert.equal(game.grappleContact("hookshot", { material: "wood" }), false);
+    game.revoke("state.write").grant("state.write");
+    await game.frames(2);
+    assert.equal(shot({ material: "wood" }), false);
+    assert.equal(game.grappleContact("hookshot", { material: "fabric" }), false);
+  },
+};"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#""entry":"#, r#""multiplayer":"all", "entry":"#)
+        .replace(r#"["state.read", "ui.hud"]"#, r#"["state.read", "state.write"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(r.counts(), (1, 0, 0), "{r:#?}");
+}
+
+#[test]
 fn grapple_runner_loses_its_rules_when_the_tested_mod_restarts() {
     check_grapple_runner("script", true);
 }
@@ -2083,12 +2127,13 @@ fn grapple_selection_of_a_running_companion_survives_a_fresh_game() {
     s.write(
         "hook/main.js",
         r#"import { grappleBounces } from "longshot/rules";
-grappleBounces.add({ hookshot: true });"#,
+grappleBounces.add({ hookshot: true });
+grappleBounces.add({ longshot: true, material: "wood" });"#,
     );
     s.write(
         "root/test/fresh.test.js",
         r#"export default {
-  "only the companion selected Hookshot": async (game, assert) => {
+  "a companion keeps the unrestricted and filtered selections": async (game, assert) => {
     game.allowGrappleBounces().enterMap("test-field");
     const feature = "rules.grappleBounces.add";
     const hook = game.addMod("../hook");
@@ -2096,6 +2141,7 @@ grappleBounces.add({ hookshot: true });"#,
     assert.ok(hook.started && !hook.stopped);
     assert.ok(game.grappleContact("hookshot"));
     assert.equal(game.grappleContact("longshot"), false);
+    assert.ok(game.grappleContact("longshot", { material: "wood" }));
     game.fresh().allowGrappleBounces().enterMap("test-field");
     assert.equal(game.grappleContact("hookshot"), false, "the world starts empty");
     await game.frames(2);
@@ -2104,6 +2150,12 @@ grappleBounces.add({ hookshot: true });"#,
     assert.ok(hook.started && !hook.stopped, "the companion is still running");
     assert.ok(game.grappleContact("hookshot"), "fresh lost the running companion's Hookshot");
     assert.equal(game.grappleContact("longshot"), false);
+    assert.ok(game.grappleContact("longshot", { material: "wood" }));
+    game.removeFeature("rules.grappleBounces.add.material");
+    assert.equal(game.hasFeature("rules.grappleBounces.add.material"), false);
+    assert.ok(game.grappleContact("hookshot", { material: "wood" }));
+    assert.equal(game.grappleContact("longshot", { material: "wood" }), false);
+    assert.ok(game.grappleContact("longshot", { material: "wood", result: "latch" }));
     game.fresh().enterMap("test-field");
     await game.frames(2);
     assert.equal(game.hasFeature(feature), false);
@@ -2111,6 +2163,8 @@ grappleBounces.add({ hookshot: true });"#,
     game.allowGrappleBounces();
     await game.frames(2);
     assert.ok(game.grappleContact("hookshot"));
+    assert.ok(game.grappleContact("longshot", { material: "wood" }), "late enable dropped the filter");
+    assert.equal(game.grappleContact("longshot", { material: "stone" }), false);
     hook.stop();
     await game.frames(2);
     assert.equal(game.grappleContact("hookshot"), false);

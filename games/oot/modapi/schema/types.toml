@@ -245,6 +245,7 @@ doc = "Select at least one of Link's tools. An omitted or false field leaves tha
 fields = [
   { name = "hookshot", type = "bool", doc = "Let the Hookshot latch when an impact would bounce." },
   { name = "longshot", type = "bool", doc = "Let the Longshot latch when an impact would bounce." },
+  { name = "material", type = "string", doc = "Primary collision material name, matched exactly ignoring ASCII case. Omit for all surfaces. An unknown contact cannot match a filtered rule." },
 ]
 
 [[record]]

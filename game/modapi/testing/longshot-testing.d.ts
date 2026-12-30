@@ -1143,14 +1143,16 @@ declare module "longshot/testing" {
     }): this;
     /** What the game cannot do yet, done as a later game would: game.textShown's filters (showText). */
     allowTextShown(): this;
-    /** Enable rules.grappleBounces in this fake game before starting a mod. */
-    allowGrappleBounces(): this;
+    /** Enable rules.grappleBounces before starting a mod. Optional distinct primary names replace the default wood, stone and metal for this world. */
+    allowGrappleBounces(materials?: string[]): this;
     /** Enable rules.grappleReach in this fake game before starting a mod. */
     allowGrappleReach(): this;
     /** The tool's effective range percentage after the last rules step, 100 by default. */
     grappleReach(tool: "hookshot" | "longshot"): number;
     /** Whether the simulated shot latches. The default is a real bounce by Link. */
     grappleContact(tool: "hookshot" | "longshot", contact?: {
+      /** The contacted collision material, for example "wood" or "stone". Omit for an unknown surface. */
+      material?: string;
       result?: "bounce" | "latch" | "miss" | "outOfRange" | "cancel" | "blocked" | "interaction";
       link?: boolean;
     }): boolean;

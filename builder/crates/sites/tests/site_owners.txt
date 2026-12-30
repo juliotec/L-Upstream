@@ -403,6 +403,9 @@ rewards.dungeonMap	game/oot
 rewards.dungeonCompass	game/oot
 rewards.dungeonBossKey	game/oot
 rules.grappleBounce	game/oot
+rules.grappleAimStart	game/oot
+rules.grappleAimResult	game/oot
+rules.grappleMaterialSight	game/oot
 rules.grappleReach	game/oot
 rules.grappleLaunch	game/oot
 rules.grappleHold	game/oot

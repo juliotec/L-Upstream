@@ -4161,6 +4161,42 @@ signature_offset = 0x468
 signature = "aa0003e0/ffc003ff 94000000/fc000000 7940d328"
 builds.e0f3ccfa = { fn = "f_83063a80", offset = 0x470 }
 
+[[site]]
+name = "rules.grappleAimStart"
+engine = "hos_site_rules_grapple_aim_start"
+doc = "Current player component before the held contact is read."
+at = "before"
+shape = "event"
+thread = "worker"
+args = []
+signature_offset = 2356
+signature = "2d48b301 2d4???0b bd4???0d"
+builds.e0f3ccfa = { fn = "f_82e58600", offset = 2356 }
+
+[[site]]
+name = "rules.grappleAimResult"
+engine = "hos_site_rules_grapple_aim_result"
+doc = "Whether the same held query hit its first surface."
+at = "before"
+shape = "event"
+thread = "worker"
+args = []
+signature_offset = 2616
+signature = "36?????8 bd405300 f94???08"
+builds.e0f3ccfa = { fn = "f_82e58600", offset = 2616 }
+
+[[site]]
+name = "rules.grappleMaterialSight"
+engine = "hos_site_rules_grapple_material_sight"
+doc = "Active sight material after target resolution. This test consumes a disposable copy of the primary tag."
+at = "before"
+shape = "event"
+thread = "worker"
+args = []
+signature_offset = 0x1f64
+signature = "d2c22008 ea08013f 54000001/ff00001f"
+builds.e0f3ccfa = { fn = "f_82e58600", offset = 0x1f68 }
+
 # Scale the native distance once, before the held sight query and destination calculation.
 [[site]]
 name = "rules.grappleReach"

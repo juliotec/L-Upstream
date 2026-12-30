@@ -8,11 +8,13 @@ name = "add"
 since = "0.1"
 permission = "state.write"
 contexts = ["mod"]
+features = ["rules.grappleBounces.add.material"]
 doc = """From the next frame, let the selected tools pass the surface check on a bounce. The game still chooses \
-the hit, enforces range and handles other interactions. Each tool stays enabled while any active rule selects it. \
+the hit, enforces range and handles other interactions. A bounce passes if any selection for that tool matches its material. \
+A filtered rule shows the native grab cue while freely aiming at its matching first surface. \
 A mod can hold two rules at once and all mods together can hold 256. Removing a rule or stopping the mod withdraws \
 its selection at the next rules step. Losing state.write clears the mod's grapple rules before permission callbacks \
 run. If permission returns, even in the same frame, call add again to register a new rule."""
-params = [{ name = "rule", type = "GrappleBouncesRule", doc = "Which tools to enable." }]
+params = [{ name = "rule", type = "GrappleBouncesRule", doc = "Which tools to enable and, optionally, the material to add." }]
 returns = { type = "Rule", doc = "Call remove() to withdraw this rule early." }
 throws = ["ArgumentError", "LimitError"]

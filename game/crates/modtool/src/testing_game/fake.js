@@ -1289,11 +1289,11 @@
         call("songbookPreview", { song, activation });
         return self();
       },
-      allowGrappleBounces() { call("allowGrappleBounces"); return self(); },
+      allowGrappleBounces(materials = ["wood", "stone", "metal"]) { call("allowGrappleBounces", { materials }); return self(); },
       allowGrappleReach() { call("allowGrappleReach"); return self(); },
       grappleReach(tool) { return call("grappleReach", { tool }); },
-      grappleContact(tool, { result = "bounce", link = true } = {}) {
-        return call("grappleContact", { tool, result, link });
+      grappleContact(tool, { result = "bounce", link = true, material = null } = {}) {
+        return call("grappleContact", { tool, result, link, material });
       },
       setGamePaused(on) { call("setGamePaused", !!on); return self(); },
       setGameHudShown(on) { call("setGameHudShown", !!on); return self(); },

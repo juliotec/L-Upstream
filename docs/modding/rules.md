@@ -328,7 +328,19 @@ not confirmed by a run yet. In the fake game, `game.bottleFor(content)` is what 
 Use `grappleBounces.add({ hookshot: true, longshot: true })` from `longshot/rules` to let Link's
 grappling tools pass the surface check when an impact would bounce. Select at least one tool.
 The game chooses the contact, checks reach and handles its other interactions. The rule does not
-move Link directly, change aiming, give him either tool or start a pull on a miss.
+move Link directly, give him either tool or start a pull on a miss.
+
+To add just one primary collision material, also require `rules.grappleBounces.add.material`
+and use e.g. `grappleBounces.add({ longshot: true, material: "wood" })`. The name comes from
+the game's physics settings, not the model or the actor. Matching ignores ASCII case and
+requires a unique full name. An empty, unknown or ambiguous name gives
+`ArgumentError`. Omit the field for any surface. Two handles can add two different
+materials. The game keeps its usual latch targets and an unreadable contact never qualifies
+through a filter.
+
+A matching first hit during free aim uses the game's own grab cue. This is a material hint.
+The game still checks the actual hit and other conditions when the shot arrives. A filtered
+owner keeps that cue even if another owner allows all materials on the same tool.
 
 Require `rules.grappleBounces.add` and request `state.write`. A tool stays enabled while any active rule
 selects it. A mod may keep two handles. Calling a handle's `remove()` or stopping the mod withdraws
@@ -350,6 +362,9 @@ Remove the rule and repeat to check the original bounce.
 In a test, call `game.allowGrappleBounces()` before starting the mod. After a frame,
 `game.grappleContact("hookshot")` reports whether a simulated bounce would latch.
 `game.grappleContact("longshot", { result: "miss" })` always returns false.
+The fake game knows `wood`, `stone` and `metal` by default. Supply an array of distinct names
+to `game.allowGrappleBounces(["fabric", "tile"])` to use a different test catalog for that world.
+Pass `{ material: "tile" }` to `game.grappleContact` to simulate a known surface.
 
 ## Grapple reach
 

@@ -1325,6 +1325,7 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `rules.falls.add`,
 `rules.grappleBounces`,
 `rules.grappleBounces.add`,
+`rules.grappleBounces.add.material`,
 `rules.grappleReach`,
 `rules.grappleReach.add`,
 `rules.grappleReach.addExtreme`,

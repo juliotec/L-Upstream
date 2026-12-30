@@ -7322,7 +7322,7 @@ A namespace: `grappleBounces` and its members. Let Link's Hookshot or Longshot l
 grappleBounces.add(rule: GrappleBouncesRule) -> Rule
 ```
 
-From the next frame, let the selected tools pass the surface check on a bounce. The game still chooses the hit, enforces range and handles other interactions. Each tool stays enabled while any active rule selects it. A mod can hold two rules at once and all mods together can hold 256. Removing a rule or stopping the mod withdraws its selection at the next rules step. Losing state.write clears the mod's grapple rules before permission callbacks run. If permission returns, even in the same frame, call add again to register a new rule.
+From the next frame, let the selected tools pass the surface check on a bounce. The game still chooses the hit, enforces range and handles other interactions. A bounce passes if any selection for that tool matches its material. A filtered rule shows the native grab cue while freely aiming at its matching first surface. A mod can hold two rules at once and all mods together can hold 256. Removing a rule or stopping the mod withdraws its selection at the next rules step. Losing state.write clears the mod's grapple rules before permission callbacks run. If permission returns, even in the same frame, call add again to register a new rule.
 
 | | |
 |---|---|
@@ -7330,7 +7330,7 @@ From the next frame, let the selected tools pass the surface check on a bounce. 
 | Context | `mod` |
 | Since | 0.1 |
 | Feature | `rules.grappleBounces.add` |
-| `rule` | [GrappleBouncesRule](#grapplebouncesrule-record): Which tools to enable. |
+| `rule` | [GrappleBouncesRule](#grapplebouncesrule-record): Which tools to enable and, optionally, the material to add. |
 | Returns | [Rule](#rule-handle): Call remove() to withdraw this rule early. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
@@ -11566,6 +11566,7 @@ An options record: every field may be left out. Select at least one of Link's to
 |---|---|---|---|
 | `hookshot` | `bool` | Let the Hookshot latch when an impact would bounce. |  |
 | `longshot` | `bool` | Let the Longshot latch when an impact would bounce. |  |
+| `material` | `string` | Primary collision material name, matched exactly ignoring ASCII case. Omit for all surfaces. An unknown contact cannot match a filtered rule. |  |
 
 ### ScaleRule (record)
 
@@ -12067,6 +12068,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `rules.falls.add` | function |
 | `rules.grappleBounces` | namespace |
 | `rules.grappleBounces.add` | function |
+| `rules.grappleBounces.add.material` | option |
 | `rules.grappleReach` | namespace |
 | `rules.grappleReach.add` | function |
 | `rules.grappleReach.addExtreme` | function |

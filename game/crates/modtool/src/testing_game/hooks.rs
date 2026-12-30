@@ -914,6 +914,13 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         }
         "texts" => Ok(J::Array(g.world.texts.clone())),
         "allowGrappleBounces" | "allowGrappleReach" => {
+            if op == "allowGrappleBounces" {
+                game_code::testing(op, a).ok_or("grapple materials are unavailable")??;
+                // A companion may have survived fresh() before the new catalog became available.
+                if let Some(s) = services {
+                    s.world_reset();
+                }
+            }
             let name = if op == "allowGrappleReach" { "rules.grappleReach.add" } else { "rules.grappleBounces.add" };
             if !g.previews.iter().any(|p| p == name) {
                 g.previews.push(name.into());
@@ -925,7 +932,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         }
         "grappleReach" if !services.is_some_and(|s| s.feature_by_name("rules.grappleReach.add")) => Ok(J::from(100)),
         "grappleContact" => {
-            use game_core::grapple::{Tool, test_bounce};
+            use game_core::grapple::{Tool, test_surface};
             let tool = match a["tool"].as_str() {
                 Some("hookshot") => Tool::Hookshot,
                 Some("longshot") => Tool::Longshot,
@@ -935,7 +942,18 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             Ok(J::Bool(match a["result"].as_str() {
                 Some("latch") => true,
                 Some("bounce") => {
-                    link && services.is_some_and(|s| s.feature_by_name("rules.grappleBounces.add")) && test_bounce(tool)
+                    let material = match &a["material"] {
+                        J::Null => None,
+                        J::String(s) => Some(s.as_str()),
+                        _ => return Err("grappleContact: expected a material name".into()),
+                    };
+                    link && services.is_some_and(|s| {
+                        s.feature_by_name("rules.grappleBounces.add")
+                            && test_surface(
+                                tool,
+                                material.filter(|_| s.feature_by_name("rules.grappleBounces.add.material")),
+                            )
+                    })
                 }
                 Some("miss" | "outOfRange" | "cancel" | "blocked" | "interaction") => false,
                 _ => return Err("grappleContact: unknown result".into()),

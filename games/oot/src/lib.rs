@@ -73,6 +73,17 @@ fn services() -> GameServices {
     }
 }
 
+#[cfg(any(test, feature = "fake"))]
+fn grapple_materials(args: &serde_json::Value) -> Result<(), String> {
+    let names: Vec<_> = args["materials"]
+        .as_array()
+        .ok_or("expected an array of material names")?
+        .iter()
+        .map(|n| n.as_str().ok_or("expected a material name"))
+        .collect::<Result<_, _>>()?;
+    game_core::grapple::materials::test_materials(&names)
+}
+
 /// What a mod's test asks of this game's own in the fake game.
 #[cfg(any(test, feature = "fake"))]
 fn testing(op: &str, args: &serde_json::Value) -> super::Answer {
@@ -90,6 +101,7 @@ fn testing(op: &str, args: &serde_json::Value) -> super::Answer {
             Null
         }
         "naviSaid" => navi::testing::said(),
+        "allowGrappleBounces" => return Some(grapple_materials(args).map(|()| Null)),
         "grappleReach" => {
             use game_core::grapple::{Tool, reach};
             match args["tool"].as_str() {

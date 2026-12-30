@@ -82,7 +82,7 @@ enum Rule {
     Price { price: Price, has_map: bool },
     Scale(ScaleKind, game_core::rules::ScaleRule),
     Bottle(Bottle),
-    Grapple(game_core::grapple::Tools),
+    Grapple(game_core::grapple::Tools, Option<String>),
     Reach(game_core::grapple::reach::Reach),
 }
 
@@ -95,7 +95,7 @@ impl Rule {
             Rule::Price { .. } => Kind::Price,
             Rule::Scale(k, _) => Kind::Scale(*k),
             Rule::Bottle(_) => Kind::Bottle,
-            Rule::Grapple(_) => Kind::Grapple,
+            Rule::Grapple(..) => Kind::Grapple,
             Rule::Reach(_) => Kind::Reach,
         }
     }
@@ -456,11 +456,11 @@ impl Rules {
         reach
     }
 
-    fn grapple_tools(rules: &[Rule]) -> game_core::grapple::Tools {
-        let mut tools = game_core::grapple::Tools::default();
+    fn grapple_tools(rules: &[Rule]) -> game_core::grapple::Selection {
+        let mut tools = game_core::grapple::Selection::default();
         for rule in rules {
-            if let Rule::Grapple(selection) = rule {
-                tools.include(*selection);
+            if let Rule::Grapple(selection, name) = rule {
+                tools.include(*selection, name.as_deref());
             }
         }
         tools
@@ -577,7 +577,7 @@ impl Rules {
                     true
                 }
                 Kind::Grapple => {
-                    game_core::grapple::publish(main, Self::grapple_tools(&rules));
+                    Self::grapple_tools(&rules).publish(main, false);
                     true
                 }
             };
@@ -636,7 +636,7 @@ impl GameService for Rules {
         }
         if removed {
             // Clear only the tools whose last owner withdrew. New rules still wait for the frame's end.
-            game_core::grapple::retain(main, Self::grapple_tools(&self.rules_of(services, Kind::Grapple)));
+            Self::grapple_tools(&self.rules_of(services, Kind::Grapple)).publish(main, true);
             game_core::grapple::reach::retain(main, Self::grapple_reach(&self.rules_of(services, Kind::Reach)));
         }
     }
@@ -1046,15 +1046,51 @@ impl RulesGrappleBouncesApi for Rules {
         }
         let tools = game_core::grapple::Tools::selected(rule.hookshot.unwrap_or(false), rule.longshot.unwrap_or(false))
             .ok_or_else(|| arg("select at least one grapple tool (hookshot or longshot)"))?;
+        let material = rule.material.as_deref();
+        if let Some(name) = material {
+            if !services.feature_by_name("rules.grappleBounces.add.material") {
+                return Err(ApiError::not_available("rules.grappleBounces.add.material"));
+            }
+            if name.trim().is_empty() {
+                return Err(ApiError::argument("expected a collision material name"));
+            }
+            if !game_core::grapple::materials::resolve(cx.main()?, name, materials).map_err(ApiError::host)? {
+                return Err(ApiError::argument("expected a unique primary collision material name"));
+            }
+        }
+        let material = material.map(str::to_ascii_lowercase);
         self.rule_add(
             services,
             cx,
-            Rule::Grapple(tools),
+            Rule::Grapple(tools, material),
             Some((2, "a mod may have two grapple rules at once (remove one first)")),
             (GRAPPLES_MAX, "no room for another grapple rule now"),
             None,
         )
     }
+}
+
+fn materials() -> Result<(Vec<Option<String>>, usize), String> {
+    if host_sys::FAKE {
+        return Err("no simulated material catalog".into());
+    }
+    use content::byml::Document;
+
+    let pack = host_sys::romfs::read_zs("Pack/Bootup.Nin_Ounce_NVN2.pack.zs", 64 << 20)
+        .ok_or("physics settings unavailable")?;
+    let file = content::pack::member_bytes(&pack, "Phive/Config/PhiveConfig.byml").ok_or("physics settings missing")?;
+    let doc = Document::read(file).map_err(|e| format!("physics settings: {e}"))?;
+    let root = doc.root.ok_or("empty physics settings")?;
+    let list = |name| root.get(name).and_then(content::byml::Node::as_array).map(Vec::as_slice);
+    let materials = list("MaterialCollection").ok_or("missing material table")?;
+    let submaterials = list("SubMaterialCollection").ok_or("missing submaterial table")?;
+    let names = materials
+        .iter()
+        .map(|row| {
+            row.text().or_else(|| row.get("ComponentName").and_then(content::byml::Node::text)).map(str::to_owned)
+        })
+        .collect();
+    Ok((names, submaterials.len()))
 }
 
 impl RulesBottlesApi for Rules {

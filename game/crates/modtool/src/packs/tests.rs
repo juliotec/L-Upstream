@@ -292,6 +292,7 @@ fn version_record_has_what_the_supported_build_gives() {
         "items.setClearOnReselect",
         "rules.grappleBounces",
         "rules.grappleBounces.add",
+        "rules.grappleBounces.add.material",
         "rules.grappleReach",
         "rules.grappleReach.add",
         "rules.grappleReach.addExtreme",

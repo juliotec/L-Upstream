@@ -3,6 +3,9 @@
 
 pub mod reach;
 
+pub mod materials;
+pub(crate) mod sight;
+
 use core::sync::atomic::{AtomicU8, Ordering};
 
 use game_sites::{MainThread, SiteCx, SiteId, chain};
@@ -23,6 +26,17 @@ pub fn placed() -> bool {
         && game_sites::placed("player.update")
         && crate::locations::Location::actors_vtable.addr() != 0
         && (cfg!(feature = "fake") || SiteId::by_name(SITE).is_some_and(chain::owner_is_engine))
+}
+
+/// The optional material rule needs both the impact and the live sight.
+#[must_use]
+pub fn material_placed() -> bool {
+    placed()
+        && crate::locations::Location::player_attention.addr() != 0
+        && ["rules.grappleAimStart", "rules.grappleAimResult", "rules.grappleMaterialSight"].into_iter().all(|site| {
+            game_sites::placed(site)
+                && (cfg!(feature = "fake") || SiteId::by_name(site).is_some_and(chain::owner_is_engine))
+        })
 }
 
 /// Link's grappling tools. The discriminants are bits in the published rule.
@@ -56,6 +70,16 @@ impl Tools {
         self.0 |= other.0;
     }
 
+    fn filtered(self, tool: Tool) -> bool {
+        self.0 & ((tool as u8) << 2) != 0
+    }
+
+    fn accepts(self, tool: Tool, pair: impl FnOnce() -> Option<u64>) -> bool {
+        self.allows(tool)
+            || self.filtered(tool)
+                && pair().and_then(materials::row).is_some_and(|r| r.allows(tool) || r.filtered(tool))
+    }
+
     fn allows(self, tool: Tool) -> bool {
         self.0 & tool as u8 != 0
     }
@@ -76,14 +100,37 @@ fn with_selection<R>(f: impl FnOnce(&AtomicU8) -> R) -> R {
     }
 }
 
-/// Publish both selections together at the frame's rules step.
-pub fn publish(_main: &MainThread, tools: Tools) {
-    with_selection(|active| active.store(tools.0, Ordering::Release));
+/// Unrestricted tools and independent selections by primary material.
+#[derive(Default)]
+pub struct Selection {
+    tools: Tools,
+    filters: std::collections::BTreeMap<String, Tools>,
 }
 
-/// Take back permissions before the loader delivers callbacks. Never activate a pending rule early.
-pub fn retain(_main: &MainThread, tools: Tools) {
-    with_selection(|active| active.fetch_and(tools.0, Ordering::AcqRel));
+impl Selection {
+    /// Combine one registered owner's choice at the normal rules step.
+    pub fn include(&mut self, tools: Tools, name: Option<&str>) {
+        if let Some(name) = name {
+            self.filters.entry(name.to_owned()).or_default().include(tools);
+            self.tools.0 |= tools.0 << 2;
+        } else {
+            self.tools.include(tools);
+        }
+    }
+
+    /// Withdrawals may narrow the active table, never enable pending requests.
+    pub fn publish(&self, _main: &MainThread, withdrawing: bool) {
+        with_selection(|active| {
+            if (self.tools.0 | active.load(Ordering::Acquire)) >> 2 != 0 {
+                materials::update(self, withdrawing);
+            }
+            if withdrawing {
+                active.fetch_and(self.tools.0, Ordering::AcqRel);
+            } else {
+                active.store(self.tools.0, Ordering::Release);
+            }
+        });
+    }
 }
 
 /// A new fake world starts without any of the previous world's rules.
@@ -91,13 +138,21 @@ pub fn retain(_main: &MainThread, tools: Tools) {
 pub fn fake_reset() {
     reach::reset();
     with_selection(|active| active.store(0, Ordering::Release));
+    materials::reset();
 }
 
 /// A simulated bounce by Link. Other outcomes stay with the fake game.
 #[cfg(feature = "fake")]
 #[must_use]
 pub fn test_bounce(tool: Tool) -> bool {
-    with_selection(|active| Tools(active.load(Ordering::Acquire)).allows(tool))
+    test_surface(tool, None)
+}
+
+/// Resolve a simulated bounce on a named surface, or on an unknown surface when omitted.
+#[cfg(feature = "fake")]
+#[must_use]
+pub fn test_surface(tool: Tool, material: Option<&str>) -> bool {
+    with_selection(|active| Tools(active.load(Ordering::Acquire)).accepts(tool, || materials::test_pair(material?)))
 }
 
 // The current tool must be resolving its own impact. A stale actor address alone
@@ -177,7 +232,7 @@ fn apply(g: &mut GuestCtx<'_>, selected: Tools, trace: bool, read: impl FnOnce(&
         return;
     }
     let Some(tool) = read(g) else { return };
-    let change = result == 0 && selected.allows(tool);
+    let change = result == 0 && selected.accepts(tool, || hit::SURFACE_MATERIAL.copy(g.x(hit::IMPACT)));
     if change {
         g.set_w(hit::HOOKABLE, 1);
     }
@@ -202,6 +257,120 @@ mod tests {
     use super::*;
     use crate::actors::testing::{MISC, actor as address, components, put_actor, world};
     use host_sys::fake;
+
+    fn publish(main: &MainThread, tools: Tools) {
+        let mut s = Selection::default();
+        s.include(tools, None);
+        s.publish(main, false);
+    }
+
+    pub(super) fn see_player() {
+        let movement = address(3);
+        fake::write_u64(components(1) + player::COMPONENTS_MOVEMENT.offset(), movement);
+        fake::write_u64(movement + player::MOVEMENT_ACTOR.offset(), LINK);
+        fake::advance(1);
+        crate::player::seen(LINK);
+        assert_eq!(crate::player::now_actor_copied(), Some(LINK));
+    }
+
+    pub(super) fn filtered() -> Selection {
+        materials::fixture();
+        selections()
+    }
+
+    fn selections() -> Selection {
+        let mut selection = Selection::default();
+        selection.include(Tools::selected(true, true).unwrap(), Some("fabric"));
+        selection.include(Tools::selected(true, false).unwrap(), Some("tile"));
+        selection
+    }
+
+    #[test]
+    fn grapple_keeps_a_match_when_the_tool_becomes_unrestricted_mid_impact() {
+        let main = MainThread::for_tests();
+        let mut raw = shot();
+        let mut g = GuestCtx::new(&mut raw);
+        fake::write_u64(hit::SURFACE_MATERIAL.addr(LOCAL).unwrap(), 0);
+        let hook = Tools::selected(true, false).unwrap();
+        let mut all = Selection::default();
+        all.include(hook, None);
+
+        filtered().publish(&main, false);
+        let active = || with_selection(|a| Tools(a.load(Ordering::Acquire)));
+        assert!(active().accepts(Tool::Hookshot, || Some(0)));
+        // A worker has read the tool mask. Publish while it checks the owner,
+        // before it reads the material. Both rules accept this surface.
+        apply(&mut g, active(), false, |_| {
+            all.publish(&main, false);
+            Some(Tool::Hookshot)
+        });
+        assert_eq!(g.x(hit::HOOKABLE), 1);
+        assert!(active().allows(Tool::Hookshot));
+        assert!(!materials::matches(Tool::Hookshot, 0), "no filtered sight for an unrestricted rule");
+
+        // A withdrawal must not turn a pending unrestricted rule into a match.
+        selections().publish(&main, false);
+        let before = active();
+        all.publish(&main, true);
+        assert!(!before.accepts(Tool::Hookshot, || Some(0)));
+        assert!(!active().allows(Tool::Hookshot));
+        publish(&main, Tools::default());
+    }
+
+    #[test]
+    fn grapple_filters_keep_each_owners_tools_and_do_not_activate_pending_requests() {
+        let main = MainThread::for_tests();
+        let hook = Tools::selected(true, false).unwrap();
+        let mut both = filtered();
+        both.include(hook, None);
+        both.publish(&main, false);
+        assert!(both.tools.accepts(Tool::Hookshot, || panic!("unrestricted")));
+        assert!(materials::matches(Tool::Hookshot, 1));
+        assert!(!materials::matches(Tool::Longshot, 1));
+        // Preserve the published catalog, just as a rule added by another owner would.
+        let mut pending = selections();
+        pending.include(hook, Some("glass"));
+        pending.publish(&main, true);
+        let remaining = with_selection(|a| Tools(a.load(Ordering::Acquire)));
+        assert!(remaining.accepts(Tool::Hookshot, || Some(0)));
+        assert!(!remaining.accepts(Tool::Hookshot, || Some(2)));
+        assert!(!remaining.accepts(Tool::Longshot, || None));
+        pending.publish(&main, false);
+        assert!(materials::matches(Tool::Hookshot, 2));
+        publish(&main, Tools::default());
+        assert!(!materials::matches(Tool::Hookshot, 0));
+    }
+
+    #[test]
+    fn grapple_filters_use_only_the_current_impacts_primary_material() {
+        let mut raw = shot();
+        see_player();
+        let main = MainThread::for_tests();
+        filtered().publish(&main, false);
+        for item in [code::HOOKSHOT, code::LONGSHOT] {
+            fake::write_u32(DATA + player::ZR_ITEM.offset(), item);
+            for (material, sub, native, expected) in [
+                (0_u32, 0_u32, 0, 1),
+                (1, 0, 0, u64::from(item == code::HOOKSHOT)),
+                (2, 0, 0, 0),
+                (0, 6, 0, 1),
+                (0, 7, 0, 0),
+                (3, 0, 0, 0),
+                (2, 0, 1, 1),
+                (0, 0, 2, 2),
+            ] {
+                fake::write_u64(LOCAL, if material == 0 { 2 } else { 0 });
+                fake::write_u64(
+                    hit::SURFACE_MATERIAL.addr(LOCAL).unwrap(),
+                    u64::from(material) | (u64::from(sub) << 32),
+                );
+                GuestCtx::new(&mut raw).set_x(hit::HOOKABLE, native);
+                assert_eq!(crate::engine::run_site(SITE, &mut raw), 0);
+                assert_eq!(GuestCtx::new(&mut raw).x(hit::HOOKABLE), expected);
+            }
+        }
+        publish(&main, Tools::default());
+    }
 
     #[test]
     fn grapple_selections_are_independent_and_merge() {
@@ -241,7 +410,7 @@ mod tests {
     const LOCAL: u64 = MISC + 0x2000;
     const HANDLE: u64 = MISC + 0x3000;
 
-    fn shot() -> guest::Ctx {
+    pub(super) fn shot() -> guest::Ctx {
         world();
         for (index, handle, id) in [(1, HANDLE, 17), (2, HANDLE + 0x100, 19)] {
             put_actor(index, id);
@@ -264,15 +433,6 @@ mod tests {
         g.set_x(hit::RECEIVER, RECEIVER);
         g.set_x(hit::PROJECTILE, TIP);
         raw
-    }
-
-    fn see_player() {
-        let movement = address(3);
-        fake::write_u64(components(1) + player::COMPONENTS_MOVEMENT.offset(), movement);
-        fake::write_u64(movement + player::MOVEMENT_ACTOR.offset(), LINK);
-        fake::advance(1);
-        crate::player::seen(LINK);
-        assert_eq!(crate::player::now_actor_copied(), Some(LINK));
     }
 
     #[test]

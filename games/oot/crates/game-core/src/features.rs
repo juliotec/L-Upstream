@@ -198,6 +198,7 @@ pub fn has(name: &str) -> bool {
         "rules.actorLife" | "rules.actorLife.add" => rules.spawn,
         "rules.skips" | "rules.skips.add" => true,
         "rules.grappleBounces" | "rules.grappleBounces.add" => crate::grapple::placed(),
+        "rules.grappleBounces.add.material" => crate::grapple::material_placed(),
         "rules.grappleReach" | "rules.grappleReach.add" | "rules.grappleReach.addExtreme" => {
             crate::grapple::reach::placed()
         }
@@ -368,6 +369,23 @@ mod tests {
         let out = f();
         PLACED.with(|c| c.set(None));
         out
+    }
+
+    #[test]
+    fn grapple_material_needs_the_sight_even_in_a_build_record() {
+        use crate::locations::{Location, fake};
+        host_sys::fake::reset();
+        fake::reset();
+        host_sys::fake::set_build("test", crate::layout::queries::BUILD);
+        fake::set_for_build(crate::layout::queries::BUILD);
+        let material = "rules.grappleBounces.add.material";
+        // A build record needs only the sites. The live game also needs installed engine callbacks.
+        assert_eq!(has(material), cfg!(feature = "fake"));
+        fake::set(Location::player_attention, 0);
+        assert_eq!(crate::grapple::placed(), cfg!(feature = "fake"));
+        assert!(!has(material));
+        fake::reset();
+        host_sys::fake::reset();
     }
 
     #[test]
