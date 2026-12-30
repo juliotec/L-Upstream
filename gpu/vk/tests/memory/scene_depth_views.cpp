@@ -26,6 +26,8 @@ static uint64_t frame_no = 0, submitted = 0, completed = 0, destroyed = 0;
 static uint64_t texture_frame_no() { return frame_no; }
 static uint64_t vk_retirement_value() { return submitted + 1; }   // (the submission being recorded)
 static uint64_t vk_timeline_completed() { return completed; }
+static uint64_t dlss_async_retirement_value() { return 0; }   // (no async upscale here)
+static uint64_t dlss_async_completed() { return 0; }
 static uint64_t texture_destroy_generation() { return destroyed; }
 static void texture_transition_layout(VkCommandBuffer, Texture*, int) {}
 
