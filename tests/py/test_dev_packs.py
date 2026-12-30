@@ -529,7 +529,7 @@ class Rt(unittest.TestCase):
             return self.rc
         with mock.patch.object(build.jobqueue, "run", run), mock.patch.object(packs, "builder", lambda tree, keep: keep), \
                 mock.patch.object(build, "base_lock", lock), contextlib.redirect_stdout(io.StringIO()):
-            build.cmd_rt(mock.Mock(empty=empty, re=False, split=None))   # (a Mock's own attribute is truthy: each named, not given)
+            build.cmd_rt(mock.Mock(empty=empty, re=False, split=None, quick_rust=False))   # (a Mock's own attribute is truthy: each named, not given)
         return ran
 
     def locked(self, cmd):

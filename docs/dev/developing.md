@@ -36,7 +36,7 @@ change to one compiles nothing of the others. Pick your part:
 |---|---|---|---|---|
 | The lifter, the hook sites | `builder/crates/lift*/`, `builder/rt/` | `dev.py rt --split=game` | The builder, the lift, the units whose text changed, the game module's link | 43 s (58 s with `dev.py rt`), and the units |
 | The host | `host/` | `dev.py rt` | The files that read what changed, and the link | 22 s |
-| The game's Rust | `game/crates/`, `longshot-rs/` | `dev.py rt` | The crate and those that depend on it (cargo's slow part is the last crate, optimised across all), and the link | 1 to 2 min |
+| The game's Rust | `game/crates/`, `longshot-rs/` | `dev.py rt` | The crate and those that depend on it (cargo's slow part is the last crate, optimised across all), and the link | About 2 min; under 40 s with `--quick-rust` |
 | The renderer | `gpu/vk/` | `dev.py rt`; `dev.py vk` to see that it compiles, with no game | The files that read what changed, and the renderer's link | 23 s |
 | A system mod | `game/mods/` | Nothing: play with `HOS_SYSTEM_MODS_DIR=<checkout>/game/mods` | Nothing: a saved file shows in the running game ([system mods](../modding/system-mods.md#working-on-a-system-mod-hos_system_mods_dir)) | None |
 | The builder, not the lift | `builder/crates/` | `cargo test -p <crate>`, then `dev.py rt` | The builder | 20 to 40 s for the builder |
@@ -54,6 +54,10 @@ the runtime exports, or a build over a prebuilt runtime.
 - **The two kinds share the stores** but have work folders of their own (`work/<checkout>`, `-split` and `-runtime`), so going
   from one to the other builds only what changed since. The first `--split` compiles everything once: the runtime's code is
   x86-64-v3, as a release's; the module's is this PC's own level, as a player's. For numbers, compare builds of one kind.
+- **`dev.py rt --quick-rust`** (with `--split` too) builds the game's Rust with no optimisation across crates, and
+  incrementally: after a change in a low crate the build takes about 38 s instead of 114 s, as slower code. **Never measure it**:
+  `dev.py ab` of a change builds the ordinary runtime again first, and `ab` of a switch or of named runtimes refuses a quick
+  one (and one made over it with `--split=game`) until `dev.py rt` made it again without the option.
 - **Name it to run it**: `dev.py smoke --runtime build-linux/rt-<checkout>-split`, and the same for `game-tests`, `ab` and the
   others. Without `--runtime` they take the ordinary `rt-<checkout>`.
 - **DLSS** is a plugin built with the module, as for a player.

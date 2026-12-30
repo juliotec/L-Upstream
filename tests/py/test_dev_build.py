@@ -487,12 +487,17 @@ class Both(unittest.TestCase):
             patch.start()
         try:
             with contextlib.redirect_stdout(io.StringIO()):
-                db.cmd_rt(mock.Mock(empty=False, re=False, split=False))
-                db.cmd_rt(mock.Mock(empty=True, re=False, split=False))
+                db.cmd_rt(mock.Mock(empty=False, re=False, split=False, quick_rust=False))
+                db.cmd_rt(mock.Mock(empty=True, re=False, split=False, quick_rust=False))
                 db.cmd_base(mock.Mock(rev="abc"))
-                db.cmd_rt(mock.Mock(empty=False, re=False, split="all"))
+                db.cmd_rt(mock.Mock(empty=False, re=False, split="all", quick_rust=False))
+                db.cmd_rt(mock.Mock(empty=False, re=False, split=None, quick_rust=True))
+                quick_stamp = db.made_from.call_args[0][3]
+                for wrong in ({"empty": True, "split": None}, {"empty": False, "split": "game"}):
+                    with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                        db.cmd_rt(mock.Mock(re=False, quick_rust=True, **wrong))
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-                    db.cmd_rt(mock.Mock(empty=False, re=True, split="all"))
+                    db.cmd_rt(mock.Mock(empty=False, re=True, split="all", quick_rust=False))
         finally:
             for patch in reversed(patches):
                 patch.stop()
@@ -505,19 +510,60 @@ class Both(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(jobqueue, "run") as job:
             self.assertEqual(db.split_runtime(d, made, {}, "rt", False, True), os.path.join(d + "-runtime", "runtime"))
         job.assert_not_called()   # (--split=game: the runtime made last, as it is)
-        self.assertEqual([was_free for was_free, _ in queued], [True] * 7, "the base lock held while a job was queued")
+        self.assertEqual([was_free for was_free, _ in queued], [True] * 9, "the base lock held while a job was queued")
         dev = os.path.join(ROOT, "scripts", "dev.py")
         for _, cmd in queued[:3]:   # (rt's build, its shaders' preparation, rt --empty's copy: each takes the lock itself)
             self.assertEqual(cmd[:6], [sys.executable, "-I", dev, "base-locked", base, "--"])
         self.assertEqual(queued[3][1], [sys.executable, "-I", dev, "base", "abc"])   # (the base: the whole command, a job)
         # (--split: the runtime with no game in it first, without DLSS, whose SDK no runtime takes; then the module over it,
         # each in a work folder of its own)
-        (_, first), (_, second), _ = queued[4:]
+        (_, first), (_, second), _ = queued[4:7]
         folder = os.path.join(d + "-runtime", "runtime")
         self.assertEqual([first[first.index(o) + 1] for o in ("--runtime", "--work", "--upscaler")], [folder, d + "-runtime", "fsr4"])
         self.assertEqual(second[second.index("--work") + 1], d + "-split")
         self.assertTrue(second[second.index("runtime") + 1].endswith("-split"))
-        self.assertEqual([e.get("LONGSHOT_PREBUILT_RUNTIME") for e in envs], [None] * 5 + [folder] * 2)
+        self.assertEqual([e.get("LONGSHOT_PREBUILT_RUNTIME") for e in envs], [None] * 5 + [folder] * 2 + [None] * 2)
+        # (--quick-rust: its settings in its own builds' environment alone, and a stamp `dev.py ab` never takes for current)
+        self.assertEqual(["CARGO_PROFILE_GAME_LTO" in e for e in envs], [False] * 7 + [True] * 2)
+        self.assertEqual(quick_stamp, "s-quick-rust")
+
+    def test_quick_rust_marks_what_it_made(self):
+        # (dev.py ab reads the mark: it must be there after a build that stopped, and on a module over a quick runtime)
+        d = str(tmpdir(self))
+        rt, work = os.path.join(d, "rt"), os.path.join(d, "work")
+        os.makedirs(rt)
+        head = os.path.join(rt, "dev_packs.json")
+        packs.write_json(head, {"base": "abc", "head": "s"})
+        rcs = []
+        def run(name, mode, cmd, **kw):
+            if "--runtime" in cmd:
+                folder = cmd[cmd.index("--runtime") + 1]
+                os.makedirs(folder, exist_ok=True)
+                packs.write_json(os.path.join(folder, "runtime.json"), {})
+            return rcs.pop(0) if rcs else 0
+        made = {"commit": "abc", "game": "g", "work": "w", "upscalers": []}
+        def rt_of(split=None, quick=False):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                db.cmd_rt(mock.Mock(empty=False, re=False, split=split, quick_rust=quick))
+            return db.has_quick_rust(rt)
+        with mock.patch.object(jobqueue, "run", run), mock.patch.object(db, "base_for", return_value=d), \
+                mock.patch.object(db, "runtime_dir", return_value=rt), mock.patch.object(db, "not_on_ram"), \
+                mock.patch.object(db, "environment", return_value={}), mock.patch.object(db, "distance", return_value=0), \
+                mock.patch.object(db, "runtime_stamp", return_value="s"), mock.patch.object(common, "work_dir", return_value=work), \
+                mock.patch.object(packs, "read_base", return_value=made), mock.patch.object(packs, "seed_work", return_value=None), \
+                mock.patch.object(packs, "build_args", return_value=[]), mock.patch.object(db, "builder_cmd", lambda root, *a: list(a)), \
+                mock.patch.object(db, "locked_cmd", lambda d, cmd: cmd), mock.patch.object(db, "builder_program", return_value="b"):
+            self.assertFalse(db.has_quick_rust(rt))
+            rcs[:] = [1]
+            with self.assertRaises(SystemExit):
+                rt_of(quick=True)
+            self.assertTrue(db.has_quick_rust(rt), "a quick build that stopped left the ordinary stamp")
+            self.assertEqual(packs.read_json(head)["base"], "abc")
+            self.assertFalse(rt_of())
+            self.assertTrue(rt_of("all", quick=True))
+            self.assertTrue(rt_of("game"), "the module over a quick runtime")
+            self.assertFalse(rt_of("all"))
+            self.assertFalse(rt_of("game"))
 
     def test_base_locked_holds_the_lock_for_its_command(self):
         d = str(tmpdir(self))

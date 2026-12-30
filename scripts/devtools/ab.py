@@ -981,6 +981,9 @@ def cmd_ab(a):
             rts["A"] = os.path.abspath(a.a_runtime)
             if not os.path.isdir(rts["A"]):
                 (say if a.dry_run else die)("no runtime at %s (--a-runtime)" % rts["A"])
+        for quick in sorted({p for p in rts.values() if build.has_quick_rust(p)}):
+            (say if a.dry_run else die)("%s has quick Rust in it (dev.py rt --quick-rust), slower code that no number should "
+                                        "come from: make it again without --quick-rust first" % quick)
     plan = make_plan(a_env, b_env, change, scene, a.seconds, a.runs, a.warmup, common_env, how, why, hashes, rts, folder,
                      a.allow or ())
     print(plan_text(plan), flush=True)

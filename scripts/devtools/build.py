@@ -6,7 +6,7 @@ docs/dev/developing.md, *Test a change against a base*.
 
     dev.py base [REV]           the shared base of REV (default: where this checkout left main), built once by whoever
                                 asks first (`dev.py packs base`, run by a checkout of that commit)
-    dev.py rt [--empty | --re | --split[=game]]  build-linux/rt-<checkout>/, a game folder to run: this checkout built over the nearest base
+    dev.py rt [--empty | --re | --split[=game]] [--quick-rust]  build-linux/rt-<checkout>/, a game folder to run: this checkout built over the nearest base
                                 in its history (`longshot-builder dev runtime --base`: what it shares with the base's
                                 game folder hard-linked, its shader caches seeded from it), in this checkout's own work
                                 folder; --empty: build-linux/rt-base/, a copy of the base, the other half of an A/B
@@ -437,6 +437,25 @@ def runtime_current(empty):
         return False
 
 
+# (`dev.py rt --quick-rust`: cargo's settings for the game's Rust, in place of Cargo.toml's `game` profile. No thin LTO and
+# incremental: a change in a low crate builds in about a third of the time, as slower code. They are part of the library's key
+# in the store, so an ordinary build never links one made with them)
+QUICK_RUST = {"CARGO_PROFILE_GAME_LTO": "off", "CARGO_PROFILE_GAME_CODEGEN_UNITS": "16", "CARGO_PROFILE_GAME_INCREMENTAL": "true"}
+QUICK_MARK = "-quick-rust"   # (ends the stamp of a runtime made with them; names the file that says so in `--split`'s runtime)
+
+
+def has_quick_rust(rt):
+    """Whether the runtime's Rust was made by `--quick-rust`: slower code, which no measurement takes"""
+    return str((packs.read_json(os.path.join(rt, "dev_packs.json")) or {}).get("head", "")).endswith(QUICK_MARK)
+
+
+def mark_quick(rt, stamp):
+    """The mark on a runtime there before its build is done: one that stops halfway leaves quick code under the old stamp"""
+    if os.path.isdir(rt):
+        path = os.path.join(rt, "dev_packs.json")
+        packs.write_json(path, dict(packs.read_json(path) or {}, head=stamp))
+
+
 def cmd_rt(a):
     d = base_for()
     b = packs.read_base(d)
@@ -444,10 +463,17 @@ def cmd_rt(a):
     split = getattr(a, "split", False)
     if bool(re_tools) + bool(split) + bool(a.empty) > 1:
         die("rt: one of --empty, --re and --split")
+    quick = getattr(a, "quick_rust", False)
+    if quick and (a.empty or split == "game"):
+        die("rt: --quick-rust builds the game's Rust, which --empty and --split=game do not")
     rt = runtime_dir(a.empty, re_tools, split)
     not_on_ram(rt, "the runtime")
     existed = os.path.isdir(rt)
     stamp = runtime_stamp(a.empty, d, b)   # (before the build: what it was made from, an edit during it is not)
+    kept_quick = split == "game" and os.path.exists(os.path.join(common.work_dir(ROOT) + "-runtime", QUICK_MARK[1:]))
+    if quick or kept_quick:   # (never current: `dev.py ab` builds it again as an ordinary one, or refuses it by name)
+        stamp += QUICK_MARK
+        mark_quick(rt, stamp)
     if a.empty:
         # (this checkout's longshot-builder copies and starts it, compiled first as a build job of its own: a base's own
         # may be older than `dev runtime`. One shared job: the copy is light, and it prepares the shaders only when
@@ -464,7 +490,11 @@ def cmd_rt(a):
             (ahead, os.path.basename(d)))
     work = common.work_dir(ROOT)
     extra = []
-    env = environment()
+    env = dict(environment(), **(QUICK_RUST if quick else {}))
+    if quick:
+        say("the game's Rust with quick settings: slower code, for trying a change; never measure this runtime")
+    elif kept_quick:
+        say("the runtime kept has quick Rust in it (--quick-rust): never measure this one; dev.py rt --split makes it again")
     if re_tools:
         # (docs/dev/reference/reverse-engineering.md: every unit counts its blocks (the trace) and tests its stores (the
         # write-watch). Its own work folder, so that the ordinary runtime's lift and objects stay as they are)
@@ -475,7 +505,7 @@ def cmd_rt(a):
         # (as a release is: the host, the game's Rust and the renderer made with no game in them, then the game module
         # over them. Each has a work folder of its own, so what a change does not reach is found as it was left, and the
         # ordinary runtime's objects, compiled to be linked in one program, stay as they are)
-        env = dict(env, LONGSHOT_PREBUILT_RUNTIME=split_runtime(work, b, env, rt, existed, split == "game"))
+        env = dict(env, LONGSHOT_PREBUILT_RUNTIME=split_runtime(work, b, env, rt, existed, split == "game", quick))
         work += "-split"
     not_on_ram(work, "the work folder")
     # (a first build in this checkout's work folder starts from the base's: it lifts and compiles only what changed)
@@ -489,6 +519,8 @@ def cmd_rt(a):
         ROOT, "dev", "runtime", rt, "--base", b["game"], "--work", work, *packs.build_args(b), *extra,
         "--no-prepare-shaders")),
         environ=env, cwd=ROOT), rt, existed)
+    if quick or kept_quick:
+        mark_quick(rt, stamp)   # (a new runtime's, before its shaders are prepared)
     made(jobqueue.run("rt-prepare-" + pack_name(), "shared", locked_cmd(d, builder_cmd(
         ROOT, "dev", "runtime", rt, "--prepare-only", "--base", b["game"])), environ=env, cwd=ROOT), rt, existed)
     # (the builder that starts it: never the one an older dev.py's runtime named)
@@ -498,10 +530,11 @@ def cmd_rt(a):
     return 0
 
 
-def split_runtime(work, b, env, rt, existed, keep):
+def split_runtime(work, b, env, rt, existed, keep, quick=False):
     """This checkout's host, game's Rust and renderer made (or found current) with no game in them, by a job of the queue:
     their folder, which `dev runtime` builds the game module over (docs/dev/developing.md, *Work on one part*). keep: the
-    one made last as it is, whatever changed since; the builder refuses one the module does not fit"""
+    one made last as it is, whatever changed since; the builder refuses one the module does not fit. quick: its Rust is --quick-rust's, which a
+    file beside it says until an ordinary one is made"""
     work += "-runtime"
     made_at = os.path.join(work, "runtime")
     if keep:
@@ -511,10 +544,17 @@ def split_runtime(work, b, env, rt, existed, keep):
         say("the host, the game's Rust and the renderer as last made: %s" % made_at)
         return made_at
     not_on_ram(work, "the work folder")
+    mark = os.path.join(work, QUICK_MARK[1:])
+    if quick:
+        os.makedirs(work, exist_ok=True)
+        with open(mark, "w", encoding="utf-8"):
+            pass
     ups = [u for u in b.get("upscalers") or [] if u != "dlss"]   # (DLSS is a plugin of the game folder's own build)
     made(jobqueue.run("rt-runtime-" + pack_name(), "build", builder_cmd(
         ROOT, "dev", "compile", "--runtime", made_at, "--work", work, "--upscaler", ",".join(ups) or "none"),
         environ=env, cwd=ROOT), rt, existed)
+    if not quick and os.path.exists(mark):
+        os.remove(mark)
     return made_at
 
 
@@ -766,6 +806,8 @@ def add_commands(sub):
     s.add_argument("--split", nargs="?", const="all", choices=("all", "game"), help="as a release is, rt-<checkout>-split: "
                    "the host, the game's Rust and the renderer apart from the game module. --split=game: the module alone, "
                    "over the others as last made (work on the lifter)")
+    s.add_argument("--quick-rust", action="store_true", help="the game's Rust with no LTO, built incrementally: quicker to "
+                   "build after a change to it, slower to run; never measure it")
     s = add("game", cmd_game, "a whole game folder from this checkout (longshot-builder)")
     speed = s.add_mutually_exclusive_group()
     speed.add_argument("--quick", action="store_true", help="-O1 hot units: faster to build, slower to run; never measure it")

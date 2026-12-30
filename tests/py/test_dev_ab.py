@@ -517,6 +517,23 @@ class CommandPath(unittest.TestCase):
                     args.func(args)
                 scene.assert_not_called()
 
+    def test_refuses_a_runtime_with_quick_rust(self):
+        with tempfile.TemporaryDirectory() as d:
+            quick, plain = os.path.join(d, "quick"), os.path.join(d, "plain")
+            for folder, head in ((quick, "s-quick-rust"), (plain, "s")):
+                os.makedirs(folder)
+                with open(os.path.join(folder, "dev_packs.json"), "w", encoding="utf-8") as f:
+                    json.dump({"head": head}, f)
+            parser = argparse.ArgumentParser()
+            ab.add_commands(parser.add_subparsers())
+            for named in ([], ["--runtime", quick], ["--runtime", plain, "--a-runtime", quick]):
+                with self.subTest(named=named), mock.patch.object(ab.build, "default_runtime", return_value=quick), \
+                     mock.patch.object(ab, "run_one") as ran:
+                    args = parser.parse_args(["ab", "--env", "HOS_COLLECT_WIDE=0", *named])
+                    with self.assertRaisesRegex(SystemExit, "quick Rust"):
+                        args.func(args)
+                    ran.assert_not_called()
+
     def test_in_run_report_keeps_hitch_rates(self):
         with tempfile.TemporaryDirectory() as d:
             parser = argparse.ArgumentParser()
