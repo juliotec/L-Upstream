@@ -62,6 +62,7 @@
 #ifdef TRACY_ENABLE
 #include "../../host/hos_tracy.h"   // (LONGSHOT_TRACY: the profiler's zones; nothing in any other build)
 #endif
+#include "draw_box.h"     // (where a rigid model's draw lands: draws that touch no pixel in common need no barrier between them)
 #include "draw_key.h"     // (the draw path's questions answered from their arguments alone: pipe_same, dyn_same, ...)
 #include "launcher_fit.h"
 #include "launcher_parts.h"
@@ -6800,6 +6801,7 @@ struct DescWriter {
     struct DepthSample {
         Texture* tex;
         size_t img_index;
+        const Shader::TextureDescriptor* by;
     };
     struct UboEntry {
         uint32_t write_idx, buf_idx;
@@ -6857,6 +6859,7 @@ TLS_OBJECT(dw, DescWriter)
 TLS_OBJECT(draw_sampled, std::vector<const Texture*>)   // (the textures the descriptors being built sample or store)
 TLS_OBJECT(gfx_sampled, std::vector<const Texture*>)    // (the last draw's: kept while its descriptors are reused)
 TLS_OBJECT(gfx_depth_sampled, std::vector<Texture*>)    // (the last graphics draw's sampled depth/stencil textures)
+TLS_OBJECT(gfx_depth_by, std::vector<const Shader::TextureDescriptor*>)   // (and the descriptor each is read through)
 // (TexelDesc) The last graphics build's presence words (built: at its build's end), and the ones its draw pushed (pushed): a dispatch
 // between two draws builds its own descriptors over dw(), and a draw that reuses its descriptors builds nothing, so push_constants
 // takes a graphics program's words from here, the build's while it is that program's, else the last pushed ones of that program
@@ -7809,7 +7812,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                             if (hr.fp_dummy) desc_fp_dummy = true;
                         }
                         if (hr.sampled_tex) tm_sampled->push_back(hr.sampled_tex);
-                        if (hr.depth_tex) out.depth_samples.push_back({hr.depth_tex, out.imgs.size()});
+                        if (hr.depth_tex) out.depth_samples.push_back({hr.depth_tex, out.imgs.size(), &d});
                         if (hr.nonzero_dummy) st_dummy_textures++;
                         if (draw_overhead_lean::image_unbindable(hr.img, dev.null_descriptor)) out.unbindable_image = true;
                         out.imgs.push_back(hr.img);
@@ -7826,7 +7829,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     guard_depth_comparison(raw_view, tex, last_view_format, d.is_depth, false, p.key, k);
                     const bool depth_img = raw_view && is_depth_texture(tex);
                     if (raw_view && tex && tex->gpu_written) tm_sampled->push_back(tex);
-                    if (depth_img) out.depth_samples.push_back({tex, out.imgs.size()});
+                    if (depth_img) out.depth_samples.push_back({tex, out.imgs.size(), &d});
                     const VkImageView view = raw_view ? raw_view : (st_dummy_textures += handle != 0, dummy_view);
                     const VkSampler samp = sampler_for((int)(handle >> 20), d.is_depth, tex && tex->levels <= 1);
                     const VkDescriptorImageInfo img{samp, view,
@@ -7965,7 +7968,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     sampler = sampler_for((int)(handle >> 20), d.is_depth, tex && tex->levels <= 1);
                     if (!sampler && real && kMacPaths && dummies.made) sampler = d.is_depth ? dummies.default_compare_sampler : dummies.default_sampler;
                 }
-                if (depth_img) out.depth_samples.push_back({tex, out.imgs.size()});
+                if (depth_img) out.depth_samples.push_back({tex, out.imgs.size(), &d});
                 const VkDescriptorImageInfo actual_img{sampler, view,
                     depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
                 if (draw_overhead_lean::image_unbindable(actual_img, dev.null_descriptor)) out.unbindable_image = true;
@@ -9161,6 +9164,7 @@ struct Pass {
     std::vector<const Texture*> sampled;   // First six distinct samples for pass tracing only.
     uint16_t sampled_targets = 0;          // (colour i bit i, depth bit 8: targets earlier draws sampled)
     uint16_t written = 0;                  // (its targets written so far: colour i bit i, depth bit 8)
+    draw_box::Seen boxes;                  // (where its draws touched its depth: draw_hazards)
     uint64_t rt_serial = ~0ull;
     bool vrs_attached = false;             // (Phase 0 Mini-Test 3: pass begun with R8_UINT shading-rate attachment)
     uint64_t vrs_cache_frame = ~0ull;      // (pass-local VRS cache, invalidated by g_vrs_state_epoch)
@@ -9650,9 +9654,9 @@ void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth
     ps.draws = 0, ps.format0 = at.n ? at.color_format[0] : at.depth_format;
     ps.wm_or = 0, ps.wm_n = 0;
     ps.clears = consumed_clears, ps.first_prog = 0;
-    ps.sampled.clear(), ps.sampled_targets = 0, ps.written = 0;
+    ps.sampled.clear(), ps.sampled_targets = 0, ps.written = 0, ps.boxes.clear();
     if (color_clear_mask) ps.written |= (uint16_t)color_clear_mask;
-    if (depth_clear_aspect) ps.written |= 1u << 8;
+    if (depth_clear_aspect) ps.written |= 1u << 8, ps.boxes.loose = true;
     if (rec == cmd) vkCmdBeginRendering(cmd, &ri);
     ps.open = true;
     st_passes++;
@@ -12224,6 +12228,187 @@ bool depth_writes_enabled(const NvnState& s, const Targets& at) {
     return depth_w || stencil_w;
 }
 
+// ---- where a draw lands (draw_box.h; RX_VK_DRAW_BOXES) ----
+enum BoxWhy { BOX_OK, BOX_PROGRAM, BOX_READ, BOX_SHAPE, BOX_CONSTANTS, BOX_MODEL };   // (why a draw has no box: the dump's "vk: box" lines)
+struct DrawBox { BoxWhy why = BOX_PROGRAM; draw_box::Rect r; };
+thread_local bool g_draw_boxes = true;
+thread_local const DrawArgs* box_args = nullptr;   // (the draw being recorded: draw() sets it)
+thread_local bool box_made = false;                // (box_now is that draw's)
+thread_local DrawBox box_now;
+
+/// Whether the bytes the CPU reads there are the ones the draw's GPU reads: from a mirror, with no GPU write of them still to come
+bool box_reads_true(uint64_t guest, uint64_t size) {
+    return guest && !memory_gpu_wrote_after(guest, size, memory_gpu_done()) && memory_mirrored(guest, size);
+}
+/// The bounds of the vertices an indexed draw takes, read once, and again when their memory was written, by the CPU or the GPU;
+/// null: not known
+const draw_box::Bounds* model_bounds(const NvnState& s, const DrawArgs& d, uint32_t attribute) {
+    if (attribute >= (uint32_t)std::max(0, (int)s.nvattr)) return nullptr;
+    const nvn_va_st a = *reinterpret_cast<const nvn_va_st*>(&s.vattr[attribute]);
+    if (a.stream >= 15) return nullptr;
+    const uint32_t stride = s.vstream[a.stream].stride;
+    const NVNbufferRange& vb = s.vbuf[a.stream];
+    const bool half = a.fmt == NVN_FORMAT_RGBA16F;
+    const uint32_t size = half ? 8 : 12;
+    if ((a.fmt != NVN_FORMAT_RGB32F && !half) || !stride || s.vstream[a.stream].divisor || !vb.address || !vb.size) return nullptr;
+    if (d.itype < 0 || d.itype > 2 || d.count <= 0 || d.count > (1 << 20) || d.first < 0 || !d.ibuf) return nullptr;
+    const uint64_t unit = 1ull << d.itype, ifrom = d.ibuf + (uint64_t)d.first * unit, ibytes = (uint64_t)d.count * unit;
+    uint64_t key = mix(mix(mix(vb.address, vb.size), (uint64_t)stride << 32 | (uint64_t)half << 31 | a.offset), ifrom);
+    key = mix(mix(key, (uint64_t)(uint32_t)d.count << 32 | (uint32_t)d.base_vertex), (uint64_t)d.itype);
+    const auto guest = [](uint64_t gpu) { return gpu < (1ull << 40) ? gpu : host->gpu_guest(gpu); };
+    const uint64_t gv = guest(vb.address), gi = guest(ifrom);
+    if (!box_reads_true(gv, vb.size) || !box_reads_true(gi, ibytes)) return nullptr;
+    struct Model { draw_box::Bounds b; uint64_t gen = 0, done = 0; bool ok = false; };   // (the memory's generation, 0 never, and the GPU's progress when it was read)
+    static thread_local std::unordered_map<uint64_t, Model> known;
+    if (known.size() > 8192) known.clear();
+    Model& m = known[key];
+    // (an inline update of the submission, not in guest memory yet: looked at again once it is)
+    if (ahead_updated(vb.address, vb.size) || ahead_updated(ifrom, ibytes)) return m = {}, nullptr;
+    if (m.gen && !memory_written_since(gv, vb.size, m.gen) && !memory_written_since(gi, ibytes, m.gen) &&
+        !memory_gpu_wrote_after(gv, vb.size, m.done) && !memory_gpu_wrote_after(gi, ibytes, m.done))
+        return m.ok ? &m.b : nullptr;
+    m = {}, m.done = memory_gpu_done();
+    m.gen = std::max<uint64_t>(1, memory_generation());   // (before the reads: a write after it is a write since)
+    static thread_local std::vector<uint8_t> ib, vtx;
+    static thread_local std::vector<uint64_t> at;
+    ib.resize(ibytes), at.clear();
+    if (!memory_read_as_submitted(ifrom, ib.data(), ibytes)) return nullptr;
+    uint64_t lo = UINT64_MAX, hi = 0;
+    for (int i = 0; i < d.count; i++) {
+        uint32_t v = 0;
+        std::memcpy(&v, ib.data() + (size_t)i * unit, unit);
+        // (a restart index too: a list draws it as a vertex, and a strip's only makes the bounds larger, or none past the buffer)
+        const int64_t k = (int64_t)v + d.base_vertex;
+        if (k < 0) return nullptr;
+        at.push_back((uint64_t)k), lo = std::min(lo, (uint64_t)k), hi = std::max(hi, (uint64_t)k);
+    }
+    if (at.empty() || hi * stride + a.offset + size > vb.size) return nullptr;
+    const uint64_t bytes = (hi - lo) * stride + size;
+    if (bytes > (64u << 20)) return nullptr;
+    vtx.resize(bytes);
+    if (!memory_read_as_submitted(vb.address + lo * stride + a.offset, vtx.data(), bytes)) return nullptr;
+    for (const uint64_t k : at) {
+        const uint8_t* const from = vtx.data() + (k - lo) * stride;
+        float v[3];
+        if (half) {
+            uint16_t h[3];
+            std::memcpy(h, from, sizeof h);
+            for (int c = 0; c < 3; c++) v[c] = draw_box::half_float(h[c]);
+        } else {
+            std::memcpy(v, from, sizeof v);
+        }
+        if (!draw_box::add(m.b, v)) return nullptr;
+    }
+    m.ok = true;
+    return &m.b;
+}
+/// The first `words` words of a stage's constant buffer as the draw's GPU reads them; false: not known here
+bool box_constants(const Program& p, const NvnState& s, int stage, uint32_t bank, uint32_t words, std::vector<float>& out) {
+    if (bank < 3 || bank >= 3 + 16) return false;
+    const nvn_p_bind_buf& u = s.ubo[stage][bank - 3];
+    const uint64_t bytes = (uint64_t)words * 4;
+    if (!u.addr || u.size < bytes) return false;
+    if (const program_hooks::Table* hooks = program_hooks_now(); hooks && hooks->has_constants(p.key, bank, bytes)) return false;
+    const uint64_t guest = u.addr < (1ull << 40) ? u.addr : host->gpu_guest(u.addr);
+    if (!box_reads_true(guest, bytes)) return false;
+    out.resize(words);
+    return ub_read(u.addr, out.data(), bytes);
+}
+/// Whether each of the draw's reads of its depth target is at the fragment's own texel
+bool box_reads_own(const Program& p, const NvnState& s, const Targets& at, const Stage& frag) {
+    const auto& read = gfx_depth_sampled();
+    const auto& by = gfx_depth_by();
+    // (one level and one layer: whatever level a sample asks for, it gets the attachment's texels)
+    if (read.size() != by.size() || at.depth->levels != 1 || at.depth->layers != 1 || at.depth->width != at.width || at.depth->height != at.height)
+        return false;
+    ptrdiff_t n = 0;
+    static thread_local std::vector<float> c;
+    const draw_shape::OwnRead* last = nullptr;   // (reads through the same two words: looked at once)
+    for (size_t i = 0; i < read.size(); i++) {
+        if (read[i] != at.depth) continue;
+        n++;
+        const auto& list = frag.info.texture_descriptors;
+        if (list.empty() || by[i] < &list.front() || by[i] > &list.back()) return false;   // (another stage's)
+        const auto& d = *by[i];
+        const auto own = std::find_if(frag.shape->own.begin(), frag.shape->own.end(), [&](const draw_shape::OwnRead& r) {
+            return r.handle_bank == d.cbuf_index && r.handle_offset == d.cbuf_offset;
+        });
+        if (own == frag.shape->own.end() || d.count != 1) return false;
+        if (last && last->bank == own->bank && last->word_x == own->word_x && last->word_y == own->word_y) continue;
+        last = &*own;
+        if (!box_constants(p, s, 1, own->bank, std::max(own->word_x, own->word_y) + 1, c)) return false;
+        // (gl_FragCoord times one over the target's size: the texel under the fragment, and with a linear filter its neighbours, by
+        // the scale's rounding: draw_box::blocks counts them)
+        const auto one = [](float scale, uint32_t size) { return std::fabs(scale * (float)size - 1.0f) <= 1e-5f; };   // (no NaN)
+        if (!one(c[own->word_x], at.width) || !one(c[own->word_y], at.height)) return false;
+    }
+    // (a read by something else than a texture descriptor is in gfx_sampled alone)
+    return n && std::count(gfx_sampled().begin(), gfx_sampled().end(), at.depth) <= n;
+}
+/// The pixels the draw can touch, where its program's position and its reads of the depth are known
+DrawBox draw_box_of(const Program& p, const NvnState& s, const DrawArgs& d, const Targets& at) {
+    if (p.stages.size() != 2 || !p.stages[1].shape || p.lit_made() || p.mesh || p.fallback) return {};
+    const draw_shape::Shape& shape = *p.stages[1].shape;
+    if (!box_reads_own(p, s, at, p.stages[1])) return {BOX_READ, {}};
+    // (filled triangles alone: a point covers pixels as far from its vertex as its size)
+    if (d.prim < NVN_DRAW_PRIMITIVE_TRIANGLES || d.prim > NVN_DRAW_PRIMITIVE_POLYGON || s.poly.mode != 2 || d.mesh || !d.indexed || d.indirect ||
+        d.count_addr || d.instances > 1 || at.samples != VK_SAMPLE_COUNT_1_BIT)
+        return {BOX_SHAPE, {}};
+    static thread_local std::vector<float> words[8];
+    if (shape.position.banks.size() > 8) return {BOX_CONSTANTS, {}};
+    for (size_t i = 0; i < shape.position.banks.size(); i++)
+        if (!box_constants(p, s, 0, shape.position.banks[i].bank, shape.position.banks[i].words, words[i])) return {BOX_CONSTANTS, {}};
+    static thread_local std::vector<draw_box::Affine> steps;
+    draw_box::Affine clip[4];
+    const auto word = [&](uint32_t bank, uint32_t n) {
+        size_t i = 0;
+        while (shape.position.banks[i].bank != bank) i++;
+        return words[i][n];
+    };
+    if (!draw_box::place(shape.position, steps, clip, word)) return {BOX_CONSTANTS, {}};
+    const draw_box::Bounds* const b = model_bounds(s, d, shape.position.attribute);
+    if (!b) return {BOX_MODEL, {}};
+    draw_box::Port port{s.viewport[0][0], s.viewport[0][1], s.viewport[0][2], s.viewport[0][3]};   // (dynamic_state's)
+    if (port.w == 0.0f && port.h == 0.0f) port = {0, 0, (float)at.width, (float)at.height};
+    draw_box::Rect in{0, 0, (int32_t)at.width, (int32_t)at.height};
+    if (s.scissor[2] > 0 && s.scissor[3] > 0)
+        in = {std::max(0, s.scissor[0]), std::max(0, s.scissor[1]), std::min<int32_t>(s.scissor[0] + s.scissor[2], (int32_t)at.width),
+              std::min<int32_t>(s.scissor[1] + s.scissor[3], (int32_t)at.height)};
+    return {BOX_OK, draw_box::blocks(draw_box::of(clip, *b, port, in, !s.depth_clamp))};
+}
+/// The draw's box, worked out once however often it is asked
+const DrawBox& draw_box_now(const Program& p, const NvnState& s, const Targets& at) {
+    if (!box_made) box_now = box_args ? draw_box_of(p, s, *box_args, at) : DrawBox{}, box_made = true;
+    return box_now;
+}
+/// Whether a draw that reads and writes the pass's depth touches no pixel the pass's draws touched: nothing for it to wait for
+bool draw_apart(const Program& p, const NvnState& s, const Targets& at, uint16_t writes, uint16_t samples) {
+    const Pass& ps = pass();
+    if (!g_draw_boxes || samples != (1u << 8) || !(writes & (1u << 8)) || (ps.sampled_targets & writes & ~(1u << 8))) return false;
+    if (ps.boxes.loose) return false;
+    const DrawBox& b = draw_box_now(p, s, at);
+    return b.why == BOX_OK && ps.boxes.free(b.r);
+}
+/// The draw is in the pass: where it touched the depth
+void draw_box_note(const Program& p, const NvnState& s, const Targets& at, uint16_t writes, uint16_t samples) {
+    if (!((writes | samples) & (1u << 8))) return;
+    draw_box::Seen& seen = pass().boxes;
+    if (dump_on() && samples == (1u << 8)) {
+        const DrawBox& b = draw_box_now(p, s, at);
+        logf("vk: box %03d %016llx why %d %d %d %d %d", dump_seq(), (unsigned long long)p.key, (int)b.why, b.r.x0, b.r.y0, b.r.x1, b.r.y1);
+    }
+    if (seen.loose) return;
+    if (!g_draw_boxes || samples != (1u << 8)) { seen.loose = true; return; }
+    const DrawBox& b = draw_box_now(p, s, at);
+    if (b.why == BOX_OK) seen.add(b.r);
+    else seen.loose = true;
+}
+void draw_boxes_begin_recording() {
+    static const int env = env_on_or("RX_VK_DRAW_BOXES", 1) ? 1 : 0;
+    // (HOS_AB=RX_VK_DRAW_BOXES=<v>: each recording runs one way whole)
+    g_draw_boxes = (host && host->ab_value ? host->ab_value("RX_VK_DRAW_BOXES", env) : env) != 0;
+}
+
 // doc: docs/dev/reference/architecture.md#replay-rules (rule 5: a draw that samples what its pass wrote gets a pass of its own)
 /// A draw that samples a target this pass already wrote, or writes a target an earlier draw of this pass sampled: in
 /// a pass of its own, after a full barrier (begin_pass makes it), as for the clears above: in one pass the GPU orders
@@ -12274,6 +12459,7 @@ uint16_t draw_hazards(VkCommandBuffer cmd, const Program& p, const NvnState& s, 
     if (!kind && writes_sampled_target(writes, ps.sampled_targets))
         kind = "writes a target an earlier draw sampled";
     if (!kind) return writes;
+    if (draw_apart(p, s, at, writes, samples)) return writes;
     static int logged;
     if (logged++ < 8)
         logf("vk: a draw (program %016llx) %s, after %d draws of the pass (%ux%u): a pass of its own", (unsigned long long)p.key,
@@ -12406,7 +12592,7 @@ void clear_depth_stencil(VkCommandBuffer cmd, NvnState& s, float depth, bool dep
         const VkClearRect cr{rect, 0, 1};
         vkCmdClearAttachments(cmd, 1, &ca, 1, &cr);
     }
-    pass().written |= 1u << 8;
+    pass().written |= 1u << 8, pass().boxes.loose = true;
     st_clears++, pass().clears++;
     if (perf_lines::lines()) [[unlikely]] {
         const VkImageAspectFlags every = (depth_aspect(at.depth_format) ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) |
@@ -12511,6 +12697,7 @@ void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
     rec_cmd = cmd;
     pipelines_undrawn_tick();   // (the pipelines made ahead that no draw took, let go after a while)
     cmd_fast_begin_recording();      // (RX_VK_CMD_FAST read for the recording; HOS_AB flips between recordings)
+    draw_boxes_begin_recording();    // (RX_VK_DRAW_BOXES read for the recording; HOS_AB flips between recordings)
     clear_load_op_begin_recording(); // (RX_VK_CLEAR_LOAD_OP read for the recording; HOS_AB flips between recordings)
     mesh_conv_begin_recording();   // (RX_VK_MESH_CONV read for the recording; the last batch let go)
     desc_span_fast_begin_recording();  // (RX_VK_DESC_SPAN_FAST read for the recording; HOS_AB flips between recordings)
@@ -15371,7 +15558,7 @@ void mesh_batch_member(VkCommandBuffer cmd) {
     mesh_bp().st.split();
     mesh_batch_owed = false;   // (the virtual split is the pass end its conversion and dispatches made without batching)
     ps.draws = 0;
-    ps.sampled.clear(), ps.sampled_targets = 0, ps.written = 0;
+    ps.sampled.clear(), ps.sampled_targets = 0, ps.written = 0, ps.boxes.clear();
     mesh_batch_tally.members++;
 }
 
@@ -19925,13 +20112,14 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         for (int i = 0; i < ahk->n_tex; i++)
             if (ahk->tex[i]->gpu_written) gfx_sampled().push_back(ahk->tex[i]);
         gfx_depth_sampled().assign(ahk->depth, ahk->depth + ahk->n_depth);
+        gfx_depth_by().assign(ahk->depth_by, ahk->depth_by + ahk->n_depth);
     }
     if (!ahd && !same_desc && (!ubo_delta || !cmd_fast_on())) gfx_sampled() = draw_sampled();
     if (!ahd && !same_desc) {
         cb.desc.valid = false;
         if (!ubo_delta) {
-            gfx_depth_sampled().clear();
-            for (const auto& ds : dw().depth_samples) gfx_depth_sampled().push_back(ds.tex);
+            gfx_depth_sampled().clear(), gfx_depth_by().clear();
+            for (const auto& ds : dw().depth_samples) gfx_depth_sampled().push_back(ds.tex), gfx_depth_by().push_back(ds.by);
         }
     }
     // (longshot, #1449) a flow-map water's light (vk_temporal.h temporal_flow_under): the scene's colour is kept before
@@ -19978,6 +20166,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     uint16_t writes, samples;
     {
         FINE_SCOPE(FT_HAZARD);
+        box_args = &d, box_made = false;
         writes = draw_hazards(cmd, p, s, at, samples);
     }
     bool depth_fb = false;
@@ -20277,6 +20466,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     ps.sampled_targets |= samples;
     ps.written |= writes;
+    draw_box_note(p, s, at, writes, samples);
     if (pl != cb.pipeline) {
         FINE_SCOPE(FT_BINDPL);
         FINE_N(FC_BIND_PIPE, 1);

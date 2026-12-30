@@ -830,6 +830,11 @@ bool memory_u8_available(uint64_t gpu, uint64_t n);
 bool memory_u8_read(uint64_t gpu, void* dst, uint64_t n);
 void memory_u8_writes_note(uint64_t guest, uint64_t size);
 bool memory_u8_written(uint64_t guest, uint64_t size);
+/// (vk_draw.cpp's boxes, vk_memory.cpp) guest memory the GPU writes after `value` on the recordings' timeline or never gives back, on
+/// any GPU and any thread; the GPU's progress on it; whether the GPU reads the range from a mirror
+bool memory_gpu_wrote_after(uint64_t guest, uint64_t size, uint64_t value);
+uint64_t memory_gpu_done();
+bool memory_mirrored(uint64_t guest, uint64_t size);
 /// (vk_draw.cpp) whether uniform buffers are copied into the stream as submitted (ub_snapshot; every Intel GPU)
 bool uniform_snapshot_on();
 /// (vk_replay.cpp) The GPU's progress on the recordings' timeline, and a wait for it to reach v

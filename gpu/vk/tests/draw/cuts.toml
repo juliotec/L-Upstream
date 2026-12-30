@@ -138,6 +138,62 @@ block = "bool pending_targets_match("
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "bool pass_keeps("}, {block = "void begin_pass("}]
 
+[apart_reads]
+source = "gpu/vk/vk_draw.cpp"
+between = ["/// Whether each of the draw's reads of its depth target", "/// The pixels the draw can touch, where its program"]
+
+[[apart_reads.mutant]]
+name = "a read of the depth through any descriptor taken for one at the fragment's pixel"
+replace = [["if (own == frag.shape->own.end() || d.count != 1) return false;", "if (own == frag.shape->own.end()) continue;"]]
+
+[[apart_reads.mutant]]
+name = "gl_FragCoord's scale not looked at"
+replace = [["- 1.0f) <= 1e-5f; };", "- 1.0f) <= 1e9f; };"]]
+
+[[apart_reads.mutant]]
+name = "a depth of several levels taken for one"
+replace = [["at.depth->levels != 1 || ", ""]]
+
+[[apart_reads.mutant]]
+name = "a read by something else than a texture descriptor left out"
+replace = [["return n && std::count(gfx_sampled().begin(), gfx_sampled().end(), at.depth) <= n;", "return n;"]]
+
+[box_model]
+source = "gpu/vk/vk_draw.cpp"
+between = ["/// Whether the bytes the CPU reads there are the ones", "/// The first `words` words of a stage's constant buffer"]
+
+[[box_model.mutant]]
+name = "the restart index left out of a list's bounds"
+replace = [["        const int64_t k = (int64_t)v + d.base_vertex;", "        if (s.restart && v == s.restart_index) continue;\n        const int64_t k = (int64_t)v + d.base_vertex;"]]
+
+[[box_model.mutant]]
+name = "bounds kept after a GPU write of the vertices"
+replace = [["        !memory_gpu_wrote_after(gv, vb.size, m.done) && ", "        "]]
+
+[[box_model.mutant]]
+name = "bounds read with a GPU write still to come"
+replace = [["!memory_gpu_wrote_after(guest, size, memory_gpu_done()) && ", ""]]
+
+[[box_model.mutant]]
+name = "bounds of memory the GPU reads in place"
+replace = [[" && memory_mirrored(guest, size)", ""]]
+
+[apart_rule]
+source = "gpu/vk/vk_draw.cpp"
+between = ["/// Whether a draw that reads and writes the pass's depth touches", "void draw_boxes_begin_recording() {"]
+
+[[apart_rule.mutant]]
+name = "a draw with no box leaves the pass's boxes as they are"
+replace = [["if (!g_draw_boxes || samples != (1u << 8)) { seen.loose = true; return; }", "if (!g_draw_boxes || samples != (1u << 8)) return;"]]
+
+[[apart_rule.mutant]]
+name = "boxes that meet share the pass"
+replace = [["b.why == BOX_OK && ps.boxes.free(b.r)", "b.why == BOX_OK"]]
+
+[[apart_rule.mutant]]
+name = "a colour target read by an earlier draw is written in the pass"
+replace = [[" || (ps.sampled_targets & writes & ~(1u << 8))) return false;", ") return false;"]]
+
 [cmdfast_hazards]
 source = "gpu/vk/vk_draw.cpp"
 block = "uint16_t draw_hazards("

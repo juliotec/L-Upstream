@@ -624,7 +624,13 @@ read the rule before you simplify that code.
 5. **Clears after draws, and draws that sample a target their pass already wrote (or write a target an earlier draw of
    the pass sampled), get passes of their own** (`clear_after_draws`, `draw_hazards` in `vk_draw.cpp`). Within one pass
    the GPU orders attachment writes only with each other, not with texture reads. A draw that samples a target it
-   writes itself stays in the pass.
+   writes itself stays in the pass. So does a draw that reads and writes the pass's depth where none of its draws
+   touched it (`draw_apart`, `RX_VK_DRAW_BOXES`): its box on the screen (`draw_box.h`), from its model's bounds and its
+   program's own steps to the position, shares no 16 x 16 block of pixels with theirs. That needs a program that reads
+   the depth at the fragment's own pixel only and places its vertices by constants alone, which `draw_shape.h` reads
+   from its SPIR-V, and a pass whose every draw that touched the depth has such a box. The bytes a box is worked out from
+   must be the ones the GPU reads: in a pool's mirror, with no GPU write of them pending (`gpu_writes.h`), so a GPU
+   without mirrors (an APU) keeps a pass for each. Any doubt ends the pass as before.
 6. **2D views of 3D textures need `VK_EXT_image_2d_view_of_3d`.** Without the extension, such a sample gets no view.
 7. **The CPU saturates first.** The game's threads, the replay, captures and pipeline compiles share the cores, and
    extra helper threads have lowered fps before. Measure thread counts (`HOS_THREAD_TIMES`, `HOS_SAMPLE`); never raise

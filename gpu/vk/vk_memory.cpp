@@ -44,6 +44,7 @@
 #include "vk_gprof.h"      // (RX_VK_PASS_TIMING)
 #include "import_dead.h"   // (imports no game pool covers given back)
 #include "import_hold.h"
+#include "gpu_writes.h"
 #include "import_reach.h"
 #include "async_copy.h"   // (RX_VK_ASYNC_IMPORT's copy: async_copy_binding)
 #include "import_gate.h"   // (one driver import at a time: import_pool)
@@ -1788,6 +1789,19 @@ bool gpu_pages_on() {
     static const bool v = env_on("RX_VK_GPU_PAGES");
     return v;
 }
+/// (RX_VK_DRAW_BOXES) What the CPU reads of guest memory to know where a draw lands: whether the GPU has writes of it newer than
+/// `value` on the recordings' timeline, and whether the GPU reads it from a mirror, a copy of the submission's bytes, not in place,
+/// where the game may have written the next frame's by then
+static GpuWrites gpu_written_pages;
+bool memory_gpu_wrote_after(uint64_t guest, uint64_t size, uint64_t value) { return gpu_written_pages.newest(guest, size) > value; }
+uint64_t memory_gpu_done() { return mem_completed; }
+bool memory_mirrored(uint64_t guest, uint64_t size) {
+    std::lock_guard lk(pools_mu);
+    const auto it = imported.upper_bound(guest);
+    if (it == imported.begin()) return false;
+    const Pool& p = std::prev(it)->second;
+    return guest + size <= p.hi && p.mstate == Pool::MIRROR_ON && p.mirror;
+}
 // (longshot, ub_snapshot's guard) The GPU writes this thread's recordings have noted that guest memory may not have
 // yet: memory_stamp_gpu's (storage buffers a draw or a dispatch writes, buffer copies and fills, texture-to-buffer copies)
 // and memory_note_gpu_write's (bare and wide storage ranges). A uniform range among them is bound in place, where the GPU
@@ -1913,6 +1927,7 @@ bool memory_u8_written(uint64_t guest, uint64_t size) {
 }
 void memory_stamp_gpu(uint64_t guest, uint64_t size) {
     if (!size) return;
+    gpu_written_pages.note(guest, size, mem_rec_value);
     memory_gpu_writes_note(guest, size);
     memory_u8_writes_note(guest, size);
     memory_stamp(guest, size);
@@ -7505,6 +7520,7 @@ void memory_note_gpu_write(uint64_t gpu, uint64_t size) {
         if (!host->gpu_ptr(gpu, &avail) || avail < size) return;
         guest = host->gpu_guest(gpu);
     }
+    gpu_written_pages.note(guest, size, GpuWrites::kNever);
     memory_gpu_writes_note(guest, size);   // (ub_snapshot's guard: a uniform range among them is bound in place)
     memory_u8_writes_note(guest, size);    // (and the widening of 8-bit indices', on a card without 8-bit index buffers)
     if (mem_check_on()) mem_check_gpu_only(guest, size);   // (RX_VK_MEM_CHECK: these pages' GPU words are in the mirror alone)

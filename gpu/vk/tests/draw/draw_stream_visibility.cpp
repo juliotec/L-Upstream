@@ -90,6 +90,7 @@ void pipe_fast_begin_recording() {}
 void pipelines_undrawn_tick() {}
 void cmd_fast_begin_recording() {}
 void clear_load_op_begin_recording() {}
+void draw_boxes_begin_recording() {}
 void desc_span_fast_begin_recording() {}
 void ubo_ssbo_fast_begin_recording() {}
 void span_heat_plain_begin_recording() {}

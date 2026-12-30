@@ -34,6 +34,10 @@ ls_test(pass_barrier SOURCES pass_barrier.cpp NO_DOCTEST CUTS pb_work pb_macros 
         MUTANTS "the counts shared between threads" FLAGS -O1 -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-function
         WARN TIMEOUT 120)
 ls_test(pass_hazard SOURCES pass_hazard.cpp NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk" WARN)
+ls_test(draw_box SOURCES draw_box.cpp FLAGS -O2 WARN)
+ls_test(gpu_writes SOURCES gpu_writes.cpp WARN)
+ls_test(draw_model SOURCES draw_model.cpp CUTS box_model hm_draw_args NEEDS vulkan_headers FLAGS -Wno-unused-parameter WARN)
+ls_test(draw_apart SOURCES draw_apart.cpp CUTS apart_reads apart_rule cmdfast_hazards NEEDS vulkan_headers FLAGS -Wno-unused-parameter WARN)
 # (batch 19-20: a recording's streams and descriptor pools under failed allocations)
 ls_test(recording_admission SOURCES recording_admission.cpp NO_DOCTEST NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk" FLAGS -O1
         CUTS dsv_sim_turf_sample ra_recording_res ra_pool dsv_stream ra_bank_cache dsv_begin ra_bank_branch ra_descriptors)

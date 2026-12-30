@@ -83,7 +83,7 @@ static VkImageView texture_view_of(uint32_t, VkImageViewType, ViewUse, VkFormat,
 static bool is_depth_texture(const Texture* tex) { return tex && tex->depth; }
 static VkSampler sampler_for(int, bool, bool) { return (VkSampler)0x704; }
 struct Output {
-    struct DepthSample { Texture* texture; size_t descriptor; };
+    struct DepthSample { Texture* texture; size_t descriptor; const void* by; };
     std::vector<VkDescriptorImageInfo> imgs;
     std::vector<DepthSample> depth_samples;
     bool unbindable_image = false;

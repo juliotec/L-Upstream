@@ -40,6 +40,7 @@ WIRED = {
     # deferred full-rect clears before the recording ends)
     "RX_VK_CLEAR_LOAD_OP": "gpu/vk/vk_draw.cpp",
     "RX_VK_CMD_FAST": "gpu/vk/vk_draw.cpp",
+    "RX_VK_DRAW_BOXES": "gpu/vk/vk_draw.cpp",
     # (read once at each replay's start, the helper idle; a packet is taken only in the replay it was made for)
     "RX_VK_DRAW_AHEAD": "gpu/vk/vk_replay.cpp",
     "RX_VK_DRAW_OVERHEAD_LEAN": "gpu/vk/vk_draw.cpp",

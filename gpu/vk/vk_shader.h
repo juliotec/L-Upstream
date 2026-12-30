@@ -12,6 +12,7 @@
 #include "shader_recompiler/runtime_info.h"
 #include "shader_recompiler/shader_info.h"
 
+#include "draw_shape.h"
 #include "vk_internal.h"
 #include "vk_state.h"
 #include "texel_codec.h"
@@ -58,6 +59,9 @@ struct Stage {
     // local_weight: the largest Private or Function array's access chains times its words), noted with phis above: the precompile
     // compiles a heavy one alone (heavy_compile). 0 for smaller modules, off macOS, and while its SPIR-V has not been seen
     mutable uint64_t local_weight = 0;
+    // (longshot) on the fragment stage of a program of two stages, where its draws land and what they read at their own pixels
+    // (draw_shape.h), noted with phis above; none: not a form it knows
+    mutable std::shared_ptr<const draw_shape::Shape> shape;
 };
 
 /// A texture handle the stage reads from a storage buffer: its handle program (Shader::Info::handle_programs, Eden's

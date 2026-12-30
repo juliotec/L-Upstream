@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <regex>
 #include "settings_stand_in.h"
+#include "gpu/vk/gpu_writes.h"
 #include "gpu/vk/import_reach.h"
 #include "gpu/vk/import_hold.h"
 #include "gpu/vk/import_grow.h"
@@ -78,6 +79,8 @@ static std::map<uint64_t, uint64_t> bg_inflight;
 struct DeadImport { uint64_t lo, bytes; };
 static std::deque<DeadImport> dead_imports;
 static void memory_u8_writes_note(uint64_t, uint64_t) {}
+static lsvk::GpuWrites gpu_written_pages;   // (gpu_writes.cpp checks it)
+using lsvk::GpuWrites;
 static void memory_gpu_writes_note(uint64_t, uint64_t) {}
 [[maybe_unused]] static int ec_kind;
 static void early_in_place_write(uint64_t, uint64_t, uint64_t) {}

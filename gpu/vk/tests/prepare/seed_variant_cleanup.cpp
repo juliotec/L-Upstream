@@ -1,5 +1,7 @@
 // Draw variant selection and module ownership (vk_shader.cpp, cut, with the real Stage, Program and curve matcher).
 // Synthetic translation counts the candidates and the modules they keep or release.
+#include "gpu/vk/draw_shape.h"   // (a cut of the renderer uses it)
+namespace draw_shape = lsvk::draw_shape;
 #include "self_run.h"
 #include <array>
 #include "std_all.h"

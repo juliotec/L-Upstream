@@ -24,7 +24,7 @@ struct alignas(64) Pkt {
     Info dinfo[kMaxI];
     Ubo ubo[kMaxW];
     Texture* touch[kMaxI]; Sync sync[kPools]; Miss miss[kMaxL]; Special special[kMaxL];
-    Texture* depth[kMaxL];
+    Texture* depth[kMaxL]; const Shader::TextureDescriptor* depth_by[kMaxL];   // (and the descriptor each is read through)
     Texture* tex[kMaxI]; uint8_t n_tex;   // (every texture it samples)
     VkBuffer vb[16]; VkDeviceSize vo[16], vz[16], vs[16];
     Dw w[kMaxW]; Info info[kMaxI];     // (all of them)
@@ -345,7 +345,7 @@ static int descriptors(Helper& H, Pkt& k, const NvnState& s, const Program& p) {
                 if (hr.tex) k.tex[k.n_tex++] = hr.tex;
                 if (hr.depth_tex) {
                     if (k.n_depth >= kMaxL) why = Y_LIMIT;
-                    else k.depth[k.n_depth++] = hr.depth_tex;
+                    else k.depth_by[k.n_depth] = o.t, k.depth[k.n_depth++] = hr.depth_tex;
                 }
                 if (draw_overhead_lean::image_unbindable(hr.img, dev.null_descriptor)) why = Y_UNSAFE;
             }

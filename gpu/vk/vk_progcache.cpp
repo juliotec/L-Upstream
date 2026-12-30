@@ -910,6 +910,12 @@ bool read_code(FILE* in, std::mutex* mu, int64_t code_at, const Stage& st, std::
 }
 /// The bytes of a stage's code the record itself holds: none when they are in the store
 uint64_t program_cache_code_in_record(int64_t code_at, uint64_t words) { return (code_at & kInStore) ? 0 : words * 4; }
+/// (longshot) Where the draws of a program of a vertex and a fragment stage land (Stage::shape, draw_shape.h)
+static void note_shape(const Program& p, const std::vector<uint32_t>& vertex, const std::vector<uint32_t>& fragment) {
+    if (p.stages[0].vk_stage != VK_SHADER_STAGE_VERTEX_BIT || p.stages[1].vk_stage != VK_SHADER_STAGE_FRAGMENT_BIT) return;
+    draw_shape::Shape s = draw_shape::shape_of(vertex, fragment);
+    if (s.position) p.stages[1].shape = std::make_shared<const draw_shape::Shape>(std::move(s));
+}
 // (longshot, GiantCompile2: precompile_handoff.h heavy_compile) a module of more than 100,000 words (a giant compile's): its local
 // memory's weight, the largest Private or Function array's access chains times its words, noted on the stage with its phis, so for
 // every translated program and every one read from the cache, whatever RX_VK_LMEM_LOG. The precompile compiles a heavy one alone.
@@ -1048,6 +1054,7 @@ void program_cache_save(const Program& p, const std::vector<std::vector<uint32_t
             note_private_memory(p, k, spirv[k]);   // (RX_VK_LMEM_LOG)
             note_local_weight(p, k, spirv[k]);
         }
+    if (spirv.size() == 2 && p.stages.size() == 2) note_shape(p, spirv[0], spirv[1]);
     descriptor_arrays_note(p);   // (its indexed descriptor arrays counted: every translated program passes here, vk_programs.cpp)
     // (it asks itself whether ray tracing is on; and with it off it still keeps a program the motion capture lists,
     // #1449: translated in this run it is not in the file yet, and its capturing vertex stage is made from this SPIR-V)
@@ -1227,6 +1234,7 @@ void program_cache_read(FILE* in, std::mutex* mu, uint64_t key, const std::vecto
         // record without the shader store keeps no place to read them again, program_cache_stage_code)
         const bool keep_code = temporal_meshcap_program(key);
         std::vector<std::vector<uint32_t>> kept_code;
+        std::vector<uint32_t> vertex_code;   // (until the fragment stage is read: note_shape)
         for (uint64_t k = 0; ok && k < n; k++) {
             p->stages.emplace_back();
             Stage& st = p->stages.back();
@@ -1262,6 +1270,8 @@ void program_cache_read(FILE* in, std::mutex* mu, uint64_t key, const std::vecto
             st.words = (uint32_t)std::min<size_t>(spirv.size(), UINT32_MAX);
             note_private_memory(*p, (size_t)k, spirv);   // (RX_VK_LMEM_LOG)
             note_local_weight(*p, (size_t)k, spirv);
+            if (n == 2 && k == 0) vertex_code = std::move(spirv);
+            else if (n == 2) note_shape(*p, vertex_code, spirv);
             ok = ok && st.module;
         }
         ok = ok && answers_fit(*p, p->answers);   // (longshot: an answer past the stages or their slots: not this record)

@@ -2,6 +2,7 @@
 // draw_hazards' empty-sample exit, each with the switch off as before; and where the recorder and loader carry them.
 #include "gpu/vk/perf_lines.h"   // (a cut of the renderer uses it)
 #include "check.h"
+#include "gpu/vk/draw_box.h"
 #include "std_all.h"
 #include <iterator>
 #include <array>
@@ -78,6 +79,7 @@ struct Pass {
     std::vector<const Texture*> sampled;
     uint16_t sampled_targets = 0;
     uint16_t written = 0;
+    lsvk::draw_box::Seen boxes;
     uint64_t rt_serial = ~0ull;
     bool vrs_attached = false;
     uint64_t vrs_cache_frame = ~0ull;
@@ -164,6 +166,7 @@ static uint16_t g_fake_color_mask = 0x1;
 static bool g_fake_depth_write = false;
 static bool target_write_mask(const Program&, const NvnState&, int i) { return (g_fake_color_mask >> i) & 1; }
 static bool depth_writes_enabled(const NvnState&, const Targets& at) { return g_fake_depth_write && at.depth != nullptr; }
+static bool draw_apart(const Program&, const NvnState&, const Targets&, uint16_t, uint16_t) { return false; }   // (draw_box.cpp has the boxes)
 static bool writes_sampled_target(uint16_t writes, uint16_t sampled_targets) { return (writes & sampled_targets) != 0; }
 // (async DLSS: no frame's tail is recorded here)
 enum TailMiss { TAIL_POINTERS };

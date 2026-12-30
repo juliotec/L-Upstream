@@ -7,6 +7,7 @@
 // waiting clear: target/depth_layouts.cpp)
 #include "gpu/vk/perf_lines.h"   // (a cut of the renderer uses it)
 #include "check.h"
+#include "gpu/vk/draw_box.h"
 #include "src_rules.h"
 #include "gpu/vk/mac_paths.h"   // (kMacPaths: the MeshBatch gates of end_pass and the clears)
 using lsvk::kMacPaths;
@@ -79,6 +80,7 @@ struct Pass {
     std::vector<const Texture*> sampled;
     uint16_t sampled_targets = 0;
     uint16_t written = 0;
+    lsvk::draw_box::Seen boxes;
     uint64_t rt_serial = ~0ull;
     bool vrs_attached = false;
     uint64_t vrs_cache_frame = ~0ull;
@@ -245,6 +247,7 @@ static uint16_t g_draw_color_writes = 0x1;
 static bool g_draw_depth_writes = false;
 static bool target_write_mask(const Program&, const NvnState&, int i) { return ((g_draw_color_writes >> i) & 1u) != 0; }
 static bool depth_writes_enabled(const NvnState&, const Targets& at) { return g_draw_depth_writes && at.depth != nullptr; }
+static bool draw_apart(const Program&, const NvnState&, const Targets&, uint16_t, uint16_t) { return false; }   // (draw_box.cpp has the boxes)
 static bool writes_sampled_target(uint16_t writes, uint16_t sampled_targets) { return (writes & sampled_targets) != 0; }
 
 static void vkCmdBeginRendering(VkCommandBuffer, const VkRenderingInfo* ri) {

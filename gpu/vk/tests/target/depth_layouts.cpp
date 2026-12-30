@@ -2,6 +2,7 @@
 // own stand-ins): create's UNDEFINED -> TRANSFER_DST -> clear -> ATTACHMENT, texture_transition_layout and
 // UploadLayoutGuard's r.upload/r.cmd order, begin_pass/clear_depth_stencil (Rule 5), the transfers' layouts.
 #define VK_NO_PROTOTYPES
+#include "gpu/vk/draw_box.h"   // (Pass has its boxes)
 #include "gpu/vk/perf_lines.h"   // (a cut of the renderer uses it)
 #include <vulkan/vulkan_core.h>
 #include "check.h"
@@ -213,6 +214,7 @@ struct Pass {
   VkFormat format0 = VK_FORMAT_UNDEFINED;
   std::vector<const Texture*> sampled;
   uint16_t sampled_targets = 0, written = 0;
+  lsvk::draw_box::Seen boxes;
   uint64_t rt_serial = ~0ull;
   bool vrs_attached = false;
   uint64_t vrs_cache_frame = ~0ull;
