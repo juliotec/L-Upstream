@@ -152,8 +152,11 @@ struct Use {
 /// (a Steam Deck OLED, Minimum preset, Render 50%: every run of the camera turn above every control of its block); 1 on a discrete
 /// GPU, where the take costs nothing it does not save and the classes' memory is not measured. Level 1 with the integrated GPU's
 /// hold is less measured, not shown worse
-inline int reuse_level(const char* env, bool integrated) {
-    if (!env || !*env) return integrated ? 2 : 1;
+inline constexpr uint64_t kLowVramHeapMax = 3584ull << 20;
+inline constexpr uint64_t kIdlePresentsLowVram = 16;
+
+inline int reuse_level(const char* env, bool integrated, uint64_t heap = 0) {
+    if (!env || !*env) return (integrated || (heap && heap <= kLowVramHeapMax)) ? 2 : 1;
     const int v = atoi(env);
     return v <= 0 ? 0 : v >= 2 ? 2 : 1;
 }
@@ -217,9 +220,11 @@ inline constexpr uint64_t kIdlePresentsReuse = 64;
 
 /// How long an image waits in the pool for a target of its shape, in presents: RX_VK_POOL_IDLE as set (at least 1), else
 /// kIdlePresentsReuse while the take by size is on (`reuse_level` 1 or 2) on an integrated GPU, kIdlePresents otherwise
-inline uint64_t idle_presents(const char* env, int reuse_level, bool integrated) {
+inline uint64_t idle_presents(const char* env, int reuse_level, bool integrated, uint64_t heap = 0) {
     if (env && *env) return (uint64_t)std::max(1, atoi(env));
-    return reuse_level >= 1 && integrated ? kIdlePresentsReuse : kIdlePresents;
+    if (reuse_level >= 1 && integrated) return kIdlePresentsReuse;
+    if (reuse_level >= 2 && heap && heap <= kLowVramHeapMax) return kIdlePresentsLowVram;
+    return kIdlePresents;
 }
 
 /// Size classes for the render targets' allocations (RX_VK_TARGET_REUSE_MEMORY=2): a target of the pooled kind is made on an

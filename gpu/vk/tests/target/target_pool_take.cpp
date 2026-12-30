@@ -73,6 +73,7 @@ uint64_t pool_bytes, pool_n, st_pool_reused, st_pool_resized, st_pool_stolen, st
 uint64_t st_miss[(int)target_pool::Miss::count], st_small_gap_pct, st_pool_scale_resets;
 std::atomic<uint64_t> dead_pooled_n{0};
 uint64_t target_block_bytes() { return 16ull << 20; }
+uint64_t device_vram_bytes() { return 0; }
 bool use_on = false;   // (RX_VK_DYNAMIC_TARGET_POOL_HOLD)
 int scale_now = 10000;
 int effective_resolution_scale() { return scale_now; }

@@ -200,11 +200,23 @@ inline uint64_t wb_shadow_cap(uint64_t allowed, bool integrated) {
     return integrated ? std::min<uint64_t>(eighth, 512 * kMB) : eighth;
 }
 
-/// What the spare capture buffers may hold (vk_memory.cpp cap_spare_max): 32 MB where the driver allows 6.5 GB or less
-/// (after a load the retired buffers, 40-60 MB each, stayed as spares for good), no limit elsewhere or with the allowance unknown
+/// What the spare capture buffers may hold (vk_memory.cpp cap_spare_max): proportional (allowed / 96, 12..32 MB) under
+/// 3 GiB allowed so it meets 32 MB cleanly at 3 GiB, 32 MB up to 6.5 GB (after a load the retired buffers, 40-60 MB each,
+/// stayed as spares for good), no limit elsewhere or with the allowance unknown
 inline uint64_t cap_spare_max(uint64_t allowed) {
+    if (allowed && allowed < 3072 * kMB) return std::clamp<uint64_t>(allowed / 96, 12 * kMB, 32 * kMB);
     return allowed && allowed <= 6 * kGB + 512 * kMB ? 32 * kMB : ~0ull;
 }
+
+/// Finalized single-draw textures kept against re-creation (vk_texture.cpp keep_finalized_max): kept at 128 MB on all
+/// GPUs because shrinking below 128 MB can evict released terrain normal maps before revisit (ground streaks).
+inline uint64_t keep_finalized_max(uint64_t) { return 128 * kMB; }
+
+/// Whether new VRAM mirrors pause above 90% of allowance (vk_memory.cpp): on <= 3.5 GiB cards to avoid WDDM spillover
+inline bool mirror_tight(uint64_t heap) { return heap && heap <= 3584 * kMB; }
+
+/// Default recording descriptor pool divisor (vk_draw.cpp make_pool): 2 on <= 3.5 GiB cards to halve driver heap, else 1
+inline uint32_t descriptor_pool_div(uint64_t heap) { return heap && heap <= 3584 * kMB ? 2u : 1u; }
 
 /// The idle staging arenas kept (vk_texture.cpp texture_frame): 64 MB under 3 GiB allowed, 128 MB up to 6.5 GB (with resizable
 /// BAR the arenas are VRAM: an RTX 4050 Laptop held 256 MB of its 5.7 GB idle), else 256 MB (0 unknown: 256 MB)

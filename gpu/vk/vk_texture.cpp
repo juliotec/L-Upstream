@@ -617,10 +617,12 @@ void pool_put(Dead& d) {
     }
 }
 // (longshot) the target_reuse_memory setting (RX_VK_TARGET_REUSE_MEMORY): 0 off, 1 a pooled image's memory taken by size, 2
-// also the size classes; Auto, 2 on an integrated GPU and 1 elsewhere (target_pool::reuse_level)
+// also the size classes; Auto, 2 on an integrated GPU or a discrete GPU of 3584 MiB or less (target_pool::kLowVramHeapMax),
+// and 1 elsewhere (target_pool::reuse_level)
 int reuse_memory_level() {
     static const int v = target_pool::reuse_level(setting_word(settings_start().target_reuse_memory, {nullptr, "0", "1", "2"}),
-                                                  dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
+                                                  dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,
+                                                  device_vram_bytes());
     return v;
 }
 bool reuse_memory_on() { return reuse_memory_level() >= 1; }
@@ -712,9 +714,11 @@ bool pool_take_memory(ImageNeed& need, VkImage& image, VmaAllocation& allocation
 /// RX_VK_POOL_IDLE presents: destroyed, at most 16 a present (64 while VRAM is short). Returns how many
 size_t pool_trim() {
     // (longshot) the target_pool_idle_presents setting (RX_VK_POOL_IDLE=<presents>, stored n + 1); Auto, 64 on an integrated
-    // GPU while a pooled image's memory can be taken by size, else 8 (120 before): target_pool::idle_presents
+    // GPU while a pooled image's memory can be taken by size, 16 on a discrete GPU of 3584 MiB or less with size-class reuse
+    // (reuse_level >= 2), else 8 (120 before): target_pool::idle_presents
     static const uint64_t idle = target_pool::idle_presents(setting_number(settings_start().target_pool_idle_presents, 1).c_str(), reuse_memory_level(),
-                                                            dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
+                                                            dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,
+                                                            device_vram_bytes());
     std::lock_guard lk(pool_mu);
     const uint64_t full_cap = pool_cap();
     const bool pressed = pool_emergency || pool_pressure > 0 || pool_linux_cap;
@@ -4736,20 +4740,25 @@ bool low_vram_texture_mips() {
     static const bool disabled = settings_start().low_vram_mips == 1;   // (low_vram_mips Off, RX_VK_LOW_VRAM_MIPS=0)
     // A driver budget, sampled once, not the card's physical capacity. The
     // preset is checked for each texture so changing it in the menu still works.
-    static const bool small = [] {
-        uint64_t used = 0, allowed = 0;
-        return vram_usage(&used, &allowed) && allowed && allowed <= (4ull << 30) + (512ull << 20);
+    static const uint64_t allowed = [] {
+        uint64_t used = 0, a = 0;
+        return vram_usage(&used, &a) ? a : 0;
     }();
+    const bool tiny_budget = allowed && allowed < (3072ull << 20);
+    const bool small = allowed && allowed <= (4ull << 30) + (512ull << 20);
     // (longshot) An integrated GPU's budget is a share of the system's RAM, which the game shares: an i3-1115G4's UHD Graphics
     // with 16 GB was allowed 7.4 GB, past the 4.5 GiB, while the game, 2 GB of textures and the driver held 12-13 GB and
     // Windows paged the game out (3-6 fps). With 16 GB of RAM or less it counts as small whatever the driver allows
     static const bool shared = dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && system_ram_bytes() &&
                                system_ram_bytes() <= (16ull << 30);
+    if (disabled) return false;
+    // (< 3072 MiB allowed: clamp top mips and skip the 36 MiB BC3 scratch regardless of preset)
+    if (tiny_budget) return true;
     // (Minimum's settings, memory tier 1: Minimum, Auto (this PC) at Minimum's tier, or Custom after either, which keeps them.
     // Custom with no preset behind it goes by Auto's tier for
     // this PC: a Steam Deck on an options file from before memory_budget drew the terrain's 1365x1365x90 arrays at full size, and
     // the arrivals that decode them again took twice as long, 1.0 against 2.2-2.4 s at the save's load)
-    return !disabled && (small || shared) && (opts.preset == 1 || memory_tier_now() == 1);
+    return (small || shared) && (opts.preset == 1 || memory_tier_now() == 1);
 }
 /// (longshot) A 6 GB card (mirror_budget.h six_gb_card) at Low's settings or Minimum's leaves out the same top levels. Low is
 /// what Auto (this PC) picks for it; Balanced and up keep them. A rule of its own beside low_vram_texture_mips, which also

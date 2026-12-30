@@ -109,6 +109,8 @@ static void make_stand_ins() {}
 thread_local VkDescriptorSet last_desc_set = VK_NULL_HANDLE;
 std::atomic<uint64_t> stream_extra{0}, stream_grown{0}, stream_peak{0}, pools_extra{0}, pools_grown{0};
 struct BufferRef { VkBuffer buffer{}; uint64_t offset = 0, size = 0, address = 0; };
+static uint64_t device_vram_bytes() { return 0; }
+namespace policy_rule { inline uint32_t descriptor_pool_div(uint64_t h) { return h && h <= (3584ull << 20) ? 2u : 1u; } }
 #include "cut/ra_pool.inc"
 #include "cut/dsv_stream.inc"
 thread_local VkCommandBuffer rec_cmd{};

@@ -9769,7 +9769,8 @@ bool mirrors_trim() {   // (pools_mu held; true when one was trimmed: its parts 
     // Nor while RX_VK_MIRROR_TIGHT's rule refuses every mirror: the parts would get none)
     uint64_t wanted = 0;
     for (const Pool* w : mirror_wanted) wanted += w->hi - w->lo;
-    static const bool tight_rule = env_on("RX_VK_MIRROR_TIGHT") || dev.policy.mirror_small;   // (device_policy.h)
+    static const bool tight_off = getenv("RX_VK_MIRROR_TIGHT") && env_value_off(getenv("RX_VK_MIRROR_TIGHT"));
+    static const bool tight_rule = env_on("RX_VK_MIRROR_TIGHT") || dev.policy.mirror_small || (!tight_off && policy_rule::mirror_tight(device_vram_bytes()));   // (device_policy.h)
     if (mirror_bytes + wanted + kept > mirror_budget() || (tight_rule && used > allowed / 100 * 90)) return false;
     std::vector<Pool> made;
     for (const mirror_trim::Range& r : pick_parts) {   // (all of them first: one that fails leaves everything as it was)
@@ -10020,7 +10021,8 @@ void memory_begin_submission() {
 bool mirror_fits(uint64_t size, uint64_t heat, uint64_t take) {
     // (longshot: RX_VK_MIRROR_TIGHT=1, none while VRAM is 90% full. Off: 8 GB cards sit there all the time, and without their mirrors
     // the GPU read game memory over PCIe)
-    static const bool tight_rule = env_on("RX_VK_MIRROR_TIGHT") || dev.policy.mirror_small;   // (device_policy.h)
+    static const bool tight_off = getenv("RX_VK_MIRROR_TIGHT") && env_value_off(getenv("RX_VK_MIRROR_TIGHT"));
+    static const bool tight_rule = env_on("RX_VK_MIRROR_TIGHT") || dev.policy.mirror_small || (!tight_off && policy_rule::mirror_tight(device_vram_bytes()));   // (device_policy.h)
     uint64_t used = 0, allowed = 0;
     const bool tight = tight_rule && vram_usage(&used, &allowed) && allowed && used > allowed / 100 * 90;
     // (longshot) the last mirror_small_pct (70) % of the budget only for a pool the GPU binds much (its heat, at least

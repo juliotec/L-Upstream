@@ -168,6 +168,13 @@ TEST_CASE("the sampled ASTC mip policy, per preset, budget, GPU kind, RAM and sw
         {"0,7500,1,0,3072,12,0,1365,11,0,discrete-8gb-16gb-ram-custom-no-budget,0,0,16122,3", {}},
         {"0,3674,1,2,768,10,1,682,10,0,discrete-4gb-custom-no-budget,0,0,16122,1", {}},
         {"0,3674,1,0,3072,12,0,1365,11,0,discrete-4gb-custom-after-low,2,0,16122,1", {}},
+        // (< 3072 MiB allowed: preset-independent mip clamping unless RX_VK_LOW_VRAM_MIPS=0)
+        {"2,1600,1,2,768,10,1,682,10,0,mx330-low-preset-clamped,2,0,16200,0", {}},
+        {"3,1600,1,2,768,10,1,682,10,0,mx330-balanced-preset-clamped,3,0,16200,0", {}},
+        {"0,2400,1,2,768,10,1,682,10,0,gtx1060-3gb-custom-clamped,0,0,16200,0", {}},
+        {"3,3071,1,2,768,10,1,682,10,0,below-3072-balanced-clamped,3,0,16200,0", {}},
+        {"3,3072,1,0,3072,12,0,1365,11,0,at-3072-balanced-unclamped,3,0,16200,0", {}},
+        {"2,1600,1,0,3072,12,0,1365,11,0,mx330-switch-off-overrides,2,0,16200,0", {{"RX_VK_LOW_VRAM_MIPS", "0"}}},
     };
     for (const auto& [args, env] : cases) {
         CAPTURE(args);

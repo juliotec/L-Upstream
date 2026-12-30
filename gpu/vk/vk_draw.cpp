@@ -897,8 +897,10 @@ VkDescriptorPool make_pool(uint32_t shift = 0) {
     // 24 or 48 pools at once, and the driver may keep host memory for all of that. A pool that runs out is followed by another of the same
     // size (cur->extra), so a smaller one is safe, and costs a pool made and destroyed per recording in a scene that needs more: the
     // streams' line counts those (pools_extra), which is what says how small is too small.
-    // the descriptor_pool_div setting, <n> (1..32; 0 Auto, 1): a n-th of both)
-    static const uint32_t div0 = (uint32_t)std::clamp(settings_start().descriptor_pool_div, 1, 32);
+    // the descriptor_pool_div setting, <n> (1..32; 0 Auto: 2 on <= 3.5 GiB VRAM, else 1): a n-th of both)
+    static const uint32_t div0 = settings_start().descriptor_pool_div > 0
+                                     ? (uint32_t)std::clamp(settings_start().descriptor_pool_div, 1, 32)
+                                     : policy_rule::descriptor_pool_div(device_vram_bytes());
     const uint32_t div = div0 << std::min(shift, 4u);
     const VkDescriptorPoolSize sizes[] = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 32768 / div}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16384 / div},

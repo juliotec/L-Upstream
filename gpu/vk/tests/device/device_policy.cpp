@@ -663,6 +663,22 @@ static int run_case(const char*) {
     std::printf("RULE 161 %lld\n", mbs(policy_rule::texture_pool_block(3585 * policy_rule::kMB)));
     std::printf("RULE 162 %lld\n", mbs(policy_rule::texture_pool_block(4096 * policy_rule::kMB)));
     std::printf("RULE 163 %lld\n", mbs(policy_rule::texture_pool_block(8192 * policy_rule::kMB)));
+    std::printf("RULE 164 %lld\n", mbs(policy_rule::cap_spare_max(1600 * policy_rule::kMB)));
+    std::printf("RULE 165 %lld\n", mbs(policy_rule::cap_spare_max(3072 * policy_rule::kMB - 1)));
+    std::printf("RULE 166 %lld\n", mbs(policy_rule::cap_spare_max(3072 * policy_rule::kMB)));
+    std::printf("RULE 167 %lld\n", mbs(policy_rule::keep_finalized_max(0)));
+    std::printf("RULE 168 %lld\n", mbs(policy_rule::keep_finalized_max(900 * policy_rule::kMB)));
+    std::printf("RULE 169 %lld\n", mbs(policy_rule::keep_finalized_max(1600 * policy_rule::kMB)));
+    std::printf("RULE 170 %lld\n", mbs(policy_rule::keep_finalized_max(2400 * policy_rule::kMB)));
+    std::printf("RULE 171 %lld\n", mbs(policy_rule::keep_finalized_max(3072 * policy_rule::kMB)));
+    std::printf("RULE 172 %lld\n", (long long)policy_rule::mirror_tight(0));
+    std::printf("RULE 173 %lld\n", (long long)policy_rule::mirror_tight(2048 * policy_rule::kMB));
+    std::printf("RULE 174 %lld\n", (long long)policy_rule::mirror_tight(3584 * policy_rule::kMB));
+    std::printf("RULE 175 %lld\n", (long long)policy_rule::mirror_tight(3585 * policy_rule::kMB));
+    std::printf("RULE 176 %lld\n", (long long)policy_rule::descriptor_pool_div(0));
+    std::printf("RULE 177 %lld\n", (long long)policy_rule::descriptor_pool_div(2048 * policy_rule::kMB));
+    std::printf("RULE 178 %lld\n", (long long)policy_rule::descriptor_pool_div(3584 * policy_rule::kMB));
+    std::printf("RULE 179 %lld\n", (long long)policy_rule::descriptor_pool_div(3585 * policy_rule::kMB));
     {   // (the number switch's parser alone)
         double v = 7;
         std::string got;
@@ -711,8 +727,8 @@ static const std::vector<WantPc> kPcs = {
     {"RX 5700 (8 GB), AMD's Windows driver (RDNA 1 compiler)", {"draw_ahead", "kinds_ahead", "bc_small_runs", "acquire_ahead", "fetch_bounds", "networks_left_out", "nan_bits", "rt_fetch_default_off", "mesh_fallback_strict_fmul", "bc_copy_per_layer", "gather_offset", "frag_shuffle_fallback", "position_invariant", "mesh_no_optimizer", "amd_cloth_no_optimizer", "fault_gate_serial", "compute_gate_amd", "allowance_at_count_rule", "mirrors", "split_ub_flush", "warp64", "fsr4_tune", "fsr4_arrays_to_buffer", "fsr4_compact_builds", "astc_bc_all", "room_in_blocks_rule", "squeeze_damped", "dlss_cnn", "threaded_auto_render", "threaded_auto_recorder"}, {0, 0, 0, 2, 0, 4, 4769, 2044, 614, 115, 922, -1, 256, 12, 32, 16, 97, 1, 4, 4, 6, 6, 3, 0}, false},
     {"Ryzen 9 7900X's graphics (32 GB), AMD's Windows driver, on 8 of 24 threads", {"bc_small_runs", "acquire_ahead", "fetch_bounds", "networks_left_out", "nan_bits", "rt_fetch_default_off", "mesh_fallback_strict_fmul", "bc_copy_per_layer", "gather_offset", "frag_shuffle_fallback", "position_invariant", "mesh_no_optimizer", "amd_cloth_no_optimizer", "fault_gate_serial", "compute_gate_amd", "allowance_at_count_rule", "split_ub_flush", "warp64", "fsr4_tune", "fsr4_arrays_to_buffer", "fsr4_compact_builds", "astc_bc_all", "threaded_auto_render", "threaded_auto_recorder"}, {0, 0, 0, 2, 0, 16, 4096, 3072, 768, 128, 512, -1, 256, 0, 64, 32, 90, 1, 6, 4, 8, 6, 4, 0}, false},
     {"Radeon 860M (0x1002:0x1114), AMD's Windows driver 26.10.1 (LLPC)", {"draw_ahead", "mesh_fallback_strict_fmul", "bc_small_runs", "acquire_ahead", "fetch_bounds", "networks_left_out", "bc_copy_per_layer", "gather_offset", "frag_shuffle_fallback", "position_invariant", "mesh_no_optimizer", "amd_cloth_no_optimizer", "fault_gate_serial", "compute_gate_amd", "allowance_at_count_rule", "split_ub_flush", "native_float_add", "warp64", "mma_wmma16_fast", "fsr4_tune", "fsr4_postpass_wave64", "fsr4_compact_builds", "astc_bc_all", "dlss_cnn", "threaded_auto_render", "threaded_auto_recorder"}, {0, 0, 0, 2, 0, 16, 4096, 1700, 768, 128, 512, -1, 256, 0, 32, 16, 90, 1, 6, 4, 8, 6, 4, 0}, false},
-    {"MX330 (2 GB), NVIDIA's Windows driver", {"kinds_ahead", "mesh_fallback_strict_fmul", "bc_small_runs", "acquire_ahead", "inline_deku_web_loads", "nv_checkpoints", "allowance_at_count_rule", "mirrors", "split_ub_flush", "small_vram_textures", "astc_bc_all", "room_in_blocks_rule", "squeeze_damped", "dlss_cnn", "threaded_auto_render", "threaded_auto_recorder"}, {0, 0, 0, 1, 85, 4, 1194, 682, 133, 64, 200, 32, 64, 0, 32, 16, 97, 1, 2, 2, 4, 4, 2, 0}, true},
-    {"GTX 1060 (3 GB), NVIDIA's Windows driver", {"kinds_ahead", "mesh_fallback_strict_fmul", "bc_small_runs", "acquire_ahead", "inline_deku_web_loads", "nv_checkpoints", "allowance_at_count_rule", "mirrors", "split_ub_flush", "small_vram_textures", "astc_bc_all", "room_in_blocks_rule", "squeeze_damped", "dlss_cnn", "threaded_auto_render", "threaded_auto_recorder"}, {0, 0, 0, 1, 85, 4, 1792, 1024, 200, 64, 300, 32, 64, 0, 32, 16, 97, 1, 2, 2, 4, 4, 2, 0}, true},
+    {"MX330 (2 GB), NVIDIA's Windows driver", {"kinds_ahead", "mesh_fallback_strict_fmul", "bc_small_runs", "acquire_ahead", "inline_deku_web_loads", "nv_checkpoints", "allowance_at_count_rule", "mirrors", "split_ub_flush", "small_vram_textures", "astc_bc_all", "room_in_blocks_rule", "squeeze_damped", "dlss_cnn", "threaded_auto_render", "threaded_auto_recorder"}, {0, 0, 0, 1, 85, 4, 1194, 682, 133, 64, 200, 16, 64, 0, 32, 16, 97, 1, 2, 2, 4, 4, 2, 0}, true},
+    {"GTX 1060 (3 GB), NVIDIA's Windows driver", {"kinds_ahead", "mesh_fallback_strict_fmul", "bc_small_runs", "acquire_ahead", "inline_deku_web_loads", "nv_checkpoints", "allowance_at_count_rule", "mirrors", "split_ub_flush", "small_vram_textures", "astc_bc_all", "room_in_blocks_rule", "squeeze_damped", "dlss_cnn", "threaded_auto_render", "threaded_auto_recorder"}, {0, 0, 0, 1, 85, 4, 1792, 1024, 200, 64, 300, 25, 64, 0, 32, 16, 97, 1, 2, 2, 4, 4, 2, 0}, true},
 };
 struct WantEnv { const char* what; int pc; std::vector<std::pair<std::string, std::string>> fields; long long mask; std::vector<std::string> ignored; std::vector<std::vector<std::string>> named; bool logged; };
 static const std::vector<WantEnv> kEnv = {
@@ -1003,6 +1019,22 @@ static const std::vector<WantRule> kRules = {
     {"mbs(policy_rule::texture_pool_block(3585 * policy_rule::kMB))", 32},
     {"mbs(policy_rule::texture_pool_block(4096 * policy_rule::kMB))", 32},
     {"mbs(policy_rule::texture_pool_block(8192 * policy_rule::kMB))", 32},
+    {"mbs(policy_rule::cap_spare_max(1600 * policy_rule::kMB))", 16},
+    {"mbs(policy_rule::cap_spare_max(3072 * policy_rule::kMB - 1))", 31},
+    {"mbs(policy_rule::cap_spare_max(3072 * policy_rule::kMB))", 32},
+    {"mbs(policy_rule::keep_finalized_max(0))", 128},
+    {"mbs(policy_rule::keep_finalized_max(900 * policy_rule::kMB))", 128},
+    {"mbs(policy_rule::keep_finalized_max(1600 * policy_rule::kMB))", 128},
+    {"mbs(policy_rule::keep_finalized_max(2400 * policy_rule::kMB))", 128},
+    {"mbs(policy_rule::keep_finalized_max(3072 * policy_rule::kMB))", 128},
+    {"(long long)policy_rule::mirror_tight(0)", 0},
+    {"(long long)policy_rule::mirror_tight(2048 * policy_rule::kMB)", 1},
+    {"(long long)policy_rule::mirror_tight(3584 * policy_rule::kMB)", 1},
+    {"(long long)policy_rule::mirror_tight(3585 * policy_rule::kMB)", 0},
+    {"(long long)policy_rule::descriptor_pool_div(0)", 1},
+    {"(long long)policy_rule::descriptor_pool_div(2048 * policy_rule::kMB)", 2},
+    {"(long long)policy_rule::descriptor_pool_div(3584 * policy_rule::kMB)", 2},
+    {"(long long)policy_rule::descriptor_pool_div(3585 * policy_rule::kMB)", 1},
 };
 static const std::vector<std::pair<int, std::string>> kArch = {{0, "nvidia_ampere"}, {1, "nvidia_ada"}, {2, "nvidia_turing"}, {3, "amd_rdna2"}, {4, "amd_rdna4"}, {9, "amd_gcn"}, {10, "amd_vega"}, {11, "amd_rdna2"}, {23, "amd_rdna1"}, {25, "amd_rdna3"}, {13, "intel_gen12"}, {15, "intel_battlemage"}, {17, "intel_alchemist"}, {19, "unknown"}};
 static const int kAmdWin = 3, kAmdLlpc = 25;

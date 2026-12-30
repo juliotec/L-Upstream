@@ -92,6 +92,23 @@ TEST_CASE("size classes, the take's switch and the pool's idle wait") {
   CHECK(idle_presents("16", 2, true) == 16);
   CHECK(idle_presents("0", 2, true) == 1);
   CHECK(idle_presents("-5", 0, false) == 1);
+  // low-VRAM discrete GPUs (<= 3584 MiB) enable size-class reuse (=2) with bounded 16-present idle wait; >= 4 GB and unknown (0) unchanged
+  CHECK(reuse_level(nullptr, false, 2048 * MB) == 2);
+  CHECK(reuse_level(nullptr, false, 3072 * MB) == 2);
+  CHECK(reuse_level(nullptr, false, 3584 * MB) == 2);
+  CHECK(reuse_level(nullptr, false, 3585 * MB) == 1);
+  CHECK(reuse_level(nullptr, false, 4096 * MB) == 1);
+  CHECK(reuse_level(nullptr, false, 0) == 1);
+  CHECK(reuse_level("1", false, 2048 * MB) == 1);
+  CHECK(reuse_level("0", false, 2048 * MB) == 0);
+  CHECK(idle_presents(nullptr, 2, false, 2048 * MB) == 16);
+  CHECK(idle_presents(nullptr, 2, false, 3584 * MB) == 16);
+  CHECK(idle_presents(nullptr, 1, false, 2048 * MB) == 8);
+  CHECK(idle_presents(nullptr, 2, false, 3585 * MB) == 8);
+  CHECK(idle_presents(nullptr, 2, false, 4096 * MB) == 8);
+  CHECK(idle_presents(nullptr, 2, false, 0) == 8);
+  CHECK(idle_presents(nullptr, 2, true, 2048 * MB) == 64);
+  CHECK(idle_presents("8", 2, false, 2048 * MB) == 8);
 }
 
 TEST_CASE("the dynamic hold: a shape's use over the last kHoldWindow presents sets its images' wait") {
