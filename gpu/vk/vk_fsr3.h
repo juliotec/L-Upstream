@@ -46,6 +46,8 @@ struct Inputs {
     VkImageView output = VK_NULL_HANDLE;
     VkFormat output_format = VK_FORMAT_UNDEFINED;   ///< non-direct g.output format override (UNDEFINED: output_storage_format())
     bool square_output = false;   ///< fuse dlss_out.comp max(c, 0)^2 into accumulate store
+    bool async_compute = false;   ///< recording on the dedicated compute-only queue (direct ::vkx::, compute-only barriers, compute UBO ring)
+    uint64_t async_slot = 0;      ///< compute ring slot [0..kAsyncRingSize) retired on the async compute timeline
 };
 
 /// Whether this device can run the passes: push descriptors enough for the widest pass, storage images in every format the

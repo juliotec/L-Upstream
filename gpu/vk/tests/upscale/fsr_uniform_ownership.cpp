@@ -172,6 +172,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBeginCommandBuffer(VkCommandBuffer,const VkComm
 void vkCmdPipelineBarrier2(VkCommandBuffer, const VkDependencyInfo*) {}
 struct Inputs {
     bool use_prepared_sizes = false;
+    bool async_compute = false;
+    uint64_t async_slot = 0;
     VkImageView output = VK_NULL_HANDLE;
     VkFormat output_format = VK_FORMAT_UNDEFINED;
     bool native_pq = false;
@@ -183,6 +185,8 @@ struct Inputs {
     struct { float device_to_view_depth[2] = {1, 1}; } camera;
 };
 void free_dead() {}
+[[maybe_unused]] void maybe_restore_discarded_async() {}
+[[maybe_unused]] UniformUpload async_uniform_upload(VkDeviceSize, uint64_t) { return {}; }
 template <class... T> bool prepare(T...) { return true; }
 [[maybe_unused]] uint32_t frames_wanted() { return 1; }
 [[maybe_unused]] bool dynamic_render_size() { return true; }
@@ -241,6 +245,7 @@ struct { VkDeviceSize slot_fsr = 0, slot_spd = 0, frame_stride = 0; bool lut_upl
     return true;
 }
 BufferRef upload(unsigned seed) {
+    Inputs in{};
 #include "cut/fsr3_uo_reserve.inc"
     return {};
     Constants k{};

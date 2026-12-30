@@ -123,5 +123,7 @@ TEST_CASE("the temporal targets are 32-bit for SDR FSR 3.1 with storage support,
             }
   CHECK(src_has(src_block(read_repo_file("gpu/vk/vk_temporal.cpp"), "bool packed_color_supported("),
                 "dev.features.shaderStorageImageExtendedFormats"));
-  CHECK(src_has(src_block(read_repo_file("gpu/vk/vk_fsr3.cpp"), "bool chain_evaluate("), "VK_FORMAT_B10G11R11_UFLOAT_PACK32"));
+  const std::string fsr3_src = read_repo_file("gpu/vk/vk_fsr3.cpp");
+  CHECK(src_has(src_block(fsr3_src, "bool chain_evaluate("), "chain_evaluate_impl("));
+  CHECK(src_has(src_block(fsr3_src, "bool chain_evaluate_impl("), "VK_FORMAT_B10G11R11_UFLOAT_PACK32"));
 }

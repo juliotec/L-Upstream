@@ -8,12 +8,14 @@ uint64_t frame_no = 0, signaled = 0, completed = 0;
 uint64_t texture_frame_no() { return frame_no; }
 uint64_t vk_retirement_value() { return signaled + 1; }   // (as vk_replay.cpp: a signal after every recording so far)
 uint64_t vk_timeline_completed() { return completed; }
+uint64_t dlss_async_retirement_value() { return 0; }
+uint64_t dlss_async_completed() { return 0; }
 bool dlss_nr_pending();
 void dlss_nr_idle();
 bool dlss_nr_closing();
 void dlss_fg_let_go() {}   // (DLSS FG's, gpu/vk/tests/dlss/fg_exit.cpp's)
 namespace tp {   // (vk_temporal.cpp's chain state: its lock, its frees in waiting)
-struct Dead { uint64_t frame, value; std::function<void()> fn; void free() { fn(); } };
+struct Dead { uint64_t frame, value, async_value; std::function<void()> fn; void free() { fn(); } };
 struct State { std::mutex mu; std::atomic<bool> holding{false}; std::vector<Dead> dead; };
 State& st() { static State s; return s; }
 #include "cut/fg_exit_temporal.inc"

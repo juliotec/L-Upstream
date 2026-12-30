@@ -210,11 +210,14 @@ VkImageView scene_depth(VkCommandBuffer cmd, const Texture* in, Push& pc, VkImag
     if (sc.depth->samples != VK_SAMPLE_COUNT_1_BIT || !(sc.depth->usage & VK_IMAGE_USAGE_SAMPLED_BIT) ||
         !(sc.depth->aspect & VK_IMAGE_ASPECT_DEPTH_BIT))
         return VK_NULL_HANDLE;
-    const world_depth::Model m = world_depth::model_of(sc.projection);
+    world_depth::Model m = world_depth::model_of(sc.projection);
     if (!m.ok) return VK_NULL_HANDLE;
-    // (after a DLSS on the compute queue the scene's own may hold the next frame's by now: the copy DLSS took)
-    VkImageView view = temporal_tail_depth(sc.depth->width, sc.depth->height);
+    // (after an async upscaler on the compute queue the scene's own may hold the next frame's by now: the copy prep wrote.
+    // FSR 3.1's prep stores 1 - d when fsr_flip is on: flip d = a + b / v to d' = (1 - a) + (-b) / v so sky/distance match)
+    bool tail_reversed = false;
+    VkImageView view = temporal_tail_depth(sc.depth->width, sc.depth->height, &tail_reversed);
     layout = view ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    if (view && tail_reversed) m.a = 1.0 - m.a, m.b = -m.b;
     if (!view) view = temporal_scene_depth_view(cmd, sc.depth);
     if (!view) return VK_NULL_HANDLE;
     // (where nothing was drawn the depth holds its far end: one of its two ends is the farthest, or past every distance)

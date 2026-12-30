@@ -65,6 +65,10 @@ block = "void finish_recording(uint64_t value) {"
 source = "gpu/vk/vk_fsr3.cpp"
 parts = [{block = "void destroy_now("}, {block = "void drop_image("}, {block = "void free_dead("}]
 
+[async_upscale_scheduler]
+source = "gpu/vk/vk_async_upscale.cpp"
+between = ["// ---- async_upscale_scheduler_cut_begin ----", "// ---- async_upscale_scheduler_cut_end ----"]
+
 [[fsr3_ret_backend.mutant]]
 name = "a retired image freed at the next sweep, the GPU done or not"
 replace = [["if (g.dead[i].first && now >= g.dead[i].first)", "if (true)"]]
@@ -115,7 +119,7 @@ replace = [["bool upscale(", "bool admitted("], ["VkCommandBuffer cmd", "[[maybe
 
 [fsr3_uo_reserve]
 source = "gpu/vk/vk_fsr3.cpp"
-between = ["    const UniformUpload uniforms = uniform_upload(g.frame_stride);", "return false;"]
+between = ["    const UniformUpload uniforms = in.async_compute ?", "return false;"]
 end_first = true
 
 [fsr3_uo_upload]

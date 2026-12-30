@@ -21,6 +21,8 @@ static std::vector<std::function<void()>> laters;
 static void temporal_later(std::function<void()> f) { laters.push_back(std::move(f)); }
 static uint64_t vk_retirement_value() { return signaled + 1; }
 static uint64_t vk_timeline_completed() { return gpu_done; }
+static uint64_t dlss_async_retirement_value() { return 0; }
+static uint64_t dlss_async_completed() { return 0; }
 static void destroy_image(VkImage image, VmaAllocation) {
     Bundle& b = bundles[reinterpret_cast<uintptr_t>(image)];
     CHECK(gpu_done >= b.required);
@@ -37,6 +39,7 @@ namespace {
 #include "cut/fsr3_drs_state.inc"
 ;
 State g;
+static void clear_discarded_async() {}
 #include "cut/fsr3_release_helpers.inc"
 }  // namespace
 #include "cut/fsr3_release_fn.inc"

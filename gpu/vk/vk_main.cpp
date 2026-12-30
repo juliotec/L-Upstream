@@ -42,6 +42,7 @@
 #include "vk_bug_report.h"
 #include "auto_settings.h"
 #include "vk_dlss.h"
+#include "async_upscale_policy.h"
 #include "vk_dlssg.h"
 #include "vk_dlssg_layer.h"
 #include "vk_fsr4.h"
@@ -1448,22 +1449,38 @@ bool create_device() {
     // priority, if one was asked, is this queue's too. None to spare: on the replay's queue, as before
     const int headset_queue = headset::own_queue(families[dev.queue_family].queueCount, gate_queue ? 2 : 1);
     if (headset_queue >= 0) queues(dev.queue_family, (uint32_t)headset_queue + 1);
-    // (async DLSS, vk_dlss.h: a queue of a compute-only family for DLSS, not the presents' one)
-    uint32_t async_index = 0;
-    if (dlss_built() && dlss_async_wanted() && dev.props.vendorID == 0x10DE) {   // (NVIDIA: DLSS runs on no other)
-        for (uint32_t i = 0; i < n && g_dlss_async_family == UINT32_MAX; i++) {
-            const uint32_t at = i == compute_family ? 1 : 0;
-            if ((families[i].queueFlags & (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT)) == VK_QUEUE_COMPUTE_BIT && families[i].queueCount > at)
-                g_dlss_async_family = i, async_index = at;
-        }
-        if (g_dlss_async_family != UINT32_MAX) queues(g_dlss_async_family, async_index + 1);
-        logf("vk: async DLSS: %s", g_dlss_async_family != UINT32_MAX ? "on, a compute queue for it (RX_VK_ASYNC_DLSS=0: off)" : "off, the GPU has no compute queue to spare");
-    }
     // (longshot) The queue that binds a guest pool of several dma-bufs (dma_buf_queue.h). RADV before Mesa 25.1 binds sparse
-    // memory on a family of its own only: such a pool was refused there, and foliage was lit every other frame (#2608)
+    // memory on a family of its own only: such a pool was refused there, and foliage was lit every other frame (#2608).
+    // Picked before async compute upscaling so pre-25.1 RADV never aliases queue 0 between dma_buf_sparse_queue and g_dlss_async_queue.
     const uint32_t bind_family = dev.dma_buf_import && f.features.sparseBinding
                                      ? dma_buf_sparse_family(families.data(), n, dev.queue_family, compute_family) : UINT32_MAX;
     if (bind_family != UINT32_MAX) queues(bind_family, 1);
+    // (async compute upscaling, vk_dlss.h / async_upscale_policy.h: a queue of a compute-only family for DLSS on NVIDIA
+    // and FSR 3.1 on AMD and NVIDIA GPUs (on by default; RX_VK_ASYNC_FSR=0 disables), never colliding with
+    // RX_VK_PRESENT_QUEUE or dma_buf_sparse_queue)
+    uint32_t async_index = 0;
+    const bool is_amd = dev.props.vendorID == async_upscale_policy::kVendorAmd;
+    const int fsr_env = fsr3_async_env();
+    const bool fsr_want = fsr3_async_wanted();
+    if (async_upscale_policy::queue_wanted(dev.props.vendorID, dlss_built(), dlss_async_wanted(), fsr_want)) {
+        const uint32_t sparse_conflict = bind_family != dev.queue_family ? bind_family : UINT32_MAX;
+        const auto pick = async_upscale_policy::pick_compute_queue(families.data(), n, compute_family, sparse_conflict);
+        if (pick.family != UINT32_MAX) {
+            g_dlss_async_family = pick.family, async_index = pick.index;
+            queues(g_dlss_async_family, async_index + 1);
+        }
+        const bool dlss_on = !is_amd && dlss_built() && dlss_async_wanted();
+        const char* const hint = dlss_on && fsr_want ? "RX_VK_ASYNC_DLSS=0 / RX_VK_ASYNC_FSR=0: off"
+                                 : dlss_on           ? "RX_VK_ASYNC_DLSS=0: off"
+                                                     : "RX_VK_ASYNC_FSR=0: off";
+        if (g_dlss_async_family != UINT32_MAX)
+            logf("vk: async %s: on, a compute queue for it (family %u queue %u; %s)",
+                 is_amd || !dlss_on ? "FSR 3.1" : "upscale", g_dlss_async_family, async_index, hint);
+        else
+            logf("vk: async %s: off, the GPU has no compute queue to spare", is_amd || !dlss_on ? "FSR 3.1" : "upscale");
+    } else if (is_amd && fsr_env == 0) {
+        logf("vk: async FSR 3.1: off (RX_VK_ASYNC_FSR=0)");
+    }
     // (longshot) The queues' global priority (VK_KHR_global_priority, else VK_EXT_global_priority): the replay's queue's is
     // the device policy's (device_policy.h replay_queue_priority: none by default; with the Debug tab's Game queue priority
     // row at Low, low with NVIDIA's driver on Windows and a fixed frame generation multiplier at the start; its switch over

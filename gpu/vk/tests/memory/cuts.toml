@@ -417,7 +417,7 @@ replace = [["if (dev.dma_buf_sparse_queue == dev.queue) queue_flush_locked();", 
 # (create_device: the family asked for before the device is made, and its queue fetched after)
 [import_sparse_queue_ask]
 source = "gpu/vk/vk_main.cpp"
-between = ["    const uint32_t bind_family = dev.dma_buf_import", "    // (longshot) The queues' global priority (VK_KHR_global_priority"]
+between = ["    const uint32_t bind_family = dev.dma_buf_import", "    // (async compute upscaling,"]
 
 [[import_sparse_queue_ask.mutant]]
 name = "the binding family's queue is not asked for"

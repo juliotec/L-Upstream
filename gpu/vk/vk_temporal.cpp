@@ -278,8 +278,9 @@ struct State {
     uint64_t dlaa_wait_frame = 0;
     Image color, depth, motion, output;
     bool async_moved = false;        // (async DLSS: the frame before's DLSS ran on the compute queue)
-    TemporalImage tail_depth;       // (async DLSS: this frame's scene depth as the prep copied it, the next frame's not over it)
+    TemporalImage tail_depth;       // (async upscale: this frame's scene depth as the prep copied it, the next frame's not over it)
     uint64_t tail_depth_frame = 0;
+    bool tail_depth_reversed = false;   // (dlss_prep wrote 1 - d for FSR 3.1: vk_sharpen flips world_depth::Model)
     Image alt_color, alt_depth, alt_motion, alt_output;   // (async DLSS: the other frame's, in turn)
     VkDescriptorSetLayout prep_set = VK_NULL_HANDLE, out_set = VK_NULL_HANDLE;
     VkPipelineLayout prep_layout = VK_NULL_HANDLE, out_layout = VK_NULL_HANDLE;
@@ -536,7 +537,7 @@ struct State {
     // (value: vk_retirement_value when let go. The frames counted are the replay's: with no window (HOS_HEADLESS, as test runs
     // use) nothing waits for the present ring, and only the 48-slot recording ring bounds how far behind the GPU is, many frames
     // when a frame has few recordings, so 4 frames on did not prove the GPU done with it. Freed once both have passed; never at 0)
-    struct Dead { uint64_t frame; uint64_t value; std::function<void()> free; };
+    struct Dead { uint64_t frame; uint64_t value; uint64_t async_value; std::function<void()> free; };
     std::vector<Dead> dead;   // (what work in flight may still use: freed a few frames on)
     uint64_t asked = 0;       // (the frame an upscale last asked for an engine: temporal_idle)
     std::atomic<bool> holding{false};   // (an engine's state, images or frees still to do: temporal_idle has something to let go)
@@ -580,12 +581,15 @@ bool fail(const char* why) {   // (the network runs: why, when it changes and ev
     return false;
 }
 
-void later(std::function<void()> f) { st().dead.push_back({texture_frame_no(), vk_retirement_value(), std::move(f)}); }
+void later(std::function<void()> f) {
+    st().dead.push_back({texture_frame_no(), vk_retirement_value(), dlss_async_retirement_value(), std::move(f)});
+}
 void free_dead(bool all) {
     State& s = st();
-    const uint64_t now = texture_frame_no(), done = vk_timeline_completed();
+    const uint64_t now = texture_frame_no(), done = vk_timeline_completed(), async_done = dlss_async_completed();
     for (size_t i = 0; i < s.dead.size();) {
-        if (all || (now - s.dead[i].frame > 4 && s.dead[i].value && done >= s.dead[i].value)) {
+        if (all || (now - s.dead[i].frame > 4 && s.dead[i].value && done >= s.dead[i].value &&
+                    (!s.dead[i].async_value || async_done >= s.dead[i].async_value))) {
             s.dead[i].free();
             s.dead[i] = std::move(s.dead.back());
             s.dead.pop_back();
@@ -3565,21 +3569,34 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
              cam.far_z, cam.fov_y * 57.29578f);
     }
     checkpoint_mark(cmd, key, 'e');
-    // (async DLSS, vk_dlss.h: on the graphics queue as always where what follows DLSS is not held, or takes its picture or the scene's
-    // depth at once)
+    // (async compute upscaling, vk_dlss.h: DLSS on NVIDIA, opt-in FSR 3.1 on AMD/NVIDIA; stays on graphics queue whenever
+    // what follows is not held, or takes its picture or the scene's depth at once)
     TemporalImage async_show;
     bool async_moved = false;
     const bool dlss = !strcmp(engine.e->short_name, "DLSS");
-    if (dlss_async_on() && (dlss || dlss_async_sent())) {   // (another engine: behind the jobs so far, DLSS 5's images are shared with them)
-        const char* why = !dlss ? "another upscaler draws" : pre ? "DLAA before the bloom" : framegen_on() || dlssg_loaded() ? "frame generation" : reactive::wanted() ? "the reactive mask"
-                        : world_layer_any() ? "a mod's world layer" : fx_any() ? "a mod's screen effects"
-                        : reshade::enabled.load(std::memory_order_relaxed) ? "ReShade" : !dlss_async_can_split() ? "the recording cannot be split here" : nullptr;
-        async_moved = dlss_async_move(f, async_show, why, hdr);
+    const bool fsr3 = !strcmp(engine.e->short_name, "FSR 3.1");
+    const bool dlss_async_ok = dlss && dlss_built() && dlss_async_wanted();
+    const bool fsr3_async_ok = fsr3 && fsr3_async_wanted();
+    const bool engine_async_ok = dlss_async_ok || fsr3_async_ok;
+    if (dlss_async_on() && (engine_async_ok || dlss_async_sent())) {   // (another engine: behind the jobs so far, shared images)
+        const char* why = !engine_async_ok ? "another upscaler draws"
+                        : pre ? "DLAA before the bloom"
+                        : framegen_on() || dlssg_loaded() ? "frame generation"
+                        : (fsr3_async_ok && dlss_nr_running()) ? "DLSS 5"
+                        : reactive::wanted() ? "the reactive mask"
+                        : world_layer_any() ? "a mod's world layer"
+                        : fx_any() ? "a mod's screen effects"
+                        : reshade::enabled.load(std::memory_order_relaxed) ? "ReShade"
+                        : !dlss_async_can_split() ? "the recording cannot be split here"
+                        : nullptr;
+        if (fsr3_async_ok) async_moved = fsr3_async_move(f, async_show, why);
+        else if (dlss_async_ok) async_moved = dlss_async_move(f, async_show, why, hdr);
+        else (void)dlss_async_submit_move(engine.e->short_name, why, false, {});
     }
     if (!async_moved && s.async_moved) f.reset = true;   // (this queue's DLSS did not see the frames before)
     s.async_moved = async_moved;
     if (async_moved) {
-        s.tail_depth = f.depth, s.tail_depth_frame = now;
+        s.tail_depth = f.depth, s.tail_depth_frame = now, s.tail_depth_reversed = f.depth_reversed;
         std::swap(s.color, s.alt_color), std::swap(s.depth, s.alt_depth);
         std::swap(s.motion, s.alt_motion), std::swap(s.output, s.alt_output);
     }
@@ -3751,11 +3768,13 @@ VkImageView temporal_scene_depth_view(VkCommandBuffer cmd, Texture* depth) {
     return view;
 }
 
-VkImageView temporal_tail_depth(uint32_t width, uint32_t height) {
+VkImageView temporal_tail_depth(uint32_t width, uint32_t height, bool* reversed) {
     State& s = st();
     std::lock_guard lk(s.mu);
     const TemporalImage& d = s.tail_depth;
-    return d.view && s.tail_depth_frame == texture_frame_no() && d.width >= width && d.height >= height ? d.view : VK_NULL_HANDLE;
+    const bool hit = d.view && s.tail_depth_frame == texture_frame_no() && d.width >= width && d.height >= height;
+    if (reversed) *reversed = hit && s.tail_depth_reversed;
+    return hit ? d.view : VK_NULL_HANDLE;
 }
 
 bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImageView in_view, Texture* out,

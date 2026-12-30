@@ -11,6 +11,8 @@ static uint64_t frame_no = 0, retirement = 0, done = 0;
 static uint64_t texture_frame_no() { return frame_no; }
 static uint64_t vk_retirement_value() { return retirement; }
 static uint64_t vk_timeline_completed() { return done; }
+static uint64_t dlss_async_retirement_value() { return 0; }
+static uint64_t dlss_async_completed() { return 0; }
 
 namespace reactive {
 struct State {

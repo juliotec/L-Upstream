@@ -466,9 +466,14 @@ uint64_t rec_seq = 0;                       // (the recordings submitted so far;
 // (RX_VK_RECORDER_PARTS) the highest number on the recordings' timeline whose submit is made, or held with batch_submits: a part's
 // submit is the recorder's, after the render thread has put its recording where the waiters find it (map_recording)
 std::atomic<uint64_t> rec_seq_sent{0};
+std::atomic<uint64_t> async_rec_seq_ok{0};   // (highest non-tail rec_seq actually submitted with VK_SUCCESS)
 void note_seq_sent(uint64_t seq) {
     uint64_t was = rec_seq_sent.load(std::memory_order_relaxed);
     while (seq > was && !rec_seq_sent.compare_exchange_weak(was, seq, std::memory_order_release, std::memory_order_relaxed)) {}
+}
+void note_async_rec_ok(uint64_t seq) {
+    uint64_t was = async_rec_seq_ok.load(std::memory_order_relaxed);
+    while (seq > was && !async_rec_seq_ok.compare_exchange_weak(was, seq, std::memory_order_release, std::memory_order_relaxed)) {}
 }
 /// (RX_VK_RECORDER_PARTS) Until recording seq's submit is made: before a wait on the recordings' timeline for it, which with
 /// batch_submits must find it in the list of held submits that the wait's flush sends; at most timeout_ns, which it leaves at what
@@ -962,7 +967,7 @@ void dlss_async_wrote(uint32_t id) {
     std::lock_guard lk(tail_image_mu);
     frame_tail_images.insert(id);
 }
-uint64_t dlss_async_rec_sent() { return rec::parts_wanted() ? rec_seq_sent.load(std::memory_order_acquire) : rec_seq; }   // (submits really made)
+uint64_t dlss_async_rec_sent() { return async_rec_seq_ok.load(std::memory_order_acquire); }   // (non-tail submits that succeeded)
 VkSemaphore dlss_async_rec_timeline() { return rec_timeline; }
 void queue_flush_locked() {   // (dev.present_mu held)
     if (pend.cbs.empty()) return;
@@ -1035,13 +1040,14 @@ void queue_flush() {
 /// its own lock, so it is neither touched here nor waited for (a runtime stalled on it, or the headset's copy left behind by a
 /// close that gave up on it, holds neither the game nor its close). Without it, the whole device
 static VkResult renderer_queues_wait_idle() {
-    if (!dev.headset_queue && !g_dlss_async_queue) {   // (async DLSS: its queue may wait for a submit not made yet, so not waited for)
+    if (!dev.headset_queue && !g_dlss_async_queue) {   // (async upscale: waited per-queue below so headset/async locks stay ordered)
         const QueueCall named("vkDeviceWaitIdle");
         return vkDeviceWaitIdle(dev.device);
     }
     const QueueCall named("vkQueueWaitIdle");
     VkResult r = vkQueueWaitIdle(dev.queue);
     if (r == VK_SUCCESS && dev.present_queue) r = vkQueueWaitIdle(dev.present_queue);
+    if (r == VK_SUCCESS && g_dlss_async_queue) r = dlss_async_wait_idle();
     return r;
 }
 void device_wait_idle_locked() {   // (dev.present_mu held)
@@ -1924,6 +1930,12 @@ void submit_recording(Recording& r, bool signal_value = true, uint64_t signal_at
     if (res == VK_ERROR_DEVICE_LOST) device_lost();
     if (res != VK_SUCCESS && r.upload_idx > 0) vkQueueWaitIdle(dev.queue);
     if (res == VK_SUCCESS && signal_value) note_timeline_sent(signal.value);
+#ifdef LSVK_IN_VK_REPLAY
+    if (seq && !r.frame_tail) {
+        if (res == VK_SUCCESS) note_async_rec_ok(seq);
+        else if (dlss_async_on()) dlss_async_abort(seq);
+    }
+#endif
 }
 /// (RX_VK_RECORDER_PARTS) A part's end and submit: on the recorder thread, in the ring's order after the part's packets
 /// (post_part), or on the replay's own thread when the recorder did not take it (its ends then wait for the ring, as before). Its
@@ -1954,6 +1966,9 @@ void part_submit(const PartSubmit& s) {
     si.pCommandBufferInfos = cb;
     si.signalSemaphoreInfoCount = nsig;
     si.pSignalSemaphoreInfos = nsig ? signals : nullptr;
+#ifdef LSVK_IN_VK_REPLAY
+    bool async_failed_seq = false;
+#endif
     {
         std::lock_guard lk(dev.present_mu);   // (one queue: submits and presents take turns)
         if (batch_on()) {   // (as submit_recording holds one; it was put where the waiters find it before it was handed over)
@@ -1991,11 +2006,21 @@ void part_submit(const PartSubmit& s) {
             if (res == VK_ERROR_DEVICE_LOST) device_lost();   // (the recorder's too: the report, then the process ends)
             if (res != VK_SUCCESS && r.upload_idx > 0) vkQueueWaitIdle(dev.queue);
             if (res == VK_SUCCESS && s.signal_value) note_timeline_sent(s.value);
+#ifdef LSVK_IN_VK_REPLAY
+            if (s.seq && !r.frame_tail) {
+                if (res == VK_SUCCESS) note_async_rec_ok(s.seq);
+                else async_failed_seq = true;
+            }
+#endif
         }
     }
     if (s.seq) note_seq_sent(s.seq);
-    // (async DLSS: the kept job sent by the recorder, right after the submit it waits for, the queue's lock let go)
-    if (dlss_async_on()) dlss_async_due(dlss_async_rec_sent());
+#ifdef LSVK_IN_VK_REPLAY
+    if (async_failed_seq && dlss_async_on()) dlss_async_abort(s.seq);
+    else
+#endif
+    // (async upscale: the kept job sent by the recorder only after a successful non-tail submit)
+    if (dlss_async_on() && r.submitted && !r.frame_tail) dlss_async_due(dlss_async_rec_sent());
 }
 /// (RX_VK_RECORDER_PARTS) The part's end and submit to the recorder thread (rec::post_part), its number kept for the slot's reuse;
 /// not taken (no ring, the queue's lock held here): made here at once

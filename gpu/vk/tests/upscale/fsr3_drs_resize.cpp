@@ -9,6 +9,7 @@
 #define VK_NO_PROTOTYPES
 #define VK_USE_64_BIT_PTR_DEFINES 0
 #include <vulkan/vulkan.h>
+#include "async_upscale_policy.h"
 
 using VmaAllocation = void*;
 
@@ -48,6 +49,8 @@ struct Inputs {
     bool reset = false;
     bool use_prepared_sizes = false;
     bool square_output = false;
+    bool async_compute = false;
+    uint64_t async_slot = 0;
     VkFormat output_format = VK_FORMAT_UNDEFINED;
     Camera camera{};
 };
@@ -78,6 +81,7 @@ static UniformUpload uniform_upload(VkDeviceSize sz) {
     u.mapped = g_uniform_mem;
     return u;
 }
+static UniformUpload async_uniform_upload(VkDeviceSize sz, uint64_t) { return uniform_upload(sz); }
 static void flush_mapped_range(VmaAllocation, VkDeviceSize, VkDeviceSize) {}
 
 namespace {
@@ -164,6 +168,8 @@ static bool make_pipeline(Pipeline& p, int pass_id, bool square_spec = false) {
 }
 static bool accum_fp16_wanted() { return g_want_accum_fp16; }
 static void free_dead() {}
+static void maybe_restore_discarded_async() {}
+static void clear_discarded_async() {}
 
 static void drop_image(Image& t) {
     if (t.image) drops.push_back(&t);
@@ -185,8 +191,9 @@ static bool make_image(Image& t, VkFormat fmt, uint32_t w, uint32_t h, uint32_t 
     return true;
 }
 
-static void memory_barrier(VkCommandBuffer, VkPipelineStageFlags2, VkAccessFlags2, VkPipelineStageFlags2, VkAccessFlags2) {}
-static void record_pass(VkCommandBuffer, size_t pass, const Resource*, size_t, uint32_t, uint32_t) {
+static void memory_barrier(VkCommandBuffer, VkPipelineStageFlags2, VkAccessFlags2, VkPipelineStageFlags2, VkAccessFlags2,
+                           bool = false) {}
+static void record_pass(VkCommandBuffer, size_t pass, const Resource*, size_t, uint32_t, uint32_t, bool = false) {
     EXPECT(g.passes[pass].pipeline != VK_NULL_HANDLE);
     dispatch_passes++;
     dispatched.push_back(pass);
@@ -206,6 +213,14 @@ static void vkCmdClearColorImage(VkCommandBuffer, VkImage image, VkImageLayout, 
 }
 static void vkCmdCopyBufferToImage(VkCommandBuffer, VkBuffer, VkImage, VkImageLayout, uint32_t, const VkBufferImageCopy*) {
     lut_copies++;
+}
+static void cmd_barrier2(VkCommandBuffer cmd, const VkDependencyInfo* di, bool) { vkCmdPipelineBarrier2(cmd, di); }
+static void cmd_clear_color(VkCommandBuffer cmd, VkImage img, const VkClearColorValue* val,
+                            const VkImageSubresourceRange* range, bool) {
+    vkCmdClearColorImage(cmd, img, VK_IMAGE_LAYOUT_GENERAL, val, 1, range);
+}
+static void cmd_copy_buf_to_img(VkCommandBuffer cmd, VkBuffer buf, VkImage img, const VkBufferImageCopy* copy, bool) {
+    vkCmdCopyBufferToImage(cmd, buf, img, VK_IMAGE_LAYOUT_GENERAL, 1, copy);
 }
 #include "cut/fsr3_drs_prepare.inc"
 }   // namespace

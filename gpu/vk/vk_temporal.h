@@ -273,7 +273,7 @@ VkImageView temporal_scene_depth_view(VkCommandBuffer cmd, Texture* depth);
 /// (async DLSS) The scene's depth this frame's DLSS took, in an image of ours the next frame leaves alone (R32F, GENERAL
 /// layout), when DLSS ran on the compute queue. The image may be larger than this size: the scene is its top left, texel for
 /// texel. Null otherwise: the scene's own depth is there
-VkImageView temporal_tail_depth(uint32_t width, uint32_t height);
+VkImageView temporal_tail_depth(uint32_t width, uint32_t height, bool* reversed = nullptr);
 /// (RX_VK_VRS=adaptive) Current-frame scene colour and optional motion views produced by dlss_prep.comp / actor
 /// motion for `frame` at render size `rw x rh` (all in VK_IMAGE_LAYOUT_GENERAL, with image extent `in_w x in_h >= rw x rh`).
 /// False when no temporal prep ran for this frame (e.g. dlss=0 Game's own upscaler without FG inputs).

@@ -139,6 +139,8 @@ void post_part_submit(const PartSubmit&) { need(false, "a part handed to a recor
 bool memory_tail_open() { return false; }
 bool memory_tail_end() { return true; }
 void dlss_async_add_wait(const Recording&, VkSubmitInfo2&, VkSemaphoreSubmitInfo (&)[2]) {}
+uint64_t dlss_async_retirement_value() { return 0; }
+uint64_t dlss_async_completed() { return 0; }
 VkResult frame_tail_submit(const VkSubmitInfo2& si, VkFence fence, bool, bool) { return submit_or_retry(si, fence); }
 #include "cut/fsr_ret_replay.inc"
 #include "cut/dsv_submit.inc"

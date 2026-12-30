@@ -18,7 +18,9 @@
 #include <vector>
 
 #include "vk_fsr3.h"
+#include "async_upscale_policy.h"
 #include "upscale_route.h"   // (the FPS counter footer's record of the gameplay upscale as drawn)
+#include "vk_dlss.h"
 #include "vk_fsr3_inputs.h"
 #include "vk_draw.h"      // (descriptors_disturbed)
 #include "vk_gprof.h"     // (RX_VK_PASS_TIMING: a span per pass, so the report names them)
@@ -129,6 +131,7 @@ struct Image {
     std::vector<VkImageView> levels;            ///< one per level, for the mipped ones
     uint32_t width = 0, height = 0, level_count = 1;
     VkFormat format = VK_FORMAT_UNDEFINED;
+    uint64_t async_retire = 0;                  ///< async compute timeline value to wait for before destroying
 };
 
 /// cbFSR3Upscaler, exactly as ffx_fsr3upscaler.cpp lays it out. The size is asserted because every
@@ -175,18 +178,70 @@ struct Resource {
     VkDeviceSize size = 0;
 };
 
+constexpr VkImageSubresourceRange ALL_LEVELS{VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
+
 /// A memory dependency over the whole queue, in the synchronization2 form this renderer loads.
+/// When direct is true (dedicated compute-only command buffer), bypasses vk_work.h / RX_VK_RECORDER macros.
 void memory_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src_stage, VkAccessFlags2 src,
-                    VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst) {
+                    VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst, bool direct = false) {
     VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
     b.srcStageMask = src_stage, b.srcAccessMask = src;
     b.dstStageMask = dst_stage, b.dstAccessMask = dst;
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.memoryBarrierCount = 1, di.pMemoryBarriers = &b;
-    vkCmdPipelineBarrier2(cmd, &di);
+    if (direct) (::vkx::vkCmdPipelineBarrier2)(cmd, &di);
+    else vkCmdPipelineBarrier2(cmd, &di);
 }
 
-constexpr VkImageSubresourceRange ALL_LEVELS{VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
+void cmd_barrier2(VkCommandBuffer cmd, const VkDependencyInfo* di, bool direct) {
+    if (direct) (::vkx::vkCmdPipelineBarrier2)(cmd, di);
+    else vkCmdPipelineBarrier2(cmd, di);
+}
+
+void cmd_clear_color(VkCommandBuffer cmd, VkImage img, const VkClearColorValue* val,
+                     const VkImageSubresourceRange* range, bool direct) {
+    if (direct) (::vkx::vkCmdClearColorImage)(cmd, img, VK_IMAGE_LAYOUT_GENERAL, val, 1, range);
+    else vkCmdClearColorImage(cmd, img, VK_IMAGE_LAYOUT_GENERAL, val, 1, range);
+}
+
+void cmd_copy_buf_to_img(VkCommandBuffer cmd, VkBuffer buf, VkImage img, const VkBufferImageCopy* copy, bool direct) {
+    if (direct) (::vkx::vkCmdCopyBufferToImage)(cmd, buf, img, VK_IMAGE_LAYOUT_GENERAL, 1, copy);
+    else vkCmdCopyBufferToImage(cmd, buf, img, VK_IMAGE_LAYOUT_GENERAL, 1, copy);
+}
+
+struct AsyncUbo {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation memory = nullptr;
+    uint8_t* mapped = nullptr;
+    VkDeviceSize stride = 0;
+};
+AsyncUbo g_async_ubo;
+
+/// Dedicated compute-owned UBO ring (async_upscale_policy::kAsyncRingSize slots, retired on the async compute timeline).
+/// Avoids allocating FSR 3.1 constants from the graphics recording's cur->stream (which recycles on the graphics fence
+/// before the async compute job finishes).
+UniformUpload async_uniform_upload(VkDeviceSize frame_stride, uint64_t slot) {
+    constexpr uint64_t ring = async_upscale_policy::kAsyncRingSize;
+    const auto slice = async_upscale_policy::acquire_ubo_slot(
+        slot, slot, ring, frame_stride, dev.props.limits.minUniformBufferOffsetAlignment,
+        dev.props.limits.nonCoherentAtomSize);
+    if (!slice.available) return {};
+    if (!g_async_ubo.buffer) {
+        void* ptr = nullptr;
+        const VkBufferUsageFlags usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        if (!create_buffer(slice.stride * ring, usage, true, g_async_ubo.buffer, g_async_ubo.memory, &ptr) || !ptr) {
+            if (g_async_ubo.buffer) destroy_buffer(g_async_ubo.buffer, g_async_ubo.memory);
+            g_async_ubo = {};
+            return {};
+        }
+        g_async_ubo.mapped = static_cast<uint8_t*>(ptr);
+        g_async_ubo.stride = slice.stride;
+    } else if (g_async_ubo.stride < slice.stride) {
+        return {};
+    }
+    const VkDeviceSize offset = slice.slot * g_async_ubo.stride;
+    return {{g_async_ubo.buffer, offset, slice.size, 0}, g_async_ubo.mapped + offset, g_async_ubo.memory};
+}
 
 struct State {
     bool tried = false;
@@ -221,6 +276,54 @@ struct State {
 
 State g;
 
+struct EvalSnapshot {
+    int32_t previous_render_size[2]{};
+    int32_t previous_upscale_size[2]{};
+    float previous_jitter[2]{};
+    float frame_index = 0.0f;
+    uint32_t parity = 0;
+    uint32_t spd_dirty_x = 0, spd_dirty_y = 0;
+    bool first_evaluation = true;
+    bool lut_uploaded = false;
+};
+EvalSnapshot g_async_snap;
+std::atomic<bool> g_async_discarded{false};
+
+EvalSnapshot snapshot_eval_state() {
+    EvalSnapshot s;
+    memcpy(s.previous_render_size, g.previous_render_size, sizeof s.previous_render_size);
+    memcpy(s.previous_upscale_size, g.previous_upscale_size, sizeof s.previous_upscale_size);
+    memcpy(s.previous_jitter, g.previous_jitter, sizeof s.previous_jitter);
+    s.frame_index = g.frame_index;
+    s.parity = g.parity;
+    s.spd_dirty_x = g.spd_dirty_x;
+    s.spd_dirty_y = g.spd_dirty_y;
+    s.first_evaluation = g.first_evaluation;
+    s.lut_uploaded = g.lut_uploaded;
+    return s;
+}
+
+void restore_eval_state(const EvalSnapshot& s) {
+    memcpy(g.previous_render_size, s.previous_render_size, sizeof s.previous_render_size);
+    memcpy(g.previous_upscale_size, s.previous_upscale_size, sizeof s.previous_upscale_size);
+    memcpy(g.previous_jitter, s.previous_jitter, sizeof s.previous_jitter);
+    g.frame_index = s.frame_index;
+    g.parity = s.parity;
+    g.spd_dirty_x = s.spd_dirty_x;
+    g.spd_dirty_y = s.spd_dirty_y;
+    g.first_evaluation = s.first_evaluation;
+    g.lut_uploaded = s.lut_uploaded;
+}
+
+void maybe_restore_discarded_async() {
+    if (g_async_discarded.exchange(false, std::memory_order_acq_rel)) restore_eval_state(g_async_snap);
+}
+
+void clear_discarded_async() {
+    g_async_snap = snapshot_eval_state();
+    g_async_discarded.store(false, std::memory_order_release);
+}
+
 void destroy_now(Image& t) {
     for (VkImageView v : t.levels) vkDestroyImageView(dev.device, v, nullptr);
     if (t.view) vkDestroyImageView(dev.device, t.view, nullptr);
@@ -228,16 +331,24 @@ void destroy_now(Image& t) {
     t = Image{};
 }
 
-/// Retain every view and its image until a later submission covers the old recordings.
+/// Retain every view and its image until both graphics and async compute uses complete.
 void drop_image(Image& t) {
-    if (t.image) g.dead.push_back({vk_retirement_value(), std::move(t)});
+    if (t.image) {
+        t.async_retire = dlss_async_retirement_value();
+        g.dead.push_back({vk_retirement_value(), std::move(t)});
+    }
     t = Image{};
 }
 
 void free_dead() {
     const uint64_t now = vk_timeline_completed();
+    const uint64_t async_now = dlss_async_completed();
     for (size_t i = 0; i < g.dead.size();) {
         if (g.dead[i].first && now >= g.dead[i].first) {
+            if (g.dead[i].second.async_retire && async_now < g.dead[i].second.async_retire) {
+                i++;
+                continue;
+            }
             destroy_now(g.dead[i].second);
             g.dead[i] = std::move(g.dead.back());
             g.dead.pop_back();
@@ -264,6 +375,9 @@ bool make_image(Image& t, VkFormat format, uint32_t width, uint32_t height, uint
     // (longshot: and a copy's source: the output's picture goes into vk_temporal.cpp's chain output, kChainEngine)
     ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    const uint32_t both_families[2] = {dev.queue_family, g_dlss_async_family};
+    if (fsr3_async_on() && dev.queue_family != g_dlss_async_family)
+        ci.sharingMode = VK_SHARING_MODE_CONCURRENT, ci.queueFamilyIndexCount = 2, ci.pQueueFamilyIndices = both_families;
     if (!create_image(ci, t.image, t.memory, false)) {
         logf("vk: fsr3: a %ux%u image (format %d) was not made", t.width, t.height, (int)format);
         t.image = VK_NULL_HANDLE;
@@ -390,7 +504,8 @@ void make_uniform_layout() {
 
 /// Records one pass: its descriptors pushed in the order the pass file numbers them, then the two samplers it declares at
 /// 1000 and 1001, then the dispatch, and a barrier after it (every pass reads what the one before it wrote).
-void record_pass(VkCommandBuffer cmd, size_t pass, const Resource* res, size_t count, uint32_t groups_x, uint32_t groups_y) {
+void record_pass(VkCommandBuffer cmd, size_t pass, const Resource* res, size_t count, uint32_t groups_x, uint32_t groups_y,
+                 bool direct = false) {
     const PassInfo& info = PASSES[pass];
     const Pipeline& p = g.passes[pass];
     std::vector<VkDescriptorImageInfo> images(count);
@@ -423,13 +538,21 @@ void record_pass(VkCommandBuffer cmd, size_t pass, const Resource* res, size_t c
         w.pImageInfo = info_ptr;
         writes.push_back(w);
     }
-    const bool timed = gprof_begin(cmd);   // (RX_VK_PASS_TIMING=1: GPU ms by pass name)
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipeline);
-    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, (uint32_t)writes.size(), writes.data());
-    vkCmdDispatch(cmd, std::max(1u, groups_x), std::max(1u, groups_y), 1);
-    if (timed) gprof_end(cmd, std::string("fsr3 ") + info.name);
+    if (direct) {
+        (::vkx::vkCmdBindPipeline)(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipeline);
+        (::vkx::vkCmdPushDescriptorSetKHR)(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, (uint32_t)writes.size(),
+                                           writes.data());
+        (::vkx::vkCmdDispatch)(cmd, std::max(1u, groups_x), std::max(1u, groups_y), 1);
+    } else {
+        const bool timed = gprof_begin(cmd);   // (RX_VK_PASS_TIMING=1: GPU ms by pass name)
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipeline);
+        vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, (uint32_t)writes.size(), writes.data());
+        vkCmdDispatch(cmd, std::max(1u, groups_x), std::max(1u, groups_y), 1);
+        if (timed) gprof_end(cmd, std::string("fsr3 ") + info.name);
+    }
     memory_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
-                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                   direct);
 }
 
 std::vector<Image*> all_images() {
@@ -575,6 +698,7 @@ bool prepare(uint32_t render_width, uint32_t render_height, uint32_t upscale_wid
     g.lut_uploaded = false;
     g.parity = 0;
     g.spd_dirty_x = g.spd_dirty_y = 0;
+    clear_discarded_async();
     if (!made) {
         for (Image* t : all_images()) drop_image(*t);
         g.render_width = g.render_height = g.max_render_width = g.max_render_height = 0;
@@ -637,6 +761,7 @@ uint32_t max_render_width() { return g.max_render_width; }
 uint32_t max_render_height() { return g.max_render_height; }
 
 void release() {
+    clear_discarded_async();
     for (Image* t : all_images()) drop_image(*t);   // (retired: freed once the GPU's uses of them are done)
     g.render_width = g.render_height = g.max_render_width = g.max_render_height = 0;
     g.upscale_width = g.upscale_height = 0;
@@ -648,13 +773,15 @@ void release() {
 
 bool upscale(VkCommandBuffer cmd, const Inputs& in) {
     free_dead();
+    maybe_restore_discarded_async();
     if (!in.color || !in.depth || !in.motion) return false;
     const bool dynamic = in.use_prepared_sizes ? g.prepared_dynamic : dynamic_render_size();
     if (!prepare(in.render_width, in.render_height, in.upscale_width, in.upscale_height, dynamic,
                  in.output ? VK_FORMAT_UNDEFINED : in.output_format))
         return false;
 
-    const UniformUpload uniforms = uniform_upload(g.frame_stride);
+    const UniformUpload uniforms = in.async_compute ? async_uniform_upload(g.frame_stride, in.async_slot)
+                                                    : uniform_upload(g.frame_stride);
     if (!uniforms.binding) return false;
 
     const bool first = g.first_evaluation;
@@ -724,12 +851,10 @@ bool upscale(VkCommandBuffer cmd, const Inputs& in) {
 
     const uint32_t p = g.parity, q = p ^ 1u;
 
+    const bool direct = in.async_compute;
     // What was written before (the inputs: vk_fsr3_inputs.cpp) has to be visible, and new images need their first layout.
-    memory_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                   VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
-                       VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                   VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                   VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    const auto entry = async_upscale_policy::fsr3_entry_barrier_masks(direct);
+    memory_barrier(cmd, entry.src_stage, entry.src_access, entry.dst_stage, entry.dst_access, direct);
     const std::vector<Image*> all = all_images();
     if (first) {
         std::vector<VkImageMemoryBarrier2> to_general;
@@ -749,9 +874,9 @@ bool upscale(VkCommandBuffer cmd, const Inputs& in) {
         VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         di.imageMemoryBarrierCount = (uint32_t)to_general.size();
         di.pImageMemoryBarriers = to_general.data();
-        vkCmdPipelineBarrier2(cmd, &di);
+        cmd_barrier2(cmd, &di, direct);
         const VkClearColorValue zero{};
-        for (const Image* t : all) vkCmdClearColorImage(cmd, t->image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &ALL_LEVELS);
+        for (const Image* t : all) cmd_clear_color(cmd, t->image, &zero, &ALL_LEVELS, direct);
     }
     if (!g.lut_uploaded) {
         g.lut_uploaded = true;
@@ -759,7 +884,7 @@ bool upscale(VkCommandBuffer cmd, const Inputs& in) {
         copy.bufferOffset = base + lut_at;
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copy.imageExtent = {128, 1, 1};
-        vkCmdCopyBufferToImage(cmd, uniforms.binding.buffer, g.lanczos_lut.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+        cmd_copy_buf_to_img(cmd, uniforms.binding.buffer, g.lanczos_lut.image, &copy, direct);
     }
     // Per frame: the nearest-depth scratch, the SPD counter, and spd_mips when needed; the history on a reset.
     // luma_pyramid writes mip 5 for [0, spd_x) x [0, spd_y) and shading_change_pyramid writes mips 0..5 before read.
@@ -768,21 +893,21 @@ bool upscale(VkCommandBuffer cmd, const Inputs& in) {
     // shading_change's bilinear border taps on mips 0..2 at 0.0f for exact multiple-of-64 DRS widths).
     const bool fast = sec_fast();
     const VkClearColorValue zero{};
-    vkCmdClearColorImage(cmd, g.previous_nearest_depth.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &ALL_LEVELS);
-    vkCmdClearColorImage(cmd, g.spd_atomic.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &ALL_LEVELS);
+    cmd_clear_color(cmd, g.previous_nearest_depth.image, &zero, &ALL_LEVELS, direct);
+    cmd_clear_color(cmd, g.spd_atomic.image, &zero, &ALL_LEVELS, direct);
     const bool shrink_spd = spd_x < g.spd_dirty_x || spd_y < g.spd_dirty_y;
     const bool clear_spd = !fast || (!first && shrink_spd);
-    if (clear_spd) vkCmdClearColorImage(cmd, g.spd_mips.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &ALL_LEVELS);
+    if (clear_spd) cmd_clear_color(cmd, g.spd_mips.image, &zero, &ALL_LEVELS, direct);
     g.spd_dirty_x = clear_spd || first ? spd_x : std::max(g.spd_dirty_x, spd_x);
     g.spd_dirty_y = clear_spd || first ? spd_y : std::max(g.spd_dirty_y, spd_y);
     if (reset) {
-        vkCmdClearColorImage(cmd, g.accumulation[p].image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &ALL_LEVELS);
+        cmd_clear_color(cmd, g.accumulation[p].image, &zero, &ALL_LEVELS, direct);
         VkClearColorValue info{};
         info.float32[0] = -1.0f, info.float32[1] = 1.0f;
-        vkCmdClearColorImage(cmd, g.frame_info.image, VK_IMAGE_LAYOUT_GENERAL, &info, 1, &ALL_LEVELS);
+        cmd_clear_color(cmd, g.frame_info.image, &info, &ALL_LEVELS, direct);
     }
     memory_barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                   VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+                   VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT, direct);
 
     const auto tex = [](const Image& t) { return Resource{t.view}; };
     const auto mip = [](uint32_t level) {
@@ -796,7 +921,7 @@ bool upscale(VkCommandBuffer cmd, const Inputs& in) {
     const Resource cb_spd{VK_NULL_HANDLE, uniforms.binding.buffer, base + g.slot_fsr, g.slot_spd};
     const auto groups = [](int32_t size, uint32_t tile) { return ((uint32_t)std::max(1, size) + tile - 1) / tile; };
     const auto run = [&](size_t pass, std::initializer_list<Resource> res, uint32_t gx, uint32_t gy) {
-        record_pass(cmd, pass, res.begin(), res.size(), gx, gy);
+        record_pass(cmd, pass, res.begin(), res.size(), gx, gy, direct);
     };
 
     run(fast ? P_PREPARE_INPUTS_LDS : P_PREPARE_INPUTS,
@@ -811,10 +936,10 @@ bool upscale(VkCommandBuffer cmd, const Inputs& in) {
     // finishes the chain: it counts up to num_work_groups and the last one through does the tail. Cleared only once a frame,
     // the second pass would start at the total, elect no workgroup, and the ones waiting on the tail would spin
     memory_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                   VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    vkCmdClearColorImage(cmd, g.spd_atomic.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &ALL_LEVELS);
+                   VK_ACCESS_2_TRANSFER_WRITE_BIT, direct);
+    cmd_clear_color(cmd, g.spd_atomic.image, &zero, &ALL_LEVELS, direct);
     memory_barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                   VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+                   VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT, direct);
     run(g.wave ? P_SHADING_CHANGE_PYRAMID : P_SHADING_CHANGE_PYRAMID_NOWAVE,
         {current_luma, tex(g.luma[q]), tex(g.dilated_motion_vectors), exposure, tex(g.spd_atomic), mip(0), mip(1), mip(2),
          mip(3), mip(4), mip(5), cb_fsr, cb_spd},
@@ -972,7 +1097,7 @@ int chain_prepare(VkCommandBuffer, uint32_t rw, uint32_t rh, uint32_t ow, uint32
     if (r < 0) *why = "its passes could not be made";
     return r;
 }
-bool chain_evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
+bool chain_evaluate_impl(VkCommandBuffer cmd, const TemporalFrame& f, bool async_compute, uint64_t async_slot) {
     ChainState& c = chain_state();
     fsr3_math::Camera camera;
     if (!fsr3_math::camera_from_projection(f.projection, camera)) {
@@ -991,6 +1116,8 @@ bool chain_evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
     if (direct_out) ai.output = f.output.view;
     else ai.output_format = f.output.format;
     ai.square_output = direct_out && f.square_output;
+    ai.async_compute = async_compute;
+    ai.async_slot = async_slot;
     ai.render_width = f.render_w, ai.render_height = f.render_h;
     ai.upscale_width = f.output.width, ai.upscale_height = f.output.height;
     ai.jitter[0] = f.jitter[0], ai.jitter[1] = f.jitter[1];
@@ -1004,8 +1131,10 @@ bool chain_evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
     ai.reset = f.reset;
     // (what the scene's transparent draws changed, when RX_VK_REACTIVE asks for it and there were any: vk_reactive.h. The
     // same mask DLSS gets on this chain, as large as the chain's inputs; without one FSR's default reactivity, as before)
-    if (reactive::Mask m; reactive::mask(cmd, f.render_w, f.render_h, f.color.width, f.color.height, f.color.view, m))
-        ai.reactive = m.view;
+    if (!async_compute) {
+        if (reactive::Mask m; reactive::mask(cmd, f.render_w, f.render_h, f.color.width, f.color.height, f.color.view, m))
+            ai.reactive = m.view;
+    }
     if (!fsr3::upscale(cmd, ai)) return false;
     if (!direct_out) {
         const VkImage picture = fsr3::output_image();
@@ -1017,7 +1146,8 @@ bool chain_evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
             b.dstStageMask = dst_stage, b.dstAccessMask = dst_access;
             VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             di.memoryBarrierCount = 1, di.pMemoryBarriers = &b;
-            vkCmdPipelineBarrier2(cmd, &di);
+            if (async_compute) (::vkx::vkCmdPipelineBarrier2)(cmd, &di);
+            else vkCmdPipelineBarrier2(cmd, &di);
         };
         barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
@@ -1025,7 +1155,11 @@ bool chain_evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
         region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         region.extent = {f.output.width, f.output.height, 1};
-        vkCmdCopyImage(cmd, picture, VK_IMAGE_LAYOUT_GENERAL, f.output.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+        if (async_compute)
+            (::vkx::vkCmdCopyImage)(cmd, picture, VK_IMAGE_LAYOUT_GENERAL, f.output.image, VK_IMAGE_LAYOUT_GENERAL, 1,
+                                    &region);
+        else
+            vkCmdCopyImage(cmd, picture, VK_IMAGE_LAYOUT_GENERAL, f.output.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
         barrier(VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
     }
@@ -1036,7 +1170,11 @@ bool chain_evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
     c.told = true;
     return true;
 }
-void chain_release() { fsr3::release(); }   // (the passes stay; their images are made again when FSR 3.1 draws next)
+bool chain_evaluate(VkCommandBuffer cmd, const TemporalFrame& f) { return chain_evaluate_impl(cmd, f, false, 0); }
+void chain_release() {
+    dlss_async_release();
+    fsr3::release();   // (the passes stay; their images are made again when FSR 3.1 draws next)
+}
 uint64_t chain_memory() { return fsr3::memory(); }   // (its internal images, for the chain's status line)
 // The vendored passes are already compiled with HDR_COLOR_INPUT=1. Only the RGBA16F scene (a mod's, settings/options.h
 // scene_rgba16f) opts into the chain's linear HDR preparation/output; the game's own scene keeps its perceptual path.
@@ -1051,6 +1189,26 @@ const TemporalEngine kChainEngine{.name = "AMD FSR 3.1", .short_name = "FSR 3.1"
 } // namespace
 
 const TemporalEngine* fsr3_engine() { return &kChainEngine; }
+
+namespace fsr3 {
+void save_async_snapshot() {
+    maybe_restore_discarded_async();
+    g_async_snap = snapshot_eval_state();
+}
+void mark_async_discarded() { g_async_discarded.store(true, std::memory_order_release); }
+} // namespace fsr3
+
+bool fsr3_async_move(const TemporalFrame& f, TemporalImage& show, const char* why_not) {
+    return dlss_async_submit_move(
+        "FSR 3.1", why_not, fsr3::supported(),
+        [&](VkCommandBuffer c, uint64_t slot) {
+            fsr3::save_async_snapshot();
+            if (!chain_evaluate_impl(c, f, true, slot)) return false;
+            show = f.output;
+            return true;
+        },
+        [] { fsr3::mark_async_discarded(); });
+}
 
 bool fsr3_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImageView in_view, Texture* out,
                   VkImageView out_view, uint32_t out_level) {

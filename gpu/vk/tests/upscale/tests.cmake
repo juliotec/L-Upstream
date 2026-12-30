@@ -1,8 +1,10 @@
 # The renderer's upscale shaders (tests/README.md).
 ls_test(fixed_share_upscale SOURCES fixed_share_upscale.cpp NEEDS glslang spirv_val)
 ls_test(fsr3_drs_resize SOURCES fsr3_drs_resize.cpp CUTS fsr3_drs_pipeline fsr3_drs_image fsr3_drs_constants fsr3_drs_spd_constants
-        fsr3_drs_resource fsr3_drs_state fsr3_drs_prepare fsr3_drs_upscale NEEDS vulkan_headers
+        fsr3_drs_resource fsr3_drs_state fsr3_drs_prepare fsr3_drs_upscale INCLUDES "${REPO}/gpu/vk" NEEDS vulkan_headers
         FLAGS -Wno-missing-field-initializers WARN)
+ls_test(async_fsr3 SOURCES async_fsr3.cpp CUTS fsr3_drs_image fsr3_ret_backend async_upscale_scheduler
+        INCLUDES "${REPO}/gpu/vk" NEEDS vulkan_headers FLAGS -Wno-missing-field-initializers -Wno-unused-function WARN)
 ls_test(drs SOURCES drs.cpp WARN)
 ls_test(fsr3_math SOURCES fsr3_math.cpp WARN)
 ls_test(fsr3_release_frees SOURCES fsr3_release_frees.cpp CUTS fsr3_drs_pipeline fsr3_drs_image fsr3_drs_state fsr3_release_helpers

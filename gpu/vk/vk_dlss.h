@@ -11,6 +11,7 @@
 #include "nr_metrics.h"
 
 #include "vk_internal.h"
+#include "async_upscale_policy.h"
 
 namespace lsvk {
 
@@ -18,27 +19,57 @@ struct TemporalEngine;
 struct TemporalFrame;
 struct TemporalImage;
 
-// ---- Async DLSS (on; RX_VK_ASYNC_DLSS=0: off): DLSS, and DLSS 5 behind it, on a compute queue beside the next frame's first work. What follows
-// them in the frame is recorded as a tail of its own, held back until they are done (vk_replay.cpp frame_tail_submit) ----
-inline bool dlss_async_wanted() {   // (the switch)
+// ---- Async compute upscaling (DLSS on by default via RX_VK_ASYNC_DLSS=1; FSR 3.1 on by default on AMD and NVIDIA
+// GPUs, RX_VK_ASYNC_FSR=0 disables): runs the upscaler (and DLSS 5 behind DLSS) on a dedicated compute-only queue
+// beside the next frame's first work. What follows them in the frame is recorded as a tail of its own, held back until
+// they are done (vk_replay.cpp frame_tail_submit) ----
+inline bool dlss_async_wanted() {   // (the DLSS switch)
     static const bool on = env_on_or("RX_VK_ASYNC_DLSS", 1);
     return on;
+}
+inline int fsr3_async_env() {   // (-1: unset, 0: explicit off, 1: explicit on)
+    static const int state = [] {
+        const char* v = getenv("RX_VK_ASYNC_FSR");
+        if (!v) return -1;
+        return env_value_off(v) ? 0 : 1;
+    }();
+    return state;
+}
+inline bool fsr3_async_wanted() {
+    return async_upscale_policy::fsr3_async_resolved(fsr3_async_env(), dev.props.vendorID);
 }
 inline VkQueue g_dlss_async_queue = VK_NULL_HANDLE;   // (vk_main.cpp: a queue of a compute-only family, none: null)
 inline uint32_t g_dlss_async_family = UINT32_MAX;
 inline bool dlss_async_on() { return g_dlss_async_queue != VK_NULL_HANDLE; }
-/// DLSS draws the upscale and may run on that queue: only then is anything tracked or copied for it
+inline bool fsr3_async_on() { return dlss_async_on() && fsr3_async_wanted(); }
+/// An upscaler may run on the dedicated compute queue: only then is anything tracked or copied for it
 inline std::atomic<bool> g_dlss_async_live{false};
 /// This frame's DLSS recorded for the compute queue, show: the picture it will have made. why_not: what keeps it on the graphics queue
 /// this frame (null: nothing), then only kept behind the jobs so far. False: the caller draws it as always
 bool dlss_async_move(const TemporalFrame& f, TemporalImage& show, const char* why_not, bool hdr);
+/// This frame's FSR 3.1 recorded for the compute queue, show: the picture it will have made.
+bool fsr3_async_move(const TemporalFrame& f, TemporalImage& show, const char* why_not);
+/// Vendor-neutral async compute move helper (vk_async_upscale.cpp): handles ring slot check, warm-up, barrier, submit handoff.
+/// `on_discard` (if set) is invoked whenever a recorded compute job is discarded instead of submitted (vkEndCommandBuffer
+/// failure, input recording refusal, compute submit failure, or timeout) so the engine can restore/invalidate its state.
+bool dlss_async_submit_move(const char* engine_label, const char* why_not, bool ready,
+                            const std::function<bool(VkCommandBuffer, uint64_t)>& record,
+                            std::function<void()> on_discard = {});
+void dlss_async_release();
+bool dlss_async_fail(const char* why, unsigned code = 0);
 bool dlss_async_pending();            // (a job recorded, its recording not ended yet)
 void dlss_async_hold(uint64_t due);   // (the job kept until the recordings' timeline value due has been given out)
 /// The kept job sent once the submit it waits for is made (sent: the newest). Not before: a compute job waiting for a submit not made
 /// yet, the presenter in its present with the queue's lock and the recorder waiting for that lock stopped each other for good
 void dlss_async_due(uint64_t sent);
+/// Pre-split graphics recording `seq` failed to submit: abort any kept compute job waiting on `seq` and CPU-signal its
+/// timeline value so held tails and retired resources unblock instead of deadlocking.
+void dlss_async_abort(uint64_t seq);
 uint64_t dlss_async_next();   // (the job just recorded, not sent yet: its value on the timeline below)
 uint64_t dlss_async_sent();
+uint64_t dlss_async_completed();
+uint64_t dlss_async_retirement_value();
+VkResult dlss_async_wait_idle();
 VkSemaphore dlss_async_timeline();
 // (vk_replay.cpp)
 uint64_t dlss_async_rec_sent();
