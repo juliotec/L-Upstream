@@ -6,6 +6,7 @@ ls_test(textures_pool_returnable SOURCES textures_pool_returnable.cpp CUTS textu
 ls_test(bind_memo SOURCES bind_memo.cpp CUTS mem_bind_memo WARN)
 ls_test(safe_frees SOURCES safe_frees.cpp CUTS frees_reactive_dead frees_reactive frees_temporal_dead frees_temporal
         frees_fsr3_dead frees_fsr3 FLAGS -Wno-unused-function WARN)
+ls_test(scene_depth_views SOURCES scene_depth_views.cpp CUTS frees_temporal_dead scene_depth_views WARN)
 ls_test(commit_room SOURCES commit_room.cpp WARN)
 ls_test(direct_buffer_writes SOURCES direct_buffer_writes.cpp CUTS dw_dims dw_heat dw_buffer_ref dw_pool dw_tl_pool dw_write_back
         dw_pages dw_page_fns dw_bind_memo dw_span_memo dw_span_memo_table dw_span_fns dw_sparse dw_guest_pool dw_bind dw_tail

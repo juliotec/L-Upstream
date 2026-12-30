@@ -3741,6 +3741,7 @@ VkImageView temporal_scene_depth_view(VkCommandBuffer cmd, Texture* depth) {
     if (!depth || !depth->image) return VK_NULL_HANDLE;
     State& s = st();
     std::lock_guard lk(s.mu);
+    free_dead(false);   // (the views let go before: with no upscaler nothing else frees them, temporal_idle)
     const VkImageView view = depth_view(depth);   // (its cache let go whenever a texture is destroyed)
     if (!view) return VK_NULL_HANDLE;
     // (as the upscalers and ReShade sample it: read-only, so a compressed depth is made readable first)

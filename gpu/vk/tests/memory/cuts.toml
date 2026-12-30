@@ -43,6 +43,23 @@ parts = [{block = "void later("}, {block = "void free_dead("}]
 name = "the temporal upscalers' frees on a value of 0"
 replace = [["&& s.dead[i].value &&", "&&"]]
 
+[scene_depth_views]
+source = "gpu/vk/vk_temporal.cpp"
+parts = [
+  {block = "void later("},
+  {block = "void free_dead("},
+  {block = "VkImageView depth_view(Texture* t) {"},
+  {block = "VkImageView temporal_scene_depth_view(VkCommandBuffer cmd, Texture* depth) {"},
+]
+
+[[scene_depth_views.mutant]]
+name = "the views let go are never freed with no upscaler"
+replace = [["    free_dead(false);   // (the views let go before", "    // (the views let go before"]]
+
+[[scene_depth_views.mutant]]
+name = "the views let go are freed at once, the GPU still reading them"
+replace = [["    free_dead(false);   // (the views let go before", "    free_dead(true);   // (the views let go before"]]
+
 [frees_fsr3_dead]
 source = "gpu/vk/vk_fsr3_inputs.cpp"
 between = ["    struct Dead {", "\n"]
