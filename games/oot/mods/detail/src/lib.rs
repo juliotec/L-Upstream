@@ -91,12 +91,38 @@ fn on_dof_enable(scx: &mut SiteCx<'_, '_>) -> i32 {
     disable_dof(scx.guest());
     answer
 }
+/// Choice index selecting automatic low-VRAM scaling for `bloom_resolution` and `fog_resolution_limit`.
+const EFFECT_AUTO: i64 = 3;
+/// Lowest discrete-GPU VRAM (MiB) where automatic low-VRAM effect scaling reaches its floor (`0.50`).
+const LOW_VRAM_FLOOR_MB: u32 = 2048;
+/// Discrete-GPU VRAM ceiling (MiB) for automatic low-VRAM effect scaling, matching `device_policy.h` (`3584 MiB`).
+const LOW_VRAM_CEIL_MB: u32 = 3584;
+/// Minimum automatic resolution scale applied to bloom and volumetric fog on low-VRAM discrete GPUs.
+const LOW_VRAM_MIN_SCALE: f32 = 0.50;
+
 fn scale(choice: i64) -> f32 {
     match choice {
         0 => 0.5,
         1 => 0.75,
         _ => 1.0,
     }
+}
+/// Smooth low-VRAM resolution scale for bloom and volumetric fog on discrete GPUs with `< 3584 MiB`:
+/// linear from `0.50` at `<= 2048 MiB` to `1.00` at `>= 3584 MiB` (e.g. `2816 MiB` -> `0.75`).
+/// Integrated GPUs, unknown VRAM (`0`), and `>= 3584 MiB` discrete GPUs return `1.00`.
+fn low_vram_effect_scale(vram_mb: u32, integrated: bool) -> f32 {
+    if integrated || vram_mb == 0 || vram_mb >= LOW_VRAM_CEIL_MB {
+        return 1.0;
+    }
+    if vram_mb <= LOW_VRAM_FLOOR_MB {
+        return LOW_VRAM_MIN_SCALE;
+    }
+    let span = (LOW_VRAM_CEIL_MB - LOW_VRAM_FLOOR_MB) as f32;
+    let t = (vram_mb - LOW_VRAM_FLOOR_MB) as f32 / span;
+    LOW_VRAM_MIN_SCALE + (1.0 - LOW_VRAM_MIN_SCALE) * t
+}
+fn effective_effect_scale(choice: i64, vram_mb: u32, integrated: bool) -> f32 {
+    if choice == EFFECT_AUTO { low_vram_effect_scale(vram_mb, integrated) } else { scale(choice) }
 }
 fn fog_factor(limit: f32, volumetric_off: bool) -> f32 {
     if volumetric_off { scale(0) } else { limit }
@@ -137,6 +163,10 @@ pub struct Detail {
     asked: bool,
     /// The line "on while the head drives the camera" was said, and its pair is owed when the ask ends.
     said_on: bool,
+    /// Latched `(vram_mb, integrated)` from `capabilities()`, read once after the renderer publishes `vk`.
+    vram_caps: Option<(u32, bool)>,
+    /// Whether the automatic low-VRAM bloom/fog scaling line has been logged.
+    said_low_vram: bool,
 }
 
 /// Whether Steady model detail's handlers are wanted: the row's own choice, on while the camera's pose source asks for
@@ -173,12 +203,38 @@ impl Detail {
             self.said_on = false;
             cx.api.log(LogLevel::Info, "steady model detail: the row's own choice again");
         }
-        for ((key, _), factor) in EFFECTS.into_iter().zip(&self.effects) {
-            let value = match cx.settings().get(key) {
-                Ok(SettingValue::Int(c)) => scale(c),
-                _ => 1.0,
+        if self.vram_caps.is_none()
+            && let Some(c) = host_sys::settings_link::capabilities()
+        {
+            // ("laptop" in caps.cpp is set strictly for VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
+            self.vram_caps = Some((c.vram_mb, c.has("laptop")));
+        }
+        let (vram_mb, integrated) = self.vram_caps.unwrap_or((0, false));
+        let auto_scale = low_vram_effect_scale(vram_mb, integrated);
+        let mut auto_applied = [false; 2];
+        for (i, ((key, _), factor)) in EFFECTS.into_iter().zip(&self.effects).enumerate() {
+            let choice = match cx.settings().get(key) {
+                Ok(SettingValue::Int(c)) => c,
+                _ => EFFECT_AUTO,
             };
+            let value = effective_effect_scale(choice, vram_mb, integrated);
+            auto_applied[i] = choice == EFFECT_AUTO && auto_scale < 1.0;
             factor.store(value.to_bits(), Ordering::Relaxed);
+        }
+        if !self.said_low_vram && (auto_applied[0] || auto_applied[1]) {
+            self.said_low_vram = true;
+            let what = match auto_applied {
+                [true, true] => "bloom and fog",
+                [true, false] => "bloom",
+                _ => "fog",
+            };
+            cx.api.log(
+                LogLevel::Info,
+                &format!(
+                    "detail: {what} resolution scaled to {:.0}% (low VRAM, {vram_mb} MB discrete GPU)",
+                    auto_scale * 100.0
+                ),
+            );
         }
         for (i, f) in self.factors.iter().enumerate() {
             let (key, auto) = view::ROWS[i];
@@ -311,7 +367,15 @@ impl Mod for Detail {
         Ok(())
     }
     fn frame(&mut self, cx: &mut ModCx<'_>) {
-        if self.revision != view::revision() || self.asked != ask::asked() {
+        let mut caps_arrived = false;
+        if self.vram_caps.is_none()
+            && let Some(c) = host_sys::settings_link::capabilities()
+        {
+            // ("laptop" in caps.cpp is set strictly for VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
+            self.vram_caps = Some((c.vram_mb, c.has("laptop")));
+            caps_arrived = true;
+        }
+        if self.revision != view::revision() || self.asked != ask::asked() || caps_arrived {
             self.refresh(cx);
         }
         if self.steady.is_empty() {
@@ -354,6 +418,8 @@ impl Mod for Detail {
         // (a start after this sees the ask as new: the check and its line come back with it)
         self.asked = false;
         self.said_on = false;
+        self.vram_caps = None;
+        self.said_low_vram = false;
         steady::set_watching(false);
         self.steady.clear();
         lens::keep_own(false);
@@ -739,4 +805,88 @@ fn volumetric_fog_off_caps_resolution_without_altering_saved_limit() {
     );
     services.mod_stopped(&main, &id);
     services.mod_stopped(&main, &fog_id);
+}
+
+#[test]
+fn low_vram_effect_scale_ramps_smoothly_for_discrete_gpus_and_respects_overrides() {
+    assert_eq!(low_vram_effect_scale(0, false), 1.0, "unknown VRAM stays 1.0");
+    assert_eq!(low_vram_effect_scale(1536, false), 0.5, "below 2048 MiB clamps to 0.50");
+    assert_eq!(low_vram_effect_scale(2048, false), 0.5, "2048 MiB discrete GPU gets 0.50");
+    assert_eq!(low_vram_effect_scale(2816, false), 0.75, "midpoint 2816 MiB gets 0.75");
+    assert_eq!(low_vram_effect_scale(3584, false), 1.0, "3584 MiB discrete GPU stays 1.00");
+    assert_eq!(low_vram_effect_scale(4096, false), 1.0, "4096 MiB discrete GPU stays 1.00");
+    assert_eq!(low_vram_effect_scale(2048, true), 1.0, "integrated GPU stays 1.00");
+    assert_eq!(low_vram_effect_scale(1024, true), 1.0, "integrated GPU stays 1.00 even below 2048 MiB");
+
+    assert_eq!(effective_effect_scale(EFFECT_AUTO, 2048, false), 0.5, "Auto scales on 2 GB dGPU");
+    assert_eq!(effective_effect_scale(EFFECT_AUTO, 2816, false), 0.75, "Auto ramps at 2816 MiB dGPU");
+    assert_eq!(effective_effect_scale(EFFECT_AUTO, 3584, false), 1.0, "Auto stays 1.00 at 3584 MiB");
+    assert_eq!(effective_effect_scale(EFFECT_AUTO, 2048, true), 1.0, "Auto stays 1.00 on integrated GPU");
+    assert_eq!(effective_effect_scale(EFFECT_AUTO, 0, false), 1.0, "Auto stays 1.00 on unknown VRAM");
+    assert_eq!(effective_effect_scale(2, 2048, false), 1.0, "explicit Original overrides Auto");
+    assert_eq!(effective_effect_scale(1, 2048, false), 0.75, "explicit 75% overrides Auto");
+    assert_eq!(effective_effect_scale(0, 4096, false), 0.5, "explicit 50% still works on >= 4 GB dGPU");
+}
+
+#[test]
+fn frame_applies_low_vram_scale_after_delayed_caps_and_yields_to_explicit_choice() {
+    use std::sync::{Arc, LazyLock};
+
+    use api::ModId;
+    use api::disk::MemDisk;
+    use api::manifest::{Reader, file, parse};
+    use api::perms::Grants;
+    use api::services::Services;
+    use game_sites::MainThread;
+    use host_sys::settings_link::{self, LsCapabilities};
+
+    static MANIFEST: LazyLock<api::mods::Manifest> = LazyLock::new(manifest);
+    host_sys::fake::reset();
+    settings_link::fake_set(None, None);
+
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::new(MemDisk::new()));
+    let json = file::to_value(include_bytes!("../mod.toml")).unwrap().to_string();
+    let parsed = Arc::new(parse(json.as_bytes(), Reader::System).unwrap());
+    let id = ModId::new(parsed.id.as_str());
+    let grants = Grants::from_names(["hooks.unsafe"]);
+    let version = api::manifest::Version::parse(&MANIFEST.version, false).unwrap();
+    services.set_native(&id, &MANIFEST);
+    services.settings.get_mut().declare_native(id.as_str(), version, &MANIFEST.settings);
+    services.mod_starting(&main, &id, &parsed, &grants, true);
+
+    let mut detail = Detail::default();
+    {
+        let mut cx = services.cx(&main, &id, grants.clone());
+        detail.start(&mut cx).unwrap();
+    }
+    assert_eq!(f32::from_bits(detail.effects[0].load(Ordering::Relaxed)), 1.0);
+    assert_eq!(f32::from_bits(detail.effects[1].load(Ordering::Relaxed)), 1.0);
+
+    // Renderer publishes 2048 MiB discrete GPU capabilities after mod start.
+    settings_link::fake_set(Some(LsCapabilities { vram_mb: 2048, ..Default::default() }), None);
+    {
+        let mut cx = services.cx(&main, &id, grants.clone());
+        detail.frame(&mut cx);
+    }
+    assert_eq!(f32::from_bits(detail.effects[0].load(Ordering::Relaxed)), 0.5, "bloom scales to 0.50");
+    assert_eq!(f32::from_bits(detail.effects[1].load(Ordering::Relaxed)), 0.5, "fog scales to 0.50");
+
+    // Player explicitly chooses Original (2) for bloom; Auto (3) -> Original (2) queues a real change notification.
+    {
+        let mut cx = services.cx(&main, &id, grants);
+        cx.settings().set("bloom_resolution", &SettingValue::Int(2)).unwrap();
+    }
+    let _ = services.settings.get_mut().fire(&main, services.storage.get_mut(), &[]);
+    let changed = services.settings.get_mut().take_native_changes(&id);
+    assert!(changed.iter().any(|k| k == "bloom_resolution"), "Auto (3) -> Original (2) must queue setting_changed");
+    {
+        let mut cx = services.cx(&main, &id, Grants::from_names(["hooks.unsafe"]));
+        detail.setting_changed(&mut cx, "bloom_resolution");
+    }
+    assert_eq!(f32::from_bits(detail.effects[0].load(Ordering::Relaxed)), 1.0, "explicit bloom Original wins");
+    assert_eq!(f32::from_bits(detail.effects[1].load(Ordering::Relaxed)), 0.5, "fog stays auto-scaled");
+
+    services.mod_stopped(&main, &id);
+    settings_link::fake_set(None, None);
 }

@@ -91,6 +91,7 @@ int fill_capabilities(LsCapabilities* out) {
     if (dev.vrs_capable) bits |= LS_CAP_VRS;   // (Variable Rate Shading (VRS) rows: VK_KHR_fragment_shading_rate + R8_UINT storage)
     out->has = bits;
     out->vendor = dev.props.vendorID;
+    out->vram_mb = (uint32_t)std::min<uint64_t>(device_vram_bytes() >> 20, UINT32_MAX);
     out->refresh_mhz = (uint32_t)std::max(0, display_refresh_mhz());
     out->framegen_most = 8;   // (Frame generation's 8x: DLSS FG's own most is the row's line, framegen_capped)
     out->auto_tier = (uint8_t)std::clamp(auto_choice.tier, 0, 5);

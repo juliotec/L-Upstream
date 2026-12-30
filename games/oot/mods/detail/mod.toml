@@ -113,8 +113,8 @@ id = "bloom_resolution"
 type = "choice"
 label = "Bloom resolution"
 help = "Lower values soften the glow around bright lights."
-options = ["50%", "75%", "Original"]
-default = 2
+options = ["50%", "75%", "Original", "Auto"]
+default = 3
 store = "options"
 presetExempt = true
 place = { tab = "graphics", section = "detail", before = "shadow_resolution" }
@@ -134,8 +134,8 @@ id = "fog_resolution_limit"
 type = "choice"
 label = "Fog resolution limit"
 help = "Caps the resolution of fog and light shafts without changing fog density."
-options = ["50%", "75%", "Original"]
-default = 2
+options = ["50%", "75%", "Original", "Auto"]
+default = 3
 store = "options"
 presetExempt = true
 hideWhen = "fog_volumetric_off != 0"

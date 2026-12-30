@@ -129,7 +129,7 @@ preset.
 | | Anisotropic filtering | Game's, 2x, 4x, 8x, 16x | 16x |
 | | Variable Rate Shading | Off, Quality, Balanced, Performance, Fixed focal (one restart from Off; live afterward; shown only on a GPU with attachment VRS and storage support): adapts shading rate per tile across the whole screen, coarsening flat areas while keeping sharp edges and silhouettes at full detail; Fixed focal uses a static 1x1 center ellipse with coarser outer edges and no adaptive compute pass | Off |
 | | VRS focal protection | Off, On (applies at once; shown while adaptive Variable Rate Shading is active): keeps Link, your Z-target, and Navi's attention target at full 1x1 detail while Variable Rate Shading is active | On |
-| | Bloom resolution | 50%, 75%, Original | Original |
+| | Bloom resolution | 50%, 75%, Original, Auto (scales smoothly from 50% at 2 GB to 100% at 3.5 GiB on discrete GPUs; Original elsewhere) | Auto |
 | | Depth of field | Off, On: blurs distant scenery and out-of-focus areas in gameplay and cutscenes (changes at once) | On |
 | | Shadow resolution | Auto (for the card's memory), Game's (1600), High (2200), Highest (3072 at 16:9, the game's own highest; on a picture wider than 16:9 larger, 4512 at 21:9 and 5120 at 32:9): the sun's shadow maps, applies at once; Highest also keeps the nearest shadows from shimmering as much | Auto |
 | | Steady sun shadows | Off, With Highest, Always: keeps the nearest sun shadows from shimmering as you turn, by fitting them on whole texels independent of the camera; below Highest the steady square is coarser standing still, so the default keeps it to Highest | With Highest |
@@ -581,7 +581,9 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   **Fog resolution limit** on the Volumetric Fog page caps each dimension of the fog volume at 50% or 75%.
   Areas already below the limit keep their own resolution. When **Disable volumetric fog** is turned on, the fog
   volume is automatically capped at 50% without changing your saved **Fog resolution limit**, and turning it back off
-  restores your saved limit immediately. All three keep the game's look by default and stay
+  restores your saved limit immediately. **Bloom resolution** and **Fog resolution limit** default to **Auto**
+  (Original on integrated GPUs and discrete GPUs with 3.5 GiB VRAM or more; scaled smoothly from 50% at 2 GB to
+  100% at 3.5 GiB on smaller discrete GPUs). **Depth of field** defaults to **On**. All three stay
   independent of distance presets and fog density profiles.
 - **Anisotropic filtering** keeps the ground sharp at a slant; 16x costs little on most cards, and Game's is the
   console's own. Above Game's, a few effects can look grainy; Game's draws them as the console does.

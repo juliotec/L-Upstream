@@ -245,7 +245,7 @@ fn standard_values(id: &str, decls: &[api::settings::decl::SettingDecl]) -> BTre
             continue;
         }
         let value = match &d.default {
-            _ if key == "view_distance_preset" => "2".to_owned(),
+            _ if matches!(key, "view_distance_preset" | "bloom_resolution" | "fog_resolution_limit") => "2".to_owned(),
             _ if key == "quality_preset" => "0".to_owned(),
             _ if d.native.codec == api::settings::Codec::Resolution => "0".to_owned(),
             SettingValue::Bool(b) => u8::from(*b).to_string(),

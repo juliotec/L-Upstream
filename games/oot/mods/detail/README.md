@@ -81,7 +81,9 @@ picks, not the levels the game then picks.
 ## Effect resolution and depth of field
 
 Three additional sites from siantm's #3082 lower bloom resolution, toggle depth of field and cap volumetric fog
-resolution. All three leave their default (`Original` / `On`) untouched. Lower bloom resolution keeps the glow and
+resolution. **Bloom resolution** and **Fog resolution limit** default to `Auto` (smoothly scaling from `50%` at
+`<= 2048 MiB` to `100%` at `>= 3584 MiB` on discrete GPUs; `100%` on integrated GPUs and `>= 3584 MiB` GPUs).
+**Depth of field** leaves its default (`On`) untouched. Lower bloom resolution keeps the glow and
 blur passes. Turning **Depth of field** off clears the enable register read at `dof.enable` (`f_8027f550`, the single
 draw entry of [the game's screen effects](../../../../docs/dev/reference/post-effects.md), so its edge blur and vignette go
 too) without modifying guest memory, and keeps the site dormant while On. The fog cap only lowers the three per-view
