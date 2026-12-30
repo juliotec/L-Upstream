@@ -19,20 +19,14 @@ static Quat about(float x, float y, float z, float degrees) {
 }
 constexpr int64_t kMs = 1'000'000;
 
-// The panel 1.2 m ahead of a head at the room's middle, looking along -Z: its middle at 0 0 -1.2, its front to the head
-static const Pose kPanel = place_ahead({}, kMetresAway);
+// A panel 1.2 m wide and 0.9 m high, 1.2 m ahead of a head at the room's middle that looks along -Z: its middle at 0 0 -1.2, its
+// front to the head
+static const Panel kPanel{place_ahead({}, 1.2f), {1.2f, 0.9f}};
 // A hand at the head's place (or beside it), pointing right (degrees over 0) and up
 static Hand hand(float right, float up, float trigger = 0, Vec3 at = {}) {
     return {true, {lsvk::headset_rules::turn_after(about(0, 1, 0, -right), about(1, 0, 0, up)), at}, trigger};
 }
 static const Hand kAway = hand(80, 0);   // (well beside the panel)
-
-TEST_CASE("the panel stands level, 1.2 m ahead of the head, 1.2 m wide and 4:3") {
-    const Pose p = place_ahead({about(1, 0, 0, -40), {1, 1.6f, 2}}, kMetresAway);   // (looking down: still level, at the eyes' height)
-    RULE("expected the panel at 1 1.6 0.8", near(p.place, {1, 1.6f, 0.8f}));
-    RULE("expected it upright", near(lsvk::headset_rules::rotate(p.turn, {0, 1, 0}), {0, 1, 0}));
-    RULE("expected 1.2 m by 0.9 m", near(kSize.w, 1.2f) && near(kSize.h, 0.9f));
-}
 
 TEST_CASE("the laser's place on the panel") {
     const Hit middle = aim_at(kPanel, hand(0, 0).aim);
@@ -50,7 +44,7 @@ TEST_CASE("the laser's place on the panel") {
     RULE("from behind the panel: expected no hit", !aim_at(kPanel, hand(0, 0, 0, {0, 0, -2}).aim).on &&
                                                        !aim_at(kPanel, hand(180, 0, 0, {0, 0, -2}).aim).on);
     // (a panel placed for a head turned a quarter to the left)
-    const Pose left = place_ahead({about(0, 1, 0, 90), {}}, kMetresAway);
+    const Panel left{place_ahead({about(0, 1, 0, 90), {}}, 1.2f), kPanel.size};
     RULE("a panel to the left: expected its middle hit by a hand pointing left", near(aim_at(left, hand(-90, 0).aim).u, 0.5f) &&
                                                                                      aim_at(left, hand(-90, 0).aim).on);
 }
@@ -69,11 +63,52 @@ TEST_CASE("a trigger pulled on the panel is a press there, and never the game's 
     hands[1].trigger = 0.5f;
     RULE("eased a little: expected it still held", !l.step(true, kPanel, hands).released && l.held);
     hands[1].trigger = 0.3f;
-    RULE("eased past the click: expected its release", l.step(true, kPanel, hands).released && !l.held);
+    const Laser::Edge let_go = l.step(true, kPanel, hands);
+    RULE("eased past the click: expected its release, the player's own", let_go.released && !let_go.lost && !l.held);
     RULE("not let go all the way: expected it still the menu's", l.owns(1));
     hands[1].trigger = 0;
     l.step(true, kPanel, hands);
     RULE("let go: expected the trigger the game's again", !l.owns(1));
+}
+
+TEST_CASE("the edges are taken in a rim just inside the panel and a band beside it, and a corner takes both") {
+    // (a pixel of the 1440 x 1080 page either side of the rim, and of the band's end)
+    const auto any = [](float x, float y) { return edges_at(x / 1440, y / 1080, 0.75f).any(); };
+    RULE("the rim: expected 20 pixels at the sides and the bottom", any(19, 540) && !any(21, 540) && any(1421, 540) && !any(1419, 540) &&
+                                                                        any(720, 1061) && !any(720, 1059));
+    RULE("none inside the top, where the tabs are; over it, the band", !any(720, 1) && any(720, -1));
+    RULE("the band: expected 72 all round", any(-71, 540) && !any(-73, 540) && any(1511, 540) && !any(1513, 540) && any(720, -71) &&
+                                                !any(720, -73) && any(720, 1151) && !any(720, 1153));
+    const auto is = [](const Edges& e, int x, int y) { return e.x == x && e.y == y; };
+    RULE("expected each edge's own way", is(edges_at(-0.01f, 0.5f, 0.75f), -1, 0) && is(edges_at(1.01f, 0.5f, 0.75f), 1, 0) &&
+                                             is(edges_at(0.5f, -0.01f, 0.75f), 0, 1) && is(edges_at(0.5f, 1.01f, 0.75f), 0, -1));
+    RULE("the left edge near the top: expected the corner, farther down the edge alone",
+         is(edges_at(10.0f / 1440, 50.0f / 1080, 0.75f), -1, 1) && is(edges_at(10.0f / 1440, 90.0f / 1080, 0.75f), -1, 0));
+}
+
+TEST_CASE("a trigger pulled at the panel's edge, inside or beside it, sizes: no press, and not the game's until let go") {
+    // (the right edge is at 26.57 degrees: the rim from 26.0, the band to 28.8)
+    for (const float right : {26.3f, 27.5f}) {
+        CAPTURE(right);
+        Laser l;
+        Hand hands[2] = {kAway, hand(right, 0)};
+        l.step(true, kPanel, hands);
+        RULE("expected the laser there, at the right edge alone", l.hit.takes && l.hit.edges.x == 1 && l.hit.edges.y == 0 && l.hit.on == (right < 26.5f));
+        hands[1].trigger = 1;
+        RULE("pulled: expected it sizes, no press", !l.step(true, kPanel, hands).pressed && l.sizes && !l.held);
+        RULE("expected the pull the menu's", l.owns(1));
+        RULE("the frame after: expected it told once", !l.step(true, kPanel, hands).pressed && !l.sizes);
+        hands[1] = hand(0, 0, 1);
+        RULE("moved onto the page still pulled: expected no press", !l.step(true, kPanel, hands).pressed && !l.held);
+        hands[1].trigger = 0;
+        RULE("let go: expected no click, the trigger the game's", !l.step(true, kPanel, hands).released && !l.owns(1));
+    }
+    Laser l;
+    Hand hands[2] = {kAway, hand(30, 0)};
+    l.step(true, kPanel, hands);
+    hands[1].trigger = 1;
+    l.step(true, kPanel, hands);
+    RULE("past the band: expected the game's, and nothing sized", !l.hit.takes && !l.sizes && !l.owns(1));
 }
 
 TEST_CASE("the menu closed by a press: the pull is still not the game's") {
@@ -91,6 +126,34 @@ TEST_CASE("the menu closed by a press: the pull is still not the game's") {
     RULE("the next pull with the menu closed: expected the game's", !l.owns(1));
 }
 
+TEST_CASE("the aim lost with the trigger held: let go then it is no click, and back before that the drag goes on") {
+    Laser l;
+    Hand hands[2] = {kAway, hand(0, 0)};
+    const auto step = [&](const Hand& right, float trigger, bool aimed = true) {
+        hands[1] = right, hands[1].trigger = trigger, hands[1].aimed = aimed;
+        return l.step(true, kPanel, hands);
+    };
+    const auto pulled = [&] { step(hand(0, 0), 0), step(hand(0, 0), 1); };
+    pulled();
+    const float u = l.u;
+    const Laser::Edge out = step(hand(0, 0), 1, false);
+    RULE("the aim lost for a frame: expected the drag held, where it was", !out.released && l.held && l.u == u);
+    RULE("and the trigger still the menu's", l.owns(1));
+    const Laser::Edge on = step(hand(10, 0), 1);
+    RULE("the aim back: expected the same drag, at the new place, and no new press", l.held && !on.pressed && !on.released && l.u > u + 0.1f);
+    const Laser::Edge there = step(hand(12, 0), 0);
+    RULE("then let go: expected a release at the new place, the player's own", there.released && !there.lost && l.u > u + 0.15f);
+    pulled(), step(hand(0, 0), 1, false);
+    const Laser::Edge gone = step(hand(0, 0), 0, false);
+    RULE("let go with the aim lost: expected the release, as no click", gone.released && gone.lost && !l.held);
+    pulled(), step(hand(0, 0), 1, false), step(hand(120, 0), 1);
+    const Laser::Edge away = step(hand(120, 0), 0);
+    RULE("the aim back but turned away from the panel, then let go: expected the release, as no click", away.released && away.lost && !l.held);
+    pulled();
+    const Laser::Edge beside = step(hand(35, 0), 0);
+    RULE("let go beside the panel, the aim known: expected the player's own release", beside.released && !beside.lost);
+}
+
 TEST_CASE("the controller not read for a while, the trigger down all along: the pull is still not the game's, and no new press") {
     for (const bool stopped : {false, true}) {   // (the runtime's own menu over the game; the headset taken off)
         CAPTURE(stopped);
@@ -103,8 +166,8 @@ TEST_CASE("the controller not read for a while, the trigger down all along: the 
         if (stopped) l.lost();
         Hand gone[2] = {kAway, kAway};
         gone[0].there = gone[1].there = gone[0].aimed = gone[1].aimed = false;
-        const bool released = l.step(true, kPanel, gone).released;
-        RULE("not read: expected the press let go where it was", !l.held && l.u == u && (released || stopped));
+        const Laser::Edge e = l.step(true, kPanel, gone);
+        RULE("not read: expected the press let go where it was, and told as no click", !l.held && l.u == u && ((e.released && e.lost) || stopped));
         RULE("back with the trigger down: expected no press", !l.step(true, kPanel, hands).pressed);
         RULE("expected the pull still kept from the game", l.owns(1));
         l.step(false, {}, hands);
@@ -179,6 +242,19 @@ TEST_CASE("one laser: the right hand's, until the left's trigger asks for it") {
     RULE("no right controller: expected the left hand's", gone.hand == 0 && gone.hit.on);
 }
 
+TEST_CASE("while a grip holds the panel, its hand keeps the laser and no trigger presses") {
+    Laser l;
+    Hand hands[2] = {hand(0, 0), hand(10, 0)};
+    l.step(true, kPanel, hands, true);
+    hands[1].trigger = 1;
+    RULE("the holding hand's trigger: expected no press", !l.step(true, kPanel, hands, true).pressed && !l.held);
+    hands[0].trigger = 1;
+    l.step(true, kPanel, hands, true);
+    RULE("the other hand's trigger: expected the laser left where it is", l.hand == 1);
+    RULE("expected both pulls kept from the game", l.owns(0) && l.owns(1));
+    RULE("the grip let go, the triggers still down: expected no press", !l.step(true, kPanel, hands).pressed && !l.held);
+}
+
 TEST_CASE("the laser's strip runs from the hand to the panel, its face to the eyes") {
     const Vec3 from{0.2f, -0.4f, -0.3f}, to{0.1f, 0.2f, -1.2f}, eye{0, 0, 0};
     const Strip s = strip(from, to, eye);
@@ -207,6 +283,16 @@ TEST_CASE("the laser's picture: white in the middle, dark round the dot, nothing
     RULE("its corners: expected nothing", at(0, 0)[3] == 0 && at(63, 63)[3] == 0);
     RULE("the strip's middle: expected light, see-through", at(95, 32)[0] > 180 && at(95, 32)[3] > 100 && at(95, 32)[3] < 200);
     RULE("the strip's sides: expected nothing", at(kStrip.x, 32)[3] == 0 && at(kStrip.x + kStrip.w - 1, 32)[3] == 0);
+    for (const Rect& sign : {kMoveSign, kSizeSign}) {
+        CAPTURE(sign.x);
+        const bool moves = sign.x == kMoveSign.x;
+        const auto white = [&](int x, int y) { return at(sign.x + x, y)[0] == 255 && at(sign.x + x, y)[3] == 255; };
+        RULE("a sign: expected a dot in its middle, and nothing between it and its arrowheads", white(31, 31) && at(sign.x + 47, 31)[3] == 0);
+        RULE("expected arrowheads left and right", white(31 + 24, 31) && white(32 - 24, 31));
+        RULE("expected them up and down where it moves, none where it sizes", white(31, 31 + 24) == moves && white(31, 32 - 24) == moves &&
+                                                                               (at(sign.x + 31, 8)[3] == 0) == !moves);
+        RULE("expected nothing in its corners", at(sign.x, 0)[3] == 0 && at(sign.x + 63, 63)[3] == 0);
+    }
 }
 
 TEST_CASE("the window shows the panel's 4:3 frame whole, in its middle, and its mouse lands where it looks") {
@@ -333,6 +419,38 @@ TEST_CASE("the right stick's click the menu took stays taken while the controlle
     c.asks(), c.step(true, true, 0, true), c.step(false, false, 10 * kMs, true), c.told(true);
     CHECK_MESSAGE(!c.step(true, true, 20 * kMs, false), "away before it was told, still held: expected it let go for the game");
     CHECK_MESSAGE(!c.step(true, true, 520 * kMs, false), "and half a second on: expected it let go still, no new press");
+}
+/// What the menu is told, a present after another, of what the laser did between two of them: P a press, R a let-go, L one that is
+/// no click, each with its place's u in tenths. The laser is at 0.9 since, and the first present is ms after the last of them
+static std::string told(Told& t, std::initializer_list<std::pair<char, float>> done, int64_t ms = 60) {
+    for (const auto& [what, u] : done) t.step(true, {what == 'P', what != 'P', what == 'L'}, u, 0.5f, 1000 * kMs);
+    if (done.size()) t.step(true, {}, 0.9f, 0.5f, 1000 * kMs);
+    std::string out;
+    for (Told::Did d; t.next(d, (1000 + ms) * kMs);) out += (d.down ? "P" : d.lost ? "L" : "R") + std::to_string((int)std::lround(d.u * 10)) + " ";
+    return out;
+}
+TEST_CASE("a late present tells the menu each press and each let-go by itself, in order, where it was done") {
+    Told t;
+    CHECK_MESSAGE(told(t, {{'P', 0.2f}, {'R', 0.4f}, {'P', 0.6f}, {'R', 0.6f}}) == "P2 R4 P6 R6 ", "two pulls between two presents: expected both, whole");
+    CHECK_MESSAGE(told(t, {{'P', 0.2f}, {'L', 0.4f}}) == "P2 L4 ", "a pull whose aim was lost by its let-go: expected no click, told late too");
+    CHECK_MESSAGE(told(t, {{'P', 0.1f}, {'R', 0.1f}, {'P', 0.2f}, {'R', 0.2f}, {'P', 0.3f}, {'R', 0.3f}}) == "P1 R1 P2 R2 ", "three: expected the first two, whole");
+    CHECK_MESSAGE((told(t, {{'P', 0.1f}}) == "P1 " && t.held), "pulled: expected it held");
+    CHECK_MESSAGE(told(t, {{'R', 0.1f}, {'P', 0.2f}, {'R', 0.2f}, {'P', 0.3f}}) == "R1 P2 R2 ", "let go, a pull, and a third with no room for its let-go: expected no third");
+    told(t, {{'P', 0.1f}});
+    CHECK_MESSAGE(told(t, {{'L', 0.1f}, {'P', 0.5f}}) == "L1 P5 ", "the controller gone in it, back and pulled again: expected the first let go as no click, then the new press");
+    t.step(false, {}, 0, 0, 0);
+    CHECK_MESSAGE((told(t, {}) == "L9 " && !t.held), "the menu closed in it: expected it let go once, no click");
+    t.step(false, {}, 0, 0, 0);
+    CHECK_MESSAGE(told(t, {}) == "", "and closed still: expected nothing more");
+    t.step(true, {true, false, false}, 0.3f, 0.5f, 0), t.step(false, {}, 0, 0, 0);
+    CHECK_MESSAGE(told(t, {}) == "", "pulled and the menu closed between two presents: expected nothing");
+}
+TEST_CASE("a present on time tells the menu a press, or a let-go, where the laser is then") {
+    Told t;
+    CHECK_MESSAGE(told(t, {{'P', 0.2f}}, 50) == "P9 ", "pulled 50 ms ago: expected the press where the laser is now");
+    CHECK_MESSAGE(told(t, {{'R', 0.4f}}, 11) == "R9 ", "let go a frame ago: expected the let-go where the laser is now");
+    CHECK_MESSAGE(told(t, {{'P', 0.2f}, {'R', 0.4f}}, 11) == "P2 R4 ", "a whole pull before it: expected both where they were done");
+    CHECK_MESSAGE(told(t, {{'P', 0.2f}}, 51) == "P2 ", "pulled 51 ms ago: expected the press where it was done");
 }
 TEST_CASE("the Menu button held as the controller goes or comes is no press") {
     MenuButton b;

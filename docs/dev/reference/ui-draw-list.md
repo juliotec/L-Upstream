@@ -312,6 +312,7 @@ output's `seen` names the newest one it answers).
   the window's doing (moved, resized, made fullscreen), and the keys' focus ring stays.
 - `LS_UI_IN_PANEL`: the target is the Insert menu's panel in the headset ([the menu's panel](headset.md#the-menus-panel)),
   which the menu's frame and page are laid out for.
+- `LS_UI_IN_TOUCH`: the pointer touches: the headset's laser, never the mouse ([drag to scroll](headset.md#drag-to-scroll)).
 - `repeat_keys` and `nrepeat_keys` carry the focused pop-out's navigation repeats. The UI applies them after
   pointer dispatch, so a click that starts a Keybind listening leaves it waiting for a fresh press.
 - **The renderer says nothing of the Insert menu.** Whether it is open, what it hosts and its size are the game's: it

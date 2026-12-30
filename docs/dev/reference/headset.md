@@ -217,7 +217,7 @@ thread reads them at each frame it runs and keeps a copy; with no frame for 200 
 | Right lower (A), right upper (B) | bottom, right face button | A, B |
 | Left lower (X), left upper (Y) | left, top face button | X, Y |
 | Triggers | triggers | ZL, ZR |
-| Grips | shoulders | L, R |
+| Grips ([on the menu's panel](#moving-the-panel) they move it) | shoulders | L, R |
 | Sticks, their clicks | sticks, their clicks | the sticks |
 | Left Menu, a tap ([held](#the-menus-panel), it is Longshot's menu, as the right stick's click is) | Start | Plus |
 
@@ -225,13 +225,17 @@ The Steam Frame (`XR_VALVE_frame_controller_interaction`) has a gamepad's button
 extension, SteamVR offers the Frame as Touch and lays Touch's bindings over it. Its letters are an Xbox pad's, so with no
 other pad there, Auto layout takes the Frame as one (`host/prompts.c hos_pad_device`, from the renderer's
 `LSVK_ACTIVE_GAMEPAD`) and its A B X Y are the game's A B X Y. The Frame's own inputs have actions only where the runtime
-offers its profile: on another runtime the frames read nothing more than before.
+offers its profile: on another runtime the frames read nothing more than before. Its paths are those of Steamworks' Steam
+Frame Input page (`input/bumper`; Valve's Unity package says `input/shoulder`, which SteamVR takes too and WiVRn does not).
+
+A runtime refuses a controller's whole list of bindings over one path it does not have. The list is then what it takes one by
+one (`suggest_all`), and the log names what it refused, so such a path costs that input and not the controller.
 
 | Steam Frame | Pad | The game, by default |
 |---|---|---|
 | Right A, B, X, Y | bottom, right, left, top face button | A, B, X, Y |
 | Left D-pad | D-pad | D-pad |
-| Bumpers | shoulders | L, R |
+| Bumpers ([on the menu's panel](#moving-the-panel) they move it) | shoulders | L, R |
 | Triggers | triggers | ZL, ZR |
 | Sticks, their clicks | sticks, their clicks | the sticks |
 | Right Menu (a tap, as above), left View | Start, Back | Plus, Minus |
@@ -291,10 +295,11 @@ atomically (`hos_headset_rumble_side`), headset or not.
 
 ## The menu's panel
 
-While Longshot's menu is open it also stands in the room, in both Views, on a panel: 1.2 m wide, 4:3, level and upright,
-1.2 m from the head toward where it looked as the menu opened. It stays there until the menu closes; a recenter, and
-putting the headset back on, place it again. The rules and the numbers are `gpu/vk/headset_panel.h`'s, checked without a
-game by `gpu/vk/tests/headset/headset_panel.cpp`; its pictures are `gpu/vk/vk_headset_panel.cpp`'s.
+While Longshot's menu is open it also stands in the room, in both Views, on a panel: 4:3, and until a grip
+[moves or sizes it](#moving-the-panel) 1.2 m wide, level and upright, 1.2 m from the head toward where it looked as the menu
+opened. It stays there until the menu closes; a recenter, and putting the headset back on, place it again. The rules of its
+picture, its laser and its buttons are `gpu/vk/headset_panel.h`'s, checked without a game by
+`gpu/vk/tests/headset/headset_panel.cpp`; its pictures are `gpu/vk/vk_headset_panel.cpp`'s.
 
 - **One layout.** While the panel is up the UI is laid out once a present at the panel's own 1440 x 1080, not the
   window's size. The panel shows that frame one to one, and the window the same frame scaled to fit, in its middle, with
@@ -318,9 +323,10 @@ game by `gpu/vk/tests/headset/headset_panel.cpp`; its pictures are `gpu/vk/vk_he
   with the headset on the UI is ticked there at each present, no switch set.
   The headset's thread takes the newest one the GPU has finished, copies it into the panel's swapchain and gives the
   image back once its copy is done. No image free: that present draws none, and the next one does.
-- **The laser** comes from the controller whose trigger was pulled last (the right one at first; the other when that one
-  is not tracked). It ends at the panel, with a dot there, and is not drawn when it points past it. On the panel it is
-  the menu's mouse (`LsVkPointer`): it hovers, its trigger clicks and drags, and the right stick scrolls. The mouse
+- **The laser** comes from the controller whose trigger was pulled last with the panel up, or whose grip took it (the right
+  one at first; the other when that one is not tracked). It ends at the panel, with a dot there, and is not drawn when it
+  points past it and the band beside it that [sizes it](#moving-the-panel). On the panel it is the menu's mouse
+  (`LsVkPointer`): it hovers, its trigger clicks and [drags](#drag-to-scroll), and the right stick scrolls. The mouse
   takes over again when it moves or is pressed, and the laser when it moves, pulls or scrolls, but never in the other's
   drag. After the pad or the keys it rests where it was until it moves 24 pixels (`Turn`). A Keybind that listens for a
   key takes no laser press as its key: the press stops it.
@@ -329,6 +335,16 @@ game by `gpu/vk/tests/headset/headset_panel.cpp`; its pictures are `gpu/vk/vk_he
   assist sees it. A trigger held as the menu opens clicks nothing until it was let go. One pulled off the panel stays
   the pad's, so the Bindings page can still take a trigger; the host keeps the pad from the game while the menu is open,
   as any pad.
+- **A late present loses no press and moves none.** The headset's thread keeps each press and each let-go with the place on the
+  panel where it was done, and a present takes one of them, the oldest (`Told`). One done within 50 ms is told where the laser is
+  now, as the drag it begins or ends is; an older one, or one with more behind it, where it was done. So after a hitch a click is
+  where the trigger was, not where the hand went on to; a flick between two presents scrolls, and two quick pulls are two clicks.
+  Two whole pulls are kept, no more. With no present for a second (a window minimized) none is, and one still held is let go as
+  no click.
+- **The controller gone in the middle of a press**, or the panel, is no click: the menu is told of the release with no pointer
+  in it (`LS_UI_IN_TOUCH` without `LS_UI_IN_POINTER_IN`). What was dragged stays where it was. So is a trigger let go while the
+  controller is read but its aim is not known, or points away from the panel's plane: the last place is an old one. The aim lost
+  and back with the trigger held, the drag goes on.
 - **The Menu button** (left; the Steam Frame's right one, the Index's left trackpad press) opens and closes the menu
   when held half a second, whatever window is in front. Let go sooner it is Start, the game's Plus, pressed for 100 ms
   from the let-go: a tap's Plus comes as the button is let go, and a hold never sends one (`MenuButton`). With View
@@ -348,6 +364,61 @@ game by `gpu/vk/tests/headset/headset_panel.cpp`; its pictures are `gpu/vk/vk_he
   clicks counts (`stick_opens_menu`): not the Vive wands' trackpad, nor a controller the tables do not have. What the
   player bound to it still acts on the press and is let go at the half second; as the one Open menu button it opens the
   menu once, by the tap or by the hold.
+
+### Drag to scroll
+
+The trigger held on a page and pulled up or down scrolls it as a touch screen does: the page follows the laser. The scroll
+bar and the right stick scroll as before. The UI engine does this (`game/crates/ui/src/core/touch.rs`), for a pointer the
+renderer says touches (`LS_UI_IN_TOUCH`): the laser while it has the menu's pointer, never the mouse, whose presses act as
+they always did.
+
+- **A press is held back until it is known what it is**, over a page, a list or an open dropdown, though it fits whole and
+  has nothing to scroll (in Compact more pages do): a row is the same on every page. The engine's dropdowns, Keybinds and text
+  fields act on the press itself, so without this a pull would open one. Let go within 24 pixels of the panel's 1440 of
+  where it went down (as far as the laser's own wake) it is a click there, however the hand jerked. The control it went down
+  on must still be there. It looks pressed meanwhile.
+- **Past those 24 pixels it is no click any more.** More up or down than sideways, it scrolls: from there on, so the page
+  does not jump, one to one, no further than its ends. Let go moving, the page glides on as after a touchpad (`scroll.rs`
+  `PRECISE_GLIDE`); held still first, it stays. The trigger pulled while it glides, let go by the laser or by the stick,
+  stops it and clicks nothing, a slider neither; the glide stops too as the menu closes or shows another page. Sideways
+  from a slider, the slider gets its press where it went down and follows. Sideways from anything else, nothing.
+- **What acts at once still does**: the scroll bar, a list's drag handles, and whatever is not on the page (the tabs, Exit).
+
+### Moving the panel
+
+A controller's grip moves the panel, and its grip or its trigger sizes it. The rules are for any panel in the room and are
+`gpu/vk/headset_panel_move.h`'s, checked without a game by `gpu/vk/tests/headset/headset_panel_move.cpp`; a `Kind` holds a
+panel's shape, home and limits (`kMenu`).
+
+- **Where it stands is four numbers from the head** (`Spot`): degrees to the right of where the head looks, level; degrees
+  above the head's height; metres away; metres wide. It always faces the head, with no roll. Home is 0, 0, 1.2 m, 1.2 m.
+- **A grip on the panel moves it** (`Grab`): the point it took stays on the laser, so the panel follows the hand's turn and
+  place, facing the head. That hand's stick makes the laser longer or shorter, up to 1 m a second.
+- **A grip or a trigger at an edge sizes it** (`edges_at`): in a band just outside the panel, 5% of its width, where the laser is
+  shown too, and in a rim just inside its sides and its bottom, 20 of its 1440 pixels. The rim is narrower than the margins the
+  menu leaves free (`menu_layout.rs` checks it at every Menu size), and there is none inside the top, which the tabs reach: so a
+  trigger there never takes a click from a control, and past it a trigger is always a click and a grip always moves the panel. The point it took follows the
+  laser, and the panel's middle and shape stay. A side sizes the whole panel, as a corner does: its one 1440 x 1080 layout is also the window's frame, so another
+  shape would lay the menu out again, and make its images again, at every step of a drag.
+- **The limits** hold it in sight and its text readable: at most 60 degrees to a side and 45 up or down (from the look now
+  while it is held, from the look as it is set otherwise), 0.5 to 3 m away, 0.6 to 1.5 m wide for each metre away. That is
+  42 to 17 of its pixels a degree, where a Quest 3 shows about 25: under the 2 a linear filter shrinks by without leaving
+  pixels out. So a push stops where the text would be too small, and goes on once the panel is larger.
+- **A grip that starts on the panel or in its band is the menu's** until let go, past the menu's close too, as a trigger's pull is: the game
+  reads no L or R of it. So is the holding hand's stick until it is back in the middle: it scrolls nothing. A grip pulled
+  farther out, or with the menu closed, is L or R as ever. One pull holds the panel at a time, a grip's or a trigger's, nothing
+  clicks meanwhile, and one pulled in a click's drag takes nothing. The Steam Frame binds no grips: its bumpers do this.
+- **The laser's dot shows what a pull does there**: four small arrowheads where a grip moves the panel, two along the way it
+  sizes at an edge or a corner, for a grip and a trigger alike; none on a controller with neither.
+- **Its place and size are kept** in four hidden settings of the graphics mod (`headset_menu_side` and `_up` in tenths of a
+  degree, `_away` and `_wide` in millimetres). As the panel is let go the headset's thread hands them over
+  (`vk_headset_panel.cpp put`) and the thread that presents stores them (`settings/headset.cpp`). They are read, through
+  the limits, as a run first sets the panel; after that the headset's thread has the newest itself (`Stand`), and the settings
+  only some frames later. A moved panel's place is kept from the look it was set by, so one put to the left
+  is set to the left again, though the player had turned to it. The controller gone, the menu closed or a recenter lets go
+  of it; tracking lost holds it where it is.
+- **Reset panel** (the VR tab, after View) puts it at home in front of where the head
+  looks now, and keeps that.
 
 ## The thread
 

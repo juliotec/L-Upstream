@@ -6,7 +6,7 @@
 #include <mutex>
 #include "check.h"
 
-#include "gpu/vk/headset_panel.h"
+#include "gpu/vk/headset_panel_move.h"
 
 // (Vulkan as the cut code uses it)
 using VkImage = int*;

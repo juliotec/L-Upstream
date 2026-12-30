@@ -3167,6 +3167,621 @@ fn a_scrollbars_thumb_drags_its_scroll_one_to_one() {
     assert!((u.core.scroll_of((1, 2)).0 - most).abs() < 0.5, "at its end at most");
 }
 
+/// A page (Scroll 2, 400 x 300) in a window under a Pressable (3) that is outside it, and what holds the pointer to it.
+/// On the page, 60 px each: a Slider (4), a Choice of thirty (5), a Keybind (6), then twenty Pressables (10 on).
+struct TouchPage {
+    u: Ui,
+    flags: u32,
+    at: [f32; 2],
+}
+impl TouchPage {
+    fn new(flags: u32) -> Self {
+        let options: Vec<String> = (0..30).map(|i| format!("Option {i}")).collect();
+        let mut b = vec![
+            json!(["create", 1, "Window", {"title": "W", "x": 100, "y": 100}]),
+            json!(["style", 1, {"size": {"width": 360, "height": 60}, "flexShrink": 0}]),
+            json!(["style", 2, {"size": {"width": 400, "height": 300}}]),
+            json!(["create", 3, "Pressable", {"onPress": true, "style": 1}]),
+            json!(["create", 2, "Scroll", {"style": 2}]),
+            json!(["insert", 1, 3, 0]),
+            json!(["insert", 1, 2, 0]),
+            json!(["create", 4, "Slider", {"style": 1, "min": 0, "max": 100, "step": 1, "value": 50, "onChange": true}]),
+            json!(["create", 5, "Choice", {"style": 1, "options": options, "value": 0, "onChange": true}]),
+            json!(["create", 6, "Keybind", {"style": 1, "value": "", "onChange": true}]),
+        ];
+        b.extend((10..30).map(|i| json!(["create", i, "Pressable", {"onPress": true, "style": 1}])));
+        b.extend([4, 5, 6].into_iter().chain(10..30).map(|i| json!(["insert", 2, i, 0])));
+        b.push(json!(["mount", 1, "window", {"focus": true}]));
+        let mut u = Ui::new();
+        u.commit(Value::Array(b));
+        u.tick(&Input::default());
+        let mut page = Self { u, flags: flags | flag::POINTER_IN, at: [5.0, 5.0] };
+        page.to([5.0, 5.0]);
+        page.to([15.0, 15.0]);
+        page.events();
+        page
+    }
+    fn laser() -> Self {
+        Self::new(flag::TOUCH)
+    }
+    fn mouse() -> Self {
+        Self::new(0)
+    }
+    /// The laser on a page that fits whole: the slider, the dropdown, the Keybind and control 10 alone.
+    fn short() -> Self {
+        let mut page = Self::laser();
+        page.u.commit(Value::Array((11..30).map(|i| json!(["remove", i])).collect()));
+        page.tick(0, 0, 0);
+        assert_eq!(page.u.core.scroll_most((1, 2)), 0.0, "expected nothing to scroll");
+        page
+    }
+    fn tick(&mut self, pressed: u32, buttons: u32, released: u32) {
+        let (pointer, flags) = (self.at, self.flags);
+        self.u.tick(&Input { pointer, pressed, buttons, released, flags, dt: 0.01, ..Input::default() });
+    }
+    fn to(&mut self, p: [f32; 2]) {
+        self.at = p;
+        self.tick(0, 0, 0);
+    }
+    /// The button pressed on the middle of control `id`, a little to its left.
+    fn press(&mut self, id: u32) {
+        let m = middle(self.u.core.hit((1, id)).expect("shown").visible);
+        self.to([m[0] - 60.0, m[1]]);
+        self.tick(button::LEFT, button::LEFT, 0);
+    }
+    /// Pulled by so much, in steps of 10 px at most.
+    fn pull(&mut self, by: [f32; 2]) {
+        let steps = (by[0].abs().max(by[1].abs()) / 10.0).ceil().max(1.0);
+        for _ in 0..steps as usize {
+            self.at = [self.at[0] + by[0] / steps, self.at[1] + by[1] / steps];
+            self.tick(0, button::LEFT, 0);
+        }
+    }
+    fn release(&mut self) {
+        self.tick(0, 0, button::LEFT);
+    }
+    /// What the mod was told since: each control and what happened to it, the focus left out.
+    fn events(&mut self) -> Vec<(u32, Ev)> {
+        let told = self.u.core.take_events();
+        told.iter().filter(|e| matches!(e.kind, Ev::Press | Ev::Change)).map(|e| (e.node, e.kind)).collect()
+    }
+    fn scrolled(&self) -> f32 {
+        self.u.core.scroll_now((1, 2))
+    }
+    fn still(&mut self) {
+        for _ in 0..200 {
+            self.tick(0, 0, 0);
+        }
+    }
+}
+
+#[test]
+fn a_touch_let_go_where_it_went_down_is_a_click_there_and_acts_as_it_is_let_go() {
+    let mut t = TouchPage::laser();
+    t.press(10);
+    t.pull([9.0, 12.0]);
+    assert!(t.events().is_empty(), "held: expected nothing pressed yet");
+    t.release();
+    assert_eq!(t.events(), [(10, Ev::Press)], "a hand's tremble: expected a click");
+    assert_eq!(t.scrolled(), 0.0, "expected the page where it was");
+    // (what acts on the press itself waits for the release too)
+    t.press(5);
+    assert!(t.u.core.dropdown().is_none(), "held on a dropdown: expected it shut");
+    t.release();
+    assert!(t.u.core.dropdown().is_some(), "let go: expected it open");
+}
+
+#[test]
+fn a_touch_pulled_and_lost_between_two_presents_is_no_click() {
+    let mut t = TouchPage::laser();
+    for id in [10, 5, 6, 3] {
+        t.press(id);
+        t.release();
+        t.to([5.0, 5.0]);
+        t.u.core.close_popup();
+        t.u.core.widgets.listening = None;
+        t.events();
+        let m = middle(t.u.core.hit((1, id)).expect("shown").visible);
+        t.to([m[0] - 60.0, m[1]]);
+        t.flags = flag::TOUCH;
+        t.tick(button::LEFT, 0, button::LEFT);
+        t.flags |= flag::POINTER_IN;
+        assert!(t.events().is_empty(), "control {id}, the controller gone: expected nothing pressed");
+        assert!(
+            t.u.core.dropdown().is_none() && t.u.core.widgets.listening.is_none(),
+            "control {id}: expected nothing opened"
+        );
+    }
+}
+
+#[test]
+fn a_touch_held_on_a_control_shows_it_pressed_until_it_scrolls() {
+    let mut t = TouchPage::laser();
+    t.press(10);
+    assert_eq!(t.u.core.node_states(0).press, Some((1, 10)), "held: expected it to look pressed");
+    t.pull([0.0, -60.0]);
+    assert_eq!(t.u.core.node_states(0).press, None, "scrolling: expected it not to");
+    t.release();
+}
+
+#[test]
+fn a_touch_pulled_aslant_scrolls_the_way_it_goes_from_its_first_step() {
+    let mut t = TouchPage::laser();
+    t.press(11);
+    t.at = [t.at[0] + 17.0, t.at[1] - 17.1];
+    t.tick(0, button::LEFT, 0);
+    let first = t.scrolled();
+    assert!((0.0..1.0).contains(&first), "just past the 24 pixels: expected the page as good as still, saw {first}");
+    let mut t = TouchPage::laser();
+    t.press(11);
+    t.pull([0.0, -150.0]);
+    t.release();
+    t.still();
+    let was = t.scrolled();
+    assert!(was > 100.0, "pulled up 150: expected the page scrolled first, saw {was}");
+    t.press(11);
+    t.at = [t.at[0] + 17.0, t.at[1] - 17.1];
+    t.tick(0, button::LEFT, 0);
+    assert!(t.scrolled() >= was, "on a page scrolled already: expected no step back");
+}
+
+#[test]
+fn a_touch_flicked_off_a_sliders_end_sets_it_to_that_end_and_presses_nothing_else() {
+    for (by, end) in [(-400.0, 0.0), (500.0, 100.0)] {
+        let mut t = TouchPage::laser();
+        t.press(4);
+        t.at[0] += by;
+        t.tick(0, 0, button::LEFT);
+        let told = t.u.core.take_events();
+        let values: Vec<_> = told.iter().filter(|e| matches!(e.kind, Ev::Press | Ev::Change)).collect();
+        assert!(
+            values.iter().all(|e| e.node == 4) && !values.is_empty(),
+            "by {by}: expected the slider alone told, saw {values:?}"
+        );
+        assert!(
+            format!("{:?}", values.last()).contains(&format!("{end:?}")),
+            "by {by}: expected {end}, saw {values:?}"
+        );
+    }
+}
+
+#[test]
+fn a_touch_that_strays_over_the_next_row_clicks_the_one_it_went_down_on() {
+    let mut t = TouchPage::laser();
+    let row = t.u.core.hit((1, 10)).expect("shown").visible;
+    t.to([row[0] + 60.0, row[1] + 5.0]);
+    t.tick(button::LEFT, button::LEFT, 0);
+    t.pull([0.0, -20.0]);
+    assert!(t.at[1] < row[1] - 10.0, "expected the pointer over the row above");
+    t.release();
+    assert_eq!(t.events(), [(10, Ev::Press)], "expected the row it went down on pressed");
+}
+
+#[test]
+fn a_touch_pulled_up_or_down_scrolls_the_page_with_it_and_presses_nothing() {
+    // (from a button, a slider, a dropdown and a Keybind alike)
+    for id in [10, 4, 5, 6] {
+        let mut t = TouchPage::laser();
+        t.press(id);
+        t.pull([0.0, -30.0]);
+        let from = t.scrolled();
+        assert!(from > 0.0 && from <= 10.0, "just past a click: expected no jump, saw {from}");
+        t.pull([0.0, -200.0]);
+        assert!(
+            (t.scrolled() - from - 200.0).abs() < 0.5,
+            "pulled up 200: expected 200 on, saw {}",
+            t.scrolled() - from
+        );
+        t.pull([40.0, 150.0]);
+        assert!(
+            (t.scrolled() - from - 50.0).abs() < 0.5,
+            "back down 150: expected 150 back, saw {}",
+            t.scrolled() - from
+        );
+        t.pull([0.0, 500.0]);
+        assert_eq!(t.scrolled(), 0.0, "far down: expected its top, no further");
+        t.release();
+        t.still();
+        assert!(t.events().is_empty(), "{id}: expected nothing pressed or changed");
+        assert!(t.u.core.dropdown().is_none() && t.u.core.widgets.listening.is_none(), "{id}: expected nothing opened");
+    }
+}
+
+#[test]
+fn a_touch_let_go_moving_glides_on_and_one_held_still_first_does_not() {
+    for still in [false, true] {
+        let mut t = TouchPage::laser();
+        t.press(10);
+        t.pull([0.0, -150.0]);
+        if still {
+            for _ in 0..30 {
+                t.tick(0, button::LEFT, 0);
+            }
+        }
+        let let_go = t.scrolled();
+        t.release();
+        t.still();
+        let on = t.scrolled() - let_go;
+        assert!(if still { on < 1.0 } else { on > 5.0 && on < 100.0 }, "held still {still}: it went on {on}");
+    }
+}
+
+#[test]
+fn a_touch_pulled_sideways_drags_the_slider_under_it_and_nothing_else() {
+    let mut t = TouchPage::laser();
+    t.press(4);
+    assert!(t.events().is_empty(), "held on a slider: expected its value as it was");
+    t.pull([90.0, 8.0]);
+    assert!(t.events().contains(&(4, Ev::Change)), "expected the slider to follow");
+    t.pull([0.0, -120.0]);
+    assert_eq!(t.scrolled(), 0.0, "then up: expected it still the slider's, the page still");
+    t.release();
+    t.events();
+    t.pull([-50.0, 0.0]);
+    assert!(t.events().is_empty(), "let go: expected it left alone");
+    let mut t = TouchPage::laser();
+    t.press(10);
+    t.pull([60.0, 5.0]);
+    t.pull([-60.0, -5.0]);
+    t.release();
+    assert!(t.events().is_empty(), "sideways off a button and back: expected no click");
+}
+
+#[test]
+fn a_touch_after_the_page_came_to_rest_is_a_click_and_one_as_the_stick_scrolls_it_stops_it() {
+    let mut t = TouchPage::laser();
+    t.press(10);
+    t.pull([0.0, -150.0]);
+    t.release();
+    t.still();
+    t.tick(button::LEFT, button::LEFT, 0);
+    t.release();
+    assert_eq!(t.events().len(), 1, "at rest after a glide: expected a click");
+    let stick = |t: &mut TouchPage| {
+        let (pointer, flags) = (t.at, t.flags);
+        t.u.tick(&Input { pointer, wheel: [0.0, -0.3], flags, dt: 0.01, ..Input::default() });
+    };
+    for _ in 0..10 {
+        stick(&mut t);
+    }
+    t.tick(button::LEFT, button::LEFT, 0);
+    let stopped = t.scrolled();
+    t.release();
+    t.still();
+    assert!(t.events().is_empty(), "as the stick scrolls: expected no click");
+    assert_eq!(t.scrolled(), stopped, "expected the page stopped");
+    for _ in 0..10 {
+        stick(&mut t);
+    }
+    t.still();
+    t.tick(button::LEFT, button::LEFT, 0);
+    t.release();
+    assert_eq!(t.events().len(), 1, "at rest after the stick: expected a click");
+}
+
+#[test]
+fn a_touch_that_stops_a_glide_on_a_slider_leaves_its_value() {
+    let mut t = TouchPage::laser();
+    t.press(10);
+    t.pull([0.0, -80.0]);
+    t.pull([0.0, 30.0]);
+    t.release();
+    assert!(t.scrolled() > 0.0 && t.u.core.widgets.easing.contains_key(&(1, 2)), "expected the page to glide back up");
+    t.events();
+    t.at = middle(t.u.core.hit((1, 4)).expect("shown").visible);
+    t.tick(button::LEFT, button::LEFT, 0);
+    t.pull([90.0, 5.0]);
+    t.release();
+    assert!(t.scrolled() > 0.0, "caught: expected the page short of its top");
+    assert!(t.events().is_empty(), "caught on a slider and pulled sideways: expected its value left");
+}
+
+#[test]
+fn a_touch_on_a_page_that_fits_is_a_click_as_it_is_let_go_and_a_pull_there_does_nothing() {
+    for by in [[0.0, -80.0], [0.0, 80.0], [50.0, 8.0]] {
+        for id in [10, 5, 6, 4] {
+            if id == 4 && by[0] != 0.0 {
+                continue; // (sideways a slider follows)
+            }
+            let mut t = TouchPage::short();
+            t.press(id);
+            t.pull(by);
+            t.release();
+            t.still();
+            assert!(t.events().is_empty(), "{id} pulled by {by:?}: expected nothing pressed or changed");
+            assert!(
+                t.u.core.dropdown().is_none() && t.u.core.widgets.listening.is_none(),
+                "{id}: expected nothing opened"
+            );
+            assert_eq!(t.scrolled(), 0.0, "{id}: expected the page where it was");
+        }
+    }
+    let mut t = TouchPage::short();
+    t.press(10);
+    assert!(t.events().is_empty() && t.u.core.press.is_none(), "held: expected nothing pressed yet");
+    t.release();
+    assert_eq!(t.events(), [(10, Ev::Press)], "let go: expected a click");
+    t.press(5);
+    assert!(t.u.core.dropdown().is_none(), "held on a dropdown: expected it shut");
+    t.release();
+    assert!(t.u.core.dropdown().is_some(), "let go: expected it open");
+    let mut t = TouchPage::short();
+    t.press(4);
+    t.pull([90.0, 5.0]);
+    assert!(t.events().contains(&(4, Ev::Change)), "a slider pulled sideways, still held: expected it to follow");
+}
+
+#[test]
+fn a_touch_on_a_dropdown_that_fits_picks_as_it_is_let_go_and_a_pull_there_picks_nothing() {
+    let mut t = TouchPage::laser();
+    t.u.commit(json!([["set", 5, {"options": ["A", "B", "C"]}]]));
+    t.press(5);
+    t.release();
+    let (_, list, _) = t.u.core.dropdown().expect("open");
+    t.to([list[0] + 40.0, list[3] - 8.0]);
+    t.tick(button::LEFT, button::LEFT, 0);
+    t.pull([0.0, -40.0]);
+    t.release();
+    assert!(
+        t.events().is_empty() && t.u.core.dropdown().is_some(),
+        "pulled over its rows: expected it open, nothing picked"
+    );
+    t.to([list[0] + 40.0, list[3] - 8.0]);
+    t.tick(button::LEFT, button::LEFT, 0);
+    assert!(t.events().is_empty(), "held on its last row: expected nothing picked yet");
+    t.release();
+    assert_eq!(t.events(), [(5, Ev::Change)], "let go: expected it picked");
+}
+
+#[test]
+fn a_touch_on_a_page_that_glides_stops_it_and_clicks_nothing() {
+    for tap in [false, true] {
+        let mut t = TouchPage::laser();
+        t.press(10);
+        t.pull([0.0, -150.0]);
+        t.release();
+        t.tick(0, 0, 0);
+        t.events();
+        if tap {
+            t.tick(button::LEFT, 0, button::LEFT);
+        } else {
+            t.tick(button::LEFT, button::LEFT, 0);
+        }
+        let stopped = t.scrolled();
+        if !tap {
+            t.tick(0, button::LEFT, 0);
+            assert_eq!(t.u.core.node_states(0).press, None, "expected nothing to look pressed");
+            t.release();
+        }
+        t.still();
+        assert!(
+            (t.scrolled() - stopped).abs() < 0.01,
+            "in one present {tap}: expected it to stay where it was stopped"
+        );
+        assert!(t.events().is_empty(), "in one present {tap}: expected no click");
+        t.tick(button::LEFT, button::LEFT, 0);
+        t.release();
+        assert_eq!(t.events().len(), 1, "in one present {tap}, the next: expected a click");
+    }
+    // (stopped and pulled on: it scrolls again)
+    let mut t = TouchPage::laser();
+    t.press(10);
+    t.pull([0.0, -150.0]);
+    t.release();
+    t.tick(button::LEFT, button::LEFT, 0);
+    let stopped = t.scrolled();
+    t.pull([0.0, 74.0]);
+    assert!(
+        (stopped - t.scrolled() - 50.0).abs() < 0.5,
+        "pulled down 74: expected 50 back, saw {}",
+        stopped - t.scrolled()
+    );
+}
+
+/// The hosted menu with the laser on it.
+fn menu_touch(pointer: [f32; 2], pressed: u32, buttons: u32, released: u32) -> Input {
+    let menu = menu_input(false, 0);
+    let flags = menu.flags | flag::TOUCH | flag::POINTER_IN;
+    Input { pointer, pressed, buttons, released, flags, ..menu }
+}
+
+/// The hosted menu just opened, its first row lit and the hint bar shown.
+fn opened_menu() -> Ui {
+    let mut u = Ui::new();
+    let mut b = vec![
+        json!(["style", 1, {"size": {"width": 360, "height": 60}, "flexShrink": 0}]),
+        json!(["style", 2, {"size": {"width": 400, "height": 300}}]),
+        json!(["create", 1, "Box", null]),
+        json!(["create", 2, "Scroll", {"style": 2}]),
+        json!(["insert", 1, 2, 0]),
+    ];
+    b.extend((10..30).map(|i| json!(["create", i, "Pressable", {"onPress": true, "style": 1}])));
+    b.extend((10..30).map(|i| json!(["insert", 2, i, 0])));
+    b.push(json!(["mount", 1, "settings", null]));
+    u.commit(Value::Array(b));
+    for _ in 0..3 {
+        u.tick(&menu_input(false, 0));
+    }
+    assert!(u.core.ring && u.core.focused().1 == Some((1, 10)), "opened: expected the first row lit");
+    assert!(u.core.bar_in > 0.0, "opened: expected the hint bar");
+    u
+}
+
+/// That menu's page pulled up 120 pixels at once and let go moving; where the laser is then.
+fn flicked_menu() -> (Ui, [f32; 2]) {
+    let mut u = opened_menu();
+    let mut at = middle(u.core.hit((1, 13)).expect("shown").visible);
+    u.tick(&menu_touch(at, button::LEFT, button::LEFT, 0));
+    for _ in 0..10 {
+        at[1] -= 12.0;
+        u.tick(&menu_touch(at, 0, button::LEFT, 0));
+    }
+    u.tick(&menu_touch(at, 0, 0, button::LEFT));
+    (u, at)
+}
+
+#[test]
+fn a_page_pulled_as_the_menu_opened_is_not_drawn_back_to_the_lit_row_as_the_hints_go() {
+    let (mut u, at) = flicked_menu();
+    let let_go = u.core.scroll_now((1, 2));
+    for _ in 0..60 {
+        u.tick(&menu_touch(at, 0, 0, 0));
+    }
+    assert_eq!(u.core.bar_in, 0.0, "expected the hint bar gone");
+    let rest = u.core.scroll_now((1, 2));
+    let pulled = 96.0 / u.core.scale_of((1, 2));
+    assert!(let_go >= pulled - 1.0, "let go: expected the page {pulled} on, with the laser, saw {let_go}");
+    assert!(rest > let_go, "at rest: expected it past {let_go}, glided on, saw {rest}");
+}
+
+#[test]
+fn a_page_let_go_gliding_stops_as_the_menu_closes_or_shows_another() {
+    for closed in [true, false] {
+        let (mut u, at) = flicked_menu();
+        let glides = u.core.widgets.easing.get(&(1, 2)).is_some_and(|m| m.target.is_none());
+        assert!(glides, "let go moving: expected it to glide");
+        let away = if closed { Input { dt: 1.0 / 60.0, ..Input::default() } } else { menu_touch(at, 0, 0, 0) };
+        if !closed {
+            u.commit(json!([["style", 9, {"display": "none"}], ["set", 2, {"style": 9}]]));
+        }
+        u.tick(&away);
+        let left = u.core.scroll_now((1, 2));
+        u.tick(&away);
+        assert!(u.core.widgets.easing.is_empty(), "closed {closed}: expected it stopped");
+        for _ in 0..30 {
+            u.tick(&away);
+        }
+        u.commit(json!([["set", 2, {"style": 2}]]));
+        u.tick(&menu_touch(at, 0, 0, 0));
+        assert_eq!(u.core.scroll_now((1, 2)), left, "closed {closed}, back again: expected it where it stopped");
+    }
+}
+
+#[test]
+fn a_touch_on_the_scrollbar_or_outside_the_page_acts_at_once() {
+    let mut t = TouchPage::laser();
+    let (thumb, _) = t.u.core.scrollbar_of((1, 2)).expect("a scrollbar");
+    t.to(middle(thumb));
+    t.tick(button::LEFT, button::LEFT, 0);
+    t.pull([0.0, 60.0]);
+    assert!(t.scrolled() > 60.0, "its thumb pulled down: expected the page on by more, saw {}", t.scrolled());
+    t.release();
+    t.press(3);
+    assert_eq!(t.u.core.press, Some((1, 3)), "a button over the page: expected it pressed at once");
+    t.release();
+    assert_eq!(t.events(), [(3, Ev::Press)]);
+    // (the pad used last: no scrollbar shown till the press, which is still its own)
+    let mut t = TouchPage::laser();
+    t.u.tick(&Input { nav: navb::DOWN, pointer: t.at, flags: t.flags, ..Input::default() });
+    t.at = middle(thumb);
+    t.tick(button::LEFT, button::LEFT, 0);
+    assert!(matches!(t.u.core.widgets.drag, Some(Drag::Scroll(..))), "expected the scrollbar held");
+}
+
+#[test]
+fn a_touch_the_controller_goes_away_in_is_no_click() {
+    // (on the page, on a control beside it that takes the press at once, and scrolling)
+    for (id, pulled) in [(10, 0.0), (3, 0.0), (10, -60.0)] {
+        let mut t = TouchPage::laser();
+        t.press(id);
+        t.pull([0.0, pulled]);
+        t.flags &= !flag::POINTER_IN;
+        t.release();
+        t.flags |= flag::POINTER_IN;
+        t.tick(0, 0, 0);
+        t.release();
+        assert!(t.events().is_empty(), "{id}, pulled {pulled}: expected nothing pressed");
+        let was = t.scrolled();
+        t.pull([0.0, -80.0]);
+        assert_eq!(t.scrolled(), was, "expected the page let go");
+    }
+}
+
+#[test]
+fn a_touch_on_a_page_that_changes_under_it_presses_nothing_of_the_new_one() {
+    let mut t = TouchPage::laser();
+    t.press(10);
+    t.u.commit(json!([["remove", 10]]));
+    t.tick(0, button::LEFT, 0);
+    t.release();
+    assert!(t.events().is_empty(), "the button gone, another in its place: expected no click");
+}
+
+#[test]
+fn a_touch_scrolls_a_long_dropdown_and_picks_the_row_it_is_let_go_on() {
+    let mut t = TouchPage::laser();
+    t.press(5);
+    t.release();
+    let (_, list, _) = t.u.core.dropdown().expect("open");
+    let list_at = |t: &TouchPage| t.u.core.widgets.popup.expect("open").scroll;
+    t.to([list[0] + 40.0, list[1] + 200.0]);
+    t.tick(button::LEFT, button::LEFT, 0);
+    t.pull([0.0, -124.0]);
+    assert!(
+        (list_at(&t) - 100.0).abs() < 0.5,
+        "pulled up 124, 24 of them a click's: expected 100, saw {}",
+        list_at(&t)
+    );
+    t.release();
+    t.still();
+    assert!(t.events().is_empty() && t.u.core.dropdown().is_some(), "expected it open, nothing picked");
+    t.tick(button::LEFT, button::LEFT, 0);
+    t.release();
+    assert_eq!(t.events(), [(5, Ev::Change)], "a click on a row: expected it picked");
+    assert!(t.u.core.dropdown().is_none(), "expected it shut");
+}
+
+#[test]
+fn a_touch_on_a_dropdown_that_glides_stops_it_and_one_as_its_cursor_comes_into_view_picks() {
+    for glides in [true, false] {
+        let mut t = TouchPage::laser();
+        t.press(5);
+        t.release();
+        let (_, list, _) = t.u.core.dropdown().expect("open");
+        t.to([list[0] + 40.0, list[1] + 200.0]);
+        t.events();
+        let m = crate::scroll::ScrollMotion::default();
+        let m = if glides { m.fling(3.0) } else { m.reveal(100.0) };
+        t.u.core.widgets.popup.as_mut().expect("open").motion = m;
+        t.tick(button::LEFT, button::LEFT, 0);
+        t.release();
+        let picked = t.events() == [(5, Ev::Change)];
+        assert_eq!(picked, !glides, "gliding {glides}: expected a row picked {}, saw {picked}", !glides);
+    }
+}
+
+#[test]
+fn a_touchs_press_and_release_are_never_taken_into_a_later_present() {
+    let at = |flags, pressed, released| Input { flags, pressed, released, ..Input::default() };
+    for edge in [at(flag::TOUCH, button::LEFT, 0), at(flag::TOUCH, 0, button::LEFT)] {
+        assert!(!at(flag::TOUCH, 0, 0).can_absorb(&edge), "expected the place it happened at kept");
+    }
+    assert!(
+        at(flag::TOUCH, button::LEFT, 0).can_absorb(&at(flag::TOUCH, 0, 0)),
+        "a move before it: expected it taken in"
+    );
+    assert!(at(0, 0, 0).can_absorb(&at(0, button::LEFT, 0)), "the mouse's press: expected it taken in, as before");
+}
+
+#[test]
+fn the_mouse_presses_at_once_and_drags_no_page() {
+    let mut t = TouchPage::mouse();
+    t.press(10);
+    assert_eq!(t.u.core.press, Some((1, 10)), "expected the button held at once");
+    t.pull([0.0, -25.0]);
+    t.release();
+    assert_eq!(t.events(), [(10, Ev::Press)], "let go still on it: expected its press");
+    t.still();
+    let was = t.scrolled();
+    t.press(11);
+    t.pull([0.0, -150.0]);
+    assert!((t.scrolled() - was).abs() < 70.0, "pulled up 150: expected the focus's row shown and no more");
+    t.release();
+    assert!(t.events().is_empty(), "let go off it: expected nothing pressed");
+    t.press(5);
+    assert!(t.u.core.dropdown().is_some(), "a dropdown: expected it open as it is pressed");
+}
+
 /// The row highlight is every page's by default: a control beside a label (a row-wise Box, its first child a Text) lights
 /// that row in the keys' mode with no focusRow, and none with the pointer.
 #[test]

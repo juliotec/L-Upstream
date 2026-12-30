@@ -22,12 +22,13 @@ has = ["int lsvk_headset_pad(LsVkHeadsetPad* out) {", "void lsvk_headset_rumble(
 why = "the renderer exports them under the names the host looks up, and a controller aims only while its orientation is tracked"
 [[rule]]
 file = "gpu/vk/vk_headset.cpp"
-has = ["controls::make(s.proc, s.instance, s.session);", "controls::frame(s.room, fs.predictedDisplayTime, panel_up ? &s.panel_place : nullptr);"]
+has = ["controls::make(s.proc, s.instance, s.session);",
+       "controls::frame(s.room, fs.predictedDisplayTime, panel_up ? &s.panel_at : nullptr, looks);"]
 why = "the controllers' actions are made on the session and read each frame"
 # (the menu's panel: see-through)
 [[rule]]
 file = "gpu/vk/vk_headset.cpp"
-has = ["s.panel_place, headset_panel::kSize, true));", "if (blends) q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;"]
+has = ["s.panel_at.pose, s.panel_at.size, true));", "if (blends) q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;"]
 why = "the runtime blends the panel by its alpha, its colours premultiplied (no UNPREMULTIPLIED flag): the painter's blend leaves them so"
 [[rule]]
 file = "gpu/vk/vk_ui.cpp"
@@ -41,6 +42,19 @@ why = "a hold of the right stick's click opens or closes nothing while text is t
 file = "gpu/vk/vk_ui.cpp"
 has = ["if (panel) laser_pointer(in, hosting, false, false);"]
 why = "with no window the laser works the menu on its panel all the same"
+# (a panel a grip moved: kept as it is let go, taken from the settings as it is set, and its Reset panel button)
+[[rule]]
+file = "gpu/vk/vk_headset.cpp"
+has = ["    if (s.panel_stand.step(headset_panel::kMenu, laser.holds, s.panel_at, looks)) panel::put(headset_panel::saved(s.panel_stand.spot));\n",
+       "    s.panel_at = s.panel_stand.set(headset_panel::kMenu, {now.headset_menu_side, now.headset_menu_up, now.headset_menu_away, now.headset_menu_wide}, head);\n",
+       "    if (panel::reset_asked()) s.panel_stand.reset(headset_panel::kMenu), s.panel_placing = true;\n",
+       "panel_up && head_at(fs.predictedDisplayTime, head, &placed);\n    const rules::Pose* const looks = faces && placed ? &head : nullptr;\n"]
+why = "the headset's thread gives the spot a grip left to the settings, and sets the panel by them or, on Reset panel, at its home"
+[[rule]]
+file = "gpu/vk/settings/headset.cpp"
+has = ["    if (!headset::on()) return;\n", "    if (headset::panel::moved(s)) store(s);\n",
+       "RENDERER_ACTION(headset_menu_reset, \"headset_menu_reset\", false) {\n    store(headset_panel::saved(headset_panel::kMenu.home));\n    if (headset::on()) headset::panel::reset();\n"]
+why = "the presenting thread stores that spot in the game's settings, and with VR Headset off does nothing more than one test"
 # (the loader: the order headset_rules.h checks, and only with the row on)
 [[rule]]
 file = "gpu/vk/vk_headset.cpp"

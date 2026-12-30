@@ -32,6 +32,7 @@ struct State {
     uint64_t values[kSlots]{};
     uint64_t opened[kSlots]{};   // (which opening each picture is of)
     int reading = -1;
+    headset_panel::Handover moved;   // (its own lock, a leaf too)
 };
 State& st() {
     static State& s = *new State;   // (never destroyed: the headset's thread may still ask at exit)
@@ -119,6 +120,11 @@ VkSemaphoreSubmitInfo drawn(const Target& t, uint64_t replay_value, bool whole) 
     s.opened[t.slot] = whole ? s.opening.load(std::memory_order_relaxed) : 0;   // (0: no opening's)
     return signal;
 }
+
+bool moved(headset_panel::Saved& out) { return st().moved.take(out); }
+void put(const headset_panel::Saved& spot) { st().moved.put(spot); }
+void reset() { st().moved.reset(); }
+bool reset_asked() { return st().moved.reset_asked(); }
 
 void running(bool yes) { st().running.store(yes, std::memory_order_release); }
 uint64_t opening() {

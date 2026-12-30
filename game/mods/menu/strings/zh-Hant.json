@@ -1510,5 +1510,7 @@
   "The left stick moves Link by the game's camera.": "左搖桿按遊戲鏡頭移動林克。",
   "The left stick moves Link where you face.": "左搖桿讓林克朝你面向的方向移動。",
   "The left stick moves Link where your left controller points.": "左搖桿讓林克朝左手把所指的方向移動。",
-  "In Third person: which way the left stick's forward moves Link.": "第三人稱時：左搖桿向前推讓林克朝哪個方向移動。"
+  "In Third person: which way the left stick's forward moves Link.": "第三人稱時：左搖桿向前推讓林克朝哪個方向移動。",
+  "Reset panel": "重置面板",
+  "Puts the menu's panel in the headset back to its first place and size.": "將頭顯中的選單面板恢復到最初的位置和大小。"
 }

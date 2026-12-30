@@ -90,7 +90,7 @@ TEST_CASE("the controllers' profiles") {
                                             at(1, kWest, "input/x/click") && at(1, kNorth, "input/y/click"));
     RULE("the Frame's D-pad a pad's", at(0, kDpadUp, "input/dpad_up/click") && at(0, kDpadRight, "input/dpad_right/click") &&
                                           at(0, kDpadDown, "input/dpad_down/click") && at(0, kDpadLeft, "input/dpad_left/click"));
-    RULE("the Frame's bumpers the shoulders", at(0, kShoulder, "input/shoulder/click") && at(1, kShoulder, "input/shoulder/click"));
+    RULE("the Frame's bumpers the shoulders", at(0, kShoulder, "input/bumper/click") && at(1, kShoulder, "input/bumper/click"));
     RULE("the Frame's Menu on the right, View on the left", at(1, kMenu, "input/menu/click") && !f->hand[0][kMenu] &&
                                                                at(0, kView, "input/view/click") && !f->hand[1][kView]);
     RULE("the Frame's grips unbound", !f->hand[0][kSqueeze] && !f->hand[1][kSqueeze]);

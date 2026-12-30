@@ -547,6 +547,8 @@ pub struct Core {
     /// The Canvas with `onPointer` the pointer is over: told "move" as the pointer moves over it, "leave" as it goes.
     canvas_over: Option<Key>,
     press: Option<Key>,
+    /// A touching pointer's press, held back until it is a click or scrolls (`core::touch`).
+    touch: Option<touch::Touch>,
     /// The List with `clickSelectsFirst` the held click went down on, and the row it may press: the selected row the
     /// button went down on, none when it went down off it (another row, or no row). Its release presses that row only
     /// if it is still the selected one. Cleared as the left button goes down.
@@ -959,6 +961,7 @@ impl Core {
             bar_to: 0.0,
             canvas_over: None,
             press: None,
+            touch: None,
             list_chose: None,
             pause_confirm: None,
             editor: None,
@@ -1226,7 +1229,7 @@ impl Core {
                 self.list_item(k, self.widgets.selected_of(k, p)?)
             }),
             hover_item: self.hover_row.filter(|_| !self.ring).and_then(|(k, row)| self.list_item(k, row)),
-            press: self.press.or_else(|| self.pause_confirm.map(|(key, _)| key)),
+            press: self.press.or_else(|| self.touch_pressed()).or_else(|| self.pause_confirm.map(|(key, _)| key)),
             listening: self.widgets.listening,
             keys: if self.ring { state::KEYS } else { 0 },
         }
@@ -1434,6 +1437,11 @@ impl Core {
             let keys: Vec<Key> = self.widgets.easing.keys().copied().collect();
             let mut eased = Vec::new();
             for k in keys {
+                // (a glide on a page no longer shown, the menu closed or another tab chosen, ends where it is)
+                if self.scroll_extent(k).is_none() && self.widgets.easing.get(&k).is_some_and(|m| m.target.is_none()) {
+                    self.widgets.easing.remove(&k);
+                    continue;
+                }
                 let (now, most) = (self.scroll_now(k), self.scroll_most(k));
                 let most = if most.is_finite() { most } else { f32::MAX / 4.0 };
                 if let Some(m) = self.widgets.easing.get_mut(&k) {
@@ -2207,8 +2215,8 @@ impl Core {
             if let Some(h) = hosted {
                 self.dirty_root_of(h);
             }
-            // (not back to one that Page Up or Page Down left out of view)
-            if let Some(f) = self.focus.filter(|_| !self.unseen()) {
+            // (not back to one that Page Up or Page Down left out of view, nor as the pointer takes over and scrolls)
+            if let Some(f) = self.focus.filter(|_| self.ring && !self.unseen()) {
                 self.reveal(f);
             }
         }
@@ -2218,7 +2226,7 @@ impl Core {
         let ms = input.now_ns as f64 / 1e6;
         self.clock_ms = if input.now_ns > 0 { ms } else { 0.0 };
         let clocked = self.step_clock(input.dt);
-        let before = (self.hover, self.focus, self.press, self.window_focus, self.serial);
+        let before = (self.hover, self.focus, self.press.or(self.touch_pressed()), self.window_focus, self.serial);
         // (a window dragged by its title bar whose mod takes the bar away: the drag ends where it is, before this tick's
         //  moves and release, so no onMove; the bar's new prop, not its painting, since the drag is already under way)
         if let Some(Drag::Move(w, _)) = self.widgets.drag
@@ -2277,6 +2285,8 @@ impl Core {
         self.check_pause_captures(previous_host.2.and(previous_host.0).map(|h| h.0));
         if !input.has(flag::MENU_OPEN) || (hosted.is_some() && input.has(flag::HOSTED)) {
             for inp in early.iter().chain(std::iter::once(input)) {
+                let touched = self.touch_input(inp);
+                let inp = touched.as_ref().unwrap_or(inp);
                 match self.menu_keys(inp, hosted) {
                     Some(moved) => self.input(&moved),
                     None => self.input(inp),
@@ -2290,7 +2300,7 @@ impl Core {
         {
             self.dirty_root_of(k);
         }
-        let after = (self.hover, self.focus, self.press, self.window_focus, self.serial);
+        let after = (self.hover, self.focus, self.press.or(self.touch_pressed()), self.window_focus, self.serial);
         if before != after {
             // (a state moved: the roots it is in restyled, laid out again where their style changes a size)
             for k in [before.0, before.1, before.2, after.0, after.1, after.2].into_iter().flatten() {
@@ -5402,6 +5412,7 @@ impl Core {
             None => h.focus.is_some_and(|was| !same(was)),
         };
         left || self.press.is_some()
+            || self.touch.is_some()
             || matches!(self.widgets.drag, Some(Drag::Scroll(..)))
             || h.back
                 .iter()
@@ -6363,7 +6374,7 @@ impl Core {
         }
         let menu = inp.host.as_ref().is_some_and(|h| h.surface == 1) && self.hosted.is_some();
         // (nor while the pointer holds something: a thumb would follow the page moving under it)
-        let held = self.widgets.drag.is_some() || self.press.is_some();
+        let held = self.widgets.drag.is_some() || self.press.is_some() || self.touch.is_some();
         if menu && !held && self.editor.is_none() && self.widgets.listening.is_none() {
             self.compacts = self.compacts.wrapping_add(1);
             self.close_popup();
@@ -8332,6 +8343,7 @@ impl Core {
 
 mod pause_input;
 mod reorder;
+mod touch;
 
 #[cfg(test)]
 mod tests;

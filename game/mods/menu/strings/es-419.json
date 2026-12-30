@@ -1508,5 +1508,7 @@
   "The left stick moves Link by the game's camera.": "La palanca izquierda mueve a Link según la cámara del juego.",
   "The left stick moves Link where you face.": "La palanca izquierda mueve a Link hacia donde miras.",
   "The left stick moves Link where your left controller points.": "La palanca izquierda mueve a Link hacia donde apunta tu control izquierdo.",
-  "In Third person: which way the left stick's forward moves Link.": "En tercera persona: hacia dónde mueve a Link la palanca izquierda hacia adelante."
+  "In Third person: which way the left stick's forward moves Link.": "En tercera persona: hacia dónde mueve a Link la palanca izquierda hacia adelante.",
+  "Reset panel": "Restablecer panel",
+  "Puts the menu's panel in the headset back to its first place and size.": "Devuelve el panel del menú en el visor a su lugar y tamaño iniciales."
 }

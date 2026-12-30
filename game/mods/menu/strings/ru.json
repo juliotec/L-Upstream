@@ -1514,5 +1514,7 @@
   "The left stick moves Link by the game's camera.": "Левый стик двигает Линка относительно камеры игры.",
   "The left stick moves Link where you face.": "Левый стик двигает Линка туда, куда вы смотрите.",
   "The left stick moves Link where your left controller points.": "Левый стик двигает Линка туда, куда указывает левый контроллер.",
-  "In Third person: which way the left stick's forward moves Link.": "От третьего лица: куда левый стик вперёд двигает Линка."
+  "In Third person: which way the left stick's forward moves Link.": "От третьего лица: куда левый стик вперёд двигает Линка.",
+  "Reset panel": "Сбросить панель",
+  "Puts the menu's panel in the headset back to its first place and size.": "Возвращает панели меню в гарнитуре исходное место и размер."
 }

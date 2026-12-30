@@ -45,6 +45,7 @@ void renderer_tick() {
     if (host && host->now_ns) fog_tick(host->now_ns());
     if (drs_probe_dirty.exchange(false, std::memory_order_acq_rel)) drs_publish_snapshot();
     fullscreen_tick();
+    headset_panel_tick();
     stats_tick();   // (#2434: the frame statistics a mod reads, longshot/stats; the FPS counter is the fps-counter mod's)
 }
 

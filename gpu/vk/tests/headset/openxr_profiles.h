@@ -82,11 +82,11 @@ inline const char* const kWmr[] = {
     "input/menu/click", "input/squeeze/click", "input/trigger/value", "input/thumbstick", "input/thumbstick/x",
     "input/thumbstick/y", "input/thumbstick/click", "input/trackpad", "input/trackpad/x", "input/trackpad/y",
     "input/trackpad/click", "input/trackpad/touch", "input/grip/pose", "input/aim/pose", "output/haptic", nullptr};
-// Steam Frame (XR_VALVE_frame_controller_interaction; not in OpenXR's registry: Valve's Unity package's table,
-// com.valvesoftware.openxr.utils, and the paths SteamVR 2.19's vrclient.so holds). A B X Y and Menu on the right, a D-pad
-// and View on the left; a shoulder button (the bumper) and System on both
+// Steam Frame (XR_VALVE_frame_controller_interaction; not in OpenXR's registry: Steamworks' Steam Frame Input page, and the
+// paths SteamVR's vrclient.so and WiVRn hold for it). A B X Y and Menu on the right, a D-pad and View on the left; a bumper and
+// System on both. Valve's Unity package calls the bumper input/shoulder: SteamVR takes that name too, WiVRn does not
 #define OXR_FRAME                                                                                                              \
-    "input/system/click", "input/system/touch", "input/shoulder/click", "input/shoulder/touch", "input/squeeze/value",       \
+    "input/system/click", "input/system/touch", "input/bumper/click", "input/bumper/touch", "input/squeeze/value",         \
         "input/squeeze/click", "input/squeeze/touch", "input/trigger/value", "input/trigger/click", "input/trigger/touch",    \
         "input/thumbstick", "input/thumbstick/x", "input/thumbstick/y", "input/thumbstick/click", "input/thumbstick/touch",  \
         "input/grip/pose", "input/aim/pose", "output/haptic"

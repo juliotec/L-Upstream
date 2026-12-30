@@ -1332,7 +1332,7 @@ const struct GameSettingRow *game_setting_row(int i);
 // `key` null or NUL-terminated.
 int game_setting_get(const char *key);
 
-// Sets a row as the player does (the menu's thread); made at the next acquire phase.
+// Sets a row, or a hidden setting, as the player does (the menu's thread); made at the next acquire phase.
 //
 // # Safety
 //

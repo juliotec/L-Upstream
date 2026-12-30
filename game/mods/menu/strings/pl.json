@@ -1501,5 +1501,7 @@
   "The left stick moves Link by the game's camera.": "Lewa gałka porusza Linkiem względem kamery gry.",
   "The left stick moves Link where you face.": "Lewa gałka porusza Linkiem tam, gdzie patrzysz.",
   "The left stick moves Link where your left controller points.": "Lewa gałka porusza Linkiem tam, gdzie wskazuje lewy kontroler.",
-  "In Third person: which way the left stick's forward moves Link.": "W trzeciej osobie: w którą stronę lewa gałka do przodu porusza Linkiem."
+  "In Third person: which way the left stick's forward moves Link.": "W trzeciej osobie: w którą stronę lewa gałka do przodu porusza Linkiem.",
+  "Reset panel": "Resetuj panel",
+  "Puts the menu's panel in the headset back to its first place and size.": "Przywraca panelowi menu w goglach początkowe miejsce i rozmiar."
 }

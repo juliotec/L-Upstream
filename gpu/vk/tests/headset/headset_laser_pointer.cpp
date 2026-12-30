@@ -1,6 +1,6 @@
 // The menu's pointer while its panel is up (vk_ui.cpp laser_pointer, laser_gone): the headset's laser over the mouse's reading,
 // a present at a time. The two never take each other's drag, a Keybind for a key takes no laser press as its key, and a drag the
-// menu closed in, or that lost its panel, lets the button go where the laser was.
+// menu closed in, or that lost its panel, lets the button go where the laser was, as no click. The laser touches, the mouse never.
 #include <atomic>
 #include <cstdint>
 #include <utility>
@@ -12,7 +12,7 @@
 namespace lsvk {
 namespace headset {
 namespace controls {
-struct Pointer { bool on, held, pressed, released; float x, y, wheel; };   // (vk_headset_controls.h's)
+struct Pointer { bool on, held, pressed, released; float x, y, wheel; bool lost = false; };   // (vk_headset_controls.h's)
 Pointer now{};
 Pointer pointer() { return now; }
 }  // namespace controls
@@ -57,6 +57,31 @@ TEST_CASE("the laser's click is the menu's, at the laser's place") {
     CHECK_MESSAGE((in.buttons == kLeft && in.pressed == kLeft), "pulled: expected the left button pressed and held");
     CHECK_MESSAGE(at(in, 700, 500), "expected the pointer at the laser's 700, 500");
     CHECK_MESSAGE(present({true, false, false, true, 700, 500, 0}).released == kLeft, "let go: expected the button let go");
+}
+
+TEST_CASE("the laser touches, so its press may drag the page; the mouse never does") {
+    opened();
+    CHECK_MESSAGE((present({true, true, true, false, 700, 500, 0}).flags & LS_UI_IN_TOUCH) != 0, "the laser's press: expected a touch");
+    CHECK_MESSAGE((present({true, false, false, true, 700, 500, 0}).flags & LS_UI_IN_TOUCH) != 0, "its let-go: expected a touch");
+    CHECK_MESSAGE((present({true, false, false, false, 700, 500, 0}, true).flags & LS_UI_IN_TOUCH) == 0, "the mouse moved: expected no touch");
+    CHECK_MESSAGE((present({true, false, false, false, 700, 500, 0}, true, true).flags & LS_UI_IN_TOUCH) == 0, "the mouse's press: expected no touch");
+}
+
+TEST_CASE("a press let go because its controller, its page or its panel went away is no click") {
+    const auto off_panel = [](const LsUiInput& in) {
+        return in.released == kLeft && (in.flags & LS_UI_IN_POINTER_IN) == 0 && (in.flags & LS_UI_IN_TOUCH) != 0;
+    };
+    const auto pulled = [] { opened(), present({true, true, true, false, 700, 500, 0}); };
+    pulled();
+    CHECK_MESSAGE((present({true, false, false, true, 700, 500, 0}).flags & LS_UI_IN_POINTER_IN) != 0, "let go by hand: expected it on the menu, a click");
+    pulled();
+    CHECK_MESSAGE(off_panel(present({true, false, false, true, 700, 500, 0, true})), "the controller away: expected a touch let go off the menu");
+    pulled();
+    CHECK_MESSAGE(off_panel(present({true, true, false, false, 700, 500, 0}, false, false, false)), "the page gone: expected a touch let go off the menu");
+    pulled();
+    LsUiInput in = mouse();
+    laser_gone(in);
+    CHECK_MESSAGE(off_panel(in), "the panel gone: expected a touch let go off the menu");
 }
 
 TEST_CASE("a Keybind that listens for a key takes no laser press; one for a controller's button leaves the laser its clicks") {

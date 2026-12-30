@@ -53,19 +53,19 @@ replace = [
 [[headset_rules.mutant]]
 name = "the screen not at the head's height"
 replace = [
-  ["head.place.y, head.place.z + ahead.z", "head.place.y + ahead.y, head.place.z - ahead.z"],
+  ["head.place.y, head.place.z - std::cos(yaw)", "head.place.y + metres, head.place.z - std::cos(yaw)"],
 ]
 
 [[headset_rules.mutant]]
 name = "straight up or down not handled"
 replace = [
-  ["if (flat < 0.05f) {", "if (false) {"],
+  ["if (std::hypot(ahead.x, ahead.z) < 0.05f) ahead", "if (false) ahead"],
 ]
 
 [[headset_rules.mutant]]
 name = "the screen's yaw turned the other way"
 replace = [
-  ["const float yaw = std::atan2(-ahead.x, -ahead.z);", "const float yaw = std::atan2(ahead.x, -ahead.z);"],
+  ["return std::atan2(-ahead.x, -ahead.z);", "return std::atan2(ahead.x, -ahead.z);"],
 ]
 
 [[headset_rules.mutant]]
@@ -236,23 +236,23 @@ replace = [["h.on = h.u >= 0 && h.u <= 1 && h.v >= 0 && h.v <= 1;", "h.on = true
 
 [[headset_panel.mutant]]
 name = "a pull the menu's from its click alone"
-replace = [["            else if (rested[h] && at[h].on) owned[h] = true;", "            else if (hands[h].trigger >= kPress && at[h].on) owned[h] = true;"]]
+replace = [["        else if (rested && takes) owned = true;", "        else if (pull >= kPress && takes) owned = true;"]]
 
 [[headset_panel.mutant]]
 name = "a pull the game's again as the menu closes"
-replace = [["        if (!up) return held = false, hit = {}, e;", "        if (!up) return held = owned[0] = owned[1] = false, hit = {}, e;"]]
+replace = [["        if (!up) return held = false, hit = {}, e;", "        if (!up) return held = pulls[0].owned = pulls[1].owned = false, hit = {}, e;"]]
 
 [[headset_panel.mutant]]
 name = "a pull the game's again from its release's click point"
-replace = [["            if (rests) owned[h] = false;", "            if (hands[h].trigger < kRelease && down[h]) owned[h] = false;"]]
+replace = [["        if (rests) owned = false;", "        if (pull < kRelease && down) owned = false;"]]
 
 [[headset_panel.mutant]]
 name = "a trigger held as the menu opens a press"
-replace = [["} else if (pressed[hand] && owned[hand] && at[hand].on) {", "} else if (down[hand] && at[hand].on) {"]]
+replace = [["} else if (pressed[hand] && pulls[hand].owned && at[hand].takes) {", "} else if (pulls[hand].down && at[hand].takes) {"]]
 
 [[headset_panel.mutant]]
 name = "a click at the edge flickers"
-replace = [["hands[h].trigger >= (was ? kRelease : kPress);", "hands[h].trigger >= kPress;"]]
+replace = [["pull >= (was ? kRelease : kPress);", "pull >= kPress;"]]
 
 [[headset_panel.mutant]]
 name = "a drag held at the panel's edge"
@@ -264,7 +264,15 @@ replace = [["                hand = other;", "                hand = other, held
 
 [[headset_panel.mutant]]
 name = "the laser taken in the other hand's drag"
-replace = [["        if (!was_held) {", "        if (true) {"]]
+replace = [["        if (!was_held && !gripped) {", "        if (!gripped) {"]]
+
+[[headset_panel.mutant]]
+name = "a trigger pressing while a grip holds the panel"
+replace = [["        if (!was_held && !gripped) {", "        if (!was_held) {"]]
+
+[[headset_panel.mutant]]
+name = "the sign that sizes like the one that moves"
+replace = [["if (x < kSizeSign.x) in = ", "in = "]]
 
 [[headset_panel.mutant]]
 name = "the strip's back to the eyes"
@@ -292,11 +300,11 @@ replace = [["void pad_used() { awake = placed = false; }", "void pad_used() {}"]
 
 [[headset_panel.mutant]]
 name = "a pull the game's once the controller comes back"
-replace = [["rested[h] = pressed[h] = false, down[h] = true;", "rested[h] = pressed[h] = owned[h] = false, down[h] = true;"]]
+replace = [["void lost() { rested = false, down = true; }", "void lost() { rested = owned = false, down = true; }"]]
 
 [[headset_panel.mutant]]
 name = "a drag held on with the controller not read"
-replace = [["held && hands[hand].there && down[hand]", "held && down[hand]"]]
+replace = [["held && hands[hand].there && pulls[hand].down", "held && pulls[hand].down"]]
 
 [[headset_panel.mutant]]
 name = "a resting laser's tremble told"
@@ -386,6 +394,242 @@ replace = [["(down || !there)", "down"]]
 name = "the controller away read as a let-go"
 replace = [["gone |= there && !down", "gone |= !down"]]
 
+[[headset_panel.mutant]]
+name = "the top edge taken for the bottom"
+replace = [["top < kEdge ? 1 : bottom < kEdge ? -1 : 0", "top < kEdge ? -1 : bottom < kEdge ? 1 : 0"]]
+
+[[headset_panel.mutant]]
+name = "no edge taken beside the panel"
+replace = [["    h.takes = h.on || h.edges.any();", "    h.takes = h.on;"]]
+
+[[headset_panel.mutant]]
+name = "an edge taken however far beside the panel"
+replace = [["< -kEdge) return {};", "< -9) return {};"]]
+
+[[headset_panel.mutant]]
+name = "an edge as wide inside the panel as beside it, over its controls"
+replace = [["constexpr float kEdge = 0.05f, kRim = 20.0f / (float)kWide;", "constexpr float kEdge = 0.05f, kRim = kEdge;"]]
+
+[[headset_panel.mutant]]
+name = "a rim inside the top too, over the tabs"
+replace = [[">= kRim && top >= 0)", ">= kRim && top >= kRim)"]]
+
+[[headset_panel.mutant]]
+name = "the band's height by the panel's own"
+replace = [["const float left = u, right = 1 - u, top = v * tall, bottom = (1 - v) * tall;", "const float left = u, right = 1 - u, top = v, bottom = 1 - v + 0 * tall;"]]
+
+[[headset_panel.mutant]]
+name = "a trigger at an edge a click"
+replace = [["if (at[hand].edges.any()) sizes = true;\n                else held", "held"]]
+
+[[headset_panel.mutant]]
+name = "a press the controller went in told as let go"
+replace = [["e.lost = e.released && !at[hand].meets;", "e.lost = false;"]]
+
+[[headset_panel.mutant]]
+name = "a trigger let go with the aim lost a click"
+replace = [["!at[hand].meets;", "!hands[hand].there;"]]
+
+[[headset_panel.mutant]]
+name = "a trigger let go with the aim back, but away from the panel, a click"
+replace = [["!at[hand].meets;", "!hands[hand].aimed;"]]
+
+[[headset_panel.mutant]]
+name = "a drag cut by a frame without the aim"
+replace = [["held = held && hands[hand].there && pulls", "held = held && hands[hand].aimed && pulls"]]
+
+[[headset_panel.mutant]]
+name = "every release told as the controller gone"
+replace = [["e.lost = e.released && !at[hand].meets;", "e.lost = e.released;"]]
+
+[[headset_panel.mutant]]
+name = "a press told late where the hand went on to"
+replace = [["waiting == 1 && now - out.ns <= kLateNs", "waiting == 1"]]
+
+[[headset_panel.mutant]]
+name = "a flick between two presents told where it ended"
+replace = [["out.alone && waiting == 1 && now", "waiting == 1 && now"]]
+
+[[headset_panel.mutant]]
+name = "and its press"
+replace = [["out.alone && waiting == 1 && now", "out.alone && now"]]
+
+[[headset_panel.mutant]]
+name = "a press told on time where the laser no longer is"
+replace = [["        if (out.alone && waiting == 1 && now - out.ns <= kLateNs) out.u = u, out.v = v;\n", ""]]
+
+[[headset_panel.mutant]]
+name = "the second pull between two presents lost"
+replace = [["waiting + 2 <= kMost", "waiting == 0"]]
+
+[[headset_panel.mutant]]
+name = "a press kept with no room for its let-go"
+replace = [["waiting + 2 <= kMost", "waiting + 1 <= kMost"]]
+
+[[headset_panel.mutant]]
+name = "a press the menu closed in never let go"
+replace = [["        if (held) queue[waiting++] = {false, true, u, v};\n", ""]]
+
+[[headset_panel.mutant]]
+name = "a press the menu closed in a click"
+replace = [["if (held) queue[waiting++] = {false, true, u, v};", "if (held) queue[waiting++] = {false, false, u, v};"]]
+
+[[headset_panel.mutant]]
+name = "a press made before the menu closed told after it"
+replace = [["        waiting = 0;\n        if (held)", "        if (held)"]]
+
+[headset_panel_move]
+source = "gpu/vk/headset_panel_move.h"
+whole = true
+
+[[headset_panel_move.mutant]]
+name = "the kept side taken to the left"
+replace = [["(heading - s.side / kDegrees) / 2", "(heading + s.side / kDegrees) / 2"]]
+
+[[headset_panel_move.mutant]]
+name = "the panel's spot not within a turn"
+replace = [["within_turn((heading - std::atan2(-to.x, -to.z)) * kDegrees);", "(heading - std::atan2(-to.x, -to.z)) * kDegrees;"]]
+
+[[headset_panel_move.mutant]]
+name = "a file's wild numbers taken"
+replace = [["return within(k, {(float)s.side / 10, (float)s.up / 10, (float)s.away / 1000, (float)s.wide / 1000});", "return (void)k, Spot{(float)s.side / 10, (float)s.up / 10, (float)s.away / 1000, (float)s.wide / 1000};"]]
+
+[[headset_panel_move.mutant]]
+name = "the kept angles in whole degrees"
+replace = [["std::lround(s.side * 10)", "10 * (int)std::lround(s.side)"]]
+
+[[headset_panel_move.mutant]]
+name = "the menu's home farther than its settings' defaults"
+replace = [["{0, 0, 1.2f, 1.2f}", "{0, 0, 1.3f, 1.2f}"]]
+
+[[headset_panel_move.mutant]]
+name = "the grabbed point off the laser, up and down"
+replace = [[" - std::atan2(off.y, away);", ";"]]
+
+[[headset_panel_move.mutant]]
+name = "the grabbed point off the laser, across"
+replace = [[" - std::atan2(off.x, off.y * std::sin(up) - away * std::cos(up));", " - std::atan2(0.0f, -1.0f);"]]
+
+[[headset_panel_move.mutant]]
+name = "a held panel taken behind the player"
+replace = [["s.side = std::clamp(s.side, -k.limits.side, k.limits.side), s.up", "s.up"]]
+
+[[headset_panel_move.mutant]]
+name = "a held panel taken over the head"
+replace = [[", s.up = std::clamp(s.up, -k.limits.up, k.limits.up);\n    return s;\n}\n\n/// How far to turn", ";\n    return s;\n}\n\n/// How far to turn"]]
+
+[[headset_panel_move.mutant]]
+name = "the limits measured from the room's front, not the look"
+replace = [["const float look = headset_rules::heading(*head);", "const float look = 0;"]]
+
+[[headset_panel_move.mutant]]
+name = "a panel pushed until it cannot be read"
+replace = [["std::clamp(std::clamp(away, wide / l.widest, wide / l.narrowest), l.nearest, l.farthest)", "((void)wide, std::clamp(away, l.nearest, l.farthest))"]]
+
+[[headset_panel_move.mutant]]
+name = "a push past the limit gathered"
+replace = [["if (past(reach) < 1e-4f || past(next) < past(reach)) reach = next;", "(void)past, reach = next;"]]
+
+[[headset_panel_move.mutant]]
+name = "the stick's push turned round"
+replace = [["reach + pushed(by.stick_y", "reach - pushed(by.stick_y"]]
+
+[[headset_panel_move.mutant]]
+name = "a corner's sign turned to the other corner"
+replace = [["e.x == e.y ? 45.0f : -45.0f", "e.x == e.y ? -45.0f : 45.0f"]]
+
+[[headset_panel_move.mutant]]
+name = "sizing that changes the shape"
+replace = [["panel.size = {w, w * k.tall};", "panel.size = {w, panel.size.h};"]]
+
+[[headset_panel_move.mutant]]
+name = "a panel sized past what can be read"
+replace = [["dot(took, took), least, most)", "dot(took, took), least * 0, most * 9)"]]
+
+[[headset_panel_move.mutant]]
+name = "a panel past its limits jumps as it is taken"
+replace = [["std::max(away * l.widest, wide)", "away * l.widest"]]
+
+[[headset_panel_move.mutant]]
+name = "a grip pulled beside the panel takes it"
+replace = [["pressed[h] && pulls[h].owned && laser.at[h].takes", "pulls[h].down && laser.at[h].takes"]]
+
+[[headset_panel_move.mutant]]
+name = "a grip in a click's drag takes the panel"
+replace = [["else if (does == None && up && !laser.held) {", "else if (does == None && up) {"]]
+
+[[headset_panel_move.mutant]]
+name = "the hand without the laser takes nothing"
+replace = [["for (const int h : {laser.hand, 1 - laser.hand})", "for (const int h : {laser.hand})"]]
+
+[[headset_panel_move.mutant]]
+name = "the panel held on with the menu closed"
+replace = [["(!up || !hands[hand].there || !by.down)", "(!hands[hand].there || !by.down)"]]
+
+[[headset_panel_move.mutant]]
+name = "the panel held on with the controller gone"
+replace = [["(!up || !hands[hand].there || !by.down)", "(!up || !by.down)"]]
+
+[[headset_panel_move.mutant]]
+name = "a pushed stick the game's as the grip lets go"
+replace = [["std::hypot(hands[h].stick_x, hands[h].stick_y) < kStickDead) sticks", "true) sticks"]]
+
+[[headset_panel_move.mutant]]
+name = "the stick never given back"
+replace = [[") sticks[h] = false;", ") sticks[h] = sticks[h];"]]
+
+[[headset_panel_move.mutant]]
+name = "a panel set anew still held"
+replace = [["void drop() { does = None; }", "void drop() {}"]]
+
+[[headset_panel_move.mutant]]
+name = "a moved panel kept from the room's front"
+replace = [["spot_of(k, p, head->place, heading);", "spot_of(k, p, head->place, 0);"]]
+
+[[headset_panel_move.mutant]]
+name = "a sized panel's width not kept"
+replace = [["{spot.side, spot.up, spot.away, p.size.w}", "{spot.side, spot.up, spot.away, spot.wide}"]]
+
+[[headset_panel_move.mutant]]
+name = "the settings' older spot taken over a grip's"
+replace = [["if (!known) spot = spot_of_saved(k, settings), known = true;", "spot = spot_of_saved(k, settings), known = true;"]]
+
+[[headset_panel_move.mutant]]
+name = "the settings' older spot taken over a reset"
+replace = [["{ spot = k.home, known = true; }", "{ spot = k.home, known = false; }"]]
+
+[[headset_panel_move.mutant]]
+name = "a reset leaves the panel where it was"
+replace = [["{ spot = k.home, known = true; }", "{ (void)k, known = true; }"]]
+
+[[headset_panel_move.mutant]]
+name = "a panel let go not kept"
+replace = [["return was && !held;", "return was && held;"]]
+
+[[headset_panel_move.mutant]]
+name = "a spot on its way kept over a reset"
+replace = [["home.store(true, std::memory_order_release), unsaved = false;", "home.store(true, std::memory_order_release);"]]
+
+[[headset_panel_move.mutant]]
+name = "a spot let go as a reset comes kept"
+replace = [["if (!home.load(std::memory_order_relaxed)) spot = s, unsaved = true;", "spot = s, unsaved = true;"]]
+
+[[headset_panel_move.mutant]]
+name = "a spot given to the settings at every present"
+replace = [["return unsaved.exchange(false, std::memory_order_relaxed);", "return true;"]]
+
+[[headset_panel_move.mutant]]
+name = "a trigger at an edge sizes nothing"
+replace = [["if (does == None && laser.sizes)", "if (false)"]]
+
+[[headset_panel_move.mutant]]
+name = "a trigger's hold ended by the grip"
+replace = [["(trigger ? laser.pulls : pulls)[hand]", "pulls[hand]"]]
+
+[[headset_panel_move.mutant]]
+name = "a grip's hold told as the trigger's"
+replace = [["trigger = by_trigger,", "trigger = true, (void)by_trigger,"]]
+
 [headset_controls]
 source = "gpu/vk/headset_controls.h"
 whole = true
@@ -469,13 +713,13 @@ replace = [
 [[headset_controls.mutant]]
 name = "the Frame's X and Y swapped"
 replace = [
-  ["\"input/shoulder/click\", \"input/x/click\", \"input/y/click\"}", "\"input/shoulder/click\", \"input/y/click\", \"input/x/click\"}"],
+  ["\"input/bumper/click\", \"input/x/click\", \"input/y/click\"}", "\"input/bumper/click\", \"input/y/click\", \"input/x/click\"}"],
 ]
 
 [[headset_controls.mutant]]
 name = "the Frame's bumper on a path it doesn't have"
 replace = [
-  ["\"output/haptic\", \"input/shoulder/click\", \"input/x/click\"", "\"output/haptic\", \"input/bumper/click\", \"input/x/click\""],
+  ["\"output/haptic\", \"input/bumper/click\", \"input/x/click\"", "\"output/haptic\", \"input/shoulder/click\", \"input/x/click\""],
 ]
 
 [[headset_controls.mutant]]
@@ -908,11 +1152,11 @@ replace = [["(menu.start ? LSVK_HAND_MENU : 0)", "(o.buttons & LSVK_HAND_MENU)"]
 
 [[headset_controls_reader.mutant]]
 name = "the laser's pull the game's too"
-replace = [["if (laser.owns(h)) pad.hand[h].trigger = 0;", ";"]]
+replace = [["if (laser.owns(h)) o.trigger = 0;", ";"]]
 
 [[headset_controls_reader.mutant]]
 name = "a press in the menu told at every read"
-replace = [["menu_pointer.pressed = menu_pointer.released = false, ", ""]]
+replace = [["p.held = menu_told.held;", "p.held = p.pressed = menu_told.held;"]]
 
 [[headset_controls_reader.mutant]]
 name = "a hold in a minimized window opens the menu once the window is back"
@@ -920,7 +1164,39 @@ replace = [["!at || now_ns() - at > kHeldLapseNs)", "!at)"]]
 
 [[headset_controls_reader.mutant]]
 name = "the laser forgotten as the session stops"
-replace = [["    laser.lost(), menu_button", "    laser = {}, menu_button"]]
+replace = [["    laser.lost(), grab", "    laser = {}, grab"]]
+
+[[headset_controls_reader.mutant]]
+name = "the panel's grip the game's too"
+replace = [["if (grab.owns(h)) o.squeeze = 0, o.buttons &= ~(uint32_t)LSVK_HAND_SHOULDER;", ";"]]
+
+[[headset_controls_reader.mutant]]
+name = "a gamepad's bumper no grip on the panel"
+replace = [["o.buttons & LSVK_HAND_SHOULDER ? 1 : o.squeeze", "o.squeeze"]]
+
+[[headset_controls_reader.mutant]]
+name = "the holding hand's stick the game's too"
+replace = [["if (grab.sticks[h]) o.stick[0] = o.stick[1] = 0;", ";"]]
+
+[[headset_controls_reader.mutant]]
+name = "a panel held by a grip scrolled by the other hand's stick"
+replace = [["panel && !holds ? headset_panel::scrolled", "panel ? headset_panel::scrolled"]]
+
+[[headset_controls_reader.mutant]]
+name = "the pointer moved on over the menu while a grip holds the panel"
+replace = [["const float u = moves ? grab.u : laser.u, v = moves ? grab.v : laser.v;", "const float u = laser.u, v = laser.v;"]]
+
+[[headset_controls_reader.mutant]]
+name = "a panel set anew still held"
+replace = [["void panel_set() { grab.drop(); }", "void panel_set() {}"]]
+
+[[headset_controls_reader.mutant]]
+name = "the grip forgotten as the session stops"
+replace = [["grab.lost(), menu_button", "grab = {}, menu_button"]]
+
+[[headset_controls_reader.mutant]]
+name = "a sign of a grip on a controller with none"
+replace = [["(by.grips || (by.triggers && out.edges.any()))", "(true || by.grips)"]]
 
 [[headset_controls_reader.mutant]]
 name = "the stick's click held back until its let-go"
@@ -979,6 +1255,46 @@ name = "View no pair of Menu's"
 replace = [["now, others, LSVK_HAND_VIEW << 16 | LSVK_HAND_VIEW", "now"]]
 
 [[headset_controls_reader.mutant]]
+name = "the menu's pointer at an edge too"
+replace = [["clicks = !holds && laser.hit.on && !laser.hit.edges.any();", "clicks = !holds && laser.hit.takes;"]]
+
+[[headset_controls_reader.mutant]]
+name = "no laser beside the panel"
+replace = [["holds ? by.aimed : laser.hit.takes;", "holds ? by.aimed : laser.hit.on;"]]
+
+[[headset_controls_reader.mutant]]
+name = "a click let go lost as the hand moves on"
+replace = [["if (menu_told.next(did, now)) p.on = true,", "if (menu_told.next(did, now))"]]
+
+[[headset_controls_reader.mutant]]
+name = "a click let go where the hand went on to"
+replace = [["p.x = did.u *", "p.x = menu_told.u *"]]
+
+[[headset_controls_reader.mutant]]
+name = "a press held on while the headset's thread stalls"
+replace = [["if (!read || late)", "if (late)"]]
+
+[[headset_controls_reader.mutant]]
+name = "a minimized window's clicks acting once it is back"
+replace = [["if (!read || late)", "if (!read)"]]
+
+[[headset_controls_reader.mutant]]
+name = "a sign of what a pull does in the middle of a click"
+replace = [["(!laser.held && (by.grips", "((by.grips"]]
+
+[[headset_controls_reader.mutant]]
+name = "one path the runtime lacks costs the controller all"
+replace = [["if (r == XR_ERROR_PATH_UNSUPPORTED) {", "if (false) {"]]
+
+[[headset_controls_reader.mutant]]
+name = "the last path asked for alone the only one bound"
+replace = [["if (!list.empty()) r = suggest(", "if (list.empty()) r = suggest("]]
+
+[[headset_controls_reader.mutant]]
+name = "the menu's pointer over the page as the panel is sized"
+replace = [["clicks = !holds && laser.hit.on", "clicks = laser.hit.on"]]
+
+[[headset_controls_reader.mutant]]
 name = "a pull during the Menu button's press no chord"
 replace = [["const uint32_t others = hc::down_but_menu(pad);", "const uint32_t others = hc::down_but_menu(pad) & ~0x30003000u;"]]
 
@@ -1022,6 +1338,22 @@ replace = [["if (!mouse_held || laser_down) pointer_turn.step", "pointer_turn.st
 [[headset_laser_pointer.mutant]]
 name = "the mouse's turn kept at the menu's next opening"
 replace = [[", pointer_turn.menu_opened();", ";"]]
+
+[[headset_laser_pointer.mutant]]
+name = "the laser no touch"
+replace = [["    in.flags |= LS_UI_IN_TOUCH;\n", ""]]
+
+[[headset_laser_pointer.mutant]]
+name = "a lost controller's press a click"
+replace = [["if (laser.on && !laser.lost)", "if (laser.on)"]]
+
+[[headset_laser_pointer.mutant]]
+name = "a press a click as the panel goes"
+replace = [["(LS_UI_IN_WHEEL_AT | LS_UI_IN_POINTER_IN)) | LS_UI_IN_TOUCH;", "LS_UI_IN_WHEEL_AT) | LS_UI_IN_TOUCH;"]]
+
+[[headset_laser_pointer.mutant]]
+name = "the panel gone, its press let go no touch"
+replace = [["(LS_UI_IN_WHEEL_AT | LS_UI_IN_POINTER_IN)) | LS_UI_IN_TOUCH;", "(LS_UI_IN_WHEEL_AT | LS_UI_IN_POINTER_IN));"]]
 
 # (the menu panel's pictures between the two threads: headset_panel_picture.cpp)
 [headset_panel_picture]

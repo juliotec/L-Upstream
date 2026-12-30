@@ -106,6 +106,7 @@ extern std::atomic<bool> drs_probe_dirty;     // (settings/tick.cpp: the upscale
 extern std::atomic<bool> settings_inited;     // (settings/settings.cpp: settings_init ran)
 extern std::recursive_mutex settings_mu;      // (settings/settings.cpp)
 void fullscreen_tick();              // (settings/tick.cpp)
+void headset_panel_tick();           // (settings/headset.cpp: a panel a grip moved, kept; nothing with the headset off)
 void presses_tick();                 // (settings/actions.cpp: the buttons the game pressed)
 extern std::atomic<uint64_t> auto_verdict;        // (vk_auto.cpp: what Auto (this PC) measured in play, its serial above its low byte)
 extern std::atomic<bool> auto_hw_handheld;        // (vk_auto.cpp: Auto's hardware is a handheld)

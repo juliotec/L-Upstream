@@ -2,7 +2,8 @@
 // small OpenXR of this check's: the Steam Frame's profile offered and bound, one of its paths held at a time, and the hand's
 // buttons the export hands the game (LsVkHeadsetPad) checked against the Frame's table in docs/dev/reference/headset.md,
 // written here apart from headset_controls.h. Each press its own bit on its own hand, each let go again, the grips none. And
-// what is the Insert menu's: the Menu button or the right stick's click held, the laser's trigger on the menu's panel.
+// what is the Insert menu's: the Menu button or the right stick's click held, the laser's trigger on the menu's panel, a grip that
+// holds it (Touch's grip, the Frame's bumper) with that hand's stick.
 #include "check.h"
 #include <atomic>
 #include <chrono>
@@ -32,15 +33,19 @@ void logf_at(LogLevel, const char*, ...) {}
 namespace {
 
 constexpr const char* kFrame = "/interaction_profiles/valve/frame_controller_valve";
+constexpr const char* kTouch = "/interaction_profiles/oculus/touch_controller";
+constexpr const char* kSimple = "/interaction_profiles/khr/simple_controller";
 
 // The runtime: paths by number (1 on), actions by number (1 on), each profile's bindings as suggested, the paths held
 std::vector<std::string> paths;
 std::vector<std::string> action_names;
 std::map<std::string, std::vector<std::pair<uint64_t, std::string>>> suggested;
 std::set<std::string> held;
-float pull = 0, stick_up = 0;   // (the right hand's trigger and stick)
+const char* in_use = kFrame;    // (the controllers the player holds: their profile)
+float pull = 0, grip = 0, stick_up = 0;   // (the right hand's trigger, grip and stick)
 bool away = false;               // (the right controller off: every one of its actions inactive)
 bool aimed = false;             // (the hands tracked: at the room's middle, pointing straight ahead)
+float to_right = 0;             // (or turned this far to the right, radians)
 
 XrPath path_number(const std::string& s) {
     for (size_t i = 0; i < paths.size(); i++)
@@ -70,8 +75,13 @@ XrResult XRAPI_CALL x_create_action(XrActionSet, const XrActionCreateInfo* ci, X
     action_names.push_back(ci->actionName);
     return *a = (XrAction)(uintptr_t)action_names.size(), XR_SUCCESS;
 }
+std::string lacks;   // (a path end this runtime does not know: it refuses a list that has it, whole)
 XrResult XRAPI_CALL x_suggest(XrInstance, const XrInteractionProfileSuggestedBinding* sb) {
+    const auto unknown = [](const std::string& at) { return !lacks.empty() && at.size() > lacks.size() && at.compare(at.size() - lacks.size(), lacks.size(), lacks) == 0; };
+    for (uint32_t i = 0; i < sb->countSuggestedBindings; i++)
+        if (unknown(path_text(sb->suggestedBindings[i].binding))) return XR_ERROR_PATH_UNSUPPORTED;
     auto& list = suggested[path_text(sb->interactionProfile)];
+    list.clear();   // (the last one stands)
     for (uint32_t i = 0; i < sb->countSuggestedBindings; i++)
         list.push_back({action_number(sb->suggestedBindings[i].action), path_text(sb->suggestedBindings[i].binding)});
     return XR_SUCCESS;
@@ -82,15 +92,15 @@ XrResult XRAPI_CALL x_create_space(XrSession, const XrActionSpaceCreateInfo*, Xr
 }
 XrResult XRAPI_CALL x_locate(XrSpace, XrSpace, XrTime, XrSpaceLocation* l) {
     l->locationFlags = aimed ? XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT : 0;
-    l->pose = {{0, 0, 0, 1}, {0, 0, 0}};
+    l->pose = {{0, -std::sin(to_right / 2), 0, std::cos(to_right / 2)}, {0, 0, 0}};
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL x_sync(XrSession, const XrActionsSyncInfo*) { return XR_SUCCESS; }
-// (a boolean action on one hand: active where the Frame binds it on that hand, pressed while one of its paths is held)
+// (a boolean action on one hand: active where the profile binds it on that hand, pressed while one of its paths is held)
 XrResult XRAPI_CALL x_bool(XrSession, const XrActionStateGetInfo* gi, XrActionStateBoolean* st) {
     const std::string hand = path_text(gi->subactionPath) + "/";
     st->isActive = XR_FALSE, st->currentState = XR_FALSE;
-    for (const auto& [action, at] : suggested[kFrame])
+    for (const auto& [action, at] : suggested[in_use])
         if (action == action_number(gi->action) && at.compare(0, hand.size(), hand) == 0 && !(away && hand == "/user/hand/right/")) {
             st->isActive = XR_TRUE;
             if (held.count(at)) st->currentState = XR_TRUE;
@@ -100,13 +110,14 @@ XrResult XRAPI_CALL x_bool(XrSession, const XrActionStateGetInfo* gi, XrActionSt
 /// Whether gi asks the right hand's input at a path of this end
 bool right_hands(const XrActionStateGetInfo* gi, const char* end) {
     if (away) return false;
-    for (const auto& [action, at] : suggested[kFrame])
+    for (const auto& [action, at] : suggested[in_use])
         if (action == action_number(gi->action) && at == std::string("/user/hand/right/") + end)
             return path_text(gi->subactionPath) == "/user/hand/right";
     return false;
 }
 XrResult XRAPI_CALL x_float(XrSession, const XrActionStateGetInfo* gi, XrActionStateFloat* st) {
-    st->isActive = right_hands(gi, "input/trigger/value"), st->currentState = st->isActive ? pull : 0;
+    const bool squeeze = right_hands(gi, "input/squeeze/value");
+    st->isActive = squeeze || right_hands(gi, "input/trigger/value"), st->currentState = squeeze ? grip : st->isActive ? pull : 0;
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL x_vector(XrSession, const XrActionStateGetInfo* gi, XrActionStateVector2f* st) {
@@ -116,7 +127,7 @@ XrResult XRAPI_CALL x_vector(XrSession, const XrActionStateGetInfo* gi, XrAction
 XrResult XRAPI_CALL x_haptic(XrSession, const XrHapticActionInfo*, const XrHapticBaseHeader*) { return XR_SUCCESS; }
 XrResult XRAPI_CALL x_stop(XrSession, const XrHapticActionInfo*) { return XR_SUCCESS; }
 XrResult XRAPI_CALL x_profile(XrSession, XrPath, XrInteractionProfileState* ps) {
-    return ps->interactionProfile = path_number(kFrame), XR_SUCCESS;
+    return ps->interactionProfile = path_number(in_use), XR_SUCCESS;
 }
 
 XrResult XRAPI_CALL x_proc(XrInstance, const char* name, PFN_xrVoidFunction* f) {
@@ -156,10 +167,13 @@ void start() {
     lsvk::headset::controls::profile_changed();
 }
 
-// One frame with these paths held, the Insert menu's panel up at panel or not: what the export would hand the game
-LsVkHeadsetPad read(std::set<std::string> now, const lsvk::headset_rules::Pose* panel = nullptr) {
+// One frame with these paths held, the Insert menu's panel up at panel or not, the head at the room's middle: what the export
+// would hand the game
+lsvk::headset::controls::Laser seen;   // (and the laser it gave to draw)
+LsVkHeadsetPad read(std::set<std::string> now, lsvk::headset_panel::Panel* panel = nullptr) {
+    static const lsvk::headset_rules::Pose head{};
     held = std::move(now);
-    lsvk::headset::controls::frame((XrSpace)(uintptr_t)1, 1, panel);
+    seen = lsvk::headset::controls::frame((XrSpace)(uintptr_t)1, 1, panel, &head);
     std::lock_guard lk(lsvk::headset::controls::mu);
     return lsvk::headset::controls::shared;
 }
@@ -174,14 +188,14 @@ TEST_CASE("each of the Frame's buttons, pressed and let go, is its own bit on it
         {"/user/hand/right/input/b/click", 1, LSVK_HAND_UPPER},
         {"/user/hand/right/input/x/click", 1, LSVK_HAND_WEST},
         {"/user/hand/right/input/y/click", 1, LSVK_HAND_NORTH},
-        {"/user/hand/right/input/shoulder/click", 1, LSVK_HAND_SHOULDER},
+        {"/user/hand/right/input/bumper/click", 1, LSVK_HAND_SHOULDER},
         {"/user/hand/right/input/thumbstick/click", 1, LSVK_HAND_STICK},
         {"/user/hand/left/input/dpad_up/click", 0, LSVK_HAND_UP},
         {"/user/hand/left/input/dpad_right/click", 0, LSVK_HAND_RIGHT},
         {"/user/hand/left/input/dpad_down/click", 0, LSVK_HAND_DOWN},
         {"/user/hand/left/input/dpad_left/click", 0, LSVK_HAND_LEFT},
         {"/user/hand/left/input/view/click", 0, LSVK_HAND_VIEW},
-        {"/user/hand/left/input/shoulder/click", 0, LSVK_HAND_SHOULDER},
+        {"/user/hand/left/input/bumper/click", 0, LSVK_HAND_SHOULDER},
         {"/user/hand/left/input/thumbstick/click", 0, LSVK_HAND_STICK},
     };
     for (const auto& p : presses) {
@@ -279,7 +293,7 @@ TEST_CASE("the right stick's click: the game's at once, the Insert menu's when h
 
     // (whatever is down with it, before it or during it)
     const std::pair<const char*, std::string> beside[] = {
-        {"the left stick's click", left_stick}, {"A", "/user/hand/right/input/a/click"}, {"the left bumper", "/user/hand/left/input/shoulder/click"}};
+        {"the left stick's click", left_stick}, {"A", "/user/hand/right/input/a/click"}, {"the left bumper", "/user/hand/left/input/bumper/click"}};
     for (const auto& [name, other] : beside) {
         CAPTURE(name);
         read({stick}), wait(100), read({stick, other}), read({stick}), wait(520);
@@ -364,10 +378,35 @@ TEST_CASE("the Frame's View with Menu: both at once, as a pad's Back and Start")
     read({});
 }
 
+TEST_CASE("a path the runtime does not have costs the controller that input alone") {
+    start();
+    const auto whole = suggested;
+    lacks = "input/bumper/click";
+    const int took = lsvk::headset::controls::suggest_all();
+    CHECK_MESSAGE(took == (int)whole.size(), "expected every controller's bindings taken");
+    size_t others = 0;
+    for (const auto& [action, at] : suggested[kFrame]) {
+        CHECK_MESSAGE(at.find("bumper") == std::string::npos, "expected no bumper bound");
+        others++;
+    }
+    CHECK_MESSAGE(others == whole.at(kFrame).size() - 2, "expected all the Frame's others bound, on both hands");
+    CHECK_MESSAGE(suggested[kTouch] == whole.at(kTouch), "expected Touch's as they were");
+    lacks = "click";
+    lsvk::headset::controls::suggest_all();
+    CHECK_MESSAGE(!suggested[kFrame].empty(), "every button refused: expected the aim, the trigger and the stick still bound");
+    lacks.clear();
+    lsvk::headset::controls::suggest_all();
+    CHECK(suggested == whole);
+}
+
+lsvk::headset_panel::Panel panel_home() {
+    return lsvk::headset_panel::panel_at(lsvk::headset_panel::kMenu, lsvk::headset_panel::kMenu.home, {}, 0);
+}
+
 TEST_CASE("the trigger pulled on the menu's panel is the menu's, not the game's") {
     start();
     aimed = true;
-    const auto panel = lsvk::headset_rules::place_ahead({}, lsvk::headset_panel::kMetresAway);
+    auto panel = panel_home();
     read({}, &panel);
     lsvk::headset::controls::pointer();
     pull = 1;
@@ -392,6 +431,169 @@ TEST_CASE("the trigger pulled on the menu's panel is the menu's, not the game's"
     lsvk::headset::controls::stopped();
     CHECK_MESSAGE(read({}).hand[1].trigger == 0, "pulled on the panel, the headset taken off and put on, still down: expected the game to read no pull");
     pull = 0, read({}), aimed = false;
+}
+
+TEST_CASE("the trigger beside the panel's edge sizes it: no click, no pointer in the menu, no pull for the game, and the sign says so") {
+    using lsvk::headset_panel::Grab;
+    namespace controls = lsvk::headset::controls;
+    start();
+    aimed = true, in_use = kTouch, controls::profile_changed();
+    auto panel = panel_home();
+    // (the panel 1.2 m wide, 1.2 m away: its right edge at 26.6 degrees, the band to 28.8)
+    to_right = 27.5f / 57.29578f;
+    read({}, &panel), controls::pointer();
+    CHECK_MESSAGE((seen.on && seen.sign && seen.edges.x == 1 && seen.edges.y == 0), "beside the edge: expected the laser, and the sign that sizes");
+    CHECK_MESSAGE(!controls::pointer().on, "expected the menu to have no pointer there");
+    pull = 1;
+    CHECK_MESSAGE(read({}, &panel).hand[1].trigger == 0, "pulled: expected the game to read no pull");
+    CHECK_MESSAGE(seen.holds == Grab::Size, "expected the panel held, to be sized");
+    to_right = 29.5f / 57.29578f, read({}, &panel);
+    CHECK_MESSAGE(panel.size.w > 1.25f, "pulled outward: expected it larger");
+    to_right = 0, read({}, &panel);
+    CHECK_MESSAGE((seen.holds == Grab::Size && !controls::pointer().on), "drawn in over the page, still held: expected the menu to have no pointer");
+    pull = 0, read({}, &panel);
+    const auto after = controls::pointer();
+    CHECK_MESSAGE((!after.pressed && !after.released && seen.holds == Grab::None), "let go over the page: expected no click");
+    // (on the page: the sign that moves, and none of a grip's in a click)
+    pull = 1, read({}, &panel);
+    CHECK_MESSAGE((seen.on && !seen.sign), "a click held: expected the plain dot");
+    pull = 0, read({}, &panel);
+    to_right = 1.2f, read({}, &panel);
+    const auto down = controls::pointer(), let_go = controls::pointer();
+    CHECK_MESSAGE((down.on && down.pressed && down.held && !down.released && down.x == 720), "pulled and let go, then pointed away, before the menu read either: expected the press first, where it was");
+    CHECK_MESSAGE((let_go.on && let_go.released && !let_go.lost && !let_go.held && let_go.x == 720), "expected its let-go at the next read, where it was");
+    // (the simple controller has neither pull: no sign it could follow)
+    panel = panel_home(), to_right = 27.5f / 57.29578f, in_use = kSimple, controls::profile_changed(), read({}, &panel);
+    CHECK_MESSAGE((seen.on && !seen.sign), "a controller with no trigger or grip: expected no sign");
+    to_right = 0, aimed = false, in_use = kFrame, controls::profile_changed(), read({});
+}
+
+TEST_CASE("the menu read at every frame of the headset's: each press, pull and let-go is told in its own frame, where the laser is") {
+    namespace controls = lsvk::headset::controls;
+    start();
+    aimed = true;
+    auto panel = panel_home();
+    read({}, &panel), controls::pointer();
+    // (a click, a pull across the page, and two quick clicks: the laser's degrees to the right, its trigger)
+    const std::pair<float, float> frames[] = {{0, 0}, {0, 1}, {0.2f, 1}, {0.4f, 0}, {2, 0}, {2, 1}, {5, 1}, {9, 1}, {10, 0}, {12, 0}, {3, 1}, {3, 0}, {3, 1}, {3, 0}, {3, 0}};
+    bool was = false;
+    for (const auto& [degrees, trigger] : frames) {
+        to_right = degrees / 57.29578f, pull = trigger;
+        read({}, &panel);
+        const auto p = controls::pointer();
+        const bool down = trigger == 1;
+        const float x = 720 + 1440 * std::tan(to_right);   // (the panel 1.2 m wide, 1.2 m away)
+        CAPTURE(degrees);
+        CAPTURE(trigger);
+        CAPTURE(p.x);
+        CHECK_MESSAGE((p.on && p.held == down && p.pressed == (down && !was) && p.released == (was && !down) && !p.lost), "expected what the trigger does in this frame, no other's");
+        CHECK_MESSAGE(std::fabs(p.x - x) < 0.5f, "expected the laser's place in this frame, ", x);
+        was = down;
+    }
+    to_right = 0, aimed = false, read({});
+}
+
+TEST_CASE("the menu read late: a press and its let-go are where the trigger was, not where the hand went on to") {
+    namespace controls = lsvk::headset::controls;
+    start();
+    aimed = true;
+    auto panel = panel_home();
+    const auto point = [&](float degrees, float trigger) { to_right = degrees / 57.29578f, pull = trigger, read({}, &panel); };
+    const auto late = [] { std::this_thread::sleep_for(std::chrono::milliseconds(60)); };   // (past Told::kLateNs)
+    const auto settle = [&] { point(0, 0), controls::pointer(), controls::pointer(), controls::pointer(); };
+    settle();
+    // (1.2 m away, 10 degrees are 254 of the panel's 1440 pixels)
+    point(0, 1), controls::pointer();
+    point(0, 0), point(10, 0), late();
+    const auto click = controls::pointer();
+    CHECK_MESSAGE((click.released && click.x == 720), "let go at 720, then pointed at another row before a late present: expected the let-go at 720, saw ", click.x);
+    CHECK_MESSAGE(controls::pointer().x > 960, "the next present: expected the pointer where the laser is now, past 960");
+    settle();
+    point(0, 1), point(10, 1), point(10, 0), point(-10, 0);
+    const auto from = controls::pointer(), to = controls::pointer();
+    CHECK_MESSAGE((from.pressed && from.x == 720), "a flick between two presents: expected its press where it began, 720, saw ", from.x);
+    CHECK_MESSAGE((to.released && to.x > 960 && to.x < 990), "expected its let-go where it ended, about 974, saw ", to.x);
+    settle();
+    point(0, 1), controls::pointer();
+    point(0, 0), point(1, 0);
+    CHECK_MESSAGE(controls::pointer().x > 740, "the menu read on time, the hand a little farther: expected the let-go with the laser, about 745");
+    settle();
+    point(0, 1), controls::pointer();
+    aimed = false, point(0, 1);
+    const auto blind = controls::pointer();
+    CHECK_MESSAGE((blind.on && blind.held && !blind.released && blind.x == 720), "the aim lost, the trigger held: expected the press still held, where it was");
+    point(0, 0), late();
+    const auto lost = controls::pointer();
+    CHECK_MESSAGE((lost.released && lost.lost && !lost.held), "let go with the aim lost, read late: expected the release, as no click");
+    aimed = true, settle();
+    point(0, 1), controls::pointer(), controls::pointer();
+    controls::shared_ns = 1;   // (the headset's thread stalled)
+    const auto stalled = controls::pointer();
+    CHECK_MESSAGE((stalled.released && stalled.lost && !stalled.held), "the headset's thread stalled in a press: expected it let go, no click");
+    settle();
+    point(0, 1), point(0, 0);
+    controls::menu_told_ns -= 2'000'000'000;
+    CHECK_MESSAGE(!controls::pointer().pressed, "no present for two seconds: expected the click in them dropped");
+    settle(), to_right = 0, aimed = false, read({});
+}
+
+TEST_CASE("a grip on the menu's panel holds it, by Touch's grip or the Frame's bumper, and the game reads neither it nor the stick") {
+    using lsvk::headset_panel::Grab;
+    namespace controls = lsvk::headset::controls;
+    start();
+    for (const bool touch : {true, false}) {
+        CAPTURE(touch);
+        in_use = touch ? kTouch : kFrame, controls::profile_changed();
+        const std::set<std::string> bumper = {"/user/hand/right/input/bumper/click"}, none;
+        const auto squeeze = [&](bool on, lsvk::headset_panel::Panel* panel) {
+            grip = touch && on ? 1.0f : 0.0f;
+            const auto p = read(!touch && on ? bumper : none, panel).hand[1];
+            return p.squeeze > 0 || (p.buttons & LSVK_HAND_SHOULDER) != 0;   // (whether the game reads the grip)
+        };
+        const auto wait = [] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); };
+        aimed = true;
+        auto panel = panel_home();
+        squeeze(false, &panel);
+        CHECK_MESSAGE((seen.on && seen.sign && !seen.edges.any() && seen.holds == Grab::None), "pointed at the panel's middle: expected the sign that moves");
+        CHECK_MESSAGE(!squeeze(true, &panel), "the grip on the panel: expected the game to read none");
+        CHECK_MESSAGE(seen.holds == Grab::Move, "expected the panel held");
+        controls::pointer();
+        stick_up = 1, squeeze(true, &panel), wait();
+        const LsVkHeadsetPad pushed = (squeeze(true, &panel), controls::shared);
+        CHECK_MESSAGE(panel.pose.place.z < -1.21f, "the stick up: expected the panel pushed away");
+        CHECK_MESSAGE(controls::pointer().wheel == 0, "expected the menu not scrolled");
+        CHECK_MESSAGE(pushed.hand[1].stick[1] == 0, "expected the game to read no stick");
+        to_right = 1.2f, squeeze(true, &panel), squeeze(true, &panel);   // (69 degrees: past where it may go, so the laser leaves the point it took)
+        CHECK_MESSAGE((controls::pointer().x == 720 && controls::pointer().y == 540), "turned past the panel's limit: expected the menu's pointer left where it was");
+        to_right = 0, squeeze(true, &panel);
+        CHECK_MESSAGE(!squeeze(false, &panel), "let go: expected no grip");
+        CHECK_MESSAGE(controls::shared.hand[1].stick[1] == 0, "let go with the stick still up: expected the game to read none until its rest");
+        stick_up = 0, squeeze(false, &panel);
+        squeeze(true, &panel);
+        controls::panel_set();
+        squeeze(true, &panel);
+        CHECK_MESSAGE(seen.holds == Grab::None, "the panel set before the player anew: expected it let go");
+        CHECK_MESSAGE(!squeeze(true, nullptr), "the menu closed, the grip still pulled: expected the game to read none");
+        controls::stopped();
+        CHECK_MESSAGE(!squeeze(true, nullptr), "the headset taken off and put on, still pulled: expected the game to read none");
+        squeeze(false, nullptr);
+        CHECK_MESSAGE(squeeze(true, nullptr), "the next pull in play: expected the game's");
+        CHECK_MESSAGE(!seen.on, "the menu closed: expected no laser");
+        squeeze(false, nullptr);
+    }
+    // (the left hand holds it, the right one's stick pushed: the Frame's, whose bumpers are read on both hands)
+    auto panel = panel_home();
+    const std::set<std::string> left = {"/user/hand/left/input/bumper/click"};
+    read({}, &panel), read(left, &panel), controls::pointer();
+    CHECK_MESSAGE(seen.holds == Grab::Move, "the left bumper on the panel: expected it held");
+    stick_up = 1, read(left, &panel);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    read(left, &panel);
+    CHECK_MESSAGE(controls::pointer().wheel == 0, "the right stick up meanwhile: expected the menu not scrolled");
+    stick_up = 0, read({}, &panel);
+    in_use = kSimple, controls::profile_changed(), read({}, &panel);
+    CHECK_MESSAGE((seen.on && !seen.sign), "a controller with no grip: expected the plain dot");
+    in_use = kFrame, controls::profile_changed(), aimed = false, read({});
 }
 
 TEST_CASE("the Frame's grips press nothing") {

@@ -117,8 +117,14 @@ a second. A button or chord of your own on **Open menu** works only while the ga
 opens the menu as before.
 
 It opens on a panel in front of you, and shows on your monitor too. Point a controller at it: the trigger clicks and
-drags, the right stick scrolls. A gamepad, the keyboard and the mouse still work it. Recentering the headset puts the
-panel in front of you again.
+drags. Hold it on a page and pull up or down to scroll, or use the right stick. A gamepad, the keyboard and the mouse
+still work it. Recentering the headset puts the panel in front of you again.
+
+**Move the panel** with a controller's grip (a Steam Frame's bumper): point at the panel, hold the grip and it follows
+your hand until you let go. Push that controller's stick up to send it farther, down to bring it nearer. Take an edge
+or a corner, at the border or just outside it, with the grip or the trigger to make it larger or smaller. The laser's
+dot shows four arrowheads where a grip moves the panel and two where a pull sizes it. Its place and size are kept for
+the next time. **Reset panel** (the VR tab) puts it back as it was at first.
 
 ## Switches: longshot_env.txt
 

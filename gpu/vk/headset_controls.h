@@ -91,10 +91,10 @@ inline constexpr Profile kProfiles[] = {
     // grips stay unbound: a hand round the controller presses them by accident
     {"/interaction_profiles/valve/frame_controller_valve", "XR_VALVE_frame_controller_interaction",
      {{"input/aim/pose", "input/trigger/value", nullptr, "input/thumbstick", "input/thumbstick/click", nullptr, nullptr,
-       nullptr, "output/haptic", "input/shoulder/click", nullptr, nullptr, "input/dpad_up/click", "input/dpad_right/click",
+       nullptr, "output/haptic", "input/bumper/click", nullptr, nullptr, "input/dpad_up/click", "input/dpad_right/click",
        "input/dpad_down/click", "input/dpad_left/click", "input/view/click"},
       {"input/aim/pose", "input/trigger/value", nullptr, "input/thumbstick", "input/thumbstick/click", "input/a/click",
-       "input/b/click", "input/menu/click", "output/haptic", "input/shoulder/click", "input/x/click", "input/y/click"}},
+       "input/b/click", "input/menu/click", "output/haptic", "input/bumper/click", "input/x/click", "input/y/click"}},
      true},
     // What every runtime offers: select is X and A, no stick (a last resort)
     {"/interaction_profiles/khr/simple_controller", nullptr,

@@ -3,9 +3,10 @@
 // headset's session. The headset's thread reads them each frame (frame) and keeps a copy under a lock; the game side takes it
 // as one more controller (lsvk_headset_pad: host/headset_pad.c) and asks for the vibration (lsvk_headset_rumble), which the
 // same thread plays. The game never waits for the headset, nor it for the game.
-// What is the Insert menu's never reaches that copy: a trigger pulled on the menu's panel (the laser's), and the Menu button until
-// it is let go, when a tap is the pad's Start (headset_panel.h). The right stick's click is the game's at once, until a hold of
-// it is the menu's. The presenting thread asks for them (pointer, menu_held).
+// What is the Insert menu's never reaches that copy: a trigger pulled on the menu's panel (the laser's), a grip that moves or sizes
+// it with that hand's stick (headset_panel_move.h), and the Menu button until it is let go, when a tap is the pad's Start
+// (headset_panel.h). The right stick's click is the game's at once, until a hold of it is the menu's. The presenting thread asks
+// for them (pointer, menu_held).
 #include "vk_headset_controls.h"
 
 #include <algorithm>
@@ -66,6 +67,7 @@ bool profiles_due = false;   // (the runtime's event says a controller was bound
 float rumble_playing[2] = {};
 int64_t rumble_sent_ns[2] = {};
 headset_panel::Laser laser;            // (the headset's thread's, as these)
+headset_panel::Grab grab;
 headset_panel::MenuButton menu_button[2];
 headset_panel::MenuButton stick_button;   // (the right stick's click)
 int64_t read_ns = 0;                   // (when a frame last read the controllers)
@@ -74,7 +76,9 @@ int64_t read_ns = 0;                   // (when a frame last read the controller
 std::mutex mu;
 LsVkHeadsetPad shared{};   // (under mu)
 int64_t shared_ns = 0;      // (under mu: when a frame last read them; 0 none since the session stopped)
-Pointer menu_pointer;       // (under mu: the Insert menu's, what it did gathered until pointer() takes it)
+Pointer menu_pointer;       // (under mu: the Insert menu's: on the panel or not, and the scroll gathered until pointer() takes it)
+headset_panel::Told menu_told;   // (under mu: and its presses)
+int64_t menu_told_ns = 0;    // (under mu: when pointer() was last called)
 int64_t menu_toggle_ns = 0;  // (under mu: when a hold asked for the menu, until menu_held() takes it; 0 none)
 bool menu_toggle_stick = false;   // (under mu: that hold was the right stick's click's)
 headset_panel::HeldClick stick_click;   // (under mu: the right stick's click as the game side reads it)
@@ -94,9 +98,16 @@ bool extension_on(const char* extension) {
     return false;
 }
 
-/// Each profile's bindings suggested; how many the runtime took
+/// Each profile's bindings suggested; how many the runtime took. A runtime refuses a whole list over one path it does not have:
+/// the list is then what it takes one by one, so the controller loses that input alone (each suggestion replaces the one before)
 int suggest_all() {
     int took = 0;
+    const auto suggest = [](XrPath controller, const XrActionSuggestedBinding* list, size_t n) {
+        XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        sb.interactionProfile = controller;
+        sb.countSuggestedBindings = (uint32_t)n, sb.suggestedBindings = list;
+        return controller ? xrSuggestInteractionProfileBindings(inst, &sb) : XR_ERROR_PATH_INVALID;
+    };
     for (const hc::Profile& p : hc::kProfiles) {
         if (!hc::offered(p, extension_on)) continue;
         std::vector<XrActionSuggestedBinding> list;
@@ -105,11 +116,19 @@ int suggest_all() {
             for (int in = 0; in < hc::kInputs; in++)
                 if (actions[in] && hc::input_path(p, h, (hc::Input)in, text, sizeof text))
                     if (const XrPath where = path_of(text)) list.push_back({actions[in], where});
-        XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-        sb.interactionProfile = path_of(p.path);
-        sb.countSuggestedBindings = (uint32_t)list.size();
-        sb.suggestedBindings = list.data();
-        const XrResult r = sb.interactionProfile ? xrSuggestInteractionProfileBindings(inst, &sb) : XR_ERROR_PATH_INVALID;
+        const XrPath controller = path_of(p.path);
+        XrResult r = suggest(controller, list.data(), list.size());
+        if (r == XR_ERROR_PATH_UNSUPPORTED) {
+            std::string lacks;
+            std::erase_if(list, [&](const XrActionSuggestedBinding& b) {
+                if (XR_SUCCEEDED(suggest(controller, &b, 1))) return false;
+                uint32_t n = 0;
+                if (XR_SUCCEEDED(xrPathToString(inst, b.binding, sizeof text, &n, text))) lacks.append(" ").append(text);
+                return true;
+            });
+            if (!list.empty()) r = suggest(controller, list.data(), list.size());
+            if (XR_SUCCEEDED(r)) logf_at(log_warn, "vk: headset: controllers: %s without%s, which the runtime refused", p.path, lacks.c_str());
+        }
         if (XR_SUCCEEDED(r)) took++;
         else logf_at(log_warn, "vk: headset: controllers: %s refused (%d)", p.path, (int)r);
     }
@@ -234,7 +253,7 @@ void make(PFN_xrGetInstanceProcAddr proc, XrInstance instance, XrSession s) {
 }
 
 // doc: docs/dev/reference/headset.md#the-menus-panel
-Laser frame(XrSpace room, XrTime time, const headset_rules::Pose* panel) {
+Laser frame(XrSpace room, XrTime time, headset_panel::Panel* panel, const headset_rules::Pose* head) {
     if (!set) return {};
     const int64_t now = now_ns();
     const XrActiveActionSet active{set, XR_NULL_PATH};
@@ -247,9 +266,10 @@ Laser frame(XrSpace room, XrTime time, const headset_rules::Pose* panel) {
     bool toggle = false;
     for (int h = 0; h < 2; h++) {
         LsVkHeadsetHand& o = pad.hand[h];
-        bool live = false;
-        o.trigger = get_float(hc::kTrigger, h, &live);
-        o.squeeze = get_float(hc::kSqueeze, h, &live);
+        bool live = false, grips = false, triggers = false;
+        o.squeeze = get_float(hc::kSqueeze, h, &grips);
+        o.trigger = get_float(hc::kTrigger, h, &triggers);
+        live = grips || triggers;
         {
             XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
             gi.action = actions[hc::kStick], gi.subactionPath = hands[h];
@@ -269,6 +289,11 @@ Laser frame(XrSpace room, XrTime time, const headset_rules::Pose* panel) {
             aims[h].aim = {{o.aim[0], o.aim[1], o.aim[2], o.aim[3]}, {l.pose.position.x, l.pose.position.y, l.pose.position.z}};
         }
         aims[h].trigger = o.trigger, aims[h].there = live;
+        // (a controller laid out as a gamepad binds no grip, a hand round it presses it: its bumper is the pad's L or R, and so
+        //  the grip here)
+        aims[h].grip = o.buttons & LSVK_HAND_SHOULDER ? 1 : o.squeeze;
+        aims[h].grips = grips || (live && bound[h] && bound[h]->gamepad), aims[h].triggers = triggers;
+        aims[h].stick_x = o.stick[0], aims[h].stick_y = o.stick[1];
     }
     const bool click = (pad.hand[1].buttons & LSVK_HAND_STICK) != 0;
     // (whatever is down beside it, from before too, makes it no hold: a chord of the player's own, both sticks' clicks)
@@ -280,11 +305,23 @@ Laser frame(XrSpace room, XrTime time, const headset_rules::Pose* panel) {
         o.buttons = (o.buttons & ~(uint32_t)LSVK_HAND_MENU) | (menu.start ? LSVK_HAND_MENU : 0);
         toggle |= menu.toggle;
     }
-    const auto edge = laser.step(panel != nullptr, panel ? *panel : headset_rules::Pose{}, aims);
-    for (int h = 0; h < 2; h++)
-        if (laser.owns(h)) pad.hand[h].trigger = 0;
-    const float wheel = panel ? headset_panel::scrolled(pad.hand[1].stick[1], (float)(now - read_ns) * 1e-9f) : 0;
+    using headset_panel::Grab;
+    headset_panel::Panel none, &at = panel ? *panel : none;
+    const float seconds = (float)(now - read_ns) * 1e-9f;
+    const auto edge = laser.step(panel != nullptr, at, aims, grab.does != Grab::None);
+    grab.step(panel != nullptr, at, headset_panel::kMenu, head, aims, laser, seconds);
+    for (int h = 0; h < 2; h++) {
+        LsVkHeadsetHand& o = pad.hand[h];
+        if (laser.owns(h)) o.trigger = 0;
+        if (grab.owns(h)) o.squeeze = 0, o.buttons &= ~(uint32_t)LSVK_HAND_SHOULDER;
+        if (grab.sticks[h]) o.stick[0] = o.stick[1] = 0;
+    }
+    const bool holds = grab.does != Grab::None;
+    const bool moves = grab.does == Grab::Move, clicks = !holds && laser.hit.on && !laser.hit.edges.any();
+    const float wheel = panel && !holds ? headset_panel::scrolled(pad.hand[1].stick[1], seconds) : 0;
     read_ns = now;
+    // (moved by a grip, the pointer stays on the point it took)
+    const float u = moves ? grab.u : laser.u, v = moves ? grab.v : laser.v;
     pad.recentres = recentres.load(std::memory_order_relaxed);
     pad.time_ns = time;   // (XrTime: nanoseconds)
     {
@@ -297,23 +334,37 @@ Laser frame(XrSpace room, XrTime time, const headset_rules::Pose* panel) {
         pad.seq = shared.seq + 1;
         shared = pad, shared_ns = now;
         Pointer& p = menu_pointer;
-        p.on = laser.hit.on || laser.held || edge.released;
-        p.x = laser.u * (float)headset_panel::kWide, p.y = laser.v * (float)headset_panel::kHigh;
-        p.held = laser.held, p.pressed |= edge.pressed, p.released |= edge.released;
+        // (at an edge a trigger is no click, so the menu has no pointer there)
+        p.on = clicks || laser.held || moves;
+        menu_told.step(panel != nullptr, edge, u, v, now);
         p.wheel = panel ? std::clamp(p.wheel + wheel, -kWheelMost, kWheelMost) : 0;
     }
     const bool asked = now - rumble_at.load(std::memory_order_acquire) < kRumbleLapseNs;
     for (int h = 0; h < 2; h++) rumble(h, asked && pad.hand[h].active ? rumble_amp[h].load(std::memory_order_relaxed) : 0, now);
-    if (!laser.hit.on) return {};
-    const headset_rules::Pose& from = aims[laser.hand].aim;
-    return {true, from.place, headset_panel::plus(from.place, headset_panel::ahead_of(from), laser.hit.metres)};
+    const headset_panel::Hand& by = aims[laser.hand];
+    Laser out;
+    out.holds = grab.does, out.on = holds ? by.aimed : laser.hit.takes;
+    if (!out.on) return out;
+    out.from = by.aim.place;
+    out.to = holds ? headset_panel::in_room(at, grab.u, grab.v) : headset_panel::plus(out.from, headset_panel::ahead_of(by.aim), laser.hit.metres);
+    out.edges = holds ? grab.edges : laser.hit.edges;
+    out.sign = holds || (!laser.held && (by.grips || (by.triggers && out.edges.any())));
+    return out;
 }
+void panel_set() { grab.drop(); }
 
 Pointer pointer() {
     std::lock_guard lk(mu);
-    const Pointer p = menu_pointer;
-    menu_pointer.pressed = menu_pointer.released = false, menu_pointer.wheel = 0;
-    return shared_ns && now_ns() - shared_ns <= kStaleNs ? p : Pointer{};
+    const int64_t now = now_ns();
+    const bool read = shared_ns && now - shared_ns <= kStaleNs, late = now - std::exchange(menu_told_ns, now) > kHeldLapseNs;
+    if (!read || late) menu_told.drop();
+    Pointer p = read ? menu_pointer : Pointer{};
+    menu_pointer.wheel = 0;
+    headset_panel::Told::Did did{false, false, menu_told.u, menu_told.v};
+    if (menu_told.next(did, now)) p.on = true, p.pressed = did.down, p.released = !did.down, p.lost = did.lost;
+    p.held = menu_told.held;
+    p.x = did.u * (float)headset_panel::kWide, p.y = did.v * (float)headset_panel::kHigh;
+    return p;
 }
 bool menu_held(bool typing) {
     std::lock_guard lk(mu);
@@ -331,8 +382,9 @@ void profile_changed() { profiles_due = true; }
 void stopped() {
     std::lock_guard lk(mu);
     shared_ns = 0;
-    menu_pointer = {}, menu_toggle_ns = 0;
-    laser.lost(), menu_button[0] = menu_button[1] = stick_button = {}, stick_click = {};   // (what is held now is no press of the next session's)
+    menu_pointer = {}, menu_told.drop(), menu_toggle_ns = 0;
+    // (what is held now is no press of the next session's)
+    laser.lost(), grab.lost(), menu_button[0] = menu_button[1] = stick_button = {}, stick_click = {};
     rumble_playing[0] = rumble_playing[1] = 0;   // (a session's end stops its vibration)
 }
 

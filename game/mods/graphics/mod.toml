@@ -478,6 +478,73 @@ hideWhen = "headset == 0 || headset_view != 1"
 abi = ["host"]
 place = { tab = "vr", section = "movement" }
 
+# (the menu's panel in the headset, where a controller's grip left it: docs/dev/reference/headset.md#moving-the-panel. The
+# renderer sets them as a grip lets go (gpu/vk/settings/headset.cpp) and reads them as a run first sets the panel before the
+# head. Its limits and home: gpu/vk/headset_panel_move.h kMenu, which these ranges and defaults follow)
+[[settings]]
+id = "headset_menu_side"
+type = "slider"
+label = "Menu panel side"
+help = "How far to the right of where the head looks the menu's panel stands, in tenths of a degree."
+min = -600
+max = 600
+step = 1
+default = 0
+hidden = true
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+
+[[settings]]
+id = "headset_menu_up"
+type = "slider"
+label = "Menu panel height"
+help = "How far above the head's height the menu's panel stands, in tenths of a degree."
+min = -450
+max = 450
+step = 1
+default = 0
+hidden = true
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+
+[[settings]]
+id = "headset_menu_away"
+type = "slider"
+label = "Menu panel distance"
+help = "How far from the head the menu's panel stands, in millimetres."
+min = 500
+max = 3000
+step = 1
+default = 1200
+hidden = true
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+
+[[settings]]
+id = "headset_menu_wide"
+type = "slider"
+label = "Menu panel width"
+help = "How wide the menu's panel is, in millimetres."
+min = 300
+max = 4500
+step = 1
+default = 1200
+hidden = true
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+
+[[settings]]
+id = "headset_menu_reset"
+type = "button"
+label = "Reset panel"
+help = "Puts the menu's panel in the headset back to its first place and size."
+hideWhen = "headset == 0"
+place = { tab = "vr", after = "headset_view" }
+
 [[settings]]
 id = "ultrawide"
 hintWhen = [

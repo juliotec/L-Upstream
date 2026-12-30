@@ -179,9 +179,14 @@ const FROZEN: &[(&str, &str)] = &[
     ("hdr_tone_mapper", "&opts.hdr_tonemap"),
     ("headset", "&opts.headset"),
     ("headset_aim_hand", "&opts.headset_aim_hand"), // (new with the VR controllers' Aim hand, 2026-12-14)
-    ("headset_move", "&opts.headset_move"),         // (new with Third person's Move direction row, 2026-12-21)
-    ("headset_view", "&opts.headset_view"),         // (new with the headset's View row, Third person, 2026-12-17)
-    ("hud_area_height", "game:WIDESCREEN"),         // (new with the widescreen system mod's hidden HUD area)
+    // (new with the menu's panel moved by a grip, 2026-12-28)
+    ("headset_menu_away", "&opts.headset_menu_away"),
+    ("headset_menu_side", "&opts.headset_menu_side"),
+    ("headset_menu_up", "&opts.headset_menu_up"),
+    ("headset_menu_wide", "&opts.headset_menu_wide"),
+    ("headset_move", "&opts.headset_move"), // (new with Third person's Move direction row, 2026-12-21)
+    ("headset_view", "&opts.headset_view"), // (new with the headset's View row, Third person, 2026-12-17)
+    ("hud_area_height", "game:WIDESCREEN"), // (new with the widescreen system mod's hidden HUD area)
     ("hud_area_width", "game:WIDESCREEN"),
     ("hud_buttons_scale", "&opts.hud_buttons_scale"),
     ("hud_buttons_x", "&opts.hud_buttons_x"),

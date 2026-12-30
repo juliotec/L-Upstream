@@ -377,6 +377,27 @@ mod tests {
         }
     }
 
+    /// The rim just inside the headset's panel where a trigger sizes it and clicks nothing (headset_panel.h `kRim`, pixels,
+    /// at its sides and bottom; none at its top, which the tabs reach) is outside the page, Exit and the tabs.
+    #[test]
+    fn on_the_headsets_panel_nothing_to_click_is_under_the_rim_that_sizes_it() {
+        const RIM: f32 = 20.0;
+        for m in screens() {
+            // (the menu's margin is a share of the height, the panel's here)
+            let safe = m.safe * 1080.0 / m.h;
+            let m = Screen { w: 1440.0, h: 1080.0, unit: 1.5 * (m.unit * 720.0 / m.h), safe, panel: true, ..m };
+            let (at, b) = (format!("{m:?}"), m.banner());
+            let clear = |r: [f32; 4]| r[0] >= RIM && r[2] <= m.w - RIM && r[3] <= m.h - RIM;
+            assert!(clear(m.page()), "expected the page clear of it, saw {:?}: {at}", m.page());
+            assert!(clear(b.action), "expected Exit clear of it, saw {:?}: {at}", b.action);
+            assert!(
+                b.tabs[0] >= RIM && b.tabs[2] <= m.w - RIM,
+                "expected the tabs clear of it, saw {:?}: {at}",
+                b.tabs
+            );
+        }
+    }
+
     #[test]
     fn compacts_text_never_goes_under_the_readable_size() {
         assert!((text_px(21.0 * 720.0 / 1080.0, true) - crate::text::LEGIBLE_PX).abs() < 0.01, "720 lines");

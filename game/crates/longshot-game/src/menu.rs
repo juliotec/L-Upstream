@@ -358,6 +358,12 @@ fn row_of<'a>(snap: &'a [MenuRow], key: &str) -> Option<&'a MenuRow> {
     snap.iter().find(|r| r.key == key)
 }
 
+/// What [`set`] sets for `key`: its row now, or a hidden setting as its mod declares it, which has no row (where a
+/// controller's grip left the headset's menu panel, which the renderer keeps).
+fn settable<'a>(rows: &'a [MenuRow], declared: &'a [MenuRow], key: &str) -> Option<&'a MenuRow> {
+    row_of(rows, key).or_else(|| row_of(declared, key).filter(|r| r.native.hidden))
+}
+
 /// An `i64` as an `i32`, the nearest end past its range.
 fn saturated(v: i64) -> i32 {
     i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
@@ -437,8 +443,8 @@ fn row_int(r: &MenuRow) -> i32 {
 /// int cannot set. Made at the next acquire phase.
 pub fn set(key: &str, v: i32) -> bool {
     let Some(h) = HANDLE.get() else { return false };
-    let snap = h.rows();
-    let Some(r) = row_of(&snap, key) else { return false };
+    let (snap, declared) = (h.rows(), startup_rows());
+    let Some(r) = settable(&snap, &declared, key) else { return false };
     if r.native.codec == api::settings::Codec::Resolution {
         if !(0..i32::try_from(host_sys::upscaler_legacy_codec::LEGACY_RES_COUNT).unwrap_or(0)).contains(&v) {
             return false;
@@ -511,7 +517,7 @@ pub unsafe extern "C" fn game_setting_get(key: *const c_char) -> c_int {
     row_of(&snapshot(), key).map_or(0, row_int)
 }
 
-/// Sets a row as the player does (the menu's thread); made at the next acquire phase.
+/// Sets a row, or a hidden setting, as the player does (the menu's thread); made at the next acquire phase.
 ///
 /// # Safety
 ///
@@ -661,6 +667,24 @@ mod tests {
         let tenths = of(SettingKind::Number { lo: 0.0, hi: 1.0, step: 0.1 });
         assert_eq!(int_of(&tenths, &SettingValue::Number(0.3)), 3);
         assert_eq!(value_of(&tenths, 3), Some(SettingValue::Number(0.3)));
+    }
+
+    /// The renderer keeps the headset's menu panel in four hidden settings, which have no row: each is set by its
+    /// mod's declaration. A setting that has a row, but none now (its mod is off), still is not.
+    #[test]
+    fn a_hidden_setting_is_set_though_it_has_no_row() {
+        let declared = startup_rows();
+        for key in ["headset_menu_side", "headset_menu_up", "headset_menu_away", "headset_menu_wide"] {
+            let r =
+                settable(&[], &declared, key).unwrap_or_else(|| panic!("{key}: expected it can be set, saw no row"));
+            assert_eq!(r.mod_id, "system/graphics", "{key}: whose it is");
+            assert_eq!(value_of(r, 700), Some(SettingValue::Int(700)), "{key}: the value given for 700");
+        }
+        assert!(settable(&[], &declared, "headset_view").is_none(), "View, a shown setting without its row: not set");
+        assert!(settable(&[], &declared, "no_such_setting").is_none(), "no such setting: not set");
+        let now = [row("headset_view", SettingKind::Toggle, SettingValue::Bool(true))];
+        let r = settable(&now, &declared, "headset_view").expect("View with its row: set");
+        assert_eq!(r.mod_id, "system/test", "by the row it has now");
     }
 
     #[test]

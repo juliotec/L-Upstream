@@ -852,10 +852,10 @@ static uint32_t pointer_flags(bool inside, uint32_t moves) {
     return (inside ? LS_UI_IN_POINTER_IN : 0u) | (pointer_still(moves) ? LS_UI_IN_POINTER_STILL : 0u);
 }
 
-/// The laser no longer the menu's pointer: a press of its own is let go where it was, not where the mouse is
+/// The laser no longer the menu's pointer: a press of its own ends where it was, not where the mouse is, and is no click
 static void laser_gone(LsUiInput& in) {
     if (!std::exchange(laser_down, false)) return;
-    in.flags &= ~(uint32_t)LS_UI_IN_WHEEL_AT;
+    in.flags = (in.flags & ~(uint32_t)(LS_UI_IN_WHEEL_AT | LS_UI_IN_POINTER_IN)) | LS_UI_IN_TOUCH;
     in.pointer_in = 0, in.buttons = in.pressed = 0, in.released = LS_UI_BUTTON_LEFT, in.wheel[1] = 0;
     in.pointer[0] = pointer_turn.x, in.pointer[1] = pointer_turn.y;
 }
@@ -871,17 +871,18 @@ static void laser_pointer(LsUiInput& in, bool hosting, bool mouse_used, bool mou
     laser_last = pointer_turn.laser && pointer_turn.awake;
     if (!pointer_turn.laser) return laser_gone(in);
     in.flags &= ~(uint32_t)(LS_UI_IN_POINTER_IN | LS_UI_IN_POINTER_STILL | LS_UI_IN_WHEEL_AT);
+    in.flags |= LS_UI_IN_TOUCH;
     in.pointer_in = 0;
     // (a Keybind for a key takes a mouse button or the wheel as its key: the laser's are none, and its press stops the Keybind)
     const uint32_t last = asked.load(std::memory_order_relaxed);
     const bool key = (last & LS_UI_OUT_LISTENS) && !(last & LS_UI_OUT_LISTENS_PAD);
     if (key && laser.pressed) in.nav |= LS_UI_NAV_BACK;
     in.buttons = laser.held && !key ? LS_UI_BUTTON_LEFT : 0u, in.pressed = laser.pressed && !key ? LS_UI_BUTTON_LEFT : 0u;
-    in.released = laser.released && !laser.held ? LS_UI_BUTTON_LEFT : 0u;
+    in.released = laser.released ? LS_UI_BUTTON_LEFT : 0u;
     in.wheel[1] = laser.on && !key ? laser.wheel : 0;
     in.pointer[0] = pointer_turn.x, in.pointer[1] = pointer_turn.y;
     laser_down = in.buttons != 0;
-    if (laser.on) in.flags |= LS_UI_IN_POINTER_IN;
+    if (laser.on && !laser.lost) in.flags |= LS_UI_IN_POINTER_IN;
     if (!pointer_turn.awake) in.flags |= LS_UI_IN_POINTER_STILL;
     else if (laser.on) pad_last = false;
 }

@@ -57,6 +57,9 @@ pub mod flag {
     pub const POINTER_STILL: u32 = 1024;
     /// The target is the Insert menu's panel in the headset, not the window ([`crate::menu_layout::Screen::panel`]).
     pub const PANEL: u32 = 2048;
+    /// The pointer touches (the headset's laser, never the mouse): a press over a page is a click as it is let go, or
+    /// drags the page. Let go with no [`POINTER_IN`], it is no click.
+    pub const TOUCH: u32 = 4096;
 }
 
 /// A window the host shows popped out, in a window of the system's own, this present.
@@ -736,6 +739,10 @@ impl Input {
 
     pub(crate) fn can_absorb(&self, earlier: &Self) -> bool {
         if self.wheels_apart(earlier) || self.pause_stalled() != earlier.pause_stalled() {
+            return false;
+        }
+        // (where a touch went down and where it was let go say whether it is a click: each its own tick)
+        if (self.has(flag::TOUCH) || earlier.has(flag::TOUCH)) && earlier.pressed | earlier.released != 0 {
             return false;
         }
         // Only the worker knows whether a key in the game window belongs to a floating

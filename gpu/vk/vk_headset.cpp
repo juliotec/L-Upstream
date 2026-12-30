@@ -26,7 +26,7 @@
 #include <dlfcn.h>
 #endif
 
-#include "headset_panel.h"
+#include "headset_panel_move.h"
 #include "headset_rules.h"
 #include "longshot_env.h"
 #include "vk_headset_controls.h"
@@ -113,8 +113,9 @@ struct State {
     uint64_t panel_opening = 0;  // (the opening of the menu it is up for, panel::opening; 0 not up)
     uint64_t panel_drawn = 0;    // (the opening whose picture is in its swapchain)
     uint64_t panel_shown = 0;    // (that picture: Picture::value)
-    bool panel_placing = false;  // (set in front of the head at the next frame shown)
-    rules::Pose panel_place;
+    bool panel_placing = false;  // (set before the head at the next frame shown)
+    headset_panel::Panel panel_at;
+    headset_panel::Stand panel_stand;   // (where from the head)
     // Third person (the headset's thread's): the eyes as located for the frame, their boxes, the picture in the swapchain's
     // pose, whether the frame before projected, and what the 10 s line says
     bool fov_fixed = false;      // (the runtime's FOV is not mutable: every view at exactly the located FOV)
@@ -687,13 +688,14 @@ bool show_newest() {
     return true;
 }
 
-/// Where the head is at time, in the room
-bool head_at(XrTime time, rules::Pose& head) {
+/// Where the head is at time, in the room. Its place not known: the room's middle, and placed false
+bool head_at(XrTime time, rules::Pose& head, bool* placed = nullptr) {
     State& s = st();
     XrSpaceLocation l{XR_TYPE_SPACE_LOCATION};
     if (XR_FAILED(xrLocateSpace(s.head, s.room, time, &l)) || !(l.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) return false;
-    head = {quat(l.pose.orientation), {}};
-    if (l.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) head.place = vec(l.pose.position);
+    const bool there = (l.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
+    head = {quat(l.pose.orientation), there ? vec(l.pose.position) : rules::Vec3{}};
+    if (placed) *placed = there;
     return true;
 }
 
@@ -709,16 +711,25 @@ void place(XrTime time) {
 
 // ---- the Insert menu's panel (docs/dev/reference/headset.md#the-menus-panel) ----
 
-/// The panel is up in this frame: set in front of the head as the menu opens (and where the screen is set again), and the
+/// The panel set at its spot from the head
+void panel_set(const rules::Pose& head) {
+    State& s = st();
+    const LsSettings& now = settings_now();
+    s.panel_at = s.panel_stand.set(headset_panel::kMenu, {now.headset_menu_side, now.headset_menu_up, now.headset_menu_away, now.headset_menu_wide}, head);
+    s.panel_placing = false;
+    controls::panel_set();
+}
+
+/// The panel is up in this frame: set before the head as the menu opens (and where the screen is set again), and the
 /// menu's newest picture in its swapchain. false: a call failed
 bool panel_step(XrTime time, bool& up) {
     State& s = st();
     const uint64_t opening = panel::opening();
     if (opening != s.panel_opening) s.panel_opening = opening, s.panel_placing = true;
+    if (panel::reset_asked()) s.panel_stand.reset(headset_panel::kMenu), s.panel_placing = true;
     if (!opening) return true;
     rules::Pose head;
-    if (s.panel_placing && head_at(time, head))
-        s.panel_place = rules::place_ahead(head, headset_panel::kMetresAway), s.panel_placing = false;
+    if (s.panel_placing && head_at(time, head)) panel_set(head);
     Picture p;
     if (panel::picture_take(opening, s.panel_shown, p)) {
         if (!s.panel.chain && !make_screen(s.panel, p.w, p.h)) return false;
@@ -801,7 +812,12 @@ bool frame() {
     if (s.aims_jump_at && fs.predictedDisplayTime >= s.aims_jump_at) s.aims_jump_at = 0, controls::recentred();
     bool panel_up = false;
     if (fs.shouldRender && !panel_step(fs.predictedDisplayTime, panel_up)) return false;
-    const controls::Laser laser = controls::frame(s.room, fs.predictedDisplayTime, panel_up ? &s.panel_place : nullptr);
+    rules::Pose head;
+    bool placed = false;
+    const bool faces = panel_up && head_at(fs.predictedDisplayTime, head, &placed);
+    const rules::Pose* const looks = faces && placed ? &head : nullptr;
+    const controls::Laser laser = controls::frame(s.room, fs.predictedDisplayTime, panel_up ? &s.panel_at : nullptr, looks);
+    if (s.panel_stand.step(headset_panel::kMenu, laser.holds, s.panel_at, looks)) panel::put(headset_panel::saved(s.panel_stand.spot));
     if (laser.on && !light_ready()) return false;
     if ((fs.shouldRender || !s.screen.chain) && !show_newest()) return false;
     // (Third person: the picture as each eye's view of it, when it has a pose; else the screen in the room, put in front of the
@@ -824,12 +840,15 @@ bool frame() {
     if (projecting) add(pl);
     else add(screen);
     XrCompositionLayerQuad menu, strip, dot;
-    if (panel_up) add(menu = quad(s.panel, {0, 0, (int32_t)s.panel.w, (int32_t)s.panel.h}, s.panel_place, headset_panel::kSize, true));
+    if (panel_up) add(menu = quad(s.panel, {0, 0, (int32_t)s.panel.w, (int32_t)s.panel.h}, s.panel_at.pose, s.panel_at.size, true));
     if (laser.on) {
-        rules::Pose head;
-        const auto way = head_at(fs.predictedDisplayTime, head) ? headset_panel::strip(laser.from, laser.to, head.place) : headset_panel::Strip{};
-        if (way.ok) add(strip = quad(s.light, headset_panel::kStrip, way.pose, {headset_panel::kStripMetres, way.metres}, true));
-        add(dot = quad(s.light, headset_panel::kDot, {s.panel_place.turn, laser.to}, {headset_panel::kDotMetres, headset_panel::kDotMetres}, true));
+        namespace hp = headset_panel;
+        const auto way = faces ? hp::strip(laser.from, laser.to, head.place) : hp::Strip{};
+        if (way.ok) add(strip = quad(s.light, hp::kStrip, way.pose, {hp::kStripMetres, way.metres}, true));
+        // (the dot, or with the sign of what a pull does there, its arrowheads along the way it sizes)
+        const float turn = laser.sign ? hp::edges_turn(laser.edges) / hp::kDegrees / 2 : 0, metres = laser.sign ? hp::kSignMetres : hp::kDotMetres;
+        add(dot = quad(s.light, !laser.sign ? hp::kDot : laser.edges.any() ? hp::kSizeSign : hp::kMoveSign,
+                       {rules::turn_after(s.panel_at.pose.turn, {0, 0, std::sin(turn), std::cos(turn)}), laser.to}, {metres, metres}, true));
     }
     ei.displayTime = fs.predictedDisplayTime;
     ei.environmentBlendMode = s.blend;

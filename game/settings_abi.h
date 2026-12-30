@@ -155,6 +155,10 @@ typedef struct LsSettings {
     int32_t headset;                         /* headset (graphics: renderer, host, at the next start) */
     int32_t headset_view;                    /* headset_view (graphics: renderer, host) */
     int32_t headset_move;                    /* headset_move (graphics: host) */
+    int32_t headset_menu_side;               /* headset_menu_side (graphics: renderer) */
+    int32_t headset_menu_up;                 /* headset_menu_up (graphics: renderer) */
+    int32_t headset_menu_away;               /* headset_menu_away (graphics: renderer) */
+    int32_t headset_menu_wide;               /* headset_menu_wide (graphics: renderer) */
     int32_t ultrawide;                       /* ultrawide (graphics: renderer, host, at the next start) */
     int32_t lens_of_truth_eye;               /* lens_of_truth_eye (graphics: renderer, at the next start) */
     int32_t output_res_w;                    /* output_res (graphics: renderer, host, at the next start) */
@@ -503,6 +507,10 @@ typedef struct LsSettings {
     "headset int32_t 0\n" \
     "headset_view int32_t 0\n" \
     "headset_move int32_t 0\n" \
+    "headset_menu_side int32_t 0\n" \
+    "headset_menu_up int32_t 0\n" \
+    "headset_menu_away int32_t 0\n" \
+    "headset_menu_wide int32_t 0\n" \
     "ultrawide int32_t 0\n" \
     "lens_of_truth_eye int32_t 0\n" \
     "output_res_w int32_t 0\n" \
@@ -844,6 +852,10 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(headset, "headset") \
     X(headset_view, "headset_view") \
     X(headset_move, "headset_move") \
+    X(headset_menu_side, "headset_menu_side") \
+    X(headset_menu_up, "headset_menu_up") \
+    X(headset_menu_away, "headset_menu_away") \
+    X(headset_menu_wide, "headset_menu_wide") \
     X(ultrawide, "ultrawide") \
     X(lens_of_truth_eye, "lens_of_truth_eye") \
     X(handheld_profile, "handheld_profile") \

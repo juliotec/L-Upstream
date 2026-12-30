@@ -52,6 +52,8 @@
                                     has a pop-out box (LsUiOutput.popouts, LsUiInput.popouts) */
 #define LS_UI_IN_POINTER_STILL 1024u   /* the mouse did not move: a new pointer place is the window's (moved, resized) */
 #define LS_UI_IN_PANEL 2048u    /* the target is the Insert menu's panel in the headset, not the window */
+#define LS_UI_IN_TOUCH 4096u    /* the pointer touches (the headset's laser, never the mouse): a press over a page is
+                                    a click as it is let go, or drags the page; let go with no POINTER_IN, none */
 #define LS_UI_IN_WHEEL_AT 512u  /* (version 16) wheel_at is where the wheel turned (else at the pointer) */
 /* a root group's kind */
 #define LS_UI_ROOT_SCREEN 0u    /* over the picture: a HUD root, a window */

@@ -1494,5 +1494,7 @@
   "The left stick moves Link by the game's camera.": "De linkerstick beweegt Link volgens de camera van het spel.",
   "The left stick moves Link where you face.": "De linkerstick beweegt Link naar waar je kijkt.",
   "The left stick moves Link where your left controller points.": "De linkerstick beweegt Link naar waar je linkercontroller wijst.",
-  "In Third person: which way the left stick's forward moves Link.": "In derde persoon: welke kant de linkerstick naar voren Link op beweegt."
+  "In Third person: which way the left stick's forward moves Link.": "In derde persoon: welke kant de linkerstick naar voren Link op beweegt.",
+  "Reset panel": "Paneel herstellen",
+  "Puts the menu's panel in the headset back to its first place and size.": "Zet het menupaneel in de headset terug op de eerste plaats en grootte."
 }

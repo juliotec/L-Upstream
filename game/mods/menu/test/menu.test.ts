@@ -133,11 +133,11 @@ function wantKeys(page: string): string[] {
       continue;   // (the banner's power menu's)
     if (typeof e === "string" && (isRecording(e) || isPicked(e) || e === "dlss5" || e === "dlss_fg_through"
       || e === "dlss_pre_bloom" || e === "custom_output_size" || e === "headset_aim_hand" || e === "headset_view"
-      || e === "headset_move" || declOf(e)?.hideWhen === "motion_style != 1"
+      || e === "headset_move" || e === "headset_menu_reset" || declOf(e)?.hideWhen === "motion_style != 1"
       || (e === "keyboard_layout" && !keyboardRow))) {
       // (DLSS 5 and DLSS FG through are hidden where they cannot run, as in the fake; Custom output size is drawn by
-      //  the Output resolution's row while it is Custom; Aim hand, View and Move direction are shown with the VR Headset
-      //  on, off in the fake; the Custom gyro rows are hidden with Motion style at its default Original: their own tests;
+      //  the Output resolution's row while it is Custom; Aim hand, View, Move direction and Reset panel are shown with the
+      //  VR Headset on, off in the fake; the Custom gyro rows are hidden with Motion style at its default Original: their own tests;
       //  the Keyboard layout is hidden off Windows, and drawn, so expected, on it)
       continue;
     } else if (typeof e !== "string" && "own" in e && e.own === "no_recordings") {
@@ -164,7 +164,8 @@ function wantSections(page: string): string[] {
     }
     // (as wantKeys: DLSS 5's rows, and a link shown with a row on, are not drawn in the fake: Neural Rendering is not)
     const hidden = typeof e === "string" ? e === "dlss5" || e === "dlss_fg_through" || e === "dlss_pre_bloom" || e === "drs_min_scale"
-      || e === "headset_aim_hand" || e === "headset_view" || e === "headset_move" || (e === "keyboard_layout" && !keyboardRow)
+      || e === "headset_aim_hand" || e === "headset_view" || e === "headset_move" || e === "headset_menu_reset"
+      || (e === "keyboard_layout" && !keyboardRow)
       : "link" in e && !!e.shownWith && !e.whateverValue;
     if (pending && !hidden && (typeof e !== "string" || declOf(e))) {
       out.push(pending);
@@ -482,7 +483,7 @@ const PLACED: Record<string, readonly string[]> = {
     "# benchmark", "benchmark_preset", "run_benchmark", "last_benchmark",
   ],
   // (the VR tab, 2026-12-29: the rows VR Headset shows, from Graphics' More graphics settings and the Motion page)
-  vr: ["headset_view", "# movement", "headset_move", "headset_aim_hand"],
+  vr: ["headset_view", "headset_menu_reset", "# movement", "headset_move", "headset_aim_hand"],
   audio: [
     "volume", "mute_in_background", "output_device", "audio_output", "> controller_speaker", "microphone",
     "microphone_gain", "test_microphone", "= microphone_level",
@@ -732,11 +733,12 @@ export default {
         const d = typeof e === "string" ? declOf(e) : undefined;
         if (!d || !INPUT[d.kind] || isPicked(d.key) || d.key === "dlss5" || d.key === "dlss_fg_through"
           || d.key === "dlss_pre_bloom" || d.key === "custom_output_size" || d.key === "headset_aim_hand"
-          || d.key === "headset_view" || d.key === "headset_move" || (d.key === "keyboard_layout" && !keyboardRow)
+          || d.key === "headset_view" || d.key === "headset_move" || d.key === "headset_menu_reset"
+          || (d.key === "keyboard_layout" && !keyboardRow)
           || d.key === "save" || d.key === "restart" || d.key === "quit")
           continue;   // (Save, Restart and Quit: the banner's power menu's; Custom output size only while Custom; Aim
-                      //  hand, View and Move direction only with the VR Headset on; Keyboard layout only on Windows, where
-                      //  it is checked like the others)
+                      //  hand, View, Move direction and Reset panel only with the VR Headset on; Keyboard layout only on
+                      //  Windows, where it is checked like the others)
         const n = input(game, d.key);
         // (a slider with named values (presets) is a Choice of them and Custom)
         assert.equal(n.kind, d.presets ? "Choice" : INPUT[d.kind], `${d.key}'s input`);
@@ -1369,13 +1371,13 @@ export default {
     // (a heading as "# title", a row by its key, as drawn)
     const seen = () => page(game).map((n) => n.props?.focusKey).filter((k): k is string => typeof k === "string"
       && (k.startsWith("headset") || k.startsWith("@section:vr:"))).map((k) => k.replace("@section:vr:", "# "));
-    assert.deepEqual(seen(), ["headset_view", "# Movement and aiming", "headset_aim_hand"],
+    assert.deepEqual(seen(), ["headset_view", "headset_menu_reset", "# Movement and aiming", "headset_aim_hand"],
       "Screen in the room: no Move direction");
     game.menu.setRow("headset_view", { value: 1 });
     await reread(game);
-    assert.deepEqual(seen(), ["headset_view", "# Movement and aiming", "headset_move", "headset_aim_hand"],
+    assert.deepEqual(seen(), ["headset_view", "headset_menu_reset", "# Movement and aiming", "headset_move", "headset_aim_hand"],
       "Third person: every row");
-    assert.ok(await rowsLight(game, assert, "vr", "settings") >= 3, "its rows light whole");
+    assert.ok(await rowsLight(game, assert, "vr", "settings") >= 4, "its rows light whole");
     const r = game.ui.reachable({ surface: "settings" });
     assert.deepEqual(r.missed.map((n: Node) => n.props?.focusKey ?? n.kind), [], "every row reached with the D-pad");
   },
@@ -1443,7 +1445,7 @@ export default {
     game.ui.change(game.ui.find({ kind: "Tabs" }), tabAt(game, "vr"));
     for (let f = 1; f <= 20; f++) {
       await game.frames(1);
-      const want = tabShownOn(game) === "vr" ? ["headset_view", "headset_aim_hand"] : wantKeys("graphics");
+      const want = tabShownOn(game) === "vr" ? ["headset_view", "headset_menu_reset", "headset_aim_hand"] : wantKeys("graphics");
       assert.deepEqual(drawnKeys(game), want, `frame ${f}: ${tabShownOn(game)} whole`);
     }
     assert.equal(tabShownOn(game), "vr", "VR shown in the end");
@@ -1520,7 +1522,7 @@ export default {
     game.menu.setRow("headset", { value: 1 });
     await reread(game);
     await showTabOf(game, "vr");
-    assert.deepEqual(drawnKeys(game), ["headset_view", "headset_aim_hand", "snap_turn"], `on: after Longshot's, by its order: ${drawnKeys(game)}`);
+    assert.deepEqual(drawnKeys(game), ["headset_view", "headset_menu_reset", "headset_aim_hand", "snap_turn"], `on: after Longshot's, by its order: ${drawnKeys(game)}`);
   },
 
   "VR tab: while it is out, a player's mod's row placed there is found on the mod's page of the Mods tab": async (
@@ -1545,6 +1547,17 @@ export default {
     await reread(game);
     const on = await found();
     assert.ok(on.length === 1 && on[0]!.includes("VR › Movement and aiming"), `on: once, on the VR tab: ${JSON.stringify(on)}`);
+  },
+
+  "Reset panel: on the VR tab right after View, and a press asks the renderer": async (game: Game, assert: Assert) => {
+    await started(game, menuDecls(game));
+    game.menu.setRow("headset", { value: 1 });
+    await reread(game);
+    await showTabOf(game, "vr");
+    const keys = drawnKeys(game);
+    assert.equal(keys.indexOf("headset_menu_reset"), keys.indexOf("headset_view") + 1, `Reset panel after View: ${keys}`);
+    await press(game, "headset_menu_reset");
+    assert.equal((game.menu.asked as string[]).at(-1), "press headset_menu_reset", JSON.stringify(game.menu.asked));
   },
 
   "DLSS 5: its settings link shows while DLSS 5 is shown and On, and opens its page, the preset at the top": async (

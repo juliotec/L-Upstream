@@ -359,8 +359,8 @@ typedef struct LsVkHost {
     /* (version 49, longshot) the game side (game/game.h, the game's Rust in the executable), which the renderer's module
        reaches only through this table. The game's settings, every system mod's (GameSettingRow), which the renderer reads by
        key (gpu/vk/settings/ game_setting_value, game_setting_store): their rows (each valid until the rows have changed twice), a value
-       by key as an int, a set as the player's (version 83: no options-file lines: the settings come as
-       LsVkRenderer.settings_apply's snapshots, and nothing is written back). (Version 63: no Debug tab action:
+       by key as an int, a set as the player's, a hidden setting's too, which has no row (version 83: no options-file lines: the
+       settings come as LsVkRenderer.settings_apply's snapshots, and nothing is written back). (Version 63: no Debug tab action:
        those are the cheats mod's rows.) The post-process passes to draw this frame (the mods' screen and output effects:
        game_post_passes).
        Any thread. Version 48's game_menu_rows (game/menu/rows.c) is gone: those rows are system mods' settings */

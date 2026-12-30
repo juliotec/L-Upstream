@@ -9,7 +9,7 @@ which settings to start with on your PC, and what every row does.
 |---|---|---|
 | **Keyboard** | <kbd>F1</kbd>, <kbd>Insert</kbd> or <kbd>Esc</kbd> (Insert is the **Open menu** key: **Controls → Bindings** takes any other) | <kbd>Q</kbd> and <kbd>R</kbd> (or <kbd>Tab</kbd> and <kbd>Shift</kbd>+<kbd>Tab</kbd>) switch tabs, the arrow keys (or <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>) choose and change, <kbd>Enter</kbd> changes too, <kbd>Esc</kbd> goes back |
 | **Controller** | **Select** and **Start** together, or the **Open menu** button of **Controls → Bindings** (**Home** by default; any button or buttons pressed together: a back button, the touchpad's click on a DualShock 4 or DualSense, Minus + R3) | LB and RB (or the triggers) switch tabs, the D-pad or the left stick chooses and changes, A changes and opens a page, B goes back |
-| **VR controllers** (with **VR Headset** on) | Hold the left **Menu** button half a second (the Steam Frame's right **Menu**, the Index's left trackpad press; a tap is Plus), or the right stick's click by itself (not on Vive wands) | Point the laser: the trigger clicks and drags, the right stick scrolls |
+| **VR controllers** (with **VR Headset** on) | Hold the left **Menu** button half a second (the Steam Frame's right **Menu**, the Index's left trackpad press; a tap is Plus), or the right stick's click by itself (not on Vive wands) | Point the laser: the trigger clicks, and drags a page to scroll it; the right stick scrolls; a grip moves the panel; either sizes it by its edges ([Headset](advanced.md#headset)) |
 | **Mouse** | | Click a tab or a row's name, click the left or right half of a value to lower or raise it, drag a slider, turn the wheel to scroll, right-click to go back |
 
 - <kbd>F1</kbd>, and Select and Start together, always open the menu. On **Controls → Bindings**, **Open menu** takes
@@ -147,6 +147,7 @@ preset.
 | | Run benchmark | Starts the game again into the benchmark, then back into your game with its results ([the benchmark](#the-benchmark)) | — |
 | | Last results | Shows the last benchmark's results (only once a benchmark has run) | — |
 | VR | View | Screen in the room, Third person: how the game is shown in the headset (shown with VR Headset on; [Headset](advanced.md#headset)) | Screen in the room |
+| | Reset panel | Puts the menu's panel in the headset back to its first place and size (shown with VR Headset on; [Headset](advanced.md#headset)) | — |
 | | Move direction | Camera, Headset, Controller: which way the left stick moves Link in Third person: by the game's camera, where you face, where your left controller points (shown with View Third person; [Headset](advanced.md#headset)) | Camera |
 | | Aim hand | Off, Left, Right: the VR controller that aims where the game uses motion (shown with VR Headset on; [Headset](advanced.md#headset)) | Right |
 | Gameplay | Christmas | Off, On: Longshot's Christmas event (shown on 24 and 25 December; the same switch as on the Seasonal events page; [Seasonal events](#seasonal-events)) | On |

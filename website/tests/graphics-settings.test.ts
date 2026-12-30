@@ -168,7 +168,7 @@ test('all Display, Graphics and VR rows follow the source sections and preserve 
   // (VR Headset is on Graphics; the rows it shows on the VR tab keep the anchors they had there)
   assert.equal(groups.find(group => group.name === 'More graphics settings').settings.find(setting => setting.name === 'VR Headset').id, 'setting-vr-headset');
   assert.deepEqual(groups.filter(group => group.tab === 'VR').flatMap(group => group.settings).map(setting => setting.id),
-    ['setting-view', 'setting-move-direction', 'setting-aim-hand']);
+    ['setting-view', 'setting-reset-panel', 'setting-move-direction', 'setting-aim-hand']);
   assert.equal(groups.find(group => group.name === 'Customize HDR').settings[0].name, 'HDR paper white');
   assert.equal(groups.find(group => group.name === 'Customize HUD Placement').tab, 'Gameplay');
   assert.equal(settings.find(setting => setting.name === 'Output resolution').restart, true);
