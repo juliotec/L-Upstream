@@ -60,6 +60,9 @@
 #include "../../host/hos_tracy.h"   // (LONGSHOT_TRACY: the profiler's zones; nothing in any other build)
 #endif
 #include "draw_key.h"     // (the draw path's questions answered from their arguments alone: pipe_same, dyn_same, ...)
+#include "launcher_fit.h"
+#include "launcher_parts.h"
+#include "grapple_chain.h"   // (longshot: normal-sized links on extended shots)
 #include "page_table_census.h"
 #include "gpu_writers.h"  // (longshot: the storage ranges programs write, for a crash's report)
 #include "work_trail.h"   // (longshot: what each recording holds, for a lost device's or a hung GPU's report)
@@ -830,6 +833,7 @@ void stats_note_bind(uint64_t prog, int stage, uint64_t addr, uint64_t size, boo
 /// The recording being built (each recording thread's own)
 thread_local VkCommandBuffer rec_cmd = VK_NULL_HANDLE;
 thread_local uint64_t rec_value = 0;
+thread_local uint64_t launcher_recording = 0;
 
 // ---- per recording: a descriptor pool and an upload stream (reset when the recording is reused) ----
 struct RecordingRes {
@@ -12404,6 +12408,7 @@ namespace {
 } // namespace
 
 void draw_flush_recording(int slot) {
+    ++launcher_recording;   // Discard any unresolved launcher association at submission.
     const RecordingRes& r = res[slot];
     // Earlier descriptors still name streams we outgrew; later retained streams were not used this recording.
     // (none when the slot's first stream could not be made: draw_begin_recording)
@@ -12485,6 +12490,7 @@ static void sim_turf_prepare_readback(RecordingRes& r) {
 
 void pipelines_undrawn_tick();   // (below, with pipeline_keep_ready)
 void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
+    ++launcher_recording;
     rec_cmd = cmd;
     pipelines_undrawn_tick();   // (the pipelines made ahead that no draw took, let go after a while)
     cmd_fast_begin_recording();      // (RX_VK_CMD_FAST read for the recording; HOS_AB flips between recordings)
@@ -18785,6 +18791,234 @@ static VkDescriptorSet glass_set(VkCommandBuffer cmd, const Program& p, const Nv
 }
 
 #include "ahead_draw.h"   // (RX_VK_DRAW_AHEAD: the packets a helper thread prepares for draw() below)
+
+// (longshot) Match the chain before descriptors are chosen. Use the submitted
+// animation for this draw, even when the CPU has already started another shot.
+namespace launcher_parts {
+using namespace launcher_fit;
+struct Pass {
+    const Texture* color;
+    const Texture* depth;
+    uint64_t serial;
+    Picture pic;
+};
+static void bind(const NvnState& s,const Program& p,const DrawArgs& d,const Targets& at,Binding& binding) {
+    if(!grapple_parts||
+       !accepts_pass(at)||
+       d.mesh||!d.indexed||d.indirect||d.instances!=1||!d.ibuf||uint32_t(d.itype)>2||
+       d.count<12||d.count>200000||d.base_vertex<0||s.nvattr<7||p.stages.empty()||p.stages[0].nvn_stage!=0) return;
+    const auto* rows = grapple_parts;
+    static thread_local FrameFit memo;
+    if (!rows[0]) {
+        if (memo.solved.copies) memo.solved = {};
+        return;
+    }
+    static const std::vector<Key> catalog = keys(rows);
+    if (catalog.empty()) return;
+    auto attr=[&](int i){nvn_va_st a{};std::memcpy(&a,&s.vattr[i],sizeof a);return a;};
+    auto pos=attr(0);
+    uint32_t stride=s.vstream[0].stride, fmt=uint32_t(d.itype);
+    auto candidate=[&](const Key& k){return k.fmt==fmt&&k.count==uint32_t(d.count)&&k.stride==stride&&k.pos==pos.offset;};
+    if(pos.stream||pos.fmt!=NVN_FORMAT_RGBA16F||std::none_of(catalog.begin(),catalog.end(),candidate)) return;
+    const unsigned unit=1u<<fmt;
+    std::vector<unsigned char> indices(size_t(d.count)*unit);
+    if(!ub_read(d.ibuf,indices.data(),indices.size())) return;
+    const auto ih=fnv(indices.data(),indices.size());
+    if(std::none_of(catalog.begin(),catalog.end(),[&](const Key& k){return candidate(k)&&k.ih==ih;})) return;
+
+    std::vector<unsigned> selected;
+    for(size_t i=0;i<indices.size();i+=unit){
+        uint32_t v=0;std::memcpy(&v,&indices[i],unit);
+        uint64_t vertex=uint64_t(v)+d.base_vertex;
+        if(vertex>=65536) return;
+        selected.push_back(unsigned(vertex));
+    }
+    std::sort(selected.begin(),selected.end());
+    selected.erase(std::unique(selected.begin(),selected.end()),selected.end());
+    uint64_t start=uint64_t(selected.front())*stride,stop=(uint64_t(selected.back())+1)*stride;
+    if(!s.vbuf[0].address||stop>s.vbuf[0].size) return;
+    std::vector<unsigned char> vb(stop-start);
+    if(!ub_read(s.vbuf[0].address+start,vb.data(),vb.size())) return;
+    auto data=[&](unsigned i){return &vb[(i-selected.front())*stride];};
+    auto vh=basis;
+    for(auto i:selected) vh=fnv(data(i)+pos.offset,6,vh);
+    const Key* key=nullptr;
+    for(auto& k:catalog) if(candidate(k)&&k.ih==ih&&k.vh==vh){key=&k;break;}
+    if(!key) return;
+    auto& k=*key;
+    auto ji=attr(6), wi=attr(4);
+    if(ji.stream||ji.offset!=k.bone||(k.links==1?ji.fmt!=NVN_FORMAT_R8UI:
+       (ji.fmt!=NVN_FORMAT_RGBA8UI||wi.stream||wi.offset!=k.weight||wi.fmt!=NVN_FORMAT_RGBA8))) return;
+    float block[19];
+    const auto &ob=s.ubo[0][1];
+    if(!ob.addr||ob.size<sizeof block||!ub_read(ob.addr,block,sizeof block))return;
+    Vec origin{block[16],block[17],block[18]};
+    if(!finite3(origin)) return;
+
+    static thread_local uint64_t stamp=0,frame=0;
+    // Depth-only draws have their own bounded list. Never borrow a body
+    // or a pending stream slice from another pass, even with shared depth.
+    static thread_local std::vector<Pass> colour_passes,depth_passes;
+    const auto now=texture_frame_no();
+    if(frame!=now) {
+        frame=now;
+        colour_passes.clear();
+        depth_passes.clear();
+    } else if(stamp!=launcher_recording) {
+        // A submission can split the launcher and its chain. Keep complete
+        // geometry for the exact same frame, targets and render-target serial.
+        // Never keep a mapped destination or assemble pieces across recordings.
+        auto end_recording=[](std::vector<Pass>& list) {
+            for(auto& pass:list) pass.pic.waiting.clear();
+            std::erase_if(list,[](const Pass& pass){return !pass.pic.complete();});
+        };
+        end_recording(colour_passes);
+        end_recording(depth_passes);
+    }
+    stamp=launcher_recording;
+    auto& passes=at.n?colour_passes:depth_passes;
+    const Texture* colour=at.n?at.color[0]:nullptr;
+    Picture* pic=nullptr;
+    for(auto& pass:passes)
+        if(pass.color==colour&&pass.depth==at.depth&&pass.serial==at.rt_serial) pic=&pass.pic;
+    if(!pic) {
+        if(passes.size()>=12) return;
+        passes.push_back({colour,at.depth,at.rt_serial,{}});
+        pic=&passes.back().pic;
+    }
+    if(k.role==3&&k.links==4){
+        uint64_t skin_key=basis;
+        binding.links.reserve(selected.size());
+        for(auto i:selected){
+            auto v=data(i);
+            Skin x{half_component(v+k.pos+4),{},{}};
+            if(!std::isfinite(x.z)) return;
+            unsigned sum=0;
+            for(unsigned l=0;l<4;l++){
+                x.joint[l]=v[k.bone+l];
+                x.weight[l]=v[k.weight+l];
+                if(x.weight[l]&&x.joint[l]>kJoints) return;
+                sum+=x.weight[l];
+            }
+            if(sum<252||sum>258) return;
+            skin_key=fnv(x.joint,4,skin_key);
+            skin_key=fnv(x.weight,4,skin_key);
+            binding.links.push_back(x);
+        }
+        binding.origin=origin;
+        binding.target=pic;
+        memo.advance(now);
+        binding.identity={&memo,now,k.ih,k.vh,skin_key};
+        return;
+    }
+    if(k.role!=1||k.part>3) return;
+    std::vector<Matrix> bones;
+    for(auto& decl:p.stages[0].info.constant_buffer_descriptors){
+        if((decl.index!=6&&decl.index!=7)||decl.count!=1) continue;
+        const auto& u=s.ubo[0][decl.index-3];
+        if(!u.addr||u.size<48||u.size%48||u.size>256*48) continue;
+        if(!bones.empty()) return;
+        bones.resize(u.size/48);
+        if(!ub_read(u.addr,bones.data(),u.size)) return;
+    }
+    if(bones.empty()) return;
+    std::vector<Vec> vertices;
+    vertices.reserve(selected.size());
+    for(auto i:selected){
+        auto v=data(i);
+        Vec a{half_component(v+k.pos),half_component(v+k.pos+2),half_component(v+k.pos+4)},b;
+        if(!skin(a,origin,bones.data(),unsigned(bones.size()),v+k.bone,v+k.weight,unsigned(k.links),b)) return;
+        vertices.push_back(b);
+    }
+    pic->part(unsigned(k.part),vertices);
+}
+} // namespace launcher_parts
+
+struct GrappleDraw {
+    launcher_fit::Binding launcher;
+    grapple_chain::Pose submitted;
+    grapple_chain::Run run;
+    uint32_t binding;
+};
+
+static bool grapple_draw(const Program& p, const NvnState& s, const DrawArgs& d, VkPrimitiveTopology topo, GrappleDraw& g) {
+    if (d.mesh || !d.indexed || d.indirect || d.instances != 1 || topo != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST ||
+        s.nvattr < 7 || p.stages.empty() || p.stages[0].nvn_stage != 0 || writes_memory(p)) return false;
+    const auto attr = [&](int i) {
+        nvn_va_st a{};
+        std::memcpy(&a, &s.vattr[i], sizeof a);
+        return a;
+    };
+    const auto pos = attr(0), joint = attr(6), weight = attr(4);
+    if (pos.stream || joint.stream || weight.stream || pos.fmt != NVN_FORMAT_RGBA16F ||
+        joint.fmt != NVN_FORMAT_RGBA8UI || weight.fmt != NVN_FORMAT_RGBA8) return false;
+
+    // build_descriptors numbers the vertex constants first. In that stage
+    // the game's uniforms follow the three driver banks. Check the program:
+    // an unused slot can still contain a previous draw's palette.
+    uint32_t binding = 0;
+    for (const auto& decl : p.stages[0].info.constant_buffer_descriptors) {
+        if ((decl.index == 6 || decl.index == 7) && decl.count == 1) {
+            const auto& u = s.ubo[0][decl.index - 3];
+            if (u.addr && u.size == sizeof(g.submitted) && ub_read(u.addr, g.submitted.data(), sizeof(g.submitted))) {
+                g.run = grapple_chain::plan(g.submitted);
+                if (g.run.copies || g.launcher.near_span(g.submitted)) {
+                    g.binding = binding;
+                    return true;
+                }
+            }
+        }
+        ++binding;
+    }
+    return false;
+}
+
+// Only the palette changes. Keep the shader, original vertices, indices,
+// material and lighting. Use the full descriptor path for both push and pool
+// layouts, including drivers where partial uniform updates are unreliable.
+static bool grapple_sections(VkCommandBuffer cmd, const Program& p, const GrappleDraw& g, VkPrimitiveTopology topo,
+                             const drawid_direct::Record& r) {
+    auto& wr = dw();
+    if (wr.prog != &p || g.binding >= wr.writes.size()) return false;
+    auto& w = wr.writes[g.binding];
+    if (w.descriptorType != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || w.descriptorCount != 1 || w.dstBinding != g.binding)
+        return false;
+    const uint64_t align = std::max<uint64_t>(dev.props.limits.minUniformBufferOffsetAlignment, 16);
+    const uint64_t stride = (sizeof(g.submitted) + align - 1) & ~(align - 1);
+    launcher_fit::Anchor a{};
+    const auto& fit = g.launcher;
+    // A pass may omit the launcher altogether. Prefer its own complete
+    // geometry, otherwise use only a solved copy of this exact native pose.
+    const bool incomplete = fit.target && !fit.target->complete();
+    const bool shared = incomplete && fit.identity.get(g.submitted, fit.origin, a);
+    const bool waiting = incomplete && !shared;
+    if (fit.target && !incomplete)
+        launcher_fit::fit(g.submitted, g.run, fit.origin, fit.target->body, fit.links, a);
+    const unsigned copies = waiting ? launcher_fit::reserve(g.run) : a.copies ? a.copies : g.run.copies;
+    if (!copies) return false;
+    const uint64_t first = stream_alloc(stride * copies, align);
+    if (first == UINT64_MAX) return false;
+    // A draw itself can allocate from the stream and move on to another buffer.
+    const auto stream = cur->stream;
+    auto* const base = cur->mapped + first;
+    for (unsigned i = 0; i < copies; ++i) {
+        grapple_chain::Pose part;
+        launcher_fit::make(g.submitted, g.run, a, i, part);
+        std::memcpy(base + i*stride, part.data(), sizeof(part));
+        const VkDescriptorBufferInfo local{stream, first + i*stride, sizeof(part)};
+        const auto* saved = w.pBufferInfo;
+        w.pBufferInfo = &local;
+        pushed()[0].cmd = VK_NULL_HANDLE;
+        const bool ok = bind_descriptors(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+        w.pBufferInfo = saved;
+        if (!ok) return i != 0;
+        bound().desc.valid = false;   // (the next draw binds its original set)
+        if (!drawid_indirect(cmd, p, topo, r)) vkCmdDrawIndexed(cmd, r.w[0], r.w[1], r.w[2], (int32_t)r.w[3], r.w[4]);
+    }
+    if (waiting) fit.queue(g.submitted, g.run, base, stride, copies);
+    else if (!shared && a.copies) fit.identity.put(g.submitted, fit.origin, a);
+    return true;
+}
 void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
 #ifdef TRACY_ENABLE
     HT_SCOPE_DRAW("draw");
@@ -19593,8 +19827,15 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     const bool reduction = material_hooks && !material_hooks->materials.empty() && !glass_inputs &&
                            !rt_capture_only && !d.mesh && !p.compute && glass_reductions.reduction(at, p);
     const bool ahu = ahk && ahk->p == &p && (ahk->desc_ok || ahk->vb_ok) && !reduction && ah::usable(*ahk, s, at);
-    const bool ahd = ahu && ahk->desc_ok && !prev_depth_fb;   // (its descriptors are the helper's)
-    if (ahd) cb.desc.valid = false;
+    // (longshot) Repeating an extended chain needs this draw's own descriptor
+    // writes. The normal case still takes the prepared or cached descriptors.
+    GrappleDraw chain;
+    if (grapple_parts && !glass_inputs && topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
+        launcher_parts::bind(s, p, d, at, chain.launcher);
+    const bool repeat_chain = grapple_parts && (s.ubo[0][3].size == sizeof(chain.submitted) || s.ubo[0][4].size == sizeof(chain.submitted)) &&
+                              !glass_inputs && grapple_draw(p, s, d, topo, chain);
+    const bool ahd = ahu && ahk->desc_ok && !prev_depth_fb && !repeat_chain;   // (its descriptors are the helper's)
+    if (ahd || repeat_chain) cb.desc.valid = false;
     const bool same_desc = !glass_inputs && !ahd && !ahc && !no_reuse && !early_rebind && !reduction && !prev_depth_fb && !may_depth_fb &&
                            cb.desc.valid && cb.desc.prog == &p &&
                            (cb.desc.bind == s.bind_gen || (desc_delta_on() && desc_stages_match(cb.desc, s, p, false))) &&
@@ -20532,7 +20773,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         occ.issue();
         const drawid_direct::Record ri = drawid_direct::indexed((uint32_t)d.count, (uint32_t)std::max(1, d.instances), first_index,
                                                                 d.base_vertex, (uint32_t)d.base_instance);   // (DrawIdDirect: the one record on MoltenVK)
-        if (!drawid_indirect(cmd, p, topo, ri)) vkCmdDrawIndexed(cmd, ri.w[0], ri.w[1], ri.w[2], (int32_t)ri.w[3], ri.w[4]);
+        if ((!repeat_chain || !grapple_sections(cmd, p, chain, topo, ri)) && !drawid_indirect(cmd, p, topo, ri))
+            vkCmdDrawIndexed(cmd, ri.w[0], ri.w[1], ri.w[2], (int32_t)ri.w[3], ri.w[4]);
         // (longshot, #1449) the motion capture of a listed program's draw (motion_capture_after)
         motion_capture_after(cmd, p, looked.variant, s, at, topo, d, first_index, !!stats_query.cmd, occ);
         if (rt::on() && rt::scene_xfb_wanted(p)) {

@@ -916,6 +916,7 @@ static const LsVkHost vk_host = {
     .nvn_program_bound = nvn_program_bound,   /* (version 103, longshot: a released program's code kept while a recording binds it) */
     .nvn_gpu_snapshot = nvn_gpu_snapshot,   /* (version 103, longshot: and read by a copy that holds the mapping, commits nothing) */
     .focal_state = host_focal_state,
+    .longshot_chain = game_longshot_chain,
 #if defined(__APPLE__)
     /* (macOS: the Vulkan library and extensions SDL loaded, the import pins, and the Metal cache's check; vk_api.h) */
     .vulkan_library = hos_darwin_vulkan_library,

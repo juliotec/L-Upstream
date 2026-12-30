@@ -1290,6 +1290,8 @@
         return self();
       },
       allowGrappleBounces() { call("allowGrappleBounces"); return self(); },
+      allowGrappleReach() { call("allowGrappleReach"); return self(); },
+      grappleReach(tool) { return call("grappleReach", { tool }); },
       grappleContact(tool, { result = "bounce", link = true } = {}) {
         return call("grappleContact", { tool, result, link });
       },

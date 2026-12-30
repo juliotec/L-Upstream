@@ -112,7 +112,11 @@ struct TurfActorSnapshot {
     bool valid = false;
     bool actor_turf = false;
 };
+// These game-side values travel with each submission, including a resumed one.
+// The draw thread must never consult the live pose of a later frame.
+inline thread_local const uint64_t* grapple_parts = nullptr;
 struct FocalSnapshot {
+    const uint64_t* chain = nullptr;
     LsVkFocalState state{};
     uint64_t cut_gen = 0;
     bool valid = false;

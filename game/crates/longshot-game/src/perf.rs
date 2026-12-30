@@ -44,6 +44,20 @@ pub unsafe extern "C" fn hos_perf_info(
     crate::host::version_text()
 }
 
+/// Active Longshot only. Immutable, process-lifetime rows as described by
+/// LsVkHost.longshot_chain. Snapshot at submission. Null for stock poses,
+/// an empty catalog for an extension without a launcher fit. Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_longshot_chain() -> *const u64 {
+    static LINKS_ONLY: [u64; 12] = [0; 12];
+    match game_core::pose::grapple_chain() {
+        0 => return core::ptr::null(),
+        1 => return LINKS_ONLY.as_ptr(),
+        _ => {}
+    }
+    game_core::grapple::reach::launcher_parts().map_or(LINKS_ONLY.as_ptr(), <[u64]>::as_ptr)
+}
+
 /// Link's world position, for the renderer's simulated turf (#2772: `game.h`'s `game_turf_actor_position`,
 /// `LsVkHost.turf_actor_position`): 1 with x, y, z of his last update in `position` (kept while he is not updated: a
 /// paused game, a load in play), 0 before play, and from the title or the file select until his first update after it.

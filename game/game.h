@@ -1451,6 +1451,11 @@ int game_pad_route_rumble(int route);
 // each may be null.
 const char *hos_perf_info(char *map, int cap, int64_t *movie, float *pose, int *has_pose);
 
+// Active Longshot only. Immutable, process-lifetime rows as described by
+// LsVkHost.longshot_chain. Snapshot at submission. Null for stock poses,
+// an empty catalog for an extension without a launcher fit. Any thread.
+const uint64_t *game_longshot_chain(void);
+
 // Link's world position, for the renderer's simulated turf (#2772: `game.h`'s `game_turf_actor_position`,
 // `LsVkHost.turf_actor_position`): 1 with x, y, z of his last update in `position` (kept while he is not updated: a
 // paused game, a load in play), 0 before play, and from the title or the file select until his first update after it.

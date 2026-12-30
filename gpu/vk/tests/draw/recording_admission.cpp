@@ -115,6 +115,7 @@ namespace policy_rule { inline uint32_t descriptor_pool_div(uint64_t h) { return
 #include "cut/dsv_stream.inc"
 thread_local VkCommandBuffer rec_cmd{};
 thread_local uint64_t rec_value = 0, targets_serial = 0;
+thread_local uint64_t launcher_recording = 0;
 VkBuffer zero_buffer = reinterpret_cast<VkBuffer>(uintptr_t(99));
 VmaAllocation zero_alloc{};
 struct Pass {};

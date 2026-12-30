@@ -2776,7 +2776,7 @@ import rules from "longshot/rules";
 
 Data rules: values the game applies on its own threads, with no script running then. A rule is set ahead of time and stays until it is removed or the mod stops. How rules of several mods combine: docs/modding/rules.md. Since 0.1.
 
-Exports: `remove`, `damageTaken`, `damageDealt`, `rewards`, `skips`, `actorLife`, `prices`, `heals`, `falls`, `rupees`, `bottles`, `grappleBounces`, and `default`.
+Exports: `remove`, `damageTaken`, `damageDealt`, `rewards`, `skips`, `actorLife`, `prices`, `heals`, `falls`, `rupees`, `bottles`, `grappleBounces`, `grappleReach`, and `default`.
 
 ### remove()
 
@@ -3004,6 +3004,46 @@ From the next frame, let the selected tools pass the surface check on a bounce. 
 | Feature | `rules.grappleBounces.add` |
 | `rule` | [GrappleBouncesRule](#grapplebouncesrule-record): Which tools to enable. |
 | Returns | [Rule](#rule-handle): Call remove() to withdraw this rule early. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### grappleReach
+
+A namespace: `grappleReach` and its members. Extend how far Link can aim and fire the Hookshot or Longshot. The surface rules stay independent. Since 0.1. Feature `rules.grappleReach`.
+
+### grappleReach.add()
+
+```
+grappleReach.add(rule: GrappleReachRule) -> Rule
+```
+
+From the next frame, apply the highest active percentage for each tool to its original range. A shot in flight keeps the destination it launched with. Each mod can hold two reach rules and all mods together can hold 256. Removing a rule or stopping a mod withdraws its contribution at the next rules step. Losing state.write clears that mod's reach rules before permission callbacks run. A new grant needs a new rule.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.grappleReach.add` |
+| `rule` | [GrappleReachRule](#grapplereachrule-record): The range for one or both tools. |
+| Returns | [Rule](#rule-handle): Call remove() to withdraw this rule early. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### grappleReach.addExtreme()
+
+```
+grappleReach.addExtreme(rule: GrappleExtremeReachRule) -> Rule
+```
+
+From the next rules step, aim up to 200 m with the selected tools. This takes priority over percentages. Loaded collision and a finite flight time still limit travel. A launched shot keeps its flight budget. Extra pull time requires Extreme at launch and at contact. Uses the same owner, quota and withdrawal rules as add. Removing the last Extreme rule restores the remaining percentages.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.grappleReach.addExtreme` |
+| `rule` | [GrappleExtremeReachRule](#grappleextremereachrule-record): Select at least one tool. |
+| Returns | [Rule](#rule-handle): Remove this extended reach request. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ## longshot/actors
@@ -11145,6 +11185,24 @@ An options record: every field may be left out. A bottle rule: data the game app
 | `where` | [BottleWhere](#bottlewhere-record) | The fill. |  |
 | `give` | [BottleGive](#bottlegive-record) | What instead. |  |
 
+### GrappleReachRule (record)
+
+An options record: every field may be left out. Give at least one tool a whole percentage of its native range, 100 through 300. An omitted tool keeps its other rules. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `hookshot` | `int` | Hookshot range, as a percentage of its own native range. |  |
+| `longshot` | `int` | Longshot range, as a percentage of its own native range. |  |
+
+### GrappleExtremeReachRule (record)
+
+An options record: every field may be left out. Select at least one tool for Extreme reach. Omitted tools keep their other rules. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `hookshot` | `bool` | Extend Hookshot aim and flight. |  |
+| `longshot` | `bool` | Extend Longshot aim and flight. |  |
+
 ### GrappleBouncesRule (record)
 
 An options record: every field may be left out. Select at least one of Link's tools. An omitted or false field leaves that tool to the game and other mods. Since 0.1.
@@ -12009,6 +12067,9 @@ A field's feature is the path of the function returning its record (or a list of
 | `rules.falls.add` | function |
 | `rules.grappleBounces` | namespace |
 | `rules.grappleBounces.add` | function |
+| `rules.grappleReach` | namespace |
+| `rules.grappleReach.add` | function |
+| `rules.grappleReach.addExtreme` | function |
 | `rules.heals` | namespace |
 | `rules.heals.add` | function |
 | `rules.prices` | namespace |

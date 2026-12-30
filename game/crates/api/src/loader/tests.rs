@@ -172,9 +172,9 @@ fn a_script_held_by_the_sandbox_says_the_sandboxs_reason() {
 
 #[test]
 fn grapple_withdrawal_precedes_the_loaders_permission_callbacks_even_on_regrant() {
-    use crate::bindings::{GrappleBouncesRule, RulesGrappleBouncesApi};
+    use crate::bindings::{GrappleBouncesRule, GrappleReachRule, RulesGrappleBouncesApi, RulesGrappleReachApi};
     use crate::call::{CallCx, TestHost};
-    use game_core::grapple::{Tool, test_bounce};
+    use game_core::grapple::{Tool, reach::test_percent, test_bounce};
 
     let disk = Arc::new(MemDisk::new());
     profile(&disk, &[("a/both", true), ("a/hook", true)]);
@@ -187,7 +187,7 @@ fn grapple_withdrawal_precedes_the_loaders_permission_callbacks_even_on_regrant(
     }
     let main = MainThread::for_tests();
     let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
-    services.set_previews_on(vec!["rules.grappleBounces.add".into()]);
+    services.set_previews_on(vec!["rules.grappleBounces.add".into(), "rules.grappleReach.add".into()]);
     let mut loader = Loader::new(config(&disk, &[]));
     loader.start(&main, &mut services);
     let mut scripts = Scripts::default();
@@ -198,7 +198,11 @@ fn grapple_withdrawal_precedes_the_loaders_permission_callbacks_even_on_regrant(
         let rule = GrappleBouncesRule { hookshot: Some(true), longshot: Some(longshot) };
         let mut host = TestHost::default();
         let id = ModId::new(id);
-        RulesGrappleBouncesApi::add(services, &mut CallCx::on_main(&main, &id, &mut host), &rule).unwrap();
+        let mut cx = CallCx::on_main(&main, &id, &mut host);
+        RulesGrappleBouncesApi::add(services, &mut cx, &rule).unwrap();
+        let reach =
+            GrappleReachRule { hookshot: Some(if longshot { 300 } else { 147 }), longshot: longshot.then_some(211) };
+        RulesGrappleReachApi::add(services, &mut cx, &reach).unwrap();
     };
     loader.tab().edit(switch("a/hook", true));
     loader.frame(&main, &mut services, &mut scripts);
@@ -209,7 +213,11 @@ fn grapple_withdrawal_precedes_the_loaders_permission_callbacks_even_on_regrant(
         add(&services, "a/both", true);
         services.rules_step(&main);
         assert!(test_bounce(Tool::Longshot));
+        assert_eq!(test_percent(Tool::Hookshot), 300);
+        assert_eq!(test_percent(Tool::Longshot), 211);
         scripts.on_permission = Some(|| {
+            assert_eq!(test_percent(Tool::Hookshot), 147);
+            assert_eq!(test_percent(Tool::Longshot), 100);
             assert!(test_bounce(Tool::Hookshot), "the second owner keeps Hookshot");
             assert!(!test_bounce(Tool::Longshot), "withdraw before the loader delivers the change");
         });
@@ -229,6 +237,8 @@ fn grapple_withdrawal_precedes_the_loaders_permission_callbacks_even_on_regrant(
         assert_eq!(services.perms.borrow().has("a/both", "state.write"), regrant);
         assert!(test_bounce(Tool::Hookshot));
         assert!(!test_bounce(Tool::Longshot), "the handle cannot come back with its permission");
+        assert_eq!(test_percent(Tool::Hookshot), 147);
+        assert_eq!(test_percent(Tool::Longshot), 100);
     }
 }
 

@@ -1145,6 +1145,10 @@ declare module "longshot/testing" {
     allowTextShown(): this;
     /** Enable rules.grappleBounces in this fake game before starting a mod. */
     allowGrappleBounces(): this;
+    /** Enable rules.grappleReach in this fake game before starting a mod. */
+    allowGrappleReach(): this;
+    /** The tool's effective range percentage after the last rules step, 100 by default. */
+    grappleReach(tool: "hookshot" | "longshot"): number;
     /** Whether the simulated shot latches. The default is a real bounce by Link. */
     grappleContact(tool: "hookshot" | "longshot", contact?: {
       result?: "bounce" | "latch" | "miss" | "outOfRange" | "cancel" | "blocked" | "interaction";

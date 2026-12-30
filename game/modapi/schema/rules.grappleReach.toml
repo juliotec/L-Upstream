@@ -1,0 +1,30 @@
+[namespace]
+name = "rules.grappleReach"
+since = "0.1"
+doc = "Extend how far Link can aim and fire the Hookshot or Longshot. The surface rules stay independent."
+
+[[function]]
+name = "add"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """From the next frame, apply the highest active percentage for each tool to its original range. \
+A shot in flight keeps the destination it launched with. Each mod can hold two reach rules and all mods together \
+can hold 256. Removing a rule or stopping a mod withdraws its contribution at the next rules step. Losing state.write \
+clears that mod's reach rules before permission callbacks run. A new grant needs a new rule."""
+params = [{ name = "rule", type = "GrappleReachRule", doc = "The range for one or both tools." }]
+returns = { type = "Rule", doc = "Call remove() to withdraw this rule early." }
+throws = ["ArgumentError", "LimitError"]
+
+[[function]]
+name = "addExtreme"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """From the next rules step, aim up to 200 m with the selected tools. This takes priority over percentages. \
+Loaded collision and a finite flight time still limit travel. A launched shot keeps its flight budget. Extra pull time \
+requires Extreme at launch and at contact. Uses the same owner, quota and withdrawal rules as add. Removing the last \
+Extreme rule restores the remaining percentages."""
+params = [{ name = "rule", type = "GrappleExtremeReachRule", doc = "Select at least one tool." }]
+returns = { type = "Rule", doc = "Remove this extended reach request." }
+throws = ["ArgumentError", "LimitError"]

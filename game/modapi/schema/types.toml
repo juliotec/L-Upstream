@@ -3037,6 +3037,26 @@ fields = [
 ]
 
 [[record]]
+name = "GrappleReachRule"
+since = "0.1"
+options = true
+doc = "Give at least one tool a whole percentage of its native range, 100 through 300. An omitted tool keeps its other rules."
+fields = [
+  { name = "hookshot", type = "int", doc = "Hookshot range, as a percentage of its own native range." },
+  { name = "longshot", type = "int", doc = "Longshot range, as a percentage of its own native range." },
+]
+
+[[record]]
+name = "GrappleExtremeReachRule"
+since = "0.1"
+options = true
+doc = "Select at least one tool for Extreme reach. Omitted tools keep their other rules."
+fields = [
+  { name = "hookshot", type = "bool", doc = "Extend Hookshot aim and flight." },
+  { name = "longshot", type = "bool", doc = "Extend Longshot aim and flight." },
+]
+
+[[record]]
 name = "GrappleBouncesRule"
 since = "0.1"
 options = true

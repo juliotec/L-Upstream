@@ -4161,6 +4161,45 @@ signature_offset = 0x468
 signature = "aa0003e0/ffc003ff 94000000/fc000000 7940d328"
 builds.e0f3ccfa = { fn = "f_83063a80", offset = 0x470 }
 
+# Scale the native distance once, before the held sight query and destination calculation.
+[[site]]
+name = "rules.grappleReach"
+engine = "hos_site_rules_grapple_reach"
+doc = "The current player's linear grapple range before the game forms the shot vector."
+at = "after"
+shape = "event"
+thread = "worker"
+args = ["x23:ptr:player", "s9:f32:distance"]
+signature_offset = 0x164
+signature = "f85903a8 1e204009 2f00e400"
+builds.e0f3ccfa = { fn = "f_8300c340", offset = 0x168 }
+
+# A distant aim point needs enough outbound time to reach it at the usual speed.
+[[site]]
+name = "rules.grappleLaunch"
+engine = "hos_site_rules_grapple_launch"
+doc = "The grapple head's initial outbound time limit at launch."
+at = "before"
+shape = "event"
+thread = "worker"
+args = ["w8:u32:timerBits", "x26:ptr:projectile"]
+signature_offset = 0x490
+signature = "52a85688 b900d668 f9413b48"
+builds.e0f3ccfa = { fn = "f_8305faa0", offset = 0x494 }
+
+# The head's attachment state, separately from its outward flight.
+[[site]]
+name = "rules.grappleHold"
+engine = "hos_site_rules_grapple_hold"
+doc = "The initial attachment lifetime for the grappling head, before the state stores it."
+at = "before"
+shape = "event"
+thread = "worker"
+args = ["w8:u32:timerBits", "x19:ptr:state"]
+signature_offset = 0x88
+signature = "52a86688 b9006268 94000000/fc000000"
+builds.e0f3ccfa = { fn = "f_83070450", offset = 0x8c }
+
 # The mods' scale rules (docs/dev/reference/actors.md, "Heals and falls"; docs/dev/reference/items.md, "Rupee gains").
 [[site]]
 name = "rules.heal"

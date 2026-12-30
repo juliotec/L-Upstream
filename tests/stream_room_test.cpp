@@ -425,6 +425,9 @@ bool draw_model(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d, Program& pl
         @QUADS@
         return true;
     }
+    constexpr bool repeat_chain = false;   // (ordinary indexed draw, no skinned model)
+    constexpr int chain = 0;
+    const auto grapple_sections = [](auto&&...) { return false; };
     @BINDS@
     st_draws++, ps.draws++;
     return true;

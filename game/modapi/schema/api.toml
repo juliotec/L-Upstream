@@ -18,7 +18,7 @@ namespaces = ["longshot", "log", "game", "game.flags", "game.pauseMenu", "game.t
               "storage.save", "storage.save.flags", "storage.saves", "items", "settings", "permissions", "dev", "i18n", "time", "input", "input.pad",
               "input.pointer", "camera", "rules", "rules.damageTaken", "rules.damageDealt", "rules.rewards", "rules.skips",
               "rules.actorLife", "rules.prices", "rules.heals", "rules.falls", "rules.rupees", "rules.bottles",
-              "rules.grappleBounces", "actors",
+              "rules.grappleBounces", "rules.grappleReach", "actors",
               "world", "nav", "gfx", "gfx.world", "gfx.programs", "gfx.particles", "memory", "romfs", "hooks", "content", "content.read", "audio",
               "files", "settingsHost", "modsHost", "stats", "progress", "benchmark", "map", "map.cursor",
               "navi",

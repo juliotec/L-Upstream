@@ -4,7 +4,7 @@
 //!
 //! Kinds: the damage taken and dealt and the actors' life (one table), what placements and events give
 //! (`rules.rewards`, under the shared claim `items.rewards`), skipped events, what shops ask (`rules.prices`, under the
-//! shared claim `items.prices`), the heal, fall and rupee scales, bottle contents and grapple bounces. A table is the
+//! shared claim `items.prices`), the heal, fall and rupee scales, bottle contents, grapple bounces and reach. A table is the
 //! running mods' rules in load order, then the order each mod added them. While no rule of a kind was ever set nothing
 //! of it is published (its sites cost one load); when its last rule goes its table is taken back.
 //!
@@ -52,7 +52,7 @@ pub const SCALES_MAX: usize = 256;
 pub const SCALES_PER_MOD: usize = 256;
 /// Bottle rules of one mod.
 pub const BOTTLES_PER_MOD: usize = 256;
-/// Grapple rules across all mods. Each mod can hold a separate handle per tool.
+/// Limit per grapple rule kind across all mods. Each mod can hold a separate handle per tool.
 const GRAPPLES_MAX: usize = 256;
 
 const REWARD_CLAIM: &str = "items.rewards";
@@ -68,6 +68,7 @@ enum Kind {
     Scale(ScaleKind),
     Bottle,
     Grapple,
+    Reach,
 }
 
 #[derive(Debug, Clone)]
@@ -80,6 +81,7 @@ enum Rule {
     Scale(ScaleKind, game_core::rules::ScaleRule),
     Bottle(Bottle),
     Grapple(game_core::grapple::Tools),
+    Reach(game_core::grapple::reach::Reach),
 }
 
 impl Rule {
@@ -92,6 +94,7 @@ impl Rule {
             Rule::Scale(k, _) => Kind::Scale(*k),
             Rule::Bottle(_) => Kind::Bottle,
             Rule::Grapple(_) => Kind::Grapple,
+            Rule::Reach(_) => Kind::Reach,
         }
     }
 
@@ -440,6 +443,7 @@ impl Services {
     /// A fresh simulated world clears its selection. Republish the running companions on the next rules step.
     pub fn grapple_world_reset(&mut self) {
         self.rules.get_mut().mark(Kind::Grapple);
+        self.rules.get_mut().mark(Kind::Reach);
     }
 
     /// Reclaim a runner's handles if its parent stopped or restarted without a switch event.
@@ -464,6 +468,7 @@ impl Services {
         if removed {
             // Clear only the tools whose last owner withdrew. New rules still wait for rules_step.
             game_core::grapple::retain(main, Self::grapple_tools(&self.rules_of(Kind::Grapple)));
+            game_core::grapple::reach::retain(main, Self::grapple_reach(&self.rules_of(Kind::Reach)));
         }
     }
 
@@ -473,7 +478,7 @@ impl Services {
             .borrow()
             .rules
             .iter()
-            .filter(|(_, id, entry)| id.as_str() == owner && entry.rule.kind() == Kind::Grapple)
+            .filter(|(_, id, entry)| id.as_str() == owner && matches!(entry.rule.kind(), Kind::Grapple | Kind::Reach))
             .map(|(h, _, _)| h)
             .collect();
         let mut removed = false;
@@ -481,6 +486,16 @@ impl Services {
             removed |= self.live_end(self.rule_drop(main, &ModId::new(owner), handle));
         }
         removed
+    }
+
+    fn grapple_reach(rules: &[Rule]) -> game_core::grapple::reach::Reach {
+        let mut reach = game_core::grapple::reach::Reach::default();
+        for rule in rules {
+            if let Rule::Reach(request) = rule {
+                reach.include(*request);
+            }
+        }
+        reach
     }
 
     fn grapple_tools(rules: &[Rule]) -> game_core::grapple::Tools {
@@ -598,6 +613,10 @@ impl Services {
                     let t: Vec<Bottle> =
                         rules.iter().filter_map(|x| if let Rule::Bottle(b) = x { Some(*b) } else { None }).collect();
                     game_core::rewards::bottles_set(&t).is_ok()
+                }
+                Kind::Reach => {
+                    game_core::grapple::reach::publish(main, Self::grapple_reach(&rules));
+                    true
                 }
                 Kind::Grapple => {
                     game_core::grapple::publish(main, Self::grapple_tools(&rules));
@@ -993,6 +1012,16 @@ impl RulesRupeesApi for Services {
 }
 
 impl Services {
+    pub(super) fn add_reach_rule(&self, cx: &CallCx<'_>, reach: game_core::grapple::reach::Reach) -> ApiResult<Handle> {
+        self.rule_add(
+            cx,
+            Rule::Reach(reach),
+            Some((2, "a mod may have two reach rules at once (remove one first)")),
+            (GRAPPLES_MAX, "no room for another reach rule now"),
+            None,
+        )
+    }
+
     pub(super) fn add_grapple_rule(&self, cx: &CallCx<'_>, tools: game_core::grapple::Tools) -> ApiResult<Handle> {
         self.rule_add(
             cx,

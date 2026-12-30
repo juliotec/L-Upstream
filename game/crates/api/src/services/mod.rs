@@ -62,6 +62,7 @@ pub mod gfx;
 pub mod gfx_output;
 pub mod gfx_programs;
 mod grapple_bounces;
+mod grapple_reach;
 pub mod hooks;
 pub mod host;
 pub mod i18n;

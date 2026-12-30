@@ -1,11 +1,14 @@
 //! Link's grapple bounce rule. The game has already chosen the hit and tested its
 //! surface. The next instruction combines that result with a separate game condition.
 
+pub mod reach;
+
 use core::sync::atomic::{AtomicU8, Ordering};
 
 use game_sites::{MainThread, SiteCx, SiteId, chain};
 use guest::GuestCtx;
 
+use crate::actors::ActorRef;
 use crate::layout::{actors as actor, grapple as hit, player};
 use crate::triggers::code;
 
@@ -86,6 +89,7 @@ pub fn retain(_main: &MainThread, tools: Tools) {
 /// A new fake world starts without any of the previous world's rules.
 #[cfg(feature = "fake")]
 pub fn fake_reset() {
+    reach::reset();
     with_selection(|active| active.store(0, Ordering::Release));
 }
 
@@ -133,11 +137,7 @@ fn equipped(link: u64) -> Option<Tool> {
 fn impact_tool(g: &GuestCtx<'_>, link: u64) -> Option<Tool> {
     let receiver = g.x(hit::RECEIVER);
     let projectile = g.x(hit::PROJECTILE);
-    if receiver == 0
-        || !receiver.is_multiple_of(8)
-        || projectile == link
-        || hit::RECEIVER_ACTOR.copy(receiver)? != projectile
-    {
+    if receiver == 0 || !receiver.is_multiple_of(8) || hit::RECEIVER_ACTOR.copy(receiver)? != projectile {
         return None;
     }
     let impact = g.x(hit::IMPACT);
@@ -149,6 +149,14 @@ fn impact_tool(g: &GuestCtx<'_>, link: u64) -> Option<Tool> {
     {
         return None;
     }
+    projectile_tool(projectile, link).map(|(tool, ..)| tool)
+}
+
+// Launch and impact each require a live head with a current link to this player.
+fn projectile_tool(projectile: u64, link: u64) -> Option<(Tool, ActorRef, ActorRef)> {
+    if projectile == link {
+        return None;
+    }
     let owner = projectile.checked_add(hit::OWNER)?;
     let head = live(projectile)?;
     let player = live(link)?;
@@ -156,7 +164,11 @@ fn impact_tool(g: &GuestCtx<'_>, link: u64) -> Option<Tool> {
         return None;
     }
     let tool = equipped(link)?;
-    (live(projectile)? == head && live(link)? == player).then_some(tool)
+    (live(projectile)? == head && live(link)? == player).then_some((
+        tool,
+        ActorRef { address: projectile, serial: head.serial },
+        ActorRef { address: link, serial: player.serial },
+    ))
 }
 
 fn apply(g: &mut GuestCtx<'_>, selected: Tools, trace: bool, read: impl FnOnce(&GuestCtx<'_>) -> Option<Tool>) {
@@ -254,16 +266,433 @@ mod tests {
         raw
     }
 
-    #[test]
-    fn grapple_dispatch_changes_only_the_selected_bounce_without_tracing() {
-        let mut raw = shot();
-        assert!(!crate::menus::trace());
+    fn see_player() {
         let movement = address(3);
         fake::write_u64(components(1) + player::COMPONENTS_MOVEMENT.offset(), movement);
         fake::write_u64(movement + player::MOVEMENT_ACTOR.offset(), LINK);
         fake::advance(1);
         crate::player::seen(LINK);
         assert_eq!(crate::player::now_actor_copied(), Some(LINK));
+    }
+
+    #[test]
+    fn grapple_reach_dispatch_changes_only_the_current_players_tool() {
+        let mut raw = shot();
+        see_player();
+        let main = MainThread::for_tests();
+        let mut run = |who, item, native| {
+            fake::write_u32(DATA + player::ZR_ITEM.offset(), item);
+            let mut g = GuestCtx::new(&mut raw);
+            g.set_x(hit::AIM_PLAYER, who);
+            g.set_vreg_f32(hit::REACH, native);
+            assert_eq!(crate::engine::run_site(reach::SITE, &mut raw), 0);
+            let g = GuestCtx::new(&mut raw);
+            assert_eq!(g.x(hit::AIM_PLAYER), who);
+            g.vreg_f32(hit::REACH)
+        };
+
+        assert_eq!(run(LINK, code::HOOKSHOT, 10.0), 10.0);
+        let both = reach::Reach::selected(Some(200), Some(300)).unwrap();
+        reach::publish(&main, both);
+        assert_eq!(run(LINK, code::HOOKSHOT, 10.0), 20.0);
+        assert_eq!(run(LINK, code::LONGSHOT, 20.0), 60.0);
+        assert_eq!(run(LINK, code::HOOKSHOT, 10.0), 20.0);
+        assert_eq!(run(TIP, code::HOOKSHOT, 10.0), 10.0);
+        assert_eq!(run(0, code::HOOKSHOT, 10.0), 10.0);
+        assert_eq!(run(LINK, 0, 10.0), 10.0);
+        assert!(run(LINK, code::HOOKSHOT, f32::NAN).is_nan());
+        assert_eq!(run(LINK, code::LONGSHOT, -1.0), -1.0);
+        reach::publish(&main, reach::Reach::extreme(true, true).unwrap());
+        assert_eq!(run(LINK, code::HOOKSHOT, 180.0), 180.0);
+        assert_eq!(run(TIP, code::LONGSHOT, 20.0), 20.0);
+        assert_eq!(run(LINK, 0, 20.0), 20.0);
+        assert_eq!(run(LINK, code::HOOKSHOT, 10.0), 200.0);
+        assert_eq!(run(LINK, code::LONGSHOT, 20.0), 200.0);
+        assert_eq!(run(LINK, code::LONGSHOT, 200.0), 200.0);
+        assert_eq!(run(TIP, code::HOOKSHOT, 10.0), 10.0);
+        reach::publish(&main, both);
+
+        reach::retain(&main, reach::Reach::selected(Some(125), None).unwrap());
+        assert_eq!(run(LINK, code::HOOKSHOT, 10.0), 12.5);
+        assert_eq!(run(LINK, code::LONGSHOT, 20.0), 20.0);
+        fake::write_u64(HANDLE + actor::HANDLE_ACTOR.offset(), TIP);
+        assert_eq!(run(LINK, code::HOOKSHOT, 10.0), 10.0);
+        fake::write_u64(HANDLE + actor::HANDLE_ACTOR.offset(), LINK);
+        reach::publish(&main, reach::Reach::default());
+        assert_eq!(run(LINK, code::HOOKSHOT, 10.0), 10.0);
+    }
+
+    #[test]
+    fn grapple_longer_flight_uses_the_selected_budget_once_and_only_for_its_own_shot() {
+        use crate::actors::testing::put_pos;
+
+        let mut raw = shot();
+        see_player();
+        let main = MainThread::for_tests();
+        let baseline = reach::Reach::selected(Some(300), Some(300)).unwrap();
+        let trial = reach::Reach::extreme(false, true).unwrap();
+        let bits = |n: f32| u64::from(n.to_bits());
+        let launch = |raw: &mut guest::Ctx, rule, item, budget| {
+            reach::publish(&main, rule);
+            fake::write_u32(DATA + player::ZR_ITEM.offset(), item);
+            put_pos(1, [0.0; 3]);
+            put_pos(2, [0.0; 3]);
+            let mut g = GuestCtx::new(raw);
+            g.set_x(hit::LAUNCH_SOURCE, TIP);
+            g.set_x(hit::FLIGHT_TIMER, budget);
+            assert_eq!(crate::engine::run_site(reach::LAUNCH, raw), 0);
+            GuestCtx::new(raw).x(hit::FLIGHT_TIMER)
+        };
+        let attach = |raw: &mut guest::Ctx, distance| {
+            put_pos(2, [distance, 0.0, 0.0]);
+            fake::write_u64(components(4) + hit::HOLD_HEAD.offset(), TIP);
+            let mut g = GuestCtx::new(raw);
+            g.set_x(hit::HOLD_STATE, components(4));
+            g.set_x(hit::HOLD_TIMER, bits(180.0));
+            assert_eq!(crate::engine::run_site(reach::HOLD, raw), 0);
+            GuestCtx::new(raw).x(hit::HOLD_TIMER)
+        };
+        let native = bits(90.0);
+        // The Hookshot advances 0.25 m per update. A 500-update launch stopped
+        // short of the 200 m target even in open air. Exercise the registered handler.
+        let short = reach::Reach::extreme(true, false).unwrap();
+        let short_ticks = launch(&mut raw, short, code::HOOKSHOT, native);
+        let duration = f32::from_bits(u32::try_from(short_ticks).unwrap());
+        assert!(duration * 0.25 >= 200.0, "extreme Hookshot turned short");
+        assert_eq!(short_ticks, bits(1000.0));
+        assert_eq!(launch(&mut raw, short, code::HOOKSHOT, short_ticks), short_ticks);
+        assert_eq!(launch(&mut raw, short, code::LONGSHOT, native), native);
+        assert_eq!(launch(&mut raw, trial, code::HOOKSHOT, native), native);
+        assert_eq!(launch(&mut raw, trial, code::LONGSHOT, bits(270.0)), bits(270.0));
+        assert_eq!(launch(&mut raw, baseline, code::LONGSHOT, native), bits(270.0));
+        // Turning the new mode on in flight cannot upgrade the earlier launch.
+        reach::publish(&main, trial);
+        assert_eq!(attach(&mut raw, 175.0), bits(180.0));
+        assert_eq!(launch(&mut raw, baseline, code::LONGSHOT, native), bits(270.0));
+        reach::publish(&main, trial);
+        assert_eq!(attach(&mut raw, 181.0), bits(180.0));
+        for (metres, held) in [
+            (60.0, 180.0),
+            (107.0, 321.0),
+            (141.0, 423.0),
+            (180.0, 540.0),
+            (180.0_f32.next_up(), 543.0),
+            (180.92, 543.0),
+            (181.0, 543.0),
+            (199.0, 597.0),
+            (200.0, 600.0),
+            (200.0_f32.next_up(), 600.0),
+            (201.0, 600.0),
+            (f32::NAN, 180.0),
+            (f32::INFINITY, 180.0),
+        ] {
+            assert_eq!(launch(&mut raw, trial, code::LONGSHOT, native), bits(500.0));
+            assert_eq!(attach(&mut raw, metres), bits(held), "hold at {metres} m");
+            assert_eq!(attach(&mut raw, metres), bits(180.0));
+        }
+        let both = reach::Reach::extreme(true, true).unwrap();
+        assert_eq!(launch(&mut raw, both, code::HOOKSHOT, native), bits(1000.0));
+        assert_eq!(attach(&mut raw, 180.0), bits(540.0));
+        assert_eq!(launch(&mut raw, both, code::HOOKSHOT, native), bits(1000.0));
+        assert_eq!(attach(&mut raw, 181.0), bits(543.0));
+        assert_eq!(launch(&mut raw, both, code::HOOKSHOT, native), bits(1000.0));
+        assert_eq!(attach(&mut raw, 201.0), bits(600.0));
+        assert_eq!(launch(&mut raw, trial, code::LONGSHOT, native), bits(500.0));
+        reach::retain(&main, baseline);
+        assert_eq!(attach(&mut raw, 180.0), bits(180.0));
+        assert_eq!(launch(&mut raw, trial, code::LONGSHOT, native), bits(500.0));
+        reach::retain(&main, baseline);
+        assert_eq!(attach(&mut raw, 181.0), bits(180.0));
+        assert_eq!(launch(&mut raw, trial, code::LONGSHOT, native), bits(500.0));
+        reach::retain(&main, reach::Reach::default());
+        assert_eq!(attach(&mut raw, 180.0), bits(180.0));
+        assert_eq!(launch(&mut raw, trial, code::LONGSHOT, native), bits(500.0));
+        reach::retain(&main, reach::Reach::default());
+        assert_eq!(attach(&mut raw, 181.0), bits(180.0));
+        reach::publish(&main, reach::Reach::default());
+    }
+
+    #[test]
+    fn grapple_extended_pull_does_not_expire_before_reaching_a_distant_anchor() {
+        use crate::actors::testing::put_pos;
+
+        let mut raw = shot();
+        see_player();
+        let main = MainThread::for_tests();
+        let extended = reach::Reach::extreme(false, true).unwrap();
+        let regular = reach::Reach::selected(Some(300), Some(300)).unwrap();
+        let state = components(4);
+        let stock = u64::from(180.0_f32.to_bits());
+        let launch = |raw: &mut guest::Ctx, rule: reach::Reach, tool| {
+            reach::publish(&main, rule);
+            fake::write_u32(DATA + player::ZR_ITEM.offset(), tool);
+            put_pos(1, [0.0; 3]);
+            put_pos(2, [0.0; 3]);
+            let mut g = GuestCtx::new(raw);
+            g.set_x(hit::LAUNCH_SOURCE, TIP);
+            g.set_w(hit::FLIGHT_TIMER, 90.0_f32.to_bits());
+            assert_eq!(crate::engine::run_site(reach::LAUNCH, raw), 0);
+            let budget = GuestCtx::new(raw).x(hit::FLIGHT_TIMER);
+            let expected = if rule == extended { 500.0_f32 } else { 270.0_f32 };
+            assert_eq!(budget, u64::from(expected.to_bits()));
+        };
+        let attach = |raw: &mut guest::Ctx, who, distance, ticks| {
+            put_pos(2, [distance, 0.0, 0.0]);
+            fake::write_u64(state + hit::HOLD_HEAD.offset(), who);
+            let mut g = GuestCtx::new(raw);
+            g.set_x(hit::HOLD_STATE, state);
+            g.set_x(hit::HOLD_TIMER, ticks);
+            assert_eq!(crate::engine::run_site("rules.grappleHold", raw), 0);
+            let g = GuestCtx::new(raw);
+            assert_eq!(g.x(hit::HOLD_STATE), state);
+            g.x(hit::HOLD_TIMER)
+        };
+        launch(&mut raw, regular, code::LONGSHOT);
+        reach::publish(&main, extended);
+        assert_eq!(attach(&mut raw, TIP, 107.0, stock), stock);
+        for distance in [0.0, 7.5, 60.0, f32::NAN] {
+            launch(&mut raw, extended, code::LONGSHOT);
+            assert_eq!(attach(&mut raw, TIP, distance, stock), stock);
+        }
+        launch(&mut raw, extended, code::LONGSHOT);
+        assert_eq!(attach(&mut raw, LINK, 107.0, stock), stock);
+        assert_eq!(attach(&mut raw, TIP, 107.0, 0), 0);
+        fake::write_u32(TIP + hit::OWNER + actor::LINK_ID.offset(), 19);
+        assert_eq!(attach(&mut raw, TIP, 107.0, stock), stock);
+        fake::write_u32(TIP + hit::OWNER + actor::LINK_ID.offset(), 17);
+        launch(&mut raw, extended, code::LONGSHOT);
+        let long = attach(&mut raw, TIP, 107.0, stock);
+        // The observed pull advanced about 69 m in the original window.
+        // Leave enough time for a complete traversal, but never an endless attachment.
+        let budget = f32::from_bits(u32::try_from(long).unwrap());
+        assert!((280.0..=360.0).contains(&budget), "distant hold still expires early: {budget}");
+        assert_eq!(attach(&mut raw, TIP, 107.0, long), long);
+        assert_eq!(attach(&mut raw, TIP, 107.0, stock), stock);
+        reach::publish(&main, reach::Reach::default());
+    }
+
+    // An artificial straight chain: each joint continues the previous one along x.
+    // The branch at each joint represents the animated skin. Only the chain may grow.
+    #[test]
+    fn grapple_chain_reaches_the_extended_head_and_retracts() {
+        use crate::actors::testing::put_pos;
+        use crate::layout::pose as rig;
+        use crate::pose::{self, Local, Poser};
+
+        const PART: u64 = MISC + 0x4_0000;
+        const MODEL: u64 = PART + 0x100;
+        const SKELETON: u64 = PART + 0x200;
+        const RESOURCE: u64 = PART + 0x400;
+        const MATRICES: u64 = PART + 0x1000;
+        const RECORDS: u64 = PART + 0x4000;
+        const LOCALS: u64 = PART + 0x8000;
+        const FIRST: u16 = 8;
+        const LINKS: u16 = 60;
+        const COUNT: u16 = FIRST + LINKS * 2;
+        const STEP: f32 = 0.4;
+        let mut raw = shot();
+        see_player();
+        let main = MainThread::for_tests();
+        fake::set_build("test", rig::BUILD);
+        fake::write_u64(components(2) + rig::COMPONENTS_MODEL.offset(), PART);
+        fake::write_u64(PART + rig::MODEL_OBJECT.offset(), MODEL);
+        fake::write_u64(MODEL + rig::MODEL_WORLD.offset(), MATRICES);
+        fake::write_u64(SKELETON + rig::SKELETON_RESOURCE.offset(), RESOURCE);
+        fake::write_u64(SKELETON + rig::SKELETON_LOCAL.offset(), LOCALS);
+        fake::write_u64(SKELETON + rig::SKELETON_WORLD.offset(), MATRICES);
+        fake::write_u64(RESOURCE + rig::RESOURCE_BONES.offset(), RECORDS);
+        fake::write(RESOURCE + rig::RESOURCE_COUNT.offset(), &COUNT.to_le_bytes());
+        let local = |i: u16| LOCALS + u64::from(i) * rig::LOCAL_SIZE as u64;
+        for i in 0..COUNT {
+            let parent = match i {
+                0 => rig::NO_PARENT,
+                n if n <= FIRST => 0,
+                n if n < FIRST + LINKS => n - 1,
+                n => n - LINKS,
+            };
+            let record = RECORDS + u64::from(i) * rig::BONE_SIZE;
+            fake::write(record + rig::BONE_PARENT.offset(), &parent.to_le_bytes());
+            let mut b = [0; rig::LOCAL_SIZE];
+            b[..4].copy_from_slice(&(rig::FLAGS_IDENTITY | rig::FLAGS_SCALE_ONE).to_le_bytes());
+            if (FIRST..FIRST + LINKS).contains(&i) {
+                let mut l = Local::read(&b);
+                l.translation[0] = STEP;
+                l.write(&mut b, true, false);
+            }
+            fake::write(local(i), &b);
+        }
+        let bone = |i| {
+            let mut b = [0; rig::LOCAL_SIZE];
+            assert!(crate::mem::read_bytes(local(i), 0, &mut b));
+            Local::read(&b)
+        };
+        let mut poser = Poser::new();
+        let mut table = None;
+        let after_publication = std::cell::Cell::new(None);
+        let mut draw = |distance| {
+            put_pos(2, [distance, 0.0, 0.0]);
+            poser.frame(
+                &mut |t| {
+                    table = t;
+                    true
+                },
+                &mut |_| true,
+            );
+            if let Some(tip) = after_publication.take() {
+                put_pos(2, [tip, 0.0, 0.0]);
+            }
+            if let Some(t) = &table {
+                pose::site_pose(t, SKELETON);
+            }
+            // Reconstruct the end of the chain as the parent transforms place it.
+            let mut length = 0.0;
+            for i in FIRST..FIRST + LINKS {
+                let b = bone(i);
+                assert_eq!(b.scale, [1.0; 3], "joint resized");
+                length += b.translation[0].abs();
+                let skin = bone(i + LINKS);
+                assert_eq!(skin.scale, [1.0; 3], "link resized");
+                if i != FIRST + LINKS / 2 {
+                    assert_eq!(b.translation, [STEP, 0.0, 0.0], "pitch changed away from the join");
+                }
+            }
+            assert_eq!(bone(0).scale, [1.0; 3], "changed the head");
+            length
+        };
+        put_pos(1, [0.0; 3]);
+        let mut launch = |percent, item| {
+            let rule = reach::Reach::selected(
+                (item == code::HOOKSHOT).then_some(percent),
+                (item == code::LONGSHOT).then_some(percent),
+            );
+            reach::publish(&main, rule.unwrap());
+            fake::write_u32(DATA + player::ZR_ITEM.offset(), item);
+            let mut g = guest::GuestCtx::new(&mut raw);
+            g.set_x(hit::LAUNCH_SOURCE, TIP);
+            g.set_w(hit::FLIGHT_TIMER, f32::from(hit::OUTBOUND_TICKS).to_bits());
+            assert_eq!(crate::engine::run_site(reach::LAUNCH, &mut raw), 0);
+        };
+        let stock = STEP * f32::from(LINKS);
+        launch(100, code::LONGSHOT);
+        assert!((draw(60.0) - stock).abs() < 0.001);
+        launch(300, code::LONGSHOT);
+        assert!((draw(10.0) - stock).abs() < 0.001);
+        reach::publish(&main, reach::Reach::default());
+        for distance in [30.0, 60.0, 60.0, 30.0] {
+            let span = draw(distance);
+            assert!(span >= distance - 0.001, "chain stops at {span} before the head at {distance}");
+            assert!(span <= distance + 2.0, "chain kept growing after reaching the head");
+        }
+        assert!((draw(12.0) - stock).abs() < 0.001);
+        assert!(draw(50.0) > stock);
+        assert!((draw(12.0) - stock).abs() < 0.001);
+
+        // A new launch is in front of and above its owner. Use the real
+        // launch callback and the sum of all the resulting joint lengths.
+        let facing = |m: [f32; 9]| {
+            let mut bytes = [0; 36];
+            crate::actors::put_floats(&mut bytes, &m);
+            fake::write(LINK + actor::ROT.offset(), &bytes);
+        };
+        let forward = [1., 0., 0., 0., 1., 0., 0., 0., 1.];
+        let right = [0., 0., 1., 0., 1., 0., -1., 0., 0.];
+        facing(forward);
+        put_pos(1, [0., -1., 0.]);
+        put_pos(2, [0., 0., 0.75]);
+        launch(300, code::LONGSHOT);
+        facing(right);
+        // The worker can see a tip that has already crossed the native span.
+        // Keep the tool identity of this shot even if the slot has changed.
+        fake::write_u32(DATA + player::ZR_ITEM.offset(), code::HOOKSHOT);
+        for (published, tip) in [
+            (stock - 0.2, stock + 1.5),
+            (stock + 1.5, stock + 3.0),
+            (42., 43.25),
+            (59., 60.),
+            (59.75, 60.),
+            (60., 60.),
+            (60., 58.5),
+        ] {
+            after_publication.set(Some(tip));
+            let grip = tip - draw(published);
+            assert!((grip - 0.75).abs() < 0.001, "grip drifted at {published} -> {tip}");
+        }
+        after_publication.set(Some(stock - 0.5));
+        assert!((draw(stock + 2.) - stock).abs() < 0.001, "failed to fold on return");
+        for peak in [30.0_f32, 60.0] {
+            for tip in [peak - 0.5, peak, peak, peak - 0.5] {
+                let end = tip - draw(tip);
+                assert!((end - 0.75).abs() < 0.001, "grip passed the launcher at {tip}");
+            }
+        }
+        put_pos(1, [2., -1., 0.]);
+        assert!((draw(45.) - (45. - 2.75)).abs() < 0.001, "the owner moved");
+        assert!((draw(stock + 2.5) - stock).abs() < 0.001, "already inside native span");
+        // The shorter tool keeps its existing bounds on a separate launch.
+        put_pos(1, [0., -1., 0.]);
+        put_pos(2, [0.75, 0., 0.]);
+        launch(300, code::HOOKSHOT);
+        after_publication.set(Some(28.5));
+        assert!((draw(28.) - 27.75).abs() < 0.001);
+        after_publication.set(Some(27.));
+        assert!((draw(28.) - 26.25).abs() < 0.001);
+        assert!((draw(12.) - stock).abs() < 0.001);
+        // A bad new sample must never reuse the previous shot's offset.
+        put_pos(1, [0.; 3]);
+        put_pos(2, [60., 0., 0.]);
+        launch(300, code::LONGSHOT);
+        after_publication.set(Some(51.5));
+        assert!((draw(50.) - 50.).abs() < 0.001);
+        reach::publish(&main, reach::Reach::default());
+        fake::write_u32(TIP + actor::SERIAL.offset(), 101);
+        assert!((draw(50.0) - stock).abs() < 0.001, "a reused address kept the shot");
+    }
+
+    #[test]
+    fn grapple_launch_extends_only_a_verified_new_shot() {
+        let mut raw = shot();
+        see_player();
+        let main = MainThread::for_tests();
+        let ticks = hit::OUTBOUND_TICKS;
+        let mut run = |who, item, budget: u64| {
+            fake::write_u32(DATA + player::ZR_ITEM.offset(), item);
+            let mut g = GuestCtx::new(&mut raw);
+            g.set_x(hit::LAUNCH_SOURCE, who);
+            g.set_x(hit::FLIGHT_TIMER, budget);
+            assert_eq!(crate::engine::run_site(reach::LAUNCH, &mut raw), 0);
+            let g = GuestCtx::new(&mut raw);
+            assert_eq!(g.x(hit::LAUNCH_SOURCE), who);
+            g.x(hit::FLIGHT_TIMER)
+        };
+        let source = TIP;
+        let bits = |n: u16| u64::from(f32::from(n).to_bits());
+        let stock = bits(ticks);
+        assert_eq!(run(source, code::HOOKSHOT, stock), stock);
+        reach::publish(&main, reach::Reach::selected(Some(300), Some(137)).unwrap());
+        assert_eq!(run(source, code::HOOKSHOT, stock), bits(ticks * 3));
+        assert_eq!(run(source, code::LONGSHOT, stock), bits((ticks * 137).div_ceil(100)));
+        assert_eq!(run(source, 0, stock), stock);
+        assert_eq!(run(0, code::HOOKSHOT, stock), stock);
+        assert_eq!(run(source + 1, code::HOOKSHOT, stock), stock);
+        for unknown in [0, u64::from(ticks), bits(ticks + 1), stock - 1, stock + 1, (1 << 32) + stock, u64::MAX] {
+            assert_eq!(run(source, code::HOOKSHOT, unknown), unknown);
+        }
+        reach::publish(&main, reach::Reach::extreme(false, true).unwrap());
+        assert_eq!(run(source, code::HOOKSHOT, stock), stock);
+        assert_eq!(run(source, code::LONGSHOT, stock), bits(500));
+        assert_eq!(run(source, code::LONGSHOT, bits(ticks * 3)), bits(ticks * 3));
+        assert_eq!(run(source + 1, code::LONGSHOT, stock), stock);
+        reach::publish(&main, reach::Reach::selected(Some(300), Some(137)).unwrap());
+        fake::write_u32(TIP + hit::OWNER + actor::LINK_ID.offset(), 1);
+        assert_eq!(run(source, code::HOOKSHOT, stock), stock);
+        reach::publish(&main, reach::Reach::default());
+    }
+
+    #[test]
+    fn grapple_dispatch_changes_only_the_selected_bounce_without_tracing() {
+        let mut raw = shot();
+        assert!(!crate::menus::trace());
+        see_player();
         let main = MainThread::for_tests();
         for (hook, long) in [(true, false), (false, true)] {
             publish(&main, Tools::selected(hook, long).unwrap());

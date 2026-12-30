@@ -351,6 +351,43 @@ In a test, call `game.allowGrappleBounces()` before starting the mod. After a fr
 `game.grappleContact("hookshot")` reports whether a simulated bounce would latch.
 `game.grappleContact("longshot", { result: "miss" })` always returns false.
 
+## Grapple reach
+
+Use `grappleReach.add` from `longshot/rules` to change how far Link can aim and fire. Require
+`rules.grappleReach.add` and request `state.write`. Give either tool or both a whole percentage from
+100 to 300. Leaving out a tool makes no request for it. The game still resolves the first contact and
+which surfaces accept it. You can use `grappleBounces` separately. The hook travels at its usual speed.
+Longer shots get more time to reach their destination before the built-in timeout sends the hook back.
+
+```ts
+import { grappleReach } from "longshot/rules";
+
+const range = grappleReach.add({ hookshot: 150, longshot: 200 });
+// When the extra reach ends
+range.remove();
+```
+
+The largest request for each tool wins. Three requests for 150% still give 150%. The next rules step
+picks up a change, including the removal of a rule or the end of a mod. A shot already in flight
+keeps the destination it launched with. Losing `state.write` withdraws this mod's requests before its
+permission callbacks. Register again if the grant returns.
+
+For a longer shot, require `rules.grappleReach.addExtreme` and call
+`grappleReach.addExtreme({ longshot: true })`. Each selected tool can aim up to 200 m.
+Extreme takes priority over percentages. Remove its handle to restore the remaining requests.
+The flight time is finite and a miss takes longer to return. Extra pull time requires the rule
+at launch and at contact. Terrain needs loaded collision and a barrier can still stop Link.
+
+To try the hook without installing a mod, start with `HOS_MENU_TRACE=1`. Aim with each tool. The
+`grapple reach` trace should show 100% and the stock distance. Look at a close wall, then open
+space. Cancel once, then shoot. Look for one `grapple launch` on the shot and none on the cancellation.
+Only the tool being aimed should appear. With a script that extends just the Hookshot, compare the
+same shots at 200% and after removing the rule. The Longshot keeps its original range throughout.
+
+In a test, call `game.allowGrappleReach()` before starting the mod, then check
+`game.grappleReach("hookshot")` and `game.grappleReach("longshot")` after a frame.
+The fake game reports the published percentages. Check aim, flight and retrieval in the game.
+
 ## Skips
 
 `rules.skips` skips one-shot events (cutscenes) by the event's name, as the Skip title screen mod's Skip opening skips the
@@ -443,6 +480,7 @@ LimitError.
 | Scales | `heals`, `falls`, `rupees` | 256 | 256 |
 | Skips | `skips` | 256 | 256 |
 | Bottles | `bottles` | 256 | 256 |
-| Grapples | `grappleBounces` | 2 | 256 |
+| Grapple bounces | `grappleBounces` | 2 | 256 |
+| Grapple reach | `grappleReach` | 2 | 256 |
 | Rewards | `rewards` | 4,096 | 4,096 (of them 1,024 events' gives) |
 | Prices | `prices` | 4,096 | 4,096 |

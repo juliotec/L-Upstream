@@ -213,6 +213,9 @@ struct ProvokingRoom { VkBuffer buffer = nullptr; uint64_t at = 0; explicit oper
 struct ProvokingList {};
 template <class... A> static uint32_t provoking_write(A&&...) { return 0; }
 template <class... A> static bool drawid_indirect(A&&...) { return false; }
+constexpr bool repeat_chain = false;   // (these draws have no skinned model)
+constexpr int chain = 0;
+template <class... A> static bool grapple_sections(A&&...) { return false; }
 template <class... A> static void census_restart(A&&...) {}
 template <class... A> static void fan_indirect_split(A&&...) {}
 template <class... A> static void fan_indirect_note(A&&...) {}

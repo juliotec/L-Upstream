@@ -45,14 +45,14 @@ def braced(source, start, what):
 
 
 def statement(body, start, call, what):
-    """From start to the end of the line holding call (the direct call after the record's drawid_indirect)"""
+    """From start through the final line of call (the direct call after the record's drawid_indirect)"""
     at = body.find(start)
     if at < 0 or body.find(start, at + 1) >= 0:
         raise SystemExit("draw(): %s is not there exactly once" % what)
     end = body.find(call, at)
     if end < 0:
         raise SystemExit("draw(): %s's direct call does not follow its record" % what)
-    return body[at:body.index("\n", end) + 1]
+    return body[at:body.index("\n", end + len(call)) + 1]
 
 
 def main():
@@ -75,7 +75,8 @@ def main():
         "QUADS": statement(body, "const drawid_direct::Record rq = drawid_direct::indexed(quads * 6,",
                            "if (!drawid_indirect(cmd, p, topo, rq)) vkCmdDrawIndexed(", "the quads' draw"),
         "INDEXED": statement(body, "const drawid_direct::Record ri = drawid_direct::indexed((uint32_t)d.count,",
-                             "if (!drawid_indirect(cmd, p, topo, ri)) vkCmdDrawIndexed(", "the indexed direct draw"),
+                             "if ((!repeat_chain || !grapple_sections(cmd, p, chain, topo, ri)) && !drawid_indirect(cmd, p, topo, ri))\n"
+                             "            vkCmdDrawIndexed(", "the indexed direct draw"),
         "PLAIN": statement(body, "const drawid_direct::Record rp = drawid_direct::plain((uint32_t)d.count,",
                            "if (!drawid_indirect(cmd, p, topo, rp)) vkCmdDraw(", "the plain direct draw"),
     }

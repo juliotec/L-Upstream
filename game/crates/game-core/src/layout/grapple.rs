@@ -21,3 +21,26 @@ pub const FLAGS: Field<u16> = Field::new(0x68);
 pub const INITIAL_CONTACT: u16 = 1;
 /// The impact record relative to SP at this caller.
 pub const IMPACT_IN_FRAME: u64 = 0x148;
+
+/// The player for whom the game is constructing the grapple vector.
+pub const AIM_PLAYER: usize = 23;
+/// The unsquared tool range before the three vector components consume it.
+pub const REACH: usize = 9;
+/// The initial limit on outward travel, independent of the chosen distance.
+pub const FLIGHT_TIMER: usize = 8;
+/// Native outward time limit at this launch site on the supported build.
+pub const OUTBOUND_TICKS: u16 = 90;
+/// The head that just launched.
+pub const LAUNCH_SOURCE: usize = 26;
+
+/// The native attachment state that owns the post-contact timer.
+pub const HOLD_STATE: usize = 19;
+/// The actor this state is running on.
+pub const HOLD_HEAD: Field<u64> = Field::new(0x18);
+/// The initial duration word before the game stores it in the new state.
+pub const HOLD_TIMER: usize = 8;
+
+/// In the grappling head model, the first joint in the chain, after the head's bones.
+pub const CHAIN_FIRST: u16 = 8;
+/// One row of joints and a matching row of skin bones, one for each section of the chain.
+pub const CHAIN_LINKS: u16 = 60;

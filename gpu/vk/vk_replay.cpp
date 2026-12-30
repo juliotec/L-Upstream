@@ -3533,6 +3533,7 @@ AheadHold::~AheadHold() { ahead.hold.fetch_sub(1, std::memory_order_release); }
 namespace {
 void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActorSnapshot& turf_actor,
             const FocalSnapshot& focal_state, const uint8_t* end = nullptr) {
+    grapple_parts = focal_state.chain;
     mesh_scan_from = mesh_scan_to = nullptr;   // (a stream's ops lie where an earlier frame's did)
     const AheadJob ahead_job(s, p, end);
     // (RX_VK_LOG_RB_WRITERS, RX_VK_READBACK_EARLY: each op said, as the writer of what it writes)
@@ -12538,6 +12539,7 @@ TurfActorSnapshot capture_turf_actor() {
 std::atomic<uint64_t> g_focal_cut_gen{0};
 FocalSnapshot capture_focal_state() {
     FocalSnapshot snapshot;
+    if (host && host->longshot_chain) snapshot.chain = host->longshot_chain();
     if (!vrs_focal_capture_wanted() || !host || !host->focal_state) return snapshot;
     snapshot.valid = host->focal_state(&snapshot.state) != 0;
     if (snapshot.valid && snapshot.state.cut_reset != 0)

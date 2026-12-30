@@ -179,6 +179,9 @@ void site_quads(VkCommandBuffer cmd, const Program& p, VkPrimitiveTopology topo,
 }
 void site_indexed(VkCommandBuffer cmd, const Program& p, VkPrimitiveTopology topo, const DrawArgs& d) {
     const uint32_t first_index = 0;   // (the index buffer's offset in its bind, as before; draw()'s rebase is not modelled)
+    constexpr bool repeat_chain = false;   // (ordinary indexed draw, no skinned model)
+    constexpr int chain = 0;
+    const auto grapple_sections = [](auto&&...) { return false; };
 /* CUT_SITE_INDEXED */
 }
 void site_plain(VkCommandBuffer cmd, const Program& p, VkPrimitiveTopology topo, const DrawArgs& d) {

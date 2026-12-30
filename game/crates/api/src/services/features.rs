@@ -420,15 +420,17 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
     }
     let items = game_core::items::features();
     let rules = game_core::rules::features();
-    let grapple_bounces = || {
+    let grapple = |feature: &str, placed: fn() -> bool| {
         if host_sys::FAKE
             && let Some(names) = previews
         {
-            names.iter().any(|p| p == "rules.grappleBounces.add")
+            names.iter().any(|p| p == feature)
         } else {
-            game_core::grapple::placed()
+            placed()
         }
     };
+    let grapple_bounces = || grapple("rules.grappleBounces.add", game_core::grapple::placed);
+    let grapple_reach = || grapple("rules.grappleReach.add", game_core::grapple::reach::placed);
     match name {
         "game.songbookPreview" => {
             let producer =
@@ -579,11 +581,12 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "items.setQuickSelectHidden" => game_core::quick_select::filter_available(),
         "items.registerUsable" | "items.isSelected" | "items.setUsableCount" => game_core::equipment::available(),
         "content.item.independentSlot" => game_core::equipment::independent_slots_available(),
-        "rules" | "rules.remove" => rules.damage || rules.spawn || grapple_bounces(),
+        "rules" | "rules.remove" => rules.damage || rules.spawn || grapple_bounces() || grapple_reach(),
         "rules.damageTaken" | "rules.damageTaken.add" | "rules.damageDealt" | "rules.damageDealt.add" => rules.damage,
         "rules.actorLife" | "rules.actorLife.add" => rules.spawn,
         "rules.skips" | "rules.skips.add" => true,
         "rules.grappleBounces" | "rules.grappleBounces.add" => grapple_bounces(),
+        "rules.grappleReach" | "rules.grappleReach.add" | "rules.grappleReach.addExtreme" => grapple_reach(),
         "rules.rewards" | "rules.rewards.add" => game_core::rewards::features(),
         "rules.heals" | "rules.heals.add" => scale_has(game_core::rules::ScaleKind::Heal),
         "rules.falls" | "rules.falls.add" => scale_has(game_core::rules::ScaleKind::Fall),

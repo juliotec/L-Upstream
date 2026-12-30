@@ -512,6 +512,12 @@ typedef struct LsVkHost {
     int (*nvn_gpu_snapshot)(uint64_t gpu, void *dst, uint64_t n);
     /* Automatic normalized screen-space focal ellipses for adaptive VRS: 1 filled, 0 unavailable. Any thread. */
     int (*focal_state)(LsVkFocalState *out);
+    /* Null unless the player's extended chain pose is active. An empty table extends
+       the links without fitting the launcher. Immutable process-lifetime
+       rows of 12 words: count, index format, index and position hashes, role, part,
+       lod, position, joint and weight offsets, stride, skin count. At most 64 rows
+       followed by a row with count zero. No guest reads on the rendering thread. */
+    const uint64_t *(*longshot_chain)(void);
 #if defined(__APPLE__)
     /* (macOS, version 109) the library SDL loaded before its window, retained for the process; and SDL's instance
        extensions captured on the main thread before the renderer starts (1: success, 0: headless) */

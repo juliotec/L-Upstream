@@ -913,8 +913,8 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             Ok(J::Null)
         }
         "texts" => Ok(J::Array(g.world.texts.clone())),
-        "allowGrappleBounces" => {
-            let name = "rules.grappleBounces.add";
+        "allowGrappleBounces" | "allowGrappleReach" => {
+            let name = if op == "allowGrappleReach" { "rules.grappleReach.add" } else { "rules.grappleBounces.add" };
             if !g.previews.iter().any(|p| p == name) {
                 g.previews.push(name.into());
             }
@@ -922,6 +922,20 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 s.set_previews_on(g.previews.clone());
             }
             Ok(J::Null)
+        }
+        "grappleReach" => {
+            use game_core::grapple::{Tool, reach};
+            let tool = match a["tool"].as_str() {
+                Some("hookshot") => Tool::Hookshot,
+                Some("longshot") => Tool::Longshot,
+                _ => return Err("grappleReach: expected hookshot or longshot".into()),
+            };
+            let percent = if services.is_some_and(|s| s.feature_by_name("rules.grappleReach.add")) {
+                reach::test_percent(tool)
+            } else {
+                100
+            };
+            Ok(J::from(percent))
         }
         "grappleContact" => {
             use game_core::grapple::{Tool, test_bounce};

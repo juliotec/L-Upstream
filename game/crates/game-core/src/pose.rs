@@ -19,6 +19,8 @@
 //! moves), the site starts from the transform it found before its own write, so an added turn never adds up frame
 //! after frame. A bone no longer posed is put back as it was found, while the game has not written it since.
 
+pub(crate) mod chain;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -302,6 +304,7 @@ impl Applied {
 #[derive(Debug, Clone, Copy)]
 struct Memo {
     index: u16,
+    internal: bool,
     written: [u8; layout::LOCAL_SIZE],
     found: [u8; layout::LOCAL_SIZE],
 }
@@ -327,13 +330,21 @@ pub struct PoseEntry {
     /// The actor.
     pub actor: u64,
     shared: Arc<Shared>,
+    chain: Option<chain::Extension>,
+    // A worker for a retired table must not re-enable the chain. Excluded
+    // from equality so an unchanged table can stay up with its existing tag.
+    publication: u64,
     /// The bones to set (none: only read, or a cleared pose put back).
     pub bones: Vec<Applied>,
 }
 
 impl PartialEq for PoseEntry {
     fn eq(&self, o: &Self) -> bool {
-        self.key == o.key && self.actor == o.actor && Arc::ptr_eq(&self.shared, &o.shared) && self.bones == o.bones
+        self.key == o.key
+            && self.actor == o.actor
+            && Arc::ptr_eq(&self.shared, &o.shared)
+            && self.chain == o.chain
+            && self.bones == o.bones
     }
 }
 
@@ -385,11 +396,27 @@ pub fn site_pose(table: &PoseTable, skeleton: u64) {
     let Ok(i) = table.e.binary_search_by_key(&key, |e| e.key) else { return };
     let e = &table.e[i];
     e.shared.skeleton.store(skeleton, Ordering::Release);
-    let (Some(count), Some(local)) = (bone_count(skeleton), ptr(skeleton, layout::SKELETON_LOCAL)) else { return };
     let mut memo = e.shared.memo();
+    if e.chain.is_some() && !chain::current(e.publication) {
+        return;
+    }
+    let (Some(count), Some(local)) = (bone_count(skeleton), ptr(skeleton, layout::SKELETON_LOCAL)) else {
+        if e.chain.is_some() {
+            chain::applied(e.publication, 0);
+        }
+        return;
+    };
+    // Both passes must see the same effective pose. When the added length is
+    // gone, the normal restoration path can undo it in this very update.
+    let (seam, flags) = match e.chain.and_then(|c| c.for_pose(e.actor, skeleton, key, count)) {
+        Some((bone, flags)) => (Some(bone), flags),
+        None => (None, 0),
+    };
+    let mut applied = 0;
+    let bones = || e.bones.iter().chain(seam.iter());
     // (a bone no longer posed: put back as found, while the game has not written it since)
     memo.retain(|m| {
-        if e.bones.iter().any(|b| b.index == m.index) {
+        if bones().any(|b| b.index == m.index) {
             return true;
         }
         if m.index < count && read_local(local, m.index) == Some(m.written) {
@@ -397,7 +424,7 @@ pub fn site_pose(table: &PoseTable, skeleton: u64) {
         }
         false
     });
-    for b in &e.bones {
+    for b in bones() {
         if b.index >= count {
             continue;
         }
@@ -412,11 +439,18 @@ pub fn site_pose(table: &PoseTable, skeleton: u64) {
         if !write_local(local, b.index, &written) {
             continue;
         }
-        let m = Memo { index: b.index, written, found };
+        let internal = seam.as_ref().is_some_and(|s| s.index == b.index);
+        if internal {
+            applied = flags;
+        }
+        let m = Memo { index: b.index, internal, written, found };
         match at {
             Some(k) => memo[k] = m,
             None => memo.push(m),
         }
+    }
+    if e.chain.is_some() {
+        chain::applied(e.publication, applied);
     }
 }
 
@@ -428,6 +462,9 @@ struct Posed {
     components: u64,
     held: bool,
     pose: Vec<BonePose>,
+    chain: Option<chain::Shot>,
+    /// A script owns a slot even if this same actor also carries the internal chain.
+    script: bool,
     /// Read until this frame.
     read_until: u64,
     shared: Arc<Shared>,
@@ -443,6 +480,8 @@ impl Posed {
             components,
             held: false,
             pose: Vec::new(),
+            chain: None,
+            script: false,
             read_until: 0,
             shared: Arc::new(Shared::default()),
             names: None,
@@ -456,8 +495,13 @@ impl Posed {
         !self.shared.memo().is_empty()
     }
 
-    fn idle(&self, frame: u64) -> bool {
-        !self.held && self.pose.is_empty() && !self.restoring() && self.read_until < frame
+    fn idle(&mut self, frame: u64) -> bool {
+        if self.held || !self.pose.is_empty() || self.read_until >= frame {
+            return false;
+        }
+        let memo = self.shared.memo();
+        self.script = memo.iter().any(|m| !m.internal);
+        self.chain.is_none() && memo.is_empty()
     }
 }
 
@@ -534,12 +578,26 @@ impl Poser {
         Self { posed: Vec::new(), known: Vec::new(), frame: 0, poses: None, holds: None }
     }
 
-    /// The actor's entry, made when there is room and it is a GameActor.
+    fn script_full(&self, actor: u64) -> bool {
+        self.posed.len() >= ACTORS && self.posed.iter().filter(|p| p.script && p.actor != actor).count() >= ACTORS
+    }
+
     fn entry(&mut self, actor: u64) -> Option<&mut Posed> {
+        if self.script_full(actor) {
+            return None;
+        }
+        let p = self.track(actor)?;
+        p.script = true;
+        Some(p)
+    }
+
+    /// The live chain and the scripts share a single entry for the same actor.
+    /// One extra entry is reserved for the chain or its pending restoration.
+    fn track(&mut self, actor: u64) -> Option<&mut Posed> {
         if let Some(i) = self.posed.iter().position(|p| p.actor == actor) {
             return Some(&mut self.posed[i]);
         }
-        if self.posed.len() >= ACTORS || !is_game_actor(actor) {
+        if self.posed.len() > ACTORS || !is_game_actor(actor) {
             return None;
         }
         let components = ptr(actor, actor_layout::COMPONENTS)?;
@@ -670,38 +728,82 @@ impl Poser {
     ) {
         self.frame += 1;
         let frame = self.frame;
+        let launch = chain::take().filter(|shot| features().pose && shot.live());
         // (an actor gone, or another actor in its memory: nothing of it is written again; one idle is let go, its
         // skeleton kept)
         let known = &mut self.known;
-        self.posed.retain(|p| {
+        self.posed.retain_mut(|p| {
             let live = is_game_actor(p.actor) && ptr(p.actor, actor_layout::COMPONENTS) == Some(p.components);
+            if p.chain.as_ref().is_some_and(|s| launch.is_some() || !s.live()) {
+                p.chain = None;
+            }
             let skeleton = p.shared.skeleton.load(Ordering::Acquire);
-            if live && p.idle(frame) && skeleton != 0 {
+            let idle = live && p.idle(frame);
+            if idle && skeleton != 0 {
                 known.retain(|k| k.0 != p.actor);
                 if known.len() >= ACTORS {
                     known.remove(0);
                 }
                 known.push((p.actor, skeleton));
             }
-            live && !p.idle(frame)
+            live && !idle
         });
+        if let Some(mut shot) = launch
+            && self.posed.iter().all(|p| p.script || p.actor == shot.head.address)
+            && let Some(p) = self.track(shot.head.address)
+        {
+            shot.launch_frame = frame;
+            p.chain = Some(shot);
+        }
         let mut poses = PoseTable::default();
         let mut holds = HoldTable::default();
+        let mut previous = None;
         for p in &mut self.posed {
             if p.held {
                 holds.actors.push(p.actor);
             }
-            if p.pose.is_empty() && p.read_until < frame && !p.restoring() {
+            if p.chain.is_none() && p.pose.is_empty() && p.read_until < frame && !p.restoring() {
                 continue;
             }
             let Some(key) = model_key(p.actor) else { continue };
-            let bones = Self::resolve(p);
-            poses.e.push(PoseEntry { key, actor: p.actor, shared: Arc::clone(&p.shared), bones });
+            let bones = if p.pose.is_empty() { Vec::new() } else { Self::resolve(p) };
+            let chain = p.chain.as_mut().and_then(|shot| {
+                if p.held {
+                    return None;
+                }
+                shot.plan(p.shared.skeleton.load(Ordering::Acquire), key, &bones)
+            });
+            if let Some(next) = chain
+                && let Some(old) = self.poses.as_ref().and_then(|t| t.e.iter().find(|e| e.key == key))
+                && Arc::ptr_eq(&old.shared, &p.shared)
+                && old.chain.is_some_and(|prior| prior.same_shot(&next))
+            {
+                previous = Some(old.publication);
+            }
+            poses.e.push(PoseEntry {
+                key,
+                actor: p.actor,
+                shared: Arc::clone(&p.shared),
+                chain,
+                publication: frame,
+                bones,
+            });
         }
         poses.e.sort_by_key(|e| e.key);
         poses.e.dedup_by_key(|e| e.key);
         holds.actors.sort_unstable();
-        Self::publish(&mut self.poses, poses, poses_out, |t| t.e.is_empty());
+        let mut publish_poses = |t: Option<Box<PoseTable>>| {
+            if let Some(active) = t.as_ref().and_then(|t| t.e.iter().find(|e| e.chain.is_some())) {
+                // A worker already inside site_pose must finish its write and
+                // report the result before we transfer the signal.
+                let _guard = active.shared.memo();
+                chain::arm(frame, previous);
+            } else {
+                chain::arm(0, None);
+            }
+            poses_out(t)
+        };
+        Self::publish(&mut self.poses, poses, &mut publish_poses, |t| t.e.is_empty());
         Self::publish(&mut self.holds, holds, holds_out, |t| t.actors.is_empty());
     }
 
@@ -738,13 +840,12 @@ static POSER: MainCell<Poser> = MainCell::new(Poser::new());
 #[must_use]
 pub fn limit(main: &MainThread, actor: u64, bone: Option<&BoneRef>) -> Option<String> {
     let p = POSER.borrow(main);
-    match p.posed.iter().find(|x| x.actor == actor) {
-        Some(x) => bone
-            .filter(|b| x.pose.len() >= BONES && !x.pose.iter().any(|y| &y.bone == *b))
-            .map(|_| format!("an actor has at most {BONES} bones posed (clearPose first)")),
-        None => (p.posed.len() >= ACTORS)
-            .then(|| format!("the mods together pose, hold or read {ACTORS} actors, the most there may be")),
+    if p.script_full(actor) {
+        return Some(format!("the mods together pose, hold or read {ACTORS} actors, the most there may be"));
     }
+    let x = p.posed.iter().find(|x| x.actor == actor)?;
+    bone.filter(|b| x.pose.len() >= BONES && !x.pose.iter().any(|y| &y.bone == *b))
+        .map(|_| format!("an actor has at most {BONES} bones posed (clearPose first)"))
 }
 
 /// Poses one of the actor's bones from its next frame on, until [`clear_pose`] (`game_pose_bone`): in place of that
@@ -788,11 +889,18 @@ pub fn forget(main: &MainThread, actor: u64) {
     POSER.borrow(main).forget(actor);
 }
 
+/// The applied chain for draw submission. Bit zero enables extra links for
+/// either tool. Bit one additionally enables the anchored Longshot fit.
+#[must_use]
+pub fn grapple_chain() -> u8 {
+    chain::flags()
+}
+
 /// Once a frame after the mods' update (`game_pose_frame`): the poses and holds published for the game's threads,
 /// each table only when it changed, taken back when empty. One load with nothing posed, held or read.
 pub fn frame(main: &MainThread) {
     let mut p = POSER.borrow(main);
-    if p.posed.is_empty() && p.poses.is_none() && p.holds.is_none() {
+    if p.posed.is_empty() && p.poses.is_none() && p.holds.is_none() && !chain::pending() {
         return;
     }
     p.frame(&mut |t| publish_rule(POSES, t), &mut |t| publish_rule(HOLDS, t));
@@ -801,7 +909,9 @@ pub fn frame(main: &MainThread) {
 /// Nothing posed or held, for a fake game's new world (the feature `fake`).
 #[cfg(feature = "fake")]
 pub fn fake_reset(main: &MainThread) {
+    let _ = chain::take();
     *POSER.borrow(main) = Poser::new();
+    chain::arm(0, None);
 }
 
 /// The site `actors.hold` as a fake game reaches it (the feature `fake`): whether the actor skips its update.
@@ -946,6 +1056,189 @@ mod tests {
             site_pose(t, skeleton);
         }
         held
+    }
+
+    fn launch_chain(tool: crate::grapple::Tool) {
+        use crate::actors::{ActorRef, put_floats, testing::put_pos};
+        use crate::layout::grapple::OWNER;
+
+        let head = ActorRef { address: actor(0), serial: 100 };
+        let player = ActorRef { address: actor(1), serial: 101 };
+        put_actor(1, player.serial);
+        put_pos(0, [0.0; 3]);
+        put_pos(1, [0.0; 3]);
+        let mut facing = [0; 36];
+        put_floats(&mut facing, &IDENTITY);
+        fake::write(player.address + actor_layout::ROT.offset(), &facing);
+        fake::write_u64(MISC + actor_layout::HANDLE_ACTOR.offset(), player.address);
+        fake::write_u32(MISC + actor_layout::HANDLE_ID.offset(), player.serial);
+        fake::write_u64(head.address + OWNER + actor_layout::LINK_HANDLE.offset(), MISC);
+        fake::write_u32(head.address + OWNER + actor_layout::LINK_ID.offset(), player.serial);
+        chain::start(head, player, tool);
+    }
+
+    #[test]
+    fn grapple_chain_neither_uses_nor_lends_a_script_actor_slot() {
+        for launch_first in [true, false] {
+            let skeleton = pose_world();
+            let mut p = Poser::new();
+            if launch_first {
+                launch_chain(crate::grapple::Tool::Hookshot);
+                frame_of(&mut p, skeleton);
+            }
+            for i in 2..2 + ACTORS as u64 {
+                put_actor(i, i as u32);
+                assert!(p.hold(actor(i), true), "script slot {}", i - 1);
+            }
+            if !launch_first {
+                launch_chain(crate::grapple::Tool::Hookshot);
+                frame_of(&mut p, skeleton);
+            }
+            assert!(p.posed.iter().any(|e| e.actor == actor(0) && e.chain.is_some()));
+            assert!(!p.hold(actor(0), true), "the internal entry cannot become script slot 65");
+            assert!(!p.hold(actor(1), true));
+            assert!(p.hold(actor(2), false));
+            frame_of(&mut p, skeleton);
+            assert!(p.hold(actor(0), true));
+            assert!(!p.hold(actor(1), true));
+            assert!(p.hold(actor(0), false));
+            frame_of(&mut p, skeleton);
+            assert!(p.hold(actor(1), true), "the live chain kept the released script slot");
+        }
+    }
+
+    fn chain_skeleton() -> u64 {
+        use crate::actors::testing::life;
+        use crate::layout::grapple::{CHAIN_FIRST, CHAIN_LINKS};
+
+        let skeleton = pose_world();
+        let resource = ptr(skeleton, layout::SKELETON_RESOURCE).unwrap();
+        let records = life(12);
+        let local = life(24);
+        fake::write_u64(resource + layout::RESOURCE_BONES.offset(), records);
+        fake::write_u64(skeleton + layout::SKELETON_LOCAL.offset(), local);
+        let skin = CHAIN_FIRST + CHAIN_LINKS;
+        let count = skin + CHAIN_LINKS;
+        fake::write(resource + layout::RESOURCE_COUNT.offset(), &count.to_le_bytes());
+        for i in CHAIN_FIRST..count {
+            let parent = if i < skin { i - 1 } else { i - CHAIN_LINKS };
+            let at = records + layout::BONE_SIZE * u64::from(i);
+            fake::write(at + layout::BONE_PARENT.offset(), &parent.to_le_bytes());
+            let bone = record(layout::FLAGS_SCALE_ONE, IDENTITY, [0.4, 0.0, 0.0], [1.0; 3]);
+            assert!(write_local(local, i, &bone));
+        }
+        skeleton
+    }
+
+    #[test]
+    fn grapple_chain_needs_applied_longshot_until_replaced() {
+        use crate::actors::testing::put_pos;
+        use crate::grapple::Tool;
+        use crate::layout::grapple::{CHAIN_FIRST, CHAIN_LINKS};
+
+        let skeleton = chain_skeleton();
+        let seam = CHAIN_FIRST + CHAIN_LINKS / 2;
+        let local = ptr(skeleton, layout::SKELETON_LOCAL).unwrap();
+        let stock = read_local(local, seam).unwrap();
+        let mut p = Poser::new();
+        let publish = |p: &mut Poser| p.frame(&mut |_| true, &mut |_| true);
+        let apply = |p: &Poser| site_pose(p.poses.as_ref().unwrap(), skeleton);
+        launch_chain(Tool::Longshot);
+        frame_of(&mut p, skeleton);
+        put_pos(0, [59., 0., 0.]);
+        publish(&mut p);
+        assert_eq!(grapple_chain(), 0, "the first pose has not run yet");
+        apply(&p);
+        assert_eq!(grapple_chain(), 3);
+
+        // A submission can see the previous pose between acquire and the new worker.
+        for distance in [59., 60., 60., 59.] {
+            let previous = local_of(skeleton, seam).translation;
+            assert!(previous[0] > 1.);
+            put_pos(0, [distance, 0., 0.]);
+            publish(&mut p);
+            assert_eq!(local_of(skeleton, seam).translation, previous);
+            assert_eq!(grapple_chain(), 3, "the same shot is still extended at submission");
+            apply(&p);
+            assert_eq!(grapple_chain(), 3);
+        }
+
+        // A delayed worker for the old table cannot clear or re-open the new table.
+        let retired = p.poses.clone().unwrap();
+        put_pos(0, [52., 0., 0.]);
+        publish(&mut p);
+        put_pos(0, [1., 0., 0.]);
+        site_pose(&retired, skeleton);
+        assert_eq!(grapple_chain(), 3);
+        apply(&p);
+        assert_eq!(grapple_chain(), 0);
+        put_pos(0, [52., 0., 0.]);
+        site_pose(&retired, skeleton);
+        assert_eq!(grapple_chain(), 0);
+        apply(&p);
+        assert_eq!(grapple_chain(), 3);
+
+        // The animator resets the joint on reuse. Even an identical new plan
+        // must wait for its own worker before it can draw the extended links.
+        assert!(write_local(local, seam, &stock));
+        launch_chain(Tool::Longshot);
+        put_pos(0, [52., 0., 0.]);
+        publish(&mut p);
+        assert_eq!(grapple_chain(), 0);
+        apply(&p);
+        assert_eq!(grapple_chain(), 3);
+        put_pos(0, [1., 0., 0.]);
+        apply(&p);
+        assert_eq!(grapple_chain(), 0);
+    }
+
+    #[test]
+    fn grapple_chain_gate_follows_the_applied_seam_and_yields_to_script_bones() {
+        use crate::actors::testing::put_pos;
+        use crate::grapple::Tool;
+        use crate::layout::grapple::{CHAIN_FIRST, CHAIN_LINKS};
+
+        let skeleton = chain_skeleton();
+        let mut p = Poser::new();
+        let publish = |p: &mut Poser| p.frame(&mut |_| true, &mut |_| true);
+        let apply = |p: &Poser| site_pose(p.poses.as_ref().unwrap(), skeleton);
+        let seam = CHAIN_FIRST + CHAIN_LINKS / 2;
+        for (tool, bits) in [(Tool::Hookshot, 1), (Tool::Longshot, 3)] {
+            launch_chain(tool);
+            frame_of(&mut p, skeleton);
+            put_pos(0, [30., 0., 0.]);
+            publish(&mut p);
+            assert_eq!(grapple_chain(), 0, "a plan is not a write");
+            apply(&p);
+            assert_eq!(grapple_chain(), bits);
+            assert!(local_of(skeleton, seam).translation[0] > 1.0);
+            let explicit = |index| BonePose {
+                bone: BoneRef::Index(index),
+                mode: PoseMode::Set,
+                rotation: None,
+                translation: Some([1.0, 0.0, 0.0]),
+                scale: None,
+            };
+            assert!(p.set_pose(actor(0), &[explicit(0)]));
+            frame_of(&mut p, skeleton);
+            assert_eq!(grapple_chain(), bits, "a head pose can coexist");
+            let previous = p.poses.clone().unwrap();
+            assert!(p.set_pose(actor(0), &[explicit(seam)]));
+            publish(&mut p);
+            assert_eq!(grapple_chain(), 0);
+            site_pose(&previous, skeleton);
+            assert_eq!(grapple_chain(), 0, "a retired worker cannot reopen the gate");
+            apply(&p);
+            assert_eq!(local_of(skeleton, seam).translation, [1.0, 0.0, 0.0]);
+            assert_eq!(grapple_chain(), 0);
+            p.clear_pose(actor(0));
+            frame_of(&mut p, skeleton);
+            assert_eq!(grapple_chain(), bits);
+            put_pos(0, [1., 0., 0.]);
+            apply(&p);
+            assert_eq!(grapple_chain(), 0, "the worker folded before the next publication");
+            assert_eq!(local_of(skeleton, seam).translation, [0.4, 0.0, 0.0]);
+        }
     }
 
     #[test]

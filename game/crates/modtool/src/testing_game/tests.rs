@@ -1812,6 +1812,114 @@ if (has("rules.grappleBounces.add")) {
 }
 
 #[test]
+fn grapple_extreme_overrides_only_the_requested_tool_and_releases_the_slider() {
+    let s = a_mod(
+        "grapple-extreme",
+        r#"import { has } from "longshot";
+import { grappleReach } from "longshot/rules";
+import { update } from "longshot/game";
+import { get } from "longshot/settings";
+if (has("rules.grappleReach.addExtreme")) {
+    grappleReach.add({ hookshot: 190, longshot: 245 });
+    let far = grappleReach.addExtreme({ longshot: true });
+    update.on(() => {
+        if (get("warn_at") === 2 && far) { far.remove(); far = null; }
+    });
+}"#,
+        r#"export default {
+  "restore": async (game, assert) => {
+    game.allowGrappleReach().enterMap("test-field");
+    await game.frames(2);
+    assert.equal(game.grappleReach("hookshot"), 190);
+    assert.equal(game.grappleReach("longshot"), 1000);
+    game.setSetting("warn_at", 2);
+    await game.frames(3);
+    assert.equal(game.grappleReach("longshot"), 245);
+    game.revoke("state.write");
+    await game.frames(2);
+    assert.equal(game.grappleReach("longshot"), 100);
+    assert.equal(game.grappleReach("hookshot"), 100);
+    assert.equal(game.faults.length, 0);
+  },
+};"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#""entry":"#, r#""multiplayer":"all", "entry":"#)
+        .replace(r#"["state.read", "ui.hud"]"#, r#"["state.read", "state.write"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(r.counts(), (1, 0, 0), "{r:#?}");
+}
+
+#[test]
+fn grapple_reach_is_per_tool_bounded_and_independent_of_bounce_rules() {
+    let s = a_mod(
+        "grapple-reach",
+        r#"import { has } from "longshot";
+import { grappleReach, grappleBounces } from "longshot/rules";
+import { update } from "longshot/game";
+import { get } from "longshot/settings";
+import log from "longshot/log";
+if (has("rules.grappleReach.add")) {
+  for (const bad of [{}, { hookshot: 99 }, { longshot: 301 }, { hookshot: 200, longshot: 0 }, { hookshot: 111.5 }]) {
+    try { grappleReach.add(bad); } catch (e) { log.info("invalid"); }
+  }
+  let first = grappleReach.add({ hookshot: 300, longshot: 100 });
+  grappleReach.add({ hookshot: 150, longshot: 177 });
+  try { grappleReach.add({ longshot: 230 }); } catch (e) { log.info(e.name); }
+  if (has("rules.grappleBounces.add")) {
+    grappleBounces.add({ hookshot: true });
+    grappleBounces.add({ longshot: true });
+  }
+  update.on(() => {
+    if (get("warn_at") === 2 && first) { first.remove(); first = null; }
+  });
+} else {
+  log.info("unavailable");
+}"#,
+        r#"export default {
+  "only bounces": async (game, assert) => {
+    game.allowGrappleBounces().enterMap("test-field");
+    await game.frames(2);
+    assert.ok(game.logs.some(l => l.text === "unavailable"));
+    assert.equal(game.grappleReach("hookshot"), 100);
+  },
+  "only reach": async (game, assert) => {
+    game.allowGrappleReach().enterMap("test-field");
+    await game.frames(2);
+    assert.equal(game.logs.filter(l => l.text === "invalid").length, 5);
+    assert.ok(game.logs.some(l => l.text === "LimitError"));
+    assert.equal(game.grappleContact("hookshot"), false);
+    assert.equal(game.grappleReach("hookshot"), 300);
+    assert.equal(game.grappleReach("longshot"), 177);
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    assert.equal(game.grappleReach("hookshot"), 150);
+    assert.equal(game.grappleReach("longshot"), 177);
+  },
+  "independent quotas and permission withdrawal": async (game, assert) => {
+    game.allowGrappleBounces().allowGrappleReach().enterMap("test-field");
+    await game.frames(2);
+    assert.ok(game.grappleContact("hookshot"));
+    assert.ok(game.grappleContact("longshot"));
+    assert.equal(game.grappleReach("hookshot"), 300);
+    game.revoke("state.write").grant("state.write");
+    await game.frames(1);
+    assert.equal(game.grappleReach("hookshot"), 100);
+    assert.equal(game.grappleReach("longshot"), 100);
+    assert.equal(game.grappleContact("hookshot"), false);
+  },
+};"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#""entry":"#, r#""multiplayer":"all", "entry":"#)
+        .replace(r#"["state.read", "ui.hud"]"#, r#"["state.read", "state.write"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(r.counts(), (3, 0, 0), "{r:#?}");
+}
+
+#[test]
 fn grapple_runner_loses_its_rules_when_the_tested_mod_restarts() {
     check_grapple_runner("script", true);
 }

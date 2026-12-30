@@ -322,6 +322,9 @@ TEST_CASE("the actor's snapshot is carried from submission to the population; th
     CHECK_FALSE(src_has(src_block(draw, "void vrs_dispatch_adaptive("), "host->focal_state"));
     const std::string cap_focal = src_block(replay, "FocalSnapshot capture_focal_state(");
     const std::string want_focal = src_block(draw, "bool vrs_focal_capture_wanted(");
+    CHECK(src_has(cap_focal, "snapshot.chain = host->longshot_chain()"));
+    CHECK(src_has(src_block(replay, "void replay("), "grapple_parts = focal_state.chain;"));
+    CHECK_FALSE(src_has(draw, "host->longshot_chain()"));
     CHECK((src_has(cap_focal, "vrs_focal_capture_wanted()") && src_has(cap_focal, "g_focal_cut_gen")));
     CHECK((src_has(want_focal, "dev.vrs_attach_storage") && src_has(want_focal, "dev.push_descriptor")));
     const struct { std::string text; std::vector<const char*> has; } sites[] = {

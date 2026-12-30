@@ -1,6 +1,22 @@
 # Pieces of the draw path its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs in
 # a small header it can include.
 
+[grapple_skin]
+source = "gpu/vk/vk_draw.cpp"
+between = ["namespace launcher_parts {", "\nvoid draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {"]
+
+[[grapple_skin.mutant]]
+name = "the following draw keeps the last span's palette"
+replace = [["bound().desc.valid = false;", "bound().desc.valid = true;"]]
+
+[[grapple_skin.mutant]]
+name = "a new span only updates part of the pushed set"
+replace = [["pushed()[0].cmd = VK_NULL_HANDLE;", "pushed()[0].cmd = 1;"]]
+
+[[grapple_skin.mutant]]
+name = "a launcher arriving before the colour chain never resolves the earlier depth draw"
+replace = [["else if (!shared && a.copies) fit.identity.put(g.submitted, fit.origin, a);", "else if (!shared && a.copies) (void)a;"]]
+
 [draw_dummy_family_struct]
 source = "gpu/vk/vk_draw.cpp"
 block = "struct DepthDummyFamily "

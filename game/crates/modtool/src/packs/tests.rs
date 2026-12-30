@@ -292,6 +292,9 @@ fn version_record_has_what_the_supported_build_gives() {
         "items.setClearOnReselect",
         "rules.grappleBounces",
         "rules.grappleBounces.add",
+        "rules.grappleReach",
+        "rules.grappleReach.add",
+        "rules.grappleReach.addExtreme",
     ];
     // (a fake game of this thread's without the lock-on cursor's sites is no part of the record's)
     game_core::hud::lock_on::lack_for_tests(true);
