@@ -1,4 +1,4 @@
-/* Win32's and XInput's types and the quiet host calls nn_hid.c's pad code needs (aim_invert.c, xinput_*.c). */
+/* Win32's and XInput's types and the quiet host calls nn_hid.c's pad code needs (xinput_*.c). */
 #pragma once
 #include <stdint.h>
 typedef long LONG;

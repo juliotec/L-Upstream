@@ -1,6 +1,6 @@
 //! The hook-site runtime: what runs where the lifted game calls out to the game side.
 //!
-//! The builder places a hook at each site of the game's site tables (`game/sites/sites.toml` and the built-in mods'
+//! The builder places a hook at each site of the game's site tables (`games/oot/sites.toml` and the built-in mods'
 //! `game/mods/<name>/sites.toml`, each site with its place in each supported game build). The hook reads a flag and,
 //! when it is set, calls the site's slot with the guest thread's registers:
 //!
@@ -8,7 +8,7 @@
 //! if (hos_site_on_camera_lens) hos_site_fn_camera_lens(c);
 //! ```
 //!
-//! This crate defines those flags and slots (from the site tables, `game/sites/sites.toml` and the built-in mods', by `build.rs`), and everything behind them:
+//! This crate defines those flags and slots (from the site tables, `games/oot/sites.toml` and the built-in mods', by `build.rs`), and everything behind them:
 //!
 //! - [`chain`]: a site's chain of handlers, its owner and its subscribers, published whole and run by the hook;
 //! - [`rules`]: data rules' values and tables, which the lifted code reads in C without calling back;
@@ -148,7 +148,7 @@ impl SiteId {
         table::SITES[self.0].outcome
     }
 
-    /// Who defines it: `"core"` (`game/sites/sites.toml`), a built-in mod's id (`"system/text"`: its
+    /// Who defines it: a game (`"game/oot"`: `games/oot/sites.toml`), a built-in mod's id (`"system/text"`: its
     /// `game/mods/<name>/sites.toml`), or `""` for a site no table of this checkout has.
     #[must_use]
     pub fn owner(self) -> &'static str {

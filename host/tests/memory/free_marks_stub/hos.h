@@ -4,7 +4,6 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
-extern const char hos_main_build_id[];
 typedef struct { uint64_t x[32]; } Ctx;
 #define HLE(sym) void imp_##sym(Ctx *c)
 #define ARG(n) (c->x[n])

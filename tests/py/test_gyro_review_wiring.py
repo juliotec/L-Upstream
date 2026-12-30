@@ -12,9 +12,9 @@ def read(name):
 
 class GyroReviewWiringTests(unittest.TestCase):
     def test_review_address_table_is_complete(self):
-        host = read("host/gyro_aim.c")
-        sites = tomllib.loads(read("game/sites/sites.toml"))
-        rust = read("game/crates/game-core/src/locations.rs")
+        gyro = read("games/oot/crates/game-core/src/camera/gyro.rs")
+        sites = tomllib.loads(read("games/oot/sites.toml"))
+        rust = read("games/oot/crates/game-core/src/locations.rs")
         expected = {
             "camera.gyroActorManager": 0x84C9E0D0,
             "camera.gyroLinkClass": 0x84B6DFC0,
@@ -24,7 +24,7 @@ class GyroReviewWiringTests(unittest.TestCase):
                   for x in sites["location"] if x["name"] in expected}
         self.assertEqual(actual, expected)
         for name in expected:
-            self.assertIn(f'"{name}"', host)
+            self.assertIn(f'Location::{name.replace(".", "_")}.', gyro)
             self.assertIn(f'{name.replace(".", "_")} = "{name}"', rust)
 
     def test_calibration_caps_abi_matches(self):

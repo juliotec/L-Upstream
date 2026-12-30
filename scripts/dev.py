@@ -18,7 +18,7 @@ Measure in the game, through the queue (scripts/devtools/ab.py):
                                             a switch (set against unset), or this checkout's change against its base:
                                             the scene loaded, warmed up, and timed in interleaved runs. Failures go in
                                             results.json. A comparison with a verdict writes measurements.md.
-    dev.py ab --route ROUTE ...             the same over a route (assets/routes/): the input recorded once, given back
+    dev.py ab --route ROUTE ...             the same over a route (the game's routes/): the input recorded once, given back
 A mod's own tests in the real game, through the queue (scripts/devtools/gametests.py):
     dev.py game-tests MOD_OR_FOLDER [--save NAME] [--runtime DIR] [--window] [--json] [--dry-run]
                                             run as it is (nothing built: the game compiles its TypeScript) in the
@@ -45,7 +45,7 @@ Only the tests a change reaches, as one build job (scripts/devtools/testchanged.
                                             crates, their dependents and repo-checks, the Python tests (also `mise run
                                             test-changed`)
 Routes, input recordings for tests and dev.py ab (scripts/devtools/routes.py):
-    dev.py route record --save NAME --name ROUTE    play it once from a repository save: to assets/routes/
+    dev.py route record --save NAME --name ROUTE    play it once from a repository save: to the game's routes/
     dev.py route check | list               a route holds only what a route may; the routes
 The PC's job queue (scripts/devtools/jobqueue.py):
     dev.py queue run NAME [--mode MODE] -- CMD...   CMD when the queue lets it

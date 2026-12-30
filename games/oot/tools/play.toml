@@ -1,0 +1,140 @@
+# How the developer tools play this game (scripts/devtools/games.py). What each key means: games/README.md.
+save = "kokiri-start"
+skip_title = "system/skip-title:skip_title_screen=1"
+memtour = [13, 1, 2, 3, 0, 7, 9, 11]
+
+[ab]
+scene = "hyrule-field"
+release_scenes = ["kokiri-forest", "market", "hyrule-field"]
+
+[ab.scenes.kokiri-house]
+about = "Link's house, as the repository save loads (indoors)"
+age = "child"
+
+[ab.scenes.kokiri-forest]
+about = "Kokiri Forest, child"
+to = "Kokiri Forest"
+age = "child"
+
+[ab.scenes.hyrule-field]
+about = "Hyrule Field, child (open, far view)"
+to = "Hyrule Field"
+age = "child"
+
+[ab.scenes.hyrule-field-adult]
+about = "Hyrule Field, adult"
+to = "Hyrule Field"
+age = "adult"
+
+[ab.scenes.hyrule-field-night]
+about = "Hyrule Field at 22:00, child"
+to = "Hyrule Field"
+age = "child"
+hour = 22
+
+[ab.scenes.market]
+about = "Market, child (crowded)"
+to = "Market"
+age = "child"
+
+[ab.scenes.kakariko]
+about = "Kakariko Village, child"
+to = "Kakariko Village"
+age = "child"
+
+[ab.scenes.lost-woods]
+about = "Lost Woods, child (the heaviest cloth: #2036's scene)"
+to = "Lost Woods"
+age = "child"
+
+[ab.scenes.zora-river]
+about = "Zora's River, child (the plants: many small mesh draws)"
+to = "Zora's River"
+age = "child"
+
+[ab.scenes.hyrule-field-market]
+about = "Hyrule Field by the Market, child"
+to = "Hyrule Field (Market side)"
+age = "child"
+
+[ab.scenes.goron-city]
+about = "Goron City, child"
+to = "Goron City"
+age = "child"
+
+[ab.scenes.zora-river-adult]
+about = "Zora's River, adult"
+to = "Zora's River"
+age = "adult"
+
+[ab.scenes.lake-hylia]
+about = "Lake Hylia, adult (water)"
+to = "Lake Hylia"
+age = "adult"
+
+[ab.scenes.deku-tree]
+about = "Inside the Deku Tree, child (a dungeon)"
+to = "Inside the Deku Tree"
+age = "child"
+
+[ab.scenes.fire-temple]
+about = "Fire Temple, adult (heat haze)"
+to = "Fire Temple"
+age = "adult"
+
+# The parity gates' scenario. Each step ends in a checkpoint of its name. kind: what Link's position at the checkpoint comes
+# from, which sets its tolerance: "spawn" (a save's or a teleport's arrival point), "still" (no input since one), "moved"
+# (after a walk). Changing a step changes what is compared: the version goes up, and runs of different versions are not
+# compared.
+[parity]
+version = 2   # (2: the 60 cap, and checkpoints at a game calm SETTLED_SAMPLES times in a row)
+
+[[parity.steps]]
+name = "start"
+do = "control"
+kind = "spawn"
+
+[[parity.steps]]
+name = "still"
+do = "wait"
+frames = 180
+kind = "still"
+
+[[parity.steps]]
+name = "walk"
+do = "inputs"
+kind = "moved"
+after = 90
+steps = [
+    { at = 0, stick = "L", x = 0, y = 1, frames = 40 },
+    { at = 40, stick = "L", x = 1, y = 0, frames = 20 },
+    { at = 60, stick = "L", x = 0, y = -1, frames = 30 },
+]
+
+[[parity.steps]]
+name = "field"
+do = "teleport"
+to = "HyruleField_Child"
+kind = "spawn"
+
+[[parity.steps]]
+name = "field-walk"
+do = "inputs"
+kind = "moved"
+after = 90
+steps = [
+    { at = 0, stick = "L", x = 0, y = 1, frames = 120 },
+    { at = 120, stick = "R", x = 1, y = 0, frames = 60 },
+]
+
+[[parity.steps]]
+name = "forest"
+do = "teleport"
+to = "KokiriForest_Child"
+kind = "spawn"
+
+[[parity.steps]]
+name = "end"
+do = "wait"
+frames = 120
+kind = "still"

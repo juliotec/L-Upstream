@@ -1,6 +1,6 @@
-"""A game driven along the pipeline tour's route: started with the bridge on and the live input file (start_game), Game
-(its bridge, the frames counted, the list's growth), the teleports and the age switch with the game's own answers, a new
-game to control of Link, and the route's steps (play)."""
+"""A game driven through its bridge: started with the bridge on and the live input file (start_game), Game (its bridge, the
+frames counted, the list's growth), the teleports and the age switch with the game's own answers, and a new game to
+control. Where a tour goes and what it does there is the game's own (games/<id>/tools/tour.py, which plays it with these)."""
 import os
 import signal
 import struct
@@ -9,9 +9,9 @@ import time
 
 import longshot_bridge
 from tours.memory import MemoryStop, held_mb, meminfo, proc_mb, run_problem
-from tours.route import (ACT, BOOTS_OFF, DIVE, DIVE_AT, GAME_OVER_AT, GAME_OVER_FRAMES, GAME_OVER_PRESS_FROM, LOOK,
-                         NIGHT_AT, SETTLE_MAX, SETTLE_QUIET, TIME_ACTION, UNDERWATER_GEAR, UNSTICK, dungeons_from,
-                         item_stops, items_unlock, pause_pick, stop_labels)
+
+# Presses that end what holds a map change back (a conversation, a question, an item's prompt), one at a time in turn
+UNSTICK = ["0:A/100", "0:B/100", "0:LDOWN/150,0.3:A/100", "0:B/100", "0:LUP/150,0.3:A/100", "0:B/100,0.4:B/100"]
 
 class Failed(Exception):
     pass
@@ -199,7 +199,7 @@ def calm_after(g, want, start, limit_frames):
     return g.calm(want, max(60, limit_frames - (g.frame - start)))
 
 
-# what in a refusal's message says that asking again will never do (game/crates/game-core's travel.rs Refusal: no map for
+# what in a refusal's message says that asking again will never do (games/oot/crates/game-core's travel.rs Refusal: no map for
 # Link's age there, no such destination, a request the game could not build, Link's age not in its data, an input recording
 # playing, which takes its own and none of the bridge's: host/input_movie.c); the rest (an event playing, a map loading,
 # another teleport in the last 8 s, the event manager not there yet) pass
@@ -383,98 +383,3 @@ def stop_game(proc, bridge=None, grace=15):
         except ProcessLookupError:
             pass
         proc.wait()
-
-
-def play(g, a, steps, rows_out, count, args):
-    """The route's steps on game g. count(label) adds a report row. args: settle_quiet and settle_max, a stop's settle (frames)"""
-    misses = 0
-    dived = False
-    quiet, most = getattr(args, "settle_quiet", SETTLE_QUIET), getattr(args, "settle_max", SETTLE_MAX)
-    picks = item_stops(a)
-    for at, step in enumerate(steps):
-        g.at = at
-        kind = step[0]
-        if g.mem and not g.dry and kind == "visit" and at and stop_labels(a, steps[:at]):
-            held = g.held()   # (between stops: a game past the soft limit ends here, a fresh one does the rest)
-            if held is not None and held > g.mem["soft_mb"]:
-                raise MemoryStop("the game holds %d MB after a stop, a fresh game from here on (over %d)" % (held, g.mem["soft_mb"]),
-                                 soft=True)
-        if kind == "newgame":
-            phases = new_game(g)
-            if g.profile is not None and not g.dry:   # (control: the counters from here on are play's)
-                g.profile.reset()
-                g.note("vk profile: counters cleared")
-            count("new game: title, opening, Link's house")
-            rows_out[-1]["phases"] = phases
-        elif kind == "items":
-            for n in items_unlock(a):   # (one a live poll: the game keeps the last action a poll read, host/nn_hid.c)
-                g.cheat(n)
-            g.frames(30)
-            count("every item")
-        elif kind == "press":
-            g.press(step[1], step[3])
-            g.settle(30, 120)
-            count(step[3])
-        elif kind == "age":
-            switch_age(g, "adult")
-            count("age switched: adult")
-        elif kind == "gameover":
-            banc = a["bancs"][step[1]][0]
-            teleport(g, step[1], banc, "child")
-            count("%s (child), hearts not protected" % GAME_OVER_AT)
-            end = g.frame + GAME_OVER_FRAMES
-            while g.frame < end and not g.dry:   # (the heat; then A: Continue)
-                g.frames(180)
-                if g.frame > end - GAME_OVER_FRAMES + GAME_OVER_PRESS_FROM:
-                    g.tap("A")
-            count("Game Over")
-        elif kind == "visit":
-            _, age, i, k = step
-            name = a["teleports"][i][0]
-            banc = a["bancs"][i][0 if age == "child" else 1]
-            try:
-                where = teleport(g, i, banc, age)
-            except Failed as e:   # (one stop missed, said in the report; three in a row end the run)
-                misses += 1
-                g.note("missed: %s" % e)
-                count("%s (%s): MISSED" % (name, age))
-                if misses >= 3:
-                    raise Failed("three stops in a row missed: %s" % e)
-                continue
-            misses = 0
-            g.note("arrived: %s" % where)
-            g.mark("arrive")
-            if name in DIVE_AT:
-                g.press(DIVE, "dive")
-            g.press(LOOK, "look")
-            g.mark("look")
-            if name in DIVE_AT and age == "adult" and not dived:
-                dived = True
-                count("%s (%s)" % (name, age))
-                g.press(UNDERWATER_GEAR, "iron boots, Zora tunic")
-                try:   # (arrived again, in the water: with the boots Link sinks to the bottom)
-                    map_change(g, "teleport", lambda st: True, 60 * 60, reload=True, to=i)
-                    g.frames(300)
-                    g.press(LOOK, "look")
-                    g.settle(quiet, most)
-                    count("%s (%s) underwater" % (name, age))
-                except Failed as e:
-                    g.note("underwater missed: %s" % e)
-                g.press(BOOTS_OFF, "boots off")
-                continue
-            if (age, i) in picks:   # (once an age, and where a pass of the stop's own could meet them: ITEMS_ONCE, ITEMS_PASSES)
-                k = picks.index((age, i))
-                pick, _ = pause_pick(k)
-                g.press(pick, "item %d from the pause menu" % (k + 1))
-                g.press(ACT, "sword, shield, item")
-                g.mark("items")
-            g.settle(quiet, most)   # (on once no new pipeline came for `quiet` frames, `most` at most)
-            count("%s (%s)" % (name, age))
-            if name in NIGHT_AT and i < dungeons_from(a):
-                g.cheat(TIME_ACTION + 22)
-                g.frames(60)
-                g.press(LOOK, "look at night")
-                g.settle(quiet, most)
-                count("%s (%s) at night" % (name, age))
-                g.cheat(TIME_ACTION + 12)
-                g.frames(60)

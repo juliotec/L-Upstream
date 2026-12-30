@@ -72,7 +72,7 @@ export const BADGES = [
   { test: /on the Bindings page/i, label: 'On the Bindings page' },
 ];
 
-/// The system mods' manifests (each game/mods/*/mod.toml's text, read as TOML), in their folders' order: the menu's rows.
+/// The system mods' manifests (each game/mods/*/mod.toml's and games/*/mods/*/mod.toml's text, read as TOML), in their folders' order: the menu's rows.
 export function readManifests(texts) {
   return texts.map(text => parseToml(text));
 }

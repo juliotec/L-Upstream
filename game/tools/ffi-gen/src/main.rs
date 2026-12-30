@@ -9,7 +9,7 @@
 //!   exports (its `extern "C"` functions, the `#[repr(C)]` types they name and its `pub const GAME_*`).
 //! - `game/crates/host-sys/src/ffi.rs`, what the host gives the game side: made from `host/game_host.h`'s declarations
 //!   (`host_rs`), and the few of game.h's that host-sys calls back.
-//! - `game/crates/cloth/src/ffi/kernels.rs`, the cloth kernels' entry points, from their headers (`kernels/cloth_*.h`).
+//! - `games/oot/crates/cloth/src/ffi/kernels.rs`, the cloth kernels' entry points, from their headers (`kernels/cloth_*.h`).
 //!
 //! All are checked in, so neither a player's build nor the game's needs this tool. With `--check` it writes nothing
 //! and exits 1 naming each file that differs (CI runs it, beside schema-gen's). Exit codes: 0 all written or all

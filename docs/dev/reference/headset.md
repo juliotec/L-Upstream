@@ -77,7 +77,7 @@ The game's picture may also be narrower than 5:4, down to 3:4, an eye's shape, w
 (`HOS_ASPECT`, or the monitor's with the Aspect ratio following it); on a screen the narrowest is 5:4. The Insert menu's
 Output resolution list shows each size's picture at that shape, and the renderer is told the picture the run made, the
 game's own output too. The widescreen system mod's hidden HUD area (`hud_area_width`, `hud_area_height`) keeps the HUD's
-sides and corners in the middle of the picture instead of out at its edges ([its README](../../../game/mods/widescreen/README.md)).
+sides and corners in the middle of the picture instead of out at its edges ([its README](../../../games/oot/mods/widescreen/README.md)).
 
 What is drawn at the window is not in it: mod overlays, the Insert menu ([a panel of its own](#the-menus-panel)), the Window scaling filter and the mods'
 output effects (Colour vision, the CRT filter: they run in the window's scaling pass, at its size; one warn line says so). With
@@ -103,7 +103,7 @@ the newest to the game (`host/rx_backend.c hos_headset_head`): a short lock and 
 holds no game thread. While the session does not render (the headset taken off) the game has no pose: its camera is the
 game's again.
 
-**The game's camera** (`game/crates/game-core/src/camera/head.rs`). At the end of `camera.view`'s chain
+**The game's camera** (`games/oot/crates/game-core/src/camera/head.rs`). At the end of `camera.view`'s chain
 (`debug::free_view`, after a mod's override and the free camera, before the matrix is recorded for the mods), camera
 zero's view takes the newest pose on top of whatever won: its eye, yaw and pitch kept, its roll left out, the head's turn
 after them and its place, metre for metre, along the camera's level axes. At `camera.lens` camera zero (an event's
@@ -155,7 +155,7 @@ apex pulled back by half their distance over the lens's tangent.
 **Steady while the head drives.** The game picks a model's level of detail by its depth along the view and the lens, and
 fits the sun's nearest shadow map to the view each frame: with the head on its camera, every look would change levels
 and crawl the shadow map. So while the head drives camera zero it asks for steady decisions
-(`game/crates/game-core/src/camera/steady.rs`; [the camera](camera.md#steady-decisions)): the Detail mod's Steady model
+(`games/oot/crates/game-core/src/camera/steady.rs`; [the camera](camera.md#steady-decisions)): the Detail mod's Steady model
 detail acts as on, and the Shadows mod's Steady sun shadows runs at every size (With Highest as Always; Off stays Off).
 The player's rows are not written. The ask stands for a second after the last pose, so a short stall does not swap
 levels back and forth, and lapses by itself where no camera update comes (the title, a load); leaving Third person in
@@ -185,7 +185,7 @@ up, 55 down) leaves rows at its top that neither eye's cut reaches: 16 % of them
   is what the picture's own submissions left out as they were replayed (`Submissions::picture`), not the pose's to say:
   a game that stalls between a submission and its present, or a session lost there, has a picture with no pose and those
   rows not drawn. The mods' labels over the picture stay on what they name (`Window::whole`), and the mods' d-pad icons
-  on the game's own (`game_core::camera::lens::placed`). The headset's copy takes the picture whole, and with no pose,
+  on the game's own (`game_api::camera::placed`). The headset's copy takes the picture whole, and with no pose,
   for the screen in the room, what the window shows. The pause menu's picture has no pose of the head: the window shows
   all of it, so the mouse and the mods' pages there are placed as without a headset.
 - **The HUD** has its top at the first row drawn: the game asks for the share with the head (`LsVkHeadsetHead.left_out`,
@@ -205,7 +205,7 @@ aim pose, in the same room as the head), wherever the head looks. Yaw only: the 
 roll left out (looking down at Link's feet does not change it); within about 6 degrees of straight up or down there is
 none and the last holds. Read live.
 
-At each camera update of camera zero (`game/crates/game-core/src/camera/move_dir.rs`, from `head.rs`'s `on_view`, with
+At each camera update of camera zero (`games/oot/crates/game-core/src/camera/move_dir.rs`, from `head.rs`'s `on_view`, with
 the game's own matrix and the one drawn) the heading wanted is put on the game's camera as the head is (a turn about the
 room's up alone), and the stick's turn is the angle round the world's up from the drawn view's forward to that one
 (Camera's: to the game camera's own forward). It is handed to the host (`hos_headset_move`) with a time 250 ms on: each
@@ -218,7 +218,7 @@ left controller there and aimed; without it the stick is as the drawn view has i
 
 The host turns the stick at each of the player's reads (`host/nn_hid.c npad_states`, `host/headset_pad.h hs_move_turn`):
 every source's left stick (a pad's, the VR controllers' as a pad, the keys', the control bridge's), after the free camera
-and the flight took theirs, not with Insert or a game menu up (`game_menu_screen_up`). It comes after the mods'
+and the flight took theirs, not with Insert or a game menu up (`own_menu`, as the game's own rules say). It comes after the mods'
 controller (`hos_pad_hook`): the mods' reads, filters and transforms have the player's own stick, and a filter's draft is
 turned as the player's is. A push the turn takes past an axis's range is shortened along its own way. A recording
 records the turned stick; its playback is not turned again. None asked: one load.
@@ -300,8 +300,8 @@ window in front, as a chord of the player's own on Open menu does: the menu read
 the headset another window is usually in front.
 While they are there the pads count with the
 game's window behind another one (unless `HOS_INPUT_BACKGROUND` says otherwise): the player is in the headset. The
-ocarina's note rows then play from the pads there too, the keyboard's not (`oc_pad_word`). The right trigger's pull is a
-pad's R2 for the Hookshot's Squeeze to fire and Let go to cancel (`hos_headset_hookshot`), the deeper of it and the
+ocarina's note rows then play from the pads there too, the keyboard's not (`row_play_word`). The right trigger's pull is a
+pad's R2 for the game's rules (the Hookshot's Squeeze to fire and Let go to cancel; `hos_headset_zr_pull`), the deeper of it and the
 pads', taken from the same reading as its buttons, where the player's pads reach the game (`read_input` read them: not
 with an exclusive source's word, nor behind other windows with them not counting). ZR falling as what could hold it
 changed is no let-go (`headset_pad.h hs_zr_fell_with_source`): the input's source (the window going behind, where

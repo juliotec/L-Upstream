@@ -1596,7 +1596,9 @@ impl Settings {
         save_open: bool,
         storage: &Storage,
     ) -> Vec<SettingRow> {
-        let shown = |s: &&SettingSpec| !s.native.hidden && s.native.codec != super::Codec::View;
+        let shown = |s: &&SettingSpec| {
+            !s.native.hidden && s.native.codec != super::Codec::View && games::running().takes_setting(id, &s.id)
+        };
         let mut specs: Vec<SettingSpec> = m.settings.iter().filter(shown).cloned().collect();
         if m.asks(Permission::Audio) {
             specs.push(sound_volume());
@@ -2671,9 +2673,9 @@ impl Settings {
         for (id, n) in self.native.iter().filter(|(id, _)| !self.hidden.contains(*id)) {
             // (a script mod's settings with a place: a native mod's every one)
             // (a hidden setting has no row: kept and set for a run alone)
-            for (d, s) in
-                n.decls.iter().zip(&n.specs).filter(|(d, s)| !d.native.hidden && (!n.script || s.place.is_some()))
-            {
+            for (d, s) in n.decls.iter().zip(&n.specs).filter(|(d, s)| {
+                !d.native.hidden && (!n.script || s.place.is_some()) && games::running().takes_setting(id, &d.key)
+            }) {
                 let mut v = self.run_value(storage, id, n.ver, s, Kept::of(d.store));
                 // (locked by another setting: the reason, and the value it shows meanwhile; its own is kept)
                 let declared = self.declared_lock(storage, id, d);

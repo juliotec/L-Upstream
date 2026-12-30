@@ -1,7 +1,7 @@
 //! The pipeline state lists (`gpu/vk/vk_draw.cpp`: `longshot_pipeline_states.bin`, written as the game is played), and
-//! the one a release ships: the repository's sources in `assets/pipeline_states/` merged into the game folder's
+//! the one a release ships: the repository's sources in `games/oot/pipeline_states/` merged into the game folder's
 //! `longshot_pipeline_states_shipped.bin`, whose pipelines the first start's shader preparation builds before the
-//! title (`assets/pipeline_states/README.md`).
+//! title (`games/oot/pipeline_states/README.md`).
 //!
 //! The sources: `tour.bin.xz` (the pipeline tour's), then `contrib/<name>.bin.xz` (one a contributed list) by name,
 //! each beside its note `<source>.md`. They merge in that order, each pipeline once, so the same sources always give

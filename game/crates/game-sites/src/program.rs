@@ -104,7 +104,7 @@ enum Act {
     Answer(Val),
 }
 
-/// Where a rule runs: one of the engine's sites (the core's and the built-in mods'), or a slot of the mods' own sites'
+/// Where a rule runs: one of the engine's sites (the game's and the built-in mods'), or a slot of the mods' own sites'
 /// pool ([`crate::modsite`]), which runs its rules in the slot's call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum At {
@@ -369,7 +369,7 @@ fn engine_target(owner: &str, name: &str) -> Result<Target, String> {
     let form = site.form().ok_or_else(|| format!("the site {} has no row in this Longshot's tables", site.name()))?;
     let args = site_args(site)?;
     let site_owner = site.owner();
-    let own = !site_owner.is_empty() && site_owner != site_table::CORE;
+    let own = !site_owner.is_empty() && !site_table::is_games(site_owner);
     if own && site_owner != owner {
         return Err(format!("the site {} is {site_owner}'s: a mod uses the game's sites and its own", site.name()));
     }

@@ -1,8 +1,91 @@
+use core::sync::atomic::{AtomicU8, Ordering};
+
 use crate::ffi::HosPad;
+pub use crate::ffi::HosPadTransform as PadTransform;
 
 /// The HID's bit of each button, in the API's order (A, B, X, Y, L, R, ZL, ZR, Plus, Minus, the left stick's
 /// press, the right's, the d-pad's left, up, right, down): the bits of `host/game_host.h`'s `HosPad`.
 pub const HID_BITS: [u32; 16] = [0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 4, 5, 12, 13, 14, 15];
+
+/// How many buttons a pad has.
+pub const BUTTONS: u32 = 16;
+
+/// A button, in the mod API's order (its bit in [`Pad::buttons`] is `1 << button as u32`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Button {
+    /// A.
+    A = 0,
+    /// B.
+    B,
+    /// X.
+    X,
+    /// Y.
+    Y,
+    /// L.
+    L,
+    /// R.
+    R,
+    /// ZL.
+    Zl,
+    /// ZR.
+    Zr,
+    /// Plus.
+    Plus,
+    /// Minus.
+    Minus,
+    /// The left stick's press.
+    Ls,
+    /// The right stick's press.
+    Rs,
+    /// The d-pad's left.
+    DpadLeft,
+    /// The d-pad's up.
+    DpadUp,
+    /// The d-pad's right.
+    DpadRight,
+    /// The d-pad's down.
+    DpadDown,
+}
+
+impl Button {
+    /// Every button, in the API's order.
+    pub const ALL: [Button; BUTTONS as usize] = [
+        Button::A,
+        Button::B,
+        Button::X,
+        Button::Y,
+        Button::L,
+        Button::R,
+        Button::Zl,
+        Button::Zr,
+        Button::Plus,
+        Button::Minus,
+        Button::Ls,
+        Button::Rs,
+        Button::DpadLeft,
+        Button::DpadUp,
+        Button::DpadRight,
+        Button::DpadDown,
+    ];
+
+    /// The button of that number in the API's order, `None` past the last.
+    #[must_use]
+    pub fn from_index(i: u32) -> Option<Self> {
+        Self::ALL.get(i as usize).copied()
+    }
+
+    /// Its bit in a pad's buttons.
+    #[must_use]
+    pub const fn bit(self) -> u32 {
+        1 << self as u32
+    }
+
+    /// The number of its bit in the host's pad.
+    #[allow(clippy::cast_possible_wrap)] // (0 to 15)
+    const fn hid_bit(self) -> i32 {
+        HID_BITS[self as usize] as i32
+    }
+}
 
 /// How far an axis of the host's sticks reads, either way.
 const STICK_MAX: f32 = 32767.0;
@@ -36,13 +119,9 @@ fn pad_from_host(p: &HosPad) -> Pad {
     Pad { connected: i32::from(p.connected != 0), buttons: api_from_hid(p.buttons), stick: p.stick.map(axis_from_host) }
 }
 
-/// The API's record as the host's.
+/// The API's record as the host's: a connected controller.
 fn pad_to_host(p: &Pad) -> HosPad {
-    HosPad {
-        connected: i32::from(p.connected != 0),
-        buttons: hid_from_api(p.buttons),
-        stick: p.stick.map(axis_to_host),
-    }
+    HosPad { connected: 1, buttons: hid_from_api(p.buttons), stick: p.stick.map(axis_to_host) }
 }
 
 /// The controller as the game reads it, as the mod API gives it.
@@ -74,7 +153,7 @@ pub enum PadRead {
 #[must_use]
 pub fn buttons_given() -> u64 {
     // SAFETY: a host global read atomically.
-    unsafe { crate::host::hos_hid_given.load(core::sync::atomic::Ordering::Relaxed) }
+    unsafe { crate::host::hos_hid_given.load(Ordering::Relaxed) }
 }
 
 /// Presses for the game, as the input movie writes them (`"0:A/200"`: pad 0's A held 200 ms).
@@ -109,12 +188,31 @@ pub fn pad_menu_presses(slot: i32) -> u32 {
     unsafe { crate::host::hos_pad_menu_presses(slot) }
 }
 
-/// Starts or stops recording what the player holds each time the game reads the controller (`hos_pad_watch`).
-/// Stopping forgets the last read.
-pub fn pad_watch(on: bool) {
+/// Who has the player's reads recorded ([`pad_watch`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadWatcher {
+    /// The mods' input service.
+    Mods = 1,
+    /// The game's map, for a mod's cursor.
+    Map = 2,
+}
+
+/// The watchers, one bit each.
+static PAD_WATCHERS: AtomicU8 = AtomicU8::new(0);
+
+/// Starts or stops recording what the player holds each time the game reads the controller, for `who`
+/// (`hos_pad_watch`): it goes on while any wants it. Stopping forgets the last read.
+pub fn pad_watch(who: PadWatcher, on: bool) {
+    let bit = who as u8;
+    let before = if on {
+        PAD_WATCHERS.fetch_or(bit, Ordering::Relaxed)
+    } else {
+        PAD_WATCHERS.fetch_and(!bit, Ordering::Relaxed)
+    };
+    let any = if on { before | bit } else { before & !bit } != 0;
     // SAFETY: a value call; the host stores atomics.
     unsafe {
-        crate::host::hos_pad_watch(i32::from(on));
+        crate::host::hos_pad_watch(i32::from(any));
     }
 }
 
@@ -144,8 +242,9 @@ pub fn pad_publish(pad: Option<&Pad>, consume: u32) {
 }
 
 /// What the game reads transformed from now on, at every read (`hos_pad_transform`): its sticks, its motion sensor
-/// and the native mouse camera's motion; `None`, as read. Held until set again (it does not lapse).
-pub fn pad_transform(t: Option<&crate::ffi::HosPadTransform>) {
+/// and the native mouse camera's motion; `None` (or the identity), as read. Held until set again (it does not lapse).
+pub fn pad_transform(t: Option<&PadTransform>) {
+    let t = t.filter(|t| **t != PadTransform::default());
     let at = t.map_or(core::ptr::null(), core::ptr::from_ref);
     // SAFETY: at is null or points to the caller's record, which the host copies before it returns.
     unsafe { crate::host::hos_pad_transform(at) }
@@ -229,22 +328,18 @@ impl Device {
     }
 }
 
-/// A button (by the API's order) held for the game until `until_ns` (the host's clock): the later of this and
-/// what it had (`hos_pad_press`), or exactly that when `exact` (0 or before: let go; `hos_pad_press_set`). A
-/// number past the last button does nothing.
-pub fn pad_press(button: u32, until_ns: i64, exact: bool) {
-    let Some(&bit) = HID_BITS.get(button as usize) else { return };
-    let until_ns = if exact { until_ns.max(0) } else { until_ns };
+/// A button held for the game until `until_ns` (the host's clock), added to what it reads after the replacement: the
+/// later of this and what it was held until (`hos_pad_press`).
+pub fn pad_press(button: Button, until_ns: i64) {
     // SAFETY: a value call; the host checks the bit and stores atomics.
-    unsafe {
-        #[allow(clippy::cast_possible_wrap)] // (a bit number, 0 to 15)
-        let bit = bit as i32;
-        if exact {
-            crate::host::hos_pad_press_set(bit, until_ns);
-        } else {
-            crate::host::hos_pad_press(bit, until_ns);
-        }
-    }
+    unsafe { crate::host::hos_pad_press(button.hid_bit(), until_ns) }
+}
+
+/// A button held for the game until exactly `until_ns` (0 or before: not held), as when a mod stops
+/// (`hos_pad_press_set`).
+pub fn pad_press_set(button: Button, until_ns: i64) {
+    // SAFETY: a value call; the host checks the bit and stores atomics.
+    unsafe { crate::host::hos_pad_press_set(button.hid_bit(), until_ns.max(0)) }
 }
 
 /// The Windows virtual key of a key's name as a keybind gives it (`"F6"`, `"A"`, `"Num1"`, `"Space"`, `"PageUp"`,
@@ -394,6 +489,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keys_by_name() {
+        assert_eq!(key_vk("A"), Some(0x41));
+        assert_eq!(key_vk("7"), Some(0x37));
+        assert_eq!(key_vk("a"), None, "a letter is upper case");
+        assert_eq!(key_vk("F1"), Some(0x70));
+        assert_eq!(key_vk("F12"), Some(0x7B));
+        assert_eq!(key_vk("F24"), Some(0x87));
+        assert_eq!(key_vk("F25"), None);
+        assert_eq!(key_vk("F0"), None);
+        assert_eq!(key_vk("F1x"), None);
+        assert_eq!(key_vk("Num4"), Some(0x64));
+        assert_eq!(key_vk("Num*"), Some(0x6A));
+        assert_eq!(key_vk("Space"), Some(0x20));
+        assert_eq!(key_vk("RAlt"), Some(0xA5));
+        assert_eq!(key_vk("/"), Some(0xBF));
+        assert_eq!(key_vk(""), None);
+        assert_eq!(key_vk("Nothing"), None);
+    }
+
+    #[test]
     fn buttons_map_both_ways() {
         assert_eq!(hid_from_api(1), 1, "A is bit 0 either way");
         // (L and R: API 4 and 5, HID 6 and 7; the sticks' presses: API 10 and 11, HID 4 and 5)
@@ -406,6 +521,17 @@ mod tests {
             assert_eq!(api_from_hid(hid_from_api(1 << b)), 1 << b);
         }
         assert_eq!(api_from_hid(0xffff), 0xffff);
+    }
+
+    #[test]
+    fn buttons_are_the_apis_order() {
+        assert_eq!(Button::from_index(0), Some(Button::A));
+        assert_eq!(Button::from_index(15), Some(Button::DpadDown));
+        assert_eq!(Button::from_index(16), None);
+        for (i, b) in Button::ALL.iter().enumerate() {
+            assert_eq!(*b as usize, i);
+        }
+        assert_eq!(Button::Plus.bit(), 1 << 8);
     }
 
     #[test]
@@ -425,7 +551,9 @@ mod tests {
         use crate::fake;
         fake::reset();
         assert_eq!(pad_read(), PadRead::NotYet);
-        pad_watch(true);
+        pad_watch(PadWatcher::Map, true);
+        pad_watch(PadWatcher::Mods, true);
+        pad_watch(PadWatcher::Mods, false);
         assert!(fake::pad_watching());
         fake::set_pad(Some(HosPad { connected: 1, buttons: 1 << 6 | 1 << 4, stick: [32767, 0, -32767, 0] }));
         let PadRead::Read(p) = pad_read() else { panic!("a read") };
@@ -435,8 +563,8 @@ mod tests {
         fake::set_pad_torn(true);
         assert_eq!(pad_read(), PadRead::Torn);
         fake::set_pad_torn(false);
-        pad_watch(false);
-        assert_eq!(pad_read(), PadRead::NotYet, "stopping forgets the last read");
+        pad_watch(PadWatcher::Map, false);
+        assert_eq!(pad_read(), PadRead::NotYet, "the last to stop forgets the last read");
     }
 
     #[cfg(feature = "fake")]
@@ -444,7 +572,7 @@ mod tests {
     fn a_replacement_and_its_consumed_buttons_reach_the_host_as_hid_bits() {
         use crate::fake;
         fake::reset();
-        let p = Pad { connected: 1, buttons: 1 << 5, stick: [0.5, -1.0, 0.0, 0.0] };
+        let p = Pad { connected: 0, buttons: 1 << 5 | 1 << 16, stick: [0.5, -3.0, f32::NAN, 0.0] };
         pad_publish(Some(&p), 1 << 11);
         let (pad, consume) = fake::published_pad().expect("set");
         assert_eq!(pad, Some(HosPad { connected: 1, buttons: 1 << 7, stick: [16383, -32767, 0, 0] }));
@@ -458,15 +586,13 @@ mod tests {
     fn presses_go_to_the_buttons_hid_bit() {
         use crate::fake;
         fake::reset();
-        pad_press(4, 500, false); // (L: HID bit 6)
-        pad_press(4, 300, false);
+        pad_press(Button::L, 500); // (L: HID bit 6)
+        pad_press(Button::L, 300);
         assert_eq!(fake::pad_presses()[6], 500, "the later end kept");
-        pad_press(4, 300, true);
+        pad_press_set(Button::L, 300);
         assert_eq!(fake::pad_presses()[6], 300, "set to exactly that");
-        pad_press(4, -5, true);
-        assert_eq!(fake::pad_presses()[6], 0, "let go");
-        pad_press(16, 500, false);
-        assert_eq!(fake::pad_presses(), [0; 16], "no button past the last");
+        pad_press_set(Button::L, -5);
+        assert_eq!(fake::pad_presses(), [0; 16], "let go");
     }
 
     #[cfg(feature = "fake")]

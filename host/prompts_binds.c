@@ -30,7 +30,7 @@ static int first_pad(const GameBinds *binds, int b, int face) {
 
 /* the Ocarina note rows' pad inputs as N64 ocarina button prompts (the Controls page's General row) draw the notes, L R A
    Y X: the low D the N64's A (HOS_PAD_N64_A, a picture), F, A, B and the high D the C buttons' arrows (the right stick's
-   down, right, left and up discs), as the N64 played them, whatever plays them now (host/nn_hid.c oc_notes reads the
+   down, right, left and up discs), as the N64 played them, whatever plays them now (host/nn_hid.c row_plays reads the
    game's own table). Pad faces only: the keyboard face still shows keys. A runtime over a base without the A's picture
    (hos_prompts_n64_a: made before it, or with no notes' textures) shows all five as bound, in the texts, on the staff and
    in the hint's room alike */

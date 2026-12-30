@@ -1,6 +1,7 @@
 // vk_draw.cpp's gameplay TAAU stand-in (cut: taau_key, taau_stand_in) over spies: seven RX_VK_TAAU_KEYS / mma
 // configurations, one process each (the keys are read into a static). A rejection reads no key; an eligible call
 // forwards its views, level, key and text to typed_upscale; the RGBA16F scene swaps both views.
+#include "game_shaders_given.h"
 #include "self_run.h"
 #include "std_all.h"
 #include "gpu/vk/game_upscale_policy.h"
@@ -54,7 +55,8 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input, VkImageView ou
 }
 namespace upscale_route { enum class Route { Network, StandIn, Blit, Engine, Stretch }; static bool wanted() { return false; } }
 namespace upscaler_rows { enum { GAME = 0 }; }
-static bool gameplay_network(uint64_t) { return false; }
+static bool gameplay_network(const Program&) { return false; }
+static const GameShadersGiven given("upscaler fd029a317a9a4b94");
 static void route_publish(upscale_route::Route, bool, const Texture*, const Texture*, uint32_t, int = 0, bool = false) {}
 #include "cut/taau_stand_in_fns.inc"
 
@@ -107,9 +109,9 @@ static int run_case(const char* c) {
           "the arguments forwarded");
     check(fwd.text == text, "the current key text forwarded");
   };
-  accepted(configured_keys ? configured_keys : "fd029a317a9a4b94", true);
+  accepted(configured_keys ? configured_keys : "the game's spatial upscale", true);
   configured_keys = "later diagnostic override", accepted(configured_keys, false);
-  configured_keys = nullptr, accepted("fd029a317a9a4b94", true);
+  configured_keys = nullptr, accepted("the game's spatial upscale", true);
   texture.format = VK_FORMAT_R16G16B16A16_SFLOAT;   // (an RGBA16F pair swaps both views)
   rejected("RGBA without the RGBA16F scene");
   tone = true;

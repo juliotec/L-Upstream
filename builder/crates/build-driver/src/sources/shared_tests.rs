@@ -51,6 +51,7 @@ fn case() -> Case {
         e("big-top-level", 0, &font),
         e("game/mods/a/small.glb", 0, &model[..LEAST - 1]),
         e("game/mods/a/tree.glb", 0, &model),
+        e("games/racer/mods/b/textures/pine.png", 0, &model),
         e("host/other.bin", 0, &noise(4, LEAST)),
         e(RUNTIME, 1, &runtime),
         e("third_party/font/font.ttf", 0, &font),
@@ -78,9 +79,10 @@ fn the_files_a_program_holds_are_taken_from_it_and_read_back_whole() {
     assert_eq!(w.shared, (0, 0));
     let (pack, w) = packed(&d, &c.tree, Some(&program));
     assert_eq!(w.shared, (2, (c.model.len() + c.font.len()) as u64));
+    // (the model is in two members, a mod of every game's and a game's own, and is named in both)
     // (what is left of them: the top-level font, the cut models; the runtime's second font is
     // no loss to the plain pack either, whose zstd names the first)
-    assert!(pack.len() + 2 * c.model.len() + 2 * c.font.len() < plain.len() + 2000, "{} {}", pack.len(), plain.len());
+    assert!(pack.len() + 3 * c.model.len() + 2 * c.font.len() < plain.len() + 2000, "{} {}", pack.len(), plain.len());
 
     let file = super::super::attach(&program, &pack).unwrap();
     let carried = super::super::verify(&file).unwrap();
@@ -94,7 +96,10 @@ fn the_files_a_program_holds_are_taken_from_it_and_read_back_whole() {
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = |p: &str| std::fs::metadata(into.join(p)).unwrap().permissions().mode() & 0o777;
-        assert_eq!((mode(RUNTIME), mode("game/mods/a/tree.glb") & 0o100), (0o755, 0), "the modes too");
+        assert_eq!(mode(RUNTIME), 0o755);
+        for model in ["game/mods/a/tree.glb", "games/racer/mods/b/textures/pine.png"] {
+            assert_eq!(mode(model) & 0o100, 0, "the modes too: {model}");
+        }
     }
     // (the check of an unpacked tree reads the same records, the table no file of the tree)
     assert_eq!(super::super::damaged(carried, &into).unwrap(), []);

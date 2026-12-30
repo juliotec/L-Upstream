@@ -2,11 +2,13 @@
 
 #[path = "../../../builder/crates/build-assets/src/prompts/faces.rs"]
 mod faces;
+#[path = "../../../games/oot/prompts/src/parts.rs"]
+mod parts;
 
 fn main() {
     let (scale, left, top) = (1.1136, 131.3, 462.6);
     for name in faces::all_faces() {
-        let Some(parts) = faces::parts(name) else { continue };
+        let Some(parts) = parts::parts(name) else { continue };
         for (input, (x, y, radius)) in parts.points {
             let style = if input.contains("paddle") { 2 } else { u8::from(radius == 0.0) };
             println!("{name} {input} {} {} {} {style}", x * scale + left, y * scale + top, radius * scale);

@@ -1,4 +1,4 @@
-# The pipeline state list a release ships (merged from the sources in assets/pipeline_states/): the repository's
+# The pipeline state list a release ships (merged from the sources in games/oot/pipeline_states/): the repository's
 # sources read, and every release path carries them.
 from tests.py import support
 from tests.py.support import ROOT
@@ -15,7 +15,7 @@ def load(name, path):
 class ShippedList(unittest.TestCase):
     def setUp(self):
         self.tool = load("pipeline_states", ROOT / "scripts" / "pipeline_states.py")
-        self.src = ROOT.joinpath(*self.tool.SOURCES)
+        self.src = Path(self.tool.sources_dir())
         self.tmp = Path(tempfile.mkdtemp(prefix="longshot-ship-states-"))
 
     def tearDown(self):
@@ -36,7 +36,7 @@ class ShippedList(unittest.TestCase):
         self.tool.write_note(str(c / "someone.md"), "someone", {k: "x" for k in self.tool.FIELDS}, [b""] * n)
 
     def test_committed_sources_read(self):
-        self.assertTrue(self.src.is_dir(), "assets/pipeline_states/ is not in the repository")
+        self.assertTrue(self.src.is_dir(), "games/oot/pipeline_states/ is not in the repository")
         paths = self.tool.sources(str(self.src))
         self.assertTrue(paths)
         for p in paths:

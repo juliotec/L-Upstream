@@ -208,15 +208,24 @@ fn scalar_read(t: &Type) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// The trait a function's service method is in.
-fn service_of(f: &Function, ns: Option<&Namespace>) -> String {
+/// What a function's service is of (a handle, an interface, a namespace), and whether it is a game's own (a field of
+/// `GameServices`), not one of `Services`'.
+fn service_of<'a>(s: &'a Schema, f: &'a Function, ns: Option<&'a Namespace>) -> (&'a str, bool) {
     if let Some(h) = &f.handle {
-        format!("{h}Api")
+        (h, s.handles.iter().any(|x| &x.name == h && x.game.is_some()))
     } else if let Some(i) = &f.interface {
-        format!("{i}Api")
+        (i, s.interfaces.iter().any(|x| &x.name == i && x.game.is_some()))
     } else {
-        format!("{}Api", camel(ns.map_or(ROOT_NS, |n| n.name.as_str())))
+        ns.map_or((ROOT_NS, false), |n| (&n.name, n.game.is_some()))
     }
+}
+
+/// Every trait of the services, by what it is of, and whether it is a game's own.
+fn services(s: &Schema) -> Vec<(&str, bool)> {
+    let namespaces = s.namespaces.iter().filter(|n| has_own_trait(n)).map(|n| (n.name.as_str(), n.game.is_some()));
+    let interfaces = s.interfaces.iter().map(|i| (i.name.as_str(), i.game.is_some()));
+    let handles = s.handles.iter().filter(|h| !h.functions.is_empty()).map(|h| (h.name.as_str(), h.game.is_some()));
+    namespaces.chain(interfaces).chain(handles).collect()
 }
 
 fn has_own_trait(n: &Namespace) -> bool {
@@ -230,8 +239,12 @@ fn param_name(p: &Param) -> String {
 }
 
 /// A trait method's signature (no `;`), for `f` as its trait has it: `first` is `this: Handle` or a binding.
-fn method_sig(f: &Function, first: Option<String>) -> String {
-    let mut args = vec!["&self".to_owned(), "cx: &mut crate::call::CallCx<'_>".to_owned()];
+fn method_sig(f: &Function, game: bool, first: Option<String>) -> String {
+    let mut args = vec!["&self".to_owned()];
+    if game {
+        args.push("svc: &crate::services::Services".into());
+    }
+    args.push("cx: &mut crate::call::CallCx<'_>".into());
     args.extend(first);
     for p in &f.params {
         args.push(format!("{}: {}", param_name(p), param_type(p)));
@@ -633,6 +646,9 @@ pub fn rust(s: &Schema) -> String {
         opt(n.parent.as_deref().map(|p| format!("Namespace::{}", camel(p))))
     });
     ns_fn(&mut o, "The module it is in.", "module(self) -> &'static str", &|n| lit(&n.module));
+    ns_fn(&mut o, "Whether it is a game's own, not Longshot's.", "is_a_games(self) -> bool", &|n| {
+        n.game.is_some().to_string()
+    });
     ns_fn(&mut o, "Its feature (none for the module longshot's own).", "feature(self) -> Option<Feature>", &|n| {
         feature_expr((n.name != ROOT_NS).then_some(n.name.as_str()))
     });
@@ -750,7 +766,7 @@ pub fn rust(s: &Schema) -> String {
         }
         for f in n.functions.iter().filter(|f| f.interface.is_none()) {
             method_doc(&mut o, f, "    ");
-            let _ = writeln!(o, "    {};\n", method_sig(f, None));
+            let _ = writeln!(o, "    {};\n", method_sig(f, n.game.is_some(), None));
         }
         let _ = writeln!(o, "}}\n");
     }
@@ -768,7 +784,11 @@ pub fn rust(s: &Schema) -> String {
         let _ = writeln!(o, "pub trait {}Api {{", it.name);
         for f in &it.functions {
             method_doc(&mut o, f, "    ");
-            let _ = writeln!(o, "    {};\n", method_sig(f, Some(format!("binding: {}Binding", it.name))));
+            let _ = writeln!(
+                o,
+                "    {};\n",
+                method_sig(f, it.game.is_some(), Some(format!("binding: {}Binding", it.name)))
+            );
         }
         let _ = writeln!(o, "}}\n");
     }
@@ -777,19 +797,14 @@ pub fn rust(s: &Schema) -> String {
         let _ = writeln!(o, "pub trait {}Api {{", h.name);
         for f in &h.functions {
             method_doc(&mut o, f, "    ");
-            let _ = writeln!(o, "    {};\n", method_sig(f, Some("this: crate::value::Handle".into())));
+            let _ =
+                writeln!(o, "    {};\n", method_sig(f, h.game.is_some(), Some("this: crate::value::Handle".into())));
         }
         let _ = writeln!(o, "}}\n");
     }
     let _ = writeln!(o, "/// Every service, as the thunks reach them (`crate::services::Services` implements it).");
-    let supers: Vec<String> = s
-        .namespaces
-        .iter()
-        .filter(|n| has_own_trait(n))
-        .map(|n| format!("{}Api", camel(&n.name)))
-        .chain(s.interfaces.iter().map(|it| format!("{}Api", it.name)))
-        .chain(s.handles.iter().filter(|h| !h.functions.is_empty()).map(|h| format!("{}Api", h.name)))
-        .collect();
+    let supers: Vec<String> =
+        services(s).into_iter().filter(|(_, game)| !game).map(|(of, _)| format!("{}Api", camel(of))).collect();
     let _ = writeln!(o, "pub trait ApiServices: {} {{", supers.join(" + "));
     let _ = writeln!(o, "    /// Whether the player granted the mod the permission.");
     let _ = writeln!(o, "    fn granted(&self, mod_id: &crate::call::ModId, permission: Permission) -> bool;\n");
@@ -798,6 +813,23 @@ pub fn rust(s: &Schema) -> String {
         "    /// Whether this game build has the feature. A member's feature is false whenever its namespace's is."
     );
     let _ = writeln!(o, "    fn has(&self, feature: Feature) -> bool;\n");
+    let _ = writeln!(o, "    /// The running game's own services.");
+    let _ = writeln!(o, "    fn own(&self) -> &GameServices;\n");
+    let _ = writeln!(o, "    /// What a call of a game's own service is lent.");
+    let _ = writeln!(o, "    fn lent(&self) -> &crate::services::Services;");
+    let _ = writeln!(o, "}}\n");
+    let _ = writeln!(
+        o,
+        "/// The services of the games' own part of the API (`{}/<id>/{}`), which the running game's code gives: `None`, not this\n\
+         /// game's.\n#[derive(Clone, Default)]\npub struct GameServices {{\n    \
+         /// Each of them once: the frame's step and a mod's stop.\n    \
+         pub all: std::rc::Rc<[std::rc::Rc<dyn crate::services::GameService>]>,",
+        paths::GAMES_DIR,
+        paths::GAME_SCHEMA_DIR
+    );
+    for (of, _) in services(s).into_iter().filter(|(_, game)| *game) {
+        let _ = writeln!(o, "    /// `{of}`.\n    pub {}: Option<std::rc::Rc<dyn {}Api>>,", c_ident(of), camel(of));
+    }
     let _ = writeln!(o, "}}\n");
 
     rt_module(&mut o, s);
@@ -1073,6 +1105,11 @@ mod rt {{
         Ok(())
     }}
 
+    /// The running game's own service: a game without it has none of its features, so its calls were refused before.
+    pub(super) fn own<'a, T: ?Sized>(service: &'a Option<std::rc::Rc<T>>, path: &str) -> ApiResult<&'a T> {{
+        service.as_deref().ok_or_else(|| ApiError::not_available(path))
+    }}
+
     /// An `UnknownNameError` from the service, told its list and the name (the argument) that was not in it.
     pub(super) fn unknown(e: ApiError, list: &str, name: &str) -> ApiError {{
         if e.class == crate::error::ErrorClass::UnknownName {{ {unknown} }} else {{ e }}
@@ -1236,7 +1273,6 @@ fn thunk(o: &mut String, s: &Schema, ns: Option<&Namespace>, f: &Function) {
         );
     }
     let mut call: Vec<String> = vec!["cx".into()];
-    let service = service_of(f, ns);
     if f.handle.is_some() {
         call.push("this".into());
     }
@@ -1319,7 +1355,18 @@ fn thunk(o: &mut String, s: &Schema, ns: Option<&Namespace>, f: &Function) {
         let _ = writeln!(o, "    let promise = cx.host.promise();");
         call.push("promise".into());
     }
-    let mut invoke = format!("{service}::{}(svc, {})", rust_ident(&f.name), call.join(", "));
+    let (of, game) = service_of(s, f, ns);
+    let mut invoke = if game {
+        format!(
+            "rt::own(&svc.own().{}, {})?.{}(svc.lent(), {})",
+            c_ident(of),
+            lit(path),
+            rust_ident(&f.name),
+            call.join(", ")
+        )
+    } else {
+        format!("{}Api::{}(svc, {})", camel(of), rust_ident(&f.name), call.join(", "))
+    };
     if let Some(u) = &f.unknown_name {
         let _ = write!(invoke, ".map_err(|e| rt::unknown(e, {}, a{}))", lit(&u.list), u.index);
     }

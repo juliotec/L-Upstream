@@ -79,7 +79,7 @@ class GameTests(unittest.TestCase):
         self.assertIn("window: none (HOS_HEADLESS=1)", r.stdout)
         r = subprocess.run(DEV + ["game-tests", mod, "--save", "Not A Save"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
-        self.assertIn("a repository save's name", r.stderr)
+        self.assertIn("no such repository save", r.stderr)
         r = subprocess.run(DEV + ["game-tests", mod, "--save", "no-such-save"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
         self.assertIn("no such repository save", r.stderr)

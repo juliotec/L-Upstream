@@ -3,8 +3,8 @@
 // not overflow the game's fixed record storage. Grass distance (#1382) only changes reach/fade uniforms for separate
 // short decorative blades and never binds these lists; flowers, shrubs and other foliage use other paths again.
 //
-// The game builds Hyrule Field's simulated turf on the GPU each frame: a compute program (d5a9475f2790532e) lists the blades in reach,
-// 143360 at most, 8 bytes each; a second one (3de6d86ec7e6720e) sorts them into two pools of 138240 records of 48 bytes, which
+// The game builds Hyrule Field's simulated turf on the GPU each frame: a compute program (the role turf-list,
+// game_shaders.h) lists the blades in reach, 143360 at most, 8 bytes each; a second one (turf-pools) sorts them into two pools of 138240 records of 48 bytes, which
 // mesh programs draw. Past 2x, more blades are in reach than the lists hold: which ones make it in changes from frame to frame
 // (the atomic counter's order), and whole turf patches come and go, even standing still. The lists are the game's own
 // buffers, sized for its caps: raising a cap writes past them, over whatever comes next.
@@ -18,19 +18,21 @@
 //  - every cap comes from the descriptor's runtime length, so allocation failure and live resize stay memory-safe.
 // After a producer dispatch, the back end copies the stock-sized compatible window into the game's record storage. A reader
 // variant this pass cannot patch therefore still sees a valid bounded list instead of records written only to the private one.
-// The Vulkan recorder skips the two original blade producer programs. This pass recognizes the four pool producers by key
+// The Vulkan recorder skips the original blade producer programs. This pass recognizes the pool producers by key
 // and the mesh readers by their access pattern, since their keys also include draw state.
 // Every edit is checked first; a program that does not look exactly as expected is left as it is.
 
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "game_shaders.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
 #include "shader_recompiler/frontend/ir/program.h"
 #include "shader_recompiler/frontend/ir/value.h"
@@ -38,22 +40,20 @@
 
 namespace Shader::Optimization {
 
-inline constexpr u64 kSimTurfBladeKey = 0xd5a9475f2790532eULL;   // the blade list's producer
-inline constexpr u64 kSimTurfPoolKey = 0x3de6d86ec7e6720eULL;    // the pools' producer, the blade list's reader
-inline constexpr u64 kSimTurfBladeKeys[] = {kSimTurfBladeKey, 0xbdcc9ddf7ca7cabdULL};
-// Native blade producers name the indirect list header in their c0 descriptors.
-inline constexpr u32 SimTurfBladeHeaderOffset(u64 key) {
-    if (key == kSimTurfBladeKeys[0]) return 0x40;
-    if (key == kSimTurfBladeKeys[1]) return 0x30;
-    return 0;
-}
-inline constexpr u64 kSimTurfPoolKeys[] = {kSimTurfPoolKey, 0x64978274654e224cULL, 0x9a6fe9d7a7ce2007ULL,
-                                         0xb0cc49ac253104ccULL};
 inline bool IsSimTurfPoolProducer(u64 key) {
-    return std::find(std::begin(kSimTurfPoolKeys), std::end(kSimTurfPoolKeys), key) != std::end(kSimTurfPoolKeys);
+    return lsvk::game_shaders::table().find(lsvk::game_shaders::Role::TurfPools, key);
 }
-inline constexpr u32 kSimTurfBladeCap = 143360;   // records of 8 bytes
-inline constexpr u32 kSimTurfPoolCap = 138240;    // records of 48 bytes
+/// The records the game's own blade list (8 bytes each) or a pool (48 bytes each) holds. 0: a game without this turf
+inline u32 SimTurfCap(bool pool) {
+    static const std::array<u32, 2> caps = [] {
+        const auto cap = [](lsvk::game_shaders::Role role) {
+            const auto& programs = lsvk::game_shaders::table().of(role);
+            return programs.empty() ? 0u : static_cast<u32>(programs[0].values.back());
+        };
+        return std::array{cap(lsvk::game_shaders::Role::TurfList), cap(lsvk::game_shaders::Role::TurfPools)};
+    }();
+    return caps[pool];
+}
 inline constexpr u32 kSimTurfListHeader = 64;                                 // bytes before a list's records
 
 namespace sim_turf_detail {
@@ -379,9 +379,9 @@ inline std::string PatchPoolProducer(IR::Program& program) {
     if (writes2.size() != 10 || writes1.size() != 10 || other_writes != 0 ||
         (auxiliary_writes != 0 && auxiliary_writes != 5) || auxiliary_pointer_writes > 1) return "pool writes not as expected";
     // the caps: pool 2's UMin is the one its group count comes from; its guard the first of the two, before its writes
-    const std::vector<IR::Inst*> umin = UMins(program, kSimTurfPoolCap);
-    const std::vector<IR::Inst*> guards = Identities(program, kSimTurfPoolCap);
-    const std::vector<IR::Inst*> in_guards = Identities(program, kSimTurfBladeCap - 1);
+    const std::vector<IR::Inst*> umin = UMins(program, SimTurfCap(true));
+    const std::vector<IR::Inst*> guards = Identities(program, SimTurfCap(true));
+    const std::vector<IR::Inst*> in_guards = Identities(program, SimTurfCap(false) - 1);
     if (umin.size() != 2 || guards.size() != 2 || in_guards.size() != 1) return "caps not as expected";
     IR::Inst *umin2 = nullptr, *umin1 = nullptr;
     int umin2_found = 0, umin1_found = 0;
@@ -437,11 +437,11 @@ inline std::string PatchPoolProducer(IR::Program& program) {
     return {};
 }
 
-/// A mesh program that draws a pool: its one guard `Identity #138240`, and one c0 binding read for a count (header +12) and
+/// A mesh program that draws a pool: its one guard `Identity #<the cap>`, and one c0 binding read for a count (header +12) and
 /// for records, nothing else. Its record loads from the private pool when there is one for the address
 inline std::string PatchPoolReader(IR::Program& program) {
     Info& info = program.info;
-    const std::vector<IR::Inst*> guards = Identities(program, kSimTurfPoolCap);
+    const std::vector<IR::Inst*> guards = Identities(program, SimTurfCap(true));
     if (guards.size() != 1) return "no";
     std::vector<Binding> b = Bindings(program, info);
     int pool = -1;
@@ -475,7 +475,7 @@ inline std::string SimTurfPools(IR::Program& program, u64 key) {
         }
         return {};
     }
-    if (program.stage == Stage::Mesh) {
+    if (program.stage == Stage::Mesh && SimTurfCap(true)) {
         const std::string why = sim_turf_detail::PatchPoolReader(program);
         if (why == "no") return {};
         return why.empty() ? "pool reader made larger" : "pool reader left as it is: " + why;

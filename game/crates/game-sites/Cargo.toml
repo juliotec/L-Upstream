@@ -27,6 +27,7 @@ fake = ["guest/fake", "host-sys/fake", "test-support"]
 test-support = []
 
 [dev-dependencies]
+mod-manifest.workspace = true
 # (the site tables' wrappers found defined in the sources: tests/wrappers_defined.rs)
 toml.workspace = true
 regex.workspace = true

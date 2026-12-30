@@ -17,6 +17,7 @@
 #include "vk_state.h"
 #include "texel_codec.h"
 #include "program_hooks.h"   // (longshot: program_hooks::Curve)
+#include "game_shaders.h"
 
 namespace lsvk {
 
@@ -176,6 +177,7 @@ struct Program {
     // bound (the pipeline state list, vk_draw.cpp)
     std::vector<uint8_t> questions;
     uint64_t codes[4]{};   // (longshot) its stages' code keys: vertex (mesh), fragment, task, the header-only stage (the state list)
+    mutable std::atomic<uint32_t> roles{0};   // (longshot: program_roles'; 0: not asked yet)
     // (longshot) a compute program read from the cache without its code (vk_progcache.cpp program_cache_read_light): where its
     // SPIR-V is in longshot_programs.bin, and how many words; 0 words: it has its module (program_cache_complete makes it)
     int64_t code_at = 0;
@@ -185,6 +187,17 @@ struct Program {
     // notes or the compute notes; its variant is seg_variant's
     SegSig seg;
 };
+
+/// The roles a program has in the game's package (game_shaders.h bit), by its key or a stage's code's: looked up once a
+/// program (once a draw or dispatch has put its codes there), so that a draw's question is a load and a test
+inline uint32_t program_roles(const Program& p) {
+    uint32_t r = p.roles.load(std::memory_order_relaxed);
+    if (!r) [[unlikely]] {
+        r = game_shaders::table().roles({p.key, p.codes[0], p.codes[1], p.codes[2]}) | 1u << 31;
+        if (p.codes[0]) p.roles.store(r, std::memory_order_relaxed);
+    }
+    return r;
+}
 
 enum class ProgramKind { Graphics, Compute, Mesh };
 

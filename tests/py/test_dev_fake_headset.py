@@ -379,7 +379,7 @@ class Plan(unittest.TestCase):
         p = smoke.plan_of(a, "/fake")
         env = p["env"]
         self.assertTrue(p["headset"])
-        self.assertEqual(env["LONGSHOT_SET"], smoke.SKIP_TITLE + "," + fakeheadset.HEADSET_ON)
+        self.assertEqual(env["LONGSHOT_SET"], "system/skip-title:skip_title_screen=1" + "," + fakeheadset.HEADSET_ON)
         self.assertEqual(env["XR_RUNTIME_JSON"], os.path.join("/fake", "fake_openxr.json"))
         for name in ("FAKE_XR_LOG", "FAKE_XR_INPUT", "HOS_INPUT_RECORD"):
             self.assertTrue(env[name].startswith(p["folder"] + os.sep), name)

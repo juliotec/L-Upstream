@@ -42,6 +42,7 @@ use api::call::{CallCx, ModId};
 use api::error::{ApiError, ApiResult};
 use api::services::Services;
 use api::{Context as Place, ErrorClass, Value};
+use game_api::hud::Element;
 
 use crate::bind::{self, values};
 use crate::qjs::Thrown;
@@ -402,9 +403,6 @@ fn project(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value
 /// the engine keeps for `showGameHud`.
 fn hide_game_hud(s: &Services, cx: &mut CallCx<'_>, _args: &[Value]) -> ApiResult<Value> {
     require(s, cx, "camera.write")?;
-    if !s.hud_hidable() {
-        return Err(ApiError::not_available("ui.hideGameHud"));
-    }
     s.hud_hide(cx.main()?, cx.mod_id).map(Value::Handle)
 }
 
@@ -413,22 +411,17 @@ fn set_hud_visibility(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiR
     let [Value::String(name), Value::Bool(visible)] = args else {
         return Err(ApiError::argument("setHudVisibility(element, visible): expected a string and a boolean"));
     };
-    let element = match name.as_str() {
-        "minimap" => api::services::camera::HudElement::Minimap,
-        "lockOn" => api::services::camera::HudElement::LockOn,
-        name => api::services::camera::DpadHudDirection::parse(name)
-            .map(api::services::camera::HudElement::Dpad)
-            .ok_or_else(|| ApiError::argument("unknown HUD element"))?,
-    };
+    let element = Element::parse(name).ok_or_else(|| ApiError::argument("unknown HUD element"))?;
     s.hud_element(cx.main()?, cx.mod_id, element, *visible).map(Value::Handle)
 }
 
 fn dpad_icon_anchor(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
     require(s, cx, "ui.hud")?;
     let name = text_arg(args, 0, "the D-pad HUD element")?;
-    let direction = api::services::camera::DpadHudDirection::parse(name)
-        .ok_or_else(|| ApiError::argument("unknown D-pad HUD element"))?;
-    let Some([x, y]) = api::services::camera::dpad_icon_anchor(direction) else {
+    let Some(Element::Dpad(direction)) = Element::parse(name) else {
+        return Err(ApiError::argument("unknown D-pad HUD element"));
+    };
+    let Some([x, y]) = s.dpad_icon_anchor(direction) else {
         return Ok(Value::Null);
     };
     Ok(Value::Record(vec![("x".into(), Value::Number(f64::from(x))), ("y".into(), Value::Number(f64::from(y)))]))

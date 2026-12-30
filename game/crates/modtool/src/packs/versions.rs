@@ -51,7 +51,7 @@ pub(super) fn current(cx: &BuilderCx<'_>, version: Option<&str>) -> Value {
                 }
             })
     });
-    json!({"version":version.or(local.as_deref()).unwrap_or("main"),"api":api::bindings::API_VERSION,"features":features(),"system_mods":systems(),"game_build":game_files::checks::SUPPORTED_BUILD})
+    json!({"version":version.or(local.as_deref()).unwrap_or("main"),"api":api::bindings::API_VERSION,"features":features(),"system_mods":systems(),"game_build":&games::games()[0].builds[0][..8]})
 }
 
 /// The features a player's game of the supported build has with this release, as the game judges them at its start
@@ -59,7 +59,7 @@ pub(super) fn current(cx: &BuilderCx<'_>, version: Option<&str>) -> Value {
 /// places the sites its site table names, and the named locations the site tables give it, which the lift checks the
 /// game has. It does so on a thread of its own, leaving the caller's stand-in as it was.
 fn features() -> Vec<String> {
-    let build = game_files::checks::SUPPORTED_BUILD_ID;
+    let build = games::games()[0].builds[0].as_str();
     std::thread::scope(|s| {
         s.spawn(|| {
             host_sys::fake::set_build("", build);
@@ -73,8 +73,8 @@ fn features() -> Vec<String> {
                     models: true,
                     programs: true,
                     coat: true,
-                    map: false,
                 },
+                &game_code::parts(),
             )
         })
         .join()
@@ -131,6 +131,8 @@ fn resolve_list(info: &Info, list: &[ListEntry<'_>], mods: &[ModManifest]) -> Re
         longshot: version.unwrap_or(resolve::UNRELEASED),
         nightly: resolve::nightly_of(&info.version),
         api: (api.0.parse().map_err(failed)?, api.1.parse().map_err(failed)?),
+        // (a report names no game, so a mod for another one is not told here)
+        game: None,
         game_build: info.game_build.as_deref(),
         features: Some(&features),
     };

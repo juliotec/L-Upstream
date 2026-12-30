@@ -89,21 +89,10 @@ int main(void) {
     gyro_aim_space(GYRO_AIM_LASER, UPRIGHT, UPRIGHT, out);
     NEAR(out[0], 0, 1e-9);
 
-    /* the aim gate */
-    TRUE(gyro_aim_aiming(1ull << 32, 0, 0));          /* the hookshot's camera */
-    TRUE(gyro_aim_aiming(0, 3, 0));                   /* bow or slingshot */
-    TRUE(gyro_aim_aiming(0, 4, 0));                   /* hookshot */
-    TRUE(gyro_aim_aiming(0, 5, 0));                   /* boomerang */
-    TRUE(!gyro_aim_aiming(0, 1, 0) && !gyro_aim_aiming(0, 2, 0));   /* a sword swing is not aiming */
-    TRUE(!gyro_aim_aiming(1ull << 30 | 1ull << 47, 0, 0));          /* a shot's moment, a lock-on */
-    TRUE(!gyro_aim_aiming(0, 0, 0x400));              /* the rod held, not aimed */
-    TRUE(gyro_aim_aiming(0, 0, 0x01000400));          /* the rod's cast aimed */
-    TRUE(!gyro_aim_aiming(0, 0, 0x01000000));         /* (the aim bit without the rod) */
-
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;
     }
-    printf("gyro aim: spaces, dead zone, tightening, touch hold, laser and the aim gate as expected\n");
+    printf("gyro aim: spaces, dead zone, tightening, touch hold and laser as expected\n");
     return 0;
 }

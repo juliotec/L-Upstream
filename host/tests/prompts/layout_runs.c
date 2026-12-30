@@ -53,7 +53,7 @@ static void hint_shift(const uint8_t *hint, long hn, int face, const int *bind, 
     (void)hint, (void)hn, (void)face, (void)bind, (void)rows, (void)shift;
 }
 
-/* ring.bin as build-assets' layout.rs ring_bin writes it: each entry (group, placed, place) one run of one byte */
+/* ring.bin as games/oot/prompts' layout.rs ring_bin writes it: each entry (group, placed, place) one run of one byte */
 static const uint8_t entries[][3] = {
     {0, 0, 0}, {0, 0, 1}, {1, 1, 1}, {1, 1, 0}, {0xff, 0xff, 0},   /* (A at its place and B's, B at its and A's, the blanks) */
     {HOS_SW_X, 0xfe, 0}, {HOS_SW_Y, 0xfe, 0}, {HOS_SW_A, 0xfe, 0}, {HOS_SW_L, 0xfe, 0}, {HOS_SW_R, 0xfe, 0}, {HOS_SW_B, 0xfe, 0},
@@ -61,7 +61,7 @@ static const uint8_t entries[][3] = {
 /* (each run's offset, as written() lists them) */
 static const char *const names[] = {"A0", "A1", "B1", "B0", "blanks", "x", "y", "a", "l", "r", "b"};
 enum { ENTRIES = sizeof entries / sizeof *entries, ENTRY = 8 + 8 + 1 };
-/* a face's textures.bin as build-assets' textures.rs face_layers writes it: a note's picture (flags 1) for each input the face
+/* a face's textures.bin as games/oot/prompts' textures.rs face_layers writes it: a note's picture (flags 1) for each input the face
    has an icon for, but the Switch's own controls', and a letter (flags 0) no note takes; each entry one run of one byte */
 static uint8_t *textures_bin(const char *path, long *n) {
     enum { MOST = 6 * 256 + 1 };

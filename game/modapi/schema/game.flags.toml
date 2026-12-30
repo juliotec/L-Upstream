@@ -282,7 +282,7 @@ setter when it leaves such an area (game_core::travel)."""
 [[deny]]
 flag = "OptionData.VoiceLanguage"
 since = "0.1"
-doc = """The Voice Language option. Longshot follows it to load the matching voices (the voice-language system mod, game/mods/voice-language); a change \
+doc = """The Voice Language option. Longshot follows it to load the matching voices (the voice-language system mod, games/oot/mods/voice-language); a change \
 from a mod would swap the voices under the player's choice."""
 
 [[deny]]

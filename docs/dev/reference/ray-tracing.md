@@ -258,7 +258,7 @@ program loaded from the cache file is read by a background scan, so the particle
 capture that does not run is counted among the left-out draws as "not captured", with the reason logged, and retried
 every 180 frames.
 
-Kokiri's falling leaves (program `5bea5f63bbd3d665`, an instanced quad the vertex stage places from the game's particle buffers) are drawn over the lit scene, depth tested and not written, and in none of the cascades, so the game gives them no shadow at all. Their scene draws are captured the same way every frame (`leaf_note`), on by default and apart from `RX_VK_RT_XFB` (`kLeafProgram` names the program). They are drawn after the frame's top level is built, so their triangles go into an arena of their own (32 MB) and are placed in the next frame's. Their instances are `0x40` (kBlocker): only the sun's rays take them (the mask pass, and GI's own ray toward the sun), not reflections, AO or GI's bounces. Each leaf quad gets one opacity micromap, cut by its texture's alpha (`rt_scene_cut.comp`, level 5, `RX_VK_RT_LEAF_CUT_LEVEL`; `RX_VK_RT_LEAF_CUT=0` takes whole quads), and every captured triangle points at its leaf's own through a 16-bit index stream (t % the leaf's triangles, up to 64). The sun's rays take them with the cards, every hit a hit (a leaf near the ground showed the ray from under it its back, inside the back-face rule's 0.25 m). The leaves lying on Kokiri's paths (program `4a91d92f1b5a8d3e`, 24 a draw) are flat on the ground and are left out: a leaf there casts nothing a ray can see. Measured at the Kokiri spawn: about one leaf draw a frame, about +0.2 ms GPU (9.6-9.8 ms before, 9.8-10.0 after), the top level's CPU time unchanged (4.7-4.8 ms); nothing at the Market.
+Kokiri's falling leaves (the role [`falling-leaves`](game-shaders.md#ray-tracing), an instanced quad the vertex stage places from the game's particle buffers) are drawn over the lit scene, depth tested and not written, and in none of the cascades, so the game gives them no shadow at all. Their scene draws are captured the same way every frame (`leaf_note`), on by default and apart from `RX_VK_RT_XFB`. They are drawn after the frame's top level is built, so their triangles go into an arena of their own (32 MB) and are placed in the next frame's. Their instances are `0x40` (kBlocker): only the sun's rays take them (the mask pass, and GI's own ray toward the sun), not reflections, AO or GI's bounces. Each leaf quad gets one opacity micromap, cut by its texture's alpha (`rt_scene_cut.comp`, level 5, `RX_VK_RT_LEAF_CUT_LEVEL`; `RX_VK_RT_LEAF_CUT=0` takes whole quads), and every captured triangle points at its leaf's own through a 16-bit index stream (t % the leaf's triangles, up to 64). The sun's rays take them with the cards, every hit a hit (a leaf near the ground showed the ray from under it its back, inside the back-face rule's 0.25 m). The leaves lying on Kokiri's paths (program `4a91d92f1b5a8d3e`, 24 a draw) are flat on the ground and are left out: a leaf there casts nothing a ray can see. Measured at the Kokiri spawn: about one leaf draw a frame, about +0.2 ms GPU (9.6-9.8 ms before, 9.8-10.0 after), the top level's CPU time unchanged (4.7-4.8 ms); nothing at the Market.
 
 Over 17 areas in the native mode (Kokiri Forest, the Lost Woods, Hyrule Field, Lake Hylia, inside the Deku Tree,
 Kakariko, the Graveyard, the Market, Hyrule Castle, the Sacred Forest Meadow, Death Mountain Trail and Crater, Goron City,
@@ -285,7 +285,7 @@ lanterns flicker), every 8 frames at most; a glowing geometry has its own slot. 
 both glow in `RX_VK_RT_DEBUG=tlase`.
 A program whose glow words are all the defaults (intensity, power, radius and colour exactly 1: Link's tunic) writes none;
 the lanterns' radius is 0.09 to 0.12.
-A few programs colour a pale texture by a tint: the rupees' (`a5ab9e9efb5f0553`) take their albedo as the texture times
+A few programs colour a pale texture by a tint: the rupees' (the role [`gem`](game-shaders.md#ray-tracing)) take their albedo as the texture times
 `c5[32..34]` (green 0 0.29 0, blue 0.014 0.05 1), so their record, the texture's mean alone, was grey-white in reflections
 and GI. For the rupees' program the record is the mean
 times that tint, one record a geometry and object block, so a green and a blue rupee of the same geometry keep their own.
@@ -690,7 +690,7 @@ started with one.
 
 ## HDR
 
-The HDR row's three settings (the hdr system mod, `game/mods/hdr`) and what the parts see:
+The HDR row's three settings (the hdr system mod, `games/oot/mods/hdr`) and what the parts see:
 
 - **Off** and **Expanded** keep the game's scene buffer, B10G11R11. Expanded changes only what is done with the finished
   picture at the present (its white at the paper white, its highlights up to the peak): nothing a part reads or writes.

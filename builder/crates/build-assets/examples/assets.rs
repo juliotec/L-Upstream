@@ -4,8 +4,8 @@
 //! cargo run --release -p build-assets --example assets -- <step> <romfs> <out folder> [work folder]
 //! ```
 //!
-//! `step`: `texts`, `pipelines <sources folder>`, `census`, `prompts <repository>` (`PROMPTS_DUMP=<folder>`: every
-//! face's layers as PNG too), or `finish <repository>` (all of them, as the driver runs them). The work folder (the cache) defaults to `<out folder>/.work`.
+//! `step`: `texts <games/id>`, `pipelines <sources folder>` or `census` (the prompts: `game-prompts`' example). The work folder
+//! (the cache) defaults to `<out folder>/.work`.
 
 use build_core::report::{Format, Reporter, Stage};
 use std::path::PathBuf;
@@ -13,9 +13,9 @@ use std::time::Instant;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let usage = "assets <texts | pipelines <sources> | census | prompts <repository> | finish <repository>> <romfs> <out> [work]";
+    let usage = "assets <texts <games/id> | pipelines <sources> | census> <romfs> <out> [work]";
     let (step, rest) = args.split_first().expect(usage);
-    let (extra, rest) = if matches!(step.as_str(), "pipelines" | "finish" | "prompts") {
+    let (extra, rest) = if matches!(step.as_str(), "texts" | "pipelines") {
         let (e, r) = rest.split_first().expect(usage);
         (Some(PathBuf::from(e)), r)
     } else {
@@ -29,7 +29,8 @@ fn main() {
     let cache = build_assets::cache::Cache::open(&work);
     let started = Instant::now();
     let result = match step.as_str() {
-        "texts" => build_assets::texts::make(&romfs, &out.join("texts"), &cache, &report)
+        "texts" => build_assets::texts::strings(&extra.expect(usage))
+            .and_then(|strings| build_assets::texts::make(&romfs, &strings, &out.join("texts"), &cache, &report))
             .map(|made| format!("{} languages reworded", made.len())),
         "pipelines" => build_assets::pipelines::ship(&extra.expect(usage), &out, &mut |l| report.log(l))
             .map(|n| format!("{n} pipelines")),
@@ -41,16 +42,6 @@ fn main() {
                 }
                 Ok(format!("{} programs from {} stages", c.programs.len(), c.stages.len()))
             }),
-        "prompts" => {
-            let sources = build_assets::prompts::Sources::in_checkout(&extra.expect(usage));
-            let options = build_assets::prompts::Options {
-                jobs: build_core::jobs::chosen(None, std::env::var("LONGSHOT_JOBS").ok().as_deref()).unwrap_or(1),
-                dump: std::env::var_os("PROMPTS_DUMP").map(PathBuf::from),
-                ..Default::default()
-            };
-            build_assets::prompts::make(&romfs, &sources, &out.join("prompts"), &cache, &options, &report)
-                .map(|m| format!("made {:?}, kept {:?}", m.made, m.kept))
-        }
         _ => panic!("{usage}"),
     };
     match result {

@@ -15,7 +15,7 @@ has = ['RENDERER_ACTION(bug_report, "bug_report", false) { bug_report_save(); }'
 why = "a press of the row (the game's typed press, by key) saves the report"
 
 [[rule]]
-file = "game/crates/game-core/src/travel.rs"
+file = "games/oot/crates/game-core/src/travel.rs"
 has = ['log::info(&format!("map: {line}"));', "m.text(layout::SEQ_CURRENT_BANC)"]
 why = "the host logs the map (Sequence_CurrentBanc) the report's place comes from"
 

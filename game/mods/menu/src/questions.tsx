@@ -11,7 +11,7 @@ import { useRow } from "longshot/settings-host/store";
 import { t } from "longshot/i18n";
 import { listOf, questionOf } from "./view.ts";
 import type { Asking, Power } from "./view.ts";
-import { settle, st } from "./shared.ts";
+import { absent, settle, st } from "./shared.ts";
 import type { Go } from "./shared.ts";
 
 const own = styles({
@@ -200,15 +200,19 @@ export function PowerQuestion({ p, result, submit, dismiss }: { p: Power; result
   const title = t(p.then === "restart" ? "Restart" : p.then === "quit" ? "Quit" : "Save");
   if (state === null) {
     const restart = p.then === "restart";
+    // (a game that cannot be told to save has no Save row: it saves by itself, so there is nothing to choose)
+    const saves = !absent().has("save");
     return (
       <Question title={title} text={p.question} banner>
         <Button focusKey="@no" autoFocus onPress={dismiss}>{t("Cancel")}</Button>
         {/* Keep Save reachable from Cancel. Each press asks the game to check again. */}
-        <Button focusKey="@save" onPress={() => submit(p)}>
-          {t(restart ? "Save and Restart" : "Save and Quit")}
-        </Button>
+        {saves ? (
+          <Button focusKey="@save" onPress={() => submit(p)}>
+            {t(restart ? "Save and Restart" : "Save and Quit")}
+          </Button>
+        ) : null}
         <Button focusKey="@yes" onPress={act}>
-          <Text style={st.danger}>{t(restart ? "Restart without saving" : "Quit without saving")}</Text>
+          <Text style={st.danger}>{t(saves ? (restart ? "Restart without saving" : "Quit without saving") : restart ? "Restart" : "Quit")}</Text>
         </Button>
       </Question>
     );

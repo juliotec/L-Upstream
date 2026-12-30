@@ -52,13 +52,13 @@ python -I scripts/release_bench.py --a <dir>/stable/builds/default --b <dir>/mai
 
 By default two pairs (A, B, A, B), 45 s in each area, one game session a run visiting Kokiri Forest, the Market and
 Hyrule Field. The person may ask for others: `--areas market,hyrule-field,zora-river,goron-city` (the names are
-`dev.py ab`'s scenes, `SCENES` in `scripts/devtools/ab.py`), `--seconds 60`, `--pairs 3` (three runs a side). A first
+`dev.py ab`'s scenes, `tools/play.toml` in the game's package), `--seconds 60`, `--pairs 3` (three runs a side). A first
 start of each new folder rebuilds its pipeline cache (a few minutes); the area's warm-up waits it out.
 
 **An area must be one the stable can reach.** The bench teleports by the place's index in main's Debug tab list
-(`teleport_to` in `game/mods/cheats/mod.toml`); a place added since the stable is not in its list, and a list
+(`teleport_to` in `games/oot/mods/cheats/mod.toml`); a place added since the stable is not in its list, and a list
 reordered since would send it elsewhere. Before the runs, compare the stable's list (`jj file show -r <tag>
-game/mods/cheats/mod.toml`) with main's for each area's place and index; when one is missing, ask the person which
+games/oot/mods/cheats/mod.toml`) with main's for each area's place and index; when one is missing, ask the person which
 area to use in its place. `hyrule-field-market` (Hyrule Field (Market side)) is newer than v4.1.0.
 
 ## 3. Report

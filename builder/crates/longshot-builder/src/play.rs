@@ -289,6 +289,8 @@ pub struct Settings {
     pub streamline: Option<bool>,
     /// The player accepted Streamline's licenses (the setup window): their receipt written for this builder's pin.
     pub streamline_license: bool,
+    /// The player's yes to building the copy even when Longshot does not support its game (`--allow-unsupported`).
+    pub allow_unsupported: bool,
     /// Upscalers turned on or off one at a time (the setup window's edits), applied to the profile as it is under its
     /// lock, after `upscalers`: the others kept as they are.
     pub upscaler_edits: Vec<(Upscaler, bool)>,
@@ -389,6 +391,12 @@ pub fn profile_for(dir: &Path, set: &Settings, pick: &dyn Fn() -> SetUp) -> Resu
     }
     if set.streamline_license {
         p.accept_streamline();
+    }
+    if set.allow_unsupported
+        && let Some(game) = p.game_in(dir)
+        && let Ok(game) = build_driver::GameSource::from_path(&game)
+    {
+        play::allow_unsupported(&game, &mut p);
     }
     if had.as_ref() != Some(&p) {
         std::fs::create_dir_all(dir).map_err(|e| failed(build_core::Error::io(dir, e)))?;

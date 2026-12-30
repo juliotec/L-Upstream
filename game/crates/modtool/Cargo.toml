@@ -8,6 +8,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+mod-manifest.workspace = true
+games.workspace = true
 api.workspace = true
 # (game.ui: UI's Core run headless, its reference renderer for snapshot())
 game-ui = { workspace = true, features = ["reference"] }
@@ -43,6 +45,9 @@ game-sites = { workspace = true, features = ["fake"] }
 # (a mod's rules, read by the game's reader: `mod check`)
 site-table.workspace = true
 game-core = { workspace = true, features = ["fake"] }
+# (the fake game's parts are the default game's, over those stand-ins)
+game-api.workspace = true
+game-code = { workspace = true, features = ["fake"] }
 serde.workspace = true
 # (raw_value: a profile.json's values kept as their text, so what the tools do not know is written back as it was)
 serde_json = { workspace = true, features = ["raw_value"] }

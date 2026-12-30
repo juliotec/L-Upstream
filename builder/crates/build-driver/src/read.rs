@@ -96,7 +96,7 @@ impl GameFiles for ReadStage {
     }
 
     fn read_exefs(&self, game: &GameSource, exefs: &Path, staging: &Path, r: &Reporter) -> Result<GameRead> {
-        read_exefs_of(game, exefs, staging, r, &[checks::SUPPORTED_BUILD])
+        read_exefs_of(game, exefs, staging, r, None)
     }
 
     fn patches(
@@ -174,9 +174,12 @@ impl GameFiles for ReadStage {
         let modules = image::build::layout(game, &mut p.modules, &opts, &mut |line| r.log(line))?;
         let built = image::build::Image::build(modules, &p.files, &opts)?;
         built.write(image)?;
+        let names: Vec<&str> = built.modules.iter().map(|m| m.nso.name.as_str()).collect();
+        let sdk = built.modules.iter().find(|m| m.nso.name == "sdk").and_then(|m| sdk_version(&m.nso.image));
         r.log(format!(
-            "image: {} modules, {} MB, {} hooks, {} unresolved imports",
-            built.modules.len(),
+            "image: {} (SDK {}), {} MB, {} hooks, {} unresolved imports",
+            names.join(", "),
+            sdk.as_deref().unwrap_or("not known"),
             built.mem.len() >> 20,
             built.hooks.len(),
             built.unresolved.len()
@@ -203,14 +206,19 @@ impl GameFiles for ReadStage {
                     r.log("romfs: the index is of this package, made by these rules: kept");
                 }
                 let index = romfs::Index::open(&staging.join(romfs::INDEX_FILE))?;
-                checks::check_game_romfs(&checks::Romfs::Index(&index), &format!("Your game file {}", p.display()))?;
+                let package = checks::package(Some(p), None)?;
+                checks::check_game_romfs(
+                    &checks::Romfs::Index(&index),
+                    package,
+                    &format!("Your game file {}", p.display()),
+                )?;
                 let note = staging.join(checks::DAMAGED_NOTE);
                 // (an earlier build's from a dump read in place: the index is what the game reads now)
                 fsx::remove_file(&staging.join(ROMFS_NOTE))?;
                 if done.stand_ins.is_empty() {
                     fsx::remove_file(&note)?;
                 } else {
-                    fsx::write_atomic(&note, checks::damaged_note(&done.stand_ins).as_bytes())?;
+                    fsx::write_atomic(&note, checks::damaged_note(&done.stand_ins, package).as_bytes())?;
                     checks::unresolved(&done.stand_ins)?;
                 }
                 // (the game reads a romfs folder beside it before the index (host/hos_main.c): a stale dump's folder
@@ -235,8 +243,10 @@ impl GameFiles for ReadStage {
                         .collect(),
                 })
             }
-            GameSource::Folder { romfs: from, .. } => {
-                checks::check_romfs_folder(from)?;
+            GameSource::Folder { romfs: from, exefs } => {
+                // (an exefs that can't be read is refused before this, where it is read: read_exefs)
+                let package = checks::package(None, Some(exefs)).unwrap_or_else(|_| games::generic());
+                checks::check_romfs_folder(from, package)?;
                 checks::refuse_dump_links(from)?;
                 // (a folder's romfs: no index read over it, staged or in the game folder, where it goes at the swap)
                 for f in own {
@@ -373,6 +383,14 @@ impl Patches {
     }
 }
 
+/// The version of the SDK the `sdk` module says it is (`19.3.3`), from the line each of Nintendo's libraries leaves.
+fn sdk_version(sdk: &[u8]) -> Option<String> {
+    const LINE: &[u8] = b"SDK MW+Nintendo+NintendoSdk_nnSdk-";
+    let line = sdk.split(|&b| b == 0).find_map(|text| text.strip_prefix(LINE))?;
+    let version = str::from_utf8(line).ok()?.trim_start_matches(|c: char| !c.is_ascii_digit());
+    Some(version.split('-').next()?.replace('_', "."))
+}
+
 /// The game's name and icon as the read stage kept them: staged in `staging`, else (a dump's build, which reads no
 /// title, or the first build that stages it) as the game folder `out` has them.
 pub fn title_of(staging: &Path, out: &Path) -> (Option<String>, Option<Vec<u8>>) {
@@ -382,16 +400,16 @@ pub fn title_of(staging: &Path, out: &Path) -> (Option<String>, Option<Vec<u8>>)
     }
 }
 
-/// The read stage's exefs ([`GameFiles::read_exefs`]) for a game of one of `builds` (each a build id's start): the
-/// builder's own asks for the supported build alone; a test's synthetic game is a build of its own
-/// (builder/crates/synthetic-game). The game's name and icon are kept in `staging` (the finish's folder: the game
+/// The read stage's exefs ([`GameFiles::read_exefs`]): a player's of any game the packages say can be built
+/// ([`checks::check_supported_build`]); with `builds`, of one of those alone (each a build id's start), for a test's
+/// synthetic game, a build of its own (builder/crates/synthetic-game). The game's name and icon are kept in `staging` (the finish's folder: the game
 /// folder gets them at the swap).
 pub fn read_exefs_of(
     game: &GameSource,
     exefs: &Path,
     staging: &Path,
     r: &Reporter,
-    builds: &[&str],
+    builds: Option<&[&str]>,
 ) -> Result<GameRead> {
     // (made again from nothing: a module an earlier build or another dump left would be loaded with these)
     fsx::remove_tree(exefs)?;
@@ -425,12 +443,23 @@ pub fn read_exefs_of(
         }
     }
     checks::check_modules(exefs)?;
-    checks::check_build_in(exefs, builds)?;
+    read.game = match builds {
+        Some(b) => checks::check_build_in(exefs, b)?,
+        None => checks::check_supported_build(exefs)?,
+    };
     read.build_id = checks::main_build_id(exefs)?;
+    // (into the game folder's data/, for its starts: games::NOTE)
+    std::fs::create_dir_all(staging).at(staging)?;
+    fsx::write_if_changed(&staging.join(games::NOTE), format!("{}\n", read.build_id).as_bytes())?;
     let (name, icon) = title::kept(staging);
+    let title = std::fs::read(exefs.join("main.npdm")).ok().and_then(|b| games::title_of_npdm(&b));
+    // (as a package's game.toml names them: 40 digits, 32 when the rest is zeros)
+    let named = if read.build_id[32..].bytes().all(|c| c == b'0') { 32 } else { 40 };
     r.log(format!(
-        "the game: build {}, named {}, {}",
-        &read.build_id[..read.build_id.len().min(8)],
+        "the game: {}, title {}, build {}, named {}, {}",
+        read.game.name,
+        title.map_or_else(|| "not known".into(), |t| format!("{t:016x}")),
+        &read.build_id[..named],
         name.as_deref().unwrap_or("Longshot"),
         if icon.is_some() { "with its icon" } else { "no icon" }
     ));
@@ -441,6 +470,14 @@ pub fn read_exefs_of(
 mod tests {
     use super::*;
     use build_core::report::Format;
+
+    #[test]
+    fn the_sdk_s_version_is_read_from_its_library_s_line() {
+        let sdk = b"\0SDK MW+Nintendo+NintendoSDK_NVN-9_9_9-Release\0\
+                    SDK MW+Nintendo+NintendoSdk_nnSdk-Generic_19_3_3-Release\0";
+        assert_eq!(sdk_version(sdk).as_deref(), Some("19.3.3"));
+        assert_eq!(sdk_version(b"\0a module that does not say\0"), None);
+    }
 
     /// A stand-in dump's romfs: the names the check looks for, nothing of the game's.
     fn stand_in_dump(romfs: &Path) {

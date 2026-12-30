@@ -6,7 +6,7 @@ use regex::Regex;
 use repo_checks::{read, read_lossy, root, walk};
 use std::collections::{BTreeMap, BTreeSet};
 
-const DIRS: [&str; 4] = ["host", "game", "gpu", "scripts"];
+const DIRS: [&str; 5] = ["host", "game", "games", "gpu", "scripts"];
 const SKIP: [&str; 7] = ["eden", "sirit", "third_party", "__pycache__", "node_modules", "bin", "obj"];
 const EXTS: [&str; 12] = [".c", ".cc", ".cpp", ".h", ".hpp", ".py", ".cs", ".sh", ".comp", ".frag", ".vert", ".glsl"];
 const RULES: &str = "docs/dev/reference/architecture.md#replay-rules";

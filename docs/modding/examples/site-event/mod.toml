@@ -10,4 +10,5 @@ permissions = ["hooks.unsafe"]
 requires = ["hooks.listen", "hooks.sites"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

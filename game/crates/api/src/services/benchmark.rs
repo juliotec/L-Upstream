@@ -1,6 +1,6 @@
 //! `longshot/benchmark` (#2501): the built-in benchmark's run for the system mod `system/benchmark`, over
 //! [`crate::benchmark`] (the run, armed at `game_init`). The restart is the Mods tab's Restart now (`ModsTabHost`);
-//! the clock's noon is the Cheats page's Time of day action (`game_core::debug`).
+//! the clock's noon is the game's part ([`game_api::StateGame::set_hour`]).
 
 use crate::benchmark::{self, End};
 use crate::bindings::BenchmarkApi;
@@ -81,11 +81,7 @@ impl BenchmarkApi for Services {
     }
 
     fn noon(&self, _cx: &mut CallCx<'_>) -> ApiResult<bool> {
-        if benchmark::run().is_none() {
-            return Ok(false);
-        }
-        game_core::debug::queue_action(game_core::debug::HOUR_ACTION + 12);
-        Ok(true)
+        Ok(benchmark::run().is_some() && self.game.state.set_hour(12))
     }
 
     fn finish(&self, _cx: &mut CallCx<'_>, result: &Json) -> ApiResult<bool> {

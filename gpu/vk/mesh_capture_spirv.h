@@ -4,7 +4,7 @@
 // slot that names the mesh workgroup. Nothing of Vulkan here, so that tests/mesh_capture_spirv.cpp can run it alone on
 // modules pulled out of a local program cache, and spirv-val can check what it makes.
 //
-// Why: the decorative short blades (program 8a8304edb7bdf4bf) are drawn by a task and a mesh stage whose wind and push
+// Why: the decorative short blades are drawn by a task and a mesh stage whose wind and push
 // are worked out IN the mesh stage each frame, from its constant buffers c4 and c5. Their motion is their corners of this
 // frame against the same corners with the frame before's c4 and c5. So the program is drawn twice more after the game's
 // draw, nothing rasterized: run A with this frame's c4 and c5, run B with the frame before's, both through copies of ours
@@ -14,9 +14,9 @@
 // The task module: before OpEmitMeshTasksEXT its workgroup's number goes into payload word kTaskWord, written by the
 // workgroup's invocation 0 alone (a branch around the store, joined before the launch). The payload must be
 // an array of 32-bit words longer than kTaskWord (the translator sizes it by the program: translate_program.cpp,
-// payload_words), else the module is refused. That the word is free is known for the default program alone: its task
-// stage keeps three arrays of 256 words from byte 24, so words 775 to 799 of its 800 are not used (read in its stage,
-// 2026-12-13). A key named in RX_VK_DLSS_MESHCAP beside it needs its own payload read the same way.
+// payload_words), else the module is refused. That the word is free is known for those blades alone: their task
+// stage keeps three arrays of 256 words from byte 24, so words 775 to 799 of its 800 are not used (read in their stage,
+// 2026-12-13). A program given the role mesh-capture (game_shaders.h) needs its own payload read the same way.
 // The mesh module, after its one OpSetMeshOutputsEXT, which must be in the entry point's function outside every branch
 // and loop (so that every lane reaches it and it comes before every later store; else the module is refused): the
 // subgroup's elected lane takes a slot from the run's counter

@@ -540,6 +540,8 @@ pub struct Constant {
 pub struct Namespace {
     /// Its name (`game.flags`).
     pub name: String,
+    /// The game whose own it is, by its package's id: the package has its schema and its code. `None`: Longshot's.
+    pub game: Option<String>,
     /// Its module.
     pub module: String,
     /// Its parent namespace, for a nested one.
@@ -569,6 +571,8 @@ pub struct Namespace {
 pub struct HandleType {
     /// Its name (`Actor`).
     pub name: String,
+    /// The game whose own it is, by its package's id, as [`Namespace::game`].
+    pub game: Option<String>,
     /// Its name lowerCamelCase (`actor`), its own methods' path prefix.
     pub lower: String,
     /// The API version it arrived in.
@@ -594,6 +598,8 @@ pub struct HandleType {
 pub struct Interface {
     /// Its name (`Store`).
     pub name: String,
+    /// The game whose own it is, by its package's id, as [`Namespace::game`]: the namespaces that bind it are too.
+    pub game: Option<String>,
     /// The API version it arrived in.
     pub since: String,
     /// What it is.

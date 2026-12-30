@@ -115,11 +115,12 @@ dependencies = [
  "binds",
  "code-mods",
  "content",
- "debug-progress",
+ "game-api",
  "game-core",
  "game-files",
  "game-sites",
  "game-ui",
+ "games",
  "gen-shaders",
  "guest",
  "host-sys",
@@ -132,7 +133,6 @@ dependencies = [
  "mods-stamp",
  "named-enum",
  "profile-mods",
- "progress",
  "regex",
  "schema",
  "serde",
@@ -564,6 +564,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "game-files",
+ "games",
  "host-sys",
  "lzma-rs",
  "matroska-demuxer",
@@ -610,6 +611,7 @@ name = "build-core"
 version = "0.1.0"
 dependencies = [
  "build-base",
+ "games",
  "launcher-profile",
  "libc",
  "serde",
@@ -636,6 +638,8 @@ dependencies = [
  "code-mods",
  "crash",
  "game-files",
+ "game-prompts",
+ "games",
  "image 0.1.0",
  "launcher-profile",
  "libc",
@@ -2036,15 +2040,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "game-api"
+version = "0.1.0"
+dependencies = [
+ "game-sites",
+]
+
+[[package]]
+name = "game-code"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "content",
+ "debug-progress",
+ "game-api",
+ "game-core",
+ "game-sites",
+ "games",
+ "guest",
+ "host-sys",
+ "progress",
+ "serde_json",
+ "sysmod-sprint-walk",
+]
+
+[[package]]
 name = "game-core"
 version = "0.1.0"
 dependencies = [
  "build-assets",
  "cloth",
+ "content",
+ "game-api",
+ "game-prompts",
  "game-sites",
+ "games",
  "guest",
  "host-sys",
  "occ-raster",
+ "progress",
  "serde_json",
  "site-table",
  "thiserror 2.0.21",
@@ -2058,6 +2092,7 @@ dependencies = [
  "build-base",
  "code-mods",
  "crc",
+ "games",
  "host-sys",
  "libc",
  "lz4_flex",
@@ -2072,11 +2107,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "game-prompts"
+version = "0.1.0"
+dependencies = [
+ "build-assets",
+ "build-base",
+ "build-core",
+ "host-sys",
+]
+
+[[package]]
 name = "game-sites"
 version = "0.1.0"
 dependencies = [
  "guest",
  "host-sys",
+ "mod-manifest",
  "regex",
  "site-table",
  "thiserror 2.0.21",
@@ -2103,9 +2149,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "games"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml 1.2.2+spec-1.1.0",
+]
+
+[[package]]
 name = "gen-shaders"
 version = "0.1.0"
 dependencies = [
+ "mod-manifest",
  "regex",
  "serde",
  "sha2",
@@ -3168,6 +3223,7 @@ dependencies = [
 name = "launcher-profile"
 version = "0.1.0"
 dependencies = [
+ "mod-manifest",
  "serde",
  "serde_json",
  "toml 1.2.2+spec-1.1.0",
@@ -3328,6 +3384,7 @@ dependencies = [
  "edits",
  "flate2",
  "game-files",
+ "games",
  "gen-shaders",
  "host-sys",
  "image 0.1.0",
@@ -3345,6 +3402,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sites",
+ "toml 1.2.2+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "ui",
@@ -3363,13 +3421,17 @@ dependencies = [
  "cloth",
  "content",
  "effect-compiler",
+ "game-api",
+ "game-code",
  "game-core",
  "game-sites",
  "game-ui",
+ "games",
  "guest",
  "host-sys",
  "key-names",
  "libc",
+ "mod-manifest",
  "occ-raster",
  "profile-mods",
  "schema",
@@ -3642,16 +3704,20 @@ dependencies = [
  "ed25519-dalek",
  "effect-compiler",
  "flate2",
+ "game-api",
+ "game-code",
  "game-core",
  "game-files",
  "game-sites",
  "game-ui",
+ "games",
  "host-sys",
  "image 0.1.0",
  "launcher-profile",
  "libc",
  "miniz_oxide 0.8.9",
  "mod-format",
+ "mod-manifest",
  "mod-store",
  "mods-stamp",
  "oxc_allocator",
@@ -5563,6 +5629,7 @@ version = "0.8.1"
 name = "repo-checks"
 version = "0.1.0"
 dependencies = [
+ "mod-manifest",
  "regex",
  "serde",
  "serde_json",
@@ -5881,6 +5948,7 @@ version = "0.1.0"
 dependencies = [
  "api",
  "cc",
+ "game-api",
  "game-sites",
  "guest",
  "host-sys",

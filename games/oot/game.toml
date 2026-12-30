@@ -1,0 +1,138 @@
+# The Legend of Zelda: Ocarina of Time. What each key means: games/README.md.
+id = "oot"
+name = "The Legend of Zelda: Ocarina of Time"
+default = true
+title = "0400486024dec000"
+builds = ["e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"]
+dump_size = "a complete dump is about 23.8 GB, an incomplete one 23.3 GB"
+finish = ["shader-list", "pipelines"]
+
+# (the staff roll's, chosen by eye over the two seconds around it. A keyframe is the only frame decoded: another costs
+# every frame since the keyframe before it)
+[banner]
+movie = "Event/Movie/Dm_StaffCredit_0005.webm"
+frame = 1284
+top = 110
+
+# (the build reads Pack/ZsDic.pack.zs and System/Resource, and the game cannot start without its heap definition: a
+# romfs with no System folder crashes at boot, its heaps set up without their sizes)
+[[needs]]
+file = ["Pack/ZsDic.pack.zs"]
+[[needs]]
+folder = ["System/Resource"]
+[[needs]]
+file = [
+    "System/HeapSize/Product.Nin_Ounce_NVN2.HeapDef.byml.zs",
+    "System/HeapSize/Default.Nin_Ounce_NVN2.HeapDef.byml.zs",
+]
+
+[switches]
+# (the culling camera block's 0x3980 bytes are read right after submitting the work that fills them, so on the console the game
+# cannot count on that work being done either. Its two ranges were 40 to 45 % of a Steam Deck OLED's readback wait: 2.4 ms on a
+# heavy view, 4.5 to 4.9 in Hyrule Field. Most of the rest is Hyrule Field's culling tables, six ranges of 0x8b040 and 0x9b040
+# bytes, not shown safe to read late; the exposure meter's late read is white flashes)
+RX_VK_READBACK_LATE = "auto,3980"
+
+# The Insert menu's tabs and pages, and the settings of every game's system mods, that are this game's: no other game has them. (Its own mods are in mods/.)
+[own]
+pages = [
+    "cheats",
+    "controller_speaker",
+    "fog_settings",
+    "hdr_custom",
+    "hud_custom",
+    "nfc",
+    "ray_tracing_settings",
+    "recordings",
+    "seasonal_events_page",
+    "sim_turf_settings",
+    "vr",
+]
+settings = [
+    "system/audio:microphone",
+    "system/audio:microphone_gain",
+    "system/audio:pad_speaker_headphone_volume",
+    "system/audio:pad_speaker_headphones",
+    "system/audio:pad_speaker_sync",
+    "system/audio:pad_speaker_volume",
+    "system/audio:test_microphone",
+    "system/controls:bind_act_jump",
+    "system/controls:bind_act_pick_up",
+    "system/controls:bind_act_put_away",
+    "system/controls:bind_act_roll",
+    "system/controls:bind_act_sword",
+    "system/controls:bind_act_talk",
+    "system/controls:bind_note_a",
+    "system/controls:bind_note_l",
+    "system/controls:bind_note_r",
+    "system/controls:bind_note_x",
+    "system/controls:bind_note_y",
+    "system/controls:bind_sprint",
+    "system/controls:bind_toggle_hud",
+    "system/controls:bind_walk",
+    "system/controls:camera_speed",
+    "system/controls:dualsense_hd_triggers",
+    "system/controls:dualsense_light_bar",
+    "system/controls:gyro_active",
+    "system/controls:gyro_dead_zone",
+    "system/controls:gyro_space",
+    "system/controls:gyro_tightening",
+    "system/controls:headset_aim_hand",
+    "system/controls:hookshot_cancel",
+    "system/controls:hookshot_deep_fire",
+    "system/controls:horizontal_sensitivity",
+    "system/controls:in_play_layout",
+    "system/controls:invert_aim_x",
+    "system/controls:invert_aim_y",
+    "system/controls:invert_camera_x",
+    "system/controls:invert_camera_y",
+    "system/controls:minimap",
+    "system/controls:minimap_button",
+    "system/controls:motion_style",
+    "system/controls:mouse_aim_sensitivity",
+    "system/controls:mouse_camera",
+    "system/controls:mouse_item_choice",
+    "system/controls:ocarina_n64_prompts",
+    "system/controls:touchpad_map_pause",
+    "system/controls:touchpad_pauses_gyro",
+    "system/controls:vertical_sensitivity",
+    "system/developer:autosave:",
+    "system/developer:drift_correction",
+    "system/developer:last_recording",
+    "system/developer:record_input",
+    "system/developer:save_pipeline_list",
+    "system/developer:skip_cinematics",
+    "system/developer:stop_playback",
+    "system/gameplay:fast_forward_speed",
+    "system/gameplay:fast_forward_toggle",
+    "system/gameplay:fast_forward_trigger",
+    "system/gameplay:game_speed",
+    "system/gameplay:nfc_tag",
+    "system/gameplay:remove_tag",
+    "system/gameplay:save",
+    "system/gameplay:scan_tag",
+    "system/gameplay:tap_tag",
+    "system/graphics:dlss_pre_bloom",
+    "system/graphics:headset",
+    "system/graphics:headset_menu_away",
+    "system/graphics:headset_menu_reset",
+    "system/graphics:headset_menu_side",
+    "system/graphics:headset_menu_up",
+    "system/graphics:headset_menu_wide",
+    "system/graphics:headset_move",
+    "system/graphics:headset_view",
+    "system/graphics:lens_of_truth_eye",
+    "system/graphics:ray_tracing_preset",
+    "system/graphics:rt_ambient_occlusion",
+    "system/graphics:rt_global_illumination",
+    "system/graphics:rt_lamp_shadows",
+    "system/graphics:rt_lantern_lights",
+    "system/graphics:rt_reflections",
+    "system/graphics:rt_reflections_roughness",
+    "system/graphics:rt_sun_shadows",
+    "system/graphics:sim_turf_actor_blades",
+    "system/graphics:sim_turf_actor_fade_start",
+    "system/graphics:sim_turf_actor_preset",
+    "system/graphics:sim_turf_actor_reach",
+    "system/graphics:sim_turf_actor_renderer",
+]

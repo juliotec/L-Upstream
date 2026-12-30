@@ -503,7 +503,7 @@ void rt_refl_main() {
     rt_refl_run();
 }
 
-/// A gem's mirror (the rupees' program, a5ab9e9efb5f0553): its shine is no environment lookup but a sphere map, a texture
+/// A gem's mirror (the rupees' program): its shine is no environment lookup but a sphere map, a texture
 /// looked up where the view-space normal points, added to the lit sum as c5[106] x 30 x its colour. rt_refl_spirv.h calls
 /// this right after that lookup with its texel in rt_refl_in_sample and the texture's mean (its last level) in
 /// rt_refl_in_mean; what rt_refl_out holds after stands in for the texel. One ray, a mirror's (roughness 0), along the facet's

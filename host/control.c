@@ -1505,7 +1505,7 @@ static void cmd_age(int ci, const JDoc *d, int req, const char *id) {
         return reply_error(c, id, "unavailable", "this game has no age switch");
     int event = 0, loading = 0, child = 0;
     if (!G.game->game_state(&event, &loading, &child))
-        return reply_error(c, id, "unavailable", "Link's age is not known yet: a save is loaded in play first");
+        return reply_error(c, id, "unavailable", "the player's age is not known yet: a save is loaded in play first");
     const JNode *to = j_get(d, req, "to");
     int adult_to = child;   /* (none: the other age) */
     if (to && to->type != J_NULL) {
@@ -1544,7 +1544,7 @@ static int teleport_done(Pending *p, Conn *c, int64_t now) {
     const char *what = p->dest < 0 ? "age switch" : "teleport";
     if (r == 0) {
         if (G.game->teleport_cancel) G.game->teleport_cancel(p->token);
-        reply_error(c, p->id, "timeout", "the game did not take the %s: it is taken at Link's next update, in play "
+        reply_error(c, p->id, "timeout", "the game did not take the %s: it is taken at the player's next update, in play "
                     "(not on the title, the file select, a pause menu or a load)", what);
     } else if (r == -1) reply_error(c, p->id, "refused", "the game refused the %s: %s", what, why[0] ? why : "no reason given");
     else if (r == -2) reply_error(c, p->id, "cancelled", "a later teleport or age switch replaced it before the game took it");

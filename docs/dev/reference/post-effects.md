@@ -49,7 +49,7 @@ The same draw can do two more things. `gfx.setPost` leaves both alone, as nothin
 - **A shimmer like hot air's** (`indirect_enable`, +0x118, drawn with the far blur from a picture at +0x548):
   `IndirectEnable` is off in the same four files, no pack or logic file names it, and no picture was there in any run.
 
-The player's *Depth of field* Off (`dof.enable`, [the detail mod](../../../game/mods/detail/sites.toml)) returns at the
+The player's *Depth of field* Off (`dof.enable`, [the detail mod](../../../games/oot/mods/detail/sites.toml)) returns at the
 start of f_8027f550, so it takes the edge blur and the vignette with it, and a mod's numbers for the three are not
 looked at. The defeat's filter is another draw's: a mod's number still counts there.
 

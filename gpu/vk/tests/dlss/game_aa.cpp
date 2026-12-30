@@ -10,6 +10,7 @@
 #undef NDEBUG
 #include <cassert>
 #include "gpu/vk/compat/longshot_env.h"
+#include "game_shaders_given.h"
 using VkCommandBuffer = int;
 using VkImage = int;
 using VkImageViewType = int;
@@ -126,6 +127,7 @@ TEST_CASE("the game's anti-aliasing under DLSS, by RX_VK_DLSS_GAME_AA") {
         CAPTURE(r[0]);
         CAPTURE((r[1] ? r[1] : "(unset)"));
         ScopedEnv sw("RX_VK_DLSS_GAME_AA", r[1]);
+        const GameShadersGiven list("aa-edges 26fe0c70ab9fc547;aa-weights 685adb41edc19de7");
         const SelfRun got = run_self(r[0]);
         CHECK(got.status == 0);
         CHECK(got.out.find(std::string("PASS: ") + r[0]) != std::string::npos);

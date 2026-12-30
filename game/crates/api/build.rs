@@ -18,7 +18,10 @@ fn main() {
     let dir = root.join("game/modapi");
     println!("cargo::rerun-if-changed={}", dir.display());
     // (a system mod's files are in its tree hash: any change makes the table again)
-    println!("cargo::rerun-if-changed={}", root.join("game/mods").display());
+    println!("cargo::rerun-if-changed={}", root.join("games").display());
+    for d in mod_manifest::system_dirs(&root) {
+        println!("cargo::rerun-if-changed={}", root.join(d).display());
+    }
     // (and their compiled screen effects, gen-shaders': in the hash too)
     println!("cargo::rerun-if-changed={}", root.join(schema::system_mods::COMPILED_DIR).display());
     // (what the compile reads and writes: it runs again only when one changes)

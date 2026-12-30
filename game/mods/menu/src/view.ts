@@ -30,9 +30,9 @@ export const TAB_ROWS: readonly string[] = [...new Set(TABS.flatMap((t) => (t.sh
 const isThere = (p: Panel, stateOf: (key: string) => SettingsHostRow | null): boolean =>
   !p.shownWith || showsWith(stateOf(p.shownWith));
 
-/** The tabs in the strip now, in order. */
-export const tabsShown = (stateOf: (key: string) => SettingsHostRow | null): readonly Panel[] =>
-  TABS.filter((t) => isThere(t, stateOf));
+/** The tabs in the strip now, in order: none that this game has not (`absent`: another game's own). */
+export const tabsShown = (stateOf: (key: string) => SettingsHostRow | null, absent: ReadonlySet<string>): readonly Panel[] =>
+  TABS.filter((t) => !absent.has(t.key) && isThere(t, stateOf));
 
 /** The links' entries of the layout, by key. */
 const LINKS = new Map([...TABS, ...PAGES].flatMap((p) => p.entries.flatMap((e) => ("link" in e ? [[e.link, e] as const] : []))));
@@ -187,6 +187,15 @@ function panelLines(panel: Panel, onPage: readonly SettingsHostDecl[], tr: (engl
       put(d, h.key);
   }
   return out;
+}
+
+/** The laid out lines without what this game has not (`absent`: the tabs and pages that are another game's): the links to
+ *  them, and the menu's own lines about a row that is not there. */
+export function inThisGame(lines: SettingsHostDecl[], absent: ReadonlySet<string>): SettingsHostDecl[] {
+  if (!absent.size)
+    return lines;
+  const keys = new Set(lines.map((d) => d.key));
+  return lines.filter((d) => (d.kind === "link" ? !absent.has(d.opens) : d.kind !== "line" || !d.after || keys.has(d.after)));
 }
 
 /** The pages that hold a tab's section (layout.ts `from`), by page. */

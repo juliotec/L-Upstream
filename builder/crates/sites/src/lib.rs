@@ -1,14 +1,14 @@
 //! The game's hook sites (docs/dev/reference/hooks.md), as the lifter reads and places them: the port of nx2/hooks.py's
 //! reader, resolver and placement.
 //!
-//! - [`load`] (site-table's): every owner's sites (`game/sites/sites.toml`, the built-in mods'
+//! - [`load`] (site-table's): every owner's sites (`games/oot/sites.toml`, the built-in mods'
 //!   `game/mods/<name>/sites.toml`) as the build has them (each site's `builds.<id>`), every rule of the format checked
 //!   before anything is placed; [`find_unlocated`]: those with no entry for the build found by their signature alone;
 //! - [`resolve()`]: each site's signature found exactly once in its module's code, and its guards there;
 //! - [`locate()`]: each site found only with the lift's functions (another site's function, an anchor, a fingerprint);
 //! - [`place()`]: each site checked against the lift and placed, as data: a [`Placed`] per site, the form's point
 //!   and what its hook does, for the mid IR to turn into an edit;
-//! - [`named()`]: the build's named locations (the core's `[[location]]` tables) checked against the image, the lift and the
+//! - [`named()`]: the build's named locations (the game's `[[location]]` tables) checked against the image, the lift and the
 //!   game's list, for `gen/locations.c` ([`locations_c`]).
 //!
 //! - [`modsites`]: the mods' own sites (a manifest mod's `sites.toml`), placed after the game's, each mod whole or
@@ -46,7 +46,7 @@ use std::path::PathBuf;
 // (the tables' reader, site-table's: `crate::table` in this crate)
 use site_table::table;
 
-pub use site_table::{CORE, LeftOut, Loaded, ReadError, Tables, load};
+pub use site_table::{LeftOut, Loaded, PACKAGE, ReadError, Tables, is_games, load};
 
 /// Why the sites cannot be placed: the lift stops, naming every site at fault (a hook is never placed by guess).
 #[derive(Debug, thiserror::Error)]
@@ -168,7 +168,7 @@ pub fn find_unlocated(mut loaded: Loaded, image: &Image) -> Option<Loaded> {
         let (site, owner) = (&loaded.sites[*i], loaded.owners[*i].clone());
         if !site.require {
             drop[*i] = true;
-        } else if owner == CORE {
+        } else if is_games(&owner) {
             return None;
         } else if !out_owners.contains(&owner) {
             loaded.left_out.push(LeftOut { owner: owner.clone(), why: format!("not found in this game build: {why}") });
@@ -201,7 +201,7 @@ pub fn apply(tables: &Tables, image: &Image, plan: &Plan) -> Result<Option<(Vec<
         .collect();
     if !wrong.is_empty() {
         return Err(ResolveError::Host(format!(
-            "game/sites/sites.toml has no [[value]] of the rule's type (a [[table]] for a rule over a table) for {}: \
+            "the game's sites.toml has no [[value]] of the rule's type (a [[table]] for a rule over a table) for {}: \
              the game would not link",
             wrong.join(", ")
         )));
@@ -233,10 +233,10 @@ pub fn apply(tables: &Tables, image: &Image, plan: &Plan) -> Result<Option<(Vec<
 pub fn named(tables: &Tables, image: &Image, plan: &Plan) -> Result<Vec<Named>, ResolveError> {
     let build_id = image.module("main").map(|m| m.build_id.clone()).unwrap_or_default();
     let id: String = build_id.to_ascii_lowercase().chars().take(40).collect();
-    let path = tables.definitions();
-    if id.is_empty() || !path.is_file() {
+    if id.is_empty() {
         return Ok(Vec::new());
     }
+    let Some(site_table::Folder { file: path, .. }) = tables.game_of(&id)? else { return Ok(Vec::new()) };
     let mut locs = parse_named(&tables.read(&path)?, &tables.shown(&path), &id)?;
     // (each vslot site's slot, for the game to put its thunk in: `vslot.<name>`)
     let host = tables.host()?;
@@ -246,8 +246,7 @@ pub fn named(tables: &Tables, image: &Image, plan: &Plan) -> Result<Vec<Named>, 
     if locs.is_empty() {
         return Ok(slots);
     }
-    let list_path = tables.game_list();
-    let list = if list_path.is_file() { Some(game_list(&tables.read(&list_path)?)) } else { None };
+    let list = tables.game_list().map(|p| tables.read(&p)).transpose()?.map(|text| game_list(&text));
     let bad = check_named(&locs, &|a| plan.functions.contains_key(&a), &main_data(image), list.as_ref());
     if !bad.is_empty() {
         return Err(ResolveError::Named(bad));

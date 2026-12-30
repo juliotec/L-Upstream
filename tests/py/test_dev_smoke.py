@@ -6,40 +6,47 @@ import os
 import tempfile
 import unittest
 
-from devtools import fakeheadset, gametests, smoke
+from devtools import fakeheadset, games, gametests, smoke
 
 PLAY = {"state": "play", "stalled": False}
 MENU = {"state": "play", "overlays": {"menu_open": True, "hosted": "system/menu"}}
 
 class Verdict(unittest.TestCase):
     def test_pass(self):
-        self.assertEqual(smoke.verdict(True, PLAY, MENU, [], frames=True, shot=True), [])
+        self.assertEqual(smoke.verdict(True, PLAY, MENU, [], frames=True, shots=True), [])
 
     def test_never_in_play(self):
-        fails = smoke.verdict(False, None, None, [], frames=True, shot=True)
+        fails = smoke.verdict(False, None, None, [], frames=True, shots=True)
         self.assertEqual(len(fails), 1)
         self.assertIn("did not reach play", fails[0])
 
     def test_stalled_or_left_play(self):
-        self.assertIn("stalled", smoke.verdict(True, dict(PLAY, stalled=True), MENU, [], frames=True, shot=True)[0])
+        self.assertIn("stalled", smoke.verdict(True, dict(PLAY, stalled=True), MENU, [], frames=True, shots=True)[0])
         title = dict(PLAY, state="title")
-        self.assertIn("state title", smoke.verdict(True, title, MENU, [], frames=True, shot=True)[0])
+        self.assertIn("state title", smoke.verdict(True, title, MENU, [], frames=True, shots=True)[0])
 
     def test_menu(self):
         closed, no_page = {"overlays": {"menu_open": False}}, {"overlays": {"menu_open": True, "hosted": None}}
-        self.assertIn("did not open the menu", smoke.verdict(True, PLAY, closed, [], frames=True, shot=True)[0])
-        self.assertEqual(smoke.verdict(True, PLAY, closed, [], frames=True, shot=True, by="the held Menu button"),
+        self.assertIn("did not open the menu", smoke.verdict(True, PLAY, closed, [], frames=True, shots=True)[0])
+        self.assertEqual(smoke.verdict(True, PLAY, closed, [], frames=True, shots=True, by="the held Menu button"),
                          ["the held Menu button did not open the menu"])
-        self.assertIn("without its page", smoke.verdict(True, PLAY, no_page, [], frames=True, shot=True)[0])
-        self.assertIn("did not open the menu", smoke.verdict(True, PLAY, None, [], frames=True, shot=True)[0])
+        self.assertIn("without its page", smoke.verdict(True, PLAY, no_page, [], frames=True, shots=True)[0])
+        self.assertIn("did not open the menu", smoke.verdict(True, PLAY, None, [], frames=True, shots=True)[0])
 
-    def test_the_frames_and_the_shot_are_required(self):
-        self.assertEqual(smoke.verdict(True, PLAY, MENU, [], frames=False, shot=True),
+    def test_the_frames_and_the_pictures_are_required(self):
+        self.assertEqual(smoke.verdict(True, PLAY, MENU, [], frames=False, shots=True),
                          ["it did not present the frames in time"])
-        self.assertEqual(smoke.verdict(True, PLAY, MENU, [], frames=True, shot=False), ["the screenshot was not taken"])
+        self.assertEqual(smoke.verdict(True, PLAY, MENU, [], frames=True, shots=False), ["the pictures were not taken"])
 
     def test_log_lines_fail_a_run_that_looked_fine(self):
-        self.assertEqual(smoke.verdict(True, PLAY, MENU, ["FATAL: x"], frames=True, shot=True), ["its log: FATAL: x"])
+        self.assertEqual(smoke.verdict(True, PLAY, MENU, ["FATAL: x"], frames=True, shots=True), ["its log: FATAL: x"])
+
+    def test_a_game_with_no_save_need_not_be_in_play(self):
+        title = dict(PLAY, state="unknown")
+        run = dict(frames=True, shots=True, from_save=False)
+        self.assertEqual(smoke.verdict(True, title, MENU, [], **run), [])
+        self.assertIn("stalled", smoke.verdict(True, dict(title, stalled=True), MENU, [], **run)[0])
+        self.assertIn("frames in time", smoke.verdict(True, title, MENU, [], **dict(run, frames=False))[0])
 
 class BadLines(unittest.TestCase):
     def test_lines(self):
@@ -60,10 +67,21 @@ class Plan(unittest.TestCase):
         p = smoke.plan_of(a)
         self.assertEqual(p["runtime"], os.path.abspath("/x/rt-mine"))
         self.assertTrue(p["headless"])
-        self.assertEqual(p["env"]["LONGSHOT_SET"], smoke.SKIP_TITLE)
+        self.assertEqual(p["env"]["LONGSHOT_SET"], "system/skip-title:skip_title_screen=1")
         self.assertEqual(p["env"]["RX_VK_SHOT_MENU"], "1")
         self.assertIn("rt-mine", p["desc"])
         self.assertIn(os.path.join("runs", "smoke"), p["folder"])
+
+
+    def test_a_game_with_no_package_runs_from_its_start(self):
+        with tempfile.TemporaryDirectory() as rt:
+            with open(os.path.join(rt, games.NOTE), "w") as f:
+                f.write("0" * 63 + "1\n")
+            p = smoke.plan_of(type("A", (), {"runtime": rt, "save": None, "frames": 900, "timeout": 300, "window": False,
+                                             "desc": None})())
+        self.assertIsNone(p["save"])
+        self.assertNotIn("LONGSHOT_SET", p["env"])
+        self.assertIn("from its start", p["desc"])
 
 
 class FakeSwitches(unittest.TestCase):

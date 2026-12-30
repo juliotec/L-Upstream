@@ -273,7 +273,7 @@ fn check_copy(copy: &Path) -> Result<(), String> {
     if let build_driver::GameSource::Folder { romfs, exefs } = &game {
         use game_files::checks;
         let said = |e: build_core::Error| e.to_string();
-        checks::check_romfs_folder(romfs).map_err(said)?;
+        checks::package(None, Some(exefs)).and_then(|g| checks::check_romfs_folder(romfs, g)).map_err(said)?;
         checks::refuse_dump_links(romfs).map_err(said)?;
         checks::refuse_dump_links(exefs).map_err(said)?;
     }

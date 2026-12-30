@@ -50,6 +50,48 @@ pub fn has(dir: &Path) -> bool {
     dir.join(NAME).is_file()
 }
 
+/// The folders of the system mods in the repository at `root`, relative to it: every game's (`game/mods`), then each game
+/// package's own (`games/<id>/mods`), by the package's name.
+#[must_use]
+pub fn system_dirs(root: &Path) -> Vec<String> {
+    let mut own: Vec<String> = std::fs::read_dir(root.join("games"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|e| e.path().join("mods").is_dir())
+        .map(|e| format!("games/{}/mods", e.file_name().to_string_lossy()))
+        .collect();
+    own.sort();
+    let mut out = vec!["game/mods".to_owned()];
+    out.retain(|d| root.join(d).is_dir());
+    out.extend(own);
+    out
+}
+
+/// Every system mod's folder in the repository at `root` (each with a manifest or a `Cargo.toml`), wherever it is
+/// ([`system_dirs`]): its name and its path relative to `root`, by name.
+#[must_use]
+pub fn system_folders(root: &Path) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = system_dirs(root)
+        .into_iter()
+        .flat_map(|d| {
+            let names = std::fs::read_dir(root.join(&d)).into_iter().flatten().filter_map(Result::ok);
+            names
+                .filter(|e| has(&e.path()) || e.path().join("Cargo.toml").is_file())
+                .filter_map(move |e| Some(e.file_name().into_string().ok()?).map(|n| (n.clone(), format!("{d}/{n}"))))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The folder of the system mod `name` in the repository at `root`, wherever it is ([`system_dirs`]).
+#[must_use]
+pub fn system_folder(root: &Path, name: &str) -> Option<PathBuf> {
+    system_dirs(root).into_iter().map(|d| root.join(d).join(name)).find(|d| has(d))
+}
+
 /// Why a manifest's text is not a manifest's value: its line when known, and the parser's message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyntaxError {

@@ -606,7 +606,7 @@
       "uniqueItems": true
     },
     "game": {
-      "description": "builds: [\"*\"] for every game build (the stable API), or a list of game build ids for an unsafe mod tied to them",
+      "description": "ids: the games the mod is for. builds: [\"*\"] for every game build (the stable API), or a list of game build ids for an unsafe mod tied to them",
       "properties": {
         "builds": {
           "anyOf": [
@@ -626,6 +626,25 @@
             }
           ],
           "description": "[\"*\"], or game build ids (8 to 64 lower-case hex digits); \"*\" cannot be mixed with ids"
+        },
+        "ids": {
+          "anyOf": [
+            {
+              "const": [
+                "*"
+              ]
+            },
+            {
+              "items": {
+                "pattern": "^[a-z0-9-]{1,64}$",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            }
+          ],
+          "description": "The ids of the games the mod is for, or [\"*\"] for any game. Left out: the game Longshot was first made for. A mod with hook sites of its own names its games"
         }
       },
       "type": "object"
@@ -936,10 +955,6 @@
             "description": "Can change numbers the game's graphics programs read (draw distances)"
           },
           {
-            "const": "gfx.particles",
-            "description": "Can hide or change the game's own particle effects (sparks, dust, smoke)"
-          },
-          {
             "const": "gfx.post",
             "description": "Can soften or turn off the game's own screen effects (vignette, blur, the dark that closes in on defeat)"
           },
@@ -1036,16 +1051,20 @@
             "description": "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor"
           },
           {
-            "const": "navi",
-            "description": "Can make Navi say one of her lines"
-          },
-          {
             "const": "actors.sound",
             "description": "Can make the game's characters and objects play their own sounds"
           },
           {
             "const": "progress.host",
             "description": "(Longshot's own system mods only) Can change your save's story progress, chests and collectibles"
+          },
+          {
+            "const": "navi",
+            "description": "Can make Navi say one of her lines"
+          },
+          {
+            "const": "gfx.particles",
+            "description": "Can hide or change the game's own particle effects (sparks, dust, smoke)"
           },
           {
             "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",
@@ -1210,10 +1229,6 @@
             "description": "Can change numbers the game's graphics programs read (draw distances)"
           },
           {
-            "const": "gfx.particles",
-            "description": "Can hide or change the game's own particle effects (sparks, dust, smoke)"
-          },
-          {
             "const": "gfx.post",
             "description": "Can soften or turn off the game's own screen effects (vignette, blur, the dark that closes in on defeat)"
           },
@@ -1310,16 +1325,20 @@
             "description": "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor"
           },
           {
-            "const": "navi",
-            "description": "Can make Navi say one of her lines"
-          },
-          {
             "const": "actors.sound",
             "description": "Can make the game's characters and objects play their own sounds"
           },
           {
             "const": "progress.host",
             "description": "(Longshot's own system mods only) Can change your save's story progress, chests and collectibles"
+          },
+          {
+            "const": "navi",
+            "description": "Can make Navi say one of her lines"
+          },
+          {
+            "const": "gfx.particles",
+            "description": "Can hide or change the game's own particle effects (sparks, dust, smoke)"
           },
           {
             "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",

@@ -45,7 +45,7 @@ python -I scripts/dev.py ab --env RX_VK_X=0 --scene market  # a switch: set agai
 
 - **Frame pacing is measured on the screen**, with PresentMon during the same scripted route, not from the log
   ([architecture](../../../docs/dev/reference/architecture.md#frame-generations-presents)).
-- A route that moves: `dev.py ab --route <route>` (a route of `assets/routes/`, recorded once with `dev.py route record`);
+- A route that moves: `dev.py ab --route <route>` (a route of `games/oot/routes/`, recorded once with `dev.py route record`);
   it refuses a run whose replay diverged. Record a route for it if none goes where you need
   ([replay a recording](../../../docs/dev/developing.md#replay-a-recording)).
 - A place no scene, save or route reaches: `dev.py queue run NAME --mode timing -- <your run>`, the

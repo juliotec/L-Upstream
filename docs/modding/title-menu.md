@@ -122,7 +122,7 @@ own steps apart from it.
 
 ## How the game side does it
 
-`game/crates/game-core/src/title_menu.rs`. The title waits for a button, then a selector on the button's name goes on:
+`games/oot/crates/game-core/src/title_menu.rs`. The title waits for a button, then a selector on the button's name goes on:
 
 - On a press, the name is changed to one the selector does not know, so the title waits again.
 - For a load, the slot is picked as the save list's card picks it, the loaded title graph's Continue case is pointed at

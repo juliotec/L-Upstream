@@ -46,11 +46,11 @@ TEST_CASE("kProgramCacheFormat and the static_asserts it was set for change toge
 }
 
 TEST_CASE("every gpu/vk header a stamped file includes is stamped or changes no record") {
-  // (why each changes no record: flat_map a container; sim_turf, vk_draw, vk_internal, options, vk_program_hooks
+  // (why each changes no record: flat_map a container; game_shaders read by value into the stamp; sim_turf, vk_draw, vk_internal, options, vk_program_hooks
   // declarations; mesh_mode, switches, vk_api read by value into the stamp; vk_jobs, vk_new, vk_paths, vk_progcache,
   // vk_shader: threads, allocation, paths, the cache's own format, the structs under its static_asserts; setting_text a switch's
   // name in a log line; rx_nvn the console's own structs; spirv_profile RX_VK_SPV_PROFILE's size report, beside the kept module)
-  const std::set<std::string> unstamped = {"flat_map.h", "settings/sim_turf.h", "mesh_mode.h",
+  const std::set<std::string> unstamped = {"flat_map.h", "game_shaders.h", "settings/sim_turf.h", "mesh_mode.h",
                                            "switches.h", "vk_api.h", "vk_draw.h", "vk_internal.h", "vk_jobs.h",
                                            "settings/options.h", "vk_new.h", "vk_paths.h", "vk_progcache.h",
                                            "vk_program_hooks.h", "vk_shader.h", "setting_text.h", "spirv_profile.h",

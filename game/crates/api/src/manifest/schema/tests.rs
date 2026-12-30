@@ -198,7 +198,9 @@ fn more_refusals_the_schema_says() {
 fn every_built_in_and_example_manifest_passes() {
     let check = validator();
     let mut files = Vec::new();
-    for dir in ["game/mods", "docs/modding/examples"] {
+    let mut dirs = mod_manifest::system_dirs(&root());
+    dirs.push("docs/modding/examples".into());
+    for dir in dirs {
         for e in std::fs::read_dir(root().join(dir)).expect("a folder") {
             let folder = e.expect("an entry").path();
             if crate::manifest::file::has(&folder) {
@@ -276,4 +278,23 @@ fn the_text_is_the_same_in_either_key_order() {
         .collect();
     at.sort_unstable();
     assert!(at.windows(2).all(|w| w[0].1 < w[1].1), "{at:?}");
+}
+
+/// `game.ids`, which the shared vectors do not have: the schema and the parser take and refuse the same.
+#[test]
+fn the_schema_says_what_the_parser_says_of_a_mods_games() {
+    let check = validator();
+    for (ids, taken) in [
+        (json!(["racer"]), true),
+        (json!(["*"]), true),
+        (json!([]), false),
+        (json!(["*", "racer"]), false),
+        (json!(["racer", "racer"]), false),
+        (json!(["Racer"]), false),
+        (json!("racer"), false),
+    ] {
+        let v = json!({"id": "a/b", "name": "B", "version": "1.0.0", "game": {"ids": ids}});
+        assert_eq!(parse(v.to_string().as_bytes(), Reader::Player).is_ok(), taken, "the parser: {ids}");
+        assert_eq!(check.is_valid(&v), taken, "the schema: {ids}");
+    }
 }

@@ -9,7 +9,7 @@
 // questions asked first (the renderer's restart question and the Output resolution preview's countdown, from its
 // status), the Microphone level line, the bindings and what goes back to the game.
 
-import { BIND, FIXED_RESOLUTION_DEFAULT, MENU_OWN, takesKey, UPSCALER, optionTexts, askingOf, drsMinChoices, fitHelp, helpOf,
+import { inThisGame, BIND, FIXED_RESOLUTION_DEFAULT, MENU_OWN, takesKey, UPSCALER, optionTexts, askingOf, drsMinChoices, fitHelp, helpOf,
   hintLeads, laidOut, leadOf, pageLines, percentOfTwelfth, resolutionChoices, resolutionStops, snapRenderResolution, swapOf, tabShown,
   tabsShown, upscalerEngines, upscalerLabels, valuesOf } from "../src/view.ts";
 import { textsOf } from "../src/shared.ts";
@@ -46,12 +46,12 @@ function linesOf(decls: readonly Decl[], page: string): Line[] {
 }
 
 /** The rows the game gives the menu: the system mods' declarations (game.menu.systemSettings, their manifests'), each
- *  given a range its kind has. Kept for the helpers below by the last test to read them, with each tab's and page's
+ *  given a range its kind has; of the mods of the game `of` (the default one) and every game's. Kept for the helpers below by the last test to read them, with each tab's and page's
  *  lines. */
 let system: Decl[] = [];
 let lines = new Map<string, Line[]>();
-function menuDecls(game: Game): Decl[] {
-  system = (game.menu.systemSettings() as Decl[])
+function menuDecls(game: Game, of?: string): Decl[] {
+  system = (game.menu.systemSettings() as Decl[]).filter((d) => !d.game || (of ? d.game === of : !d.other))
     .map((d) => (d.presets ? d : { ...d, lo: 0, hi: d.kind === "toggle" ? 1 : d.kind === "slider" ? 2 : 3, step: 1 }));
   lines = new Map(PANELS.map((p) => [p.key, linesOf(system, p.key)]));
   return system;
@@ -797,6 +797,20 @@ export default {
     assert.ok(links().some((l) => l.link === "controls_page"), "the Controls page's link is controls_page");
   },
 
+  "layout: another game's own rows are on a tab or page too, each anchor a row that game has": async (game: Game,
+    assert: Assert) => {
+    const others = (game.menu.systemSettings() as Decl[]).filter((d) => d.other).map((d) => String(d.game));
+    for (const id of new Set(others)) {
+      const decls = menuDecls(game, id);
+      for (const d of decls.filter((x) => x.game === id && !(x.key in NOT_ROWS))) {
+        const has = (key: unknown) => PANELS.some((p) => panelOf(p.key).entries.includes(key as string));
+        assert.ok(has(d.key), `${d.mod}: ${d.key}: laid out`);
+        for (const anchor of [d.after, d.before])
+          assert.ok(typeof anchor !== "string" || has(anchor), `${d.mod}: ${d.key}'s anchor ${anchor}`);
+      }
+    }
+  },
+
   "docs: the settings page's table has a line for each row of the tabs, in the layout's order": async (game: Game,
     assert: Assert) => {
     const decls = new Map(menuDecls(game).map((d) => [d.key, d]));
@@ -1356,7 +1370,7 @@ export default {
 
   "VR tab: VR Headset hidden or not known yet keeps it out, whatever its value": async (_game: Game, assert: Assert) => {
     const shownWith = (row: { value: number; shown: boolean } | null) =>
-      tabsShown((key) => (key === "headset" ? row as never : null)).some((t) => t.key === "vr");
+      tabsShown((key) => (key === "headset" ? row as never : null), new Set()).some((t) => t.key === "vr");
     assert.equal(shownWith({ value: 1, shown: true }), true, "shown and on: VR");
     assert.equal(shownWith({ value: 0, shown: true }), false, "shown and off: none");
     assert.equal(shownWith({ value: 1, shown: false }), false, "on and hidden: none");
@@ -1873,7 +1887,7 @@ export default {
 
   "search: finds mods and what they hold, and takes the Mods tab to each, its control focused": async (game: Game,
     assert: Assert) => {
-    game.addMod("../mods-tab");
+    game.addMod("system/mods-tab");
     game.modsTab.put(FOUND);
     await started(game, menuDecls(game));
     const modsTab = tabAt(game, "mods");
@@ -2008,7 +2022,7 @@ export default {
     const translated = `${label} Wordy`;
     const folder = "Findme " + "Ж".repeat(150), cheat = "Findme " + "Ч".repeat(150);
     const far = "Findme " + "Ш".repeat(130) + " Faraway";
-    game.addMod("../mods-tab");
+    game.addMod("system/mods-tab");
     game.modsTab.put({ mods: [{ id, name, page: { settings: [{ kind: "keybind", key: action, label },
       { kind: "toggle", key: "far", label: "Far", translated: { label: far } }] } },
       { id: "local/files", folder, cheatsFolder: "codes", page: null }],
@@ -2054,7 +2068,7 @@ export default {
   "the Mods tab: a keybind row's two boxes are one column down the page, whatever each row's label": async (game: Game,
     assert: Assert) => {
     const long = "A label long enough to take more of the row than the short one does, and wrap";
-    game.addMod("../mods-tab");
+    game.addMod("system/mods-tab");
     game.modsTab.put({ mods: [{ id: "local/keys", name: "Keys", page: { settings: [
       { kind: "keybind", key: "short", label: "Jump" },
       { kind: "keybind", key: "long", label: long }] } }],
@@ -2672,6 +2686,20 @@ export default {
     }
   },
 
+  "a game has no link to another game's page, nor a line about a row it has not": async (_game: Game, assert: Assert) => {
+    const lines = [["heading", "a"], ["link", "cheats"], ["link", "motion"], ["line", "level", "test"], ["line", "free"], ["toggle", "row"]]
+      .map(([kind, key, after]) => ({ kind, key, opens: kind === "link" ? key : "", after: after ?? null })) as any[];
+    assert.deepEqual(inThisGame(lines, new Set(["cheats"])).map((d) => d.key), ["a", "motion", "free", "row"]);
+    assert.equal(inThisGame(lines, new Set()), lines, "all of them in the game the menu's pages are of");
+  },
+
+  "a game has no tab of another game's, whatever row it shows with": async (_game: Game, assert: Assert) => {
+    const tabs = (absent: string[]) => tabsShown(() => ({ value: 1, shown: true }) as never, new Set(absent)).map((t) => t.key);
+    const all = tabs([]);
+    assert.deepEqual(all, TABS.map((t) => t.key), "every row on, nothing absent: all of them");
+    assert.deepEqual(tabs(["nfc", "vr"]), all.filter((key) => key !== "nfc" && key !== "vr"), "neither of the absent two");
+  },
+
   "a newer save ends the power dialog and disarms the superseded exit": async (game: Game, assert: Assert) => {
     await started(game, menuDecls(game));
     for (const [action, pick, before, state] of [
@@ -3057,7 +3085,7 @@ export default {
   "Cheats: one row while they are off, the others at once when they are on; Autosave on Debug": async (game: Game,
     assert: Assert) => {
     // (the mod Progress and Collectibles need running, so their links show with the cheats)
-    game.addMod("../debug-progress");
+    game.addMod("system/debug-progress");
     // (each row's shownIf, as the fake game's rows take it)
     const decls = menuDecls(game).map((d) => d.page === "cheats" && d.key !== "debug_tools"
       ? { ...d, hideWhen: "debug_tools == 0" } : d);
@@ -3099,7 +3127,7 @@ export default {
   },
 
   "Progress and Collectibles show only while system/debug-progress runs; its page open as it stops says so, and Back leaves": async (game: Game, assert: Assert) => {
-    const progress = game.addMod("../debug-progress");
+    const progress = game.addMod("system/debug-progress");
     assert.equal(progress.id, PROGRESS);
     await started(game, menuDecls(game));
     game.menu.setRow("debug_tools", { value: 1 });
@@ -3122,7 +3150,7 @@ export default {
 
   "search: a link to a mod's page is found while the mod runs, and no more once it stopped as the results show": async (
     game: Game, assert: Assert) => {
-    const progress = game.addMod("../debug-progress");
+    const progress = game.addMod("system/debug-progress");
     await started(game, menuDecls(game));
     game.menu.setRow("debug_tools", { value: 1 });
     await drawn(game);
@@ -3138,7 +3166,7 @@ export default {
   },
 
   "a mod's slot page is told to be on screen while it is, and not while the menu is shut or another page is up": async (game: Game, assert: Assert) => {
-    game.addMod("../debug-progress");
+    game.addMod("system/debug-progress");
     const heard: (string | null)[] = [];
     game.fakeMod("test/hears").on("system/menu:slotShown", (data) => heard.push((data as { slot: string | null }).slot));
     await started(game, menuDecls(game));

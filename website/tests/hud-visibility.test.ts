@@ -1,13 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
-import { readGraphicsSettings, readManifests } from '../src/repo-docs/graphics-settings.ts';
+import { readFile } from 'node:fs/promises';
+import { readGraphicsSettings } from '../src/repo-docs/graphics-settings.ts';
+import { menuManifests } from '../src/repo-docs/pages.ts';
 
 const page = await readFile(new URL('../../docs/user/graphics-and-controls.md', import.meta.url), 'utf8');
-const modsDir = new URL('../../game/mods/', import.meta.url);
-const menu = readManifests(await Promise.all((await readdir(modsDir, { withFileTypes: true }))
-  .filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
-  .map(name => readFile(new URL(`${name}/mod.toml`, modsDir), 'utf8'))));
+const menu = await menuManifests();
 
 test('custom HUD sliders and reset are published with their visibility condition', () => {
   const names = ['Hearts and magic X', 'Hearts and magic Y', 'Hearts and magic size',

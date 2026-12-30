@@ -30,7 +30,7 @@ pub(crate) struct Hiding {
 impl Services {
     pub(crate) fn materials_read(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<Option<Vec<MaterialState>>> {
         let main = cx.main()?;
-        let Some(a) = Self::pose_actor(main, actor) else { return Ok(None) };
+        let Some(a) = self.actor(main, actor) else { return Ok(None) };
         Ok(game_core::materials::materials(main, a.address)
             .map(|all| all.into_iter().map(|m| MaterialState { name: m.name, visible: m.shown }).collect()))
     }
@@ -64,7 +64,7 @@ impl Services {
                 )));
             }
         }
-        let Some(a) = Self::pose_actor(main, actor) else { return Ok(false) };
+        let Some(a) = self.actor(main, actor) else { return Ok(false) };
         if self.game_mode() != GameMode::Play || !game_core::materials::set_visible(main, a.address, material, false) {
             return Ok(false);
         }

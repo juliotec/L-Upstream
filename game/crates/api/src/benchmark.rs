@@ -1,5 +1,5 @@
 //! The built-in benchmark's run (#2501, `longshot/benchmark`): whether this start is one, its own save profile, and its
-//! end. The system mod `system/benchmark` (game/mods/benchmark) drives it: a new game, then each area of its script
+//! end. The system mod `system/benchmark` (games/oot/mods/benchmark) drives it: a new game, then each area of its script
 //! (the Market, Hyrule Field from the Market's side), Link walked forward and stopped while the frames are measured.
 //!
 //! **Who starts one.** Longshot Builder, always: `play --benchmark` (`cli`), or at the start after the menu's button
@@ -189,7 +189,7 @@ pub fn write_request(disk: &dyn crate::disk::Disk, passes: u32, preset: Option<&
 
 /// The file a route is written to, beside the request, to be played (the host plays a file).
 pub const ROUTE_FILE: &str = ".benchmark-route.jsonl";
-/// The benchmark mod's folder (`game/mods/benchmark`), whose `routes/` hold the routes a run plays.
+/// The benchmark mod's folder (`games/oot/mods/benchmark`), whose `routes/` hold the routes a run plays.
 const MOD_FOLDER: &str = "benchmark";
 
 /// Whether `name` can name a route: 1 to 64 of `a`-`z`, `0`-`9` and `-`.
@@ -207,7 +207,7 @@ pub fn route_bytes(name: &str, switch: &dyn Fn(&str) -> Option<String>) -> Optio
     }
     let rel = format!("routes/{name}.jsonl");
     if let Some(dir) = crate::system::source_dir(switch) {
-        return std::fs::read(dir.join(MOD_FOLDER).join(&rel)).ok();
+        return std::fs::read(crate::system::source_folder(&crate::disk::OsDisk, &dir, MOD_FOLDER).join(&rel)).ok();
     }
     crate::system_disk::built()
         .into_iter()

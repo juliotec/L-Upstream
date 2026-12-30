@@ -3,7 +3,7 @@
 //! the map, its `MapSide` docked beside the pause map.
 //!
 //! The main thread works out where each map is and where each anchor's spot is on it (`api::services::ui_map`, from
-//! `game_core::map::placement`), once a frame and with no script running, and tells the UI thread one [`MapFrame`] when
+//! `game_api::MapGame::placement`), once a frame and with no script running, and tells the UI thread one [`MapFrame`] when
 //! anything moved. The UI thread lays a map root out over the whole screen, and at paint moves each anchor's subtree
 //! to its point ([`anchor_shift`]) and cuts it to the map's rect; the root is faded by the map's alpha as it is pushed.
 //! Everything here is plain maths, tested without the game.

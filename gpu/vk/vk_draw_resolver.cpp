@@ -179,7 +179,7 @@ using draw_glue::seg_lost;
 // temporal upscaler's actor motion where a dispatch's stand-in may run it (temporal_actor_demands), and the diagnostic readers'
 // copies (RX_VK_DRAW_STATS: stats_demands; RX_VK_DUMP: a mesh draw's arguments). tests/test_resolver_coverage.py holds every
 // binding call site of the renderer to one of these.
-bool gameplay_network(uint64_t key);   // (below, with the upscale stand-ins)
+bool gameplay_network(const Program& p);   // (below, with the upscale stand-ins)
 /// (SegBind, design 3 "Vertex") The bytes vertex stream b's gather takes when they lie across a segment's cut: its size, or for a
 /// stream bound whole (size 0, VK_WHOLE_SIZE: the vertex fetch may read up to the end of what holds it) up to its pool's end, clipped
 /// to the segmented domain holding its start; 1, the byte draw() binds, when no domain holds it. 0: no stream. Binding nothing
@@ -303,7 +303,7 @@ void dispatch_demands(const NvnState& s, const Program& p, uint64_t indirect, De
     // (temporal_stand_in: the temporal upscaler in place of a network, its actor motion binding the skinned draws' buffers. A
     // superset of its own test: every network the upscaler may take)
     if ((temporal_wanted() || temporal_spatial()) && !p.stages.empty() &&
-        (gameplay_network(p.key) || p.stages[0].info.uses_cooperative_matrix))
+        (gameplay_network(p) || p.stages[0].info.uses_cooperative_matrix))
         temporal_actor_demands(out);
     DrawArgs a{};
     a.indirect = indirect;

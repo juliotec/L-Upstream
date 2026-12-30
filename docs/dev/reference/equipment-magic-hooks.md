@@ -28,7 +28,7 @@ Equipment mutations run on the game thread in gameplay. Longshot resolves the na
 
 Check `items.nativeItemSelected(actor)` to mark the active choice. For example, the native candidate query can report Ice Arrow ineligible after it has already been selected. When the game represents a bow group by its selected elemental arrow, Longshot can still assign the plain bow if Link carries it and has normal arrows.
 
-The wheel commits at `f_833e98f0` through the function already named by the `items.nativeSelected` site. The native actor lookup maps an actor to its usable-item ID before calling that function. The same path handles the bow, each elemental arrow and all three fairy spells. The native D-pad wear action calls `f_833c7760` with pouch category 9 for accessories and 10 for boots. The equipment menu uses `f_833cc230` to notify the game of changes. [Current custom-item support](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/2528) · [Native hook table](../../../game/sites/sites.toml)
+The wheel commits at `f_833e98f0` through the function already named by the `items.nativeSelected` site. The native actor lookup maps an actor to its usable-item ID before calling that function. The same path handles the bow, each elemental arrow and all three fairy spells. The native D-pad wear action calls `f_833c7760` with pouch category 9 for accessories and 10 for boots. The equipment menu uses `f_833cc230` to notify the game of changes. [Current custom-item support](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/2528) · [Native hook table](../../../games/oot/sites.toml)
 
 Longshot confirms equipment and wear changes through the pouch and live accessory getters. The `PlayerStatus`
 flags reflect those changes on a later update. Longshot journals the confirmed change for the mod that made it. Disabling
@@ -48,7 +48,7 @@ same native value setter if the meter still matches. A later spend, upgrade or c
 
 ## Public upstream anchors
 
-PixelSage's sources give these main-relative anchors for game update `v131072`, build `E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348`. The corresponding game addresses are declared in the [Longshot hook table](../../../game/sites/sites.toml) for this build.
+PixelSage's sources give these main-relative anchors for game update `v131072`, build `E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348`. The corresponding game addresses are declared in the [Longshot hook table](../../../games/oot/sites.toml) for this build.
 
 | Routine or site | Offset | Source |
 | --- | --- | --- |

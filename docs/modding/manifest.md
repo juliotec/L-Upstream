@@ -133,7 +133,7 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 | `runtime` | string | no | none: a content-only mod | `"js"` is the only runtime. Leave it out for a mod that runs no code |
 | `entry` | string | with `runtime`, unless `content` | | The script that starts the mod, a path inside the mod: a TypeScript module (`"src/main.ts"`, `.tsx`, `.mts`), which the game compiles as it loads it, or a JavaScript one (`"main.js"`) |
 | `content` | string | no | none | The mod's content module, a `.ts`, `.tsx`, `.mts`, `.js` or `.mjs` file inside the mod, run once while the game starts to declare what the mod adds ([Content](content.md)). Only with `runtime`, and with `content.add` in `permissions` (or `content.patch`, for a module of [typed patches](content.md#typed-patches) alone). A mod with `content` and no `entry` adds its content and runs no script |
-| `game` | object | no | `{"builds": ["*"]}` | `builds`: `["*"]` for every game build (the stable API), or a list of game build ids (8 to 64 lower-case hex digits, matched by their start: `e0f3ccfa` is the build whose id starts with it) for an unsafe mod tied to them. `"*"` cannot be mixed with ids |
+| `game` | object | no | `{"builds": ["*"]}` | `ids`: [the games the mod is for](#the-games-a-mod-is-for). `builds`: `["*"]` for every game build (the stable API), or a list of game build ids (8 to 64 lower-case hex digits, matched by their start: `e0f3ccfa` is the build whose id starts with it) for an unsafe mod tied to them. `"*"` cannot be mixed with ids |
 | `permissions` | array of strings | no | `[]` | What the mod must be granted to be enabled ([Permissions](#permissions)) |
 | `optionalPermissions` | array of strings | no | `[]` | What it may ask for while running. None may also be in `permissions` |
 | `dependencies` | array of strings | no | `[]` | Other mods and the Longshot release ([Dependencies](#dependencies)) |
@@ -158,9 +158,29 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 | `sites` | array | no | none | Kept for the spec's inline form of a mod's own sites; not read yet. A mod's own hook sites are its `sites.toml` beside the manifest, with the permission `hooks.unsafe` ([Unsafe mods](unsafe.md)) |
 | `replaces` | string or array of strings | no | none | Ids this mod used to have (after a rename or a transfer), so settings and saves carry over. Not its own id |
 
-Every list (`permissions`, `optionalPermissions`, `requires`, `claims`, `replaces`, `game.builds`) is refused if it holds
+Every list (`permissions`, `optionalPermissions`, `requires`, `claims`, `replaces`, `game.ids`, `game.builds`) is refused if it holds
 the same string twice. `entry` (and `content`, `icon`, each of `images` and `longDescription`) is a relative path with `/` between folders: no
 leading `/`, no `\`, no `:`, no empty, `.` or `..` part, no control characters.
+
+## The games a mod is for
+
+Longshot runs more than one game. `ids` under `[game]` says which of them the mod is for, each by its id (its folder in
+[`games/`](../../games/README.md)):
+
+```toml
+[game]
+ids = ["oot"]
+```
+
+| `ids` | The mod loads in |
+|---|---|
+| left out | the game Longshot was first made for (`oot`), so a mod from before this field works as it did |
+| `["oot"]`, or several | those games |
+| `["*"]` | any game: a mod that uses only what every game has, or asks [`has()`](scripting.md#supporting-several-game-builds) first |
+
+In another game the mod stays off, and the Mods tab says it is for another one (`game`). A mod with hook sites of its own
+(`sites.toml`) should name its games, since a site is a place in one game's code: with `ids` left out it loads as the table
+says and `mod check` warns; with `["*"]` `mod check` refuses it.
 
 ## The mod's listing
 
@@ -457,7 +477,8 @@ depends on the order the resolver happens to look at mods in, and the launcher's
    version is taken. No installed version at all: `not-installed`. A mod that is installed but off in the list, or
    not in the list, never loads and is not reported.
 2. **Check each mod against this Longshot, alone.** `api` not runnable here (see [Versions](#versions)): `api`.
-   A `longshot` dependency this release does not meet, or a nightly before `minNightly`: `longshot`. `game.builds` without this game's build:
+   A `longshot` dependency this release does not meet, or a nightly before `minNightly`: `longshot`. `game.ids` without this
+   game: `game`. `game.builds` without this game's build:
    `game-build`. A `requires` feature this game lacks: `feature`.
 3. **Dependencies, in rounds.** In each round, every loading mod is checked against the mods loading at the start of
    the round, and all that fail go off together; rounds repeat until one takes no mod off. A mod fails when:
@@ -533,6 +554,7 @@ numbers). Pinned to `1.0.0`: `1.0.0` loads. Pinned to `3.0.0`: off, `version-not
 | `version-not-installed` | The list pins a version that is not installed | |
 | `api` | Written for an API version this Longshot does not run | |
 | `longshot` | Needs another Longshot release (`longshot >= ...`), or a later nightly (`minNightly`) | `longshot`, or the nightly (`nightly-1748`) |
+| `game` | It is for [another game](#the-games-a-mod-is-for) | the games it is for |
 | `game-build` | `game.builds` does not include this game's build | the build |
 | `feature` | `requires` an API feature this game lacks | the feature |
 | `dependency-missing` | A required mod is not installed | that mod |

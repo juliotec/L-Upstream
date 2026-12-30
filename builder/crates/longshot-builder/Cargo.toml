@@ -23,6 +23,8 @@ crash.workspace = true
 edits.workspace = true
 flate2.workspace = true
 game-files.workspace = true
+# (dev package: a package's game.toml read as the builder reads it)
+games.workspace = true
 image.workspace = true
 launcher-profile.workspace = true
 lift.workspace = true
@@ -38,6 +40,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sites.workspace = true
+toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 ui.workspace = true
@@ -50,6 +53,7 @@ build-core.workspace = true
 [dev-dependencies]
 game-files = { workspace = true, features = ["testkit"] }
 host-sys.workspace = true
+re-index = { workspace = true, features = ["testkit"] }
 release = { workspace = true, features = ["testkit"] }
 ruzstd.workspace = true
 

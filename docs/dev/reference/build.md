@@ -68,6 +68,7 @@ from (`not_the_same_nup` otherwise: build again). See [the romfs, read in place]
 | `--profile <id \| dir>` | (`build`) The [profile](#play-the-version-folder-and-the-profile): the settings given (`--game`, `--language`, `--accept-licenses`, `--prepare-shaders`, `--streamline`, and `--upscaler` for standalone builds) written into its `profile.json` (each kept from the file when not given; a new one needs `--game`), then its game folder beside the program (`builds/default/`) made current as play makes it (`build_driver::play::ensure_built`: [play](#play)): built, built again, its shaders alone prepared, or nothing (a `done` event, `seconds` 0), with its mods, the stamp the fast check compares recorded. It holds the profile as play does ([one copy per profile](#one-copy-per-profile)) |
 | `--prepare-shaders on\|off` | (`build`) The profile's `prepare_shaders`: `off` leaves the shader preparation to the game's first start |
 | `--streamline on\|off` | (`build`) The profile's `streamline`: `on`, its Windows builds with `dlss` take NVIDIA Streamline's runtime once the profile holds the receipt of NVIDIA's licenses for it ([the upscalers' runtimes](#the-upscalers-runtimes)) |
+| `--allow-unsupported` | (`build`) The player's yes to a game with no package in `games/`, built with the base alone: written into the profile for that game (`allow_unsupported`), so that a play or a later build makes it again. Without it, a build for a profile (its `--game`, or the copy it names) stops with `unsupported_build`, and `build` leaves the profile as it was. `dev build` and `dev runtime` ask nothing |
 | `--send-build-statistics` | (`build`, play) The player's yes, which a launcher passes: each build's end sent, with no log |
 | `--work <dir>` | (`dev`) The work folder. Default: one per game folder in the per-user cache ([where things are](#where-things-are)) |
 | `--store <dir>` | (`dev`) The stores' folder (the object store and the lifts' store), shared by every work folder. Default: `LONGSHOT_STORE`, else the cache's `store/` |
@@ -133,8 +134,8 @@ longshot-builder steam-art --game <game folder>
 
 The banner Steam shows on a game's details page can be made from the player's own movie, without a build. The command
 opens the game folder's romfs — the staged index for a `.nup` install, the linked folder for a dump — decodes the pinned
-frame of the staff-credit movie the recipe names, cuts the 1920x620 band and draws Longshot's mark on it. It writes
-`longshot_hero.png` beside the game's executable, where the launcher reads it.
+frame of the movie that the game's package names ([`[banner]`](../../../games/README.md)), cuts the 1920x620 band and
+draws Longshot's mark on it. It writes `longshot_hero.png` beside the game's executable, where the launcher reads it.
 
 A whole banner already there is left alone, and the command returns before opening the romfs: asking twice costs nothing.
 A failure leaves the folder as it was. No normal build makes or replaces the banner; a launcher, or a person, asks for it
@@ -209,7 +210,8 @@ For developers, to run and time a stage alone. Each takes `--output json`.
 | `... compile --third-party-objects <dir>` | The release's prebuilt third-party set, written to `<dir>`; no game needed |
 | `... compile --runtime <dir>` | [The runtime with no game in it](builder.md#the-game-and-its-runtime-apart), for any `game.so` or `game.dll` of the same module ABI, written to `<dir>` with its manifest; no game needed, and a lift in `--work` left as it is. At `x86-64-v3` unless `RX_MARCH` says another level |
 
-`dev` also holds the lifter's parts alone (`lift`, `discover`, `sites`,
+`dev` also holds the check of a [game's package](../porting-a-game.md#5-add-its-package) (`package`), the lifter's parts
+alone (`lift`, `discover`, `sites`,
 `profile`, `site-hooks`, `words`, `decode`; [the builder](builder.md#the-whole-lift)) and `tools` (`tools.lock`). A
 release's packaging is a program of its own, `longshot-packager` ([releases](releases.md#tools)).
 
@@ -318,7 +320,7 @@ in the name, so a launcher's paths (RecompLauncher's `done`, its logs) stay the 
 folder in place rather than leaving a new one of gigabytes beside it.
 
 `profile.json` is the profile's file ([profiles](profiles.md), read and written by
-`builder/crates/launcher-profile` alone). The builder reads and writes five keys of it (`build --profile` writes them),
+`builder/crates/launcher-profile` alone). The builder reads and writes these keys of it (`build --profile` writes them),
 and keeps every other key as it was written, in its place:
 
 | Key | What it is |
@@ -328,6 +330,7 @@ and keeps every other key as it was written, in its place:
 | `language` | The game's language (`--language`'s codes); none: the system's |
 | `prepare_shaders` | `false`: the shader preparation left to the game's first start. Default `true`, and written only when `false` |
 | `streamline` | `true`: the player chose NVIDIA Streamline (`--streamline on`). Default `false`, and written only when `true` |
+| `allow_unsupported` | The program id (16 hex digits) of a game Longshot does not support that the player chose to build (`--allow-unsupported`). A copy of another such game needs its own yes |
 | `licenses` | The vendors' licenses the player accepted, each for the pin of the files it covers: `{"nvidia": "<pin>"}` (`--accept-licenses` on `build --profile` writes it). A rebuild downloads a vendor's files only when the profile accepted them at the builder's pin: a pin that moves asks again, and without it the upscaler is left out of the update (`upscaler_dropped`) |
 
 A new profile the builder writes is `{"v":1,"name":"Default","game":...}`. A `v` above 1 is refused
@@ -428,7 +431,7 @@ as `0` or `1` when the game takes its value as a toggle, so a play started in th
 (`build_driver::play::set_kept_on_restart`).
 
 With `--benchmark [--passes N] [--preset 720p|1080p|1440p|4k] [--benchmark-out FILE]` (before a `--`), the game of
-that play runs the built-in benchmark (#2501, [game/mods/benchmark](../../../game/mods/benchmark/README.md)): its first
+that play runs the built-in benchmark (#2501, [games/oot/mods/benchmark](../../../games/oot/mods/benchmark/README.md)): its first
 start alone is given **`LONGSHOT_BENCHMARK=cli`**, `LONGSHOT_BENCHMARK_PASSES` (1 to 10, default 1) and
 `LONGSHOT_BENCHMARK_PRESET` (empty: the player's settings), all three `ONE_OFF_VARS`, and `LONGSHOT_SET` with Skip
 opening on, V-Sync off and no frame rate cap (every run), and the preset's settings (its `output_res`, no upscaler, no
@@ -487,7 +490,7 @@ failed, 1 when one did.
 |---|---|
 | `vulkan`, `gpu`, `driver` | The game's own start rule (`gpu/vk/vk_main.cpp` `create_instance`, `pick_device`): a Vulkan 1.3 loader, an instance, and a GPU whose driver offers 1.3: the one the game picks (a discrete GPU, then an integrated one, the newer driver of two), with its driver's version. Asked in a process of its own (`doctor --vulkan-probe`, `build_core::vulkan`: the loader opened at run time), so a driver that crashes or hangs in the asking is said (`fail`). No GPU: on Linux, why, by the same causes as the game's own log line (`gpu/vk/compat/longshot_no_gpu.h`: NVIDIA's module not loaded, a real-time kernel). A software renderer alone (llvmpipe) fails; one GPU listed twice by two drivers (an AMD laptop's: the older crashed in its compiler) warns. The tree keeps no list of drivers the game refuses (`gpu/vk/device_policy.h` holds workarounds by driver, not refusals), so none is checked |
 | `disk_space` | The room a build needs ([disk space](#disk-space)) where the cache (3 GB for a first build, 2 GB for an update, 0.6 GB more while a release's tools are still packed), the game folder (1 GB) and the profile (0.1 GB) are, added up for the places on one drive. Short: `warn` |
-| `game_copy` | The profile's copy: named (`warn` when none is yet), there, readable, the supported version (`check`'s answer) |
+| `game_copy` | The profile's copy: named (`warn` when none is yet), there, readable, the supported version (`check`'s answer; `warn` for an unsupported game the player chose to build) |
 | `folders` | The cache, the game folder and the profile writable (or the nearest folder above one not made yet) |
 | `long_paths` | Windows: `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled`, and, with it off, how near the deepest path a build writes (the cache's path and about 170 characters: the tree's deepest file under `sources/<id>/`) comes to 260: `warn` within 20, `fail` past it |
 | `defender` | Windows: Defender's real-time protection on the cache, read from the registry (`DisableRealtimeMonitoring`, `Exclusions\Paths`, their policies). A build writes thousands of files there, each scanned as it is written: not excluded, `warn`, with how to add the exclusion (Windows Security, or `Add-MpPreference -ExclusionPath`). Windows shows the exclusions to administrators only: otherwise `unknown`, with the same explanation |
@@ -899,7 +902,7 @@ Everything is cached by exactly what makes it ([the builder](builder.md#the-lift
 - **The host, the game's Rust and the renderer** are not compiled at all in a build with a release's builder, which carries them made
   ([the game and its runtime, apart](builder.md#the-game-and-its-runtime-apart)). The rest of this list is what a build
   that compiles them does.
-- **The game's Rust** (`liblongshot_rs.a`, `longshot-rs/` over `game/crates/`): a builder that `from-source` made carries
+- **The game's Rust** (`liblongshot_rs.a`, `longshot-rs/` over `game/crates/` and the packages' own in `games/<id>/`): a builder that `from-source` made carries
   the library for its own platform and links a build of its own tree with it (`builder/crates/build-compile/src/rust.rs`).
   A build of any other tree (a checkout, or `--root`), or for another platform, takes it from the object store by its inputs' key, or builds it there once with
   cargo ([the game's Rust in the store](#the-games-rust-in-the-store)): mise.toml's Rust, or `LONGSHOT_CARGO`'s. A
@@ -1272,7 +1275,8 @@ either choice, including `0` to disable the store.
 **The shader cache folder.** The prepared programs, the pipeline cache and its play files, the pipeline notes, the
 preparation's record and the driver's faults of a game folder built for a profile (play's, `build --profile`) are in
 `<cache>/shaders/<translator stamp>/<driver>/` (`build_driver::shaders::shared_dir`): the shader translator's stamp of
-the build (`longshot_version.txt`'s `translator_stamp=`, `longshot-builder dev stamps`), and the first 16 hex digits of the
+the build (`longshot_version.txt`'s `translator_stamp=`, `longshot-builder dev stamps`), for a game whose package names
+[shader programs](game-shaders.md) `g` and the first 16 hex digits of that list's SHA-1 after it, and the first 16 hex digits of the
 SHA-1 of this PC's drivers and GPUs as the fast check reads them (`shaders::driver_id`: the driver manifests and their
 libraries' sizes and times, NVIDIA's version, each GPU, `LONGSHOT_SHADER_STORE`). They are what the caches are made
 from and for, so every build and version of that translator shares them on these drivers: a new build of an unchanged
@@ -1362,8 +1366,8 @@ redirects the build.
 
 ## The guest profile
 
-The lifter places and optimises the game's code by the guest profile, `assets/profiles/guest.profile.xz` ([the
-builder](builder.md#the-guest-profile); what it was recorded on: [assets/profiles](../../../assets/profiles/README.md)).
+The lifter places and optimises the game's code by the guest profile, `games/oot/guest.profile.xz` ([the
+builder](builder.md#the-guest-profile); what it was recorded on: [games/oot](../../../games/oot/README.md)).
 It replaces the hot list and the hot pieces' clang profile. It holds addresses, hashes and counts, nothing of the
 game's code, so it is committed, xz-compressed (2.8 MB; 13.8 MB of text), and read as it is.
 
@@ -1381,11 +1385,11 @@ with another profile, `--guest-profile generate` an instrumented game to record 
 2. Play the scenes the profile should cover with that folder's game and `HOS_GUEST_PROFILE=<raw>` set: `host/guest_profile.c` writes the counts every 10 s and at exit. Create
    `<raw>.reset` to clear the counters (after the loading), `<raw>.dump` to write them now.
 3. Make the profile, adding to the committed one (read compressed as it is), and compress it: `longshot-builder dev profile
-   --map <work>/gen/profile_map.txt --raw <raw> --into assets/profiles/guest.profile.xz --out guest.profile`, then
-   `xz -9e -c guest.profile > assets/profiles/guest.profile.xz`. Several `--raw` files add up. The counts of the
+   --map <work>/gen/profile_map.txt --raw <raw> --into games/oot/guest.profile.xz --out guest.profile`, then
+   `xz -9e -c guest.profile > games/oot/guest.profile.xz`. Several `--raw` files add up. The counts of the
    same code add up; a function whose code changed keeps the new runs' alone. Leaving `--into` out starts afresh.
 4. Build again: the profile is in the lift's key, so the next build lifts and compiles the game with it. Note what it
-   was recorded on in assets/profiles/README.md.
+   was recorded on in games/oot/README.md.
 
 A profile changes the game's code layout and levels: measure it like any perf change (the
 [measure skill](../../../.claude/skills/measure/SKILL.md)), on this PC and another GPU.
@@ -1442,7 +1446,7 @@ the build log, `build.log` in the work folder.
 | `nup_damaged` | The .nup lists its files in a way the game would refuse at its start (a file's data past its end, two files sharing data of other sizes) | Copy the .nup again from the dumper, or dump again |
 | `nup_moved` | The game folder's index names a .nup that is gone or not the one it was built from (said by the game at its start) | The same .nup moved: `longshot-builder dev index --game <it> --out <folder>`; else build again from the .nup where it is now |
 | `not_the_same_nup` | `index` was given another .nup than the one the game folder was built from | Build the folder again from it |
-| `unsupported_build`, `not_a_module` | Not the supported version (program `0400486024DEC000`, v131072, build `e0f3ccfa`) | Dump the supported version; `check` says which build it is |
+| `unsupported_build`, `not_a_module` | Not the supported version (program `0400486024DEC000`, v131072, build `e0f3ccfa`), or a game Longshot does not support | Dump the supported version; `check` says which build it is. A game with no package builds with `--allow-unsupported` |
 | `romfs_incomplete`, `dump_damaged`, `dump_has_links`, `dump_unreadable` | Files missing or damaged (more than the stand-ins can cover), or links in an unpacked dump | Dump again; `longshot_damaged_files.txt` lists what was damaged |
 | `work_folder_busy` | Another build holds the work folder | Wait for it, or stop it |
 | `game_folder_not_writable`, `game_folder_overlaps`, `game_files_overlap` | The game folder can't be written, or it and the builder's own folders or the game files are inside one another | Choose a folder of your own |
@@ -1538,3 +1542,4 @@ and `HOME` itself.
 | `longshot-builder dev` | The lifter's parts: discovery, the sites, the whole lift, the guest profile, single words |
 | `cargo run -p build-compile --example plan -- --work <dir>` | What the compile would build, and with which flags |
 | `cargo run --release -p build-assets --example assets -- <step> ...` | One asset step alone |
+| `cargo run --release -p game-prompts --example prompts -- games/<id> <romfs> <out>` | A game's button prompts alone |

@@ -377,7 +377,7 @@ TEST_CASE("the wiring: on with the tick, a frame at each present, the events whe
     const std::string sender = read_repo_file("builder/crates/build-driver/src/perf.rs");
     REQUIRE(std::regex_search(sender, m, std::regex(R"(pub const MAX_BODY: usize = (\d+) \* (\d+);)")));
     CHECK(std::stoul(m[1]) * std::stoul(m[2]) == pr::kMaxBody);
-    const std::string travel = read_repo_file("game/crates/game-core/src/travel.rs");   // (the pose and the place: game-core)
+    const std::string travel = read_repo_file("games/oot/crates/game-core/src/travel.rs");   // (the pose and the place: game-core)
     const std::string pose = src_block(travel, "    pub fn perf_pose(&mut self, actor: u64) {");
     CHECK(src_at(pose, "if now - self.pose_last < PERF_POSE_EVERY_NS {") < src_at(pose, "crate::debug::gameplay_view"));
     for (const char* want : {"crate::debug::is_gameplay_view(view)", "(!event_playing())", "read_pos(actor)"}) CHECK_MESSAGE(src_has(pose, want), want);

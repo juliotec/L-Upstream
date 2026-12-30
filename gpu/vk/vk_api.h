@@ -157,7 +157,7 @@ enum { HOS_PROMPTS_LIVE_TEXTURES = 1, HOS_PROMPTS_LIVE_LAYOUTS = 2, HOS_PROMPTS_
    key is held, the movement keys tilt the left stick less: host/nn_hid.c walk_held). The ocarina's five note controls
    take a gamepad input too, and share it: a note's key can be some other control's key at once, host/nn_hid.c has_pad.
    The HUD shortcut (keys and gamepad inputs, its own: host/nn_hid.c hud_pad_mask). Then Sprint, keys and gamepad inputs,
-   which sets the game's dash input in Link's flags (game/mods/sprint-walk: the game's run after a roll). Last the In
+   which sets the game's dash input in Link's flags (games/oot/mods/sprint-walk: the game's run after a roll). Last the In
    play controls, keys and gamepad inputs, shared as the notes' are: what an input does while Link is in play, in place
    of its button (host/nn_hid.c act_step, game_core::in_play) */
 enum { HOS_KEY_MOVE_UP = HOS_SW_N, HOS_KEY_MOVE_DOWN, HOS_KEY_MOVE_LEFT, HOS_KEY_MOVE_RIGHT, HOS_KEY_CAM_UP,

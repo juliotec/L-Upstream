@@ -164,9 +164,10 @@ contexts = ["mod"]
 doc = """Whether the renderer answers (`channel`; false: no renderer, or one too old to declare its settings, and `why` \
 says so in a sentence to show), the calls it takes now (`ops`), the declarations' generation (it moves on when they \
 change: built, or the menu's language changed), whether the Insert menu is open, and the vendor's upscaler that runs \
-now (`upscaler`, null for none: the game's own network, Off, or a renderer too old to say), for what names it."""
-returns = { type = "value", doc = "`{ channel, why, ops, generation, menuOpen, upscaler }`." }
-ts = "state(): { channel: boolean; why: string | null; ops: string[]; generation: number; menuOpen: boolean; upscaler: SettingsHostUpscaler | null }"
+now (`upscaler`, null for none: the game's own network, Off, or a renderer too old to say), for what names it. `absent`: \
+the menu's tabs, pages and settings that are another game's (its package's `[own]`), by their keys, the same for the whole run."""
+returns = { type = "value", doc = "`{ channel, why, ops, generation, menuOpen, upscaler, absent }`." }
+ts = "state(): { channel: boolean; why: string | null; ops: string[]; generation: number; menuOpen: boolean; upscaler: SettingsHostUpscaler | null; absent: string[] }"
 
 [[function]]
 name = "decls"

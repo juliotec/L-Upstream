@@ -78,8 +78,7 @@ impl Services {
                     Some(Place::At(p)) => (json!({ "x": p[0], "y": p[1], "z": p[2] }), serde_json::Value::Null),
                     Some(Place::On(h)) => (
                         serde_json::Value::Null,
-                        game_core::actors::find(main, game_core::actors::Handle { id: h.id, generation: h.generation })
-                            .map_or(serde_json::Value::Null, |x| json!(x.address)),
+                        self.actor(main, h).map_or(serde_json::Value::Null, |x| json!(x.address)),
                     ),
                     None => (serde_json::Value::Null, serde_json::Value::Null),
                 };
@@ -96,7 +95,7 @@ impl Services {
 impl AudioService {
     /// The handles of voices that ended (on their own, or stopped and faded) given back: one look at the mixer.
     fn voices_sweep(&mut self) {
-        if self.voices.len() == 0 {
+        if self.voices.is_empty() {
             return;
         }
         let heard = self.mixer.heard_voices();
@@ -263,10 +262,10 @@ impl Services {
         if a.placed.is_empty() {
             return;
         }
-        match game_core::camera::last() {
-            game_core::camera::Last::Live(c) => a.view = Some((c.eye, c.target)),
-            game_core::camera::Last::NotLive => a.view = None,
-            game_core::camera::Last::Torn => {}
+        match self.game.camera.last() {
+            game_api::camera::Last::Live(c) => a.view = Some((c.eye, c.target)),
+            game_api::camera::Last::NotLive => a.view = None,
+            game_api::camera::Last::Torn => {}
         }
         let mixer = Arc::clone(&a.mixer);
         let view = a.view;
@@ -275,9 +274,7 @@ impl Services {
                 return false;
             }
             if let Place::On(h) = p.place
-                && let Some(pos) =
-                    game_core::actors::find(main, game_core::actors::Handle { id: h.id, generation: h.generation })
-                        .and_then(|x| x.pos)
+                && let Some(pos) = self.actor(main, h).and_then(|x| x.pos)
             {
                 p.at = pos.map(f64::from);
             }

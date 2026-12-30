@@ -11,7 +11,7 @@ use toml::{Table, Value};
 /// A table that does not follow the format: the file, the site (when one is at fault) and what is wrong.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableError {
-    /// The file (a repository path, as `game/sites/sites.toml`).
+    /// The file (a repository path, as `games/oot/sites.toml`).
     pub place: String,
     /// The site: its name, or `#<n>` for one with none.
     pub site: Option<String>,
@@ -34,7 +34,7 @@ fn whole_file(place: &str, what: impl Into<String>) -> TableError {
     TableError { place: place.into(), site: None, what: what.into() }
 }
 
-/// The format of every folder's tables, the core's and each mod's: its definitions (`sites.toml`) and each build's
+/// The format of every folder's tables, each game's and each mod's: its definitions (`sites.toml`) and each build's
 /// locations.
 pub const FORMAT: i64 = 1;
 /// The most places a fingerprint's most specific part may be found in.
@@ -377,7 +377,7 @@ pub enum Returns {
     Value(ArgType),
 }
 
-/// An inline data rule: the lifter's own code at the site, reading a host value (a `[[value]]` of the core's sites
+/// An inline data rule: the lifter's own code at the site, reading a host value (a `[[value]]` of the game's sites
 /// file) or a table (its `[[table]]`). A rule over a table calls the game side's function for it only while a table is published,
 /// inside the table's reader count (docs/dev/reference/hooks.md#inline-data-rules).
 #[allow(missing_docs)]
@@ -742,7 +742,7 @@ impl Fingerprint {
 pub struct RuleUse {
     /// The rule.
     pub rule: Rule,
-    /// The host value's name (a `[[value]]` or `[[table]]` of the core's sites file).
+    /// The host value's name (a `[[value]]` or `[[table]]` of the game's sites file).
     pub value: String,
 }
 
@@ -1094,7 +1094,7 @@ pub fn check_site(raw: &Table, engine: Option<&BTreeSet<String>>) -> Result<Site
                 Some(v) if is_name(v) => v.to_string(),
                 _ => {
                     return Err(
-                        "value: the name of the host value the rule reads (a [[value]] of game/sites/sites.toml, or \
+                        "value: the name of the host value the rule reads (a [[value]] of games/oot/sites.toml, or \
                          for a rule over a table its [[table]])"
                             .into(),
                     );
@@ -1558,7 +1558,7 @@ pub fn check_row(t: &Table) -> Result<(), String> {
     check_builds(t)
 }
 
-/// A sites file's rows (`format`, its `[[site]]` tables; the core's also has `[[location]]`, its named locations), in
+/// A sites file's rows (`format`, its `[[site]]` tables; a game's also has `[[location]]`, its named locations), in
 /// order: each a site with a name of its own and only a site's keys, no name twice, its `builds` checked.
 /// `references`: whether a row may name another owner's site (`site = "..."`, a player mod's table); elsewhere such a
 /// row is refused.
@@ -1614,7 +1614,7 @@ pub fn parse_definitions(text: &str, place: &str) -> Result<Vec<Table>, TableErr
         .collect())
 }
 
-/// The top-level keys of a sites file: `format`, its sites (`[[site]]`) and, the core's only, its named locations
+/// The top-level keys of a sites file: `format`, its sites (`[[site]]`) and, a game's only, its named locations
 /// (`[[location]]`, the lifter's `sites::named`) and the values and tables the data rules read (`[[value]]`,
 /// `[[table]]`: [`crate::host::values_of`]), and, a player mod's only, the functions of the game it calls
 /// (`[[function]]`, `sites::modsites`).

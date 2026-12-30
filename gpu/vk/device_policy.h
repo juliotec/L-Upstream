@@ -582,7 +582,7 @@ struct DevicePolicy {
     bool texel_codecs_auto = false;
     // No nullDescriptor: real dummies bound and null reads emulated in the translation; TexelDesc stand-ins and piece views
     bool null_emulation = false;
-    // The grid walk's culling answers "hidden" for models in view: the known program left unculled. RX_VK_MESH_NOCULL
+    // The grid walk's culling answers "hidden" for models in view: the role mesh-no-cull's left unculled (game_shaders.h). RX_VK_MESH_NOCULL
     bool mesh_nocull_list = false;
     // "Game's own" upscaling as FSR 3.1 (vk_temporal.cpp temporal_row): the fixed shares' networks are left out here, and their
     // stand-in sparkles. AMD's and Intel's drivers leave those networks out too (networks_left_out) but keep the game's own
@@ -617,7 +617,7 @@ struct DevicePolicy {
     // AMD with the task + mesh fallback (Navi 21-23 on Windows): a graphics build the compiler rejected is tried again
     // without its optimizer. No switch. Site (vk_draw.cpp), step 4
     bool amd_retry_no_optimizer = false;
-    // AMD's Windows driver: the cloth program 5fa56485a6b07619 built without the optimizer, which left its colour pipeline
+    // AMD's Windows driver: a program of the role unoptimized (game_shaders.h) built without the optimizer, which left its colour pipeline
     // pending. No switch. Site (vk_draw.cpp, which asks the driver again), step 4
     bool amd_cloth_no_optimizer = false;
     // AMD's Windows driver: one program's builds go to it one at a time, so a second waits outside it and not behind a
@@ -656,7 +656,7 @@ struct DevicePolicy {
     // found, so whether Mesa's driver or a GPU without mesh shaders needs it wants a run. split_before_draw. Read
     // (vk_replay.cpp part_ends_before_draw)
     bool split_before_draw = false;
-    // Quadro M2000M (Maxwell, 0x13b0): a pass boundary before program 0xdc5db6b9f2ab0da3 repeatedly kept
+    // Quadro M2000M (Maxwell, 0x13b0): a pass boundary before the programs of the role new-pass (game_shaders.h) repeatedly kept
     // the title-to-tree scene running in local tests with the draw retained. The Xid 31 root cause is unconfirmed;
     // keep this workaround scoped to the tested device, driver and Linux.
     bool maxwell_bc4_pass_split = false;
@@ -665,9 +665,9 @@ struct DevicePolicy {
     // RX_VK_ASTC_CPU forces CPU decoding to RGBA8 and raises the iGPU texture cap above 16 GB RAM. Read
     // (vk_texture.cpp astc_on_cpu)
     bool astc_on_cpu = false;
-    // NVIDIA: the Deku Tree web's vertex code b449bcdb69b36a8a has its global loads inlined, as NVIDIA's compiler
+    // NVIDIA: vertex code of the role inline-loads (game_shaders.h) has its global loads inlined, as NVIDIA's compiler
     // substitutes a load's result there. No switch. Read (vk_shader.cpp translate_into; in the program cache's stamp)
-    bool inline_deku_web_loads = false;
+    bool inline_vertex_loads = false;
     // Every vendor but NVIDIA: the movie upscaler's networks are left out (the last pass becomes a linear upscale of the
     // movie), as their multiplies took minutes each for AMD's compiler and the movies ran at 10 fps (issues 26, 38, 43).
     // The site leaves them out where the multiplies run in software too, on any vendor, which is known only after the
@@ -996,7 +996,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.split_before_draw = f.intel();
     p.maxwell_bc4_pass_split = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY && f.device_id == 0x13b0;
     p.astc_on_cpu = false;
-    p.inline_deku_web_loads = f.nvidia();
+    p.inline_vertex_loads = f.nvidia();
     p.networks_left_out = !f.nvidia();
     p.dma_buf_imports = !f.windows && f.driver_id != VK_DRIVER_ID_NVIDIA_PROPRIETARY;
     p.nv_checkpoints = f.nv_checkpoints_ext;
@@ -1301,7 +1301,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("split_before_draw", p.split_before_draw, p.set(Sw::split_before_draw), "101.9154");
         l.flag("maxwell_bc4_pass_split", p.maxwell_bc4_pass_split, false, "Quadro M2000M 0x13b0 Linux");
         l.flag("astc_on_cpu", p.astc_on_cpu, p.set(Sw::astc_on_cpu));
-        l.flag("inline_deku_web_loads", p.inline_deku_web_loads);
+        l.flag("inline_vertex_loads", p.inline_vertex_loads);
         l.flag("networks_left_out", p.networks_left_out);
         l.flag("dma_buf_imports", p.dma_buf_imports);
         l.flag("nv_checkpoints", p.nv_checkpoints);

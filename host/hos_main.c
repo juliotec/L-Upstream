@@ -311,7 +311,7 @@ static void recover_writes(void) {
 
 float hos_aspect_ratio = 0;   /* (the window's default shape: host/display.c) */
 float hos_screen_ratio = 0;   /* (the main screen's shape, width over height, set before the game's settings are read: 0 none) */
-/* (the widescreen system mod, game/mods/widescreen) read by the widescreen hook sites in the game's code; 0: the game's own 16:9 */
+/* (the widescreen system mod, games/oot/mods/widescreen) read by the widescreen hook sites in the game's code; 0: the game's own 16:9 */
 volatile uint64_t hos_wide_out, hos_wide_scene;
 volatile float hos_wide_ratio, hos_wide_squeeze, hos_wide_margin;
 int hos_camera_trace_enabled(void) {

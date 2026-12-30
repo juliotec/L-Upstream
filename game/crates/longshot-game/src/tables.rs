@@ -1,5 +1,5 @@
 //! The functions the lifted code's inline sites call while a mod's table is published (the `[[table]]`s of
-//! `game/sites/sites.toml`): each is handed the table pointer the site loaded, casts it back to the `game-core` table it was
+//! `games/oot/sites.toml`): each is handed the table pointer the site loaded, casts it back to the `game-core` table it was
 //! published as, and calls `game-core`'s safe function. A null table (none published) leaves the game's own value.
 //!
 //! The C names and arguments are the ones the inline sites were written against (host/game/rules.h, rewards.h,

@@ -198,6 +198,8 @@ pub struct ModManifest {
     pub sites: usize,
     /// The API version it was written for, `(major, minor)`.
     pub api: Option<(u32, u32)>,
+    /// The games it is for (`game.ids`): their packages' ids, or `["*"]` for any. `None` when not given.
+    pub games: Option<Vec<String>>,
     /// The game builds it is for (`["*"]` when not given).
     pub builds: Vec<String>,
     /// Its required permissions (with `net:<origin>` for each of `net`'s origins not listed).
@@ -284,6 +286,12 @@ impl ModManifest {
         out
     }
 
+    /// Whether it names the games it is for, one by one: not left out, and not any game.
+    #[must_use]
+    pub fn names_its_games(&self) -> bool {
+        self.games.as_ref().is_some_and(|g| g.iter().all(|id| id != "*"))
+    }
+
     /// Whether it lists `perm` among its required permissions.
     #[must_use]
     pub fn lists(&self, perm: Permission) -> bool {
@@ -345,6 +353,12 @@ fn path_ok(s: &str) -> bool {
 #[must_use]
 pub fn build_ok(s: &str) -> bool {
     s == "*" || ((8..=64).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)))
+}
+
+/// A `game.ids` entry: `*`, or the id of a game's package (its folder in `games/`; one this Longshot has not is taken:
+/// the mod is for a game it does not know).
+fn game_id_ok(s: &str) -> bool {
+    s == "*" || (s.len() <= 64 && !s.is_empty() && s.bytes().all(|c| version::lower_or_digit(c) || c == b'-'))
 }
 
 /// An API feature's name: dotted parts, each starting with a lower-case letter, then letters, digits and `_`.
@@ -609,20 +623,28 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         }
         None => None,
     };
-    let mut builds = vec!["*".to_owned()];
-    if let Some(g) = root.get("game") {
-        let Some(g) = g.as_object() else { return bad("game", "not an object") };
-        if let Some(b) = g.get("builds") {
-            let list = strings("game", b, build_ok, "\"*\" or a build id (8 to 64 lower-case hex digits)")?;
-            if list.is_empty() {
-                return bad("game", "builds is empty");
-            }
-            if list.len() > 1 && list.iter().any(|b| b == "*") {
-                return bad("game", "\"*\" and build ids together");
-            }
-            builds = list;
+    let game = match root.get("game") {
+        None => None,
+        Some(J::Object(g)) => Some(g),
+        Some(_) => return bad("game", "not an object"),
+    };
+    // (`"*"`, or names: never both, never none)
+    let any_or_some = |key: &str, ok: fn(&str) -> bool, what: &str| {
+        let Some(v) = game.and_then(|g| g.get(key)) else { return Ok(None) };
+        let list = strings("game", v, ok, what)?;
+        if list.is_empty() {
+            return bad("game", format!("{key} is empty"));
         }
-    }
+        if list.len() > 1 && list.iter().any(|x| x == "*") {
+            return bad("game", format!("{key}: \"*\" and others together"));
+        }
+        Ok(Some(list))
+    };
+    let games = any_or_some("ids", game_id_ok, "\"*\" or a game's id (lower-case letters, digits and -)")?;
+    // (Longshot's own mods load where their package or the tree puts them: games::Game::takes_mod)
+    let games = games.or_else(|| (reader != Reader::Player).then(|| vec!["*".to_owned()]));
+    let builds = any_or_some("builds", build_ok, "\"*\" or a build id (8 to 64 lower-case hex digits)")?
+        .unwrap_or_else(|| vec!["*".to_owned()]);
     let mut permissions = match root.get("permissions") {
         Some(v) => permissions_of("permissions", v)?,
         None => Vec::new(),
@@ -995,6 +1017,7 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         content,
         sites,
         api,
+        games,
         builds,
         permissions,
         optional_permissions,
@@ -1642,6 +1665,29 @@ mod theme_tests {
             "[1]",
         ] {
             assert_eq!(m(bad).expect_err(bad).field, "themes", "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod game_tests {
+    use super::*;
+
+    #[test]
+    fn a_mod_names_its_games() {
+        let read = |game: &str, reader| {
+            let text = format!("id = \"a/b\"\nname = \"B\"\nversion = \"1.0.0\"\n[game]\n{game}\n");
+            parse_toml(text.as_bytes(), reader)
+        };
+        let games = |game: &str| read(game, Reader::Player).unwrap().games;
+        assert_eq!(games(""), None);
+        assert_eq!(read("", Reader::System).unwrap().games, Some(vec!["*".into()]), "Longshot's own: any game's");
+        assert_eq!(games("ids = [\"racer\", \"a-game-not-here\"]").unwrap(), ["racer", "a-game-not-here"]);
+        assert!(read("ids = [\"racer\"]", Reader::Player).unwrap().names_its_games());
+        assert!(!read("ids = [\"*\"]", Reader::Player).unwrap().names_its_games());
+        assert!(!read("", Reader::Player).unwrap().names_its_games());
+        for bad in ["[]", "\"racer\"", "[\"*\", \"racer\"]", "[\"racer\", \"racer\"]", "[\"Racer\"]", "[\"\"]", "[1]"] {
+            assert_eq!(read(&format!("ids = {bad}"), Reader::Player).unwrap_err().field, "game", "{bad}");
         }
     }
 }

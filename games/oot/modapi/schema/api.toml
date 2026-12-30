@@ -1,0 +1,47 @@
+# This game's own part of the mod API (docs/modding/api-schema.md#a-games-own-part): its modules, their code in src/.
+
+namespaces = ["progress", "progressHost", "rules", "rules.damageTaken", "rules.damageDealt", "rules.rewards",
+              "rules.skips", "rules.actorLife", "rules.prices", "rules.heals", "rules.falls", "rules.rupees",
+              "rules.bottles", "rules.grappleBounces", "rules.grappleReach", "navi",
+              "gfx.particles"]
+
+[[module]]
+name = "longshot/progress"
+doc = "The Progress catalogue (what there is to do in the game, each line by a named id) and each line's state in the save being played, evaluated by the game for every mod."
+
+[[module]]
+name = "longshot/progress-host"
+doc = """The story's progress and the collectibles of the save being played, and the changes to them: for Longshot's own Progress and Collectibles pages, a system mod (`progress.host`, which a player's mod cannot hold)."""
+
+[[permission]]
+name = "progress.host"
+risk = "high"
+told = "Can change your save's story progress, chests and collectibles"
+since = "0.1"
+system = true
+# (The Progress and Collectibles pages, system/debug-progress: catalog, values, set, group of longshot/progress-host.)
+
+[[module]]
+name = "longshot/rules"
+doc = """Data rules (spec 8.2): values a mod sets ahead of time that the game applies on its own threads, never a \
+script call on a hot path: what Link takes, what the other actors take, what a placement (a chest) gives, what a shop asks, and what a pickup heals, a fall does and a rupee gain adds."""
+
+[[module]]
+name = "longshot/navi"
+doc = "Navi's voice: the lines this game has, and one played at the mod's ask."
+
+[[permission]]
+name = "navi"
+risk = "low"
+told = "Can make Navi say one of her lines"
+since = "0.1"
+# (longshot/navi's say: one of the game's own voice lines, rate limited. Added last, so no permission's number moved.)
+
+[[permission]]
+name = "gfx.particles"
+risk = "low"
+told = "Can hide or change the game's own particle effects (sparks, dust, smoke)"
+since = "0.1"
+# (gfx.particles.replace and hide.) Low: where the game plays an effect it is given another of its own effects that it
+# has loaded, or its links' own "no effect" (game_core::particles); nothing of the mod's runs there, and where the game
+# has no effect of the name loaded, its own plays. At worst the game looks wrong (an effect missing or another in its place) until the mod stops.

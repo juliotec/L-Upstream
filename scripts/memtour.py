@@ -5,7 +5,7 @@ and the swap fills" (or for a change that should move it): one command, and numb
 compare.
 
     python -I scripts/memtour.py GAME_DIR (--save SAVE_FOLDER [--slot NN] | --repo-save NAME) [--out DIR]
-        [--dests 13,1,2,3,0,7,9,11 | all] [--dwell 40] [--laps 1] [--settle 20] [--interval 2]
+        [--dests 13,1,2 | all] [--dwell 40] [--laps 1] [--settle 20] [--interval 2]
         [--env NAME=VALUE ...] [--exe FILE] [--wrapper '["admission", "command"]']
 
 It uses the control bridge's client, `scripts/longshot_bridge.py` (docs/dev/reference/control-bridge.md): a run with
@@ -39,9 +39,9 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import longshot_bridge  # noqa: E402
+from devtools import games  # noqa: E402
 from tours.memory import proc_mb  # noqa: E402
 
-DEFAULT_DESTS = "13,1,2,3,0,7,9,11"
 # (the renderer's pools by the ledger they can be in, as gpu/vk/vk_texture.cpp and vk_memory.cpp register them:
 # gpu/vk/tests/memory/mem_account.cpp checks that every registered name is here)
 BUDGET_VRAM = ["textures", "sparse textures", "target pool", "dead images", "dead buffers", "reaper", "other images",
@@ -339,10 +339,10 @@ def parse(argv):
     ap.add_argument("game_dir")
     where = ap.add_mutually_exclusive_group(required=True)
     where.add_argument("--save", help="a save folder: a copy is the run's save, the source is only read")
-    where.add_argument("--repo-save", help="a repository save (assets/saves/NAME, longshot_ctl.py saves --repo) instead")
+    where.add_argument("--repo-save", help="a repository save (longshot_ctl.py saves --repo) instead")
     ap.add_argument("--slot")
     ap.add_argument("--out", help="a new or empty folder (default runs/memtour-<time> in the development folder)")
-    ap.add_argument("--dests", default=DEFAULT_DESTS, help="teleport indices, comma separated, or all")
+    ap.add_argument("--dests", help="teleport indices, comma separated, or all (default: the game's, memtour in its tools/play.toml)")
     ap.add_argument("--dwell", type=float, default=40, help="seconds in each area")
     ap.add_argument("--laps", type=int, default=1)
     ap.add_argument("--settle", type=float, default=20, help="seconds in the save's own area before the first teleport")
@@ -362,6 +362,7 @@ def main(argv=None):
     if not sys.platform.startswith("linux"):
         print("memtour: memory is sampled from /proc: Linux only", file=sys.stderr)
         return 2
+    a.dests = a.dests or ",".join(map(str, games.of_folder(a.game_dir).need("memtour")))
     env = {}
     for kv in a.env:
         k, sep, v = kv.partition("=")

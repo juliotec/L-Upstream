@@ -3,13 +3,15 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use game_api::GameParts;
 use serde_json::json;
 
 use super::*;
 use crate::call::{CallCx, ModId};
 use crate::disk::MemDisk;
 use crate::manifest::Reader;
-use crate::services::host::{Drawn, Hosts, ItemIcons};
+use crate::services::ServicesConfig;
+use crate::services::host::{Hosts, ItemIcons};
 use crate::services::together::tests::{Host, manifest};
 
 /// What the stand-in was given and answers.
@@ -21,7 +23,7 @@ struct Seen {
     target: Option<gm::Target>,
     /// The game's icons of every page.
     icons: Vec<gm::GameIcon>,
-    /// `set_layer` refuses while set.
+    /// `set_layers` refuses while set.
     refuse: bool,
     /// `set_marker_room` and `set_consumers` as told, in order.
     room: Vec<bool>,
@@ -53,9 +55,6 @@ impl Stand {
 }
 
 impl MapGame for Stand {
-    fn available(&self) -> bool {
-        true
-    }
     fn screen(&self, kind: GKind) -> Option<gm::Screen> {
         self.seen().screens += 1;
         Some(gm::Screen {
@@ -89,13 +88,6 @@ impl MapGame for Stand {
     fn world_to_page(&self, page: &str, pos: [f32; 3]) -> Option<[f32; 2]> {
         (page == "Field").then_some([pos[0], pos[2]])
     }
-    fn set_layer(&self, key: &LayerKey, markers: Vec<gm::Marker>) -> Result<(), &'static str> {
-        if self.seen().refuse {
-            return Err("no room");
-        }
-        self.seen().layers.insert((key.owner, key.name.clone()), markers);
-        Ok(())
-    }
     fn remove_layer(&self, key: &LayerKey) {
         self.seen().layers.remove(&(key.owner, key.name.clone()));
     }
@@ -128,12 +120,6 @@ impl MapGame for Stand {
     }
     fn set_floor(&self, _floor: i32) -> bool {
         false
-    }
-    fn navi_lines(&self) -> Vec<String> {
-        vec!["hey".into(), "listen".into()]
-    }
-    fn navi_say(&self, _line: &str, _if_idle: bool) -> bool {
-        true
     }
     fn set_layers(&self, removed: &[LayerKey], layers: Vec<(LayerKey, Vec<gm::Marker>)>) -> Result<(), &'static str> {
         let mut seen = self.seen();
@@ -225,13 +211,9 @@ fn services(main: &MainThread) -> (Services, Arc<Stand>) {
 /// [`services`] over `disk`.
 fn services_on(main: &MainThread, disk: Arc<MemDisk>) -> (Services, Arc<Stand>) {
     host_sys::fake::reset();
-    let mut s = Services::for_tests(disk);
     let stand = Arc::new(Stand::default());
-    s.set_hosts(Hosts {
-        map: Some(Arc::clone(&stand) as Arc<dyn MapGame>),
-        drawn: Drawn { map: true, ..Drawn::default() },
-        ..Hosts::default()
-    });
+    let game = GameParts { has: gm::is_feature, map: Arc::clone(&stand) as Arc<dyn MapGame>, ..GameParts::default() };
+    let mut s = Services::new(ServicesConfig { game, ..Services::config_for_tests(disk) });
     let a = manifest(
         r#"{"id":"app/a","name":"A","version":"1.0.0","permissions":["map.draw"],"claims":["map.game-icons"]}"#,
         Reader::Player,
@@ -251,13 +233,7 @@ fn with_pngs(main: &MainThread, names: &[String]) -> (Services, Arc<Stand>) {
         disk.put(format!("mods/b/icons/{n}.png"), px.clone());
     }
     let (s, stand) = services_on(main, disk);
-    let map = s.hosts.borrow().map.clone();
-    s.set_hosts(Hosts {
-        map,
-        ui: Some(Arc::new(NoUi) as Arc<dyn crate::services::ui::UiSink>),
-        drawn: Drawn { map: true, ..Drawn::default() },
-        ..Hosts::default()
-    });
+    s.set_hosts(Hosts { ui: Some(Arc::new(NoUi) as Arc<dyn crate::services::ui::UiSink>), ..Hosts::default() });
     s.set_mod_root(&ModId::new("app/b"), Some("mods/b".into()));
     (s, stand)
 }
@@ -469,20 +445,6 @@ fn a_target_is_the_mods_own_marker_in_full_and_another_mods_as_other() {
     let back = MapApi::from_screen(&s, &mut cx, &ScreenPoint { x: 6.0, y: 8.0 }).unwrap().unwrap();
     assert_eq!(back.xz, [3.0, 4.0]);
     assert_eq!(MapApi::screen(&s, &mut cx, &MapScreenOptions::default()).unwrap().unwrap().kind, MapKind::Pause);
-}
-
-#[test]
-fn navis_lines_are_by_name() {
-    let main = MainThread::for_tests();
-    let (s, _) = services(&main);
-    let a = ModId::new("app/a");
-    let mut host = Host::new();
-    let mut cx = CallCx::on_main(&main, &a, &mut host);
-    assert_eq!(NaviApi::lines(&s, &mut cx).unwrap(), ["hey", "listen"]);
-    let e = NaviApi::say(&s, &mut cx, "Hello", &NaviSayOptions::default()).unwrap_err();
-    assert_eq!(e.class, ErrorClass::UnknownName);
-    // (not in play: nothing said)
-    assert!(!NaviApi::say(&s, &mut cx, "hey", &NaviSayOptions::default()).unwrap());
 }
 
 /// `screen` keeps an override to one screen: one for both and one for a screen stand together (the screen's last, so it
@@ -855,11 +817,8 @@ impl crate::services::host::ContentReader for Frames {
 fn a_mod_that_only_asks_page_at_gets_the_pages_frames_read() {
     let main = MainThread::for_tests();
     let (mut s, stand) = services(&main);
-    let map = s.hosts.borrow().map.clone();
     s.set_hosts(Hosts {
-        map,
         reader: Some(Arc::new(Frames) as Arc<dyn crate::services::host::ContentReader>),
-        drawn: Drawn { map: true, ..Drawn::default() },
         ..Hosts::default()
     });
     let b = ModId::new("app/b");
@@ -914,12 +873,9 @@ impl ItemIcons for Icons {
 fn a_field_minimaps_picture_is_read_once_a_run_and_its_part_given() {
     let main = MainThread::for_tests();
     let (mut s, stand) = services(&main);
-    let map = s.hosts.borrow().map.clone();
     s.set_hosts(Hosts {
-        map,
         reader: Some(Arc::new(Frames) as Arc<dyn crate::services::host::ContentReader>),
         icons: Some(Arc::new(Icons) as Arc<dyn ItemIcons>),
-        drawn: Drawn { map: true, ..Drawn::default() },
         ..Hosts::default()
     });
     // (the frames' thread answers: wait for it, taking what it read)

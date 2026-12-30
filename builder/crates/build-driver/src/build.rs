@@ -656,7 +656,7 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
         o.upscalers.retain(|x| x != u);
     }
     let o = &o;
-    let _read = st.game.read_exefs(&o.game, &p.work.exefs, &p.work.finish(), r)?;
+    let read = st.game.read_exefs(&o.game, &p.work.exefs, &p.work.finish(), r)?;
     r.progress(0.3);
     let mut compile_opts = compile_options(p, &o.upscalers, fetched.ngx_sdk.as_deref())?;
     // (the builder's stamp, which the game says in its hello: the builder that starts it refuses another's)
@@ -693,7 +693,10 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
         .as_ref()
         .filter(|_| windows == cfg!(windows))
         .and_then(|_| crate::tools::stamps(&p.root).ok())
-        .and_then(|(_, translator)| shaders::cache_for(&layout::cache_root(crate::env_os), &translator, env));
+        .and_then(|(_, translator)| {
+            let translator = shaders::game_translator(&translator, &p.work.finish());
+            shaders::cache_for(&layout::cache_root(crate::env_os), &translator, env)
+        });
     if shared.as_deref().is_some_and(|cache| !shaders::has_prepared_outputs(cache)) {
         r.shaders_cached(false);
     }
@@ -727,6 +730,7 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
             let secs = t.elapsed().as_secs_f64();
             let made = placed.is_ok().then(|| {
                 let at = stages::AssetPlaces {
+                    game: read.game,
                     out: &p.out,
                     into: &p.work.finish(),
                     work: &p.work.dir,
@@ -764,7 +768,7 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
                 gen_dir: p.work.gen_dir.clone(),
                 root: p.root.clone(),
                 npdm: p.work.exefs.join("main.npdm"),
-                profiling: stages::profiling(&p.root, &o.guest_profile),
+                profiling: stages::profiling(&p.root, read.game, &o.guest_profile),
                 jobs: p.jobs,
                 store: Some(p.stores.lifts()),
                 mod_sites: crate::modsites::taken(&mod_sites),
@@ -1329,14 +1333,15 @@ fn game_name(game: &GameSource) -> String {
     }
 }
 
-/// The lift a stage run alone asks for (the tree's guest profile).
+/// The lift a stage run alone asks for (its game's guest profile in the tree).
 fn alone_ask(root: &Path, work: &Work, stores: &Stores, jobs: usize) -> LiftAsk {
+    let game = game_files::checks::package(None, Some(&work.exefs)).unwrap_or_else(|_| games::generic());
     LiftAsk {
         image: work.image.clone(),
         gen_dir: work.gen_dir.clone(),
         root: root.to_path_buf(),
         npdm: work.exefs.join("main.npdm"),
-        profiling: stages::profiling(root, &crate::GuestProfile::Shipped),
+        profiling: stages::profiling(root, game, &crate::GuestProfile::Shipped),
         jobs,
         store: Some(stores.lifts()),
         // (a lift alone is given no mods' sites nor switches: the next build places them again)

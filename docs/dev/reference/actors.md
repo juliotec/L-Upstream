@@ -9,15 +9,15 @@ read from the lifted code of one game build (e0f3ccfa); each feature is offered 
 | What | Where |
 |---|---|
 | The API: the list, events, writes, lights, answers, attach, spawn and despawn | `game/crates/api/src/services/actors.rs` |
-| The list, its poll and its events; the reads | `game/crates/game-core/src/actors.rs`, `game/crates/game-core/src/actors/list.rs` |
-| The fields read and written | `game/crates/game-core/src/layout/actors.rs` |
-| The writes and the lights | `game/crates/game-core/src/actors/writes.rs`, `game/crates/game-core/src/actors/lights.rs` |
-| The answers to behaviour-tree queries | `game/crates/game-core/src/queries.rs`, `game/crates/game-core/src/layout/queries.rs` |
-| Attaching | `game/crates/game-core/src/attach.rs`, `game/crates/game-core/src/layout/attach.rs` |
-| Posing and holding still | `game/crates/game-core/src/pose.rs`, `game/crates/game-core/src/layout/pose.rs`; the API's side `game/crates/api/src/services/poses.rs` |
-| Spawning and despawning | `game/crates/game-core/src/spawn.rs` |
-| The rules: damage, life at spawn, heals, falls, rupees | `game/crates/game-core/src/rules.rs`, `game/crates/game-core/src/layout/rules.rs` |
-| The sites | `actors.update`, `actors.write`, `actors.bind`, `actors.hold`, `actors.pose` (and `actors.poseInline`, `actors.poseLoop`, `actors.poseCall`, `actors.poseCallOther`), `actors.lights`, `actors.answers.*`, `rules.*` in `game/sites/sites.toml` |
+| The list, its poll and its events; the reads | `games/oot/crates/game-core/src/actors.rs`, `games/oot/crates/game-core/src/actors/list.rs` |
+| The fields read and written | `games/oot/crates/game-core/src/layout/actors.rs` |
+| The writes and the lights | `games/oot/crates/game-core/src/actors/writes.rs`, `games/oot/crates/game-core/src/actors/lights.rs` |
+| The answers to behaviour-tree queries | `games/oot/crates/game-core/src/queries.rs`, `games/oot/crates/game-core/src/layout/queries.rs` |
+| Attaching | `games/oot/crates/game-core/src/attach.rs`, `games/oot/crates/game-core/src/layout/attach.rs` |
+| Posing and holding still | `games/oot/crates/game-core/src/pose.rs`, `games/oot/crates/game-core/src/layout/pose.rs`; the API's side `game/crates/api/src/services/poses.rs` |
+| Spawning and despawning | `games/oot/crates/game-core/src/spawn.rs` |
+| The rules: damage, life at spawn, heals, falls, rupees | `games/oot/crates/game-core/src/rules.rs`, `games/oot/crates/game-core/src/layout/rules.rs` |
+| The sites | `actors.update`, `actors.write`, `actors.bind`, `actors.hold`, `actors.pose` (and `actors.poseInline`, `actors.poseLoop`, `actors.poseCall`, `actors.poseCallOther`), `actors.lights`, `actors.answers.*`, `rules.*` in `games/oot/sites.toml` |
 | The checks | `cargo test -p game-core`, `cargo test -p api` (game-free: the tables, the slots, the rules' arithmetic) |
 
 ## The list
@@ -291,7 +291,7 @@ in it and makes the write on the thread about to update it, before anything of t
   main thread; the site plays only when that index of the table it reads still holds that pointer, so no mod string
   ever reaches the game. A write of its own, as a hit is: each play its own entry, never merged.
 
-**An actor's sound events** ([`layout::sounds`](../../../game/crates/game-core/src/layout/sounds.rs), from the play by
+**An actor's sound events** ([`layout::sounds`](../../../games/oot/crates/game-core/src/layout/sounds.rs), from the play by
 name's own search, `f_80460170` in e0f3ccfa): the sound object's user (+0x78) holds at +0x58, then +0x18, a holder of
 two tables, its u32 at +0x18 the live one (2 or more: the first). A table is set up when its byte +0xb0 is 1; its
 header (+0x08) has the count at +0x08 and its events (+0x28) are 0x30 bytes each, the first word the key's text (the

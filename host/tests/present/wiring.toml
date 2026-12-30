@@ -1,7 +1,7 @@
 # The present's and the render sites' wiring (tests/README.md).
 
 [[rule]]
-file = "game/crates/game-core/src/locations.rs"
+file = "games/oot/crates/game-core/src/locations.rs"
 has = ['present_framework = "present.framework",']
 why = "game_core::locations lists the framework's slot, a named location, not a literal in the host's C"
 
@@ -11,7 +11,7 @@ lacks = ["HOS_PRESENT_POLL"]
 why = "the HOS_PRESENT_POLL experiment is gone: present.eventPoll answers the poll"
 
 [[rule]]
-file = "game/crates/game-core/src/engine.rs"
+file = "games/oot/crates/game-core/src/engine.rs"
 has = ["crate::render::ENGINE_CALLBACKS"]
 why = "the core installs the render sites' Rust callbacks"
 
@@ -31,7 +31,7 @@ has = ["static int host_scene_rgba16f(void) { return hos_scene_rgba16f; }"]
 why = "the renderer asks the host for the scene's format (LsVkHost.scene_rgba16f)"
 
 [[rule]]
-file = "game/crates/game-core/src/render.rs"
+file = "games/oot/crates/game-core/src/render.rs"
 has = ["pub fn want_scene_rgba16f(on: bool)"]
 why = "a mod (the hdr system mod) asks for the RGBA16F scene through the core's render module"
 

@@ -2,6 +2,7 @@
 // fixed-share networks (75/100 %, 67/58/50/33 %) are spared under Mode::Linear and the automatic fallback, a movie's is not;
 // RX_VK_FORCE_UPSCALE_STUB as before.
 #include "check.h"
+#include "game_shaders_given.h"
 #include "gpu/vk/movie_upscale_policy.h"
 
 #include "std_all.h"
@@ -18,6 +19,9 @@ static std::atomic<bool> movie_networks_slow{false};
 static bool g_keep_all = false;
 static movie_upscale_policy::Mode movie_upscale_mode() { return g_mode; }
 static bool movie_keep_all_networks() { return g_keep_all; }
+static const GameShadersGiven given("upscaler fd029a317a9a4b94;upscaler-full 9dc98871eb7fc101;upscaler-share 6676619641320ba7 at=8;upscaler-share f10782f9e58b6a7c at=7;upscaler-share 72ba090c70fe2614 at=6;"
+                                    "upscaler-share 19346f9c9299279e at=5;upscaler-share 0775215f8da720e6 at=4");
+using Program = Prog;
 #include "cut/movie_upscale_call.inc"
 
 static bool dispatch_slow_network(const Prog* cp, movie_upscale_policy::Mode mode, bool automatic_fallback, bool keep_all,

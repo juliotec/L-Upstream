@@ -30,6 +30,7 @@ use crate::folder::{Record, Stamp};
 use crate::{BuildOptions, GameSource, Upscaler};
 use build_base::lock::SaveLock;
 use build_core::{Error, Result};
+use game_files::checks;
 use game_files::code_mods::Scan;
 use std::path::{Path, PathBuf};
 
@@ -173,6 +174,9 @@ pub struct Profile {
     /// `"streamline"`: whether the player chose NVIDIA Streamline (default false; written as `true`, the key taken out
     /// when off). Its runtime comes with the licenses' receipt as well: [`Profile::streamline_wanted`].
     pub streamline: bool,
+    /// `"allow_unsupported"`: the player's yes to building a game Longshot has no package for, as that game's program id
+    /// (a copy of another such game is asked about again); [`check_allowed`].
+    pub allow_unsupported: Option<String>,
 }
 
 impl Default for Profile {
@@ -184,6 +188,7 @@ impl Default for Profile {
             prepare_shaders: true,
             file: launcher_profile::Profile::default(),
             streamline: false,
+            allow_unsupported: None,
         }
     }
 }
@@ -196,6 +201,7 @@ impl PartialEq for Profile {
             && self.language == o.language
             && self.prepare_shaders == o.prepare_shaders
             && self.streamline == o.streamline
+            && self.allow_unsupported == o.allow_unsupported
             && match (self.synced(), o.synced()) {
                 (Ok(a), Ok(b)) => a == b,
                 _ => self.file == o.file,
@@ -279,7 +285,8 @@ impl Profile {
             Some("true") => true,
             Some(other) => return Err(bad(format!("its \"streamline\" is {other}, not true or false"))),
         };
-        Ok(Some(Profile { game, upscalers, language, prepare_shaders, file, streamline }))
+        let allow_unsupported = file.string("allow_unsupported").filter(|t| !t.is_empty());
+        Ok(Some(Profile { game, upscalers, language, prepare_shaders, file, streamline, allow_unsupported }))
     }
 
     /// The file with the copy and the upscalers put in, each only when it changed (a value that did not keeps its
@@ -320,6 +327,9 @@ impl Profile {
             f.remove("streamline");
         } else if !had_streamline {
             f.put("streamline", serde_json::value::RawValue::from_string("true".into()).expect("JSON"));
+        }
+        if f.string("allow_unsupported") != self.allow_unsupported {
+            f.set_string("allow_unsupported", self.allow_unsupported.as_deref());
         }
         Ok(f)
     }
@@ -1069,7 +1079,32 @@ pub fn ensure_built(
     Ok(stale)
 }
 
-/// [`options`], the stamp and the game folder found already. `shaders_only`: the shaders' preparation reads nothing of
+/// Refuses to build copy `game` for profile `p` when Longshot has no package for its game and the profile holds no yes
+/// to that game (`build --allow-unsupported`). A copy that can't be read is the build's to say.
+pub fn check_allowed(game: &GameSource, p: &Profile) -> Result<()> {
+    let (nup, exefs) = game.files();
+    match checks::check_allowed(nup, exefs, p.allow_unsupported.as_deref()) {
+        Err(e) if e.code() == "unsupported_build" => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Whether copy `game` is of a game with no package and profile `p` holds the player's yes to it.
+pub fn allows_unsupported(game: &GameSource, p: &Profile) -> bool {
+    let (nup, exefs) = game.files();
+    p.allow_unsupported.is_some() && checks::unsupported_title(nup, exefs).is_ok_and(|t| t == p.allow_unsupported)
+}
+
+/// The player's yes to building copy `game`, written into the profile when its game has no package.
+pub fn allow_unsupported(game: &GameSource, p: &mut Profile) {
+    let (nup, exefs) = game.files();
+    if let Ok(Some(title)) = checks::unsupported_title(nup, exefs) {
+        p.allow_unsupported = Some(title);
+    }
+}
+
+/// [`options`], the stamp and the game folder found already. A build of a copy the player must say yes to first is
+/// refused here, where every build for a profile passes: `build`, a play's, a repair's ([`check_allowed`]). `shaders_only`: the shaders' preparation reads nothing of
 /// the copy, so one that is gone is named as the folder's record has it.
 fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf, shaders_only: bool) -> Result<BuildOptions> {
     let Some(game) = p.game_in(profile) else {
@@ -1085,6 +1120,9 @@ fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf, shade
         Err(_) if shaders_only => Record::read(&folder)?.game,
         found => found?,
     };
+    if !shaders_only {
+        check_allowed(&game, p)?;
+    }
     let mut o = BuildOptions::new(game, crate::layout::game_folder(&folder));
     o.update = Record::read(&folder).is_ok();
     o.language = p.language.clone();

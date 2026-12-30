@@ -9,14 +9,10 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
-/// The built-in Rust mods: each `game/mods/<name>/` with a `Cargo.toml`.
+/// The built-in Rust mods, each a system mod's folder with a `Cargo.toml`: its path from the root.
 fn rust_mods() -> BTreeSet<String> {
-    std::fs::read_dir(root().join("game/mods"))
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter(|e| e.path().join("Cargo.toml").is_file())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect()
+    let all = mod_manifest::system_folders(&root()).into_iter().map(|(_, rel)| rel);
+    all.filter(|rel| root().join(rel).join("Cargo.toml").is_file()).collect()
 }
 
 /// The names `prefix` starts in `text`, up to the end of each (`a-z`, `0-9`, `-` and `_`).
@@ -42,15 +38,17 @@ fn the_cargo_lists_are_the_mods_folders() {
     let workspace = std::fs::read_to_string(root().join("Cargo.toml")).unwrap();
     let members: BTreeSet<String> = workspace
         .lines()
-        .filter_map(|l| l.trim().strip_prefix("\"game/mods/")?.strip_suffix("\",").map(str::to_owned))
+        .filter_map(|l| l.trim().strip_prefix('"')?.strip_suffix("\",").map(str::to_owned))
+        .filter(|l| l.contains("/mods/"))
         .collect();
     assert_eq!(members, mods, "the workspace's members (Cargo.toml)");
     let deps: BTreeSet<String> = workspace
         .lines()
-        .filter(|l| l.starts_with("sysmod-") && l.contains("path = \"game/mods/"))
-        .filter_map(|l| l.strip_prefix("sysmod-")?.split_once(' ').map(|(n, _)| n.to_owned()))
+        .filter(|l| l.starts_with("sysmod-"))
+        .filter_map(|l| l.split_once("path = \"")?.1.split_once('"').map(|(p, _)| p.to_owned()))
         .collect();
     assert_eq!(deps, mods, "the workspace's [workspace.dependencies] (Cargo.toml)");
+    let mods: BTreeSet<String> = mods.iter().filter_map(|m| m.rsplit('/').next().map(str::to_owned)).collect();
     let ours = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
     let deps: BTreeSet<String> = ours
         .lines()

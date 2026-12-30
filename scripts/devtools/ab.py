@@ -18,7 +18,7 @@ What it does:
     the game's Skip title screen row, the scene reached with the Debug tab's teleport and age switch, then a warm-up
     until no frame waits for a pipeline or a shader, then --seconds measured from the frame trace (RX_VK_FRAME_TRACE).
     If the warm-up times out, the run fails and there is no comparison verdict;
-  - --route ROUTE (assets/routes/, scripts/devtools/routes.py): the route's repository save instead of a scene, and after
+  - --route ROUTE (the game's routes/, scripts/devtools/routes.py): the route's repository save instead of a scene, and after
     the warm-up the route played over the control bridge (its `play`, put back at every --sync-th update, 1 by default):
     the measured stretch is the route, the same moving input on both sides; a run whose replay diverged (Link past 1 m
     from the route) or missed one of its loads is refused;
@@ -46,36 +46,15 @@ import statistics
 import sys
 import time
 
-from . import build, common, jobqueue, packs, routes, vcs
+from . import build, common, games, jobqueue, packs, routes, vcs
 
 WHO = "dev.py ab"
-# (the scenes: a repository save (assets/saves) to start from, then the Debug tab's teleport to a destination of
-# the cheats mod's teleport_to (game/mods/cheats; None: stay where the save loads), Link's age, the hour (None: the save's))
-SCENES = {
-    "kokiri-house": ("kokiri-start", None, "child", None, "Link's house, as the repository save loads (indoors)"),
-    "kokiri-forest": ("kokiri-start", "Kokiri Forest", "child", None, "Kokiri Forest, child"),
-    "hyrule-field": ("kokiri-start", "Hyrule Field", "child", None, "Hyrule Field, child (open, far view)"),
-    "hyrule-field-adult": ("kokiri-start", "Hyrule Field", "adult", None, "Hyrule Field, adult"),
-    "hyrule-field-night": ("kokiri-start", "Hyrule Field", "child", 22, "Hyrule Field at 22:00, child"),
-    "market": ("kokiri-start", "Market", "child", None, "Market, child (crowded)"),
-    "kakariko": ("kokiri-start", "Kakariko Village", "child", None, "Kakariko Village, child"),
-    "lost-woods": ("kokiri-start", "Lost Woods", "child", None, "Lost Woods, child (the heaviest cloth: #2036's scene)"),
-    "zora-river": ("kokiri-start", "Zora's River", "child", None, "Zora's River, child (the plants: many small mesh draws)"),
-    "hyrule-field-market": ("kokiri-start", "Hyrule Field (Market side)", "child", None, "Hyrule Field by the Market, child"),
-    "goron-city": ("kokiri-start", "Goron City", "child", None, "Goron City, child"),
-    "zora-river-adult": ("kokiri-start", "Zora's River", "adult", None, "Zora's River, adult"),
-    "lake-hylia": ("kokiri-start", "Lake Hylia", "adult", None, "Lake Hylia, adult (water)"),
-    "deku-tree": ("kokiri-start", "Inside the Deku Tree", "child", None, "Inside the Deku Tree, child (a dungeon)"),
-    "fire-temple": ("kokiri-start", "Fire Temple", "adult", None, "Fire Temple, adult (heat haze)"),
-}
-DEFAULT_SCENE = "hyrule-field"
 # (what every run sets alike: the cap off, the frame trace the numbers come from, sound at volume 0, no Discord thread,
 # the window behind the one in front)
 COMMON_ENV = {"HOS_FPS_MAX": "1000", "RX_VK_FRAME_TRACE": "1", "HOS_AUDIO_MUTE": "1", "HOS_SYSTEM_MODS_OFF": "discord",
               "HOS_WINDOW_NOACTIVATE": "1"}
-# (the pinned options file's rows set for every run: the title skipped (the Skip title system mod, game/mods/skip-title:
-# straight into the newest save, no title screen), V-Sync Off, frame generation Off)
-SKIP_TITLE, VSYNC_OFF, FRAMEGEN_OFF = ("skip_title_screen", 1), ("vsync", 2), ("frame_generation", 0)
+# (the pinned options file's rows set for every run: V-Sync Off, frame generation Off)
+VSYNC_OFF, FRAMEGEN_OFF = ("vsync", 2), ("frame_generation", 0)
 # (and the Render resolution at 67 %, legacy disk ID 3 -> 8/12 in upscaler_legacy_codec.rs, where the options
 # file leaves it at Auto: the game's dynamic resolution sizes the 3D to the GPU's load, so a change that saves GPU time comes
 # out as a larger picture, not as frames, and each run settles at a size of its own. One switch, Hyrule Field at 4K on an
@@ -157,10 +136,10 @@ def differing(a, b):
 
 def wired_switches(root=common.ROOT):
     """The switches HOS_AB can flip within a run: those whose reader calls hos_ab_value("NAME", ...) (host/hos_ab.c), in
-    host/, gpu/ (the renderer's through the host's table, host->ab_value("NAME", ...)) or the game's code (game/: its Rust
+    host/, gpu/ (the renderer's through the host's table, host->ab_value("NAME", ...)) or the game's code (game/, games/: its Rust
     through host_sys's ab_value(c"NAME", ...))"""
     names = set()
-    for top in ("host", "game", "gpu"):
+    for top in ("host", "game", "games", "gpu"):
         for d, _, files in os.walk(os.path.join(root, top)):
             for f in files:
                 if f.endswith((".c", ".cpp", ".h", ".rs")):
@@ -217,26 +196,29 @@ def order(runs, how):
     return [(side, k) for k in range(1, runs + 1) for side in ("A", "B")]
 
 
-def scene_of(name, save=None, slot=None):
-    """The scene as a dict: save (a repository save's name) or folder (--save), destination, age, hour, about"""
-    if name not in SCENES:
-        die("no scene %r: %s (--scenes lists them)" % (name, ", ".join(SCENES)))
-    repo, to, age, hour, about = SCENES[name]
-    s = {"name": name, "save": None if save else repo, "folder": os.path.abspath(save) if save else None, "slot": slot,
-         "to": to, "age": age, "hour": hour, "about": about}
+def scene_of(game, name=None, save=None, slot=None):
+    """A scene of the package `game` (none named: its default one) as a dict: save (a repository save's name) or folder
+    (--save), then what its tools/play.toml says: the destination of the Debug tab's teleport to go to (none: stay where the
+    save loads), Link's age, the hour (none: the save's), about"""
+    scenes = game.need("ab")["scenes"]
+    name = name or game.need("ab")["scene"]
+    if name not in scenes:
+        die("no scene %r: %s (--scenes lists them)" % (name, ", ".join(scenes)))
+    s = {"name": name, "save": None if save else game.need("save"), "folder": os.path.abspath(save) if save else None,
+         "slot": slot, "to": None, "age": None, "hour": None, **scenes[name]}
     if save:
         s["about"] += " (from the save %s)" % os.path.basename(s["folder"].rstrip("/\\"))
     return s
 
 
 def destination(scene, actions):
-    """(index, map) of the scene's teleport in the Debug tab's list (tours.route.actions: read from the source); None
+    """(index, map) of the scene's teleport in the Debug tab's list (actions of its package's tools/tour.py). None
     when the scene stays where the save loads"""
     if not scene["to"]:
         return None
     labels = [label for label, _ in actions["teleports"]]
     if scene["to"] not in labels:
-        die("the Debug tab has no destination %r (game/mods/cheats teleport_to): fix SCENES" % scene["to"])
+        die("the Debug tab has no destination %r: fix the scene in the game's tools/play.toml" % scene["to"])
     i = labels.index(scene["to"])
     banc = actions["bancs"][i][0 if scene["age"] == "child" else 1]
     if not banc:
@@ -656,14 +638,15 @@ def dynamic_resolution(path):
     return True
 
 
-def pin_options(src, path, framegen, vsync, dynamic=False):
-    """The options file every run starts from a copy of: src's (or none: every row at its default) with the title skipped,
-    V-Sync and frame generation off unless asked, and the Render resolution fixed where it was Auto unless dynamic is asked"""
+def pin_options(game, src, path, framegen, vsync, dynamic=False):
+    """The options file every run of the package `game` starts from a copy of: src's (or none: every row at its default)
+    with the title skipped (straight into the newest save), V-Sync and frame generation off unless asked, and the Render
+    resolution fixed where it was Auto unless dynamic is asked"""
     from pipeline_tour import set_ini
     if src:
         shutil.copyfile(src, path)
     fixed = [] if dynamic or not dynamic_resolution(src) else [FIXED_RESOLUTION]
-    set_ini(path, [SKIP_TITLE] + ([] if vsync else [VSYNC_OFF]) + ([] if framegen else [FRAMEGEN_OFF]) + fixed)
+    set_ini(path, game.skip_title() + ([] if vsync else [VSYNC_OFF]) + ([] if framegen else [FRAMEGEN_OFF]) + fixed)
 
 
 def new_clock():
@@ -711,7 +694,7 @@ def run_one(plan, side, k, pinned):
 def measure_one(plan, side, k, pinned):
     """One game run: queued in timing mode, started once, driven to the scene, warmed up, measured, stopped"""
     import longshot_bridge
-    from tours import drive, route
+    from tours import drive
     s, scene = plan["sides"][side], plan["scene"]
     d = os.path.join(plan["folder"], "%s%d" % (side, k))
     os.makedirs(d)
@@ -726,6 +709,7 @@ def measure_one(plan, side, k, pinned):
     env = dict(plan["common_env"])
     env.update(s["env"])
     env.update(HOS_ENV_FILE=no_env)
+    game = games.of_folder(s["runtime"])
     if scene["hour"] is not None:   # (the Debug tab's clock: a live input line, with the Debug tab's tools on)
         open(live, "w").close()
         env.update(HOS_INPUT_LIVE=live, LONGSHOT_SET="system/cheats:debug_tools=1")
@@ -764,7 +748,7 @@ def measure_one(plan, side, k, pinned):
         if scene["dest"]:
             drive.teleport(g, scene["dest"][0], scene["dest"][1], scene["age"])
         if scene["hour"] is not None:
-            g.cheat(route.TIME_ACTION + scene["hour"])
+            g.cheat(game.tour().TIME_ACTION + scene["hour"])
         lap(clock, "teleport")
         phase = "warm-up"
         t0 = time.monotonic()
@@ -781,7 +765,7 @@ def measure_one(plan, side, k, pinned):
             raise drive.Failed("warm-up did not settle within %d s: need %d s of frame trace without cold frames" %
                                (WARM_MAX_S, QUIET_S))
         if scene["hour"] is not None:   # (the clock ran through the warm-up, whose length differs run to run: set it again)
-            g.cheat(route.TIME_ACTION + scene["hour"])
+            g.cheat(game.tour().TIME_ACTION + scene["hour"])
             time.sleep(2)
         status = g.must("status")
         options = g.must("option_get", timeout=30).get("options") or []
@@ -912,9 +896,11 @@ def cmd_ab(a):
     called = time.monotonic()
     if not 0 <= a.warmup < WARM_MAX_S:
         die("--warmup must be from 0 through %d seconds" % (WARM_MAX_S - 1))
+    game = games.of_folder(os.path.abspath(a.runtime) if a.runtime else build.default_runtime())
     if a.scenes:
-        for n, (save, to, age, hour, about) in SCENES.items():
-            print("%-20s %s%s" % (n, about, "  (default)" if n == DEFAULT_SCENE else ""))
+        ab = game.need("ab")
+        for n, scene in ab["scenes"].items():
+            print("%-20s %s%s" % (n, scene["about"], "  (default)" if n == ab["scene"] else ""))
         return 0
     if a.env and (a.a or a.b):
         die("--env, or --a and --b, not both")
@@ -932,7 +918,7 @@ def cmd_ab(a):
     if a.route:
         if a.save:
             die("--route or --save, not both: a route starts from its own repository save")
-        r = routes.read_route(routes.route_file(a.route))
+        r = routes.read_route(routes.route_file(a.route, game))
         if r["seconds"] < 10:
             die("the route %s is %.1f s: 10 s or more to measure" % (r["name"], r["seconds"]))
         scene = {"name": "route-" + r["name"], "save": r["save"], "folder": None, "slot": None, "to": None, "age": None,
@@ -940,12 +926,11 @@ def cmd_ab(a):
                  "route": {"path": r["path"], "sync": a.sync, "frames": r["frames"]}}
         a.seconds = int(r["seconds"])
     else:
-        scene = scene_of(a.scene, a.save, a.slot)
+        scene = scene_of(game, a.scene, a.save, a.slot)
     for p in (a.options, scene["folder"]):
         if p and not os.path.exists(p):
             die("no such file or folder: %s" % p)
-    from tours import route
-    scene["dest"] = None if scene.get("route") else destination(scene, route.actions())
+    scene["dest"] = destination(scene, game.tour().actions()) if scene["to"] else None
     common_env = dict(COMMON_ENV, **both)
     if a.headless:
         common_env["HOS_HEADLESS"] = "1"
@@ -1001,7 +986,7 @@ def cmd_ab(a):
         for k in leaked:
             del os.environ[k]
     pinned = os.path.join(folder, "options.ini")
-    pin_options(a.options, pinned, a.framegen, a.vsync, a.dynamic)
+    pin_options(game, a.options, pinned, a.framegen, a.vsync, a.dynamic)
     began = time.monotonic()
     runs = [run_one(plan, side, k, pinned) for side, k in plan["order"]]
     batch_end = time.monotonic()
@@ -1038,11 +1023,11 @@ def add_commands(sub):
     p.add_argument("--a", action="append", metavar="NAME=VALUE", help="side A's switches")
     p.add_argument("--b", action="append", metavar="NAME=VALUE", help="side B's switches")
     p.add_argument("--set", action="append", metavar="NAME=VALUE", help="a switch for both sides")
-    p.add_argument("--scene", default=DEFAULT_SCENE, help="where to measure (--scenes lists them; default %(default)s)")
+    p.add_argument("--scene", help="where to measure (--scenes lists them, and the default)")
     p.add_argument("--scenes", action="store_true", help="list the scenes")
     p.add_argument("--save", metavar="FOLDER", help="start from this save folder instead of the scene's repository save")
     p.add_argument("--slot", help="with --save: that slot alone")
-    p.add_argument("--route", metavar="ROUTE", help="measure while a route (assets/routes/ or a file) plays, from its save")
+    p.add_argument("--route", metavar="ROUTE", help="measure while a route (of the game's routes/, or a file) plays, from its save")
     p.add_argument("--sync", type=int, default=1, help="with --route: put Link and the camera back at every N-th update "
                                                        "(0 never; default %(default)s)")
     p.add_argument("--seconds", type=int, default=60, help="measured a run (default %(default)s)")

@@ -3,7 +3,7 @@
    smoothing and no top speed, in place of the mouse as the right stick (nn_hid.c's mouse_stick).
 
    Where the angles are: the player camera's update, f_80644c80 (a virtual method, the camera in x0), calls the game side's
-   mouse look first (the hook site camera.update, game/sites/sites.toml; game/crates/game-core's camera::mouse turns the angles),
+   mouse look first (the hook site camera.update, games/oot/sites.toml; games/oot/crates/game-core's camera::mouse turns the angles),
    on the game's thread, once a frame while that camera runs. This file keeps what the host must own: the switches and
    the menu's rows, the mouse's motion, the handshake with the controller's reads (nn_hid.c) and the clock the camera
    last ran by (hos_mouse_cam_*, through host-sys's mouse). The camera holds its pitch limits at +0x178 ({-85, 89} in the field), its pitch at +0x18c and its yaw at +0x1a4.
@@ -56,6 +56,7 @@ void hos_mouse_give_back(int32_t dx, int32_t dy);                               
 int hos_pointer_held(void);   /* (pad_mods.h: a mod's pointer capture has the mouse) */
 void hos_pad_transform_mouse(int32_t *dx, int32_t *dy);   /* (pad_mods.h: a mod's transform's mouse factors) */
 int hos_input_movie_active(void);   /* (input_movie.c: an input recording is written or played) */
+int hos_gyro_aim_take_camera_turn(void);   /* (gyro_aim.c) */
 
 #define LIVE_NS 150000000LL   /* (the camera ran this recently: it takes the mouse) */
 /* (the camera's state at +0x204: 3 while it follows Link by itself, where the right stick takes it over, 4 the player's) */
@@ -133,7 +134,7 @@ void hos_mouse_native_held(int zr, int wheel) {
     InterlockedExchange(&wheel_held, wheel ? 1 : 0);
 }
 
-/* ---- the game side's mouse look (game/crates/game-core's camera::mouse, through host-sys's mouse), at each camera update ---- */
+/* ---- the game side's mouse look (games/oot/crates/game-core's camera::mouse, through host-sys's mouse), at each camera update ---- */
 
 /* 1 while the native mouse camera is on (the menu's Mouse camera) */
 int hos_mouse_cam_on(void) { return native_on(); }

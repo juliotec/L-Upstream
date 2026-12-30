@@ -4,7 +4,7 @@
 // hook's channels (bit 0 R .. bit 3 A; the others kept as drawn). Radius r > 0 bounds the last result by the target's
 // (2r+1)^2 neighbourhood this frame; 0 leaves it unbounded. mode 0: the blend into `next`; mode 1: `next`'s channels
 // written back into the target (a separate dispatch: the blend reads the target's neighbours). The Shadows system mod's
-// tree-shadow mask is its first use (game/mods/shadows): what each pixel is and why it flickers is the mod's to know.
+// tree-shadow mask is its first use (games/oot/mods/shadows): what each pixel is and why it flickers is the mod's to know.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0, rgba8) uniform image2D target;
 layout(binding = 1, rgba8) uniform readonly image2D prev;

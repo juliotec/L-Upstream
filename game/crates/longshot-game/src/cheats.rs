@@ -1,7 +1,7 @@
 //! The Cheats system mod's actions that come from outside the menu: the live input file's `!cheat <n>` (test runs)
 //! through `game_live_cheat`, and an input movie's replay of the old option 34 ([`run_action`]), each through the
 //! mod's command so it is refused unless the mod runs with Enable cheats on. The Debug tab's own buttons are the
-//! mod's rows (`game/mods/cheats`), drawn as any mod's.
+//! mod's rows (`games/oot/mods/cheats`), drawn as any mod's.
 
 use core::ffi::c_int;
 use std::sync::atomic::{AtomicI32, Ordering};

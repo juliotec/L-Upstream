@@ -53,7 +53,7 @@ impl Here {
             longshot,
             nightly,
             api: crate::handle::resolve::api_version(),
-            game_build: Some(game_files::checks::SUPPORTED_BUILD_ID.to_owned()),
+            game_build: Some(games::games()[0].builds[0].clone()),
             features: api::bindings::Feature::ALL.iter().map(|f| f.name().to_owned()).collect(),
         }
     }
@@ -71,6 +71,8 @@ impl Here {
             api,
             dependencies: &deps,
             min_nightly: r.min_nightly,
+            // (an index does not say it: the loader does)
+            games: None,
             builds: &r.game_builds,
             requires: &r.requires,
         };
@@ -79,6 +81,7 @@ impl Here {
             longshot: self.longshot,
             nightly: self.nightly,
             api: self.api,
+            game: None,
             game_build: self.game_build.as_deref(),
             features: Some(&features),
         };

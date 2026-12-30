@@ -155,6 +155,7 @@ fn the_game_copy_found_missing_unreadable_or_another_version() {
     assert_eq!(copy_check(&GameCopy::Unreadable(p.clone(), "locked".into())).status, "fail");
     let ok = GameCopy::Checked { path: p.clone(), ok: true, text: "the supported build".into() };
     assert_eq!(copy_check(&ok).status, "ok");
+    assert_eq!(copy_check(&GameCopy::Allowed { path: p.clone(), text: "build 5678.".into() }).status, "warn");
     let other = GameCopy::Checked { path: p, ok: false, text: "build 1234".into() };
     assert!(copy_check(&other).fix.contains("supported version"));
 }

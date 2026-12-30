@@ -1,8 +1,8 @@
 # The navmesh: what the mods' navmesh queries use
 
-How `longshot/nav` ([the guide](../../modding/nav.md)) is made in the game (`game_core::nav`, `api::services::nav`),
-what was read of build `e0f3ccfa`, and what the runs showed. Addresses are guest addresses, as in
-[`game/sites/sites.toml`](../../../game/sites/sites.toml).
+How `longshot/nav` ([the guide](../../modding/nav.md)) is made in the game (`game_core::nav`, which implements
+`game_api::NavGame` for `api::services::nav`), what was read of build `e0f3ccfa`, and what the runs showed. Addresses are
+guest addresses, as in [`games/oot/sites.toml`](../../../games/oot/sites.toml).
 
 ## The game's navmesh
 

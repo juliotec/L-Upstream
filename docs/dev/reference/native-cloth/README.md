@@ -4,8 +4,8 @@ The game's Havok cloth (the townspeople's clothes, Link's cap) runs on thirteen 
 `HOS_NATIVE_CLOTH`: three whole functions and ten loops inside larger routines. Each kernel was written from a
 behavioural spec, and each hook hands back only what the code after it reads. This page says how the kernels were
 made, how they are hooked, what was proven and what was found after the proofs, and how to test a change. The kernels
-are `game/crates/cloth/kernels/`, C++ compiled into the game's Rust by the crate's `build.rs`; the hooks are the Rust of
-`game/crates/cloth/src/` (`lib.rs`'s top comment is the short version).
+are `games/oot/crates/cloth/kernels/`, C++ compiled into the game's Rust by the crate's `build.rs`; the hooks are the Rust of
+`games/oot/crates/cloth/src/` (`lib.rs`'s top comment is the short version).
 
 ## The pieces
 
@@ -49,7 +49,7 @@ reproduced.
 ## The hooks are hook sites
 
 [hooks.md](../hooks.md) defines the forms. The cloth has 14 engine sites and 11 check-mode sites, the `cloth.*` rows of
-`game/sites/sites.toml` (what each is, and its `builds.e0f3ccfa` entry: where it is). Their callbacks are engine
+`games/oot/sites.toml` (what each is, and its `builds.e0f3ccfa` entry: where it is). Their callbacks are engine
 callbacks, `cloth::callbacks()`, installed at start by `game_core::engine`.
 
 - The three whole functions are `entry` sites that can return.
@@ -95,7 +95,7 @@ this repository. Each kit was proven first: the earlier kernel passes it, and de
 1. **Each kernel against the game's routine**: 0 mismatches on at least four seeds of 20,000 cases, two of which the
    implementing run never saw, in three builds (x86-64-v3, x86-64-v2, plain x86-64).
 2. **Each piece's real glue against the game's routine**, the callback of the game's C cloth glue itself (before
-   its port to Rust, `game/crates/cloth/src`, in #2434) in place of the kit's stand-in: 0 mismatches on seeds 11 and 31, 20,000 cases, three builds; and check mode's own compare reports a
+   its port to Rust, `games/oot/crates/cloth/src`, in #2434) in place of the kit's stand-in: 0 mismatches on seeds 11 and 31, 20,000 cases, three builds; and check mode's own compare reports a
    deliberately broken kernel.
 3. **Three faults the kits' cases never reached, found after the wiring and fixed.** All are flush-to-zero cases on a
    fast (host float) path, where an intermediate result that is tiny was not flushed as the Arm flushes it:

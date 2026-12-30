@@ -2,6 +2,8 @@
 //!
 //! - `discover`: the image's functions, their counts and the time they take (discover.rs);
 //! - `sites`: the build's hook sites, read, resolved and placed over the image's own discovery (sites_cmd.rs);
+//! - `package`: a game's package (games/<id>) checked, with what to do about each problem (package.rs);
+//! - `missing`: what a game uses that the host does not have (missing.rs);
 //! - `lift`: the whole lift, from the image to gen/ (lift_cmd.rs, the `lift` crate's `whole`);
 //! - `profile`: a run's counts as a guest profile (profile_cmd.rs);
 //! - `site-hooks`: hook sites as the lift lowers them, each a function a C test calls (site_hooks.rs);
@@ -18,6 +20,8 @@ use std::process::ExitCode;
 mod discover;
 mod facts;
 mod lift_cmd;
+mod missing;
+mod package;
 mod profile_cmd;
 mod site_hooks;
 mod sites_cmd;
@@ -25,6 +29,8 @@ mod words;
 
 const USAGE: &str = "usage: longshot-builder dev discover --image <dir>
        longshot-builder dev sites --image <dir> --tables <game>
+       longshot-builder dev package <games/id> [--image <dir>]
+       longshot-builder dev missing --image <dir> [--host <dir>]
        longshot-builder dev lift (--work <dir> | --image <dir> --gen <dir>) [--repo <dir> | --host <dir> --tables <dir>]
                                  [--exefs <dir> | --npdm <file>] [--entries <file>] [--devirt <file>]
                                  [--profile-generate | --profile <file> [--hot-share F] [--hot-max N]]
@@ -72,6 +78,8 @@ pub fn run(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
         Some("discover") => discover::run(&args[1..]),
         Some("sites") => sites_cmd::run(&args[1..]),
+        Some("package") => package::run(&args[1..]),
+        Some("missing") => missing::run(&args[1..]),
         Some("site-hooks") => site_hooks::run(&args[1..]),
         Some("lift") => lift_cmd::run(&args[1..]),
         Some("words") => words::run(&args[1..]),

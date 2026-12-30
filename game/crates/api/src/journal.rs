@@ -284,7 +284,7 @@ struct WriteEntry {
 const SETTLING_WAIT: u8 = 30;
 
 /// A live effect's undo: given the services (to take its part down) on the main thread.
-pub type LiveUndo = Box<dyn FnOnce(&crate::services::Services, &MainThread) + Send>;
+pub type LiveUndo = Box<dyn FnOnce(&crate::services::Services, &MainThread)>;
 
 /// A live effect, by its key: a service ends it with [`Journal::live_done`] when the mod takes it down itself. The
 /// default key is no effect's (the journal's keys start at 1).

@@ -27,7 +27,14 @@ static int hos_commit(uint64_t addr, uint64_t size) { (void)addr, (void)size; re
 static int output_boot_enabled;
 static int env_on(const char *k) { (void)k; return 0; }
 static int hos_options_run_set(const char *k) { (void)k; return 0; }
-static const char hos_main_build_id[] = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348";
+#include "host/location.h"
+static int names_framework = 1;
+const char *const *hos_locations_resolved(const uint64_t **at) {
+    static const char *const names[] = {"present.framework", NULL};
+    static const uint64_t where[] = {0x84000010};
+    *at = where;
+    return names_framework ? names : NULL;
+}
 #endif
 static const char *fixture_env(const char *name) {
     if (!strcmp(name, "HOS_SHADOW_RES")) return shadow;
@@ -123,6 +130,13 @@ int main(void) {
     CHECK(boot_total_memory() == 9809 * MIB);
 #ifdef _WIN32
     CHECK(!output_boot_enabled);   /* (the 1280x720 output preview stays off at 5K) */
+    output_width = 1280, output_height = 720;
+    hos_mem_init(IMAGE_BASE);
+    CHECK(output_boot_enabled);
+    names_framework = 0;   /* (a game whose package has no preview) */
+    hos_mem_init(IMAGE_BASE);
+    CHECK(!output_boot_enabled);
+    output_width = 5120, output_height = 2880;
 #endif
     setting_memory_mb = 8000;
     CHECK(hos_rt_pool_size(305 * MIB) == 900 * MIB);

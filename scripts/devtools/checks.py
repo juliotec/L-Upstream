@@ -8,11 +8,11 @@ in a folder or a file you name with --checks; this runs them. docs/dev/developin
 
 What it does, each time:
   1. What changed since the last build that passed (`jj diff --name-only` from it, the working copy included): nothing a
-     build reads (none); only TypeScript system mods' sources (ts: game/mods/<m>/src/** and mod.toml of a mod with no
-     Cargo.toml, and no mod.toml key in RESTART_KEYS changed, compared parsed); the lift's inputs, the hook sites
-     or the builder (full: FULL_PATHS); anything else (pack). The first run, with no build yet, compares with the base.
+     build reads (none); only TypeScript system mods' sources (ts: src/** and mod.toml of a mod in game/mods or in
+     games/<id>/mods with no Cargo.toml, and no mod.toml key in RESTART_KEYS changed, compared parsed); the lift's inputs, the
+     hook sites or the builder (full: FULL_PATHS); anything else (pack). The first run, with no build yet, compares with the base.
   2. none and ts build nothing: the groups run on the last build, ts with HOS_SYSTEM_MODS_DIR set to a copy of the
-     checkout's game/mods. pack is `dev.py rt`, this checkout built over the PC's shared base (never moved); full is a whole
+     checkout's system mods. pack is `dev.py rt`, this checkout built over the PC's shared base (never moved); full is a whole
      build of the checkout into the check's own game folder (`longshot-builder dev runtime`: its shader caches seeded from
      the PC's shared cache). The build runs through the queue in build mode, the shaders' preparation after it in
      shared mode (none when the caches seeded hold it).
@@ -85,10 +85,11 @@ CHECKS_FILE = "checks.json"
 # (what a whole build is for: the lift's inputs (the lifter's crates, the hook sites, the site table), the builder's
 # crates that drive it, the generated sources and the lock or toolchain they are built with)
 FULL_PATHS = re.compile(r"^(builder/crates/(a64|lift|llvm|mir|passes|sem|sites|edits|build-compile|build-driver|build-core|"
-                        r"synthetic-game|longshot-builder)/|builder/Cargo\.(toml|lock)$|game/sites/|"
+                        r"synthetic-game|longshot-builder)/|builder/Cargo\.(toml|lock)$|"
                         r"game/crates/(site-table|game-sites|guest)/|(.*/)?sites\.toml$|gen/|toolchain/|(.*/)?Cargo\.lock$|"
                         r"rust-toolchain)")
-TS_SOURCE = re.compile(r"^game/mods/([^/]+)/(src/.+|mod\.json|mod\.toml)$")
+# (a system mod's folder, every game's or a game package's own, and the file of it)
+TS_SOURCE = re.compile(r"^((?:game|games/[^/]+)/mods/[^/]+)/(src/.+|mod\.json|mod\.toml)$")
 # (a manifest key whose change the game takes only from a build or at a start of its table: the API it is written for, its
 # hooks and sites, what it may do, its id, its runtime and how a system mod is switched on)
 RESTART_KEYS = ("abi", "api", "hooks", "sites", "permissions", "id", "runtime", "system")
@@ -142,11 +143,11 @@ def classify(changed, old_text, new_text):
         if not m:
             why = why or "%s is not a TypeScript system mod's source" % p
             continue
-        cargo = "game/mods/%s/Cargo.toml" % m.group(1)
+        folder = m.group(1)
+        cargo = "%s/Cargo.toml" % folder
         if new_text(cargo) is not None or old_text(cargo) is not None:
             why = why or "%s is a Rust system mod's (compiled into the game)" % p
         elif m.group(2) == mod_manifest.NAME:
-            folder = "game/mods/%s" % m.group(1)
             r = manifest_change(manifest_text(old_text, folder), manifest_text(new_text, folder))
             if r:
                 why = why or "%s: %s" % (p, r)
@@ -744,6 +745,16 @@ def run_bridge(spec, groups, ph, env, out):
 
 # ---- dev.py check ----
 
+def copy_mods(root, run_dir):
+    """The checkout's system mods copied into the run's folder (an edit made while the launches run is not half taken), every
+    game's and each game's own side by side: a name is one mod's. That folder"""
+    mods = os.path.join(run_dir, "mods")
+    for folder in mod_manifest.system_dirs(root):
+        common.copy_tree(folder, mods)
+    return mods
+
+
+
 def summary(spec, state, groups):
     lines = []
     for g in groups:
@@ -808,9 +819,7 @@ def cmd_check(a):
     b = state["build"]
     env = {}
     if kind == "ts":
-        mods = os.path.join(run_dir, "mods")   # (a copy: an edit made while the launches run is not half taken)
-        common.copy_tree(os.path.join(ROOT, "game", "mods"), mods)
-        env["HOS_SYSTEM_MODS_DIR"] = mods
+        env["HOS_SYSTEM_MODS_DIR"] = copy_mods(ROOT, run_dir)
     with open(os.path.join(run_dir, "plan.json"), "w", encoding="utf-8") as f:
         json.dump({"checks": os.path.abspath(os.path.expanduser(a.checks)), "rev": rev,
                    "game": b["game"], "builder": b.get("builder"), "kind": kind, "env": env, "launches": launches,

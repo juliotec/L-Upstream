@@ -491,7 +491,8 @@ fn a_data_patch_stays_where_the_code_it_would_undo_is_refused() {
         let d = scratch(&format!("modules-refused-{site}"));
         if site {
             // (a site hooked at the instruction the first mod changes)
-            let sites = d.join("tables").join("sites");
+            let sites = d.join("games").join("t");
+            std::fs::create_dir_all(d.join("tables")).unwrap();
             std::fs::create_dir_all(&sites).unwrap();
             let words = format!("{:08x} {:08x}", HOOKED, 0xd65f_03c0u32);
             let first = format!("d65f03c0 00000000 00000000 00000000 {words}");
@@ -774,7 +775,7 @@ impl GameFiles for FakeGame {
         npdm[0x1C..0x20].copy_from_slice(&0x10_0000u32.to_le_bytes());
         std::fs::create_dir_all(exefs).unwrap();
         build_base::fsx::write_if_changed(&exefs.join("main.npdm"), &npdm)?;
-        Ok(GameRead { build_id: "00ff".into(), title: None })
+        Ok(GameRead { build_id: "00ff".into(), ..GameRead::default() })
     }
     fn patches(&self, _: &Path, _: Option<&Path>, _: &Path, _: &BTreeSet<String>, _: &Reporter) -> Result<Patches> {
         Ok(Patches::default())
@@ -869,7 +870,7 @@ fn events(buf: &Buf) -> Vec<serde_json::Value> {
 /// A tree with what the driver reads of one: host/ (a host function), the site tables' folder (game/), the others empty.
 fn tree(d: &Path) -> PathBuf {
     let root = d.join("tree");
-    for sub in ["host", "game/sites", "gpu/vk", "third_party/stb_image", "assets/licenses", "builder/crates/ui/fonts"] {
+    for sub in ["host", "game", "gpu/vk", "third_party/stb_image", "assets/licenses", "builder/crates/ui/fonts"] {
         std::fs::create_dir_all(root.join(sub)).unwrap();
     }
     std::fs::write(root.join("host/a.c"), "void imp_hosted(Ctx *c) { }\n").unwrap();
@@ -1355,9 +1356,6 @@ impl Assets for PendingAssets {
     fn window_icon(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
         Err(pending("make the window's icon"))
     }
-    fn game_banner(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
-        Err(pending("draw the game's own banner"))
-    }
 }
 
 /// Assets standing in: the texts as `TEXT` says, written where the finish's assets go.
@@ -1381,9 +1379,6 @@ impl Assets for TextAssets {
     }
     fn window_icon(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()> {
         PendingAssets.window_icon(at, r)
-    }
-    fn game_banner(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()> {
-        PendingAssets.game_banner(at, r)
     }
 }
 

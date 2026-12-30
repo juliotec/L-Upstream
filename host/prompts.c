@@ -26,13 +26,13 @@
    the start (#1109: a crash reading guest 0x1030, the game's system object never made). Without a table of the name the game
    opens, or without a font entry in it, the game's table is its own and the font the game's. The game files the prompts
    change (the textures, the layouts) are read from the RomFS as they stream and patched by the game side
-   (game_prompts_patch: game/mods/prompts/src/base.rs); the build keeps only what is needed of them besides
+   (game_prompts_patch: games/oot/mods/prompts/src/base.rs); the build keeps only what is needed of them besides
    (prompts/Common.bntx.base, Common.blarc.base: the game's bytes under every run), and they are left the game's when those
    were made from another game version (game_base).
 
    What reaches the game's memory while it runs is the game side's (the live part, below): the textures and the layouts
-   the Button prompts system mod writes (game/mods/prompts), the font and the texts the core's engine callbacks
-   (game/crates/game-core/src/prompts.rs). This file keeps the files served, the face, the controls and the runs they choose. */
+   the Button prompts system mod writes (games/oot/mods/prompts), the font and the texts the core's engine callbacks
+   (games/oot/crates/game-core/src/prompts.rs). This file keeps the files served, the face, the controls and the runs they choose. */
 #include "hos.h"
 #include "romfs.h"
 #include "hos_paths.h"
@@ -437,11 +437,11 @@ static void add_run(Run **runs, size_t *nruns, size_t *cap, uint32_t off, uint32
 }
 
 /* cache/prompts/Common.bntx.zs: the game's textures (the RomFS's, as they stream) with the blocks of
-   prompts/<face>/textures.bin that this pad's controls choose (builder/crates/build-assets/src/prompts, build-assets: "HPTX", u32 count;
+   prompts/<face>/textures.bin that this pad's controls choose (games/oot/prompts/src/textures.rs: "HPTX", u32 count;
    each: u8 Switch button (0xff: always), u8 pad input, u16 flags (texture_runs), u32 runs; each run: u32 offset, u32 length, the bytes; a later
    entry over an earlier). Written again only when the face, the controls or the blocks changed (cache/prompts/Common.key) */
 /* the runs of a face's textures.bin (t, tn bytes) that the controls (bind: each Switch button's pad input or key) choose, in the
-   file's order; *nruns of them. An entry's flags (build-assets textures.rs TEX_*): 1 an ocarina note, chosen by the input
+   file's order; *nruns of them. An entry's flags (games/oot/prompts textures.rs TEX_*): 1 an ocarina note, chosen by the input
    that plays it (notes: note_binds); 2 a pre-#4358 N64 note (TEX_N64_NOTE): its four ALWAYS arrows (emitted in fixed order
    R/Down, A/Right, Y/Left, X/Up) are kept only when the matching note is bound to that right-stick direction and never trip
    the controls-page marker, while other legacy entries are ignored. The rest up to the first drawn always (the controller's
@@ -487,7 +487,7 @@ static const int *texture_bind(int face, const int *bind, int *own) {
 }
 /* (longshot) an Ocarina note row's input (row: 0..4, L R A Y X, their order in BINDS) in the column the face shows: its key
    on the keyboard face (keys), its pad input on a pad face, a way of the right stick among them; -1 when it has none there,
-   and host/nn_hid.c oc_notes plays the note on its Switch button's input in that column */
+   and host/nn_hid.c row_plays plays the note on its Switch button's input in that column */
 static int note_row_input(int keys, const int *bind, int row) {
     const int in = bind[(keys ? NOTE_ROW_KEY : NOTE_ROW_PAD) + row];
     return (keys ? in != 0 : in >= 0) ? in : -1;
@@ -514,7 +514,7 @@ static int default_pad(int face, const int *bind, int b) {
 }
 /* which ocarina notes (kind 1; 0: letters beside Talk) have a picture on these inputs (by) with a face (texture_face's): one
    its textures.bin (t, tn bytes: texture_runs; NULL none) draws, or the game's own, a button on its default input with the
-   Switch's (build-assets textures.rs writes none for it) */
+   Switch's (games/oot/prompts textures.rs writes none for it) */
 static void drawn_on(int face, const uint8_t *t, long tn, int kind, const int *by, int drawn[HOS_SW_N]) {
     static const int legacy_arrow_sw[4] = {HOS_SW_R, HOS_SW_A, HOS_SW_Y, HOS_SW_X};
     static const int legacy_arrow_in[4] = {HOS_PAD_RS_DOWN, HOS_PAD_RS_RIGHT, HOS_PAD_RS_LEFT, HOS_PAD_RS_UP};
@@ -543,8 +543,8 @@ static void drawn_on(int face, const uint8_t *t, long tn, int kind, const int *b
 
 /* (longshot) the inputs the ocarina's notes are drawn on (texture_runs' notes): tb, texture_bind's, with each note's (Switch
    L R A Y X, the Ocarina note rows' order in BINDS) its row's input where it has one in the column the face shows, as
-   host/nn_hid.c oc_notes plays it: the row's pad input on a pad face (a way of the right stick among them: a disc,
-   build-assets textures.rs WAYS), its key on the keyboard face's own textures. A pad input the face's textures (t, tn bytes)
+   host/nn_hid.c row_plays plays it: the row's pad input on a pad face (a way of the right stick among them: a disc,
+   games/oot/prompts textures.rs WAYS), its key on the keyboard face's own textures. A pad input the face's textures (t, tn bytes)
    have no picture for (the Guide button, a stick press on the Steam Deck, a paddle in a build from before their icons, none)
    shows the note's default button, as the texts do for such a paddle and none (game-core prompts.rs pad_code; for the others
    they have the game's own icon): the game's picture of the note would name a Switch button, another one on this pad */
@@ -600,7 +600,7 @@ static int rows_set(const int *bind) {
 static int lay_rows_part;
 static int hint_rows(const int *bind) { return font_live > 0 && rows_set(bind); }
 
-/* what the build kept of a game file (prompts/<name>.base: game/mods/prompts/src/base.rs) into *b, read once: 1 when it is there and made
+/* what the build kept of a game file (prompts/<name>.base: games/oot/mods/prompts/src/base.rs) into *b, read once: 1 when it is there and made
    from the RomFS's file (rel, its size unpacked the same; its bytes are checked as it streams); else the game's own file
    is served: the RomFS is another dump or game version than the one the build read */
 static int game_base(const char *dir, const char *name, const char *rel, const void **b) {
@@ -735,12 +735,12 @@ static int build_textures(char *out, size_t cap) { return build_textures_for(out
    (each icon the pad input bound to its button; in a mod's own file only what the mod left as the game has it).
    This file chooses what each part shows; the game side writes it where the game keeps it (game.h's game_prompts_*):
    - The textures (Common.bntx): their data lies in a memory pool the game makes over the file. The Button prompts system
-     mod (game/mods/prompts) knows it by bytes no run writes, told of each pool by nvn_native.c's memory-pool HLE.
+     mod (games/oot/mods/prompts) knows it by bytes no run writes, told of each pool by nvn_native.c's memory-pool HLE.
    - The layouts (Common.blarc): where the game keeps them, found here by their first bytes near the start of an address
      region (find_layouts); written by the mod only where the game's bytes are still the file's.
    - The font (External.bfotf, every face's icons): where FreeType reads it (found by the engine callback on font.glyphRender);
      only its cmap changes (for the texts set after), and the texts' button codes are rewritten to the face's own (the engine
-     callbacks on text.boxLayout and text.boxDraw: game/crates/game-core/src/prompts.rs).
+     callbacks on text.boxLayout and text.boxDraw: games/oot/crates/game-core/src/prompts.rs).
    A change puts the game's own bytes back where the runs written before fall, then writes the runs the new face and controls
    choose (as the start: texture_runs, layout_runs). Only within what was found: the rest waits for the next start. */
 static int in_runs(uint64_t a, uint64_t n, const Run *runs, size_t nruns) {
@@ -1140,7 +1140,7 @@ int hos_prompts_face(void) {
     return setup_state >= 2 && setup(dir, sizeof dir, &face) ? face : -1;
 }
 
-/* the Talk ring's place for each of A B X Y (0 east, 1 south, 2 north, 3 west: builder/crates/build-assets/src/prompts RING_PLACES): where its pad
+/* the Talk ring's place for each of A B X Y (0 east, 1 south, 2 north, 3 west: games/oot/prompts/src/layout.rs RING_PLACES): where its pad
    input is among the face buttons, else its default's (default_pad) when free, else the first one free */
 static void ring_places(int face, const int *bind, int place[4]) {
     static const int of_pad[4] = {1, 0, 3, 2};   /* (HOS_PAD_SOUTH, EAST, WEST, NORTH) */
@@ -1172,13 +1172,13 @@ static size_t read_layout_tail(const void *base, const Run *runs, size_t n, uint
 }
 
 /* cache/prompts/Common.blarc.zs: the game's layouts (prompts/Common.blarc) with
-   - the Talk ring's A B X Y where their pad inputs are (prompts/ring.bin, builder/crates/build-assets/src/prompts: "HPRG", u32 count; each: u8
+   - the Talk ring's A B X Y where their pad inputs are (prompts/ring.bin, games/oot/prompts/src/layout.rs: "HPRG", u32 count; each: u8
      group, u8 Switch button placed, u8 place, u8, u32 runs, the runs); in the same file, the staff's notes' parts drawn
      from their own note's picture: the blank notes whatever the controls (placed 0xff; the game draws L's from R's,
      mirrored), a note's shadows, flash and ripple (placed 0xfe, group its Switch button) while it is on an input of
      another shape than the game's (note_shape_kept) and the face has a picture for it there (drawn_on), or whatever it is
      on where the face can change while a sheet shows (no startup Guide: lay_fixed);
-   - the ocarina hint's icons moved apart for the wide ones bound (prompts/<face>/hint.bin, builder/crates/build-assets/src/prompts HINTS: "HPHN",
+   - the ocarina hint's icons moved apart for the wide ones bound (prompts/<face>/hint.bin, games/oot/prompts/src/layout.rs HINTS: "HPHN",
      u32 count of pad inputs, each one's icon's extra width (f32), u32 panes; each: u32 offset, u8 slot, 3 bytes, f32 x): each
      icon the one before's extra further on, the last one where it is;
    over a mod's own layouts (lay_mod) the same in the layouts the mod left as the game's, wherever its archive has them, into
@@ -1350,7 +1350,7 @@ static int startup_guide_files(const char *locale, char paths[3][MAX_PATH]) {
 static void hint_shift(const uint8_t *hint, long hn, int face, const int *bind, int rows, float shift[6]) {
     /* the hint's notes, in its order (Switch L R Y X A: the low D, F, B, the high D, A) */
     static const int notes[5] = {HOS_SW_L, HOS_SW_R, HOS_SW_Y, HOS_SW_X, HOS_SW_A};
-    /* (each one's Ocarina note row, L R A Y X: a row's column plays the note in place of the button's, nn_hid.c oc_notes,
+    /* (each one's Ocarina note row, L R A Y X: a row's column plays the note in place of the button's, nn_hid.c row_plays,
        and the texts show it, game-core prompts.rs note_code: its key on the keyboard, its pad input on a pad) */
     static const int row_of[5] = {0, 1, 3, 4, 2};
     const uint32_t npads = hn >= 8 ? rd32le(hint + 4) : 0;

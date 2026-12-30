@@ -1111,14 +1111,14 @@ impl Perms {
     }
 
     /// Runners with their own controls whose grants follow this mod's, including on stop and restart.
-    pub(crate) fn followers<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a str> {
+    pub fn followers<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a str> {
         self.runners.iter().filter_map(move |(runner, r)| (r.of == id).then_some(runner.as_str()))
     }
 
     /// Applied changes in order, for surfaces that must update before the first script event of this frame.
     /// A runner owns its own controls but follows its mod's grants. Include each switch, even if a later
     /// one in this frame restores the grant, so withdrawing it cancels pending input.
-    pub(crate) fn changes_to(&self, permission: Permission) -> impl Iterator<Item = (&str, bool)> {
+    pub fn changes_to(&self, permission: Permission) -> impl Iterator<Item = (&str, bool)> {
         let changes = self.changed.iter().filter(move |(_, name, _)| *name == ManifestPermission::Plain(permission));
         changes.flat_map(move |(id, _, on)| {
             let followers = self.followers(id).map(move |runner| (runner, *on));

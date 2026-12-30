@@ -766,7 +766,7 @@ def changed_crates(meta, changed):
     whole, members, _ = ci.affected(ci.Workspace(meta, ROOT), sorted(changed))
     if whole:
         return None
-    if any(f.startswith("game/mods/") for f in changed):   # (modtool runs the mods' tests)
+    if any(f.startswith("game/mods/") or (f.startswith("games/") and "/mods/" in f) for f in changed):   # (modtool runs the mods' tests)
         members.add("modtool")
     return sorted(members | {"repo-checks"})
 

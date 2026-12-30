@@ -395,6 +395,13 @@ pub enum GameCopy {
         /// Its sentence.
         text: String,
     },
+    /// Of a game Longshot does not support, which the player chose to build (`build --allow-unsupported`).
+    Allowed {
+        /// Where.
+        path: PathBuf,
+        /// `check`'s sentence.
+        text: String,
+    },
 }
 
 /// The check `game_copy`.
@@ -424,6 +431,12 @@ pub fn copy_check(c: &GameCopy) -> DoctorCheck {
             "fail",
             format!("{}: {text}", path.display()),
             "Dump the supported version of the game (`longshot-builder check --game <file>` says which one you have).",
+        ),
+        GameCopy::Allowed { path, text } => check(
+            "game_copy",
+            "warn",
+            format!("{}: {text} You chose to build it as it is.", path.display()),
+            "The game may not start, or may play wrongly: for one Longshot supports, choose that copy with --game.",
         ),
     }
 }
@@ -668,6 +681,7 @@ fn game_copy(profile: &Path) -> GameCopy {
         Err(e) => return GameCopy::Unreadable(path, e.to_string()),
     };
     match build_driver::Stages::real().game.check(&game) {
+        Ok(c) if !c.ok && build_driver::play::allows_unsupported(&game, &p) => GameCopy::Allowed { path, text: c.text },
         Ok(c) => GameCopy::Checked { path, ok: c.ok, text: c.text },
         Err(e) => GameCopy::Unreadable(path, e.to_string()),
     }

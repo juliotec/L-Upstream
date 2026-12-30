@@ -24,6 +24,8 @@ pub(crate) const SUBSCRIBE_OPTIONS: &str = "SubscribeOptions";
 pub(crate) const FILTER_OPTIONS: &str = "FilterOptions";
 /// What an asynchronous function's Promise may settle with.
 const ASYNC_RESULTS: [&str; 8] = ["bool", "bytes", "enum", "handle", "int", "number", "string", "value"];
+/// The kinds of types a types.toml declares.
+const TYPE_KINDS: [&str; 5] = ["record", "enum", "unit", "interface", "handle"];
 /// What a list result may hold (besides records).
 const LIST_ITEMS: [&str; 4] = ["bool", "int", "number", "string"];
 /// The errors the bindings raise themselves: the schema must have each.
@@ -657,13 +659,10 @@ const JS_TYPES: [&str; 4] = [
     "modapi/cinematics/longshot-cinematics.d.ts",
 ];
 
-/// Reads and checks the schema of the repository at `root`.
-#[allow(clippy::too_many_lines)]
-pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
-    let dir = root.join(paths::SCHEMA_DIR);
-    let files = schema_files(&dir)?;
-    let mut raw: BTreeMap<String, Table> = BTreeMap::new();
-    for (name, bytes) in &files {
+/// Each file's tables, by its name.
+fn tables_of(files: &[(String, Vec<u8>)]) -> Result<BTreeMap<String, Table>, SchemaError> {
+    let mut raw = BTreeMap::new();
+    for (name, bytes) in files {
         let Ok(src) = std::str::from_utf8(bytes) else {
             return Err(SchemaError::Toml { file: name.clone(), message: "not UTF-8".into() });
         };
@@ -673,9 +672,116 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
             toml::from_str(&src).map_err(|e| SchemaError::Toml { file: name.clone(), message: e.to_string() })?;
         raw.insert(name.clone(), table);
     }
+    Ok(raw)
+}
+
+/// Adds each game's own part of the schema (`games/<id>/modapi/schema`) to `files` and to the shared tables, after what
+/// is there, the games by their ids: everything after this reads one schema. Gives the game of each namespace, interface
+/// and handle added, by its name.
+///
+/// A game's `api.toml` has its `namespaces`, `[[module]]` and `[[permission]]`; its `types.toml` its types; each
+/// namespace its file, as the shared ones.
+fn add_games(
+    root: &Path,
+    files: &mut Vec<(String, Vec<u8>)>,
+    raw: &mut BTreeMap<String, Table>,
+) -> Result<HashMap<String, String>, SchemaError> {
+    let games = root.join(paths::GAMES_DIR);
+    let mut ids: Vec<String> = std::fs::read_dir(&games)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|id| games.join(id).join(paths::GAME_SCHEMA_DIR).is_dir())
+        .collect();
+    ids.sort();
+    let mut of = HashMap::new();
+    for id in ids {
+        let place = format!("{}/{id}/{}", paths::GAMES_DIR, paths::GAME_SCHEMA_DIR);
+        let own: Vec<(String, Vec<u8>)> = schema_files(&games.join(&id).join(paths::GAME_SCHEMA_DIR))?
+            .into_iter()
+            .map(|(name, bytes)| (format!("{place}/{name}"), bytes))
+            .collect();
+        for (path, mut table) in tables_of(&own)? {
+            let name = &path[place.len() + 1..];
+            match name {
+                "api.toml" => {
+                    keys_of(&path, &table, &["namespaces"], &["module", "permission"])?;
+                    let namespaces = strings(&path, "namespaces", &table["namespaces"])?;
+                    if !is_default_game(&games.join(&id))? {
+                        // (the default game's modules came first, by plain names the mods import)
+                        let (module, below) = (format!("{ROOT_MODULE}/{id}"), format!("{ROOT_MODULE}/{id}/"));
+                        for m in list(&path, &table, "module")? {
+                            let name = py_str(m.get("name"));
+                            if name != module && !name.starts_with(&below) {
+                                return fail(&path, format!("module '{name}': a game's own are '{module}' and below"));
+                            }
+                        }
+                    }
+                    let all = &mut raw.get_mut("api.toml").expect("the caller looked")["api"];
+                    let Some(Tv::Array(all)) = all.get_mut("namespaces") else {
+                        return fail("api.toml", "namespaces must be a list");
+                    };
+                    all.extend(namespaces.iter().cloned().map(Tv::String));
+                    of.extend(namespaces.into_iter().map(|n| (n, id.clone())));
+                    append(raw, "api.toml", &path, &mut table, &["module", "permission"])?;
+                }
+                "types.toml" => {
+                    keys_of(&path, &table, &[], &TYPE_KINDS)?;
+                    for kind in ["interface", "handle"] {
+                        of.extend(list(&path, &table, kind)?.iter().map(|t| (py_str(t.get("name")), id.clone())));
+                    }
+                    append(raw, "types.toml", &path, &mut table, &TYPE_KINDS)?;
+                }
+                _ => {
+                    if raw.insert(name.to_owned(), table).is_some() {
+                        return fail(&path, "the shared schema, or another game's, has a namespace of that name");
+                    }
+                }
+            }
+        }
+        files.extend(own);
+    }
+    Ok(of)
+}
+
+/// Moves a game's lists `keys` to the end of the shared file's.
+fn append(
+    raw: &mut BTreeMap<String, Table>,
+    file: &str,
+    path: &str,
+    own: &mut Table,
+    keys: &[&str],
+) -> Result<(), SchemaError> {
+    let shared = raw.get_mut(file).expect("the caller looked");
+    for key in keys {
+        let Some(more) = own.remove(*key) else { continue };
+        let Tv::Array(more) = more else { return fail(path, format!("{key} must be a list")) };
+        match shared.entry(*key).or_insert_with(|| Tv::Array(Vec::new())) {
+            Tv::Array(all) => all.extend(more),
+            _ => return fail(file, format!("{key} must be a list")),
+        }
+    }
+    Ok(())
+}
+
+/// Whether the package in `dir` is the default game's (its `game.toml`).
+fn is_default_game(dir: &Path) -> Result<bool, SchemaError> {
+    let path = dir.join("game.toml");
+    let text = std::fs::read_to_string(&path).map_err(|e| SchemaError::io(&path, e))?;
+    let table: Table = toml::from_str(&text)
+        .map_err(|e| SchemaError::Toml { file: path.display().to_string(), message: e.to_string() })?;
+    Ok(table.get("default").and_then(Tv::as_bool).unwrap_or(false))
+}
+
+/// Reads and checks the schema of the repository at `root`.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
+    let mut files = schema_files(&root.join(paths::SCHEMA_DIR))?;
+    let mut raw = tables_of(&files)?;
     if !raw.contains_key("api.toml") || !raw.contains_key("types.toml") {
         return fail(paths::SCHEMA_DIR, "needs api.toml and types.toml");
     }
+    let games = add_games(root, &mut files, &mut raw)?;
     let api = &raw["api.toml"];
     keys_of(
         "api.toml",
@@ -873,7 +979,7 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
 
     // types
     let types = &raw["types.toml"];
-    keys_of("types.toml", types, &[], &["record", "enum", "unit", "interface", "handle"])?;
+    keys_of("types.toml", types, &[], &TYPE_KINDS)?;
     let error_names: HashSet<&str> = errors.iter().map(|e| e.name.as_str()).collect();
     let mut taken: HashSet<String> = HashSet::new();
     let mut new_type = |at: &str, v: &Tv| -> Result<String, SchemaError> {
@@ -902,6 +1008,7 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
         lower.replace_range(..1, &name[..1].to_ascii_lowercase());
         names.handles.insert(name.clone());
         handles.push(HandleType {
+            game: games.get(&name).cloned(),
             name,
             lower,
             since,
@@ -1113,7 +1220,8 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
             return fail(at, "an interface has functions");
         }
         let doc = text(&format!("{at}.doc"), &t["doc"])?.to_owned();
-        interfaces.push(Interface { name, since, doc, functions: fns, bindings: Vec::new() });
+        let game = games.get(&name).cloned();
+        interfaces.push(Interface { name, game, since, doc, functions: fns, bindings: Vec::new() });
     }
 
     // handles' own members: their methods and events
@@ -1268,6 +1376,7 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
         let since = check_since(&fname, &head["since"], &version)?;
         let mut out = Namespace {
             name: ns.clone(),
+            game: games.get(ns).cloned(),
             module,
             parent: parent.clone(),
             member: ns.rsplit('.').next().unwrap_or(ns).to_owned(),
@@ -1297,6 +1406,9 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
             };
             if ns == ROOT_NS {
                 return fail(&fname, "the module longshot's namespace implements nothing");
+            }
+            if iface.game != out.game {
+                return fail(&fname, format!("implements '{iname}', which is not of the same part of the schema"));
             }
             for f in &iface.functions {
                 if !seen.insert(f.name.clone()) {
@@ -1329,6 +1441,9 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
                 Type::Record(r) if plain_record(r) => {
                     if c.contains_key("value") {
                         return fail(at, "a record constant's value is the host's (no value here)");
+                    }
+                    if out.game.is_some() {
+                        return fail(at, "a game's own namespace has no record constant");
                     }
                     None
                 }

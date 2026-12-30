@@ -1,5 +1,5 @@
 //! The repository's own tables (`game`): every owner's sites read as each supported build has them, every rule with
-//! its value of its type, every engine site placed in a build, and every mod using only the core's sites and its
+//! its value of its type, every engine site placed in a build, and every mod using only the game's sites and its
 //! own. Game-free: the tables hold names, offsets and a
 //! few masked words per site, nothing else of the game.
 
@@ -14,17 +14,25 @@ fn game() -> PathBuf {
 }
 
 fn builds() -> Vec<String> {
-    // (each build the core's sites name, by its id's first digits)
+    // (each build the game's sites name, by its id's first digits)
     Tables::new(game()).builds().unwrap()
+}
+
+/// Which owners' sites `build` takes: its game's, that game's own mods' and every game's mods'.
+fn takes(tables: &Tables, build: &str) -> impl Fn(&str) -> bool + use<> {
+    let of = tables.game_of(build).unwrap().expect("a build a game's table names").game;
+    let ours: Vec<String> =
+        tables.folders().into_iter().filter(|f| f.game.is_none() || f.game == of).map(|f| f.owner).collect();
+    move |owner| ours.iter().any(|o| o == owner)
 }
 
 #[test]
 fn every_table_reads_and_each_rule_has_its_value() {
     let tables = Tables::new(game());
-    let host = tables.host().unwrap().expect("game/sites/sites.toml");
+    let host = tables.host().unwrap().expect("games/oot/sites.toml");
     let builds = builds();
     assert!(builds.iter().any(|b| SUPPORTED.starts_with(b.as_str())), "no entries for the supported build");
-    let defs: Vec<toml::Table> = tables.owned_definitions().unwrap().into_iter().map(|(_, d)| d).collect();
+    let owned = tables.owned_definitions().unwrap();
     let mut placed = std::collections::BTreeSet::new();
     for b in &builds {
         assert!(sites::is_build_key(b), "{b}: not a build's key");
@@ -61,9 +69,12 @@ fn every_table_reads_and_each_rule_has_its_value() {
             }
         }
         // (each required definition is located in every build: load would stop otherwise; and only defined ones)
-        let mut want: Vec<&str> = defs
+        // (of its own game: another game's sites, and that game's mods', are not in it)
+        let ours = takes(&tables, b);
+        let mut want: Vec<&str> = owned
             .iter()
-            .filter_map(|d| {
+            .filter(|(o, _)| ours(o))
+            .filter_map(|(_, d)| {
                 let name = d.get("name").and_then(|v| v.as_str())?;
                 let required = d.get("require").and_then(|v| v.as_bool()).unwrap_or(true);
                 (required || sites.iter().any(|s| s.name == name)).then_some(name)
@@ -86,14 +97,22 @@ fn the_worker_outcome_sites_are_listed() {
     // (the host's outcome sites, read from the rows' keys, are exactly the sites that change the game's outcome on a
     // worker thread as each build has them, so the host refuses each a run-time handler)
     let tables = Tables::new(game());
-    let host = tables.host().unwrap().expect("game/sites/sites.toml");
+    let host = tables.host().unwrap().expect("games/oot/sites.toml");
+    let mut listed = 0;
     for b in builds() {
         let sites = load(&tables, &b, Some(&host)).unwrap().unwrap().sites;
         let want: std::collections::BTreeMap<String, String> =
             sites.iter().filter(|s| s.decides_on_worker()).map(|s| (s.ident(), s.name.clone())).collect();
-        assert!(!want.is_empty(), "no worker-thread outcome site in {b}: this check reads the table wrong");
-        assert_eq!(host.outcome, want, "the rows' outcome sites are not {b}'s");
+        let ours = takes(&tables, &b);
+        listed += want.len();
+        // (of its own game's rows: another game's sites are not in this build)
+        let owner: std::collections::BTreeMap<String, String> =
+            tables.host_sites().unwrap().into_iter().map(|s| (s.ident, s.owner)).collect();
+        let rows: std::collections::BTreeMap<String, String> =
+            host.outcome.iter().filter(|(i, _)| ours(&owner[*i])).map(|(i, n)| (i.clone(), n.clone())).collect();
+        assert_eq!(rows, want, "the rows' outcome sites are not {b}'s");
     }
+    assert!(listed > 0, "no worker-thread outcome site in any build: this check reads the table wrong");
     // (each an engine feature's: a callback set at run time is refused there)
     let plain: Vec<&String> = host.outcome.values().filter(|n| !host.engine.contains(*n)).collect();
     assert!(plain.is_empty(), "outcome sites no engine callback owns: {plain:?}");
@@ -112,8 +131,11 @@ fn each_site_s_symbols_are_its_own_and_the_values_are_read() {
         assert_eq!(ident(&s.name), s.ident, "{}: its identifier is not {}", s.name, s.ident);
     }
     // (a built-in mod's own sites have theirs too, made from its rows)
-    assert!(sites.iter().any(|s| s.owner != sites::CORE), "no built-in mod's site: this check reads the tables wrong");
-    // (the core's values and tables are read: some of each)
+    assert!(
+        sites.iter().any(|s| !sites::is_games(&s.owner)),
+        "no built-in mod's site: this check reads the tables wrong"
+    );
+    // (the games' values and tables are read: some of each)
     let values = tables.values().unwrap();
     assert!(
         values.iter().any(|(_, v)| v.ctype == sites::TABLE_TYPE)
@@ -256,7 +278,10 @@ const OWNERS: &str = include_str!("site_owners.txt");
 fn every_site_has_one_owner_and_the_sites_are_the_ones_before_the_split() {
     let tables = Tables::new(game());
     // (a site defined twice, by one owner or two, is refused here)
-    let owned = tables.owned_definitions().unwrap();
+    // (another game's sites, and its own mods', are its folder's to list)
+    let mut owned = tables.owned_definitions().unwrap();
+    let ours = takes(&tables, SUPPORTED);
+    owned.retain(|(o, _)| ours(o));
     let got: Vec<(String, String)> = owned
         .iter()
         .map(|(o, d)| (d.get("name").and_then(|v| v.as_str()).unwrap_or_default().to_owned(), o.clone()))
@@ -334,7 +359,7 @@ fn the_output_sites_are_where_the_builders_patches_were() {
         ("sound.stopQueueAdd", Form::Wrap, 0x8333_16a0, 0, None),
     ];
     let tables = Tables::new(game());
-    let host = tables.host().unwrap().expect("game/sites/sites.toml");
+    let host = tables.host().unwrap().expect("games/oot/sites.toml");
     let loaded = load(&tables, SUPPORTED, Some(&host)).unwrap().expect("the supported build");
     for &(name, form, function, offset, word) in want {
         let s = loaded.sites.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("{name}: no such site"));

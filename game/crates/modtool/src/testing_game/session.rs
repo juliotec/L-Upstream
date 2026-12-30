@@ -171,11 +171,11 @@ pub struct SystemMod {
     pub settings_waiting: Vec<(String, String)>,
 }
 
-/// A system mod's folder: beside the game (`system_mods/<name>`), else this checkout's `game/mods/<name>`.
-fn system_dir(name: &str) -> Option<PathBuf> {
+/// A system mod's folder: beside the game (`system_mods/<name>`), else this checkout's (every game's or one game's own).
+pub(super) fn system_dir(name: &str) -> Option<PathBuf> {
     let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("system_mods").join(name)));
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods").join(name);
-    [beside, Some(checkout)].into_iter().flatten().find(|d| api::manifest::file::has(d))
+    let checkout = mod_manifest::system_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."), name);
+    [beside, checkout].into_iter().flatten().find(|d| api::manifest::file::has(d))
 }
 
 /// The system mods `manifest` depends on, or reads a setting of (`"reads"`), that this build has.
@@ -275,7 +275,21 @@ impl Session {
         // (longshot_options.ini, as a test sets and reads its lines: game.setOptionsLine, game.optionsLine)
         let options = Arc::new(api::settings::options::MemOptions::default());
         super::hooks::OPTIONS.with(|o| *o.borrow_mut() = Arc::clone(&options));
-        let config = |disk: &Arc<TestDisk>, options: Arc<dyn api::settings::OptionsFile>| ServicesConfig {
+        let map = Arc::new(super::map::FakeMap::default());
+        game_code::testing("start", &serde_json::Value::Null);
+        let own = game_code::parts();
+        let game = game_api::GameParts {
+            // (its map screens, and what the game's own code fakes, are there whatever sites the build it poses as has)
+            has: |name| {
+                game_api::map::is_feature(name)
+                    || game_code::testing("has", &name.into()).is_some()
+                    || (game_code::parts().has)(name)
+            },
+            map: Arc::clone(&map) as Arc<dyn game_api::MapGame>,
+            save: Arc::new(super::menu::FakeSave(Arc::clone(&own.save))),
+            ..own
+        };
+        let config = move |disk: &Arc<TestDisk>, options: Arc<dyn api::settings::OptionsFile>| ServicesConfig {
             disk: Arc::clone(disk) as Arc<dyn api::disk::Disk>,
             storage_root: TestDisk::user().join("modstore"),
             save_storage_root: None,
@@ -285,6 +299,8 @@ impl Session {
             save_user: Box::new(|| None),
             options,
             setting_switch: Box::new(|_, _| None),
+            game: game.clone(),
+            own: game_code::services,
         };
         let mut services = Services::new(config(&disk, Arc::clone(&options) as Arc<dyn api::settings::OptionsFile>));
         // (the game's pid, as longshot/ipc gives it: the fake game's, until a test sets game.ipc.pid)
@@ -301,7 +317,6 @@ impl Session {
         let reader = Arc::new(super::reader::FakeReader::default());
         // (the pouch's add takes none of a name the test's PouchActorInfo has no row of, as the game's)
         World::set_pouch_rows(Some(Arc::clone(&reader) as Arc<dyn api::services::host::ContentReader>));
-        let map = Arc::new(super::map::FakeMap::default());
         services.set_hosts(api::services::host::Hosts {
             ui: Some(Arc::clone(&ui) as Arc<dyn api::services::ui::UiSink>),
             world: Some(Arc::clone(&drawn) as Arc<dyn api::services::host::WorldSink>),
@@ -323,8 +338,6 @@ impl Session {
             game_textures: Some(Arc::new(super::gfx::FakeGameTextures) as Arc<dyn api::services::host::GameTextures>),
             // (a mod's screen effects compiled from its .glsl, as the game compiles them)
             shaders: Some(Arc::new(effect_compiler::Plain) as Arc<dyn api::services::host::ShaderCompiler>),
-            // (the map screens a test opens, game.map)
-            map: Some(Arc::clone(&map) as Arc<dyn api::services::map::MapGame>),
             // (the Mods tab draws the permission prompts: a test is the player who answers them, `game.answer`)
             drawn: api::services::host::Drawn {
                 prompts: true,
@@ -333,7 +346,6 @@ impl Session {
                 models: true,
                 programs: true,
                 coat: true,
-                map: true,
             },
             ..Default::default()
         });
@@ -509,7 +521,7 @@ impl Session {
                     // (its stores on the disk, as a game that closed has them: the writer done)
                     self.services.storage.borrow().wait_written(5_000_000_000);
                 }
-                self.services.grapple_world_reset();
+                self.services.world_reset();
                 let mut g = self.game.borrow_mut();
                 g.started = None;
                 g.stopped = None;
@@ -761,10 +773,9 @@ impl Session {
         if let Some(key) = manifest.system.as_ref().and_then(|b| b.title_skip.as_deref()) {
             let s = &self.services;
             let on = s.settings.borrow().native_get(&self.main, &s.storage.borrow(), id.as_str(), key).ok();
-            api::title_skip::reset();
-            api::title_skip::arm(
-                on.is_some_and(|v| api::settings::service::to_json(&v) == serde_json::Value::Bool(true)),
-            );
+            if on.is_some_and(|v| api::settings::service::to_json(&v) == serde_json::Value::Bool(true)) {
+                game_code::skip_title(game_api::save::SkipTo::Save);
+            }
         }
         if entry.is_empty() {
             return Ok(());

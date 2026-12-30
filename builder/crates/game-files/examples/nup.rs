@@ -80,7 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // (compare the index to game-core's STAND_INS for a loose romfs, including pairs split over lines)
             let table = std::fs::read_to_string(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../game/crates/game-core/src/layout/fixes.rs"
+                "/../../../games/oot/crates/game-core/src/layout/fixes.rs"
             ))?;
             for st in &made.stand_ins {
                 let damaged = format!("\"{}\",", st.damaged);

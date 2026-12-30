@@ -19,6 +19,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use game_api::save::Intent;
 use game_sites::MainThread;
 use host_sys::bindings as hb;
 use host_sys::bindings::slot as bind;
@@ -1840,6 +1841,21 @@ impl Services {
         j
     }
 
+    /// The power menu's saves: whether the game takes what `key` asks; `None`: not one of them.
+    fn press_save(&self, key: &str) -> Option<bool> {
+        let save = &self.game.save;
+        let taken = match key {
+            "save" => save.ask(Intent::Save),
+            "save_power" => save.ask(Intent::SaveThenExit),
+            _ => {
+                save.cancel_exit(key.strip_prefix("cancel_save_power/")?.parse().ok()?);
+                true
+            }
+        };
+        host_sys::log::info(&format!("menu: the button {key} pressed"));
+        Some(taken)
+    }
+
     /// The renderer's status as `status` gives it, before its words are looked up: `restart` the keys.
     fn status_raw(&self) -> J {
         let st = host_sys::settings_link::status();
@@ -1855,8 +1871,8 @@ impl Services {
         //  menu opens for it once, menu_input.rs PromptOpens)
         j["prompt"] = json!(self.perms.borrow().menu().waiting() != 0);
         // (the power menu's Save: which request, how it went, and why when it failed)
-        let (run, state, why) = game_core::save_now::status();
-        j["save"] = json!({ "run": run, "state": state, "why": why });
+        let save = self.game.save.status();
+        j["save"] = json!({ "run": save.run, "state": save.state, "why": save.why });
         j
     }
 
@@ -1969,6 +1985,7 @@ impl SettingsHostApi for Services {
             "channel": why.is_none(), "why": why, "ops": ops, "generation": generation_of(&self.menu_rows()),
             "menuOpen": host_sys::settings_link::menu_open(),
             "upscaler": link::status().and_then(|s| upscaler_id(s.upscaler)),
+            "absent": games::running().absent().collect::<Vec<_>>(),
         }))
     }
 
@@ -2228,6 +2245,8 @@ impl SettingsHostApi for Services {
                 super::devices::tap_tag_at(n);
             }
             promise.resolve(Value::Bool(true));
+        } else if let Some(taken) = self.press_save(key) {
+            promise.resolve(Value::Bool(taken));
         } else if link::action(link::Action::Press(key)) == 1 {
             // (the renderer's buttons: its RENDERER_ACTION table)
             promise.resolve(Value::Bool(true));
@@ -3575,7 +3594,8 @@ mod tests {
         let main = game_sites::MainThread::for_tests();
         let services = Services::for_tests(Arc::new(crate::disk::MemDisk::new()));
         for m in ["graphics", "fog"] {
-            let path = format!("{}/../../mods/{m}/mod.toml", env!("CARGO_MANIFEST_DIR"));
+            let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."));
+            let path = mod_manifest::system_folder(root, m).expect(m).join("mod.toml");
             let man = parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("parse");
             let decls: Vec<SettingDecl> = man.settings.iter().map(decl_of).collect();
             services.settings.borrow_mut().declare_native(&format!("system/{m}"), Version::new(1, 0, 0), &decls);
@@ -3627,7 +3647,7 @@ mod tests {
         host_sys::fake::reset();
         let main = game_sites::MainThread::for_tests();
         let services = Services::for_tests(Arc::new(crate::disk::MemDisk::new()));
-        let path = format!("{}/../../mods/fog/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let path = format!("{}/../../../games/oot/mods/fog/mod.toml", env!("CARGO_MANIFEST_DIR"));
         let man = parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("parse");
         let decls: Vec<SettingDecl> = man.settings.iter().map(decl_of).collect();
         services.settings.borrow_mut().declare_native("system/fog", Version::new(1, 0, 0), &decls);

@@ -116,6 +116,8 @@ pub struct LoaderConfig {
     pub nightly: Option<u32>,
     /// This Longshot's API version.
     pub api: (u32, u32),
+    /// The game that runs, `None`: the mods' `game.ids` not checked.
+    pub game: Option<&'static games::Game>,
     /// The game's build id, lower case.
     pub game_build: Option<String>,
     /// The API features this game has.
@@ -3167,6 +3169,7 @@ impl Loader {
             longshot: self.cfg.longshot.unwrap_or(resolve::UNRELEASED),
             nightly: self.cfg.nightly,
             api: self.cfg.api,
+            game: self.cfg.game,
             game_build: self.cfg.game_build.as_deref(),
             features: if self.offline { None } else { Some(&features) },
         };

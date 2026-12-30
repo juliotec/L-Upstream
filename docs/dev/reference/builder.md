@@ -32,7 +32,8 @@ and writes the game folder and its assets.
 | `crates/wire` | What the builder and the game both write on the game's connections to its builder (the frames, the pads' requests, the file requests): one codec for both ends, plain std, which the game links too |
 | `crates/build-core` | What every stage shares: the events (`report.rs`), the worker count (`jobs.rs`), the memory gate (`memory.rs`), the programs a build starts, the game's start (its command line, sandbox, channel and controllers) |
 | `crates/build-compile` | The compile: every unit and its flags, keys by content, the object store, the scheduler under the memory gate, the links ([below](#the-compile)) |
-| `crates/build-assets` | The finish's assets, from the romfs (the index or a folder): the texts reworded for a PC, the button prompts (the icon font, the textures in ASTC and BC4, the ring and hint places), the shader list, the shipped pipeline lists, the window's icon and the exe's name, the pipeline list's zip for `share`; each output cached by exactly its inputs |
+| `crates/build-assets` | The finish's assets, from the romfs (the index or a folder): the texts reworded for a PC, what the button prompts take (the icon font, the controllers' faces, textures in ASTC and BC4), the shader list, the shipped pipeline lists, the window's icon and the exe's name, the pipeline list's zip for `share`; each output cached by exactly its inputs |
+| `crates/game-prompts` | The games' own button prompts, a module for each package with a `prompts/`: which of the game's files show buttons, and how another controller's are put in them |
 | `crates/build-driver` | The driver: the stages in order with their caches, the work folder and the stores, the game folder's files ([below](#a-build)) |
 | `crates/release` | Longshot's releases as a builder installs them (`fetch`: [fetch](build.md#fetch-a-version)): the forge's list through Cloudflare's edge, the signed `SHA256SUMS` (ECDSA P-256, `scripts/release_keys.json`), the manifest, a delta or a chain of up to 5 applied by ruzstd; the Longshot Launcher's, ported |
 | `crates/longshot-builder` | The command the launcher runs; a release's carries the pack, appended to the program after the link (`longshot-packager release attach`), and in the pack's tree the prebuilt runtime for its platform (`prebuilt_runtime/<platform>/`: [what a release carries](#what-a-release-carries)). `longshot-builder dev`, the developers' commands: the profile-less build and the stages (`build`, `image`, `index`, `compile`, `prepare`, `share`, `sources`, `stamps`, `storage`), the lifter's own (`lift`, `discover`, `sites`, `profile`, `site-hooks`, `words`, `decode`; `facts` and `disasm` for the [reverse-engineering](reverse-engineering.md) index) and `tools` (`tools.lock`) |
@@ -566,7 +567,7 @@ and only when its bytes change.
 | `table.c` | `a64_fn_count`, `a64_fn_addr[]`, `a64_fn_ptr[]`: every function and hooked address, ascending (what `a64_lookup` searches); each hooked address's `f_<address>`, which calls its host function with the context itself; with a function cut in two ([`summaries`](#options)), `a64_ijump_cut` and the registers each function gives its caller there (`cut_addr[]`, `cut_gives[]`) | one object |
 | `imports.c` | A stub for each hooked symbol `host/` does not define (it logs its first call and returns 0), and each NVN function routed to `nvn2_dispatch` | one object |
 | `image.c` | The boot constants `host/hos_main.c` reads (`a64_image`, an `A64Image`: the image's span, each module's segments as `svcQueryMemory` reports them, the modules' DT_INIT, the entry points, the main thread's stack, priority and core from `main.npdm`, and the thread hooks) | one object |
-| `locations.c` | `a64_locations_resolved` (the runtime's `hos_locations_resolved` asks it through the module's table): the build's named locations (`game/sites/sites.toml`'s `[[location]]` tables, each one's entry for the build), names in name order with their addresses; none (NULL) for a build whose tables name none ([named locations](hooks.md#named-locations)) | one object |
+| `locations.c` | `a64_locations_resolved` (the runtime's `hos_locations_resolved` asks it through the module's table): the build's named locations (`games/oot/sites.toml`'s `[[location]]` tables, each one's entry for the build), names in name order with their addresses; none (NULL) for a build whose tables name none ([named locations](hooks.md#named-locations)) | one object |
 | `rt/a64.h`, `rt/a64_config.h` | The guest model: the context, guest memory, the page marks, the runtime's calls. The config is the lift ABI's fixed choices (the window's base, the marks' table, the GPU page bitmap, polls, how far into its context a lifted function's pointer is; `builder/rt/a64_config.h`, a lift asked for others refused), which the host is compiled with: `-I gen/rt`, and none of them defined on the command line | included by `host/` and `gpu/` |
 | `rt/a64_rt.c`, `rt/a64_fp.c` | The runtime ([below](#the-runtime)) | an object each, at `-O2` |
 | `rt/a64_module.c` | The game module's one export, `ls_game_module(A64_MODULE_ABI)`: the table the runtime reads once at its start (`host/game_module.c`): the lookup, an indirect call, the page marks and the GPU page bitmap, the replace sites' callee, `a64_image`, the named locations and the lift ABI it was built with. The runtime names nothing else of the lifted game ([the runtime](#the-runtime)) | one object |
@@ -600,7 +601,7 @@ recompiler, sirit, ReShade's FX compiler and zbic's zstd. `cargo run -p build-co
   (`--third-party-objects`) is always x86-64-v3; `from-source` on a CPU without v3 makes none. The game's Rust the
   carried tree holds (a release's `game-rust`, `from-source`'s) is compiled at Rust's own baseline, with no
   `-Ctarget-cpu`, but for the cloth's C++ kernels it holds: they take their level from `LONGSHOT_CLOTH_CPU`
-  (game/crates/cloth/target_cpu.rs), x86-64-v3 for a release, and for a build from source `RX_MARCH`'s level, else this
+  (games/oot/crates/cloth/target_cpu.rs), x86-64-v3 for a release, and for a build from source `RX_MARCH`'s level, else this
   PC's (x86-64-v3, x86-64-v2 or x86-64: `from_source::cloth_cpu`, `toolchain::this_cpu_level`), never `native`. The
   level is in the version folder's `source.json` (`cloth_cpu`), so a build of the same commit at another level is
   built again (a commit from before this, whose own builder writes no `cloth_cpu`, is built again each time); the build log says it (`the game's Rust: ... the cloth's kernels at ...`), and the game's log too
@@ -652,7 +653,8 @@ the pack's one writer and reader; `longshot-packager release sources` makes it):
   the game's own code alone. The release makes it with `longshot-packager compile --runtime <dir> --upscaler fsr4
   --game-rust <library>` and adds each file (`release sources --add`); `release dry-run` checks that it is whole and fits
   the builder.
-- **The tree**: `host/`, `gpu/`, the `third_party/` and `assets/` the build reads, the release's name (`VERSION`), the
+- **The tree**: `host/`, `gpu/`, `game/`, each game's package in `games/` (its hook sites, guest profile and pipeline
+  states; not its `saves/`, `routes/` and `tools/`), the `third_party/` and `assets/` the build reads, the release's name (`VERSION`), the
   third-party objects (`third_party_objects/`, which the next release's build takes from it) and the Rust crates'
   licence notices (`assets/licenses/rust-crates.txt`, untracked: `scripts/longshot_builder.py game-rust` makes them with
   `scripts/rust_notices.py` before the pack, and the release fails when they can't be made; a build copies them into the
@@ -891,7 +893,7 @@ another clang made them stale, and they said only hot or not of a function.
   instruction's address. A function whose words changed (a game update, an ExeFS patch) no longer matches and its
   counts are left out, never put on other code. Runs add up (`longshot-builder dev profile --into`). The file holds addresses,
   hashes and counts only, nothing of the game's code, so it can be committed.
-- **Where it is**: `assets/profiles/guest.profile.xz`, xz-compressed, read as it is (`profile::Profile::load` takes
+- **Where it is**: `games/oot/guest.profile.xz`, xz-compressed, read as it is (`profile::Profile::load` takes
   either) and keyed by its bytes. The driver uses it when it is there; without it every function is built at the
   lifted units' level.
 - **Used**: branch weights and entry counts in the IR, so any clang reads them; the functions that never ran marked

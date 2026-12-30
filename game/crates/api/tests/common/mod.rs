@@ -12,24 +12,26 @@ pub fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
-/// (mod folder, manifest) of every mod with a manifest (game/mods/*/mod.toml), sorted by folder.
+/// (mod folder, manifest) of every mod with a manifest (every game's and each game's own), sorted by folder.
 pub fn manifests() -> Vec<(String, Value)> {
-    let mut out: Vec<(String, Value)> = std::fs::read_dir(root().join("game/mods"))
-        .expect("game/mods")
-        .flatten()
-        .filter(|e| mod_manifest::has(&e.path()))
-        .map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            (name.clone(), manifest(&name))
+    mod_manifest::system_folders(&root())
+        .into_iter()
+        .map(|(name, _)| {
+            let m = manifest(&name);
+            (name, m)
         })
-        .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    out
+        .collect()
 }
 
-/// game/mods/<folder>'s manifest.
+/// A system mod's folder, by its name.
+pub fn folder_of(name: &str) -> PathBuf {
+    let all = mod_manifest::system_folders(&root());
+    root().join(&all.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("no system mod {name}")).1)
+}
+
+/// The system mod `folder`'s manifest.
 pub fn manifest(folder: &str) -> Value {
-    let text = std::fs::read(root().join("game/mods").join(folder).join(mod_manifest::NAME)).expect("mod.toml");
+    let text = std::fs::read(folder_of(folder).join(mod_manifest::NAME)).expect("mod.toml");
     mod_manifest::to_value(&text).unwrap_or_else(|e| panic!("{folder}: {e}"))
 }
 

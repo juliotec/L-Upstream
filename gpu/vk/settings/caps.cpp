@@ -20,6 +20,7 @@ void put_name(char* out, size_t cap, const std::string& name) { caps_name(out, c
 game_upscale_policy::Path game_upscale_path() {
     if (!dev.coopmat_ready.load(std::memory_order_acquire)) return game_upscale_policy::Path::Native;
     const uint64_t key = game_upscale_policy::gameplay_key_for_resolution(effective_resolution_id());
+    if (!key) return game_upscale_policy::Path::Native;   // (the game's package names no upscaler: nothing to say of it)
     static const bool no_f16 = env_on("RX_VK_NO_F16");
     static const char* const env_network_keep = getenv("RX_VK_NETWORK_KEEP");
     static const char* const env_taau_keys = getenv("RX_VK_TAAU_KEYS");

@@ -8,7 +8,7 @@ library only.
 
     launch GAME_DIR [--data DIR] [--headless]   start the game with the bridge on; prints the socket's path
            [--save FOLDER [--slot NN]]          a copy of a save folder (one slot of it) as the run's saves
-           [--repo-save NAME [--repo DIR]]      its slot_00 from the repository (assets/saves/NAME) instead
+           [--repo-save NAME [--repo DIR]]      its slot_00 from the repository (the game's saves/NAME) instead
     runs [ROOT] / --run DIR show / finish       list runs, show one, mark an orphaned dead run finished
     --run DIR stop [--timeout 10] [--terminate] quit, wait for its owner to reap it; force only when requested
     --run DIR log [--lines 100|--since CURSOR] [--expect TEXT [--regex]]  the run's log, bounded (a mod's log is the
@@ -45,9 +45,9 @@ def plain_text(text):
 
 def repo_saves_list(repo=None):
     """[{name, title (its README's first line), path}] of the repo saves"""
-    out = []
-    for n in repo_save_names(repo):
-        path = os.path.join(repo_saves_dir(repo), n)
+    out, root = [], repo_saves_dir(repo)
+    for n in repo_save_names(root):
+        path = os.path.join(root, n)
         title = ""
         try:
             with open(os.path.join(path, "README.md"), encoding="utf-8", errors="replace") as f:
@@ -187,8 +187,8 @@ def run(a, command, rest):
         return forward(a, command, rest)
     p = argparse.ArgumentParser(prog="longshot_ctl.py" + (" saves" if command == "saves" else ""))
     if command == "saves":
-        p.add_argument("--repo", nargs="?", const="", metavar="DIR", help="the saves in the repository (assets/saves, "
-                       "no game needed): each with its README's first line; DIR another checkout")
+        p.add_argument("--repo", nargs="?", const="", metavar="DIR", help="the default game's saves in the repository ("
+                       "games/<id>/saves, no game needed): each with its README's first line; DIR another checkout")
     else:
         sub = p.add_subparsers(dest="command", required=True)
         q = sub.add_parser("launch", help="start a game folder with the bridge on")
@@ -204,9 +204,9 @@ def run(a, command, rest):
         which = q.add_mutually_exclusive_group()
         which.add_argument("--save", help="a save folder (<profile>/saves/save/<user id>, or <data>/longshot/save/<user id>) "
                                       "copied into the run's profile first; the source is only read")
-        which.add_argument("--repo-save", metavar="NAME", help="a save in the repository (assets/saves/NAME): its slot_00 "
+        which.add_argument("--repo-save", metavar="NAME", help="a save in the repository (games/<id>/saves/NAME, the game's own): its slot_00 "
                            "alone copied in first, as --save (the game makes account.sav and option.sav)")
-        q.add_argument("--repo", metavar="DIR", help="with --repo-save: the checkout whose assets/saves it is in (default this "
+        q.add_argument("--repo", metavar="DIR", help="with --repo-save: the checkout whose games/ it is in (default this "
                        "script's)")
         q.add_argument("--slot", help="with --save: that slot alone (03 or slot_03), so Continue loads it")
         q.add_argument("--run", default=argparse.SUPPRESS, help="a new or empty run folder")

@@ -1,5 +1,5 @@
 /* (test oracle) host/prompts_base.h as it was in C, before the prompts' base and patch moved to the game side's Rust
-   (game/mods/prompts/src/base.rs, #2434). Frozen: the mod's tests and build-assets' check the Rust and the builder's
+   (games/oot/mods/prompts/src/base.rs, #2434). Frozen: the mod's tests and build-assets' check the Rust and the builder's
    .base files against it. */
 /* (longshot) host/prompts.c's two game files without a copy of them in the game folder: the textures
    (UI/Layout2Archive/Common.*.bntx.zs) and the layouts (Common.*.blarc.zs) are read from the game's RomFS (romfs.h) as

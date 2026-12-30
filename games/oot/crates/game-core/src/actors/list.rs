@@ -1,0 +1,711 @@
+//! The list of live actors the poll makes of the site's record, and the events of each poll.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{
+    ACTORS_MAX, Actor, ActorChange, Behaviour, Features, GONE_FRAMES, Handle, Lift, NAME_MAX, SeenSets, finite_within,
+    floats, has_actor_vtable, is_rotation, layout, life_type_name, liftable_of, lifter_of, mem, ptr, target_of,
+    verb_name, verb_of,
+};
+
+/// A poll's events, kept until its list is whole.
+#[derive(Default)]
+struct PollEvents {
+    /// The removed, in the order seen.
+    removed: Vec<Actor>,
+    /// The spawned.
+    spawned: Vec<Actor>,
+    /// Those that died.
+    died: Vec<Actor>,
+    /// The liftables lifted.
+    lifted: Vec<Actor>,
+    /// The liftables thrown.
+    thrown: Vec<Actor>,
+    /// The liftables dropped.
+    dropped: Vec<Actor>,
+}
+
+/// A poll keeps at most this many removed, spawned or died events (an actor can be removed and spawned in one poll).
+const EVENTS_MAX: usize = 2 * ACTORS_MAX;
+/// ... and this many of each liftable change (one an actor a poll at most).
+const LIFT_EVENTS_MAX: usize = ACTORS_MAX;
+
+fn note(list: &mut Vec<Actor>, cap: usize, a: &Actor) {
+    if list.len() < cap {
+        list.push(a.clone());
+    }
+}
+
+impl PollEvents {
+    /// Every event, in their order: removed first, then spawned, then died, then lifted, thrown and dropped.
+    fn changes(self) -> Vec<(ActorChange, Actor)> {
+        use ActorChange as C;
+        [
+            (C::Removed, self.removed),
+            (C::Spawned, self.spawned),
+            (C::Died, self.died),
+            (C::Lifted, self.lifted),
+            (C::Thrown, self.thrown),
+            (C::Dropped, self.dropped),
+        ]
+        .into_iter()
+        .flat_map(|(change, actors)| actors.into_iter().map(move |a| (change, a)))
+        .collect()
+    }
+}
+
+/// One slot of the list.
+#[derive(Debug, Clone)]
+struct Entry {
+    actor: Actor,
+    /// The pointer the actor's `file` was read from, so it is read again only when it changes.
+    file_at: u64,
+    /// The poll (game frame) it was first seen at.
+    first_frame: i64,
+    /// Polls that saw actors but not this one.
+    missed: u32,
+    /// Died was told (once an actor: its life must come back above 0 first, and then it is another actor).
+    dead: bool,
+    /// Its components and its life component when last read: another actor at the same address has others (the old
+    /// one deleted and its memory reused).
+    components: u64,
+    life: u64,
+}
+
+/// An actor of a frame whose poll was put off.
+#[derive(Debug)]
+struct Kept {
+    address: u64,
+    /// As [`Entry::missed`].
+    missed: u32,
+    first_frame: i64,
+}
+
+/// The list of live actors, as the last poll made it.
+#[derive(Debug, Default)]
+pub struct ActorList {
+    /// The slots (slot `i` is id `i + 1`), grown as needed up to [`ACTORS_MAX`].
+    slots: Vec<Option<Entry>>,
+    /// Each slot's last generation: never given twice, kept when the list is emptied.
+    generations: Vec<u32>,
+    /// The used slots, in the order their actors were first seen.
+    order: Vec<usize>,
+    /// The listed actors by address.
+    by_address: BTreeMap<u64, usize>,
+    told_full: bool,
+    told_lost: bool,
+    /// The poll's scratch: the addresses the site recorded.
+    seen: Vec<u64>,
+    /// The actors of the frames whose poll was put off ([`ActorList::keep`]), and what the last of those frames recorded.
+    kept: Vec<Kept>,
+    kept_seen: Vec<u64>,
+}
+
+impl ActorList {
+    /// An empty list.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            generations: Vec::new(),
+            order: Vec::new(),
+            by_address: BTreeMap::new(),
+            told_full: false,
+            told_lost: false,
+            seen: Vec::new(),
+            kept: Vec::new(),
+            kept_seen: Vec::new(),
+        }
+    }
+
+    /// Every actor out of the list (no events); the generations are kept, so no handle is given twice.
+    pub fn clear(&mut self) {
+        for slot in self.order.drain(..) {
+            self.slots[slot] = None;
+        }
+        self.by_address.clear();
+        self.kept.clear();
+        self.kept_seen.clear();
+    }
+
+    /// How many actors it holds.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.order.len()
+    }
+
+    /// The `i`-th actor, in the order they were first seen.
+    #[must_use]
+    pub fn at(&self, i: usize) -> Option<&Actor> {
+        let slot = *self.order.get(i)?;
+        self.slots[slot].as_ref().map(|e| &e.actor)
+    }
+
+    /// Every actor, in the order they were first seen.
+    pub fn iter(&self) -> impl Iterator<Item = &Actor> {
+        self.order.iter().filter_map(|&s| self.slots[s].as_ref().map(|e| &e.actor))
+    }
+
+    /// The actor of that handle while it is in the list.
+    #[must_use]
+    pub fn find(&self, handle: Handle) -> Option<&Actor> {
+        let i = usize::try_from(handle.id).ok()?.checked_sub(1)?;
+        if i >= ACTORS_MAX {
+            return None;
+        }
+        let e = self.slots.get(i)?.as_ref()?;
+        (e.actor.handle.generation == handle.generation).then_some(&e.actor)
+    }
+
+    /// The listed actor whose life component that is, as the last poll read it. (A hit or two a frame: a walk of the
+    /// list, no index.)
+    #[must_use]
+    pub fn by_life(&self, life_component: u64) -> Option<&Actor> {
+        if life_component == 0 {
+            return None;
+        }
+        self.order.iter().filter_map(|&s| self.slots[s].as_ref()).find(|e| e.life == life_component).map(|e| &e.actor)
+    }
+
+    /// The listed actor at this address with this serial: a serial of 0 (asked, or as read) matches any.
+    #[must_use]
+    pub fn by_address(&self, address: u64, serial: u32) -> Option<&Actor> {
+        if address == 0 {
+            return None;
+        }
+        let e = self.slots[*self.by_address.get(&address)?].as_ref()?;
+        (serial == 0 || e.actor.serial == 0 || e.actor.serial == serial).then_some(&e.actor)
+    }
+
+    /// The first free slot, grown into when every slot so far is used; `None` past [`ACTORS_MAX`].
+    fn free_slot(&mut self) -> Option<usize> {
+        if let Some(i) = self.slots.iter().position(Option::is_none) {
+            return Some(i);
+        }
+        if self.slots.len() >= ACTORS_MAX {
+            return None;
+        }
+        self.slots.push(None);
+        if self.generations.len() < self.slots.len() {
+            self.generations.push(0);
+        }
+        Some(self.slots.len() - 1)
+    }
+
+    /// A new actor in the slot: its generation (never given twice), its values, dead when seen dead (it did not die
+    /// now), told as spawned.
+    fn begin(&mut self, slot: usize, frame: i64, components: u64, life: u64, events: &mut PollEvents) {
+        let generation = self.generations[slot].wrapping_add(1).max(1);
+        self.generations[slot] = generation;
+        let e = self.slots[slot].as_mut().expect("begin is given a used slot");
+        e.actor.handle.generation = generation;
+        e.first_frame = frame;
+        e.components = components;
+        e.life = life;
+        e.missed = 0;
+        e.dead = e.actor.life == Some(0);
+        note(&mut events.spawned, EVENTS_MAX, &e.actor);
+    }
+
+    /// What the site recorded since the last poll, made into the list (the acquire phase).
+    pub fn poll(&mut self, seen: &SeenSets, features: Features, frame: i64) -> Vec<(ActorChange, Actor)> {
+        let mut events = PollEvents::default();
+        let whole = self.take_seen(seen);
+        let addresses = core::mem::take(&mut self.seen);
+        // (a frame where no actor was updated (paused, loading, a menu) changes nothing: no actor is removed for it)
+        if !addresses.is_empty() {
+            self.poll_seen(&addresses, whole, features, frame, &mut events);
+        }
+        self.seen = addresses;
+        events.changes()
+    }
+
+    /// The frame's actors into `seen`; whether the record had room for every one.
+    fn take_seen(&mut self, seen: &SeenSets) -> bool {
+        self.seen.clear();
+        // (an actor the set had no room for is not in it: this frame's misses are not counted, so none is removed)
+        let whole = seen.take(&mut self.seen);
+        if !whole && !self.told_lost {
+            self.told_lost = true;
+            host_sys::log::info(
+                "actors: more actors updated in a frame than the record holds: such a frame removes none",
+            );
+        }
+        whole
+    }
+
+    /// In place of a frame's poll while nothing asks for the list (it is empty): which actors there are, in the order they
+    /// were first seen, and the frames each was missed, as the poll counts them, none of their values read. The list is made
+    /// of them by [`ActorList::poll_kept`].
+    pub fn keep(&mut self, seen: &SeenSets, frame: i64) {
+        let whole = self.take_seen(seen);
+        // (the same actors as the frame before, each of them seen: nearly every frame)
+        if self.seen.is_empty() || (self.seen == self.kept_seen && self.kept.iter().all(|k| k.missed == 0)) {
+            return;
+        }
+        core::mem::swap(&mut self.kept_seen, &mut self.seen);
+        let now: BTreeSet<u64> = self.kept_seen.iter().copied().collect();
+        self.kept.retain_mut(|k| {
+            k.missed = if now.contains(&k.address) { 0 } else { k.missed + u32::from(whole) };
+            k.missed < GONE_FRAMES && has_actor_vtable(k.address)
+        });
+        let known: BTreeSet<u64> = self.kept.iter().map(|k| k.address).collect();
+        for &address in &self.kept_seen {
+            if !known.contains(&address) && has_actor_vtable(address) {
+                self.kept.push(Kept { address, missed: 0, first_frame: frame });
+            }
+        }
+    }
+
+    /// The actors kept, made into the list with their values now (no events: nothing listened).
+    pub fn poll_kept(&mut self, features: Features) {
+        self.kept_seen.clear();
+        let mut events = PollEvents::default();
+        for k in core::mem::take(&mut self.kept) {
+            if !self.spawn(k.address, features, k.first_frame, &mut events) {
+                break;
+            }
+            if let Some(e) = self.by_address.get(&k.address).and_then(|&slot| self.slots[slot].as_mut()) {
+                e.missed = k.missed;
+            }
+        }
+    }
+
+    /// A new actor at that address into the list, unless it is in it or is no `GameActor`: `false` when the list is full.
+    fn spawn(&mut self, a: u64, features: Features, frame: i64, events: &mut PollEvents) -> bool {
+        if self.by_address.contains_key(&a) || !has_actor_vtable(a) {
+            return true;
+        }
+        let Some(slot) = self.free_slot() else {
+            if !self.told_full {
+                self.told_full = true;
+                host_sys::log::info(&format!(
+                    "actors: the list is full ({ACTORS_MAX} actors): later ones are left out"
+                ));
+            }
+            return false;
+        };
+        let id = u32::try_from(slot + 1).expect("at most ACTORS_MAX slots");
+        let mut actor = Actor { handle: Handle { id, generation: 0 }, address: a, ..Actor::default() };
+        let mut file_at = 0;
+        let (components, life) = read_actor(&mut actor, &mut file_at, features);
+        self.slots[slot] =
+            Some(Entry { actor, file_at, first_frame: frame, missed: 0, dead: false, components: 0, life: 0 });
+        self.order.push(slot);
+        self.by_address.insert(a, slot);
+        self.begin(slot, frame, components, life, events);
+        true
+    }
+
+    #[allow(clippy::needless_range_loop, reason = "the walk of the order calls begin, which needs the whole list")]
+    fn poll_seen(&mut self, seen: &[u64], whole: bool, features: Features, frame: i64, events: &mut PollEvents) {
+        // the removed: not seen for GONE_FRAMES whole frames that saw actors, or no longer a GameActor
+        let mut marked = vec![false; self.slots.len()];
+        for a in seen {
+            if let Some(&slot) = self.by_address.get(a) {
+                marked[slot] = true;
+            }
+        }
+        let mut k = 0;
+        while k < self.order.len() {
+            let slot = self.order[k];
+            let e = self.slots[slot].as_mut().expect("an ordered slot is used");
+            let gone = !has_actor_vtable(e.actor.address);
+            if marked[slot] {
+                e.missed = 0;
+            } else if whole {
+                e.missed += 1;
+            }
+            if gone || e.missed >= GONE_FRAMES {
+                note(&mut events.removed, EVENTS_MAX, &e.actor);
+                let address = e.actor.address;
+                self.slots[slot] = None;
+                self.order.remove(k);
+                self.by_address.remove(&address);
+                // (order[k] is the next one now)
+                continue;
+            }
+            k += 1;
+        }
+        // the spawned. Past ACTORS_MAX the rest are left out (said once), and the list keeps the ones it has
+        for &a in seen {
+            if !self.spawn(a, features, frame, events) {
+                break;
+            }
+        }
+        // each one's values now; another actor at a known address is the old one removed and a new one spawned; died
+        for k in 0..self.order.len() {
+            let slot = self.order[k];
+            let e = self.slots[slot].as_mut().expect("an ordered slot is used");
+            if e.first_frame == frame {
+                continue; // (read just above)
+            }
+            let (before, file_was_at) = (e.actor.clone(), e.file_at);
+            let (components, life) = read_actor(&mut e.actor, &mut e.file_at, features);
+            let a = &mut e.actor;
+            // (a name unreadable now keeps the one read before)
+            if a.type_name.is_empty() && !before.type_name.is_empty() {
+                a.type_name.clone_from(&before.type_name);
+            }
+            if a.file.is_empty() && !before.file.is_empty() {
+                a.file.clone_from(&before.file);
+                e.file_at = file_was_at;
+            }
+            // Another actor here when: its components or its life component are others (the game makes them with each
+            // actor); its type is another, or it has one now and had none (so a filter by type hears of it); or it was
+            // dead and lives (a dead actor's memory reused for one of the same type, or the game reviving it: a new
+            // actor either way, so a handle never reaches another actor and died fires for each). The same for its
+            // file.
+            let other = (!before.type_name.is_empty() && !a.type_name.is_empty() && before.type_name != a.type_name)
+                || (before.type_name.is_empty() && !a.type_name.is_empty())
+                || (!before.file.is_empty() && !a.file.is_empty() && before.file != a.file)
+                || (before.file.is_empty() && !a.file.is_empty())
+                || (components != 0 && e.components != 0 && components != e.components)
+                || (life != 0 && e.life != 0 && life != e.life)
+                || (e.dead && a.life.is_some_and(|l| l > 0));
+            if other {
+                note(&mut events.removed, EVENTS_MAX, &before);
+                self.begin(slot, frame, components, life, events);
+                continue;
+            }
+            if components != 0 {
+                e.components = components;
+            }
+            if life != 0 {
+                e.life = life;
+            }
+            let a = &mut e.actor;
+            note_lift(a, &before, events);
+            let Some(l) = a.life else { continue };
+            if l > 0 {
+                e.dead = false;
+            } else if !e.dead {
+                e.dead = true;
+                note(&mut events.died, EVENTS_MAX, &e.actor);
+            }
+        }
+    }
+}
+
+/// A liftable's change since the poll before.
+fn note_lift(a: &Actor, before: &Actor, events: &mut PollEvents) {
+    let (Some(to), Some(from)) = (a.lift, before.lift) else { return };
+    if !from.is_bound() && to.is_bound() {
+        note(&mut events.lifted, LIFT_EVENTS_MAX, a);
+    } else if to == Lift::Thrown && from != Lift::Thrown {
+        note(&mut events.thrown, LIFT_EVENTS_MAX, a);
+    } else if from.is_bound() && !to.is_bound() {
+        note(&mut events.dropped, LIFT_EVENTS_MAX, a);
+    }
+}
+
+/// The actor's file name into `a.file` when it is a word of letters, digits and `_` (a torn record's bytes are not).
+/// The text is read only when the pointer is not the one it was read from last (an actor's file never changes): a poll
+/// after the first costs the pointer's one load.
+fn read_file(a: &mut Actor, file_at: &mut u64) {
+    let Some(p) = layout::FILE.read(a.address).filter(|&p| p != 0) else {
+        a.file.clear();
+        *file_at = 0;
+        return;
+    };
+    if p == *file_at && !a.file.is_empty() {
+        return;
+    }
+    a.file.clear();
+    *file_at = p;
+    let mut name = Vec::with_capacity(NAME_MAX);
+    for i in 0..NAME_MAX as u64 {
+        let Some(ch) = mem::read::<u8>(p, i) else { return };
+        if ch == 0 {
+            break;
+        }
+        if !(ch.is_ascii_alphanumeric() || ch == b'_') {
+            return;
+        }
+        name.push(ch);
+    }
+    if name.is_empty() || name.len() == NAME_MAX {
+        return;
+    }
+    a.file = String::from_utf8_lossy(&name).into_owned();
+}
+
+/// The actor's type, position, life and the rest, read now (bounded reads; a value that cannot be one is left out),
+/// and its components' and life component's addresses (0 when unread). Every pointer read from the actor is offset
+/// with the bounded reads: an actor caught half built or half torn down has garbage there (0xFFFF_FFFF_FFFF_FFFF),
+/// which must not wrap round to a low address.
+fn read_actor(a: &mut Actor, file_at: &mut u64, features: Features) -> (u64, u64) {
+    let actor = a.address;
+    let components = mem::read_ptr(actor, layout::COMPONENTS.offset()).unwrap_or(0);
+    let life =
+        if components == 0 { 0 } else { mem::read_ptr(components, layout::LIFE_COMPONENT.offset()).unwrap_or(0) };
+    a.type_name = if life == 0 { String::new() } else { life_type_name(life).unwrap_or_default() };
+    read_file(a, file_at);
+    if a.type_name.is_empty() && !a.file.is_empty() {
+        // (no life component, or its name unreadable)
+        a.type_name.clone_from(&a.file);
+    }
+    a.serial = layout::SERIAL.read(actor).unwrap_or(0);
+    a.pos = floats(actor, layout::POS).filter(|p| finite_within(p, 1e6));
+    a.life = None;
+    a.max_life = None;
+    if life != 0 && features.contains(Features::LIFE) {
+        let param = |f: crate::mem::Field<u64>| {
+            mem::read_ptr(life, f.offset()).and_then(|p| layout::LIFE_PARAM_VALUE.read(p)).filter(|&v| v >= 0)
+        };
+        a.life = param(layout::LIFE_CURRENT);
+        a.max_life = param(layout::LIFE_MAX);
+    }
+    read_more(a, (components != 0).then_some(components), features);
+    (components, life)
+}
+
+/// Rotation, scale, velocity, ground, shown, lift and its lifter, target and behaviour: each read whole and checked.
+fn read_more(a: &mut Actor, components: Option<u64>, features: Features) {
+    let actor = a.address;
+    a.rot = floats(actor, layout::ROT).filter(is_rotation);
+    a.scale = floats(actor, layout::SCALE).filter(|s| finite_within(s, 1e4) && s.iter().all(|&v| v > 0.0));
+    let controller = super::controller(actor);
+    // (the controller's own body when the actor has no main one: its +0x120 getter's)
+    let body = super::body(actor).or_else(|| controller.and_then(|c| ptr(c, layout::CONTROLLER_BODY)));
+    a.vel = body.and_then(|b| floats(b, layout::BODY_LINEAR_VELOCITY)).filter(|v| finite_within(v, 1e4));
+    a.on_ground = controller.and_then(super::ground_of);
+    a.shown = super::model(actor).and_then(|m| layout::MODEL_SHOWN.read(m)).filter(|&s| s <= 1).map(|s| s == 1);
+    match components.and_then(liftable_of) {
+        Some((lift, thrown)) => {
+            a.lift = Some(lift);
+            a.thrown = thrown;
+        }
+        None => {
+            a.lift = None;
+            a.thrown = [0.0; 3];
+        }
+    }
+    a.lifter = if a.lift.is_some() { components.and_then(lifter_of) } else { None };
+    a.target = if features.contains(Features::TARGET) { components.and_then(target_of) } else { None };
+    let verb = if features.contains(Features::BEHAVIOUR) { components.and_then(verb_of) } else { None };
+    a.behaviour = verb.and_then(|v| verb_name(v).map(|name| Behaviour { verb: v, name }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::*;
+    use super::*;
+    use host_sys::fake;
+
+    /// One frame: the site saw these actors, then the poll.
+    fn frame(list: &mut ActorList, seen: &SeenSets, n: i64, actors: &[u64]) -> Vec<(&'static str, u32, u32)> {
+        for &a in actors {
+            seen.record(a);
+        }
+        let told = |(change, a): (ActorChange, Actor)| {
+            let word = match change {
+                ActorChange::Removed => "removed",
+                ActorChange::Spawned => "spawned",
+                ActorChange::Died => "died",
+                ActorChange::Lifted => "lifted",
+                ActorChange::Thrown => "thrown",
+                ActorChange::Dropped if a.lift == Some(Lift::Fell) => "fell",
+                ActorChange::Dropped => "dropped",
+            };
+            (word, a.handle.id, a.handle.generation)
+        };
+        list.poll(seen, super::super::features(), n).into_iter().map(told).collect()
+    }
+
+    fn put_file(k: u64, name: &[u8]) {
+        let text = MISC + 0x10_000 / 2 + k * 0x80;
+        fake::write(text, name);
+        fake::write_u64(actor(k) + layout::FILE.offset(), text);
+    }
+
+    #[test]
+    fn an_actor_spawns_then_goes_after_three_frames_unseen() {
+        world();
+        put_actor(0, 11);
+        put_life(0, "Enemy_Octorok", 8, 8);
+        put_pos(0, [1.0, 2.0, 3.0]);
+        put_file(0, b"Enemy_Octorok_A\0");
+        let seen = Box::new(SeenSets::new());
+        let mut list = ActorList::new();
+        assert_eq!(frame(&mut list, &seen, 1, &[actor(0)]), [("spawned", 1, 1)]);
+        let a = list.at(0).unwrap();
+        assert_eq!((a.type_name.as_str(), a.file.as_str()), ("Enemy_Octorok", "Enemy_Octorok_A"));
+        assert_eq!((a.pos, a.life, a.max_life), (Some([1.0, 2.0, 3.0]), Some(8), Some(8)));
+        assert_eq!(a.serial, 11);
+        assert_eq!(list.find(Handle { id: 1, generation: 1 }).map(|a| a.address), Some(actor(0)));
+        assert_eq!(list.by_life(life(0)).map(|a| a.handle.id), Some(1));
+        assert_eq!(list.by_address(actor(0), 11).map(|a| a.handle.id), Some(1));
+        assert_eq!(list.by_address(actor(0), 12), None, "another serial");
+        assert_eq!(list.by_address(actor(0), 0).map(|a| a.handle.id), Some(1), "serial 0 matches any");
+        // another actor keeps frames "seen": this one is missed twice, then removed at the third
+        put_actor(1, 12);
+        assert_eq!(frame(&mut list, &seen, 2, &[actor(1)]), [("spawned", 2, 1)]);
+        assert!(frame(&mut list, &seen, 3, &[actor(1)]).is_empty());
+        assert_eq!(frame(&mut list, &seen, 4, &[actor(1)]), [("removed", 1, 1)]);
+        assert_eq!(list.find(Handle { id: 1, generation: 1 }), None);
+        assert_eq!(list.count(), 1);
+    }
+
+    #[test]
+    fn a_frame_without_actors_or_not_whole_removes_none() {
+        world();
+        put_actor(0, 1);
+        let seen = Box::new(SeenSets::new());
+        let mut list = ActorList::new();
+        frame(&mut list, &seen, 1, &[actor(0)]);
+        for n in 2..10 {
+            assert!(frame(&mut list, &seen, n, &[]).is_empty(), "paused: nothing changes");
+        }
+        assert_eq!(list.count(), 1);
+    }
+
+    /// The list the kept frames make when it is asked for is the one their polls would have made.
+    #[test]
+    fn the_frames_kept_make_the_list_their_polls_make() {
+        world();
+        for k in 0..4 {
+            put_actor(k, u32::try_from(k).unwrap() + 1);
+        }
+        let seen = Box::new(SeenSets::new());
+        // (which actors each frame saw)
+        let cases: [&[&[u64]]; 7] = [
+            &[&[0, 1], &[1]],
+            &[&[2], &[0, 1, 2], &[0, 1]],
+            &[&[0, 1], &[1], &[], &[1]],
+            &[&[0, 1], &[1], &[1], &[1]],
+            &[&[0, 1], &[1], &[1], &[0, 1], &[1]],
+            &[&[3, 1], &[3, 1], &[3, 1, 0], &[3, 1, 0]],
+            &[&[0, 1], &[1], &[1], &[1], &[0, 1]],
+        ];
+        for (c, frames) in cases.iter().enumerate() {
+            let (mut polled, mut kept) = (ActorList::new(), ActorList::new());
+            let mut n = 0;
+            for f in *frames {
+                n += 1;
+                for &k in *f {
+                    seen.record(actor(k));
+                }
+                polled.poll(&seen, super::super::features(), n);
+                for &k in *f {
+                    seen.record(actor(k));
+                }
+                kept.keep(&seen, n);
+            }
+            assert_eq!(kept.count(), 0, "case {c}: none read yet");
+            kept.poll_kept(super::super::features());
+            let of = |l: &ActorList| {
+                let entries = l.order.iter().map(|&slot| l.slots[slot].as_ref().unwrap());
+                entries.map(|e| (e.actor.address, e.actor.serial, e.first_frame)).collect::<Vec<_>>()
+            };
+            assert_eq!(of(&kept), of(&polled), "case {c}");
+            // (and the misses go on from there)
+            for m in 1..=3 {
+                assert_eq!(
+                    frame(&mut kept, &seen, n + m, &[actor(2)]).iter().filter(|e| e.0 == "removed").count(),
+                    frame(&mut polled, &seen, n + m, &[actor(2)]).iter().filter(|e| e.0 == "removed").count(),
+                    "case {c}, {m} frames later"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_actor_no_longer_a_game_actor_goes_at_once_and_a_new_one_gets_a_new_generation() {
+        world();
+        put_actor(0, 1);
+        let seen = Box::new(SeenSets::new());
+        let mut list = ActorList::new();
+        frame(&mut list, &seen, 1, &[actor(0)]);
+        fake::write_u64(actor(0), 0x1234);
+        assert_eq!(frame(&mut list, &seen, 2, &[actor(0)]), [("removed", 1, 1)]);
+        put_actor(0, 2);
+        assert_eq!(frame(&mut list, &seen, 3, &[actor(0)]), [("spawned", 1, 2)], "the slot again, a new generation");
+        list.clear();
+        assert_eq!(list.count(), 0);
+        assert_eq!(frame(&mut list, &seen, 4, &[actor(0)]), [("spawned", 1, 3)], "generations kept across a clear");
+    }
+
+    #[test]
+    fn death_is_told_once_and_a_revival_is_another_actor() {
+        world();
+        put_actor(0, 1);
+        put_life(0, "Enemy_Keese", 4, 4);
+        let seen = Box::new(SeenSets::new());
+        let mut list = ActorList::new();
+        frame(&mut list, &seen, 1, &[actor(0)]);
+        set_life(0, 0);
+        assert_eq!(frame(&mut list, &seen, 2, &[actor(0)]), [("died", 1, 1)]);
+        assert!(frame(&mut list, &seen, 3, &[actor(0)]).is_empty(), "once");
+        set_life(0, 4);
+        assert_eq!(frame(&mut list, &seen, 4, &[actor(0)]), [("removed", 1, 1), ("spawned", 1, 2)]);
+    }
+
+    #[test]
+    fn other_components_at_a_known_address_are_another_actor() {
+        world();
+        put_actor(0, 1);
+        let seen = Box::new(SeenSets::new());
+        let mut list = ActorList::new();
+        frame(&mut list, &seen, 1, &[actor(0)]);
+        fake::write_u64(actor(0) + layout::COMPONENTS.offset(), components(0) + 0x100);
+        assert_eq!(frame(&mut list, &seen, 2, &[actor(0)]), [("removed", 1, 1), ("spawned", 1, 2)]);
+        assert_eq!(list.find(Handle { id: 1, generation: 1 }), None, "the old handle reaches nothing");
+        // a type read for the first time is another actor too, so a filter by type hears of it
+        put_file(0, b"Obj_Pot_A_01\0");
+        assert_eq!(frame(&mut list, &seen, 3, &[actor(0)]), [("removed", 1, 2), ("spawned", 1, 3)]);
+        assert_eq!(list.at(0).unwrap().type_name, "Obj_Pot_A_01", "no life component: the file's name");
+    }
+
+    #[test]
+    fn a_liftable_tells_lifted_thrown_and_dropped() {
+        world();
+        put_actor(0, 1);
+        let l = MISC + 0x7000;
+        fake::write_u64(components(0) + layout::LIFTABLE.offset(), l);
+        fake::write(l + layout::LIFTABLE_ACTIVE.offset(), &[1]);
+        let state = |s: u32| fake::write_u32(l + layout::LIFTABLE_STATE.offset(), s);
+        state(0);
+        let seen = Box::new(SeenSets::new());
+        let mut list = ActorList::new();
+        frame(&mut list, &seen, 1, &[actor(0)]);
+        assert_eq!(list.at(0).unwrap().lift, Some(Lift::Free));
+        state(2);
+        assert_eq!(frame(&mut list, &seen, 2, &[actor(0)]), [("lifted", 1, 1)]);
+        state(3);
+        assert!(frame(&mut list, &seen, 3, &[actor(0)]).is_empty(), "lifting to carried: bound both");
+        state(6);
+        let mut b = [0u8; 12];
+        super::super::put_floats(&mut b, &[1.0, 2.0, 3.0]);
+        fake::write(l + layout::LIFTABLE_THROWN.offset(), &b);
+        assert_eq!(frame(&mut list, &seen, 4, &[actor(0)]), [("thrown", 1, 1)]);
+        let a = list.at(0).unwrap();
+        assert_eq!(a.thrown, [1.0, 2.0, 3.0]);
+        state(2);
+        frame(&mut list, &seen, 5, &[actor(0)]);
+        state(7);
+        assert_eq!(frame(&mut list, &seen, 6, &[actor(0)]), [("fell", 1, 1)]);
+        state(4);
+        frame(&mut list, &seen, 7, &[actor(0)]);
+        state(5);
+        assert_eq!(frame(&mut list, &seen, 8, &[actor(0)]), [("dropped", 1, 1)], "put down");
+    }
+
+    #[test]
+    fn values_that_cannot_be_are_left_out() {
+        world();
+        put_actor(0, 1);
+        put_pos(0, [f32::NAN, 0.0, 0.0]);
+        let mut b = [0u8; 36];
+        super::super::put_floats(&mut b, &[2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+        fake::write(actor(0) + layout::ROT.offset(), &b);
+        let seen = Box::new(SeenSets::new());
+        let mut list = ActorList::new();
+        frame(&mut list, &seen, 1, &[actor(0)]);
+        let a = list.at(0).unwrap();
+        assert_eq!((a.pos, a.rot, a.life, a.lift), (None, None, None, None));
+        put_pos(0, [2e6, 0.0, 0.0]);
+        frame(&mut list, &seen, 2, &[actor(0)]);
+        assert_eq!(list.at(0).unwrap().pos, None, "farther than 1e6 m");
+    }
+}

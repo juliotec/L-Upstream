@@ -2,9 +2,12 @@
 //! did (loader.c `on_frame`, `on_update`), firing the events of `bindings::EVENTS` in their phase's order, polling
 //! game-core's watches and settling the Promises; and the generated `ApiServices`, the services as the thunks reach them.
 
+use std::rc::Rc;
+
+use game_api::state::Mode;
 use game_sites::{MainThread, Phase};
 
-use crate::bindings::{ApiServices, EventId, Feature, Frame, Permission};
+use crate::bindings::{ApiServices, EventId, Feature, Frame, GameServices, Permission};
 use crate::call::ModId;
 use crate::script::ScriptHost;
 use crate::value::ToValue;
@@ -32,7 +35,8 @@ impl Services {
     /// the permission events. Both the loader and the testing game start their frame here.
     pub fn permission_frame(&mut self, main: &MainThread) -> crate::perms::PermsFrame {
         let answers = self.perms.get_mut().frame(main);
-        self.grapple_permissions(main);
+        let own = Rc::clone(&self.own.all);
+        own.iter().for_each(|s| s.permissions(self, main));
         self.travel_permissions();
         answers
     }
@@ -55,7 +59,7 @@ impl Services {
         game_sites::cost_step!("services.writes_frame", self.writes_frame_step(main));
         game_sites::cost_step!("services.resets", self.resets_step());
         // (the save's moments: the stores and the journal follow them)
-        let on_title = game_core::state::read().map(|s| s.mode == game_core::state::Mode::Title);
+        let on_title = self.game.state.read().map(|s| s.mode == Mode::Title);
         game_sites::cost_step!("services.save_frame", self.save_frame(main, host_sys::time::now_ns(), on_title));
         // (the answers settled since the last frame handed to their scripts)
         game_sites::cost_step!("services.settle", scripts.settle(main, self));
@@ -95,8 +99,9 @@ impl Services {
         // (actors.guarded at order 32; placement baseline resets at 34)
         game_sites::cost_step!("services.guarded", self.guarded_step(main, scripts));
         game_sites::cost_step!("services.item_checks_reset", self.items_checks_reset(main, scripts));
-        // (the Progress catalogue's states read, a part a frame, and progress.changed at 35)
-        game_sites::cost_step!("services.progress", self.progress_step(main, scripts));
+        // (the running game's own services: their events at 35)
+        let own = Rc::clone(&self.own.all);
+        game_sites::cost_step!("services.own", own.iter().for_each(|s| s.step(self, main, scripts)));
         // (titleMenuButton.pressed at 36)
         game_sites::cost_step!("services.title_menu", self.title_menu_step(main, scripts));
         // (map.changed, map.focused and map.chosen at 37 to 39)
@@ -105,8 +110,8 @@ impl Services {
         game_sites::cost_step!("services.pause_pages", self.pause_pages_step(main, scripts));
         // (items.equipmentChanged at 43)
         game_sites::cost_step!("services.equipment", self.equipment_step(main, scripts));
-        // (the Progress pages' values, while the menu is open with the Debug tools on; order 44)
-        game_sites::cost_step!("services.progress_host", self.progress_host_step(main, scripts));
+        // (the events of the running game's own system modules at 44)
+        game_sites::cost_step!("services.own_system", own.iter().for_each(|s| s.system_step(self, main, scripts)));
         // (game.titleMenu.entryFocusChanged and entryPressed at 45 and 46)
         game_sites::cost_step!("services.title_entry_told", self.title_entry_step(main, scripts));
         // (storage.save.flagChanged at 48)
@@ -152,17 +157,13 @@ impl Services {
         game_sites::cost_step!("services.camera_turn", self.camera_turn_step(main));
         // (the roll a mod asked of Link: settled, or given up)
         game_sites::cost_step!("services.roll", self.roll_step(main, dt));
-        // (the mods' particle rules, a stopped mod's gone with it)
-        game_sites::cost_step!("services.particles", self.particles_step(main));
         // (the hidden materials: what the mods' code and the undos asked this frame)
         game_sites::cost_step!("services.materials", self.materials_frame_step(main));
         // (the frame's end)
-        game_sites::cost_step!("services.rules", self.rules_step(main));
-        game_sites::cost_step!("services.title_skip", crate::title_skip::step(&mut game_core::call::OwnThread));
-        game_sites::cost_step!(
-            "services.save_now",
-            game_core::save_now::step(&mut game_core::call::OwnThread, || self.storage.get_mut().save_receipt())
-        );
+        let own = Rc::clone(&self.own.all);
+        game_sites::cost_step!("services.own_end", own.iter().for_each(|s| s.frame_end(self, main)));
+        let Self { game, storage, .. } = self;
+        game_sites::cost_step!("services.save", game.save.step(&mut || storage.get_mut().save_receipt()));
         game_sites::cost_step!("services.world", self.world_step(main));
         // (the map layers that changed this frame handed to the game side)
         game_sites::cost_step!("services.map_layers", self.map_frame_end(main));
@@ -186,5 +187,13 @@ impl ApiServices for Services {
 
     fn has(&self, feature: Feature) -> bool {
         self.feature(feature)
+    }
+
+    fn own(&self) -> &GameServices {
+        &self.own
+    }
+
+    fn lent(&self) -> &Services {
+        self
     }
 }

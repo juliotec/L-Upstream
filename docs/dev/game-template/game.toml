@@ -1,0 +1,16 @@
+# GAME_NAME. What each key means, and those left out here: games/README.md.
+id = "GAME_ID"          # this folder's name: lower-case letters and digits, a letter first
+name = "GAME_NAME"      # as the game writes it
+# The build's log says both on its line "the game: ...".
+title = "TITLE_ID"      # 16 hex digits
+builds = ["BUILD_ID"]   # 32 or 40 hex digits, one for each version of the game the package is made for
+# The pipeline lists work for every game. The other steps need files of a kind this game may not have.
+finish = ["pipelines"]
+
+# What the game cannot start without: a dump that lacks it is refused before a long build. One [[needs]] for each file
+# or folder of its RomFS, with every name it may have.
+# [[needs]]
+# file = ["Folder/File.ext"]
+
+# The switches (gpu/vk/switches.def) this game needs another value of, each with what was seen without it.
+[switches]

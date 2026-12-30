@@ -1,4 +1,4 @@
-//! Every host function the lifted game names itself, a wrap site's wrapper (`wrapper = "..."` in game/sites/sites.toml
+//! Every host function the lifted game names itself, a wrap site's wrapper (`wrapper = "..."` in games/oot/sites.toml
 //! and the built-in mods' game/mods/<name>/sites.toml), is defined in host/, game/ or gpu/vk/: in C or C++, or in the
 //! game side's Rust as an exported `extern "C" fn`. #2617 took hos_disable_camera_centering out of host/mouse_native.c
 //! while the patch still called it, and every build of main failed at the link, which no source check saw. (The sites'
@@ -27,15 +27,8 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[test]
 fn every_wrap_site_s_wrapper_is_defined() {
-    let mut tables = vec![root().join("game/sites/sites.toml")];
-    let mut mods: Vec<PathBuf> = std::fs::read_dir(root().join("game/mods"))
-        .unwrap()
-        .flatten()
-        .map(|e| e.path().join("sites.toml"))
-        .filter(|p| p.is_file())
-        .collect();
-    mods.sort();
-    tables.extend(mods);
+    let tables: Vec<_> = site_table::Tables::new(root().join("game")).folders().into_iter().map(|f| f.file).collect();
+    assert!(!tables.is_empty());
     let mut names = std::collections::BTreeSet::new();
     for t in &tables {
         let value: toml::Value =

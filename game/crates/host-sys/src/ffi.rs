@@ -119,6 +119,14 @@ unsafe extern "C" {
     pub fn hos_mouse_cam_aim_scale() -> c_double;
     /// host/mouse_native.c: 1 with `HOS_MOUSE_DEBUG` on.
     pub fn hos_mouse_cam_debug() -> c_int;
+    /// host/gyro_aim.c: whether the custom gyro's turn may go to the camera now: 0 not (off, or the controller does not count),
+    /// 1 always, 2 while the game aims.
+    pub fn hos_gyro_cam_counts() -> c_int;
+    /// host/gyro_aim.c: the turn since the camera's last update, in degrees right and up with the sensitivity rows; `allowed`:
+    /// it may turn the camera now. 0 with none to add.
+    pub fn hos_gyro_cam_take(allowed: c_int, turn: *mut c_double) -> c_int;
+    /// host/gyro_aim.c: the camera took that turn: the mouse's target adopts the camera's angles after it, as after a stick's.
+    pub fn hos_gyro_cam_turned();
     /// host/nn_hid.c: the menu's Mouse sensitivity (1 the default).
     pub fn hos_mouse_sensitivity() -> c_double;
     /// host/rx_backend.c: the temporal upscalers' camera jitter for the projection at guest address `projection`, in
@@ -139,12 +147,6 @@ unsafe extern "C" {
     pub fn hos_rt_pool_size(game: u64) -> u64;
 
     // ---- the host's C site callbacks (a site's `Handler::C`): 1 when it made the call or took the branch, 0 not ----
-    /// Adds the controller's turn to the processed camera stick before its first store.
-    pub fn hos_gyro_aim_camera(c: *mut Ctx) -> c_int;
-    /// Clears the camera's idle bit after a custom gyro turn.
-    pub fn hos_gyro_aim_activity(c: *mut Ctx) -> c_int;
-    /// Lets the mouse target adopt the actual angles after a gyro stick turn.
-    pub fn hos_gyro_aim_take_camera_turn() -> c_int;
     /// host/hos_zstd.c: `zstd.stream`'s decode on the host's libzstd (x0 its result when it did the call).
     pub fn hos_zstd_stream(c: *mut Ctx) -> c_int;
     /// host/hos_zstd.c: `zstd.frames`' whole-buffer decode.
@@ -796,6 +798,9 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_mouse_cam_turn_ran() {}
     pub unsafe extern "C" fn hos_mouse_cam_aim_scale() -> c_double { 0.0 }
     pub unsafe extern "C" fn hos_mouse_cam_debug() -> c_int { 0 }
+    pub unsafe extern "C" fn hos_gyro_cam_counts() -> c_int { 0 }
+    pub unsafe extern "C" fn hos_gyro_cam_take(_: c_int, _: *mut c_double) -> c_int { 0 }
+    pub unsafe extern "C" fn hos_gyro_cam_turned() {}
     pub unsafe extern "C" fn hos_mouse_sensitivity() -> c_double { 0.0 }
     pub unsafe extern "C" fn hos_dlss_jitter_clip(_: u64, _: *mut f32) -> c_int { 0 }
     pub unsafe extern "C" fn hos_mod_screenshot(_: *const c_char) -> i64 { 0 }
@@ -803,9 +808,6 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_output_size(_: c_int) -> u32 { 0 }
     pub unsafe extern "C" fn hos_output_chosen() -> c_int { 0 }
     pub unsafe extern "C" fn hos_rt_pool_size(_: u64) -> u64 { 0 }
-    pub unsafe extern "C" fn hos_gyro_aim_camera(_: *mut Ctx) -> c_int { 0 }
-    pub unsafe extern "C" fn hos_gyro_aim_activity(_: *mut Ctx) -> c_int { 0 }
-    pub unsafe extern "C" fn hos_gyro_aim_take_camera_turn() -> c_int { 0 }
     pub unsafe extern "C" fn hos_zstd_stream(_: *mut Ctx) -> c_int { 0 }
     pub unsafe extern "C" fn hos_zstd_frames(_: *mut Ctx) -> c_int { 0 }
     pub unsafe extern "C" fn hos_wait_bound() -> c_int { 0 }

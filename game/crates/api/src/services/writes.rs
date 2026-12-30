@@ -753,7 +753,7 @@ impl Services {
             hearts |= self.make_call(main, call);
         }
         if hearts {
-            hud_hearts_refresh();
+            game_core::heart_gauge::refresh_now();
         }
     }
 
@@ -1014,7 +1014,7 @@ impl UndoGame for GameUndo<'_> {
             let made = heart_pair_write(hash, kind, value, game_core::actors::set_max_life, self.counters);
             if made {
                 self.hearts.start(value);
-                hud_hearts_refresh();
+                game_core::heart_gauge::refresh_now();
             }
             return made;
         }
@@ -1146,18 +1146,6 @@ fn magic_home_of(actor: u64) -> Option<u64> {
         }
     }
     None
-}
-
-/// Link's heart gauge told his heart containers were written: it takes them as the game's own action has it do when a
-/// heart is given (`game_core::heart_gauge`), where a write of the flags alone left it drawing what it held.
-pub(super) fn hud_hearts_refresh() {
-    match game_core::heart_gauge::refresh(&mut game_core::call::OwnThread) {
-        Ok(true) => {}
-        Ok(false) => {
-            host_sys::log::debug("mod runtime: Link's heart gauge is not there: it takes the hearts when it is")
-        }
-        Err(e) => host_sys::log::info(&format!("mod runtime: Link's heart gauge was not refreshed: {e}")),
-    }
 }
 
 /// A flag of Link's life or heart containers written with its home in his life component (`home` writes it there), both

@@ -51,6 +51,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use game_api::state::Mode;
 use game_sites::MainThread;
 
 use crate::bindings::{
@@ -551,7 +552,8 @@ fn reason(r: game_core::items::Reason) -> ItemReason {
 }
 
 /// The game's number of an item reason, as the pouch's add gives it; `None` for one it never gives.
-pub(crate) fn reason_game_value(r: ItemReason) -> Option<u32> {
+#[must_use]
+pub fn reason_game_value(r: ItemReason) -> Option<u32> {
     use game_core::items::Reason as R;
     let o = match r {
         ItemReason::PickedUp => R::PickedUp,
@@ -1647,9 +1649,8 @@ impl Services {
         // (a map loads: the windows not shown yet were for the map left, as the game's own window for a pickup cut off
         // by a loading zone is not shown after)
         // (one read of the game's state a frame, for the load and for the settling)
-        let state = game_core::state::read();
-        let loading =
-            state.as_ref().is_some_and(|s| s.mode == game_core::state::Mode::Loading || s.loading == Some(true));
+        let state = self.game.state.read();
+        let loading = state.as_ref().is_some_and(|s| s.mode == Mode::Loading || s.loading == Some(true));
         if loading {
             it.shows.clear();
         }
@@ -2274,6 +2275,8 @@ mod tests {
                 save_user: Box::new(|| Some("0001".into())),
                 options: Arc::new(crate::settings::options::MemOptions::default()),
                 setting_switch: Box::new(|_, _| None),
+                game: game_core::parts(),
+                own: crate::bindings::GameServices::default,
             });
             // (slot 4's playthrough loaded)
             let storage = s.storage.get_mut();

@@ -37,12 +37,12 @@ it.) Each is one self-contained folder, laid out
 as a player's mod: its `mod.toml` in the player's format (a native one is the folder with a `Cargo.toml`; its
 `mod.toml` names no code, and is checked by `api::manifest::native` when the game is built), and the hook sites it
 alone handles in its own `sites.toml`: each site's row and where it is in each supported game build (`builds.<id>`), in
-the one format of every owner's sites (the core's `game/sites/sites.toml`, a player's mod's), read by one reader
+the one format of every owner's sites (the core's `games/oot/sites.toml`, a player's mod's), read by one reader
 (`game/crates/site-table`) for the lifter and for `game-sites`' `build.rs`. Each site has one owner, and a mod uses only
 the core's sites and its own. A build with no place for one of a mod's required sites leaves that mod out, and the
 loader holds it back with why (`game_sites::placed_in_build`); it never fails the build. Their callbacks are in its
 `src/hooks.rs` ([system mods](../docs/modding/system-mods.md#built-in-rust-mods)); Text speed and size
-(`game/mods/text`, TypeScript) holds all of its own (its site, and its `rules.toml` over it) and is named nowhere
+(`games/oot/mods/text`, TypeScript) holds all of its own (its site, and its `rules.toml` over it) and is named nowhere
 else. `game-core` keeps the guest
 helpers more than one user shares and the core's sites.
 
@@ -58,7 +58,8 @@ runtime is `game-sites`, since the builder has a crate `sites` already: the tabl
 | `guest` | `game/crates/guest` | `GuestCtx` (a guest thread's registers, borrowed for one call), `GuestPtr<T>` (a checked guest address of a `Pod` type), `GuestAddr`, vector registers. The only crate that touches guest memory. | yes, each block with `// SAFETY:` |
 | `host-sys` | `game/crates/host-sys` | The FFI to `host/game_host.h`: raw `extern "C"` declarations by the header's names, the `Ctx` layout, and thin safe wrappers (log, options, clocks, input, keys and input movies, the menus' mouse, RomFS and `.zs` reads, named locations, the host's features and C site callbacks on game sites, guest ranges, words and marks, a read that cannot fault, system-region allocations, word waits and virtual cores, folders and switches, the trust file's change through the builder, the mods' network engine, the run's switches set and its quit), each with a `fake` branch for tests. The mods' controller (its watch, presses, rumble and pointer capture: `hos_pad_*`, `hos_pointer_*`, `hos_rumble_mod`). The walks hot reload makes of the mods' folders, and the builder's notices' type (`host_sys::watch`, over `host/mod_watch.h`). | yes, FFI only |
 | `binds` | `game/crates/binds` | The controls' bindings: which gamepad inputs and keys press each control, what a rebind takes from the others, Sprint's layout and the Layout presets. Pure: `longshot-game` keeps the table beside the settings and the host copies it. | no |
-| `game-core` | `game/crates/game-core` | The game itself, typed: named addresses and field offsets, `#[repr(C)]` mirrors of the game's structs, `game_call` bindings, and the game services the API reads through (flags, actors, items, camera, pad, player, state, texts, pause, spawn, attach, rays, rewards, watch). Also the core fixes. No raw offset outside `game_core::layout`. | no |
+| `game-api` | `game/crates/game-api` | What the services ask of a game: a trait for each part a game may have (`MapGame`, `NavGame`, `StateGame`), the plain types it speaks in, and `GameParts`, the running game's, which `game-code` gives the services (`ServicesConfig::game`). A game without a part has none of its features. | no |
+| `game-core` | `games/oot/crates/game-core` | The game itself, typed: named addresses and field offsets, `#[repr(C)]` mirrors of the game's structs, `game_call` bindings, and the game services the API reads through (flags, actors, items, camera, pad, player, state, texts, pause, spawn, attach, rays, rewards, watch). Also the core fixes. No raw offset outside `game_core::layout`. | no |
 | `game-sites` | `game/crates/game-sites` | The hook-site runtime: each site's flag and slot (exported to the lifted code), handler chains, data-rule values and tables, outcome sites, retiring and reclaiming, the frame phases and the `MainThread` token. | yes: exports read by the lifted code |
 | `api` | `game/crates/api` | The mod API: the `Mod` trait, the value model, the bindings generated from the schema, every service, permissions, the undo journal, storage, settings, events, claims, the mod registry and loader, hot reload's watch. Without its `runtime` feature (default on), the manifest's reader alone, for `longshot-game`'s build. | no |
 | `content` | `game/crates/content` | What mods add to the game's files: the RomFS layers over the host's index and the resource size table fitted to them, the text layer (MSBT and the named tags), content packs, archives, patches, behaviour-tree edits, the BNTX textures and their BC7 blocks (bc7enc's port). Without its `runtime` feature (default on), the formats alone, no `host-sys`, for `longshot-game`'s build script. | no |
@@ -80,6 +81,7 @@ Dependencies point one way:
 ```
 host-sys  <-  guest  <-  game-sites  <-  game-core
 host-sys  <-  content
+game-sites  <-  game-api  <-  game-core, api
 game-core, game-sites, content  <-  api  <-  script
 api (and guest, for a site handler's registers)  <-  game/mods/*
 everything  <-  longshot-game  <-  longshot-rs
@@ -98,7 +100,7 @@ implements, so `api` does not depend on the interpreter. A system mod depends on
 
 - `oxc_*` =0.157.0 (`ts-transform`, for `script` and `api`'s build): the TypeScript compiler.
 - `cc` (`script`'s and `cloth`'s build dependency): compiles the vendored QuickJS-ng C, and the cloth kernels' C++
-  (`game/crates/cloth/kernels`), for each target with the right compiler and flags (`x86_64-pc-windows-gnullvm`
+  (`games/oot/crates/cloth/kernels`), for each target with the right compiler and flags (`x86_64-pc-windows-gnullvm`
   included), which a hand-written `build.rs` would get wrong.
 
 - `oxc_formatter` and `oxc_formatter_core` (`mod-format`): oxc's formatter, oxfmt's engine, so the builder's `mod format`
@@ -146,7 +148,7 @@ game thread, but a mod's own serial site reached on the main thread.
 
 ## Site chains
 
-The site tables are the one list of every site the host knows (`game/sites/sites.toml`, then each built-in mod's
+The site tables are the one list of every site the host knows (`games/oot/sites.toml`, then each built-in mod's
 `game/mods/<name>/sites.toml`): every row that is not a data rule is a site with a flag and a slot, an engine
 feature's when its row names its callback (`engine`), an outcome site when its keys say it changes the outcome on a
 worker thread; the core's `[[value]]`s and `[[table]]`s are what the data rules read. `game-sites`' `build.rs` reads
@@ -186,7 +188,7 @@ the table. The lift and its key do not change.
 - **The site runtime is a script mod's.** A mod's TypeScript handlers (`src/sites.ts`) are made a site runtime by the
   script host as the loader starts the mod from its folder. A native built-in mod has neither at run time (its code is
   in the game, its folder is not shipped), so it cannot start one: a built-in mod whose handlers are to run in the site
-  runtime is a TypeScript mod. Shadows' fit is measured there game-free (`game/mods/shadows/tests/site_runtime.rs`)
+  runtime is a TypeScript mod. Shadows' fit is measured there game-free (`games/oot/mods/shadows/tests/site_runtime.rs`)
   and stays native until its port is the mod.
 
 ## The `Mod` trait
@@ -253,7 +255,7 @@ with the game's dictionaries, `bcett.byml.zsdic` for a frame that names none), i
 `Obj_Heart_Container` placement id, `game.flags.placement` reads their flags every 2 s, and `player.provideStat`
 gives the count to the core's map refresh (`game_core::travel`), which makes the pieces of heart from it; its BYML reader
 and count are the native ones', their tests its parity test (`test/parity.test.ts`, the native tests' cases and
-fixture). Skip title screen is TypeScript over the engine's title skip, armed at `game_init` by its manifest's `system.titleSkip` (`api::title_skip`: the title graph served changed by
+fixture). Skip title screen is TypeScript over the engine's title skip, armed at `game_init` by its manifest's `system.titleSkip` (`game_core::title_skip`: the title graph served changed by
 `content::ainb::title`, the save picked by `game_core::title`, #2464's and #1577's way): no presses, no sites. Its Skip opening is two `rules.skips` of the
 opening's events, which leave their timelines (`Dm_Kokiri_0000`, `Dm_Kokiri_0030`, the only ones they start) unstarted
 as the core's own opening skip did. Damage taken is TypeScript over one last rule of `rules.damageTaken` (`last`: after the other mods' rules, at both of
@@ -506,7 +508,7 @@ batches a group (`LsUiRoot`) the renderer places: a World root at its point on t
 it for `metres`, faded by its distance and by the depth test at its point (`vk_world_depth.h`), or drawn in the scene
 into the world layer's atlas (`occlude: "depth"`). **Map roots** are laid out over the whole screen and shown while
 their map is up; the main thread places the maps and each root's `MapAnchor`s each frame (`api::services::ui_map`, from
-`game_core::map::placement`; `Msg::Map`, sent when anything moved) and the UI thread paints each anchor moved onto its
+`MapGame::placement`; `Msg::Map`, sent when anything moved) and the UI thread paints each anchor moved onto its
 spot (no layout), cut to the map, faded with it (`game_ui::map`). **Slots**: a filler root is laid out in its slot's width and painted
 where its owner painted the slot (cut to what of it shows); its controls join the owner's window's focus. **The hosted
 page**: the renderer asks each present for a mod's settings or debug root laid into a rect (`LsUiInput.host_*`; the

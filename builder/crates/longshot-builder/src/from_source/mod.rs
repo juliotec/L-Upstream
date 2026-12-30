@@ -655,7 +655,7 @@ fn game_rust_flags(src: &Path) -> Vec<String> {
 }
 
 /// The variable the cloth's build script reads its kernels' level from when the Rust names none
-/// (game/crates/cloth/target_cpu.rs's `LEVEL_VAR`).
+/// (games/oot/crates/cloth/target_cpu.rs's `LEVEL_VAR`).
 const CLOTH_CPU_VAR: &str = "LONGSHOT_CLOTH_CPU";
 
 /// The level of the cloth's kernels in the game's Rust a build from source carries, which is linked first on this PC
@@ -929,7 +929,7 @@ mod tests {
         let src = Path::new("/src/longshot 1");
         let flags = game_rust_flags(src);
         assert_eq!(flags, [format!("--remap-path-prefix={}=longshot", src.display())], "no -Ctarget-cpu: {flags:?}");
-        // (the name game/crates/cloth/target_cpu.rs's LEVEL_VAR reads: another, and the kernels fall to the baseline)
+        // (the name games/oot/crates/cloth/target_cpu.rs's LEVEL_VAR reads: another, and the kernels fall to the baseline)
         assert_eq!(CLOTH_CPU_VAR, "LONGSHOT_CLOTH_CPU");
     }
 

@@ -5,8 +5,7 @@
 #include "sim_turf_capacity.h"
 
 namespace Shader::Optimization {
-inline constexpr uint32_t kSimTurfBladeCap = 143360;
-inline constexpr uint32_t kSimTurfPoolCap = 138240;
+inline uint32_t SimTurfCap(bool pool) { return pool ? 138240 : 143360; }
 inline constexpr uint32_t kSimTurfListHeader = 64;
 }
 struct Limits { uint32_t maxStorageBufferRange = UINT32_MAX; uint32_t maxComputeWorkGroupCount[3] = {65535, 65535, 65535}; };
@@ -57,7 +56,7 @@ static uint32_t queried(bool mesh, uint32_t x, uint32_t total) {   // dev.max_me
 
 // the groups the game's program asks for once the list has grown for a demand past every cap
 static uint64_t groups_at_most(bool pool) {
-    const uint32_t stock = pool ? Shader::Optimization::kSimTurfPoolCap : Shader::Optimization::kSimTurfBladeCap;
+    const uint32_t stock = Shader::Optimization::SimTurfCap(pool);
     const uint32_t group = pool ? 32 : 64;
     lsvk::sim_turf_capacity::Policy policy(stock, lsvk::sim_turf_max_records(pool, 64));
     policy.reserve(UINT32_MAX);

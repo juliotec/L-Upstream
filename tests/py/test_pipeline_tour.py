@@ -14,14 +14,15 @@ import threading
 import time
 import unittest
 from unittest import mock
+from pathlib import Path
 
 
-from devtools import mod_manifest
+from devtools import games, mod_manifest
 TOUR = ROOT / "scripts" / "pipeline_tour.py"
 bridge = drive = lists = memory = route = vkprofile = None   # (the client and the tour's parts: main imports them)
 
 def tour_source():
-    return "".join(p.read_text(encoding="utf-8") for p in [TOUR] + sorted((ROOT / "scripts" / "tours").glob("*.py")))
+    return "".join(p.read_text(encoding="utf-8") for p in [TOUR, ROOT / "games/oot/tools/tour.py"] + sorted((ROOT / "scripts" / "tours").glob("*.py")))
 
 def menu_sources():
     vk = ROOT / "gpu" / "vk"
@@ -36,15 +37,15 @@ def text(path):
     return (ROOT / path).read_text(encoding="utf-8")
 
 def source(tour, a):
-    debug, travel = text("game/crates/game-core/src/debug.rs"), text("game/crates/game-core/src/travel.rs")
+    debug, travel = text("games/oot/crates/game-core/src/debug.rs"), text("games/oot/crates/game-core/src/travel.rs")
     hid, menu, ctl_c = text("host/nn_hid.c"), menu_sources(), text("host/control.c")
-    cheats = text("game/mods/cheats/src/debug_tab.rs")
+    cheats = text("games/oot/mods/cheats/src/debug_tab.rs")
     # (the bridge's teleport carries its starter: `Ask::Teleport(i, starter)`)
     assert (not ("Ask::Teleport(i" not in debug or "code = Action::Teleport(i).code()" not in debug or "code = AGE_ACTION;" not in debug or \
-            "Action::Teleport(i) => TELEPORT_ACTION + i as i32," not in debug)), "game/crates/game-core's debug.rs no longer takes the bridge's teleport and age switch as the Debug tab's actions"
+            "Action::Teleport(i) => TELEPORT_ACTION + i as i32," not in debug)), "games/oot/crates/game-core's debug.rs no longer takes the bridge's teleport and age switch as the Debug tab's actions"
     for cmd in ("teleport", "age", "status", "wait", "sequence", "press", "quit"):
         assert not ('!strcmp(cmd, "%s")' % cmd not in ctl_c), "host/control.c has no %s command" % cmd
-    tap = text("game/crates/game-core/src/state_tap.rs")
+    tap = text("games/oot/crates/game-core/src/state_tap.rs")
     assert (not ('buf_puts(&b, ",\\"game\\":");' not in ctl_c or '"{\\"event\\":%s,\\"loading\\":%s,\\"age\\":\\"%s\\"}"' not in ctl_c or \
             'const char *keys[] = {"event", "loading", "age"};' not in ctl_c)), "host/control.c's status no longer says the game's event, loading and age, which the tour waits on"
     for field in ('l.put_str(",\\"event\\":");', 'l.put_str(",\\"loading\\":");', 'l.put_str(",\\"age\\":");'):
@@ -53,7 +54,7 @@ def source(tour, a):
     assert not ('"refused"' not in ctl_c or '"cancelled"' not in ctl_c), "host/control.c no longer replies refused or cancelled"
     refusals = travel.split("pub enum Refusal {", 1)[1].split("\n}\n", 1)[0]
     whys = re.findall(r'#\[error\("([^"]+)"\)\]', refusals)
-    assert whys, "game/crates/game-core's travel.rs teleport refusals not found"
+    assert whys, "games/oot/crates/game-core's travel.rs teleport refusals not found"
     for why in whys:
         permanent = any(p in why for p in drive.PERMANENT)
         transient = any(w in why for w in ("event is playing", "map is loading", "in progress", "not there yet"))
@@ -62,15 +63,15 @@ def source(tour, a):
     assert not ("TELEPORT_ACTION + i32::try_from(game_core::travel::menu_destination(i as usize)" not in cheats or a["teleport"] != 1000), "the cheats mod's Teleport and TELEPORT_ACTION (%d) differ" % a["teleport"]
     assert not ("SWITCH_AGE => AGE_ACTION" not in cheats or a["age"] != 999), "the cheats mod's Switch age and AGE_ACTION (%d) differ" % a["age"]
     entries = [(re.search(r'"([^"]+)"', e).group(1), child) for e, (child, _) in zip(route.destinations(travel), route.bancs(travel))]
-    assert not ([label for label, _ in entries] != [name for name, _ in a["teleports"]]), ("the teleport names and game/crates/game-core's travel.rs DESTINATIONS differ:\n%s\n%s" % (
+    assert not ([label for label, _ in entries] != [name for name, _ in a["teleports"]]), ("the teleport names and games/oot/crates/game-core's travel.rs DESTINATIONS differ:\n%s\n%s" % (
             [label for label, _ in entries], [name for name, _ in a["teleports"]]))
     for (label, child), (_, adult_only) in zip(entries, a["teleports"]):
         assert not ((child is None) != adult_only), "%s: adult only in the menu %s, no child map in the table %s" % (label, adult_only, child is None)
     assert not (len(a["bancs"]) != len(a["teleports"]) or any((child is None) != only for (child, _), (_, only) in zip(a["bancs"], a["teleports"]))), "the destinations' maps and the teleport list differ"
-    assert 0 < a["dungeons"] < len(a["teleports"]), "the teleport list's Dungeons section not found (game/mods/cheats/debug.json teleportSections)"
+    assert 0 < a["dungeons"] < len(a["teleports"]), "the teleport list's Dungeons section not found (games/oot/mods/cheats/debug.json teleportSections)"
     hour = re.search(r"pub const HOUR_ACTION: i32 = (\d+);", debug)
     assert (not (not hour or int(hour.group(1)) != route.TIME_ACTION or "(HOUR_ACTION..HOUR_ACTION + 24).contains(&code)" not in debug or \
-            "Some(Action::SetHour((code - HOUR_ACTION) as u32))" not in debug)), "game/crates/game-core's debug.rs clock action is not TIME_ACTION + hour"
+            "Some(Action::SetHour((code - HOUR_ACTION) as u32))" not in debug)), "games/oot/crates/game-core's debug.rs clock action is not TIME_ACTION + hour"
     names = list(a["items"])
     for must in ("Item_Bomb", "Item_Hookshot", "Item_Longshot", "Item_Arrow_Fire", "Item_DinFire", "Weapon_Range_Bow",
                  "Item_Ocarina_Time"):
@@ -87,15 +88,15 @@ def source(tour, a):
     env_src = "".join(text(p) for p in ("host/nn_vi.c", "host/nn_hid.c", "host/pad_sdl.c", "host/nn_audio.c", "host/hos_main.c",
                                         "host/nn_applet.c", "host/display.c")) + menu + \
         "".join(p.read_text(encoding="utf-8", errors="replace") for p in (ROOT / "gpu" / "vk").glob("*.cpp")) + \
-        "".join(p.read_text(encoding="utf-8", errors="replace") for top in ("game/crates", "game/mods")
+        "".join(p.read_text(encoding="utf-8", errors="replace") for top in ("game/crates", "game/mods", "games")
                 for p in sorted((ROOT / top).rglob("*.rs")))   # (the game side's switches)
     for name in list(tour.BASE_ENV) + ["LONGSHOT_SET", "HOS_CONTROL", "HOS_INPUT_LIVE", "HOS_WINDOW_SIZE", "HOS_WINDOW_NOACTIVATE",
                                        "RX_VK_SHOTS"]:
         assert not ('"%s"' % name not in env_src and name not in ("HOS_CONTROL",)), "%s: no switch of that name in the game's source" % name
     keys = {"output_res", "vsync", "resolution", "frame_rate_cap", "upscaling", "dlss", "handheld_profile", "ultrawide"}
-    for p in sorted((ROOT / "game" / "mods").glob("*/src/*.rs")):
+    for p in sorted(q for d in mod_manifest.system_dirs(ROOT) for q in Path(d).glob("*/src/*.rs")):
         keys.update(re.findall(r'&str = "([a-z0-9_\-]+)";', p.read_text(encoding="utf-8")))
-    for p in mod_manifest.folders(ROOT / "game" / "mods"):   # (a system mod's settings: their ids)
+    for p in mod_manifest.system_folders(ROOT):   # (a system mod's settings: their ids)
         keys.update(s["id"] for s in mod_manifest.read(p).get("settings", []) if "id" in s)
     for key in tour.BASE_INI:
         assert not (key not in keys), "%s: no Insert menu row writes it to longshot_options.ini" % key
@@ -151,10 +152,10 @@ def routes(tour, a):
     resumed = route.plan_stops(a, "child", first="Market")
     assert not (a["teleports"][resumed[0][1]][0] != "Market" or len(resumed) >= len(route.plan_stops(a, "child"))), "--first Market does not start the route there"
     for part in route.PARTS:   # (the runs of 8 stops cover the part's route, each starting where the one before ended)
-        runs = tour.chunks(a, part, 8)
+        runs = tour.chunks(route, a, part, 8)
         covered = sum((route.plan_stops(a, part, stops, first) for first, stops in runs), [])
         assert not (covered != route.plan_stops(a, part)), "the %s part's runs of 8 stops are not its route" % part
-    assert not (tour.chunks(a, "opening", 8) != [(None, None)]), "the opening part is not one run"
+    assert not (tour.chunks(route, a, "opening", 8) != [(None, None)]), "the opening part is not one run"
     assert not (len([s for s in route.route(a, stops=3) if s[0] == "visit"]) != 3), "--stops 3 is not three stops"
     over = route.route(a, "gameover")
     assert not (over[-1][0] != "gameover" or a["teleports"][over[-1][1]][0] != route.GAME_OVER_AT), "the gameover part does not go to %s" % route.GAME_OVER_AT
@@ -182,7 +183,7 @@ def items_where(tour, a):
         seen, rows = [], []
         g.press = lambda script, label=None: seen.append(("press", label))
         g.settle = lambda quiet, most, step=15: seen.append(("settle", quiet, most))
-        drive.play(g, a, route.route(a), rows, lambda label: (seen.append(("count", label)), rows.append({"stop": label})),
+        route.play(g, a, route.route(a), rows, lambda label: (seen.append(("count", label)), rows.append({"stop": label})),
                   types.SimpleNamespace(settle_quiet=150, settle_max=600))
         g.steps.close()
     pressed, used, picks, settles = [], set(), [], set()
@@ -208,7 +209,7 @@ def presses(tour):
     assert {"A", "B", "PLUS", "ZL", "ZR", "LUP", "RLEFT"} <= known, "host/nn_hid.c's button names not read: %s" % sorted(known)
     texts = [(route.LOOK, route.LOOK_SPAN), (route.ACT, route.ACT_SPAN), (route.PAUSE_TOUR, route.PAUSE_SPAN), (route.DIVE, route.DIVE_SPAN),
              (route.UNDERWATER_GEAR, route.GEAR_SPAN), (route.BOOTS_OFF, route.BOOTS_SPAN)]
-    texts += [route.pause_pick(k) for k in range(25)] + [(u, 1.0) for u in route.UNSTICK]
+    texts += [route.pause_pick(k) for k in range(25)] + [(u, 1.0) for u in drive.UNSTICK]
     for script, span in texts:
         for press in script.split(","):
             m = re.fullmatch(r"([\d.]+):([A-Z+]+)(?:/(\d+))?", press)
@@ -225,7 +226,7 @@ def cli(tour, a):
     assert not (t.parts != "opening,child-overworld,dungeons,adult-overworld" or t.chunk != 8 or t.nice != 19 or not t.publish), "tour's defaults: %s" % t
     for parts in t.parts.split(","):
         assert not (parts not in route.PARTS), "a default part that is not one: %s" % parts
-    for argv in (["run", "--game", "g", "--out", "o", "--part", "nope"], ["frobnicate"]):
+    for argv in (["run", "--out", "o"], ["frobnicate"]):
         try:
             with open(os.devnull, "w") as null:
                 old, sys.stderr = sys.stderr, null
@@ -243,6 +244,9 @@ def cli(tour, a):
     except SystemExit as e:
         if "nope" not in str(e):
             raise
+    ran = subprocess.run([sys.executable, "-I", str(TOUR), "run", "--game", "x", "--out", "x", "--dry-run", "--part", "nope"],
+                         capture_output=True, text=True)
+    assert ran.returncode and "no part 'nope' (all, child" in ran.stderr, "run --part nope: %s" % ran.stderr
     ran = subprocess.run([sys.executable, "-I", str(TOUR), "run", "--game", "x", "--out", "x", "--dry-run", "--part", "child",
                           "--stops", "3"], capture_output=True, text=True)
     lines = ran.stdout.splitlines()
@@ -268,7 +272,7 @@ def cli(tour, a):
         assert not ("system/graphics:output_res=640x360" not in env["LONGSHOT_SET"]), "the %s part's output is not 640x360: %s" % (part, env["LONGSHOT_SET"])
     for k, v in (("output_res", "640x360"), ("frame_pacing", "0"), ("frame_rate_cap", "6"), ("vsync", "0")):
         assert not (tour.BASE_INI.get(k) != v), "the runs' options: %s=%s, not %s" % (k, tour.BASE_INI.get(k), v)
-    assert (not ((r.settle_quiet, r.settle_max) != (route.SETTLE_QUIET, route.SETTLE_MAX) or not 30 <= route.SETTLE_QUIET < 150 or \
+    assert (not (route.settles(r) != (route.SETTLE_QUIET, route.SETTLE_MAX) or not 30 <= route.SETTLE_QUIET < 150 or \
             route.SETTLE_MAX < 4 * route.SETTLE_QUIET)), "the settle's defaults: %d quiet frames, %d at most" % (route.SETTLE_QUIET, route.SETTLE_MAX)
     old = p.parse_args(["run", "--game", "g", "--out", "o", "--settle-quiet", "150", "--settle-max", "600"])
     assert not ((old.settle_quiet, old.settle_max) != (150, 600)), "run --settle-quiet 150 --settle-max 600: %s %s" % (old.settle_quiet, old.settle_max)
@@ -281,7 +285,7 @@ def cli(tour, a):
     t.copy, t.out_dir = "/g-tour", "/o"
     cmd = tour.run_command(t, "dungeons", "play-dungeons-1", "Fire Temple (child)", 3, True)
     want = ["run", "--game", "/g-tour", "--out", "/o", "--name", "play-dungeons-1", "--part", "dungeons", "--nice", "19",
-            "--settle-quiet", str(route.SETTLE_QUIET), "--settle-max", str(route.SETTLE_MAX), "--env", "X=1",
+            "--env", "X=1",
             "--mem", "soft_mb=5000", "--first", "Fire Temple (child)", "--stops", "3", "--skip-opening", "--cpus", "6-11"]
     assert not (cmd[3:] != want), "the tour's run: %s" % cmd[3:]
     assert not (r.vk_profile is not None or t.vk_profile is not None or vkprofile.PGO_ENV in tour.run_env(r)), "--vk-profile is on by default"
@@ -656,20 +660,20 @@ def memory_guard(tour, a):
             calls.append((first, stops))
             return script[k]
         return run
-    first_chunk = tour.chunks(a, "child-overworld", 4)
-    tour.part_runs(a, "child-overworld", 4, start([(4, {"memory_stop": "x", "memory_soft": True, "left": plan[2:4]})] +
+    first_chunk = tour.chunks(route, a, "child-overworld", 4)
+    tour.part_runs(route, a, "child-overworld", 4, start([(4, {"memory_stop": "x", "memory_soft": True, "left": plan[2:4]})] +
                                                   [(0, {})] * 20), say=lambda *x, **k: 0)
     assert not (calls[:3] != [first_chunk[0], (plan[2], 2), first_chunk[1]] or len(calls) != len(first_chunk) + 1), "the tour does not go on from where the guard ended a game: %s" % calls[:4]
     calls.clear()
     hard = (4, {"memory_stop": "x", "memory_soft": False, "left": plan[1:4]})
-    tour.part_runs(a, "child-overworld", 4, start([hard, hard] + [(0, {})] * 20), say=lambda *x, **k: 0)
+    tour.part_runs(route, a, "child-overworld", 4, start([hard, hard] + [(0, {})] * 20), say=lambda *x, **k: 0)
     assert not (calls[:3] != [first_chunk[0], (plan[1], 3), (plan[2], 2)]), "a stop the guard ended twice is not left out: %s" % calls[:3]
     calls.clear()
-    out = tour.part_runs(a, "child-overworld", 4, start([(0, {}), (3, {"memory_wait": "x", "left": plan[4:8]})] + [(0, {})] * 20),
+    out = tour.part_runs(route, a, "child-overworld", 4, start([(0, {}), (3, {"memory_wait": "x", "left": plan[4:8]})] + [(0, {})] * 20),
                          say=lambda *x, **k: 0)
     assert not (out[-1] != (1, 3) or len(calls) != 2), "a part goes on after a game could not start for memory: %s" % out
     calls.clear()
-    tour.part_runs(a, "child-overworld", 4, start([(1, {})] + [(0, {})] * 20), say=lambda *x, **k: 0)
+    tour.part_runs(route, a, "child-overworld", 4, start([(1, {})] + [(0, {})] * 20), say=lambda *x, **k: 0)
     assert not (len(calls) != 1), "a part goes on after a failed game"
     args = type("A", (), {"mem": ["soft_mb=5000", "floor_gb=2.5"], "no_mem_guard": False})()
     m = tour.mem_settings(args)
@@ -788,7 +792,7 @@ def vk_profile(tour, a):
                                       cheat=lambda n: order.append("cheat") if "cheat" not in order else None,
                                       frames=lambda n: None)
             rows = []
-            drive.play(g, a, [("newgame",), ("items",)], rows, lambda label: (order.append("count"), rows.append({"stop": label})),
+            route.play(g, a, [("newgame",), ("items",)], rows, lambda label: (order.append("count"), rows.append({"stop": label})),
                       None)
         finally:
             drive.new_game = saved
@@ -958,7 +962,8 @@ class PipelineTour(unittest.TestCase):
         global bridge, drive, lists, memory, route, vkprofile
         cls.tour = load("scripts/pipeline_tour.py", "pipeline_tour")
         import longshot_bridge as bridge
-        from tours import drive, lists, memory, route, vkprofile
+        from tours import drive, lists, memory, vkprofile
+        route = games.default().tour()
         cls.a, cls.states = route.actions(), lists.state_tool()
 
     def test_source(self):

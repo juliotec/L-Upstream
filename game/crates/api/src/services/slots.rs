@@ -15,7 +15,7 @@ struct Slot<T> {
 }
 
 /// A table of objects held by handle, of one handle type.
-pub(crate) struct Slots<T> {
+pub struct Slots<T> {
     ty: HandleType,
     items: Vec<Option<Slot<T>>>,
     /// The empty slots below `items.len()`, the lowest on top: an insert takes the lowest, as a walk from the first
@@ -27,12 +27,12 @@ pub(crate) struct Slots<T> {
 
 impl<T> Slots<T> {
     /// A table of at most `cap` objects at once, of handle type `ty`.
-    pub(crate) fn new(ty: HandleType, cap: usize) -> Self {
+    pub fn new(ty: HandleType, cap: usize) -> Self {
         Self { ty, items: Vec::new(), free: BinaryHeap::new(), generation: 0, cap }
     }
 
     /// An object put in a free slot for `owner`: its handle, `None` when every slot is taken.
-    pub(crate) fn insert(&mut self, owner: &ModId, value: T) -> Option<Handle> {
+    pub fn insert(&mut self, owner: &ModId, value: T) -> Option<Handle> {
         let i = match self.free.pop() {
             Some(Reverse(i)) => i,
             None if self.items.len() < self.cap => {
@@ -56,19 +56,19 @@ impl<T> Slots<T> {
     }
 
     /// The object of a live handle of `owner`'s.
-    pub(crate) fn get(&self, owner: &ModId, h: Handle) -> Option<&T> {
+    pub fn get(&self, owner: &ModId, h: Handle) -> Option<&T> {
         let i = self.index(h)?;
         self.items[i].as_ref().filter(|s| &s.owner == owner).map(|s| &s.value)
     }
 
     /// The same, to change.
-    pub(crate) fn get_mut(&mut self, owner: &ModId, h: Handle) -> Option<&mut T> {
+    pub fn get_mut(&mut self, owner: &ModId, h: Handle) -> Option<&mut T> {
         let i = self.index(h)?;
         self.items[i].as_mut().filter(|s| &s.owner == owner).map(|s| &mut s.value)
     }
 
     /// A live handle of `owner`'s taken out: its object.
-    pub(crate) fn remove(&mut self, owner: &ModId, h: Handle) -> Option<T> {
+    pub fn remove(&mut self, owner: &ModId, h: Handle) -> Option<T> {
         let i = self.index(h)?;
         if self.items[i].as_ref().is_some_and(|s| &s.owner == owner) {
             self.free.push(Reverse(i));
@@ -79,7 +79,7 @@ impl<T> Slots<T> {
     }
 
     /// Every object of `owner`'s taken out, with its handle.
-    pub(crate) fn remove_owner(&mut self, owner: &ModId) -> Vec<(Handle, T)> {
+    pub fn remove_owner(&mut self, owner: &ModId) -> Vec<(Handle, T)> {
         let ty = self.ty as u16;
         let mut out = Vec::new();
         for (i, slot) in self.items.iter_mut().enumerate() {
@@ -95,7 +95,7 @@ impl<T> Slots<T> {
     }
 
     /// Every object `keep` refuses taken out (whoever holds it).
-    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
+    pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
         for (i, slot) in self.items.iter_mut().enumerate() {
             if slot.as_ref().is_some_and(|s| !keep(&s.value)) {
                 *slot = None;
@@ -105,17 +105,22 @@ impl<T> Slots<T> {
     }
 
     /// How many objects `owner` holds.
-    pub(crate) fn count_of(&self, owner: &ModId) -> usize {
+    pub fn count_of(&self, owner: &ModId) -> usize {
         self.items.iter().flatten().filter(|s| &s.owner == owner).count()
     }
 
     /// How many objects are held, all mods together.
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.items.iter().flatten().count()
     }
 
+    /// Whether no mod holds one.
+    pub fn is_empty(&self) -> bool {
+        self.items.iter().flatten().next().is_none()
+    }
+
     /// Every live object, with its handle and owner, in slot order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (Handle, &ModId, &T)> {
+    pub fn iter(&self) -> impl Iterator<Item = (Handle, &ModId, &T)> {
         let ty = self.ty as u16;
         self.items.iter().enumerate().filter_map(move |(i, s)| {
             s.as_ref().map(|s| {
@@ -129,7 +134,7 @@ impl<T> Slots<T> {
     }
 
     /// The same, to change.
-    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (Handle, &ModId, &mut T)> {
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (Handle, &ModId, &mut T)> {
         let ty = self.ty as u16;
         self.items.iter_mut().enumerate().filter_map(move |(i, s)| {
             s.as_mut().map(|s| {

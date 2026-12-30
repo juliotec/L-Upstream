@@ -31,7 +31,8 @@ use crate::journal::{LiveKey, Write};
 use crate::script::ScriptHost;
 use crate::value::{CallbackId, Handle, Json, ToValue, Value};
 
-use game_core::actors::{Actor, ActorWrite, Hit, WriteTarget};
+use game_api::actors::{Actor, ActorChange, Lift};
+use game_core::actors::{ActorWrite, Hit, WriteTarget};
 use game_core::sounds::Found;
 
 use super::Services;
@@ -79,8 +80,8 @@ pub(crate) fn handle_of(a: &Actor) -> Handle {
     Handle { ty: HandleType::Actor as u16, id: a.handle.id, generation: a.handle.generation }
 }
 
-pub(super) fn game_handle(h: Handle) -> game_core::actors::Handle {
-    game_core::actors::Handle { id: h.id, generation: h.generation }
+pub(super) fn game_handle(h: Handle) -> game_api::actors::Handle {
+    game_api::actors::Handle { id: h.id, generation: h.generation }
 }
 
 /// An actor's key: its handle as text.
@@ -106,8 +107,8 @@ fn v3f(v: [f32; 3]) -> Vec3 {
     Vec3 { x: f64::from(v[0]), y: f64::from(v[1]), z: f64::from(v[2]) }
 }
 
-fn lift_state(l: game_core::actors::Lift) -> LiftState {
-    use game_core::actors::Lift as L;
+fn lift_state(l: game_api::actors::Lift) -> LiftState {
+    use game_api::actors::Lift as L;
     match l {
         L::Free => LiftState::Free,
         L::Lifting => LiftState::Lifting,
@@ -222,19 +223,9 @@ pub(crate) fn player_kill_next(
 /// takes it only for Link, alive), tagged with its defeat's tag.
 fn player_kill_write(link: u64, tag: u32) -> ActorWrite {
     let mut w = ActorWrite::new(WriteTarget::Address(link));
-    w.damage =
-        Some(Hit { amount: game_core::layout::actors::DAMAGE_MAX, source: game_core::actors::Handle::default() });
+    w.damage = Some(Hit { amount: game_core::layout::actors::DAMAGE_MAX, source: game_api::actors::Handle::default() });
     w.tag = tag;
     w
-}
-
-/// The address of the actor a write is to, `None` for one no longer listed: Link is written by his address
-/// (`player.setPosition`) and by his handle in the list (`actors.setPosition`).
-fn written_actor(main: &MainThread, target: WriteTarget) -> Option<u64> {
-    match target {
-        WriteTarget::Listed(h) => game_core::actors::find(main, h).map(|a| a.address),
-        WriteTarget::Address(at) => Some(at),
-    }
 }
 
 /// The actors service's state.
@@ -302,33 +293,6 @@ fn of_gait(gait: Option<Gait>) -> &'static str {
     }
 }
 
-/// What a poll saw, gathered so the events fire with no borrow held.
-#[derive(Default)]
-struct Seen {
-    out: Vec<(EventId, Actor, Option<DropKind>)>,
-}
-
-impl game_core::actors::ActorsSink for Seen {
-    fn spawned(&mut self, a: &Actor) {
-        self.out.push((EventId::ActorsSpawned, a.clone(), None));
-    }
-    fn removed(&mut self, a: &Actor) {
-        self.out.push((EventId::ActorsRemoved, a.clone(), None));
-    }
-    fn died(&mut self, a: &Actor) {
-        self.out.push((EventId::ActorsDied, a.clone(), None));
-    }
-    fn lifted(&mut self, a: &Actor) {
-        self.out.push((EventId::ActorsLifted, a.clone(), None));
-    }
-    fn thrown(&mut self, a: &Actor) {
-        self.out.push((EventId::ActorsThrown, a.clone(), None));
-    }
-    fn dropped(&mut self, a: &Actor, fell: bool) {
-        self.out.push((EventId::ActorsDropped, a.clone(), Some(if fell { DropKind::Fell } else { DropKind::Put })));
-    }
-}
-
 fn query_matches(a: &ActorInfo, q: &ActorQuery) -> bool {
     q.r#type.as_ref().is_none_or(|t| &a.r#type == t)
         && q.type_prefix.as_ref().is_none_or(|p| a.r#type.starts_with(p.as_str()))
@@ -346,9 +310,23 @@ fn dist2(p: &Vec3, c: &crate::bindings::ActorPoint) -> f64 {
 }
 
 impl Services {
+    /// The actor of that handle, while the game lists it.
+    pub(super) fn actor(&self, main: &MainThread, h: Handle) -> Option<Actor> {
+        self.game.actors.find(main, game_handle(h))
+    }
+
+    /// The address of the actor a write is to, `None` for one no longer listed: Link is written by his address
+    /// (`player.setPosition`) and by his handle in the list (`actors.setPosition`).
+    fn written_actor(&self, main: &MainThread, target: WriteTarget) -> Option<u64> {
+        match target {
+            WriteTarget::Listed(h) => self.game.actors.find(main, h).map(|a| a.address),
+            WriteTarget::Address(at) => Some(at),
+        }
+    }
+
     fn actor_info(&self, main: &MainThread, a: &Actor) -> ActorInfo {
-        let by = |r: Option<game_core::actors::ActorRef>| {
-            r.and_then(|r| game_core::actors::by_address(main, r.address, r.serial)).map(|t| handle_of(&t))
+        let by = |r: Option<game_api::actors::ActorRef>| {
+            r.and_then(|r| self.game.actors.at_address(main, r.address, r.serial)).map(|t| handle_of(&t))
         };
         ActorInfo {
             actor: handle_of(a),
@@ -358,7 +336,7 @@ impl Services {
             position: a.pos.map(v3f),
             life: a.life.map(i64::from),
             max_life: a.max_life.map(i64::from),
-            rotation: a.rot.as_ref().and_then(game_core::actors::rotation_to_angles).map(|g| Rotation {
+            rotation: a.rot.as_ref().and_then(game_api::actors::rotation_to_angles).map(|g| Rotation {
                 yaw: g.yaw,
                 pitch: g.pitch,
                 roll: g.roll,
@@ -381,7 +359,7 @@ impl Services {
     pub(crate) fn player_actor(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<ActorInfo>> {
         let main = cx.main()?;
         Ok(game_core::player::actor()
-            .and_then(|link| game_core::actors::by_address(main, link, 0))
+            .and_then(|link| self.game.actors.at_address(main, link, 0))
             .map(|a| self.actor_info(main, &a)))
     }
 
@@ -390,7 +368,7 @@ impl Services {
     pub(crate) fn player_target(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<ActorInfo>> {
         let main = cx.main()?;
         Ok(game_core::player::target()
-            .and_then(|r| game_core::actors::by_address(main, r.address, r.serial))
+            .and_then(|r| self.game.actors.at_address(main, r.address, r.serial))
             .map(|a| self.actor_info(main, &a)))
     }
 
@@ -399,7 +377,7 @@ impl Services {
     pub(crate) fn player_attention(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<PlayerAttention>> {
         let main = cx.main()?;
         Ok(game_core::player::attention().and_then(|at| {
-            let a = game_core::actors::by_address(main, at.target.address, at.target.serial)?;
+            let a = self.game.actors.at_address(main, at.target.address, at.target.serial)?;
             Some(PlayerAttention {
                 frame: self.frame_no(),
                 target: self.actor_info(main, &a),
@@ -410,7 +388,7 @@ impl Services {
 
     fn lift_event(&self, main: &MainThread, a: &Actor) -> ActorLiftEvent {
         let lifter =
-            a.lifter.and_then(|r| game_core::actors::by_address(main, r.address, r.serial)).map(|t| handle_of(&t));
+            a.lifter.and_then(|r| self.game.actors.at_address(main, r.address, r.serial)).map(|t| handle_of(&t));
         ActorLiftEvent {
             actor: handle_of(a),
             key: key_of(a),
@@ -434,9 +412,7 @@ impl Services {
                 return;
             }
         }
-        let n = game_core::actors::count(main);
-        let infos: Vec<ActorInfo> =
-            (0..n).filter_map(|i| game_core::actors::at(main, i)).map(|a| self.actor_info(main, &a)).collect();
+        let infos: Vec<ActorInfo> = self.game.actors.list(main).iter().map(|a| self.actor_info(main, a)).collect();
         let mut s = self.actors.borrow_mut();
         s.snapshots = infos;
         s.snap_frame = frame;
@@ -682,7 +658,7 @@ impl Services {
         perm: Permission,
         w: ActorWrite,
     ) -> ApiResult<bool> {
-        self.queue_write_at(main, id, setup, perm, written_actor(main, w.target), w)
+        self.queue_write_at(main, id, setup, perm, self.written_actor(main, w.target), w)
     }
 
     /// [`Self::queue_write_as`] with the address of the actor given ([`Queued::at`]).
@@ -738,7 +714,7 @@ impl Services {
     fn queue_checked_as(&self, cx: &CallCx<'_>, actor: Handle, w: ActorWrite, perm: Permission) -> ApiResult<bool> {
         let main = cx.main()?;
         let h = game_handle(actor);
-        if game_core::actors::find(main, h).is_none()
+        if self.game.actors.find(main, h).is_none()
             || self.game_mode() != GameMode::Play
             || !game_core::actors::can_write(main, h, w.kinds())
         {
@@ -751,7 +727,7 @@ impl Services {
     /// under `actors.sound`, at most [`SOUNDS_A_SECOND`] a second a mod.
     fn play_sound_of(&self, cx: &CallCx<'_>, actor: Handle, key: &str) -> ApiResult<bool> {
         let main = cx.main()?;
-        let Some(a) = game_core::actors::find(main, game_handle(actor)) else { return Ok(false) };
+        let Some(a) = self.actor(main, actor) else { return Ok(false) };
         // (Link's sounds are read only: false before any search, whatever the key, as the writes refuse him)
         if self.game_mode() != GameMode::Play || a.type_name == "Player" {
             return Ok(false);
@@ -790,8 +766,8 @@ impl Services {
     /// of what changes from now on, so a list whose polls are put off is made now, not at the next frame's poll (an enemy
     /// felled between the two would be dead in the first list, and its death told to no one).
     pub(crate) fn actors_frame_end(&mut self, main: &MainThread, scripts: &dyn ScriptHost) {
-        if game_core::actors::putting_off(main) && list_heard(scripts) {
-            game_core::actors::ask(main);
+        if self.game.actors.putting_off(main) && list_heard(scripts) {
+            self.game.actors.ask(main);
         }
     }
 
@@ -813,13 +789,9 @@ impl Services {
                 || !s.directings.is_empty()
         };
         read |= follows;
-        let f = game_core::actors::features();
-        let watch = read && f.contains(game_core::actors::Features::LIST);
-        if watch != game_core::actors::watching() {
-            game_core::actors::watch(main, watch);
-            if !watch {
-                self.actors.get_mut().anims.list_emptied();
-            }
+        self.game.actors.watch(main, read);
+        if !read {
+            self.actors.get_mut().anims.list_emptied();
         }
         // (the subscriptions looked at only while a running mod may read: a frame with none makes no list)
         let damage_listened = self.perms.borrow().running_bits() & Permission::ActorsRead.bit() != 0
@@ -827,7 +799,7 @@ impl Services {
                 .subscriptions(EventId::ActorsDamaged as u16)
                 .iter()
                 .any(|(id, _)| self.holds_p(id, Permission::ActorsRead));
-        let damage = watch && game_core::rules::features().damage && damage_listened;
+        let damage = read && game_core::rules::features().damage && damage_listened;
         if damage != game_core::rules::damage_watching() {
             let _ = game_core::rules::damage_watch(main, damage);
         }
@@ -836,40 +808,49 @@ impl Services {
                 .subscriptions(EventId::ActorsGuarded as u16)
                 .iter()
                 .any(|(id, _)| self.holds_p(id, Permission::ActorsRead));
-        let guard = watch && guard_listened;
+        let guard = read && guard_listened;
         if guard != game_core::guard::watching() {
             game_core::guard::watch(main, guard);
         }
-        let noting = watch && game_core::anim::features().hook && self.animated_listened(scripts);
+        let noting = read && game_core::anim::features().hook && self.animated_listened(scripts);
         if noting != game_core::anim::watching() {
             game_core::anim::watch(main, noting);
         }
         // (a poll is for an event a mod hears, for the services, or for a mod that has asked for the list: none yet, it waits
         // for the first question)
         let heard = follows || damage || guard || noting || list_heard(scripts);
-        if watch && (heard || !game_core::actors::put_off(main, self.frame_no())) {
-            let mut seen = Seen::default();
-            game_core::actors::poll(main, &mut seen, self.frame_no());
+        if read && (heard || !self.game.actors.put_off(main, self.frame_no())) {
+            let changes = self.game.actors.poll(main, self.frame_no());
             self.actors.get_mut().polls += 1;
-            for (ev, a, how) in seen.out {
-                match ev {
-                    EventId::ActorsRemoved => {
+            for (change, a) in changes {
+                match change {
+                    ActorChange::Removed => {
                         self.attach_actor_gone(main, handle_of(&a), false);
                         self.poses_actor_gone(main, handle_of(&a));
                         self.materials_actor_gone(main, handle_of(&a));
                         self.anims_actor_gone(main, handle_of(&a));
                         self.directings_actor_gone(handle_of(&a));
                     }
-                    EventId::ActorsDied => self.attach_actor_gone(main, handle_of(&a), true),
+                    ActorChange::Died => self.attach_actor_gone(main, handle_of(&a), true),
                     _ => {}
                 }
-                let payload = match ev {
-                    EventId::ActorsLifted | EventId::ActorsThrown | EventId::ActorsDropped => {
+                let event = match change {
+                    ActorChange::Removed => EventId::ActorsRemoved,
+                    ActorChange::Spawned => EventId::ActorsSpawned,
+                    ActorChange::Died => EventId::ActorsDied,
+                    ActorChange::Lifted => EventId::ActorsLifted,
+                    ActorChange::Thrown => EventId::ActorsThrown,
+                    ActorChange::Dropped => EventId::ActorsDropped,
+                };
+                let payload = match change {
+                    ActorChange::Lifted | ActorChange::Thrown | ActorChange::Dropped => {
                         let mut e = self.lift_event(main, &a);
-                        if ev == EventId::ActorsThrown && a.thrown != [0.0; 3] {
+                        if change == ActorChange::Thrown && a.thrown != [0.0; 3] {
                             e.velocity = Some(v3f(a.thrown));
                         }
-                        e.how = how;
+                        if change == ActorChange::Dropped {
+                            e.how = Some(if a.lift == Some(Lift::Fell) { DropKind::Fell } else { DropKind::Put });
+                        }
                         e.to_value()
                     }
                     _ => ActorEvent {
@@ -881,7 +862,7 @@ impl Services {
                     }
                     .to_value(),
                 };
-                scripts.fire(main, self, ev as u16, &payload, None);
+                scripts.fire(main, self, event as u16, &payload, None);
             }
             if game_core::rules::damage_watching() {
                 self.fire_damage(main, scripts);
@@ -904,8 +885,8 @@ impl Services {
             let n = d.len();
             for hit in d {
                 let Some(a) = game_core::actors::by_life(main, hit.target) else { continue };
-                let src = game_core::actors::by_address(main, hit.source.source, hit.source.source_serial);
-                let own = game_core::actors::by_address(main, hit.source.owner, hit.source.owner_serial);
+                let src = self.game.actors.at_address(main, hit.source.source, hit.source.source_serial);
+                let own = self.game.actors.at_address(main, hit.source.owner, hit.source.owner_serial);
                 let e = ActorDamage {
                     actor: handle_of(&a),
                     key: key_of(&a),
@@ -944,8 +925,8 @@ impl Services {
             let n = g.len();
             for block in g {
                 let Some(a) = game_core::actors::by_life(main, block.target) else { continue };
-                let src = game_core::actors::by_address(main, block.source, block.source_serial);
-                let own = game_core::actors::by_address(main, block.owner, block.owner_serial);
+                let src = self.game.actors.at_address(main, block.source, block.source_serial);
+                let own = self.game.actors.at_address(main, block.owner, block.owner_serial);
                 let e = ActorGuard {
                     actor: handle_of(&a),
                     key: key_of(&a),
@@ -1204,7 +1185,7 @@ impl Services {
             .collect();
         self.actors.get_mut().hooks = keep;
         let order = self.answer_order();
-        let n = game_core::actors::count(main);
+        let actors = self.game.actors.list(main);
         let mut any = false;
         for q in game_core::queries::Query::ALL {
             let mut got: Vec<game_core::queries::QueryAnswer> = Vec::new();
@@ -1229,12 +1210,11 @@ impl Services {
                     continue;
                 }
                 let mut asked = 0;
-                for i in 0..n {
+                for a in &actors {
                     if asked >= ANSWER_ACTORS || got.len() >= ANSWERS_A_QUERY {
                         break;
                     }
-                    let Some(a) = game_core::actors::at(main, i) else { continue };
-                    let info = self.actor_info(main, &a);
+                    let info = self.actor_info(main, a);
                     let fq = ActorQuery {
                         r#type: f.r#type.clone(),
                         type_prefix: f.type_prefix.clone(),
@@ -1348,9 +1328,7 @@ impl Services {
                 }
                 game_core::spawn::SpawnState::Made if x.key.is_none() && !x.removing => {
                     let made = *x.made_frame.get_or_insert(frame);
-                    let listed = (0..game_core::actors::count(main))
-                        .filter_map(|k| game_core::actors::at(main, k))
-                        .find(|a| a.address == info.actor);
+                    let listed = self.game.actors.list(main).into_iter().find(|a| a.address == info.actor);
                     if let Some(a) = listed {
                         let key = key_of(&a);
                         if let Some(p) = x.promise.take() {
@@ -1471,12 +1449,12 @@ impl ActorsApi for Services {
 
     fn info(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<Option<ActorInfo>> {
         let main = cx.main()?;
-        Ok(game_core::actors::find(main, game_handle(actor)).map(|a| self.actor_info(main, &a)))
+        Ok(self.actor(main, actor).map(|a| self.actor_info(main, &a)))
     }
 
     fn alive(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<bool> {
         let main = cx.main()?;
-        Ok(game_core::actors::find(main, game_handle(actor)).is_some())
+        Ok(self.actor(main, actor).is_some())
     }
 
     fn damage(&self, cx: &mut CallCx<'_>, actor: Handle, amount: i64, source: Handle) -> ApiResult<bool> {
@@ -1485,7 +1463,7 @@ impl ActorsApi for Services {
         if !(1..=i64::from(max)).contains(&amount) {
             return Err(ApiError::argument(format!("damage is 1 to {max} quarter hearts")));
         }
-        if game_core::actors::find(main, game_handle(source)).is_none() {
+        if self.actor(main, source).is_none() {
             return Ok(false);
         }
         let mut w = ActorWrite::new(WriteTarget::Listed(game_handle(actor)));
@@ -1495,7 +1473,7 @@ impl ActorsApi for Services {
 
     fn set_life(&self, cx: &mut CallCx<'_>, actor: Handle, life: i64) -> ApiResult<bool> {
         let main = cx.main()?;
-        let a = game_core::actors::find(main, game_handle(actor));
+        let a = self.actor(main, actor);
         if let Some(max) = a.as_ref().and_then(|a| a.max_life)
             && !(1..=i64::from(max)).contains(&life)
         {
@@ -1534,7 +1512,7 @@ impl ActorsApi for Services {
             )));
         }
         let mut w = ActorWrite::new(WriteTarget::Listed(game_handle(actor)));
-        w.rot = Some(game_core::actors::rotation_from_angles(rotation.yaw, rotation.pitch, rotation.roll));
+        w.rot = Some(game_api::actors::rotation_from_angles(rotation.yaw, rotation.pitch, rotation.roll));
         self.queue_checked(cx, actor, w)
     }
 
@@ -1626,7 +1604,7 @@ impl ActorsApi for Services {
         }
         let played = matches!(self.game_mode(), GameMode::Play | GameMode::Paused | GameMode::Movie);
         let slot = if played {
-            let rot = game_core::actors::rotation_from_angles(yaw, pitch, roll);
+            let rot = game_api::actors::rotation_from_angles(yaw, pitch, roll);
             Some(game_core::spawn::ask(main, &ty, &[x as f32, y as f32, z as f32], &rot).ok_or_else(|| {
                 ApiError::limit(format!(
                     "the mods together have {} actors spawned or waiting, the most there may be",
@@ -1681,7 +1659,7 @@ impl ActorsApi for Services {
 
     fn despawn(&self, cx: &mut CallCx<'_>, actor: Handle, options: &DespawnOptions) -> ApiResult<bool> {
         let main = cx.main()?;
-        let a = game_core::actors::find(main, game_handle(actor));
+        let a = self.actor(main, actor);
         if a.as_ref().is_some_and(|a| a.type_name == "Player") {
             return Err(ApiError::argument("Link is never despawned: he is the game's"));
         }
@@ -1689,7 +1667,7 @@ impl ActorsApi for Services {
         if self.game_mode() != GameMode::Play || Some(a.address) == game_core::player::actor() {
             return Ok(false);
         }
-        if a.lift.is_some_and(game_core::actors::Lift::is_bound) || game_core::actors::held(a.address) {
+        if a.lift.is_some_and(Lift::is_bound) || game_core::actors::held(a.address) {
             return Ok(false);
         }
         let respawn = match options.respawn {
@@ -1754,8 +1732,8 @@ impl ActorsApi for Services {
         if child == parent {
             return Err(ApiError::argument("an actor is not attached to itself"));
         }
-        let c = game_core::actors::find(main, game_handle(child));
-        let pa = game_core::actors::find(main, game_handle(parent));
+        let c = self.actor(main, child);
+        let pa = self.actor(main, parent);
         if c.as_ref().is_some_and(|c| c.type_name == "Player") {
             return Err(ApiError::argument(
                 "Link is never attached: his place is the game's and player.setPosition's (he can be a parent)",
@@ -1781,7 +1759,7 @@ impl ActorsApi for Services {
             return Ok(false);
         }
         let again = self.actors.borrow().attachments.iter().any(|a| a.owner == id && !a.ending && a.child == child);
-        if !again && c.lift.is_some_and(game_core::actors::Lift::is_bound) {
+        if !again && c.lift.is_some_and(Lift::is_bound) {
             self.attach_refused(&id, &c.type_name, "its lifter holds it");
             return Ok(false);
         }
@@ -1808,7 +1786,7 @@ impl ActorsApi for Services {
                 )));
             }
         }
-        let rot = game_core::actors::rotation_from_angles(yaw, pitch, roll);
+        let rot = game_api::actors::rotation_from_angles(yaw, pitch, roll);
         let t =
             off.map_or([0.0; 3], |p| [p.x.unwrap_or(0.0) as f32, p.y.unwrap_or(0.0) as f32, p.z.unwrap_or(0.0) as f32]);
         let mut offset = [0f32; 12];
@@ -1933,7 +1911,7 @@ impl ActorsApi for Services {
 
     fn sounds(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<Option<Vec<String>>> {
         let main = cx.main()?;
-        Ok(game_core::actors::find(main, game_handle(actor)).and_then(|a| game_core::sounds::keys(a.address)))
+        Ok(self.actor(main, actor).and_then(|a| game_core::sounds::keys(a.address)))
     }
 
     fn play_sound(&self, cx: &mut CallCx<'_>, actor: Handle, key: &str) -> ApiResult<bool> {
@@ -2245,7 +2223,7 @@ mod tests {
         let main = MainThread::for_tests();
         let mut s = running(&main, &["local/a", "local/b"], &["state.write", "actors.write"]);
         let (a, b) = (ModId::new("local/a"), ModId::new("local/b"));
-        let listed = WriteTarget::Listed(game_core::actors::Handle { id: 1, generation: 1 });
+        let listed = WriteTarget::Listed(game_api::actors::Handle { id: 1, generation: 1 });
         let to = |target, x: f32, exact| {
             let mut w = ActorWrite::new(target);
             w.pos = Some([x, 0.0, 0.0]);

@@ -20,9 +20,14 @@ block = "enum { HOS_PAD_SOUTH"
 source = "gpu/vk/vk_api.h"
 block = "enum { HOS_KEY_MOVE_UP"
 
-[input_sprint_blocked]
-source = "host/nn_hid.c"
-between = ["enum { SPRINT_BLOCKED", "\n"]
+[input_game_pad]
+source = "game/game.h"
+between = ["typedef struct GamePad {", "\n\n"]
+
+# (the type alone: a check that compiles row_plays or the rows' state)
+[game_row_play]
+source = "game/game.h"
+between = ["typedef struct GameRowPlay {", "\n\n"]
 
 [input_hid_state]
 source = "host/nn_hid.c"
@@ -52,8 +57,7 @@ parts = [{block = "static int keyboard_counts("}, {block = "static int key("},
          {block = "static void mouse_buttons_arm_screen("}, {block = "static void mouse_buttons_arm("},
          {between = ["static int pause_space_reserved;", "\n"]},
          {block = "static int bound_down("}, {block = "static uint64_t hud_pad_mask("}, {block = "static void hud_shortcut("},
-         {block = "static void oc_notes("}, {block = "static uint64_t oc_pad_word("}, {block = "static int flight_jump_shortcut("},
-         {block = "static uint64_t flight_climb("}, {block = "static int flight_takes_input("},
+         {block = "static void row_plays("}, {block = "static uint64_t row_play_word("},
          {block = "static uint64_t act_step("}, {block = "static uint64_t pads_for_game("}, {block = "static void read_input("}]
 
 [[input_hid_read.mutant]]
@@ -125,24 +129,36 @@ source = "host/nn_hid.c"
 parts = [{block = "static uint64_t stick_way("}, {block = "static uint64_t pad_left_stick_way("}, {block = "static void page_arrows("}, {block = "static void stick_witness("}, {block = "static void npad_states("}]
 
 [[input_hid_npad.mutant]]
+name = "the game's rules see ZR as the player holds it, before its Toggle"
+replace = [[".buttons = buttons,", ".buttons = toggles.previous,"]]
+
+[[input_hid_npad.mutant]]
 name = "Move direction turns the stick with the game's pause menu up"
-replace = [["if (!hos_input_held() && hos_headset_move_now(move_turn) && !game_menu_screen_up())", "if (!hos_input_held() && hos_headset_move_now(move_turn))"]]
+replace = [["if (!hos_input_held() && hos_headset_move_now(move_turn) && !own_menu)", "if (!hos_input_held() && hos_headset_move_now(move_turn))"]]
 
 [[input_hid_npad.mutant]]
 name = "Move direction turns the stick with the Insert menu up"
-replace = [["if (!hos_input_held() && hos_headset_move_now(move_turn) && !game_menu_screen_up())", "if (hos_headset_move_now(move_turn) && !game_menu_screen_up())"]]
+replace = [["if (!hos_input_held() && hos_headset_move_now(move_turn) && !own_menu)", "if (hos_headset_move_now(move_turn) && !own_menu)"]]
 
 [[input_hid_npad.mutant]]
 name = "Move direction's turn not given to the game"
 replace = [["        hs_move_turn(stick, move_turn[0], move_turn[1]);\n", "        (void)move_turn;\n"]]
 
 [[input_hid_npad.mutant]]
-name = "the free camera takes L, R and the sticks from the game's pause menu"
-replace = [["if (free_camera && !menu_open && !game_menu_screen_up()) {", "if (free_camera && !menu_open) {"]]
+name = "a key's tilt handed to the game's rules as the pads'"
+replace = [[".pads_right = {pad_aim[0], pad_aim[1]},", ".pads_right = {stick[2], stick[3]},"]]
 
 [[input_hid_npad.mutant]]
-name = "the flight takes the free camera's buttons as a game menu's moment ends between two reads"
-replace = [["} else if (!free_camera && flight_takes_input(flying, menu_open)) {", "} else if (flight_takes_input(flying, menu_open)) {"]]
+name = "the stick the game's rules turned not given to the game"
+replace = [["        memcpy(stick, pad.stick, sizeof pad.stick);\n", ""]]
+
+[[input_hid_npad.mutant]]
+name = "a test run behind another window read as the player away"
+replace = [["(!sprint_excluded && !in_front && !pads_behind)", "(!in_front && !pads_behind)"]]
+
+[[input_hid_npad.mutant]]
+name = "a replay's frame leaves a press under way in the game's rules"
+replace = [["            game_pad(NULL);\n", ""]]
 
 [[input_hid_npad.mutant]]
 name = "a mod page leaves the stick moving the parked System page"
@@ -197,33 +213,6 @@ parts = [{between = ["enum { TEXT_QUEUE", "static int host_take_text("]}, {block
 source = "host/display.c"
 block = "        if (hos_text_focus()) {   /* (a text field"
 
-# (test_aim_invert: the pads' read, the stick's ranges and aim_invert, with read_input's pad block)
-[aim_touchpad]
-source = "gpu/vk/vk_api.h"
-between = ["enum { HOS_PAD_TOUCHPAD =", "\n"]
-
-[aim_hid]
-source = "host/nn_hid.c"
-parts = [{block = "static uint64_t hud_pad_mask("}, {block = "static uint64_t bound_pad_buttons("},
-         {between = ["static volatile LONG pad_raw_now;", "uint32_t hos_pad_raw("]}, {between = ["enum { SPRINT_KEY = 1", "\n"]},
-         {block = "static int pad_sprint_down("}]
-
-[aim_hid_range]
-source = "host/nn_hid.c"
-parts = [{block = "void hos_stick_range("}, {between = ["static volatile LONG xinput_pads_now;", "static void pads_read("]}]
-
-[aim_hid_pads]
-source = "host/nn_hid.c"
-parts = [{block = "static void pads_stick_in("}, {block = "static void pads_read("}, {block = "static void aim_invert("}]
-
-[[aim_hid_pads.mutant]]
-name = "any item on ZR aims (the hammer too)"
-replace = [["(zr_item != RENHDRUM_ITEM_BOW && zr_item != RENHDRUM_ITEM_AIM_TOOL)", "(zr_item == RENHDRUM_ITEM_NONE)"]]
-
-[aim_pad_block]
-source = "host/nn_hid.c"
-block = "static uint64_t pads_for_game("
-
 # (test_alt_enter: Enter hidden under Alt; the window procedures' Alt cases, each alone)
 [alt_syschar_game]
 source = "host/display.c"
@@ -250,7 +239,7 @@ end_first = true
 source = "host/nn_hid.c"
 parts = [{between = ["static volatile LONG toggle_reset, hud_bind_generation;", "static int sampled_pad(int i, int k) {"]},
          {block = "static int sampled_pad(int i, int k) {"},
-         {between = ["volatile uint64_t hos_oc_note_bits;", "/* The shortcut owns its physical inputs"]},
+         {between = ["static GameRowPlay row_play_rows;", "/* The shortcut owns its physical inputs"]},
          {block = "static uint64_t hud_pad_mask("}, {block = "static uint64_t bound_pad_buttons("},
          {between = ["static int mouse_vk_slot(", "static int bound_down("]}, {block = "static int bound_down("},
          {block = "static void hud_shortcut("}]
@@ -317,24 +306,6 @@ replace = [["if (first && (counts || way_out)) hos_vk_note_key_press", "if (firs
 [[kmo_record.mutant]]
 name = "Insert the way out whatever the Open menu key"
 replace = [["(int)wp == HOS_SETTING(menu_shortcut, VK_INSERT)", "wp == VK_INSERT"]]
-
-# (batch 29-30, flight_shortcut: the buttons and the flight's double-tap)
-[input_flight]
-source = "host/nn_hid.c"
-parts = [{between = ["enum { B_A = 0", "};"]}, {between = ["static int flight_mode(void)", "/* Menu, capture, focus and rebinding"]}]
-replace = [["static int flight_mode(void)", "};\nstatic int flight_mode(void)"]]
-
-[[input_flight.mutant]]
-name = "the flight's Jump always X, whatever the game's Swap Jump Controls"
-replace = [["    const uint64_t jump = game_jump_button();", "    const uint64_t jump = 1ULL << B_X;"]]
-
-[[input_flight.mutant]]
-name = "the flight's climb always X, whatever the game's Swap Jump Controls"
-replace = [["    return game_jump_button() | (1ULL << B_R);", "    return (1ULL << B_X) | (1ULL << B_R);"]]
-
-[[input_flight.mutant]]
-name = "the flight takes B, L, R and the stick from the game's pause menu"
-replace = [["    return flying && !menu_open && !game_note_wait() && !game_menu_screen_up();", "    return flying && !menu_open && !game_note_wait();"]]
 
 # (batch 31-32: input recordings, issue 1113: the glue with its platform stubbed)
 [input_movie_glue]
@@ -565,10 +536,10 @@ source = "host/nn_hid.c"
 parts = [{block = "static int key("},
          {between = ["static volatile LONG toggle_reset, hud_bind_generation;", "static int sampled_pad(int i, int k) {"]},
          {block = "static int sampled_pad(int i, int k) {"},
-         {between = ["volatile uint64_t hos_oc_note_bits;", "/* The shortcut owns its physical inputs"]},
+         {between = ["static GameRowPlay row_play_rows;", "/* The shortcut owns its physical inputs"]},
          {between = ["static int mouse_vk_slot(", "static int bound_down("]}, {block = "static int bound_down("},
          {block = "static void pads_stick_in("}, {block = "static uint64_t hud_pad_mask("},
-         {block = "static uint64_t bound_pad_buttons("}, {block = "static void hud_shortcut("}, {block = "static void oc_notes("},
+         {block = "static uint64_t bound_pad_buttons("}, {block = "static void hud_shortcut("}, {block = "static void row_plays("},
          {block = "static uint64_t pads_touch_buttons("},
          {block = "static int pads_in_background("}]
 
@@ -695,13 +666,14 @@ source = "host/gyro_aim.c"
 parts = [{block = "void hos_gyro_aim_focus_lost("}, {block = "static int owns_sensor_raw("},
          {block = "static void ownership_note("}, {block = "unsigned hos_gyro_aim_ownership_epoch("},
          {block = "int hos_gyro_aim_owns_sensor("}, {block = "void hos_gyro_aim_feed("},
-         {block = "int hos_gyro_aim_camera("}, {block = "int hos_gyro_aim_take_camera_turn("},
-         {block = "int hos_gyro_aim_activity("}]
+         {between = ["int hos_gyro_cam_counts(", "\n"]}, {block = "int hos_gyro_cam_take("},
+         {between = ["void hos_gyro_cam_turned(", "\n"]},
+         {block = "int hos_gyro_aim_take_camera_turn("}]
 
 [[gyro_gate.mutant]]
 name = "the laser's baseline kept across a change of a mod's reflection"
 replace = [["epoch_changed || reflect_changed) {", "epoch_changed) {"]]
-output = "fabsf.ctx.v.0.. < 1e-4f"
+output = "fabs.turn.0.. < 1e-4"
 
 # (pad_menu_button: the pause menu's cursor on a mod's button and the A the host keeps from the game there)
 [pad_menu_button]

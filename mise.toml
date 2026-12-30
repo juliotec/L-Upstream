@@ -84,6 +84,8 @@ depends = ["shaders"]   # (the system mods' trust hash covers their compiled eff
 run = """
 set -euo pipefail
 cargo fmt --all --check
+# (the games' own code: cargo fmt finds no module behind an include!)
+rustfmt --check --edition 2024 games/*/src/lib.rs
 # (two invocations: modtool runs the game's crates on host-sys's fake host and turns on serde_json's preserve_order,
 # which one invocation would unify into the game's crates and compile their real host paths out of the checks)
 cargo clippy --workspace --exclude modtool --all-targets --locked -- -D warnings

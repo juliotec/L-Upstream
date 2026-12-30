@@ -79,17 +79,26 @@ impl ModDir {
     }
 }
 
-/// Whether `dir` is a built-in mod's folder: a folder of a checkout's `game/mods/` (beside `game/crates/api/`). Only
-/// those are read as the game reads its own (`system/` ids allowed); a player's folder claiming a `system/` id elsewhere
-/// is read as a player's, which refuses it.
+/// The checkout whose built-in mod's folder `dir` is: a folder of its `game/mods/`, or of a game package's own
+/// (`games/<id>/mods/`), with `game/crates/api/` there.
+#[must_use]
+pub(crate) fn checkout_of(dir: &Path) -> Option<PathBuf> {
+    let dir = dir.canonicalize().ok()?;
+    let mods = dir.parent().filter(|m| m.file_name().is_some_and(|n| n == "mods"))?;
+    let game = mods.parent()?;
+    let root = if game.file_name()? == "game" {
+        game.parent()?
+    } else {
+        game.parent().filter(|g| g.file_name().is_some_and(|n| n == "games"))?.parent()?
+    };
+    root.join("game/crates/api/Cargo.toml").is_file().then(|| root.to_path_buf())
+}
+
+/// Whether `dir` is a built-in mod's folder ([`checkout_of`]). Only those are read as the game reads its own (`system/`
+/// ids allowed); a player's folder claiming a `system/` id elsewhere is read as a player's, which refuses it.
 #[must_use]
 pub(crate) fn is_built_in(dir: &Path) -> bool {
-    let Ok(dir) = dir.canonicalize() else { return false };
-    let Some(mods) = dir.parent() else { return false };
-    let Some(game) = mods.parent() else { return false };
-    mods.file_name().is_some_and(|n| n == "mods")
-        && game.file_name().is_some_and(|n| n == "game")
-        && game.join("crates").join("api").join("Cargo.toml").is_file()
+    checkout_of(dir).is_some()
 }
 
 /// The folder a command names (its one plain argument), `.` when none.

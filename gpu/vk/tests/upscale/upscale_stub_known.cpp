@@ -9,6 +9,7 @@
 //
 // temporal_rejected_network is cut out of vk_draw.cpp with gameplay_network, over stand-ins for FSR 3.1 and the temporal
 // upscaler that turn an unknown network away as theirs do. Each case gives a key, the sizes and which upscaler is wanted.
+#include "game_shaders_given.h"
 #include "std_all.h"
 using VkCommandBuffer = uintptr_t;
 using VkImageView = uintptr_t;
@@ -57,6 +58,7 @@ static bool temporal_upscale(VkCommandBuffer, uint64_t, bool known, Texture* in,
 }
 static VkImageView stub_input_view = 0;
 static VkFormat stub_input_format = VK_FORMAT_UNDEFINED;
+static const GameShadersGiven given("upscaler-full 9dc98871eb7fc101;upscaler-share 6676619641320ba7 at=8");
 #include "cut/upsk_gameplay.inc"
 #include "cut/upsk_rejected.inc"
 

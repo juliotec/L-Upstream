@@ -35,7 +35,7 @@ TEST_CASE("the game's share and the builder's agree, with the menu's names") {
                     "upscaler_legacy_codec.rs has no LEGACY_RESOLUTION_TO_TWELFTH");
     CHECK_MESSAGE(numbers(cm[1]) == builder_twelfths, "the Render resolution's legacy shares differ");
     CHECK(src_has(read_repo_file("gpu/vk/scale_twelfth.h"), "percent_of_twelfth"));
-    const std::string graphics = read_repo_file("game/mods/graphics/mod.toml"), hdr = read_repo_file("game/mods/hdr/mod.toml");
+    const std::string graphics = read_repo_file("game/mods/graphics/mod.toml"), hdr = read_repo_file("games/oot/mods/hdr/mod.toml");
     std::vector<std::string> fg = toml_options(mod_setting(graphics, "frame_generation"));
     const std::string mult = mod_setting(graphics, "frame_generation_multiplier");
     REQUIRE(fg.size() == 3);

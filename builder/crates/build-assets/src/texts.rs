@@ -1,16 +1,16 @@
 //! The game's texts with the console's wording made the PC's.
 //!
-//! One of the game's texts names the console: the hint for playing the ocarina by microphone says to use its built-in
-//! one. On a PC that is the wrong advice (the game listens to the microphone the menu's Microphone row chooses), so the
-//! string is reworded in the player's own text archives at the build, and the game side (`content::texts`) serves the result in place of
-//! the game's file (a mod's own file wins; `HOS_TEXTS=0`: the game's own texts).
+//! A game's text that names the console is wrong advice on a PC (a hint to use its built-in microphone, where the game
+//! listens to the one the menu's Microphone row chooses). Such a string is reworded in the player's own text archives at
+//! the build, and the game side (`content::texts`) serves the result in place of the game's file (a mod's own file wins;
+//! `HOS_TEXTS=0`: the game's own texts).
 //!
 //! The texts are `romfs/Mals/<language>.Product.<n>.sarc.zs`, one archive a language: a zstd frame (made with the
-//! game's dictionary) of a SARC of MSBT files, UTF-8 in this game. [`STRINGS`] names each string by its MSBT and its
-//! label, and gives its edit for every wording of it the game has: the bytes from start to end of the string become the
-//! replacement, the rest (the other sentences, the menu's icon, the reading aids over the kanji) stays the game's. A
-//! wording is known by its fingerprint, so no game text is in this file, and a string that is not one of them (another
-//! game version, a text a mod's author changed) is left as it is and said.
+//! game's dictionary) of a SARC of MSBT files, UTF-8. The game's package names the strings (`games/<id>/`[`FILE`]), each by
+//! its MSBT and its label, with its edit for every wording of it the game has: the bytes from start to end of the string
+//! become the replacement, the rest (the other sentences, the menu's icon, the reading aids over the kanji) stays the
+//! game's. A wording is known by its fingerprint, so no game text is in that file, and a string that is not one of them
+//! (another game version, a text a mod's author changed) is left as it is and said.
 //!
 //! A replacement is never longer than what it replaces: the string is rewritten in its place and what is left of its
 //! room filled with NULs, so no offset in the MSBT or the SARC moves and the archive keeps its size, which the game's
@@ -27,47 +27,46 @@ use crate::zs::{self, Dictionaries};
 use build_base::key::{Key, sha1_hex};
 use build_base::{Error, IoContext, Result, fsx};
 use build_core::report::Reporter;
+use serde::Deserialize;
 use std::path::Path;
 
 /// The recipe's version: raised when the same archives would be reworded otherwise ([`crate::cache`]).
 const RECIPE: &str = "texts 1";
 
+/// The strings a game's texts are reworded in, in its package. A game without the file keeps its texts.
+pub const FILE: &str = "texts.toml";
+
 /// One string to reword: its MSBT, its label, and for each wording of it the game has (by [`fingerprint`]) the bytes
 /// `start..end` of its room and what they become.
-pub struct Reword<'a> {
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reword {
     /// The MSBT, in the archive.
-    pub msbt: &'a str,
+    pub msbt: String,
     /// The string's label.
-    pub label: &'a str,
+    pub label: String,
     /// (fingerprint, start, end, replacement) for each wording.
-    pub edits: &'a [(&'a str, usize, usize, &'a str)],
+    pub edits: Vec<(String, usize, usize, String)>,
 }
 
-/// The strings reworded.
-pub const STRINGS: &[Reword<'static>] = &[
-    // the "Ocarina Audio Input" hint: the console's built-in microphone -> your microphone (the languages with that wording)
-    Reword {
-        msbt: "LayoutMsg/ActionGuide_00.msbt",
-        label: "Pa_ActionGuide_01-T_Description_00",
-        edits: &[
-            ("b816b30394a86b8a", 4, 38, "your microphone"),     // USen, EUen
-            ("9925b429328b1fd2", 21, 69, "votre microphone\n"), // USfr, EUfr
-            ("e4bd22fcea2f8529", 16, 60, "un micrófono"),       // USes, EUes
-            ("0dd1fb25d15aec84", 4, 46, "o seu microfone"),     // USpt
-            ("3179003a18de9124", 9, 64, "dein Mikrofon"),       // EUde
-            ("7fa2434137fc436c", 11, 54, "il tuo microfono"),   // EUit
-            ("7f5339bb84e3bb77", 8, 56, "je microfoon"),        // EUnl
-            ("21bce07f220b2409", 8, 57, "mikrofonowi"),         // EUpl
-            ("54935b14b603297c", 0, 55, "Микрофон"),            // EUru
-            ("ed6bdf6d1550bdad", 0, 50, ""),                    // JPja: "the console's" goes, the microphone stays
-            ("01467ba53d125ec9", 0, 28, ""),                    // KRko: the same
-            ("cd07456de7b137ad", 6, 32, ""),                    // CNzh: the same
-            ("c52f433f130e10eb", 6, 32, ""),                    // TWzh: the same
-        ],
-    },
-];
+/// The strings of the game package `package`'s [`FILE`]; none when it has no such file.
+pub fn strings(package: &Path) -> Result<Vec<Reword>> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct File {
+        string: Vec<Reword>,
+    }
+    let path = package.join(FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(toml::from_str::<File>(&text)
+            .map_err(|e| Error::format(path.display().to_string(), e.to_string()))?
+            .string),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(Error::io(&path, e)),
+    }
+}
 
-/// A wording's name in [`STRINGS`]: the first 16 hex digits of the SHA-1 of the string's whole room, its terminator
+/// A wording's name in a [`Reword`]'s edits: the first 16 hex digits of the SHA-1 of the string's whole room, its terminator
 /// too.
 pub fn fingerprint(room: &[u8]) -> String {
     sha1_hex(room)[..16].to_string()
@@ -134,37 +133,37 @@ pub struct Reworded {
 }
 
 /// A text archive (unpacked) with `strings`' edits made in place: its length stays.
-pub fn reword(data: &mut [u8], strings: &[Reword<'_>], what: &str) -> Result<Reworded> {
+pub fn reword(data: &mut [u8], strings: &[Reword], what: &str) -> Result<Reworded> {
     let mut out = Reworded::default();
     let files = sarc::entries(data, what)?;
     for s in strings {
-        let Some(file) = files.iter().find(|e| e.name.as_deref() == Some(s.msbt)) else {
-            out.left.push((s.label.into(), format!("no {}", s.msbt)));
+        let Some(file) = files.iter().find(|e| e.name.as_deref() == Some(&s.msbt)) else {
+            out.left.push((s.label.clone(), format!("no {}", s.msbt)));
             continue;
         };
         let base = file.range.start;
         let room = msbt_strings(&data[file.range.clone()])
-            .and_then(|rooms| rooms.into_iter().find(|(l, _)| l == s.label))
+            .and_then(|rooms| rooms.into_iter().find(|(l, _)| *l == s.label))
             .map(|(_, r)| base + r.start..base + r.end);
         let Some(room) = room.filter(|r| r.start <= r.end && r.end <= file.range.end) else {
-            out.left.push((s.label.into(), "no such string".into()));
+            out.left.push((s.label.clone(), "no such string".into()));
             continue;
         };
         let text = data[room.clone()].to_vec();
         let print = fingerprint(&text);
-        let Some(&(_, start, stop, new)) = s.edits.iter().find(|e| e.0 == print) else {
-            out.left.push((s.label.into(), "its text is not one this was written for".into()));
+        let Some((_, start, stop, new)) = s.edits.iter().find(|e| e.0 == print) else {
+            out.left.push((s.label.clone(), "its text is not one this was written for".into()));
             continue;
         };
-        if start > stop || stop >= text.len() || new.len() > stop - start {
+        if start > stop || *stop >= text.len() || new.len() > stop - start {
             return Err(Error::format(what, format!("{}: the replacement does not fit what it replaces", s.label)));
         }
-        let mut made = text[..start].to_vec();
+        let mut made = text[..*start].to_vec();
         made.extend_from_slice(new.as_bytes());
-        made.extend_from_slice(&text[stop..]);
+        made.extend_from_slice(&text[*stop..]);
         made.resize(text.len(), 0); // (in its own room: nothing after it moves)
         data[room].copy_from_slice(&made);
-        out.done.push(s.label.into());
+        out.done.push(s.label.clone());
     }
     Ok(out)
 }
@@ -178,10 +177,16 @@ pub fn archives(romfs: &dyn Romfs) -> Result<Vec<String>> {
         .collect())
 }
 
-/// `out/<archive, lower case>` for each language with a string reworded, each kept when its archive and this recipe
-/// are as they were ([`crate::cache`]). Files of an earlier build this one does not make are removed (and `out` when
-/// none is made). The names made.
-pub fn make(romfs: &dyn Romfs, out: &Path, cache: &Cache, report: &Reporter) -> Result<Vec<String>> {
+/// `out/<archive, lower case>` for each language with one of `strings` reworded, each kept when its archive, `strings`
+/// and this recipe are as they were ([`crate::cache`]). Files of an earlier build this one does not make are removed
+/// (and `out` when none is made). The names made.
+pub fn make(
+    romfs: &dyn Romfs,
+    strings: &[Reword],
+    out: &Path,
+    cache: &Cache,
+    report: &Reporter,
+) -> Result<Vec<String>> {
     let mut made = Vec::new();
     let mut dictionaries = None;
     for rel in archives(romfs)? {
@@ -196,6 +201,7 @@ pub fn make(romfs: &dyn Romfs, out: &Path, cache: &Cache, report: &Reporter) -> 
         let target = out.join(&lower);
         let mut key = Key::new();
         key.text("recipe", RECIPE);
+        key.text("strings", &format!("{strings:?}"));
         cache.key_romfs(&mut key, romfs, &rel)?;
         cache.key_romfs(&mut key, romfs, zs::DICTIONARY_PACK)?;
         let stamp = format!("texts.{lower}");
@@ -208,7 +214,7 @@ pub fn make(romfs: &dyn Romfs, out: &Path, cache: &Cache, report: &Reporter) -> 
             dictionaries = Some(Dictionaries::load(romfs)?);
         }
         let mut data = dictionaries.as_ref().map_or_else(|| unreachable!(), |d| d.read(romfs, &rel))?;
-        let result = reword(&mut data, STRINGS, &name)?;
+        let result = reword(&mut data, strings, &name)?;
         for (label, why) in &result.left {
             report.log(format!("texts: {name}: {label} left as it is ({why})"));
         }
@@ -237,6 +243,23 @@ pub fn make(romfs: &dyn Romfs, out: &Path, cache: &Cache, report: &Reporter) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_package_s_strings_are_read_and_a_replacement_fits() {
+        let games = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games");
+        let mut read = 0;
+        for package in games::games() {
+            for s in strings(&games.join(&package.id)).unwrap() {
+                read += 1;
+                assert!(!s.edits.is_empty(), "{}", s.label);
+                for (print, start, end, new) in &s.edits {
+                    assert!(print.len() == 16 && start <= end && new.len() <= end - start, "{}: {print}", s.label);
+                }
+            }
+        }
+        assert!(read > 0);
+        assert_eq!(strings(&games.join("no-such-game")).unwrap(), []);
+    }
 
     /// An MSBT of `slots` label slots that each name all of `labels` empty labels, and a TXT2 of `count` strings
     /// (its table as long as it says only when `whole`).
@@ -317,8 +340,8 @@ mod tests {
     fn a_known_wording_is_reworded_in_its_room() {
         let text = b"Use the built-in mic.\0";
         let room = fingerprint(text);
-        let edits = [(room.as_str(), 8, 20, "PC mic")];
-        let strings = [Reword { msbt: "A.msbt", label: "L", edits: &edits }];
+        let strings =
+            [Reword { msbt: "A.msbt".into(), label: "L".into(), edits: vec![(room, 8, 20, "PC mic".into())] }];
         let m = msbt("L", text);
         let mut archive = crate::sarc::tests::build(&[("A.msbt", &m)]);
         let before = archive.len();
@@ -337,9 +360,8 @@ mod tests {
 
     #[test]
     fn make_writes_the_languages_reworded_and_keeps_them_while_their_archive_stays() {
-        let s = &STRINGS[0];
-        let m = msbt(s.label, b"no wording known\0");
-        let archive = crate::sarc::tests::build(&[(s.msbt, &m)]);
+        let strings = [Reword { msbt: "A.msbt".into(), label: "L".into(), edits: vec![] }];
+        let archive = crate::sarc::tests::build(&[("A.msbt", &msbt("L", b"no wording known\0"))]);
         let pack = crate::zs::compress(&crate::sarc::tests::build(&[]));
         let romfs = crate::romfs::tests::Memory::default()
             .with(crate::zs::DICTIONARY_PACK, pack)
@@ -351,7 +373,7 @@ mod tests {
         std::fs::create_dir_all(d.join("texts")).unwrap();
         std::fs::write(d.join("texts/old.sarc.zs"), b"x").unwrap();
         // (no wording this knows: nothing made, and an earlier build's file goes)
-        assert!(make(&romfs, &d.join("texts"), &cache, &report).unwrap().is_empty());
+        assert!(make(&romfs, &strings, &d.join("texts"), &cache, &report).unwrap().is_empty());
         assert!(!d.join("texts").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -367,13 +389,13 @@ mod tests {
         let cache = Cache::open(&d.join("cache"));
         let report = Reporter::to(build_core::report::Format::Text, Box::new(std::io::sink()));
         // (before: read as an archive, and its file would have been texts/con.sarc.zs, a device on Windows)
-        assert!(make(&romfs, &d.join("texts"), &cache, &report).unwrap().is_empty());
+        assert!(make(&romfs, &[], &d.join("texts"), &cache, &report).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn a_missing_file_or_string_is_left() {
-        let strings = [Reword { msbt: "A.msbt", label: "L", edits: &[] }];
+        let strings = [Reword { msbt: "A.msbt".into(), label: "L".into(), edits: vec![] }];
         let mut none = crate::sarc::tests::build(&[("B.msbt", b"x")]);
         assert_eq!(reword(&mut none, &strings, "t").unwrap().left[0].1, "no A.msbt");
         let m = msbt("Other", b"x\0");

@@ -1,5 +1,5 @@
-//! Every code the builder's crates can say (an error's or a warning's) is in build-events.md's table of codes, and
-//! every code there is one they can say: a launcher keys its own words by them.
+//! Every code the builder's crates and the games' own steps can say (an error's or a warning's) is in build-events.md's
+//! table of codes, and every code there is one they can say: a launcher keys its own words by them.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -64,6 +64,11 @@ fn every_code_said_is_in_build_events_md_and_every_code_there_is_said() {
         "lift",
     ] {
         sources(&crates.join(c).join("src"), &mut files);
+    }
+    // (and what the games' own steps say)
+    let games = crates.join("../../games");
+    for game in std::fs::read_dir(&games).unwrap().flatten().filter(|e| e.path().join("prompts/src").is_dir()) {
+        sources(&game.path().join("prompts/src"), &mut files);
     }
     let mut code = BTreeSet::new();
     for f in &files {

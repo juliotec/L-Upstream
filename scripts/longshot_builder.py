@@ -565,8 +565,8 @@ def cmd_packager(a):
 GAME_RUST_TARGETS = {"linux": "x86_64-unknown-linux-gnu", "windows": "x86_64-pc-windows-gnullvm"}
 
 def cmd_game_rust(a):
-    """liblongshot_rs.a, the game's Rust (longshot-rs over game/crates), for target, with the pinned Rust and the
-    crates Cargo.lock pins, offline: what the release links its prebuilt runtime with (`longshot-packager compile
+    """liblongshot_rs.a, the game's Rust (longshot-rs over game/crates and the packages' own in games/), for target, with the
+    pinned Rust and the crates Cargo.lock pins, offline: what the release links its prebuilt runtime with (`longshot-packager compile
     --runtime --game-rust`), and what a builder made by from-source carries at longshot-rs/prebuilt/<platform>/, for a
     build of its own tree to link (build-driver's sources::carried_rust, build-compile's rust.rs). Windows: the
     crates' C (QuickJS-ng) compiled by llvm-mingw (--llvm-mingw, else LONGSHOT_MINGW). Then the Rust crates' licence
@@ -588,7 +588,7 @@ def cmd_game_rust(a):
         # split a tree path with a space in it)
         "CARGO_ENCODED_RUSTFLAGS": "--remap-path-prefix=%s=longshot" % ROOT,
         # (the cloth's kernels at x86-64-v3, the level of a release (a release's build refuses a CPU without it), named
-        # here rather than left to the build script's fallback: game/crates/cloth/target_cpu.rs. The rest of the Rust
+        # here rather than left to the build script's fallback: games/oot/crates/cloth/target_cpu.rs. The rest of the Rust
         # stays at Rust's own baseline)
         "LONGSHOT_CLOTH_CPU": "x86-64-v3",
         "SHADERC_LIB_DIR": shaderc_lib(target, cache),

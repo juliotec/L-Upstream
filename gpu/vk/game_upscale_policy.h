@@ -6,32 +6,20 @@
 #include <cstdio>
 #include <cstring>
 
+#include "game_shaders.h"
+
 namespace lsvk::game_upscale_policy {
 
-inline constexpr uint64_t kGameplay75Key = 0xfd029a317a9a4b94ull;
-inline constexpr uint64_t kGameplay100Key = 0x9dc98871eb7fc101ull;
-inline constexpr uint64_t kFixedShare67Key = 0x6676619641320ba7ull;
-inline constexpr uint64_t kFixedShare58Key = 0xf10782f9e58b6a7cull;
-inline constexpr uint64_t kFixedShare50Key = 0x72ba090c70fe2614ull;
-inline constexpr uint64_t kFixedShare42Key = 0x19346f9c9299279eull;
-inline constexpr uint64_t kFixedShare33Key = 0x0775215f8da720e6ull;
-
-inline constexpr const char* kDefaultKeepKeys = "fd029a317a9a4b94,9dc98871eb7fc101";
-
-/// The gameplay network the renderer runs at Render resolution twelfth `twelfth` (0 = Auto, 4..=12 = 33%..=100%): the effective one
+/// The network the game's own upscale is at Render resolution twelfth `twelfth` (0 = Auto, 4..=12 = 33%..=100%): the effective one
 /// (options.h effective_resolution_id), not the saved row, so Auto under host DRS is its stop and Game's own snapped steps count.
+/// A fixed share's own, the full-size one from 83% (Game's own snaps 83% and 92% to 100%), else the one of any other size (75%,
+/// Auto). 0: the game's package names none
 inline uint64_t gameplay_key_for_resolution(int twelfth) {
-    switch (twelfth) {
-    case 12:
-    case 11:
-    case 10: return kGameplay100Key;    // 100% (and 92%/83% snapped to 100% under Game's own)
-    case 8: return kFixedShare67Key;    // 67%
-    case 7: return kFixedShare58Key;    // 58%
-    case 6: return kFixedShare50Key;    // 50%
-    case 5: return kFixedShare42Key;    // 42%
-    case 4: return kFixedShare33Key;    // 33%
-    default: return kGameplay75Key;     // Auto / 75%
-    }
+    using game_shaders::Role;
+    for (const auto& e : game_shaders::table().of(Role::UpscalerShare))
+        if (e.values[0] == (float)twelfth) return e.key;
+    const auto& others = game_shaders::table().of(twelfth >= 10 ? Role::UpscalerFull : Role::Upscaler);
+    return others.empty() ? 0 : others[0].key;
 }
 
 inline bool key_matches_list(const char* list, const char* hex_key) {
@@ -52,14 +40,17 @@ inline bool key_matches_uint64(const char* list, uint64_t key) {
     return key_matches_list(list, hex);
 }
 
+/// Whether network `key` runs where networks are left out: RX_VK_NETWORK_KEEP's, or the game's own gameplay ones
 inline bool key_kept(uint64_t key, const char* env_network_keep) {
-    const char* keep = env_network_keep ? env_network_keep : kDefaultKeepKeys;
-    if (std::strcmp(keep, "all") == 0) return true;
-    return key_matches_uint64(keep, key);
+    if (!env_network_keep) return game_shaders::table().roles({key}) & game_shaders::kGameplayUpscale;
+    return std::strcmp(env_network_keep, "all") == 0 || key_matches_uint64(env_network_keep, key);
 }
 
-inline const char* taau_keys_effective(const char* env_taau_keys, bool mma_software, bool no_f16) {
-    return env_taau_keys ? env_taau_keys : (mma_software || no_f16) ? "fd029a317a9a4b94" : "-";
+/// Whether the TAAU stand-in (vk_draw.cpp taau_stand_in) takes network `key`'s place: RX_VK_TAAU_KEYS's, or, where the GPU runs it
+/// slowly or not at all, the game's spatial upscale
+inline bool taau_takes(uint64_t key, const char* env_taau_keys, bool mma_software, bool no_f16) {
+    if (env_taau_keys) return key_matches_uint64(env_taau_keys, key);
+    return (mma_software || no_f16) && game_shaders::table().find(game_shaders::Role::Upscaler, key);
 }
 
 /// Gameplay upscaling path for `Game's own` at the active resolution key.
@@ -96,8 +87,7 @@ inline bool shader_leaves_out(uint64_t key, const Inputs& in) {
 
 /// Whether vk_draw.cpp taau_stand_in replaces `key` at dispatch time.
 inline bool taau_replaces(uint64_t key, const Inputs& in) {
-    return in.push_descriptor &&
-           key_matches_uint64(taau_keys_effective(in.env_taau_keys, in.mma_software, in.no_f16), key);
+    return in.push_descriptor && taau_takes(key, in.env_taau_keys, in.mma_software, in.no_f16);
 }
 
 /// Exact renderer path classification for gameplay network `key`.

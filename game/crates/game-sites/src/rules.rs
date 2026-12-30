@@ -11,11 +11,11 @@ use std::sync::atomic::Ordering;
 use crate::retire;
 use crate::table::{TABLES, VALUES, ValueCell};
 
-/// A data rule's value, by its index in the core's `[[value]]`s (`game/sites/sites.toml`).
+/// A data rule's value, by its index in the game's `[[value]]`s (`games/oot/sites.toml`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ValueId(pub(crate) usize);
 
-/// A data rule's table, by its index in the core's `[[table]]`s (`game/sites/sites.toml`).
+/// A data rule's table, by its index in the game's `[[table]]`s (`games/oot/sites.toml`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TableId(pub(crate) usize);
 
@@ -140,7 +140,7 @@ mod tests {
     #[test]
     fn a_table_republished_is_not_retired() {
         let _turn = crate::turn();
-        let id = TableId::by_name("rules.heals").expect("game/sites/sites.toml has rules.heals");
+        let id = TableId::by_name("rules.heals").expect("games/oot/sites.toml has rules.heals");
         let before = retire::waiting();
         publish(id, Some(Box::new([1u32, 2, 3])));
         let live = TABLES[id.0].at.load(Ordering::SeqCst);
@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn values_are_set_at_their_width() {
         let _turn = crate::turn();
-        let id = ValueId::by_name("frame.seconds").expect("game/sites/sites.toml has frame.seconds");
+        let id = ValueId::by_name("frame.seconds").expect("games/oot/sites.toml has frame.seconds");
         set_value(id, 0x1_2345_6789);
         assert_eq!(value(id), 0x2345_6789, "a 32-bit value keeps its low bytes");
     }

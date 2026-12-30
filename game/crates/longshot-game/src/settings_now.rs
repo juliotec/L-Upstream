@@ -3791,11 +3791,11 @@ fog_sky_scattering_percent = 150
         // (the rest of FROZEN is the optional system mods' own settings, a mod's line like any, and a few that are not
         // the options file's values: each is still some built-in mod's declaration)
         assert!(held > 70, "the area mods hold FROZEN's engine keys ({held})");
-        let mods = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods");
-        let manifests: Vec<String> = std::fs::read_dir(&mods)
-            .expect("game/mods")
-            .filter_map(|e| {
-                let f = api::manifest::file::read(&e.ok()?.path(), 1 << 20).ok()??;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let manifests: Vec<String> = mod_manifest::system_folders(&root)
+            .iter()
+            .filter_map(|(_, rel)| {
+                let f = api::manifest::file::read(&root.join(rel), 1 << 20).ok()??;
                 String::from_utf8(f.text).ok()
             })
             .collect();

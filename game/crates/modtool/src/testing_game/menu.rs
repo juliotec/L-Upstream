@@ -3,6 +3,8 @@
 //! `longshot/settings-host` reads), and a Mods tab a test gives (the host part `ModsTabHost`, under
 //! `longshot/mods-host`), with what the mod asked of each.
 
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use api::loader::{Edit, Page, PageStatus, TabRow, TabSnapshot};
@@ -11,7 +13,9 @@ use api::services::Services;
 use api::services::host::{CheatLine, ModsTabHost};
 use api::services::ui::SettingsPage;
 use api::settings::SettingValue;
+use game_api::save::{Intent, SaveGame, SaveStatus, Slot, Start, StorageReceipt, TitleSkip};
 use game_sites::MainThread;
+use host_sys::settings_link as link;
 use serde_json::{Value as J, json};
 
 /// The mod whose settings a test's declarations are.
@@ -234,20 +238,25 @@ pub fn declare(services: &Services, root: &std::path::Path, a: &J) -> Result<J, 
     Ok(J::Null)
 }
 
-/// `game.menu.systemSettings()`: every Insert menu row the system mods beside the tested one declare (the folders of
-/// `game/mods`, read as the game reads its system mods), in the declarations' shape `declare` takes, each with its
-/// mod's id, its place (`page`, `section`, `after`, `before`, `order`) and its conditions (`needs`, `shownIf`,
+/// `game.menu.systemSettings()`: every Insert menu row the checkout's system mods declare (every game's and each game's
+/// own, read as the game reads them; outside a checkout, the mods beside the tested one), in the declarations' shape `declare` takes, each with its
+/// mod's id, the game it is of (`game`: its package's id, "" every game's), its place (`page`, `section`, `after`, `before`, `order`) and its conditions (`needs`, `shownIf`,
 /// `choiceNeeds`): the rows the menu lays out in the game. `unplaced`: the settings with no place instead (a row of
-/// their mod's own page alone), each `{ mod, key, kind }`. A hidden setting is in neither.
+/// their mod's own page alone), each `{ mod, game, key, kind }`. A hidden setting is in neither.
 pub fn system_settings(root: &std::path::Path, unplaced: bool) -> Result<J, String> {
     let what = if unplaced { "menu.unplacedSettings" } else { "menu.systemSettings" };
-    let mods = root.parent().ok_or_else(|| format!("{what}: the tested mod has no folder around it"))?;
-    let mut dirs: Vec<_> = std::fs::read_dir(mods)
-        .map_err(|e| format!("{}: {e}", mods.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_dir())
-        .collect();
-    dirs.sort();
+    let dirs: Vec<std::path::PathBuf> = if let Some(checkout) = crate::moddir::checkout_of(root) {
+        mod_manifest::system_folders(&checkout).into_iter().map(|(_, rel)| checkout.join(rel)).collect()
+    } else {
+        let mods = root.parent().ok_or_else(|| format!("{what}: the tested mod has no folder around it"))?;
+        let mut beside: Vec<_> = std::fs::read_dir(mods)
+            .map_err(|e| format!("{}: {e}", mods.display()))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.is_dir())
+            .collect();
+        beside.sort();
+        beside
+    };
     let mut out = Vec::new();
     for dir in dirs {
         let Some(file) = api::manifest::file::read(&dir, usize::MAX).map_err(|e| e.to_string())? else { continue };
@@ -256,6 +265,10 @@ pub fn system_settings(root: &std::path::Path, unplaced: bool) -> Result<J, Stri
         if !id.starts_with("system/") {
             continue;
         }
+        // (games/<id>/mods/<name>: that game's own)
+        let own =
+            dir.ancestors().nth(2).filter(|p| p.parent().and_then(|g| g.file_name()).is_some_and(|n| n == "games"));
+        let game = own.and_then(|p| p.file_name()).unwrap_or_default().to_string_lossy();
         for s in m.get("settings").and_then(J::as_array).into_iter().flatten() {
             // (options given as tables, as the lists the game reads them as)
             let s = &api::manifest::setting::flat_options(s)?;
@@ -265,14 +278,15 @@ pub fn system_settings(root: &std::path::Path, unplaced: bool) -> Result<J, Stri
             }
             let Some(place) = s.get("place") else {
                 if unplaced {
-                    out.push(json!({ "mod": id, "key": text(s, "id"), "kind": text(s, "type") }));
+                    out.push(json!({ "mod": id, "game": game, "key": text(s, "id"), "kind": text(s, "type") }));
                 }
                 continue;
             };
             if unplaced {
                 continue;
             }
-            let mut d = json!({ "mod": id, "key": text(s, "id"), "kind": text(s, "type"), "label": text(s, "label"),
+            let other = !game.is_empty() && game != games::running().id;
+            let mut d = json!({ "mod": id, "game": game, "other": other, "key": text(s, "id"), "kind": text(s, "type"), "label": text(s, "label"),
                 "page": text(place, "tab"), "section": text(place, "section"),
                 "after": place.get("after").cloned().unwrap_or(J::Null),
                 "before": place.get("before").cloned().unwrap_or(J::Null),
@@ -317,13 +331,11 @@ pub fn system_settings(root: &std::path::Path, unplaced: bool) -> Result<J, Stri
 
 /// `game.menu.settingsTable()`: the lines of the settings page's table (`docs/user/graphics-and-controls.md`'s
 /// "| Tab | Option | Choices | Default |", which the website publishes), each its cells, for the menu mod's test that
-/// holds the table to the layout. The checkout's page, beside the tested mod's `game/mods`.
+/// holds the table to the layout. The tested mod's checkout's page.
 pub fn settings_table(root: &std::path::Path) -> Result<J, String> {
     const HEAD: &str = "| Tab | Option | Choices | Default |";
-    let page = root
-        .ancestors()
-        .nth(3)
-        .ok_or("menu.settingsTable: the tested mod is not in a checkout's game/mods")?
+    let page = crate::moddir::checkout_of(root)
+        .ok_or("menu.settingsTable: the tested mod is not a checkout's system mod")?
         .join("docs/user/graphics-and-controls.md");
     let text = std::fs::read_to_string(&page).map_err(|e| format!("{}: {e}", page.display()))?;
     let start = text.find(HEAD).ok_or_else(|| format!("{}: no settings table", page.display()))?;
@@ -510,16 +522,52 @@ impl api::services::host::SettingsAtStart for FakeAtStart {
     }
 }
 
+/// The latest save, as the test says it went.
+static SAVE: Mutex<SaveStatus> = Mutex::new(SaveStatus { run: 0, state: Cow::Borrowed(""), why: Cow::Borrowed("") });
+
+/// The game's saves with the one on demand faked: what is asked is told with the menu's other presses
+/// (`game.menu.asked`).
+pub struct FakeSave(pub Arc<dyn SaveGame>);
+
+impl SaveGame for FakeSave {
+    fn ask(&self, intent: Intent) -> bool {
+        let key = match intent {
+            Intent::Save => "save",
+            Intent::SaveThenExit => "save_power",
+        };
+        link::action(link::Action::Press(key)) == 1
+    }
+    fn cancel_exit(&self, run: u32) {
+        let _ = link::action(link::Action::Press(&format!("cancel_save_power/{run}")));
+    }
+    fn status(&self) -> SaveStatus {
+        SAVE.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+    fn step(&self, storage: &mut dyn FnMut() -> StorageReceipt) {
+        self.0.step(storage);
+    }
+    fn slots(&self, saves: &Path) -> Vec<Slot> {
+        self.0.slots(saves)
+    }
+    fn start(&self) -> (Option<PathBuf>, Start) {
+        self.0.start()
+    }
+    fn title_skip(&self) -> TitleSkip {
+        self.0.title_skip()
+    }
+}
+
 /// `game.menu.status({ question?, previewSeconds?, restart?: [keys], micState?, micLevels?: [in, out], save?: { run, state, why } })`: what the
 /// renderer does now (`settingsHost.status`), and the settings a restart applies, from now on; null: none (a renderer
 /// that gives no status).
 pub fn status(a: &J) -> Result<J, String> {
     bump();
-    let save = a.get("save");
-    game_core::save_now::set_for_tests(save.map(|s| {
+    let save = a.get("save").map(|s| {
+        let word = |k: &str| s.get(k).and_then(J::as_str).unwrap_or("").to_owned().into();
         let run = s.get("run").and_then(J::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
-        (run, s.get("state").and_then(J::as_str).unwrap_or(""), s.get("why").and_then(J::as_str).unwrap_or(""))
-    }));
+        SaveStatus { run, state: word("state"), why: word("why") }
+    });
+    *SAVE.lock().unwrap_or_else(PoisonError::into_inner) = save.unwrap_or_default();
     *RESTART.lock().unwrap_or_else(PoisonError::into_inner) = a
         .get("restart")
         .and_then(J::as_array)
@@ -711,7 +759,7 @@ fn with<R>(f: impl FnOnce(&mut Tab) -> R) -> R {
 /// A new game's tab: empty, and no answers given yet.
 pub fn reset() {
     bump();
-    game_core::save_now::set_for_tests(None);
+    *SAVE.lock().unwrap_or_else(PoisonError::into_inner) = SaveStatus::default();
     host_sys::settings_link::fake_set(None, None);
     host_sys::settings_link::fake_skip_cinematics(false);
     let _ = host_sys::settings_link::fake_take_actions();

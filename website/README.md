@@ -95,7 +95,7 @@ from their source text, keeping its anchors:
   channel picker, the "**Windows:**" and "**Linux…:**" notes each a fold of its own, and a place for the SHA-256s
   (`format-install.ts`). `npm run check` fails if the built page lacks a place the Worker or the script fills in.
 - **Settings** (`docs/user/graphics-and-controls.md`): its table of every menu row becomes a card a setting, laid out
-  as the menu mod lays them out (`game/mods/*/mod.toml`, `game/mods/menu/src/layout.ts`). A row missing, extra, out of
+  as the menu mod lays them out (`game/mods/*/mod.toml` and `games/*/mods/*/mod.toml`, `game/mods/menu/src/layout.ts`). A row missing, extra, out of
   order or without the condition the menu shows it under stops the build.
 - **Help** (`docs/user/common-issues.md`): a `##` group for each moment a problem shows up, each `###` problem ending in
   a line of report searches; the old topic anchors open their cards.

@@ -2317,7 +2317,7 @@ impl World {
             }
             if let Some(lift) = spec.lift {
                 // (free: the state not valid, as the game's own when nothing holds it)
-                let state = lift.game_value();
+                let state = game_core::actors::lift_value(lift);
                 host_sys::fake::write(l + la::LIFTABLE_ACTIVE.offset(), &[u8::from(state.is_some())]);
                 host_sys::fake::write_u32(l + la::LIFTABLE_STATE.offset(), state.unwrap_or(0));
             }
@@ -3119,11 +3119,9 @@ fn guarded_travel_needs_the_player_that_updated() {
 #[cfg(test)]
 mod sound_tests {
     use super::{ActorSpec, Mode, World};
-    use game_core::actors::{ActorWrite, ActorsSink, WRITE_FRAMES, WRITES_MAX, WriteCounts, WriteTarget};
+    use game_api::ActorsGame;
+    use game_core::actors::{ActorWrite, WRITE_FRAMES, WRITES_MAX, WriteCounts, WriteTarget};
     use game_sites::MainThread;
-
-    struct Quiet;
-    impl ActorsSink for Quiet {}
 
     /// A fake game whose actors' list is watched: on drop (a check failed too) the watch is turned off, which empties
     /// the process's list, so no later game sees this one's actor.
@@ -3163,9 +3161,9 @@ mod sound_tests {
         game_core::actors::watch(&g.main, true);
         for frame in 0..3 {
             g.w.frame(1.0 / 60.0);
-            game_core::actors::poll(&g.main, &mut Quiet, frame);
+            ActorsGame::poll(&game_core::Game, &g.main, frame);
         }
-        let h = game_core::actors::by_address(&g.main, a, 0).expect("listed").handle;
+        let h = ActorsGame::at_address(&game_core::Game, &g.main, a, 0).expect("listed").handle;
         let k = game_core::sounds::key(a, "Old").expect("its key");
         let sound = ActorWrite { sound: Some(k), ..ActorWrite::new(WriteTarget::Listed(h)) };
         assert_eq!(game_core::actors::writes(&g.main, &[sound]), 1, "queued");

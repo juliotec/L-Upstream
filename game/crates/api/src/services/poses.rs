@@ -85,7 +85,7 @@ pub(crate) fn check_bone(b: &BonePose) -> ApiResult<game_core::pose::BonePose> {
                     "pose.rotation's angles are finite and within {ANGLE_LIMIT:.0} degrees"
                 )));
             }
-            Some(game_core::actors::rotation_from_angles(yaw, pitch, roll))
+            Some(game_api::actors::rotation_from_angles(yaw, pitch, roll))
         }
     };
     let translation = match &b.translation {
@@ -132,7 +132,7 @@ fn link_names(link: bool, mut b: game_core::pose::BonePose) -> game_core::pose::
 }
 
 fn bone_state(b: &game_core::pose::BoneState, link: bool) -> BoneState {
-    let a = game_core::actors::rotation_to_angles(&b.rotation).unwrap_or_default();
+    let a = game_api::actors::rotation_to_angles(&b.rotation).unwrap_or_default();
     BoneState {
         alias: if link { game_core::pose::link_alias(&b.name).map(str::to_owned) } else { None },
         name: b.name.clone(),
@@ -145,14 +145,9 @@ fn bone_state(b: &game_core::pose::BoneState, link: bool) -> BoneState {
 }
 
 impl Services {
-    /// The listed actor of that handle: its address and its type, `None` when it is gone.
-    pub(super) fn pose_actor(main: &MainThread, actor: Handle) -> Option<game_core::actors::Actor> {
-        game_core::actors::find(main, game_core::actors::Handle { id: actor.id, generation: actor.generation })
-    }
-
     pub(crate) fn pose_read(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<Option<Vec<BoneState>>> {
         let main = cx.main()?;
-        let Some(a) = Self::pose_actor(main, actor) else { return Ok(None) };
+        let Some(a) = self.actor(main, actor) else { return Ok(None) };
         let link = a.type_name == "Player";
         Ok(game_core::pose::bones(main, a.address).map(|bones| bones.iter().map(|b| bone_state(b, link)).collect()))
     }
@@ -204,7 +199,7 @@ impl Services {
                 )));
             }
         }
-        let Some(a) = Self::pose_actor(main, actor) else { return Ok(false) };
+        let Some(a) = self.actor(main, actor) else { return Ok(false) };
         let link = a.type_name == "Player";
         let one = one.map(|b| link_names(link, b));
         let all: Vec<_> = all.iter().cloned().map(|b| link_names(link, b)).collect();
@@ -250,7 +245,7 @@ impl Services {
     pub(crate) fn pose_freeze(&self, cx: &mut CallCx<'_>, actor: Handle, frozen: bool) -> ApiResult<bool> {
         let main = cx.main()?;
         let id = cx.mod_id.clone();
-        let a = Self::pose_actor(main, actor);
+        let a = self.actor(main, actor);
         if a.as_ref().is_some_and(|a| a.type_name == "Player") {
             return Err(ApiError::argument("Link is never frozen: his update is the game's and the player's"));
         }

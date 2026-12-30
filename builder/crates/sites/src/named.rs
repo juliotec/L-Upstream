@@ -1,7 +1,7 @@
 //! The named locations (docs/dev/reference/hooks.md, "Named locations"): a function or a datum of the game's, or a
 //! field's offset in one of its structs, that the game side's Rust reads by its name
-//! (`game/crates/game-core/src/locations.rs`, `Location`), and where each is in each build:
-//! the core's `game/sites/sites.toml`, its `[[location]]` tables beside its sites, each with a `builds` entry a build. The port of nx2/hooks.py's
+//! (its package's `crates/game-core/src/locations.rs`, `Location`), and where each is in each build:
+//! the game's `games/oot/sites.toml`, its `[[location]]` tables beside its sites, each with a `builds` entry a build. The port of nx2/hooks.py's
 //! `parse_named`, `check_named` and `locations_table_c`.
 //!
 //! A location's entry for a build (`builds.e0f3ccfa = { fn = "f_<address>" }`) names its function there (one the lift
@@ -52,7 +52,7 @@ fn fault(place: &str, label: &str, what: impl std::fmt::Display) -> TableError {
     TableError { place: place.into(), site: None, what: format!("location {label}: {what}") }
 }
 
-/// The core's `[[location]]` tables (in `game/sites/sites.toml`, beside its sites) as build `build_id` has them,
+/// The core's `[[location]]` tables (in `games/oot/sites.toml`, beside its sites) as build `build_id` has them,
 /// checked, in the file's order: each `{ name, builds = { <build> = { fn = "f_<address>" }, { data = <address> } or
 /// { field = <offset> } } }`, nothing else; no name twice. A location with no entry for the build is not in it.
 pub fn parse_named(text: &str, place: &str, build_id: &str) -> Result<Vec<Named>, TableError> {
@@ -138,7 +138,7 @@ pub fn parse_named(text: &str, place: &str, build_id: &str) -> Result<Vec<Named>
     Ok(out)
 }
 
-/// The names the game's Rust reads (`game/crates/game-core/src/locations.rs`): each `<ident> = "<name>",` line of its
+/// The names the game's Rust reads (`crates/game-core/src/locations.rs`): each `<ident> = "<name>",` line of its
 /// `locations!` list, by its identifier. A name's identifier is the name with each dot an underscore.
 pub fn game_list(text: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
@@ -190,7 +190,7 @@ pub fn check_named(
             && list.get(&ident(&l.name)) != Some(&l.name)
         {
             bad.push(format!(
-                "  {}: game/crates/game-core/src/locations.rs has no {} = \"{}\" line (the game would never read it)",
+                "  {}: the package's crates/game-core/src/locations.rs has no {} = \"{}\" line (the game would never read it)",
                 l.name,
                 ident(&l.name),
                 l.name
@@ -210,8 +210,8 @@ pub fn locations_c(locs: &[Named]) -> String {
     let mut pairs: Vec<(&str, u64)> = locs.iter().map(|l| (l.name.as_str(), l.address)).collect();
     pairs.sort_unstable();
     let mut s = String::from(
-        "/* Written by longshot-builder: the build's named locations, each one's guest address (game/sites/\n   \
-         sites.toml's [[location]] tables, each one's builds entry for the build; game/crates/game-core's Location reads them\n   \
+        "/* Written by longshot-builder: the build's named locations, each one's guest address (its game's\n   \
+         sites.toml, the [[location]] tables, each one's builds entry for the build; the package's crates/game-core reads them (Location)\n   \
          through host_sys::locations). */\n\
          #include <stdint.h>\n\
          const char *const *a64_locations_resolved(const uint64_t **at);\n",
@@ -265,7 +265,7 @@ mod tests {
     }
 
     fn parsed(locations: &str) -> Result<Vec<Named>, TableError> {
-        parse_named(&file(&entries(locations)), "game/sites/sites.toml", BUILD)
+        parse_named(&file(&entries(locations)), "games/oot/sites.toml", BUILD)
     }
 
     fn fails(locations: &str, words: &[&str]) {
@@ -304,7 +304,7 @@ mod tests {
         );
         fails("[[location]]\nname = \"a.b\"\nfield = 0x84c9e180\n", &["field: the field's offset"]);
         let both = format!("[[location]]\nname = \"a.b\"\nbuilds.{} = {{ data = 0x1000, field = 8 }}\n", &BUILD[..8]);
-        let e = parse_named(&file(&both), "game/sites/sites.toml", BUILD).expect_err("both").to_string();
+        let e = parse_named(&file(&both), "games/oot/sites.toml", BUILD).expect_err("both").to_string();
         assert!(e.contains("or field (an offset)"), "{e}");
         // (no image check: a field is no address, so neither \"not a function\" nor \"not in main's data\")
         let list: BTreeMap<String, String> = [("actors_frozenDamage".into(), "actors.frozenDamage".into())].into();
@@ -319,7 +319,7 @@ mod tests {
         fails("[[location]]\nname = \"a.b\"\n", &["location a.b", "builds"]);
         let both =
             format!("[[location]]\nname = \"a.b\"\nbuilds.{} = {{ fn = \"f_80001000\", data = 1 }}\n", &BUILD[..8]);
-        let e = parse_named(&file(&both), "game/sites/sites.toml", BUILD).expect_err("both").to_string();
+        let e = parse_named(&file(&both), "games/oot/sites.toml", BUILD).expect_err("both").to_string();
         assert!(e.contains("one of fn"), "{e}");
         fails("[[location]]\nname = \"a.b\"\nfunction = \"80001000\"\n", &["f_ and 8 hex digits"]);
         fails("[[location]]\nname = \"a.b\"\ndata = 0\n", &["the datum's guest address"]);

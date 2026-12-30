@@ -20,7 +20,7 @@ made, 3 inconclusive (A's run did not finish, the noise could not be measured, a
 changed flags the bridge could not all report, no save written). SIGTERM (dev.py queue cancel) or Ctrl+C stops the run in
 progress and its game.
 
-run: one game, the scenario below, from a save in the repository (assets/saves; kokiri-start by default) in a test profile of
+run: one game, the scenario below, from a repository save (by default the one the game's tools/play.toml names) in a test profile of
 its own (scripts/longshot_bridge.py start_session: a profile and --user in the run folder, so the player's saves and options
 are never read or written), with no mods (the profile's mods/ is empty) and none of the caller's own HOS_, RX_, A64_ or GAME_
 switches. It refuses to start a game outside a --mode shared job of the queue, on Windows, and with a run or game folder on a
@@ -30,8 +30,8 @@ to quit), steps.txt (what was sent, at which frame) and session/ (longshot_bridg
 user folder). --watch-from: results of runs of the other build, whose changed flags this run reads at each checkpoint too.
 SIGTERM or Ctrl+C ends the game (the bridge's quit, then SIGTERM through its supervisor) and records why.
 
-The scenario (SCENARIO): through the title to the save's spawn (A pressed until Link stands in play, or with --boot-save the
-game started straight in the save, HOS_GAME_BOOT_SAVE: pull request #1577), standing, a scripted walk in the house, the debug
+The scenario (the game's: `parity` in its tools/play.toml): through the title to the save's spawn (A pressed until Link
+stands in play, or with --boot-save the game started straight in the save, HOS_GAME_BOOT_SAVE: pull request #1577), standing, a scripted walk in the house, the debug
 teleport to Hyrule Field, a walk and a camera turn there, the teleport back to Kokiri Forest, and the save folder once the
 game's autosaves have settled. Every press is timed in the game's frames (the bridge's sequence), and every frame is a 60th
 of a second of game time (the 60 cap, Game speed Per frame), so the same presses move Link the same way on any PC at any
@@ -101,7 +101,6 @@ BASE_ENV = {
 BASE_OPTIONS = "text_speed=3\n"
 # (the caller's own switches of these families never reach the game: only BASE_ENV, --env and what the run sets)
 SWITCH_PREFIXES = ("HOS_", "RX_", "A64_", "GAME_")
-SAVE = "kokiri-start"
 FIRST_FRAME_S = 1800      # (a first start prepares the shaders before its first frame)
 CALM_FRAMES = 60 * 60 * 3
 SETTLE_FRAMES = 120       # (after control, before the first checkpoint: the arrival's camera and fade)
@@ -117,25 +116,6 @@ FLAG_BATCH = 64           # (a subscription's watch list: docs/dev/reference/con
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 INTERRUPTED = 130
-
-# The scenario. Each step ends in a checkpoint of its name. kind: what Link's position at the checkpoint comes from, which
-# sets its tolerance: "spawn" (a save's or a teleport's arrival point), "still" (no input since one), "moved" (after a walk).
-# Changing a step changes what is compared: SCENARIO_VERSION goes up, and runs of different versions are not compared.
-SCENARIO_VERSION = 2   # (2: the 60 cap, and checkpoints at a game calm SETTLED_SAMPLES times in a row)
-SCENARIO = (
-    {"name": "start", "do": "control", "kind": "spawn"},
-    {"name": "still", "do": "wait", "frames": 180, "kind": "still"},
-    {"name": "walk", "do": "inputs", "kind": "moved", "after": 90, "steps": [
-        {"at": 0, "stick": "L", "x": 0, "y": 1, "frames": 40},
-        {"at": 40, "stick": "L", "x": 1, "y": 0, "frames": 20},
-        {"at": 60, "stick": "L", "x": 0, "y": -1, "frames": 30}]},
-    {"name": "field", "do": "teleport", "to": "HyruleField_Child", "kind": "spawn"},
-    {"name": "field-walk", "do": "inputs", "kind": "moved", "after": 90, "steps": [
-        {"at": 0, "stick": "L", "x": 0, "y": 1, "frames": 120},
-        {"at": 120, "stick": "R", "x": 1, "y": 0, "frames": 60}]},
-    {"name": "forest", "do": "teleport", "to": "KokiriForest_Child", "kind": "spawn"},
-    {"name": "end", "do": "wait", "frames": 120, "kind": "still"},
-)
 
 # ---- what is compared, and how closely ----
 
@@ -223,8 +203,15 @@ def ctl():
     return longshot_bridge
 
 
-def scenario_hash():
-    text = json.dumps({"version": SCENARIO_VERSION, "steps": SCENARIO, "env": BASE_ENV, "options": BASE_OPTIONS},
+def package(game=None):
+    """The package of the game folder `game` (none: the default one)"""
+    tour()
+    from devtools import games
+    return games.of_folder(game) if game else games.default()
+
+
+def scenario_hash(scenario):
+    text = json.dumps({"version": scenario["version"], "steps": scenario["steps"], "env": BASE_ENV, "options": BASE_OPTIONS},
                       sort_keys=True)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
@@ -364,7 +351,7 @@ def lookup(session, keys, timeout=30):
 
 def scan_presents(log_path, cursor, g, limit_frames=60 * 60):
     """The presents of one full pass of the flags' scan, from its log line (written once the four tables have a baseline:
-    game/crates/game-core's state_tap.rs), waited for from the log's byte cursor"""
+    games/oot/crates/game-core's state_tap.rs), waited for from the log's byte cursor"""
     start = g.frame
     while True:
         with open(log_path, "rb") as f:
@@ -468,9 +455,9 @@ def save_files(folder):
     return out
 
 
-def repo_save_files(name):
-    """The repository save's files as the run's save folder holds them after the copy (assets/saves/<name>/slot_00/...)"""
-    files = save_files(os.path.join(ROOT, "assets", "saves", name, "slot_00")) or {}
+def repo_save_files(save):
+    """The files of the repository save in the folder `save` as the run's save folder holds them after the copy"""
+    files = save_files(os.path.join(save, "slot_00")) or {}
     return {"slot_00/" + rel: data for rel, data in files.items()}
 
 
@@ -603,19 +590,19 @@ def run(args):
     if not NAME.fullmatch(args.name):
         print("parity_gates: --name is a-z, 0-9 and - (a folder of --out), not %r" % args.name, file=sys.stderr)
         return 2
-    if not NAME.fullmatch(args.save) or not os.path.isdir(os.path.join(ROOT, "assets", "saves", args.save, "slot_00")):
-        print("parity_gates: no save %r in assets/saves" % args.save, file=sys.stderr)
-        return 2
     out = os.path.abspath(args.out)
     run_dir = os.path.join(out, args.name)
     game = os.path.abspath(args.game)
+    pack = package(game)
+    scenario = pack.need("parity")
+    args.save = pack.save(args.save)
     env = run_env(args)
     watch = watched(args.watch_from)
     why = queue_refusal() or ram_refusal((("the run folder", out), ("the game folder", game)))
     if args.dry_run:
         inner = inner_command(game, out, args.name, args.save, args.watch_from, args.boot_save, args.env)
-        print("run %s: %s in %s, save %s, scenario %d (%s)" % (args.name, game, run_dir, args.save, SCENARIO_VERSION,
-                                                               scenario_hash()))
+        print("run %s: %s in %s, save %s, scenario %d (%s)" % (args.name, game, run_dir, args.save, scenario["version"],
+                                                               scenario_hash(scenario)))
         print("environment: %s" % " ".join("%s=%s" % kv for kv in sorted(env.items())))
         print("watched flags from the other build's runs: %d" % sum(len(v) for v in watch.values()))
         print("through the queue: %s" % " ".join(queue_command(args.name, inner)))
@@ -631,18 +618,18 @@ def run(args):
     options = os.path.join(run_dir, "longshot_options.ini")
     with open(options, "w", encoding="utf-8", newline="\n") as f:
         f.write(BASE_OPTIONS)
-    result = {"schema": SCHEMA, "scenario": SCENARIO_VERSION, "scenario_hash": scenario_hash(), "name": args.name,
+    result = {"schema": SCHEMA, "scenario": scenario["version"], "scenario_hash": scenario_hash(scenario), "name": args.name,
               "game": game, "save": args.save, "boot_save": bool(args.boot_save), "environment": env,
-              "dropped_switches": drop_callers_switches(env), "steps": len(SCENARIO),
+              "dropped_switches": drop_callers_switches(env), "steps": len(scenario["steps"]),
               "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "checkpoints": [], "error": None}
     catch_stops()
-    code = drive(args, game, run_dir, env, watch, result)
+    code = drive(args, game, scenario["steps"], run_dir, env, watch, result)
     print("run %s: %s, %d of %d checkpoints: %s" % (args.name, result["error"] or "done", len(result["checkpoints"]),
-                                                    len(SCENARIO), os.path.join(run_dir, "result.json")))
+                                                    result["steps"], os.path.join(run_dir, "result.json")))
     return code
 
 
-def drive(args, game, run_dir, env, watch, result):
+def drive(args, game, steps, run_dir, env, watch, result):
     """The scenario in one game, its result written whatever happens (an exception, SIGTERM, Ctrl+C), the game ended"""
     session = flags = None
     code = 0
@@ -657,7 +644,7 @@ def drive(args, game, run_dir, env, watch, result):
         g = t.Game(session.connect(30), run_dir, os.devnull)
         st = g.status()
         result.update(version=st.get("version"), renderer=st.get("renderer"))
-        for step in SCENARIO:
+        for step in steps:
             g.note("step %s: %s" % (step["name"], step["do"]))
             if step["do"] == "control":
                 if args.boot_save:   # (the game loads the save itself: no presses; HOS_GAME_BOOT_SAVE, #1577)
@@ -687,7 +674,7 @@ def drive(args, game, run_dir, env, watch, result):
             result["checkpoints"].append(checkpoint(g, session, flags, step, result["scan"]["presents"], watch))
         r = settle_saves(g)
         live = r.get("path")
-        result["saves"] = snapshot_saves(live, run_dir, repo_save_files(args.save))
+        result["saves"] = snapshot_saves(live, run_dir, repo_save_files(package(game).path("saves", args.save)))
         result["saves"]["live"] = live
         result["saves"]["listing"] = save_listing(r)
         result["evidence"] = process_evidence(info["pid"])
@@ -789,7 +776,7 @@ def flag_values(point):
 
 
 def full(result):
-    return len(result.get("checkpoints") or []) == result.get("steps", len(SCENARIO)) and not result.get("error")
+    return len(result.get("checkpoints") or []) == result["steps"] and not result.get("error")
 
 
 def noise_problems(noise, a):
@@ -840,10 +827,10 @@ def compare_behaviour(a, b, noise=None, a_again=None):
         v.bad(level, text)
     if not full(a):
         v.bad("inconclusive", "A did not reach every checkpoint (%d of %d): %s" % (
-            len(a.get("checkpoints") or []), a.get("steps", len(SCENARIO)), a.get("error") or "no error said"))
+            len(a.get("checkpoints") or []), a["steps"], a.get("error") or "no error said"))
     if not full(b):
         v.bad("fail", "B did not reach every checkpoint (%d of %d): %s" % (
-            len(b.get("checkpoints") or []), b.get("steps", len(SCENARIO)), b.get("error") or "no error said"))
+            len(b.get("checkpoints") or []), b["steps"], b.get("error") or "no error said"))
     usable = noise and not any(level == "inconclusive" for level, _ in noise_problems(noise, a))
     volatile = set(noise.get("flags") or ()) if usable else set()
     spreads = (noise.get("checkpoints") or {}) if usable else {}
@@ -894,7 +881,7 @@ def compare_behaviour(a, b, noise=None, a_again=None):
             if va != vb:
                 v.bad("fail", "%s: flag %s is %r in A, %r in B" % (name, key, va, vb))
     v.lines.insert(0, "%d checkpoints in A, %d in B, of %d; %d flag values compared, %d left out as noise" % (
-        len(pa), len(b.get("checkpoints") or []), len(SCENARIO), compared, ignored))
+        len(pa), len(b.get("checkpoints") or []), a["steps"], compared, ignored))
     return v.out()
 
 
@@ -1201,6 +1188,7 @@ def ab(args):
     plan = [(a1, ga, args.env, []), (b1, gb, args.env + args.b_env, [first])]
     if not args.no_aa:
         plan.append((a2, ga, args.env, [first, second]))
+    args.save = package(gb).save(args.save)
     commands = [(name, queue_command(name, inner_command(game, out, name, args.save, watch, args.boot_save, env)))
                 for name, game, env, watch in plan]
     why = ram_refusal((("the output folder", out), ("A's game folder", ga), ("B's game folder", gb)))
@@ -1256,8 +1244,10 @@ def ab(args):
 
 
 def plan(_args):
-    print("scenario %d (%s), from the repository's save %s" % (SCENARIO_VERSION, scenario_hash(), SAVE))
-    for step in SCENARIO:
+    pack = package()
+    scenario = pack.need("parity")
+    print("scenario %d (%s), from the repository's save %s" % (scenario["version"], scenario_hash(scenario), pack.need("save")))
+    for step in scenario["steps"]:
         tol, cap = TOLERANCE[step["kind"]], CEILING[step["kind"]]
         what = {"control": "the title pressed through (or --boot-save) to the save's spawn, settled",
                 "wait": "%d frames with no input" % step.get("frames", 0),
@@ -1281,7 +1271,7 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def run_flags(q):
-        q.add_argument("--save", default=SAVE, help="a save in assets/saves (default %s)" % SAVE)
+        q.add_argument("--save", help="a repository save (default: the game's, its tools/play.toml)")
         q.add_argument("--boot-save", action="store_true", help="HOS_GAME_BOOT_SAVE=1: no presses at the title (#1577)")
         q.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="a switch for the run(s)")
         q.add_argument("--dry-run", action="store_true", help="say what would run, with the queue's commands; start nothing")

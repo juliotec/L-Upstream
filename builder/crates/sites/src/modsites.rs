@@ -428,7 +428,7 @@ pub fn parse_mod_table(text: &str, place: &str) -> Result<Vec<ModSite>, TableErr
     if let Ok(doc) = text.parse::<Table>()
         && let Some(k) = ["value", "table"].into_iter().find(|k| doc.contains_key(*k))
     {
-        return Err(fault(None, format!("[[{k}]]: the core's (game/sites/sites.toml), never a mod's")));
+        return Err(fault(None, format!("[[{k}]]: the core's (games/oot/sites.toml), never a mod's")));
     }
     let functions = written_functions(text, place)?;
     let n = rows.len() + functions.len();

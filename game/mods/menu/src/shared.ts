@@ -6,7 +6,7 @@ import type { SettingsHostDecl } from "longshot/settings-host";
 import { lang, t } from "longshot/i18n";
 import log from "longshot/log";
 import { running } from "longshot/mods";
-import { LINK_MODS, laidOut } from "./view.ts";
+import { LINK_MODS, inThisGame, laidOut } from "./view.ts";
 import type { Asking, Power, View } from "./view.ts";
 import type { ModsPlace } from "./mods.ts";
 
@@ -29,6 +29,12 @@ export const st = styles({
 let trLocale = "";
 const trCache = new Map<string, string>();
 
+/** The tabs, pages and rows this game has not: another game's own (its package's `[own]`, games/README.md). */
+export function absent(): ReadonlySet<string> {
+  return absentPages ??= new Set(host.state().absent);
+}
+let absentPages: ReadonlySet<string> | undefined;
+
 /** A page's declarations laid out with the menu's tabs and pages, in the menu's language (kept by the store with them,
  *  once a generation: one function for every reader of a page, so they share it). */
 export const lay = (decls: SettingsHostDecl[], page: string): SettingsHostDecl[] => {
@@ -37,14 +43,14 @@ export const lay = (decls: SettingsHostDecl[], page: string): SettingsHostDecl[]
     trCache.clear();
     trLocale = cur;
   }
-  return laidOut(decls, (english) => {
+  return inThisGame(laidOut(decls, (english) => {
     let s = trCache.get(english);
     if (s === undefined) {
       s = t(english);
       trCache.set(english, s);
     }
     return s;
-  }, page);
+  }, page), absent());
 };
 
 /** A change refused: said once a kind in the log (the row then shows the game's answer). */

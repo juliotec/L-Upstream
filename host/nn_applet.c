@@ -174,7 +174,7 @@ static int handheld(void) {
    else is the game's own size, said in the log. The menu offers 2048x1152 and the screen's display modes (game/crates/api/src/services/output.rs;
    where they are not known 1920x1080, 2560x1440, 3840x2160, 5120x1440 and 5120x2880), and any other size as its own choice. The numbers it saved before are read as their sizes: 0 the game's
    2048 x 1152, 1 2560 x 1440, 2 3840 x 2160, 3 1920 x 1080, 4 5120 x 1440, 5 5120 x 2880. The game's frame is its display size
-   (2560 x 1440 as shipped; the output size sites, game/sites/sites.toml output.* and game/crates/game-core/src/output.rs, ask hos_output_size) times its graphics scale
+   (2560 x 1440 as shipped; the output size sites, games/oot/sites.toml output.* and games/oot/crates/game-core/src/output.rs, ask hos_output_size) times its graphics scale
    (GetCurrentGraphicsScale's tier: 0 x1, 1 x0.8, 2 x0.667). The tier is not the operation mode: the console's library maps
    the system's graphics scaling parameter (10, 20, 30) to it, and 0 is the full picture. 2048x1152 asks for tier 1, the game's
    own reduced size (what every run drew before, from x0 left at the call before's answer); each other size, and none chosen
@@ -234,7 +234,7 @@ uint32_t hos_output_size(int height) {
     if (!output_mode()) return height ? 1440 : 2560;
     return height ? output_h : output_w;
 }
-/* (longshot) The render targets' GPU pool (the site output.rtPool, game/crates/game-core/src/output.rs), 0x13100000 bytes as shipped, for 2560 x 1440: a 3840x2160 3D at
+/* (longshot) The render targets' GPU pool (the site output.rtPool, games/oot/crates/game-core/src/output.rs), 0x13100000 bytes as shipped, for 2560 x 1440: a 3840x2160 3D at
    the 4K output ran out of it. Scaled with the output's pixels, or the widescreen picture's when it has more (host/hos_main.c:
    hos_wide_out, the output's height at the screen's shape, within the widening budget: 7680 x 2160 for a 32:9 screen at the 4K output, twice the pixels the pool
    was scaled for, or the game crashes as Kokiri Forest loads, a null pointer or "texture handle ids -1");
@@ -244,7 +244,7 @@ uint32_t hos_output_size(int height) {
    #4278, and 7680 x 2160 scales to 1373 MB), hos_mem_fit_rt_pool grows automatic Game memory (9809 MB) by the excess
    over 900 MB so Graphics does not starve ModuleSystem at boot; when Game memory (memory_mb / HOS_MEMORY_MB) is fixed,
    the automatic pool stays within what that total accommodates over 9809 MB (900 MB at <= 9809 MB). */
-/* (issue 2274) The sun's shadow size past 3072 the pool has room for (game/mods/shadows, host/shadow_res.h): Highest's
+/* (issue 2274) The sun's shadow size past 3072 the pool has room for (games/oot/mods/shadows, host/shadow_res.h): Highest's
    for the picture's shape (none at 16:9 and narrower, the game's 3072; 4512 at 21:9, 5120 at 32:9), or HOS_SHADOW_RES's; 0 none. Set with the pool's size. */
 volatile uint32_t hos_shadow_res_granted;
 static uint64_t rt_pool_bytes(uint64_t game, uint32_t *granted_out, uint64_t *extra_out) {

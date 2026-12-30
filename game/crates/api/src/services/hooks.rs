@@ -1332,7 +1332,7 @@ impl Services {
         let sites = rt.sites();
         for s in &sites {
             let owner = s.owner();
-            let own = !owner.is_empty() && owner != site_table::CORE;
+            let own = !owner.is_empty() && !site_table::is_games(owner);
             if own && owner != id.as_str() {
                 rt.retire();
                 return Err(format!(

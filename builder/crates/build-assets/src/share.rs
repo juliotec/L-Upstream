@@ -116,7 +116,7 @@ fn options_file(folder: &Path, log: &[String]) -> PathBuf {
 /// The built-in mods' manifests whose settings the share reads: settings.toml keeps a choice by its label's name
 /// (game/crates/longshot-game/src/settings_file.rs `name_of`), their lists give each its number back.
 const MANIFESTS: [&str; 2] =
-    [include_str!("../../../../game/mods/graphics/mod.toml"), include_str!("../../../../game/mods/hdr/mod.toml")];
+    [include_str!("../../../../game/mods/graphics/mod.toml"), include_str!("../../../../games/oot/mods/hdr/mod.toml")];
 
 /// A choice's label as settings.toml names it (settings_file.rs `name_of`).
 fn name_of(label: &str) -> String {

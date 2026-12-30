@@ -2919,6 +2919,8 @@ int start(void* hwnd) {
 #endif
         switches::report(env, [](const char* line) { logf("%s", line); });
     }
+    logf("vk: the game's package names %zu shader programs", game_shaders::table().size());
+    for (const std::string& line : game_shaders::table().wrong) logf("vk: the game's package: not a shader program's line: %s", line.c_str());
     auto_profile();   // (the Quality preset Auto (this PC): before the game first asks its mode, which reads the options)
     headset::start();   // (longshot: before the window's swapchain, which follows it: V-Sync Auto, Frame generation)
     if (!hwnd) {   // (HOS_HEADLESS: no window; the frames are rendered all the same, RX_VK_SHOTS writes them out)

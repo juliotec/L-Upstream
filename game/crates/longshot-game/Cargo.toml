@@ -8,6 +8,10 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+games.workspace = true
+# (the games' own code, games/<id>/src)
+game-code.workspace = true
+game-api.workspace = true
 guest.workspace = true
 host-sys.workspace = true
 game-core.workspace = true
@@ -52,6 +56,7 @@ wire.workspace = true
 wide-size.workspace = true
 
 [build-dependencies]
+mod-manifest.workspace = true
 # (the formats alone, no host-sys: build.rs resizes the branding marks with content::assets::png; host-sys's hos_*
 # functions are the C host's, which a build script's link on Windows cannot resolve)
 content = { path = "../content", default-features = false }
@@ -61,6 +66,7 @@ api = { path = "../api", default-features = false }
 schema.workspace = true
 
 [dev-dependencies]
+mod-manifest.workspace = true
 game-core = { workspace = true, features = ["fake"] }
 game-ui = { workspace = true, features = ["reference"] }
 host-sys = { workspace = true, features = ["fake"] }

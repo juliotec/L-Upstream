@@ -14,6 +14,7 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 
 [dev-dependencies]
+mod-manifest.workspace = true
 # (the mods' mod.toml read for recomplauncher.json's settings: tests/recomplauncher_json.rs)
 toml.workspace = true
 

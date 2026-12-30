@@ -157,8 +157,8 @@ pub fn stamps(root: &Path) -> Result<(String, String)> {
 
 /// Sources that define the HDR patch, encode its operations and pass it to the preparation renderer.
 const HDR_CURVE_SOURCES: [&str; 5] = [
-    "game/mods/hdr/src/lib.rs",
-    "game/mods/hdr/src/psychov35.rs",
+    "games/oot/mods/hdr/src/lib.rs",
+    "games/oot/mods/hdr/src/psychov35.rs",
     "game/crates/api/src/services/curve.rs",
     "game/crates/api/src/services/gfx_programs.rs",
     "game/crates/longshot-game/src/programs.rs",
@@ -202,7 +202,7 @@ mod tests {
         }
         let initial = hdr_curve_stamp(&root).unwrap();
         assert_eq!(initial, hdr_curve_stamp(&tree).unwrap());
-        std::fs::write(root.join("game/mods/hdr/src/psychov35.rs"), b"changed curve").unwrap();
+        std::fs::write(root.join("games/oot/mods/hdr/src/psychov35.rs"), b"changed curve").unwrap();
         assert_ne!(initial, hdr_curve_stamp(&root).unwrap());
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -142,6 +142,8 @@ pub fn switches(env: &[(String, String)]) -> (String, String) {
     let mut out: Vec<(&str, &str)> = env
         .iter()
         .filter(|(k, _)| PREFIXES.iter().any(|p| k.starts_with(p)) || HOOKS.contains(&k.as_str()))
+        // (the package's own, the same for every player of this version)
+        .filter(|(k, _)| k != build_core::game_env::GAME_SHADERS)
         .map(|(k, v)| (k.as_str(), if value_shown(k, v) { v.as_str() } else { "(value left out)" }))
         .collect();
     out.sort_unstable();

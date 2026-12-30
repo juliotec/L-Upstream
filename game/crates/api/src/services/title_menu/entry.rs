@@ -1,6 +1,5 @@
 //! `game.titleMenu`'s entry (permission `ui.titlemenu`): an entry of a mod's own in the title screen's list, and the
-//! presses it gets. The list shows it and says whether it has the focus (`game_core::title_menu::entry`, from the menu
-//! screens' update); this side holds whose entry it is, its label and its capture, keeps the entry's buttons from the
+//! presses it gets. The list shows it and says whether it has the focus ([`game_api::TitleMenuGame`]); this side holds whose entry it is, its label and its capture, keeps the entry's buttons from the
 //! game through the input service's set (`InputService::title_take`, so the two never publish over each other), and
 //! hands the presses and the focus's changes to the entry's mod at the acquire phase, after the input's events.
 //!
@@ -68,8 +67,8 @@ fn taken(capture: bool) -> u32 {
 /// The player's buttons now, the left stick's ways as the d-pad's: a way counts from [`STICK`] on, one of `held` until the
 /// stick is back within [`STICK_LET_GO`]. None before the game read the controller; `None` for a torn read.
 fn buttons_now(held: u32) -> Option<u32> {
-    match game_core::pad::last() {
-        game_core::pad::PadRead::Read(p) => {
+    match host_sys::input::pad_read() {
+        host_sys::input::PadRead::Read(p) => {
             let [x, y, ..] = p.stick;
             let way = |far: f32, bit: u32| {
                 let on = far > if held & bit != 0 { STICK_LET_GO } else { STICK };
@@ -77,8 +76,8 @@ fn buttons_now(held: u32) -> Option<u32> {
             };
             Some(p.buttons & 0xffff | way(-x, LEFT) | way(x, RIGHT) | way(y, UP) | way(-y, DOWN))
         }
-        game_core::pad::PadRead::NotYet => Some(0),
-        game_core::pad::PadRead::Torn => None,
+        host_sys::input::PadRead::NotYet => Some(0),
+        host_sys::input::PadRead::Torn => None,
     }
 }
 
@@ -104,7 +103,7 @@ impl Services {
             self.input.get_mut().title_keep(kept, axes(kept));
             return;
         };
-        let focused = game_core::title_menu::entry::focused();
+        let focused = self.game.title_menu.entry_focused();
         let focus_moved = focused != t.focused;
         if focus_moved {
             t.focused = focused;
@@ -159,7 +158,7 @@ impl Services {
         let mut t = self.title_entry.borrow_mut();
         if t.owner() == Some(id) {
             *t = TitleEntryService::default();
-            game_core::title_menu::entry::set_entry(None);
+            self.game.title_menu.set_entry(None);
         }
     }
 }

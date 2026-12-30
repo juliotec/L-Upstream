@@ -1,0 +1,44 @@
+[package]
+name = "game-core"
+description = "The game itself, typed: its addresses and fields, its structs, calls into it, the game services and the core fixes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+# (the parts of the mod API this game implements)
+game-api.workspace = true
+guest.workspace = true
+host-sys.workspace = true
+game-sites.workspace = true
+site-table.workspace = true
+# (the Havok cloth on host kernels: its engine callbacks, HOS_NATIVE_CLOTH)
+cloth.workspace = true
+# (the title graph's route to a load)
+content.workspace = true
+# (the software occlusion rasterizer on host code: its engine callbacks, HOS_NATIVE_OCC_RASTER)
+occ-raster.workspace = true
+# (a save's seconds played: save_start.rs)
+progress.workspace = true
+thiserror.workspace = true
+
+[features]
+# Game-free tests of the crates above game-core (api, longshot-game): the stand-in host's guest memory, named locations a
+# test sets (locations::set_for_tests), and the MainThread token for tests.
+fake = ["guest/fake", "host-sys/fake", "game-sites/fake", "cloth/fake", "occ-raster/fake"]
+
+[dev-dependencies]
+# (the prompts' codes checked against the font as the builder makes it: src/prompts/tests.rs)
+build-assets.workspace = true
+game-prompts.workspace = true
+games.workspace = true
+host-sys = { workspace = true, features = ["fake"] }
+guest = { workspace = true, features = ["fake"] }
+game-sites = { workspace = true, features = ["fake"] }
+# (the cheats mod's debug.json read against travel.rs: tests/cheat_items.rs)
+serde_json.workspace = true
+
+[lints]
+workspace = true

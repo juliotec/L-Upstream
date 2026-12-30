@@ -1,7 +1,7 @@
-//! What the host gives the sites, as the site tables say it (`game/sites/sites.toml` and the built-in mods'
+//! What the host gives the sites, as the site tables say it (`games/oot/sites.toml` and the built-in mods'
 //! `game/mods/<name>/sites.toml`, the one source): a flag byte and a callback slot for each site that is not a data rule
 //! (an engine feature's when its row names its callback, `engine = "..."`), the values and tables the data rules read
-//! (the core's `[[value]]` and `[[table]]`), and the sites that change the game's outcome on a worker thread (read from
+//! (the game's `[[value]]` and `[[table]]`), and the sites that change the game's outcome on a worker thread (read from
 //! each row's keys, [`crate::row_decides_on_worker`]: the host refuses them a callback set at run time).
 //! game-sites' `build.rs` makes the game side's symbols from the same rows, so every site of a table links.
 

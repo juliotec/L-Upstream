@@ -784,22 +784,24 @@ fn stand_in(g: &mut Game, a: &J) -> Result<J, String> {
     Ok(J::Null)
 }
 
-/// `addMod(dir, options)`: a mod from its folder (relative to the tested mod's), before the first frame: its id,
+/// `addMod(dir, options)`: a mod from its folder (relative to the tested mod's, or a system mod by its id), before the first frame: its id,
 /// folder and manifest.
 fn add_mod(g: &mut Game, a: &J, before: bool) -> Result<J, String> {
     let dir = str_arg(a, "dir", "addMod(dir): the folder")?;
     if !before {
         return Err(format!("addMod(\"{dir}\"): before the game starts (its first frames())"));
     }
-    let root = g.root.join(dir);
+    let system = dir.strip_prefix("system/").and_then(super::session::system_dir);
+    let root = system.unwrap_or_else(|| g.root.join(dir));
     let root = std::fs::canonicalize(&root).map_err(|e| format!("addMod(\"{dir}\"): {}: {e}", root.display()))?;
     let file = api::manifest::file::read(&root, usize::MAX)
         .map_err(|e| format!("addMod(\"{dir}\"): {e}"))?
         .ok_or_else(|| format!("addMod(\"{dir}\"): {}: no mod.toml", root.display()))?;
     let path = file.path.clone();
     let text = file.json().map_err(|e| format!("addMod(\"{dir}\"): {e}"))?;
-    // (one of Longshot's own system mods may run another beside it, read as the game reads its own)
-    let reader = if g.system && g.root.parent().is_some_and(|mods| root.parent() == Some(mods)) {
+    // (one of Longshot's own system mods may run another, read as the game reads its own)
+    let beside = g.root.parent().is_some_and(|mods| root.parent() == Some(mods));
+    let reader = if g.system && (beside || crate::moddir::is_built_in(&root)) {
         api::manifest::Reader::System
     } else {
         api::manifest::Reader::Player

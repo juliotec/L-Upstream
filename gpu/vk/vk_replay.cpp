@@ -6332,19 +6332,14 @@ void rb_diag_finish(RbDiag& d, uint64_t value) {
     d.snap = readback_wait_value(value);
 }
 /// (longshot) RX_VK_READBACK_LATE (readback_late.h): whether a readback of that size, written by the newest submission or
-/// not, is read without its wait. Off unless the switch is set
+/// not, is read without its wait
 bool readback_late_wanted(uint64_t size, bool newest) {
     static const readback_late::Rules rules = [] {
         const char* e = getenv("RX_VK_READBACK_LATE");
-        readback_late::Rules r = readback_late::parse(e);
-        if (!e || !*e) {   // (unset: the culling camera block on every PC, and on a handheld the newest submission's too)
-            r.sizes = readback_late::default_sizes();
-            r.newest = dev.policy.readback_late_newest;   // (device_policy.h)
-        }
+        if (!e || !*e) e = "auto";
+        const readback_late::Rules r = readback_late::parse(e, dev.policy.readback_late_newest);
         if (r.any())
-            logf("vk: readbacks read without their wait: %s%s (newest %d, %d sizes)", e && *e ? "RX_VK_READBACK_LATE=" : "",
-                 e && *e ? e : r.newest ? "the culling camera block (0x3980) and the newest submission's (a handheld) by default"
-                                        : "the culling camera block (0x3980) by default", (int)r.newest, (int)r.sizes.size());
+            logf("vk: readbacks read without their wait: RX_VK_READBACK_LATE=%s (newest %d, %d sizes)", e, (int)r.newest, (int)r.sizes.size());
         return r;
     }();
     return readback_late::wanted(rules, size, newest);

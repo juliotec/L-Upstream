@@ -234,14 +234,12 @@ namespace {
 // (VK_EXT_transform_feedback: a draw whose vertex rule is not known here (particles, instanced models) is run once more with
 // its own vertex stage, its clip positions captured: xfb_capture)
 bool xfb_asked = false, xfb_ok = false;
-/// The falling leaves (Kokiri's): the game draws them over the lit scene, depth tested and not written, and in none of its
-/// sun cascades, so its own light gives them no shadow. The program whose scene draws are captured by transform feedback
+/// The falling leaves (game_shaders::Role::FallingLeaves): the game draws them over the lit scene, depth
+/// tested and not written, and in none of its sun cascades, so its own light gives them no shadow. The program whose scene draws are captured by transform feedback
 /// for the sun's rays alone (kBlocker: no reflection, GI bounce or AO ray meets them), each frame, placed in the next
 /// frame's top level (they are drawn after this frame's), and cut by their quad's texture alpha (leaf_note): an instanced
-/// quad its vertex stage places from the game's particle buffers (found by per-draw readback at the Kokiri spawn;
-/// 4a91d92f1b5a8d3e is the leaves lying on the path)
-constexpr uint64_t kLeafProgram = 0x5bea5f63bbd3d665ull;
-bool leaf_program(uint64_t key) { return key == kLeafProgram; }
+/// quad its vertex stage places from the game's particle buffers
+bool leaf_program(const Program& p) { return program_roles(p) & game_shaders::bit(game_shaders::Role::FallingLeaves); }
 VkPhysicalDeviceTransformFeedbackFeaturesEXT f_xfb{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT};
 thread_local bool xfb_wanted = false;   // (this thread's last draw: its capture asked for, scene_xfb_wanted)
 thread_local bool native_wanted = false;   // (this thread's last native mesh draw: its capture asked for, scene_mesh_capture_wanted)
@@ -1169,8 +1167,9 @@ bool terrain_note(const NvnState& s, const Program& p, const DrawArgs& d, Note& 
     for (int i = 0; i < 4; i++) t.place[i] = qf[i], t.corners[i] = qf[12 + i];
     t.uv[0] = qf[24], t.uv[1] = qf[26], t.uv[2] = qf[27], t.uv[3] = qf[16] * 0.5f;
     t.eye[0] = tf[8], t.eye[1] = tf[9], t.eye[2] = tf[10];
-    // (9be36373b6c47567's vertex stage, a layer drawn 5 cm under the ground, adds this to the height)
-    t.eye[3] = p.codes[0] == 0xd1d1a84311b024bbull ? -0.05f : 0.0f;
+    // (what a layer's vertex stage adds to the height)
+    const game_shaders::Entry* layer = game_shaders::table().find(game_shaders::Role::TerrainLayer, p.codes[0]);
+    t.eye[3] = layer ? layer->values[0] : 0.0f;
     t.morph[0] = qf[6], t.morph[1] = qf[7], t.morph[2] = lv[0], t.morph[3] = lv[2];
     t.height[0] = tf[1], t.height[1] = tf[5];
     n.terrain = true, n.tex = handle, n.restart = s.restart ? s.restart_index : 0xffffffffu;
@@ -1478,14 +1477,13 @@ void emission_note(State& S, const NvnState& s, const Stage& fs, Material& mater
 /// texture, and the geometry's instances carry that slot as their custom index. Not found: asked again 600 frames on
 /// The colour a lit draw multiplies its albedo by: its material block's first colour (c5 words 32-34), for the programs
 /// whose fragment stage takes its albedo as saturate(texture x c5[32..34]) (the Eden IR, RX_VK_IR). A rupee's gem texture
-/// is pale, its green or blue that colour (program a5ab9e9efb5f0553, the Kokiri stream: c5[32..34] 0.014 0.05 1 on the
+/// is pale, its green or blue that colour (c5[32..34] 0.014 0.05 1 on a
 /// blue one), and its record, the texture's mean alone, was grey-white in a reflection. Not every program's block means
 /// that there: in ab82811383b384b5 the same words are added (fma(x, a, c5[32])), some read them as integers, and many
 /// hold 0 0 0 or pure 1 0 0 there, so a tint taken from every draw would recolour them (1 0 0, 1 0 1 and 0 0 0 were seen).
-/// The programs that take it: the rupees' (a5ab9e9efb5f0553). Each part a fraction (0 to 1); false: no tint
-bool material_tint(const NvnState& s, const Stage& fs, uint64_t program, float tint[3]) {
-    constexpr uint64_t kTintProgram = 0xa5ab9e9efb5f0553ull;
-    if (program != kTintProgram || fs.info.constant_buffer_used_sizes[5] < 35 * 4) return false;
+/// The programs that take it: game_shaders::Role::Gem. Each part a fraction (0 to 1); false: no tint
+bool material_tint(const NvnState& s, const Stage& fs, const Program& p, float tint[3]) {
+    if (!(program_roles(p) & game_shaders::bit(game_shaders::Role::Gem)) || fs.info.constant_buffer_used_sizes[5] < 35 * 4) return false;
     bool any = false;
     for (int i = 0; i < 3; i++) {
         const uint32_t u = stage_cbuf_word(s, fs, 5, (32 + i) * 4);
@@ -1499,7 +1497,7 @@ bool material_tint(const NvnState& s, const Stage& fs, uint64_t program, float t
 }
 
 /// A tinted program's own light, its emission record (the materials' second block, shaders/rt_scene_emission.comp with
-/// scale.w 2): the rupees' program (a5ab9e9efb5f0553, its Eden IR) adds c5[106] x (30 x S + M x G x c5[32..34]) to its lit
+/// scale.w 2): a gem's program (its Eden IR) adds c5[106] x (30 x S + M x G x c5[32..34]) to its lit
 /// sum, S a sphere map's colour (sampled where the view-space normal points, turned by c5[79]), M x G a glow mask's red channel
 /// times a falloff about a point (the lanterns' kind, small on a rupee). The record is c5[106] x 30 x the sphere map's mean,
 /// so a reflection's ray that hits a rupee off the screen finds it about as bright as the screen shows it, not its albedo lit
@@ -1604,7 +1602,7 @@ void material_note(State& S, const NvnState& s, const Program& p, const Geo& g, 
     if (ground && fs) return ground_material(S, s, *fs);   // (the patches share their grid: a material a map)
     S.st_mat[0]++;
     // (a tinted draw: its slot by its geometry and object block, the geometry's own record left as it is)
-    if (float t[3]; fs && s.ubo[0][1].addr && material_tint(s, *fs, p.key, t)) return tinted_material(S, s, *fs, p, gh, t);
+    if (float t[3]; fs && s.ubo[0][1].addr && material_tint(s, *fs, p, t)) return tinted_material(S, s, *fs, p, gh, t);
     if (m.slot && fs) emission_note(S, s, *fs, m, gh, g);
     if (m.slot) return void(S.st_mat[1]++);
     if (!fs || fs->info.texture_descriptors.empty()) return void(S.st_mat[2]++);   // (no textures: a depth-only draw of it)
@@ -3074,7 +3072,7 @@ void scene_note_draw(const NvnState& s, const Program& p, const DrawArgs& d, con
     const bool late = built && s.ds.dw && !cascade && !blended;
     const bool solid = s.ds.dw && !blended && (!built || late);
     // (a falling leaf: captured by transform feedback for the sun's rays alone, leaf_note)
-    if (scene && !cascade && area == S.area && S.area && leaf_program(p.key)) return void(leaf_note(S, s, p, d, frame));
+    if (scene && !cascade && area == S.area && S.area && leaf_program(p)) return void(leaf_note(S, s, p, d, frame));
     // (a draw into another target of the scene's size is asked for its material only: with the mask part running the
     // lighting's draws did not have the pre-pass's depth texture, and none of them was asked)
     bool material_only = false;

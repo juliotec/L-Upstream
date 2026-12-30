@@ -527,14 +527,18 @@ def run_lock(folder):
                 fcntl.flock(f, fcntl.LOCK_UN)
 
 
-def dev_home():
-    """This PC's development folder (scripts/devtools/common.py dev_home, `dev.py paths`), loaded by its path: this client
-    imports nothing of the checkout's"""
+def devtool(name):
+    """scripts/devtools/<name>.py, loaded by its path: this client imports nothing of the checkout's"""
     spec = importlib.util.spec_from_file_location(
-        "devtools_common", os.path.join(os.path.dirname(os.path.abspath(__file__)), "devtools", "common.py"))
-    common = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(common)
-    return Path(common.dev_home())
+        "devtools_" + name, os.path.join(os.path.dirname(os.path.abspath(__file__)), "devtools", name + ".py"))
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    return tool
+
+
+def dev_home():
+    """This PC's development folder (scripts/devtools/common.py dev_home, `dev.py paths`)"""
+    return Path(devtool("common").dev_home())
 
 
 def runs_root():
@@ -1022,21 +1026,23 @@ def place_save(entries, sources, saves, flag):
     return dest
 
 
-# Saves in the repository (assets/saves, CONTRIBUTING.md; scripts/longshot_saves.py scrub and check-repo-saves):
+# Saves in the repository (a game package's saves/, CONTRIBUTING.md; scripts/longshot_saves.py scrub and check-repo-saves):
 # <name>/{README.md, slot_00/{progress.sav, caption.sav}} only: account.sav and option.sav are never shipped (the game
 # makes them when it loads a slot on its own)
-CHECKOUT = Path(__file__).resolve().parents[1]
 REPO_SAVE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 REPO_SAVE_FILES = {"README.md": "file", "slot_00": "dir"}
 REPO_SLOT_FILES = {"progress.sav": "file", "caption.sav": "file"}
 
 
-def repo_saves_dir(repo=None):
-    return os.path.join(os.path.abspath(repo) if repo else str(CHECKOUT), "assets", "saves")
+def repo_saves_dir(repo=None, game_dir=None):
+    """The repo saves of the game in the folder game_dir (none: the default package's), in this checkout or repo"""
+    games = devtool("games")
+    repo = os.path.abspath(repo) if repo else None
+    return (games.of_folder(game_dir, repo) if game_dir else games.default(repo)).saves
 
 
-def repo_save_names(repo=None):
-    root = repo_saves_dir(repo)
+def repo_save_names(root):
+    """The names of the repo saves in root (repo_saves_dir)"""
     try:
         names = os.listdir(root)
     except OSError:
@@ -1057,13 +1063,12 @@ def only_files(folder, wanted, label):
 
 
 @session_call
-def copy_repo_save(name, saves, repo=None):
-    """The repo save `name` (in the checkout's assets/saves, or repo's) copied into a profile's saves folder, as copy_save
+def copy_repo_save(name, saves, root):
+    """The repo save `name` of root (repo_saves_dir) copied into a profile's saves folder, as copy_save
     does: the save's slot_00 alone (the game makes account.sav and option.sav itself). Only the expected files, no links;
     a _profile folder beside the saves (an old layout, with someone's account.sav and option.sav) is refused. Returns the
     destination"""
-    root = repo_saves_dir(repo)
-    known = repo_save_names(repo)
+    known = repo_save_names(root)
     if not REPO_SAVE_NAME.fullmatch(name or "") or name not in known:
         raise Failed("--repo-save: no repo save %r in %s (%s)" % (name, root, "it has: " + ", ".join(known) if known else
                                                                    "it has none"), 2)
@@ -1426,7 +1431,7 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
     if save:
         copy_save(save, saves, slot)
     elif repo_save:
-        copy_repo_save(repo_save, saves, repo=repo)
+        copy_repo_save(repo_save, saves, repo_saves_dir(repo, game))
     if agent is not None:
         meta = Path(game_profile) / PROFILE_FILE
         value = json.loads(meta.read_text(encoding="utf-8"))
@@ -1475,7 +1480,7 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
     info = {"schema_version": MANIFEST_VERSION, "client_version": CLIENT_VERSION, "run": str(folder),
             "game": game, "executable": executable, "command": command, "cwd": working, "environment": changes,
             "profile": profile, "game_profile": changes["LONGSHOT_PROFILE"], "user": user_path, "save_source": os.path.abspath(save) if save else
-            os.path.join(repo_saves_dir(repo), repo_save) if repo_save else None, "repo_save": repo_save, "slot": slot,
+            os.path.join(repo_saves_dir(repo, game), repo_save) if repo_save else None, "repo_save": repo_save, "slot": slot,
             "socket": sock, "socket_dir": socket_dir, "builder": builder_program(command), "log": str(log), "pid": None, "process_start": None,
             "owner": {"pid": None, "birth": None}, "created_at": utc_now(), "started_at": None, "ended_at": None,
             "state": "queued", "exit_code": None, "stop_method": None, "save_drain": "unsupported",

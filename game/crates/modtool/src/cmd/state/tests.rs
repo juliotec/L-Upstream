@@ -170,8 +170,13 @@ fn installed_on_a_built_profile_lists_the_script_built_in_mods() {
     let mods = r["mods"].as_array().unwrap();
     let table = api::system::table();
     assert!(table.mods.iter().any(|e| e.name.as_ref() == "progress"), "the player's report: Progress");
+    // (another game's own mods are its builds' alone)
+    let ours = |id: &str| games::running().takes_mod(id);
     for e in table.mods.iter() {
         let id = format!("system/{}", e.name);
+        if !ours(&id) {
+            continue;
+        }
         let rows: Vec<&Value> = mods.iter().filter(|m| m["id"] == id.as_str()).collect();
         assert_eq!(rows.len(), 1, "{id} is listed once, not {} times", rows.len());
         let m = rows[0];
@@ -839,12 +844,12 @@ fn installed_on_a_profile_with_no_game_lists_the_built_in_mods_as_not_built() {
     assert_eq!(r["format"], 1);
     assert_eq!(r["game"], Value::Null, "the profile names no game files");
     let system: Vec<&Value> = r["mods"].as_array().unwrap().iter().filter(|m| m["system"] == true).collect();
-    for e in api::system::table().mods.iter() {
-        let id = format!("system/{}", e.name);
+    // (another game's own mods are its builds' alone)
+    let ours = |id: &str| games::running().takes_mod(id);
+    for id in api::system::table().mods.iter().map(|e| format!("system/{}", e.name)).filter(|id| ours(id)) {
         assert!(system.iter().any(|m| m["id"] == id.as_str()), "{id} is listed from the build's table");
     }
-    for (name, _, _) in api::system::native_ok() {
-        let id = format!("system/{name}");
+    for id in api::system::native_ok().map(|(name, _, _)| format!("system/{name}")).filter(|id| ours(id)) {
         assert!(system.iter().any(|m| m["id"] == id.as_str() && m["native"] == true), "{id}");
     }
     assert!(!system.is_empty());

@@ -4,15 +4,16 @@
 //! out of rooms, caves and arches, and the height of the water, by which it stays off it.
 //!
 //! The heights are the game's own collision, seen straight down from above by the physics step in the time set for it
-//! (`game_core::rays`'s columns): a tile of cells at a time, the nearest to the camera first, each kept while the map
-//! stays. Not by a mod's own rays: a promise and its answer's text for each of 32,000 rays cost many times the rays.
+//! (the game's columns, [`game_api::rays`]): a tile of cells at a time, the nearest to the camera first, each kept
+//! while the map stays. Not by a mod's own rays: a promise and its answer's text for each of 32,000 rays cost many times the rays.
 //! What a mod knows for sure to be under a roof (`shelters`) is there from the first frame, before any ray.
 //!
 //! Nothing here runs while no coat lies: a frame costs one look at the table.
 
 use std::collections::HashMap;
 
-use game_core::rays::{self, Column};
+use game_api::GameParts;
+use game_api::rays::Column;
 use game_sites::MainThread;
 use host_sys::log;
 use serde_json::Value as J;
@@ -158,7 +159,7 @@ enum Batch {
     Look(Vec<[i32; 2]>),
 }
 
-/// Who casts the columns: `game_core::rays`; a made-up map in the tests.
+/// Who casts the columns: the game; a made-up map in the tests.
 trait Caster {
     /// Whether there are any rays.
     fn casts(&self) -> bool;
@@ -171,23 +172,23 @@ trait Caster {
     fn idle(&mut self);
 }
 
-struct Physics<'a>(&'a MainThread);
+struct Physics<'a>(&'a MainThread, &'a GameParts);
 
 impl Caster for Physics<'_> {
     fn casts(&self) -> bool {
-        rays::supported()
+        (self.1.has)("world.ray")
     }
     fn ask(&mut self, columns: Vec<Column>) -> bool {
-        rays::columns_ask(self.0, columns)
+        self.1.rays.columns_ask(self.0, columns)
     }
     fn take(&mut self) -> Option<Vec<Column>> {
-        rays::columns_take(self.0)
+        self.1.rays.columns_take(self.0)
     }
     fn cancel(&mut self) {
-        rays::columns_cancel(self.0);
+        self.1.rays.columns_cancel(self.0);
     }
     fn idle(&mut self) {
-        rays::idle(self.0);
+        self.1.rays.idle(self.0);
     }
 }
 
@@ -638,9 +639,9 @@ impl Services {
         }
         let hosts = self.hosts();
         let Some(sink) = &hosts.coat else { return };
-        let (eye, state) = (self.camera_eye(), game_core::state::read().unwrap_or_default());
+        let (eye, state) = (self.camera_eye(), self.game.state.read().unwrap_or_default());
         let place = Place { eye, map: state.map.as_deref().unwrap_or_default(), loading: state.loading == Some(true) };
-        if let Some((draw, shelter)) = self.coat.get_mut().step(dt, &place, &mut Physics(main)) {
+        if let Some((draw, shelter)) = self.coat.get_mut().step(dt, &place, &mut Physics(main, &self.game)) {
             sink.publish(&draw, shelter);
         }
     }

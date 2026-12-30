@@ -12,7 +12,7 @@
 #[global_allocator]
 static ALLOCATOR: host_sys::alloc::Waiting = host_sys::alloc::Waiting;
 
-/// The game's code (game/crates/game-core): its engine callbacks and the inline sites' functions.
+/// The game's code (games/oot/crates/game-core): its engine callbacks and the inline sites' functions.
 pub use game_core;
 /// The audio renderer's mixing loops (game/crates/hos-audio-dsp): its `hos_audio_dsp_*` C ABI, which
 /// host/nn_audio.c calls (`HOS_NATIVE_AUDIO_DSP`).

@@ -5,7 +5,7 @@ tableOfContents: false
 ---
 import SaveScrubber from '../../../components/SaveScrubber.astro';
 
-The scrubber makes one slot of a save into a save for the repository (`assets/saves`): the same files, byte for byte,
+The scrubber makes one slot of a save into a save for the repository (`games/oot/saves`): the same files, byte for byte,
 that the `scrub` command of
 [`scripts/longshot_saves.py`](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/scripts/longshot_saves.py) makes, without Python or a copy of the source. **It runs in your
 browser: your files are not uploaded anywhere.**
@@ -30,8 +30,8 @@ save stands). The details are in the
 
 ## Adding it to the repository
 
-Saves in the repository follow [their own rules](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/assets/saves/README.md):
-one slot each, and added by a pull request that two maintainers approve. Unzip it into `assets/saves/`, fill in its `README.md`, and check it with
+Saves in the repository follow [their own rules](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/games/oot/saves/README.md):
+one slot each, and added by a pull request that two maintainers approve. Unzip it into `games/oot/saves/`, fill in its `README.md`, and check it with
 `python -I scripts/longshot_saves.py check-repo-saves` before opening the pull request.
 
 A scrubbed save is still a save: **don't attach saves to issues**, scrubbed or not. Describe the problem instead, as

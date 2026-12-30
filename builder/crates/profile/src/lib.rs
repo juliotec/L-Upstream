@@ -204,7 +204,7 @@ impl Profile {
 const XZ_MAGIC: &[u8] = b"\xFD7zXZ\x00";
 
 /// A profile's or a map's text, from its file as it is or xz-compressed (the committed profile,
-/// `assets/profiles/guest.profile.xz`: told by its first bytes, whatever its name).
+/// `games/oot/guest.profile.xz`: told by its first bytes, whatever its name).
 fn read(path: &Path) -> Result<String, Error> {
     let io = |source| Error::Io { path: path.display().to_string(), source };
     let bytes = std::fs::read(path).map_err(io)?;

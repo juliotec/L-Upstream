@@ -1,8 +1,8 @@
-"""`dev.py route`: routes, input recordings that can be committed (assets/routes/), for tests and `dev.py ab --route`
+"""`dev.py route`: routes, input recordings that can be committed (games/<id>/routes/), for tests and `dev.py ab --route`
 (docs/dev/reference/input.md, *Routes*). Python's standard library only.
 
     dev.py route record --save NAME --name ROUTE [--runtime DIR]   play it once: recorded from the save's load, to
-                                                                    assets/routes/ROUTE.jsonl when the game is closed
+                                                                    the game's routes/ROUTE.jsonl when it is closed
     dev.py route check [FILE ...]                                  every route (or these) holds only what a route may
     dev.py route list                                              the routes, their save, map and length
 
@@ -21,11 +21,9 @@ import sys
 import tempfile
 import time
 
-from . import common
+from . import common, games
 
 WHO = "dev.py route"
-ROUTES = os.path.join(common.ROOT, "assets", "routes")
-SAVES = os.path.join(common.ROOT, "assets", "saves")
 FORMAT = "ls-input-recording/2"
 # (what a route's lines may hold, field by field: host/input_movie.h's lines with HOS_INPUT_ROUTE; nothing else)
 HEADER = {"format", "fps", "start", "source", "from", "build", "fixed_time", "step", "camera_before", "link_before",
@@ -77,9 +75,10 @@ def strict_json(text):
     return json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
 
 
-def check_lines(lines, saves=SAVES):
+def check_lines(lines, saves=None):
     """The problems of a route's lines (a list of strings, as the file holds them): [] when it holds only what a route
-    may. saves: the repository saves' folder its header's save must name"""
+    may. saves: the folders of repository saves, one of which has the one its header names (none given: every package's)"""
+    saves = saves or [game.saves for game in games.packages()]
     problems = []
     if not lines:
         return ["empty"]
@@ -96,8 +95,8 @@ def check_lines(lines, saves=SAVES):
         problems.append("the header: profile %r, not route (record it with HOS_INPUT_ROUTE=1: dev.py route record)" %
                         head.get("profile"))
     save = head.get("save")
-    if not isinstance(save, str) or not SAVE_NAME.match(save) or not os.path.isdir(os.path.join(saves, save)):
-        problems.append("the header: save %r is not one of assets/saves/" % (save,))
+    if not isinstance(save, str) or not SAVE_NAME.match(save) or not any(os.path.isdir(os.path.join(d, save)) for d in saves):
+        problems.append("the header: save %r is not a repository save" % (save,))
     if head.get("from") != "play":
         problems.append("the header: from %r: a route starts at Link's first update after the save's load" % head.get("from"))
     for k, v in head.items():
@@ -173,20 +172,29 @@ def read_route(path):
             "frames": frames, "seconds": frames / 60.0, "header": head}
 
 
-def route_file(name):
-    """A route's file: a path, or the name of one in assets/routes/"""
+def files_of(game):
+    """The files of a package's routes"""
+    have = sorted(os.listdir(game.routes)) if os.path.isdir(game.routes) else []
+    return [os.path.join(game.routes, f) for f in have if f.endswith(".jsonl")]
+
+
+def every_file():
+    return [f for game in games.packages() for f in files_of(game)]
+
+
+def route_file(name, game):
+    """A route's file: a path, or the name of one of the package `game`"""
     if os.path.isfile(name):
         return name
-    path = os.path.join(ROUTES, name if name.endswith(".jsonl") else name + ".jsonl")
+    path = os.path.join(game.routes, name if name.endswith(".jsonl") else name + ".jsonl")
     if not os.path.isfile(path):
-        have = sorted(f[:-6] for f in os.listdir(ROUTES) if f.endswith(".jsonl")) if os.path.isdir(ROUTES) else []
-        die("no route %r (assets/routes/: %s)" % (name, ", ".join(have) or "none yet"))
+        have = [os.path.basename(f)[:-6] for f in files_of(game)]
+        die("no route %r (%s: %s)" % (name, game.shown("routes"), ", ".join(have) or "none yet"))
     return path
 
 
 def cmd_check(a):
-    files = a.files or ([os.path.join(ROUTES, f) for f in sorted(os.listdir(ROUTES)) if f.endswith(".jsonl")]
-                        if os.path.isdir(ROUTES) else [])
+    files = a.files or every_file()
     bad = 0
     for path in files:
         with open(path, encoding="utf-8") as f:
@@ -194,40 +202,36 @@ def cmd_check(a):
         print("%s: %s" % (os.path.relpath(path, common.ROOT), "ok" if not problems else "; ".join(problems[:8])))
         bad += bool(problems)
     if not files:
-        print("no routes in assets/routes/")
+        print("no routes")
     return 1 if bad else 0
 
 
 def cmd_list(a):
-    if not os.path.isdir(ROUTES):
-        print("no routes in assets/routes/")
-        return 0
-    for f in sorted(os.listdir(ROUTES)):
-        if f.endswith(".jsonl"):
-            r = read_route(os.path.join(ROUTES, f))
-            print("%-24s %5.1f s  from %-16s %s" % (r["name"], r["seconds"], r["save"], r["map"]))
+    for f in every_file():
+        r = read_route(f)
+        print("%-24s %5.1f s  from %-16s %s" % (r["name"], r["seconds"], r["save"], r["map"]))
     return 0
 
 
 def cmd_record(a):
     """The game started from the repository save through the queue (shared), recording a route from its load until it is
-    closed; the file checked and put in assets/routes/"""
+    closed; the file checked and put in the game's routes/"""
     import longshot_bridge
     from devtools import ab, build
-    if not SAVE_NAME.match(a.save) or not os.path.isdir(os.path.join(SAVES, a.save)):
-        die("no repository save %r in assets/saves/" % a.save)
     if not re.match(r"^[a-z0-9-]+$", a.name):
         die("a route's name: a-z, 0-9 and -")
-    out = os.path.join(ROUTES, a.name + ".jsonl")
-    if os.path.exists(out) and not a.replace:
-        die("%s exists: --replace to record it again" % os.path.relpath(out, common.ROOT))
     rt = os.path.abspath(a.runtime) if a.runtime else build.default_runtime()
     if not os.path.isdir(rt):
         die("no runtime at %s: dev.py rt makes one, or name one with --runtime" % rt)
+    game = games.of_folder(rt)
+    a.save = game.save(a.save)
+    out = os.path.join(game.routes, a.name + ".jsonl")
+    if os.path.exists(out) and not a.replace:
+        die("%s exists: --replace to record it again" % os.path.relpath(out, common.ROOT))
     d = tempfile.mkdtemp(prefix="route-", dir=common.dev_path("runs"))
     rec = os.path.join(d, a.name + ".jsonl")
     opts = os.path.join(d, "options.ini")
-    ab.pin_options(None, opts, False, True)
+    ab.pin_options(game, None, opts, False, True)
     # (--here: nothing recorded from the load; the player takes Link where the route starts and presses Debug, Record
     # input, which in this session records a route to rec (HOS_INPUT_HERE))
     env = {("HOS_INPUT_HERE" if a.here else "HOS_INPUT_RECORD"): rec, "HOS_INPUT_ROUTE": "1", "HOS_INPUT_SAVE": a.save,
@@ -250,7 +254,7 @@ def cmd_record(a):
     if not os.path.isfile(rec):
         die("the game wrote no recording (its log: %s)" % session.info().get("log"))
     r = read_route(rec)
-    os.makedirs(ROUTES, exist_ok=True)
+    os.makedirs(game.routes, exist_ok=True)
     shutil.copyfile(rec, out)
     print("%s: %s, %.1f s from %s (%s)" % (WHO, os.path.relpath(out, common.ROOT), r["seconds"], r["save"], r["map"]))
     return 0
@@ -258,14 +262,14 @@ def cmd_record(a):
 
 def add_commands(sub):
     """`dev.py route`"""
-    p = sub.add_parser("route", help="routes (assets/routes/): record one, check them, list them", description=__doc__,
+    p = sub.add_parser("route", help="routes (games/<id>/routes/): record one, check them, list them", description=__doc__,
                        formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     s = p.add_subparsers(dest="route_cmd", required=True)
-    r = s.add_parser("record", help="play a route once from a repository save; it goes to assets/routes/")
-    r.add_argument("--save", default="kokiri-start", help="the repository save (assets/saves/) it starts from (kokiri-start)")
+    r = s.add_parser("record", help="play a route once from a repository save; it goes to the game's routes/")
+    r.add_argument("--save", help="the repository save it starts from (default: the game's, its tools/play.toml)")
     r.add_argument("--here", action="store_true", help="record from where Link stands when Debug, Record input is pressed, "
                    "not from the save's load (a route starting anywhere: teleport there first)")
-    r.add_argument("--name", required=True, help="its name: assets/routes/<name>.jsonl")
+    r.add_argument("--name", required=True, help="its name: routes/<name>.jsonl of the game's package")
     r.add_argument("--runtime", metavar="DIR", help="the runtime to play (default rt-<checkout>, else rt-base)")
     r.add_argument("--replace", action="store_true", help="record over a route of that name")
     r.set_defaults(func=cmd_record)

@@ -864,7 +864,7 @@ class RepoSaves(unittest.TestCase):
         (self.src / "slot_02" / "progress.sav").write_bytes(PROGRESS)
         self.picture = picture_jpeg(543, 306)
         (self.src / "slot_02" / "caption.sav").write_bytes(caption(self.picture))
-        self.saves = self.tmp / "assets" / "saves"
+        self.saves = self.tmp / "games" / "oot" / "saves"
         self.saves.mkdir(parents=True)
         (self.saves / "README.md").write_text("# Saves in the repository\n")
 
@@ -1101,7 +1101,7 @@ class RepoSaves(unittest.TestCase):
         self.assertEqual(saves.repo_save_problems(str(self.saves)), [])
 
     def test_the_checkouts_repo_saves_pass(self):
-        self.assertEqual(saves.repo_save_problems(saves.REPO_SAVES), [])
+        self.assertEqual(saves.repo_save_problems(saves.default_repo_saves()), [])
 
 class WindowsDefault(Case):
 

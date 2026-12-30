@@ -37,6 +37,6 @@ has = ["case JOB_MOVES_LINE: {", "memory_moves_stamp();", "case JOB_TEXTURE_MOVE
        "t.nvn_storage_copying = storage_copying_of;", "t.nvn_storage_moves = storage_moves_of;", "t.nvn_storage_moving = storage_moving_of;"]
 why = "the copies' marks and the moves are jobs in order with the submits, and nothing is prepared in the work area"
 [[rule]]
-file = "game/sites/sites.toml"
+file = "games/oot/sites.toml"
 has = ['name = "texture.compactCopyOut"', 'name = "texture.compactCopyBack"', 'name = "texture.compactPublish"', 'name = "texture.compactMove"', 'name = "texture.compactMade"']
 why = "the game says each move itself"

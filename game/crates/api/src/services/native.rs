@@ -179,7 +179,7 @@ impl ModApi<'_> {
         let id = game_sites::SiteId::by_name(site)
             .ok_or_else(|| ApiError::not_available(&format!("the hook site {site}")))?;
         let owner = id.owner();
-        let own = !owner.is_empty() && owner != site_table::CORE;
+        let own = !owner.is_empty() && !site_table::is_games(owner);
         if own && owner != self.id.as_str() {
             return Err(ApiError::argument(format!(
                 "the site {site} is {owner}'s: a mod uses the game's sites and its own"
@@ -282,8 +282,8 @@ impl ModApi<'_> {
     /// the pad is read while some running mod holds `input.read`, as the cheats mod's manifest does).
     pub fn pad_hid(&self) -> ApiResult<Option<u64>> {
         self.system_only("the raw pad")?;
-        Ok(match game_core::pad::last() {
-            game_core::pad::PadRead::Read(p) => Some(hid_buttons(p.buttons & 0xffff)),
+        Ok(match host_sys::input::pad_read() {
+            host_sys::input::PadRead::Read(p) => Some(hid_buttons(p.buttons & 0xffff)),
             _ => None,
         })
     }

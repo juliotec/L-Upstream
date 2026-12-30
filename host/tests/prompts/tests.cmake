@@ -35,7 +35,7 @@ foreach(c admit "Input 2 only" "early archive" "early font override" "staging fa
   ls_test(prompts_guide_startup_${n} SOURCES guide_startup.c "${REPO}/host/prompts_binds.c" NO_DOCTEST CUTS prompts_guide_startup
           ARGS "${c}" ENV ${env} FLAGS -std=c11 WARN)
 endforeach()
-# (batch 33-34: the controller guide on every face; the faces read from build-assets by guide_faces.rs, built with rustc)
+# (batch 33-34: the controller guide on every face; the faces read from build-assets and the package by guide_faces.rs, built with rustc)
 find_program(LS_RUSTC rustc)
 if(LS_RUSTC)
   set(faces_exe "${CMAKE_BINARY_DIR}/guide_faces/guide_faces${CMAKE_EXECUTABLE_SUFFIX}")
@@ -43,7 +43,8 @@ if(LS_RUSTC)
   add_custom_command(OUTPUT "${faces_txt}"
                      COMMAND "${LS_RUSTC}" --edition=2024 "${CMAKE_CURRENT_LIST_DIR}/guide_faces.rs" -o "${faces_exe}"
                      COMMAND "${faces_exe}" > "${faces_txt}"
-                     DEPENDS "${CMAKE_CURRENT_LIST_DIR}/guide_faces.rs" "${REPO}/builder/crates/build-assets/src/prompts/faces.rs")
+                     DEPENDS "${CMAKE_CURRENT_LIST_DIR}/guide_faces.rs" "${REPO}/builder/crates/build-assets/src/prompts/faces.rs"
+                             "${REPO}/games/oot/prompts/src/parts.rs")
   add_custom_target(ls_guide_faces DEPENDS "${faces_txt}")
   ls_test(prompts_guides SOURCES guides.cpp "${REPO}/host/prompt_guides.c" LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m>
           ENV LS_GUIDE_FACES=${faces_txt} FLAGS $<$<COMPILE_LANGUAGE:C>:-O2> TIMEOUT 300)

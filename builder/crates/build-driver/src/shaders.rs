@@ -226,6 +226,19 @@ pub fn program_cache_format_of(folder: &Path) -> Option<u32> {
     text.lines().find_map(|l| l.trim().strip_prefix("program_cache_format=")).and_then(|v| v.trim().parse().ok())
 }
 
+/// What a shared shader cache folder is named by for the game whose note ([`games::NOTE`]) is in `data`: the
+/// `translator` stamp, and the shader programs its package names, if any, as the renderer starts its caches again for
+/// another game's (gpu/vk/vk_shader.cpp `translator_stamp`).
+pub fn game_translator(translator: &str, data: &Path) -> String {
+    let id = std::fs::read_to_string(data.join(games::NOTE)).unwrap_or_default();
+    match games::for_build(id.trim()) {
+        Some(game) if !game.shaders.is_empty() => {
+            format!("{translator}g{}", &build_base::key::sha1_hex(game.shaders.as_bytes())[..16])
+        }
+        _ => translator.to_owned(),
+    }
+}
+
 /// The shader cache folder of the game in `dir` (its game folder, or the `bin/` in it an old build has), shared by
 /// every build ([`cache_dir`]), in the builder's cache: only for a game folder built for a profile (its record's
 /// `stamp`: play's), whose translator stamp is known and on a PC whose drivers are ([`driver_id`], `get` the
@@ -234,7 +247,7 @@ pub fn program_cache_format_of(folder: &Path) -> Option<u32> {
 pub fn shared_dir(dir: &Path, get: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     let folder = if dir.join(crate::folder::RECORD_FILE).is_file() { dir } else { dir.parent()? };
     crate::folder::Record::read(folder).ok()?.stamp?;
-    let translator = translator_of(folder)?;
+    let translator = game_translator(&translator_of(folder)?, &build_core::game_layout::data(folder));
     cache_for(&crate::layout::cache_root(crate::env_os), &translator, get)
 }
 
@@ -2301,6 +2314,14 @@ mod tests {
             let want = cache_dir(&crate::layout::cache_root(crate::env_os), "abc123", &driver);
             assert_eq!(shared_dir(&d, |_| None), want, "a profile's");
             assert_eq!(shared_dir(&d.join("bin"), |_| None), want, "from an old build's bin/ too");
+            // (a game whose package names shader programs: a folder of its own)
+            let game = games::games().iter().find(|g| !g.shaders.is_empty()).unwrap();
+            let data = build_core::game_layout::data(&d);
+            std::fs::create_dir_all(&data).unwrap();
+            std::fs::write(data.join(games::NOTE), &game.builds[0]).unwrap();
+            let its = shared_dir(&d, |_| None).unwrap();
+            assert_ne!(Some(&its), want.as_ref());
+            assert_eq!(its.file_name(), want.unwrap().file_name(), "the same drivers");
         }
         std::fs::remove_dir_all(&d).unwrap();
     }

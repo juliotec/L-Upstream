@@ -18,7 +18,7 @@
 // here, with this mod's permissions: the caller never holds ipc for it. What a caller sets shows on the player's Discord
 // profile, so its pictures are an art asset's key, never a link Discord would fetch (discord.ts imageOk), and a mod with
 // raw game data is refused before its call runs (spec 12.5: this mod holds ipc, a way off the PC).
-import { ArgumentError, ContextError, LimitError, version } from "longshot";
+import { ArgumentError, ContextError, LimitError, has, version } from "longshot";
 import type { Age } from "longshot";
 import { read } from "longshot/content";
 import game from "longshot/game";
@@ -210,9 +210,10 @@ function placeOf(m: string | null): string | null {
 }
 
 function look(): void {
-  const s = game.state();
-  if (s.map) map = s.map, age = s.age;
-  const p = player.state();
+  // (in a game where Longshot has neither: its name alone)
+  const s = has("game.state") ? game.state() : null;
+  if (s?.map) map = s.map, age = s.age;
+  const p = has("player.state") ? player.state() : null;
   if (p) {
     seenAt = clock;
     stats = { life: p.life, maxLife: p.maxLife, rupees: p.rupees, skulltulas: p.skulltulas, heartPieces: p.heartPieces };
@@ -382,7 +383,8 @@ function connected(c: Connection, id: string): void {
   pending.push(every(LOOK_EVERY, () => {
     clock += LOOK_EVERY * 1000;
     lookAndOffer();
-  }), game.mapLoaded.on(lookAndOffer));
+  }));
+  if (has("game.mapLoaded")) pending.push(game.mapLoaded.on(lookAndOffer));
   lookAndOffer();
 }
 

@@ -18,7 +18,7 @@ namespace lsvk::sun_jitter {
 
 constexpr float kSlope = 2.0f, kSlopeLines = 960.0f;   // (the slope at that internal height)
 constexpr float kSlopeMax = 6.0f;                      // (320 lines and fewer)
-constexpr uint32_t kCharacterMapMax = 768;   // (square depth-only maps up to this side are the characters': game/mods/shadows)
+constexpr uint32_t kCharacterMapMax = 768;   // (square depth-only maps up to this side are the characters': games/oot/mods/shadows)
 
 /// Whether a draw's targets are a sun map: 16-bit depth alone, square, past the characters' maps. The format keeps the scene's
 /// own depth pass out where that is square (a headset's 1080x1080): it is 32-bit float (as vk_rt_scene.cpp tells the two)

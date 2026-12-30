@@ -1,5 +1,6 @@
 // Actor turf's lists made larger (vk_shader.cpp sim_turf_pools_on and sim_turf_pools, cut, over the IR pass on synthetic
 // programs), and its wiring: compute and mesh programs, their keys, the back end's private bindings, the game's size as floor.
+#include "game_shaders_given.h"
 #include "self_run.h"
 #include "gpu/vk/compat/longshot_env.h"
 #include "std_all.h"
@@ -40,6 +41,11 @@ bool sim_turf_actor_selected() { return selected_actor_turf; }
 #define logf sim_turf_log
 #include "cut/sim_turf_pools.inc"
 #undef logf
+
+// (a game's turf)
+static const GameShadersGiven given("turf-list d5a9475f2790532e header=0x40 cap=143360;turf-pools 3de6d86ec7e6720e cap=138240;"
+                                    "turf-pools 64978274654e224c cap=138240");
+constexpr u64 kPoolKey = 0x3de6d86ec7e6720eULL;
 
 constexpr u32 kMask = 0xffffffc0u;
 // (the constant bank 0 words the programs read: the lists' addresses, low and high halves)
@@ -136,17 +142,17 @@ struct PoolProg : Prog {
         using O = IR::Opcode;
         count_in = E(O::LoadStorage32, {V(0u), V(Header(0x40, 12))});
         if (s == Pool::BladeHeaderTwice) E(O::LoadStorage32, {V(0u), V(Header(0x40, 12))});
-        in_guard = E(O::Identity, {V(GP::kSimTurfBladeCap - 1)});
+        in_guard = E(O::Identity, {V(GP::SimTurfCap(false) - 1)});
         IR::Inst* i = E(O::ISub32, {V(in_guard), V(E(O::GetCbufU32, {V(3u), V(0u)}))});
         blade_a = E(O::LoadStorage32, {V(0u), V(Record(0x40, i, 0))});
         blade_b = E(O::LoadStorage32, {V(0u), V(Record(0x40, i, 4))});
         IR::Inst* n2 = E(O::StorageAtomicIAdd32, {V(1u), V(Header(0x60, 4)), V(1u)});
-        cap2 = E(O::UMin32, {V(n2), V(GP::kSimTurfPoolCap)});
+        cap2 = E(O::UMin32, {V(n2), V(GP::SimTurfCap(true))});
         E(O::StorageAtomicUMax32, {V(1u), V(Header(0x60, 0)), V(E(O::IAdd32, {V(cap2), V(31u)}))});
         IR::Inst* n1 = E(O::StorageAtomicIAdd32, {V(2u), V(Header(0x70, 4)), V(1u)});
-        cap1 = E(O::UMin32, {V(n1), V(GP::kSimTurfPoolCap)});
+        cap1 = E(O::UMin32, {V(n1), V(GP::SimTurfCap(true))});
         E(O::StorageAtomicUMax32, {V(2u), V(Header(0x70, 0)), V(E(O::IAdd32, {V(s == Pool::SharedCap ? cap2 : cap1), V(31u)}))});
-        if (s != Pool::GuardAfter) g0 = E(O::Identity, {V(GP::kSimTurfPoolCap)});
+        if (s != Pool::GuardAfter) g0 = E(O::Identity, {V(GP::SimTurfCap(true))});
         // pool 2's ten records: 48 bytes each, the slot from the counter; two through IAdd64(address, #8), one 64-bit
         IR::Inst* slot2 = E(O::IMul32, {V(n2), V(48u)});
         for (u32 k = 0; k < (s == Pool::NineWrites ? 9u : 10u); k++) {
@@ -160,9 +166,9 @@ struct PoolProg : Prog {
             if (k == 3) E(O::WriteGlobal64, {V(a), V(E(O::CompositeConstructU32x2, {V(blade_a), V(blade_b)}))});
             else E(O::WriteGlobal32, {V(a), V(k & 1 ? blade_b : blade_a)});
             pool2_addresses.push_back(Eval(V(a)));
-            if (s == Pool::GuardAfter && k == 0) g0 = E(O::Identity, {V(GP::kSimTurfPoolCap)});
+            if (s == Pool::GuardAfter && k == 0) g0 = E(O::Identity, {V(GP::SimTurfCap(true))});
         }
-        g1 = E(O::Identity, {V(GP::kSimTurfPoolCap)});
+        g1 = E(O::Identity, {V(GP::SimTurfCap(true))});
         // pool 1's ten, after its guard
         IR::Inst* slot1 = E(O::IMul32, {V(E(O::ISub32, {V(g1), V(n1)})), V(48u)});
         for (u32 k = 0; k < 10; k++) {
@@ -178,9 +184,9 @@ struct PoolProg : Prog {
         return n;
     }
     bool Untouched() {
-        return Descs().size() == 3 && cap2->Arg(1).U32() == GP::kSimTurfPoolCap && cap1->Arg(1).U32() == GP::kSimTurfPoolCap &&
-               g0->Arg(0).U32() == GP::kSimTurfPoolCap && g1->Arg(0).U32() == GP::kSimTurfPoolCap &&
-               in_guard->Arg(0).U32() == GP::kSimTurfBladeCap - 1 && blade_a->Arg(0).U32() == 0 && blade_b->Arg(0).U32() == 0 &&
+        return Descs().size() == 3 && cap2->Arg(1).U32() == GP::SimTurfCap(true) && cap1->Arg(1).U32() == GP::SimTurfCap(true) &&
+               g0->Arg(0).U32() == GP::SimTurfCap(true) && g1->Arg(0).U32() == GP::SimTurfCap(true) &&
+               in_guard->Arg(0).U32() == GP::SimTurfCap(false) - 1 && blade_a->Arg(0).U32() == 0 && blade_b->Arg(0).U32() == 0 &&
                GlobalWrites(0x60) == static_cast<int>(pool2_addresses.size()) && GlobalWrites(0x70) == 10 &&
                All(IR::Opcode::WriteStorage32).empty() && All(IR::Opcode::WriteStorage64).empty();
     }
@@ -218,15 +224,15 @@ struct ReaderProg : Prog {
     explicit ReaderProg(Reader s) : Prog(s == Reader::NotMesh ? Stage::Fragment : Stage::Mesh, {{0, 0x60, 1, false}}) {
         using O = IR::Opcode;
         count = E(O::LoadStorage32, {V(0u), V(Header(0x60, 12))});
-        guard = E(O::Identity, {V(GP::kSimTurfPoolCap)});
-        if (s == Reader::TwoGuards) E(O::Identity, {V(GP::kSimTurfPoolCap)});
+        guard = E(O::Identity, {V(GP::SimTurfCap(true))});
+        if (s == Reader::TwoGuards) E(O::Identity, {V(GP::SimTurfCap(true))});
         IR::Inst* slot = E(O::IMul32, {V(E(O::ISub32, {V(guard), V(count)})), V(48u)});
         r1 = E(O::LoadStorage32, {V(0u), V(Record(0x60, slot, 0))});
         r2 = E(O::LoadStorage64, {V(0u), V(Record(0x60, slot, 16))});
         if (s == Reader::Writes) E(O::WriteStorage32, {V(0u), V(Record(0x60, slot, 4)), V(r1)});
     }
     bool Untouched() const {
-        return Descs().size() == 1 && guard->Arg(0).U32() == GP::kSimTurfPoolCap && r1->Arg(0).U32() == 0 && r2->Arg(0).U32() == 0;
+        return Descs().size() == 1 && guard->Arg(0).U32() == GP::SimTurfCap(true) && r1->Arg(0).U32() == 0 && r2->Arg(0).U32() == 0;
     }
     bool MadeLarger() const {
         const auto d = Descs();
@@ -274,7 +280,7 @@ void TurfViewAndDistance() {
     const auto inverse = p.V(p.E(O::FPRecip32, {xyz2}));
     const auto distance = p.V(p.E(O::FPFma32, {inverse, c3(392), c3(396)}));
 
-    REQ(GP::SimTurfPools(p.program, GP::kSimTurfPoolKey) == "both pools made larger");
+    REQ(GP::SimTurfPools(p.program, kPoolKey) == "both pools made larger");
     const std::array actor{-1.0f, 0.0f, -3.0f};
     std::map<u32, float> view{{64, -2.0f}, {68, 0.0f}, {72, 0.0f}, {392, 1.0f}, {396, 0.0f}, {1216, 1.0f}};
     for (float ratio : {4.0f / 3, 16.0f / 10, 16.0f / 9, 21.0f / 9, 32.0f / 9}) {
@@ -294,19 +300,19 @@ void TurfViewAndDistance() {
 }
 
 void ThePass() {
-    for (const u64 key : GP::kSimTurfPoolKeys) {
+    for (const u64 key : {kPoolKey, u64{0x64978274654e224c}}) {
         PoolProg p{Pool::Game};
         REQ(GP::SimTurfPools(p.program, key) == "both pools made larger");
         REQ(p.MadeLarger());
     }
-    for (const u64 key : GP::kSimTurfBladeKeys) {
+    {   // the blade list's producer
         PoolProg p{Pool::Game};
-        REQ(GP::SimTurfPools(p.program, key).empty());
+        REQ(GP::SimTurfPools(p.program, 0xd5a9475f2790532e).empty());
         REQ(p.Untouched());
     }
     for (const Pool s : {Pool::NineWrites, Pool::GuardAfter, Pool::SharedCap, Pool::BladeHeaderTwice}) {
         PoolProg p{s};
-        REQ(GP::SimTurfPools(p.program, GP::kSimTurfPoolKey).starts_with("pools left as they are: "));
+        REQ(GP::SimTurfPools(p.program, kPoolKey).starts_with("pools left as they are: "));
         REQ(p.Untouched());
     }
     {   // the mesh reader
@@ -319,7 +325,7 @@ void ThePass() {
         REQ(GP::SimTurfPools(p.program, 0x1234).empty());
         REQ(p.Untouched());
     }
-    std::puts("pass: four pool producers and mesh readers use actor turf buffers");
+    std::puts("pass: the pool producers and mesh readers use actor turf buffers");
 }
 
 void TheSwitch(bool on) {
@@ -328,7 +334,7 @@ void TheSwitch(bool on) {
     const bool recorded_mode = sim_turf_pools_on();
     REQ(recorded_mode == on);
     selected_actor_turf = !selected_actor_turf;
-    sim_turf_pools(pool.program, GP::kSimTurfPoolKey, recorded_mode);
+    sim_turf_pools(pool.program, kPoolKey, recorded_mode);
     sim_turf_pools(reader.program, 0x1234, recorded_mode);
     if (on) {
         REQ(pool.MadeLarger() && reader.MadeLarger());
@@ -373,7 +379,7 @@ TEST_CASE("the pass's wiring: both translations, separate keys, the back end's b
     ctor = ctor.substr(0, ctor.find("{}"));
     std::string flat;   // (whitespace folded)
     for (char c : ctor) if (!std::isspace((unsigned char)c) || (!flat.empty() && flat.back() != ' ')) flat += std::isspace((unsigned char)c) ? ' ' : c;
-    CHECK(src_has(flat, "policy(pool ? Shader::Optimization::kSimTurfPoolCap : Shader::Optimization::kSimTurfBladeCap, maximum)"));
+    CHECK(src_has(flat, "policy(Shader::Optimization::SimTurfCap(pool), maximum)"));
     src_has_all(src_block(draw, "void sim_turf_begin_recording("), {"sim_turf_auto_fade.observe(", "r.sim_turf_samples.clear()"});
 }
 

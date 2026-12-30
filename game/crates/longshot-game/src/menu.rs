@@ -154,8 +154,16 @@ fn startup_rows() -> Arc<Vec<MenuRow>> {
         // game_setting_get)
         let options: std::sync::Arc<dyn api::settings::OptionsFile> = crate::options::early_doc();
         let mut rows: Vec<MenuRow> = Vec::new();
-        for man in crate::registry::NATIVE_MODS.iter().map(api::mods::NativeMod::manifest) {
-            for d in man.settings.iter() {
+        // (the running game's: neither another game's mods nor its settings)
+        let ours: Vec<_> = crate::registry::NATIVE_MODS
+            .iter()
+            .map(api::mods::NativeMod::manifest)
+            .filter(|man| games::running().takes_mod(&man.id))
+            .flat_map(|man| man.settings.iter().map(move |d| (man, d)))
+            .filter(|(man, d)| games::running().takes_setting(&man.id, &d.key))
+            .collect();
+        for &(man, d) in &ours {
+            {
                 let stored = if d.store == api::settings::Store::Options {
                     api::settings::OptionsFile::line(&*options, &d.key).and_then(|t| line_of(&d.kind, &t))
                 } else {
@@ -189,9 +197,8 @@ fn startup_rows() -> Arc<Vec<MenuRow>> {
         // (a row shown only while another is on: by that row's value now)
         let on: Vec<(String, bool)> =
             rows.iter().map(|r| (format!("{}:{}", r.mod_id, r.key), int_of(r, &r.value) != 0)).collect();
-        let decls = crate::registry::NATIVE_MODS.iter().flat_map(|m| m.manifest().settings.iter());
         let mut shown_if = Vec::with_capacity(rows.len());
-        for (r, d) in rows.iter_mut().zip(decls) {
+        for (r, (_, d)) in rows.iter_mut().zip(ours) {
             let full = d
                 .shown_if
                 .as_deref()

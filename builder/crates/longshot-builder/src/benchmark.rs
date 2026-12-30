@@ -46,7 +46,7 @@ fn preset(name: &str) -> Option<&'static str> {
 }
 
 /// Every benchmark run's own settings, presets or not (a choice by its index in its `options`, which LONGSHOT_SET's
-/// decoding turns into its line's value, `first` plus it): Skip title's Skip opening (game/mods/skip-title), V-Sync 2
+/// decoding turns into its line's value, `first` plus it): Skip title's Skip opening (games/oot/mods/skip-title), V-Sync 2
 /// "Off" and Frame rate cap 8 "Uncapped": a cap or V-Sync would measure the cap, not the PC. Autosave
 /// off (the run's saves are thrown away, and "Saving" mid-run is noise), and the FPS counter on 5 "Dev", so the run
 /// shows its numbers and the version, GPU and driver it ran on. The mouse camera 2 "Off": a run takes no input. Skip

@@ -6,6 +6,11 @@
 //! Everything here runs on the main thread at the acquire phase. Each override, pause and hide is a live effect in the
 //! journal: a stopped mod's are taken back.
 
+use game_api::actors::wrap180;
+use game_api::camera::{FOLLOW_GONE, Last, Look, NEAR_RANGE, placed, taller};
+use game_api::hud::{Direction, Element};
+use game_api::state::Mode;
+use game_api::{CameraGame, GameParts, HudGame};
 use game_sites::MainThread;
 
 use crate::bindings::{
@@ -27,6 +32,11 @@ pub const CAMERA_FAR: f64 = 100_000.0;
 pub const HOLDS_MAX: usize = 32;
 /// The nearest depth a projected point is taken at, in metres.
 pub const PROJECT_NEAR: f64 = 0.05;
+
+/// The mods' field-of-view factors as the one the game's lens takes: their product, 1 with none.
+fn compose(factors: impl IntoIterator<Item = f64>) -> f32 {
+    factors.into_iter().product::<f64>() as f32
+}
 
 #[derive(Debug, Clone, Copy)]
 struct View {
@@ -156,12 +166,6 @@ pub const OFFSET: [f64; 3] = [0.0, 1.5, 0.0];
 /// How fast the right stick turns a rig looking by `input`, at full tilt (degrees a second): across, up and down.
 pub const STICK_TURN: [f64; 2] = [120.0, 90.0];
 
-/// An angle in degrees kept from -180 up to (not including) 180.
-fn wrap180(d: f64) -> f64 {
-    let d = (d + 180.0) % 360.0;
-    (if d < 0.0 { d + 360.0 } else { d }) - 180.0
-}
-
 /// The yaw and pitch (degrees) of the direction from `eye` to `target`, the actors' way: yaw about +y from +z toward
 /// +x, pitch up from level.
 fn angles_of(eye: [f64; 3], target: [f64; 3]) -> (f64, f64) {
@@ -192,8 +196,8 @@ fn rig_of(r: &CameraRig, start: ([f64; 3], [f64; 3]), now_ns: i64) -> ApiResult<
         ));
     }
     let near = r.near.unwrap_or(0.0);
-    if r.near.is_some() && !game_core::camera::NEAR_RANGE.contains(&near) {
-        let (lo, hi) = (game_core::camera::NEAR_RANGE.start(), game_core::camera::NEAR_RANGE.end());
+    if r.near.is_some() && !NEAR_RANGE.contains(&near) {
+        let (lo, hi) = (NEAR_RANGE.start(), NEAR_RANGE.end());
         return Err(ApiError::argument(format!("near is from {lo} to {hi} metres, given {near}")));
     }
     let blend = r.blend_seconds.unwrap_or(0.0);
@@ -235,19 +239,15 @@ fn offset_of(o: &Vec3) -> ApiResult<[f64; 3]> {
 
 impl Override {
     /// What the view hook works out from it.
-    fn view(&self) -> game_core::camera::View {
+    fn view(&self) -> game_api::camera::View {
         let r = &self.rig;
-        game_core::camera::View {
+        game_api::camera::View {
             eye: self.eye,
             target: self.target,
             fov: if self.fov > 0.0 { self.fov.to_radians() } else { 0.0 },
             attach_player: r.attach == CameraAttach::Player,
             offset: r.offset,
-            look: if r.look == CameraLook::Target {
-                game_core::camera::Look::Point
-            } else {
-                game_core::camera::Look::Angles
-            },
+            look: if r.look == CameraLook::Target { Look::Point } else { Look::Angles },
             yaw: r.yaw,
             pitch: r.pitch,
             blend_start_ns: r.blend_start_ns,
@@ -258,7 +258,7 @@ impl Override {
             reach: r.reach,
             follow: match r.follow {
                 None => 0,
-                Some(f) if f.gone => game_core::camera::FOLLOW_GONE,
+                Some(f) if f.gone => FOLLOW_GONE,
                 Some(f) => f.address,
             },
             roll: r.roll,
@@ -288,23 +288,12 @@ struct HeldPrompt {
     seq: u64,
 }
 
-/// HUD elements supported by the scripting API.
-pub use game_core::hud::{Element as HudElement, dpad::Direction as DpadHudDirection};
-
-/// The centre of a suppressed native shortcut in the mod UI's virtual screen coordinates.
-pub fn dpad_icon_anchor(direction: DpadHudDirection) -> Option<[f32; 2]> {
-    let ([w, h], scale) = super::ui::screen_now()?;
-    let point = game_core::hud::dpad::anchor(direction)?;
-    let aspect = (!super::menu_input::offscreen()).then(game_core::camera::lens::picture);
-    Some(dpad_screen_point(point, w as f32, h as f32, aspect, game_core::camera::head::left_out(), scale))
-}
-
 // Match the renderer's picture_rect in vk_ui.cpp, including which side gets the odd pixel.
 // The native HUD occupies the picture, but mod HUD coordinates span the entire target.
 fn dpad_screen_point([x, y]: [f32; 2], w: f32, h: f32, aspect: Option<f32>, left_out: f32, scale: f32) -> [f32; 2] {
     // vk_replay.cpp blits the source (what the window shows of it) across the full offscreen shot before recording overlays.
     let [left, top, pw, ph] = match aspect {
-        Some(aspect) => game_core::camera::lens::placed(w, h, aspect, left_out),
+        Some(aspect) => placed(w, h, aspect, left_out),
         None => [0.0, h - h / (1.0 - left_out), w, h / (1.0 - left_out)],
     };
     [(left + x * pw) / scale, (top + y * ph) / scale]
@@ -312,7 +301,7 @@ fn dpad_screen_point([x, y]: [f32; 2], w: f32, h: f32, aspect: Option<f32>, left
 
 struct HeldElement {
     key: LiveKey,
-    element: HudElement,
+    element: Element,
     visible: bool,
     seq: u64,
 }
@@ -325,7 +314,6 @@ pub(crate) struct CameraService {
     hides: Slots<LiveKey>,
     elements: Slots<HeldElement>,
     element_seq: u64,
-    hud: game_core::hud::Hud,
     /// The action ring's prompts the mods hold (`showActionPrompt`): each its live key, its button, its command and
     /// when it was asked (the newest shows).
     prompts: Slots<HeldPrompt>,
@@ -349,7 +337,6 @@ impl Default for CameraService {
             // (a hide's handle is the UI's function, not a script's handle: the type only keeps the slots apart)
             elements: Slots::new(HandleType::GamePause, HOLDS_MAX),
             element_seq: 0,
-            hud: game_core::hud::Hud::default(),
             hides: Slots::new(HandleType::GamePause, HOLDS_MAX),
             prompts: Slots::new(HandleType::GamePause, HOLDS_MAX),
             prompt_seq: 0,
@@ -374,9 +361,9 @@ struct Projection {
 }
 
 /// Half the height, one metre away, that a picture of ratio `picture` shows when the 16:9 frame's vertical angle is
-/// `fov` (radians): what the game's lens draws (`game_core::camera::lens::framed`).
+/// `fov` (radians): what the game's lens draws ([`taller`]).
 fn half_height(fov: f64, picture: f32) -> f64 {
-    (fov * 0.5).tan() * f64::from(game_core::camera::lens::taller(picture))
+    (fov * 0.5).tan() * f64::from(taller(picture))
 }
 
 /// A world point through this frame's view.
@@ -403,7 +390,7 @@ pub struct Projected {
 }
 
 /// How far from its pivot a colliding rig's eye may be, by its ray's answer: in front of what it hit, else anywhere.
-fn reach_of(a: &game_core::rays::Answer) -> f64 {
+fn reach_of(a: &game_api::rays::Answer) -> f64 {
     if a.hit == Some(true) && a.distance.is_finite() {
         (f64::from(a.distance) - COLLIDE_CLEARANCE).max(COLLIDE_MIN)
     } else {
@@ -452,7 +439,7 @@ fn rows_of(eye: [f64; 3], target: [f64; 3]) -> Option<[[f64; 4]; 3]> {
 /// A view's rows turned by an override's roll (degrees), as the view site turns the matrix it writes.
 fn rolled_rows(rows: [[f64; 4]; 3], roll: f64, eye: [f64; 3]) -> [[f64; 4]; 3] {
     let axes = rows.map(|r| [r[0], r[1], r[2]]);
-    let turned = game_core::camera::rolled(axes, roll);
+    let turned = game_api::camera::rolled(axes, roll);
     core::array::from_fn(|i| {
         let a = turned[i];
         [a[0], a[1], a[2], -(a[0] * eye[0] + a[1] * eye[1] + a[2] * eye[2])]
@@ -470,19 +457,12 @@ fn orthonormal(rows: &[[f64; 4]; 3]) -> bool {
 }
 
 impl CameraService {
-    /// An element's newest request given to the game: the D-pad pictures' and the lock-on cursor's (the minimap's
-    /// is applied each frame, [`Services::hud_step`]).
-    fn publish_element(&self, element: HudElement) {
-        match element {
-            HudElement::Dpad(direction) => {
-                game_core::hud::dpad::visible(direction, self.requested(element) != Some(false));
-            }
-            HudElement::LockOn => game_core::hud::lock_on::hide(self.requested(element) == Some(false)),
-            HudElement::Minimap => {}
-        }
+    /// An element's newest request given to the game.
+    fn publish_element(&self, hud: &dyn HudGame, element: Element) {
+        hud.element(element, self.requested(element));
     }
 
-    fn requested(&self, element: HudElement) -> Option<bool> {
+    fn requested(&self, element: Element) -> Option<bool> {
         self.elements
             .iter()
             .map(|(_, _, entry)| entry)
@@ -492,30 +472,28 @@ impl CameraService {
     }
 
     /// The game's view now (a torn read keeps the last one).
-    fn read_view(&mut self) -> Option<View> {
-        match game_core::camera::last() {
-            game_core::camera::Last::Live(c) => {
+    fn read_view(&mut self, camera: &dyn CameraGame) -> Option<View> {
+        match camera.last() {
+            Last::Live(c) => {
                 let v = View { eye: c.eye, target: c.target, fov: c.fov().filter(|f| f.is_finite()) };
                 self.seen = Some(v);
                 Some(v)
             }
-            game_core::camera::Last::NotLive => {
+            Last::NotLive => {
                 self.seen = None;
                 None
             }
-            game_core::camera::Last::Torn => self.seen,
+            Last::Torn => self.seen,
         }
     }
 
     /// The mods' field-of-view factors handed to the game's lens, composed.
-    fn publish_fov_scale(&self) {
-        game_core::camera::lens::set_scale(game_core::camera::lens::compose(
-            self.fov_scales.iter().map(|(_, k, _)| *k),
-        ));
+    fn publish_fov_scale(&self, camera: &dyn CameraGame) {
+        camera.set_fov_scale(compose(self.fov_scales.iter().map(|(_, k, _)| *k)));
     }
 
-    fn publish(&self) {
-        game_core::camera::set(self.over.iter().next().map(|(_, _, o)| o.view()).as_ref());
+    fn publish(&self, camera: &dyn CameraGame) {
+        camera.set(self.over.iter().next().map(|(_, _, o)| o.view()).as_ref());
     }
 
     /// Whether an override looks by the right stick (`look: "input"`): the controller is then read each frame.
@@ -525,7 +503,7 @@ impl CameraService {
 
     /// The frame's turn of a rig looking by the right stick, `stick` its x and y as the player holds it (`None`: not
     /// read), `now_ns` the host's clock: the time since the last turn, at most a tenth of a second.
-    pub(crate) fn turn_step(&mut self, stick: Option<[f32; 2]>, now_ns: i64) {
+    pub(crate) fn turn_step(&mut self, camera: &dyn CameraGame, stick: Option<[f32; 2]>, now_ns: i64) {
         let last = std::mem::replace(&mut self.turned_ns, now_ns);
         #[allow(clippy::cast_precision_loss, reason = "a frame's ns: exact enough")]
         let dt = if last > 0 { (now_ns.saturating_sub(last) as f64 / 1e9).clamp(0.0, 0.1) } else { 0.0 };
@@ -535,80 +513,80 @@ impl CameraService {
             moved |= o.turn(stick, dt);
         }
         if moved {
-            self.publish();
+            self.publish(camera);
         }
     }
 
     /// The frame's rays of a colliding rig (the main thread, each frame): the answer of the last taken as its reach,
     /// and the next asked from its pivot to its eye, a clearance beyond. The view site keeps the eye within the reach,
     /// so a wall is felt a frame or two after the eye reaches it.
-    pub(crate) fn collide_step(&mut self, main: &MainThread, frame: i64) {
+    pub(crate) fn collide_step(&mut self, main: &MainThread, game: &GameParts, frame: i64) {
         let mut moved = false;
         for (_, _, o) in self.over.iter_mut() {
             if !o.rig.collide {
                 continue;
             }
             if let Some((slot, asked)) = o.rig.ray {
-                if let Some(a) = game_core::rays::take(main, slot) {
+                if let Some(a) = game.rays.take(main, slot) {
                     o.rig.ray = None;
                     let reach = reach_of(&a);
                     moved |= reach.to_bits() != o.rig.reach.to_bits();
                     o.rig.reach = reach;
                 } else if frame.saturating_sub(asked) >= COLLIDE_FRAMES {
-                    game_core::rays::cancel(main, slot);
+                    game.rays.cancel(main, slot);
                     o.rig.ray = None;
                 }
             }
             if o.rig.ray.is_none()
-                && let Some((pivot, eye)) = game_core::camera::reach_ray(&o.view())
+                && let Some((pivot, eye)) = game.camera.reach_ray(&o.view())
             {
                 let to = beyond(pivot, eye, COLLIDE_CLEARANCE);
                 #[allow(clippy::cast_possible_truncation, reason = "a place in a map, within 100 km: a float's")]
                 // (the scenery alone: never Link, whom the rig looks at, nor an actor walking by)
-                let ask = game_core::rays::Ask::scenery(pivot.map(|v| v as f32), to.map(|v| v as f32));
-                o.rig.ray = game_core::rays::ask(main, &ask).map(|slot| (slot, frame));
+                let ask = game_api::rays::Ask::scenery(pivot.map(|v| v as f32), to.map(|v| v as f32));
+                o.rig.ray = game.rays.ask(main, &ask).map(|slot| (slot, frame));
             }
         }
         if moved {
-            self.publish();
+            self.publish(&*game.camera);
         }
     }
 
     /// The frame's look at the actors rigs follow (the main thread): one the actors' list no longer has is gone, and
     /// the game's view is drawn from then on.
-    pub(crate) fn follow_step(&mut self, main: &MainThread) {
+    pub(crate) fn follow_step(&mut self, main: &MainThread, game: &GameParts) {
         let mut moved = false;
         for (_, _, o) in self.over.iter_mut() {
             if let Some(f) = o.rig.follow.as_mut()
                 && !f.gone
-                && game_core::actors::by_address(main, f.address, f.serial).is_none()
+                && game.actors.at_address(main, f.address, f.serial).is_none()
             {
                 f.gone = true;
                 moved = true;
             }
         }
         if moved {
-            self.publish();
+            self.publish(&*game.camera);
         }
     }
 
-    fn projection(&mut self, frame: i64) -> Projection {
+    fn projection(&mut self, camera: &dyn CameraGame, frame: i64) -> Projection {
         if self.proj_frame == frame {
             return self.proj;
         }
-        let c = match game_core::camera::last() {
-            game_core::camera::Last::Torn => return self.proj,
-            game_core::camera::Last::NotLive => {
+        let c = match camera.last() {
+            Last::Torn => return self.proj,
+            Last::NotLive => {
                 self.proj_frame = frame;
                 self.proj = Projection::default();
                 return self.proj;
             }
-            game_core::camera::Last::Live(c) => c,
+            Last::Live(c) => c,
         };
         self.proj_frame = frame;
         self.proj = Projection::default();
         // (the angle the 16:9 frame has, recorded, and the picture the game's lens opens it for)
-        let picture = game_core::camera::lens::picture();
+        let picture = camera.picture();
         let aspect = f64::from(picture);
         if !(c.fov > 0.01 && c.fov < 3.1) || !(aspect > 0.1 && aspect < 10.0) {
             return self.proj;
@@ -638,19 +616,19 @@ impl CameraService {
 impl Services {
     /// Where the camera is, in play (`None`: no gameplay camera now).
     pub(crate) fn camera_eye(&self) -> Option<[f32; 3]> {
-        self.camera.borrow_mut().read_view().map(|v| v.eye.map(|c| c as f32))
+        self.camera.borrow_mut().read_view(&*self.game.camera).map(|v| v.eye.map(|c| c as f32))
     }
 
     /// Whether any mod holds the game still.
     #[must_use]
     pub fn pause_held(&self) -> bool {
-        self.camera.borrow().pauses.len() > 0
+        !self.camera.borrow().pauses.is_empty()
     }
 
     /// A world point through this frame's view (read once a frame); `None` while there is no gameplay view.
     #[must_use]
     pub fn project(&self, world: [f64; 3]) -> Option<Projected> {
-        let pv = self.camera.borrow_mut().projection(self.frame_no());
+        let pv = self.camera.borrow_mut().projection(&*self.game.camera, self.frame_no());
         if !pv.have {
             return None;
         }
@@ -698,14 +676,14 @@ impl Services {
         let key = self.live_key();
         let h = {
             let mut c = self.camera.borrow_mut();
-            let first = c.pauses.len() == 0;
+            let first = c.pauses.is_empty();
             let Some(h) = c.pauses.insert(&id, key) else {
                 return Err(ApiError::limit(format!(
                     "{HOLDS_MAX} pauses are held at once, all mods together: release one first"
                 )));
             };
             // (the first: the game asked; the others count on it)
-            if first && !game_core::pause::hold(main, true) {
+            if first && !self.game.state.hold(main, true) {
                 c.pauses.remove(&id, h);
                 return Err(ApiError::context(
                     "the game cannot be held still now (its pause manager is not there yet)",
@@ -723,23 +701,15 @@ impl Services {
     fn pause_give(&self, main: &MainThread, id: &ModId, h: Handle) -> Option<LiveKey> {
         let mut c = self.camera.borrow_mut();
         let key = c.pauses.remove(id, h)?;
-        if c.pauses.len() == 0 && !game_core::pause::hold(main, false) {
+        if c.pauses.is_empty() && !self.game.state.hold(main, false) {
             host_sys::log::warn("mods: the game's pause could not be released (not the game's thread)");
         }
         Some(key)
     }
 
     /// Override one gameplay HUD element until release or mod unload.
-    pub fn hud_element(
-        &self,
-        main: &MainThread,
-        id: &ModId,
-        element: game_core::hud::Element,
-        visible: bool,
-    ) -> ApiResult<Handle> {
-        if (matches!(element, HudElement::Dpad(_)) && !game_core::hud::dpad::available())
-            || (element == HudElement::LockOn && !game_core::hud::lock_on::available())
-        {
+    pub fn hud_element(&self, main: &MainThread, id: &ModId, element: Element, visible: bool) -> ApiResult<Handle> {
+        if !self.game.hud.has_element(element) {
             return Err(ApiError::not_available("ui.setHudVisibility"));
         }
         let key = self.live_key();
@@ -750,13 +720,13 @@ impl Services {
             .elements
             .insert(id, HeldElement { key, element, visible, seq })
             .ok_or_else(|| ApiError::limit("too many HUD element overrides"))?;
-        c.publish_element(element);
+        c.publish_element(&*self.game.hud, element);
         drop(c);
         let owner = id.clone();
         self.live_hold(main, id, key, format!("HUD element {element:?}"), move |s, _| {
             let mut c = s.camera.borrow_mut();
             if c.elements.remove(&owner, h).is_some() {
-                c.publish_element(element);
+                c.publish_element(&*s.game.hud, element);
             }
         });
         Ok(h)
@@ -766,23 +736,34 @@ impl Services {
     pub fn hud_element_release(&self, id: &ModId, h: Handle) {
         let mut c = self.camera.borrow_mut();
         if let Some(entry) = c.elements.remove(id, h) {
-            c.publish_element(entry.element);
+            c.publish_element(&*self.game.hud, entry.element);
             drop(c);
             self.live_end(entry.key);
         }
     }
 
+    /// The centre of a hidden shortcut's picture in the mods' UI's virtual screen (`dpadIconAnchor`).
+    pub fn dpad_icon_anchor(&self, direction: Direction) -> Option<[f32; 2]> {
+        let ([w, h], scale) = super::ui::screen_now()?;
+        let point = self.game.hud.icon(direction)?;
+        let aspect = (!super::menu_input::offscreen()).then(|| self.game.camera.picture());
+        Some(dpad_screen_point(point, w as f32, h as f32, aspect, self.game.camera.left_out(), scale))
+    }
+
     /// The game's HUD hidden for a mod (`hideGameHud`): the hide's handle, to give back with [`Services::hud_show`].
     pub fn hud_hide(&self, main: &MainThread, id: &ModId) -> ApiResult<Handle> {
+        if !self.game.hud.can_hide() {
+            return Err(ApiError::not_available("ui.hideGameHud"));
+        }
         let key = self.live_key();
         let mut c = self.camera.borrow_mut();
-        let first = c.hides.len() == 0;
+        let first = c.hides.is_empty();
         let Some(h) = c.hides.insert(id, key) else {
             return Err(ApiError::limit(format!(
                 "{HOLDS_MAX} hides are held at once, all mods together: release one first"
             )));
         };
-        if first && !game_core::pause::hud_hide(main, true) {
+        if first && !self.game.hud.hide(main, true) {
             c.hides.remove(id, h);
             return Err(ApiError::context("the game's HUD cannot be hidden now (its 2D layer is not there yet)"));
         }
@@ -802,7 +783,7 @@ impl Services {
     fn hud_give(&self, main: &MainThread, id: &ModId, h: Handle) -> Option<LiveKey> {
         let mut c = self.camera.borrow_mut();
         let key = c.hides.remove(id, h)?;
-        if c.hides.len() == 0 && !game_core::pause::hud_hide(main, false) {
+        if c.hides.is_empty() && !self.game.hud.hide(main, false) {
             host_sys::log::warn("mods: the game's HUD could not be shown again (not the game's thread)");
         }
         Some(key)
@@ -812,25 +793,7 @@ impl Services {
     /// what the game asks, while the handle is held; the newest held prompt shows. The handle goes back with
     /// [`Services::action_prompt_clear`].
     pub fn action_prompt_show(&self, main: &MainThread, id: &ModId, button: &str, command: &str) -> ApiResult<Handle> {
-        // (a build without the ring's sites never shows it: refused, so a mod does not take a press for a prompt the
-        // player cannot see)
-        if !game_core::action_prompt::available() {
-            return Err(ApiError::not_available("ui.showActionPrompt"));
-        }
-        if !command.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-            return Err(ApiError::argument(format!(
-                "longshot/ui showActionPrompt(): a command is a label of {} (letters, digits and _), not {command:?}",
-                game_core::layout::action_prompt::COMMANDS_FILE
-            )));
-        }
-        game_core::action_prompt::show(button, command).map_err(|e| match e {
-            game_core::action_prompt::PromptError::NotAvailable => ApiError::not_available("ui.showActionPrompt"),
-            game_core::action_prompt::PromptError::NoMemory => ApiError::context(e.to_string()),
-            game_core::action_prompt::PromptError::TooManyNames => {
-                ApiError::limit(format!("longshot/ui showActionPrompt(): {e}"))
-            }
-            _ => ApiError::argument(format!("longshot/ui showActionPrompt(): {e}")),
-        })?;
+        self.game.hud.prompt(button, command).map_err(|e| ApiError::refused("ui.showActionPrompt", e))?;
         let key = self.live_key();
         let mut c = self.camera.borrow_mut();
         c.prompt_seq += 1;
@@ -867,43 +830,27 @@ impl Services {
         let c = self.camera.borrow();
         match c.prompts.iter().map(|(_, _, p)| p).max_by_key(|p| p.seq) {
             Some(p) => {
-                if game_core::action_prompt::show(&p.button, &p.command).is_err() {
-                    game_core::action_prompt::clear();
+                if self.game.hud.prompt(&p.button, &p.command).is_err() {
+                    self.game.hud.clear_prompt();
                 }
             }
-            None => game_core::action_prompt::clear(),
+            None => self.game.hud.clear_prompt(),
         }
-    }
-
-    /// Whether the game's HUD can be hidden in this build.
-    #[must_use]
-    pub fn hud_hidable(&self) -> bool {
-        game_core::state::features() & game_core::state::field::MODE != 0
-            && game_core::pause::features() & game_core::pause::feature::HUD != 0
     }
 
     /// Whether the game shows its HUD now (not in a cutscene; shown when it cannot be read).
     #[must_use]
     pub fn hud_shown(&self) -> bool {
-        if game_core::state::read().is_some_and(|s| s.mode == game_core::state::Mode::Movie) {
+        if self.game.state.read().is_some_and(|s| s.mode == Mode::Movie) {
             return false;
         }
-        game_core::pause::hud_shown().unwrap_or(true)
+        self.game.hud.shown().unwrap_or(true)
     }
 
-    /// The game's HUD kept hidden while a mod hides it (each frame, in the input step).
+    /// The game's HUD, each frame (in the input step).
     pub(crate) fn hud_step(&self, main: &MainThread) {
-        if self.camera.borrow().hides.len() > 0 {
-            game_core::pause::hud_frame(main);
-        }
-        // Guest calls can re-enter services, so leave no RefCell borrow across them.
-        let (mut hud, request) = {
-            let mut c = self.camera.borrow_mut();
-            let request = c.requested(HudElement::Minimap);
-            (std::mem::take(&mut c.hud), request)
-        };
-        hud.frame(main, request);
-        self.camera.borrow_mut().hud = hud;
+        let hidden = !self.camera.borrow().hides.is_empty();
+        self.game.hud.frame(main, hidden);
     }
 
     /// A rig's options this game build does not have refused (`NotAvailableError`), each by its feature.
@@ -927,7 +874,7 @@ impl Services {
         let mut c = self.camera.borrow_mut();
         let at = c.fov_scales.iter().position(|(m, _, _)| m == id)?;
         let (_, _, key) = c.fov_scales.remove(at);
-        c.publish_fov_scale();
+        c.publish_fov_scale(&*self.game.camera);
         Some(key)
     }
 
@@ -935,10 +882,10 @@ impl Services {
         let mut c = self.camera.borrow_mut();
         let o = c.over.remove(id, h)?;
         if let Some((slot, _)) = o.rig.ray {
-            game_core::rays::cancel(main, slot);
-            game_core::rays::idle(main);
+            self.game.rays.cancel(main, slot);
+            self.game.rays.idle(main);
         }
-        c.publish();
+        c.publish(&*self.game.camera);
         drop(c);
         self.claims.borrow_mut().release(main, id.as_str(), "camera");
         Some(o.key)
@@ -948,7 +895,7 @@ impl Services {
 impl CameraApi for Services {
     fn follow(&self, cx: &mut CallCx<'_>, view: Handle, actor: Handle) -> ApiResult<bool> {
         let main = cx.main()?;
-        let a = game_core::actors::find(main, game_core::actors::Handle { id: actor.id, generation: actor.generation });
+        let a = self.actor(main, actor);
         self.follow_actor(cx.mod_id, view, a.as_ref())
     }
 
@@ -968,7 +915,7 @@ impl CameraApi for Services {
             let mut c = self.camera.borrow_mut();
             if let Some(e) = c.fov_scales.iter_mut().find(|(m, _, _)| *m == id) {
                 e.1 = scale;
-                c.publish_fov_scale();
+                c.publish_fov_scale(&*self.game.camera);
                 return Ok(());
             }
         }
@@ -978,7 +925,7 @@ impl CameraApi for Services {
         });
         let mut c = self.camera.borrow_mut();
         c.fov_scales.push((id, scale, key));
-        c.publish_fov_scale();
+        c.publish_fov_scale(&*self.game.camera);
         Ok(())
     }
 
@@ -992,7 +939,7 @@ impl CameraApi for Services {
 
     fn state(&self, _cx: &mut CallCx<'_>) -> ApiResult<Option<CameraState>> {
         let mut c = self.camera.borrow_mut();
-        let Some(v) = c.read_view() else { return Ok(None) };
+        let Some(v) = c.read_view(&*self.game.camera) else { return Ok(None) };
         let over = c.over.iter().next().map(|(_, _, o)| o.fov);
         // (with an override that sets a field of view, it is that; null while none was seen)
         let fov = match over {
@@ -1022,7 +969,7 @@ impl CameraApi for Services {
             if c.over.count_of(&id) > 0 {
                 return Err(ApiError::context("the mod overrides the camera already: release that override first"));
             }
-            c.read_view().ok_or_else(|| {
+            c.read_view(&*self.game.camera).ok_or_else(|| {
                 ApiError::context(
                     "there is no gameplay camera now (the title screen, a map loading): override it in play",
                 )
@@ -1035,7 +982,7 @@ impl CameraApi for Services {
             let mut c = self.camera.borrow_mut();
             let h =
                 c.over.insert(&id, Override { eye: v.eye, target: v.target, fov: rig.fov.unwrap_or(0.0), rig: r, key });
-            c.publish();
+            c.publish(&*self.game.camera);
             h
         };
         let Some(h) = h else {
@@ -1053,13 +1000,13 @@ impl CameraApi for Services {
 
 impl Services {
     /// `camera.follow`'s work, `actor` the game-core list's entry (`None`: not listed now).
-    fn follow_actor(&self, id: &ModId, view: Handle, actor: Option<&game_core::actors::Actor>) -> ApiResult<bool> {
+    fn follow_actor(&self, id: &ModId, view: Handle, actor: Option<&game_api::actors::Actor>) -> ApiResult<bool> {
         let mut c = self.camera.borrow_mut();
         let o = c.over.get_mut(id, view).ok_or_else(|| ApiError::stale("override"))?;
         let Some(a) = actor else { return Ok(false) };
         o.rig.attach = CameraAttach::Player;
         o.rig.follow = Some(Followed { address: a.address, serial: a.serial, gone: false });
-        c.publish();
+        c.publish(&*self.game.camera);
         Ok(true)
     }
 }
@@ -1082,7 +1029,7 @@ impl CameraOverrideApi for Services {
             ));
         }
         o.eye = [position.x, position.y, position.z];
-        c.publish();
+        c.publish(&*self.game.camera);
         Ok(())
     }
 
@@ -1104,7 +1051,7 @@ impl CameraOverrideApi for Services {
             return Err(ApiError::argument(format!("the target is {d} m from the eye: at least 0.01 m")));
         }
         o.target = [target.x, target.y, target.z];
-        c.publish();
+        c.publish(&*self.game.camera);
         Ok(())
     }
 
@@ -1115,7 +1062,7 @@ impl CameraOverrideApi for Services {
             return Err(ApiError::argument(format!("fov is from 5 to 140 degrees, given {fov}")));
         }
         o.fov = fov;
-        c.publish();
+        c.publish(&*self.game.camera);
         Ok(())
     }
 
@@ -1125,7 +1072,7 @@ impl CameraOverrideApi for Services {
         let mut c = self.camera.borrow_mut();
         let o = c.over.get_mut(cx.mod_id, this).ok_or_else(|| ApiError::stale("override"))?;
         o.rig.roll = roll;
-        c.publish();
+        c.publish(&*self.game.camera);
         Ok(())
     }
 
@@ -1135,7 +1082,7 @@ impl CameraOverrideApi for Services {
         let mut c = self.camera.borrow_mut();
         let o = c.over.get_mut(cx.mod_id, this).ok_or_else(|| ApiError::stale("override"))?;
         o.rig.lens = lens;
-        c.publish();
+        c.publish(&*self.game.camera);
         Ok(())
     }
 
@@ -1146,7 +1093,7 @@ impl CameraOverrideApi for Services {
             return Err(ApiError::context("the view's eye is not on Link (attach \"world\"): setPosition moves it"));
         }
         o.rig.offset = offset_of(offset)?;
-        c.publish();
+        c.publish(&*self.game.camera);
         Ok(())
     }
 
@@ -1161,13 +1108,13 @@ impl CameraOverrideApi for Services {
         }
         o.rig.yaw = wrap180(yaw);
         o.rig.pitch = pitch.clamp(o.rig.pitch_limits[0], o.rig.pitch_limits[1]);
-        c.publish();
+        c.publish(&*self.game.camera);
         Ok(())
     }
 
     fn angles(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<CameraAngles> {
         let mut c = self.camera.borrow_mut();
-        let seen = c.read_view();
+        let seen = c.read_view(&*self.game.camera);
         let o = c.over.get(cx.mod_id, this).ok_or_else(|| ApiError::stale("override"))?;
         if o.rig.look != CameraLook::Target {
             return Ok(CameraAngles { yaw: o.rig.yaw, pitch: o.rig.pitch, roll: o.rig.roll });
@@ -1210,10 +1157,21 @@ mod tests {
     #[test]
     fn a_hud_element_override_ends_given_back_or_with_its_mod() {
         Services::for_tests(Arc::new(MemDisk::new())).live_handle_ends(
-            |s, cx| s.hud_element(cx.main().unwrap(), cx.mod_id, HudElement::Minimap, false).unwrap(),
+            |s, cx| s.hud_element(cx.main().unwrap(), cx.mod_id, Element::Minimap, false).unwrap(),
             |s, cx, h| s.hud_element_release(cx.mod_id, h),
             |s, id| s.camera.borrow().elements.count_of(id),
         );
+    }
+
+    /// The FOV row's percentages (50 to 150) reach the lens as the f32 the C made of them, bit for bit.
+    #[test]
+    fn a_percentage_over_100_is_the_f32_factor_the_c_had() {
+        for p in (50..=150).step_by(5) {
+            let c = p as f32 / 100.0;
+            assert_eq!(compose([f64::from(p) / 100.0]).to_bits(), c.to_bits(), "{p}%");
+        }
+        assert_eq!(compose([]), 1.0);
+        assert!((compose([1.5, 0.5]) - 0.75).abs() < f32::EPSILON, "several mods' factors multiply");
     }
 
     #[test]
@@ -1251,15 +1209,15 @@ mod tests {
             let m = Arc::new(parse(json.as_bytes(), Reader::Player).unwrap());
             s.mod_starting(&main, id, &m, &Grants::from_names(["ui.hud"]), true);
         }
-        let first = s.hud_element(&main, &a, HudElement::Minimap, false).unwrap();
-        let second = s.hud_element(&main, &b, HudElement::Minimap, true).unwrap();
+        let first = s.hud_element(&main, &a, Element::Minimap, false).unwrap();
+        let second = s.hud_element(&main, &b, Element::Minimap, true).unwrap();
         s.hud_element_release(&a, second);
-        assert_eq!(s.camera.borrow().requested(HudElement::Minimap), Some(true));
+        assert_eq!(s.camera.borrow().requested(Element::Minimap), Some(true));
         s.hud_element_release(&b, second);
         s.hud_element_release(&b, second);
-        assert_eq!(s.camera.borrow().requested(HudElement::Minimap), Some(false));
+        assert_eq!(s.camera.borrow().requested(Element::Minimap), Some(false));
         s.mod_stopped(&main, &a);
-        assert_eq!(s.camera.borrow().requested(HudElement::Minimap), None);
+        assert_eq!(s.camera.borrow().requested(Element::Minimap), None);
         s.hud_element_release(&a, first);
         s.mod_stopped(&main, &b);
         assert_eq!(s.camera.borrow().elements.len(), 0);
@@ -1281,18 +1239,18 @@ mod tests {
             s.mod_starting(&main, id, &m, &Grants::from_names(["ui.hud"]), true);
         }
         host_sys::fake::set_build("t", "0000000000000000000000000000000000000000");
-        let refused = s.hud_element(&main, &a, HudElement::LockOn, false).map_err(|e| e.class);
+        let refused = s.hud_element(&main, &a, Element::LockOn, false).map_err(|e| e.class);
         assert_eq!(refused, Err(ErrorClass::NotAvailable), "no site placed: refused");
         assert!(!lock_on::hidden());
         host_sys::fake::set_build("t", game_core::layout::queries::BUILD);
         assert!(lock_on::available(), "the build places hud.lockOnHidden");
-        let hide = s.hud_element(&main, &a, HudElement::LockOn, false).unwrap();
+        let hide = s.hud_element(&main, &a, Element::LockOn, false).unwrap();
         assert!(lock_on::hidden(), "hidden");
-        let show = s.hud_element(&main, &b, HudElement::LockOn, true).unwrap();
+        let show = s.hud_element(&main, &b, Element::LockOn, true).unwrap();
         assert!(!lock_on::hidden(), "a newer request to show it wins");
         s.hud_element_release(&b, show);
         assert!(lock_on::hidden(), "the older hide again");
-        let minimap = s.hud_element(&main, &b, HudElement::Minimap, true).unwrap();
+        let minimap = s.hud_element(&main, &b, Element::Minimap, true).unwrap();
         assert!(lock_on::hidden(), "another element's request leaves it");
         s.hud_element_release(&b, minimap);
         s.mod_stopped(&main, &a);
@@ -1484,7 +1442,7 @@ mod tests {
                 };
                 s.camera.borrow_mut().proj_frame = s.frame_no();
                 // (the game's matrix: the cotangent of the half-angle its lens site leaves, and that over the ratio)
-                let cot = 1.0 / f64::from((lens::framed(fov, lens::taller(picture)) * 0.5).tan());
+                let cot = 1.0 / f64::from((lens::framed(fov, taller(picture)) * 0.5).tan());
                 for [x, y, z] in [[0.0, 0.0, -5.0], [1.5, 0.7, -4.0], [-2.0, 1.1, -6.0], [0.3, -0.9, -2.5]] {
                     let at = s.project([x, y, z]).expect("projected");
                     let (fx, fy) = (0.5 + 0.5 * x * cot / f64::from(picture) / -z, 0.5 - 0.5 * y * cot / -z);
@@ -1518,23 +1476,22 @@ mod tests {
         o.rig.look = CameraLook::Fixed;
         assert!(!o.turn([1.0, 1.0], 0.1), "fixed: the stick does not turn it");
         let v = o.view();
-        assert_eq!(v.look, game_core::camera::Look::Angles);
+        assert_eq!(v.look, Look::Angles);
         assert!(!v.attach_player);
     }
 
     #[test]
     fn a_colliding_rigs_reach_is_in_front_of_what_its_ray_hit() {
-        let hit =
-            |distance| game_core::rays::Answer { hit: Some(true), distance, ..game_core::rays::Answer::default() };
+        let hit = |distance| game_api::rays::Answer { hit: Some(true), distance, ..game_api::rays::Answer::default() };
         assert!((reach_of(&hit(3.0)) - 2.8).abs() < 1e-9, "the clearance in front of the wall");
         assert_eq!(reach_of(&hit(0.05)), COLLIDE_MIN, "never into the pivot");
         assert_eq!(reach_of(&hit(f32::NAN)), f64::INFINITY);
         assert_eq!(
-            reach_of(&game_core::rays::Answer { hit: Some(false), ..hit(3.0) }),
+            reach_of(&game_api::rays::Answer { hit: Some(false), ..hit(3.0) }),
             f64::INFINITY,
             "nothing between"
         );
-        assert_eq!(reach_of(&game_core::rays::Answer { hit: None, ..hit(3.0) }), f64::INFINITY, "not cast");
+        assert_eq!(reach_of(&game_api::rays::Answer { hit: None, ..hit(3.0) }), f64::INFINITY, "not cast");
         assert_eq!(beyond([0.0; 3], [0.0, 0.0, 2.0], 0.5), [0.0, 0.0, 2.5]);
         assert_eq!(beyond([1.0; 3], [1.0; 3], 0.5), [1.0; 3]);
     }

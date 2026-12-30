@@ -1,5 +1,5 @@
 //! Native input for the required Controls system mod. Down is sampled before the Toggle latch.
-use game_core::hud::Element;
+use game_core::hud;
 use std::sync::Mutex;
 
 struct Controls;
@@ -16,7 +16,7 @@ impl api::Mod for Controls {
 
     fn stop(&mut self, _cx: &mut api::ModCx<'_>) {
         *PRESS.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        Element::Minimap.preference(false, None);
+        hud::minimap_preference(false, None);
     }
 }
 
@@ -90,7 +90,6 @@ impl Press {
 pub fn minimap_input(buttons: u64, enabled: bool, mode: i32, source: i32, now: i64) -> (u64, Option<i32>) {
     let Ok(mut slot) = PRESS.try_lock() else { return (buttons, None) };
     let Some(press) = slot.as_mut() else { return (buttons, None) };
-    let map = Element::Minimap;
     let shown = match mode {
         SHOWN => Some(true),
         HIDDEN => Some(false),
@@ -98,12 +97,12 @@ pub fn minimap_input(buttons: u64, enabled: bool, mode: i32, source: i32, now: i
     };
     if !enabled {
         *press = Press::default();
-        map.preference(enabled, shown);
+        hud::minimap_preference(enabled, shown);
         return (buttons, None);
     }
-    let (fire, pass) = press.sample(buttons & DOWN != 0, map.playing(), now, source);
-    let choice = fire.then(|| !shown.unwrap_or_else(|| map.visible()));
-    map.preference(true, choice.or(shown));
+    let (fire, pass) = press.sample(buttons & DOWN != 0, hud::minimap_playing(), now, source);
+    let choice = fire.then(|| !shown.unwrap_or_else(hud::minimap_visible));
+    hud::minimap_preference(true, choice.or(shown));
     (if pass { buttons | DOWN } else { buttons & !DOWN }, choice.map(|v| if v { SHOWN } else { HIDDEN }))
 }
 

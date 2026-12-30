@@ -138,14 +138,15 @@ fn compiles(cc: &str, file: &Path, include: &Path) {
 /// The site tables of one site, `t.one`, of form `at` in f1 (found by its add and its bl), in `dir/tables-<at>`.
 fn site_tables(dir: &Path, at: &str) -> PathBuf {
     let t = dir.join(format!("tables-{at}"));
-    std::fs::create_dir_all(t.join("sites")).unwrap();
+    std::fs::create_dir_all(t.join("game")).unwrap();
+    std::fs::create_dir_all(t.join("games/t")).unwrap();
     let def = format!(
         "format = 1\n\n[[site]]\nname = \"t.one\"\ndoc = \"f1 is called\"\nat = \"{at}\"\nshape = \"event\"\n\
          thread = \"serial\"\nsignature = \"91000400 94000003\"\nbuilds.{} = {{ fn = \"f_{F1:08x}\" }}\n",
         &BUILD[..8]
     );
-    std::fs::write(t.join("sites").join("sites.toml"), def).unwrap();
-    t
+    std::fs::write(t.join("games/t/sites.toml"), def).unwrap();
+    t.join("game")
 }
 
 #[test]
@@ -196,7 +197,7 @@ fn the_named_locations_are_checked_and_written_or_none() {
 
     // (a function the lift found and a datum in main's read-only data)
     let t = site_tables(&dir, "entry");
-    let locs = t.join("sites").join("sites.toml");
+    let locs = t.join("../games/t/sites.toml");
     let sites = std::fs::read_to_string(&locs).unwrap();
     let key = &BUILD[..8];
     let named = format!(
@@ -216,7 +217,7 @@ fn the_named_locations_are_checked_and_written_or_none() {
     }
 
     // (the game's list names them: one it has not stops the lift)
-    let list = t.join("crates").join("game-core").join("src");
+    let list = t.join("../games/t/crates/game-core/src");
     std::fs::create_dir_all(&list).unwrap();
     std::fs::write(list.join("locations.rs"), "locations! {\n    t_fn = \"t.fn\",\n}\n").unwrap();
     let e = run(&o, &quiet()).unwrap_err().to_string();
@@ -257,11 +258,11 @@ fn an_unchanged_lift_is_skipped_and_a_change_rewrites_its_units() {
     assert_eq!((moved.units_lifted, moved.units_written), (1, 1));
     let unit = std::fs::read_to_string(o.gen_dir.join(format!("lifted_{F1:08x}.ll"))).unwrap();
     assert!(unit.contains(&format!("define void @f_1{F1:08x}(")), "the body under its wrapper: {unit}");
-    // (the core's values changed, its sites not: the lift writes the values' symbols, so the key holds them and the
+    // (the game's values changed, its sites not: the lift writes the values' symbols, so the key holds them and the
     // build lifts again)
     let t = o.tables.clone().unwrap();
     assert_eq!(run(&o, &quiet()).unwrap().how, How::Unchanged);
-    let file = t.join("sites").join("sites.toml");
+    let file = t.join("../games/t/sites.toml");
     let more = std::fs::read_to_string(&file).unwrap()
         + "\n[[value]]\nname = \"t.value\"\ntype = \"uint32_t\"\nsymbol = \"hos_t_value\"\n";
     std::fs::write(&file, more).unwrap();
@@ -507,9 +508,10 @@ fn a_site_table_with_no_sites_lifts_the_same_files() {
     run(&bare, &quiet()).unwrap();
     let mut empty = options(&dir.join("empty"));
     let t = dir.join("tables");
-    std::fs::create_dir_all(t.join("sites")).unwrap();
-    std::fs::write(t.join("sites").join("sites.toml"), "format = 1\n").unwrap();
-    empty.tables = Some(t);
+    std::fs::create_dir_all(t.join("game")).unwrap();
+    std::fs::create_dir_all(t.join("games/t")).unwrap();
+    std::fs::write(t.join("games/t/sites.toml"), "format = 1\n").unwrap();
+    empty.tables = Some(t.join("game"));
     let out = run(&empty, &quiet()).unwrap();
     assert_eq!(out.edited, 0);
     let files = |dir: &Path| -> BTreeMap<String, Vec<u8>> {
@@ -2279,15 +2281,16 @@ fn b_back(from: u64, to: u64) -> u32 {
 
 /// The site tables of `t.inner`, a site after the instruction at `offset` of the function at `entry`, in `dir`.
 fn inner_site(dir: &Path, entry: u64, offset: u64, signature: &str) -> PathBuf {
-    let t = dir.join("tables-inner");
-    std::fs::create_dir_all(t.join("sites")).unwrap();
+    let (t, package) = (dir.join("inner/game"), dir.join("inner/games/t"));
+    std::fs::create_dir_all(&t).unwrap();
+    std::fs::create_dir_all(&package).unwrap();
     let def = format!(
         "format = 1\n\n[[site]]\nname = \"t.inner\"\ndoc = \"past its function's start\"\nat = \"after\"\n\
          shape = \"event\"\nthread = \"serial\"\nsignature_offset = {offset}\nsignature = \"{signature}\"\n\
          builds.{} = {{ fn = \"f_{entry:08x}\", offset = {offset} }}\n",
         &BUILD[..8]
     );
-    std::fs::write(t.join("sites").join("sites.toml"), def).unwrap();
+    std::fs::write(package.join("sites.toml"), def).unwrap();
     t
 }
 

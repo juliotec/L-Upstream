@@ -44,7 +44,7 @@ its turn beside other agents' builds and runs; `parity_gates.py run` refuses to 
 (not `gpu`, not `timing`), and on Windows. The runs and their output go in `work/parity/<a>-<b>-<time>/` (`--out` for
 another folder); a folder on a RAM file system (tmpfs) is refused, for the game folders too. Each run plays in a test
 profile of its own (`longshot_ctl.py`'s `--profile test`: a user folder in the run folder), so your saves and options
-are never read or written, from the repository's save `kokiri-start` (`--save` for another in `assets/saves`). Your
+are never read or written, from the repository save the game's package names (`--save` for another of its `saves/`). Your
 shell's own `HOS_`, `RX_`, `A64_` and `GAME_` variables are dropped before the game starts (the result names them):
 only the gates' switches and `--env` reach it.
 
@@ -90,7 +90,7 @@ does nothing at the runs' 60 cap: `host/nn_vi.c` steps by the frame's time only 
 
 ## The run
 
-Every run plays the same scenario (`SCENARIO` in the script, `plan` prints it), each step ending in a checkpoint:
+Every run plays the same scenario (`[parity]` in the game package's `tools/play.toml`; `plan` prints it), each step ending in a checkpoint:
 
 | Checkpoint | What happened |
 |---|---|
@@ -248,7 +248,7 @@ PC settle it, with nothing else changed:
   `ab` refuse to start on Windows.
 - The scenario covers the start of the game: two maps, walks, two teleports. It cannot see a change in a place the
   run does not go; a core change that touches one system (an item, a cutscene) is better proven with a scenario that
-  reaches it, added as another step (`SCENARIO_VERSION` goes up, and runs of different versions are not compared).
+  reaches it, added as another step (its `version` goes up, and runs of different versions are not compared).
 - The control bridge's guest memory commands run at the controller read, which logs show on job workers mid-frame.
   The gates never use them (`HOS_CONTROL_MEM` stays unset): they read the game only through
   the state tap's samples, taken in Link's update.

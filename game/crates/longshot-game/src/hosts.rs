@@ -171,8 +171,6 @@ pub fn hosts() -> Hosts {
         mods_tab: Some(Arc::new(crate::mods_host::Game)),
         shaders: Some(Arc::new(effect_compiler::Cached::new(mod_effects_cache()))),
         at_start: Some(Arc::new(crate::settings_now::AtStart)),
-        // (the game's own map screens: game_core::map's)
-        map: None,
     }
 }
 
@@ -192,7 +190,7 @@ fn mod_effects_cache() -> Option<std::path::PathBuf> {
 /// `game_program_hooks` and `game_programs_seen`), and a coat (`gpu/vk/vk_coat.cpp`, over `game_coat`).
 #[must_use]
 pub fn drawn() -> Drawn {
-    Drawn { prompts: true, effects: true, world: true, models: true, programs: true, coat: true, map: false }
+    Drawn { prompts: true, effects: true, world: true, models: true, programs: true, coat: true }
 }
 
 static MIXER: OnceLock<Arc<Mixer>> = OnceLock::new();
@@ -232,7 +230,7 @@ mod tests {
     fn the_renderer_draws_the_prompt_the_effects_and_the_world() {
         let d = drawn();
         assert!(d.prompts && d.effects && d.world);
-        let present = api::services::features::present(false, d);
+        let present = api::services::features::present(false, d, &game_code::parts());
         for name in [
             "permissions.request",
             "gfx.effect",

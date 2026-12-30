@@ -373,6 +373,60 @@ typedef struct GameInPlayInput {
     uint32_t down;
 } GameInPlayInput;
 
+// One read of the controller on its way to the game: the host's facts, and what the game's own rules make of them
+// ([`game_pad`]; the fields are `game_code::pad::PadRead`'s).
+typedef struct GamePad {
+    // The game's buttons, the player's controls and their Toggles applied. Changed in place.
+    uint64_t buttons;
+    // Left x, left y, right x, right y. Changed in place.
+    int32_t stick[4];
+    // Out: the flight cheat's input, 0 none.
+    uint64_t flight;
+    // Out: the free camera's sticks, 0 none.
+    uint64_t camera;
+    // Out: the free camera's height, -1 to 1.
+    int32_t camera_height;
+    // Out: 1 while a screen of the game's own menus is up, whose sticks are its own.
+    uint8_t own_menu;
+    // The right stick as the gamepads gave it, 0 where they gave none.
+    int32_t pads_right[2];
+    // The pull of the trigger on ZR, 0 to 1000.
+    int32_t zr_pull;
+    // 1: ZR fell with what held it, not by the player.
+    uint8_t zr_lost;
+    // 1: the Insert menu or a mod's window has the input.
+    uint8_t menu_open;
+    // 1: one of the game's windows is in front.
+    uint8_t front;
+    // 1: the player's devices do not reach the game.
+    uint8_t away;
+    // 1: a script or the control bridge alone plays this read.
+    uint8_t script;
+    // 1: Plus or Minus went down.
+    uint8_t pause;
+    // 1: the Sprint row is on.
+    uint8_t sprint;
+    // 1: Sprint's Toggle is on.
+    uint8_t sprint_toggle;
+    // 1: Sprint's control is held.
+    uint8_t sprint_down;
+    // 1: by the left stick's press alone.
+    uint8_t sprint_l3;
+    // Moves on when Sprint's control is reset.
+    uint32_t sprint_resets;
+} GamePad;
+
+// The rows of the controls that play a button of the game's themselves while it waits for just those buttons: `n` of them,
+// each row's number and its button's (`binds::NAMES`' places).
+typedef struct GameRowPlay {
+    // How many.
+    int n;
+    // The rows.
+    uint8_t row[8];
+    // The button each plays.
+    uint8_t button[8];
+} GameRowPlay;
+
 // The native buttons and whether the pause body owns the left stick for this read.
 typedef struct GameMenuInput {
     uint64_t buttons;
@@ -1214,35 +1268,32 @@ void game_in_play_play_rolls(int rolls);
 // `inputs` is null or `count` readable records, `taken` null or writable.
 uint64_t game_in_play_input(int keys, const struct GameInPlayInput *inputs, int count, uint32_t *taken);
 
-// Whether the Debug tab's flight shortcut may act now: Link in play, no event and none of the game's menus up
-// (`game_core::debug::flight_shortcut_ready`).
-int game_flight_shortcut_ready(void);
+// The running game's own rules for the controller (`games/<id>/src`, `GameCode::pad`), at each read the game makes of it;
+// null in place of a read where a replay gives the game its own. A game with none gets the read as it is. The thread that
+// reads, one at a time.
+//
+// # Safety
+//
+// `pad` is null or a record of the caller's alone.
+void game_pad(struct GamePad *pad);
 
-// Whether a screen of the game's menus is up, 1 or 0: its pause menu or a panel's page updated within 200 ms
-// ([`game_core::menus::up_now`]). There the flight cheat takes no buttons (`host/nn_hid.c` `flight_takes_input`) and
-// the free camera neither L, R nor the sticks (`npad_states`): the menu's Back (B with the game's Swap Jump Controls
-// on), page turns and stick are its own. Any thread.
-int game_menu_screen_up(void);
+// The running game's [`GameRowPlay`]; none without its own. Any thread.
+//
+// # Safety
+//
+// `out` is null or writable.
+void game_row_play(struct GameRowPlay *out);
 
-// The game's Jump button in the controller word (host/nn_hid.c's flight cheat): X, or B with the game's own Swap Jump
-// Controls on (`game_core::controls`). Any thread.
-uint64_t game_jump_button(void);
+// 1 while the game waits for the buttons of [`game_row_play`]'s rows. Any thread.
+int game_row_wait(void);
 
-// The ocarina's note wait as the game's sites left it, for the note controls (`host/nn_hid.c`): 0 none, 1 for the
-// note buttons, 2 another way (the game's own). Any thread.
-int game_note_wait(void);
+// As [`game_row_wait`], asked once at each read of the controller: a wait the game left behind is over by it. The input
+// thread.
+int game_row_wait_poll(void);
 
-// As [`game_note_wait`], read once a controller read (`oc_notes`): a wait for the buttons that nobody ticked for half
-// a second is over, and a change of the wait is logged. The input thread.
-int game_note_wait_poll(void);
-
-// The input kind of the last note wait that began (2: the song lesson, whose own note buttons the note controls add
-// to, never replace). Any thread.
-int game_note_kind(void);
-
-// One controller read for the ocarina's songs (`host/nn_hid.c` `oc_track`): the five note buttons held in the word the
-// game reads, and whether the game listens on the microphone now ([`game_core::ocarina::notes`]). The input thread.
-void game_ocarina_notes(uint64_t held, int mic);
+// One read of the controller: the buttons of [`game_row_play`]'s rows held in the word the game reads, and whether the
+// game listens on the microphone now. The input thread.
+void game_row_read(uint64_t held, int mic);
 
 // Check a keyboard chord before the host translates Space to its ordinary controller binding.
 int game_pause_page_interactive(void);
@@ -1738,9 +1789,8 @@ uint64_t game_reshade_generation(void);
 
 // The host file the mods serve for the RomFS path `rel` (`"UI/x.zs"`: no mount, no leading slash; what the game
 // opens): 1 with it in `out`, 0 the game's own. The top layer's copy, the size table with the button prompts' entries
-// merged in, or for a path no mod has the prompts' and the PC texts' own files; while a title skip waits for it, the
-// title graph changed (`api::title_skip`). Any thread; never blocks on a rebuild. Notes the open, for the reload of
-// the map.
+// merged in, or for a path no mod has the prompts' and the PC texts' own files; what the game's own code gives in
+// their place (`game_code::romfs`). Any thread; never blocks on a rebuild. Notes the open, for the reload of the map.
 //
 // # Safety
 //
@@ -1829,12 +1879,6 @@ const LsSettings *game_settings_at_start(void);
 // First controller's mapped buttons before Toggle. Save a new choice only on a completed hold.
 uint64_t game_minimap_input(uint64_t buttons, int enabled, int mode, int source);
 
-// One read of the controllers (`host/nn_hid.c`'s, on its thread): the buttons the game gets, with Sprint's dash held,
-// toggled or let go. `on` the Sprint row with its bindings laid out; `down` Sprint's key or gamepad input held; `l3`
-// that input is the left stick's press alone; `toggle` Sprint's Toggle; `reset` a toggled sprint ends; `blocked`
-// `SPRINT_BLOCKED` 1, `SPRINT_AWAY` 2, `SPRINT_PAUSE` 4.
-uint64_t hos_sprint_input(uint64_t buttons, int on, int down, int l3, int toggle, int reset, int blocked);
-
 // One read of the Walk key (`down` the key now; `readable` 0 while the keys are not the game's): 1 while Link walks.
 // The Walk mode (Hold or Toggle) is the mod's setting.
 int game_walk_read(int down, int readable);
@@ -1922,11 +1966,6 @@ void *game_texture_replacement_image(uint32_t id,
 
 // An image `game_texture_replacement_image` gave, given back. Any thread.
 void game_texture_replacement_free(void *pixels);
-
-// `game_hookshot_input(buttons, pull, deep_fire, cancel, blocked)`: the controller word the game is given, with the
-// Hookshot's "squeeze to fire" and "let go to cancel" applied while it is on ZR. `pull` is R2's, 0 to 1000;
-// `blocked` (the Insert menu, the game's input held) leaves the word alone and forgets what was under way.
-uint64_t game_hookshot_input(uint64_t buttons, int pull, int deep_fire, int cancel, int blocked);
 
 // `game_pad_light(rgb)`: 0 when Link's life is not known, else 1 with the light bar's colour in `rgb`'s three bytes.
 //

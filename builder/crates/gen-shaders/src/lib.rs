@@ -269,15 +269,17 @@ fn current(root: &Path, version: &str) -> bool {
         })
 }
 
-/// The mods' screen effects (`.glsl` files in a folder of `game/mods`), outside dot folders, `node_modules` and `dist`, as
+/// The mods' screen effects (`.glsl` files in a system mod's folder), outside dot folders, `node_modules` and `dist`, as
 /// `mod shaders` looks.
 fn mod_effects(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let mods = at(root, "game/mods");
     let looked = |name: &str| !name.starts_with('.') && name != "node_modules" && name != "dist";
     let mut found = Vec::new();
-    for file in files_under(&mods, looked)? {
-        if rel_of(&mods, &file)?.contains('/') && file.to_string_lossy().ends_with(".glsl") {
-            found.push(file);
+    for dir in mod_manifest::system_dirs(root) {
+        let mods = at(root, &dir);
+        for file in files_under(&mods, looked)? {
+            if rel_of(&mods, &file)?.contains('/') && file.to_string_lossy().ends_with(".glsl") {
+                found.push(file);
+            }
         }
     }
     Ok(found)
@@ -604,9 +606,11 @@ fn jobs(root: &Path, sets: &[Set], scratch: &Path) -> Result<(Vec<Job>, BTreeSet
                 }
             }
             Set::Mods => {
-                let mods = at(root, "game/mods");
+                let dirs: Vec<PathBuf> = mod_manifest::system_dirs(root).iter().map(|d| at(root, d)).collect();
                 for file in mod_effects(root)? {
-                    let in_mods = rel_of(&mods, &file)?;
+                    let mods =
+                        dirs.iter().find(|d| file.starts_with(d)).ok_or("a mod's effect outside the mods' folders")?;
+                    let in_mods = rel_of(mods, &file)?;
                     let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else { continue };
                     jobs.push(Job {
                         set: *set,

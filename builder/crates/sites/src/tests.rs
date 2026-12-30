@@ -808,7 +808,7 @@ fn a_jump_back_is_a_loop_and_a_label_after_a_call_warns() {
 
 // ---- apply: the tables' folder, what the host gives the sites
 
-/// A folder of tables, as game/ holds them, under the build's target directory (on disk): the core's sites file, its
+/// A folder of tables, as game/ and games/ hold them, under the build's target directory (on disk): a game's sites file, its
 /// sites then `values` (its `[[value]]`s and `[[table]]`s).
 struct TempTables(std::path::PathBuf);
 
@@ -816,9 +816,10 @@ impl TempTables {
     fn new(name: &str, sites: &str, values: &str) -> TempTables {
         let root = target_dir().join("sites-tests").join(name);
         let game = root.join("game");
-        let _ = std::fs::remove_dir_all(&game);
-        std::fs::create_dir_all(game.join("sites")).unwrap();
-        std::fs::write(game.join("sites").join("sites.toml"), format!("{sites}{values}")).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(game.join("mods")).unwrap();
+        std::fs::create_dir_all(root.join("games/t")).unwrap();
+        std::fs::write(root.join("games/t/sites.toml"), format!("{sites}{values}")).unwrap();
         TempTables(game)
     }
 }
@@ -885,21 +886,23 @@ fn a_site_only_a_built_in_mod_defines_is_read_and_placed() {
     let fx = Fx::new().func(F, &[NOP, NOP, 0xd100_43ff, 0x9100_43fd, 0xf940_0c08, RET]);
     let image = fx.image();
     let defs = rows(&table(&[&site(&[("signature_offset", Some("0x8"))])]));
-    let t = TempTables::new("mod-only", "format = 1\n", "");
+    // (the game's own table, which names the build)
+    let base = rows(&table(&[&site(&[("name", Some("\"test.base\"")), ("signature_offset", Some("0x8"))])]));
+    let t = TempTables::new("mod-only", &base, "");
     let own = t.0.join("mods").join("skip");
     std::fs::create_dir_all(&own).unwrap();
     std::fs::write(own.join("sites.toml"), &defs).unwrap();
     let tables = Tables::new(&t.0);
     let host = tables.host().unwrap();
     let loaded = load(&tables, BUILD, host.as_ref()).unwrap().unwrap();
-    assert_eq!(loaded.sites.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["test.step"]);
-    assert_eq!(loaded.owners, ["system/skip"]);
+    assert_eq!(loaded.sites.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["test.base", "test.step"]);
+    assert_eq!(loaded.owners, ["game/t", "system/skip"]);
     let (s, _) = apply(&tables, &image, &fx.plan).unwrap().unwrap();
-    assert_eq!(s[0].name, "test.step");
-    // (the same site in the core's file too: a site has one owner)
-    std::fs::write(t.0.join("sites").join("sites.toml"), &defs).unwrap();
+    assert_eq!(s[1].name, "test.step");
+    // (the same site in the game's file too: a site has one owner)
+    std::fs::write(t.0.join("../games/t/sites.toml"), &defs).unwrap();
     let e = load(&tables, BUILD, host.as_ref()).unwrap_err().to_string();
-    assert!(e.contains("defined by core already: a site has one owner"), "{e}");
+    assert!(e.contains("defined by game/t already: a site has one owner"), "{e}");
 }
 
 #[test]
@@ -928,7 +931,7 @@ fn a_built_in_mod_with_no_place_in_the_build_is_left_out_and_the_rest_goes_on() 
     assert_eq!(loaded.left_out.len(), 1);
     assert!(loaded.left_out[0].owner == "system/m" && loaded.left_out[0].why.contains("m.b"), "{:?}", loaded.left_out);
     let (s, p) = apply(&tables, &image, &fx.plan).unwrap().unwrap();
-    assert_eq!(s.len(), 1, "the core's site placed, the mod's left out");
+    assert_eq!(s.len(), 1, "the game's site placed, the mod's left out");
     assert!(p.log.iter().any(|l| l.contains("system/m: left out of this build, the mod held back")), "{:?}", p.log);
     // (with both found by their signature: placed where it finds them; one it does not find: the mod left out)
     std::fs::write(own.join("sites.toml"), format!("format = 1\n{}", elsewhere("m.a"))).unwrap();
@@ -941,7 +944,7 @@ fn a_built_in_mod_with_no_place_in_the_build_is_left_out_and_the_rest_goes_on() 
 }
 
 #[test]
-fn a_core_site_with_no_place_stops_a_named_build_and_leaves_another_unsupported() {
+fn a_games_site_with_no_place_stops_a_named_build_and_leaves_another_unsupported() {
     let other = site(&[
         ("name", Some("\"test.other\"")),
         ("function", None),
@@ -954,7 +957,7 @@ fn a_core_site_with_no_place_stops_a_named_build_and_leaves_another_unsupported(
     // (the made-up build: test.step's entry names it, test.other has none and no signature)
     let e = load(&tables, BUILD, None).unwrap_err().to_string();
     assert!(e.contains("test.other") && e.contains("no place in build"), "{e}");
-    // (another build: no site of the core's names it, so the tables do not support it)
+    // (another build: no game's table names it, so the tables do not support it)
     assert_eq!(load(&tables, "fedcba9876543210fedcba9876543210fedcba98", None).unwrap(), None);
 }
 

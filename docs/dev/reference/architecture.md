@@ -16,6 +16,7 @@ how the renderer accounts for memory and decides per PC, and the rules the code 
 | The builder | [`builder/`](../../../builder) | `longshot-builder`: reads the dump, lays out the image, lifts each guest function to LLVM IR through its mid IR, compiles and links the game and the renderer, writes the game folder ([the builder](builder.md)) |
 | The host | [`host/`](../../../host) | Horizon OS: threads, SVCs, memory, file system, HID, audio, display, and NVN2 (`nvn_native.c`) |
 | The game | [`game/`](../../../game) | Everything about the game: the hook sites (as data the lift reads) and their callbacks ([hook sites](hooks.md)), the game's features, the mods' loader, its Insert menu rows and its Rust; behind [`game/game.h`](../../../game/game.h) and [`host/game_host.h`](../../../host/game_host.h) ([the game side](#the-game-side)) |
+| The games | [`games/`](../../../games) | A package per game: which builds it is for, what the builder makes for it, the mods and settings that are its alone, the switches it needs, and its own hook sites and code ([the packages](../../../games/README.md)) |
 | The game's Rust | [`longshot-rs/`](../../../longshot-rs), [`game/crates/`](../../../game/crates) | The one staticlib the game links (`liblongshot_rs.a`): the game's crates, ported from its C one part at a time |
 | The renderer | [`gpu/vk/`](../../../gpu/vk) | The Vulkan back end: replays NVN2 command streams, translates shaders, presents, runs upscalers and frame generation |
 | Vendored code | [`third_party/`](../../../third_party), `gpu/vk/eden`, `gpu/vk/sirit` | Eden's SM86 shader recompiler, SDL, stb_truetype, zstd, libopus, Tracy, the upscaler SDKs' headers. Each part of `third_party/` is checked against its `PROVENANCE.md`; `gpu/vk/eden` and `gpu/vk/sirit` are adapted copies kept in the tree |
@@ -40,6 +41,30 @@ flowchart TD
 The lineage: mkw-recomp (Mario Kart World) supplied the first lifter, runtime, NVN2 layer and Vulkan back end, and
 Longshot continues [Hookshot](https://git.magicbean.dev/MagicBeanDev/Hookshot). `host/` and `gpu/` stay close to
 mkw-recomp so its fixes still apply as a patch, which is why game-specific code goes in new files where possible.
+
+### The layers
+
+Longshot runs more than one game. Each layer knows only the ones under it:
+
+| Layer | Folders | What it knows |
+|---|---|---|
+| Base | `builder/`, `host/`, `gpu/` | The Switch 2 |
+| Game side | `game/` | What every game gets: the menu, mods and their API, settings, input |
+| Games | `games/<id>/` | One game: its package |
+
+The builder picks the package by the build id of the game's `main` and writes the id into the game folder
+(`data/longshot_game.txt`); the running game picks it again at `game_init` (`games::set_running`). A game with no package is
+built and run with the base alone. Another build of a game that has one is refused, since its hook sites are elsewhere.
+A system mod in a package's `mods/`, or a setting named in its `[own]`, loads and shows in that game only.
+
+A package may bring hook sites (`games/<id>/sites.toml`) and code (`games/<id>/src/lib.rs`, compiled as a module of
+[`game-code`](../../../game/crates/game-code/README.md)), and says which features of the mods' API it serves at them. Where
+a service of that API needs the game itself (its map screens, its navmesh), the code implements a trait of
+[`game-api`](../../../game/crates/game-api/README.md); what a game does not implement is not available there. All of it is
+found by the folder: no file outside `games/<id>/` names a game.
+
+The split is not complete: shared crates of `game/` still name crates of `games/oot`. `tests/repo/tests/game_uses.rs`
+counts those uses and refuses more.
 
 ### The game side
 
@@ -215,7 +240,8 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
   `process_vm_readv`, or `/proc/self/mem` under the game's sandbox, on older kernels, for a run that fails, or with
   `HOS_CODE_WARM_COPY=1`). Its `code:` line in the log, once a minute, says how much code it keeps, what a pass
   costs and which way it touched.
-- **Game-specific hooks** are gated on the game's build ID, never matched by guest address alone.
+- **Game-specific hooks** are gated on the game's build ID, never matched by guest address alone. A game's
+  own are in its package, `games/<id>/`.
 
 ### The renderer
 
@@ -1009,7 +1035,7 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
    FMA, the channels by their weights, target 0 under a peak of the exposure's bank) and emits the curve there, or
    leaves the program as it is and logs why. A change of the curves (the table's `curves_hash`) drops the programs
    picked before it. The renderer knows no fit and no curve: the hdr system mod's PsychoV35 is one
-   (`game/mods/hdr`). A *world* entry (`GAME_HOOK_WORLD`) is not a mod's hook: the game side ends every list with the
+   (`games/oot/mods/hdr`). A *world* entry (`GAME_HOOK_WORLD`) is not a mod's hook: the game side ends every list with the
    key of the world's lighting composite (`system/scene`'s `WORLD`), and the ray tracing parts ask
    `program_is_world_composite` where the opaque world is lit and the fog goes over it.
 5. **The scene buffer's format is the host's.** A mod asks for the RGBA16F scene (`game_core::render::want_scene_rgba16f`);

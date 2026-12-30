@@ -36,6 +36,7 @@ Each has a README: what it does, its main parts, what it uses, the rules it keep
 | [build-core](crates/build-core/README.md) | What every stage shares: the events, jobs, the memory gate, the programs it starts, the game's start |
 | [build-compile](crates/build-compile/README.md) | The compile: units, keys, the object store, the scheduler, the links |
 | [build-assets](crates/build-assets/README.md) | The finish's assets: texts, button prompts, shader list, pipeline lists, icons |
+| [game-prompts](crates/game-prompts/README.md) | The games' own button prompts, a module for each package that has some |
 | [build-driver](crates/build-driver/README.md) | The driver: the stages in order, the work folder, the stores, the game folder |
 | [build-tools](crates/build-tools/README.md) | `tools.lock` read, its tools downloaded, checked and unpacked: everything that builds Longshot and its builder |
 | [blobstore](crates/blobstore/README.md) | Files kept once by their content (a blob a file's bytes, by their SHA-256) |
@@ -65,6 +66,7 @@ graph TD
         build_driver[build-driver]
         build_compile[build-compile]
         build_assets[build-assets]
+        game_prompts[game-prompts]
         game_files[game-files]
         crash
         ui
@@ -101,7 +103,8 @@ graph TD
     synthetic_game -.-> build_driver
     synthetic_game -.->|testkit| game_files
 
-    build_driver --> build_assets
+    build_driver --> game_prompts
+    game_prompts --> build_assets
     build_driver --> build_compile
     build_driver --> crash
     build_driver --> net_broker

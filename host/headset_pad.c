@@ -50,14 +50,14 @@ int hos_headset_pads(uint64_t *raw, int32_t stick[4]) {
     return 1;
 }
 
-/* (nn_hid.c npad_states) the Hookshot's assist at this read: its pull, the deeper of the pads' R2 (pad: pad_sdl.c
+/* (nn_hid.c npad_states) the trigger on ZR at this read, for the game's rules (game_pad): its pull, the deeper of the pads' R2 (pad: pad_sdl.c
    hos_sdl_pads, with their buttons in one reading) and the right VR controller's, taken with the controllers' buttons
    (hos_headset_pads: pads_read's reading, its 2 ms cache keeping both), where the player's devices reach the game (source:
    HS_SOURCE_FRONT or _BEHIND, read_input having read them); otherwise none (0). pads: the other pads open at that reading.
    *fell 1 when the game's ZR (zr_held: the word's, every source's) fell as what could hold it changed
-   (hs_zr_fell_with_source): the assist forgets what was under way, no let-go. No poll's age decides here: each source's
+   (hs_zr_fell_with_source): no let-go of the player's. No poll's age decides here: each source's
    input is as its own reader gives it. Its reader's thread only (npad_states, under its lock) */
-int hos_headset_hookshot(int pad, int pads, int source, int zr_held, int *fell) {
+int hos_headset_zr_pull(int pad, int pads, int source, int zr_held, int *fell) {
     static HsZrSeen was;
     const int counted = source == HS_SOURCE_FRONT || source == HS_SOURCE_BEHIND;
     *fell = hs_zr_fell_with_source(&was, zr_held, source, counted ? hands_seen : 0, counted ? pads : 0);

@@ -32,7 +32,7 @@ It owns no state and has no dependencies.
 - The game's Rust library (`longshot-rs`, `pub use wide_size;`) carries the C side to `host/nn_applet.c` (the Output
   resolution's checks and default), `host/hos_main.c` (`HOS_ASPECT`'s shape) and `host/rx_backend.c` (the picture
   when the start made none).
-- The widescreen system mod (`game/mods/widescreen`, `Picture::for_screen`), which `game_wide_picture`
+- The widescreen system mod (`games/oot/mods/widescreen`, `Picture::for_screen`), which `game_wide_picture`
   (`game/crates/longshot-game`, `game/game.h`) runs at the start.
 - The Insert menu's Output resolution (`game/crates/api`, `services/output.rs`: each size's picture, the Aspect ratio's
   moves, Custom output size's check).

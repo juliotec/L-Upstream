@@ -26,7 +26,6 @@ void hos_fatal(Ctx *c, const char *fmt, ...) {
 int64_t hos_now_ns(void) { return 0; }
 int hos_vcore_away(void) { return 1; }
 void hos_vcore_back(void) {}
-const char hos_main_build_id[] = "test";
 uint32_t hos_output_size(int height) { return height ? 720 : 1280; }
 static void test_given(uint64_t a, uint64_t n, int back) { (void)a, (void)n, (void)back; }   /* (the cut's hook) */
 #include "cut/memory_hos_mem.inc"

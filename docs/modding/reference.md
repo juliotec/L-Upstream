@@ -37,7 +37,6 @@ finite: NaN and the infinities are refused as arguments and never returned (and 
 - [longshot/time](#longshottime)
 - [longshot/input](#longshotinput)
 - [longshot/camera](#longshotcamera)
-- [longshot/rules](#longshotrules)
 - [longshot/actors](#longshotactors)
 - [longshot/world](#longshotworld)
 - [longshot/nav](#longshotnav)
@@ -59,10 +58,11 @@ finite: NaN and the infinities are refused as arguments and never returned (and 
 - [longshot/settings-host/store](#longshotsettings-hoststore)
 - [longshot/mods-host](#longshotmods-host)
 - [longshot/benchmark](#longshotbenchmark)
-- [longshot/progress-host](#longshotprogress-host)
 - [longshot/stats](#longshotstats)
-- [longshot/progress](#longshotprogress)
 - [longshot/map](#longshotmap)
+- [longshot/progress](#longshotprogress)
+- [longshot/progress-host](#longshotprogress-host)
+- [longshot/rules](#longshotrules)
 - [longshot/navi](#longshotnavi)
 - [Writes](#writes)
 - [Types](#types)
@@ -2767,284 +2767,6 @@ Puts the override's eye on an actor in Link's place: from then on it is the acto
 | `actor` | [Actor](#actor-handle): The actor its eye follows. |
 | Returns | `bool`: True when the eye follows it; false when the actor is not listed now (gone, or the actors are not watched). |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `StaleHandleError` |
-
-## longshot/rules
-
-```js
-import rules from "longshot/rules";
-```
-
-Data rules: values the game applies on its own threads, with no script running then. A rule is set ahead of time and stays until it is removed or the mod stops. How rules of several mods combine: docs/modding/rules.md. Since 0.1.
-
-Exports: `remove`, `damageTaken`, `damageDealt`, `rewards`, `skips`, `actorLife`, `prices`, `heals`, `falls`, `rupees`, `bottles`, `grappleBounces`, `grappleReach`, and `default`.
-
-### remove()
-
-```
-remove(rule: Rule) -> bool
-```
-
-Removes a rule this mod added: it no longer applies from the next frame. Removing it again, or a rule of a mod that stopped, does nothing.
-
-| | |
-|---|---|
-| Permission | `state.write` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `rules.remove` |
-| `rule` | [Rule](#rule-handle): The rule, as `add` returned it. |
-| Returns | `bool`: True when it was active and is removed now; false when it was removed before. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
-
-### damageTaken
-
-A namespace: `damageTaken` and its members. The hits Link takes: each rule here changes how much a hit lowers his life (`where` narrows which hits). Applied by the game where it writes his life, the same place the Debug tab's Damage taken works (that scale applies after the mods' rules). Since 0.1. Feature `rules.damageTaken`.
-
-A [DamageRules](#damagerules-interface): `damageTaken.add()`, each with its own feature (`rules.damageTaken.add`...).
-
-### damageDealt
-
-A namespace: `damageDealt` and its members. The hits every actor other than Link takes (an enemy, a boss, a character with health): each rule here changes how much a hit lowers that actor's life. `where.target` keeps a rule to one type of actor, `where.sourceKind` to the hits Link deals. Since 0.1. Feature `rules.damageDealt`.
-
-A [DamageRules](#damagerules-interface): `damageDealt.add()`, each with its own feature (`rules.damageDealt.add`...).
-
-### rewards
-
-A namespace: `rewards` and its members. What a placement gives: a chest's item, by the place's `location` (as `items.checked` names it). Several mods may set rewards at once (a campaign's chests, its minigames' prizes), each place one mod's, under the shared claim `items.rewards`; a mod that lists it in its manifest's `claims` (a randomizer) sets them alone. Applied by the game where the placement's actor makes its item (a chest's) or sets up its drop, as the actor is created: a reward added while the chest is already there applies once its map is loaded again, so a mod sets them at its start, before Link enters the map. An event's give (`where.gives`: an NPC's gift, a prize, a song, a sale) is changed where the event's action gives it, each time: the item reaches the pouch, while the event's own text and the item it shows stay the game's. Since 0.1. Feature `rules.rewards`.
-
-### rewards.add()
-
-```
-rewards.add(rule: RewardRule) -> Rule
-```
-
-Adds a reward: the placement at `where.location` gives `give.item` in place of its own, from the next frame (the rewards are handed to the game at the frame's serial point, after `update`) until it is removed or the mod stops. The first reward takes the claim `items.rewards` for the mod, beside the other mods that hold it (alone when the mod declares it), and the last one removed gives it back. A reward at a place another running mod's reward has (the same `location`, or the same `gives`, `map` and `giver`) is a ClaimError naming both mods; a later reward of the mod's own for the same place wins. The item is the chest's or the drop itself (its model, a chest's get animation and text, and what reaches the pouch with the item's own count); a mod has at most 4,096 rewards at once, the mods together 4,096, of them at most 1,024 events' gives. A placement's item must be an actor of the game (its actor table) or one a mod's content declared, by its game name, or a dungeon's item by Longshot's name (`Item_Dungeon_SmallKey_ForestTemple`): the chest then makes the game's own item of the kind (`Item_Dungeon_SmallKey`), and its give counts for the dungeon the name says, wherever the chest is. Any other is an ArgumentError, since a chest given an item the game cannot make stays shut, and so is a dungeon's item of a dungeon the game has no flags of. An event's give (`where.gives`) of a dungeon's item by Longshot's name, in place of any item, gives the game's own item of the kind and the named dungeon's: its `give.count` of small keys when given; with no `give.count`, one, or the event's own count when it replaces the game's own item of the kind. A map, compass or Boss Key is one whatever the count.
-
-| | |
-|---|---|
-| Permission | `state.write` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `rules.rewards.add` |
-| `rule` | [RewardRule](#rewardrule-record): The reward: which place, and what it gives. |
-| Returns | [Rule](#rule-handle): The reward, to remove later (`remove()` of `longshot/rules`, or `using`). |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `ClaimError`, `LimitError` |
-
-### skips
-
-A namespace: `skips` and its members. One-shot events (cutscenes) skipped, by the event's name. While the latest event a sequence asked for is one a mod skips, the game starts none of its timelines and its script is told it was skipped, as the player's own skip and Skip opening do: what happens next is the event's own branch for a skip (the flags it sets, where it leaves Link). An event with no such branch may leave the game waiting: skip only events a run has shown to skip cleanly. Since 0.1. Feature `rules.skips`.
-
-### skips.add()
-
-```
-skips.add(rule: SkipRule) -> Rule
-```
-
-Skips an event from the next frame (the skips are handed to the game at the frame's serial point, after `update`) until the rule is removed or the mod stops. Several mods' skips add up; a mod has at most 256 at once, the mods together 256. The log says when an event a mod skips is asked for.
-
-| | |
-|---|---|
-| Permission | `state.write` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `rules.skips.add` |
-| `rule` | [SkipRule](#skiprule-record): The skip: which event. |
-| Returns | [Rule](#rule-handle): The skip, to remove later (`remove()` of `longshot/rules`, or `using`). |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### actorLife
-
-A namespace: `actorLife` and its members. An actor's health when the game sets it up: each rule here changes the maximum life an actor gets when it is created (and when the game resets its health), and its life follows: an actor that starts at full health starts at the new maximum. Link is never changed here (his health is his save's: `player.set`). Applied by the game where it reads the actor's health from its data, so a rule added while an actor is already there applies to the next one made (re-enter the map); `actors.setLife` is for the ones there now. Since 0.1. Feature `rules.actorLife`.
-
-### actorLife.add()
-
-```
-actorLife.add(rule: ActorLifeRule) -> Rule
-```
-
-Adds a rule: from the next frame (rules are handed to the game at the frame's serial point, after `update`) until it is removed or the mod stops, every actor the game sets up that the rule's `where` matches gets its maximum life changed so. The rules that match combine as the damage rules do (docs/modding/rules.md): every `scale` multiplies the game's maximum in the mods' load order, rounded to a quarter heart, then every `add` is added, then it is held to at least the largest `min` and at most the smallest `max`, and never below 1. An actor the placement gives a life of its own below its maximum keeps it, held to the new maximum. Actor life, damage taken and damage dealt rules share one pool: a mod has at most 512 of them at once, the mods together 1,024.
-
-| | |
-|---|---|
-| Permission | `state.write` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `rules.actorLife.add` |
-| `rule` | [ActorLifeRule](#actorliferule-record): The rule: what it does to the maximum life, and which actors. |
-| Returns | [Rule](#rule-handle): The rule, to remove later (`remove()` of `longshot/rules`, or `using`). |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### prices
-
-A namespace: `prices` and its members. What a shop asks: the price of an item a shopkeeper offers, by the item, the map and the shopkeeper's placement. Several mods may set prices at once, each set of offers one mod's, under the shared claim `items.prices`; a mod that lists it in its manifest's `claims` sets them alone. Applied by the game where it reads each offer's price as it sets the shop's offers up, so a price added while a shop is open applies the next time it is opened. Preview: confirmed by a run in one shop so far (the price shown is the one paid). Since 0.1. Feature `rules.prices`.
-
-### prices.add()
-
-```
-prices.add(rule: PriceRule) -> Rule
-```
-
-Adds a price: every shop's offer the rule's `where` matches asks `price` rupees in place of its own, from the next frame (the prices are handed to the game at the frame's serial point, after `update`) until it is removed or the mod stops. The first price takes the claim `items.prices` for the mod, beside the other mods that hold it (alone when the mod declares it), and the last one removed gives it back. A price with the same `where` as another running mod's is a ClaimError naming both mods. When several match an offer, one naming the shopkeeper wins over one naming the item, which wins over one naming the map only; among equals the mod's later. A mod has at most 4,096 prices at once, the mods together 4,096.
-
-| | |
-|---|---|
-| Permission | `state.write` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `rules.prices.add` |
-| `rule` | [PriceRule](#pricerule-record): The price: which offers, and what they ask. |
-| Returns | [Rule](#rule-handle): The price, to remove later (`remove()` of `longshot/rules`, or `using`). |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `ClaimError`, `LimitError` |
-
-### heals
-
-A namespace: `heals` and its members. How much a pickup restores: a recovery heart's health and a magic jar's magic, as the game works it out when Link takes one. Preview: read from the game's code, not confirmed by a run yet. Since 0.1. Feature `rules.heals`.
-
-### heals.add()
-
-```
-heals.add(rule: ScaleRule) -> Rule
-```
-
-Adds a rule: from the next frame (rules are handed to the game at the frame's serial point, after `update`) until it is removed or the mod stops, every pickup's heal is multiplied by `scale` (every running rule's, in the mods' load order), rounded to the nearest whole unit. Heal, fall and rupee rules share one pool: a mod has at most 256 of them at once, and the mods together 256.
-
-| | |
-|---|---|
-| Permission | `state.write` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `rules.heals.add` |
-| `rule` | [ScaleRule](#scalerule-record): The rule: how much more, or less. |
-| Returns | [Rule](#rule-handle): The rule, to remove later (`remove()` of `longshot/rules`, or `using`). |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### falls
-
-A namespace: `falls` and its members. The damage Link takes from a fall, as the game works it out when he lands, before it is dealt (so the damage rules apply to it after). Preview: read from the game's code, not confirmed by a run yet. Since 0.1. Feature `rules.falls`.
-
-### falls.add()
-
-```
-falls.add(rule: ScaleRule) -> Rule
-```
-
-Adds a rule: from the next frame until it is removed or the mod stops, a fall's damage is multiplied by `scale` (every running rule's), rounded to the nearest quarter heart; 0 makes falls harmless. Heal, fall and rupee rules share one pool: a mod has at most 256 of them at once, and the mods together 256.
-
-| | |
-|---|---|
-| Permission | `state.write` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `rules.falls.add` |
-| `rule` | [ScaleRule](#scalerule-record): The rule: how much more, or less. |
-| Returns | [Rule](#rule-handle): The rule, to remove later (`remove()` of `longshot/rules`, or `using`). |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### rupees
-
-A namespace: `rupees` and its members. How many rupees Link gains: each time the game adds rupees to his wallet (a rupee picked up, a chest's, a prize), the amount, by why it came. Spending is never changed. Preview: read from the game's code, not confirmed by a run yet (whether the wallet's size still holds the sum). Since 0.1. Feature `rules.rupees`.
-
-### rupees.add()
-
-```
-rupees.add(rule: RupeeRule) -> Rule
-```
-
-Adds a rule: from the next frame until it is removed or the mod stops, every gain the rule's `where` matches is multiplied by `scale` (every running rule's that matches), rounded to the nearest rupee. Heal, fall and rupee rules share one pool: a mod has at most 256 of them at once, and the mods together 256.
-
-| | |
-|---|---|
-| Permission | `state.write` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `rules.rupees.add` |
-| `rule` | [RupeeRule](#rupeerule-record): The rule: how much more, or less, and which gains. |
-| Returns | [Rule](#rule-handle): The rule, to remove later (`remove()` of `longshot/rules`, or `using`). |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### bottles
-
-A namespace: `bottles` and its members. What an empty bottle is filled with: a cow's milk, and the other contents an event pours into an empty bottle (not an item given, which `rules.rewards` covers). Preview: read from the game's code, not confirmed by a run yet. Since 0.1. Feature `rules.bottles`.
-
-### bottles.add()
-
-```
-bottles.add(rule: BottleRule) -> Rule
-```
-
-Adds a rule: from the frame the game can read the contents' names (the rules are handed to the game at the frame's serial point, after `update`, once the pouch is there) until it is removed or the mod stops, an empty bottle the game would fill with `where.gives` is filled with `give.item` instead. Both are contents by their names; a name the game's pouch does not know is left out, and the log says so. A later rule for the same content wins, across mods too. A mod has at most 256 bottle rules at once, the mods together 256.
-
-| | |
-|---|---|
-| Permission | `state.write` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `rules.bottles.add` |
-| `rule` | [BottleRule](#bottlerule-record): The rule: which content, and what instead. |
-| Returns | [Rule](#rule-handle): The rule, to remove later (`remove()` of `longshot/rules`, or `using`). |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### grappleBounces
-
-A namespace: `grappleBounces` and its members. Let Link's Hookshot or Longshot latch on an impact that the game would reject at the surface check. Since 0.1. Feature `rules.grappleBounces`.
-
-### grappleBounces.add()
-
-```
-grappleBounces.add(rule: GrappleBouncesRule) -> Rule
-```
-
-From the next frame, let the selected tools pass the surface check on a bounce. The game still chooses the hit, enforces range and handles other interactions. Each tool stays enabled while any active rule selects it. A mod can hold two rules at once and all mods together can hold 256. Removing a rule or stopping the mod withdraws its selection at the next rules step. Losing state.write clears the mod's grapple rules before permission callbacks run. If permission returns, even in the same frame, call add again to register a new rule.
-
-| | |
-|---|---|
-| Permission | `state.write` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `rules.grappleBounces.add` |
-| `rule` | [GrappleBouncesRule](#grapplebouncesrule-record): Which tools to enable. |
-| Returns | [Rule](#rule-handle): Call remove() to withdraw this rule early. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### grappleReach
-
-A namespace: `grappleReach` and its members. Extend how far Link can aim and fire the Hookshot or Longshot. The surface rules stay independent. Since 0.1. Feature `rules.grappleReach`.
-
-### grappleReach.add()
-
-```
-grappleReach.add(rule: GrappleReachRule) -> Rule
-```
-
-From the next frame, apply the highest active percentage for each tool to its original range. A shot in flight keeps the destination it launched with. Each mod can hold two reach rules and all mods together can hold 256. Removing a rule or stopping a mod withdraws its contribution at the next rules step. Losing state.write clears that mod's reach rules before permission callbacks run. A new grant needs a new rule.
-
-| | |
-|---|---|
-| Permission | `state.write` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `rules.grappleReach.add` |
-| `rule` | [GrappleReachRule](#grapplereachrule-record): The range for one or both tools. |
-| Returns | [Rule](#rule-handle): Call remove() to withdraw this rule early. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### grappleReach.addExtreme()
-
-```
-grappleReach.addExtreme(rule: GrappleExtremeReachRule) -> Rule
-```
-
-From the next rules step, aim up to 200 m with the selected tools. This takes priority over percentages. Loaded collision and a finite flight time still limit travel. A launched shot keeps its flight budget. Extra pull time requires Extreme at launch and at contact. Uses the same owner, quota and withdrawal rules as add. Removing the last Extreme rule restores the remaining percentages.
-
-| | |
-|---|---|
-| Permission | `state.write` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `rules.grappleReach.addExtreme` |
-| `rule` | [GrappleExtremeReachRule](#grappleextremereachrule-record): Select at least one tool. |
-| Returns | [Rule](#rule-handle): Remove this extended reach request. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ## longshot/actors
 
@@ -5968,7 +5690,7 @@ Exports: `state`, `decls`, `rows`, `texts`, `set`, `press`, `putText`, `putPad`,
 state() -> value
 ```
 
-Whether the renderer answers (`channel`; false: no renderer, or one too old to declare its settings, and `why` says so in a sentence to show), the calls it takes now (`ops`), the declarations' generation (it moves on when they change: built, or the menu's language changed), whether the Insert menu is open, and the vendor's upscaler that runs now (`upscaler`, null for none: the game's own network, Off, or a renderer too old to say), for what names it.
+Whether the renderer answers (`channel`; false: no renderer, or one too old to declare its settings, and `why` says so in a sentence to show), the calls it takes now (`ops`), the declarations' generation (it moves on when they change: built, or the menu's language changed), whether the Insert menu is open, and the vendor's upscaler that runs now (`upscaler`, null for none: the game's own network, Off, or a renderer too old to say), for what names it. `absent`: the menu's tabs, pages and settings that are another game's (its package's `[own]`), by their keys, the same for the whole run.
 
 | | |
 |---|---|
@@ -5976,7 +5698,7 @@ Whether the renderer answers (`channel`; false: no renderer, or one too old to d
 | Context | `mod` |
 | Since | 0.1 |
 | Feature | `settingsHost.state` |
-| Returns | [`value`](#values): `{ channel, why, ops, generation, menuOpen, upscaler }`. |
+| Returns | [`value`](#values): `{ channel, why, ops, generation, menuOpen, upscaler, absent }`. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### decls()
@@ -6689,159 +6411,6 @@ Where the playback `play` started is: whether it plays, has started (Link's firs
 | Returns | [`value`](#values): `{ playing, started, held, over, clean, diverged, frame, end, corrections, why }`: `over`, a playback ended (or was given up) since the last `play`; `clean`, it reached its route's end and never diverged; `why`, `""` for a clean one. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
-## longshot/progress-host
-
-```js
-import progressHost from "longshot/progress-host";
-```
-
-The story's progress and the collectibles of the save being played, for Longshot's own Progress and Collectibles pages (the system mod `system/debug-progress`): what the pages list (`catalog`: the chapters with the quest log's words, the story's parts and the side quests, every chest, Gold Skulltula and piece of heart by area, every text in the player's language), made once from the player's own game files and kept in the game folder's `cache/debug-progress/`; each listed flag's value now and each group's state (`values`); and the changes (`set` one flag, `group` a whole part done or not done). The engine says when any of it moved (`changed`), so the pages never poll. Needs `progress.host`, which only Longshot's own system mods may hold. A change is made only while a save is played (`state().play`); the game takes a switch or a chapter's step at its next update. Since 0.1.
-
-Exports: `state`, `catalog`, `values`, `uses`, `set`, `group`, `watch`, `changed`, and `default`.
-
-### state()
-
-```
-state() -> value
-```
-
-Whether the catalog is ready (`ready`), still being made (`reading`: the first time, about a second after the first ask, from the game files; later from the cache, once those files are read to be the same), or why there is none (`why`, a sentence to show); whether a save is played, so a change can be made (`play`); whether the Debug tools are on, which every change needs (`tools`). Asks for nothing itself, and reads no file: the catalog is first made at `catalog()`, or once the Insert menu is open with the Debug tools on.
-
-| | |
-|---|---|
-| Permission | `progress.host` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `progressHost.state` |
-| Returns | [`value`](#values): `{ ready, reading, why, play, tools }`. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
-
-### catalog()
-
-```
-catalog() -> value
-```
-
-What the pages list (`ProgressHostCatalog`), frozen; null until it is ready (`state()`). The first ask starts making it, on a thread of its own: from the cache when it was made before from these very files (a mod's file of the same size is another) for this language, else from the game files. A file that cannot be read or understood makes none, and `state().why` names it.
-
-| | |
-|---|---|
-| Permission | `progress.host` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `progressHost.catalog` |
-| Returns | [`value`](#values): The catalog, or null. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
-
-### values()
-
-```
-values() -> value
-```
-
-Each listed flag's value now and each group's state, read from the save being played (a change made counts as made until the game has taken it). Null until the catalog is ready. Read it when a page opens, after a change, and when `changed` fires.
-
-| | |
-|---|---|
-| Permission | `progress.host` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `progressHost.values` |
-| Returns | [`value`](#values): `{ flags, groups, waiting, refused, missed }` (`ProgressHostValues`), or null. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
-
-### uses()
-
-```
-uses(flags: value) -> value
-```
-
-What sets each of `flags` at its home and where else the game uses it, in their order: what a page's rows say of them, asked for the rows shown (the catalog leaves it out, to be read in one call).
-
-| | |
-|---|---|
-| Permission | `progress.host` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `progressHost.uses` |
-| `flags` | [`value`](#values): The flags, by their indices in the catalog's `flags` (4096 at most). |
-| Returns | [`value`](#values): `ProgressHostUse` for each. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
-
-### set()
-
-```
-set(flag: int, value: int, gifts: bool) -> bool
-```
-
-One listed flag set: a switch or a placement's flag to 0 or 1, a counter to a count, a chapter to one of its steps by its index; a switch that stands for something (a chest's content, a prize, a Gold Skulltula's token, a piece of heart) gives it as it is set and takes it back as it is cleared, with what comes with it (the Bow's quiver and arrows, the Goron's Bracelet that Bombs need unless the story gave it), unless `gifts` is false. Asked now and made at Link's next update, the flag and what it gives together, on the save and the inventory as they are then, or none of it (`values().refused` says why); until then `values()` gives the value asked. True once asked (or already so); false when no save is played, the Debug tools are off, or too many edits wait. A flag the game's data has no entry of is refused when made, and so is every edit still waiting as a map or a save loads, or as an input recording runs. One asked while another waits is planned as if that one were made, and is refused with it.
-
-| | |
-|---|---|
-| Permission | `progress.host` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `progressHost.set` |
-| `flag` | `int`: The flag, by its index in the catalog's `flags`. |
-| `value` | `int`: Its value: 0 or 1, a count, or a step's index. |
-| `gifts` | `bool`: Give or take back what it stands for too. False: the flag alone. |
-| Returns | `bool`: True once asked. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
-
-### group()
-
-```
-group(group: int, done: bool, gifts: bool) -> int
-```
-
-A part of the story or a side quest made done or not done: its chapters moved on to the step it ends at (never back from a later one) or back to the step before it (never on from an earlier one), its switches, its chests that matter and its rewards' chests set or cleared, each giving or taking back what it stands for as `set` does, its rewards given or taken (a counted one, a bottle, only as the part becomes done or a done part is undone), the chapters that wait for one of its chapters moved as the game's own end of it moves them. With `gifts` false only its flags are changed: nothing is given or taken. A switch a new game starts with on is switched on again not done, and left as it is done. One edit, made at Link's next update as `set`'s is, or refused with none of it made; a gift the game refuses all the same leaves its switch as it was, and `values().missed` counts it. The count of changes asked; 0 when it is as asked already, or the edit could not be asked (the Debug tools off, too many waiting); -1 when no save is played.
-
-| | |
-|---|---|
-| Permission | `progress.host` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `progressHost.group` |
-| `group` | `int`: The group, by its index in the catalog's `groups`. |
-| `done` | `bool`: Done (else not done). |
-| `gifts` | `bool`: Give or take back what its flags stand for, and its rewards, too. False: its flags alone. |
-| Returns | `int`: The changes asked, 0, or -1. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
-
-### watch()
-
-```
-watch(shown: bool) -> void
-```
-
-A page of the mod's is shown (true) or no longer (false): while one is, and the Insert menu is open with the Debug tools on, the game makes the catalog (the first time) and looks for changes to tell (`changed`). Counted for each mod: each true needs its false, and a mod that stops shows none.
-
-| | |
-|---|---|
-| Permission | `progress.host` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `progressHost.watch` |
-| `shown` | `bool`: Shown (else no longer). |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
-
-### changed
-
-```
-changed.on(listener: (e: ProgressHostChanged) => void, options?: SubscribeOptions) -> Subscription
-```
-
-An [event](#event). The catalog became ready (or could not be made), a save was loaded or left, the Debug tools were turned on or off, an edit was made or refused, or a listed flag's value moved: read `state()`, then `values()` (and `catalog()` the first time) again. Looked at every 15 frames (four times a second at 60 fps) while a page watches (`watch(true)`) and the Insert menu is open: with the Debug tools on (which is also when the catalog is first made), or once as they are turned off, to tell it; nothing otherwise. Delivered at the acquire phase, only to mods holding `progress.host`.
-
-| | |
-|---|---|
-| Phase | [`acquire`](#phases), the main thread, #44 in its order |
-| Permission | `progress.host` |
-| Feature | `progressHost.changed` |
-| Payload | [ProgressHostChanged](#progresshostchanged-record) |
-| Since | 0.1 |
-| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
-
 ## longshot/stats
 
 ```js
@@ -6957,122 +6526,6 @@ Every running mod's script time, as `modTime` reads the caller's, in the Mods ta
 | Feature | `stats.mods` |
 | Returns | list<[ModTime](#modtime-record)>: One a running mod, frozen; empty for none measured (as `modTime`'s null). |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
-
-## longshot/progress
-
-```js
-import progress from "longshot/progress";
-```
-
-The Progress catalogue: what there is to do in the game (the story's steps, chests, Pieces of Heart, Gold Skulltulas, quests, trades...), each line with a named id, and its state in the save being played: done, available (it can be got now) or locked. The game reads the save's values for the catalogue itself, a few times a second at most and only while a mod asks, and works the states out once for every mod; the launcher reads the same catalogue for a save slot. See the [progress guide](progress.md). Since 0.1.
-
-Exports: `catalogue`, `details`, `lists`, `text`, `states`, `changed`, and `default`.
-
-### catalogue()
-
-```
-catalogue() -> Promise<value>
-```
-
-Every line of the catalogue, in its order (the order of `states()`), the same for the whole run: `{ id, kind, area, place, chapter, reward, placements, needs }`. `id` is the line's named id, `<kind>.<area>.<name>` (`chest.forest_temple.boss_key_chest`), stable: keep it to name the line (in saved data, an achievement). Its texts are strings by key, read with `text`: its name under its id, and `<id>.reward`, `<id>.needs`, `<id>.detail` and `<id>.where` (a chest's name by its place, when its name says what it holds or that it is trapped) when it has them. `kind`: `story`, `quest`, `minigame`, `trade`, `chest`, `heart`, `fairy`, `bean`, `poe` or `skulltula`. `area`: the game's map key it happens in (`ForestTemple`, as `GameState.map` begins); `place`: where the catalogue lists it (an area key, `Story` or `SideQuests`). `chapter`: the story's chapter it belongs to, from 0 (`text("chapter.<n>")`). `reward`: what it gives, `item`, `heart`, `skulltula`, `fairy`, `rupees`, `dungeon`, `upgrade` or `other`. `placements`: the placement ids (16 hex digits, `content.read.placements`' `id`) where a map has the thing, possibly none. `needs`: what it takes, as the catalogue writes it: a list of paths (one is enough), each a list of requirements (all needed), each a list of tests (one is enough), each a test's text (`bool IsGet.Weapon_Bow 0`); empty when it takes nothing. The lists that order and name these fields are `lists()`; each line's test and effects, `details()`. The catalogue Longshot ships names its placements by map, actor and rank, never by id (the ids are the game's data): the game reads those maps' placements from the player's own game files at the first ask of the run (a call, or a listener of `changed`), on a thread of its own, and resolves them; this promise settles once that is done (a fraction of a second), at once after. The maps are the game's own, whatever a mod changes in them (`content.read.placements` reads them as the mods leave them). A placement this game lacks leaves its line never done and `placements` empty, told in the log.
-
-| | |
-|---|---|
-| Permission | `none` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `progress.catalogue` |
-| Returns | a Promise of [`value`](#values): The lines, a list of records. |
-| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
-| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
-
-### details()
-
-```
-details() -> Promise<value>
-```
-
-Each line's test and effects, in `catalogue()`'s order, the same for the whole run: `{ id, test, effects }`, apart from `catalogue()` because their text is large (about 400 KB). `test`: how a save tells the line is done, as the catalogue writes it (`bool F D`, `enum F D END`, `min F D N`, `oneof F D V...`, `gs ID`, `key ID`, `not TEST`, `TEST/TEST`, `count N TEST,TEST...`: the crate progress' README). `effects`: what the game writes when the line is done, as the catalogue writes it, operations separated by `;` (`set IsGet.Obj_Heart_Piece 1`); empty when not known. For a tool that checks or edits a save line by line. Placements are written as their ids in the player's game (decimal: `key 1234`, `IsTreasureBoxOpen.1234`), resolved as for `catalogue()`, whose promise this settles with.
-
-| | |
-|---|---|
-| Permission | `none` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `progress.details` |
-| Returns | a Promise of [`value`](#values): A record per line. |
-| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
-| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
-
-### lists()
-
-```
-lists() -> value
-```
-
-The catalogue's lists, each in the order a list or a filter shows them, the same for the whole run: `{ chapters, places, areas, kinds, rewards, stats, needsWords }`. Each entry is `{ key, textKey }`: `key` what a line of `catalogue()` says, `textKey` the key of its name for `text`. `chapters`: the story's chapters, `key` a line's `chapter` (a number, from 0). `places`: every key a line's `place` or `area` can be (the areas, `Story`, `SideQuests`...). `areas`: the game's areas in the order the story reaches them (an area not listed comes after them). `kinds`: the kinds of lines in the order an area shows them, each with `rewardInName`, true when its lines say what they give by their kind or name (a Piece of Heart, a token). `rewards`: the kinds of reward in a filter's order, the last (`other`) taking what no other fits. `stats`: the flags of the totals the game keeps (hearts, magic, Pieces of Heart, tokens, rupees), `{ key }` alone: the flag's name, read with `flags.get`. `needsWords`: the words the lines' needs texts use, each text (`needs.<key>`) lower case with `|` between them: `adult_only` and `child_only` the items only one age uses, `adult_has` what an adult has had since the way to the Master Sword, `adult` and `child` the words a needs text ends with after ` · ` for an age, `or` the word between two ways. Counts the catalogue does not keep (enemies defeated, `DefeatedEnemyNum.<enemy>`) are flags too, read by their names with `flags.get`.
-
-| | |
-|---|---|
-| Permission | `none` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `progress.lists` |
-| Returns | [`value`](#values): The lists, a record. |
-| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
-
-### text()
-
-```
-text(key: string, options?: ProgressTextOptions) -> string?
-```
-
-A text of the catalogue by its key: a line's name by its id, `<id>.reward`, `<id>.needs`, `<id>.detail`, `<id>.where` (a chest's name by its place, when its name says what it holds or that it is trapped), `chapter.<n>`, `place.<area>`, `kind.<kind>`, `reward.<reward>` or `needs.<word>` (each `lists()` entry's `textKey`). In the menu's language, or the one asked for, and in English where that language has no text for it (the catalogue's texts are in English, French, Spanish, German, Italian, Japanese, Korean, Dutch, Polish, Brazilian Portuguese, Russian, Simplified Chinese and Traditional Chinese for now). Null for a key the catalogue does not have. An area's name as the game itself writes it is `content.read.mapName`'s.
-
-| | |
-|---|---|
-| Permission | `none` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `progress.text` |
-| `key` | `string`: The text's key. |
-| `options` | [ProgressTextOptions](#progresstextoptions-record): The language; left out, the menu's. |
-| Returns | `string`?: The text, or null. |
-| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
-
-### states()
-
-```
-states() -> value
-```
-
-Each line's state in the save being played, in the catalogue's order (`catalogue()`'s): `done`, `available` (not done, and every need of one of its paths met: it can be got now) or `locked`. Null with no save loaded (the title screen), while the catalogue's placements are being resolved (the run's first ask starts it, as for `catalogue()`), or while the game's list of placements cannot be read yet and nothing was read before. The states of the game's values read last, at most 3 s old: the first call after a save is loaded, or after 3 s without a read, reads the game's values for the whole catalogue at once, in that frame; any other call answers from the last read and starts a new one, spread over the next few frames (one a second at most, whatever the calls), whose changes `changed` tells. While an area loads, the last read's states.
-
-| | |
-|---|---|
-| Permission | `state.read` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `progress.states` |
-| Returns | [`value`](#values): The states, a list of strings; or null. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
-
-### changed
-
-```
-changed.on(listener: (e: ProgressChange) => void, options?: SubscribeOptions) -> Subscription
-```
-
-An [event](#event). Lines' states changed. While a mod listens, the game reads the save's values for the catalogue once a second, spread over a few frames (some 64 flags a frame, then the placements), and works the states out again only when a value read differs: nothing between, and nothing while no mod listens or calls `states()`. The first read after a save is loaded tells every line (its `previous` null): the save's states as a whole. A change shows up to a second and a few frames after the game made it.
-
-| | |
-|---|---|
-| Phase | [`acquire`](#phases), the main thread, #35 in its order |
-| Permission | `state.read` |
-| Feature | `progress.changed` |
-| Payload | [ProgressChange](#progresschange-record) |
-| Since | 0.1 |
-| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
 
 ## longshot/map
 
@@ -7374,6 +6827,553 @@ Where the cursor is, in HUD pixels: null while it is off or the pause map is not
 | Returns | [ScreenPoint](#screenpoint-record)?: Its point, or null. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
+## longshot/progress
+
+```js
+import progress from "longshot/progress";
+```
+
+The Progress catalogue: what there is to do in the game (the story's steps, chests, Pieces of Heart, Gold Skulltulas, quests, trades...), each line with a named id, and its state in the save being played: done, available (it can be got now) or locked. The game reads the save's values for the catalogue itself, a few times a second at most and only while a mod asks, and works the states out once for every mod; the launcher reads the same catalogue for a save slot. See the [progress guide](progress.md). Since 0.1.
+
+Exports: `catalogue`, `details`, `lists`, `text`, `states`, `changed`, and `default`.
+
+### catalogue()
+
+```
+catalogue() -> Promise<value>
+```
+
+Every line of the catalogue, in its order (the order of `states()`), the same for the whole run: `{ id, kind, area, place, chapter, reward, placements, needs }`. `id` is the line's named id, `<kind>.<area>.<name>` (`chest.forest_temple.boss_key_chest`), stable: keep it to name the line (in saved data, an achievement). Its texts are strings by key, read with `text`: its name under its id, and `<id>.reward`, `<id>.needs`, `<id>.detail` and `<id>.where` (a chest's name by its place, when its name says what it holds or that it is trapped) when it has them. `kind`: `story`, `quest`, `minigame`, `trade`, `chest`, `heart`, `fairy`, `bean`, `poe` or `skulltula`. `area`: the game's map key it happens in (`ForestTemple`, as `GameState.map` begins); `place`: where the catalogue lists it (an area key, `Story` or `SideQuests`). `chapter`: the story's chapter it belongs to, from 0 (`text("chapter.<n>")`). `reward`: what it gives, `item`, `heart`, `skulltula`, `fairy`, `rupees`, `dungeon`, `upgrade` or `other`. `placements`: the placement ids (16 hex digits, `content.read.placements`' `id`) where a map has the thing, possibly none. `needs`: what it takes, as the catalogue writes it: a list of paths (one is enough), each a list of requirements (all needed), each a list of tests (one is enough), each a test's text (`bool IsGet.Weapon_Bow 0`); empty when it takes nothing. The lists that order and name these fields are `lists()`; each line's test and effects, `details()`. The catalogue Longshot ships names its placements by map, actor and rank, never by id (the ids are the game's data): the game reads those maps' placements from the player's own game files at the first ask of the run (a call, or a listener of `changed`), on a thread of its own, and resolves them; this promise settles once that is done (a fraction of a second), at once after. The maps are the game's own, whatever a mod changes in them (`content.read.placements` reads them as the mods leave them). A placement this game lacks leaves its line never done and `placements` empty, told in the log.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progress.catalogue` |
+| Returns | a Promise of [`value`](#values): The lines, a list of records. |
+| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
+| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
+
+### details()
+
+```
+details() -> Promise<value>
+```
+
+Each line's test and effects, in `catalogue()`'s order, the same for the whole run: `{ id, test, effects }`, apart from `catalogue()` because their text is large (about 400 KB). `test`: how a save tells the line is done, as the catalogue writes it (`bool F D`, `enum F D END`, `min F D N`, `oneof F D V...`, `gs ID`, `key ID`, `not TEST`, `TEST/TEST`, `count N TEST,TEST...`: the crate progress' README). `effects`: what the game writes when the line is done, as the catalogue writes it, operations separated by `;` (`set IsGet.Obj_Heart_Piece 1`); empty when not known. For a tool that checks or edits a save line by line. Placements are written as their ids in the player's game (decimal: `key 1234`, `IsTreasureBoxOpen.1234`), resolved as for `catalogue()`, whose promise this settles with.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progress.details` |
+| Returns | a Promise of [`value`](#values): A record per line. |
+| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
+| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
+
+### lists()
+
+```
+lists() -> value
+```
+
+The catalogue's lists, each in the order a list or a filter shows them, the same for the whole run: `{ chapters, places, areas, kinds, rewards, stats, needsWords }`. Each entry is `{ key, textKey }`: `key` what a line of `catalogue()` says, `textKey` the key of its name for `text`. `chapters`: the story's chapters, `key` a line's `chapter` (a number, from 0). `places`: every key a line's `place` or `area` can be (the areas, `Story`, `SideQuests`...). `areas`: the game's areas in the order the story reaches them (an area not listed comes after them). `kinds`: the kinds of lines in the order an area shows them, each with `rewardInName`, true when its lines say what they give by their kind or name (a Piece of Heart, a token). `rewards`: the kinds of reward in a filter's order, the last (`other`) taking what no other fits. `stats`: the flags of the totals the game keeps (hearts, magic, Pieces of Heart, tokens, rupees), `{ key }` alone: the flag's name, read with `flags.get`. `needsWords`: the words the lines' needs texts use, each text (`needs.<key>`) lower case with `|` between them: `adult_only` and `child_only` the items only one age uses, `adult_has` what an adult has had since the way to the Master Sword, `adult` and `child` the words a needs text ends with after ` · ` for an age, `or` the word between two ways. Counts the catalogue does not keep (enemies defeated, `DefeatedEnemyNum.<enemy>`) are flags too, read by their names with `flags.get`.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progress.lists` |
+| Returns | [`value`](#values): The lists, a record. |
+| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
+
+### text()
+
+```
+text(key: string, options?: ProgressTextOptions) -> string?
+```
+
+A text of the catalogue by its key: a line's name by its id, `<id>.reward`, `<id>.needs`, `<id>.detail`, `<id>.where` (a chest's name by its place, when its name says what it holds or that it is trapped), `chapter.<n>`, `place.<area>`, `kind.<kind>`, `reward.<reward>` or `needs.<word>` (each `lists()` entry's `textKey`). In the menu's language, or the one asked for, and in English where that language has no text for it (the catalogue's texts are in English, French, Spanish, German, Italian, Japanese, Korean, Dutch, Polish, Brazilian Portuguese, Russian, Simplified Chinese and Traditional Chinese for now). Null for a key the catalogue does not have. An area's name as the game itself writes it is `content.read.mapName`'s.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progress.text` |
+| `key` | `string`: The text's key. |
+| `options` | [ProgressTextOptions](#progresstextoptions-record): The language; left out, the menu's. |
+| Returns | `string`?: The text, or null. |
+| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
+
+### states()
+
+```
+states() -> value
+```
+
+Each line's state in the save being played, in the catalogue's order (`catalogue()`'s): `done`, `available` (not done, and every need of one of its paths met: it can be got now) or `locked`. Null with no save loaded (the title screen), while the catalogue's placements are being resolved (the run's first ask starts it, as for `catalogue()`), or while the game's list of placements cannot be read yet and nothing was read before. The states of the game's values read last, at most 3 s old: the first call after a save is loaded, or after 3 s without a read, reads the game's values for the whole catalogue at once, in that frame; any other call answers from the last read and starts a new one, spread over the next few frames (one a second at most, whatever the calls), whose changes `changed` tells. While an area loads, the last read's states.
+
+| | |
+|---|---|
+| Permission | `state.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progress.states` |
+| Returns | [`value`](#values): The states, a list of strings; or null. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### changed
+
+```
+changed.on(listener: (e: ProgressChange) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). Lines' states changed. While a mod listens, the game reads the save's values for the catalogue once a second, spread over a few frames (some 64 flags a frame, then the placements), and works the states out again only when a value read differs: nothing between, and nothing while no mod listens or calls `states()`. The first read after a save is loaded tells every line (its `previous` null): the save's states as a whole. A change shows up to a second and a few frames after the game made it.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #35 in its order |
+| Permission | `state.read` |
+| Feature | `progress.changed` |
+| Payload | [ProgressChange](#progresschange-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
+
+## longshot/progress-host
+
+```js
+import progressHost from "longshot/progress-host";
+```
+
+The story's progress and the collectibles of the save being played, for Longshot's own Progress and Collectibles pages (the system mod `system/debug-progress`): what the pages list (`catalog`: the chapters with the quest log's words, the story's parts and the side quests, every chest, Gold Skulltula and piece of heart by area, every text in the player's language), made once from the player's own game files and kept in the game folder's `cache/debug-progress/`; each listed flag's value now and each group's state (`values`); and the changes (`set` one flag, `group` a whole part done or not done). The engine says when any of it moved (`changed`), so the pages never poll. Needs `progress.host`, which only Longshot's own system mods may hold. A change is made only while a save is played (`state().play`); the game takes a switch or a chapter's step at its next update. Since 0.1.
+
+Exports: `state`, `catalog`, `values`, `uses`, `set`, `group`, `watch`, `changed`, and `default`.
+
+### state()
+
+```
+state() -> value
+```
+
+Whether the catalog is ready (`ready`), still being made (`reading`: the first time, about a second after the first ask, from the game files; later from the cache, once those files are read to be the same), or why there is none (`why`, a sentence to show); whether a save is played, so a change can be made (`play`); whether the Debug tools are on, which every change needs (`tools`). Asks for nothing itself, and reads no file: the catalog is first made at `catalog()`, or once the Insert menu is open with the Debug tools on.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.state` |
+| Returns | [`value`](#values): `{ ready, reading, why, play, tools }`. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### catalog()
+
+```
+catalog() -> value
+```
+
+What the pages list (`ProgressHostCatalog`), frozen; null until it is ready (`state()`). The first ask starts making it, on a thread of its own: from the cache when it was made before from these very files (a mod's file of the same size is another) for this language, else from the game files. A file that cannot be read or understood makes none, and `state().why` names it.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.catalog` |
+| Returns | [`value`](#values): The catalog, or null. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### values()
+
+```
+values() -> value
+```
+
+Each listed flag's value now and each group's state, read from the save being played (a change made counts as made until the game has taken it). Null until the catalog is ready. Read it when a page opens, after a change, and when `changed` fires.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.values` |
+| Returns | [`value`](#values): `{ flags, groups, waiting, refused, missed }` (`ProgressHostValues`), or null. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### uses()
+
+```
+uses(flags: value) -> value
+```
+
+What sets each of `flags` at its home and where else the game uses it, in their order: what a page's rows say of them, asked for the rows shown (the catalog leaves it out, to be read in one call).
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.uses` |
+| `flags` | [`value`](#values): The flags, by their indices in the catalog's `flags` (4096 at most). |
+| Returns | [`value`](#values): `ProgressHostUse` for each. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### set()
+
+```
+set(flag: int, value: int, gifts: bool) -> bool
+```
+
+One listed flag set: a switch or a placement's flag to 0 or 1, a counter to a count, a chapter to one of its steps by its index; a switch that stands for something (a chest's content, a prize, a Gold Skulltula's token, a piece of heart) gives it as it is set and takes it back as it is cleared, with what comes with it (the Bow's quiver and arrows, the Goron's Bracelet that Bombs need unless the story gave it), unless `gifts` is false. Asked now and made at Link's next update, the flag and what it gives together, on the save and the inventory as they are then, or none of it (`values().refused` says why); until then `values()` gives the value asked. True once asked (or already so); false when no save is played, the Debug tools are off, or too many edits wait. A flag the game's data has no entry of is refused when made, and so is every edit still waiting as a map or a save loads, or as an input recording runs. One asked while another waits is planned as if that one were made, and is refused with it.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.set` |
+| `flag` | `int`: The flag, by its index in the catalog's `flags`. |
+| `value` | `int`: Its value: 0 or 1, a count, or a step's index. |
+| `gifts` | `bool`: Give or take back what it stands for too. False: the flag alone. |
+| Returns | `bool`: True once asked. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### group()
+
+```
+group(group: int, done: bool, gifts: bool) -> int
+```
+
+A part of the story or a side quest made done or not done: its chapters moved on to the step it ends at (never back from a later one) or back to the step before it (never on from an earlier one), its switches, its chests that matter and its rewards' chests set or cleared, each giving or taking back what it stands for as `set` does, its rewards given or taken (a counted one, a bottle, only as the part becomes done or a done part is undone), the chapters that wait for one of its chapters moved as the game's own end of it moves them. With `gifts` false only its flags are changed: nothing is given or taken. A switch a new game starts with on is switched on again not done, and left as it is done. One edit, made at Link's next update as `set`'s is, or refused with none of it made; a gift the game refuses all the same leaves its switch as it was, and `values().missed` counts it. The count of changes asked; 0 when it is as asked already, or the edit could not be asked (the Debug tools off, too many waiting); -1 when no save is played.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.group` |
+| `group` | `int`: The group, by its index in the catalog's `groups`. |
+| `done` | `bool`: Done (else not done). |
+| `gifts` | `bool`: Give or take back what its flags stand for, and its rewards, too. False: its flags alone. |
+| Returns | `int`: The changes asked, 0, or -1. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### watch()
+
+```
+watch(shown: bool) -> void
+```
+
+A page of the mod's is shown (true) or no longer (false): while one is, and the Insert menu is open with the Debug tools on, the game makes the catalog (the first time) and looks for changes to tell (`changed`). Counted for each mod: each true needs its false, and a mod that stops shows none.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.watch` |
+| `shown` | `bool`: Shown (else no longer). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### changed
+
+```
+changed.on(listener: (e: ProgressHostChanged) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). The catalog became ready (or could not be made), a save was loaded or left, the Debug tools were turned on or off, an edit was made or refused, or a listed flag's value moved: read `state()`, then `values()` (and `catalog()` the first time) again. Looked at every 15 frames (four times a second at 60 fps) while a page watches (`watch(true)`) and the Insert menu is open: with the Debug tools on (which is also when the catalog is first made), or once as they are turned off, to tell it; nothing otherwise. Delivered at the acquire phase, only to mods holding `progress.host`.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #44 in its order |
+| Permission | `progress.host` |
+| Feature | `progressHost.changed` |
+| Payload | [ProgressHostChanged](#progresshostchanged-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
+
+## longshot/rules
+
+```js
+import rules from "longshot/rules";
+```
+
+Data rules: values the game applies on its own threads, with no script running then. A rule is set ahead of time and stays until it is removed or the mod stops. How rules of several mods combine: docs/modding/rules.md. Since 0.1.
+
+Exports: `remove`, `damageTaken`, `damageDealt`, `rewards`, `skips`, `actorLife`, `prices`, `heals`, `falls`, `rupees`, `bottles`, `grappleBounces`, `grappleReach`, and `default`.
+
+### remove()
+
+```
+remove(rule: Rule) -> bool
+```
+
+Removes a rule this mod added: it no longer applies from the next frame. Removing it again, or a rule of a mod that stopped, does nothing.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.remove` |
+| `rule` | [Rule](#rule-handle): The rule, as `add` returned it. |
+| Returns | `bool`: True when it was active and is removed now; false when it was removed before. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### damageTaken
+
+A namespace: `damageTaken` and its members. The hits Link takes: each rule here changes how much a hit lowers his life (`where` narrows which hits). Applied by the game where it writes his life, the same place the Debug tab's Damage taken works (that scale applies after the mods' rules). Since 0.1. Feature `rules.damageTaken`.
+
+A [DamageRules](#damagerules-interface): `damageTaken.add()`, each with its own feature (`rules.damageTaken.add`...).
+
+### damageDealt
+
+A namespace: `damageDealt` and its members. The hits every actor other than Link takes (an enemy, a boss, a character with health): each rule here changes how much a hit lowers that actor's life. `where.target` keeps a rule to one type of actor, `where.sourceKind` to the hits Link deals. Since 0.1. Feature `rules.damageDealt`.
+
+A [DamageRules](#damagerules-interface): `damageDealt.add()`, each with its own feature (`rules.damageDealt.add`...).
+
+### rewards
+
+A namespace: `rewards` and its members. What a placement gives: a chest's item, by the place's `location` (as `items.checked` names it). Several mods may set rewards at once (a campaign's chests, its minigames' prizes), each place one mod's, under the shared claim `items.rewards`; a mod that lists it in its manifest's `claims` (a randomizer) sets them alone. Applied by the game where the placement's actor makes its item (a chest's) or sets up its drop, as the actor is created: a reward added while the chest is already there applies once its map is loaded again, so a mod sets them at its start, before Link enters the map. An event's give (`where.gives`: an NPC's gift, a prize, a song, a sale) is changed where the event's action gives it, each time: the item reaches the pouch, while the event's own text and the item it shows stay the game's. Since 0.1. Feature `rules.rewards`.
+
+### rewards.add()
+
+```
+rewards.add(rule: RewardRule) -> Rule
+```
+
+Adds a reward: the placement at `where.location` gives `give.item` in place of its own, from the next frame (the rewards are handed to the game at the frame's serial point, after `update`) until it is removed or the mod stops. The first reward takes the claim `items.rewards` for the mod, beside the other mods that hold it (alone when the mod declares it), and the last one removed gives it back. A reward at a place another running mod's reward has (the same `location`, or the same `gives`, `map` and `giver`) is a ClaimError naming both mods; a later reward of the mod's own for the same place wins. The item is the chest's or the drop itself (its model, a chest's get animation and text, and what reaches the pouch with the item's own count); a mod has at most 4,096 rewards at once, the mods together 4,096, of them at most 1,024 events' gives. A placement's item must be an actor of the game (its actor table) or one a mod's content declared, by its game name, or a dungeon's item by Longshot's name (`Item_Dungeon_SmallKey_ForestTemple`): the chest then makes the game's own item of the kind (`Item_Dungeon_SmallKey`), and its give counts for the dungeon the name says, wherever the chest is. Any other is an ArgumentError, since a chest given an item the game cannot make stays shut, and so is a dungeon's item of a dungeon the game has no flags of. An event's give (`where.gives`) of a dungeon's item by Longshot's name, in place of any item, gives the game's own item of the kind and the named dungeon's: its `give.count` of small keys when given; with no `give.count`, one, or the event's own count when it replaces the game's own item of the kind. A map, compass or Boss Key is one whatever the count.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.rewards.add` |
+| `rule` | [RewardRule](#rewardrule-record): The reward: which place, and what it gives. |
+| Returns | [Rule](#rule-handle): The reward, to remove later (`remove()` of `longshot/rules`, or `using`). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `ClaimError`, `LimitError` |
+
+### skips
+
+A namespace: `skips` and its members. One-shot events (cutscenes) skipped, by the event's name. While the latest event a sequence asked for is one a mod skips, the game starts none of its timelines and its script is told it was skipped, as the player's own skip and Skip opening do: what happens next is the event's own branch for a skip (the flags it sets, where it leaves Link). An event with no such branch may leave the game waiting: skip only events a run has shown to skip cleanly. Since 0.1. Feature `rules.skips`.
+
+### skips.add()
+
+```
+skips.add(rule: SkipRule) -> Rule
+```
+
+Skips an event from the next frame (the skips are handed to the game at the frame's serial point, after `update`) until the rule is removed or the mod stops. Several mods' skips add up; a mod has at most 256 at once, the mods together 256. The log says when an event a mod skips is asked for.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.skips.add` |
+| `rule` | [SkipRule](#skiprule-record): The skip: which event. |
+| Returns | [Rule](#rule-handle): The skip, to remove later (`remove()` of `longshot/rules`, or `using`). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### actorLife
+
+A namespace: `actorLife` and its members. An actor's health when the game sets it up: each rule here changes the maximum life an actor gets when it is created (and when the game resets its health), and its life follows: an actor that starts at full health starts at the new maximum. Link is never changed here (his health is his save's: `player.set`). Applied by the game where it reads the actor's health from its data, so a rule added while an actor is already there applies to the next one made (re-enter the map); `actors.setLife` is for the ones there now. Since 0.1. Feature `rules.actorLife`.
+
+### actorLife.add()
+
+```
+actorLife.add(rule: ActorLifeRule) -> Rule
+```
+
+Adds a rule: from the next frame (rules are handed to the game at the frame's serial point, after `update`) until it is removed or the mod stops, every actor the game sets up that the rule's `where` matches gets its maximum life changed so. The rules that match combine as the damage rules do (docs/modding/rules.md): every `scale` multiplies the game's maximum in the mods' load order, rounded to a quarter heart, then every `add` is added, then it is held to at least the largest `min` and at most the smallest `max`, and never below 1. An actor the placement gives a life of its own below its maximum keeps it, held to the new maximum. Actor life, damage taken and damage dealt rules share one pool: a mod has at most 512 of them at once, the mods together 1,024.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.actorLife.add` |
+| `rule` | [ActorLifeRule](#actorliferule-record): The rule: what it does to the maximum life, and which actors. |
+| Returns | [Rule](#rule-handle): The rule, to remove later (`remove()` of `longshot/rules`, or `using`). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### prices
+
+A namespace: `prices` and its members. What a shop asks: the price of an item a shopkeeper offers, by the item, the map and the shopkeeper's placement. Several mods may set prices at once, each set of offers one mod's, under the shared claim `items.prices`; a mod that lists it in its manifest's `claims` sets them alone. Applied by the game where it reads each offer's price as it sets the shop's offers up, so a price added while a shop is open applies the next time it is opened. Preview: confirmed by a run in one shop so far (the price shown is the one paid). Since 0.1. Feature `rules.prices`.
+
+### prices.add()
+
+```
+prices.add(rule: PriceRule) -> Rule
+```
+
+Adds a price: every shop's offer the rule's `where` matches asks `price` rupees in place of its own, from the next frame (the prices are handed to the game at the frame's serial point, after `update`) until it is removed or the mod stops. The first price takes the claim `items.prices` for the mod, beside the other mods that hold it (alone when the mod declares it), and the last one removed gives it back. A price with the same `where` as another running mod's is a ClaimError naming both mods. When several match an offer, one naming the shopkeeper wins over one naming the item, which wins over one naming the map only; among equals the mod's later. A mod has at most 4,096 prices at once, the mods together 4,096.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.prices.add` |
+| `rule` | [PriceRule](#pricerule-record): The price: which offers, and what they ask. |
+| Returns | [Rule](#rule-handle): The price, to remove later (`remove()` of `longshot/rules`, or `using`). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `ClaimError`, `LimitError` |
+
+### heals
+
+A namespace: `heals` and its members. How much a pickup restores: a recovery heart's health and a magic jar's magic, as the game works it out when Link takes one. Preview: read from the game's code, not confirmed by a run yet. Since 0.1. Feature `rules.heals`.
+
+### heals.add()
+
+```
+heals.add(rule: ScaleRule) -> Rule
+```
+
+Adds a rule: from the next frame (rules are handed to the game at the frame's serial point, after `update`) until it is removed or the mod stops, every pickup's heal is multiplied by `scale` (every running rule's, in the mods' load order), rounded to the nearest whole unit. Heal, fall and rupee rules share one pool: a mod has at most 256 of them at once, and the mods together 256.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.heals.add` |
+| `rule` | [ScaleRule](#scalerule-record): The rule: how much more, or less. |
+| Returns | [Rule](#rule-handle): The rule, to remove later (`remove()` of `longshot/rules`, or `using`). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### falls
+
+A namespace: `falls` and its members. The damage Link takes from a fall, as the game works it out when he lands, before it is dealt (so the damage rules apply to it after). Preview: read from the game's code, not confirmed by a run yet. Since 0.1. Feature `rules.falls`.
+
+### falls.add()
+
+```
+falls.add(rule: ScaleRule) -> Rule
+```
+
+Adds a rule: from the next frame until it is removed or the mod stops, a fall's damage is multiplied by `scale` (every running rule's), rounded to the nearest quarter heart; 0 makes falls harmless. Heal, fall and rupee rules share one pool: a mod has at most 256 of them at once, and the mods together 256.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.falls.add` |
+| `rule` | [ScaleRule](#scalerule-record): The rule: how much more, or less. |
+| Returns | [Rule](#rule-handle): The rule, to remove later (`remove()` of `longshot/rules`, or `using`). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### rupees
+
+A namespace: `rupees` and its members. How many rupees Link gains: each time the game adds rupees to his wallet (a rupee picked up, a chest's, a prize), the amount, by why it came. Spending is never changed. Preview: read from the game's code, not confirmed by a run yet (whether the wallet's size still holds the sum). Since 0.1. Feature `rules.rupees`.
+
+### rupees.add()
+
+```
+rupees.add(rule: RupeeRule) -> Rule
+```
+
+Adds a rule: from the next frame until it is removed or the mod stops, every gain the rule's `where` matches is multiplied by `scale` (every running rule's that matches), rounded to the nearest rupee. Heal, fall and rupee rules share one pool: a mod has at most 256 of them at once, and the mods together 256.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.rupees.add` |
+| `rule` | [RupeeRule](#rupeerule-record): The rule: how much more, or less, and which gains. |
+| Returns | [Rule](#rule-handle): The rule, to remove later (`remove()` of `longshot/rules`, or `using`). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### bottles
+
+A namespace: `bottles` and its members. What an empty bottle is filled with: a cow's milk, and the other contents an event pours into an empty bottle (not an item given, which `rules.rewards` covers). Preview: read from the game's code, not confirmed by a run yet. Since 0.1. Feature `rules.bottles`.
+
+### bottles.add()
+
+```
+bottles.add(rule: BottleRule) -> Rule
+```
+
+Adds a rule: from the frame the game can read the contents' names (the rules are handed to the game at the frame's serial point, after `update`, once the pouch is there) until it is removed or the mod stops, an empty bottle the game would fill with `where.gives` is filled with `give.item` instead. Both are contents by their names; a name the game's pouch does not know is left out, and the log says so. A later rule for the same content wins, across mods too. A mod has at most 256 bottle rules at once, the mods together 256.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.bottles.add` |
+| `rule` | [BottleRule](#bottlerule-record): The rule: which content, and what instead. |
+| Returns | [Rule](#rule-handle): The rule, to remove later (`remove()` of `longshot/rules`, or `using`). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### grappleBounces
+
+A namespace: `grappleBounces` and its members. Let Link's Hookshot or Longshot latch on an impact that the game would reject at the surface check. Since 0.1. Feature `rules.grappleBounces`.
+
+### grappleBounces.add()
+
+```
+grappleBounces.add(rule: GrappleBouncesRule) -> Rule
+```
+
+From the next frame, let the selected tools pass the surface check on a bounce. The game still chooses the hit, enforces range and handles other interactions. Each tool stays enabled while any active rule selects it. A mod can hold two rules at once and all mods together can hold 256. Removing a rule or stopping the mod withdraws its selection at the next rules step. Losing state.write clears the mod's grapple rules before permission callbacks run. If permission returns, even in the same frame, call add again to register a new rule.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.grappleBounces.add` |
+| `rule` | [GrappleBouncesRule](#grapplebouncesrule-record): Which tools to enable. |
+| Returns | [Rule](#rule-handle): Call remove() to withdraw this rule early. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### grappleReach
+
+A namespace: `grappleReach` and its members. Extend how far Link can aim and fire the Hookshot or Longshot. The surface rules stay independent. Since 0.1. Feature `rules.grappleReach`.
+
+### grappleReach.add()
+
+```
+grappleReach.add(rule: GrappleReachRule) -> Rule
+```
+
+From the next frame, apply the highest active percentage for each tool to its original range. A shot in flight keeps the destination it launched with. Each mod can hold two reach rules and all mods together can hold 256. Removing a rule or stopping a mod withdraws its contribution at the next rules step. Losing state.write clears that mod's reach rules before permission callbacks run. A new grant needs a new rule.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.grappleReach.add` |
+| `rule` | [GrappleReachRule](#grapplereachrule-record): The range for one or both tools. |
+| Returns | [Rule](#rule-handle): Call remove() to withdraw this rule early. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### grappleReach.addExtreme()
+
+```
+grappleReach.addExtreme(rule: GrappleExtremeReachRule) -> Rule
+```
+
+From the next rules step, aim up to 200 m with the selected tools. This takes priority over percentages. Loaded collision and a finite flight time still limit travel. A launched shot keeps its flight budget. Extra pull time requires Extreme at launch and at contact. Uses the same owner, quota and withdrawal rules as add. Removing the last Extreme rule restores the remaining percentages.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.grappleReach.addExtreme` |
+| `rule` | [GrappleExtremeReachRule](#grappleextremereachrule-record): Select at least one tool. |
+| Returns | [Rule](#rule-handle): Remove this extended reach request. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
 ## longshot/navi
 
 ```js
@@ -7449,7 +7449,7 @@ means for a save.
 | `Sequence_IsChildhood` | 0.1 | Link's age. The game sets it when the Master Sword moves him through time, together with a map change that loads the other age's Link and map; written alone it leaves the wrong Link in the map and a save that loads him there. The Debug tab's Age row writes it only with that map change (game_core::travel), and `game.state().age` reads it. |
 | `Sequence_IsLoadingBanc` | 0.1 | Whether a map is loading. The game's loader owns it; the teleport and `game.state().mode` read it to stay out of a load. Setting it would stop both, clearing it would let them act in the middle of one. |
 | `MapIconDeactivateByAreaActor` | 0.1 | A saved switch that hides the minimap while Link is in certain areas. Set outside those areas it hides the minimap in the save for good (Hookshot issues 2217 and 2588); the Debug tab's teleport clears it through the game's setter when it leaves such an area (game_core::travel). |
-| `OptionData.VoiceLanguage` | 0.1 | The Voice Language option. Longshot follows it to load the matching voices (the voice-language system mod, game/mods/voice-language); a change from a mod would swap the voices under the player's choice. |
+| `OptionData.VoiceLanguage` | 0.1 | The Voice Language option. Longshot follows it to load the matching voices (the voice-language system mod, games/oot/mods/voice-language); a change from a mod would swap the voices under the player's choice. |
 | `OptionData.CameraRotateSpeed` | 0.1 | The camera's speed option: the player's own choice, in the game's options. |
 | `OptionData.ControllerRumble` | 0.1 | The controller's rumble option: the player's own choice, in the game's options. |
 | `OptionData.DisplayMode` | 0.1 | The screen's display option: the player's own choice, in the game's options. |
@@ -7622,15 +7622,6 @@ A handle: an object a script holds, with no data of its own (it cannot be stored
 | `setAnimRate(slot, rate)` | `actors.setAnimRate()` |
 | `clearAnimRate(options)` | `actors.clearAnimRate()` |
 | `setAnimVar(name, value)` | `actors.setAnimVar()` |
-
-### Rule (handle)
-
-A handle: an object a call gives the mod, live until `remove()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A data rule a mod set (`rules.damageTaken.add(...)`): it applies until it is removed, with `remove()`, at the end of a `using` block, or when the mod stops. Since 0.1.
-
-| Method | Same as |
-|---|---|
-| `remove()` | `rules.remove()` |
-| `[Symbol.dispose]()` | `rules.remove()`: `using` ends it |
 
 ### MapHold (handle)
 
@@ -8464,39 +8455,6 @@ Places it at a point of the world from the next frame on: a voice of `play` beco
 | Returns | `bool`: True when it plays; false once it has ended. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError` |
 
-### ParticleRule (handle)
-
-A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A rule of the mod's over the game's particle effects (`gfx.particles.replace`, `hide`): a mod's resource. Released (its `release()`, a `using` block's end, the mod's stop), the effects it took play as the game has them from their next play. Since 0.1.
-
-#### ParticleRule.unplayed()
-
-```
-unplayed() -> number
-```
-
-How many plays, since the rule was made, could not take its replacement: the game had no effect of that name loaded where it played (an area's or an enemy's own effects are loaded only there), so the game's own effect played. The mod's log says so once a map too. Rules with the same replacement count the same plays. A hide's is always 0.
-
-| | |
-|---|---|
-| Permission | `none` |
-| Since | 0.1 |
-| Returns | `number`: The plays missed. |
-| Throws | `ArgumentError`, `ContextError`, `StaleHandleError` |
-
-#### ParticleRule.release()
-
-```
-release() -> void
-```
-
-Ends the rule. A second release does nothing.
-
-| | |
-|---|---|
-| Permission | `none` |
-| Since | 0.1 |
-| Throws | `ArgumentError`, `ContextError` |
-
 ### LockOnBlock (handle)
 
 A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. Link kept from locking on (`player.blockLockOn`): a mod's resource. Released (its `release()`, a `using` block's end, the mod's stop), lock-on is the game's again from the next frame, once no other block stands. Since 0.1.
@@ -8897,6 +8855,48 @@ Takes the marker off its layer. A second dispose does nothing.
 | Since | 0.1 |
 | Throws | `ArgumentError`, `ContextError` |
 
+### Rule (handle)
+
+A handle: an object a call gives the mod, live until `remove()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A data rule a mod set (`rules.damageTaken.add(...)`): it applies until it is removed, with `remove()`, at the end of a `using` block, or when the mod stops. Since 0.1.
+
+| Method | Same as |
+|---|---|
+| `remove()` | `rules.remove()` |
+| `[Symbol.dispose]()` | `rules.remove()`: `using` ends it |
+
+### ParticleRule (handle)
+
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A rule of the mod's over the game's particle effects (`gfx.particles.replace`, `hide`): a mod's resource. Released (its `release()`, a `using` block's end, the mod's stop), the effects it took play as the game has them from their next play. Since 0.1.
+
+#### ParticleRule.unplayed()
+
+```
+unplayed() -> number
+```
+
+How many plays, since the rule was made, could not take its replacement: the game had no effect of that name loaded where it played (an area's or an enemy's own effects are loaded only there), so the game's own effect played. The mod's log says so once a map too. Rules with the same replacement count the same plays. A hide's is always 0.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Returns | `number`: The plays missed. |
+| Throws | `ArgumentError`, `ContextError`, `StaleHandleError` |
+
+#### ParticleRule.release()
+
+```
+release() -> void
+```
+
+Ends the rule. A second release does nothing.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Throws | `ArgumentError`, `ContextError` |
+
 ### Store (interface)
 
 An interface: functions written once and bound by `storage.global`, `storage.profile`, `storage.save`, each binding an object with the same members (in Lua, a table: `storage.global.get(...)`, no `self`). A key-value store of the mod's own data: string keys, [structured values](#values). Every change is kept at once (a later `get` sees it) and goes to the disk as its scope says. The data carries a version number of the mod's own for its shape (`dataVersion`), to migrate from. Since 0.1.
@@ -9178,19 +9178,9 @@ An enum: one of these strings. How Link moves as the player steers him (`player.
 | `run` | From 0.8 of his run to 1.09 of it. |
 | `sprint` | From 1.09 of his run: the game's sprint, 1.18 his run. |
 
-### ProgressState (enum)
-
-An enum: one of these strings. A line of the Progress catalogue in the save being played (`longshot/progress`). Since 0.1.
-
-| Value | Meaning |
-|---|---|
-| `done` | Done. |
-| `available` | Not done, and every need of one of its paths met: it can be got now. |
-| `locked` | Not done, and none of its paths has every need met yet. |
-
 ### Song (enum)
 
-An enum: one of these strings. An ocarina song, in the game's own order (game/crates/game-core/src/ocarina.rs). Since 0.1.
+An enum: one of these strings. An ocarina song, in the game's own order (games/oot/crates/game-core/src/ocarina.rs). Since 0.1.
 
 | Value | Meaning |
 |---|---|
@@ -9697,6 +9687,16 @@ An enum: one of these strings. A press on a mod's title list entry (`TitleEntryP
 | `up` | Up: only with the capture on. |
 | `down` | Down: only with the capture on. |
 
+### ProgressState (enum)
+
+An enum: one of these strings. A line of the Progress catalogue in the save being played (`longshot/progress`). Since 0.1.
+
+| Value | Meaning |
+|---|---|
+| `done` | Done. |
+| `available` | Not done, and every need of one of its paths met: it can be got now. |
+| `locked` | Not done, and none of its paths has every need met yet. |
+
 ### SaveStart (record)
 
 A record. What this start of the game opens on (`storage.saves.start`): the newest save, and the slot the launcher chose for this start alone, if any (its save picker). Frozen. Since 0.1.
@@ -9925,33 +9925,6 @@ An options record: every field may be left out. Which flags `flagsChanged` tells
 | `flags` | list<`string`> | The flags' names, each as `flags.get` takes it (a game name, or one of your mod's content flags by its id, `":Seen"`): 1 to 1,024 of them; a name given twice is told once. |  |
 | `prefix` | `string` | Every flag of Longshot's name list ([flag-names.md](flag-names.md)) whose name begins with this, as a list of those names would be (`"IsGet."`): 1 to 63 bytes, matching 1 to 1,024 names. A name that holds a number of the game's files (a chest's `IsTreasureBoxOpen.<id>`) is not in the list: name those in `flags`. |  |
 
-### ProgressLineChange (record)
-
-A record. A line of the Progress catalogue whose state changed. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `id` | `string` | The line's id (`catalogue()`'s). |  |
-| `state` | [ProgressState](#progressstate-enum) | Its state now. |  |
-| `previous` | [ProgressState](#progressstate-enum)? | Its state before; null at the first read after a save was loaded. |  |
-
-### ProgressChange (record)
-
-A record. What `progress.changed` carries: the lines whose state changed since the read before. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `frame` | `int` | The game frame the read ended in (`Frame.frame`). |  |
-| `lines` | list<[ProgressLineChange](#progresslinechange-record)> | Each line whose state changed, in the catalogue's order. |  |
-
-### ProgressTextOptions (record)
-
-An options record: every field may be left out. The options of `progress.text`. Never null: leave a field out instead. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `language` | `string` | A language of the menu (`en`, `fr`, `pt-BR`, `zh-Hant`); left out, the menu's. |  |
-
 ### SongbookPreview (record)
 
 A record. A confirmed Songbook preview, independent of the ocarina's recognition and note timing. Since 0.1.
@@ -10094,15 +10067,6 @@ A record. What `modsHost.stateChanged` carries. Since 0.1.
 |---|---|---|---|
 | `channel` | `bool` | The tab can be changed now (`state().channel`). |  |
 
-### ProgressHostChanged (record)
-
-A record. What `progressHost.changed` carries. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `ready` | `bool` | The catalog is ready (`state().ready`). |  |
-| `play` | `bool` | A save is played (`state().play`). |  |
-
 ### PermissionChanged (record)
 
 A record. What `permissions.changed` carries: a permission of the mod's the player granted or took back. Since 0.1.
@@ -10175,101 +10139,6 @@ A record. What `items.granted` carries: an item reached Link's inventory. Since 
 | `key` | `string`? | The key that mod gave the grant, when it gave one. |  |
 | `currentSave` | `bool` | The item belongs to the currently loaded playthrough. |  |
 | `pendingPlaythroughId` | `string`? | When the item was observed after a load that has not been applied to storage yet, the identity to match in storage.save.loaded. Otherwise null. It may never be announced (two loads in one frame, or a load in the frame of a return to the title): an identity no storage.save.loaded matched is an older playthrough's. |  |
-
-### DamageRange (record)
-
-An options record: every field may be left out. A range of hits, in quarter hearts, both ends included; an end left out is open. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `min` | [QuarterHearts](#quarterhearts-unit) | The smallest hit it holds, 0 or more. |  |
-| `max` | [QuarterHearts](#quarterhearts-unit) | The largest hit it holds, 0 or more. |  |
-
-### DamageSource (record)
-
-An options record: every field may be left out. Who dealt a hit, by type: what hit (`type`), and who threw or shot it (`owner`). For a blow, both are the actor that struck; for a rock, an arrow or a bomb, `type` is the projectile and `owner` the actor the game links it to as its creator. Types are the game's own names, as `ActorInfo.type` gives them (`Player` for Link). Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `type` | `string` | The actor that hit: the projectile, or the attacker itself for a blow. |  |
-| `owner` | `string` | Who threw or shot it, where the game links the projectile to its creator; the attacker itself for a blow. |  |
-
-### DamageWhere (record)
-
-An options record: every field may be left out. Which hits a rule applies to: every field given must hold (a field left out holds for every hit). The hit is the game's own, before any rule changed it. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `target` | `string` | The hit actor's type, by the game's own name (an actor's `type`, such as `Enemy_Octorok`). Link is `Player`. Its type, not its `file`: the rule is applied where the game writes a life, which has the life component, not the actor. |  |
-| `sourceKind` | [DamageSourceKind](#damagesourcekind-enum) | Who dealt it: `player` for Link's blow or what he threw or shot (its owner is Link, so his own bomb's blast on him too), `other` for another actor's (its shot sent back by his shield stays its own) or a hit with no source (a fall). |  |
-| `source` | [DamageSource](#damagesource-record) | Who dealt it, by type: `{ type }` what hit (a projectile, or the attacker), `{ owner }` who threw or shot it. A hit whose source cannot be read (a fall, a trap without an actor) never matches a rule with `source`. |  |
-| `damage` | [DamageRange](#damagerange-record) | How big the hit is. |  |
-| `damageType` | [DamageType](#damagetype-enum) | What it was dealt with: the hit's blow or shot has this kind of damage among its kinds (`ActorDamage.damageType` is the first of them). A hit with no blow or shot (a fall, fire on the ground, an enemy's hold such as a ReDead's bite, a mod's scripted hit) never matches a rule with it. |  |
-
-### DamageRule (record)
-
-An options record: every field may be left out. A damage rule: data the game applies to each hit it matches, on the game's own threads, with no script running then. The rules that match a hit combine in a fixed way (docs/modding/rules.md): every `scale` multiplies the hit, in the mods' load order, and the result is rounded to a quarter heart; then every `add` is added; then the hit is held to at least the largest `min` and at most the smallest `max`, and never below 0. A rule never heals: a hit becomes at most a hit of 0. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `scale` | `number` | Multiplies the hit: 0 to 1000 (0.5 halves it, 2 doubles it). |  |
-| `add` | [QuarterHearts](#quarterhearts-unit) | Added to the hit after every scale, -1000 to 1000 (negative takes off). |  |
-| `min` | [QuarterHearts](#quarterhearts-unit) | The hit is at least this, 0 to 1000. |  |
-| `max` | [QuarterHearts](#quarterhearts-unit) | The hit is at most this, 0 to 1000. |  |
-| `where` | [DamageWhere](#damagewhere-record) | Which hits it applies to; left out, every hit of its side. |  |
-| `last` | `bool` | A last rule: applied to the hit every other rule made (the game's when none applied), after them, the last rules combining the same way among themselves (scales multiplied and rounded to a quarter heart, halves up, then adds, then min and max). On Link's side it applies at both of the game's writes of his life. Left out, false. |  |
-
-### ActorLifeWhere (record)
-
-An options record: every field may be left out. Which actors an actor-life rule applies to: every field given must hold (a field left out holds for every actor but Link). Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `target` | `string` | The actor's type, by the game's own name (an actor's `type`, such as `Enemy_Octorok`); its type, not its `file`, as for the damage rules. |  |
-| `map` | `string` | Only in this map, as `state().map` names it (`KokiriForest`): the map the host has at the frame the actor is set up; while a map loads, the map being loaded (the change's target, the same map for a reload), and when only the map left is known, no map: such rules wait for the load's end (Preview: not confirmed by a run yet). |  |
-| `placement` | `string` | Only the actor of this placement, by its id: 16 hex digits, as `read.placements` and `items.checked` give it (a `0x` before them is taken too). An actor whose placement the save does not keep by id never matches (Preview: not confirmed by a run yet). |  |
-
-### ActorLifeRule (record)
-
-An options record: every field may be left out. An actor-life rule: data the game applies to an actor's maximum life when it sets the actor up, on its own threads, with no script running then. Rules that match combine as the damage rules do: every `scale`, rounded to a quarter heart, then every `add`, then the largest `min` and the smallest `max`; never below 1. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `scale` | `number` | Multiplies the maximum: 0 to 1000 (2 doubles it). |  |
-| `add` | [QuarterHearts](#quarterhearts-unit) | Added after every scale, -1000 to 1000. |  |
-| `min` | [QuarterHearts](#quarterhearts-unit) | The maximum is at least this, 1 to 1000. |  |
-| `max` | [QuarterHearts](#quarterhearts-unit) | The maximum is at most this, 1 to 1000. |  |
-| `where` | [ActorLifeWhere](#actorlifewhere-record) | Which actors it applies to; left out, every actor with health but Link. |  |
-
-### RewardWhere (record)
-
-An options record: every field may be left out. Which give a reward is for: a placement's drop by its `location`, or an event's give by the item it `gives` (an NPC's gift, a minigame's prize, a song taught, a shop's or a scrub's sale), narrowed by its `map` and its `giver`. One of `location` and `gives` must be given, not both. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `location` | `string` | The place, as `items.checked` names it: `map/id` (`KokiriForest/00a1b2c3d4e5f607`), or the id alone (16 hex digits). The id names the place; the map is not compared. |  |
-| `gives` | `string` | An event's give: the item the game would give, by its actor's name (`Item_Melody_SariaSong`, `Item_Bottle_Empty`). |  |
-| `map` | `string` | With `gives`: only in this map (`state().map`'s name: `LostWoods`); left out, any. |  |
-| `giver` | `string` | With `gives`: only from this giver, by its placement's id (16 hex digits): an NPC whose own tree gives, as a shopkeeper, else the actor that started the event giving it (a game chest's item-get event; a chest's reward is its `location`'s, which changes the item it shows too). An event whose starter has no placement matches no giver: name it by `map`. |  |
-
-### RewardGive (record)
-
-An options record: every field may be left out. What a placement gives in place of its own drop, or an event in place of its give (`item` must be given). Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `item` | `string` | The item, by its actor's name (`Item_Bomb`, `Obj_Heart_Piece`): what the place drops. |  |
-| `count` | `int` | With `where.gives` only: how many the event gives, 1 to 999 (left out, the event's own count). A placement always gives one of its item (a bundle's count is the item's own): give a bundle item for more, and a `count` on a placement's reward is an ArgumentError. Preview: not confirmed by a run yet. |  |
-| `text` | `string` | With `where.gives` only: `"keep"` keeps the game's item-get message and caption (the event's own item's). Left out, they are the given item's own, as its `_GetMessage` and `_GetCaption` texts say; each text the given item has not is the game's (where the game shows a second caption the item has not, its item-get message, else the game's). Any other value, or a `text` on a placement's reward, is an ArgumentError. |  |
-
-### RewardRule (record)
-
-An options record: every field may be left out. A reward: data the game applies where it sets up a placement's drop, on its own threads, with no script running then (docs/modding/rules.md#rewards). Both fields must be given: one left out is an ArgumentError. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `where` | [RewardWhere](#rewardwhere-record) | The place. |  |
-| `give` | [RewardGive](#rewardgive-record) | What it gives. |  |
 
 ### ActorFilter (record)
 
@@ -11141,110 +11010,6 @@ An options record: every field may be left out. The options of `read.text`, `rea
 | `language` | `string` | An archive's code (`USen`, `EUfr`, `JPja`...) or a language (`en`, `fr`, `en-GB`, `zh-Hant`); left out, the game's own language (the Insert menu's Game language). |  |
 | `tags` | `bool` | `read.text` only: the text with its control tags, written as `content.text` takes them (`{tag:<group>.<type>:<hex>}`, a named tag by its name once the build knows it; `{{` and `}}` for braces), so a mod can give the game's text back with its words changed. Left out or false, plain text, the tags left out. Names (`actorName`, `mapName`) are always plain. |  |
 
-### PriceWhere (record)
-
-An options record: every field may be left out. Which shop offers a price is for: every field given must hold (a field left out holds for every offer); at least one must be given. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `item` | `string` | The item offered, by its actor's name (`Shop_Weapon_Shield_Deku`). |  |
-| `map` | `string` | Only in this map, as `state().map` names it (`KokiriForest_Child`). |  |
-| `giver` | `string` | Only from this shopkeeper, by its placement's id (16 hex digits, as `read.placements` gives it). |  |
-
-### PriceRule (record)
-
-An options record: every field may be left out. A price: data the game applies where it reads a shop's offer's price, on its own threads, with no script running then (docs/modding/rules.md#prices). Both fields must be given. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `where` | [PriceWhere](#pricewhere-record) | Which offers. |  |
-| `price` | `int` | What each asks, in rupees: 0 to 999. |  |
-
-### BottleWhere (record)
-
-An options record: every field may be left out. Which fill a bottle rule is for (`gives` must be given). Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `gives` | `string` | The content the game would fill the bottle with, by its name (`Item_Bottle_Milk`). |  |
-
-### BottleGive (record)
-
-An options record: every field may be left out. What the bottle is filled with instead (`item` must be given). Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `item` | `string` | The content, by its name (`Item_Bottle_RedPotion`). |  |
-
-### BottleRule (record)
-
-An options record: every field may be left out. A bottle rule: data the game applies where an event fills an empty bottle (docs/modding/rules.md#bottles). Both fields must be given. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `where` | [BottleWhere](#bottlewhere-record) | The fill. |  |
-| `give` | [BottleGive](#bottlegive-record) | What instead. |  |
-
-### GrappleReachRule (record)
-
-An options record: every field may be left out. Give at least one tool a whole percentage of its native range, 100 through 300. An omitted tool keeps its other rules. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `hookshot` | `int` | Hookshot range, as a percentage of its own native range. |  |
-| `longshot` | `int` | Longshot range, as a percentage of its own native range. |  |
-
-### GrappleExtremeReachRule (record)
-
-An options record: every field may be left out. Select at least one tool for Extreme reach. Omitted tools keep their other rules. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `hookshot` | `bool` | Extend Hookshot aim and flight. |  |
-| `longshot` | `bool` | Extend Longshot aim and flight. |  |
-
-### GrappleBouncesRule (record)
-
-An options record: every field may be left out. Select at least one of Link's tools. An omitted or false field leaves that tool to the game and other mods. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `hookshot` | `bool` | Let the Hookshot latch when an impact would bounce. |  |
-| `longshot` | `bool` | Let the Longshot latch when an impact would bounce. |  |
-
-### ScaleRule (record)
-
-An options record: every field may be left out. A scale rule: data the game applies to an amount it works out, on its own threads (docs/modding/rules.md#scales). `scale` must be given. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `scale` | `number` | Multiplies the amount: 0 to 100 (2 doubles it, 0 makes it nothing). |  |
-
-### RupeeWhere (record)
-
-An options record: every field may be left out. Which rupee gains a rule applies to: every field given must hold (a field left out holds for every gain). Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `reason` | [ItemReason](#itemreason-enum) | Only gains of this reason (`pickedUp`, `event`...), as `items.granted` names them. |  |
-
-### RupeeRule (record)
-
-An options record: every field may be left out. A rupee rule: data the game applies to each rupee gain it matches (docs/modding/rules.md#scales). `scale` must be given. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `scale` | `number` | Multiplies the gain: 0 to 10 (2 doubles it, 0 makes it nothing). |  |
-| `where` | [RupeeWhere](#rupeewhere-record) | Which gains; left out, every one. |  |
-
-### SkipRule (record)
-
-An options record: every field may be left out. An event skipped: data the game applies where it starts an event's timelines, as Skip opening does (docs/modding/rules.md#skips). `event` must be given. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `event` | `string` | The one-shot event, by the game's own name (as a sequence asks for it: `Opening_Introduction`); 1 to 79 bytes of letters, digits and `_`. |  |
-
 ### FrameParts (record)
 
 A record. Where a frame's time went on the thread that presents, in ms (they add up to the frame time): the game's code, the renderer's, and the waits. Means over the last half second, or one column's frame. Since 0.1.
@@ -11573,14 +11338,6 @@ An options record: every field may be left out. How the map cursor moves. Since 
 |---|---|---|---|
 | `snap` | `bool` | It jumps to the nearest marker or icon in the direction the stick points, rather than gliding over the page; left out, true. |  |
 
-### NaviSayOptions (record)
-
-An options record: every field may be left out. When Navi says a line. Since 0.1.
-
-| Field | Type | Meaning | Feature |
-|---|---|---|---|
-| `ifIdle` | `bool` | Only when she is saying nothing else (nothing is queued, and the call returns false otherwise); left out, false: her line now cuts what she was saying. |  |
-
 ### TitleEntry (record)
 
 A record. A mod's title list entry (`game.titleMenu.entry()`). Since 0.1.
@@ -11607,6 +11364,249 @@ A record. What `game.titleMenu.entryFocusChanged` carries. Since 0.1.
 | Field | Type | Meaning | Feature |
 |---|---|---|---|
 | `focused` | `bool` | It has the focus now. |  |
+
+### ProgressLineChange (record)
+
+A record. A line of the Progress catalogue whose state changed. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `id` | `string` | The line's id (`catalogue()`'s). |  |
+| `state` | [ProgressState](#progressstate-enum) | Its state now. |  |
+| `previous` | [ProgressState](#progressstate-enum)? | Its state before; null at the first read after a save was loaded. |  |
+
+### ProgressChange (record)
+
+A record. What `progress.changed` carries: the lines whose state changed since the read before. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `frame` | `int` | The game frame the read ended in (`Frame.frame`). |  |
+| `lines` | list<[ProgressLineChange](#progresslinechange-record)> | Each line whose state changed, in the catalogue's order. |  |
+
+### ProgressTextOptions (record)
+
+An options record: every field may be left out. The options of `progress.text`. Never null: leave a field out instead. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `language` | `string` | A language of the menu (`en`, `fr`, `pt-BR`, `zh-Hant`); left out, the menu's. |  |
+
+### ProgressHostChanged (record)
+
+A record. What `progressHost.changed` carries. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `ready` | `bool` | The catalog is ready (`state().ready`). |  |
+| `play` | `bool` | A save is played (`state().play`). |  |
+
+### DamageRange (record)
+
+An options record: every field may be left out. A range of hits, in quarter hearts, both ends included; an end left out is open. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `min` | [QuarterHearts](#quarterhearts-unit) | The smallest hit it holds, 0 or more. |  |
+| `max` | [QuarterHearts](#quarterhearts-unit) | The largest hit it holds, 0 or more. |  |
+
+### DamageSource (record)
+
+An options record: every field may be left out. Who dealt a hit, by type: what hit (`type`), and who threw or shot it (`owner`). For a blow, both are the actor that struck; for a rock, an arrow or a bomb, `type` is the projectile and `owner` the actor the game links it to as its creator. Types are the game's own names, as `ActorInfo.type` gives them (`Player` for Link). Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `type` | `string` | The actor that hit: the projectile, or the attacker itself for a blow. |  |
+| `owner` | `string` | Who threw or shot it, where the game links the projectile to its creator; the attacker itself for a blow. |  |
+
+### DamageWhere (record)
+
+An options record: every field may be left out. Which hits a rule applies to: every field given must hold (a field left out holds for every hit). The hit is the game's own, before any rule changed it. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `target` | `string` | The hit actor's type, by the game's own name (an actor's `type`, such as `Enemy_Octorok`). Link is `Player`. Its type, not its `file`: the rule is applied where the game writes a life, which has the life component, not the actor. |  |
+| `sourceKind` | [DamageSourceKind](#damagesourcekind-enum) | Who dealt it: `player` for Link's blow or what he threw or shot (its owner is Link, so his own bomb's blast on him too), `other` for another actor's (its shot sent back by his shield stays its own) or a hit with no source (a fall). |  |
+| `source` | [DamageSource](#damagesource-record) | Who dealt it, by type: `{ type }` what hit (a projectile, or the attacker), `{ owner }` who threw or shot it. A hit whose source cannot be read (a fall, a trap without an actor) never matches a rule with `source`. |  |
+| `damage` | [DamageRange](#damagerange-record) | How big the hit is. |  |
+| `damageType` | [DamageType](#damagetype-enum) | What it was dealt with: the hit's blow or shot has this kind of damage among its kinds (`ActorDamage.damageType` is the first of them). A hit with no blow or shot (a fall, fire on the ground, an enemy's hold such as a ReDead's bite, a mod's scripted hit) never matches a rule with it. |  |
+
+### DamageRule (record)
+
+An options record: every field may be left out. A damage rule: data the game applies to each hit it matches, on the game's own threads, with no script running then. The rules that match a hit combine in a fixed way (docs/modding/rules.md): every `scale` multiplies the hit, in the mods' load order, and the result is rounded to a quarter heart; then every `add` is added; then the hit is held to at least the largest `min` and at most the smallest `max`, and never below 0. A rule never heals: a hit becomes at most a hit of 0. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `scale` | `number` | Multiplies the hit: 0 to 1000 (0.5 halves it, 2 doubles it). |  |
+| `add` | [QuarterHearts](#quarterhearts-unit) | Added to the hit after every scale, -1000 to 1000 (negative takes off). |  |
+| `min` | [QuarterHearts](#quarterhearts-unit) | The hit is at least this, 0 to 1000. |  |
+| `max` | [QuarterHearts](#quarterhearts-unit) | The hit is at most this, 0 to 1000. |  |
+| `where` | [DamageWhere](#damagewhere-record) | Which hits it applies to; left out, every hit of its side. |  |
+| `last` | `bool` | A last rule: applied to the hit every other rule made (the game's when none applied), after them, the last rules combining the same way among themselves (scales multiplied and rounded to a quarter heart, halves up, then adds, then min and max). On Link's side it applies at both of the game's writes of his life. Left out, false. |  |
+
+### ActorLifeWhere (record)
+
+An options record: every field may be left out. Which actors an actor-life rule applies to: every field given must hold (a field left out holds for every actor but Link). Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `target` | `string` | The actor's type, by the game's own name (an actor's `type`, such as `Enemy_Octorok`); its type, not its `file`, as for the damage rules. |  |
+| `map` | `string` | Only in this map, as `state().map` names it (`KokiriForest`): the map the host has at the frame the actor is set up; while a map loads, the map being loaded (the change's target, the same map for a reload), and when only the map left is known, no map: such rules wait for the load's end (Preview: not confirmed by a run yet). |  |
+| `placement` | `string` | Only the actor of this placement, by its id: 16 hex digits, as `read.placements` and `items.checked` give it (a `0x` before them is taken too). An actor whose placement the save does not keep by id never matches (Preview: not confirmed by a run yet). |  |
+
+### ActorLifeRule (record)
+
+An options record: every field may be left out. An actor-life rule: data the game applies to an actor's maximum life when it sets the actor up, on its own threads, with no script running then. Rules that match combine as the damage rules do: every `scale`, rounded to a quarter heart, then every `add`, then the largest `min` and the smallest `max`; never below 1. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `scale` | `number` | Multiplies the maximum: 0 to 1000 (2 doubles it). |  |
+| `add` | [QuarterHearts](#quarterhearts-unit) | Added after every scale, -1000 to 1000. |  |
+| `min` | [QuarterHearts](#quarterhearts-unit) | The maximum is at least this, 1 to 1000. |  |
+| `max` | [QuarterHearts](#quarterhearts-unit) | The maximum is at most this, 1 to 1000. |  |
+| `where` | [ActorLifeWhere](#actorlifewhere-record) | Which actors it applies to; left out, every actor with health but Link. |  |
+
+### RewardWhere (record)
+
+An options record: every field may be left out. Which give a reward is for: a placement's drop by its `location`, or an event's give by the item it `gives` (an NPC's gift, a minigame's prize, a song taught, a shop's or a scrub's sale), narrowed by its `map` and its `giver`. One of `location` and `gives` must be given, not both. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `location` | `string` | The place, as `items.checked` names it: `map/id` (`KokiriForest/00a1b2c3d4e5f607`), or the id alone (16 hex digits). The id names the place; the map is not compared. |  |
+| `gives` | `string` | An event's give: the item the game would give, by its actor's name (`Item_Melody_SariaSong`, `Item_Bottle_Empty`). |  |
+| `map` | `string` | With `gives`: only in this map (`state().map`'s name: `LostWoods`); left out, any. |  |
+| `giver` | `string` | With `gives`: only from this giver, by its placement's id (16 hex digits): an NPC whose own tree gives, as a shopkeeper, else the actor that started the event giving it (a game chest's item-get event; a chest's reward is its `location`'s, which changes the item it shows too). An event whose starter has no placement matches no giver: name it by `map`. |  |
+
+### RewardGive (record)
+
+An options record: every field may be left out. What a placement gives in place of its own drop, or an event in place of its give (`item` must be given). Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `item` | `string` | The item, by its actor's name (`Item_Bomb`, `Obj_Heart_Piece`): what the place drops. |  |
+| `count` | `int` | With `where.gives` only: how many the event gives, 1 to 999 (left out, the event's own count). A placement always gives one of its item (a bundle's count is the item's own): give a bundle item for more, and a `count` on a placement's reward is an ArgumentError. Preview: not confirmed by a run yet. |  |
+| `text` | `string` | With `where.gives` only: `"keep"` keeps the game's item-get message and caption (the event's own item's). Left out, they are the given item's own, as its `_GetMessage` and `_GetCaption` texts say; each text the given item has not is the game's (where the game shows a second caption the item has not, its item-get message, else the game's). Any other value, or a `text` on a placement's reward, is an ArgumentError. |  |
+
+### RewardRule (record)
+
+An options record: every field may be left out. A reward: data the game applies where it sets up a placement's drop, on its own threads, with no script running then (docs/modding/rules.md#rewards). Both fields must be given: one left out is an ArgumentError. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `where` | [RewardWhere](#rewardwhere-record) | The place. |  |
+| `give` | [RewardGive](#rewardgive-record) | What it gives. |  |
+
+### PriceWhere (record)
+
+An options record: every field may be left out. Which shop offers a price is for: every field given must hold (a field left out holds for every offer); at least one must be given. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `item` | `string` | The item offered, by its actor's name (`Shop_Weapon_Shield_Deku`). |  |
+| `map` | `string` | Only in this map, as `state().map` names it (`KokiriForest_Child`). |  |
+| `giver` | `string` | Only from this shopkeeper, by its placement's id (16 hex digits, as `read.placements` gives it). |  |
+
+### PriceRule (record)
+
+An options record: every field may be left out. A price: data the game applies where it reads a shop's offer's price, on its own threads, with no script running then (docs/modding/rules.md#prices). Both fields must be given. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `where` | [PriceWhere](#pricewhere-record) | Which offers. |  |
+| `price` | `int` | What each asks, in rupees: 0 to 999. |  |
+
+### BottleWhere (record)
+
+An options record: every field may be left out. Which fill a bottle rule is for (`gives` must be given). Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `gives` | `string` | The content the game would fill the bottle with, by its name (`Item_Bottle_Milk`). |  |
+
+### BottleGive (record)
+
+An options record: every field may be left out. What the bottle is filled with instead (`item` must be given). Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `item` | `string` | The content, by its name (`Item_Bottle_RedPotion`). |  |
+
+### BottleRule (record)
+
+An options record: every field may be left out. A bottle rule: data the game applies where an event fills an empty bottle (docs/modding/rules.md#bottles). Both fields must be given. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `where` | [BottleWhere](#bottlewhere-record) | The fill. |  |
+| `give` | [BottleGive](#bottlegive-record) | What instead. |  |
+
+### GrappleReachRule (record)
+
+An options record: every field may be left out. Give at least one tool a whole percentage of its native range, 100 through 300. An omitted tool keeps its other rules. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `hookshot` | `int` | Hookshot range, as a percentage of its own native range. |  |
+| `longshot` | `int` | Longshot range, as a percentage of its own native range. |  |
+
+### GrappleExtremeReachRule (record)
+
+An options record: every field may be left out. Select at least one tool for Extreme reach. Omitted tools keep their other rules. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `hookshot` | `bool` | Extend Hookshot aim and flight. |  |
+| `longshot` | `bool` | Extend Longshot aim and flight. |  |
+
+### GrappleBouncesRule (record)
+
+An options record: every field may be left out. Select at least one of Link's tools. An omitted or false field leaves that tool to the game and other mods. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `hookshot` | `bool` | Let the Hookshot latch when an impact would bounce. |  |
+| `longshot` | `bool` | Let the Longshot latch when an impact would bounce. |  |
+
+### ScaleRule (record)
+
+An options record: every field may be left out. A scale rule: data the game applies to an amount it works out, on its own threads (docs/modding/rules.md#scales). `scale` must be given. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `scale` | `number` | Multiplies the amount: 0 to 100 (2 doubles it, 0 makes it nothing). |  |
+
+### RupeeWhere (record)
+
+An options record: every field may be left out. Which rupee gains a rule applies to: every field given must hold (a field left out holds for every gain). Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `reason` | [ItemReason](#itemreason-enum) | Only gains of this reason (`pickedUp`, `event`...), as `items.granted` names them. |  |
+
+### RupeeRule (record)
+
+An options record: every field may be left out. A rupee rule: data the game applies to each rupee gain it matches (docs/modding/rules.md#scales). `scale` must be given. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `scale` | `number` | Multiplies the gain: 0 to 10 (2 doubles it, 0 makes it nothing). |  |
+| `where` | [RupeeWhere](#rupeewhere-record) | Which gains; left out, every one. |  |
+
+### SkipRule (record)
+
+An options record: every field may be left out. An event skipped: data the game applies where it starts an event's timelines, as Skip opening does (docs/modding/rules.md#skips). `event` must be given. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `event` | `string` | The one-shot event, by the game's own name (as a sequence asks for it: `Opening_Introduction`); 1 to 79 bytes of letters, digits and `_`. |  |
+
+### NaviSayOptions (record)
+
+An options record: every field may be left out. When Navi says a line. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `ifIdle` | `bool` | Only when she is saying nothing else (nothing is queued, and the call returns false otherwise); left out, false: her line now cuts what she was saying. |  |
 
 ## Values
 

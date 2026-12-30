@@ -9,7 +9,7 @@ the `busy` sent to a client over the limit).
 
 | Tool | What it is |
 |---|---|
-| [`host/control.c`](../../../host/control.c) | The bridge, in the game. Its hooks live in `host/nn_hid.c` (controller read), `gpu/vk/vk_replay.cpp` (shots), `gpu/vk/settings/` (settings), `host/hos_main.c` (start), `game/crates/longshot-game/src/control.rs` (map, teleport, age), `game/crates/game-core/src/state_tap.rs` (game snapshots and flags), `host/hos_mem.c` (guest memory bounds), `host/nn_fs.c` (save folder), `host/hos_close.c` (quit and relaunch), `host/posix/display_sdl.c` (key, pointer) and `host/rx_backend.c` (renderer) |
+| [`host/control.c`](../../../host/control.c) | The bridge, in the game. Its hooks live in `host/nn_hid.c` (controller read), `gpu/vk/vk_replay.cpp` (shots), `gpu/vk/settings/` (settings), `host/hos_main.c` (start), `game/crates/longshot-game/src/control.rs` (map, teleport, age), `games/oot/crates/game-core/src/state_tap.rs` (game snapshots and flags), `host/hos_mem.c` (guest memory bounds), `host/nn_fs.c` (save folder), `host/hos_close.c` (quit and relaunch), `host/posix/display_sdl.c` (key, pointer) and `host/rx_backend.c` (renderer) |
 | `Longshot.exe mod <command>` (`longshot-builder mod`, [`game/crates/modtool/src/cmd/live.rs`](../../../game/crates/modtool/src/cmd/live.rs) over its `bridge.rs`) | The command line: every command below, the one list of them ([the client](#the-client)) |
 | [`scripts/longshot_ctl.py`](../../../scripts/longshot_ctl.py) | The run harness: starts a game with the bridge on in a run folder and manages run folders; hands every bridge command to the builder's `mod` |
 | [`scripts/longshot_bridge.py`](../../../scripts/longshot_bridge.py) | The protocol's raw client for Python tools (`Bridge`: a connection, requests by the bridge's own command names, a staged shot taken), and the runs (`start_session`, `Session`, their supervisor). Standard library only |
@@ -20,7 +20,7 @@ the `busy` sent to a client over the limit).
 | `builder/crates/build-core/src/control.rs` (its tests) | The builder's endpoint: the socket's mode and folder, the pipe's name and DACL, `HOS_CONTROL_PEER_SID`'s check |
 | `game/crates/modtool/src/cmd/live.rs` (its tests) | The command line against a fake bridge: each command's request, its printing, a staged shot, and the docs' lists held to its own |
 | `tests/py/test_longshot_ctl.py` | The run harness and the client library against a fake game, including run folders, readiness and stopping, and the commands handed to a stand-in builder |
-| `game/crates/game-core/src/state_tap.rs` (its tests) | Snapshots, flag watches and changes against fake guest memory |
+| `games/oot/crates/game-core/src/state_tap.rs` (its tests) | Snapshots, flag watches and changes against fake guest memory |
 
 ## Turning it on
 
@@ -589,7 +589,7 @@ above it (`longshot-builder`, `Longshot`, an older `Longshot.x86_64`), else `lon
 | `--headless` | `HOS_HEADLESS=1` |
 | `--env NAME=VALUE` | Any extra switch (repeatable) |
 | `--save FOLDER [--slot NN]` | Copies a save folder (or one slot, `03` or `slot_03`) into the run's profile before start. The source is only read; a destination that already has saves is refused |
-| `--repo-save NAME [--repo DIR]` | Copies `assets/saves/NAME/slot_00` from the repository ([assets/saves](../../../assets/saves/README.md)) into the run's profile as slot 00; the game creates `account.sav` and `option.sav` itself |
+| `--repo-save NAME [--repo DIR]` | Copies `games/oot/saves/NAME/slot_00` from the repository ([games/oot/saves](../../../games/oot/saves/README.md)) into the run's profile as slot 00; the game creates `account.sav` and `option.sav` itself |
 | `--profile test` | `HOS_HEADLESS=1`, `HOS_AUDIO=0`, `--user <run>/user`, and `HOS_ENV_FILE` pointing to an empty file so `longshot_env.txt` is not read. Overrides conflicting `--env`; refuses `--data` and `--user`. Inputs sent through the run default to `exclusive` |
 | `--ready bridge\|present\|play` | Wait for a `status` reply (default), a first present, or `play` with `stalled`, `game.event` and `game.loading` false. `play` does not press through the title for you |
 | `--timeout SECS` | Readiness timeout (default 600). On failure the game is stopped and the run marked failed |

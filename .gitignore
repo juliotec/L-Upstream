@@ -24,9 +24,9 @@ gamefile/
 *.[nN][xX]
 *.nsz
 *.xcz
-# (saves: only the scrubbed ones in assets/saves, CONTRIBUTING.md)
+# (saves: only the scrubbed ones in a game package's saves/, CONTRIBUTING.md)
 *.sav
-!/assets/saves/**/*.sav
+!/games/*/saves/**/*.sav
 
 # ---- build output and caches ----
 build/
@@ -80,8 +80,21 @@ CppProperties.json
 # (the workspace at the root: game/DESIGN.md)
 /target/
 
+# ---- the built-in mods, Longshot's and each game package's ----
+# (`mod pack`'s packages, npm's folder, and the API's types for editors and tsgo: `mod types` writes them again)
+/game/mods/**/*.lsmod
+/games/*/mods/**/*.lsmod
+/game/mods/**/node_modules/
+/games/*/mods/**/node_modules/
+/game/mods/**/types/
+/games/*/mods/**/types/
+# (made from the game, docs/modding/tools.md: never committed)
+/game/mods/**/*.skeleton.gltf
+/games/*/mods/**/*.skeleton.gltf
+
 # (Longshot's compiled shaders, builder/crates/gen-shaders': nothing compiled is checked in)
 game/mods/**/*.glsl.spv
+/games/*/mods/**/*.glsl.spv
 gpu/vk/shaders/*_spv.h
 gpu/vk/host_shaders/*_spv.h
 # (LLVM coverage output from a test run outside its build folder)

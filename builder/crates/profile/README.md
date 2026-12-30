@@ -1,7 +1,7 @@
 # profile
 
 The guest profile: how often the game's functions, their blocks and their conditional branches ran in play, keyed by
-the guest code itself. The lift reads it (`assets/profiles/guest.profile.xz`) to place and optimise the code: branch
+the guest code itself. The lift reads it (`games/oot/guest.profile.xz`) to place and optimise the code: branch
 weights and entry counts in the IR, cold functions, hot units at `-O2`. An instrumented lift writes the map its counters
 are read back by.
 

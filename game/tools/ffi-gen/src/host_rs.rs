@@ -58,8 +58,8 @@ const GAME_EXPORTS: &[&str] = &[
 ];
 
 /// The cloth kernels' bindings: the file written, the headers' folder, and what the kernels' records are named in Rust.
-pub const CLOTH_OUT: &str = "game/crates/cloth/src/ffi/kernels.rs";
-const CLOTH_HEADERS: &str = "game/crates/cloth/kernels";
+pub const CLOTH_OUT: &str = "games/oot/crates/cloth/src/ffi/kernels.rs";
+const CLOTH_HEADERS: &str = "games/oot/crates/cloth/kernels";
 
 /// Rust's keywords a C parameter may be named: such a name gets a `_` after it.
 const KEYWORDS: &[&str] = &[

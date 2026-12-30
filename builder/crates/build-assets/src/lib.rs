@@ -2,8 +2,8 @@
 //! the repository's assets.
 //!
 //! - [`texts`]: the text that names the console, reworded for a PC in every language (`texts/`);
-//! - [`prompts`]: the button prompts of other controllers: the icon font, the textures, the layouts' places
-//!   (`prompts/`);
+//! - [`prompts`]: the button prompts of other controllers (`prompts/`): the icon font, and what a game's own textures and
+//!   layouts take;
 //! - [`census`]: every shader program of the game, for the first start's precompile (`longshot_shaders.bin`);
 //! - [`pipelines`]: the pipeline lists a release ships (`longshot_pipeline_states_shipped.bin`,
 //!   `cache/longshot_pipelines.bin`);
@@ -14,6 +14,7 @@
 //! one face's hand-drawn picture that face's textures. [`Finish`] is what the driver calls; the modules are the
 //! pieces, each with its own tests.
 
+pub mod bffh;
 pub mod cache;
 pub mod census;
 pub mod draw;
@@ -66,18 +67,18 @@ impl<'a> Finish<'a> {
         }
     }
 
-    /// The reworded texts (`texts/`).
-    pub fn texts(&self, r: &Reporter) -> Result<()> {
-        let made = texts::make(self.romfs, &self.game.join("texts"), &self.cache, r)?;
+    /// The game's texts with `strings` reworded (`texts/`).
+    pub fn texts(&self, strings: &[texts::Reword], r: &Reporter) -> Result<()> {
+        let made = texts::make(self.romfs, strings, &self.game.join("texts"), &self.cache, r)?;
         r.log(format!("texts: {} languages reworded for a PC", made.len()));
         Ok(())
     }
 
-    /// The button prompts (`prompts/`).
-    pub fn prompts(&self, r: &Reporter) -> Result<()> {
-        let sources = prompts::Sources::in_checkout(&self.root);
-        let options = prompts::Options { jobs: self.jobs, ..Default::default() };
-        let made = prompts::make(self.romfs, &sources, &self.game.join("prompts"), &self.cache, &options, r)?;
+    /// The button prompts `of` the game package `game` (`prompts/`).
+    pub fn prompts(&self, game: &str, of: &prompts::Prompts, r: &Reporter) -> Result<()> {
+        let sources = prompts::Sources::in_checkout(&self.root, game);
+        let options = prompts::Options { jobs: self.jobs, dump: None };
+        let made = prompts::make(of, self.romfs, &sources, &self.game.join("prompts"), &self.cache, &options, r)?;
         r.log(format!("prompts: {} parts made, {} kept", made.made.len(), made.kept.len()));
         Ok(())
     }
@@ -106,10 +107,12 @@ impl<'a> Finish<'a> {
         Ok(())
     }
 
-    /// The merged pipeline state list shipped with the tools (`longshot_pipeline_states_shipped.bin`). The seed list
+    /// The merged pipeline state list of game package `game`, shipped with the tools (its `pipeline_states/`, none when
+    /// it has no such folder: `longshot_pipeline_states_shipped.bin`). The seed list
     /// goes in the game's own cache, not with the assets: [`seed_pipelines`].
-    pub fn pipelines(&self, r: &Reporter) -> Result<()> {
-        let n = pipelines::ship(&self.root.join("assets/pipeline_states"), &self.game, &mut |l| r.log(l))?;
+    pub fn pipelines(&self, game: &str, r: &Reporter) -> Result<()> {
+        let sources = self.root.join("games").join(game).join("pipeline_states");
+        let n = pipelines::ship(&sources, &self.game, &mut |l| r.log(l))?;
         if n > 0 {
             r.log(format!("the shipped pipeline state list: {n} pipelines"));
         }

@@ -83,7 +83,10 @@ mod tests {
 
     fn services() -> Services {
         host_sys::fake::reset();
-        Services::for_tests(Arc::new(api::disk::MemDisk::new()))
+        // (a game that has every feature: these tests are of the calls, not of which game has them)
+        let mut config = Services::config_for_tests(Arc::new(api::disk::MemDisk::new()));
+        config.game.has = |_| true;
+        Services::new(config)
     }
 
     fn granted(s: &mut Services, id: &ModId, perms: &[&str]) {

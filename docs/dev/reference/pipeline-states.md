@@ -2,11 +2,11 @@
 
 Every release ships a list of the pipelines play asks for, so the first start's shader preparation builds them before
 the title instead of in play. This page covers the lists, how one is added, and the pipeline tour that records the main
-one. The record format is in [`assets/pipeline_states/README.md`](../../../assets/pipeline_states/README.md).
+one. The record format is in [`games/oot/pipeline_states/README.md`](../../../games/oot/pipeline_states/README.md).
 
 ## The lists
 
-The sources are in `assets/pipeline_states/`:
+The sources are in `games/oot/pipeline_states/`:
 
 - `tour.bin.xz`, written only by the pipeline tour and replaced whole each time;
 - `contrib/<name>.bin.xz`, one per contributed list.
@@ -47,7 +47,8 @@ python -I scripts/pipeline_tour.py compare <new>/play.bin <old>/play.bin  # what
 - `tour` runs the parts (`--parts`: opening, child overworld, dungeons, adult overworld) one game at a time in a copy of
   the game folder (`<game folder>-tour`; without reflinks, `romfs/` is hard-linked and the rest copied, about 12 GB),
   at nice 19, a fresh game every `--chunk` stops (8). `--publish` writes
-  `assets/pipeline_states/tour.bin.xz` and `tour.md`.
+  `tour.bin.xz` and `tour.md` of the game's package.
+- Where it goes and what it does there is the game's: `tools/tour.py` in its package.
 - Each game starts with no save, its own data folder and none of your switches. It runs headless at settings that change
   no pipeline's key, uses the Debug tab's inventory and teleports, looks around at each stop, and moves on once no new
   pipeline came for `--settle-quiet` frames (60).

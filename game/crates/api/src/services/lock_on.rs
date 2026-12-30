@@ -105,7 +105,7 @@ impl Services {
         // be in its memory, and reads the new one's serial into it)
         let serial = match actor {
             None => 0,
-            Some(a) => match game_core::actors::find(main, super::actors::game_handle(a)) {
+            Some(a) => match self.actor(main, a) {
                 Some(found) if found.serial != 0 => found.serial,
                 _ => return Ok(false),
             },
@@ -150,7 +150,7 @@ impl Services {
     /// address and the serial it had when the mod named it. One whose list entry holds another serial now is another
     /// actor in its memory (the list keeps the entry's handle), and is left out; so is one whose serial was not read
     /// when it was named (0): which actor it was cannot be told.
-    fn lock_on_preferred(&self, main: &MainThread) -> Vec<game_core::actors::ActorRef> {
+    fn lock_on_preferred(&self, main: &MainThread) -> Vec<game_api::actors::ActorRef> {
         let order = std::rc::Rc::clone(&self.load_order.borrow());
         let s = self.actors.borrow();
         let runner = |owner: &ModId| ModId::new(owner.as_str().strip_prefix("tests:").unwrap_or(owner.as_str()));
@@ -164,9 +164,9 @@ impl Services {
         all.sort_by_key(|x| rank(x));
         all.iter()
             .filter_map(|x| {
-                let a = game_core::actors::find(main, super::actors::game_handle(x.actor))?;
+                let a = self.actor(main, x.actor)?;
                 (x.serial != 0 && (a.serial == 0 || a.serial == x.serial))
-                    .then_some(game_core::actors::ActorRef { address: a.address, serial: x.serial })
+                    .then_some(game_api::actors::ActorRef { address: a.address, serial: x.serial })
             })
             .collect()
     }

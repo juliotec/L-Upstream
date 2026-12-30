@@ -43,7 +43,7 @@ TITLE = re.compile(r"^(%s)(\([\w./-]+\))?!?: \S" % "|".join(TYPES))
 # The mods the modding docs carry: code a game runs (the examples, the mod template `mod init` writes), not docs
 MOD_CODE = ("docs/modding/examples/", "docs/modding/template/")
 # (builder/: the builder lifts the game's code)
-GAME_PATHS = ("gpu/", "host/", "game/", "longshot-rs/", "builder/", "assets/", "third_party/") + MOD_CODE
+GAME_PATHS = ("gpu/", "host/", "game/", "games/", "longshot-rs/", "builder/", "assets/", "third_party/") + MOD_CODE
 
 REQUIRED = ("Summary", "Testing", "Measurements", "Risks")
 AFFECTS, TESTED, STILL = "Affects", "Tested", "Still to test"

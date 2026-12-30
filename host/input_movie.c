@@ -54,7 +54,7 @@
    many, the largest and the mean.
    A playback started at run time first puts Link at the recording's first mark and facing and the camera at its first
    view, and starts once he stands still (movie_pose_step); one from the switches starts in place, as from the save.
-   A recording made for assets/routes/ (HOS_INPUT_ROUTE=1, or the bridge's record route): no guest words and no addresses,
+   A recording made for games/oot/routes/ (HOS_INPUT_ROUTE=1, or the bridge's record route): no guest words and no addresses,
    so it can be committed: views with the yaw and pitch alone, only stock tab names for menu choices, and the
    save it starts from in its header (HOS_INPUT_SAVE).
 
@@ -708,7 +708,7 @@ int hos_input_movie_gyro(MovieMotion *h, int max, int live) {
     return live;
 }
 
-/* ---- the native mouse camera (game/crates/game-core's camera::mouse) ---- */
+/* ---- the native mouse camera (games/oot/crates/game-core's camera::mouse) ---- */
 
 /* At each of the camera's updates, before it decides, with its state block then (block: MOVIE_VIEW_WORDS words from
    +0x178) and its inputs (MOVIE_VIEW_IN_WORDS words, NULL when their object is not there): the view, recorded, or held to

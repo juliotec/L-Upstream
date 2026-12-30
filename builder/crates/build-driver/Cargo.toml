@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+games.workspace = true
 tracing.workspace = true
 # (clashes.rs: where a patched instruction leads; tests/driver.rs: where a mod's branches go in the built image)
 a64.workspace = true
@@ -20,6 +21,7 @@ build-tools = { workspace = true, features = ["pack"] }
 # (the game's broker ops, broker.rs: a link or a file opened as the system opens it, the stamp's addresses)
 crash.workspace = true
 game-files.workspace = true
+game-prompts.workspace = true
 image.workspace = true
 launcher-profile.workspace = true
 lift.workspace = true

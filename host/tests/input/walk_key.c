@@ -70,11 +70,11 @@ int setting_value(const char *field, int otherwise) {
     return !strcmp(field, "input_held") ? menu_open : otherwise;
 }
 /* (the ocarina's note wait, game.h: none here) */
-int game_note_wait(void) { return 0; }
-int game_note_wait_poll(void) { return 0; }
+void game_row_play(GameRowPlay *out) { *out = (GameRowPlay){0}; }
+int game_row_wait(void) { return 0; }
+int game_row_wait_poll(void) { return 0; }
 static int pads_touch_seen;   /* (nn_hid.c pads_read's touchpad press: none here) */
-int game_note_kind(void) { return 0; }
-static int32_t pad_aim[2];   /* (Invert aiming's record of the pads' right stick, #1084: host/tests/input/aim_invert.c) */
+static int32_t pad_aim[2];   /* (the pads' right stick, for the game's rules: input_background.c's game-rules) */
 static void pads_stick_in(int32_t stick[4], const int32_t ps[4]);
 static short GetAsyncKeyState(int vk) { return held[vk & 255] ? (short)0x8000 : 0; }
 static int64_t hos_now_ns(void) { return 0; }
@@ -83,7 +83,7 @@ static int npresses;
 static int64_t script_end_ms;
 static int64_t script_elapsed_ms(int64_t now) { (void)now; return 0; }
 static void scripted_input(uint64_t *b, uint64_t *taps, int32_t s[4]) { (void)b; (void)taps; (void)s; }
-/* (the sprint-walk system mod's Walk, game.h: a stand-in doing what game/mods/sprint-walk's walk.rs does, with the
+/* (the sprint-walk system mod's Walk, game.h: a stand-in doing what games/oot/mods/sprint-walk's walk.rs does, with the
    fixture's Walk mode and Walk speed rows) */
 enum { WALK_SPEED_DEFAULT = 45 };
 static int walk_on, walk_was_down = 1;
@@ -165,7 +165,7 @@ static void poll(void) {
     int reorder = 0;
     read_input(&buttons, &taps, st, &reorder);
     CHECK(!reorder);
-    CHECK(oc_consumed_pads == 0);   /* the inactive note layer must not consume the controller while walking */
+    CHECK(row_play_pads == 0);   /* the inactive note layer must not consume the controller while walking */
     /* Sprint's Toggle as the controls left it (on by default: it does nothing with the Sprint row off, as here); no
        exclusive input in these cases */
     CHECK(sprint_toggle_frame == 1 && !sprint_excluded);

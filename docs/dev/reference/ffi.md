@@ -71,5 +71,5 @@ stand-in host plays, so each wrapper has one body, the same checks in both.
 
 ## The other files it makes
 
-- `game/crates/cloth/src/ffi/kernels.rs`: every `cloth_*` declaration of `game/crates/cloth/kernels/cloth_*.h`, each
+- `games/oot/crates/cloth/src/ffi/kernels.rs`: every `cloth_*` declaration of `games/oot/crates/cloth/kernels/cloth_*.h`, each
   with the comment above it as its doc, its records named as cloth's Rust names them (`ClothBendPass` `BendPass`).

@@ -8,7 +8,7 @@ It writes map.json, map.data.js, map.html and REPORT.md to --out (default: the d
 `dev.py paths home`). LOCAL ONLY: what it writes holds the game's function addresses, sizes and names, made from a
 build of the game; never commit, upload or post it. --demo writes made-up data of the same shape, which may be shown.
 Sources: the build's work folder (gen/functions.txt, image/), the game's code index (scripts/re.py index), this
-checkout's --ref (game/sites/sites.toml, host/, assets/profiles/guest.profile.xz), the forge's open pull requests (../Tooling/scripts/forge.py), and claims.json in --out.
+checkout's --ref (host/, and of the game's package sites.toml and guest.profile.xz), the forge's open pull requests (../Tooling/scripts/forge.py), and claims.json in --out.
 """
 import argparse, bisect, collections, hashlib, itertools, json, lzma, os, re, shutil, sqlite3, statistics, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
@@ -17,7 +17,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 GIT = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent))
-from devtools import common  # noqa: E402
+from devtools import common, games  # noqa: E402
 
 PY = sys.executable
 FORGE = GIT.parent / "Tooling/scripts/forge.py"
@@ -33,7 +33,7 @@ CLAIMS_HELP = ("Hand-edited claims; they override update_map.py's automatic data
 # credited by itself when its sites reach main (cache/prs.json); add a row here only for work merged before that.
 # Whole site names only: a module's other sites (cloth.time, cloth.solve: the high frame rate's) replace nothing.
 CLOTH = ("HOS_NATIVE_CLOTH", "snaildev99", 2036)   # every site of CLOTH_RS's ENGINE table, the kernels' own callbacks
-CLOTH_RS = "game/crates/cloth/src/lib.rs"
+CLOTH_RS = "games/oot/crates/cloth/src/lib.rs"
 MAIN_SITES = {
     "occ.raster": ("HOS_NATIVE_OCC_RASTER", "siantm", 2903),
     "zstd.stream": ("HOS_NATIVE_ZSTD", "GummiNaomi", 1402),
@@ -324,11 +324,14 @@ def main():
             rec = dict(rec, note=old["note"] + "; " + rec["note"])
         status[i] = rec
 
-    prof = lzma.decompress(git_show("assets/profiles/guest.profile.xz", binary=True)).decode()
+    game = next((g for g in games.packages() if g.is_of(build.ljust(64, "0"))), None)
+    if not game:
+        raise SystemExit("update_map: no package in games/ is made for build %s" % build)
+    prof = lzma.decompress(git_show(game.shown("guest.profile.xz"), binary=True)).decode()
     pb = re.search(r"build ([0-9a-f]+)", prof.split("\n", 1)[0])
     if not pb or pb.group(1).ljust(64, "0") != build.ljust(64, "0"):   # (ids of 20 or 32 bytes, zero-padded)
         gaps.append("the play profile was recorded on another game build than this work folder's: CPU work is off")
-    sites = tomllib.loads(git_show("game/sites/sites.toml"))
+    sites = tomllib.loads(git_show(game.shown("sites.toml")))
     main_sites = {}
     for s in sites.get("site", []) + sites.get("location", []):
         bd = next((v for k, v in s.get("builds", {}).items() if build.startswith(k.lower())), {})
@@ -579,7 +582,7 @@ def main():
     li = {x: k for k, x in enumerate(libs)}
     out = {
         "meta": {"made": time.strftime("%Y-%m-%d %H:%M"), "base": W.parent.name if W.name == "work" else W.name, "main": run(["git", "-C", str(GIT), "rev-parse", "--short=9", REF]).strip(),
-                 "functions": N, "profile": prof_head + " (assets/profiles/guest.profile.xz: block counts x block lengths)", "work": str(W),
+                 "functions": N, "profile": prof_head + " (" + game.shown("guest.profile.xz") + ": block counts x block lengths)", "work": str(W),
                  "forge": "searched " + ", ".join(PR_QUERIES) if forge_read else "not read (the last read's pull requests)" if prs_cached
                  else "not read (none read before)", "claims": nclaims, "gaps": gaps},
         "modules": [m[0] for m in mods], "kinds": KINDS, "libs": libs, "units": list(units),

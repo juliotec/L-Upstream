@@ -150,6 +150,9 @@ pub mod movie;
 /// host has none of it, no pointer is had and nothing is held.
 pub mod mouse;
 
+/// The custom gyro's turn for the game's camera (host/gyro_aim.c, which gathers it).
+pub mod gyro;
+
 /// The game's own files as the host indexes them (the dump's RomFS, before any mod's layer).
 pub mod romfs;
 

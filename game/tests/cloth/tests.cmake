@@ -1,7 +1,7 @@
-# The cloth kernels (game/crates/cloth/kernels, HOS_NATIVE_CLOTH; their hooks are cloth's cargo tests). Each check is built
+# The cloth kernels (games/oot/crates/cloth/kernels, HOS_NATIVE_CLOTH; their hooks are cloth's cargo tests). Each check is built
 # for this CPU (the reference, which writes its digest) and the other ways below, which must give the same bytes:
 # x86-64-v2 (SSE4.1, no FMA), x86-64 (the SSE2 forms) and -ffp-contract=on (the kernels' pragmas must keep products unfused).
-set(cloth_k "${REPO}/game/crates/cloth/kernels")
+set(cloth_k "${REPO}/games/oot/crates/cloth/kernels")
 set(cloth_ways "")
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
   set(cloth_ways "v2:-march=x86-64-v2" "x86_64:-march=x86-64" "contract:-march=native,-ffp-contract=on")

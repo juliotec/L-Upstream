@@ -73,7 +73,7 @@ fn switch_settings() -> BTreeMap<String, Vec<(String, String)>> {
     let id = Regex::new(r#"(?m)^id = "([^"]+)""#).unwrap();
     let sw = Regex::new(r#"(?m)^switch = "([^"]+)""#).unwrap();
     let mut found: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-    for toml in walk("game/mods", &["mod.toml"], &[]).into_iter().filter(|p| p.matches('/').count() == 3) {
+    for toml in mod_manifest::system_folders(root()).into_iter().map(|(_, rel)| format!("{rel}/mod.toml")) {
         let text = read(&toml);
         let mid = id.captures(&text).unwrap_or_else(|| panic!("{toml}: no id"))[1].to_owned();
         for block in text.split("[[settings]]").skip(1) {
@@ -122,7 +122,7 @@ fn literals() -> Found {
     let lit = literal();
     let mut found = Found::new();
     let mut add = |name: &str, at: String| found.entry(name.to_owned()).or_default().push(at);
-    for base in ["gpu", "host", "game"] {
+    for base in ["gpu", "host", "game", "games"] {
         for path in walk(base, &[".c", ".cpp", ".h", ".inc"], &SKIP_DIRS) {
             for (n, line) in read_lossy(&path).lines().enumerate() {
                 if !line.contains("\"RX_") && !line.contains("\"HOS_") && !line.contains("\"LONGSHOT_") {
@@ -140,7 +140,7 @@ fn literals() -> Found {
     }
     // (the game's Rust: a whole literal in code, not in a comment and not in a test module; the schema crate, the site
     // tables' reader and build scripts hold names as data, not reads)
-    for path in walk("game", &[".rs"], &SKIP_DIRS) {
+    for path in walk("game", &[".rs"], &SKIP_DIRS).into_iter().chain(walk("games", &[".rs"], &SKIP_DIRS)) {
         let name = path.rsplit('/').next().unwrap();
         if name == "build.rs"
             || name == "tests.rs"
@@ -421,9 +421,10 @@ fn switches_h_finds_and_reports() {
 /// watch always built in, the guest window never write-watched).
 #[test]
 fn the_switches_removed_before_the_table_stay_gone() {
-    const ROOTS: [&str; 11] = [
+    const ROOTS: [&str; 12] = [
         "host",
         "game",
+        "games",
         "gpu",
         "builder/crates",
         "builder/rt",

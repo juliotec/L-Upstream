@@ -61,6 +61,7 @@ pub(crate) fn run(task: &Task<'_>, cx: &BuilderCx<'_>, args: &ResolveArgs) -> Re
         longshot: release.unwrap_or(resolve::UNRELEASED),
         nightly,
         api: api_version(),
+        game: None,
         game_build: None,
         features: None,
     };
@@ -92,6 +93,7 @@ pub(crate) fn run(task: &Task<'_>, cx: &BuilderCx<'_>, args: &ResolveArgs) -> Re
             OffReason::Incompatible
             | OffReason::Claim
             | OffReason::Cycle
+            | OffReason::Game
             | OffReason::GameBuild
             | OffReason::Feature => {
                 conflicts.push(base(json!({"a": off.id, "b": other, "why": off.reason.code()})));

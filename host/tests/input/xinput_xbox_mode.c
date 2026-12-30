@@ -58,7 +58,7 @@ static void binds_fresh(void) {}
 static int pad_bind[HOS_KEY_N][2] = {[HOS_KEY_TOGGLE_HUD] = {-1, -1}};
 static int sampled_pad(int i, int k) { return pad_bind[i][k]; }
 static LONG hud_bind_generation;
-static uint64_t oc_consumed_pads;
+static uint64_t row_play_pads;
 #include "host_settings.h"
 static const signed char pad_default[HOS_SW_N] = {1, 0, 3, 2, 7, 8, 9, 10, 15, 16, 6, 4, 13, 11, 14, 12};
 static volatile LONG pad_count_now;

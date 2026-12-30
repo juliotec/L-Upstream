@@ -81,7 +81,7 @@ pub const STAGED_MAX: usize = 4;
 /// How long a request can wait for a progress file to open. Once claimed, its snapshot follows
 /// that write through close and commit. Hosts without identified opens use the first close or
 /// completion. Compare event times so a late frame cannot make a timely request expire (#3718).
-pub const REQUEST_WAIT_NS: i64 = game_core::save_now::CONFIRM_TIMEOUT_NS;
+pub const REQUEST_WAIT_NS: i64 = game_api::save::TIMEOUT_NS;
 /// A data version's highest.
 pub const DATA_VERSION_MAX: i64 = 2_147_483_647;
 /// A value's JSON text, at most (`LSAPI_VALUE_BYTES`).
@@ -1900,13 +1900,13 @@ impl Storage {
         self.notes.shared.watching.store(true, Ordering::Relaxed);
     }
 
-    /// How far the mods' part of the game's saves has come, for the power menu ([`game_core::save_now`]).
-    pub fn save_receipt(&mut self) -> game_core::save_now::StorageReceipt {
+    /// How far the mods' part of the game's saves has come, for the power menu ([`game_api::SaveGame`]).
+    pub fn save_receipt(&mut self) -> game_api::save::StorageReceipt {
         let write = self.lock().published;
         // (the failures after the queue: the worker counts one before it is idle again)
         let idle = self.writer.idle();
         let failures = self.writer.save_failures.load(Ordering::Relaxed);
-        game_core::save_now::StorageReceipt { write, idle, failures }
+        game_api::save::StorageReceipt { write, idle, failures }
     }
 
     /// At the acquire phase, before the mods' frame event: the title screen seen (`on_title`: the game's state says

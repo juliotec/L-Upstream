@@ -558,9 +558,9 @@ const RETIRED: &[(&str, &str)] = &[
     // line once)
     ("ocarina_controls", "&opts.ocarina_controls"),
 ];
-// (the system mods' rows that save no line: the cheats mod's rows, which hold for the run only (game/mods/cheats
+// (the system mods' rows that save no line: the cheats mod's rows, which hold for the run only (games/oot/mods/cheats
 // settings.rs PER_RUN), and the HUD's Reset button; the Debug tools' actions, the cheats mod's rows for the run:
-// game/mods/cheats debug_tab.rs; its inventory's rows, inv_*, are kept for the run and none is in FROZEN)
+// games/oot/mods/cheats debug_tab.rs; its inventory's rows, inv_*, are kept for the run and none is in FROZEN)
 const GAME_NOT_SAVED: [&str; 15] = [
     "heart_protection",
     "invincible",
@@ -587,21 +587,16 @@ const SWITCH_SETTINGS: [&str; 5] =
 /// (a saved setting that is no line of its own: Custom output size is a text view of output_res's line (codec outputText))
 const VIEWS_OF_A_LINE: [&str; 1] = ["custom_output_size"];
 
-/// (mod folder, manifest) of every mod with a manifest (game/mods/*/mod.toml), sorted by folder.
+/// (mod folder, manifest) of every system mod (every game's and each game's own), sorted by folder.
 fn manifests() -> Vec<(String, Value)> {
-    let mut out: Vec<(String, Value)> = std::fs::read_dir(root().join("game/mods"))
-        .expect("game/mods")
-        .flatten()
-        .filter(|e| mod_manifest::has(&e.path()))
-        .map(|e| {
-            let text = std::fs::read(e.path().join(mod_manifest::NAME)).expect("mod.toml");
-            let name = e.file_name().to_string_lossy().into_owned();
+    mod_manifest::system_folders(&root())
+        .into_iter()
+        .map(|(name, rel)| {
+            let text = std::fs::read(root().join(rel).join(mod_manifest::NAME)).expect("mod.toml");
             let value = mod_manifest::to_value(&text).unwrap_or_else(|err| panic!("{name}: {err}"));
             (name, value)
         })
-        .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    out
+        .collect()
 }
 
 fn settings(manifest: &Value) -> Vec<Value> {
@@ -744,7 +739,8 @@ fn the_area_mods_keep_the_renderer_s_keys() {
     let mut decls: BTreeMap<String, (String, Value)> = BTreeMap::new();
     for area in api::settings::AREA_MODS {
         let folder = area.strip_prefix("system/").expect("an area mod is system/<area>");
-        let path = root().join("game/mods").join(folder);
+        let all = mod_manifest::system_folders(&root());
+        let path = root().join(all.iter().find(|(n, _)| n == folder).map_or(folder, |(_, rel)| rel));
         assert!(
             mod_manifest::has(&path),
             "game/mods/{folder}'s manifest is missing: an area mod (api::settings::AREA_MODS)"

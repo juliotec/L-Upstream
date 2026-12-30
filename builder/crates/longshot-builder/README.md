@@ -24,7 +24,7 @@ with. It parses the command line and hands the work to `build-driver`.
   longshot-builder dev prepare <folder>                      (a built folder's shaders prepared again, supervised)
   longshot-builder dev share <folder> [--out <dir>]          (the pipeline list's zip)
   longshot-builder dev sources | stamps | storage
-  longshot-builder dev discover | sites | lift | profile | site-hooks | words | decode ...   (the lifter's own)
+  longshot-builder dev discover | sites | package | lift | profile | site-hooks | words | decode ...   (the lifter's own)
   longshot-builder dev tools check | install | add | make    (tools.lock: developers, CI)
   ```
 
@@ -39,6 +39,8 @@ with. It parses the command line and hands the work to `build-driver`.
   - [`discover.rs`](src/dev/discover.rs): `discover --image <dir>`: the image's discovery, its counts and time;
   - [`sites_cmd.rs`](src/dev/sites_cmd.rs): `sites --image <dir> --tables <game>`: the build's hook sites read,
     resolved and placed over the image's discovery, a line each; exit 1 naming a site that does not resolve or fit;
+  - [`package.rs`](src/dev/package.rs): `package <games/id> [--image <dir>]`: a game's package checked: its `game.toml`'s
+    values and switches, its sites as the lift reads them and, with an image, placed in it; exit 1 when something is wrong;
   - [`lift_cmd.rs`](src/dev/lift_cmd.rs): `lift`: the whole lift, from the image to gen/ (`lift::whole`), with its
     switches: `--profile-generate`, `--profile`, the IR's (`--sync-all-at-calls`,
     `--mark-each`, `--no-simplify`), the units' costs, `--jobs`, `--store`, `--force`, `--output json`. It
@@ -57,7 +59,7 @@ with. It parses the command line and hands the work to `build-driver`.
 ## Used by / uses
 
 Used by nothing in the workspace (it is the program); `tests/py/test_lifter_semantics.py` runs `dev words`; CI, tools-check.yml and Release's Longshot tools workflow run `dev tools`. Uses `build-driver`,
-`build-base`, `build-core`, `build-assets` (`dev share`) and `game-files` (`doctor`'s disk); `dev` uses `a64`, `cfg`, `edits`, `image`, `lift`, `llvm`, `mir`, `passes`,
+`build-base`, `build-core`, `build-assets` (`dev share`), `games` (`dev package`) and `game-files` (`doctor`'s disk); `dev` uses `a64`, `cfg`, `edits`, `image`, `lift`, `llvm`, `mir`, `passes`,
 `profile` and `sites`.
 
 ## Rules it keeps

@@ -1,6 +1,6 @@
 # The host's input checks (tests/README.md): the pads, keyboard and mouse as read_input routes them, the Npad states.
 ls_test(input_background SOURCES input_background.cpp input_background.c NO_DOCTEST CUTS hs_source hs_move_turn input_hid_head input_attr
-        input_api_sw_bind input_api_pad input_api_keys input_sprint_blocked input_hid_state input_pad_player input_hid_read input_hid_npad input_glue
+        input_api_sw_bind input_api_pad input_api_keys input_game_pad game_row_play input_hid_state input_pad_player input_hid_read input_hid_npad input_glue
         LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m> FLAGS -Wno-missing-field-initializers DEFINES _CRT_SECURE_NO_WARNINGS WARN)
 ls_test(left_stick SOURCES left_stick.c NO_DOCTEST CUTS input_left_stick WARN)
 # (batch 12: typed text to the Insert menu's fields)
@@ -15,15 +15,12 @@ ls_test(key_press_queue SOURCES key_press_queue.c NO_DOCTEST CUTS kpq_api kpq_qu
 ls_test(key_press_push SOURCES key_press_push.c NO_DOCTEST CUTS kpq_sdl_events
         INCLUDES "${REPO}/host/posix" FLAGS -std=gnu11 -Wno-unused-function WARN NEEDS linux)
 ls_test(keyboard_menu_option SOURCES keyboard_menu_option.cpp CUTS kmo_policy kmo_record kmo_alt FLAGS -Wno-unused-function WARN)
-# (batch 29-30: the flight's double-tap, armed by its own row only)
-ls_test(flight_shortcut SOURCES flight_shortcut.c NO_DOCTEST CUTS input_flight FLAGS -Wno-unused-function WARN)
 # (batch 31-32: input recordings, issue 1113: the format, the glue a process a scenario, the callers' wiring)
 ls_test(input_movie SOURCES input_movie.cpp movie_format.c movie_glue.c NO_DOCTEST CUTS input_movie_glue
         INCLUDES "${REPO}/host" "${REPO}/game" LIBS m FLAGS -Wno-format-truncation NEEDS linux TIMEOUT 300)
 ls_test(keyboard_option SOURCES keyboard_option.cpp CUTS kmo_policy ko_key FLAGS -Wno-unused-function WARN)
 ls_test(gyro_rearm SOURCES gyro_rearm.c NO_DOCTEST CUTS input_gyro_rearm FLAGS -std=c11 -Wno-unused-function WARN)
 # (batch 27-28)
-ls_test(aim_invert SOURCES aim_invert.c NO_DOCTEST CUTS input_api_sw_bind input_api_pad input_api_keys aim_touchpad aim_hid aim_hid_range aim_hid_pads input_pad_player aim_pad_block FLAGS -std=c11 -Wno-unused-function WARN)
 ls_test(alt_enter_kmap SOURCES alt_enter.c NO_DOCTEST DEFINES ALT_CASE=0 FLAGS -std=c11 WARN)
 ls_test(alt_syschar_game SOURCES alt_enter.c NO_DOCTEST CUTS alt_syschar_game DEFINES ALT_CASE=1 FLAGS -std=c11 WARN)
 ls_test(alt_syschar_pop SOURCES alt_enter.c NO_DOCTEST CUTS alt_syschar_pop DEFINES ALT_CASE=2 FLAGS -std=c11 WARN)

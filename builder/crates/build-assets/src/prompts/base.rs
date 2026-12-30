@@ -1,5 +1,5 @@
 //! What the game folder keeps of the two game files the prompts write over (the textures, the layouts): not a copy
-//! (the host reads them from the romfs as they stream: `game/mods/prompts/src/base.rs`), only the game's bytes under every run
+//! (the host reads them from the romfs as they stream: `games/oot/mods/prompts/src/base.rs`), only the game's bytes under every run
 //! any face may write, and the few bytes the host knows the file by.
 //!
 //! ```text
@@ -38,7 +38,7 @@ pub fn base(file: &[u8], ranges: &[(usize, usize)], samples: &[u64]) -> Vec<u8> 
     out
 }
 
-/// The bytes a sample holds (`game/mods/prompts/src/live.rs SAMPLE_LEN`).
+/// The bytes a sample holds (`games/oot/mods/prompts/src/live.rs SAMPLE_LEN`).
 pub const SAMPLE: usize = 64;
 
 fn u64_at(d: &[u8], at: usize) -> Option<usize> {
@@ -71,30 +71,10 @@ pub fn textures_base(bntx: &[u8], ranges: &[(usize, usize)]) -> Vec<u8> {
     base(bntx, &r, &samples)
 }
 
-/// A file's runs' ranges (`textures.bin`, `ring.bin`: a magic, u32 count, then each entry's 4 bytes, u32 runs and the
-/// runs).
-pub fn run_ranges(bin: &[u8]) -> Vec<(usize, usize)> {
-    let u32_at = |at: usize| {
-        bin.get(at..at.checked_add(4)?).map(|b| u32::from_le_bytes(b.try_into().expect("4 bytes")) as usize)
-    };
-    let mut out = Vec::new();
-    let Some(count) = u32_at(4) else { return out };
-    let mut at = 8;
-    for _ in 0..count {
-        let Some(nr) = u32_at(at + 4) else { break };
-        at += 8;
-        for _ in 0..nr {
-            let (Some(off), Some(len)) = (u32_at(at), u32_at(at + 4)) else { return out };
-            out.push((off, len));
-            at += 8 + len;
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prompts::runs::run_ranges;
 
     #[test]
     fn ranges_merge_into_runs_of_the_game_s_bytes() {
@@ -190,19 +170,5 @@ mod tests {
         std::fs::write(d.join("base"), touching).unwrap();
         assert_eq!(run("game"), Some(3), "a base whose runs touch is refused");
         std::fs::remove_dir_all(&d).unwrap();
-    }
-
-    #[test]
-    fn a_bin_s_ranges() {
-        let mut bin = b"HPTX".to_vec();
-        bin.extend(1u32.to_le_bytes());
-        bin.extend([0xff, 0, 0, 0]);
-        bin.extend(2u32.to_le_bytes());
-        for (off, data) in [(64u32, &b"ab"[..]), (900, b"xyz")] {
-            bin.extend(off.to_le_bytes());
-            bin.extend((data.len() as u32).to_le_bytes());
-            bin.extend(data);
-        }
-        assert_eq!(run_ranges(&bin), [(64, 2), (900, 3)]);
     }
 }

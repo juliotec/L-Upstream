@@ -35,7 +35,7 @@ impl Services {
                 )));
             }
         }
-        let Some(a) = game_core::actors::find(main, super::actors::game_handle(actor)) else { return Ok(false) };
+        let Some(a) = self.actor(main, actor) else { return Ok(false) };
         let what = if a.type_name.is_empty() { "an actor".to_owned() } else { a.type_name };
         let owner = id.clone();
         let live = self.live_add(main, &id, format!("{what} directed"), move |s, _| {

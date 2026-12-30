@@ -1,7 +1,8 @@
 # System mods
 
 A **system mod** is a mod that ships with Longshot. It is in the repository under
-[`game/mods/<name>/`](../../game/mods), and a normal build embeds a script system mod's files and precompiled JavaScript
+[`game/mods/<name>/`](../../game/mods) when it is for every game, or in a game's package,
+`games/<id>/mods/<name>/`, when it is for that game alone. A normal build embeds a script system mod's files and precompiled JavaScript
 in the binary, not in a folder on disk. The game loads that JavaScript instead of compiling TypeScript at startup.
 Changed sources read through the development override `HOS_SYSTEM_MODS_DIR` are compiled as they load. A new Longshot
 release brings the mod's new version. Its id is `system/<name>`. A script system mod is written against the same API
@@ -48,7 +49,7 @@ in the areas it covers. Both mods are `"always"` and not required, so they start
 the player's included, and the player may switch each off in the Mods tab's **Built-in** group as well. Their own data
 (the light strings and the placed props) is in their storage. To add an event, add it to `EVENTS` with its settings in
 the seasonal mod's `mod.toml`, as Christmas's (its switch and its live flag are `FROZEN` keys), a heading on the page
-and a welcome (in the mod's `strings/`). To remove the Christmas event, take out `game/mods/christmas`, its entry,
+and a welcome (in the mod's `strings/`). To remove the Christmas event, take out `games/oot/mods/christmas`, its entry,
 settings and heading, and its rows in both the menu layout test's expected order (`game/mods/menu/test/menu.test.ts`)
 and the player settings table (`docs/user/graphics-and-controls.md`). Keep the saved keys in `FROZEN` and add them to
 `RETIRED` too, so they cannot be reused, and remove the event's label and help lines from the menu mod's thirteen
@@ -83,7 +84,7 @@ any shipped `data/lights.json` copy another player was given).
 The game never takes a mod's word that it is a system mod. A script system mod's files are compiled into the program:
 
 1. **The build embeds them.** The `api` crate's build script makes the table (`api::system::built`, by the `schema`
-   crate's `system_mods_rust`) from the checkout's script system mods in `game/mods/`: each one's name, the hash of its
+   crate's `system_mods_rust`) from the checkout's script system mods in `game/mods/` and `games/<id>/mods/`: each one's name, the hash of its
    shipped files, its `system` defaults, and the shipped files themselves (`SYSTEM_FILES`, `include_bytes!` of each).
    The shipped files are the folder's and, for each screen effect's `.glsl`, the `.glsl.spv` the build compiled from
    it (the `gen-shaders` crate, into `gen/shaders/mods/<name>/`: nothing compiled is checked in;
@@ -480,19 +481,19 @@ until the player turns it on in the Mods tab ([its switch](#the-discord-status))
 Some of Longshot's built-in mods are Rust: cheats, Camera centering, Scene, Settings, Save slots, shadows, Grass, HDR,
 Sprint and walk, Voice language and Widescreen UI. Each is Rust because it
 needs what the public API does not give a script yet, or native code on the same hit (each one's reason:
-[game/DESIGN.md](../../game/DESIGN.md#the-mod-trait)); the rest are TypeScript. The game is built with them (each folder of `game/mods/` with a `Cargo.toml` is one, a crate the
-game's registry of native mods lists), so nothing of theirs is in `SYSTEM_FILES`. Each is one folder of `game/mods/<name>/`, laid out as a mod is, and reads as an example of one:
+[game/DESIGN.md](../../game/DESIGN.md#the-mod-trait)); the rest are TypeScript. The game is built with them (each of the system mods' folders with a `Cargo.toml` is one, a crate the
+game's registry of native mods lists), so nothing of theirs is in `SYSTEM_FILES`. Each is one folder, laid out as a mod is, and reads as an example of one:
 
 | File | What it is |
 |---|---|
 | `mod.toml` | Its manifest, in the [player's format](manifest.md): `id` (`system/<name>`), `name`, `version`, `description`, `permissions`, `sites` (the game's hook sites its handlers use), `settings` (each with its `place` in the Insert menu) and `system`. It names no code: the folder's `Cargo.toml` makes it a Rust mod. The game's build reads it with the game's own reader, and a bad one fails the build, naming the mod and the error |
-| `sites.toml` | The hook sites the mod alone handles, in the one format of every owner's sites ([hooks](../dev/reference/hooks.md#the-format)), read with the core's by the same reader: each site's definition and where it is in each supported game build (its `builds.<id>` entry; `Longshot.exe mod sites port` writes a new build's). A build with no place for one of its required sites leaves the mod out, and the game holds it back, "not available for your game version", saying which. A mod uses only the core's sites and its own (a test reads its `mod.toml` and sources). A mod that handles only the core's sites has none. Text speed and size (`game/mods/text`, TypeScript) is the whole example: its site's row and its `rules.toml` over it, named nowhere else |
+| `sites.toml` | The hook sites the mod alone handles, in the one format of every owner's sites ([hooks](../dev/reference/hooks.md#the-format)), read with the core's by the same reader: each site's definition and where it is in each supported game build (its `builds.<id>` entry; `Longshot.exe mod sites port` writes a new build's). A build with no place for one of its required sites leaves the mod out, and the game holds it back, "not available for your game version", saying which. A mod uses only the core's sites and its own (a test reads its `mod.toml` and sources). A mod that handles only the core's sites has none. Text speed and size (`games/oot/mods/text`, TypeScript) is the whole example: its site's row and its `rules.toml` over it, named nowhere else |
 | `src/hooks.rs` | Its sites' callbacks: what runs at each site, over the site's registers. On an outcome site (one that changes the game's outcome on a worker thread, which takes no handler at run time: Voice language's `options.voiceWritten`) it is an engine callback, listed in the crate's `ENGINE_CALLBACKS` and installed at start by `longshot-game` (its registry's `NATIVE_ENGINE`) whether the mod runs or not; it reads a value the mod sets while it runs |
 | `src/lib.rs` | The mod (`api::Mod`) and its one entry point, `api::native_mod!(<the mod>, keys: [<the setting keys its code reads>]);`: the `pub fn new()` the game's registry calls when the mod starts, and a compile-time check that each key is in its `mod.toml`. The mod reads its manifest, if it needs it, from `cx.manifest()` |
 | `effects/*.glsl` | Its screen effects' shaders, carried in its code (`include_bytes!`) and compiled when it makes the effect and run through `longshot/gfx` as a script mod's are (`ModApi::gfx`; [Output effects](gfx.md#output-effects)) |
 | `Cargo.toml` | Its crate, `sysmod-<name>` |
 
-The sites a built-in mod uses stay the core's (in `game/sites/sites.toml`, not the mod's `sites.toml`) when something
+The sites a built-in mod uses stay the core's (in `games/oot/sites.toml`, not the mod's `sites.toml`) when something
 other than that mod uses them too: a public API, the core's own features, or several mods. Its handler then goes on the
 core's site through its manifest's `sites`, and the shared game access stays in the core (`game_core::heart_protection`, `game_core::state`):
 
@@ -513,7 +514,7 @@ environment, which the builder makes with `longshot_env.txt` resolved, by `longs
 `switchValues`, a choice's switch value per option (an option may list spellings as `a|b`, `*` for any other value, `<empty>` for an empty one; naming `<empty>` also reads the value with the old host parser's white-space trim), `switchScale`, a slider's multiplier, and `switchAdd`, added to it; [switches](../dev/reference/switches.md#switches-that-set-a-setting)),
 and, until input movies name settings by key, a `legacyId` (its old option number).
 
-**The registry.** `longshot-game`'s `build.rs` walks `game/mods/*/` and makes the registry of the native mods
+**The registry.** `longshot-game`'s `build.rs` walks `game/mods/*/` and `games/*/mods/*/` and makes the registry of the native mods
 (`longshot-game/src/registry.rs`): for each folder with a `Cargo.toml` or a manifest with no `runtime`, its `mod.toml` checked by the game's reader
 (`api::manifest::native`) as the game is built, embedded, and parsed once into the manifest the loader, the Insert
 menu's start-up rows and the input movies read, and its constructor, which runs only when the loader starts the mod.
@@ -521,10 +522,10 @@ Its test checks every built-in mod's manifest; `api::native_mod!` checks each cr
 
 **Adding a built-in Rust mod:**
 
-1. Its folder, `game/mods/<name>/`: `mod.toml` (`id = "system/<name>"`), `Cargo.toml` (`name = "sysmod-<name>"`,
+1. Its folder, `game/mods/<name>/` (or `games/<id>/mods/<name>/`, one game's alone): `mod.toml` (`id = "system/<name>"`), `Cargo.toml` (`name = "sysmod-<name>"`,
    `api` among its dependencies), and `src/lib.rs` with the mod and its `api::native_mod!` line.
 2. Its crate in the three lists cargo needs and a build script cannot write: the root `Cargo.toml`'s workspace
-   `members` and `[workspace.dependencies]` (`sysmod-<name> = { path = "game/mods/<name>" }`), and
+   `members` and `[workspace.dependencies]` (`sysmod-<name> = { path = "<its folder>" }`), and
    `game/crates/longshot-game/Cargo.toml`'s `[dependencies]` (`sysmod-<name>.workspace = true`).
    `longshot-game/tests/registry.rs` fails while one of them is missing.
 
@@ -538,14 +539,15 @@ to the host (the controllers' reads, the widescreen picture), each listed in tha
 
 `Longshot.exe mod check` reads a folder as a player's mod, so it refuses a built-in one's `system/` id.
 The built-in mods are checked as the build takes them instead (`modtool`'s `check_built_in`, run over every
-`game/mods/*` by its test `every_built_in_mod_passes`): a script one by the system mods' reader and every rule of
+system mod by its test `every_built_in_mod_passes`): a script one by the system mods' reader and every rule of
 `mod check`, a Rust one's `mod.toml` by `api::manifest::native` and its `sites.toml` by the tables' reader.
 
 ## Making a system mod
 
-1. Put it in `game/mods/<name>/`, laid out as `Longshot.exe mod init` lays out a mod: `mod.toml` with
+1. Put it in `game/mods/<name>/`, or in `games/<id>/mods/<name>/` when it is about one game (a name is one mod's in
+   both), laid out as `Longshot.exe mod init` lays out a mod: `mod.toml` with
    `id = "system/<name>"` and its `system` object, its TypeScript in `src/`, a `tsconfig.json` that extends
-   `game/mods/tsconfig.base.json` (the other mods' four lines; `game/mods/.gitignore` is every mod's), the API's types
+   `game/mods/tsconfig.base.json` (the other mods' four lines; the repository's `.gitignore` covers every mod), the API's types
    in `types/` (written by `Longshot.exe mod types`, not committed), and `test/`. There is no `package.json`: nothing
    needs npm. `mod.toml`'s `entry` is `src/main.ts`. The build embeds the source and the JavaScript it compiles.
    Everything is shipped but the top-level `test/`, `types/`, `node_modules/`, `package.json`, `package-lock.json`,

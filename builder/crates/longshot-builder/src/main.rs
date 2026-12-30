@@ -71,9 +71,10 @@ const USAGE: &str =
                             and, with --benchmark-out, written as JSON)
        longshot-builder build --profile <id | dir> [--builds-dir <dir>] [--game <file.nup | file.nx | dump folder>] [--upscaler dlss,fsr4,xess|none]
                             [--language <code>] [--accept-licenses nvidia,amd,intel] [--prepare-shaders on|off]
-                            [--streamline on|off] [--compile-shaders most|all] [--jobs N]
+                            [--streamline on|off] [--compile-shaders most|all] [--jobs N] [--allow-unsupported]
                             (the settings given written into the profile's profile.json, then its game folder made
-                            current: built, built again, its shaders prepared, or nothing when it is)
+                            current: built, built again, its shaders prepared, or nothing when it is;
+                            --allow-unsupported: also a game Longshot does not support, kept for that game)
        longshot-builder check --game <file.nup | file.nx | dump folder>
        longshot-builder verify (--profile <id | dir> | --out <folder>) [--repair] [--jobs N]
                             (the game folder's files checked against what the build put there; --repair, with
@@ -181,6 +182,8 @@ struct Args {
     prepare_shaders: Option<bool>,
     /// `build --streamline on|off`: the profile's choice of NVIDIA Streamline, written.
     streamline: Option<bool>,
+    /// `build --allow-unsupported`: the player's yes to a game Longshot does not support, written.
+    allow_unsupported: bool,
     /// `--accept-licenses`: the vendors whose licenses the player accepted (build_driver::runtimes).
     licenses: Option<Vec<build_driver::runtimes::Vendor>>,
     /// `compile --only renderer|game`: the renderer alone (no lift needed), or the game without the renderer.
@@ -300,6 +303,7 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
             "--prepare-only" if dev && cmd == "runtime" => a.prepare_only = true,
             "--prepare-shaders" if !dev && building => a.prepare_shaders = Some(on_off(value()?)?),
             "--streamline" if !dev && building => a.streamline = Some(on_off(value()?)?),
+            "--allow-unsupported" if !dev && building => a.allow_unsupported = true,
             "--accept-licenses" if building => {
                 let more = build_driver::runtimes::Vendor::parse_list(&value()?).map_err(player)?;
                 let all = a.licenses.get_or_insert_with(Vec::new);
@@ -561,14 +565,26 @@ fn settings(a: &Args) -> play::Settings {
         prepare_shaders: a.prepare_shaders,
         streamline: a.streamline,
         streamline_license: false,
+        allow_unsupported: a.allow_unsupported,
         upscaler_edits: Vec::new(),
     }
 }
 
 /// The program's version folder, profile and its settings for `build --profile` (`exe`: this program): the profile
-/// resolved (a managed one's cache and upscalers set from its installation), the settings given written into it.
-fn profile_of(a: &Args, exe: &Path) -> std::result::Result<(PathBuf, PathBuf, build_driver::play::Profile), String> {
-    let r = play::resolve_profile(exe, a.profile.as_deref())?;
+/// resolved (a managed one's cache and upscalers set from its installation), the settings given written into it. A
+/// `build` of a game Longshot does not support stops here without the player's yes, the profile as it was.
+fn profile_of(a: &Args, exe: &Path) -> Result<(PathBuf, PathBuf, build_driver::play::Profile)> {
+    use build_driver::play::{Profile, check_allowed};
+    let unreadable = |text: String| Error::player("profile_unreadable", text);
+    let r = play::resolve_profile(exe, a.profile.as_deref()).map_err(unreadable)?;
+    if a.command == "build" && !a.allow_unsupported {
+        let had = Profile::read(&r.dir).ok().flatten().unwrap_or_default();
+        if let Some(game) = a.game.clone().or_else(|| had.game_in(&r.dir))
+            && let Ok(game) = GameSource::from_path(&game)
+        {
+            check_allowed(&game, &had)?;
+        }
+    }
     let version = exe.parent().unwrap_or(Path::new(".")).to_path_buf();
     let mut settings = settings(a);
     let installed = build_driver::play::installed_upscalers(&version);
@@ -579,7 +595,8 @@ fn profile_of(a: &Args, exe: &Path) -> std::result::Result<(PathBuf, PathBuf, bu
     } else {
         None
     };
-    let mut p = play::profile_for(&r.dir, &settings, &|| play::SetUp::NoWindow).map_err(|(_, text)| text)?;
+    let mut p =
+        play::profile_for(&r.dir, &settings, &|| play::SetUp::NoWindow).map_err(|(_, text)| unreadable(text))?;
     if let Some((cache, _)) = r.managed {
         build_driver::set_flag("LONGSHOT_CACHE", &cache.to_string_lossy());
     }
@@ -588,8 +605,8 @@ fn profile_of(a: &Args, exe: &Path) -> std::result::Result<(PathBuf, PathBuf, bu
     }
     let dir = match &a.modpack {
         Some(name) => {
-            let dir = build_driver::modhook::packs::resolve(&r.dir, name).map_err(|e| e.to_string())?;
-            play::check_pack(&version, &dir)?;
+            let dir = build_driver::modhook::packs::resolve(&r.dir, name).map_err(|e| unreadable(e.to_string()))?;
+            play::check_pack(&version, &dir).map_err(unreadable)?;
             dir
         }
         None => r.dir,
@@ -629,7 +646,7 @@ fn build_cmd(a: &Args, exe: &Path, release: Option<&str>, builder: &str) -> Exit
     let r = Reporter::stdout(format(a));
     let (version, dir, p) = match profile_of(a, exe) {
         Ok(v) => v,
-        Err(text) => return fail(say_error(&r, Error::player("profile_unreadable", text), None)),
+        Err(e) => return fail(say_error(&r, e, None)),
     };
     // (one at a time per profile: a play of it (building, or its game running) or another build of it stops this one
     // here, said (single.rs); the work folder's lock stops a build of another profile sharing it)
@@ -732,7 +749,7 @@ fn verify_cmd(a: &Args, exe: &Path, builder: &str) -> ExitCode {
     let fail = |e: Error| say_error(&r, e, None);
     let checked = (|| -> std::result::Result<bool, String> {
         let profile = match a.profile.is_some() {
-            true => Some(profile_of(a, exe).map_err(|t| fail(Error::player("profile_unreadable", t)))?),
+            true => Some(profile_of(a, exe).map_err(fail)?),
             false => None,
         };
         let out = match (&profile, &a.out) {
@@ -2052,6 +2069,10 @@ mod tests {
         assert!(args("build --profile /p --builds-dir=").is_err());
         assert_eq!(args("build --profile /p --streamline on").ok().unwrap().streamline, Some(true));
         assert_eq!(args("build --profile /p --streamline off").ok().unwrap().streamline, Some(false));
+        assert!(args("build --profile /p --allow-unsupported").ok().unwrap().allow_unsupported);
+        assert!(!args("build --profile /p").ok().unwrap().allow_unsupported);
+        assert!(args("verify --profile /p --allow-unsupported").is_err());
+        assert!(args("dev build --game g --out o --allow-unsupported").is_err(), "a developer's build asks nothing");
         assert!(args("build --profile /p --streamline maybe").is_err());
         assert!(
             args("dev build --game g --out o --streamline on").is_err(),
@@ -2305,7 +2326,7 @@ mod tests {
         let line = |s: String| args(&s).ok().unwrap();
         // (no profile.json and no --game: said)
         let a = line(format!("build --profile {}", prof.display()));
-        assert!(profile_of(&a, &exe).unwrap_err().contains("--game"));
+        assert!(profile_of(&a, &exe).unwrap_err().to_string().contains("--game"));
         let a = line(format!("build --profile {} --game {}", prof.display(), d.join("missing.nup").display()));
         assert!(profile_of(&a, &exe).is_err(), "a copy that is not one");
         let a = line(format!(
@@ -2324,6 +2345,61 @@ mod tests {
         // (again with nothing given: the profile's, nothing written)
         let a = line(format!("build --profile {}", prof.display()));
         assert_eq!(profile_of(&a, &exe).unwrap().2, read);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A game Longshot has no package for is built for a profile only on the player's yes, whichever way the build is
+    /// asked for: `--game`, a profile that names it already, a play (`play::options`). The yes is that game's alone.
+    #[test]
+    fn a_game_longshot_does_not_support_is_built_only_on_the_player_s_yes_to_it() {
+        use build_driver::play::{Profile, options};
+        let d = std::path::absolute(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../target/test-scratch")
+                .join(format!("main-unsupported-{}", std::process::id())),
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        // (a dump folder of program `title`: main's header and main.npdm's ids are all that is read)
+        let dump = |name: &str, title: u64| {
+            let at = d.join(name);
+            std::fs::create_dir_all(at.join("romfs")).unwrap();
+            std::fs::create_dir_all(at.join("exefs")).unwrap();
+            let mut main = vec![0u8; 0x100];
+            main[..4].copy_from_slice(b"NSO0");
+            main[0x40] = 0xe0;
+            std::fs::write(at.join("exefs/main"), main).unwrap();
+            let mut npdm = vec![0u8; 0x100];
+            npdm[..4].copy_from_slice(b"META");
+            npdm[0x70..0x74].copy_from_slice(&0x80u32.to_le_bytes());
+            npdm[0x80..0x84].copy_from_slice(b"ACI0");
+            npdm[0x90..0x98].copy_from_slice(&title.to_le_bytes());
+            std::fs::write(at.join("exefs/main.npdm"), npdm).unwrap();
+            at
+        };
+        let (one, two) = (dump("one", 0x0100_0000_0000_1000), dump("two", 0x0100_0000_0000_2000));
+        let (exe, prof) = (d.join("version/longshot-builder"), d.join("profile"));
+        let line = |s: String| args(&s).ok().unwrap();
+        let build = |more: String| profile_of(&line(format!("build --profile {}{more}", prof.display())), &exe);
+        let refused = |r: Result<(PathBuf, PathBuf, Profile)>| assert_eq!(r.unwrap_err().code(), "unsupported_build");
+
+        refused(build(format!(" --game {}", one.display())));
+        assert!(Profile::read(&prof).unwrap().is_none(), "nothing written");
+        let (version, _, p) = build(format!(" --game {} --allow-unsupported", one.display())).unwrap();
+        assert_eq!(p.allow_unsupported.as_deref(), Some("0100000000001000"));
+        assert_eq!(Profile::read(&prof).unwrap().unwrap(), p, "kept");
+        options(&version, &prof, &p, "b1").unwrap(); // (a play after an update builds it again)
+        build(String::new()).unwrap();
+        build(format!(" --game {}", one.display())).unwrap();
+
+        refused(build(format!(" --game {}", two.display())));
+        assert_eq!(Profile::read(&prof).unwrap().unwrap(), p, "another game's copy not taken");
+        // (a profile that names such a copy and holds no yes to it: a launcher's, or edited by hand)
+        let mut other = p.clone();
+        other.game = Some(two);
+        other.write(&prof).unwrap();
+        refused(build(String::new()));
+        assert_eq!(options(&version, &prof, &other, "b1").unwrap_err().code(), "unsupported_build", "a play");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

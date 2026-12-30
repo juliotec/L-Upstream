@@ -12,12 +12,14 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, TryLockError};
 
+use api::bindings::GameMode;
 use api::loader::{Loader, LoaderConfig};
 use api::manifest::Version;
 use api::profiles;
 use api::services::host::Hosts;
 use api::services::{Services, ServicesConfig};
 use api::storage::FlushHandle;
+use game_api::save::SkipTo;
 use game_sites::{MainThread, Phase};
 use host_sys::paths::{self, Dir, switch_on};
 use script::QuickJsHost;
@@ -207,10 +209,28 @@ fn benchmark_profile_mod(loader: &Loader) -> profiles::ProfileMod {
     }
 }
 
-/// The title skip (`api::title_skip`), armed at `game_init` before the game reads its title: when a loading system
+/// The title-skip mod's hidden setting whose run value `new` starts a new game.
+const NEW_GAME_KEY: &str = "start";
+
+/// Whether the run's value of [`NEW_GAME_KEY`] asks for a new game. Any other than `new` is refused, said in the log:
+/// the run starts as if it had none.
+fn new_game_asked(value: Option<&str>) -> bool {
+    match value.map(str::trim) {
+        Some("new") => true,
+        None | Some("") => false,
+        Some(other) => {
+            host_sys::log::warn(&format!(
+                "skip title: {NEW_GAME_KEY}={other} is not known: only {NEW_GAME_KEY}=new is, and the run starts as without it"
+            ));
+            false
+        }
+    }
+}
+
+/// The title skip (`game_code::skip_title`), armed at `game_init` before the game reads its title: when a loading system
 /// mod's `system.titleSkip` toggle is on for this start (the run's own value, else its options line, else its
 /// default). The launcher's slot alone arms nothing. That mod's hidden `start` set to `new` for the run alone
-/// (`LONGSHOT_SET` or `--set`, never its options line) arms a new game in its place ([`api::title_skip::new_game`]).
+/// (`LONGSHOT_SET` or `--set`, never its options line) arms a new game in its place.
 pub fn arm_title_skip(loader: &Loader) {
     let options: Arc<dyn api::settings::OptionsFile> = crate::options::early_doc();
     // (none in a benchmark run: it starts a new game from the title)
@@ -220,9 +240,9 @@ pub fn arm_title_skip(loader: &Loader) {
             loader.manifest(&r.id).is_some_and(|m| m.system.as_ref().is_some_and(|s| s.title_skip.is_some()))
         })
     };
-    let start = skippers().find_map(|r| crate::run_set::get(&r.id, api::title_skip::NEW_GAME_KEY));
-    if api::title_skip::start_asked(start.as_deref()) {
-        api::title_skip::new_game();
+    let start = skippers().find_map(|r| crate::run_set::get(&r.id, NEW_GAME_KEY));
+    if new_game_asked(start.as_deref()) {
+        game_code::skip_title(SkipTo::NewGame);
         return;
     }
     let on = skippers().any(|r| {
@@ -236,7 +256,9 @@ pub fn arm_title_skip(loader: &Loader) {
             None => m.settings.iter().any(|s| s.id == key && s.default == serde_json::Value::Bool(true)),
         }
     });
-    api::title_skip::arm(on);
+    if on {
+        game_code::skip_title(SkipTo::Save);
+    }
 }
 
 // The launcher cannot infer which mods actually loaded. Record the last run's choice,
@@ -383,8 +405,9 @@ pub fn loader_config(game_dir: &Path, hosts: &Hosts) -> LoaderConfig {
         longshot: release_of(&release),
         nightly: api::loader::resolve::nightly_of(&release),
         api: api_of(api::bindings::API_VERSION),
+        game: Some(games::running()),
         game_build: (!build.is_empty()).then_some(build),
-        features: api::services::features::present(groups, crate::hosts::drawn()),
+        features: api::services::features::present(groups, crate::hosts::drawn(), &game_code::parts()),
         system_table: api::system::table(),
         native: &crate::registry::NATIVE_MODS,
         // (the switch, or the Mods tab's Safe start asked for this start: taken, so the next start has its mods; a
@@ -497,6 +520,8 @@ fn services_with_options(options: Arc<dyn api::settings::OptionsFile>) -> Servic
         setting_switch: Box::new(|id, setting| {
             crate::mod_tests::setting_switch(id, setting).or_else(|| crate::run_set::get(id, setting))
         }),
+        game: game_code::parts(),
+        own: game_code::services,
     }
 }
 
@@ -609,6 +634,8 @@ fn make(main: &MainThread, start: Start) -> Option<Runtime> {
             save_user: Box::new(|| None),
             options: Arc::new(api::settings::options::MemOptions::default()),
             setting_switch: Box::new(|_, _| None),
+            game: game_code::parts(),
+            own: game_code::services,
         });
         s.set_mod_root(id, Some(root.to_path_buf()));
         s.set_log_rings(worker_rings.clone());
@@ -704,8 +731,8 @@ pub fn frame(main: &MainThread, frame: u64) {
         }
         let Runtime { services, loader, scripts, control, .. } = rt;
         game_sites::cost_step!("control", control.frame(main, frame, services, loader, scripts));
+        start_marks(services.game_mode());
     });
-    start_marks();
     game_sites::cost::end("acquire", t);
     game_sites::cost::frame();
     // (the game's test mode ended: the game quits with its exit code, the runtime let go)
@@ -718,8 +745,7 @@ pub fn frame(main: &MainThread, frame: u64) {
 /// play, which writes the timeline's line (`host/start_timeline.h`). And the files the builder served
 /// (builder_link::files::counts) logged when the title is left for a load, at the first frame in play and after 60 s
 /// of play: the start's opens, and none in play.
-fn start_marks() {
-    use game_core::state::Mode;
+fn start_marks(mode: GameMode) {
     use std::sync::atomic::{AtomicBool, Ordering};
     static STARTED: AtomicBool = AtomicBool::new(false);
     static LOADING: AtomicBool = AtomicBool::new(false);
@@ -729,12 +755,11 @@ fn start_marks() {
     if !STARTED.swap(true, Ordering::Relaxed) {
         host_sys::start::mark(c"mods_started");
     }
-    let mode = game_core::state::read().map(|s| s.mode);
-    if !LOADING.load(Ordering::Relaxed) && mode == Some(Mode::Loading) {
+    if !LOADING.load(Ordering::Relaxed) && mode == GameMode::Loading {
         LOADING.store(true, Ordering::Relaxed);
         log_files("the title left for a load");
     }
-    if !PLAY.load(Ordering::Relaxed) && mode == Some(Mode::Play) {
+    if !PLAY.load(Ordering::Relaxed) && mode == GameMode::Play {
         PLAY.store(true, Ordering::Relaxed);
         host_sys::start::mark(c"play");
         log_files("the first frame in play");
@@ -796,6 +821,14 @@ pub fn test_hooks() -> Rc<dyn script::testing::TestHooks> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_new_asks_for_a_new_game() {
+        assert!(super::new_game_asked(Some("new")) && super::new_game_asked(Some(" new ")));
+        for other in [None, Some(""), Some("New"), Some("newest"), Some("1")] {
+            assert!(!super::new_game_asked(other), "{other:?}");
+        }
+    }
+
     #[test]
     fn an_old_discord_opt_out_keeps_the_discord_mod_off() {
         assert_eq!(super::systems_off(Some("0")), ["system/discord"]);

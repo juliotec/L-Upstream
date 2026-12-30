@@ -133,6 +133,7 @@ fn the_loader_reads_a_pinned_mod_from_the_store_and_a_manual_one_by_path() {
         longshot: Some(Version::new(0, 9, 0)),
         nightly: None,
         api: (0, 3),
+        game: None,
         game_build: None,
         features: Vec::new(),
         system_table: SystemTable::default(),

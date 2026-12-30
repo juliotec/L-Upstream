@@ -1,8 +1,6 @@
-//! The fake game's map screens (`api::services::map::MapGame`, as `game_core::map` is the game's): a pause map and a
-//! minimap a test opens on its pages (`game.map.open`, `minimap`), the game's icons it gives a page (`game.map.page`),
-//! the layers the mods hand over as the game would draw them (`game.map.markers`), the overrides, and the cursor a test
-//! moves and chooses with (`moveCursor`, `choose`), whose events the services tell the mods. Navi's lines a test gives
-//! and reads back (`naviLines`, `naviSaid`).
+//! The fake game's map screens ([`MapGame`]): a pause map and a minimap a test opens on its pages (`game.map.open`,
+//! `minimap`), the game's icons it gives a page (`game.map.page`), the layers the mods hand over as the game would draw them (`game.map.markers`), the overrides, and the cursor a test
+//! moves and chooses with (`moveCursor`, `choose`), whose events the services tell the mods.
 //!
 //! **Its coordinates.** A page's map space is the world's x and z (a world point is at `[x, z]` on any page); a screen
 //! draws it at `origin + xz * scale` HUD pixels: the pause map from (640, 360) at 1 pixel a metre, the minimap from
@@ -13,15 +11,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
-use api::services::map::MapGame;
-use game_core::map::{
-    CursorEvent, GameIcon, GameIconKind, IconSelector, LayerKey, MapKind, MapView, Marker, MarkerState, Override,
-    Picture, Placement, Rect, Screen, ScreenChange, Show, Spot, Target, same_target,
+use game_api::map::{
+    CursorEvent, GameIcon, GameIconKind, IconSelector, LayerKey, MapGame, MapKind, MapView, Marker, MarkerState,
+    Override, Picture, Placement, Rect, Screen, ScreenChange, Show, Spot, Target,
 };
 use serde_json::{Value as J, json};
-
-/// Navi's lines the fake game has until a test gives others.
-const NAVI_LINES: [&str; 4] = ["hey", "listen", "look", "watchOut"];
 
 /// One screen: what it shows and how it draws a page.
 #[derive(Debug, Clone)]
@@ -47,8 +41,6 @@ struct State {
     cursor: Option<[f32; 2]>,
     focused: Option<Target>,
     events: Vec<CursorEvent>,
-    navi: Option<Vec<String>>,
-    said: Vec<(String, bool)>,
 }
 
 impl State {
@@ -364,7 +356,7 @@ impl FakeMap {
         let t = st.target(p, 24.0);
         // (as the game's cursor: the same target moved or changed is not focused again)
         let moved_on = match (&t, &st.focused) {
-            (Some(a), Some(b)) => !same_target(a, b),
+            (Some(a), Some(b)) => !a.is(b),
             (a, b) => a.is_some() != b.is_some(),
         };
         st.focused.clone_from(&t);
@@ -381,24 +373,9 @@ impl FakeMap {
         st.events.push(CursorEvent::Chosen(t));
         Ok(J::Bool(true))
     }
-
-    /// `game.map.naviLines(lines)`: Navi's lines from now on.
-    pub fn set_navi(&self, a: &J) -> J {
-        self.lock().navi =
-            Some(a.as_array().into_iter().flatten().filter_map(|l| l.as_str().map(str::to_owned)).collect());
-        J::Null
-    }
-
-    /// `game.map.naviSaid`: what Navi was asked to say, in order: `{ line, ifIdle }`.
-    pub fn said(&self) -> J {
-        J::Array(self.lock().said.iter().map(|(l, i)| json!({ "line": l, "ifIdle": i })).collect())
-    }
 }
 
 impl MapGame for FakeMap {
-    fn available(&self) -> bool {
-        true
-    }
     fn screen(&self, kind: MapKind) -> Option<Screen> {
         self.lock().shown(kind).map(|s| s.screen.clone())
     }
@@ -412,8 +389,12 @@ impl MapGame for FakeMap {
     fn world_to_page(&self, _page: &str, pos: [f32; 3]) -> Option<[f32; 2]> {
         Some([pos[0], pos[2]])
     }
-    fn set_layer(&self, key: &LayerKey, markers: Vec<Marker>) -> Result<(), &'static str> {
-        self.lock().layers.insert(key.clone(), markers);
+    fn set_layers(&self, removed: &[LayerKey], layers: Vec<(LayerKey, Vec<Marker>)>) -> Result<(), &'static str> {
+        let mut st = self.lock();
+        for key in removed {
+            st.layers.remove(key);
+        }
+        st.layers.extend(layers);
         Ok(())
     }
     fn remove_layer(&self, key: &LayerKey) {
@@ -468,13 +449,6 @@ impl MapGame for FakeMap {
         }
         s.screen.floor = Some(floor);
         st.set(MapKind::Pause, s);
-        true
-    }
-    fn navi_lines(&self) -> Vec<String> {
-        self.lock().navi.clone().unwrap_or_else(|| NAVI_LINES.map(str::to_owned).to_vec())
-    }
-    fn navi_say(&self, line: &str, if_idle: bool) -> bool {
-        self.lock().said.push((line.to_owned(), if_idle));
         true
     }
     fn placement(&self, kind: MapKind) -> Option<Placement> {

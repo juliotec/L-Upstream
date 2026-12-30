@@ -1,12 +1,12 @@
-//! `longshot/nav`: the game's navmesh, queried by its navmesh manager's update (game_core::nav).
+//! `longshot/nav`: the game's navmesh ([`game_api::nav`]).
 //!
-//! A query (a closest point, a path) is asked into game-core's slots and settled at a later frame's navmesh update
-//! with its point or its path (or null: none within the radius, no way, no navmesh now, or not made in time: see
+//! A query (a closest point, a path) is asked into the game's slots and settled at a later frame with its point or its path (or null: none within the radius, no way, no navmesh now, or not made in time: see
 //! [`NAV_FRAMES`]). With nothing asked, a frame costs a load.
 
+use game_api::nav::{Answer, Ask, QUERIES};
 use game_sites::MainThread;
 
-use crate::bindings::{NavApi, NavOptions, Vec3, resolve};
+use crate::bindings::{Feature, NavApi, NavOptions, Vec3, resolve};
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult};
 use crate::value::Json;
@@ -140,27 +140,26 @@ impl Services {
     pub(crate) fn nav_step(&mut self, main: &MainThread) {
         let running = !self.running.get_mut().is_empty();
         let frame = self.frame_no();
-        let n = self.nav.get_mut();
-        if n.queries.is_empty() {
+        if self.nav.get_mut().queries.is_empty() {
             return;
         }
+        let game = &self.game.nav;
+        let n = self.nav.get_mut();
         let settle = |q: Query, v: Json| {
             if q.path { resolve::nav_path(q.promise, v) } else { resolve::nav_closest(q.promise, v) }
         };
         let mut waiting = Vec::new();
         for q in std::mem::take(&mut n.queries) {
-            let answer = game_core::nav::take(main, q.slot);
+            let answer = game.take(main, q.slot);
             if q.path && answer.is_some() {
                 n.path_answered = frame;
             }
             match answer {
-                Some(game_core::nav::Answer::Point(p)) if !q.path => {
+                Some(Answer::Point(p)) if !q.path => {
                     let v = point_json(p, q.position);
                     settle(q, v);
                 }
-                Some(game_core::nav::Answer::Path { points, complete }) if q.path => {
-                    settle(q, path_json(&points, complete))
-                }
+                Some(Answer::Path { points, complete }) if q.path => settle(q, path_json(&points, complete)),
                 Some(_) => settle(q, Json::null()),
                 None => waiting.push(q),
             }
@@ -168,20 +167,21 @@ impl Services {
         // (once every answer is in: a path answered this frame gives the others their time again)
         for q in waiting {
             if !running || n.late(&q, frame) {
-                game_core::nav::cancel(main, q.slot);
+                game.cancel(main, q.slot);
                 settle(q, Json::null());
             } else {
                 n.queries.push(q);
             }
         }
         if n.queries.is_empty() {
-            game_core::nav::idle(main);
+            game.idle(main);
         }
     }
 
     /// A stopped mod's queries let go.
     pub(crate) fn nav_gone(&self, main: &MainThread, id: &ModId) {
-        self.nav.borrow_mut().gone(id, |slot| game_core::nav::cancel(main, slot), || game_core::nav::idle(main));
+        let game = &self.game.nav;
+        self.nav.borrow_mut().gone(id, |slot| game.cancel(main, slot), || game.idle(main));
     }
 }
 
@@ -189,7 +189,7 @@ impl NavApi for Services {
     fn closest(&self, cx: &mut CallCx<'_>, position: &Vec3, options: &NavOptions, promise: Promise) -> ApiResult<()> {
         let radius = radius_of(options)?;
         let p = position_of(position, "position")?;
-        self.nav_ask(cx, game_core::nav::Ask { position: p, radius, to: None }, promise)
+        self.nav_ask(cx, Ask { position: p, radius, to: None }, promise)
     }
 
     fn path(
@@ -202,32 +202,33 @@ impl NavApi for Services {
     ) -> ApiResult<()> {
         let radius = radius_of(options)?;
         let (p, goal) = (position_of(from, "start")?, position_of(to, "goal")?);
-        self.nav_ask(cx, game_core::nav::Ask { position: p, radius, to: Some(goal) }, promise)
+        self.nav_ask(cx, Ask { position: p, radius, to: Some(goal) }, promise)
     }
 }
 
 impl Services {
-    /// A query asked of game-core's slots for the mod (at most [`NAV_A_FRAME`] a frame, [`PATHS_A_FRAME`] of them paths,
+    /// A query asked of the game's slots for the mod (at most [`NAV_A_FRAME`] a frame, [`PATHS_A_FRAME`] of them paths,
     /// and [`PATHS_WAITING`] paths waiting), settled by [`Self::nav_step`].
-    fn nav_ask(&self, cx: &mut CallCx<'_>, ask: game_core::nav::Ask, promise: Promise) -> ApiResult<()> {
+    fn nav_ask(&self, cx: &mut CallCx<'_>, ask: Ask, promise: Promise) -> ApiResult<()> {
         let main = cx.main()?;
         let frame = self.frame_no();
+        let game = &self.game.nav;
         let mut n = self.nav.borrow_mut();
         let path = ask.to.is_some();
         if let Some(why) = n.over(cx.mod_id, frame, path) {
             return Err(ApiError::limit(why));
         }
-        let slot = match game_core::nav::ask(main, &ask) {
+        let slot = match game.ask(main, &ask) {
             Some(slot) => slot,
             // (a build without the search: null, as a navmesh that is not there)
-            None if path && game_core::nav::features() & game_core::nav::PATH == 0 => {
+            None if path && !self.feature(Feature::NavPath) => {
                 resolve::nav_path(promise, Json::null());
                 return Ok(());
             }
             None => {
                 return Err(ApiError::limit(format!(
                     "the game has {} navmesh queries waiting already, every mod's together",
-                    game_core::nav::QUERIES
+                    QUERIES
                 )));
             }
         };
@@ -238,6 +239,8 @@ impl Services {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     #[test]
@@ -269,8 +272,6 @@ mod tests {
 
     #[test]
     fn a_mod_asks_four_paths_a_frame_and_no_mod_takes_another_s() {
-        use std::sync::Arc;
-
         let settlements = Arc::new(crate::call::Settlements::default());
         let (a, b) = (ModId::new("a/mod"), ModId::new("b/mod"));
         let mut nav = NavService::default();
@@ -305,8 +306,6 @@ mod tests {
     /// Two mods' four long paths each, made one an update: the last is answered in the eighth frame, not given up.
     #[test]
     fn a_path_waits_its_turn_while_others_are_answered() {
-        use std::sync::Arc;
-
         let settlements = Arc::new(crate::call::Settlements::default());
         let query = |slot: usize, path: bool| Query {
             owner: ModId::new(if slot < 4 { "a/mod" } else { "b/mod" }),
@@ -332,8 +331,6 @@ mod tests {
     #[test]
     fn stopping_mods_cancels_their_queries_and_idles_after_the_last() {
         use std::cell::Cell;
-        use std::sync::Arc;
-
         let settlements = Arc::new(crate::call::Settlements::default());
         let a = ModId::new("a/mod");
         let b = ModId::new("b/mod");

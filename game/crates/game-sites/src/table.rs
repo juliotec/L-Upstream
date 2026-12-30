@@ -1,4 +1,4 @@
-//! The site table `build.rs` makes from the site tables (`game/sites/sites.toml`, the built-in mods'): every site's
+//! The site table `build.rs` makes from the site tables (`games/oot/sites.toml`, the built-in mods'): every site's
 //! symbols, values and tables.
 #![allow(non_upper_case_globals)]
 
@@ -61,7 +61,7 @@ pub(crate) struct SiteDef {
     pub dispatch: CSiteFn,
     pub plain: CSiteFn,
     pub outcome: bool,
-    /// Who defines it: `"core"`, a built-in mod's id (`"system/text"`), or `""` for a site no table of this checkout
+    /// Who defines it: a game (`"game/oot"`), a built-in mod's id (`"system/text"`), or `""` for a site no table of this checkout
     /// has.
     pub owner: &'static str,
     pub form: Option<SiteForm>,

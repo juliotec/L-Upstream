@@ -1,0 +1,18 @@
+[package]
+name = "games"
+description = "The games Longshot runs: a package each (games/<id>/game.toml), chosen by the game's build id, over the base that runs any of them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+
+[build-dependencies]
+toml.workspace = true
+
+[lints]
+workspace = true

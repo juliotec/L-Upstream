@@ -7,12 +7,12 @@ is [Game events](../../modding/game-events.md) in the modding docs.
 | What | Where |
 |---|---|
 | The API: the reads, the events, the filter | `game/crates/api/src/services/game.rs` |
-| A map's load, the save requests, the watched flags | `game/crates/game-core/src/watch.rs` |
-| The game's state: mode, map, age, time of day, loads | `game/crates/game-core/src/state.rs` |
-| Link's numbers: position, velocity, life, rupees, wallet | `game/crates/game-core/src/player.rs`, `game/crates/game-core/src/layout/player.rs` |
-| The texts a message box shows | `game/crates/game-core/src/texts.rs`, `game/crates/game-core/src/layout/texts.rs` |
+| A map's load, the save requests, the watched flags | `games/oot/crates/game-core/src/watch.rs` |
+| The game's state: mode, map, age, time of day, loads | `games/oot/crates/game-core/src/state.rs` |
+| Link's numbers: position, velocity, life, rupees, wallet | `games/oot/crates/game-core/src/player.rs`, `games/oot/crates/game-core/src/layout/player.rs` |
+| The texts a message box shows | `games/oot/crates/game-core/src/texts.rs`, `games/oot/crates/game-core/src/layout/texts.rs` |
 | The pause manager behind `paused` | [Camera: the game's pause manager](camera.md#the-games-pause-manager) |
-| Which features a build has | `game/crates/api/src/services/features.rs` |
+| Which features a build has | `games/oot/crates/game-core/src/features.rs` (the game's), `game/crates/api/src/services/features.rs` |
 | The checks | `cargo test -p api`, `cargo test -p game-core` |
 
 ## Reads and events
@@ -165,7 +165,7 @@ recording keeps Movement speed's percent (knob 36), not the mods' rates: in a re
 ## textShown
 
 `game.textShown` lets a mod's filter change a message box's text. It is **Preview**: built and tested without the game,
-not yet run in it, so `features.rs` lists it as absent (`has("game.textShown")` is false). Two sites, both on the
+not yet run in it, so the API's `features.rs` lists it as absent (`has("game.textShown")` is false). Two sites, both on the
 game's job threads, are on only while something watches (`game_core::texts::watch`):
 
 - **`text.opened`**, before the dialog's text lookup is tested (f_80a8c460 +0x50): the lookup answered 0, so the text is

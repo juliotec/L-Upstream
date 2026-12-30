@@ -30,7 +30,7 @@ import type { Power, View } from "./view.ts";
 import type { ModsPlace } from "./mods.ts";
 import { TABS } from "./layout.ts";
 import type { Panel as Tab } from "./layout.ts";
-import { checkMods, lay, modRuns, modsNow, modsSubscribe, st } from "./shared.ts";
+import { absent, checkMods, lay, modRuns, modsNow, modsSubscribe, st } from "./shared.ts";
 import type { Act, Go } from "./shared.ts";
 import { BindingPage, ChecklistRows, POWER_KEYS, PageRows, PickRows } from "./rows.tsx";
 import { Asked, PowerQuestion, gameQuestion, usePowerSave } from "./questions.tsx";
@@ -134,13 +134,14 @@ const own = styles({
   searched: { padding: { top: "$space.2" } },
 });
 
-/** The banner's power menu: its word Exit, then Save, Restart and Quit; its declaration read when picked. Save saves at
+/** The banner's power menu: its word Exit, then Save (in a game that can be told to), Restart and Quit. Save saves at
  *  once; Restart and Quit ask first, with or without a save (questions.tsx PowerQuestion). */
 function PowerMenu({ go, submit }: { go: Go; submit: (p: Power) => void }) {
   // (drawn again at a new generation: the menu's language changed, its word and its list's with it)
   useMenu();
+  const keys = POWER_KEYS.filter((key) => !absent().has(key));
   const pick = (i: number) => {
-    const key = POWER_KEYS[i];
+    const key = keys[i];
     if (!key)
       return;
     const d = host.decls([key], []).decls.find((x) => !playersRow(x));
@@ -151,10 +152,10 @@ function PowerMenu({ go, submit }: { go: Go; submit: (p: Power) => void }) {
     else
       submit({ then: null, question: "", run: null });
   };
-  const options = [t("Save"), t("Restart"), t("Quit")];
+  const words: Record<string, string> = { save: t("Save"), restart: t("Restart"), quit: t("Quit") };
   return (
     <ChoiceBase banner name="power" style={own.banner} focusKey="@power" label={t("Exit")}
-      options={options} value={-1} onChange={pick} />
+      options={keys.map((key) => words[key]!)} value={-1} onChange={pick} />
   );
 }
 
@@ -295,8 +296,8 @@ const NO_ROWS: readonly string[] = [];
 
 /** The tabs in the strip, drawn again only when one comes or goes. The menu closed: those it had, no row read. */
 function useTabs(open: boolean): readonly Tab[] {
-  const had = useRef(tabsShown(() => null));
-  return had.current = useRows(open ? TAB_ROWS : NO_ROWS, () => (open ? tabsShown(keptRow) : had.current));
+  const had = useRef(tabsShown(() => null, absent()));
+  return had.current = useRows(open ? TAB_ROWS : NO_ROWS, () => (open ? tabsShown(keptRow, absent()) : had.current));
 }
 
 function Menu() {

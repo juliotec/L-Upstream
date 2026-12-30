@@ -167,6 +167,18 @@ impl ApiError {
         Self::new(ErrorClass::NotAvailable, format!("{feature} is not available in this game build"))
     }
 
+    /// The game refused `call` (`"ui.showActionPrompt"`).
+    #[cfg(feature = "runtime")]
+    pub fn refused(call: &str, why: game_api::Refused) -> Self {
+        use game_api::Refused as R;
+        match why {
+            R::NotAvailable => Self::not_available(call),
+            R::Argument(e) => Self::argument(format!("{call}: {e}")),
+            R::Limit(e) => Self::limit(format!("{call}: {e}")),
+            R::Context(e) => Self::context(format!("{call}: {e}")),
+        }
+    }
+
     /// An `UnknownNameError`: `name` is not in the list `list`.
     pub fn unknown_name(list: &str, name: &str) -> Self {
         Self::new(ErrorClass::UnknownName, format!("{name:?} is not one of this game build's {list}"))

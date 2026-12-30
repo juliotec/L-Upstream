@@ -69,7 +69,7 @@ block = "static int pads_start(void)"
 source = "host/nn_hid.c"
 parts = [{between = ["static volatile LONG toggle_reset, hud_bind_generation;", "uint32_t hos_pad_raw("]}, {block = "uint32_t hos_pad_raw("},
          {between = ["static int mouse_vk_slot(", "static int bound_down("]}, {block = "static int bound_down("},
-         {block = "static void oc_notes(void)"}, {block = "static uint64_t oc_pad_word("}, {block = "static uint64_t stick_way("},
+         {block = "static void row_plays(void)"}, {block = "static uint64_t row_play_word("}, {block = "static uint64_t stick_way("},
          {block = "static uint64_t pad_right_stick_way("}]
 
 [[pads_ocarina.mutant]]
@@ -90,15 +90,15 @@ replace = [["if (keys && sw_vk > 0)", "if ((keys || pads) && sw_vk > 0)"]]
 
 [[pads_ocarina.mutant]]
 name = "a Toggle latched before the wait plays the note its row replaced"
-replace = [["uint64_t w = buttons & ~(oc_latched_in & oc_replaced_sw);", "uint64_t w = buttons;"]]
+replace = [["uint64_t w = buttons & ~(row_play_latched & row_play_replaced);", "uint64_t w = buttons;"]]
 
 [[pads_ocarina.mutant]]
 name = "a Toggle latched again during the wait still kept out"
-replace = [["oc_latched_in = oc_waited ? oc_latched_in & toggles.latched : toggles.latched;", "oc_latched_in = oc_waited ? oc_latched_in : toggles.latched;"]]
+replace = [["row_play_latched = row_play_waited ? row_play_latched & toggles.latched : toggles.latched;", "row_play_latched = row_play_waited ? row_play_latched : toggles.latched;"]]
 
 [[pads_ocarina.mutant]]
 name = "a latch kept out with no row on its button"
-replace = [["if (pads || keys) oc_replaced_sw |= 1ULL << note_sw[i];", "oc_replaced_sw |= 1ULL << note_sw[i];"]]
+replace = [["if (pads || keys) row_play_replaced |= 1ULL << sw;", "row_play_replaced |= 1ULL << sw;"]]
 
 [[pads_ocarina.mutant]]
 name = "an exclusive source's word remapped"
@@ -106,7 +106,7 @@ replace = [["    if (sprint_excluded) return buttons;\n", ""]]
 
 [[pads_ocarina.mutant]]
 name = "the keyboard's notes behind other windows"
-replace = [["const uint64_t notes = front ? hos_oc_note_bits : hos_oc_note_pad_bits;", "const uint64_t notes = hos_oc_note_bits;"]]
+replace = [["const uint64_t rows = front ? row_play_bits : row_play_pad_bits;", "const uint64_t rows = row_play_bits;"]]
 
 [pad_state]
 source = "host/pad_sdl.c"
@@ -267,7 +267,7 @@ output = "the corner turned 45 left is straight forward, at the edge"
 [headset_pad_glue]
 source = "host/headset_pad.c"
 parts = [{block = "static int headset_on(void) {"}, {between = ["static int r2_seen = -1;", "/* (nn_hid.c pads_read, its reader's thread)"]},
-         {block = "int hos_headset_pads(uint64_t *raw"}, {block = "int hos_headset_hookshot(int pad"},
+         {block = "int hos_headset_pads(uint64_t *raw"}, {block = "int hos_headset_zr_pull(int pad"},
          {block = "int hos_headset_live(void) {"}, {block = "int hos_headset_gamepad(void) {"}, {block = "int hos_headset_aim_live(int hand"},
          {block = "int hos_headset_aim(int hand"}, {between = ["static uint64_t move_turn_bits;", "void hos_headset_move("]},
          {block = "void hos_headset_move(float turn"}, {block = "int hos_headset_move_now(float cs"}, {block = "int hos_headset_motion(int64_t now"},

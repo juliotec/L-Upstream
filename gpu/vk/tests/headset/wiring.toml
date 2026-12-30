@@ -109,11 +109,11 @@ has = ["j.left_out = headset::left_out_drawn();", "unseen_shares.note(j.value, j
        "const float left_out = unseen_shares.picture(value);"]
 why = "each submission's draws leave out the rows its own frame's head leaves out, a stopped one's when it goes on too, and its picture's window what they left out"
 [[rule]]
-file = "game/crates/game-core/src/debug.rs"
+file = "games/oot/crates/game-core/src/debug.rs"
 has = ["crate::camera::head::on_view(view);\n    record_matrix(view);"]
 why = "the head is the last writer of camera zero's view, before the matrix is recorded for the mods"
 [[rule]]
-file = "game/crates/game-core/src/engine.rs"
+file = "games/oot/crates/game-core/src/engine.rs"
 has = ["crate::camera::head::on_fill(g, record, layout::JITTER_ROWS);"]
 why = "the fill tells the renderer which pose its view record was drawn with"
 # (a picture for each eye, vk_stereo.h: off, each call returns at one test)

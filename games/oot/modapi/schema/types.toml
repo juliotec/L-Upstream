@@ -1,0 +1,344 @@
+# The types of this game's own modules, as game/modapi/schema/types.toml has the shared ones.
+
+[[enum]]
+name = "ProgressState"
+since = "0.1"
+doc = "A line of the Progress catalogue in the save being played (`longshot/progress`)."
+values = [
+  { name = "done", doc = "Done." },
+  { name = "available", doc = "Not done, and every need of one of its paths met: it can be got now." },
+  { name = "locked", doc = "Not done, and none of its paths has every need met yet." },
+]
+
+[[record]]
+name = "ProgressLineChange"
+since = "0.1"
+doc = "A line of the Progress catalogue whose state changed."
+fields = [
+  { name = "id", type = "string", doc = "The line's id (`catalogue()`'s)." },
+  { name = "state", type = "ProgressState", doc = "Its state now." },
+  { name = "previous", type = "ProgressState?", doc = "Its state before; null at the first read after a save was loaded." },
+]
+
+[[record]]
+name = "ProgressChange"
+since = "0.1"
+doc = "What `progress.changed` carries: the lines whose state changed since the read before."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame the read ended in (`Frame.frame`)." },
+  { name = "lines", type = "list<ProgressLineChange>", doc = "Each line whose state changed, in the catalogue's order." },
+]
+
+[[record]]
+name = "ProgressTextOptions"
+since = "0.1"
+options = true
+doc = "The options of `progress.text`. Never null: leave a field out instead."
+fields = [
+  { name = "language", type = "string", doc = "A language of the menu (`en`, `fr`, `pt-BR`, `zh-Hant`); left out, the menu's." },
+]
+
+[[record]]
+name = "ProgressHostChanged"
+since = "0.1"
+doc = "What `progressHost.changed` carries."
+fields = [
+  { name = "ready", type = "bool", doc = "The catalog is ready (`state().ready`)." },
+  { name = "play", type = "bool", doc = "A save is played (`state().play`)." },
+]
+
+# ---- rules (docs/modding/rules.md): data, never functions, applied on the game's threads ----
+
+[[record]]
+name = "DamageRange"
+since = "0.1"
+options = true
+doc = "A range of hits, in quarter hearts, both ends included; an end left out is open."
+fields = [
+  { name = "min", type = "QuarterHearts", doc = "The smallest hit it holds, 0 or more." },
+  { name = "max", type = "QuarterHearts", doc = "The largest hit it holds, 0 or more." },
+]
+
+[[record]]
+name = "DamageSource"
+since = "0.1"
+options = true
+doc = """Who dealt a hit, by type: what hit (`type`), and who threw or shot it (`owner`). For a blow, both are the actor \
+that struck; for a rock, an arrow or a bomb, `type` is the projectile and `owner` the actor the game links it to as its \
+creator. Types are the game's own names, as `ActorInfo.type` gives them (`Player` for Link)."""
+fields = [
+  { name = "type", type = "string", doc = "The actor that hit: the projectile, or the attacker itself for a blow." },
+  { name = "owner", type = "string", doc = "Who threw or shot it, where the game links the projectile to its creator; the attacker itself for a blow." },
+]
+
+[[record]]
+name = "DamageWhere"
+since = "0.1"
+options = true
+doc = """Which hits a rule applies to: every field given must hold (a field left out holds for every hit). The hit is \
+the game's own, before any rule changed it."""
+fields = [
+  { name = "target", type = "string", doc = "The hit actor's type, by the game's own name (an actor's `type`, such as `Enemy_Octorok`). Link is `Player`. Its type, not its `file`: the rule is applied where the game writes a life, which has the life component, not the actor." },
+  { name = "sourceKind", type = "DamageSourceKind", doc = "Who dealt it: `player` for Link's blow or what he threw or shot (its owner is Link, so his own bomb's blast on him too), `other` for another actor's (its shot sent back by his shield stays its own) or a hit with no source (a fall)." },
+  { name = "source", type = "DamageSource", doc = "Who dealt it, by type: `{ type }` what hit (a projectile, or the attacker), `{ owner }` who threw or shot it. A hit whose source cannot be read (a fall, a trap without an actor) never matches a rule with `source`." },
+  { name = "damage", type = "DamageRange", doc = "How big the hit is." },
+  { name = "damageType", type = "DamageType", doc = "What it was dealt with: the hit's blow or shot has this kind of damage among its kinds (`ActorDamage.damageType` is the first of them). A hit with no blow or shot (a fall, fire on the ground, an enemy's hold such as a ReDead's bite, a mod's scripted hit) never matches a rule with it." },
+]
+
+[[record]]
+name = "DamageRule"
+since = "0.1"
+options = true
+doc = """A damage rule: data the game applies to each hit it matches, on the game's own threads, with no script \
+running then. The rules that match a hit combine in a fixed way (docs/modding/rules.md): every `scale` multiplies the \
+hit, in the mods' load order, and the result is rounded to a quarter heart; then every `add` is added; then the hit is \
+held to at least the largest `min` and at most the smallest `max`, and never below 0. A rule never heals: a hit \
+becomes at most a hit of 0."""
+fields = [
+  { name = "scale", type = "number", doc = "Multiplies the hit: 0 to 1000 (0.5 halves it, 2 doubles it)." },
+  { name = "add", type = "QuarterHearts", doc = "Added to the hit after every scale, -1000 to 1000 (negative takes off)." },
+  { name = "min", type = "QuarterHearts", doc = "The hit is at least this, 0 to 1000." },
+  { name = "max", type = "QuarterHearts", doc = "The hit is at most this, 0 to 1000." },
+  { name = "where", type = "DamageWhere", doc = "Which hits it applies to; left out, every hit of its side." },
+  { name = "last", type = "bool", doc = """A last rule: applied to the hit every other rule made (the game's when none \
+applied), after them, the last rules combining the same way among themselves (scales multiplied and rounded to a quarter \
+heart, halves up, then adds, then min and max). On Link's side it applies at both of the game's writes of his life. \
+Left out, false.""" },
+]
+
+[[record]]
+name = "ActorLifeWhere"
+since = "0.1"
+options = true
+doc = "Which actors an actor-life rule applies to: every field given must hold (a field left out holds for every actor but Link)."
+fields = [
+  { name = "target", type = "string", doc = "The actor's type, by the game's own name (an actor's `type`, such as `Enemy_Octorok`); its type, not its `file`, as for the damage rules." },
+  { name = "map", type = "string", doc = "Only in this map, as `state().map` names it (`KokiriForest`): the map the host has at the frame the actor is set up; while a map loads, the map being loaded (the change's target, the same map for a reload), and when only the map left is known, no map: such rules wait for the load's end (Preview: not confirmed by a run yet)." },
+  { name = "placement", type = "string", doc = "Only the actor of this placement, by its id: 16 hex digits, as `read.placements` and `items.checked` give it (a `0x` before them is taken too). An actor whose placement the save does not keep by id never matches (Preview: not confirmed by a run yet)." },
+]
+
+[[record]]
+name = "ActorLifeRule"
+since = "0.1"
+options = true
+doc = """An actor-life rule: data the game applies to an actor's maximum life when it sets the actor up, on its own \
+threads, with no script running then. Rules that match combine as the damage rules do: every `scale`, rounded to a \
+quarter heart, then every `add`, then the largest `min` and the smallest `max`; never below 1."""
+fields = [
+  { name = "scale", type = "number", doc = "Multiplies the maximum: 0 to 1000 (2 doubles it)." },
+  { name = "add", type = "QuarterHearts", doc = "Added after every scale, -1000 to 1000." },
+  { name = "min", type = "QuarterHearts", doc = "The maximum is at least this, 1 to 1000." },
+  { name = "max", type = "QuarterHearts", doc = "The maximum is at most this, 1 to 1000." },
+  { name = "where", type = "ActorLifeWhere", doc = "Which actors it applies to; left out, every actor with health but Link." },
+]
+
+[[record]]
+name = "RewardWhere"
+since = "0.1"
+options = true
+doc = """Which give a reward is for: a placement's drop by its `location`, or an event's give by the item it `gives` \
+(an NPC's gift, a minigame's prize, a song taught, a shop's or a scrub's sale), narrowed by its `map` and its `giver`. \
+One of `location` and `gives` must be given, not both."""
+fields = [
+  { name = "location", type = "string", doc = "The place, as `items.checked` names it: `map/id` (`KokiriForest/00a1b2c3d4e5f607`), or the id alone (16 hex digits). The id names the place; the map is not compared." },
+  { name = "gives", type = "string", doc = "An event's give: the item the game would give, by its actor's name (`Item_Melody_SariaSong`, `Item_Bottle_Empty`)." },
+  { name = "map", type = "string", doc = "With `gives`: only in this map (`state().map`'s name: `LostWoods`); left out, any." },
+  { name = "giver", type = "string", doc = "With `gives`: only from this giver, by its placement's id (16 hex digits): an NPC whose own tree gives, as a shopkeeper, else the actor that started the event giving it (a game chest's item-get event; a chest's reward is its `location`'s, which changes the item it shows too). An event whose starter has no placement matches no giver: name it by `map`." },
+]
+
+[[record]]
+name = "RewardGive"
+since = "0.1"
+options = true
+doc = "What a placement gives in place of its own drop, or an event in place of its give (`item` must be given)."
+fields = [
+  { name = "item", type = "string", doc = "The item, by its actor's name (`Item_Bomb`, `Obj_Heart_Piece`): what the place drops." },
+  { name = "count", type = "int", doc = "With `where.gives` only: how many the event gives, 1 to 999 (left out, the event's own count). A placement always gives one of its item (a bundle's count is the item's own): give a bundle item for more, and a `count` on a placement's reward is an ArgumentError. Preview: not confirmed by a run yet." },
+  { name = "text", type = "string", doc = "With `where.gives` only: `\"keep\"` keeps the game's item-get message and caption (the event's own item's). Left out, they are the given item's own, as its `_GetMessage` and `_GetCaption` texts say; each text the given item has not is the game's (where the game shows a second caption the item has not, its item-get message, else the game's). Any other value, or a `text` on a placement's reward, is an ArgumentError." },
+]
+
+[[record]]
+name = "RewardRule"
+since = "0.1"
+options = true
+doc = """A reward: data the game applies where it sets up a placement's drop, on its own threads, with no script \
+running then (docs/modding/rules.md#rewards). Both fields must be given: one left out is an ArgumentError."""
+fields = [
+  { name = "where", type = "RewardWhere", doc = "The place." },
+  { name = "give", type = "RewardGive", doc = "What it gives." },
+]
+
+[[record]]
+name = "PriceWhere"
+since = "0.1"
+options = true
+doc = """Which shop offers a price is for: every field given must hold (a field left out holds for every offer); at least one must be given."""
+fields = [
+  { name = "item", type = "string", doc = "The item offered, by its actor's name (`Shop_Weapon_Shield_Deku`)." },
+  { name = "map", type = "string", doc = "Only in this map, as `state().map` names it (`KokiriForest_Child`)." },
+  { name = "giver", type = "string", doc = "Only from this shopkeeper, by its placement's id (16 hex digits, as `read.placements` gives it)." },
+]
+
+[[record]]
+name = "PriceRule"
+since = "0.1"
+options = true
+doc = """A price: data the game applies where it reads a shop's offer's price, on its own threads, with no script running then (docs/modding/rules.md#prices). Both fields must be given."""
+fields = [
+  { name = "where", type = "PriceWhere", doc = "Which offers." },
+  { name = "price", type = "int", doc = "What each asks, in rupees: 0 to 999." },
+]
+
+[[record]]
+name = "BottleWhere"
+since = "0.1"
+options = true
+doc = "Which fill a bottle rule is for (`gives` must be given)."
+fields = [
+  { name = "gives", type = "string", doc = "The content the game would fill the bottle with, by its name (`Item_Bottle_Milk`)." },
+]
+
+[[record]]
+name = "BottleGive"
+since = "0.1"
+options = true
+doc = "What the bottle is filled with instead (`item` must be given)."
+fields = [
+  { name = "item", type = "string", doc = "The content, by its name (`Item_Bottle_RedPotion`)." },
+]
+
+[[record]]
+name = "BottleRule"
+since = "0.1"
+options = true
+doc = "A bottle rule: data the game applies where an event fills an empty bottle (docs/modding/rules.md#bottles). Both fields must be given."
+fields = [
+  { name = "where", type = "BottleWhere", doc = "The fill." },
+  { name = "give", type = "BottleGive", doc = "What instead." },
+]
+
+[[record]]
+name = "GrappleReachRule"
+since = "0.1"
+options = true
+doc = "Give at least one tool a whole percentage of its native range, 100 through 300. An omitted tool keeps its other rules."
+fields = [
+  { name = "hookshot", type = "int", doc = "Hookshot range, as a percentage of its own native range." },
+  { name = "longshot", type = "int", doc = "Longshot range, as a percentage of its own native range." },
+]
+
+[[record]]
+name = "GrappleExtremeReachRule"
+since = "0.1"
+options = true
+doc = "Select at least one tool for Extreme reach. Omitted tools keep their other rules."
+fields = [
+  { name = "hookshot", type = "bool", doc = "Extend Hookshot aim and flight." },
+  { name = "longshot", type = "bool", doc = "Extend Longshot aim and flight." },
+]
+
+[[record]]
+name = "GrappleBouncesRule"
+since = "0.1"
+options = true
+doc = "Select at least one of Link's tools. An omitted or false field leaves that tool to the game and other mods."
+fields = [
+  { name = "hookshot", type = "bool", doc = "Let the Hookshot latch when an impact would bounce." },
+  { name = "longshot", type = "bool", doc = "Let the Longshot latch when an impact would bounce." },
+]
+
+[[record]]
+name = "ScaleRule"
+since = "0.1"
+options = true
+doc = "A scale rule: data the game applies to an amount it works out, on its own threads (docs/modding/rules.md#scales). `scale` must be given."
+fields = [
+  { name = "scale", type = "number", doc = "Multiplies the amount: 0 to 100 (2 doubles it, 0 makes it nothing)." },
+]
+
+[[record]]
+name = "RupeeWhere"
+since = "0.1"
+options = true
+doc = "Which rupee gains a rule applies to: every field given must hold (a field left out holds for every gain)."
+fields = [
+  { name = "reason", type = "ItemReason", doc = "Only gains of this reason (`pickedUp`, `event`...), as `items.granted` names them." },
+]
+
+[[record]]
+name = "RupeeRule"
+since = "0.1"
+options = true
+doc = "A rupee rule: data the game applies to each rupee gain it matches (docs/modding/rules.md#scales). `scale` must be given."
+fields = [
+  { name = "scale", type = "number", doc = "Multiplies the gain: 0 to 10 (2 doubles it, 0 makes it nothing)." },
+  { name = "where", type = "RupeeWhere", doc = "Which gains; left out, every one." },
+]
+
+[[record]]
+name = "SkipRule"
+since = "0.1"
+options = true
+doc = """An event skipped: data the game applies where it starts an event's timelines, as Skip opening does \
+(docs/modding/rules.md#skips). `event` must be given."""
+fields = [
+  { name = "event", type = "string", doc = "The one-shot event, by the game's own name (as a sequence asks for it: `Opening_Introduction`); 1 to 79 bytes of letters, digits and `_`." },
+]
+
+[[interface]]
+name = "DamageRules"
+since = "0.1"
+doc = """A side of the damage rules: the hits Link takes (`rules.damageTaken`) or those every other actor takes \
+(`rules.damageDealt`). Rules are data (docs/modding/rules.md): set ahead of time, applied by the game to each hit on its \
+own threads; a rule never calls the mod."""
+
+[[interface.function]]
+name = "add"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Adds a rule on this side. It applies from the next frame (the rules are handed to the game at the frame's serial \
+point, after `update`) until it is removed or the mod stops. Damage taken, damage dealt and actor life rules share \
+one pool: a mod has at most 512 of them at once, the mods together 1,024."""
+params = [{ name = "rule", type = "DamageRule", doc = "The rule: what it does to a hit, and which hits." }]
+returns = { type = "Rule", doc = "The rule, to remove later (`remove()`, or `using`)." }
+throws = ["LimitError"]
+
+[[handle]]
+name = "Rule"
+since = "0.1"
+release = "remove"
+doc = """A data rule a mod set (`rules.damageTaken.add(...)`): it applies until it is removed, with `remove()`, at the \
+end of a `using` block, or when the mod stops."""
+
+[[record]]
+name = "NaviSayOptions"
+since = "0.1"
+options = true
+doc = "When Navi says a line."
+fields = [
+  { name = "ifIdle", type = "bool", doc = "Only when she is saying nothing else (nothing is queued, and the call returns false otherwise); left out, false: her line now cuts what she was saying." },
+]
+
+[[handle]]
+name = "ParticleRule"
+since = "0.1"
+release = "release"
+doc = """A rule of the mod's over the game's particle effects (`gfx.particles.replace`, `hide`): a mod's resource. \
+Released (its `release()`, a `using` block's end, the mod's stop), the effects it took play as the game has them from \
+their next play."""
+
+[[handle.function]]
+name = "unplayed"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = """How many plays, since the rule was made, could not take its replacement: the game had no effect of that name loaded where it played (an area's or an enemy's own effects are loaded only there), so the game's own effect played. The mod's log says so once a map too. Rules with the same replacement count the same plays. A hide's is always 0."""
+returns = { type = "number", doc = "The plays missed." }
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Ends the rule. A second release does nothing."

@@ -65,7 +65,7 @@ then `sandbox: confined` or what was not.
 
 A mod's author who wants the confined rules sets `HOS_SANDBOX=1`. Nor can `longshot_env.txt` set
 the variables the builder sets for the game (`LONGSHOT_BUILDER_PIPES`, `LONGSHOT_PADS_FD`, `LONGSHOT_FILES_FD`,
-`LONGSHOT_NUP_HANDLE`, `LONGSHOT_CRASH_BLOCK`, and any `LONGSHOT_SANDBOX_*`; `HOS_ENV_FILE`'s file cannot either) or the
+`LONGSHOT_NUP_HANDLE`, `LONGSHOT_CRASH_BLOCK`, `LONGSHOT_GAME_SHADERS`, and any `LONGSHOT_SANDBOX_*`; `HOS_ENV_FILE`'s file cannot either) or the
 control bridge's (`HOS_CONTROL*`). Those are only what the game needs before its channel's `hello`: everything else the
 builder decided (the settings file, the user and save folders, its sandbox notes, what it must read, the Landlock
 ABI and the private folders' status) is said in `hello`'s answer ([build](build.md#the-games-channel-to-its-builder)),

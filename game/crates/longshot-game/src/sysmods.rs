@@ -1,9 +1,9 @@
-//! The `game.h` entries of the native system mods the host's input and present reach directly: Sprint and Walk
+//! The `game.h` entries of the native system mods the host's input and present reach directly: Walk
 //! (`sysmod_sprint_walk`, on the thread that reads the controllers) and the widescreen picture, its present tick, the
 //! HUD toggle and the HUD screens' update (`sysmod_widescreen`). Each keeps #2411's name and signature where #2411 had
-//! one (`hos_sprint_input`, `hos_wide_ui_tick`, `hos_gameplay_hud_toggle`, `hos_gameplay_hud_screen`); the walk reads
+//! one (`hos_wide_ui_tick`, `hos_gameplay_hud_toggle`, `hos_gameplay_hud_screen`); the walk reads
 //! and the boot picture are new (they were `host/nn_hid.c`'s and `host/hos_main.c`'s own code). While a mod is off
-//! each answers as the game shipped: the buttons as they are, no walk, no plan. Beside them, the one wrap of a core fix
+//! each answers as the game shipped: no walk, no plan. Beside them, the one wrap of a core fix
 //! (`hos_sound_stop_queue_add`, game_core's `fixes::sound_queue`): the wrap is always there, its lock behind
 //! `HOS_SOUND_QUEUE_LOCK`.
 
@@ -12,7 +12,6 @@ use std::sync::OnceLock;
 
 use guest::Ctx;
 use host_sys::ctx::{CtxBiased, enter};
-use sysmod_sprint_walk::{Blocked, InputRead};
 use sysmod_widescreen::Picture;
 
 /// First controller's mapped buttons before Toggle. Save a new choice only on a completed hold.
@@ -34,32 +33,7 @@ pub(crate) fn pause_letterbox() -> bool {
     sysmod_widescreen::state::pause_letterbox()
 }
 
-// ---- Sprint and Walk (host/nn_hid.c) ----
-
-/// One read of the controllers (`host/nn_hid.c`'s, on its thread): the buttons the game gets, with Sprint's dash held,
-/// toggled or let go. `on` the Sprint row with its bindings laid out; `down` Sprint's key or gamepad input held; `l3`
-/// that input is the left stick's press alone; `toggle` Sprint's Toggle; `reset` a toggled sprint ends; `blocked`
-/// `SPRINT_BLOCKED` 1, `SPRINT_AWAY` 2, `SPRINT_PAUSE` 4.
-#[unsafe(no_mangle)]
-pub extern "C" fn hos_sprint_input(
-    buttons: u64,
-    on: c_int,
-    down: c_int,
-    l3: c_int,
-    toggle: c_int,
-    reset: c_int,
-    blocked: c_int,
-) -> u64 {
-    sysmod_sprint_walk::input(InputRead {
-        buttons,
-        on: on != 0,
-        down: down != 0,
-        l3: l3 != 0,
-        toggle: toggle != 0,
-        reset: reset != 0,
-        blocked: Blocked(u32::try_from(blocked).unwrap_or(0)),
-    })
-}
+// ---- Walk (host/nn_hid.c) ----
 
 /// One read of the Walk key (`down` the key now; `readable` 0 while the keys are not the game's): 1 while Link walks.
 /// The Walk mode (Hold or Toggle) is the mod's setting.
@@ -173,6 +147,7 @@ pub unsafe extern "C" fn game_wide_picture(
         ));
     }
     let picture = Picture::for_screen(want, (output_w, output_h), max_px, max_switch.is_some(), headset != 0);
+    game_code::picture(picture.as_ref().map_or((output_w, output_h), |p| p.out));
     sysmod_widescreen::set_picture(picture);
     let Some(p) = picture else {
         // (the shape asked for, as the picture took it: an output of a shape of its own over want)
@@ -451,7 +426,6 @@ mod tests {
 
     #[test]
     fn while_the_mods_are_off_input_passes() {
-        assert_eq!(hos_sprint_input(0x55, 1, 1, 0, 0, 0, 0), 0x55);
         assert_eq!(game_walk_read(1, 1), 0);
         let mut s = [0i32; 2];
         // SAFETY: test: two words.

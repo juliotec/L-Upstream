@@ -8,6 +8,7 @@ use build_core::game_layout::{ROMFS_NOTE, romfs_noted};
 use build_core::report::Reporter;
 use build_core::{Error, Result};
 use game_files::romfs::{INDEX_FILE, Index};
+use games::Step;
 use std::path::{Path, PathBuf};
 
 /// Make the Steam banner in an existing game folder, without rebuilding the game.
@@ -29,7 +30,7 @@ pub fn hero_in_game(game: &Path, r: &Reporter) -> Result<()> {
     let romfs: Box<dyn Romfs> = if indexed_here { Box::new(indexed(&idx)?) } else { Box::new(Folder::new(&folder)?) };
     let where_the_movie_would_be = if indexed_here { idx.display().to_string() } else { folder.display().to_string() };
     if build_assets::hero::recipe_in(romfs.as_ref()).is_none() {
-        let movies = build_assets::hero::RECIPES.iter().map(|(_, recipe)| recipe.0).collect::<Vec<_>>().join(", ");
+        let movies = build_assets::hero::recipes().map(|b| b.movie.as_str()).collect::<Vec<_>>().join(", ");
         return Err(Error::player(
             "romfs_incomplete",
             format!("{where_the_movie_would_be} has no banner movie (expected {movies})."),
@@ -111,28 +112,32 @@ pub struct FinishAssets;
 
 impl Assets for FinishAssets {
     fn texts(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()> {
-        with(at, |f| f.texts(r))
+        let strings = build_assets::texts::strings(&at.root.join("games").join(&at.game.id))?;
+        if strings.is_empty() {
+            return Ok(());
+        }
+        with(at, |f| f.texts(&strings, r))
     }
 
     fn prompts(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()> {
-        with(at, |f| f.prompts(r))
+        let Some(prompts) = game_prompts::of(&at.game.id) else { return Ok(()) };
+        with(at, |f| f.prompts(&at.game.id, prompts, r))
     }
 
     fn shader_list(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()> {
+        if !at.game.does(Step::ShaderList) {
+            return Ok(());
+        }
         with(at, |f| f.shader_list(r))
     }
 
     fn pipelines(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()> {
+        if !at.game.does(Step::Pipelines) {
+            return Ok(());
+        }
         // (no game file read: the tools' lists alone)
         let none = build_assets::romfs::Folder::empty();
-        build_assets::Finish::new(&none, at.into, at.work, at.root, at.jobs).pipelines(r)
-    }
-
-    fn game_banner(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()> {
-        // (the player's own game folder, not the finish's staging: the launcher looks for the banner beside the
-        //  executable, and a build that fails after this keeps the banner it already has)
-        let romfs = open(at)?;
-        build_assets::Finish::new(romfs.as_ref(), at.out, at.work, at.root, at.jobs).hero(r)
+        build_assets::Finish::new(&none, at.into, at.work, at.root, at.jobs).pipelines(&at.game.id, r)
     }
 
     fn window_icon(&self, at: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
@@ -197,7 +202,7 @@ mod tests {
         std::fs::create_dir(game.join("romfs")).unwrap();
         let error = hero_in_game(&game, &reporter()).unwrap_err();
         assert_eq!(error.code(), "romfs_incomplete");
-        assert!(error.to_string().contains(build_assets::hero::RECIPES[0].1.0), "{error}");
+        assert!(error.to_string().contains(&build_assets::hero::recipes().next().unwrap().movie), "{error}");
         assert!(!game.join(build_assets::hero::HERO_FILE).exists());
         std::fs::remove_dir_all(game).unwrap();
     }

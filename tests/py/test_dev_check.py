@@ -84,6 +84,28 @@ class Classify(unittest.TestCase):
         self.assertEqual(self.kind(["game/mods/audio/src/lib.rs"], {}, {"game/mods/audio/Cargo.toml": "[package]"}), "pack")
         self.assertEqual(self.kind(["game/mods/audio/src/x.ts"], {"game/mods/audio/Cargo.toml": "[package]"}, {}), "pack")
 
+    def test_a_games_own_mods(self):
+        self.assertEqual(self.kind(["games/oot/mods/area-names/src/main.tsx", "game/mods/fov/src/main.ts"]), "ts")
+        p = "games/oot/mods/area-names/mod.toml"
+        self.assertEqual(self.kind([p], {p: mod_toml()}, {p: mod_toml(label="Other")}), "ts")
+        self.assertEqual(self.kind([p], {p: mod_toml()}, {p: mod_toml(api="0.2")}), "pack")
+        rust = "games/oot/mods/text"
+        self.assertEqual(self.kind([rust + "/src/lib.rs"], {}, {rust + "/Cargo.toml": "[package]"}), "pack")
+        # (each mod's Cargo.toml is looked up in its own folder)
+        self.assertEqual(self.kind(["games/oot/mods/text/src/main.ts"], {}, {"game/mods/text/Cargo.toml": "[package]"}), "ts")
+        self.assertEqual(self.kind(["games/oot/crates/rays/src/lib.rs"]), "pack")
+
+    def test_mods_side_by_side(self):
+        with tempfile.TemporaryDirectory() as d:
+            for p in ("game/mods/fov", "games/oot/mods/text"):
+                os.makedirs(os.path.join(d, p))
+                with open(os.path.join(d, p, "mod.toml"), "w", encoding="utf-8") as f:
+                    f.write(mod_toml())
+            run = os.path.join(d, "run")
+            mods = checks.copy_mods(d, run)
+            self.assertEqual(sorted(os.listdir(mods)), ["fov", "text"])
+            self.assertEqual(os.path.dirname(mods), run)
+
     def test_a_typescript_mod_outside_src_is_a_pack(self):
         self.assertEqual(self.kind(["game/mods/menu/strings/fr.json"]), "pack")
         self.assertEqual(self.kind(["game/mods/fov/src/main.ts", "host/control.c"]), "pack")
@@ -95,7 +117,7 @@ class Classify(unittest.TestCase):
 
     def test_full(self):
         for p in ("builder/crates/lift/src/lib.rs", "builder/crates/sites/src/x.rs", "builder/crates/build-driver/src/b.rs",
-                  "game/sites/sites.toml", "game/mods/skip-title/sites.toml", "game/crates/site-table/src/lib.rs",
+                  "games/oot/sites.toml", "games/oot/mods/skip-title/sites.toml", "game/crates/site-table/src/lib.rs",
                   "game/crates/game-sites/src/lib.rs", "Cargo.lock", "builder/Cargo.lock"):
             with self.subTest(p=p):
                 self.assertEqual(self.kind([p, "game/mods/fov/src/main.ts"]), "full")
@@ -117,7 +139,7 @@ class Built(unittest.TestCase):
     def test_what_a_build_reads(self):
         b = vcs.built_paths
         self.assertEqual(b(["docs/dev/x.md", "host/README.md", ".forgejo/workflows/ci.yml", "scripts/dev.py", "mise.toml",
-                            "tools.lock", "assets/routes/a.route", "assets/saves/x/save.bin"]), [])
+                            "tools.lock", "games/oot/routes/a.route", "games/oot/saves/x/save.bin"]), [])
         self.assertEqual(b(["gpu/vk/vk_draw.cpp", "host/nvn_native.c", "builder/Cargo.toml"]),
                          ["gpu/vk/vk_draw.cpp", "host/nvn_native.c", "builder/Cargo.toml"])
 

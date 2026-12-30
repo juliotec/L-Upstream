@@ -1353,7 +1353,7 @@ mod tests {
     }
 
     /// What a worker site's synchronous TypeScript handler costs a hit (mod-ownership.md, extension 4, option B):
-    /// QuickJS-ng's call of a small handler over the text mod's site's arguments (game/mods/text), with their marshalling, bare and with
+    /// QuickJS-ng's call of a small handler over the text mod's site's arguments (games/oot/mods/text), with their marshalling, bare and with
     /// the mod runtime's budgeted call around it. Game-free, timed: run through the queue, never in CI's plain tests.
     #[test]
     #[ignore = "a timing, run on its own: cargo test -p script --release -- --ignored hit_cost --nocapture"]

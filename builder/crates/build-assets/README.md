@@ -9,10 +9,11 @@ exactly its inputs.
 
 - [`src/lib.rs`](src/lib.rs): `Finish`, what the driver calls; `title_res`, the exe's name for Windows.
 - [`src/texts.rs`](src/texts.rs): the text that names the console, reworded for a PC in every language (`texts/`).
-- [`src/prompts/`](src/prompts/mod.rs): other controllers' button prompts: the icon font redrawn per face, the
-  textures, the layouts' places (`prompts/`, served by `host/prompts.c`); with [`src/font/`](src/font/mod.rs) (an
-  OpenType CFF font with glyphs added) and [`src/texture/`](src/texture/mod.rs) (the game's ASTC and BC4 textures read
-  and written back).
+- [`src/prompts/`](src/prompts/mod.rs): what every game's button prompts for other controllers take: the icon font redrawn
+  per face, the faces and their icons, the files' formats and their cache (`prompts/`, served by `host/prompts.c`). A game's
+  own textures and layouts are in its package ([`game-prompts`](../game-prompts/README.md)). With
+  [`src/font/`](src/font/mod.rs) (an OpenType CFF font with glyphs added), [`src/texture/`](src/texture/mod.rs) (the game's
+  ASTC and BC4 textures read and written back) and [`src/bffh.rs`](src/bffh.rs) (its layouts read).
 - [`src/census.rs`](src/census.rs): every shader program in the game's archives (`longshot_shaders.bin`).
 - [`src/pipelines.rs`](src/pipelines.rs): the pipeline lists a release ships (`longshot_pipeline_states_shipped.bin`);
   [`src/share.rs`](src/share.rs): a player's list zipped for the "Submit your pipelines" issue (`longshot-builder dev share`).
@@ -25,7 +26,7 @@ exactly its inputs.
 
 ## Used by / uses
 
-Used by `build-driver`, `modtool` and `longshot-builder` (`share`). Uses `build-base`, `build-core`, `game-files`, ab_glyph_rasterizer, crc32fast, flate2,
+Used by `build-driver`, `game-prompts`, `modtool` and `longshot-builder` (`share`). Uses `build-base`, `build-core`, `game-files`, ab_glyph_rasterizer, crc32fast, flate2,
 lzma-rs, matroska-demuxer, png, re_rav1d, ruzstd, serde, serde_json, sha1_smol, ttf-parser and zune-jpeg (all pure Rust:
 re_rav1d, the AV1 decoder, is built without its assembly).
 
@@ -45,7 +46,7 @@ cargo test -p build-assets
 ```
 
 Each module has its own tests on synthetic inputs: the cache's keys, the font read and written, ASTC and the textures,
-the drawing and the pictures, the prompts' layouts and guides, the census, the pipeline lists and the zip, SARC and
+the drawing and the pictures, the prompts' font and icons, the census, the pipeline lists and the zip, SARC and
 the dictionary frames, the texts, the icons. `cargo run --release -p build-assets --example assets -- <step> <romfs>
 <out folder>` makes one output to compare with another build's.
 

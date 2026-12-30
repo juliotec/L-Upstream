@@ -1,4 +1,4 @@
-//! Makes the site table from the site tables, the one source (`game/sites/sites.toml` and the built-in mods'
+//! Makes the site table from the site tables, the one source (`games/oot/sites.toml` and the built-in mods'
 //! `game/mods/<name>/sites.toml`, read by the lifter's own reader, site-table): a flag and a slot for each site that is
 //! not a data rule (the core's then each built-in mod's, in the rows' order), with its form, its engine callback's name
 //! (`engine`) and whether it changes the outcome on a worker thread; the values (`[[value]]`) and the tables
@@ -79,20 +79,18 @@ fn placed_tables(tables: &site_table::Tables, host: &site_table::HostList) -> Ve
     out
 }
 
-/// Each supported build and the named locations the core's `[[location]]` tables give it (an entry for the build), by
+/// Each supported build and the named locations its game's `[[location]]` tables give it (an entry for the build), by
 /// name, each with what it is (`Function` for a `fn` entry, `Field(<offset>)` for a `field` one, else `Data`): those
 /// the lift checks the game has before it runs, and the fields' offsets, read here once by the TOML parser.
 fn named_tables(tables: &site_table::Tables) -> Vec<(String, Vec<(String, String)>)> {
-    let path = tables.definitions();
-    let doc: toml::Table = tables
-        .read(&path)
-        .unwrap_or_else(|e| panic!("{e}"))
-        .parse()
-        .unwrap_or_else(|e| panic!("{}: {e}", tables.shown(&path)));
-    let rows: Vec<&toml::Table> = doc
-        .get("location")
-        .and_then(toml::Value::as_array)
-        .into_iter()
+    let read = |f: site_table::Folder| -> toml::Table {
+        let text = tables.read(&f.file).unwrap_or_else(|e| panic!("{e}"));
+        text.parse().unwrap_or_else(|e| panic!("{}: {e}", tables.shown(&f.file)))
+    };
+    let docs: Vec<toml::Table> = tables.folders().into_iter().filter(site_table::Folder::is_games).map(read).collect();
+    let rows: Vec<&toml::Table> = docs
+        .iter()
+        .filter_map(|d| d.get("location").and_then(toml::Value::as_array))
         .flatten()
         .filter_map(toml::Value::as_table)
         .collect();
@@ -127,9 +125,9 @@ fn named_tables(tables: &site_table::Tables) -> Vec<(String, Vec<(String, String
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
     let game = manifest.join("../..");
-    // (every owner's sites: the core's, then each built-in mod's, as the lift reads them)
-    println!("cargo::rerun-if-changed={}", game.join("sites").display());
+    // (every owner's sites: each game's, then each built-in mod's, as the lift reads them)
     println!("cargo::rerun-if-changed={}", game.join("mods").display());
+    println!("cargo::rerun-if-changed={}", game.join("../games").display());
     let tables = site_table::Tables::new(&game);
 
     let owned = tables.owned_definitions().unwrap_or_else(|e| panic!("{e}"));

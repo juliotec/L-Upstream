@@ -6,6 +6,7 @@
 #include "check.h"
 #include "source_text.h"
 #include "std_all.h"
+#include "game_shaders_given.h"
 #include "gpu/vk/drs.h"
 #include "gpu/vk/game_upscale_policy.h"
 #ifdef _WIN32
@@ -15,6 +16,12 @@
 namespace gup = lsvk::game_upscale_policy;
 namespace ur = lsvk::upscaler_rows;
 using Path = gup::Path;
+
+// (a package's own upscaler)
+constexpr uint64_t k75 = 0xfd029a317a9a4b94ull, k100 = 0x9dc98871eb7fc101ull, k67 = 0x6676619641320ba7ull, k50 = 0x72ba090c70fe2614ull,
+                   k42 = 0x19346f9c9299279eull;
+static const GameShadersGiven given("upscaler fd029a317a9a4b94;upscaler-full 9dc98871eb7fc101;upscaler-share 6676619641320ba7 at=8;upscaler-share f10782f9e58b6a7c at=7;upscaler-share 72ba090c70fe2614 at=6;"
+                                    "upscaler-share 19346f9c9299279e at=5;upscaler-share 0775215f8da720e6 at=4");
 
 // vk_shader.cpp's key file and save/prepare/load commit paths, over stubs
 static std::string g_file;
@@ -181,7 +188,7 @@ TEST_CASE("the network follows the renderer's effective resolution, not the save
   lsvk::drs::State st;
   const int auto_id = lsvk::drs::effective_resolution(st, 0, ur::GAME, false, true);
   CHECK(ur::percent(auto_id) == 100);
-  CHECK(gup::gameplay_key_for_resolution(auto_id) == gup::kGameplay100Key);
+  CHECK(gup::gameplay_key_for_resolution(auto_id) == k100);
   CHECK(path(auto_id, software()) == Path::Software);
   CHECK(path(0, software()) == Path::Fallback);   // (the saved row: Auto, the 75% network: the old, wrong report)
   // Strictly ascending numerical resolution order (33%..100%) snaps monotonically under Game's own
@@ -193,22 +200,22 @@ TEST_CASE("the network follows the renderer's effective resolution, not the save
     CHECK(snapped_pct >= prev_snapped_pct);
     prev_snapped_pct = snapped_pct;
   }
-  // Direct twelfth mapping includes 42% (5) -> kFixedShare42Key and 83% (10) -> kGameplay100Key
-  CHECK(gup::gameplay_key_for_resolution(5) == gup::kFixedShare42Key);
-  CHECK(gup::gameplay_key_for_resolution(10) == gup::kGameplay100Key);
+  // Direct twelfth mapping includes 42% (5) -> k42 and 83% (10) -> k100
+  CHECK(gup::gameplay_key_for_resolution(5) == k42);
+  CHECK(gup::gameplay_key_for_resolution(10) == k100);
   // Game's own takes only its steps: a saved 58% runs the 50% network, 33% and 42% too, 83% and 92% the 100%
   const auto key_of = [](int saved) { return gup::gameplay_key_for_resolution(ur::snap_render(ur::GAME, saved)); };
-  CHECK(key_of(4) == gup::kFixedShare50Key);
-  CHECK(key_of(5) == gup::kFixedShare50Key);
-  CHECK(key_of(6) == gup::kFixedShare50Key);
-  CHECK(key_of(7) == gup::kFixedShare50Key);
-  CHECK(key_of(8) == gup::kFixedShare67Key);
-  CHECK(key_of(9) == gup::kGameplay75Key);
-  CHECK(key_of(10) == gup::kGameplay100Key);
-  CHECK(key_of(11) == gup::kGameplay100Key);
-  CHECK(key_of(12) == gup::kGameplay100Key);
+  CHECK(key_of(4) == k50);
+  CHECK(key_of(5) == k50);
+  CHECK(key_of(6) == k50);
+  CHECK(key_of(7) == k50);
+  CHECK(key_of(8) == k67);
+  CHECK(key_of(9) == k75);
+  CHECK(key_of(10) == k100);
+  CHECK(key_of(11) == k100);
+  CHECK(key_of(12) == k100);
   // (host DRS off, Auto saved: the game's own dynamic size, the 75% network)
-  CHECK(gup::gameplay_key_for_resolution(ur::snap_render(ur::GAME, 0)) == gup::kGameplay75Key);
+  CHECK(gup::gameplay_key_for_resolution(ur::snap_render(ur::GAME, 0)) == k75);
 }
 
 TEST_CASE("a kept network's software multiplies are still reported after a restart when saved by runtime translation") {
@@ -216,7 +223,7 @@ TEST_CASE("a kept network's software multiplies are still reported after a resta
   g_file = (dir.path / "left_out.bin").string();
   g_saved_programs = 0;
   restart();
-  const uint64_t key = gup::kGameplay100Key;
+  const uint64_t key = k100;
   const auto status = [&] {   // (what settings/caps.cpp game_upscale_path reads: the keys of this run and the earlier ones)
     gup::Inputs in = wmma16();
     in.wmma16_fits = !program_software_known(key);
@@ -233,7 +240,7 @@ TEST_CASE("a kept network's software multiplies are still reported after a resta
   restart();
   CHECK(status() == Path::Software);
   // an unrelated network, and one this translator or card has no file for, are not reported
-  CHECK(!program_software_known(gup::kGameplay75Key));
+  CHECK(!program_software_known(k75));
   CHECK(!program_left_out_known(key));
   g_file = (dir.path / "other_card.bin").string();
   restart();
@@ -245,7 +252,7 @@ TEST_CASE("a kept network saved by shader preparation is reported as software mu
   g_file = (dir.path / "prepared_left_out.bin").string();
   g_saved_programs = 0;
   restart();
-  const uint64_t key = gup::kGameplay100Key;
+  const uint64_t key = k100;
   const auto status = [&] {
     gup::Inputs in = wmma16();
     in.wmma16_fits = !program_software_known(key);
@@ -270,7 +277,7 @@ TEST_CASE("a kept network saved by shader preparation is reported as software mu
   // Subsequent launch: the program cache hit skips translate_into, yet the menu still reports Path::Software.
   restart();
   CHECK(status() == Path::Software);
-  CHECK(!program_software_known(gup::kGameplay75Key));
+  CHECK(!program_software_known(k75));
   CHECK(!program_left_out_known(key));
   // Re-preparing when the variant is already in longshot_programs.bin (variants already contains it) still heals a missing key file.
   g_file = (dir.path / "healed_left_out.bin").string();
@@ -289,13 +296,13 @@ TEST_CASE("a kept network saved by shader preparation is reported as software mu
   restart();
   CHECK(status() == Path::Native);
   Program loaded_fit;
-  loaded_fit.key = gup::kGameplay75Key;
+  loaded_fit.key = k75;
   loaded_fit.stages.push_back(Stage{{true, false, false}});
   Shader::Backend::SPIRV::g_wmma16_fits = true;
   program_note_loaded(loaded_fit);
   program_note_loaded(loaded_fit);   // second cached variant of a fitting key does not re-run Wmma16Fits
   CHECK(Shader::Backend::SPIRV::g_wmma16_fit_calls == 1);
-  for (int i = 0; i < 8; i++) CHECK(!program_upscale_flags(gup::kGameplay75Key).software);
+  for (int i = 0; i < 8; i++) CHECK(!program_upscale_flags(k75).software);
   CHECK(Shader::Backend::SPIRV::g_wmma16_fit_calls == 1);
 
   Program loaded_sw;
@@ -319,7 +326,7 @@ TEST_CASE("status queries before coopmat_init completes do not latch left_out_lo
   const TempDir dir;
   const std::string real_file = (dir.path / "real_left_out.bin").string();
   const std::string early_file = (dir.path / "early_pre_coopmat.bin").string();
-  const uint64_t key = gup::kGameplay100Key;
+  const uint64_t key = k100;
   g_file = real_file;
   restart();
   software_remember(key);

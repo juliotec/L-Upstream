@@ -433,17 +433,17 @@ static void scan_dt(long long presents) {
    display intervals there, the rounding error carried to the next frame so that no time is lost; a step is at most
    1/15 s, as TotK Recomp's frame_rate.c (slower frames slow the game down, as on the console), at least 1/60 s (the game's
    own limit holds it at 60). The Game speed's Per frame: the shipping whole steps. The step is the game side's (game/game.h
-   game_presented, game/crates/game-core's video), called from realtime_step below; the host keeps the pacing and the
+   game_presented, games/oot/crates/game-core's video), called from realtime_step below; the host keeps the pacing and the
    renderer's rows (the dynamic resolution, the scene format). */
-volatile int hos_fixed_resolution = 0;   /* (the hook sites dynres.* and render.fixedScale* read these: game/crates/game-core's render) */
+volatile int hos_fixed_resolution = 0;   /* (the hook sites dynres.* and render.fixedScale* read these: games/oot/crates/game-core's render) */
 volatile uint32_t hos_fixed_scale_bits = 0x3f800000;   /* (HOS_RES_SCALE: the fixed path's scale) */
 volatile int hos_dynres_runs = 0;   /* (the dynamic path's frames: it fills fields the 3D reads, +8 +16 +168) */
 volatile int hos_scene_rgba16f = 0;   /* (the scene buffer RGBA16F, not R11G11B10F, f_80672260: the hook site render.sceneFormat; a
                                          mod asked for it (hos_scene_rgba16f_wanted: the hdr system mod's tone mapper) and
                                          HDR is Native. The renderer asks for it, LsVkHost.scene_rgba16f) */
-volatile int hos_scene_rgba16f_wanted = 0;   /* (set by the game side: game/crates/game-core's render::want_scene_rgba16f) */
+volatile int hos_scene_rgba16f_wanted = 0;   /* (set by the game side: games/oot/crates/game-core's render::want_scene_rgba16f) */
 volatile uint64_t hos_step_probe = 0;   /* (f_80706be0's object, set by the lifted code when the frame-time hook is in this build; its
-                                            +0xd58 is the game clock in 1/60 s: the site frame.stepProbe, game/sites/sites.toml) */
+                                            +0xd58 is the game clock in 1/60 s: the site frame.stepProbe, games/oot/sites.toml) */
 volatile uint32_t hos_frame_seconds_bits = 0;   /* (the frame's seconds as a float's bits for that hook, 0: the game's own step; the
                                                    value frame.seconds the frame.stepDivide and frame.globalStepDivide sites' inline rules read) */
 volatile uint64_t hos_res_module = 0;   /* (f_831f3200's object, whose +0xe5c is the 3D's scale: the site render.fixedScaleFlags) */

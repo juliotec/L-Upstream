@@ -1,4 +1,4 @@
-/* host/prompts.c's texture_runs, note_binds and letter_binds (cut) over a textures.bin as build-assets' textures.rs writes it: what each
+/* host/prompts.c's texture_runs, note_binds and letter_binds (cut) over a textures.bin as games/oot/prompts' textures.rs writes it: what each
    entry's runs are chosen for (note_icons.cpp's cases). */
 #include <stdint.h>
 #include <stdio.h>

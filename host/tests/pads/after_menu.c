@@ -74,12 +74,12 @@ static void binds_fresh(void) {}
 static int pad_bind[HOS_KEY_N][2] = {[HOS_KEY_TOGGLE_HUD] = {-1, -1}};
 static int sampled_pad(int i, int k) { return pad_bind[i][k]; }
 static LONG hud_bind_generation;
-static uint64_t oc_consumed_pads;
+static uint64_t row_play_pads;
 static uint64_t act_step(int keys, uint64_t raw) { (void)keys, (void)raw; return 0; }   /* (the In play controls: host/tests/input/in_play.c) */
 static volatile LONG pad_count_now;
 static int sprint_now;
 static int sprint_read(void) { return sprint_now; }
-static int32_t pad_aim[2];   /* (Invert aiming's record of the right stick, #1084: host/tests/input/aim_invert) */
+static int32_t pad_aim[2];   /* (the pads' right stick, for the game's rules: host/tests/input/input_background.c's game-rules) */
 static void pads_stick_in(int32_t stick[4], const int32_t ps[4]);
 static const signed char pad_default[HOS_SW_N] = {1, 0, 3, 2, 7, 8, 9, 10, 15, 16, 6, 4, 13, 11, 14, 12};
 static volatile LONG pad_left_raw[2];

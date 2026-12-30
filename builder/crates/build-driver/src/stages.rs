@@ -27,12 +27,20 @@ pub struct Check {
 }
 
 /// What the read stage found of the game's code.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct GameRead {
+    /// Its package (games/<id>), or the base alone.
+    pub game: &'static games::Game,
     /// main's build id.
     pub build_id: String,
     /// The game's own name, from its .nup (kept in the game folder for the window and the exe's name).
     pub title: Option<String>,
+}
+
+impl Default for GameRead {
+    fn default() -> Self {
+        Self { game: games::generic(), build_id: String::new(), title: None }
+    }
 }
 
 /// The mods' ExeFS patches this build takes, in order.
@@ -139,6 +147,8 @@ pub trait GameFiles: Sync {
 /// Where the finish's assets go, and what they may use.
 #[derive(Clone, Copy, Debug)]
 pub struct AssetPlaces<'a> {
+    /// The game's package: a step its `finish` does not name makes nothing.
+    pub game: &'static games::Game,
     /// The game folder: its romfs folder (a dump's, linked) and, before the first build that stages it, its title.
     pub out: &'a Path,
     /// Where the assets are written (the work folder's `finish/`), laid out as the game folder: the finish puts them
@@ -166,9 +176,6 @@ pub trait Assets: Sync {
     fn pipelines(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()>;
     /// The SDL window's icon (`out/longshot.png`): Longshot's compact mark, with a legacy fallback.
     fn window_icon(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()>;
-    /// The game's own banner for the launcher's Steam tile (`out/longshot_hero.png`): one pinned frame of the
-    /// player's own movie with Longshot's mark drawn on it, made when this PC has a decoder for it.
-    fn game_banner(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()>;
 }
 
 /// What a lift is asked: the driver's view of `lift::whole::LiftOptions`.
@@ -263,16 +270,18 @@ pub trait Compile: Sync {
     fn compile(&self, o: &build_compile::Options, r: &Reporter) -> Result<build_compile::Outcome>;
 }
 
-/// The guest profile the tree ships, if it does (assets/profiles/; addresses and counts, no game code).
-pub const GUEST_PROFILE: &str = "assets/profiles/guest.profile.xz";
+/// The guest profile the tree ships for a game, if it does: this file of its package (`games/<id>/`; addresses and
+/// counts, no game code).
+pub const GUEST_PROFILE: &str = "guest.profile.xz";
 
-/// What the lift does with the guest profile `g` asks for: the tree's (when it ships one) or a file's counts used (its
+/// What the lift does with the guest profile `g` asks for: `game`'s in the tree (when it ships one) or a file's counts used (its
 /// hottest functions, 95 % of the counted runs and at most 4,000, in hot units), or counters written in.
-pub fn profiling(root: &Path, g: &crate::GuestProfile) -> lift::whole::Profiling {
+pub fn profiling(root: &Path, game: &games::Game, g: &crate::GuestProfile) -> lift::whole::Profiling {
     let used = |path: PathBuf| lift::whole::Profiling::Use { path, share: 0.95, max: 4000 };
     match g {
         crate::GuestProfile::Shipped => {
-            Some(root.join(GUEST_PROFILE)).filter(|f| f.is_file()).map_or(lift::whole::Profiling::Off, used)
+            let shipped = root.join("games").join(&game.id).join(GUEST_PROFILE);
+            Some(shipped).filter(|f| f.is_file()).map_or(lift::whole::Profiling::Off, used)
         }
         crate::GuestProfile::File(f) => used(f.clone()),
         crate::GuestProfile::Generate => lift::whole::Profiling::Generate,

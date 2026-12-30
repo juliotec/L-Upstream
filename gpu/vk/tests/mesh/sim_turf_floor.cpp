@@ -10,8 +10,7 @@ using VmaAllocation = void*;
 constexpr unsigned VK_BUFFER_USAGE_STORAGE_BUFFER_BIT = 1, VK_BUFFER_USAGE_TRANSFER_SRC_BIT = 2;
 constexpr unsigned VK_BUFFER_USAGE_TRANSFER_DST_BIT = 4;
 namespace Shader::Optimization {
-inline constexpr uint32_t kSimTurfBladeCap = 143360;
-inline constexpr uint32_t kSimTurfPoolCap = 138240;
+inline uint32_t SimTurfCap(bool pool) { return pool ? 138240 : 143360; }
 inline constexpr uint32_t kSimTurfListHeader = 64;
 }
 namespace lsvk {

@@ -24,7 +24,7 @@ for sig in (signal.SIGTERM, signal.SIGHUP):
 root, tool, stage, d = sys.argv[1:]
 sys.path.insert(0, os.path.join(root, "scripts"))
 import longshot_bridge, release_bench
-from devtools import ab
+from devtools import ab, games
 from tours import drive
 real = longshot_bridge.start_session
 def start(runtime, *, run, env, **kw):
@@ -67,10 +67,11 @@ with mock.patch.object(longshot_bridge, "start_session", start), mock.patch.obje
     game.return_value.status.side_effect = status
     if tool == "ab":
         env, side = dict(ab.COMMON_ENV), {"A": "0" * 40, "B": "1" * 40}
-        ab.run_one(ab.make_plan({}, {}, True, ab.scene_of("market"), 60, 1, 10, env, "separate", "", side,
+        ab.run_one(ab.make_plan({}, {}, True, ab.scene_of(games.default(), "market"), 60, 1, 10, env, "separate", "", side,
                                 {"A": d, "B": d}, d), "A", 1, pinned)
     else:
-        a = argparse.Namespace(label_a="a", label_b="b", a=d, b=d, areas=["market"], seconds=45)
+        a = argparse.Namespace(label_a="a", label_b="b", a=d, b=d, areas=["market"], seconds=45,
+                               package=games.default())
         release_bench.run(a, d, pinned, "A", 1)
 '''
 

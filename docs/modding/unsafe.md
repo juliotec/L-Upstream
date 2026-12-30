@@ -126,7 +126,7 @@ const map = new Uint8Array(await romfs.load("Banc/WaterTemple/WaterTemple_Static
   { zstd: true, dictionary: "bcett.byml.zsdic" }));   // the map's BYML
 ```
 
-The system mod Heart containers ([game/mods/heart-containers](../../game/mods/heart-containers)) reads the eight
+The system mod Heart containers ([games/oot/mods/heart-containers](../../games/oot/mods/heart-containers)) reads the eight
 dungeons' map files so, and their placements' flags with `game.flags.placement`.
 
 ### Raw game data stays on the PC
@@ -142,7 +142,7 @@ mod that exports or emits for its reviewer.
 ### Your own hook sites: `sites.toml` and `longshot/hooks`
 
 A mod that needs a function the team has not named declares its own sites, in a `sites.toml` beside its `mod.toml`, and
-holds `hooks.unsafe`. It is in the one format of every owner's sites, the game's own and the built-in mods' alike,
+holds `hooks.unsafe`. Its `mod.toml` says [which games they are in](manifest.md#the-games-a-mod-is-for). It is in the one format of every owner's sites, the game's own and the built-in mods' alike,
 read by the same reader ([hooks.md](../dev/reference/hooks.md#the-format)): a row a site, with what finds it in any game
 build (its signature) and, for each build you know, where it is there (a `builds.<build>` entry). A mod whose rows only
 hook the game's own sites by name (`site = "items.pouchAdd"`) is not of the unsafe tier: it needs `hooks.observe` to hear
@@ -246,7 +246,7 @@ named.
 
 ```toml
 [[site]]
-site = "items.pouchAdd"   # (game/sites/sites.toml names them; their form, thread and arguments are that site's)
+site = "items.pouchAdd"   # (games/oot/sites.toml names them; their form, thread and arguments are that site's)
 name = "pouch"            # (optional: its name in your calls; the game's name when left out)
 ```
 

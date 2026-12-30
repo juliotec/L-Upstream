@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rx_nvn.h"
+#include "host/location.h"
 
 enum { OUTPUT_TRIAL_EXPIRED, OUTPUT_TRIAL_PREPARING, OUTPUT_TRIAL_READY, OUTPUT_TRIAL_ACTIVE, OUTPUT_TRIAL_SHOWN };
 typedef struct { uint64_t x[32]; } Ctx;

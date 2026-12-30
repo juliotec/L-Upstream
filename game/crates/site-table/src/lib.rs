@@ -5,7 +5,7 @@
 //!
 //! - [`table`]: the format, one `sites.toml` an owner, each site with its place in each build (`builds.<id>`):
 //!   [`parse_rows`], [`for_build`], [`join`], [`check_site`], [`Site`];
-//! - [`tables`]: the repository's files ([`Tables`]: the core's and each built-in mod's), and a build's sites read
+//! - [`tables`]: the repository's files ([`Tables`]: each game's and each built-in mod's), and a build's sites read
 //!   whole ([`load`]);
 //! - [`signature`]: [`Signature`], a few instruction words with masked nibbles or bits;
 //! - [`host`]: [`HostList`], what the host gives the sites (a flag and a slot each, the values and tables);
@@ -38,4 +38,4 @@ pub use table::{
     BUILD_ENTRY_KEYS, Row, build_entry, check_row, for_build, found_alone, is_build_key, names_build, parse_rows,
     row_decides_on_worker,
 };
-pub use tables::{CORE, DEFINITIONS, Folder, LeftOut, Loaded, ReadError, Tables, load};
+pub use tables::{DEFINITIONS, Folder, LeftOut, Loaded, PACKAGE, ReadError, Tables, is_games, load};

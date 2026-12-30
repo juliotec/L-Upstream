@@ -4,6 +4,7 @@
 // finish_upscale_picture's takers by the input/output format pair. Each case is its own process (the stubs' globals; the
 // asserts end it).
 #undef NDEBUG
+#include "game_shaders_given.h"
 #include "self_run.h"
 #include "std_all.h"
 #include <cassert>
@@ -205,7 +206,7 @@ void logf(const char *format, ...) {
         gameplay_logs++;
     if (std::strstr(format, "gameplay RGB9E5 upscale unavailable"))
         gameplay_warnings++;
-    if (std::strstr(format, "full-size network 9dc98871eb7fc101 is drawn by the typed fallback"))
+    if (std::strstr(format, "full-size network %016llx is drawn by the typed fallback"))
         full_size_logs++;
 }
 void texture_written(Texture *t) {
@@ -273,6 +274,8 @@ void vkCmdBlitImage(VkCommandBuffer, VkImage a, VkImageLayout al, VkImage b, VkI
 namespace upscale_route { enum class Route { Network, StandIn, Blit, Engine, Stretch }; }
 namespace upscaler_rows { enum { GAME = 0, FSR3 = 1 }; }
 static void route_publish(upscale_route::Route, bool, const Texture *, const Texture *, uint32_t, int = 0, bool = false) {}
+static const GameShadersGiven given("upscaler fd029a317a9a4b94;upscaler-full 9dc98871eb7fc101;upscaler-share 6676619641320ba7 at=8;upscaler-share f10782f9e58b6a7c at=7;upscaler-share 72ba090c70fe2614 at=6;"
+                                    "upscaler-share 19346f9c9299279e at=5;upscaler-share 0775215f8da720e6 at=4");
 bool gameplay_network(uint64_t key);
 #include "cut/upfb_rejected.inc"
 #include "cut/upfb_stub.inc"

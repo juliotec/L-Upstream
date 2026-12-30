@@ -12,7 +12,7 @@ What it does:
   - starts the runtime (default rt-<checkout>, else rt-base, as `dev.py ab`) once, headless unless --window, as one job
     of the queue in shared mode (`dev.py queue run game-tests --mode shared`), through the control bridge's supervisor,
     with none of this shell's game switches (HOS_, RX_, A64_, GAME_, LONGSHOT_ but the queue's and LONGSHOT_DEV_*: said,
-    and left out), from the repository save NAME (assets/saves/; default kokiri-start) copied into a user folder of the
+    and left out), from the repository save NAME (default: the one the game's tools/play.toml names) copied into a user folder of the
     run's own, with HOS_MOD_TESTS naming the target (the game's test mode, game/crates/longshot-game/src/mod_tests.rs:
     the mods load alone, in dev mode, their tests run once the save is loaded, then the game quits) and
     HOS_MOD_TESTS_SAVE the save;
@@ -35,11 +35,9 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-from . import build, common, mod_manifest
+from . import build, common, games, mod_manifest
 
 WHO = "dev.py game-tests"
-DEFAULT_SAVE = "kokiri-start"
-SAVES = os.path.join(common.ROOT, "assets", "saves")
 # (what every run sets: no sound, the window behind the one in front)
 COMMON_ENV = {"HOS_AUDIO_MUTE": "1", "HOS_WINDOW_NOACTIVATE": "1"}
 # (the game's switches, which a run takes only as it declares them (plan_of's env, the bridge's headless): a shell's
@@ -99,20 +97,22 @@ def plan_of(a):
     target = os.path.abspath(a.target)
     mods = mods_of(target)
     runtime = os.path.abspath(a.runtime or build.default_runtime())
+    game = games.of_folder(runtime)
+    save = game.save(a.save)
     # (a folder of the run's own, its name the time and the target: run_game makes it new, so two runs never share one)
     folder = os.path.join(common.dev_path("runs"), "game-tests", time.strftime("%Y%m%d-%H%M%S-")
                           + os.path.basename(target.rstrip(os.sep)))
-    env = dict(COMMON_ENV, HOS_MOD_TESTS=target, HOS_MOD_TESTS_SAVE=a.save,
+    env = dict(COMMON_ENV, HOS_MOD_TESTS=target, HOS_MOD_TESTS_SAVE=save,
                HOS_MOD_TESTS_TIMEOUT=str(a.timeout), HOS_MOD_TESTS_OUT=os.path.join(folder, "mod-tests"))
     shown = os.path.relpath(target, common.ROOT) if target.startswith(common.ROOT + os.sep) else target
-    desc = "mod tests: %s (%d mod%s, save %s)" % (shown, len(mods), "" if len(mods) == 1 else "s", a.save)
-    return {"target": target, "mods": mods, "runtime": runtime, "folder": folder, "save": a.save, "env": env,
-            "desc": desc, "headless": not a.window, "timeout": a.timeout}
+    desc = "mod tests: %s (%d mod%s, save %s)" % (shown, len(mods), "" if len(mods) == 1 else "s", save)
+    return {"target": target, "mods": mods, "runtime": runtime, "folder": folder, "save": save, "env": env,
+            "options": game.skip_title(), "desc": desc, "headless": not a.window, "timeout": a.timeout}
 
 
 def plan_text(plan):
     lines = ["target: %s" % plan["target"], "mods: %s" % (", ".join(os.path.basename(m) for m in plan["mods"]) or "none"),
-             "runtime: %s" % plan["runtime"], "save: %s (assets/saves/)" % plan["save"],
+             "runtime: %s" % plan["runtime"], "save: %s" % plan["save"],
              "run folder: %s" % plan["folder"], "queue: shared, \"%s\"" % plan["desc"],
              "window: %s" % ("none (HOS_HEADLESS=1)" if plan["headless"] else "shown (--window)"),
              "switches: %s" % " ".join("%s=%s" % kv for kv in sorted(plan["env"].items()))]
@@ -231,7 +231,8 @@ def run_game(plan, quiet):
     os.makedirs(out)   # (the game's reports, and only this run's: new and empty)
     opts, no_env = os.path.join(plan["folder"], "options.ini"), os.path.join(plan["folder"], "empty-env.txt")
     with open(opts, "w", encoding="utf-8") as f:
-        f.write("skip_title_screen=1\n")   # (the test mode skips the title by itself; the row says so to a reader too)
+        # (the test mode skips the title by itself; the row says so to a reader too)
+        f.writelines("%s=%s\n" % row for row in plan["options"])
     open(no_env, "w").close()
     env = dict(plan["env"], HOS_ENV_FILE=no_env)
     if not quiet:
@@ -295,11 +296,6 @@ def run_game(plan, quiet):
 
 
 def cmd_game_tests(a):
-    if not re.fullmatch(r"[a-z0-9-]+", a.save or ""):
-        die("--save: a repository save's name (a-z, 0-9 and -: %s)" % DEFAULT_SAVE)
-    if not os.path.isdir(os.path.join(SAVES, a.save)):
-        die("--save %s: no such repository save (assets/saves/: %s)"
-            % (a.save, ", ".join(sorted(n for n in os.listdir(SAVES) if os.path.isdir(os.path.join(SAVES, n))))))
     if a.timeout < 30:
         die("--timeout: 30 seconds or more")
     plan = plan_of(a)
@@ -334,7 +330,7 @@ def add_commands(sub):
                        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     p.add_argument("target", help="a mod folder (with mod.toml), or a folder of mods")
     p.add_argument("--runtime", metavar="DIR", help="the runtime to run (default rt-<checkout>, else rt-base)")
-    p.add_argument("--save", default=DEFAULT_SAVE, help="the repository save the run starts from (default %(default)s)")
+    p.add_argument("--save", help="the repository save the run starts from (default: the game's, its tools/play.toml)")
     p.add_argument("--window", action="store_true", help="a window to watch the run in (default: none, HOS_HEADLESS=1)")
     p.add_argument("--timeout", type=int, default=1800, help="seconds the run may take (HOS_MOD_TESTS_TIMEOUT; "
                                                              "default %(default)s)")

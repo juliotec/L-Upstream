@@ -10,6 +10,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use game_api::GameParts;
 use game_sites::MainThread;
 
 use crate::bindings::{CastOptions, GameMode, Permission, RayKind, RayOptions, TravelOptions, Vec3, WorldApi, resolve};
@@ -125,9 +126,9 @@ pub(crate) struct WorldService {
 }
 
 /// An actor's key (`actors.list`'s `key`: `<id>.<generation>`) as the list's handle.
-fn key_handle(key: &str) -> Option<game_core::actors::Handle> {
+fn key_handle(key: &str) -> Option<game_api::actors::Handle> {
     let (id, generation) = key.split_once('.')?;
-    Some(game_core::actors::Handle { id: id.parse().ok()?, generation: generation.parse().ok()? })
+    Some(game_api::actors::Handle { id: id.parse().ok()?, generation: generation.parse().ok()? })
 }
 
 fn find_state(name: &str) -> ApiResult<&'static WorldState> {
@@ -151,7 +152,7 @@ fn v3(v: &[f32; 3]) -> serde_json::Value {
 
 /// One hit as a RayHit: its kind, and its actor's key when the asker may read the actors (`keys`, the listed actors'
 /// keys by their bodies' handles).
-fn hit_value(h: &game_core::rays::Hit, keys: Option<&[(u64, String)]>, shape: bool) -> Option<serde_json::Value> {
+fn hit_value(h: &game_api::rays::Hit, keys: Option<&[(u64, String)]>, shape: bool) -> Option<serde_json::Value> {
     let fin = |v: &[f32; 3]| v.iter().all(|c| c.is_finite());
     if !fin(&h.position) || !fin(&h.normal) || !fin(&h.center) || !h.distance.is_finite() {
         return None;
@@ -175,7 +176,7 @@ fn hit_value(h: &game_core::rays::Hit, keys: Option<&[(u64, String)]>, shape: bo
 
 /// A single cast's answer (`ray`, `cast`): its nearest hit, a miss (the end, the whole length), or null (not
 /// cast, unreadable).
-fn ray_json(a: &game_core::rays::Answer, keys: Option<&[(u64, String)]>, shape: bool) -> Json {
+fn ray_json(a: &game_api::rays::Answer, keys: Option<&[(u64, String)]>, shape: bool) -> Json {
     let v = match a.hit {
         None => return Json::null(),
         Some(true) => match a.hits().first().and_then(|h| hit_value(h, keys, shape)) {
@@ -201,7 +202,7 @@ fn ray_json(a: &game_core::rays::Answer, keys: Option<&[(u64, String)]>, shape: 
 
 /// A list's answer (`rayAll`, `cast` with `all`, `overlap`): its hits, nearest first (none: an empty list), or null (not
 /// cast).
-fn ray_all_json(a: &game_core::rays::Answer, keys: Option<&[(u64, String)]>, shape: bool) -> Json {
+fn ray_all_json(a: &game_api::rays::Answer, keys: Option<&[(u64, String)]>, shape: bool) -> Json {
     if a.hit.is_none() {
         return Json::null();
     }
@@ -210,12 +211,13 @@ fn ray_all_json(a: &game_core::rays::Answer, keys: Option<&[(u64, String)]>, sha
 }
 
 /// The listed actors' bodies' handles, each with the actor's key (`actors.list`'s), for the hits' `actorKey`.
-fn actor_keys(main: &MainThread) -> Vec<(u64, String)> {
-    (0..game_core::actors::count(main))
-        .filter_map(|i| game_core::actors::at(main, i))
+fn actor_keys(main: &MainThread, game: &GameParts) -> Vec<(u64, String)> {
+    game.actors
+        .list(main)
+        .into_iter()
         .flat_map(|a| {
             let key = format!("{}.{}", a.handle.id, a.handle.generation);
-            game_core::rays::actor_handles(a.address).into_iter().map(move |h| (h, key.clone()))
+            game.rays.bodies(a.address).into_iter().map(move |h| (h, key.clone()))
         })
         .collect()
 }
@@ -356,20 +358,20 @@ impl Services {
             let mut keys: Option<Vec<(u64, String)>> = None;
             for r in rays {
                 let (settle, c) = (r.cast.settle, r.cast);
-                if let Some(a) = game_core::rays::take(main, r.slot) {
+                if let Some(a) = self.game.rays.take(main, r.slot) {
                     let named = r.keys && a.hits().iter().any(|h| h.body != 0);
-                    let keys = named.then(|| keys.get_or_insert_with(|| actor_keys(main)).as_slice());
+                    let keys = named.then(|| keys.get_or_insert_with(|| actor_keys(main, &self.game)).as_slice());
                     let v = if c.list { ray_all_json(&a, keys, c.shape) } else { ray_json(&a, keys, c.shape) };
                     settle(r.promise, v);
                 } else if !running || frame - r.frame >= RAY_FRAMES {
-                    game_core::rays::cancel(main, r.slot);
+                    self.game.rays.cancel(main, r.slot);
                     settle(r.promise, Json::null());
                 } else {
                     w.rays.push(r);
                 }
             }
             if w.rays.is_empty() {
-                game_core::rays::idle(main);
+                self.game.rays.idle(main);
             }
         }
         let travels = std::mem::take(&mut w.travels);
@@ -435,7 +437,7 @@ impl Services {
         });
         w.rays.retain(|r| {
             if &r.owner == id {
-                game_core::rays::cancel(main, r.slot);
+                self.game.rays.cancel(main, r.slot);
                 false
             } else {
                 true
@@ -456,10 +458,10 @@ impl Services {
         options: &RayOptions,
         promise: Promise,
         cast: Cast,
-        shape: Option<game_core::rays::Shape>,
+        shape: Option<game_api::rays::Shape>,
         overlap: bool,
     ) -> ApiResult<()> {
-        use game_core::rays::Kind;
+        use game_api::rays::Kind;
         let main = cx.main()?;
         let frame = self.frame_no();
         let mut w = self.world.borrow_mut();
@@ -477,25 +479,20 @@ impl Services {
             (options.player, false, Kind::Player),
         ];
         let kinds = on.iter().filter(|(v, d, _)| v.unwrap_or(*d)).fold(0u8, |m, (_, _, k)| m | k.bit());
-        // (an actor's key, "id.generation": its bodies' group, as the actor is now; a key of no listed actor, none)
-        let group = options
-            .ignore
-            .as_deref()
-            .and_then(|key| game_core::rays::actor_group(game_core::actors::find(main, key_handle(key)?)?.address));
-        let ask = game_core::rays::Ask {
+        // (an actor's key, "id.generation": its bodies, as the actor is now; a key of no listed actor, none)
+        let past =
+            options.ignore.as_deref().and_then(|key| Some(self.game.actors.find(main, key_handle(key)?)?.address));
+        let ask = game_api::rays::Ask {
             from: [from.x as f32, from.y as f32, from.z as f32],
             to: [to.x as f32, to.y as f32, to.z as f32],
             kinds,
-            group,
+            past,
             all: cast.list,
             shape,
             overlap,
         };
-        let slot = game_core::rays::ask(main, &ask).ok_or_else(|| {
-            ApiError::limit(format!(
-                "the game has {} rays waiting already, every mod's together",
-                game_core::rays::RAYS
-            ))
+        let slot = self.game.rays.ask(main, &ask).ok_or_else(|| {
+            ApiError::limit(format!("the game has {} rays waiting already, every mod's together", game_api::rays::RAYS))
         })?;
         let keys = self.holds_p(cx.mod_id, Permission::ActorsRead);
         w.rays.push(Ray { owner: cx.mod_id.clone(), promise, slot, frame, cast, keys });
@@ -515,31 +512,31 @@ fn radius_of(radius: f64) -> ApiResult<f32> {
 }
 
 /// An upright capsule of `radius` and whole `height` (one of twice the radius or less: a sphere).
-fn capsule_of(radius: f64, height: f64) -> ApiResult<game_core::rays::Shape> {
+fn capsule_of(radius: f64, height: f64) -> ApiResult<game_api::rays::Shape> {
     let r = radius_of(radius)?;
     if !(height.is_finite() && (0.0..=HEIGHT_MAX).contains(&height)) {
         return Err(ApiError::argument(format!("a capsule's height is 0 to {HEIGHT_MAX} m, not {height}")));
     }
     let half_height = (height / 2.0 - radius).max(0.0) as f32;
     Ok(if half_height > 0.0 {
-        game_core::rays::Shape::Capsule { radius: r, half_height }
+        game_api::rays::Shape::Capsule { radius: r, half_height }
     } else {
-        game_core::rays::Shape::Sphere { radius: r }
+        game_api::rays::Shape::Sphere { radius: r }
     })
 }
 
 /// A box of half extents along the world's axes, each more than 0, at most [`SHAPE_MAX`].
-fn box_of(h: [f64; 3]) -> ApiResult<game_core::rays::Shape> {
+fn box_of(h: [f64; 3]) -> ApiResult<game_api::rays::Shape> {
     let converted = h.map(|v| v as f32);
     if !h.iter().all(|v| *v > 0.0 && *v <= SHAPE_MAX) || !converted.iter().all(|v| v.is_finite() && *v > 0.0) {
         return Err(ApiError::argument(format!("a box's half extents are each more than 0 and at most {SHAPE_MAX} m")));
     }
-    Ok(game_core::rays::Shape::Box { half: converted })
+    Ok(game_api::rays::Shape::Box { half: converted })
 }
 
 /// A `CastShape`: `{ kind: "sphere", radius }`, `{ kind: "capsule", radius, height }` or `{ kind: "box", halfExtents }`,
 /// no other field (a misspelt one would be left out unseen).
-fn shape_of(shape: &Json) -> ApiResult<game_core::rays::Shape> {
+fn shape_of(shape: &Json) -> ApiResult<game_api::rays::Shape> {
     let v = shape.to_value()?;
     let kind = v.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
     let fields: &[&str] = match kind {
@@ -557,7 +554,7 @@ fn shape_of(shape: &Json) -> ApiResult<game_core::rays::Shape> {
             .ok_or_else(|| ApiError::argument(format!("a {kind}'s {name} is a number")))
     };
     match kind {
-        "sphere" => Ok(game_core::rays::Shape::Sphere { radius: radius_of(number(v.get("radius"), "radius")?)? }),
+        "sphere" => Ok(game_api::rays::Shape::Sphere { radius: radius_of(number(v.get("radius"), "radius")?)? }),
         "capsule" => capsule_of(number(v.get("radius"), "radius")?, number(v.get("height"), "height")?),
         _ => {
             let h = v.get("halfExtents");
@@ -666,14 +663,14 @@ impl WorldApi for Services {
                         "options.starter {shown:?} is no actor's key (actors.list's `key`)"
                     )));
                 };
-                let Some(a) = game_core::actors::find(cx.main()?, h) else {
+                let Some(a) = self.game.actors.find(cx.main()?, h) else {
                     resolve::world_travel(
                         promise,
                         travel_json(false, None, Some("its starter actor is not listed now")),
                     );
                     return Ok(());
                 };
-                Some(game_core::actors::ActorRef { address: a.address, serial: a.serial })
+                Some(game_api::actors::ActorRef { address: a.address, serial: a.serial })
             }
         };
         self.travel_queue(
@@ -776,7 +773,7 @@ mod tests {
 
     #[test]
     fn a_rays_answers_as_ray_hits() {
-        use game_core::rays::{Answer, Hit, Kind};
+        use game_api::rays::{Answer, Hit, Kind};
         assert_eq!(ray_json(&Answer::default(), None, false).as_str(), "null", "no world");
         assert_eq!(ray_all_json(&Answer::default(), None, false).as_str(), "null");
         let miss = Answer { hit: Some(false), position: [0.0, 1.0, 0.0], distance: 3.0, ..Answer::default() };
@@ -834,7 +831,7 @@ mod tests {
 
     #[test]
     fn a_shapes_size_is_checked_and_a_short_capsule_is_a_sphere() {
-        use game_core::rays::Shape;
+        use game_api::rays::Shape;
         let shape = |v: serde_json::Value| shape_of(&Json::from_value(&v).unwrap());
         assert_eq!(
             shape(serde_json::json!({ "kind": "sphere", "radius": 0.5 })).unwrap(),

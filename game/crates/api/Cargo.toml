@@ -9,16 +9,17 @@ publish = false
 build = "build.rs"
 
 [dependencies]
+games.workspace = true
 named-enum.workspace = true
 # (the widescreen picture's size, exact, as the host's start works it out: the Output resolution's pictures)
 wide-size.workspace = true
 guest = { workspace = true, optional = true }
 host-sys = { workspace = true, optional = true }
+# (what the services ask of the running game: ServicesConfig::game)
+game-api = { workspace = true, optional = true }
 game-core = { workspace = true, optional = true }
 game-sites = { workspace = true, optional = true }
 content = { workspace = true, optional = true }
-# (the Progress pages' catalog from the player's RomFS, and a group's plan: services::progress_host)
-debug-progress = { workspace = true, optional = true }
 mods-stamp = { workspace = true, optional = true }
 # (which mods bring code and which files: the builder's rule too)
 code-mods = { workspace = true, optional = true }
@@ -33,8 +34,6 @@ toml = { workspace = true, optional = true }
 lewton = { workspace = true, optional = true }
 # (UI's checks, styles and text measure on the main thread: game/DESIGN.md, "The mods' UI in Rust")
 game-ui = { workspace = true, optional = true }
-# (the Progress catalogue and its states: services/progress.rs; the launcher's modtool reads the same)
-progress = { workspace = true, optional = true }
 # (a mod folder's manifest file, mod.toml: manifest::file)
 mod-manifest.workspace = true
 # (the keys' names, one table: a keybind's key)
@@ -50,15 +49,17 @@ thiserror.workspace = true
 
 [features]
 default = ["runtime"]
+# (call::TestHost, for the tests of the games' own services)
+fake = []
 # (the whole API; without it, the manifest's reader alone (`json`, `manifest`, `settings::decl`, `mods::Manifest`):
 # longshot-game's build checks the built-in mods' mod.toml with it, compiled for the build in seconds)
 runtime = [
     "dep:guest",
     "dep:host-sys",
+    "dep:game-api",
     "dep:game-core",
     "dep:game-sites",
     "dep:content",
-    "dep:debug-progress",
     "dep:mods-stamp",
     "dep:code-mods",
     "dep:mod-store",
@@ -68,10 +69,11 @@ runtime = [
     "dep:toml",
     "dep:lewton",
     "dep:game-ui",
-    "dep:progress",
 ]
 
 [build-dependencies]
+# (the folders the system mods are in)
+mod-manifest.workspace = true
 # (Longshot's compiled shaders made current: the system mods' table covers their effects)
 gen-shaders.workspace = true
 schema.workspace = true

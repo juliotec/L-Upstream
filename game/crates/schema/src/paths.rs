@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 
 /// The schema's folder: one `.toml` a namespace, plus `api.toml` and `types.toml`.
 pub const SCHEMA_DIR: &str = "game/modapi/schema";
+/// The games' packages, a folder each.
+pub const GAMES_DIR: &str = "games";
+/// A game's own part of the schema, in its package's folder ([`GAMES_DIR`]): the same files, of what is its own.
+pub const GAME_SCHEMA_DIR: &str = "modapi/schema";
 /// The folder the schema's JavaScript paths (`modapi/ui/runtime.js`) are under: the schema names them as they were
 /// before `modapi/` moved into `game/`.
 pub const MODAPI_PARENT: &str = "game";
@@ -15,7 +19,8 @@ pub const OUT_REFERENCE: &str = "docs/modding/reference.md";
 pub const OUT_PERMISSIONS: &str = "docs/modding/permissions.md";
 /// The author's guide: hand-written, with blocks the schema fills (`<!-- generated:NAME -->`).
 pub const GUIDE: &str = "docs/modding/scripting.md";
-/// Where the system mods are: a folder each, one with a `Cargo.toml` a native mod, else a script one.
+/// Where every game's system mods are: a folder each, one with a `Cargo.toml` a native mod, else a script one. A game's own
+/// are in its package, `games/<id>/mods` ([`mod_manifest::system_dirs`] lists both).
 pub const SYSTEM_MOD_DIR: &str = "game/mods";
 
 /// The tool the outputs' first lines say made them.

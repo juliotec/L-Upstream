@@ -4,7 +4,7 @@
 // FSR share them.
 //
 // The game has no temporal upscaler of its own: its scene is drawn at a lower size and a network of its own (the program
-// fd029a317a9a4b94 at 3/4, another for each other share; one dispatch, cooperative matrices) scales it up, from the
+// at 3/4, another for each other share; one dispatch, cooperative matrices) scales it up, from the
 // square root of the scene's tonemapped colour, into the frame's B10G11R11 picture (before the HUD). Here that dispatch is replaced:
 //  - the scene's camera is taken from the draws into the scene's colour target: their vertex stage's uniform buffer 3
 //    holds the target's size at 0x120, this frame's view-projection at 0x30 (row major, clip = M * position; the projection's w row ends -1, 0 at 0xa8). The largest such target in a frame is
@@ -69,6 +69,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "game_shaders.h"
 #include "dlss_actor.h"
 #include "longshot_env.h"
 #include "dlss_checks.h"
@@ -1873,32 +1874,41 @@ int turf_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, uin
 
 // ---- (longshot, #1449) the mesh capture: a mesh program's corners of two runs, paired by its mesh workgroups (dlss_meshcap.h) ----
 
-/// RX_VK_DLSS_MESHCAP (dlss_meshcap.h kDefault): the mesh programs captured, as key prefixes; read once
-struct MeshcapList {
-    std::vector<std::pair<uint64_t, uint64_t>> keys;   // (value, mask) of each prefix
-};
-const MeshcapList& meshcap_list() {
-    static const MeshcapList l = [] {
-        MeshcapList c;
-        const char* env = getenv("RX_VK_DLSS_MESHCAP");
-        const std::string list = env ? env : dlss_meshcap::kDefault;
-        if (list == "0" || list == "-") {
-            logf("vk: upscaler: mesh capture: off (RX_VK_DLSS_MESHCAP=%s)", list.c_str());
-            return c;
-        }
-        for (size_t q = 0; q <= list.size();) {
-            size_t e = list.find(',', q);
-            if (e == std::string::npos) e = list.size();
-            const std::string part = list.substr(q, std::min<size_t>(e - q, 16));
-            q = e + 1;
-            if (part.empty() || part.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) continue;
-            const size_t n = part.size();
-            c.keys.push_back({strtoull(part.c_str(), nullptr, 16) << (4 * (16 - n)), n == 16 ? ~0ull : ~(~0ull >> (4 * n))});
-        }
-        logf("vk: upscaler: mesh capture: %zu program key prefixes%s", c.keys.size(),
-             env ? " (RX_VK_DLSS_MESHCAP)" : " (the decorative short blades; RX_VK_DLSS_MESHCAP names others)");
-        return c;
-    }();
+/// The programs a capture's switch names, as key prefixes in hex, a comma between (0 or -: none), each as (value, mask); unset,
+/// the ones with those roles in the game's package (game_shaders.h)
+using CapturedPrograms = std::vector<std::pair<uint64_t, uint64_t>>;
+CapturedPrograms captured_programs(const char* what, const char* name, std::initializer_list<game_shaders::Role> roles) {
+    CapturedPrograms keys;
+    const char* env = getenv(name);
+    const std::string list = env ? env : "";
+    if (list == "0" || list == "-") {
+        logf("vk: upscaler: %s: off (%s=%s)", what, name, env);
+        return keys;
+    }
+    if (!env)
+        for (const game_shaders::Role role : roles)
+            for (const auto& e : game_shaders::table().of(role)) keys.push_back({e.key, ~0ull});
+    for (size_t q = 0; q <= list.size();) {
+        size_t e = list.find(',', q);
+        if (e == std::string::npos) e = list.size();
+        const std::string part = list.substr(q, std::min<size_t>(e - q, 16));
+        q = e + 1;
+        if (part.empty() || part.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) continue;
+        const size_t n = part.size();
+        keys.push_back({strtoull(part.c_str(), nullptr, 16) << (4 * (16 - n)), n == 16 ? ~0ull : ~(~0ull >> (4 * n))});
+    }
+    logf("vk: upscaler: %s: %zu programs (%s)", what, keys.size(), env ? name : "the game's package");
+    return keys;
+}
+bool captured(const CapturedPrograms& keys, uint64_t program) {
+    for (const auto& [value, mask] : keys)
+        if ((program & mask) == value) return true;
+    return false;
+}
+
+/// The mesh programs captured (read once)
+const CapturedPrograms& meshcap_list() {
+    static const CapturedPrograms l = captured_programs("mesh capture", "RX_VK_DLSS_MESHCAP", {game_shaders::Role::MeshCapture});
     return l;
 }
 
@@ -2759,49 +2769,12 @@ void temporal_actor_demands(DemandList& out) {
 
 // ---- (longshot, #1449) the motion capture: which draws, and their room in the frame's arena (vk_draw.cpp asks) ----
 namespace {
-/// RX_VK_DLSS_CAPTURE: the programs whose draws are captured, as key prefixes in hex, a comma between (as RX_VK_SKIP_PROG's).
-/// 0 or -: none. Unset, kCaptureDefault:
-/// - Link's hair in the depth pre-pass (e56b2a466be24f0f: skinned, the bones in binding 4, binding 3 the wind's:
-///   vk_rt_scene.cpp skinned(); its sway along the normal is in its vertex stage alone). Its lit program
-///   (22412f4b555c8582) is not in the list: the lit pass's depth target is not the scene's, so its capture was never
-///   drawn, and the pre-pass draw has the same positions;
-/// - an alpha-tested shape of the depth pre-pass at Zora's River's falls whose vertices wave (5c1aa67aea93a84f);
-/// - Zora's River's water: the river's surface, drawn after the fog, a flow map (CaptureFlow): its two sides are two
-///   programs with the same meshes (ffbbbce750243eb1 and f308ffc6713fa5ea, the corners in the other order), each
-///   culled to its side; the foam at the falls' base and on the rapids (5bad2b2d41c3107b), drawn after the fog, and
-///   the falling sheet (6826f8fcd217aed9), drawn in the lit pass: fragment-stage scrolls (CaptureScroll, vk_draw.cpp
-///   kUvScrolls).
-/// A list by key is what a first set of surfaces needs; most of the game's programs that move by its clock are effects
-/// (the mist over the falls), which no list can hold
-struct CaptureList {
-    std::vector<std::pair<uint64_t, uint64_t>> keys;   // (value, mask) of each prefix
-};
-constexpr const char* kCaptureDefault =
-    "e56b2a466be24f0f,5c1aa67aea93a84f,5bad2b2d41c3107b,6826f8fcd217aed9,ffbbbce750243eb1,f308ffc6713fa5ea";
-const CaptureList& capture_list() {
-    static const CaptureList l = [] {
-        CaptureList c;
-        const char* env = getenv("RX_VK_DLSS_CAPTURE");
-        const std::string list = env ? env : kCaptureDefault;
-        if (list == "0" || list == "-") {
-            logf("vk: upscaler: motion capture: off (RX_VK_DLSS_CAPTURE=%s)", list.c_str());
-            return c;
-        }
-        for (size_t q = 0; q <= list.size();) {
-            size_t e = list.find(',', q);
-            if (e == std::string::npos) e = list.size();
-            const std::string part = list.substr(q, std::min<size_t>(e - q, 16));
-            q = e + 1;
-            if (part.empty() || part.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) continue;
-            const size_t n = part.size();
-            const uint64_t value = strtoull(part.c_str(), nullptr, 16) << (4 * (16 - n));
-            const uint64_t mask = n == 16 ? ~0ull : ~(~0ull >> (4 * n));
-            c.keys.push_back({value, mask});
-        }
-        logf("vk: upscaler: motion capture: %zu program key prefixes%s", c.keys.size(),
-             env ? " (RX_VK_DLSS_CAPTURE)" : " (Link's hair and Zora's River's water; RX_VK_DLSS_CAPTURE names others)");
-        return c;
-    }();
+/// The programs whose draws are captured (read once). A list by key is what a first set of surfaces needs; most of a game's
+/// programs that move by its clock are effects (the mist over a waterfall), which no list can hold
+const CapturedPrograms& capture_list() {
+    using game_shaders::Role;
+    static const CapturedPrograms l =
+        captured_programs("motion capture", "RX_VK_DLSS_CAPTURE", {Role::MotionCapture, Role::FlowWater, Role::UvScroll});
     return l;
 }
 State::Capture capture_taken;   // (the last take's, for temporal_capture_drop: under the lock, one draw at a time)
@@ -2817,14 +2790,12 @@ static bool capture_device_fit(bool xfb, bool addresses, bool int64) {
 }
 
 bool temporal_capture_on() {
-    return !capture_list().keys.empty() && (temporal_wanted() || temporal_fg_inputs()) &&
+    return !capture_list().empty() && (temporal_wanted() || temporal_fg_inputs()) &&
            capture_device_fit(rt::xfb_available(), dev.vk12.bufferDeviceAddress, dev.features.shaderInt64);
 }
 
 bool temporal_capture_program(uint64_t program) {
-    for (const auto& [value, mask] : capture_list().keys)
-        if ((program & mask) == value) return true;
-    return false;
+    return captured(capture_list(), program);
 }
 
 /// Whether the device blits `from` into the light's pictures (RGBA16F) with a linear filter: asked once a format
@@ -2953,12 +2924,10 @@ void temporal_capture_drop() {
 
 // ---- (longshot, #1449) the mesh capture: what vk_draw.cpp asks at a captured program's draw ----
 
-bool temporal_meshcap_on() { return !meshcap_list().keys.empty() && (temporal_wanted() || temporal_fg_inputs()); }
+bool temporal_meshcap_on() { return !meshcap_list().empty() && (temporal_wanted() || temporal_fg_inputs()); }
 
 bool temporal_meshcap_program(uint64_t program) {
-    for (const auto& [value, mask] : meshcap_list().keys)
-        if ((program & mask) == value) return true;
-    return false;
+    return captured(meshcap_list(), program);
 }
 
 namespace {

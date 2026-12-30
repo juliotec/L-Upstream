@@ -360,7 +360,7 @@ uint32_t movie_reader_codec(MovieReader *r);   /* the stream's FourCC: 'VP90', '
 double hos_input_movie_clock(void);   /* (input_movie.c) the game clock in 60ths while a recording runs, else -1 */
 int hos_mouse_left_held(void);        /* (display.c) the left mouse button held now */
 void hos_note_slept(int64_t ns);      /* (hos_thread.c) a guest sleep the host did not make, for the FPS counter's Breakdown */
-/* (hos_thread.c) a wait on a 32-bit word of host memory (the job barriers' slots, game/crates/game-core's fixes::barrier; a guest
+/* (hos_thread.c) a wait on a 32-bit word of host memory (the job barriers' slots, games/oot/crates/game-core's fixes::barrier; a guest
    word's is game_host.h's hos_guest_wait32): 1 when this system has one (WaitOnAddress); until the word is not expected, a
    wake or ms; and every waiter on a word woken */
 int hos_wait_bound(void);

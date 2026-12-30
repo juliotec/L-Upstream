@@ -342,7 +342,8 @@ jobs:
         if: needs.plan.outputs.checks_ready != 'true'
         run: scripts/linux/ci_setup.sh --github-env --image checks
       - name: rustfmt
-        run: cargo fmt --all --check
+        # (the games' own code after it: cargo fmt finds no module behind an include!)
+        run: cargo fmt --all --check && rustfmt --check --edition 2024 games/*/src/lib.rs
       # (a pull request: what its files can affect, from the merge base, before any cache is restored (cargo's metadata
       # --no-deps: nothing downloaded; as much as the full metadata selects, or more). The workspace's clippy when any
       # package but modtool is affected (whole=true or packages named), modtool's when modtool is. main, a run by hand,
@@ -676,7 +677,7 @@ jobs:
     env:
       LLVM_MC: /usr/bin/llvm-mc   # (named, the a64 decoder's check against it runs rather than skips)
       # (the tests' cloth kernels in their SSE4.1, FMA and AVX2 forms, as a release's: named, since a plain cargo
-      # build compiles them at the Rust's own x86-64 baseline (game/crates/cloth/target_cpu.rs). The runners are v3;
+      # build compiles them at the Rust's own x86-64 baseline (games/oot/crates/cloth/target_cpu.rs). The runners are v3;
       # the levels a build from source gives older CPUs are tested in a step of their own)
       LONGSHOT_CLOTH_CPU: x86-64-v3
     container:

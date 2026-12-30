@@ -1,0 +1,20 @@
+[package]
+name = "game-prompts"
+description = "The games' own button prompts: each games/<id>/prompts/src/lib.rs, a module here, and which one the builder makes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# (what a package's prompts may use: the builder's own readers and pictures)
+[dependencies]
+build-assets.workspace = true
+build-base.workspace = true
+build-core.workspace = true
+
+[dev-dependencies]
+# (a dependency reaches the host's functions, which a test has not: the stand-in, as the game's own crates' tests take)
+host-sys = { workspace = true, features = ["fake"] }
+
+[lints]
+workspace = true

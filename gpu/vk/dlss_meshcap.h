@@ -97,12 +97,8 @@ inline float limit_of(const char* text) {
     return end && !*end && v > 0.0f && v < 1.0e6f ? v : kLimit;
 }
 
-/// RX_VK_DLSS_MESHCAP: the mesh programs captured, as key prefixes in hex with a comma between (as RX_VK_DLSS_CAPTURE);
-/// 0 or -: none. Unset: the decorative short blades' depth pre-pass
-constexpr const char* kDefault = "8a8304edb7bdf4bf";
-
 /// What the program's mesh stage reads of its constant buffers c4 and c5, in bytes at most: the copies' room. The
-/// default program's c4 is bound with 16,960 bytes (seen in the game, 2026-12-16): 16 KB cut its last 576, which then
+/// decorative short blades' c4 is bound with 16,960 bytes (seen in the game, 2026-12-16): 16 KB cut its last 576, which then
 /// read as zeros; 32 KB holds it, and stays far under every GPU's uniform range (the translator binds 64 KB ones)
 constexpr uint32_t kCopyBytes = 0x8000;
 

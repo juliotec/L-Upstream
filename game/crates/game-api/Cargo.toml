@@ -1,0 +1,15 @@
+[package]
+name = "game-api"
+description = "What the mod API asks of a game: a trait each part (its map, its navmesh), with the types they speak in, which a game's code implements"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+# (MainThread, the token of the calls the game's main thread alone makes)
+game-sites.workspace = true
+
+[lints]
+workspace = true

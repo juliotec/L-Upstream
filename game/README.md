@@ -53,7 +53,7 @@ written as the camera's lens is:
 
 - the site's slot is `game-sites`', made from its row (`sites/sites.toml`, or a built-in mod's own site's
   `sites.toml`: Text speed and size's, in `mods/text`; an engine feature's row names its callback, `engine`); the core
-  installs its engine callbacks at start (`crates/game-core/src/engine.rs`: the camera API's lens on `camera.lens`, `game_core::camera::lens`, which the Field of view
+  installs its engine callbacks at start (`games/oot/crates/game-core/src/engine.rs`: the camera API's lens on `camera.lens`, `game_core::camera::lens`, which the Field of view
   mod's `setFovScale` scales), and a Rust system mod puts its handler on the sites its manifest names;
 - the handler takes the site's registers as a `GuestCtx` and calls safe code: no `extern "C"` of its own;
 - the guest's addresses and the fields' offsets are named constants (`game_core::layout`), never numbers in feature code;
@@ -89,9 +89,7 @@ where things are.
 | `crates/guest` | Guest memory and registers: the only `unsafe` for them |
 | `crates/host-sys` | The host's side of the boundary (`host/game_host.h`), as Rust |
 | `crates/game-sites` | The hook-site runtime and the frame phases |
-| `crates/game-core` | The game, typed: addresses, structs, game calls, game services, the core fixes |
-| `crates/cloth` | The Havok cloth on host kernels (`HOS_NATIVE_CLOTH`): the kernels' C++ (`kernels/`, written from [specs](../docs/dev/reference/native-cloth/README.md)) and the hooks on the `cloth.*` sites |
-| `crates/occ-raster` | The software occlusion rasterizer and Hi-Z pyramid (f_808226e0) on host code (`HOS_NATIVE_OCC_RASTER`): an AVX2 / scalar kernel that gives the game's bits, and the hook on the `occ.raster` site |
+| `crates/game-api` | What the mod API asks of a game: a trait for each part it may have (its state, the map screens, the navmesh), which the game's code implements |
 | `crates/hos-sync` | nn::os's mutexes, condition variables, events, semaphores and reader/writer locks on host code (`HOS_NATIVE_SYNC_FAST`): their objects, the lookup by guest address and the waits, which `host/nn_os_sync.c` calls (`host/nn_os_sync_native.h`); linked by `longshot-rs`, not by the game side |
 | `crates/hos-audio-dsp` | The audio renderer's mixing loops on host code (`HOS_NATIVE_AUDIO_DSP`): the kernels `host/nn_audio.c` calls (`host/audio_dsp.h`), each giving its C loop's bits |
 | `crates/wide-size` | The widescreen picture's size, exact and once: the host's C (`host/hos_wide_size.h`, linked by `longshot-rs`), the widescreen mod and the Insert menu's Output resolution take their sizes from it |

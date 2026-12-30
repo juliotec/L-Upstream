@@ -10,6 +10,7 @@ workspace has no .git), else git (the Test Farm's checkouts). Every function tak
     show(tree, c, path)     a file's text at commit c (path / separated, from the checkout's top)
 """
 import os
+import re
 import subprocess
 
 
@@ -102,15 +103,19 @@ def show(tree, base, path):
 
 
 # (what a build reads: longshot-builder's sources and the Rust workspace's (Cargo.toml, Cargo.lock, longshot-rs/, the
-# Rust the game links), the game's (host/, game/, gpu/, third_party/), the assets it makes the game folder's files from,
+# Rust the game links), the game's (host/, game/, games/, gpu/, third_party/), the assets it makes the game folder's files from,
 # the files it puts in it, the release's name and the hook sites' addresses. Anything else (docs, checks, CI, the
 # website, scripts/: the developer tools) no build reads)
-BUILT = ("builder/", "Cargo.toml", "Cargo.lock", "longshot-rs/", "host/", "game/", "gpu/", "third_party/", "assets/profiles/",
-         "assets/licenses/", "assets/pipeline_states/", "assets/prompt_faces/", "assets/longshot.png", "assets/longshot.ico",
+BUILT = ("builder/", "Cargo.toml", "Cargo.lock", "longshot-rs/", "host/", "game/", "games/", "gpu/", "third_party/", "assets/profiles/",
+         "assets/licenses/", "assets/longshot.png", "assets/longshot.ico",
          "assets/longshot-window.png", "assets/longshot-window.ico", "assets/longshot-desktop.ico", "assets/addresses.ini",
          "assets/branding/longshot-hero.png", "assets/branding/longshot-standalone.png", "VERSION")
 
 
+# (build-driver's sources.rs PACKAGE_LEFT_OUT)
+TOOLS_ONLY = re.compile(r"games/[^/]+/(saves|routes)/")
+
+
 def built_paths(paths):
-    """The paths a build reads (BUILT), but documents"""
-    return [p for p in paths if p.startswith(BUILT) and not p.endswith(".md")]
+    """The paths a build reads (BUILT), but documents and a game package's saves and routes"""
+    return [p for p in paths if p.startswith(BUILT) and not p.endswith(".md") and not TOOLS_ONLY.match(p)]

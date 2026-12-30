@@ -1,7 +1,7 @@
 """The pipeline state lists (gpu/vk/vk_draw.cpp: longshot_pipeline_states.bin, written as the game is played): show them, keep the
 repository's sources of the list a release ships, and merge those into it.
 
-The repository keeps the list a release ships as separate sources in assets/pipeline_states/ (README.md there):
+The repository keeps the list a release ships as separate sources in the game package's pipeline_states/ (README.md there):
 
     tour.bin.xz                 written only by the pipeline tour (scripts/pipeline_tour.py), replaced whole each time
     contrib/<name>.bin.xz       one per contributed list, added to and never edited by anyone else
@@ -26,7 +26,7 @@ sources always merge into the same bytes.
     python -I scripts/pipeline_states.py --check <list>...                    each list exactly a list, as add takes one (a list
                                                                           someone sent: read_sent), and what it holds
 
-add, tour, merge and check take --dir <sources folder> (default: the repository's assets/pipeline_states).
+add, tour, merge and check take --dir <sources folder> (default: the default package's pipeline_states/).
 
 A list may be xz-compressed (read by its magic; written so when its name ends in .xz, with fixed settings, so the same records
 always give the same bytes): the repository's are, so that its history stays small (xz, which Python's lzma reads
@@ -79,6 +79,10 @@ import re
 import struct
 import sys
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+from devtools import games  # noqa: E402
+
 MAGIC = b"HKSTATE1"
 SIZE = 528
 MAGIC2 = b"HKSTATE2"
@@ -124,7 +128,6 @@ SENT_COMPUTE_MOST = 8192
 SENT_MOST = 256 << 20
 
 
-SOURCES = ("assets", "pipeline_states")   # (under the repository's root: the sources of the list a release ships)
 TOUR = "tour.bin.xz"
 CONTRIB = "contrib"
 EXT = ".bin.xz"
@@ -133,7 +136,6 @@ NAME = re.compile(r"^[a-z0-9]+(?:[-_.][a-z0-9]+)*$")   # (a contributed list's n
 # (a source's note: "- <field>: <text>" lines; Pipelines is written by this tool and must match the list)
 FIELDS = ("Who", "GPU and driver", "Build", "Settings", "Route")
 ARG = {"Who": "who", "GPU and driver": "gpu", "Build": "build", "Settings": "settings", "Route": "route"}
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def load(path, most=None):
@@ -367,7 +369,8 @@ def describe(recs):
 # ---- the repository's sources ----
 
 def sources_dir(root=None):
-    return os.path.join(root or ROOT, *SOURCES)
+    """The default package's sources"""
+    return games.default(root).pipeline_states
 
 
 def note_path(source):
@@ -423,7 +426,7 @@ def read_note(path):
 
 
 def write_note(path, title, fields, recs):
-    lines = ["# %s" % title, "", "Hashes, formats and draw state only: no game code or data (assets/pipeline_states/README.md).", ""]
+    lines = ["# %s" % title, "", "Hashes, formats and draw state only: no game code or data (pipeline_states/README.md).", ""]
     lines += ["- %s: %s" % (k, fields[k]) for k in FIELDS]
     lines += ["- Pipelines: %d" % len(recs), ""]
     with open(path + ".new", "w", encoding="utf-8", newline="\n") as f:

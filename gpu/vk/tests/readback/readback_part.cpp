@@ -204,18 +204,18 @@ TEST_CASE("a readback waits for the part that writes its pages back") {
     CHECK(in_place == 0);
     in_place_part = 0;
     // RX_VK_READBACK_LATE: a range the rule names is read without its wait (page 4: value 11)
-    late_rules = readback_late::parse("newest"), fence_handed = 11;
+    late_rules = readback_late::parse("newest", false), fence_handed = 11;
     CHECK(readback(4 * P, 64) == 0);
     fence_handed = 12;
     CHECK(readback(4 * P, 64) == 4);   // (an older submission's: waits)
-    late_rules = readback_late::parse("40");
+    late_rules = readback_late::parse("40", false);
     CHECK(readback(4 * P, 0x40) == 0);
     CHECK(readback(4 * P, 0x20) == 4);
     diag_on = true;   // (RX_VK_LOG_RB_WRITERS: after the late rule, never for a late read)
-    late_rules = readback_late::parse("newest"), fence_handed = 11;
+    late_rules = readback_late::parse("newest", false), fence_handed = 11;
     CHECK(readback(4 * P, 64) == 0);
     CHECK(diag_waits == 0);
-    late_rules = readback_late::parse(nullptr);
+    late_rules = readback_late::parse(nullptr, false);
     CHECK(readback(4 * P, 64) == 4);
     CHECK(diag_waits == 1);
     diag_on = false;

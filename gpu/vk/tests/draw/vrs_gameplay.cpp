@@ -94,8 +94,8 @@ static VkFormat last_view_format = VK_FORMAT_UNDEFINED;
 static bool temporal_scene_now() { return g_temporal_scene; }
 static uint64_t texture_frame_no() { return g_frame; }
 static bool upscale_program(const Program& p) { return p.upscale; }
-static bool gameplay_network(uint64_t key) { return key == 0x1001; }
-static bool fixed_share_network(uint64_t key) { return key == 0x1002; }
+static bool gameplay_network(const Program& p) { return p.key == 0x1001; }
+static bool fixed_share_network(const Program& p) { return p.key == 0x1002; }
 static uint32_t handle_of(const NvnState&, const Stage&, const Desc& d, uint32_t) { return d.handle; }
 static VkFormat image_format(VkFormat f) { return f; }
 static bool temporal_sharpen_pair(VkFormat, VkFormat) { return g_pair_ok; }

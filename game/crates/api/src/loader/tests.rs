@@ -118,6 +118,7 @@ pub(super) fn config(disk: &Arc<MemDisk>, native: &'static [NativeMod]) -> Loade
         longshot: Some(Version::new(0, 9, 0)),
         nightly: None,
         api: (0, 3),
+        game: None,
         game_build: None,
         features: Vec::new(),
         system_table: SystemTable::default(),
@@ -170,61 +171,54 @@ fn a_script_held_by_the_sandbox_says_the_sandboxs_reason() {
     assert!(row.why.contains("user.max_user_namespaces=0"), "{}", row.why);
 }
 
-#[test]
-fn grapple_withdrawal_precedes_the_loaders_permission_callbacks_even_on_regrant() {
-    use crate::bindings::{GrappleBouncesRule, GrappleReachRule, RulesGrappleBouncesApi, RulesGrappleReachApi};
-    use crate::call::{CallCx, TestHost};
-    use game_core::grapple::{Tool, reach::test_percent, test_bounce};
+/// A service of a package's own that notes who lost `state.write`, each frame it is told of the switches.
+struct Withdrawals;
 
-    let disk = Arc::new(MemDisk::new());
-    profile(&disk, &[("a/both", true), ("a/hook", true)]);
-    for id in ["a/both", "a/hook"] {
-        disk.put(
-            format!("/p/mods/{id}/mod.toml"),
-            script_mod(id, "") + "multiplayer = \"all\"\noptionalPermissions = [\"state.write\"]\n",
-        );
-        disk.put(format!("/p/mods/{id}/main.js"), "");
+thread_local! {
+    static WITHDRAWN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl crate::services::GameService for Withdrawals {
+    fn permissions(&self, services: &Services, _main: &MainThread) {
+        let perms = services.perms.borrow();
+        let lost = perms.changes_to(crate::bindings::Permission::StateWrite).filter(|(_, granted)| !granted);
+        WITHDRAWN.with_borrow_mut(|w| w.extend(lost.map(|(owner, _)| owner.to_owned())));
     }
+}
+
+#[test]
+fn a_packages_service_hears_a_withdrawal_before_the_loaders_permission_callbacks_even_on_regrant() {
+    let disk = Arc::new(MemDisk::new());
+    profile(&disk, &[("a/both", true)]);
+    disk.put(
+        "/p/mods/a/both/mod.toml",
+        script_mod("a/both", "") + "multiplayer = \"all\"\noptionalPermissions = [\"state.write\"]\n",
+    );
+    disk.put("/p/mods/a/both/main.js", "");
     let main = MainThread::for_tests();
-    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
-    services.set_previews_on(vec!["rules.grappleBounces.add".into(), "rules.grappleReach.add".into()]);
+    let mut services = Services::new(crate::services::ServicesConfig {
+        own: || crate::bindings::GameServices {
+            all: std::rc::Rc::new([std::rc::Rc::new(Withdrawals)]),
+            ..Default::default()
+        },
+        ..Services::config_for_tests(Arc::clone(&disk) as Arc<dyn Disk>)
+    });
     let mut loader = Loader::new(config(&disk, &[]));
     loader.start(&main, &mut services);
     let mut scripts = Scripts::default();
     frames(&mut loader, &mut services, &mut scripts);
-    let switch = |id: &str, on| Edit::Permission { id: id.into(), name: "state.write".into(), on };
-    let add = |services: &Services, id: &str, longshot| {
-        assert!(services.perms.borrow().has(id, "state.write"));
-        let rule = GrappleBouncesRule { hookshot: Some(true), longshot: Some(longshot) };
-        let mut host = TestHost::default();
-        let id = ModId::new(id);
-        let mut cx = CallCx::on_main(&main, &id, &mut host);
-        RulesGrappleBouncesApi::add(services, &mut cx, &rule).unwrap();
-        let reach =
-            GrappleReachRule { hookshot: Some(if longshot { 300 } else { 147 }), longshot: longshot.then_some(211) };
-        RulesGrappleReachApi::add(services, &mut cx, &reach).unwrap();
-    };
-    loader.tab().edit(switch("a/hook", true));
-    loader.frame(&main, &mut services, &mut scripts);
-    add(&services, "a/hook", false);
+    let switch = |on| Edit::Permission { id: "a/both".into(), name: "state.write".into(), on };
     for regrant in [false, true] {
-        loader.tab().edit(switch("a/both", true));
+        loader.tab().edit(switch(true));
         loader.frame(&main, &mut services, &mut scripts);
-        add(&services, "a/both", true);
-        services.rules_step(&main);
-        assert!(test_bounce(Tool::Longshot));
-        assert_eq!(test_percent(Tool::Hookshot), 300);
-        assert_eq!(test_percent(Tool::Longshot), 211);
-        scripts.on_permission = Some(|| {
-            assert_eq!(test_percent(Tool::Hookshot), 147);
-            assert_eq!(test_percent(Tool::Longshot), 100);
-            assert!(test_bounce(Tool::Hookshot), "the second owner keeps Hookshot");
-            assert!(!test_bounce(Tool::Longshot), "withdraw before the loader delivers the change");
-        });
+        assert!(services.perms.borrow().has("a/both", "state.write"));
+        WITHDRAWN.with_borrow_mut(Vec::clear);
+        scripts.on_permission =
+            Some(|| assert_eq!(WITHDRAWN.with_borrow(Vec::clone), ["a/both"], "before the loader delivers the change"));
         scripts.fired.clear();
-        loader.tab().edit(switch("a/both", false));
+        loader.tab().edit(switch(false));
         if regrant {
-            loader.tab().edit(switch("a/both", true));
+            loader.tab().edit(switch(true));
         }
         loader.frame(&main, &mut services, &mut scripts);
         let changes = scripts
@@ -233,12 +227,7 @@ fn grapple_withdrawal_precedes_the_loaders_permission_callbacks_even_on_regrant(
             .filter(|(n, _)| crate::bindings::EVENTS[usize::from(*n)].path == "permissions.changed");
         assert_eq!(changes.count(), 1 + usize::from(regrant));
         scripts.on_permission = None;
-        services.frame(&main, game_sites::Phase::Acquire, 1, 0.01, &mut scripts);
         assert_eq!(services.perms.borrow().has("a/both", "state.write"), regrant);
-        assert!(test_bounce(Tool::Hookshot));
-        assert!(!test_bounce(Tool::Longshot), "the handle cannot come back with its permission");
-        assert_eq!(test_percent(Tool::Hookshot), 147);
-        assert_eq!(test_percent(Tool::Longshot), 100);
     }
 }
 
@@ -6279,7 +6268,7 @@ fn guarded_travel_keeps_only_its_own_runners_setup_grant() {
 fn a_file_changed_after_a_map_load_is_noted_and_takes_no_one_to_a_map() {
     let _guard = TRAVEL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     use crate::services::restart_note::RestartNote;
-    use game_core::watch::MapEvent;
+    use game_api::state::MapEvent;
     static LAYERS: content::layers::Layers = content::layers::Layers::new();
     static NOTE: RestartNote = RestartNote::new();
     let disk = Arc::new(MemDisk::new());

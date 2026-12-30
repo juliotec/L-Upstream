@@ -17,6 +17,7 @@ from unittest import mock
 import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
+SKIP_TITLE = "system/skip-title:skip_title_screen=1"   # (games/oot/tools/play.toml's)
 SCRIPT = ROOT / "scripts" / "devtools" / "shimmer.py"
 WRAPPER_SCRIPT = ROOT / "scripts" / "shimmer.py"
 DEV_SCRIPT = ROOT / "scripts" / "dev.py"
@@ -414,7 +415,7 @@ class ShimmerMetricsTests(unittest.TestCase):
         self.assertEqual(r_allow.returncode, 0, r_allow.stderr)
         plan = json.loads(r_allow.stdout)
         env0 = plan["runs"][0]["env"]
-        self.assertEqual(env0["LONGSHOT_SET"], f"{raw_set},{self.shimmer.SKIP_TITLE}")
+        self.assertEqual(env0["LONGSHOT_SET"], f"{raw_set},{SKIP_TITLE}")
         self.assertEqual(env0["HOS_FPS_MAX"], "30")
         self.assertEqual(env0["RX_VK_AUTO_PRESET"], "0")
         self.assertIn("HOS_PRESENT_TRACE", env0)
@@ -427,22 +428,22 @@ class ShimmerMetricsTests(unittest.TestCase):
                                  capture_output=True, text=True)
         self.assertEqual(r_trail.returncode, 0, r_trail.stderr)
         plan_t = json.loads(r_trail.stdout)
-        self.assertEqual(plan_t["runs"][0]["env"]["LONGSHOT_SET"], f"{trailing_escaped},{self.shimmer.SKIP_TITLE}")
+        self.assertEqual(plan_t["runs"][0]["env"]["LONGSHOT_SET"], f"{trailing_escaped},{SKIP_TITLE}")
 
         # Direct _merge_longshot_set edge cases matching run_set.rs's `\,`-only escape grammar.
-        self.assertEqual(self.shimmer._merge_longshot_set(""), self.shimmer.SKIP_TITLE)
-        self.assertEqual(self.shimmer._merge_longshot_set(" , , "), self.shimmer.SKIP_TITLE)
+        self.assertEqual(self.shimmer._merge_longshot_set("", SKIP_TITLE), SKIP_TITLE)
+        self.assertEqual(self.shimmer._merge_longshot_set(" , , ", SKIP_TITLE), SKIP_TITLE)
         self.assertEqual(
-            self.shimmer._merge_longshot_set(r",mod/a:label=hello\,, "),
-            f"{trailing_escaped},{self.shimmer.SKIP_TITLE}",
+            self.shimmer._merge_longshot_set(r",mod/a:label=hello\,, ", SKIP_TITLE),
+            f"{trailing_escaped},{SKIP_TITLE}",
         )
         self.assertEqual(
-            self.shimmer._merge_longshot_set(r"mod/a:path=C:\dir\\,"),
-            rf"mod/a:path=C:\dir\\,,{self.shimmer.SKIP_TITLE}",
+            self.shimmer._merge_longshot_set(r"mod/a:path=C:\dir\\,", SKIP_TITLE),
+            rf"mod/a:path=C:\dir\\,,{SKIP_TITLE}",
         )
         self.assertEqual(
-            self.shimmer._merge_longshot_set("mod/a:path=C:\\dir\\"),
-            f"mod/a:path=C:\\dir\\ ,{self.shimmer.SKIP_TITLE}",
+            self.shimmer._merge_longshot_set("mod/a:path=C:\\dir\\", SKIP_TITLE),
+            f"mod/a:path=C:\\dir\\ ,{SKIP_TITLE}",
         )
 
         # Stale PNGs in --out are refused by _check_clean_run_dir.
@@ -642,7 +643,7 @@ class ShimmerMetricsTests(unittest.TestCase):
         self.assertEqual(plan["fps_cap"], 1000)
         self.assertEqual(env0["HOS_FPS_MAX"], "1000")
         self.assertNotIn("Hos_Fps_Max", env0)
-        self.assertEqual(env0["LONGSHOT_SET"], f"mod/a:flag=1,{self.shimmer.SKIP_TITLE}")
+        self.assertEqual(env0["LONGSHOT_SET"], f"mod/a:flag=1,{SKIP_TITLE}")
         self.assertNotIn("longshot_set", env0)
 
     def test_lazy_backend_import_and_wrapper(self):

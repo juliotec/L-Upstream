@@ -14,15 +14,12 @@ version = "0.1"
 # The namespaces, in the order the outputs list them. Each is the file <name>.toml beside this one. A namespace lives
 # in a module (below): its own `module` key, or by default the module of its top-level name ("longshot" is the module
 # "longshot", "game" and "game.flags" are "longshot/game"). A nested namespace is a member of its parent's object.
-namespaces = ["longshot", "log", "game", "game.flags", "game.pauseMenu", "game.titleMenu", "player", "storage", "storage.global", "storage.profile",
-              "storage.save", "storage.save.flags", "storage.saves", "items", "settings", "permissions", "dev", "i18n", "time", "input", "input.pad",
-              "input.pointer", "camera", "rules", "rules.damageTaken", "rules.damageDealt", "rules.rewards", "rules.skips",
-              "rules.actorLife", "rules.prices", "rules.heals", "rules.falls", "rules.rupees", "rules.bottles",
-              "rules.grappleBounces", "rules.grappleReach", "actors",
-              "world", "nav", "gfx", "gfx.world", "gfx.programs", "gfx.particles", "memory", "romfs", "hooks", "content", "content.read", "audio",
-              "files", "settingsHost", "modsHost", "stats", "progress", "benchmark", "map", "map.cursor",
-              "navi",
-              "progressHost"]
+namespaces = ["longshot", "log", "game", "game.flags", "game.pauseMenu", "game.titleMenu", "player", "storage",
+              "storage.global", "storage.profile", "storage.save", "storage.save.flags", "storage.saves", "items",
+              "settings", "permissions", "dev", "i18n", "time", "input", "input.pad", "input.pointer", "camera",
+              "actors", "world", "nav", "gfx", "gfx.world", "gfx.programs", "memory", "romfs", "hooks",
+              "content", "content.read", "audio", "files", "settingsHost", "modsHost", "stats", "benchmark", "map",
+              "map.cursor"]
 
 # ---- modules: what a script imports ----
 # The API is reached only by import: there is no global. Each module has named exports and a default export, its
@@ -116,11 +113,6 @@ filter on what the game reads, timed presses, rumble, and the mouse for a mod's 
 [[module]]
 name = "longshot/camera"
 doc = "The camera (spec 9.10): its view each frame, and a view a mod sets in its place under the claim `camera`."
-
-[[module]]
-name = "longshot/rules"
-doc = """Data rules (spec 8.2): values a mod sets ahead of time that the game applies on its own threads, never a \
-script call on a hot path: what Link takes, what the other actors take, what a placement (a chest) gives, what a shop asks, and what a pickup heals, a fall does and a rupee gain adds."""
 
 [[module]]
 name = "longshot/actors"
@@ -278,24 +270,12 @@ doc = """The built-in benchmark's run: for Longshot's own benchmark, a system mo
 hold)."""
 
 [[module]]
-name = "longshot/progress-host"
-doc = """The story's progress and the collectibles of the save being played, and the changes to them: for Longshot's own Progress and Collectibles pages, a system mod (`progress.host`, which a player's mod cannot hold)."""
-
-[[module]]
 name = "longshot/stats"
 doc = "The renderer's frame statistics, read only (`stats.read`): the frame rate, the frame time, the graph's columns, where the time goes, the renderer's counters; and what this PC renders with (`stats.system`)."
 
 [[module]]
-name = "longshot/progress"
-doc = "The Progress catalogue (what there is to do in the game, each line by a named id) and each line's state in the save being played, evaluated by the game for every mod."
-
-[[module]]
 name = "longshot/map"
 doc = "The game's map screens (the pause map and the minimap): what they show, the mod's own marker layers on them, the game's own icons, where things are on screen, and the map cursor."
-
-[[module]]
-name = "longshot/navi"
-doc = "Navi's voice: the lines this game has, and one played at the mod's ask."
 
 # ---- where script runs ----
 
@@ -783,15 +763,6 @@ since = "0.1"
 # effect that time is neither measured nor capped.
 
 [[permission]]
-name = "gfx.particles"
-risk = "low"
-told = "Can hide or change the game's own particle effects (sparks, dust, smoke)"
-since = "0.1"
-# (gfx.particles.replace and hide.) Low: where the game plays an effect it is given another of its own effects that it
-# has loaded, or its links' own "no effect" (game_core::particles); nothing of the mod's runs there, and where the game
-# has no effect of the name loaded, its own plays. At worst the game looks wrong (an effect missing or another in its place) until the mod stops.
-
-[[permission]]
 name = "gfx.post"
 risk = "low"
 told = "Can soften or turn off the game's own screen effects (vignette, blur, the dark that closes in on defeat)"
@@ -1001,7 +972,7 @@ risk = "high"
 told = "Can restart the game into Longshot's benchmark and end the benchmark's run"
 since = "0.1"
 system = true
-# (#2501: the built-in benchmark, game/mods/benchmark. System only, as mods.host: the loader refuses it for a player's mod.
+# (#2501: the built-in benchmark, games/oot/mods/benchmark. System only, as mods.host: the loader refuses it for a player's mod.
 # Added last, so no permission's number moved.)
 
 [[permission]]
@@ -1024,13 +995,6 @@ since = "0.1"
 # no permission's number moved.)
 
 [[permission]]
-name = "navi"
-risk = "low"
-told = "Can make Navi say one of her lines"
-since = "0.1"
-# (longshot/navi's say: one of the game's own voice lines, rate limited. Added last, so no permission's number moved.)
-
-[[permission]]
 name = "actors.sound"
 risk = "low"
 told = "Can make the game's characters and objects play their own sounds"
@@ -1039,15 +1003,6 @@ since = "0.1"
 # play by name from the actor's update; no sound of the mod's reaches the game. Low (#4048: a low one is granted without
 # asking), as navi: only what the actor would play itself, held to 8 a second a mod; it changes nothing of how the game
 # plays and writes nothing to the disk. Added last, so no permission's number moved.)
-
-[[permission]]
-name = "progress.host"
-risk = "high"
-told = "Can change your save's story progress, chests and collectibles"
-since = "0.1"
-system = true
-# (The Progress and Collectibles pages, system/debug-progress: catalog, values, set, group of longshot/progress-host. Added
-# last, so no permission's number moved.)
 
 # A field of mod.toml that no member of the API stands for: a mod that needs a Longshot reading it names it in `requires`.
 [[feature]]

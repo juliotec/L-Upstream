@@ -6,8 +6,8 @@ same files, so a copy is all it takes.
     python -I scripts/longshot_saves.py export <name>  [--profile ID] [--keep-settings] [--dry-run] [--force]
     python -I scripts/longshot_saves.py import --from DIR   (a save from any folder into Longshot)
     python -I scripts/longshot_saves.py export --to DIR     (Longshot's save into any folder)
-    python -I scripts/longshot_saves.py scrub SRC --slot NN --out assets/saves/<name> [--name FARM]
-    python -I scripts/longshot_saves.py check-repo-saves [DIR]   (every save in assets/saves, CONTRIBUTING.md)
+    python -I scripts/longshot_saves.py scrub SRC --slot NN --out games/<id>/saves/<name> [--name FARM]
+    python -I scripts/longshot_saves.py check-repo-saves [DIR]   (every save in the default package's saves/, CONTRIBUTING.md)
 
 import copies into Longshot, export copies out of it. <name> is hookshot or one of EMULATORS below: lichii, frizti,
 orchid, pokedinner, eden, eglantine or nx2navi. --from/--to name the other side's folder instead of where it is looked
@@ -20,7 +20,7 @@ Hookshot's in the game folder's user\\save (default %USERPROFILE%\\Games\\Hooksh
 <backup>/<import or export>-<name>-<YYYYmmdd-HHMMSS> (Linux: $XDG_DATA_HOME/longshot/save-backup, beside the saves, where the
 launcher keeps its backups; Windows: %LOCALAPPDATA%\\Longshot\\oot-save-backups; --backup-dir changes it). Backups an older
 script made on Linux stay in $XDG_DATA_HOME/oot-save-backups. Close every game first: --force skips that check.
-scrub makes a save in the repository (assets/saves) from one slot: its picture made mid-grey and its saved date set
+scrub makes a save in the repository (games/<id>/saves) from one slot: its picture made mid-grey and its saved date set
 to 2026-01-01 00:00:00 (there is no player's name in these saves); check-repo-saves checks them all.
 docs/dev/reference/saves.md has the rules.
 Standard library only; the guide is docs/user/updates-and-saves.md.
@@ -549,14 +549,19 @@ def swap_in(dst, incoming, new, old, backup):
 
 
 
-# ---- Saves in the repository (assets/saves, CONTRIBUTING.md): scrub and check-repo-saves ----
+# ---- Saves in the repository (games/<id>/saves, CONTRIBUTING.md): scrub and check-repo-saves ----
 # A repo save is one slot of a save made fresh for the Test Farm, scrubbed: its file-select
 # picture replaced by a mid-grey one of the same size and its saved date set to 2026-01-01 00:00:00.
-# assets/saves/<name>/{README.md, slot_00/progress.sav, slot_00/caption.sav} and nothing else: no account.sav or
+# games/<id>/saves/<name>/{README.md, slot_00/progress.sav, slot_00/caption.sav} and nothing else: no account.sav or
 # option.sav, here or in a shared folder. The game makes both when it loads a slot found alone in an empty data folder
 # (checked on 2026-11-14 with a real game), and a shipped one could carry a player's settings.
 
-REPO_SAVES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "saves")
+def default_repo_saves():
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (the rest of this script needs no checkout)
+    from devtools import games
+    return games.default().saves
+
+
 REPO_SAVE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 PROFILE_DIR = "_profile"   # (an old layout's shared account.sav and option.sav: refused)
 GAME_MADE = ("account.sav", "option.sav")
@@ -1051,7 +1056,7 @@ def scrub(src, slot, out, name="FARM", name_fields=None):
 
 
 def repo_save_problems(root):
-    """What keeps the folder root (assets/saves) from passing: the layout, no links, no other file (no account.sav or
+    """What keeps the folder root (a package's saves/) from passing: the layout, no links, no other file (no account.sav or
     option.sav anywhere, no _profile), the sizes, the pictures grey, the dates reset and every save's README. An empty
     list when it passes."""
     problems = []
@@ -1144,19 +1149,19 @@ def check_repo_saves(root):
 
 
 def repo_main(argv):
-    p = argparse.ArgumentParser(prog="longshot_saves.py", description="Saves in the repository (assets/saves): make one with "
+    p = argparse.ArgumentParser(prog="longshot_saves.py", description="Saves in the repository (games/<id>/saves): make one with "
                                 "scrub, check them all with check-repo-saves")
     sub = p.add_subparsers(dest="command", required=True)
     q = sub.add_parser("scrub", help="one slot of a save folder, scrubbed, as a repo save")
     q.add_argument("src", help="the save folder (the one with account.sav and slot_*)")
     q.add_argument("--slot", required=True, help="the slot to take (03 or slot_03); it becomes slot_00")
-    q.add_argument("--out", required=True, help="the new repo save's folder, assets/saves/<name>")
+    q.add_argument("--out", required=True, help="the new repo save's folder, games/<id>/saves/<name>")
     q.add_argument("--name", default="FARM", help="the player's name the save must have (default FARM)")
     q.add_argument("--name-field", action="append", default=[], metavar="FILE:OFFSET:LENGTH[:ENCODING]",
                    help="where the player's name is, until it is known (ENCODING ascii or utf16le)")
     q = sub.add_parser("check-repo-saves", help="check every repo save: layout, links, extra files (no account.sav, "
                        "option.sav or _profile), sizes, grey pictures, dates reset")
-    q.add_argument("root", nargs="?", default=REPO_SAVES, help="default: this checkout's assets/saves")
+    q.add_argument("root", nargs="?", help="default: this checkout's default package's saves/")
     args = p.parse_args(argv)
     try:
         if args.command == "scrub":
@@ -1164,7 +1169,7 @@ def repo_main(argv):
                 raise Fail("--name: up to 8 letters and digits")
             scrub(args.src, args.slot, args.out, args.name, [parse_name_field(f) for f in args.name_field])
             return 0
-        return check_repo_saves(args.root)
+        return check_repo_saves(args.root or default_repo_saves())
     except Fail as e:
         print("error: %s" % e, file=sys.stderr)
         return 1

@@ -28,6 +28,7 @@
 #include "../game/game.h"   /* (game_prompts_pool, game_prompts_pool_gone: the Button prompts system mod's events) */
 #include "game_settings.h"   /* (HOS_SETTING_START: system/host-settings' nvn_rec_shift, shadow_bucket) */
 #include "game_host.h"   /* (hos_ui_texture_make, defined here) */
+#include "location.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -4281,7 +4282,6 @@ typedef struct {
 _Static_assert(sizeof(detached_window) <= 4096, "NVN objects precede the page-aligned pool storage");
 
 extern int hos_mem_mapped(uint64_t, uint64_t);
-extern const char *const *hos_locations_resolved(const uint64_t **at);   /* (game_host.h: the named locations) */
 static uint64_t detached_owner, detached_original;
 static DWORD detached_boot_thread;
 static uint64_t detached_boot_addr, detached_boot_bytes;
@@ -4391,14 +4391,7 @@ int hos_defer_native_output_rebuild(Ctx *c) {
    that names none, and the swap then does nothing) */
 static uint64_t detached_framework(Ctx *c) {
     static uint64_t slot = 1;   /* (1: not looked up yet) */
-    if (slot == 1) {
-        const uint64_t *at = NULL;
-        const char *const *names = hos_locations_resolved(&at);
-        uint64_t found = 0;
-        for (size_t i = 0; names && at && names[i]; ++i)
-            if (!strcmp(names[i], "present.framework")) found = at[i];
-        slot = found;
-    }
+    if (slot == 1) slot = hos_location("present.framework");
     return slot && hos_mem_mapped(slot, 8) ? recomp_load64(c, slot) : 0;
 }
 

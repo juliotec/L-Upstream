@@ -157,9 +157,9 @@ The fallback recognizes gameplay networks at 67%, 58%, 50%, 42% and 33% (`fixed_
 its 16x16x16 tiles run them), on software multiplies and without f16 shaders. `upscale_stub` then draws their output with
 `fixed_share_upscale` (`shaders/fixed_share_upscale.comp`): AMD's FSR 1 EASU to the output's size, up to 2x a side. 42%
 (2.4x) and 33% (3x) are beyond 2x: they are stretched linearly, as is any other program in that fallback. At 83%
-(`1600x900 -> 1920x1080`), the game dispatches `9dc98871eb7fc101` (the full-size gameplay network, `gameplay_full = true`
-in `upscale_stub`); when `9dc98871eb7fc101` is left out or forced to stub, `upscale_stub` bypasses `fixed_share_upscale`
-(FSR 1 EASU) and uses `typed_upscale` (bilinear stretch, logging `the full-size network 9dc98871eb7fc101 is drawn by the
+(`1600x900 -> 1920x1080`), the game dispatches its full-size gameplay network (the role [`upscaler-full`](game-shaders.md), `gameplay_full = true`
+in `upscale_stub`); when that network is left out or forced to stub, `upscale_stub` bypasses `fixed_share_upscale`
+(FSR 1 EASU) and uses `typed_upscale` (bilinear stretch, logging `the full-size network <key> is drawn by the
 typed fallback`) for packed formats when linear sampling and a usable storage view are available, or falls back to the
 ordinary blit otherwise, matching `gpu/vk/tests/upscale/upscale_fallback.cpp` (`9dc`, `9dc-same`, `9dc-same-no-storage`).
 There is no edge smoothing of its own: the game runs its own morphological anti-aliasing before the upscale (programs
@@ -391,7 +391,7 @@ upscaler's own smoothing stays, the FXAA of the gameplay network's stand-in with
 
 ## Camera jitter
 
-The jitter is applied in the game's code (the hook sites `jitter.view*`, the core's engine callbacks in game/crates/game-core/src/engine.rs): the scene's projection gets a Halton (2, 3)
+The jitter is applied in the game's code (the hook sites `jitter.view*`, the core's engine callbacks in games/oot/crates/game-core/src/engine.rs): the scene's projection gets a Halton (2, 3)
 sub-pixel offset in its uniform buffers only, so shadows and culling see the unjittered camera.
 
 1. After each evaluation, the chain publishes one `LsVkJitter` (render width, height, sequence length) in a

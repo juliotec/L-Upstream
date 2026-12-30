@@ -740,11 +740,12 @@ impl Services {
             for (root, w) in worlds {
                 let at = match w.at {
                     Some(WorldAt::Point(p)) => Some(p),
-                    Some(WorldAt::Actor { id: a, generation }) if follows => {
-                        game_core::actors::find(main, game_core::actors::Handle { id: a, generation })
-                            .and_then(|a| a.pos)
-                            .map(|p| [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
-                    }
+                    Some(WorldAt::Actor { id: a, generation }) if follows => self
+                        .game
+                        .actors
+                        .find(main, game_api::actors::Handle { id: a, generation })
+                        .and_then(|a| a.pos)
+                        .map(|p| [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]),
                     _ => None,
                 };
                 let far = f64::from(w.max_distance);

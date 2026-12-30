@@ -7,7 +7,7 @@ transforms, presses, rumble and the pointer's capture. The player's own input (t
 | What | Where |
 |---|---|
 | The API: actions, `pad.state`, `pad.intercept`, `pad.transform`, `press`, `rumble`, `pointer.capture` | `game/crates/api/src/services/input.rs` |
-| The game side's hand-over to the host | `game/crates/game-core/src/pad.rs` |
+| The game side's hand-over to the host | `game/crates/host-sys/src/input.rs` |
 | The host's half, applied at every controller read | [`host/pad_mods.c`](../../../host/pad_mods.c), [`host/pad_mods.h`](../../../host/pad_mods.h), `host/nn_hid.c`'s `npad_states` |
 | A transform's motion and mouse | [`host/hos_motion.h`](../../../host/hos_motion.h)'s `hos_motion_reflect`, `host/nn_hid.c`'s six-axis read, `host/gyro_aim.c`'s `hos_gyro_aim_feed`, `host/mouse_native.c`'s `hos_mouse_cam_take` |
 | Keys, rumble and the pointer as the host gives them | `game/crates/host-sys/src/input.rs` (`host_sys::input`) |
@@ -51,19 +51,19 @@ held through it is no tap. An action with
 ## The hand-over to the host
 
 The game reads the controller through the host, on whichever thread reads (its job workers too), so the service hands
-the host what the mods want at the acquire phase (`game_core::pad`), and `npad_states` applies it at every read:
+the host what the mods want at the acquire phase (`host_sys::input`), and `npad_states` applies it at every read:
 
 - **a replacement** of the whole read (the filters' draft) and the buttons kept from it (actions' `consume`):
-  `game_core::pad::set`. It lapses 250 ms after it was set: the acquire phase sets it again every frame while a mod wants it,
+  `pad_publish`. It lapses 250 ms after it was set: the acquire phase sets it again every frame while a mod wants it,
   so if the phase stops, the player's own controller is back;
 - **buttons held until a time** (`input.press`, up to 256 presses at once and 64 calls a mod a frame), added after the
-  replacement: `press`, `press_set`;
+  replacement: `pad_press`, `pad_press_set`;
 - **the mouse's movement** taken from the mouse look while a mod captures the pointer (`pointer_hold`). A capture
   applies only while the mod's own window is open;
 - **a transform** (`input.pad.transform`): the mods' transforms one after the other (factors multiplied, motion axes
-  XORed, the product held to -4 to 4), handed over by `game_core::pad::transform` (`hos_pad_transform`) when they change, not every frame, and held
+  XORed, the product held to -4 to 4), handed over by `pad_transform` (`hos_pad_transform`) when they change, not every frame, and held
   until handed over again: it does not lapse. The service hands it over at the call, and each input step for those
-  of `when: "play"`, whose part comes and goes with `game_core::pad::in_play` (Link's update within 250 ms, no game
+  of `when: "play"`, whose part comes and goes with `StateGame::in_play` (Link's update within 250 ms, no game
   menu, title or ocarina staff up). The host scales each stick axis after the replacement and the presses, so the
   mods' `pad.state()` and drafts stay as read (`axis_scaled`: a factor of 1 leaves the axis exactly as read, any other
   rounds and holds it to +-32767); reflects the motion the game's six-axis read is given, and the Custom gyro aim's

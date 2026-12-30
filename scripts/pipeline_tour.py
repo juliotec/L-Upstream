@@ -1,7 +1,7 @@
 """The pipeline tour: plays the game unattended, from a new save through every debug Teleport destination as child and as
 adult, with the items, their effects and the menus, so that its graphics pipelines are met and written to the pipeline state list
 (gpu/vk/vk_draw.cpp: longshot_pipeline_states.bin). The parts' lists become the tour's source of the list a release ships,
-assets/pipeline_states/tour.bin.xz and tour.md (scripts/pipeline_states.py tour): the first start prepares those pipelines before the
+the game package's pipeline_states/tour.bin.xz and tour.md (scripts/pipeline_states.py tour): the first start prepares those pipelines before the
 title. The game is driven through the control bridge (host/control.c, docs/dev/reference/control-bridge.md).
 
     python -I scripts/pipeline_tour.py tour --game <game folder> --out <dir> [--name play] [--parts ...] [--publish] [--env ...] [--ini ...]
@@ -65,9 +65,9 @@ have, its seconds, and which steps add too little to keep.
 Each run writes <out>/<name>/: states.bin (its list), report.txt and report.json (the pipelines after each step, the new ones each
 added, its frames and wall time), log.txt (the game's log) and steps.txt (what was sent, at which frame).
 
-Linux (the memory guard reads /proc; the bridge is a Unix socket). Standard library only. The actions' numbers come from
-host/hos_main.c and the cheats mod (game/mods/cheats); the bridge's client is scripts/longshot_bridge.py;
-the parts are in scripts/tours/ (route, drive, memory, lists, vkprofile).
+Linux (the memory guard reads /proc; the bridge is a Unix socket). Standard library only. Where a tour goes in a
+game and what it does there is games/<id>/tools/tour.py's; the bridge's client is scripts/longshot_bridge.py; the parts are in
+scripts/tours/ (drive, memory, lists, vkprofile).
 """
 import argparse
 import json
@@ -81,10 +81,10 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
-from tours.drive import Failed, Game, play, start_game, stop_game  # noqa: E402
+from devtools import games  # noqa: E402
+from tours.drive import Failed, Game, start_game, stop_game  # noqa: E402
 from tours.lists import compare, list_counts, merge, state_tool, value  # noqa: E402
 from tours.memory import MEM, MemoryStop, scope_prefix, wait_memory  # noqa: E402
-from tours.route import PARTS, SETTLE_MAX, SETTLE_QUIET, actions, item_stops, items_unlock, plan_stops, route, stop_labels  # noqa: E402
 from tours.vkprofile import PGO_ENV, Profile, merge_profile, profile_end, refuse_uncounted  # noqa: E402
 
 # (in the game folder: the pipeline notes and the lists play adds to are in cache/, the shipped list beside the game
@@ -254,8 +254,9 @@ def run_env(args):
 def run(args):
     """One game of the route (main sends --dry-run to dry_route). The game folder is changed only inside the try whose finally
     puts it back: the notes and lists aside, the options file; what can fail before that (--cpus, the memory wait) fails first"""
-    a = actions()
-    steps = route(a, args.part, args.stops, args.first)
+    game = games.of_folder(args.game).tour()
+    a = game.actions()
+    steps = game.route(a, args.part, args.stops, args.first)
     run_dir = os.path.join(os.path.abspath(args.out), args.name)
     os.makedirs(run_dir, exist_ok=True)
     for old in ("states.bin", "report.json", "report.txt"):   # (an earlier tour's, with the same --out and --name: not this run's)
@@ -288,7 +289,7 @@ def run(args):
             print("pipeline tour %s: not started, memory: %s" % (args.name, why), flush=True)
             with open(os.path.join(run_dir, "report.json"), "w", encoding="utf-8") as f:
                 json.dump({"meta": {"name": args.name, "part": args.part, "completed": False, "error": "memory: " + why,
-                                    "memory_wait": why, "left": stop_labels(a, steps)}, "stops": []}, f, indent=1)
+                                    "memory_wait": why, "left": game.stop_labels(a, steps)}, "stops": []}, f, indent=1)
             return 3
         prefix = scope_prefix(mem)
     aside = os.path.join(game, ".pipeline_tour_aside")
@@ -324,10 +325,10 @@ def run(args):
             g.note("%s: %d pipelines (+%d), %d programs" % (label, n, rows[-1]["new"], progs))
             mark[0], mark[1] = g.now(), g.frame
 
-        play(g, a, steps, rows, count, args)
+        game.play(g, a, steps, rows, count, args)
     except MemoryStop as e:
         memory_stop, hard = str(e), not e.soft
-        left = stop_labels(a, steps[g.at:])   # (the stop it was at, again: a hard stop cut it short)
+        left = game.stop_labels(a, steps[g.at:])   # (the stop it was at, again: a hard stop cut it short)
         g.note("MEMORY: %s; left: %s" % (memory_stop, left))
         print("pipeline tour %s: memory: %s" % (args.name, memory_stop), flush=True)
         if not left:
@@ -372,7 +373,7 @@ def run(args):
             "completed": error is None and not left, "error": error, "fps": frames / seconds if seconds else None,
             "memory_stop": memory_stop, "memory_soft": memory_stop is not None and not hard, "left": left,
             "peak_mb": (g.peak or None) if g else None, "version": last.get("version"), "renderer": last.get("renderer"),
-            "settle": [getattr(args, "settle_quiet", SETTLE_QUIET), getattr(args, "settle_max", SETTLE_MAX)]}
+            "settle": list(game.settles(args))}
     if vk_out:
         meta["vk_profile"] = profile_meta
         if profile_meta and profile_meta.get("file"):   # (where the counters were recorded, for merge-profile's note)
@@ -413,10 +414,10 @@ def cpu_list(text):
     return out
 
 
-def chunks(a, part, size, limit=None):
+def chunks(game, a, part, size, limit=None):
     """A part's stops in runs of `size` (a fresh game each: one game's memory grows by about 1 GB an area and is not given back):
     [(first stop's label or None, stops)]. The opening part, or size 0: one run"""
-    plan = plan_stops(a, part, limit)
+    plan = game.plan_stops(a, part, limit)
     if not plan:
         return [(None, None)]
     if not size:
@@ -424,13 +425,13 @@ def chunks(a, part, size, limit=None):
     return [("%s (%s)" % (a["teleports"][plan[k][1]][0], plan[k][0]), min(size, len(plan) - k)) for k in range(0, len(plan), size)]
 
 
-def part_runs(a, part, size, start, say=print, limit=None):
+def part_runs(game, a, part, size, start, say=print, limit=None):
     """A part's games, one after another: its chunks of `size` stops, each a fresh game; a game the memory guard ended (start's
     code 4, or 3: not started) goes on from the stops it left in another fresh game, and a stop the guard ended twice in a row is
     left out. start(first, stops, k) runs game k and returns (code, its report's meta). Returns [(k, code)]; it ends early when
     a game could not start for memory or failed"""
     out, k = [], 0
-    for first, stops in chunks(a, part, size, limit):
+    for first, stops in chunks(game, a, part, size, limit):
         stuck = None
         while True:
             code, meta = start(first, stops, k)
@@ -457,8 +458,9 @@ def part_runs(a, part, size, start, say=print, limit=None):
 def run_command(args, part, name, first, stops, skip_opening):
     """The `run` a tour starts for one game of a part"""
     cmd = [sys.executable, "-I", os.path.abspath(__file__), "run", "--game", args.copy, "--out", args.out_dir, "--name", name,
-           "--part", part, "--nice", str(args.nice), "--settle-quiet", str(args.settle_quiet), "--settle-max",
-           str(args.settle_max)] + sum((["--env", e] for e in args.env), []) + \
+           "--part", part, "--nice", str(args.nice)] + \
+          sum(([name, str(v)] for name, v in (("--settle-quiet", args.settle_quiet), ("--settle-max", args.settle_max))
+               if v is not None), []) + sum((["--env", e] for e in args.env), []) + \
         sum((["--ini", i] for i in args.ini), []) + sum((["--mem", m] for m in args.mem), [])
     if args.no_mem_guard:
         cmd.append("--no-mem-guard")
@@ -577,11 +579,11 @@ def romfs_changed(copy, seal):
 def tour(args):
     """The parts one after another (one game at a time: one game can hold 14 GB), each in a copy of the game folder (copy_game)
     and in games of --chunk stops, under the memory guard; then merged"""
-    a = actions()
+    game = games.of_folder(args.game).tour()
+    a = game.actions()
     parts = args.parts.split(",")
     for part in parts:
-        if part not in PARTS:
-            raise SystemExit("pipeline_tour: no part %r (%s)" % (part, ", ".join(PARTS)))
+        game.check_part(part)
     if getattr(args, "vk_profile", None):   # (refused before the copy, as each run would refuse it)
         args.vk_profile = os.path.abspath(args.vk_profile)
         refuse_uncounted(os.path.abspath(args.game))
@@ -618,7 +620,7 @@ def tour(args):
 
     try:
         for part in parts:
-            runs = part_runs(a, part, args.chunk, start_for(part), limit=args.stops)
+            runs = part_runs(game, a, part, args.chunk, start_for(part), limit=args.stops)
             if runs and runs[-1][1] == 3:
                 break   # (no memory: the tour ends here, with what it has merged)
     finally:
@@ -634,7 +636,7 @@ def tour(args):
         if getattr(args, "compare_to", None):   # (a faster or changed tour against an older one's list: what it lost)
             compare(argparse.Namespace(new=merged, old=args.compare_to))
     if args.publish and have and (not rc or args.publish_partial):
-        rc = publish(have, [d for _, d, _ in order], parts)
+        rc = publish(have, [d for _, d, _ in order], parts, games.of_folder(args.game).pipeline_states)
     elif args.publish:
         print("tour %s: not published (a run failed or made no list: --publish-partial publishes anyway)" % args.name)
     print("tour %s: %.0f s in all, parts %s, %d runs%s" % (args.name, time.monotonic() - t0, ",".join(parts), len(results),
@@ -655,8 +657,8 @@ def published_settings(env):
             and not os.path.isabs(v)}
 
 
-def publish(lists, run_dirs, parts, sources=None):
-    """scripts/pipeline_states.py tour: the repository's tour list replaced by these, its note from what the runs' bridges said
+def publish(lists, run_dirs, parts, sources):
+    """scripts/pipeline_states.py tour: the tour list of `sources` (a package's pipeline_states/) replaced by these, its note from what the runs' bridges said
     (the build, the renderer: GPU and driver) and their settings"""
     gpu = build = ""
     settings, ini, minutes = {}, None, 0.0
@@ -684,22 +686,21 @@ def publish(lists, run_dirs, parts, sources=None):
     cmd = [sys.executable, "-I", os.path.join(ROOT, "scripts", "pipeline_states.py"), "tour"] + lists + [
         "--gpu", gpu or "unknown", "--build", build or "unknown",
         "--settings", ini + " " + " ".join("%s=%s" % kv for kv in sorted(settings.items())),
-        "--route", "scripts/pipeline_tour.py, parts %s, from a new save (%.0f minutes of runs)" % (", ".join(parts), minutes)]
-    if sources:
-        cmd += ["--dir", sources]
+        "--route", "scripts/pipeline_tour.py, parts %s, from a new save (%.0f minutes of runs)" % (", ".join(parts), minutes), "--dir", sources]
     return subprocess.run(cmd).returncode
 
 
 def dry_route(args):
     """--dry-run: the route's steps, without the game"""
-    a = actions()
-    picks = item_stops(a)
-    for step in route(a, args.part, args.stops, args.first):
+    game = games.of_folder(args.game).tour()
+    a = game.actions()
+    picks = game.item_stops(a)
+    for step in game.route(a, args.part, args.stops, args.first):
         if step[0] == "visit":
             item = ", sword, shield, item %d" % (picks.index(step[1:3]) + 1) if step[1:3] in picks else ""
             print("visit %s (%s): teleport %d%s" % (a["teleports"][step[2]][0], step[1], step[2], item))
         elif step[0] == "items":
-            print("items: %d Debug tab actions" % len(items_unlock(a)))
+            print("items: %d Debug tab actions" % len(game.items_unlock(a)))
         else:
             print(" ".join(str(s) for s in step[:2]))
     return 0
@@ -724,10 +725,9 @@ def hold_stops():
 
 
 def settle_options(p):
-    p.add_argument("--settle-quiet", type=int, default=SETTLE_QUIET, metavar="FRAMES",
-                   help="a stop is left after this many frames with no new pipeline (default %d)" % SETTLE_QUIET)
-    p.add_argument("--settle-max", type=int, default=SETTLE_MAX, metavar="FRAMES",
-                   help="and after this many at most (default %d)" % SETTLE_MAX)
+    p.add_argument("--settle-quiet", type=int, metavar="FRAMES",
+                   help="a stop is left after this many frames with no new pipeline (default: the game's)")
+    p.add_argument("--settle-max", type=int, metavar="FRAMES", help="and after this many at most (default: the game's)")
 
 
 def parser():
@@ -737,7 +737,7 @@ def parser():
     r.add_argument("--game", required=True)
     r.add_argument("--out", required=True)
     r.add_argument("--name", default="play")
-    r.add_argument("--part", choices=PARTS, default="all")
+    r.add_argument("--part", default="all", help="a part of the game's route (PARTS in its package's tools/tour.py)")
     r.add_argument("--cpus", help="the CPUs the game may use (Linux), e.g. 0-3,12-15")
     r.add_argument("--nice", type=int, default=5, help="the game's niceness (default 5: the desktop stays responsive)")
     r.add_argument("--stops", type=int, help="only the first N stops")
@@ -772,7 +772,7 @@ def parser():
     t.add_argument("--publish-partial", action="store_true", help="--publish even when a run failed")
     t.add_argument("--window", metavar="WxH", help="the games in a window")
     t.add_argument("--publish", action="store_true",
-                   help="write the repository's tour list (assets/pipeline_states/tour.bin.xz and tour.md) from the parts' lists")
+                   help="write the game package's tour list (pipeline_states/tour.bin.xz and tour.md) from the parts' lists")
     t.add_argument("--vk-profile", metavar="DIR", help="each game's RX_VK_PGO=gen renderer counters to DIR/<game>.profraw "
                    "(run --vk-profile; merge-profile merges them)")
     settle_options(t)
@@ -796,7 +796,7 @@ def parser():
     v = sub.add_parser("value", help="each step's new pipelines and seconds over runs, and the steps worth cutting")
     v.add_argument("runs", nargs="+", help="run folders (<out>/<name>: report.json and states.bin)")
     v.add_argument("--against", action="append", default=[], help="a list whose pipelines count as had already")
-    v.add_argument("--no-contrib", action="store_true", help="not against the players' lists in assets/pipeline_states/contrib")
+    v.add_argument("--no-contrib", action="store_true", help="not against the players' lists (the default package's pipeline_states/contrib)")
     v.add_argument("--floor", type=int, default=10, help="a step that alone adds fewer pipelines than this is cut (default 10)")
     v.add_argument("--sub", action="store_true", help="the stops' parts apart (arrive, look, items, settle), where runs marked them")
     v.add_argument("--json")

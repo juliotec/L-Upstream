@@ -342,3 +342,45 @@ fn a_relative_file_is_the_game_s_working_folder_s() {
     c.current_dir("/somewhere");
     assert_eq!(cwd_of(&c), Path::new("/somewhere"));
 }
+
+/// A game's own switches (its package's, by the build its folder's note names) go under the environment's and the
+/// file's.
+#[test]
+fn a_game_s_own_switches_go_under_the_player_s() {
+    let name = "RX_VK_BATCH_INFLIGHT";
+    let mut package = games::generic().clone();
+    package.switches.insert(name.into(), "5000".into());
+    let mut env = Env::default();
+    game_switches(&|_| None, &package, &mut env);
+    assert_eq!(env.get(name), Some("5000"));
+    let mut env = Env::default();
+    env.put(name, "1");
+    game_switches(&|_| None, &package, &mut env);
+    assert_eq!(env.get(name), Some("1"), "the player's file first");
+    let mut env = Env::default();
+    game_switches(&|k| (k == name).then(|| OsString::from("1")), &package, &mut env);
+    assert_eq!(env.get(name), None, "the environment first");
+}
+
+/// The game's shader programs are its package's, by the build its folder's note names, and nothing else's.
+#[test]
+fn a_game_s_shader_programs_are_its_package_s() {
+    let d = std::env::temp_dir().join(format!("longshot-game-shaders-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let stray = |k: &str| (k == GAME_SHADERS).then(|| OsString::from("stray"));
+    let env = resolve(&stray, &d, Some(&d));
+    assert!(env.get(GAME_SHADERS).is_none() && env.unset.iter().any(|n| n == GAME_SHADERS), "no note: none");
+    let said = |env: &Env| env.notes.iter().filter(|n| n.contains(games::NOTE)).count();
+    assert_eq!(said(&env), 1, "and said: {:?}", env.notes);
+    assert_eq!(said(&resolve(&stray, &d, None)), 0, "no game folder: nothing to miss");
+    let package = &games::games()[0];
+    std::fs::write(d.join(games::NOTE), format!("{}\n", package.builds[0])).unwrap();
+    let env = resolve(&stray, &d, Some(&d));
+    assert_eq!(said(&env), 0);
+    std::fs::write(d.join(games::NOTE), "0123456789abcdef\n").unwrap();
+    assert_eq!(said(&resolve(&stray, &d, Some(&d))), 0, "a game with no package has a note too");
+    std::fs::remove_dir_all(&d).unwrap();
+    assert!(!package.shaders.is_empty() && !package.shaders.contains(['#', '\n']));
+    assert_eq!(env.get(GAME_SHADERS), Some(package.shaders.as_str()));
+    assert!(refused_on(GAME_SHADERS, "x", true, false).is_some(), "from no file");
+}

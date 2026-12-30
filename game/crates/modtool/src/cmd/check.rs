@@ -1010,6 +1010,27 @@ fn sites(m: &ModDir, report: &mut Report) {
     match sites::modsites::parse_mod_table(&text, FILE) {
         Ok(rows) => {
             let Ok(man) = &m.manifest else { return };
+            let ours = &games::games()[0].id;
+            if man.games.is_none() {
+                // (a mod from before `ids`: the loader takes it as the default game's)
+                report.warning(
+                    "sites.game",
+                    Some(m.file_name()),
+                    format!(
+                        "this mod has hook sites of its own and does not say which games they are in: it loads in {ours} \
+                         alone. Add ids = [\"{ours}\"] under [game]"
+                    ),
+                );
+            } else if !man.names_its_games() {
+                report.error(
+                    "sites.game",
+                    Some(m.file_name()),
+                    format!(
+                        "a mod with hook sites of its own is not for any game (ids = [\"*\"]): name the games they are \
+                         in, as ids = [\"{ours}\"] under [game]"
+                    ),
+                );
+            }
             for need in sites::modsites::table_permissions(&rows) {
                 // (itself, or for a hooks tier one above it)
                 let itself = api::bindings::Permission::by_name(need).is_some_and(|p| man.asks(p));
@@ -1126,14 +1147,9 @@ mod tests {
 
     #[test]
     fn every_built_in_mod_passes() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game/mods");
-        let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
-            .expect("game/mods")
-            .flatten()
-            .map(|e| e.path())
-            .filter(|d| api::manifest::file::has(d))
-            .collect();
-        dirs.sort();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let dirs: Vec<PathBuf> =
+            mod_manifest::system_folders(&root).into_iter().map(|(_, rel)| root.join(rel)).collect();
         assert!(dirs.len() >= 16, "{} built-in mods", dirs.len());
         let mut failed = Vec::new();
         for d in &dirs {
@@ -1630,6 +1646,19 @@ mod tests {
         let e = check_of(s.path());
         assert!(has(&e, &["sites.permission", "hooks.unsafe"]), "{e:#?}");
         assert!(!has(&e, &["sites sites.toml"]), "{e:#?}");
+        // (the games it is for: named; left out, as a mod from before `ids` has it, a warning; any game's refused)
+        let game = |name: &str, game: serde_json::Value| {
+            let s = test_mod(name, json!({ "game": game }), &[("sites.toml", &good)]);
+            (check_of(s.path()), findings_of(s.path(), Severity::Warning))
+        };
+        let ids = format!("ids = [\"{}\"] under [game]", games::games()[0].id);
+        let said = ["sites.game", ids.as_str()];
+        let (e, w) = game("check-sites-no-ids", json!({"builds": ["*"]}));
+        assert!(!has(&e, &["sites.game"]) && has(&w, &said), "{e:#?} {w:#?}");
+        let (e, w) = game("check-sites-any", json!({"ids": ["*"]}));
+        assert!(has(&e, &said) && !has(&w, &["sites.game"]), "{e:#?} {w:#?}");
+        let (e, w) = game("check-sites-game", json!({"ids": ["racer"]}));
+        assert!(!has(&e, &["sites.game"]) && !has(&w, &["sites.game"]), "{e:#?} {w:#?}");
         // (rows that only name the game's sites need the lowest tier, which hooks.change holds)
         let named = "format = 1\n[[site]]\nsite = \"items.pouchAdd\"\n";
         let s = test_mod("check-sites-named", json!({}), &[("sites.toml", named)]);

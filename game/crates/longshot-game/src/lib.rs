@@ -85,7 +85,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Install the built-ins' outcome callbacks and the shared pause renderer before any mod starts.
 /// Optional adjustments read the state their mod publishes while it runs.
 fn install_native_engine() {
-    for &(site, f) in registry::NATIVE_ENGINE.iter().flat_map(|l| l.iter()) {
+    // (a game's own sites are in its builds alone: a callback whose site this build has not is never reached)
+    for &(site, f) in registry::NATIVE_ENGINE.iter().flat_map(|l| l.iter()).chain(game_code::sites()) {
         if let Some(id) = game_sites::SiteId::by_name(site) {
             game_sites::chain::install_engine(id, game_sites::Handler::Fn(f));
         }
@@ -115,6 +116,9 @@ pub extern "C" fn game_init() -> c_int {
     if STARTED.swap(true, Ordering::AcqRel) {
         return 0;
     }
+    // (which game this is, before anything asks for its package: the mods and settings that are another game's are left out)
+    let package = games::set_running(&host_sys::info::build_id());
+    host_sys::log::info(&format!("game: {} (package {})", package.name, package.id));
     game_core::engine::install(game_core::engine::Wiring {
         save_request: save_notes::request,
         save_withdrawn: save_notes::withdrawn,
@@ -232,6 +236,7 @@ mod native_engine_tests {
 
     #[test]
     fn power_save_checks_gameplay_without_save_slots_running() {
+        use game_api::save::{Intent, StorageReceipt};
         use game_core::layout::{flags, state};
         use game_core::locations::{Location, fake as locations};
         use game_core::{call::OwnThread, mem, save_now};
@@ -278,15 +283,19 @@ mod native_engine_tests {
         assert!(!api::system::loads_at_start("system/save-slots"));
         assert_eq!(save_now::restricted(&mut OwnThread), Some(true));
         super::install_native_engine();
-        save_now::ask(save_now::Intent::Save);
-        save_now::step(&mut OwnThread, save_now::StorageReceipt::default);
+        save_now::ask(Intent::Save);
+        save_now::step(&mut OwnThread, &mut StorageReceipt::default);
         let (_, status, reason) = save_now::status();
         assert_eq!((status, reason), ("failed", "restricted"));
     }
 
     #[test]
     fn the_mods_engine_callbacks_cover_outcomes_and_shared_pause_services() {
-        let mut ours: Vec<&str> = NATIVE_ENGINE.iter().flat_map(|l| l.iter()).map(|(s, _)| *s).collect();
+        // (game_core's game's: another game's mods and their callbacks are its package's)
+        let of_core =
+            |site: &&str| game_sites::SiteId::by_name(site).is_none_or(|s| games::games()[0].takes_mod(s.owner()));
+        let mut ours: Vec<&str> =
+            NATIVE_ENGINE.iter().flat_map(|l| l.iter()).map(|(s, _)| *s).filter(of_core).collect();
         ours.sort_unstable();
         let mut want = game_core::engine::MOD_OUTCOME_SITES.to_vec();
         want.extend(game_core::menus::pause_pages::RENDER_SITES);

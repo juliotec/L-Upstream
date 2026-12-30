@@ -257,7 +257,7 @@ another copy of the id holds none of it.
 
 ### A save's progress
 
-The Progress catalogue (`game/crates/progress/data/catalogue.tsv`, read by the crate `progress`) against a save slot of
+The Progress catalogue (`games/oot/crates/progress/data/catalogue.tsv`, read by the crate `progress`) against a save slot of
 the profile, for the launcher's Progress page: the game reads the same catalogue for the live save (`longshot/progress`,
 [its guide](../../modding/progress.md)), so the two agree. The slot's file is
 `<profile>/saves/save/<uid>/slot_NN/progress.sav` (the newest, when there are several uids). The catalogue names its

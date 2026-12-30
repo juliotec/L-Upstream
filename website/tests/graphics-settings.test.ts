@@ -1,18 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { createMarkdownProcessor } from '@astrojs/markdown-remark';
-import { readGraphicsSettings, formatGraphicsSettings, readManifests, readMenuRows, SHORT_CHOICES } from '../src/repo-docs/graphics-settings.ts';
+import { readGraphicsSettings, formatGraphicsSettings, readMenuRows, SHORT_CHOICES } from '../src/repo-docs/graphics-settings.ts';
+import { menuManifests } from '../src/repo-docs/pages.ts';
 import { matchesSetting, installGraphicsSettings } from '../src/lib/graphics-settings.ts';
 import { PAGES, TABS } from '../../game/mods/menu/src/layout.ts';
 
 // The settings page holds the table of every menu row's choices and defaults; the menu's rows hold the rest.
 const page = await readFile(new URL('../../docs/user/graphics-and-controls.md', import.meta.url), 'utf8');
-// (the system mods' manifests, game/mods/*/mod.toml, as pages.ts gives them)
-const modsDir = new URL('../../game/mods/', import.meta.url);
-const menu = readManifests(await Promise.all((await readdir(modsDir, { withFileTypes: true }))
-  .filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
-  .map(name => readFile(new URL(`${name}/mod.toml`, modsDir), 'utf8'))));
+// (the system mods' manifests, as the site reads them)
+const menu = await menuManifests();
 const processor = await createMarkdownProcessor();
 
 /// The manifests with the setting `id` changed (`change` given a copy; null leaves it out)

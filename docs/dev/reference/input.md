@@ -32,7 +32,7 @@ they go with. The renderer and the button prompts ask for single slots
 
 The In play controls (`act_*`, `HOS_KEY_ACT_*`) are outside the sharing rules, as the ocarina's notes are: an input can
 be one of them and a Switch button at once. At each read `act_step` (`host/nn_hid.c`) hands the inputs bound to them to
-`game_in_play_input`, and [`game_core::in_play`](../../../game/crates/game-core/src/in_play.rs) decides what a press is
+`game_in_play_input`, and [`game_core::in_play`](../../../games/oot/crates/game-core/src/in_play.rs) decides what a press is
 as it goes down, from whether Link is in play, the prompt shown and the game's Swap Jump Controls. The press keeps that
 meaning until it is let go. An input taken this way never presses its Switch button, and the button it presses instead
 goes in after the Toggles. `action_prompt.rs` moves the game's own prompt to the face button that does it, and the ring
@@ -100,7 +100,7 @@ Bluetooth), the motors' heavy hits a little deeper. Off: the speaker at 0, the t
 
 **Game-aware triggers** (`dualsense_hd_triggers=`, on by default, under HD Haptics) put R2 under RenHDrum's trigger
 director. Each poll the host asks the game side what Link holds on ZR (`game_trigger_state`,
-[`game_core::triggers`](../../../game/crates/game-core/src/triggers.rs): the item's code and the arrows or seeds in the
+[`game_core::triggers`](../../../games/oot/crates/game-core/src/triggers.rs): the item's code and the arrows or seeds in the
 pouch) and hands the director the item's kind, the ammunition, R2's pull and the vibration; the director does the rest:
 
 | On ZR | RenHDrum's item | R2 |
@@ -144,15 +144,15 @@ microphone light breathes while the pad runs on a battery at 20 % or less, until
 effects block only when they change, and are given back when turned off or the game ends.
 
 **Hookshot controls** (`hookshot_deep_fire=`, `hookshot_cancel=`, both off: they change what the game reads), with the
-Hookshot or Longshot on ZR (`game_hookshot_input`, `game_core::triggers::Assist`):
+Hookshot or Longshot on ZR (`games/oot/src/pad.rs`, `game_core::triggers::Assist`):
 squeeze to fire: past 95 % of an analog right trigger, ZR is let go for the game until the player lets go of it;
 let go to cancel: ZR held 250 ms or more, never squeezed to fire, then let go, gives the game ZR and its cancel button
 for 100 ms and ZR alone for 50 ms more. The cancel button is the game's: B, or X with the game's own Swap Jump Controls
 on (`OptionData.IsChangeJumpButton`, which swaps B, put away, and X, Jump; `game_core::controls`, read once as each
 cancel begins). The flight cheat uses the same option to choose the Jump button for double-tapping and climbing
-(`game_jump_button`). It takes neither, nor L, R and the left stick, while a screen of the game's menus is up
-(`game_menu_screen_up`): there they are the menu's, B its Back with the swap on. Its double-tap waits for Link in play
-with no event and no menu (`game_flight_shortcut_ready`). The free camera cheat takes L and R (its height) and the
+(`game_core::controls`). It takes neither, nor L, R and the left stick, while a screen of the game's menus is up
+(`game_core::menus::up_now`): there they are the menu's, B its Back with the swap on. Its double-tap waits for Link in play
+with no event and no menu (`game_core::debug::flight_shortcut_ready`). The free camera cheat takes L and R (its height) and the
 sticks in play, and neither while the Insert menu or a screen of the game's menus is up: there L and R turn the pause
 menu's pages and the stick moves its cursor.
 
@@ -245,6 +245,26 @@ At debug, each trigger's first reading and its first changes between let go and 
 each with its time since the pad opened: `... its left trigger reads 16384 of 32767 (held), 0.004 s after it was
 opened`. They show how a device's trigger reads as it opens.
 
+## The game's own rules
+
+What a read becomes for one game alone (Ocarina's flight, free camera, aim, Sprint and Hookshot controls) is that game's
+package's: `npad_states` calls `game_pad` once a read, and it calls the running game's `GameCode::pad`
+([`games/oot/src/pad.rs`](../../../games/oot/src/pad.rs), whose head says their order and why). A read goes through, in this order:
+
+1. the devices, the script and the bridge, through the bindings (`read_input`; the ocarina's note rows and the In play
+   controls take their inputs from the buttons here);
+2. Down held for the minimap (the controls mod), then the Toggles, the taps, the In play presses, the item row's;
+3. `game_pad`: the word, the sticks, the pads' own right stick, the pull on ZR, and where the player is, in; the word and the
+   sticks the game shall see, and the cheats' share of them, out;
+4. the title's and the frame step's buttons, the mods' controller, the ocarina's notes, the recording, the game's menus.
+
+A game with no rules gets the read as step 2 left it.
+
+A game that waits for a few buttons and nothing else (the ocarina, for its five notes) can have rows of the controls that
+play just those meanwhile: `GameCode::row_play` names each row and its button, and says whether the game waits.
+`row_plays` in `host/nn_hid.c` then takes the rows' inputs from every other control and the buttons' own inputs from the
+buttons, column by column; a row may be on a way of the right stick, which is not the camera's meanwhile.
+
 ## The free pointer
 
 While the Insert menu (or, on Windows, one of the game's own menus) is open, the mouse is released (the game asks the
@@ -296,11 +316,11 @@ reaches the host through `host/game_host.h`'s `hos_pad_*`, `hos_pointer_*` and `
 
 ## The native mouse
 
-With Mouse camera on Native, the game side's mouse look ([`game_core::camera::mouse`](../../../game/crates/game-core/src/camera/mouse.rs)
-and its [`nodes`](../../../game/crates/game-core/src/camera/mouse/nodes.rs)) turns each of the player camera's nodes by the
+With Mouse camera on Native, the game side's mouse look ([`game_core::camera::mouse`](../../../games/oot/crates/game-core/src/camera/mouse.rs)
+and its [`nodes`](../../../games/oot/crates/game-core/src/camera/mouse/nodes.rs)) turns each of the player camera's nodes by the
 mouse's counts, in degrees (0.1 a count at Mouse sensitivity 1.00), where the game keeps its angles: no dead zone, curve,
-smoothing or top speed. A hook site hands it each node (`game/sites/sites.toml`, the core's engine callbacks in
-`game/crates/game-core/src/engine.rs`):
+smoothing or top speed. A hook site hands it each node (`games/oot/sites.toml`, the core's engine callbacks in
+`games/oot/crates/game-core/src/engine.rs`):
 
 | Site | The game's | What the mouse turns |
 |---|---|---|
@@ -318,6 +338,14 @@ times Mouse sensitivity. A controller's right stick keeps turning every camera a
 the camera is the game's own, its follow too, until the mouse moves. The item wheel (L) and R leave the motion to the stick, as As the stick has it. With Disable
 camera centering, the follow camera keeps the aim's view when an aim ends, whatever turned it and whatever Mouse camera is. `HOS_MOUSE_DEBUG=1` logs whose the mouse is,
 the lock-on node's mode, the aims' starts and the follow camera after each aim.
+
+## The custom gyro
+
+With Motion style on Custom, [`host/gyro_aim.c`](../../../host/gyro_aim.c) gathers the controller's turn in degrees. It
+knows no game's camera: the running game's own code asks `host_sys::gyro` whether the turn counts now (Gyro active), takes it
+in its camera's update and says when it used it. Ocarina's is
+[`games/oot/crates/game-core/src/camera/gyro.rs`](../../../games/oot/crates/game-core/src/camera/gyro.rs), at its camera's
+stick.
 
 ## Input recordings
 
@@ -340,7 +368,7 @@ the switches, the controls and the file). It holds:
   sampled pad. The marker applies once, even when the pad is held for several frames.
   It carries no text or binding data and has no effect outside a pause capture.
 - each motion read (`GetSixAxisSensorStates`): the gyroscope's readings the game is handed;
-- each player camera update (`game_core::camera::mouse`, `game/crates/game-core`): whether the native mouse camera was on, whether
+- each player camera update (`game_core::camera::mouse`, `games/oot/crates/game-core`): whether the native mouse camera was on, whether
   the camera was free, whether a stick turned it, and the mouse's turn in degrees;
 - Pause tab destinations from header clicks on Windows, and from hosted navigation and the developer
   inspector on both platforms. A `tab` line names the destination on the live pause screen. Older
@@ -355,11 +383,11 @@ the switches, the controls and the file). It holds:
   an unfinished UI update. The recording starts with its own button history. When it ends, the final
   recorded presses finish before new live presses on the same visit. A live button held across playback
   must be released before it can count again. Routes use controller turns only.
-- the mouse in the game's menus (`game_core::menus`, `game/crates/game-core`, Windows): the focus changes and Items page choices it makes by
+- the mouse in the game's menus (`game_core::menus`, `games/oot/crates/game-core`, Windows): the focus changes and Items page choices it makes by
   calling the game (its clicks and scrolls are the controller's). A replay hands a focus only to one of the screen's
   buttons then, and an item only when it is one of Key Items'; any other is counted as not met. It scrolls a list to each
   focus it hands, also one the mouse made without scrolling;
-- the cheats' actions where the game takes them (`game_core::debug`, `game/crates/game-core`, over the cheats system mod's settings): teleports, the age
+- the cheats' actions where the game takes them (`game_core::debug`, `games/oot/crates/game-core`, over the cheats system mod's settings): teleports, the age
   switch, items, Mark and Return, the hour, from the Insert menu, `HOS_INPUT_LIVE`'s `!cheat` or the control bridge;
 - the cheats' rows that change what the game does (heart protection, flight, the free camera, Link's speed, damage
   taken), at the start and at each change;
@@ -491,14 +519,14 @@ HOS_INPUT_PLAY=run.jsonl   LONGSHOT_SET=system/gameplay:game_speed=0 HOS_FIXED_T
 A route is a recording that can be committed: `HOS_INPUT_ROUTE=1` (or the bridge's `record` with `route`) writes no guest
 words and no addresses (the camera's angles alone, stock tab names but no focus, item or mod keys) and names the repository save it starts from in
 its header (`HOS_INPUT_SAVE`). `dev.py route record --save <name> --name <route>` records one from a repository save into
-`assets/routes/`, from the save's load. `dev.py route record --here --name <route> [--save <name>]` (kokiri-start by
+`games/oot/routes/`, from the save's load. `dev.py route record --here --name <route> [--save <name>]` (kokiri-start by
 default) records one that starts anywhere: the game starts from the save with route mode on but records nothing from
 the load (`HOS_INPUT_HERE`); the player teleports (Insert, Debug), sets Link where the route starts, stands still and
 presses Debug, Record input. That recording is a route (header `map` where Link is, `save` the session's; its first mark
 holds his position and `face`, its first view the camera), stopped by Record input again or by closing the game. Played
 in a running game (the bridge's `play`, the menu), Link is teleported to its map and put in that pose first (the start
 pose above). `dev.py route check` holds it to what a route may contain (as `tests/py/test_routes.py` does), and
-`dev.py ab --route <route>` measures while it plays. The rules are in [assets/routes](../../../assets/routes/README.md).
+`dev.py ab --route <route>` measures while it plays. The rules are in [games/oot/routes](../../../games/oot/routes/README.md).
 
 ### Format
 
@@ -545,7 +573,7 @@ Scripted input for test runs (`HOS_INPUT_SCRIPT`, `HOS_INPUT_LIVE`) is in [devel
 | `host/tests/input/hid_imu.c`, `cargo test -p build-core hid_imu` | The motion read from a controller's HID device: what `host/pad_sdl.c` asks and when, SDL's pad or the reader's controller; the reports, the controller in use, the settings written and put back |
 | `cargo test -p binds plus_is_tab_alone`, `cargo test -p longshot-game migrate_controls` | Plus's default keys: Enter (Steam Input's Desktop layout key for a pad's A) is not Plus, and an older file's Tab and Enter moves to Tab alone (#1992) |
 | `host/tests/input/input_movie.cpp` | Input recordings: the format, the recorder, playback, the frame alignment, loads, actions and rows, drift correction and divergence, starting and stopping at run time, routes |
-| `tests/py/test_routes.py` | Routes hold only what a route may (`assets/routes/`) |
+| `tests/py/test_routes.py` | Routes hold only what a route may (`games/oot/routes/`) |
 | `host/tests/input/mouse_stick.c` | The mouse as the right stick, and a mod's pointer capture leaving it the mouse's motion |
 | `host/tests/input/mouse_native.c`, `cargo test -p game-core camera::mouse` | The native mouse in every camera node, its hook sites, the aim's sensitivity, and the recordings' rule |
 

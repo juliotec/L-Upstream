@@ -49,13 +49,7 @@ pub unsafe extern "C" fn hos_perf_info(
 /// an empty catalog for an extension without a launcher fit. Any thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_longshot_chain() -> *const u64 {
-    static LINKS_ONLY: [u64; 12] = [0; 12];
-    match game_core::pose::grapple_chain() {
-        0 => return core::ptr::null(),
-        1 => return LINKS_ONLY.as_ptr(),
-        _ => {}
-    }
-    game_core::grapple::reach::launcher_parts().map_or(LINKS_ONLY.as_ptr(), <[u64]>::as_ptr)
+    game_code::longshot_chain()
 }
 
 /// Link's world position, for the renderer's simulated turf (#2772: `game.h`'s `game_turf_actor_position`,

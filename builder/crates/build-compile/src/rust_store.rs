@@ -49,8 +49,10 @@ const FORMAT: &str = "longshot-rs store v3";
 /// What the library's build reads besides the crates (theirs: [`closure`]), from the tree's root: the folders and files
 /// the game's build scripts and `include_*!` name. A file missing from it fails cargo's build, never a wrong library.
 const EXTRA: &[&str] = &[
-    // (game/modapi, game/sites, game/strings, the mods' folders: api's, game-sites' and longshot-game's build scripts)
+    // (game/modapi, game/strings, the mods' folders: api's, game-sites' and longshot-game's build scripts)
     "game",
+    // (the game packages: their game.toml and sites.toml, and their code: games', game-sites' and game-code's build scripts)
+    "games",
     // (script's build compiles QuickJS)
     "third_party/quickjs-ng",
     // (game/crates/renhdrum's sources)

@@ -10,9 +10,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-from devtools import mod_manifest
-from devtools import ab
-from tours import route
+from devtools import ab, games, mod_manifest
+
+GAME = games.default()
 
 def setUpModule():
     # The repository's switches scanned once for the module, not once a call (a few seconds each: host/, game/ and gpu/
@@ -40,7 +40,7 @@ def row(frame, ms, at_ns, side=-1, pipe_waits=0, pipelines_ms=0.0):
 
 def plan(how="separate", what="change"):
     a_env, b_env = ({}, {}) if what == "change" else ({}, {"HOS_COLLECT_WIDE": "0"})
-    return ab.make_plan(a_env, b_env, what == "change", ab.scene_of("market"), 60, 2, 10, dict(ab.COMMON_ENV), how, "",
+    return ab.make_plan(a_env, b_env, what == "change", ab.scene_of(GAME, "market"), 60, 2, 10, dict(ab.COMMON_ENV), how, "",
                         {"A": "1a2b3c4d" + "0" * 32, "B": "9f8e7d6c" + "0" * 32}, {"A": "/rt-base", "B": "/rt-x"}, "/runs/x")
 
 class Plan(unittest.TestCase):
@@ -126,36 +126,36 @@ class Plan(unittest.TestCase):
 
 class Scenes(unittest.TestCase):
     def test_every_scene_resolves(self):
-        saves = os.listdir(os.path.join(ROOT, "assets", "saves"))
-        actions = route.actions()
-        self.assertIn(ab.DEFAULT_SCENE, ab.SCENES)
-        for name, (save, to, age, hour, about) in ab.SCENES.items():
-            self.assertIn(save, saves, name)
-            self.assertIn(age, ("child", "adult"), name)
-            self.assertTrue(hour is None or 0 <= hour < 24, name)
-            dest = ab.destination(ab.scene_of(name), actions)
-            if to:
-                self.assertEqual(actions["teleports"][dest[0]][0], to)
+        actions, tools = GAME.tour().actions(), GAME.need("ab")
+        self.assertTrue(os.path.isdir(GAME.path("saves", GAME.need("save"))))
+        self.assertEqual(ab.scene_of(GAME)["name"], tools["scene"])
+        self.assertLessEqual(set(tools["release_scenes"]), set(tools["scenes"]))
+        for name, scene in tools["scenes"].items():
+            self.assertLessEqual({"about", "age"}, set(scene), name)
+            self.assertLessEqual(set(scene), {"about", "age", "to", "hour"}, name)
+            self.assertIn(scene["age"], ("child", "adult"), name)
+            self.assertIn(scene.get("hour", 0), range(24), name)
+            if "to" in scene:
+                dest = ab.destination(ab.scene_of(GAME, name), actions)
+                self.assertEqual(actions["teleports"][dest[0]][0], scene["to"])
                 self.assertTrue(dest[1])
-            else:
-                self.assertIsNone(dest)
 
     def test_custom_save(self):
-        s = ab.scene_of("kokiri-house", "/x/my-save", "03")
+        s = ab.scene_of(GAME, "kokiri-house", "/x/my-save", "03")
         self.assertEqual((s["save"], s["folder"], s["slot"]), (None, os.path.abspath("/x/my-save"), "03"))
         with self.assertRaises(SystemExit):
-            ab.scene_of("nowhere")
+            ab.scene_of(GAME, "nowhere")
 
     def test_options_keys_in_source(self):
         rows = {}
-        for path in mod_manifest.folders(os.path.join(ROOT, "game", "mods")):
+        for path in mod_manifest.system_folders(ROOT):
             for s in mod_manifest.read(path).get("settings", []):
                 rows[s["id"]] = (s["label"], s, path)
-        self.assertIn(ab.SKIP_TITLE[0], rows)
-        self.assertEqual(rows[ab.SKIP_TITLE[0]][0], "Skip title screen")
-        self.assertEqual(rows[ab.SKIP_TITLE[0]][1]["type"], "toggle")
-        self.assertEqual(rows[ab.SKIP_TITLE[0]][1]["legacyId"], 44)
-        self.assertEqual(ab.SKIP_TITLE[1], 1)
+        (key, value), = GAME.skip_title()
+        self.assertEqual(value, "1")
+        self.assertEqual(rows[key][0], "Skip title screen")
+        self.assertEqual(rows[key][1]["type"], "toggle")
+        self.assertEqual(rows[key][1]["legacyId"], 44)
         for (key, value), label, choice in ((ab.FRAMEGEN_OFF, "Frame generation", "Off"), (ab.VSYNC_OFF, "V-Sync", "Off")):
             self.assertIn(key, rows)
             self.assertEqual(rows[key][0], label)
@@ -169,11 +169,11 @@ class Scenes(unittest.TestCase):
         self.assertEqual(res_row["options"][8 - 4], "67%")
 
     def test_title_skipped_straight_into_the_newest_save(self):
-        self.assertEqual(ab.SKIP_TITLE, ("skip_title_screen", 1))
-        src = os.path.join(ROOT, "game", "mods", "skip-title", "src")
+        self.assertEqual(GAME.skip_title(), [("skip_title_screen", "1")])
+        src = os.path.join(ROOT, "games", "oot", "mods", "skip-title", "src")
         with open(os.path.join(src, "skip.ts"), encoding="utf-8") as f:
             self.assertIn('export const KEY = "skip_title_screen";', f.read())
-        with open(os.path.join(ROOT, "game", "mods", "skip-title", "mod.toml"), encoding="utf-8") as f:
+        with open(os.path.join(ROOT, "games", "oot", "mods", "skip-title", "mod.toml"), encoding="utf-8") as f:
             self.assertIn('titleSkip = "skip_title_screen"', f.read())
 
 class Trace(unittest.TestCase):
@@ -315,7 +315,7 @@ class Facts(unittest.TestCase):
         self.assertIn("frame_rate_cap", ab.menu_rows({"HOS_FPS_MAX"}))
         self.assertIn("fullscreen", ab.menu_rows({"HOS_FULLSCREEN"}))
         self.assertEqual(ab.menu_rows({"HOS_COLLECT_WIDE"}), set())
-        p = ab.make_plan({}, {"HOS_FPS_MAX": "60"}, False, ab.scene_of("market"), 60, 2, 10, {}, "separate", "", {},
+        p = ab.make_plan({}, {"HOS_FPS_MAX": "60"}, False, ab.scene_of(GAME, "market"), 60, 2, 10, {}, "separate", "", {},
                          {"A": "/rt", "B": "/rt"}, "/runs/x", ["upscaler"])
         self.assertEqual(p["allow"], ["frame_rate_cap", "upscaler"])
 
@@ -724,13 +724,12 @@ class CommandPath(unittest.TestCase):
         self.assertGreaterEqual(reads, 3)   # (it waited for the frame from after the read, 6 s)
 
     def test_run_sets_the_hour_again_after_the_warm_up(self):
-        from tours import route
         def row(s):
             return {"at_ns": str(int(s * 1e9)), "ms": "50"}
         events = []
         _, _, result = self.run_after_the_menu_read(lambda n: [row(0), row(6), row(14)], 5000000000, hour=12, events=events)
         self.assertNotIn("error", result)
-        time = ("cheat", route.TIME_ACTION + 12)
+        time = ("cheat", GAME.tour().TIME_ACTION + 12)
         self.assertEqual(events, [time, "settled", time, "menu"])
         events = []
         self.run_after_the_menu_read(lambda n: [row(0), row(6), row(14)], 5000000000, events=events)
@@ -804,14 +803,14 @@ class Files(unittest.TestCase):
         with open(mine, "w") as f:
             f.write("upscaler=3\nvsync=1\n")
         pinned = os.path.join(self.d, "pinned.ini")
-        ab.pin_options(mine, pinned, framegen=False, vsync=False)
+        ab.pin_options(GAME, mine, pinned, framegen=False, vsync=False)
         with open(pinned) as f:
             lines = f.read().split()
         self.assertEqual(lines, ["upscaler=3", "vsync=2", "skip_title_screen=1", "frame_generation=0", "resolution=3"])
         with open(mine) as f:
             self.assertEqual(f.read(), "upscaler=3\nvsync=1\n")   # (the player's file left alone)
         fresh = os.path.join(self.d, "fresh.ini")
-        ab.pin_options(None, fresh, framegen=True, vsync=True)
+        ab.pin_options(GAME, None, fresh, framegen=True, vsync=True)
         with open(fresh) as f:
             self.assertEqual(f.read().split(), ["skip_title_screen=1", "resolution=3"])
 
@@ -823,13 +822,13 @@ class Files(unittest.TestCase):
             with open(src, "w") as f:
                 f.write(text)
             out = os.path.join(self.d, "out%d.ini" % k)
-            ab.pin_options(src, out, framegen=True, vsync=True, dynamic=dynamic)
+            ab.pin_options(GAME, src, out, framegen=True, vsync=True, dynamic=dynamic)
             with open(out) as f:
                 got = [l for l in f.read().split() if l.startswith("resolution=")]
             self.assertEqual(got, [want], text)
         self.assertTrue(ab.dynamic_resolution(None))
         fresh = os.path.join(self.d, "dyn.ini")
-        ab.pin_options(None, fresh, framegen=True, vsync=True, dynamic=True)
+        ab.pin_options(GAME, None, fresh, framegen=True, vsync=True, dynamic=True)
         with open(fresh) as f:
             self.assertEqual(f.read().split(), ["skip_title_screen=1"])
 

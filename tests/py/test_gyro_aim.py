@@ -8,13 +8,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class GyroAim(unittest.TestCase):
     def test_camera_hooks(self):
-        with (ROOT / "game/sites/sites.toml").open("rb") as f:
+        with (ROOT / "games/oot/sites.toml").open("rb") as f:
             sites = {row["name"]: row for row in tomllib.load(f)["site"]}
-        engine = (ROOT / "game/crates/game-core/src/engine.rs").read_text(encoding="utf-8")
+        engine = (ROOT / "games/oot/crates/game-core/src/engine.rs").read_text(encoding="utf-8")
         for name, callback, offset, args in [
-            ("camera.gyroStick", "gyro_stick", 0x15C,
+            ("camera.gyroStick", "on_stick", 0x15C,
              ["x20:ptr:camera", "w21:u32:cameraFlags", "s1:f32:stickX", "s0:f32:stickY"]),
-            ("camera.gyroActivity", "gyro_activity", 0x1F4, ["w8:u32:flags"]),
+            ("camera.gyroActivity", "on_activity", 0x1F4, ["w8:u32:flags"]),
         ]:
             hook = sites[name]
             self.assertEqual(hook["builds"]["e0f3ccfa"], {"fn": "f_8039c300", "offset": offset})
@@ -22,7 +22,7 @@ class GyroAim(unittest.TestCase):
             self.assertEqual((hook["at"], hook["shape"], hook["thread"]), ("before", "filter", "serial"))
             slot = (offset - hook["signature_offset"]) // 4
             self.assertTrue(0 <= slot < len(hook["signature"].split()))
-            self.assertIn(f'site: "{name}", handler: Handler::C(host_sys::sites::{callback}())', engine)
+            self.assertIn(f'rust("{name}", crate::camera::gyro::{callback})', engine)
 
     def test_motion_settings(self):
         with (ROOT / "game/mods/controls/mod.toml").open("rb") as f:

@@ -27,7 +27,7 @@ static inline void wr32le(uint8_t *p, uint32_t v) {
    BUTTON_BINDS: all the textures and the layouts follow), then the first key of each way
    the keys move (HOS_KEY_MOVE_*'s order: the sticks' icons in texts), then each Ocarina note row's
    pad input (NOTE_ROW_PAD, -1 none) and first key (NOTE_ROW_KEY, 0 none), in
-   HOS_KEY_OC_NOTE_*'s order L R A Y X: with Switch 2 a row set plays its note in place of the button (nn_hid.c oc_pad_word),
+   HOS_KEY_OC_NOTE_*'s order L R A Y X: with Switch 2 a row set plays its note in place of the button (nn_hid.c row_play_word),
    so the ocarina's note line shows it in texts and the layouts space the hint for it (hint_shift); with N64 ocarina button
    prompts on, the rows' pad inputs are the N64's A and C buttons' whatever plays the notes (prompts_binds.c n64_rows) */
 /* The N64's A, as the ocarina's notes are drawn with N64 ocarina button prompts on (prompts_binds.c: the low D's icon,

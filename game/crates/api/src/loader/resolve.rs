@@ -29,6 +29,8 @@ pub struct Input<'a> {
     pub nightly: Option<u32>,
     /// This Longshot's API version, `(major, minor)`.
     pub api: (u32, u32),
+    /// The game that runs, or `None`: `game.ids` not checked.
+    pub game: Option<&'a games::Game>,
     /// The game's build id, or `None`: `game.builds` not checked.
     pub game_build: Option<&'a str>,
     /// The API features this game has, or `None`: `requires` not checked.
@@ -43,6 +45,7 @@ impl Input<'_> {
             longshot: self.longshot,
             nightly: self.nightly,
             api: self.api,
+            game: self.game,
             game_build: self.game_build,
             features: self.features,
         }
@@ -58,6 +61,8 @@ pub struct Here<'a> {
     pub nightly: Option<u32>,
     /// This Longshot's API version, `(major, minor)`.
     pub api: (u32, u32),
+    /// The game that runs, or `None`: `game.ids` not checked.
+    pub game: Option<&'a games::Game>,
     /// The game's build id, or `None`: `game.builds` not checked.
     pub game_build: Option<&'a str>,
     /// The API features this game has, or `None`: `requires` not checked.
@@ -108,6 +113,8 @@ pub struct Needs<'a> {
     pub dependencies: &'a [crate::manifest::Dep],
     /// `minNightly`: the first nightly it loads on. A release or a build of a checkout is not judged by it.
     pub min_nightly: Option<u32>,
+    /// `game.ids`: the games it is for (`["*"]` any), `None` not given: the default one.
+    pub games: Option<&'a [String]>,
     /// `game.builds`: empty or `["*"]` for every build.
     pub builds: &'a [String],
     /// `requires`: the API features it cannot run without.
@@ -122,6 +129,7 @@ impl<'a> Needs<'a> {
             api: m.api,
             dependencies: &m.dependencies,
             min_nightly: m.min_nightly,
+            games: m.games.as_deref(),
             builds: &m.builds,
             requires: &m.requires,
         }
@@ -131,7 +139,7 @@ impl<'a> Needs<'a> {
 /// Whether a mod with these needs can load on `here`, alone: `None` when it can, else why not, with what the reason
 /// names (`longshot`, `nightly-<number>`, the build, the feature). The loader's resolve step 2
 /// (`docs/modding/manifest.md#how-the-resolver-decides`), in its order: the API, a `longshot` dependency,
-/// `minNightly`, `game.builds`, `requires`.
+/// `minNightly`, `game.ids`, `game.builds`, `requires`.
 #[must_use]
 pub fn own_check(n: &Needs<'_>, here: &Here<'_>) -> Option<(OffReason, Option<String>)> {
     if let Some((major, minor)) = n.api {
@@ -147,6 +155,16 @@ pub fn own_check(n: &Needs<'_>, here: &Here<'_>) -> Option<(OffReason, Option<St
         && nightly < min
     {
         return Some((OffReason::Longshot, Some(format!("nightly-{min}"))));
+    }
+    if let Some(game) = here.game {
+        let is_for = match n.games {
+            None => game.default,
+            Some(ids) => ids.iter().any(|id| id == "*" || *id == game.id),
+        };
+        if !is_for {
+            let its = n.games.map_or_else(|| games::games()[0].id.clone(), |ids| ids.join(", "));
+            return Some((OffReason::Game, Some(its)));
+        }
     }
     if let Some(build) = here.game_build
         && !n.builds.is_empty()
@@ -174,6 +192,8 @@ pub enum OffReason {
     Api,
     /// Needs another Longshot release.
     Longshot,
+    /// For another game.
+    Game,
     /// Not for this game's build.
     GameBuild,
     /// Requires an API feature this game lacks.
@@ -203,6 +223,7 @@ impl OffReason {
             OffReason::VersionNotInstalled => "version-not-installed",
             OffReason::Api => "api",
             OffReason::Longshot => "longshot",
+            OffReason::Game => "game",
             OffReason::GameBuild => "game-build",
             OffReason::Feature => "feature",
             OffReason::DependencyMissing => "dependency-missing",
@@ -223,6 +244,7 @@ impl OffReason {
             OffReason::VersionNotInstalled => "the version profile.json pins is not installed",
             OffReason::Api => "it was written for an API version this Longshot does not run",
             OffReason::Longshot => "it needs another Longshot release",
+            OffReason::Game => "it is for another game",
             OffReason::GameBuild => "it is not for this game's build",
             OffReason::Feature => "it requires an API feature this game lacks",
             OffReason::DependencyMissing => "a mod it needs is not installed",
@@ -243,7 +265,7 @@ pub struct Off {
     pub id: String,
     /// Why.
     pub reason: OffReason,
-    /// The mod, feature, build or claim the reason names.
+    /// The mod, feature, game, build or claim the reason names.
     pub other: Option<String>,
 }
 
@@ -570,6 +592,7 @@ pub fn resolve_set(installed: &[&ModManifest], list: &[ListEntry<'_>]) -> Resolu
         longshot: Version::new(0, 0, 0),
         nightly: None,
         api: (0, 0),
+        game: None,
         game_build: None,
         features: None,
     };
@@ -716,6 +739,7 @@ mod tests {
                 longshot: release_of(case["longshot"].as_str().unwrap()),
                 nightly: nightly_of(case["longshot"].as_str().unwrap()),
                 api: (api.0.parse().unwrap(), api.1.parse().unwrap()),
+                game: None,
                 game_build: case["game_build"].as_str(),
                 features: features.as_deref(),
             };
@@ -748,6 +772,34 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_loads_in_the_games_it_names() {
+        let default = &games::games()[0];
+        let another = games::Game { id: "another".into(), default: false, ..default.clone() };
+        let off = |ids: &str, reader, game: &games::Game| {
+            let text = format!(r#"{{"id":"system/m","name":"m","version":"1.0.0"{ids}}}"#);
+            let text = if reader == Reader::Player { text.replace("system/", "me/") } else { text };
+            let m = parse(text.as_bytes(), reader).unwrap();
+            let here = Here {
+                longshot: UNRELEASED,
+                nightly: None,
+                api: (0, 1),
+                game: Some(game),
+                game_build: None,
+                features: None,
+            };
+            own_check(&Needs::of(&m), &here).map(|(reason, other)| (reason.code(), other.unwrap()))
+        };
+        let (named, any) = (r#","game":{"ids":["another","third"]}"#, r#","game":{"ids":["*"]}"#);
+        assert_eq!(off("", Reader::Player, default), None, "no game named: the default one's");
+        assert_eq!(off("", Reader::Player, &another), Some(("game", default.id.clone())));
+        assert_eq!(off("", Reader::System, &another), None, "Longshot's own: its package's to choose");
+        assert_eq!(off(named, Reader::Player, &another), None);
+        assert_eq!(off(named, Reader::Player, default), Some(("game", "another, third".into())));
+        assert_eq!(off(any, Reader::Player, default), None);
+        assert_eq!(off(any, Reader::Player, games::generic()), None);
+    }
+
+    #[test]
     fn a_long_chain_needs_no_deep_stack() {
         let mans: Vec<ModManifest> = (0..5000)
             .map(|i| {
@@ -765,6 +817,7 @@ mod tests {
             longshot: Version::new(0, 9, 0),
             nightly: None,
             api: (0, 3),
+            game: None,
             game_build: None,
             features: None,
         };
@@ -795,6 +848,7 @@ mod tests {
             longshot: Version::new(1, 0, 0),
             nightly: None,
             api: (0, 1),
+            game: None,
             game_build: None,
             features: None,
         };

@@ -8,26 +8,26 @@ wrote its line. What is done another way, and why, is [below](#what-is-done-anot
 
 | What | Where |
 |---|---|
-| The sites, a row each: what each is, its form and its callback's arguments, and where it is in each supported game build (its `builds.<id>` entry) | `game/sites/sites.toml` (the core's, with its named locations), and each built-in mod's own in `game/mods/<name>/sites.toml` |
-| The reader: one, for the core and every mod (built-in or player) | `game/crates/site-table`, used by the lift, by `game-sites`' `build.rs` and by `Longshot.exe mod` |
+| The sites, a row each: what each is, its form and its callback's arguments, and where it is in each supported game build (its `builds.<id>` entry) | `games/oot/sites.toml` (the core's, with its named locations), each built-in mod's own in `game/mods/<name>/sites.toml`, and a game package's in `games/<id>/sites.toml` |
+| The reader: one, for every game and every mod (built-in or player) | `game/crates/site-table`, used by the lift, by `game-sites`' `build.rs` and by `Longshot.exe mod` |
 | The resolver and the placement | `builder/crates/sites`, called by the lift (`lift::whole`) after discovery |
 | Each form as mid IR, over the host's ABI | `builder/crates/edits/src/site.rs`, written in by the function builder (`builder/crates/lift`) |
-| Each site's flag byte and callback slot, and what runs there | made from the site's row (every row that is not a rule; the values and tables from the core's `[[value]]` and `[[table]]`), the Rust runtime `game/crates/game-sites` (its `build.rs` makes the symbols the lifted code names; `chain` runs a site; [game/DESIGN.md](../../../game/DESIGN.md#site-chains)) |
-| The core's own callbacks, on their sites from the start | `game/crates/game-core` (`game_core::engine::install`) |
+| Each site's flag byte and callback slot, and what runs there | made from the site's row (every row that is not a rule; the values and tables from the game's `[[value]]` and `[[table]]`), the Rust runtime `game/crates/game-sites` (its `build.rs` makes the symbols the lifted code names; `chain` runs a site; [game/DESIGN.md](../../../game/DESIGN.md#site-chains)) |
+| The core's own callbacks, on their sites from the start | `games/oot/crates/game-core` (`game_core::engine::install`) |
 | The mods' own sites (the unsafe tier: a manifest mod's `sites.toml`) | `builder/crates/sites/src/modsites.rs`, placed by the lift after the game's (`lift::whole::mod_sites`), taken by the build (`build-driver`'s `modsites.rs`); the slots they call, `game_sites::modsite` ([below](#a-mods-own-sites-the-unsafe-tier)) |
 | `vslot` sites: a thunk in a vtable's slot | `builder/crates/sites/src/vslot.rs` (the slot checked and named), `game_sites::vslot` (the thunk put in at the start) ([below](#vslot-sites)) |
 | The checks | `cargo test -p sites`, `cargo test -p edits`, `cargo test -p lift` (game-free tables and functions), and each feature's own: its callback run behind its hook as the lift lowers it (`longshot-builder dev site-hooks`: [the builder](builder.md#building-and-checking-the-builder)) |
 
 The build id is main's 40-digit build id in lower case, as the lift reads it from the image (the supported dump's is
 `e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348`, `e0f3ccfa` for short: a `builds` key is the id's first 8 to 40 digits). A
-build no site of the core's names, and whose required core sites cannot all be found by their signatures alone, gets no
-hooks. A new game build needs only its own `builds.<id>` entries (`mod
+build gets the hooks of the game whose table names it (`games/<id>/sites.toml`), those of the mods in that game's
+package, and those of every game's mods; a build no game's table names gets none. A new game build needs only its own `builds.<id>` entries (`mod
 sites port` writes a mod's): the definitions, the host's callbacks and their contract stay as they are.
 
 ## The format
 
-Every owner's sites are in one format (`format = 1`), read by one reader (`game/crates/site-table`): the core's in
-`game/sites/sites.toml`, each built-in mod's (`game/mods/<name>/`) in its own `game/mods/<name>/sites.toml`, and a
+Every owner's sites are in one format (`format = 1`), read by one reader (`game/crates/site-table`): each game's in
+`games/<id>/sites.toml`, each built-in mod's in its folder's `sites.toml` (`game/mods/<name>/`, `games/<id>/mods/<name>/`), and a
 player's unsafe mod's in its `sites.toml` beside its `mod.toml` ([below](#a-mods-own-sites-the-unsafe-tier)). A row a
 site: its **definition**, what the site is and what its callback may expect, the same in every build; what finds it in
 any build (a `signature`, its `signature_offset` and `guards`); and **where it is in each supported build**, a
@@ -35,7 +35,7 @@ any build (a `signature`, its `signature_offset` and `guards`); and **where it i
 arguments, an anchor, ...).
 
 ```toml
-# game/mods/text/sites.toml
+# games/oot/mods/text/sites.toml
 format = 1
 
 [[site]]
@@ -50,7 +50,7 @@ signature = "79409289 34000009/ff00001f 37100008/fff8001f"   # (ldrh w9, [x20, #
 builds.e0f3ccfa = { fn = "f_80b1e140", offset = 0x74 }       # (ldrh w9, [x20, #0x48]; then cbz w9 to the return)
 ```
 
-That is the shape of the Insert menu's Text speed and Text size (the text system mod, `game/mods/text`, TypeScript,
+That is the shape of the Insert menu's Text speed and Text size (the text system mod, `games/oot/mods/text`, TypeScript,
 which holds its site and its rules over it and is named nowhere else: [Rules](#rules)), with a made-up signature in place of the table's. A
 long entry may be written as a table of its own at the row's end, the same data:
 
@@ -62,12 +62,12 @@ signature = "94000000/fc000000 1e204120 1e204101 91020260"
 point = { call = "f_80733620", shift = 1 }
 ```
 
-A site's sites file is its owner's, and each site has one owner: the core or one mod
-(`builder/crates/sites/tests/repository.rs` and its `site_owners.txt`). A mod uses only the core's sites and its own
+A site's sites file is its owner's, and each site has one owner: a game or one mod
+(`builder/crates/sites/tests/repository.rs` and its `site_owners.txt`). A mod uses only the game's sites and its own
 (the same test reads each built-in mod's `mod.toml` and sources). A built-in mod's site is the game's own all the same
 (a flag, a slot and its entries: one that is not a rule has its slot made from its row by `game-sites`' `build.rs` and
-`Tables::host`, as a core site has, and its mod puts its handler on it by name at start). The order of the
-rows (the core's, then the built-in mods' by folder name) is the order of several hooks at one instruction.
+`Tables::host`, as a game's own site has, and its mod puts its handler on it by name at start). The order of the
+rows (the game's, then the built-in mods' by folder name) is the order of several hooks at one instruction.
 
 **Where a site is in a build**, by the builder, for each site:
 
@@ -77,14 +77,13 @@ rows (the core's, then the built-in mods' by folder name) is the order of severa
    build's code, its guards there;
 3. neither: a mod's required site turns that mod off with why (a built-in mod is held back by the game, "not available
    for your game version", a player's mod listed so in `mod_sites.txt`); an optional site (`require = false`) is not
-   placed; a required site of the core's makes the build one the tables do not support (nothing is placed) when no site
-   of the core's names the build, and stops the build when one does (the tables lost a site).
+   placed; a required site of the game's stops the build (the tables lost a site).
 
 The game side, built before any game is, knows which sites a supported build places from the same tables
 (`game_sites::placed`, the entries alone): a built-in mod that needs a site placed only by its signature in a build the
 tables do not list is held back there, and `mod sites port` gives it its entry.
 
-Each key, where it goes, and who may use it (**core**: the core's and the built-in mods' files; **mod**: a player's
+Each key, where it goes, and who may use it (**core**: the game's and the built-in mods' files; **mod**: a player's
 mod's too, under [the mods' rules](#a-mods-own-sites-the-unsafe-tier)):
 
 | Key | In | What | | Who |
@@ -95,7 +94,7 @@ mod's too, under [the mods' rules](#a-mods-own-sites-the-unsafe-tier)):
 | `at` | row | the form: `entry`, `return`, `after`, `before`, `replace`, `branch`, `allow`, `jump` or `wrap` ([below](#forms)) | `entry` | both (a mod's: not `replace`, `jump`, `wrap`) |
 | `can_return` | row | `entry` only: the callback's non-zero answer returns from the function at once | `false` | both (a mod's: serial sites) |
 | `rule` | row | an inline data rule's template ([below](#inline-data-rules)) in place of a callback; `shape = "data"` | | both (a mod's: `mul_f32`, `scale_f32`) |
-| `value` | row | a rule's host value or table, by name (a `[[value]]` or `[[table]]` of the core's file: [below](#the-values-and-tables-the-rules-read)) | | core |
+| `value` | row | a rule's host value or table, by name (a `[[value]]` or `[[table]]` of the game's file: [below](#the-values-and-tables-the-rules-read)) | | core |
 | `wrapper` | row | `wrap` only, and required there: the C name of the host function the wrapper calls, `void f(Ctx *, A64Fn body)`, which calls the body with `a64_enter(body, c)` ([below](#forms)); no `engine`, no `rule` | | core |
 | `engine` | row | the site is an engine feature's: the C name its callback had (`hos_site_save_request`), a label for the reader and the log; the core (or the built-in mod) installs its Rust there at start ([who may change the outcome](#who-may-change-the-outcome)) | | core and built-in mods |
 | `shape` | row | `event` (tells), `filter` (may change the outcome; a serial site only) or `data` (a rule applied in C) | required | both |
@@ -273,7 +272,7 @@ A `wrap` site is for code around a whole function that keeps its state on the ho
 menu screen's update, f_802f1380; `hos_gameplay_hud_screen` in `longshot-game`'s `sysmods.rs`, the widescreen mod's
 `hud_update_begin` and `hud_update_end`, [#1855](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/1855)). Its
 host function is a symbol the lifted code calls, as the host's ABI's are, not a slot: it is always on, set by no one at
-run time, so it is not an outcome site, and only the core's file may hold one. A function has one wrapper: a `wrap` and
+run time, so it is not an outcome site, and only the game's file may hold one. A function has one wrapper: a `wrap` and
 a `return` site on one function, or two `wrap` sites, stop the lift (`edits::plan_edits`), and a mod's `return` site
 cannot go on a wrapped function. Sites inside the function (its `entry` too) go in the body, inside the wrapper.
 
@@ -491,7 +490,7 @@ A virtual method's slot in a vtable, hooked at run time by a host thunk in the s
 not a signature:
 
 ```toml
-# game/sites/sites.toml
+# games/oot/sites.toml
 [[site]]
 name = "actor.update"
 kind = "vslot"
@@ -665,8 +664,8 @@ handle("shadow.fitBox", (a, snap, scratch) => {
 - **Reload**: a mod's stop takes its handlers off their chains (each let go once no hit runs it) and retires its
   site runtime; each thread frees its interpreter of a retired one at its next hit of any mod's handler.
 
-Shadows' steady fit is the first measured case: `game/mods/shadows/tests/sites.ts` is its port (a test's: the mod
-itself runs the native fit), and `game/mods/shadows/tests/site_runtime.rs` runs it through the site runtime on the
+Shadows' steady fit is the first measured case: `games/oot/mods/shadows/tests/sites.ts` is its port (a test's: the mod
+itself runs the native fit), and `games/oot/mods/shadows/tests/site_runtime.rs` runs it through the site runtime on the
 same written hits as the native `SteadyFit` (parity: the same boxes and basis rows), and times both (an ignored test,
 through the queue).
 
@@ -728,7 +727,7 @@ arguments, and for the Mods tab ("Waits for a build", "Not available for your ga
 
 At lift time, after the lift has found the game's functions:
 
-1. **Read**: `site_table::load` reads `game/sites/sites.toml` and the built-in mods' `game/mods/*/sites.toml`, each row
+1. **Read**: `site_table::load` reads `games/oot/sites.toml` and the built-in mods' `sites.toml` (`game/mods/*/`, `games/*/mods/*/`), each row
    as main's build has it; a built-in mod with no place for a required site in it is left out whole (the lift says so).
    A build the tables do not support, or no sites: nothing is placed, and the functions are lifted as they are. Those
    with no entry for the build are found by their signature alone (`sites::find_unlocated`), as above.
@@ -770,21 +769,21 @@ if (hos_site_on_camera_lens) hos_site_fn_camera_lens(c);    /* the state synced 
 | `the fingerprint matches N functions` / `no function passes the fingerprint; nearest: ...` | the fingerprint's tests do not tell one function apart | another test (a call, a string), or the failed test fixed |
 | `it names <site>, which does not resolve` | the site waits on another that stops | that one first |
 | `its signature finds f_..., the table names f_...` | the signature (or `within`, or the fingerprint) found a unique place, but in another function than its entry's `fn` | the entry or the signature is wrong for this build |
-| `no place in build ..., which the core's other sites name` | a required site of the core's has no entry for a build the others list, and no signature to find it by | its entry, or `require = false` in its row |
+| `no place in build ..., which the game's other sites name` | a required site of the game's has no entry for a build the others list, and no signature to find it by | its entry, or `require = false` in its row |
 | `hooks: system/<name>: left out of this build, the mod held back: ...` (not a stop) | a built-in mod's required site has no place in this build | its entry (`mod sites port`); the game says so in the Mods tab |
 | `... is a cbz, not a plain instruction` | the form needs another kind of instruction there | another form (`before`, `branch`), or the instruction before |
 | `... is not an instruction of the function` | a mod's patch leads the function away before the site, and it does not come back, or by a way the lift can't follow into it: an address the mod works out as it runs, or builds and jumps to. A patch over the function's first instruction whose hook goes back with a plain `b` is followed, and the site placed, unless the hook is a function of its own (one that is exported, called or listed in the module's unwind table, or whose address something takes) | the build names the mod (`mod_takes_hooked_code`): turn it off. With no such mod, the entry's `offset` is wrong |
-| `... no [[value]] of the rule's type` | the core's file has no value for the rule, or one of another width; for a rule over a table, no `[[table]]` | add it, of the template's type |
+| `... no [[value]] of the rule's type` | the game's file has no value for the rule, or one of another width; for a rule over a table, no `[[table]]` | add it, of the template's type |
 | `<site>: its slot at ... is not in main's data` / `... holds ..., which is not a function the lift found` / `its slot holds f_..., the table names f_...` | a `vslot` site's vtable or slot is not this build's | find the vtable again |
 
 ## Named locations
 
 The game side's Rust that calls one of the game's functions or reads one of its data (a global's slot, a vtable it
-compares, a string it hands the game) names it, and the core's `game/sites/sites.toml` says where it is in each build,
+compares, a string it hands the game) names it, and the game's `games/oot/sites.toml` says where it is in each build,
 in `[[location]]` tables after its sites:
 
 ```toml
-# game/sites/sites.toml
+# games/oot/sites.toml
 [[location]]
 name = "items.pouchAdd"      # (a function: the lift checks it is one it found)
 builds.e0f3ccfa = { fn = "f_8xxxxxxx" }
@@ -800,7 +799,7 @@ builds.e0f3ccfa = { field = 0xf0 }
 
 | Key | What |
 |---|---|
-| `name` | dot-separated words, as a site's; its line in `game/crates/game-core/src/locations.rs`'s `locations!` list is `<ident> = "<name>"` (the ident is the name with dots made underscores) |
+| `name` | dot-separated words, as a site's; its line in `games/oot/crates/game-core/src/locations.rs`'s `locations!` list is `<ident> = "<name>"` (the ident is the name with dots made underscores) |
 | `builds.<id>` | where it is in that build: `{ fn = "f_<address>" }`, a function the lift found, or `{ data = <address> }`, a guest address in main's module outside its `.text`, or `{ field = <offset> }`, a field's offset in one of the game's structs (1 to `0xfffff`) |
 
 The Rust reads each through `game_core::locations::Location` (`.addr()`, `.func()`, and `.field::<T>()` for a field,
@@ -830,7 +829,7 @@ those are gone (the simulated turf is the renderer's, `gpu/vk/settings/sim_turf.
    index, the function-hit trace and the write-watch take a behaviour to its function and instruction): `gen/functions.txt` in your work folder names each
    function's unit, the unit's `.ll` holds `f_<entry>`, and `longshot-builder dev decode <hex word>` prints an instruction as
    the decoder reads it (the words from `image/image.bin`). All of it is made from your dump: it stays on your PC.
-2. Write its row in `game/sites/sites.toml`, or its built-in mod's `game/mods/<name>/sites.toml`, with its line in
+2. Write its row in `games/oot/sites.toml`, or its built-in mod's `game/mods/<name>/sites.toml`, with its line in
    `builder/crates/sites/tests/site_owners.txt` (where its feature's other sites are: that order is the order of hooks at
    one instruction), and its entry for the build (`builds.e0f3ccfa = { fn = "f_...", offset = ... }`). Find the function
    with a short signature. Find the point with an `offset` when the signature covers it, or with an [anchor](#anchors)
@@ -876,6 +875,9 @@ in `host/nvn_native.c`:
 | `present.preAcquire` | `before` the instruction after f_81207a50's `bl WaitEvent` (x19 the receiver) | publishes the preview window at an idle acquisition, or swaps the stock window back: the owner's window and textures, and the framework's graphics flag (+0x549), the framework's slot from the named location `present.framework` |
 | `present.windowMade` | `replace` of f_8114e4f0's `blr x8` to `nvnWindowInitialize` (x0 the window, x19 its owner) | makes the call, then records the owner of a 1280x720 window of three textures |
 
+On Windows the memory for the preview is set aside at the start, in a game whose package names `present.framework`
+(`host/hos_mem.c` `hos_mem_init`).
+
 An SDK function the lift reaches through its PLT (`SleepThread`, `ReceiveLightMessageQueue`, `WaitEvent`) is no
 function the lift calls plainly, so its call cannot be replaced: the site is `before` the call, and leaves a mark on its
 thread that the SDK function's HLE, the next thing that thread runs, takes. `host/tests/present/sites.c` checks the
@@ -891,7 +893,7 @@ rows, the installs, the callbacks' logic, and that no host C names those return 
 - **At build time**: the resolver reads main's code once and searches it once per signature; an anchor is searched in
   its function alone; a fingerprint's calls, strings or words are one more pass over the code each. It runs right
   after discovery, which takes about two seconds on the game; the sites' own share is not measured apart.
-- **What builds again**: the site tables (with the core's values and tables, whose symbols the lift writes) are in the
+- **What builds again**: the site tables (with the games' values and tables, whose symbols the lift writes) are in the
   lift's key, and each function's edits in its own key
   ([the builder](builder.md#the-lifts-cache)), so a table changed lifts and compiles only the units of the functions
   whose sites changed. A change to the game side's Rust (`game/crates/`) alone lifts and compiles none of the game's
@@ -921,7 +923,7 @@ A point by an anchor, or a function by a fingerprint alone, is found only in the
 ## What is done another way, and why
 
 The output size (the Insert menu's Output resolution) and the gameplay HUD's wrapper were the builder's hand patches
-(`edits::patches`) until they became sites of the core's table: `output.*` (engine sites, their callbacks in
+(`edits::patches`) until they became sites of the game's table: `output.*` (engine sites, their callbacks in
 `game_core::output`, Rust over the host's `hos_output_size` and `hos_rt_pool_size`, the pool's size the host's policy with
 the sun shadows' grant; `output.nativeRebuild`'s the host's C, `hos_defer_native_output_rebuild`, whose state is
 `host/nvn_native.c`'s) and `hud.screenUpdate` (a `wrap` site). No inline rule form writes what they write, so they are
@@ -931,13 +933,13 @@ ABI, but not as a site of the table:
   a fresh stack, before anything a `game_call` needs exists. Every other call the host makes into the game's functions
   goes through `game_call` (`host/game_call.h`, which `guest::call` and `game_core::call` reach through `host-sys`), or
   `game_call_more` where it needs x8, its own LR or s0 and s1 back.
-- **The button prompts' textures** changed while the game runs (the Button prompts system mod, `game/mods/prompts`):
+- **The button prompts' textures** changed while the game runs (the Button prompts system mod, `games/oot/mods/prompts`):
   they are GPU data in a memory pool the game makes over its texture file, and no guest code reads them where a site
   could sit. The host's NVN memory-pool HLE (`host/nvn_native.c`'s `nvnMemoryPoolInitialize` and
   `nvnMemoryPoolFinalize`) tells the mod of each pool as the game makes and finalizes it (`game.h`'s
   `game_prompts_pool`, `game_prompts_pool_gone`), and the mod knows the textures' pool by bytes no run writes (that of a
   mod's own copy of the file by the header the file has before its data:
-  [a mod's own textures](../../../game/mods/prompts/README.md#a-mods-own-textures-or-layouts)). The
+  [a mod's own textures](../../../games/oot/mods/prompts/README.md#a-mods-own-textures-or-layouts)). The
   texts' icons are sites: the core's callbacks on `text.boxDraw`, `text.boxLayout` and `font.glyphRender`
   (`game_core::prompts`) rewrite a text box's button codes and find the prompts' font where FreeType reads it.
 - **A mod's PNG on the game's map** (`map.layer.file`): the host makes it a texture as the NVN layer makes the game's

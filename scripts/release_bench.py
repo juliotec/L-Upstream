@@ -5,7 +5,7 @@ until no frame waits for a pipeline, then measured from the frame trace. The rel
 only; dev.py ab's pieces (scripts/devtools/ab.py).
 
     python -I scripts/release_bench.py --a DIR --b DIR --options FILE [--label-a v3.1.1] [--label-b nightly-786]
-        [--areas kokiri-forest,market,hyrule-field] [--seconds 45] [--pairs 2]
+        [--areas SCENE,SCENE...] [--seconds 45] [--pairs 2]
 
 Writes results.json and summary.md (each area's median fps, 1% low and p99 a side) to the development folder's
 runs/release-bench/<time>/ and prints the summary. A run measured while the PC was busy is marked NOISY: run it again.
@@ -20,7 +20,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from devtools import ab, common, jobqueue  # noqa: E402
+from devtools import ab, common, games, jobqueue  # noqa: E402
 
 
 def say(text):
@@ -37,7 +37,7 @@ def run(a, out, pinned, side, k):
 def measure(a, out, pinned, side, k):
     label, rt = (a.label_a, a.a) if side == "A" else (a.label_b, a.b)
     import longshot_bridge
-    from tours import drive, route
+    from tours import drive
     d = os.path.join(out, "%s%d" % (side, k))
     os.makedirs(d)
     # (the frame trace: a release builder's game folder writes it to diagnostics/logs/, made at its first start; a dev
@@ -61,7 +61,7 @@ def measure(a, out, pinned, side, k):
         say("%s%d (%s): queued" % (side, k, label))
         session = longshot_bridge.start_session(
             rt, run=os.path.join(d, "game"), user=os.path.join(d, "user"),
-            repo_save=ab.scene_of(a.areas[0])["save"], options=opts, env=env, ready="present", timeout=3600,
+            repo_save=a.package.need("save"), options=opts, env=env, ready="present", timeout=3600,
             wrapper=wrapper)
         g = drive.Game(session.connect(30), d, "")
         end = time.monotonic() + 300
@@ -73,8 +73,8 @@ def measure(a, out, pinned, side, k):
                 raise drive.Failed("not in play 300 s after the first frame: %s" % st)
             time.sleep(1)
         for name in a.areas:
-            sc = ab.scene_of(name)
-            dest = ab.destination(sc, route.actions())
+            sc = ab.scene_of(a.package, name)
+            dest = ab.destination(sc, a.package.tour().actions()) if sc["to"] else None
             if sc["age"] and g.status()["age"] != sc["age"]:
                 drive.switch_age(g, sc["age"])
             if dest:
@@ -143,17 +143,19 @@ def main():
     p.add_argument("--label-a", default="A")
     p.add_argument("--label-b", default="B")
     p.add_argument("--options", required=True, help="the options file every run starts from a copy of")
-    p.add_argument("--areas", default="kokiri-forest,market,hyrule-field", help="dev.py ab --scenes names, in order")
+    p.add_argument("--areas", help="dev.py ab --scenes names, in order (default: the game's release_scenes)")
     p.add_argument("--seconds", type=int, default=45, help="measured in each area")
     p.add_argument("--pairs", type=int, default=2)
     a = p.parse_args()
-    a.a, a.b, a.areas = os.path.abspath(a.a), os.path.abspath(a.b), [x for x in a.areas.split(",") if x]
+    a.a, a.b = os.path.abspath(a.a), os.path.abspath(a.b)
+    a.package = games.of_folder(a.b)
+    a.areas = a.areas.split(",") if a.areas else a.package.need("ab")["release_scenes"]
     for n in a.areas:
-        ab.scene_of(n)
+        ab.scene_of(a.package, n)
     out = os.path.join(common.dev_path("runs"), "release-bench", time.strftime("%Y%m%d-%H%M%S"))
     os.makedirs(out)
     pinned = os.path.join(out, "options.ini")
-    ab.pin_options(a.options, pinned, False, False)
+    ab.pin_options(a.package, a.options, pinned, False, False)
     for k in [k for k in os.environ if k.startswith(("HOS_", "RX_", "A64_", "GAME_"))]:
         del os.environ[k]
     results = []

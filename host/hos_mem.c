@@ -3,6 +3,7 @@
 #include "hos.h"
 #include "options_path.h"   /* (hos_options_run_set: the run's Output resolution) */
 #include "game_settings.h"   /* (HOS_SETTING_START: system/memory-settings:memory_mb) */
+#include "location.h"
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
@@ -98,8 +99,9 @@ static uint64_t low_hole[2][2];
 void hos_mem_init(uint64_t image_end) {
 #ifdef _WIN32
     uint32_t hos_output_size(int height);
+    /* (a game whose package names no framework has no preview: host/nvn_native.c detached_framework) */
     output_boot_enabled = !env_on("HOS_HEADLESS") && !hos_options_run_set("output_res") &&
-                          !strcmp(hos_main_build_id, "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348") &&
+                          hos_location("present.framework") &&
                           hos_output_size(0) == 1280 && hos_output_size(1) == 720;
 #endif
     hos_program_size = image_end - hos_image_base;

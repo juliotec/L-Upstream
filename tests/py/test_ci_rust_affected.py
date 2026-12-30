@@ -22,21 +22,22 @@ PACKAGES = {
     "longshot-builder": ("builder/crates/longshot-builder", ["lift", "release"], True),
     "release": ("builder/crates/release", [], True), "guest": ("game/crates/guest", [], True),
     "api": ("game/crates/api", ["guest", "renhdrum"], True), "modtool": ("game/crates/modtool", ["api"], True),
-    "cloth": ("game/crates/cloth", [], True), "longshot-game": ("game/crates/longshot-game", ["api", "cloth"], True),
+    "cloth": ("games/oot/crates/cloth", [], True), "longshot-game": ("game/crates/longshot-game", ["api", "cloth"], True),
     "renhdrum": ("game/crates/renhdrum", [], False),   # (a path dependency, not a member)
     "nested": ("game/crates/api/nested", [], True),    # (a package inside another's folder)
     "build-core": ("builder/crates/build-core", [], True), "build-compile": ("builder/crates/build-compile", ["build-core"], True),
     "build-driver": ("builder/crates/build-driver", ["build-compile"], True), "game-sites": ("game/crates/game-sites", [], True),
-    "build-assets": ("builder/crates/build-assets", [], True), "game-files": ("builder/crates/game-files", [], True),
+    "build-assets": ("builder/crates/build-assets", [], True), "game-prompts": ("builder/crates/game-prompts", [], True),
+    "game-files": ("builder/crates/game-files", [], True),
     "crash": ("builder/crates/crash", [], True),
     "schema": ("game/crates/schema", [], True),
     "launcher-profile": ("builder/crates/launcher-profile", [], True),
     "gen-shaders": ("builder/crates/gen-shaders", [], True),
     "game-ui": ("game/crates/ui", [], True),
-    "game-core": ("game/crates/game-core", [], True),
+    "game-core": ("games/oot/crates/game-core", [], True),
     "sites": ("builder/crates/sites", [], True),
     "sysmod-controls": ("game/mods/controls", [], True),
-    "sysmod-cheats": ("game/mods/cheats", [], True),
+    "sysmod-cheats": ("games/oot/mods/cheats", [], True),
 }
 MEMBERS = {n for n, (_, _, m) in PACKAGES.items() if m}
 
@@ -66,7 +67,7 @@ class Affected(unittest.TestCase):
         self.write("game/crates/modtool/src/init.rs", 'let examples = root.join("../../../docs/modding/examples");\n')
         self.write("game/crates/longshot-game/src/av.rs", '// see the docs/dev notes\nconst F: &str = "tests/fixtures/av1-4.webm";\n')
         # (#[path] and include! of another package's .rs: that file is compiled by both)
-        self.write("builder/crates/a64/src/client.rs", '#[path = "../../../../game/crates/cloth/src/simd.rs"]\nmod simd;\n')
+        self.write("builder/crates/a64/src/client.rs", '#[path = "../../../../games/oot/crates/cloth/src/simd.rs"]\nmod simd;\n')
         self.write("builder/crates/release/src/gen.rs",
                    'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../game/crates/guest/src/table.rs"));\n')
         # (build-core's build script reads the switch table, as the real one does)
@@ -108,9 +109,9 @@ class Affected(unittest.TestCase):
             (["scripts/release_keys.json"], {"release", "longshot-builder"}),
             (["docs/modding/examples/hello/mod.toml"], {"modtool"}),
             (["tests/fixtures/av1-4.webm"], {"longshot-game"}),
-            (["game/crates/cloth/src/simd.rs"], {"cloth", "longshot-game", "a64", "lift", "longshot-builder"}),
+            (["games/oot/crates/cloth/src/simd.rs"], {"cloth", "longshot-game", "a64", "lift", "longshot-builder"}),
             (["game/crates/guest/src/table.rs"], {"guest", "api", "modtool", "longshot-game", "release", "longshot-builder"}),
-            (["game/crates/cloth/src/lib.rs"], {"cloth", "longshot-game"}),   # (a name in a comment or string: no compile)
+            (["games/oot/crates/cloth/src/lib.rs"], {"cloth", "longshot-game"}),   # (a name in a comment or string: no compile)
         ]:
             self.assertEqual(self.pick(*files), (False, want), files)
 
@@ -118,7 +119,7 @@ class Affected(unittest.TestCase):
         for f in ("Cargo.lock", "Cargo.toml", ".cargo/config.toml", "mise.toml", "rust-toolchain.toml", "tools.lock",
                   ".forgejo/workflows/ci.yml", "scripts/ci_rust_affected.py", "scripts/linux/ci_setup.sh",
                   ".config/nextest.toml"):
-            self.assertEqual(self.pick("game/crates/cloth/src/lib.rs", f), (True, MEMBERS), f)
+            self.assertEqual(self.pick("games/oot/crates/cloth/src/lib.rs", f), (True, MEMBERS), f)
         for f in ("assets/longshot.png", "third_party/zstd/lib.c", "game/game.h", "builder/rt/a64_rt.c", "longshot.txt"):
             self.assertEqual(self.pick(f), (True, MEMBERS), f)   # (in no package, outside the soft places: unknown)
         self.assertTrue(self.pick()[0])   # (no files known)
@@ -140,6 +141,7 @@ class Affected(unittest.TestCase):
             ("gpu/vk/settings/upscaler.h", {"build-compile", "build-driver"}),
             ("host/hos_main.c", {"build-compile", "build-driver", "game-sites"}),   # (build-driver: build-compile's user)
             ("tests/support/oracles/prompts_base.h", {"build-assets"}),
+            ("games/racer/prompts/src/lib.rs", {"game-prompts"}),
         ]:
             self.assertEqual(self.pick(f), (False, want), f)
 
@@ -155,10 +157,10 @@ class Affected(unittest.TestCase):
                                              "build-assets", "longshot-builder"}),
             ("game/mods/controls/mod.toml", {"sysmod-controls", "schema", "api", "longshot-game", "modtool",
                                              "launcher-profile", "longshot-builder"}),
-            ("game/mods/cheats/debug.json", {"sysmod-cheats", "game-core", "schema", "api", "longshot-game",
+            ("games/oot/mods/cheats/debug.json", {"sysmod-cheats", "game-core", "schema", "api", "longshot-game",
                                              "modtool"}),
             ("game/mods/foo/sites.toml", {"schema", "api", "longshot-game", "modtool", "game-sites", "sites"}),
-            ("game/mods/text/rules.toml", {"schema", "api", "longshot-game", "modtool", "game-sites"}),
+            ("games/oot/mods/text/rules.toml", {"schema", "api", "longshot-game", "modtool", "game-sites"}),
             ("game/mods/crt/effects/scan.glsl", {"schema", "api", "longshot-game", "modtool", "gen-shaders"}),
             ("game/mods/menu/themes/modern-dark.theme.toml", {"schema", "api", "longshot-game", "modtool", "game-ui"}),
         ]:
@@ -217,17 +219,17 @@ class Affected(unittest.TestCase):
         for line in ("whole=false", "packages=a64 lift longshot-builder", "modtool=false"):
             self.assertIn(line, gh)
         (self.root / "gh").unlink()   # (NUL-separated as git diff -z writes them, names as they are)
-        _, gh = self.run_script("docs/x.md\0game/crates/cloth/src/lib.rs\0docs/caf\u00e9 notes.md\0docs/two\nlines\u2028.md\0"
+        _, gh = self.run_script("docs/x.md\0games/oot/crates/cloth/src/lib.rs\0docs/caf\u00e9 notes.md\0docs/two\nlines\u2028.md\0"
                                 .encode())
         self.assertIn("packages=cloth longshot-game", gh)
-        r, _ = self.run_script(b"docs/x.md\0game/crates/cloth/src/a\r.rs\0")   # (a carriage return kept)
-        self.assertIn(b"game/crates/cloth/src/a\r.rs: cloth", r.stdout)
+        r, _ = self.run_script(b"docs/x.md\0games/oot/crates/cloth/src/a\r.rs\0")   # (a carriage return kept)
+        self.assertIn(b"games/oot/crates/cloth/src/a\r.rs: cloth", r.stdout)
 
     def test_a_file_name_cannot_forge_an_output(self):
         # (its diagnostics name the changed files as they are: a name holding a newline puts a line of its choosing on
         # standard output, so the workflow reads the outputs from GITHUB_OUTPUT's file, where no name is written)
         (self.root / "meta.json").write_text(json.dumps(metadata(self.root)), encoding="utf-8")
-        r, gh = self.run_script(b"game/crates/cloth/src/a\nwhole=true\nmodtool=true\n.rs\0")
+        r, gh = self.run_script(b"games/oot/crates/cloth/src/a\nwhole=true\nmodtool=true\n.rs\0")
         # (the forged line is there on standard output, a line of its own: Windows' standard output ends lines with CRLF)
         self.assertRegex(r.stdout, rb"\nwhole=true\r?\n")
         self.assertEqual([line for line in gh if line.startswith(("whole=", "modtool="))], ["whole=false", "modtool=false"])

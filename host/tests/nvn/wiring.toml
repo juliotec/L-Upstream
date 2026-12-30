@@ -7,11 +7,11 @@ why = "both are in the proc table, so nvnDeviceGetProcAddress hands out these an
 
 # (batch 33-34: shadow.characterSide is the core's, installed as its C callback)
 [[rule]]
-file = "game/crates/game-core/src/engine.rs"
+file = "games/oot/crates/game-core/src/engine.rs"
 has = ['EngineCallback { site: "shadow.characterSide", handler: Handler::C(host_sys::sites::shadow_character_side()) }']
 why = "the core installs the shadow side's rounding"
 
 [[rule]]
 file = "builder/crates/sites/tests/site_owners.txt"
-has = ["shadow.characterSide\tcore"]
+has = ["shadow.characterSide\tgame/oot"]
 why = "the site is the core's"

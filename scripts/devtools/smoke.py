@@ -1,6 +1,6 @@
 """`dev.py smoke`: does this runtime still start and play? One game run through the PC's job queue (shared mode),
-headless, from a repository save, with the title skipped: it waits until the game is in play, lets it run, opens the
-Insert menu, takes a screenshot and quits. It says PASS or FAIL with why, and keeps what it saw. The check every change
+headless, from a repository save, with the title skipped: it waits until the game is in play, lets it run, takes a
+picture, opens the Insert menu, takes another and quits. It says PASS or FAIL with why, and keeps what it saw. The check every change
 the game runs gets before its pull request, in one command instead of a script of your own.
 
     dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--headset [--view third] [--fake NAME=VALUE]] [--dry-run]
@@ -11,6 +11,8 @@ What it checks (each a FAIL when it does not hold):
   - it presents --frames frames in play (900, 15 s at 60 fps) and is still in play then, not stalled;
   - Insert opens the menu (the status's overlays.menu_open), and the menu system mod hosts its page;
   - its log has no FATAL line, no unhandled exception and no system mod that did not start.
+A game whose package names no save (games/<id>/tools/play.toml) runs from its start: the same checks but play's, over its first
+--frames frames.
 With --headset (Linux) the run has the VR Headset row on and the fake OpenXR runtime as its headset (dev.py fake-headset,
 docs/dev/reference/fake-headset.md), and it also checks, once in play, that:
   - the game reached the runtime, its session got to FOCUSED and frames were ended, and the runtime refused no call;
@@ -29,7 +31,7 @@ cannot foresee that, since it never asks the runtime. The run keeps FAKE_XR_LOG,
 report reads the first dump the runtime writes, so a timed dump would be judged as the in-play picture) and makes its own
 presses, so --fake PRESS is refused too; a shell's own FAKE_XR_* still stays out of the run.
 The run's folder is the development folder's runs/smoke/<time>-<runtime>/: status.json and status-menu.json (the bridge's
-replies), menu.png, the game's log; with --headset also fake_xr.txt (the runtime's log), dump1-left.ppm and
+replies), game.png, menu.png, the game's log; with --headset also fake_xr.txt (the runtime's log), dump1-left.ppm and
 dump1-right.ppm (what each eye saw: game frames, they stay on your PC) and input.jsonl. Exit status: 0 PASS, 1 FAIL, 2 the
 game did not start (or no runtime), or the command was refused before anything ran: a --fake that is not one, or without
 --headset.
@@ -41,13 +43,12 @@ import re
 import shutil
 import time
 
-from . import build, common, fakeheadset, gametests, runset
+from . import build, common, fakeheadset, games, gametests, runset
 
 WHO = "dev.py smoke"
 # (a run's log lines that fail it whatever the bridge said: the host's FATAL, an unhandled exception, a system mod
 # that did not start, game/crates/api/src/loader)
 BAD_LINE = re.compile(r"\bFATAL:|unhandled exception|script runtime: (?:the built-in mod )?\S+ did not start")
-SKIP_TITLE = "system/skip-title:skip_title_screen=1"
 FAKE = "FAKE_XR_"
 # (the switches of this run's own: the fake runtime's log, its dumps, the presses the run feeds it; DUMP_S because the
 # report judges the first dump the runtime writes as the in-play picture, and PRESS because the presses the run makes
@@ -90,26 +91,31 @@ def say(text, err=False):
 def plan_of(a, fake=None):
     """The run's plan; fake: the fake headset's folder (a.headset: dev.py fake-headset's build)"""
     runtime = os.path.abspath(a.runtime or build.default_runtime())
+    game = games.of_folder(runtime)
+    save = game.save(a.save) if a.save is not None or "save" in game.tools else None
+    skip_title = game.tools.get("skip_title", "")
     # (absolute: the game resolves the paths the run hands it, its input file and dumps, from its own folder)
     folder = os.path.abspath(os.path.join(common.dev_path("runs"), "smoke", time.strftime("%Y%m%d-%H%M%S-") + os.path.basename(runtime)))
     headset = bool(getattr(a, "headset", False))
     third = headset and getattr(a, "view", "screen") == "third"
-    desc = a.desc or "smoke%s: %s, save %s" % (" with the fake headset" + (" in Third person" if third else "") if headset else "",
-                                               os.path.basename(runtime), a.save)
-    env = dict(gametests.COMMON_ENV, LONGSHOT_SET=SKIP_TITLE)
+    desc = a.desc or "smoke%s: %s, %s" % (" with the fake headset" + (" in Third person" if third else "") if headset else "",
+                                               os.path.basename(runtime), "save " + save if save else "from its start")
+    env = dict(gametests.COMMON_ENV)
+    if skip_title:
+        env["LONGSHOT_SET"] = skip_title
     if not headset:   # (with it on the menu is ticked by itself, as a player's run has it)
         env.update(RX_VK_SHOT_MENU="1")
     else:
         env.update(fakeheadset.env_of(fake or os.path.join(fakeheadset.folder(), "<build>")))
         sets = [fakeheadset.HEADSET_ON] + ([fakeheadset.THIRD_PERSON] if third else [])
-        env.update(LONGSHOT_SET=runset.joined(SKIP_TITLE, sets), FAKE_XR_LOG=os.path.join(folder, "fake_xr.txt"),
+        env.update(LONGSHOT_SET=runset.joined(skip_title, sets), FAKE_XR_LOG=os.path.join(folder, "fake_xr.txt"),
                    FAKE_XR_DUMP=folder, FAKE_XR_INPUT=os.path.join(folder, "fake_xr_input.txt"),
                    HOS_INPUT_RECORD=os.path.join(folder, "input.jsonl"))
         asked = fake_env(getattr(a, "fake", None))
         env.update(asked)
         if asked and not a.desc:   # (the switches in the job's name: a comparison's runs tell apart in the queue)
             desc += " (" + " ".join("%s=%s" % (k[len(FAKE):], v) for k, v in sorted(asked.items())) + ")"
-    return {"runtime": runtime, "folder": folder, "save": a.save, "frames": a.frames, "timeout": a.timeout,
+    return {"runtime": runtime, "folder": folder, "save": save, "frames": a.frames, "timeout": a.timeout,
             "headless": not a.window, "desc": desc, "env": env, "headset": headset, "third": third}
 
 
@@ -122,24 +128,24 @@ def bad_lines(log):
         return []
 
 
-def verdict(in_play, play, menu, bad, *, frames, shot, by="Insert"):
-    """The run's failures from what it saw: in_play (the wait's reply was ok), play and menu (the status replies after
-    the frames and after what opens the menu (by), or None), bad (bad_lines), frames and shot (the frame wait's and the
-    screenshot's replies were ok). [] is a PASS"""
+def verdict(started, play, menu, bad, *, frames, shots, from_save=True, by="Insert"):
+    """The run's failures from what it saw: started (in play, or of a game with no save, its first frame), play and menu
+    (the status replies after the frames and after what opens the menu (by), or None), bad (bad_lines), frames and shots
+    (the frame wait's and the pictures' replies were ok). [] is a PASS"""
     fails = []
-    if not in_play:
+    if not started:
         fails.append("it did not reach play from the save")
     elif not frames:
         fails.append("it did not present the frames in time")
-    elif not play or play.get("state") != "play" or play.get("stalled"):
-        fails.append("it was not playing after the frames (state %s%s)" % (
-            (play or {}).get("state"), ", stalled" if (play or {}).get("stalled") else ""))
+    elif not play or play.get("stalled") or (from_save and play.get("state") != "play"):
+        fails.append("it was not %s after the frames (state %s%s)" % (
+            "playing" if from_save else "running", (play or {}).get("state"), ", stalled" if (play or {}).get("stalled") else ""))
     overlays = (menu or {}).get("overlays") or {}
-    if in_play and not shot:
-        fails.append("the screenshot was not taken")
-    if in_play and not overlays.get("menu_open"):
+    if started and not shots:
+        fails.append("the pictures were not taken")
+    if started and not overlays.get("menu_open"):
         fails.append("%s did not open the menu" % by)
-    elif in_play and overlays.get("hosted") != "system/menu":
+    elif started and overlays.get("hosted") != "system/menu":
         fails.append("the menu opened without its page (hosted: %s)" % overlays.get("hosted"))
     fails += ["its log: " + line for line in bad]
     return fails
@@ -161,7 +167,7 @@ def run(plan):
         except longshot_bridge.Failed as e:
             say("FAIL: the game did not start: %s" % e, err=True)
             return 2
-    in_play, frames, shot, play, menu = False, False, False, None, None
+    started, frames, shots, play, menu = False, False, False, None, None
     try:
         def ask(cmd, timeout=None, **args):
             try:
@@ -169,24 +175,29 @@ def run(plan):
             except longshot_bridge.Failed as e:
                 say("%s: %s" % (cmd, e), err=True)
                 return None
-        in_play = ask("wait", timeout=plan["timeout"], event="in_play") is not None
-        if in_play and plan["headset"]:   # (the fake's presses, from now: its input file, read at its next frame)
+
+        def picture(name):
+            path = os.path.join(plan["folder"], name)
+            return ask("shot", path=path) is not None and os.path.isfile(path)
+        # (a game with no save: ready="present" above, its first frame, is its start)
+        started = not plan["save"] or ask("wait", timeout=plan["timeout"], event="in_play") is not None
+        if started and plan["headset"]:   # (the fake's presses, from now: its input file, read at its next frame)
             fake_input(plan, fakeheadset.INPUT)
             ask("wait", timeout=30, event="present", frames=180)
-        if in_play:
+        if started:
             frames = ask("wait", timeout=plan["frames"] / 10, event="present", frames=plan["frames"]) is not None
             if plan["headset"]:   # (a dump of each eye, in play: past the fade into it)
                 fake_input(plan, fakeheadset.DUMP)
                 ask("wait", timeout=30, event="present", frames=30)
             play = ask("status")
+            shots = picture("game.png")
             if plan["headset"]:   # (as in the headset: a controller's Menu button held)
                 fake_input(plan, fakeheadset.MENU)
             else:
                 ask("menu_key", key="insert")
             ask("wait", timeout=30, event="present", frames=180 if plan["headset"] else 60)
             menu = ask("status")
-            shot_path = os.path.join(plan["folder"], "menu.png")
-            shot = ask("shot", path=shot_path) is not None and os.path.isfile(shot_path)
+            shots = picture("menu.png") and shots
         for name, reply in (("status.json", play), ("status-menu.json", menu)):
             if reply is not None:
                 with open(os.path.join(plan["folder"], name), "w", encoding="utf-8") as f:
@@ -200,9 +211,9 @@ def run(plan):
     log = info.get("log")
     if log and os.path.isfile(log):
         shutil.copyfile(log, os.path.join(plan["folder"], "longshot_log.txt"))
-    fails = verdict(in_play, play, menu, bad_lines(log) if log else [], frames=frames, shot=shot,
-                    by="the held Menu button" if plan["headset"] else "Insert")
-    if plan["headset"] and in_play:   # (the headset's checks, a line each, and where the pictures are)
+    fails = verdict(started, play, menu, bad_lines(log) if log else [], frames=frames, shots=shots,
+                    from_save=bool(plan["save"]), by="the held Menu button" if plan["headset"] else "Insert")
+    if plan["headset"] and started:   # (the headset's checks, a line each, and where the pictures are)
         failed = 0
         for ok, what, detail in headset_report(plan["folder"], plan.get("third", False)):
             say("ok: %s" % what if ok else "FAIL: %s: %s" % (what, detail), err=not ok)
@@ -213,8 +224,9 @@ def run(plan):
     for f in fails:
         say("FAIL: " + f, err=True)
     if not fails:
-        say("PASS: in play from %s, %d frames, the menu opened%s (%s)" % (
-            plan["save"], plan["frames"], "; the headset's session, frames, presses and dumps" if plan["headset"] else "",
+        say("PASS: %s, %d frames, the menu opened%s (%s)" % (
+            "in play from " + plan["save"] if plan["save"] else "running from its start", plan["frames"],
+            "; the headset's session, frames, presses and dumps" if plan["headset"] else "",
             plan["folder"]))
     return 1 if fails else 0
 
@@ -256,9 +268,6 @@ def cmd_smoke(a):
     if not os.path.isfile(gametests.longshot_exe(plan["runtime"])):
         say("no runtime at %s: make one with `dev.py rt`, or name one with --runtime" % plan["runtime"], err=True)
         return 2
-    if not os.path.isdir(os.path.join(gametests.SAVES, a.save)):
-        say("--save %s: no such repository save (assets/saves/)" % a.save, err=True)
-        return 2
     return run(plan)
 
 
@@ -267,7 +276,7 @@ def add_commands(sub):
     p = sub.add_parser("smoke", help="does a runtime start and play? one headless run through the queue",
                        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     p.add_argument("--runtime", metavar="DIR", help="the runtime to run (default rt-<checkout>, else rt-base)")
-    p.add_argument("--save", default=gametests.DEFAULT_SAVE, help="the repository save it starts from (default %(default)s)")
+    p.add_argument("--save", help="the repository save it starts from (default: the game's, its tools/play.toml)")
     p.add_argument("--frames", type=int, default=900, help="frames presented in play before the menu (default %(default)s)")
     p.add_argument("--timeout", type=int, default=300, help="seconds to reach play (default %(default)s)")
     p.add_argument("--desc", help="the queue job's description (default: the runtime and the save)")

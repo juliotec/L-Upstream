@@ -918,7 +918,7 @@ class Sessions(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in copied.iterdir()), ["slot_00"])
         self.assertEqual((copied / "slot_00" / "progress.sav").read_bytes(), b"progress kokiri-start")
         self.assertEqual(info["repo_save"], "kokiri-start")
-        self.assertEqual(info["save_source"], str(repo / "assets" / "saves" / "kokiri-start"))
+        self.assertEqual(info["save_source"], str(repo / "games" / "oot" / "saves" / "kokiri-start"))
         with self.assertRaisesRegex(self.m.Failed, "--save or --repo-save, not both"):
             self.start(profile="test", repo_save="kokiri-start", repo=str(repo), save=str(copied))
         with self.assertRaisesRegex(self.m.Failed, "--slot goes with --save"):
@@ -1343,11 +1343,12 @@ class Sessions(unittest.TestCase):
         self.assertEqual(result["stop_result"]["method"], "quit-timeout")
 
 def make_repo_save(checkout, name, title="Kokiri Forest, by the house, child"):
-    saves = Path(checkout) / "assets" / "saves"
+    saves = Path(checkout) / "games" / "oot" / "saves"
     (saves / name / "slot_00").mkdir(parents=True)
     (saves / name / "README.md").write_text(title + "\n\nMade up for the tests.\n", encoding="utf-8")
     for n in ("progress.sav", "caption.sav"):
         (saves / name / "slot_00" / n).write_bytes(n.split(".")[0].encode() + b" " + name.encode())
+    (saves.parent / "game.toml").write_text("default = true\nbuilds = []\n", encoding="utf-8")
     if not (saves / "README.md").exists():
         (saves / "README.md").write_text("# Saves in the repository\n", encoding="utf-8")
     return saves
@@ -1367,14 +1368,14 @@ class RepoSaves(unittest.TestCase):
 
     def test_copy(self):
         before = self.tree(self.saves)
-        dest = self.m.copy_repo_save("kokiri-start", str(self.root / "saves"), repo=str(self.repo))
+        dest = self.m.copy_repo_save("kokiri-start", str(self.root / "saves"), str(self.saves))
         self.assertEqual(dest, str(self.root / "saves" / "save" / self.m.SAVE_USER))
         self.assertEqual(self.tree(dest), [(os.path.join("slot_00", "caption.sav"), b"caption kokiri-start"),
                                            (os.path.join("slot_00", "progress.sav"), b"progress kokiri-start")])
         self.assertEqual(self.tree(self.saves), before)   # (only read)
         with self.assertRaisesRegex(self.m.Failed, "already holds saves"):
-            self.m.copy_repo_save("deku-tree", str(self.root / "saves"), repo=str(self.repo))
-        dest = self.m.copy_repo_save("deku-tree", str(self.root / "other"), repo=str(self.repo))
+            self.m.copy_repo_save("deku-tree", str(self.root / "saves"), str(self.saves))
+        dest = self.m.copy_repo_save("deku-tree", str(self.root / "other"), str(self.saves))
         self.assertEqual(dest, str(self.root / "other" / "save" / self.m.SAVE_USER))
 
     def test_names(self):
@@ -1383,7 +1384,7 @@ class RepoSaves(unittest.TestCase):
                           ("Kokiri", "no repo save"), ("", "no repo save")):
             with self.subTest(name):
                 with self.assertRaisesRegex(self.m.Failed, why):
-                    self.m.copy_repo_save(name, str(self.root / ("data-" + name.replace("/", "_"))), repo=str(self.repo))
+                    self.m.copy_repo_save(name, str(self.root / ("data-" + name.replace("/", "_"))), str(self.saves))
         self.assertFalse(any(p.name.startswith("data-") for p in self.root.iterdir()))
 
     def test_only_the_expected_files(self):
@@ -1420,7 +1421,7 @@ class RepoSaves(unittest.TestCase):
                 name = "linked" if what == "linked save" else "kokiri-start"
                 data = self.root / ("data-" + what.replace(" ", "-"))
                 with self.assertRaisesRegex(self.m.Failed, why):
-                    self.m.copy_repo_save(name, str(data), repo=str(self.repo))
+                    self.m.copy_repo_save(name, str(data), str(self.saves))
                 self.assertFalse(data.exists())
                 shutil.rmtree(self.saves)
                 keep.rename(self.saves)

@@ -298,7 +298,42 @@ pub fn resolve(get: &dyn Fn(&str) -> Option<OsString>, cwd: &Path, game: Option<
     if let (Some((path, _)), Some((Err(e), _))) = (&file, &read) {
         env.notes.insert(0, format!("env: {}: not read ({e}): no switches taken from it", path.display()));
     }
+    env.unset.push(GAME_SHADERS.into());
+    let note = game.map(|g| crate::game_layout::data(g).join(games::NOTE));
+    match note.as_ref().map(std::fs::read_to_string) {
+        Some(Ok(id)) => {
+            if let Some(package) = games::for_build(id.trim()) {
+                game_switches(get, package, &mut env);
+                if !package.shaders.is_empty() {
+                    env.put(GAME_SHADERS, &package.shaders);
+                }
+            }
+        }
+        // (every build writes it. A folder an older Longshot built has none and its renderer needs none; without it a
+        // newer one draws the game as one it does not know: no shader roles, no switches of the package's)
+        Some(Err(e)) => env.notes.push(format!(
+            "env: {} not read ({e}): the game's switches and shader list are not given; build the game folder again (one \
+             an older Longshot built needs no note)",
+            note.unwrap_or_default().display()
+        )),
+        None => {}
+    }
     env
+}
+
+/// The game's shader programs the renderer has a role for, from its package (`games/<id>/shaders.txt`), for
+/// gpu/vk/game_shaders.h: the package's alone, so one the environment brought is taken away.
+pub const GAME_SHADERS: &str = "LONGSHOT_GAME_SHADERS";
+
+/// The switches `package`'s game needs another value of (games/<id>/game.toml), last: one the environment or the file
+/// sets is the player's.
+fn game_switches(get: &dyn Fn(&str) -> Option<OsString>, package: &games::Game, env: &mut Env) {
+    for (name, value) in &package.switches {
+        if get(name).is_none() && env.get(name).is_none() {
+            env.put(name, value);
+            env.notes.push(format!("env: {name}={value} ({}'s)", package.name));
+        }
+    }
 }
 
 /// What the switch table says of the names the game is started with (the real environment's and the file's, each

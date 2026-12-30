@@ -200,7 +200,7 @@ impl GameFiles for SyntheticRead {
         ReadStage.check_writable(out)
     }
     fn read_exefs(&self, game: &GameSource, exefs: &Path, staging: &Path, r: &Reporter) -> Result<GameRead> {
-        build_driver::read::read_exefs_of(game, exefs, staging, r, &[&build_id_hex()])
+        build_driver::read::read_exefs_of(game, exefs, staging, r, Some(&[&build_id_hex()]))
     }
     fn patches(
         &self,

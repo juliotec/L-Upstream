@@ -7,6 +7,7 @@ members = [
     "builder/crates/a64",
     "builder/crates/blobstore",
     "builder/crates/build-assets",
+    "builder/crates/game-prompts",
     "builder/crates/build-base",
     "builder/crates/build-core",
     "builder/crates/build-tools",
@@ -35,11 +36,14 @@ members = [
     "builder/crates/wire",
     "builder/crates/synthetic-game",
     "longshot-rs",
+    "games",
     "game/crates/guest",
     "game/crates/host-sys",
-    "game/crates/game-core",
-    "game/crates/cloth",
-    "game/crates/occ-raster",
+    "game/crates/game-api",
+    "game/crates/game-code",
+    "games/oot/crates/game-core",
+    "games/oot/crates/cloth",
+    "games/oot/crates/occ-raster",
     "game/crates/hos-sync",
     "game/crates/hos-audio-dsp",
     "game/crates/wide-size",
@@ -47,13 +51,13 @@ members = [
     "game/crates/game-sites",
     "game/crates/schema",
     "game/crates/content",
-    "game/crates/debug-progress",
+    "games/oot/crates/debug-progress",
     "game/crates/api",
     "game/crates/script",
     "game/crates/mod-format",
     "game/crates/mod-manifest",
     "game/crates/named-enum",
-    "game/crates/progress",
+    "games/oot/crates/progress",
     "game/crates/strict-json",
     "game/crates/mods-stamp",
     "game/crates/code-mods",
@@ -72,21 +76,21 @@ members = [
     "game/tools/ffi-gen",
     # (the native system mods with code: one crate each, game/mods/<name>; the TypeScript ones and the declarations alone
     # beside them are no crates)
-    "game/mods/cheats",
-    "game/mods/hdr",
-    "game/mods/detail",
-    "game/mods/heart-alert",
-    "game/mods/grass",
-    "game/mods/fluid-effects",
-    "game/mods/scene",
-    "game/mods/shadows",
-    "game/mods/prompts",
+    "games/oot/mods/cheats",
+    "games/oot/mods/hdr",
+    "games/oot/mods/detail",
+    "games/oot/mods/heart-alert",
+    "games/oot/mods/grass",
+    "games/oot/mods/fluid-effects",
+    "games/oot/mods/scene",
+    "games/oot/mods/shadows",
+    "games/oot/mods/prompts",
     "game/mods/controls",
-    "game/mods/sprint-walk",
-    "game/mods/camera-centering",
-    "game/mods/save-slots",
-    "game/mods/voice-language",
-    "game/mods/widescreen",
+    "games/oot/mods/sprint-walk",
+    "games/oot/mods/camera-centering",
+    "games/oot/mods/save-slots",
+    "games/oot/mods/voice-language",
+    "games/oot/mods/widescreen",
 ]
 # (third_party/'s crates are not members, so not linted or tested here: renhdrum and oxc-formatter's two are path
 # dependencies by the manifests of game/crates/renhdrum, oxc-formatter and oxc-formatter-core)
@@ -114,9 +118,14 @@ build-driver = { path = "builder/crates/build-driver" }
 wire = { path = "builder/crates/wire" }
 crash = { path = "builder/crates/crash" }
 game-files = { path = "builder/crates/game-files" }
+game-prompts = { path = "builder/crates/game-prompts" }
 gen-shaders = { path = "builder/crates/gen-shaders" }
 cfg = { path = "builder/crates/cfg" }
 image = { path = "builder/crates/image" }
+games = { path = "games" }
+# (what the mod API asks of a game: the traits its code implements)
+game-api = { path = "game/crates/game-api" }
+game-code = { path = "game/crates/game-code" }
 site-table = { path = "game/crates/site-table" }
 sites = { path = "builder/crates/sites" }
 re-index = { path = "builder/crates/re-index" }
@@ -132,9 +141,9 @@ ui = { path = "builder/crates/ui" }
 launcher-profile = { path = "builder/crates/launcher-profile" }
 guest = { path = "game/crates/guest" }
 host-sys = { path = "game/crates/host-sys" }
-game-core = { path = "game/crates/game-core" }
-cloth = { path = "game/crates/cloth" }
-occ-raster = { path = "game/crates/occ-raster" }
+game-core = { path = "games/oot/crates/game-core" }
+cloth = { path = "games/oot/crates/cloth" }
+occ-raster = { path = "games/oot/crates/occ-raster" }
 hos-sync = { path = "game/crates/hos-sync" }
 # (the audio renderer's mixing loops, which host/nn_audio.c calls: HOS_NATIVE_AUDIO_DSP)
 hos-audio-dsp = { path = "game/crates/hos-audio-dsp" }
@@ -143,7 +152,7 @@ wide-size = { path = "game/crates/wide-size" }
 game-sites = { path = "game/crates/game-sites" }
 schema = { path = "game/crates/schema" }
 content = { path = "game/crates/content" }
-debug-progress = { path = "game/crates/debug-progress" }
+debug-progress = { path = "games/oot/crates/debug-progress" }
 api = { path = "game/crates/api" }
 script = { path = "game/crates/script" }
 longshot-game = { path = "game/crates/longshot-game" }
@@ -153,7 +162,7 @@ mod-format = { path = "game/crates/mod-format" }
 mod-manifest = { path = "game/crates/mod-manifest" }
 mod-archive = { path = "game/crates/mod-archive" }
 named-enum = { path = "game/crates/named-enum" }
-progress = { path = "game/crates/progress" }
+progress = { path = "games/oot/crates/progress" }
 strict-json = { path = "game/crates/strict-json" }
 mods-stamp = { path = "game/crates/mods-stamp" }
 code-mods = { path = "game/crates/code-mods" }
@@ -167,21 +176,21 @@ net-broker = { path = "builder/crates/net-broker" }
 effect-compiler = { path = "game/crates/effect-compiler" }
 game-ui = { path = "game/crates/ui" }
 # (the native system mods, for longshot-game's list)
-sysmod-camera-centering = { path = "game/mods/camera-centering" }
-sysmod-cheats = { path = "game/mods/cheats" }
-sysmod-hdr = { path = "game/mods/hdr" }
-sysmod-detail = { path = "game/mods/detail" }
-sysmod-heart-alert = { path = "game/mods/heart-alert" }
-sysmod-grass = { path = "game/mods/grass" }
-sysmod-fluid-effects = { path = "game/mods/fluid-effects" }
-sysmod-scene = { path = "game/mods/scene" }
-sysmod-shadows = { path = "game/mods/shadows" }
-sysmod-prompts = { path = "game/mods/prompts" }
+sysmod-camera-centering = { path = "games/oot/mods/camera-centering" }
+sysmod-cheats = { path = "games/oot/mods/cheats" }
+sysmod-hdr = { path = "games/oot/mods/hdr" }
+sysmod-detail = { path = "games/oot/mods/detail" }
+sysmod-heart-alert = { path = "games/oot/mods/heart-alert" }
+sysmod-grass = { path = "games/oot/mods/grass" }
+sysmod-fluid-effects = { path = "games/oot/mods/fluid-effects" }
+sysmod-scene = { path = "games/oot/mods/scene" }
+sysmod-shadows = { path = "games/oot/mods/shadows" }
+sysmod-prompts = { path = "games/oot/mods/prompts" }
 sysmod-controls = { path = "game/mods/controls" }
-sysmod-sprint-walk = { path = "game/mods/sprint-walk" }
-sysmod-save-slots = { path = "game/mods/save-slots" }
-sysmod-voice-language = { path = "game/mods/voice-language" }
-sysmod-widescreen = { path = "game/mods/widescreen" }
+sysmod-sprint-walk = { path = "games/oot/mods/sprint-walk" }
+sysmod-save-slots = { path = "games/oot/mods/save-slots" }
+sysmod-voice-language = { path = "games/oot/mods/voice-language" }
+sysmod-widescreen = { path = "games/oot/mods/widescreen" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # (the rule checks' patterns: tests/repo, and a few crates' tests of their own data)
@@ -470,7 +479,7 @@ overflow-checks = false
 # (optimised across its crates, as one unit: the hooks call through guest, host-sys and game-sites on every hit, and
 # those small functions only inline across crates with LTO. The CPU level is the C's, given by the builder: rust.rs
 # cc_env's -Ctarget-cpu; the game's Rust a release or from-source carries has none, Rust's baseline, and its cloth
-# kernels take theirs from LONGSHOT_CLOTH_CPU: game/crates/cloth/target_cpu.rs)
+# kernels take theirs from LONGSHOT_CLOTH_CPU: games/oot/crates/cloth/target_cpu.rs)
 # (thin, not fat: a cold build of the game's Rust here took 96 s thin against 210 s fat, and 86 s with release's own
 # settings, thin-local and 16 units)
 lto = "thin"

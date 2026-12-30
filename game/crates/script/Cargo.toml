@@ -12,6 +12,7 @@ links = "longshot_quickjs"
 
 [dependencies]
 api.workspace = true
+game-api.workspace = true
 host-sys.workspace = true
 game-sites.workspace = true
 serde_json.workspace = true

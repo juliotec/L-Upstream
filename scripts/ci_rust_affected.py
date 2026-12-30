@@ -82,6 +82,7 @@ SOFT = (
     "gpu/*",
     "host/*",
     "game/mods/*",
+    "games/*",
 )
 # (the folders some package's tests or build read whole, not by a file's name: (a regular expression a path matches, the
 # file name endings it covers or None for every file, the packages). Found by reading every include_str!, include_bytes!,
@@ -91,7 +92,16 @@ SOFT = (
 C = (".c", ".cc", ".cpp")
 VERSION_EXTS = (".c", ".cc", ".cpp", ".h", ".hpp", ".inc", ".inl", ".def", ".py", ".glsl", ".comp", ".vert", ".frag",
                 ".spv", ".rs", ".toml")
+# (the folders of the system mods: every game's and each game package's own)
+MODS = r"(game|games/[^/]+)/mods/"
 READS = (
+    # (games' build and tests read every package's files; game-code compiles each one's src/; game-sites reads its sites.toml)
+    (r"games/[^/]+/(game\.toml|sites\.toml|src/|mods/[^/]+/mod\.toml)", None, ("games", "game-code", "game-sites", "sites")),
+    # (longshot-builder's `dev package` tests check every package, and the template; game-code compiles the template's src/)
+    (r"games/[^/]+/(game|sites)\.toml$", None, ("longshot-builder",)),
+    (r"docs/dev/game-template/", None, ("longshot-builder", "game-code")),
+    # (game-prompts compiles each package's own button prompts)
+    (r"games/[^/]+/prompts/", None, ("game-prompts",)),
     # (build-compile's generated/version.rs fingerprints every such file below host/ and gpu/ (a hash no test compares
     # with a fixed value, so the checks' folders are left out); its plan tests list the real tree's renderer and host
     # sources (plan.rs vk_sources, host_sources) and stamp gpu/vk's translator)
@@ -111,19 +121,19 @@ READS = (
     # (build-assets' prompts test compiles tests/support/oracles/prompts_base*.c, with their header)
     (r"tests/support/oracles/", None, ("build-assets",)),
     # (schema embeds and api/longshot-game/modtool scan game/mods/: system mod manifests, shipped files and tests/)
-    (r"game/mods/", None, ("schema", "api", "longshot-game", "modtool")),
+    (MODS, None, ("schema", "api", "longshot-game", "modtool")),
     # (launcher-profile's recomplauncher_json test reads every game/mods/*/mod.toml)
-    (r"game/mods/[^/]+/mod\.toml$", None, ("launcher-profile",)),
+    (MODS + r"[^/]+/mod\.toml$", None, ("launcher-profile",)),
     # (build-assets embeds graphics and hdr's manifests; longshot-builder's benchmark test reads these three)
-    (r"game/mods/(graphics|hdr)/mod\.toml$", None, ("build-assets",)),
-    (r"game/mods/(graphics|fps-counter|controls)/mod\.toml$", None, ("longshot-builder",)),
-    # (game-core's cheat_items test reads game/mods/cheats/debug.json)
-    (r"game/mods/cheats/debug\.json$", None, ("game-core",)),
+    (MODS + r"(graphics|hdr)/mod\.toml$", None, ("build-assets",)),
+    (MODS + r"(graphics|fps-counter|controls)/mod\.toml$", None, ("longshot-builder",)),
+    # (game-core's cheat_items test reads games/oot/mods/cheats/debug.json)
+    (r"games/oot/mods/cheats/debug\.json$", None, ("game-core",)),
     # (game-sites and sites' tests read every built-in mod's sites.toml; game-sites tests text's rules.toml)
-    (r"game/mods/[^/]+/sites\.toml$", None, ("game-sites", "sites")),
-    (r"game/mods/text/rules\.toml$", None, ("game-sites",)),
+    (MODS + r"[^/]+/sites\.toml$", None, ("game-sites", "sites")),
+    (r"games/oot/mods/text/rules\.toml$", None, ("game-sites",)),
     # (gen-shaders compiles every built-in mod's .glsl screen effects)
-    (r"game/mods/[^/]+/.+\.glsl$", None, ("gen-shaders",)),
+    (MODS + r"[^/]+/.+\.glsl$", None, ("gen-shaders",)),
     # (game-ui embeds the built-in menu themes)
     (r"game/mods/menu/themes/", (".toml",), ("game-ui",)),
 )
@@ -213,7 +223,7 @@ class Workspace:
         base = path.rsplit("/", 1)[-1]
         alts = []
         # (game/mods/ uses generic names like mod.toml/en.json/debug.json; READS and full-path/subfolder matches cover its readers)
-        if len(base) > 4 and "." in base and not path.startswith("game/mods/"):
+        if len(base) > 4 and "." in base and not re.match(MODS, path):
             alts.append(r"(?<![\w.-])" + re.escape(base) + r"(?![\w-])")
         if "/" in path:
             # (the whole path, where a string ends, whatever its file name's length: "host/zs.c" in game-files' tests)
@@ -305,7 +315,7 @@ def affected(ws: Workspace, files: list[str]) -> tuple[bool, set[str], list[str]
         owner = ws.owner(f)
         rust = f.endswith(SOURCE_SUFFIXES) or f.rsplit("/", 1)[-1] in SOURCE_NAMES
         named = ws.including(f) - {owner} if rust else ws.naming(f)
-        if not owner or f.startswith("game/mods/"):
+        if not owner or f.startswith(("game/mods/", "games/")):
             named |= readers(f) & set(ws.name.values())
         if owner:
             picked.add(owner)

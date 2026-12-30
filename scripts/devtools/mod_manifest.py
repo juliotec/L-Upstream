@@ -14,6 +14,20 @@ def path(folder):
     return p if os.path.isfile(p) else None
 
 
+def system_dirs(root):
+    """The folders of the checkout's system mods: every game's (game/mods), then each game package's own
+    (games/<id>/mods), as mod-manifest's system_dirs lists them."""
+    games = os.path.join(root, "games")
+    own = [os.path.join(games, g, "mods") for g in sorted(os.listdir(games))] if os.path.isdir(games) else []
+    return [d for d in [os.path.join(root, "game", "mods")] + own if os.path.isdir(d)]
+
+
+def system_folders(root):
+    """Every system mod's folder of the checkout, by name."""
+    found = [f for d in system_dirs(root) for f in folders(d)]
+    return sorted(found, key=os.path.basename)
+
+
 def has(folder):
     """Whether `folder` holds a manifest file."""
     return path(folder) is not None

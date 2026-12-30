@@ -1,4 +1,4 @@
-//! The built-in Rust mods as the tools see them: the game's registry's folders (`game/mods/*/` with a `Cargo.toml`,
+//! The built-in Rust mods as the tools see them: the game's registry's folders (the system mods' with a `Cargo.toml`,
 //! `api::system::native_ok`, the schema crate's one walk of them), each `mod.toml` read by the game's own reader. The game's loader is given them
 //! as [`api::mods::NativeMod`]s ([`registry`]) to read what its start would make of them; the tools never start one,
 //! so each one's constructor makes a mod that refuses to start.
@@ -40,22 +40,20 @@ pub(crate) fn full_manifest(id: &str) -> Option<api::manifest::ModManifest> {
 mod tests {
     use super::*;
 
-    /// Every folder of `game/mods/` with a `Cargo.toml`, or a `mod.toml` with no runtime (a settings-only system mod,
+    /// Every system mod's folder with a `Cargo.toml`, or a `mod.toml` with no runtime (a settings-only system mod,
     /// its manifest alone), is in the list, its manifest the game's reader's.
     #[test]
     fn every_built_in_rust_mod_is_listed() {
-        let mods = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let settings_only = |dir: &std::path::Path| {
             std::fs::read_to_string(dir.join("mod.toml"))
                 .is_ok_and(|t| !t.lines().any(|l| l.trim_start().starts_with("runtime")))
         };
-        let mut folders: Vec<String> = std::fs::read_dir(&mods)
-            .unwrap()
-            .filter_map(Result::ok)
-            .filter(|e| e.path().join("Cargo.toml").is_file() || settings_only(&e.path()))
-            .map(|e| e.file_name().to_string_lossy().into_owned())
+        let folders: Vec<String> = mod_manifest::system_folders(&root)
+            .into_iter()
+            .filter(|(_, rel)| root.join(rel).join("Cargo.toml").is_file() || settings_only(&root.join(rel)))
+            .map(|(name, _)| name)
             .collect();
-        folders.sort();
         let listed: Vec<&str> = registry().iter().map(|n| n.name).collect();
         assert_eq!(listed, folders);
         for n in registry() {

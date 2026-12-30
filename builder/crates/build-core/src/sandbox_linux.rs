@@ -1541,6 +1541,12 @@ pub fn gather(
         && is_dir(&sys)
         && narrow(&sys, i.home.as_deref())
     {
+        // (a checkout's game/mods: the game packages' own mods, games/<id>/mods, are read with it)
+        let games = sys.parent().and_then(Path::parent).map(|root| root.join("games"));
+        if sys.ends_with("game/mods") {
+            let own = games.and_then(|g| std::fs::read_dir(g).ok()).into_iter().flatten().filter_map(Result::ok);
+            i.read_only.extend(own.map(|e| e.path().join("mods")).filter(|d| is_dir(d)));
+        }
         i.read_only.push(sys);
     }
     diagnostic_dirs(&mut i, env, cwd, &mut notes);

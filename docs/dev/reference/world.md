@@ -7,11 +7,11 @@ docs: [World drawing](../../modding/world.md) and [Writes](../../modding/writes.
 | What | Where |
 |---|---|
 | `longshot/world` and `player.setAge`: rays, destinations and travel, the world's state | `game/crates/api/src/services/world.rs` |
-| The rays' cast on the physics step, and the query's layout | `game/crates/game-core/src/rays.rs`, `game/crates/game-core/src/layout/rays.rs` |
-| The map changes: teleports, the age switch, the destinations, their queue | `game/crates/game-core/src/travel.rs` |
+| The rays' cast on the physics step, and the query's layout | `games/oot/crates/game-core/src/rays.rs`, `games/oot/crates/game-core/src/layout/rays.rs` |
+| The map changes: teleports, the age switch, the destinations, their queue | `games/oot/crates/game-core/src/travel.rs` |
 | The shapes and models a mod draws, checked and capped | `game/crates/api/src/services/gfx.rs`, `game/crates/api/src/services/models.rs` |
 | Their frame's list handed to the renderer (`game_world_draws`, `game_world_models`) | `game/crates/longshot-game/src/world.rs`, `game/game.h` |
-| The actors' list, their places and attachments | `game/crates/api/src/services/actors.rs`, `game/crates/game-core/src/actors.rs`, `game/crates/game-core/src/attach.rs` |
+| The actors' list, their places and attachments | `game/crates/api/src/services/actors.rs`, `games/oot/crates/game-core/src/actors.rs`, `games/oot/crates/game-core/src/attach.rs` |
 | The checks | `cargo test -p api` (world, gfx, models), `cargo test -p game-core` (the layouts, the slots), `cargo test -p longshot-game`, `gpu/vk/tests/world/` |
 
 ## Rays
@@ -38,7 +38,7 @@ stepping thread's (its read side lets its own writer in). (`physics.stepped` was
 `physics.steppedOther` is; a listener there heard nothing in a minute of play, and that step's code is cold in the
 shipped profile, as the other's is.)
 
-The hand-over is a fixed array of 256 slots (`game_core::rays::RAYS`). The main thread writes a slot's ask and marks
+The hand-over is a fixed array of 256 slots (`game_api::rays::RAYS`). The main thread writes a slot's ask and marks
 it asked (a release store); the step takes each asked slot with a compare-and-swap, casts, writes the answer and marks
 it done; the main thread reads a done answer (an acquire load) and frees the slot. A slot's ask and answer sit behind
 a lock each that the state's owner alone takes, so it is never contended. A ray not answered within 4 frames
@@ -47,7 +47,7 @@ step to free. A stopped mod's rays are let go (`world_gone`). With no ray asked 
 flag's load. A mod may ask 64 rays a frame, `ray` and `rayAll` together.
 
 A coat's shelter map ([the coat](architecture.md#the-coat)) needs thousands of places looked at from above, and no answer
-soon, so it has a hand-over of its own: one batch of columns (`game_core::rays::columns_ask`), each a ray for the ground
+soon, so it has a hand-over of its own: one batch of columns (`RaysGame::columns_ask`), each a ray for the ground
 and one for the water. After the slots the step casts columns until 150 µs have passed (`COLUMNS_TIME`) and leaves the
 rest to the next steps; the main thread takes the batch once it is whole. Asking, casting and
 taking try the lock and go on without it; giving a batch up (another map) waits for the step that holds it, 150 µs at most.

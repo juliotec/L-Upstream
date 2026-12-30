@@ -7,13 +7,13 @@ sees is [Camera](../../modding/camera.md) in the modding docs.
 | What | Where |
 |---|---|
 | The API: the view each frame, an override and its rig, the pauses and hides, the projection of a world point | `game/crates/api/src/services/camera.rs` |
-| The game's half: the shared records the hooks read and write, the rig worked out at the view site | `game/crates/game-core/src/camera.rs` |
-| The gameplay lens (`camera.lens`'s engine callback: the mods' field-of-view factor, events, camera zero's view) | `game/crates/game-core/src/camera/lens.rs` |
-| The fields a rig writes (the player camera's angles and state, the projection's near plane), the lens's links | `game/crates/game-core/src/layout/camera.rs` |
-| The pause manager and the 2D layer | `game/crates/game-core/src/pause.rs`, `game/crates/game-core/src/layout/pause.rs` |
-| The mouse turning the player camera (Mouse camera: Native) | [`game/crates/game-core/src/camera/mouse.rs`](../../../game/crates/game-core/src/camera/mouse.rs) (its host half: [`host/mouse_native.c`](../../../host/mouse_native.c)) |
-| The sites | `camera.view`, `camera.lens`, `camera.update` in `game/sites/sites.toml` |
-| Disable camera centering (`camera.followYaw`, an outcome site: the follow camera's movement yaw skipped) | the camera-centering system mod, [`game/mods/camera-centering`](../../../game/mods/camera-centering) |
+| The game's half: the shared records the hooks read and write, the rig worked out at the view site | `games/oot/crates/game-core/src/camera.rs` |
+| The gameplay lens (`camera.lens`'s engine callback: the mods' field-of-view factor, events, camera zero's view) | `games/oot/crates/game-core/src/camera/lens.rs` |
+| The fields a rig writes (the player camera's angles and state, the projection's near plane), the lens's links | `games/oot/crates/game-core/src/layout/camera.rs` |
+| The pause manager and the 2D layer | `games/oot/crates/game-core/src/pause.rs`, `games/oot/crates/game-core/src/layout/pause.rs` |
+| The mouse turning the player camera (Mouse camera: Native) | [`games/oot/crates/game-core/src/camera/mouse.rs`](../../../games/oot/crates/game-core/src/camera/mouse.rs) (its host half: [`host/mouse_native.c`](../../../host/mouse_native.c)) |
+| The sites | `camera.view`, `camera.lens`, `camera.update` in `games/oot/sites.toml` |
+| Disable camera centering (`camera.followYaw`, an outcome site: the follow camera's movement yaw skipped) | the camera-centering system mod, [`games/oot/mods/camera-centering`](../../../games/oot/mods/camera-centering) |
 | The checks | `cargo test -p api` (the rig's options, its angles, the projection), `cargo test -p game-core` (the records, the layouts) |
 
 ## Reading the view
@@ -30,7 +30,7 @@ journal, composed on the main thread into one f32 the callback reads with a rela
 Event cameras, other views and a broken link keep the game's angle, and s0 is written only when it changes. The Field of
 view setting is a TypeScript mod over that call (`game/mods/fov`).
 
-While a feature asks for it (`lens::keep_own`: Steady model detail in `game/mods/detail`), the callback first keeps camera
+While a feature asks for it (`lens::keep_own`: Steady model detail in `games/oot/mods/detail`), the callback first keeps camera
 zero's projection (x20) and the angle the game gave it, before anything changes it (`lens::own_lens`); the snapshots the
 game builds from that projection are then known by its address, not by their angle. A projection kept that the site sees
 on another camera is let go.

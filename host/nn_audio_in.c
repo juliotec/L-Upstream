@@ -110,8 +110,8 @@ void hos_mic_select(int mode, const char *name, int index) {   /* (the row's cho
     ReleaseSRWLockExclusive(&list_lock);
 }
 /* Whether the game listens on the microphone now: it has started an input stream (its ocarina microphone option is on) and
-   the Insert menu's Microphone is not Off. For how an ocarina song was played (host/nn_hid.c oc_track,
-   game/crates/game-core/src/ocarina.rs); what was heard never leaves this file */
+   the Insert menu's Microphone is not Off. For how an ocarina song was played (host/nn_hid.c row_play_read,
+   games/oot/crates/game-core/src/ocarina.rs); what was heard never leaves this file */
 int hos_mic_listening(void) {
     AcquireSRWLockShared(&list_lock);
     const int off = sel_mode == 0;

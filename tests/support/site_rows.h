@@ -1,4 +1,4 @@
-// A hook site's row of game/sites/sites.toml as text, and its place in the supported build.
+// A hook site's row of games/oot/sites.toml as text, and its place in the supported build.
 #pragma once
 #include "mod_toml.h"
 #include "src_rules.h"
@@ -6,7 +6,7 @@
 #include <cstdio>
 
 inline std::string site_row(const std::string& name) {
-    static const std::string sites = read_repo_file("game/sites/sites.toml");
+    static const std::string sites = read_repo_file("games/oot/sites.toml");
     const size_t at = sites.find("\nname = \"" + name + "\"\n");
     CHECK_MESSAGE(at != std::string::npos, "no site ", name);
     if (at == std::string::npos) return "";

@@ -36,8 +36,10 @@ mod tests {
     /// own reads one, so a setting stored elsewhere would never take effect.
     #[test]
     fn declarations_alone_are_kept_in_the_options_file_or_for_the_run() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods");
-        let alone: Vec<_> = NATIVE_MODS.iter().filter(|m| !root.join(m.name).join("Cargo.toml").is_file()).collect();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let has_crate =
+            |name: &str| mod_manifest::system_folder(&root, name).is_some_and(|d| d.join("Cargo.toml").is_file());
+        let alone: Vec<_> = NATIVE_MODS.iter().filter(|m| !has_crate(m.name)).collect();
         assert!(alone.iter().any(|m| m.name == "graphics"), "{:?}", alone.iter().map(|m| m.name).collect::<Vec<_>>());
         for m in alone {
             // (or a mod of ReShade presets alone, which the build embeds: crate::reshade_presets)

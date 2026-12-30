@@ -50,9 +50,8 @@ unsafe fn put(path: &Path, out: *mut c_char, cap: usize) -> bool {
 
 /// The host file the mods serve for the RomFS path `rel` (`"UI/x.zs"`: no mount, no leading slash; what the game
 /// opens): 1 with it in `out`, 0 the game's own. The top layer's copy, the size table with the button prompts' entries
-/// merged in, or for a path no mod has the prompts' and the PC texts' own files; while a title skip waits for it, the
-/// title graph changed (`api::title_skip`). Any thread; never blocks on a rebuild. Notes the open, for the reload of
-/// the map.
+/// merged in, or for a path no mod has the prompts' and the PC texts' own files; what the game's own code gives in
+/// their place (`game_code::romfs`). Any thread; never blocks on a rebuild. Notes the open, for the reload of the map.
 ///
 /// # Safety
 ///
@@ -61,7 +60,7 @@ unsafe fn put(path: &Path, out: *mut c_char, cap: usize) -> bool {
 pub unsafe extern "C" fn hos_mods_romfs(rel: *const c_char, out: *mut c_char, cap: usize) -> c_int {
     // SAFETY: the caller's contract.
     let Some(rel) = (unsafe { arg(rel) }) else { return 0 };
-    let served = api::title_skip::served(rel, || LAYERS.resolve(rel)).or_else(|| LAYERS.resolve(rel));
+    let served = game_code::romfs(rel, &|| LAYERS.resolve(rel)).or_else(|| LAYERS.resolve(rel));
     match served {
         // SAFETY: the caller's contract.
         Some(p) => c_int::from(unsafe { put(&p, out, cap) }),

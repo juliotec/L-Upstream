@@ -314,7 +314,7 @@ fn catalog(n: &mut Nup, cat: &[u8], dirs: &[u8], entries: &[u8], pool: u64) -> R
             continue;
         }
         let id = le64(app, 0);
-        let rank = (id == crate::title::GAME_ID, le32(s, 8));
+        let rank = (games::by_title(id).is_some(), le32(s, 8));
         if best.is_some_and(|(old, _, _)| rank <= old) {
             continue;
         }

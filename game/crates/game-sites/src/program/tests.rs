@@ -7,7 +7,7 @@ const WRAPPER: u64 = 0x9000_0100;
 
 /// The text mod's rules, its rules.toml: what these tests hold them to is what its native handler did on the same
 /// written hits (the parity test the native mod had before it was removed).
-const TEXT_RULES: &str = include_str!("../../../../mods/text/rules.toml");
+const TEXT_RULES: &str = include_str!("../../../../../games/oot/mods/text/rules.toml");
 
 fn layout() -> Layout {
     Layout::parse([("speed", "f32"), ("size", "f32")]).unwrap()

@@ -1,5 +1,5 @@
 #version 450
-// (longshot) the game's 75% spatial gameplay network (fd029a317a9a4b94, preceded by SMAA) stood in for (vk_draw.cpp
+// (longshot) the game's 75% spatial gameplay network (after SMAA) stood in for (vk_draw.cpp
 // taau_stand_in): its input, perceptually encoded scene colour (RGB9E5 or RGBA16F when scene_rgba16f() is active),
 // sampled with a linear filter and written to its output at the output's size. Originally added when translation lost
 // the blue channel (the yellow cast) and now kept as the fallback for slow software matrix multiplies or RX_VK_NO_F16,

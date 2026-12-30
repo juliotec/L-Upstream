@@ -1,0 +1,111 @@
+//! What the mod API asks of a game: a trait for each part a game may have, and the plain types it speaks in. The API's
+//! services call [`GameParts`]; a game's code implements the traits (`games/<id>`, given to `game-code`).
+
+use std::sync::Arc;
+
+pub mod actors;
+pub mod camera;
+pub mod hud;
+pub mod map;
+pub mod nav;
+pub mod rays;
+pub mod save;
+pub mod state;
+pub mod title_menu;
+
+pub use actors::ActorsGame;
+pub use camera::CameraGame;
+pub use hud::HudGame;
+pub use map::MapGame;
+pub use nav::NavGame;
+pub use rays::RaysGame;
+pub use save::SaveGame;
+pub use state::StateGame;
+pub use title_menu::TitleMenuGame;
+
+/// The parts of the running game the services reach it through.
+#[derive(Clone)]
+pub struct GameParts {
+    /// Whether this build of the game has the API feature of that name (`"nav.path"`), asked for each feature that is not
+    /// Longshot's own. The answers are kept: it is not asked at every call.
+    pub has: fn(&str) -> bool,
+    /// Its live actors.
+    pub actors: Arc<dyn ActorsGame>,
+    /// Its camera.
+    pub camera: Arc<dyn CameraGame>,
+    /// What it draws over play.
+    pub hud: Arc<dyn HudGame>,
+    /// Its map screens.
+    pub map: Arc<dyn MapGame>,
+    /// Its navmesh.
+    pub nav: Arc<dyn NavGame>,
+    /// Rays against its collision.
+    pub rays: Arc<dyn RaysGame>,
+    /// Its saves.
+    pub save: Arc<dyn SaveGame>,
+    /// What it is doing.
+    pub state: Arc<dyn StateGame>,
+    /// Its title menu.
+    pub title_menu: Arc<dyn TitleMenuGame>,
+}
+
+/// A game with none of the parts.
+impl Default for GameParts {
+    fn default() -> Self {
+        Self {
+            has: |_| false,
+            actors: Arc::new(NoGame),
+            camera: Arc::new(NoGame),
+            hud: Arc::new(NoGame),
+            map: Arc::new(NoGame),
+            nav: Arc::new(NoGame),
+            rays: Arc::new(NoGame),
+            save: Arc::new(NoGame),
+            state: Arc::new(NoGame),
+            title_menu: Arc::new(NoGame),
+        }
+    }
+}
+
+struct NoGame;
+
+impl ActorsGame for NoGame {}
+impl CameraGame for NoGame {}
+impl HudGame for NoGame {}
+impl MapGame for NoGame {}
+impl NavGame for NoGame {}
+impl RaysGame for NoGame {}
+impl SaveGame for NoGame {}
+impl StateGame for NoGame {}
+impl TitleMenuGame for NoGame {}
+
+/// Why a game refused a call: the mod API's error of the same name, with what it says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// The game, or this build of it, has it not.
+    NotAvailable,
+    /// What was given is not what the game takes.
+    Argument(String),
+    /// As many as there may be are there already.
+    Limit(String),
+    /// Not now.
+    Context(String),
+}
+
+/// Whether `name` is `prefix` or one of its members (`prefix.*`).
+#[must_use]
+pub fn is_member(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_member_is_named_after_its_prefix() {
+        assert!(is_member("map", "map") && is_member("map.layer", "map") && is_member("map.layer.file", "map.layer"));
+        assert!(!is_member("mapper", "map") && !is_member("map", "map.layer"));
+        assert!(map::is_feature("map.layer") && map::is_feature("ui.surface.map") && !map::is_feature("ui.surface"));
+    }
+}

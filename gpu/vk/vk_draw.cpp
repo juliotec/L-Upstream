@@ -551,8 +551,7 @@ struct SimTurfPrivate {
     sim_turf_capacity::Policy policy;
     // Keep at least the game's capacity ready for the first frame in an area with turf.
     SimTurfPrivate(bool pool, uint32_t maximum)
-        : policy(pool ? Shader::Optimization::kSimTurfPoolCap : Shader::Optimization::kSimTurfBladeCap,
-                 maximum) {}
+        : policy(Shader::Optimization::SimTurfCap(pool), maximum) {}
 };
 struct SimTurfRetired { VkBuffer buf; VmaAllocation mem; uint64_t after; };
 struct SimTurfSample {
@@ -4039,7 +4038,7 @@ void compute_variant_note(uint64_t key, uint64_t variant) {
 // longshot_pipeline_states.bin beside the executable. Unlike longshot_pipelines.bin it is good for any build of the back end: when
 // the shaders are prepared for a new one (prepare_run), every pipeline in it is noted for the precompile, its program translated
 // first when the seed's are not that one, so that a new release, or a new install with a list from someone else's play
-// (longshot_pipeline_states_shipped.bin, longshot-builder: merged from assets/pipeline_states/), builds them before the game and not in
+// (longshot_pipeline_states_shipped.bin, longshot-builder: merged from games/oot/pipeline_states/), builds them before the game and not in
 // play. Only hashes, formats and state: the stages themselves come from the player's own game (longshot_shaders.bin).
 // Version 2 (HKSTATE2) holds what the game asked for, not what this GPU made of it: the targets' NVN formats (version 1 had the
 // Vulkan formats this device chose: decoded ASTC, widened formats), the draw's own topology and whether it was a mesh draw (not the
@@ -4159,7 +4158,7 @@ bool state_v2_resolve(const StateRec2& v, StateRec& r) {
     return formats_ok(r.n, r.color_format, r.has_depth, r.depth_format);
 }
 /// Whether play makes the game's R11G11B10F render targets RGBX16F (host/scene_format.h, nvn_native.c made_desc): HDR Native with
-/// the hdr system mod's tone mapper that asks for the RGBA16F scene in play (game/mods/hdr: hdr 2, hdr_tone_mapper 1),
+/// the hdr system mod's tone mapper that asks for the RGBA16F scene in play (games/oot/mods/hdr: hdr 2, hdr_tone_mapper 1),
 /// unless HOS_SCENE_RGBA16F=0. The shader preparation then builds a list's pipelines for both formats
 bool scene_targets_rgba16f() {
     // (the settings as the run started, not the mod's ask in play: the Builder's preparation has no swapchain to say the
@@ -5473,8 +5472,8 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
         }
     }
 #ifdef _WIN32
-    // AMD's optimizer can leave this cloth color pipeline pending after its depth pass has drawn.
-    if (p.key == 0x5fa56485a6b07619ull) {
+    // AMD's optimizer can leave such a program's pipeline pending for good (a cloth's colour pass, its depth pass drawn before)
+    if (program_roles(p) & game_shaders::bit(game_shaders::Role::Unoptimized)) {
         VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
         VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
         props.pNext = &driver;
@@ -10249,7 +10248,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     d.bias[0] = s.poly_offset[1], d.bias[1] = s.poly_offset[2], d.bias[2] = s.poly_offset[0];
     d.bias_en = s.poly.offset_en != 0;
     // (longshot) the mods' depth bias, by program or by the targets' shape (program_hooks.h): the Shadows system mod's on
-    // the characters' and the sun's shadow maps (game/mods/shadows, gfx.programs.overridePipeline)
+    // the characters' and the sun's shadow maps (games/oot/mods/shadows, gfx.programs.overridePipeline)
     if (pipeline_hooks) {
         program_hooks::Bias b{d.bias[0], d.bias[1], d.bias[2], d.bias_en};
         if (hooks->bias(p.key, {(uint32_t)at.n, at.depth != nullptr, at.width, at.height}, b))
@@ -13199,7 +13198,7 @@ void sim_turf_sample_demand(VkCommandBuffer cmd, const NvnState& s, const Progra
                 return b.addr == addr && b.orig == off && b.pool == pool;
             });
             if (bound == bound_now.end()) continue;
-            const uint32_t stock = pool ? Shader::Optimization::kSimTurfPoolCap : Shader::Optimization::kSimTurfBladeCap;
+            const uint32_t stock = Shader::Optimization::SimTurfCap(pool);
             const uint32_t stride = pool ? 48u : 8u;
             const bool reverse = !pool || off == 0x70;
             const sim_turf_capacity::MirrorSpan span = sim_turf_capacity::mirror_span(bound->capacity, stock, stride, reverse);
@@ -13506,7 +13505,7 @@ bool turf_populate(VkCommandBuffer cmd, const NvnState& s, const Stage& stage, u
     // (a circle with no share is put on the other one, so it adds no ring and no tile)
     const auto& link_circle = link_weight > 0.0f ? link : camera;
     const auto& camera_circle = link_weight < 1.0f ? camera : link;
-    SimTurfPrivate list{false, Shader::Optimization::kSimTurfBladeCap};
+    SimTurfPrivate list{false, Shader::Optimization::SimTurfCap(false)};
     {
         std::lock_guard lock(sim_turf_mu);
         const auto found = std::find_if(sim_turf_private[0].begin(), sim_turf_private[0].end(), [indirect](const auto& g) {
@@ -13687,7 +13686,7 @@ void log_dump_draw(const NvnState& s, const Program& p, const DrawArgs& d) {
 }
 extern int64_t presents_now;   // (vk_replay.cpp)
 uint32_t stage_cbuf_word(const NvnState& s, const Stage& st, uint32_t index, uint32_t offset);   // (vk_shader.cpp)
-// (longshot) RX_VK_EXPOSURE_LOG=1: the final pass's exposure (c3+0x38 of its fragment stage, the game's 73320e720a317817) at each
+// (longshot) RX_VK_EXPOSURE_LOG=1: the final pass's exposure (c3+0x38 of its fragment stage, game_shaders::Role::FinalPass) at each
 // frame, kept for exposure_log_dump when the frame log sees a white picture. And the one the scene is lit with, the first lit draw's
 // (the float at 0x380 of the light block, vk_rt_lamps.cpp): the final pass's read 1 through a picture gone white (issues 2761 and
 // 4081), and alone cannot tell a wrong exposure from light drawn over a scene exposed right
@@ -13701,18 +13700,13 @@ bool exposure_log_on() {
     return on;
 }
 void exposure_note(const NvnState& s, const Program& p) {
-    static std::unordered_map<uint64_t, bool> known;
-    bool hit = false;
     {
         std::lock_guard lk(exposure_mu);
         if (std::isnan(exposure_scene))
             for (const nvn_p_bind_buf& b : s.ubo[1])
                 if (b.addr && b.size == 0x4240 && ub_read(b.addr + 0x380, &exposure_scene, 4)) break;
-        auto it = known.find(s.prog.serial);
-        if (it != known.end()) hit = it->second;
-        else hit = known[s.prog.serial] = program_code_keys(s).find("73320e720a317817") != std::string::npos;
     }
-    if (!hit) return;
+    if (!(program_roles(p) & game_shaders::bit(game_shaders::Role::FinalPass))) return;
     for (const Stage& st : p.stages)
         if (st.nvn_stage == 1) {
             const uint32_t w = stage_cbuf_word(s, st, 3, 0x38);
@@ -16867,7 +16861,7 @@ struct HistoryImages {
 /// (longshot) A mod's history blend (gfx.programs.blendHistory, program_hooks.h's HISTORY hook): after each of a program's
 /// draws, its first colour target (RGBA8, storable) evened out over frames with its own last result, in the hook's
 /// channels (shaders/history_blend.comp). Which program and why are the mod's: the Shadows system mod's tree-shadow mask
-/// (game/mods/shadows), whose streaks over sunlit grass the console's TAAU averaged away. Its history images are the
+/// (games/oot/mods/shadows), whose streaks over sunlit grass the console's TAAU averaged away. Its history images are the
 /// program's own, kept while its hook is
 void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, const program_hooks::History& hk) {
     if (!tex || !tex->image || tex->format != VK_FORMAT_R8G8B8A8_UNORM || !(tex->usage & VK_IMAGE_USAGE_STORAGE_BIT)) return;
@@ -17103,30 +17097,16 @@ static void rt_xfb_capture(VkCommandBuffer cmd, const Program& p, const NvnState
     rt::scene_xfb_end(cmd);
 }
 
-/// (longshot, #1449) The flow-map waters the motion capture knows (vk_temporal.h CaptureFlow): the program, and
-/// as its SPIR-V numbers its bindings, the flow map's, and the constant-buffer binding and word of the game's time (T), the
-/// flow's strength (A) and the value its rate is made of (B: the rate is roundEven(B / A x 0.3)). Read from the program's
-/// fragment stage (2026-12-08, Zora's River, child): ripple UV = UV6 x b11[56] + (flow map(UV8) x 2 - 1) x A x b11[56] x
-/// fract(rate x T), and the same with fract(rate x T + 0.5), the two cross-faded.
-/// Its second layer, a foam mask (the pale streaks on the river; its red channel blends the water toward foam): the mask's
+/// (longshot, #1449) A flow-map water the motion capture knows (vk_temporal.h CaptureFlow; game_shaders::Role::FlowWater), as
+/// the program's SPIR-V numbers its bindings: the flow map's, and the constant-buffer binding and word of the game's time (T), of
+/// the flow's strength (A) and of the value its rate is made of (B: the rate is roundEven(B / A x 0.3)). Ripple UV = UV6 x S +
+/// (flow map(UV8) x 2 - 1) x A x S x fract(rate x T), and the same with fract(rate x T + 0.5), the two cross-faded.
+/// Its second layer, a foam mask (the pale streaks on the water; its red channel blends the water toward foam): the mask's
 /// binding, and the words of its strength (A2), of the value its rate is made of (B2: the rate is roundEven(B2 / A2 x
 /// 0.4)) and of its scale (S2): mask UV = UV10 x S2 + (flow map(UV8) x 2 - 1) x A2 x S2 x fract(rate2 x T), and the same
-/// half a cycle on, the two cross-faded by |fract(rate2 x T) - 0.5| x 2 (plus the ripples' normal x 0.01, left out here)
-struct FlowWater {
-    uint64_t key;
-    uint32_t map, time_b, time_w, a_b, a_w, b_b, b_w;
-    uint32_t foam, fa_b, fa_w, fb_b, fb_w, fs_b, fs_w;
-};
-constexpr FlowWater kFlowWaters[] = {
-    {0xffbbbce750243eb1ull, 19, 9, 81, 11, 76, 11, 78, 20, 11, 77, 11, 79, 11, 57},
-    {0xf308ffc6713fa5eaull, 19, 9, 81, 11, 76, 11, 78, 20, 11, 77, 11, 79, 11, 57},   // (its sibling: the other side)
-};
-/// Whether a program is one of them (asked at every draw: a compare each)
-static inline bool flow_water_key(uint64_t key) {
-    for (const auto& x : kFlowWaters)
-        if (x.key == key) return true;
-    return false;
-}
+/// half a cycle on, the two cross-faded by |fract(rate2 x T) - 0.5| x 2 (plus the ripples' normal x 0.01, left out here).
+/// Where each is in the role's values:
+enum FlowWaterValue { kFlowMap, kFlowTime, kFlowStrength = 3, kFlowRate = 5, kFlowFoam = 7, kFoamStrength = 8, kFoamRate = 10, kFoamScale = 12 };
 /// The NVN stage and constant buffer of a program's SPIR-V binding (bindings are numbered in make_layout's order: each
 /// stage's uniform buffers, storage buffers, texel buffers, textures, images). False: another kind of descriptor
 static bool cbuf_of_binding(const Program& p, uint32_t binding, int* ns, uint32_t* cbuf) {
@@ -17150,6 +17130,10 @@ static bool cbuf_word(const NvnState& s, const Program& p, uint32_t binding, uin
     if (!u.addr || (uint64_t)(word + 1) * 4 > u.size) return false;
     return ub_read(u.addr + (uint64_t)word * 4, v, 4);
 }
+/// The same, the binding and the word a role's two values
+static bool cbuf_word(const NvnState& s, const Program& p, const float* at, float* v) {
+    return cbuf_word(s, p, (uint32_t)at[0], (uint32_t)at[1], v);
+}
 /// Whether a known water's values are said now: the first time for its program (one line a program, 16 at most)
 static bool capture_values_first(uint64_t key) {
     static std::mutex mu;
@@ -17160,19 +17144,18 @@ static bool capture_values_first(uint64_t key) {
 /// A known flow-map water's values at its draw: the flow map from the descriptors just built for it, the constants as it
 /// reads them. False: not one, or a value not to be had (said once a program)
 static bool flow_water(const Program& p, const NvnState& s, CaptureFlow& f) {
-    const FlowWater* w = nullptr;
-    for (const auto& x : kFlowWaters)
-        if (x.key == p.key) w = &x;
-    if (!w) return false;
+    const game_shaders::Entry* known = game_shaders::table().find(game_shaders::Role::FlowWater, p.key);
+    if (!known) return false;
+    const float* const w = known->values.data();
     const DescWriter& wr = dw();
     const VkDescriptorImageInfo* map = nullptr;
     if (wr.prog == &p)
         for (const auto& x : wr.writes)
-            if (x.dstBinding == w->map && x.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && x.pImageInfo) map = x.pImageInfo;
+            if (x.dstBinding == (uint32_t)w[kFlowMap] && x.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && x.pImageInfo) map = x.pImageInfo;
     float a = 0, b = 0;
     const char* why = wr.prog != &p ? "the descriptors are not this draw's" : !map || !map->imageView ? "no flow map at its binding"
-                    : !cbuf_word(s, p, w->time_b, w->time_w, &f.time) ? "its time not read"
-                    : !cbuf_word(s, p, w->a_b, w->a_w, &a) || !cbuf_word(s, p, w->b_b, w->b_w, &b) ? "its strength or rate not read"
+                    : !cbuf_word(s, p, w + kFlowTime, &f.time) ? "its time not read"
+                    : !cbuf_word(s, p, w + kFlowStrength, &a) || !cbuf_word(s, p, w + kFlowRate, &b) ? "its strength or rate not read"
                     : !std::isfinite(a) || !std::isfinite(b) || !std::isfinite(f.time) ? "a value of it is not a number"
                     : a == 0.0f ? "its strength is 0" : nullptr;
     if (why) {
@@ -17190,10 +17173,10 @@ static bool flow_water(const Program& p, const NvnState& s, CaptureFlow& f) {
     // (the foam layer: its mask and its values. One that cannot be had leaves every pixel the ripples' motion)
     const VkDescriptorImageInfo* foam = nullptr;
     for (const auto& x : wr.writes)
-        if (x.dstBinding == w->foam && x.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && x.pImageInfo) foam = x.pImageInfo;
+        if (x.dstBinding == (uint32_t)w[kFlowFoam] && x.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && x.pImageInfo) foam = x.pImageInfo;
     float fa = 0, fb = 0, fs = 0;
-    if (foam && foam->imageView && cbuf_word(s, p, w->fa_b, w->fa_w, &fa) && cbuf_word(s, p, w->fb_b, w->fb_w, &fb) &&
-        cbuf_word(s, p, w->fs_b, w->fs_w, &fs) && std::isfinite(fa) && std::isfinite(fb) && std::isfinite(fs) && fa != 0.0f &&
+    if (foam && foam->imageView && cbuf_word(s, p, w + kFoamStrength, &fa) && cbuf_word(s, p, w + kFoamRate, &fb) &&
+        cbuf_word(s, p, w + kFoamScale, &fs) && std::isfinite(fa) && std::isfinite(fb) && std::isfinite(fs) && fa != 0.0f &&
         std::isfinite(fb / fa))
         f.foam = *foam, f.foam_strength = fa, f.foam_rate = std::nearbyint(fb / fa * 0.4f), f.foam_scale = fs;
     if (capture_values_first(p.key))
@@ -17204,33 +17187,17 @@ static bool flow_water(const Program& p, const NvnState& s, CaptureFlow& f) {
     return true;
 }
 
-/// (longshot, #1449) The fragment-stage texture scrolls the motion capture knows (vk_temporal.h CaptureScroll): the program,
-/// and as its SPIR-V numbers its bindings, the constant-buffer binding and word of the game's clock (T) and of its two
-/// layers' speeds. Read from the programs' fragment stages (Zora's River, child; every variant in the program cache the
-/// same): their first two lookups are at (UV6.x, UV6.y + T x speed), one layer each, UV6 the vertex stage's output at
-/// Location 6. Their vertices wave too (a lookup in the vertex stage): the capture has that.
-/// 6826f8fcd217aed9: the falls' sheet, three meshes of the lit pass (their depth drawn before by a pre-pass program).
-/// 5bad2b2d41c3107b: the foam on the pool at the falls' base and on the rapids, drawn after the fog. One model
-struct UvScroll {
-    uint64_t key;
-    uint32_t time_b, time_w, a_b, a_w, b_b, b_w;
-};
-constexpr UvScroll kUvScrolls[] = {
-    {0x5bad2b2d41c3107bull, 10, 80, 12, 74, 12, 75},
-    {0x6826f8fcd217aed9ull, 10, 80, 12, 74, 12, 75},
-};
-static const UvScroll* uv_scroll_of(uint64_t key) {
-    for (const auto& k : kUvScrolls)
-        if (k.key == key) return &k;
-    return nullptr;
-}
-/// A known fragment-stage scroll's values at its draw: the clock, and the two layers' mean speed along V (one vector
+/// (longshot, #1449) A fragment-stage texture scroll the motion capture knows (vk_temporal.h CaptureScroll;
+/// game_shaders::Role::UvScroll), its values `x` the constant-buffer binding and word (as its SPIR-V numbers its bindings) of the
+/// game's clock (T) and of its two layers' speeds: its first two lookups are at (UV6.x, UV6.y + T x speed), one layer each, UV6 the
+/// vertex stage's output at Location 6. Its vertices may wave too (a lookup in the vertex stage): the capture has that.
+/// Its values at its draw: the clock, and the two layers' mean speed along V (one vector
 /// cannot follow two layers of different speeds: the mean is between them). False: a value not to be had (said once a
 /// program); its draw is then not captured: without its slide and its own gate it has no motion to give
-static bool uv_scroll(const UvScroll& x, const Program& p, const NvnState& s, CaptureScroll& m) {
+static bool uv_scroll(const float* x, const Program& p, const NvnState& s, CaptureScroll& m) {
     float t = 0, a = 0, b = 0;
-    const char* why = !cbuf_word(s, p, x.time_b, x.time_w, &t) || !std::isfinite(t) ? "its clock not read"
-                    : !cbuf_word(s, p, x.a_b, x.a_w, &a) || !cbuf_word(s, p, x.b_b, x.b_w, &b) || !std::isfinite(a) ||
+    const char* why = !cbuf_word(s, p, x, &t) || !std::isfinite(t) ? "its clock not read"
+                    : !cbuf_word(s, p, x + 2, &a) || !cbuf_word(s, p, x + 4, &b) || !std::isfinite(a) ||
                               !std::isfinite(b) ? "its speeds not read"
                     : std::fabs(a) > 64.0f || std::fabs(b) > 64.0f ? "its speeds are not speeds" : nullptr;
     if (why) {
@@ -17325,7 +17292,7 @@ static const char* capture_stages_unfit(const Program& p) {
 /// it; else the game's: a switch to Original leaves the renderer's pool in place, with its last records), the header in
 /// the game's buffer, and the words the blades' corners go by (the camera's place in c3, the turf block in c4, the
 /// pre-pass's cut in the fragment stage's c5)
-static void turf_motion_note(const dlss_turf::Known& known, const Program& p, const NvnState& s, const Targets& at) {
+static void turf_motion_note(dlss_turf::Type type, const Program& p, const NvnState& s, const Targets& at) {
     if (!at.depth || !temporal_scene_size(at.width, at.height) || !temporal_turf_on()) return;
     const Stage* reader = nullptr;
     const Stage* fragment = nullptr;
@@ -17343,7 +17310,7 @@ static void turf_motion_note(const dlss_turf::Known& known, const Program& p, co
     TurfDraw t;
     t.pool = turf_list_address(s, *reader, dlss_turf::kPoolAt);
     if (!t.pool) return;
-    t.type = known.type, t.depth = at.depth;
+    t.type = type, t.depth = at.depth;
     const uint64_t salign = storage_binding_align();
     const uint64_t base = t.pool & ~(salign - 1), prefix = t.pool - base;
     if (prefix & 3) return;   // (the stages read whole words)
@@ -17360,10 +17327,10 @@ static void turf_motion_note(const dlss_turf::Known& known, const Program& p, co
     }
     if (!t.records) {   // (the game's pool, at its cap)
         const uint64_t bytes = prefix + Shader::Optimization::kSimTurfListHeader +
-                               (uint64_t)Shader::Optimization::kSimTurfPoolCap * dlss_turf::kRecordBytes;
+                               (uint64_t)Shader::Optimization::SimTurfCap(true) * dlss_turf::kRecordBytes;
         const BufferRef own = gpu_buffer_bind(base, bytes, false);
         if (!own) return;
-        t.records = own.buffer, t.records_offset = own.offset, t.records_range = bytes, t.capacity = Shader::Optimization::kSimTurfPoolCap;
+        t.records = own.buffer, t.records_offset = own.offset, t.records_range = bytes, t.capacity = Shader::Optimization::SimTurfCap(true);
     }
     t.records_at = (uint32_t)prefix + dlss_turf::kRecordsAt;
     const BufferRef header = gpu_buffer_bind(base, prefix + 16, false);
@@ -17380,7 +17347,7 @@ static void turf_motion_note(const dlss_turf::Known& known, const Program& p, co
     t.shape[1] = word(*reader, 4, dlss_turf::kFadeWord), t.shape[2] = word(*reader, 4, dlss_turf::kFadeWord + 1);
     if (!std::isfinite(t.shape[0]) || !std::isfinite(t.shape[1]) || !std::isfinite(t.shape[2])) return;
     t.unfaded = (stage_cbuf_word(s, *reader, 4, dlss_turf::kFlagWord * 4) & dlss_turf::kUnfadedBit) != 0;
-    if (known.cut && fragment) {
+    if (fragment) {
         const float cut = word(*fragment, 5, dlss_turf::kCutWord);
         if (std::isfinite(cut) && cut > 0.0f && cut <= 1.0f) t.cut = cut;
     }
@@ -17581,8 +17548,8 @@ static void motion_capture_after(VkCommandBuffer cmd, const Program& p, uint64_t
         // (a fragment-stage scroll: its UV at Location 6 captured too, its clock and speeds read here, as the draw had them.
         // One that cannot be read is not captured)
         CaptureScroll scroll{};
-        const UvScroll* known = is_flow ? nullptr : uv_scroll_of(p.key);
-        const bool is_scroll = known && uv_scroll(*known, p, s, scroll);
+        const game_shaders::Entry* known = is_flow ? nullptr : game_shaders::table().find(game_shaders::Role::UvScroll, p.key);
+        const bool is_scroll = known && uv_scroll(known->values.data(), p, s, scroll);
         VkBuffer buf = VK_NULL_HANDLE;
         VkDeviceSize off = 0;
         if ((!known || is_scroll) &&
@@ -19406,10 +19373,10 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     // (longshot: a watched program's last draw, gfx.programs.seen, even if a skip or a pipeline not yet made leaves this draw
     // out below; nothing with none watched)
     program_hooks_drawn(cp->key);
-    if (dev.policy.maxwell_bc4_pass_split && cp->key == 0xdc5db6b9f2ab0da3ull) {
+    if (dev.policy.maxwell_bc4_pass_split && (program_roles(*cp) & game_shaders::bit(game_shaders::Role::NewPass))) {
         static std::atomic<bool> told{false};
         if (!told.exchange(true, std::memory_order_relaxed))
-            logf("vk: Quadro M2000M: ending the pass before Deku Tree BC4 web draw %016llx",
+            logf("vk: Quadro M2000M: ending the pass before the draws of program %016llx",
                  (unsigned long long)cp->key);
         end_pass(cmd);
     }
@@ -19426,13 +19393,13 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (skip) return;
     }
     {   // (longshot, RX_VK_SKIP_PROG=<key prefix,...>: draws too, their native code keys logged once; =-: none)
-        // (the game's 53509044401d78d2, by default only while its targets have no view: 128 draws, once while an area loads, that render
-        // the slices of two 64^3 BC4 noise volumes through raw RGBA16UI views. Those views were not made (no attachment usage) and
+        // (the programs of the role skip-without-view, by default only while their targets have no view: draws, once while an area
+        // loads, that render the slices of two 64^3 BC4 noise volumes through raw RGBA16UI views. Those views were not made (no attachment usage) and
         // the pass would run over no target at the texels' 64 x 64 and can lose the device. Left out, the volumes stay zero and
         // the foliage's LOD crossfade leaves trees bare at mid distance. Where the driver takes the usage (vk_texture.cpp) the views are made and the pass is sized in blocks
         // (targets()); it runs there, and is still left out where they are not)
         static const bool default_list = !getenv("RX_VK_SKIP_PROG");
-        if (default_list && cp->key == 0x53509044401d78d2ull && !at.n) {
+        if (default_list && !at.n && (program_roles(*cp) & game_shaders::bit(game_shaders::Role::SkipWithoutView))) {
             static std::atomic<int> told{0};
             if (told++ < 2)
                 logf("vk: draws of program %016llx left out: its targets have no view (RX_VK_SKIP_PROG=- runs them anyway)",
@@ -19466,9 +19433,9 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     {   // (longshot, RX_VK_SKIP_CODE=<code key prefix,...>: the draws of every program with a stage of that native code left out,
         // decided once a program. RX_VK_SKIP_PROG names whole programs; a shared stage is in many. On the Steam Deck (RADV VANGOGH)
-        // the GPU runs for seconds in the task/mesh programs that share the task shader 2c56dc1006942f74, a nested loop over a 2D
+        // the GPU runs for seconds in the task/mesh programs that share one task shader, a nested loop over a 2D
         // grid (a culling pass), until the kernel resets it at 10 s, in the Great Deku Tree and Kokiri Forest. About
-        // 30 programs use it; RX_VK_SKIP_CODE=2c56dc1006942f74 leaves them out and the Deck plays without the hang, but without
+        // 30 programs use it; its key here leaves them out and the Deck plays without the hang, but without
         // the models they draw too: a workaround, opt-in)
         static const char* skip_code_list = getenv("RX_VK_SKIP_CODE");
         if (skip_code_list && *skip_code_list) {
@@ -20127,7 +20094,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     // that is open (twice a frame at most). Before DLAA at the bloom's first draw below: when the water's draws are the
     // scene's last, that draw is the first other one, and the upscale it starts reads both pictures
     static std::atomic<bool> flow_over_due{false};
-    if (flow_water_key(p.key)) [[unlikely]] {
+    if (program_roles(p) & game_shaders::bit(game_shaders::Role::FlowWater)) [[unlikely]] {
         if (at.n && at.color[0] && at.depth && at.samples == VK_SAMPLE_COUNT_1_BIT && temporal_scene_size(at.width, at.height) &&
             temporal_scene_format(at.color_format[0]) && temporal_capture_program(p.key) && temporal_capture_on() &&
             temporal_flow_under(cmd, at.color[0], at.color_level[0], at.color_layer[0]))
@@ -20595,7 +20562,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     if (d.mesh) {
         // (longshot, #1449) a turf program's draw: noted for the simulated turf's motion
-        if (const dlss_turf::Known* turf = dlss_turf::program(p.key)) [[unlikely]] turf_motion_note(*turf, p, s, at);
+        if (const dlss_turf::Known* turf = dlss_turf::program(p.key)) [[unlikely]] turf_motion_note(turf->type, p, s, at);
         if (p.fallback) {   // (longshot: the generated vertex stage reads the records; one vertex a corner)
             occ.issue();
             // (each command's count: the records taken. A single draw's is the header's; a count draw's (MeshCountDraws) are the
@@ -21074,14 +21041,13 @@ bool movie_upscale(VkCommandBuffer cmd, uint32_t in_handle, uint32_t out_handle,
 // of GPU time (vk_replay.cpp), they are left out from then on, as on AMD: the linear upscale below, the same picture a little
 // softer. The gameplay networks are never left out. RX_VK_NETWORK_KEEP=all: never
 std::atomic<bool> movie_networks_slow{false};
-bool gameplay_network(uint64_t key) { return key == 0xfd029a317a9a4b94ull || key == 0x9dc98871eb7fc101ull; }
+bool gameplay_network(uint64_t key) { return game_shaders::table().roles({key}) & game_shaders::kGameplayUpscale; }
+bool gameplay_network(const Program& p) { return program_roles(p) & game_shaders::kGameplayUpscale; }
 /// (longshot) The Render resolution row's fixed shares' upscale networks, 67%, 58%, 50%, 42% and 33% (the last at 2048x1152). Where
 /// vk_shader.cpp leaves the cooperative-matrix networks out, upscale_stub
 /// draws their output: fixed_share_upscale
-static bool fixed_share_network(uint64_t key) {
-    return key == 0x6676619641320ba7ull || key == 0xf10782f9e58b6a7cull || key == 0x72ba090c70fe2614ull ||
-           key == 0x19346f9c9299279eull || key == 0x0775215f8da720e6ull;
-}
+static bool fixed_share_network(uint64_t key) { return game_shaders::table().find(game_shaders::Role::UpscalerShare, key); }
+static bool fixed_share_network(const Program& p) { return program_roles(p) & game_shaders::bit(game_shaders::Role::UpscalerShare); }
 
 static movie_upscale_policy::Mode movie_upscale_mode() {
     // Read on first dispatch, after host/hos_main.c has loaded longshot_env.txt.
@@ -21185,7 +21151,7 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
         if (a > in_area) in = t, in_area = a, in_h = tex_slot(i);
     }
     // (an output no larger than the input is no upscale, except for the gameplay networks: at 100% Render resolution the
-    // full-size pass, 9dc98871eb7fc101, reads the 3D at the output's own size and writes the picture. Left out on a GPU
+    // full-size pass (game_shaders::Role::UpscalerFull) reads the 3D at the output's own size and writes the picture. Left out on a GPU
     // without f16 shaders (vk_shader.cpp: GTX 10, Polaris on RADV) and turned away here, it wrote nothing: the 3D was black
     // under the HUD at 100%, and only there)
     if (!in_area || out_area < in_area || (out_area == in_area && !gameplay_network(key))) return false;
@@ -21254,8 +21220,9 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
     // Failed upscales can receive RGB9E5 bits in a shared R11 image, including the gameplay networks (the 75% spatial
     // network preceded by SMAA, and the full-size pass). Match the observed base-level 2D case only; other fallbacks keep
     // their existing blit.
-    const bool gameplay_taau = key == 0xfd029a317a9a4b94ull;
-    const bool gameplay_full = key == 0x9dc98871eb7fc101ull;
+    const uint32_t roles = game_shaders::table().roles({key});
+    const bool gameplay_taau = roles & game_shaders::bit(game_shaders::Role::Upscaler);
+    const bool gameplay_full = roles & game_shaders::bit(game_shaders::Role::UpscalerFull);
     if (gameplay_taau && scene_rgba16f() &&
         (src->format == VK_FORMAT_R16G16B16A16_SFLOAT || dst->format == VK_FORMAT_R16G16B16A16_SFLOAT)) {
         if (src->format != VK_FORMAT_R16G16B16A16_SFLOAT || dst->format != VK_FORMAT_R16G16B16A16_SFLOAT ||
@@ -21328,7 +21295,7 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
                 if (gameplay_full) {
                     static std::atomic<bool> logged_full{false};
                     if (!logged_full.exchange(true, std::memory_order_relaxed))
-                        logf("vk: the full-size network 9dc98871eb7fc101 is drawn by the typed fallback (%ux%u -> %ux%u)",
+                        logf("vk: the full-size network %016llx is drawn by the typed fallback (%ux%u -> %ux%u)", (unsigned long long)key,
                              in.d.width, in.d.height, out.d.width, out.d.height);
                 }
                 note_upscale();
@@ -21367,18 +21334,14 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
     return true;
 }
 
-/// (longshot) the game's 75% spatial gameplay network (fd029a317a9a4b94, preceded by SMAA) stood in for: its input
-/// upscaled into its output (shaders/taau_upscale.comp). Originally added when translation lost the blue channel (the
-/// yellow cast) and now kept as the fallback for slow software matrix multiplies or RX_VK_NO_F16, trading the
-/// network's neural spatial upscaling for a fast stand-in.
-/// RX_VK_TAAU_KEYS=<program key prefixes,...> (default "-": none, the network runs; defaults to "fd029a317a9a4b94"
-/// when software matrix multiplies or RX_VK_NO_F16 are active)
+/// (longshot) The game's spatial gameplay network (game_shaders::Role::Upscaler) stood in for: its input upscaled into its output
+/// (shaders/taau_upscale.comp), a fast stand-in for its neural upscaling where the matrix multiplies run in software (they cost
+/// most of a frame on AMD's cards: Longshot issue 52) or RX_VK_NO_F16 leaves the network out. RX_VK_TAAU_KEYS=<program key
+/// prefixes,...>: those networks instead ("-": none)
 bool taau_key(uint64_t key) {
-    // (the real network where the card runs it as the console does; on the software multiplies it cost most of a frame on AMD's cards, and a
-    // locked 60 with this in its place: Longshot issue 52)
-    static const char* keys = game_upscale_policy::taau_keys_effective(
-        getenv("RX_VK_TAAU_KEYS"), Shader::Backend::SPIRV::mma_software, env_on("RX_VK_NO_F16"));   // (RX_VK_NO_F16: vk_shader.cpp leaves the network out)
-    return game_upscale_policy::key_matches_uint64(keys, key);
+    static const char* const keys = getenv("RX_VK_TAAU_KEYS");
+    static const bool no_f16 = env_on("RX_VK_NO_F16");
+    return game_upscale_policy::taau_takes(key, keys, Shader::Backend::SPIRV::mma_software, no_f16);
 }
 /// (longshot) A fixed share's network left out (fixed_share_network), upscale_stub's RGB9E5 input stretched into its packed
 /// output by AMD FSR 1 EASU (shaders/fixed_share_upscale.comp): the plain linear stretch left every edge of a 640x360 picture
@@ -21622,13 +21585,13 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
 static bool upscale_program(const Program& p) {
     if (p.stages.empty()) return false;
     const Stage& st = p.stages[0];
-    return gameplay_network(p.key) || (st.info.uses_cooperative_matrix && st.info.texture_descriptors.size() == 1 &&
+    return gameplay_network(p) || (st.info.uses_cooperative_matrix && st.info.texture_descriptors.size() == 1 &&
                                        st.info.image_descriptors.size() == 1);
 }
 bool fsr3_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
     if (p.stages.empty() || !fsr3_inputs::wanted()) return false;
     const Stage& st = p.stages[0];
-    if (!gameplay_network(p.key) && !(st.info.uses_cooperative_matrix && st.info.texture_descriptors.size() == 1 &&
+    if (!gameplay_network(p) && !(st.info.uses_cooperative_matrix && st.info.texture_descriptors.size() == 1 &&
                                       st.info.image_descriptors.size() == 1))
         return false;
     if (st.info.texture_descriptors.empty() || st.info.image_descriptors.empty()) return false;
@@ -21648,7 +21611,7 @@ bool fsr3_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
         input_view = texture_view_of(in_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, VK_FORMAT_R16G16B16A16_SFLOAT);
         output_view = texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, VK_FORMAT_R16G16B16A16_SFLOAT);
     }
-    return fsr3_upscale(cmd, p.key, gameplay_network(p.key), in, input_view, out, output_view, level);
+    return fsr3_upscale(cmd, p.key, gameplay_network(p), in, input_view, out, output_view, level);
 }
 /// (longshot) The mods' World roots tested against the scene's depth (vk_world_depth.h): at a gameplay upscale's dispatch, found
 /// as temporal_stand_in finds it and before any upscaler takes it, the frame's scene depth is whole. Nothing is drawn in its
@@ -21656,7 +21619,7 @@ bool fsr3_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
 static void world_depth_at(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
     if (!world_depth_wanted() || p.stages.empty()) return;
     const Stage& st = p.stages[0];
-    const bool known = gameplay_network(p.key);
+    const bool known = gameplay_network(p);
     if (!known && !(st.info.uses_cooperative_matrix && st.info.texture_descriptors.size() == 1 &&
                     st.info.image_descriptors.size() == 1))
         return;
@@ -21685,7 +21648,7 @@ static void scene_upscale_at(const NvnState& s, const Program& p) {
     uint32_t level = 0;
     if (const uint32_t h = handle_of(s, st, od, 0))
         texture_view_of(h, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
-    temporal_note_scene_upscale(gameplay_network(p.key), in, out, level);
+    temporal_note_scene_upscale(gameplay_network(p), in, out, level);
 }
 static void vrs_note_upscale_pair(bool known, const Texture* in, const Texture* out, uint32_t level, bool* stamped = nullptr) {
     if (stamped) *stamped = false;
@@ -21724,7 +21687,7 @@ static void vrs_note_upscale_dispatch(const NvnState& s, const Program& p, Textu
     if (const uint32_t h = handle_of(s, st, od, 0))
         texture_view_of(h, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
     bool stamped = false;
-    vrs_note_upscale_pair(gameplay_network(p.key) || fixed_share_network(p.key), in, out, level, &stamped);
+    vrs_note_upscale_pair(gameplay_network(p) || fixed_share_network(p), in, out, level, &stamped);
     if (stamped) {
         if (out_in) *out_in = in;
         if (out_in_view) *out_in_view = in_view;
@@ -21749,13 +21712,12 @@ static bool rt_ssao_stand_in(const NvnState& s, const Program& p) {
 }
 bool temporal_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
     // (the 4/3 network and the full-size pass by their keys; the game's other gameplay upscales, one network for each fixed
-    // share of the Render resolution row (67%: 6676619641320ba7, 58% f10782f9e58b6a7c, 50% 72ba090c70fe2614, 33%
-    // 0775215f8da720e6 at 2048x1152), by their shape: a network sampling one texture into one image. temporal_upscale takes those
+    // share of the Render resolution row (67% to 33%), by their shape: a network sampling one texture into one image. temporal_upscale takes those
     // only when the texture is this frame's scene, in the gameplay networks' input format, and the image the picture)
     // (Off: the network's stretch; with no engine, frame generation's inputs alone: temporal_fg_inputs, the network runs)
     if ((!temporal_wanted() && !temporal_spatial() && !temporal_fg_inputs()) || p.stages.empty()) return false;
     const Stage& st = p.stages[0];
-    if (!gameplay_network(p.key) && !(st.info.uses_cooperative_matrix && st.info.texture_descriptors.size() == 1 &&
+    if (!gameplay_network(p) && !(st.info.uses_cooperative_matrix && st.info.texture_descriptors.size() == 1 &&
                                       st.info.image_descriptors.size() == 1))
         return false;
     if (st.info.texture_descriptors.empty() || st.info.image_descriptors.empty()) return false;
@@ -21775,7 +21737,7 @@ bool temporal_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p)
         in_view = texture_view_of(in_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, VK_FORMAT_R16G16B16A16_SFLOAT);
         out_view = texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, VK_FORMAT_R16G16B16A16_SFLOAT);
     }
-    const bool done = temporal_upscale(cmd, p.key, gameplay_network(p.key), in, in_view, out, out_view, level);
+    const bool done = temporal_upscale(cmd, p.key, gameplay_network(p), in, in_view, out, out_view, level);
     // (its actor motion may have drawn with a pipeline, viewport and descriptors of its own: the next draw sets all of its again)
     bound().reset();
     return done;
@@ -21799,7 +21761,7 @@ static Texture* upscale_picture(const NvnState& s, const Program& p, uint32_t* l
                              !reshade::enabled.load(std::memory_order_relaxed)))
         return nullptr;
     const Stage& st = p.stages[0];
-    const bool known = gameplay_network(p.key);
+    const bool known = gameplay_network(p);
     if (!known && !(st.info.uses_cooperative_matrix && st.info.texture_descriptors.size() == 1 &&
                     st.info.image_descriptors.size() == 1))
         return nullptr;
@@ -21839,7 +21801,7 @@ static Texture* upscale_picture(const NvnState& s, const Program& p, uint32_t* l
 static void route_network_drawn(const NvnState& s, const Program& p) {
     if (p.stages.empty() || !upscale_route::wanted()) return;
     const Stage& st = p.stages[0];
-    const bool known = gameplay_network(p.key);
+    const bool known = gameplay_network(p);
     if (!known && !(st.info.uses_cooperative_matrix && st.info.texture_descriptors.size() == 1 &&
                     st.info.image_descriptors.size() == 1))
         return;
@@ -21877,10 +21839,9 @@ static void finish_upscale_picture(VkCommandBuffer cmd, Texture* picture, uint32
     if (picture && takes && !level && ui::under_game_hud_active()) record_under_game_hud(cmd, picture);
 }
 /// (longshot) The same for an upscale network that did not translate on this GPU (upscale_stub found its input, the largest
-/// texture it samples, and its output, the largest image it writes): the Render resolution row's fixed shares (67%
-/// 6676619641320ba7, 58%, 50% 72ba090c70fe2614, 33%) are cooperative-matrix networks, left out on a GPU that is not NVIDIA's or multiplies in
-/// software (vk_shader.cpp, RX_VK_NETWORK_KEEP), so
-/// without this DLSS and FSR would only ever see the game's 3/4. True: FSR 3.1 or the temporal upscaler wrote the output
+/// texture it samples, and its output, the largest image it writes): the Render resolution row's
+/// fixed shares are cooperative-matrix networks, left out on a GPU that is not NVIDIA's or multiplies in software
+/// (vk_shader.cpp, RX_VK_NETWORK_KEEP), so without this DLSS and FSR would only ever see the game's 3/4. True: FSR 3.1 or the temporal upscaler wrote the output
 static bool temporal_rejected_network(VkCommandBuffer cmd, uint64_t key, Texture* src, const nvn_tex* in, Texture* dst,
                                       const nvn_tex* out) {
     end_pass(cmd);
@@ -21949,19 +21910,19 @@ bool taau_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
     } else if (out->format != VK_FORMAT_B10G11R11_UFLOAT_PACK32) {
         return false;
     }
-    const char* keys = getenv("RX_VK_TAAU_KEYS") ? getenv("RX_VK_TAAU_KEYS") : "fd029a317a9a4b94";
+    const char* keys = getenv("RX_VK_TAAU_KEYS") ? getenv("RX_VK_TAAU_KEYS") : "the game's spatial upscale";
     if (!typed_upscale(cmd, input_view, output_view, out, level, p.key, keys, true)) return false;
     if (upscale_route::wanted()) {   // (its input's size, for the footer: FXAA over a linear upscale, in the network's place)
         Texture* input = nullptr;
         if (const uint32_t h = handle_of(s, st, st.info.texture_descriptors[0], 0))
             texture_view_of(h, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, VK_FORMAT_UNDEFINED, &input);
-        route_publish(upscale_route::Route::StandIn, gameplay_network(p.key), input, out, level, upscaler_rows::GAME, true);
+        route_publish(upscale_route::Route::StandIn, gameplay_network(p), input, out, level, upscaler_rows::GAME, true);
     }
     return true;
 }
 
-/// (longshot) The game anti-aliases its own 3D after the tone map: 26fe0c70ab9fc547 finds the edges, 685adb41edc19de7 makes
-/// the blend weights from them, and 6637ac1d052d22d4 blends and encodes the picture the upscale takes. With the
+/// (longshot) A game that anti-aliases its own 3D after the tone map in three dispatches: the edges found (game_shaders::Role::AaEdges),
+/// the blend weights made from them (AaWeights), the picture the upscale takes blended and encoded. With the
 /// Anti-aliasing row Off, and while NVIDIA DLSS or DLAA draws that upscale (DLSS does its own anti-aliasing and keeps more
 /// detail from an unsmoothed picture), the edge and weights dispatches are replaced by clears of their images, so the
 /// third passes the picture through. Clearing Pass 1's edge image guarantees zero edges even if a mid-frame toggle turns
@@ -21969,10 +21930,9 @@ bool taau_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
 /// The other upscalers keep the pass unless the row says Off: not judged in motion. RX_VK_DLSS_GAME_AA=1 runs it under
 /// DLSS too (the row's Off holds over it). true: the dispatch is left out
 static bool game_aa_left_out(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
-    constexpr uint64_t kEdgeKey = 0x26fe0c70ab9fc547ull;
-    constexpr uint64_t kWeightsKey = 0x685adb41edc19de7ull;
-    const bool is_edge = p.key == kEdgeKey;
-    const bool is_weights = p.key == kWeightsKey;
+    const uint32_t roles = program_roles(p);
+    const bool is_edge = roles & game_shaders::bit(game_shaders::Role::AaEdges);
+    const bool is_weights = roles & game_shaders::bit(game_shaders::Role::AaWeights);
     if (!is_edge && !is_weights) return false;
     static const bool kept = env_on("RX_VK_DLSS_GAME_AA");
     const bool off = settings_now().game_aa != 0;   // (the Anti-aliasing row, at once)
@@ -25000,9 +24960,9 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
                               (movie_upscale_policy::use_linear(movie_upscale_mode(),
                                   movie_networks_slow.load(std::memory_order_relaxed), movie_keep_all_networks(),
                                   cp->stages[0].info.uses_cooperative_matrix,
-                                  gameplay_network(cp->key) || fixed_share_network(cp->key)) ||
+                                  gameplay_network(*cp) || fixed_share_network(*cp)) ||
                                (force_stub && cp->stages[0].info.uses_cooperative_matrix &&
-                                (force_stub >= 2 || !gameplay_network(cp->key))));
+                                (force_stub >= 2 || !gameplay_network(*cp))));
     const bool stub = !cp || cp->failed || slow_network;
     if (stub && memory_admission_on()) {   // (longshot: what the stand-in may bind, admitted first: upscale_stub_demands)
         DemandList& dl = demand_scratch();
@@ -25062,14 +25022,14 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     // (the program for the bound state; after the seam, p: it, or its segmented variant, SegBind)
     Program& plain = const_cast<Program&>(*cp);
     const bool track_turf = turf_actor.actor_turf || sim_turf_actor_seen.load(std::memory_order_acquire);
-    const uint32_t blade_offset = track_turf ? Shader::Optimization::SimTurfBladeHeaderOffset(plain.codes[0]) : 0;
-    if (blade_offset && !plain.stages.empty()) {{
+    const uint32_t turf_roles = track_turf && !plain.stages.empty() ? program_roles(plain) : 0;
+    if (turf_roles & game_shaders::bit(game_shaders::Role::TurfList)) {{
         const Stage& stage = plain.stages[0];
-        const uint64_t list = turf_list_address(s, stage, blade_offset);
+        const uint32_t header = (uint32_t)game_shaders::table().find(game_shaders::Role::TurfList, plain.codes[0])->values[0];
+        const uint64_t list = turf_list_address(s, stage, header);
         if (turf_select_blade_writer(list, turf_actor)) return;
     }}
-    const Stage* const turf_pool = track_turf && !plain.stages.empty() && Shader::Optimization::IsSimTurfPoolProducer(plain.codes[0])
-                                       ? &plain.stages[0] : nullptr;
+    const Stage* const turf_pool = turf_roles & game_shaders::bit(game_shaders::Role::TurfPools) ? &plain.stages[0] : nullptr;
     const bool actor_pool = want_actor_turf && turf_pool;
     if (!plain.layout) {
         ensure_layout(plain);

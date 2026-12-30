@@ -5,7 +5,7 @@
 A scenario is a JSON file:
 
     {"name": "kokiri-shop-ui",          # its results' name (a-z, 0-9, -), default the file's
-     "save": "kokiri-start",            # the repository save (assets/saves/) it starts from: its scene's real state
+     "save": "kokiri-start",            # the repository save (the game's saves/) it starts from: its scene's real state
      "teleport": "spot_04", "age": "adult",   # optional, after the save: only where a teleport gives the state a walk would
      "steps": [{"cmd": "press", "buttons": "A", "frames": 8, "wait": true}, ...],   # bridge requests, as sent
      "expect_log": ["shop: opened"],    # regexes the log must show after the scenario's start (10 s each)

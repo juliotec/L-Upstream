@@ -289,7 +289,7 @@ block = "bool readback_late_wanted(uint64_t size, bool newest) {"
 
 [[readback_late_wanted.mutant]]
 name = "the handheld's newest rule not taken unset"
-replace = [["r.newest = dev.policy.readback_late_newest;", ""]]
+replace = [["parse(e, dev.policy.readback_late_newest)", "parse(e, false)"]]
 
 # (part_plan: RX_VK_PART_PLAN's walk, the state ops it shares with the replay, the occlusion functions)
 [part_max_parts]

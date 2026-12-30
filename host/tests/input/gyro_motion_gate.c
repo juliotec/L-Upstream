@@ -10,15 +10,10 @@
 #include "hos_motion.h"
 
 #define STALE_NS 100000000LL
-#define DEG_PER_STICK_X 1.78
-#define CAM_RESET_TIMER_OFFSET 0x5e0
-#define CAM_IDLE 0x10u
 #define HOS_SETTING(name, fallback) (strcmp(#name, "gyro_space") ? (fallback) : space_value)
-#define GP(a) ((void *)(uintptr_t)(a))
 #define MOTION_SRC_HID (-2)
 #define MOTION_SRC_HEADSET (-3)
 #define MAX_PADS 3
-typedef struct { uint64_t x[32]; float v[32]; } Ctx;
 struct { void *gc; uint32_t id; int motion_on; } pads[MAX_PADS];
 static void *touched_gc;
 static int lock;
@@ -28,8 +23,6 @@ static volatile int ownership_state = -1;
 static double pending[2];
 static int64_t last_take_ns, aiming_ns, camera_turn_ns, fake_now = 1000000000;
 static GyroAimLaser laser;
-static const Ctx *moved;
-static uint64_t actor_manager = 1, link_class = 2, global_step = 3;
 static int focus = 1, allowed = 0, custom = 1;
 static int scope_value = 0;
 static void AcquireSRWLockExclusive(int *l) { (void)l; }
@@ -39,11 +32,6 @@ int hos_gyro_aim_on(void) { return custom; }
 int hos_gyro_aim_input_counts(void) { return focus; }
 static int hos_input_movie_active(void) { return 0; }
 static int scope_always(void) { return scope_value; }
-static int game_aiming(uint64_t a) { (void)a; return allowed; }
-static void gyro_locations(void) {}
-static int hos_mem_region(uint64_t a, int n) { (void)a; (void)n; return 0; }
-static float vget(const Ctx *c, int reg) { return c->v[reg]; }
-static void vput(Ctx *c, int reg, float value) { c->v[reg] = value; }
 static int hos_sdl_pad_touched(void *gc) { return gc == touched_gc; }
 static int mirrored;   /* (a mod's transform reversing the controller's axes, bits x, y, z: host/pad_mods.c
                           hos_pad_transform_motion; 1 a mirrored world) */
@@ -66,7 +54,6 @@ static void reset_gate(void) {
     last_take_ns = aiming_ns = camera_turn_ns = 0;
     fake_now = 1000000000;
     laser = (GyroAimLaser){0};
-    moved = NULL;
     focus = 1, allowed = 0, custom = 1, scope_value = 0;
 }
 
@@ -75,13 +62,17 @@ static void feed(int touched) {
     fake_now += 4000000;
     hos_gyro_aim_feed(twist, up, touched, 0.004);
 }
-static float take(void) {
-    Ctx ctx = {0};
-    ctx.x[8] = CAM_IDLE;
-    hos_gyro_aim_camera(&ctx);
-    hos_gyro_aim_activity(&ctx);
-    CHECK((ctx.x[8] != 0) == (ctx.v[0] == 0));
-    return ctx.v[0];
+/* a camera update as the game's code makes it (games/oot/crates/game-core camera/gyro.rs): the turn right and up */
+static void camera(double turn[2]) {
+    const int counts = hos_gyro_cam_counts();
+    const int turned = hos_gyro_cam_take(counts == 1 || (counts == 2 && allowed), turn);
+    CHECK(turned == (turn[0] != 0 || turn[1] != 0));
+    if (turned) hos_gyro_cam_turned();
+}
+static double take(void) {
+    double turn[2];
+    camera(turn);
+    return turn[1];
 }
 static void step_focus_lost_between_updates(void) {
     /* (a sample is pending from an open gate; focus is lost and regained before either the next pad reading or the
@@ -146,18 +137,15 @@ static void gate_transitions(void) {
     CHECK(hos_gyro_aim_ownership_epoch() >= e0);
 }
 
-/* the camera's turn across (s1) and up (s0) after two readings of `rate` with the gate open */
-static void turn_of(const float rate[3], float out[2]) {
+/* the camera's turn right and up after two readings of `rate` with the gate open */
+static void turn_of(const float rate[3], double out[2]) {
     reset_gate();
     allowed = 1;
     CHECK(take() == 0);
     for (int i = 0; i < 3; i++) {
         fake_now += 4000000;
         hos_gyro_aim_feed(rate, up, 0, 0.004);
-        Ctx ctx = {0};
-        ctx.x[8] = CAM_IDLE;
-        hos_gyro_aim_camera(&ctx);
-        out[0] = ctx.v[1], out[1] = ctx.v[0];
+        camera(out);
     }
 }
 
@@ -165,17 +153,17 @@ static void turn_of(const float rate[3], float out[2]) {
    way, a tilt of the top edge still looks the same way up */
 static void mirrored_readings(void) {
     const float yaw[3] = {0, 0, 1}, pitch[3] = {1, 0, 0};
-    float plain[2], seen[2];
+    double plain[2], seen[2];
     mirrored = 0;
     turn_of(yaw, plain);
     mirrored = 1;
     turn_of(yaw, seen);
-    CHECK(plain[0] != 0 && fabsf(seen[0] + plain[0]) < 1e-4f);
+    CHECK(plain[0] != 0 && fabs(seen[0] + plain[0]) < 1e-4f);
     mirrored = 0;
     turn_of(pitch, plain);
     mirrored = 1;
     turn_of(pitch, seen);
-    CHECK(plain[1] != 0 && fabsf(seen[1] - plain[1]) < 1e-4f);
+    CHECK(plain[1] != 0 && fabs(seen[1] - plain[1]) < 1e-4f);
     mirrored = 0;
 }
 
@@ -193,10 +181,9 @@ static void laser_reflection_change(void) {
         if (step == 3) mirrored = 2;
         fake_now += 4000000;
         hos_gyro_aim_feed(still, raised, 0, 0.004);
-        Ctx ctx = {0};
-        ctx.x[8] = CAM_IDLE;
-        hos_gyro_aim_camera(&ctx);
-        CHECK(fabsf(ctx.v[0]) < 1e-4f && fabsf(ctx.v[1]) < 1e-4f);
+        double turn[2];
+        camera(turn);
+        CHECK(fabs(turn[0]) < 1e-4 && fabs(turn[1]) < 1e-4);
     }
     mirrored = 0, space_value = GYRO_AIM_PLAYER;
 }
@@ -246,7 +233,21 @@ static void hid_touch_pairing(void) {
     CHECK(take() > 0);                              /* resumed after release */
 }
 
+/* the Gyro active row: at any time, or while the game aims; nothing while Custom is off or the controller does not count */
+static void when_it_counts(void) {
+    reset_gate();
+    CHECK(hos_gyro_cam_counts() == 2);
+    scope_value = 1;
+    CHECK(hos_gyro_cam_counts() == 1);
+    focus = 0;
+    CHECK(hos_gyro_cam_counts() == 0);
+    focus = 1, custom = 0;
+    CHECK(hos_gyro_cam_counts() == 0);
+    reset_gate();
+}
+
 int main(void) {
+    when_it_counts();
     gate_transitions();
     mirrored_readings();
     laser_reflection_change();

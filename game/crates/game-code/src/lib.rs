@@ -1,0 +1,178 @@
+//! The games' own code. A package (`games/<id>`) may have a `src/lib.rs`: it is compiled here as a module by its folder's
+//! name, and gives a [`GameCode`], `CODE`, with what `longshot-game` calls. A game is added by its folder alone: nothing
+//! here, and nothing else in the tree, names one.
+//!
+//! In that code `super` is this crate, and it may use what this crate's `Cargo.toml` lists.
+
+use std::path::PathBuf;
+
+use api::bindings::GameServices;
+use game_api::GameParts;
+use game_api::save::SkipTo;
+use game_sites::SiteFn;
+
+pub mod pad;
+
+use pad::{PadRead, RowPlay, Rows};
+
+include!(concat!(env!("OUT_DIR"), "/packages.rs"));
+
+/// Finds the mods' own file for the path asked, if they have one.
+pub type FindFile<'a> = &'a dyn Fn() -> Option<PathBuf>;
+
+/// What a mod's test is answered; `None`: the game has nothing of its own by that name.
+#[cfg(any(test, feature = "fake"))]
+pub type Answer = Option<Result<serde_json::Value, String>>;
+
+/// What a game's own code does. What it has none of stays [`GameCode::NONE`]'s.
+#[derive(Clone, Copy, Debug)]
+pub struct GameCode {
+    /// What runs at its hook sites (`games/<id>/sites.toml`), by site: installed at start. The sites are in its builds alone.
+    pub sites: &'static [(&'static str, SiteFn)],
+    /// The picture's size (the Output resolution at the Aspect ratio; 0 either way: the game's own), once, before the game
+    /// makes its window. Called for every game: which one runs is not known yet.
+    pub picture: Option<fn((u32, u32))>,
+    /// The game presented a frame, shown at the first argument (ns on the host's clock), the host pacing at the second,
+    /// frames a second. The present's thread; the running game's alone.
+    pub presented: Option<fn(i64, u32)>,
+    /// What the mod API reaches of the game, made once at start.
+    pub parts: Option<fn() -> GameParts>,
+    /// Skips the title this run, asked at the start, before the game reads its title.
+    pub skip_title: Option<fn(SkipTo)>,
+    /// The host file for a `RomFS` path in place of the mods', or none: any thread, at every file the game opens.
+    pub romfs: Option<fn(&str, FindFile<'_>) -> Option<PathBuf>>,
+    /// The services of its own part of the mod API (`games/<id>/modapi/schema/`), made for each of the API's.
+    pub services: Option<fn() -> GameServices>,
+    /// What `LsVkHost.longshot_chain` gives the renderer: rows that stay for the process, or null. Snapshot at submission,
+    /// any thread.
+    pub longshot_chain: Option<fn() -> *const u64>,
+    /// What a mod's test asks of the fake game that is this game's own (`game.map.naviSaid`), by the call's name and
+    /// arguments; `"start"` as a test starts; `"has"`, an API feature it fakes.
+    #[cfg(any(test, feature = "fake"))]
+    pub testing: Option<fn(&str, &serde_json::Value) -> Answer>,
+    /// The game's own rules for the controller, at each read the game makes of it; `None` in place of a read where a replay
+    /// gives the game its own. On whichever thread reads, one at a time: no waiting and no allocation here.
+    pub pad: Option<fn(Option<&mut PadRead>, Rows)>,
+    /// The rows of the controls that play a button themselves while the game waits for it.
+    pub row_play: Option<RowPlay>,
+}
+
+impl GameCode {
+    /// Nothing of its own.
+    pub const NONE: Self = Self {
+        sites: &[],
+        picture: None,
+        presented: None,
+        parts: None,
+        skip_title: None,
+        romfs: None,
+        services: None,
+        longshot_chain: None,
+        pad: None,
+        row_play: None,
+        #[cfg(any(test, feature = "fake"))]
+        testing: None,
+    };
+}
+
+/// Every game's callbacks at its sites ([`GameCode::sites`]).
+pub fn sites() -> impl Iterator<Item = &'static (&'static str, SiteFn)> {
+    GAMES.iter().flat_map(|(_, g)| g.sites)
+}
+
+/// [`GameCode::picture`].
+pub fn picture(size: (u32, u32)) {
+    GAMES.iter().filter_map(|(_, g)| g.picture).for_each(|f| f(size));
+}
+
+/// The running game's code, when its package has some.
+fn running() -> Option<&'static GameCode> {
+    GAMES.iter().find(|(id, _)| *id == games::running().id).map(|(_, g)| *g)
+}
+
+/// [`GameCode::presented`].
+pub fn presented(now_ns: i64, cap: u32) {
+    if let Some(f) = running().and_then(|g| g.presented) {
+        f(now_ns, cap);
+    }
+}
+
+/// [`GameCode::pad`]. A game with no rules gets the read as it is.
+pub fn pad(read: Option<&mut PadRead>, rows: Rows) {
+    if let Some(f) = running().and_then(|g| g.pad) {
+        f(read, rows);
+    }
+}
+
+/// The running game's [`GameCode::row_play`].
+#[must_use]
+pub fn row_play() -> Option<RowPlay> {
+    running().and_then(|g| g.row_play)
+}
+
+/// The running game's [`GameCode::parts`]: none of them without its own.
+#[must_use]
+pub fn parts() -> GameParts {
+    running().and_then(|g| g.parts).map_or_else(GameParts::default, |f| f())
+}
+
+/// The running game's [`GameCode::skip_title`].
+pub fn skip_title(to: SkipTo) {
+    if let Some(f) = running().and_then(|g| g.skip_title) {
+        f(to);
+    }
+}
+
+/// The running game's [`GameCode::romfs`].
+pub fn romfs(rel: &str, mods: FindFile<'_>) -> Option<PathBuf> {
+    running().and_then(|g| g.romfs).and_then(|f| f(rel, mods))
+}
+
+/// The running game's [`GameCode::services`]: none without its own.
+#[must_use]
+pub fn services() -> GameServices {
+    running().and_then(|g| g.services).map_or_else(GameServices::default, |f| f())
+}
+
+/// The running game's [`GameCode::longshot_chain`]: null without its own.
+#[must_use]
+pub fn longshot_chain() -> *const u64 {
+    running().and_then(|g| g.longshot_chain).map_or(std::ptr::null(), |f| f())
+}
+
+/// The running game's [`GameCode::testing`].
+#[cfg(any(test, feature = "fake"))]
+pub fn testing(op: &str, args: &serde_json::Value) -> Answer {
+    running().and_then(|g| g.testing).and_then(|f| f(op, args))
+}
+
+// (the package a new game is copied from, compiled as one is so that it stays right)
+#[cfg(test)]
+#[path = "../../../../docs/dev/game-template/src/lib.rs"]
+mod template;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_template_is_a_game_s_code() {
+        assert!(super::template::CODE.sites.is_empty());
+    }
+
+    #[test]
+    fn every_callback_has_its_site() {
+        for (site, _) in super::sites() {
+            assert!(game_sites::SiteId::by_name(site).is_some(), "{site}: in no site table");
+        }
+    }
+
+    /// An outcome site takes its callback at the start alone: one its package does not answer would never run. (A game whose
+    /// callbacks are installed elsewhere has none here, and checks its own there.)
+    #[test]
+    fn every_outcome_site_of_a_game_answered_here_has_its_callback() {
+        let answered: Vec<_> = super::sites().filter_map(|(name, _)| game_sites::SiteId::by_name(name)).collect();
+        let games: Vec<_> = answered.iter().map(|s| s.owner()).collect();
+        for site in game_sites::SiteId::all().filter(|s| s.is_outcome() && games.contains(&s.owner())) {
+            assert!(answered.contains(&site), "{}: no callback in {}", site.name(), site.owner());
+        }
+    }
+}

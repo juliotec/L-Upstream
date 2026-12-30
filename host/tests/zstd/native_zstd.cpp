@@ -445,7 +445,7 @@ TEST_CASE("the whole-buffer decode's failures give zstd's codes; a DDict made ag
 }
 
 TEST_CASE("the decodes reach the host at their hook sites' entries, and return with its answer") {
-  const std::string engine = read_repo_file("game/crates/game-core/src/engine.rs"), sites = read_repo_file("game/crates/host-sys/src/sites.rs");
+  const std::string engine = read_repo_file("games/oot/crates/game-core/src/engine.rs"), sites = read_repo_file("game/crates/host-sys/src/sites.rs");
   for (auto [s, fn] : {std::pair{"stream", "f_80115c80"}, {"frames", "f_8010b380"}}) {
     CAPTURE(s);
     const std::string row = site_row(std::string("zstd.") + s);

@@ -220,4 +220,4 @@ class Usage(unittest.TestCase):
 
     def test_defaults(self):
         a = mt.parse(["game", "--save", "s"])
-        self.assertEqual((a.dests, a.dwell, a.laps, a.settle, a.interval), (mt.DEFAULT_DESTS, 40, 1, 20, 2.0))
+        self.assertEqual((a.dests, a.dwell, a.laps, a.settle, a.interval), (None, 40, 1, 20, 2.0))

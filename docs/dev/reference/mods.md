@@ -51,7 +51,7 @@ game plays). A mod made for emulators keeps **their layout** (bare `romfs/`, `ex
 | [`game/crates/content/src/layers.rs`](../../../game/crates/content/src/layers.rs) | The RomFS layers: which mod's file each RomFS path is served, through `hos_mods_romfs` (`game/crates/longshot-game/src/romfs.rs`) |
 | [`host/nn_fs.c`](../../../host/nn_fs.c) | Asks `hos_mods_romfs` for every RomFS open, and lists mod-only entries in a folder (`hos_mods_dir_extras`) |
 | [`host/prompts.c`](../../../host/prompts.c) | Merges the button prompts' entries into the last mod's own size table when no merged table is served |
-| [`game/mods/cheats`](../../../game/mods/cheats) | The cheats system mod: runs the mods' Atmosphere cheats |
+| [`games/oot/mods/cheats`](../../../games/oot/mods/cheats) | The cheats system mod: runs the mods' Atmosphere cheats |
 | [`builder/crates/game-files/src/patches.rs`](../../../builder/crates/game-files/src/patches.rs) | Reads the code mods' ExeFS patches at build time (build-driver's `clashes.rs` refuses those that would stop a hook site); the image (`builder/crates/image`'s `build`) writes them into `main` before it is relocated and lifted |
 | `game/mods/mods-tab` | The Insert menu's Mods tab, a TypeScript system mod over `longshot/mods-host` (`game/crates/longshot-game/src/mods_host.rs`): the loader's rows, its edits by id |
 
@@ -149,7 +149,7 @@ type, and no host code runs from a mod.
 
 A path no mod supplies falls back to the game's file; a folder cannot replace a file. `HOS_FS_OVERLAY` (a test switch)
 is looked at after mods and wins over them. Last, a texture an incomplete dump damages (zeros where its zstd frame
-starts) is read as the stand-in the builder would have put there (`game_core::fixes::damaged_files`, `game/crates/game-core`), whether a mod, the
+starts) is read as the stand-in the builder would have put there (`game_core::fixes::damaged_files`, `games/oot/crates/game-core`), whether a mod, the
 overlay or the game's romfs supplied it.
 
 ## Resource size table

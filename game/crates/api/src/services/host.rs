@@ -890,9 +890,6 @@ pub struct Drawn {
     pub programs: bool,
     /// The renderer draws a coat (`game_coat`): `gfx.coat`.
     pub coat: bool,
-    /// A stand-in draws the map screens ([`Hosts::map`], the fake game's): `longshot/map` and `longshot/navi` are here
-    /// whatever map sites the build places. The game's own map is `game_core::map`'s to say (false here).
-    pub map: bool,
 }
 
 /// One cheat a folder brings, as the Mods tab lists it (the cheats system mod's list).
@@ -979,8 +976,6 @@ pub struct Hosts {
     pub shaders: Option<Arc<dyn ShaderCompiler>>,
     /// The settings as this run started with them (none: the start's are taken to be today's).
     pub at_start: Option<Arc<dyn SettingsAtStart>>,
-    /// A stand-in for the game's map screens (`mod test`'s fake map; none: the game's own, `game_core::map`).
-    pub map: Option<Arc<dyn super::map::MapGame>>,
 }
 
 /// The game's settings as this run started with them, beside today's (`longshot-game`'s snapshots): what a setting
@@ -1057,7 +1052,9 @@ impl super::Services {
         self.features_changed();
     }
 
-    pub(crate) fn hosts(&self) -> std::rc::Rc<Hosts> {
+    /// What the services reach the game's host through.
+    #[must_use]
+    pub fn hosts(&self) -> std::rc::Rc<Hosts> {
         std::rc::Rc::clone(&self.hosts.borrow())
     }
 }

@@ -1,0 +1,23 @@
+# The strings of the game's text archives (Mals/) that name the console, and what the builder makes of them for a PC
+# (builder/crates/build-assets/src/texts.rs). No text of the game is here. Each edit is one wording's fingerprint, the
+# bytes from start to end of the string, and what they become, no longer than what they replace.
+
+# the "Ocarina Audio Input" hint: the console's built-in microphone -> your microphone
+[[string]]
+msbt = "LayoutMsg/ActionGuide_00.msbt"
+label = "Pa_ActionGuide_01-T_Description_00"
+edits = [
+    ["b816b30394a86b8a", 4, 38, "your microphone"],      # USen, EUen
+    ["9925b429328b1fd2", 21, 69, "votre microphone\n"],  # USfr, EUfr
+    ["e4bd22fcea2f8529", 16, 60, "un micrófono"],        # USes, EUes
+    ["0dd1fb25d15aec84", 4, 46, "o seu microfone"],      # USpt
+    ["3179003a18de9124", 9, 64, "dein Mikrofon"],        # EUde
+    ["7fa2434137fc436c", 11, 54, "il tuo microfono"],    # EUit
+    ["7f5339bb84e3bb77", 8, 56, "je microfoon"],         # EUnl
+    ["21bce07f220b2409", 8, 57, "mikrofonowi"],          # EUpl
+    ["54935b14b603297c", 0, 55, "Микрофон"],             # EUru
+    ["ed6bdf6d1550bdad", 0, 50, ""],                     # JPja: "the console's" goes, the microphone stays
+    ["01467ba53d125ec9", 0, 28, ""],                     # KRko: the same
+    ["cd07456de7b137ad", 6, 32, ""],                     # CNzh: the same
+    ["c52f433f130e10eb", 6, 32, ""],                     # TWzh: the same
+]

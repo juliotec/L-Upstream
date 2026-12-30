@@ -111,7 +111,7 @@ class WindowsOnLinuxTests(unittest.TestCase):
         for f in ("gpu/vk/vk_draw.cpp", "host/hos_tracy.h", "host/posix/win32_posix.c", "tools.lock", "builder/Cargo.toml",
                   "third_party/fonts/README.md", ".forgejo/workflows/ci.yml"):
             self.assertTrue(changes.needs_renderer([f]), f)
-        for f in ("docs/dev/reference/ci.md", "host/hos_main.c", "game/crates/game-core/src/lib.rs", "website/index.html",
+        for f in ("docs/dev/reference/ci.md", "host/hos_main.c", "games/oot/crates/game-core/src/lib.rs", "website/index.html",
                   ".forgejo/workflows/release.yml"):
             self.assertFalse(changes.needs_renderer([f]), f)
         self.assertTrue(changes.needs_renderer([]))   # (no file: unsure, it runs)

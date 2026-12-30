@@ -24,7 +24,7 @@ Longshot, Hookshot and the emulators that run the game keep the same files, so a
 ```
 
 **Which folder a slot is.** The game has 6 slots a quest: `slot_00` to `slot_05`, and Master Quest's `slot_06` to
-`slot_11`. With the save slots system mod (`game/mods/save-slots`, on by default) each quest has 50, and past the game's
+`slot_11`. With the save slots system mod (`games/oot/mods/save-slots`, on by default) each quest has 50, and past the game's
 6 the two quests take turns, so neither ever writes the other's folders:
 
 | Slots | Normal | Master Quest |
@@ -33,7 +33,7 @@ Longshot, Hookshot and the emulators that run the game keep the same files, so a
 | 7 to 50 | `slot_12, 14, 16, ... 98` | `slot_13, 15, 17, ... 99` |
 
 So a folder number is not a slot number past `slot_11`: slot i (0 up) of the normal game is folder `i` below 6, else
-`12 + 2(i - 6)`; of Master Quest `6 + i` below 6, else `13 + 2(i - 6)` (`game/crates/api/src/save_start.rs`'s
+`12 + 2(i - 6)`; of Master Quest `6 + i` below 6, else `13 + 2(i - 6)` (`games/oot/crates/game-core/src/save_start.rs`'s
 `file_slot`, which the save slots mod's `src/files.rs` re-exports; its `quest_slot` is the inverse). A tool
 that places, imports or lists saves goes by this (the launcher's free-slot placement assumes the game's 6). An emulator,
 or Hookshot, sees the game's 12 folders alone: the others travel with an export, unused there.
@@ -89,11 +89,11 @@ Opening a file on a staged or in-place save mount takes the same exclusive lock 
 
 ### How the power menu confirms a save
 
-The power menu asks the game's autosave scheduler for a save, during play and while the pause menu is open ([`game_core::save_now`](../../../game/crates/game-core/src/save_now.rs)). The game chooses the slot, captures the picture, prepares the caption and writes both files as for any autosave. A power-menu save is refused with `paused` while the game's native Save confirmation is loaded. Confirm or cancel it first, since the autosave would replace its prepared manual caption.
+The power menu asks the game's autosave scheduler for a save, during play and while the pause menu is open ([`game_core::save_now`](../../../games/oot/crates/game-core/src/save_now.rs)). The game chooses the slot, captures the picture, prepares the caption and writes both files as for any autosave. A power-menu save is refused with `paused` while the game's native Save confirmation is loaded. Confirm or cancel it first, since the autosave would replace its prepared manual caption.
 
 **Any save begun after the request counts.** Longshot asks only when the save manager has nothing left of an earlier save: its job is idle, nothing is asked of it and every file write has finished. It notes the last write number after that check. The game serializes progress only once it has queued a write, so a write with a higher number holds the player's progress from the request or later, whether the menu or the game asked for it. The request succeeds once the host has committed such a write and [mod storage](../../../game/crates/api/src/storage.rs) has handled the commit and written its files, with no failed per-save write since the request. Quit and Restart follow only then. Longshot doesn't wait for the save's card to refresh in the list.
 
-**The waits it may pass.** [A permit](../../../game/crates/game-core/src/save_now/request.rs) applies only to the menu's request. During play, the same Link actor in the same scene can use the last recovery point while the game waits for a fresh position (a ladder, a vine, a vase). During a pause, the same pause can also pass the autosave's pause wait. The scene, temporary storage and safety checks stay the game's.
+**The waits it may pass.** [A permit](../../../games/oot/crates/game-core/src/save_now/request.rs) applies only to the menu's request. During play, the same Link actor in the same scene can use the last recovery point while the game waits for a fresh position (a ladder, a vine, a vase). During a pause, the same pause can also pass the autosave's pause wait. The scene, temporary storage and safety checks stay the game's.
 
 **When the permit ends** (the pause closes, the map, the save folder or Link changes, or two seconds pass), Longshot clears the pending bit, with the job idle, where the scheduler itself would discard a request. Once the chooser has started, a refusal sets the job's stage back to idle: otherwise the game would run the chooser again every frame and refuse every later save. If the game has asked for a save of its own since, it shares the pending bit, so the job is left as it is and only the permit ends.
 
@@ -136,13 +136,13 @@ including the Windows rules run on Linux.
 
 ## Saves in the repository
 
-`assets/saves/` holds a few scrubbed saves so the Test Farm and the tests start from the same spot
+`games/oot/saves/` holds a few scrubbed saves so the Test Farm and the tests start from the same spot
 (`scripts/longshot_ctl.py launch <game folder> --repo-save <name>`, see [control bridge](control-bridge.md)). The
-rules and layout are in [assets/saves/README.md](../../../assets/saves/README.md). To make one:
+rules and layout are in [games/oot/saves/README.md](../../../games/oot/saves/README.md). To make one:
 
 1. Start the game with a new, empty user folder, play to the spot, save and quit. For a spot that takes long to reach,
    a save of your own game does too.
-2. `python -I scripts/longshot_saves.py scrub <save folder> --slot NN --out assets/saves/<name>` (`<name>`: a-z, 0-9,
+2. `python -I scripts/longshot_saves.py scrub <save folder> --slot NN --out games/oot/saves/<name>` (`<name>`: a-z, 0-9,
    `-`). It writes `slot_00/progress.sav`, `slot_00/caption.sav` and a `README.md` to fill in, prints every change, and
    writes nothing if a step fails.
 3. `python -I scripts/longshot_saves.py check-repo-saves` must pass.

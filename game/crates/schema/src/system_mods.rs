@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use crate::error::{SchemaError, fail};
 use crate::json::{self, J};
 use crate::model::Schema;
-use crate::paths;
 use crate::sha256::{Digest, Sha256};
 
 /// What a system mod's folder holds at its top that is not shipped (its tests, its tools' files, the types
@@ -95,29 +94,33 @@ pub fn folders(root: &Path) -> Result<Vec<Folder>, SchemaError> {
 
 /// Every system mod's folder, sorted by name, and whether it is native ([`native_folders`]).
 fn every_folder(root: &Path) -> Result<Vec<(Folder, bool)>, SchemaError> {
-    let base = paths::SYSTEM_MOD_DIR;
-    let dir = root.join(base);
-    let mut out = Vec::new();
-    if !dir.is_dir() {
-        return Ok(out);
-    }
-    for entry in std::fs::read_dir(&dir).map_err(|e| SchemaError::io(&dir, e))? {
-        let entry = entry.map_err(|e| SchemaError::io(&dir, e))?;
-        let Ok(name) = entry.file_name().into_string() else { continue };
-        let path = dir.join(&name);
-        if !path.is_dir() || !mod_manifest::has(&path) {
-            continue;
+    let mut out: Vec<(Folder, bool)> = Vec::new();
+    for base in mod_manifest::system_dirs(root) {
+        let dir = root.join(&base);
+        for entry in std::fs::read_dir(&dir).map_err(|e| SchemaError::io(&dir, e))? {
+            let entry = entry.map_err(|e| SchemaError::io(&dir, e))?;
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            let path = dir.join(&name);
+            if !path.is_dir() || !mod_manifest::has(&path) {
+                continue;
+            }
+            if !id_name(&name) {
+                return fail(format!("{base}/{name}"), "a system mod's folder is its id's name (a-z, 0-9, . _ -)");
+            }
+            if let Some((other, _)) = out.iter().find(|(f, _)| f.name == name) {
+                return fail(
+                    format!("{base}/{name}"),
+                    format!("{} has its name: a system mod's is its alone", other.rel),
+                );
+            }
+            let compiled = compiled_dir(root, &name);
+            let folder = Folder { rel: format!("{base}/{name}"), name, path, compiled };
+            let native = folder.path.join("Cargo.toml").is_file() || {
+                let (at, _, text) = folder.manifest()?;
+                json::parse(&text).map_err(|e| SchemaError::invalid(&at, e))?.get("runtime").is_none()
+            };
+            out.push((folder, native));
         }
-        if !id_name(&name) {
-            return fail(format!("{base}/{name}"), "a system mod's folder is its id's name (a-z, 0-9, . _ -)");
-        }
-        let compiled = compiled_dir(root, &name);
-        let folder = Folder { rel: format!("{base}/{name}"), name, path, compiled };
-        let native = folder.path.join("Cargo.toml").is_file() || {
-            let (at, _, text) = folder.manifest()?;
-            json::parse(&text).map_err(|e| SchemaError::invalid(&at, e))?.get("runtime").is_none()
-        };
-        out.push((folder, native));
     }
     out.sort_by(|(a, _), (b, _)| a.name.cmp(&b.name));
     Ok(out)
@@ -126,18 +129,12 @@ fn every_folder(root: &Path) -> Result<Vec<(Folder, bool)>, SchemaError> {
 /// The folders whose `mod.d.ts` `longshot.d.ts` includes (a library system mod's published declarations), sorted by
 /// name; any folder of `game/mods/` with no `Cargo.toml`.
 pub(crate) fn declaration_files(root: &Path) -> Result<Vec<(String, PathBuf)>, SchemaError> {
-    let base = paths::SYSTEM_MOD_DIR;
-    let dir = root.join(base);
     let mut out: Vec<(String, String, PathBuf)> = Vec::new();
-    if !dir.is_dir() {
-        return Ok(Vec::new());
-    }
-    for entry in std::fs::read_dir(&dir).map_err(|e| SchemaError::io(&dir, e))? {
-        let entry = entry.map_err(|e| SchemaError::io(&dir, e))?;
-        let Ok(name) = entry.file_name().into_string() else { continue };
-        let d = dir.join(&name).join("mod.d.ts");
-        if d.is_file() && !dir.join(&name).join("Cargo.toml").exists() {
-            out.push((name.clone(), format!("{base}/{name}/mod.d.ts"), d));
+    for (name, rel) in mod_manifest::system_folders(root) {
+        let folder = root.join(&rel);
+        let d = folder.join("mod.d.ts");
+        if d.is_file() && !folder.join("Cargo.toml").exists() {
+            out.push((name, format!("{rel}/mod.d.ts"), d));
         }
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));

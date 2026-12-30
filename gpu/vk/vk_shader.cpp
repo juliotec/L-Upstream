@@ -1856,16 +1856,17 @@ void dump_ir(const Program& p, const char* stage, const Shader::IR::Program& pro
 // visible = (result & 1) | (c3[2320] & 4), bit 4 being the game's own "draw everything". That comparison becomes true,
 // and dead code elimination takes the grid walk with it: every meshlet is drawn (the rasterizer clips what is off
 // screen), none is left out; RX_VK_SKIP_CODE left these programs out instead, and their models with them. The Steam
-// Deck plays with RX_VK_MESH_NOCULL=2c56dc1006942f74. A name under RX_VK_MESH, so the program cache starts
+// Deck plays with that program's key in it. A name under RX_VK_MESH, so the program cache starts
 // again when it changes.
 // On Apple (Metal through MoltenVK) the grid walk answers "hidden" for models in plain view: the boulder over Kokiri
 // Forest's cave entrance and part of a house went missing for runs of frames, with the GPU's occlusion queries
 // (RX_VK_OCC_QUERIES=0) and the host occlusion rasterizer (HOS_NATIVE_OCC_RASTER=0) ruled out. Culling off drew them in
-// every frame for about 1.5% of the frame rate, so Apple takes the Deck's list by default (RX_VK_MESH_NOCULL=0: culling on).
-constexpr const char* kMeshNocullList = "2c56dc1006942f74";   // (dev.policy.mesh_nocull_list's default list)
-const char* mesh_nocull_default() { return dev.policy.mesh_nocull_list ? kMeshNocullList : ""; }
+// every frame for about 1.5% of the frame rate, so Apple has it off by default (dev.policy.mesh_nocull_list) in the task shaders the game's package names
+// (game_shaders::Role::MeshNoCull; RX_VK_MESH_NOCULL=0: culling on).
 bool mesh_nocull_wanted(uint64_t code_key) {
-    static const std::string list = getenv("RX_VK_MESH_NOCULL") ? getenv("RX_VK_MESH_NOCULL") : mesh_nocull_default();
+    static const char* const env = getenv("RX_VK_MESH_NOCULL");
+    if (!env) return dev.policy.mesh_nocull_list && game_shaders::table().find(game_shaders::Role::MeshNoCull, code_key);
+    static const std::string list = env;
     if (list.empty() || list == "0") return false;
     char hex[24];
     snprintf(hex, sizeof hex, "%016llx", (unsigned long long)code_key);
@@ -2082,7 +2083,7 @@ uint64_t translator_stamp() {
             add(&dg, sizeof dg);
         }
         // (and the default meshlet culling list, when one applies and RX_VK_MESH_NOCULL is unset: the variable itself is hashed below)
-        if (!getenv("RX_VK_MESH_NOCULL") && *mesh_nocull_default()) {
+        if (!getenv("RX_VK_MESH_NOCULL") && dev.policy.mesh_nocull_list) {
             const uint32_t nc = 0x6c75636eu;   // ("ncul")
             add(&nc, sizeof nc);
         }
@@ -2095,12 +2096,14 @@ uint64_t translator_stamp() {
         add(mma_order_b.data(), sizeof(uint32_t) * mma_order_b.size());
         add(mma_order_c.data(), sizeof(uint32_t) * mma_order_c.size());
     }
-    {   // (and the two rules translate_into reads from the device policy by themselves: the Deku Tree web's inlined loads and
+    {   // (and the two rules translate_into reads from the device policy by themselves: the vertex code whose loads are inlined and
         // the networks left out. Their rule was this file's text, so LONGSHOT_SHADER_STAMP held it; device_policy.h is no
         // file of that stamp, so the values are held here, or a rule changed there would leave the programs made by the old one)
-        const uint32_t policy[] = {dev.policy.inline_deku_web_loads ? 1u : 0u, dev.policy.networks_left_out ? 1u : 0u};
+        const uint32_t policy[] = {dev.policy.inline_vertex_loads ? 1u : 0u, dev.policy.networks_left_out ? 1u : 0u};
         add(policy, sizeof policy);
     }
+    // (and the roles of the game's package that change a translation: only when it has some)
+    if (const uint64_t roles = game_shaders::table().translation()) add(&roles, sizeof roles);
     // (and whether a float add is the GPU's own atomic (make_profile): a program made with OpAtomicFAddEXT is no use to a GPU
     // without it, nor one made with RX_VK_NATIVE_FADD=0's loop wanted back once it is native again)
     const uint32_t float_add = profile().support_float32_atomic_add ? 1u : 0u;
@@ -2378,11 +2381,11 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
             // (longshot) The movie upscaler's dozen networks, on a card that cannot run them as the console does: their software matrix multiplies
             // took minutes each for AMD's compiler (the black screen with sound, Longshot issue 26: JaredEzz's analysis) and the movies ran at 10 fps
             // (issues 38, 43). Left out, the last pass becomes a linear upscale of the movie (upscale_stub in vk_draw.cpp): the same picture at 60
-            // fps, a little softer. The default keep list exempts the 75% spatial gameplay network (fd029a317a9a4b94,
-            // preceded by SMAA) and the 100% pass (9dc98871eb7fc101) from that policy. RX_VK_NETWORK_KEEP=<key prefixes>,
+            // fps, a little softer. The game's own gameplay networks (game_shaders.h kGameplayUpscale) are exempt from
+            // that policy. RX_VK_NETWORK_KEEP=<key prefixes>,
             // "all": exempt every network. Cooperative-matrix programs still require shader float16.
             if (t->program.info.uses_cooperative_matrix) {
-                static const char* keep_env = getenv("RX_VK_NETWORK_KEEP");   // (amd-fix: 9dc98871 resolves the dynamic-resolution scene to 2048x1152; left out, the 3D picture is black under the HUD)
+                static const char* keep_env = getenv("RX_VK_NETWORK_KEEP");
                 const bool kept_one = game_upscale_policy::key_kept(p.key, keep_env);
                 // (device_policy.h networks_left_out: every vendor but NVIDIA; and where the multiplies run in software, whoever made the GPU;
                 // kept where the WMMA 16x16x16 tiles run them: Wmma16Fits, or EmitSPIRV would compile the software multiply)
@@ -2474,11 +2477,10 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
             for (int i = 0; i < 16; i++) vrt.generic_input_types[i] = attribute_type_of(s.vattr[i]);
             vrt.previous_stage_stores.mask.set();
             vrt.convert_depth_mode = host->depth_minus_w() != 0;
-            // Deku Tree web: with DontInline, NVIDIA's compiled vertex shader substitutes the grid-origin
-            // load result for the grid dimensions in the coordinate clamps. The SPIR-V names the right result.
-            // (device_policy.h inline_deku_web_loads: NVIDIA)
-            constexpr uint64_t kDekuWebVertexCode = 0xb449bcdb69b36a8aull;
-            vrt.inline_global_128_loads = dev.policy.inline_deku_web_loads && vsc->key == kDekuWebVertexCode;
+            // (the role inline-loads: with DontInline, NVIDIA's compiled vertex shader substitutes the grid-origin
+            // load result for the grid dimensions in the coordinate clamps. The SPIR-V names the right result)
+            vrt.inline_global_128_loads =
+                dev.policy.inline_vertex_loads && game_shaders::table().find(game_shaders::Role::InlineLoads, vsc->key);
             // (the game's Royal Family Tomb water writes clip.xy/clip.w as a noperspective varying. Clipping a
             // vertex with w close to zero then makes AMD interpolate the wrong depth, whose exp2 overflows
             // into the red dotted line. Write it times Position.w and interpolate perspective-correct in

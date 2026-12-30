@@ -5,7 +5,7 @@ steps, chests, Pieces of Heart, Gold Skulltulas, quests, trades...), each line w
 the save being played. A completion tracker, an achievements mod or a pause-menu tab is built on it. The reference is
 [longshot/progress](reference.md#longshotprogress).
 
-The catalogue is one file shipped with Longshot (`game/crates/progress/data/catalogue.tsv`), read by the game and by the
+The catalogue is one file shipped with Longshot (`games/oot/crates/progress/data/catalogue.tsv`), read by the game and by the
 launcher alike (its `save-progress` op reads a save slot's file with the same code: [mod ops](../dev/reference/mod-ops.md)),
 so a line's state is the same in both. The game works the states out once for every mod that asks.
 
@@ -44,7 +44,7 @@ for (const l of lines) {
 
 `details()` gives, apart because their text is large (about 400 KB), each line's `{ id, test, effects }` in the same
 order: `test`, how a save tells the line is done, and `effects`, what the game writes when it is done (empty when not
-known), both as the catalogue writes them (the [crate's README](../../game/crates/progress/README.md) has their
+known), both as the catalogue writes them (the [crate's README](../../games/oot/crates/progress/README.md) has their
 syntax). For a tool that checks or edits a save line by line.
 
 ## The lists

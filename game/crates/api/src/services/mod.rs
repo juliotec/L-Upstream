@@ -23,9 +23,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use game_api::GameParts;
 use game_sites::MainThread;
 
-use crate::bindings::Permission;
+use crate::bindings::{GameServices, Permission};
 use crate::call::ModId;
 use crate::claims::Claims;
 use crate::disk::Disk;
@@ -34,6 +35,7 @@ use crate::journal::{Journal, Live, LiveKey, Write};
 use crate::manifest::ModManifest;
 use crate::mods::ModCx;
 use crate::perms::{Grants, Perms};
+use crate::script::ScriptHost;
 use crate::settings::options::{MemOptions, OptionsFile};
 use crate::settings::{Publish, Published, SettingSwitch, SettingValue, Settings};
 use crate::storage::{Scope, Storage, StorageConfig};
@@ -61,8 +63,6 @@ pub mod game;
 pub mod gfx;
 pub mod gfx_output;
 pub mod gfx_programs;
-mod grapple_bounces;
-mod grapple_reach;
 pub mod hooks;
 pub mod host;
 pub mod i18n;
@@ -88,22 +88,18 @@ pub mod notices;
 pub mod ogg;
 pub mod output;
 pub mod pad_routes;
-mod particles;
 mod pause_menu;
 pub mod poses;
 mod post;
-mod progress;
-mod progress_host;
 pub mod recordings;
 pub mod renderer_reasons;
 pub mod restart_note;
 mod roll;
-pub mod rules;
 pub mod served;
 pub mod settings_host;
 mod settings_push;
 pub mod shared;
-mod slots;
+pub mod slots;
 mod stats;
 mod store;
 pub mod time;
@@ -139,6 +135,28 @@ pub struct ServicesConfig {
     pub options: Arc<dyn OptionsFile>,
     /// A mod's setting set for this run (a mod test's, `LONGSHOT_SET`'s).
     pub setting_switch: SettingSwitch,
+    /// The running game's parts: every services' the same, the content stage's and a worker's too.
+    pub game: GameParts,
+    /// The running game's own services, made for these.
+    pub own: fn() -> GameServices,
+}
+
+/// A game's own service (`bindings::GameServices`), beside the calls of its namespaces: what it does without one.
+pub trait GameService {
+    /// The frame's step, at the acquire phase, where the package's events go (order 35).
+    fn step(&self, _services: &mut Services, _main: &MainThread, _scripts: &mut dyn ScriptHost) {}
+    /// The same for the events of its modules for Longshot's own mods (order 44).
+    fn system_step(&self, _services: &mut Services, _main: &MainThread, _scripts: &mut dyn ScriptHost) {}
+    /// The frame's end, after the mods' code and the undos: what the game reads of it published.
+    fn frame_end(&self, _services: &mut Services, _main: &MainThread) {}
+    /// A mod stopped: nothing of it is kept.
+    fn mod_stopped(&self, _id: &ModId) {}
+    /// The frame's permission switches are applied, before any code of the mods runs.
+    fn permissions(&self, _services: &Services, _main: &MainThread) {}
+    /// A mod starts, or its grants are gone: a test runner that had them of it may have lost them.
+    fn grants_moved(&self, _services: &Services, _main: &MainThread, _id: &ModId) {}
+    /// The fake game's world starts again.
+    fn world_reset(&self) {}
 }
 
 /// An event a service has for the mods, at its point of the phase: its schema path, the one mod it is for (`None`:
@@ -178,7 +196,7 @@ pub struct Services {
     log: RefCell<longshot::LogState>,
     /// The running mods in the order they started (the load order): timers and events go in it. Shared, so that a
     /// step that walks it while it calls the mods (who may start or stop one) takes it for one count, not a copy.
-    load_order: RefCell<Rc<Vec<ModId>>>,
+    pub load_order: RefCell<Rc<Vec<ModId>>>,
     /// The handles of `storage.save.flags.of`: each the id of the mod whose flags it reaches.
     save_flags_of: RefCell<slots::Slots<String>>,
     frame_no: Cell<u64>,
@@ -195,26 +213,26 @@ pub struct Services {
     map_holds: RefCell<map_hold::MapHolds>,
     input: RefCell<input::InputService>,
     items: RefCell<items::ItemsService>,
-    rules: RefCell<rules::RulesService>,
     actors: RefCell<actors::ActorsService>,
     world: RefCell<world::WorldService>,
     nav: RefCell<nav::NavService>,
     pause_menu: RefCell<pause_menu::PauseMenuService>,
     map: RefCell<map::MapService>,
     title_menu: RefCell<title_menu::TitleMenuService>,
-    progress: RefCell<progress::ProgressService>,
     settings_host: RefCell<settings_host::SettingsHostService>,
     title_entry: RefCell<title_menu::entry::TitleEntryService>,
     mods_host: RefCell<mods_host::ModsHostService>,
-    progress_host: RefCell<progress_host::ProgressHostService>,
     memory: RefCell<memory::MemoryService>,
     hooks: RefCell<hooks::HooksService>,
+    /// The running game's parts ([`ServicesConfig::game`]).
+    game: GameParts,
+    /// Its own services.
+    own: GameServices,
     /// The host's parts, given once at start ([`Services::set_hosts`]): shared, so a service takes one for a count.
     hosts: RefCell<Rc<host::Hosts>>,
     gfx: RefCell<gfx::GfxService>,
     programs: RefCell<gfx_programs::ProgramsService>,
     coat: RefCell<coat::CoatService>,
-    particles: RefCell<particles::ParticlesService>,
     post: RefCell<post::PostService>,
     pad: RefCell<pad_routes::PadRoutesService>,
     models: RefCell<models::ModelsService>,
@@ -238,8 +256,6 @@ pub struct Services {
     pub(crate) natives: RefCell<BTreeMap<ModId, &'static crate::mods::Manifest>>,
     /// The save profile the run plays in (`storage.saves`), as `game_init` chose it ([`Services::set_saves`]).
     pub(crate) saves: RefCell<crate::profiles::Run>,
-    /// What `storage.saves.slots()` read of the saves' play times, kept for its next call.
-    pub(crate) play_times: RefCell<crate::save_start::PlayTimes>,
     /// Features a fake game took away ([`Services::set_removed_features`]).
     removed_features: RefCell<Vec<String>>,
     /// Preview features a fake game has ([`Services::set_previews_on`]).
@@ -252,7 +268,8 @@ pub struct Services {
 impl Services {
     /// Whether a running mod holds `p` (a system module's step reads nothing while none does): one bit test while none
     /// does (the frame's usual case), with no parse or lookup.
-    pub(crate) fn held_by_any_p(&self, p: Permission) -> bool {
+    #[must_use]
+    pub fn held_by_any_p(&self, p: Permission) -> bool {
         let perms = self.perms.borrow();
         perms.running_bits() & p.bit() != 0 && self.running.borrow().keys().any(|id| perms.holds_p(id.as_str(), p))
     }
@@ -284,6 +301,8 @@ impl Services {
             save_user: cfg.save_user,
         });
         Services {
+            game: cfg.game,
+            own: (cfg.own)(),
             journal: RefCell::new(Journal::new()),
             perms: RefCell::new(Perms::new()),
             claims: RefCell::new(Claims::new()),
@@ -308,25 +327,21 @@ impl Services {
             map_holds: RefCell::default(),
             input: RefCell::default(),
             items: RefCell::new(items::ItemsService::with_path(items_file)),
-            rules: RefCell::default(),
             actors: RefCell::default(),
             world: RefCell::default(),
             nav: RefCell::default(),
             pause_menu: RefCell::default(),
             map: RefCell::default(),
             title_menu: RefCell::default(),
-            progress: RefCell::default(),
             settings_host: RefCell::default(),
             title_entry: RefCell::default(),
             mods_host: RefCell::default(),
-            progress_host: RefCell::default(),
             memory: RefCell::default(),
             hooks: RefCell::default(),
             hosts: RefCell::default(),
             gfx: RefCell::new(gfx::GfxService::with_shots_dir(shots_dir)),
             programs: RefCell::default(),
             coat: RefCell::default(),
-            particles: RefCell::default(),
             post: RefCell::default(),
             pad: RefCell::default(),
             models: RefCell::default(),
@@ -344,7 +359,6 @@ impl Services {
             start: RefCell::default(),
             natives: RefCell::default(),
             saves: RefCell::default(),
-            play_times: RefCell::default(),
             removed_features: RefCell::default(),
             previews_on: RefCell::default(),
             features_here: RefCell::default(),
@@ -375,6 +389,12 @@ impl Services {
             save_user: Box::new(|| None),
             options: Arc::new(MemOptions::default()),
             setting_switch: Box::new(|_, _| None),
+            // (this crate's own tests run over the first game's fakes)
+            #[cfg(test)]
+            game: game_core::parts(),
+            #[cfg(not(test))]
+            game: GameParts::default(),
+            own: GameServices::default,
         }
     }
 
@@ -513,7 +533,7 @@ impl Services {
         self.manifests.get_mut().insert(id.clone(), Arc::clone(m));
         self.perms.get_mut().started(id.as_str(), grants.clone());
         self.pause_menu_followers(id);
-        self.grapple_followers(main, id);
+        self.own_grants(main, id);
         let storage = self.storage.get_mut();
         // (any mod may write the game's state, so the journal follows the saves whatever it holds)
         storage.watch(main);
@@ -529,11 +549,21 @@ impl Services {
         order.push(id.clone());
     }
 
+    /// The game's own services told that a mod's grants moved.
+    fn own_grants(&self, main: &MainThread, id: &ModId) {
+        self.own.all.iter().for_each(|s| s.grants_moved(self, main, id));
+    }
+
+    /// The game's own services told that the fake game's world starts again (`mod test`).
+    pub fn world_reset(&self) {
+        self.own.all.iter().for_each(|s| s.world_reset());
+    }
+
     /// End a mod's grants, including a tested mod with no code of its own.
     /// A runner can outlive that mod and lose the grants it inherited.
     pub fn grants_gone(&mut self, main: &MainThread, id: &ModId) {
         self.perms.get_mut().gone(id.as_str());
-        self.grapple_followers(main, id);
+        self.own_grants(main, id);
         self.travel_followers(main, id);
     }
 
@@ -575,8 +605,10 @@ impl Services {
         self.audio_gone(main, id);
         self.together_gone(id);
         self.net_gone(id);
-        self.progress_host_gone(id);
         self.save_flags_of.get_mut().remove_owner(id);
+        for service in &*self.own.all {
+            service.mod_stopped(id);
+        }
     }
 
     /// At the acquire phase, before the mods' frame event: the save's moments (the journal follows them), and the
@@ -711,12 +743,12 @@ impl Services {
 
     /// A live effect a service set up for a mod: its undo runs when the mod stops (newest first), unless the mod takes
     /// it down itself first ([`Services::live_end`]).
-    pub(crate) fn live_add(
+    pub fn live_add(
         &self,
         main: &MainThread,
         id: &ModId,
         what: String,
-        undo: impl FnOnce(&Services, &MainThread) + Send + 'static,
+        undo: impl FnOnce(&Services, &MainThread) + 'static,
     ) -> LiveKey {
         let key = self.live_key();
         self.live_hold(main, id, key, what, undo);
@@ -725,25 +757,25 @@ impl Services {
 
     /// The key of the live effect a service sets up next: kept with its handle from the start, and held with
     /// [`Services::live_hold`] once the handle is there.
-    pub(crate) fn live_key(&self) -> LiveKey {
+    pub fn live_key(&self) -> LiveKey {
         self.journal.borrow_mut().live_key()
     }
 
     /// [`Services::live_add`] under a key of [`Services::live_key`].
-    pub(crate) fn live_hold(
+    pub fn live_hold(
         &self,
         main: &MainThread,
         id: &ModId,
         key: LiveKey,
         what: String,
-        undo: impl FnOnce(&Services, &MainThread) + Send + 'static,
+        undo: impl FnOnce(&Services, &MainThread) + 'static,
     ) {
         self.journal.borrow_mut().live_at(main, id, key, Live { what, undo: Box::new(undo) });
     }
 
     /// A live effect the mod took down itself: its entry ends, its undo dropped unrun. Takes what a service's give
     /// handed back (`None`: nothing was held), and says whether there was one.
-    pub(crate) fn live_end(&self, key: impl Into<Option<LiveKey>>) -> bool {
+    pub fn live_end(&self, key: impl Into<Option<LiveKey>>) -> bool {
         let Some(key) = key.into() else { return false };
         drop(self.journal.borrow_mut().live_done(key));
         true

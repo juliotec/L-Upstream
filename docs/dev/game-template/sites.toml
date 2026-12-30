@@ -1,0 +1,3 @@
+# GAME_NAME's hook sites, each a [[site]]: how to add one, and the format: docs/dev/reference/hooks.md. What runs at each
+# is in src/.
+format = 1

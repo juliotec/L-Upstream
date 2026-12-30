@@ -52,7 +52,7 @@ the list they are, and show. A file added stays in memory for the whole session.
 
 ## The site
 
-`particles.name` (`game/sites/sites.toml`) is an inline table rule (`particle_name`, [hook sites](hooks.md#inline-data-rules))
+`particles.name` (`games/oot/sites.toml`) is an inline table rule (`particle_name`, [hook sites](hooks.md#inline-data-rules))
 just after the name is formed, before the empty and `@Blank` tests, its argument the register holding the name
 (x22, which the function keeps to the make; a guard on the call it is handed to on the way checks that). The rule's
 answer is the whole X register, as `lock_on_pick`'s: `hos_particle_name(table, name)` answers the text to take, the

@@ -22,6 +22,7 @@ import { ActionRow, BindingRow, BuiltinTheme, Button, Checkbox, Choice, Column, 
  Slider, SubPage, TextInput } from "longshot/ui/kit";
 import * as host from "longshot/mods-host";
 import type { ModsHostArg, ModsHostMod, ModsHostPage, ModsHostPermission, ModsHostSetting, ModsHostTab } from "longshot/mods-host";
+import { has } from "longshot";
 import dev from "longshot/dev";
 import game, { update } from "longshot/game";
 import log from "longshot/log";
@@ -780,8 +781,9 @@ function ModsTab() {
 // mod's page here. Kept through a hot reload of this mod's sources, so it is not said again.
 const start = dev.keep("startNotice", () => ({ said: false }));
 if (!start.said) {
+  const inPlay = has("game.state");   // (a game whose play Longshot cannot tell: said at once)
   const atPlay = update.on(() => {
-    if (game.state().mode !== "play")
+    if (inPlay && game.state().mode !== "play")
       return;
     const n = host.startupFailed();
     if (n === null)   // (a mod still to start: a later frame)

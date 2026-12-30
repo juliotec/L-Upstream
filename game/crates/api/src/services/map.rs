@@ -1,9 +1,9 @@
-//! `longshot/map` and `longshot/navi` (api::services::map, over [`game_core::map`]): the map screens read
+//! `longshot/map` (api::services::map): the map screens read
 //! (`state.read`), the mods' marker layers, the overrides of the game's own icons (under the claim `map.game-icons`),
-//! the pause map's cursor and floor (`map.draw`), and Navi's lines (`navi`).
+//! the pause map's cursor and floor (`map.draw`).
 //!
-//! The game's map is reached through [`MapGame`]: the game's own ([`GameMap`], `game_core::map`'s functions), or a
-//! stand-in's (`Hosts::map`: `mod test`'s fake map screen). Nothing here reads the game's memory.
+//! The game's map is reached through [`MapGame`]: the running game's, or `mod test`'s fake map screens. Nothing here reads
+//! the game's memory.
 //!
 //! **Layers live on the host.** A layer's markers are parsed and checked at the call (`map.layer`, `layer.set`,
 //! `layer.add`, a marker's `set`), kept here, and handed to the game side whole once a frame at the frame's end, for
@@ -18,14 +18,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use game_core::map::{self as gm, LayerKey, MapKind as GKind, Picture, Spot};
+use game_api::map::{self as gm, LayerKey, MapGame, MapKind as GKind, Picture, Spot};
 use game_sites::MainThread;
 
 use crate::bindings::{
-    EventId, GameIcon, GameIconKind, HandleType, MapApi, MapAt, MapChange, MapCursorApi, MapCursorOptions, MapKind,
-    MapLayerApi, MapLayerOptions, MapMarkerApi, MapOverrideOptions, MapPage, MapPoint, MapScreen, MapScreenOptions,
-    MapShow, MapTarget, MapTargetKind, MapView, MarkerAtOptions, NaviApi, NaviSayOptions, PageAtOptions, ScreenPoint,
-    Vec3,
+    EventId, Feature, GameIcon, GameIconKind, HandleType, MapApi, MapAt, MapChange, MapCursorApi, MapCursorOptions,
+    MapKind, MapLayerApi, MapLayerOptions, MapMarkerApi, MapOverrideOptions, MapPage, MapPoint, MapScreen,
+    MapScreenOptions, MapShow, MapTarget, MapTargetKind, MapView, MarkerAtOptions, PageAtOptions, ScreenPoint, Vec3,
 };
 use crate::call::{CallCx, ModId};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -43,8 +42,6 @@ pub const DATA_MAX: usize = 1024;
 pub const SCALE: (f64, f64) = (0.25, 4.0);
 /// `markerAt`'s radius when left out, and at most, in HUD pixels.
 pub const RADIUS: (f64, f64) = (24.0, 256.0);
-/// A mod's Navi lines are this far apart at least, in nanoseconds.
-pub const NAVI_GAP_NS: i64 = 2_000_000_000;
 /// The claim a mod's manifest names to change the game's icons.
 pub const ICONS_CLAIM: &str = "map.game-icons";
 /// Layers all mods hold at once (each mod [`gm::MAX_LAYERS_PER_MOD`]).
@@ -58,226 +55,6 @@ pub const MAX_PICTURES: usize = gm::MAX_PICTURES_PER_MOD;
 type Named = (HashMap<String, u64>, BTreeSet<String>, Vec<u64>);
 /// How often, in frames, the mods' UI is asked whether some mod has a map root (a walk of every mod's mounts).
 const UI_ROOTS_EVERY: i64 = 15;
-
-/// The game's map as the services reach it: `game_core::map`'s contract ([`GameMap`]), or a stand-in's
-/// (`Hosts::map`, the fake game's). Main thread; every call cheap.
-pub trait MapGame: Send + Sync {
-    /// The map sites are placed (the stand-in's: true).
-    fn available(&self) -> bool;
-    /// A screen as it is this frame.
-    fn screen(&self, kind: GKind) -> Option<gm::Screen>;
-    /// The changes since the last call.
-    fn take_changes(&self) -> Vec<gm::ScreenChange>;
-    /// The page (and floor) a world position is on.
-    fn page_at(&self, pos: [f32; 3], map: Option<&str>) -> Option<(String, Option<i32>)>;
-    /// A world position in a page's map space.
-    fn world_to_page(&self, page: &str, pos: [f32; 3]) -> Option<[f32; 2]>;
-    /// A layer's markers, replaced (diffed by id).
-    fn set_layer(&self, key: &LayerKey, markers: Vec<gm::Marker>) -> Result<(), &'static str>;
-    /// A layer dropped.
-    fn remove_layer(&self, key: &LayerKey);
-    /// Several layers changed in one go (`game_core::map::set_layers`): `removed` dropped, each of `layers` replaced,
-    /// the limits checked by the result. A stand-in's: one at a time.
-    fn set_layers(&self, removed: &[LayerKey], layers: Vec<(LayerKey, Vec<gm::Marker>)>) -> Result<(), &'static str> {
-        for k in removed {
-            self.remove_layer(k);
-        }
-        for (k, markers) in layers {
-            self.set_layer(&k, markers)?;
-        }
-        Ok(())
-    }
-    /// A mod's layers and cursor dropped.
-    fn remove_owner(&self, owner: u32);
-    /// The game's icons on a page.
-    fn game_icons(&self, page: &str) -> Vec<gm::GameIcon>;
-    /// The overrides, replaced.
-    fn set_overrides(&self, overrides: Vec<gm::Override>, totals: bool);
-    /// A point of a page on the screen.
-    fn to_screen(&self, kind: GKind, spot: &Spot) -> Option<[f32; 2]>;
-    /// The point of the open pause map's page under a point of the screen (`game_core::map::from_screen`).
-    fn point_under(&self, point: [f32; 2]) -> Option<Spot>;
-    /// The target nearest a point of the open pause map.
-    fn target_at(&self, point: [f32; 2], radius: f32) -> Option<gm::Target>;
-    /// A mod wants the cursor, or no longer does.
-    fn cursor_want(&self, owner: u32, on: bool, snap: bool);
-    /// The cursor's point.
-    fn cursor(&self) -> Option<[f32; 2]>;
-    /// The cursor's events since the last call.
-    fn take_cursor_events(&self) -> Vec<gm::CursorEvent>;
-    /// A floor shown on the open pause map.
-    fn set_floor(&self, floor: i32) -> bool;
-    /// Navi's lines.
-    fn navi_lines(&self) -> Vec<String>;
-    /// One of Navi's lines played.
-    fn navi_say(&self, line: &str, if_idle: bool) -> bool;
-    /// A mod's PNG's pixels for its texture key (`Picture::Texture`: RGBA8, width, height, rows top first), or `None`:
-    /// let go. Given once a key, when decoded (a stand-in draws none: nothing to do).
-    fn set_picture(&self, key: u64, pixels: Option<(u32, u32, &[u8])>) {
-        let _ = (key, pixels);
-    }
-    /// A PNG given (`set_picture`) that no layer names now, held for its next naming: its textures let go for other
-    /// pictures, its pixels kept (a stand-in draws none: nothing to do).
-    fn rest_picture(&self, key: u64) {
-        let _ = key;
-    }
-    /// Where a screen's map is drawn this frame, while it is open (`game_core::map::placement`): the UI's map surface.
-    /// None by default: a stand-in with no map surface.
-    fn placement(&self, kind: GKind) -> Option<gm::Placement> {
-        let _ = kind;
-        None
-    }
-    /// A layer's marker's spot (`game_core::map::marker_spot`): a map root's `MapAnchor` that follows it.
-    fn marker_spot(&self, owner: u32, layer: &str, id: &str) -> Option<Spot> {
-        let _ = (owner, layer, id);
-        None
-    }
-    /// What `placement` read, or why it has none, for a run's log (`game_core::map::placement_note`).
-    fn placement_note(&self, kind: GKind) -> String {
-        let _ = kind;
-        String::new()
-    }
-    /// The map screens made from now on have room for the mods' markers (`game_core::map::set_marker_room`).
-    fn set_marker_room(&self, on: bool) {
-        let _ = on;
-    }
-    /// Whether something of the mods' reads the map screens each frame (`game_core::map::set_consumers`).
-    fn set_consumers(&self, on: bool) {
-        let _ = on;
-    }
-    /// A page's frame in the world, or none (`game_core::map::set_page_frame`): what `page_at` finds a page by.
-    fn set_page_frame(&self, page: &str, frame: Option<gm::PageFrame>) {
-        let _ = (page, frame);
-    }
-    /// The picture the minimap shows on a field (`game_core::map::minimap_picture`), whose opaque part is read for
-    /// [`Self::set_see_through`]. None by default: a stand-in draws no picture.
-    fn minimap_picture(&self) -> Option<String> {
-        None
-    }
-    /// A field minimap picture's opaque part, or none (`game_core::map::set_see_through`): the markers over its
-    /// see-through part are hidden.
-    fn set_see_through(&self, picture: &str, see: Option<gm::SeeThrough>) {
-        let _ = (picture, see);
-    }
-    /// The picture a screen shows this frame, if any (`game_core::map::FieldPicture`): what the map surface keeps each
-    /// spot to, read once for many spots. None by default: a stand-in draws no picture.
-    fn field_picture(&self, kind: GKind) -> Option<gm::FieldPicture> {
-        let _ = kind;
-        None
-    }
-    /// Whether the cursor is shown on the open pause map now (`game_core::map::cursor_shown`): the input service takes
-    /// the right stick and A from the game while it is.
-    fn cursor_shown(&self) -> bool {
-        false
-    }
-}
-
-/// The game's own map: `game_core::map`.
-pub struct GameMap;
-
-/// Whether the pause map is open on an area page: where its points and targets mean something (not the world view).
-fn area_open() -> bool {
-    gm::screen(GKind::Pause).is_some_and(|s| s.open && s.view == gm::MapView::Area)
-}
-
-impl MapGame for GameMap {
-    fn available(&self) -> bool {
-        gm::available()
-    }
-    fn screen(&self, kind: GKind) -> Option<gm::Screen> {
-        gm::screen(kind)
-    }
-    fn take_changes(&self) -> Vec<gm::ScreenChange> {
-        gm::take_changes()
-    }
-    fn page_at(&self, pos: [f32; 3], map: Option<&str>) -> Option<(String, Option<i32>)> {
-        gm::page_at(pos, map)
-    }
-    fn world_to_page(&self, page: &str, pos: [f32; 3]) -> Option<[f32; 2]> {
-        gm::world_to_page(page, pos)
-    }
-    fn set_layer(&self, key: &LayerKey, markers: Vec<gm::Marker>) -> Result<(), &'static str> {
-        gm::set_layer(key, markers)
-    }
-    fn remove_layer(&self, key: &LayerKey) {
-        gm::remove_layer(key);
-    }
-    fn set_layers(&self, removed: &[LayerKey], layers: Vec<(LayerKey, Vec<gm::Marker>)>) -> Result<(), &'static str> {
-        gm::set_layers(removed, layers)
-    }
-    fn remove_owner(&self, owner: u32) {
-        gm::remove_owner(owner);
-    }
-    fn game_icons(&self, page: &str) -> Vec<gm::GameIcon> {
-        gm::game_icons(page)
-    }
-    fn set_overrides(&self, overrides: Vec<gm::Override>, totals: bool) {
-        gm::set_overrides(overrides, totals);
-    }
-    fn to_screen(&self, kind: GKind, spot: &Spot) -> Option<[f32; 2]> {
-        gm::to_screen(kind, spot)
-    }
-    fn point_under(&self, point: [f32; 2]) -> Option<Spot> {
-        area_open().then(|| gm::from_screen(point)).flatten()
-    }
-    fn target_at(&self, point: [f32; 2], radius: f32) -> Option<gm::Target> {
-        area_open().then(|| gm::target_at(point, radius)).flatten()
-    }
-    fn cursor_want(&self, owner: u32, on: bool, snap: bool) {
-        gm::cursor_want(owner, on, snap);
-    }
-    fn cursor(&self) -> Option<[f32; 2]> {
-        gm::cursor()
-    }
-    fn take_cursor_events(&self) -> Vec<gm::CursorEvent> {
-        gm::take_cursor_events()
-    }
-    fn set_floor(&self, floor: i32) -> bool {
-        gm::set_floor(floor)
-    }
-    fn navi_lines(&self) -> Vec<String> {
-        gm::navi_lines()
-    }
-    fn navi_say(&self, line: &str, if_idle: bool) -> bool {
-        gm::navi_say(line, if_idle)
-    }
-    fn set_picture(&self, key: u64, pixels: Option<(u32, u32, &[u8])>) {
-        gm::set_picture(key, pixels);
-    }
-    fn rest_picture(&self, key: u64) {
-        gm::rest_picture(key);
-    }
-    fn placement(&self, kind: GKind) -> Option<gm::Placement> {
-        gm::placement(kind)
-    }
-    fn marker_spot(&self, owner: u32, layer: &str, id: &str) -> Option<Spot> {
-        gm::marker_spot(owner, layer, id)
-    }
-    fn placement_note(&self, kind: GKind) -> String {
-        gm::placement_note(kind)
-    }
-    fn set_marker_room(&self, on: bool) {
-        gm::set_marker_room(on);
-    }
-    fn set_consumers(&self, on: bool) {
-        gm::set_consumers(on);
-    }
-    fn set_page_frame(&self, page: &str, frame: Option<gm::PageFrame>) {
-        gm::set_page_frame(page, frame);
-    }
-    fn minimap_picture(&self) -> Option<String> {
-        gm::minimap_picture()
-    }
-    fn set_see_through(&self, picture: &str, see: Option<gm::SeeThrough>) {
-        gm::set_see_through(picture, see);
-    }
-    fn field_picture(&self, kind: GKind) -> Option<gm::FieldPicture> {
-        gm::field_picture(kind)
-    }
-    fn cursor_shown(&self) -> bool {
-        gm::cursor_shown()
-    }
-}
 
 /// A marker's picture as the mod gave it.
 #[derive(Debug, Clone, PartialEq)]
@@ -342,8 +119,6 @@ pub(crate) struct MapService {
     cursor: BTreeSet<ModId>,
     /// Layers taken away whose key the game side still has (dropped at the frame's end).
     gone: Vec<LayerKey>,
-    /// Each mod's last Navi line, in nanoseconds.
-    navi_at: HashMap<ModId, i64>,
     /// The PNGs' texture keys whose pixels the game side has.
     pictures: BTreeSet<u64>,
     /// Each mod's PNGs whose pixels the game side has, by file, the most recently named first: held once no layer
@@ -367,7 +142,7 @@ pub(crate) struct MapService {
     refused: BTreeSet<LayerKey>,
 }
 
-/// The pages' frames in the world (`game_core::map::set_page_frame`), read off the main thread from the maps' files
+/// The pages' frames in the world ([`MapGame::set_page_frame`]), read off the main thread from the maps' files
 /// (`content.read.mapFrame`'s reader) the first time a page is needed: a page a map screen loads, the map Link is on,
 /// a page `pageAt` names; and the opaque part of the picture the minimap shows on a field
 /// (`game_core::map::set_see_through`), decoded the first time it shows.
@@ -419,7 +194,6 @@ impl Default for MapService {
             overrides: None,
             cursor: BTreeSet::new(),
             gone: Vec::new(),
-            navi_at: HashMap::new(),
             pictures: BTreeSet::new(),
             held: BTreeMap::new(),
             held_changed: false,
@@ -446,7 +220,7 @@ impl MapService {
 
     /// Markers on each page, every mod's layers together, `except` one layer (whose markers are about to be
     /// replaced): what the game side holds once the frame's end has handed them over, so the limit is the game's
-    /// (`game_core::map::page_room`) with what is not handed over yet counted too.
+    /// with what is not handed over yet counted too.
     fn per_page(&self, except: Option<Handle>) -> HashMap<String, usize> {
         let mut out: HashMap<String, usize> = HashMap::new();
         for (h, _, l) in self.layers.iter() {
@@ -829,15 +603,15 @@ fn see_through(icons: Option<&dyn super::host::ItemIcons>, picture: &str) -> Opt
 }
 
 impl Services {
-    /// The game's map: the stand-in's when the hosts give one, else the game's own.
+    /// The running game's map.
     pub(crate) fn map_game(&self) -> Arc<dyn MapGame> {
-        self.hosts.borrow().map.clone().unwrap_or_else(|| Arc::new(GameMap))
+        Arc::clone(&self.game.map)
     }
 
     /// A mod's number on the game side, the [`LayerKey::owner`] of its layers (and the owner of its cursor want): `None`
     /// until it made a layer or turned the cursor on. Kept for the run, a stopped mod's too (its layers are gone from
     /// the game side: `remove_owner`), so a number never names another mod. For the map's UI surface, which keys a
-    /// mod's markers as its layers do (`game_core::map::marker_spot(owner, layer, id)`).
+    /// mod's markers as its layers do ([`MapGame::marker_spot`]).
     pub(crate) fn map_owner(&self, id: &ModId) -> Option<u32> {
         self.map.borrow().owners.get(id).copied()
     }
@@ -1098,7 +872,7 @@ impl Services {
         // (the frames read since, whoever asked: a mod that only calls `pageAt` is no consumer, and its reads land too)
         self.map_frames_take(game.as_ref());
         // (nothing of a mod's reads the map: no screen polled, no page's frame read; `pageAt` asks its own)
-        if !game.available() || self.map.get_mut().consumers != Some(true) {
+        if !self.feature(Feature::Map) || self.map.get_mut().consumers != Some(true) {
             return;
         }
         self.map_frames_step(game.as_ref());
@@ -1186,7 +960,7 @@ impl Services {
             .filter_map(|k| game.screen(k).map(|s| s.page))
             .filter(|p| !p.is_empty())
             .collect();
-        let map = game_core::state::read().and_then(|s| s.map);
+        let map = self.game.state.read().and_then(|s| s.map);
         if map != self.map.get_mut().frames.map {
             want.extend(map.clone());
             self.map.get_mut().frames.map = map;
@@ -1331,7 +1105,6 @@ impl Services {
             m.overrides = None;
         }
         let cursor = m.cursor.remove(id);
-        m.navi_at.remove(id);
         m.image_sets.remove(id);
         m.held_changed |= m.held.remove(id).is_some();
         let owner = m.owners.get(id).copied();
@@ -1373,7 +1146,7 @@ impl MapApi for Services {
                 let pages = [GKind::Pause, GKind::Minimap]
                     .into_iter()
                     .filter_map(|k| game.screen(k).map(|s| s.page))
-                    .chain(game_core::state::read().and_then(|s| s.map));
+                    .chain(self.game.state.read().and_then(|s| s.map));
                 for p in pages.filter(|p| !p.is_empty()) {
                     self.map_frame_ask(&p);
                 }
@@ -1657,36 +1430,6 @@ impl MapMarkerApi for Services {
             l.dirty = true;
         }
         Ok(())
-    }
-}
-
-impl NaviApi for Services {
-    fn lines(&self, cx: &mut CallCx<'_>) -> ApiResult<Vec<String>> {
-        cx.main()?;
-        Ok(self.map_game().navi_lines())
-    }
-
-    fn say(&self, cx: &mut CallCx<'_>, line: &str, options: &NaviSayOptions) -> ApiResult<bool> {
-        cx.main()?;
-        let game = self.map_game();
-        if !game.navi_lines().iter().any(|l| l == line) {
-            return Err(ApiError::unknown_name("naviLines", line));
-        }
-        if self.game_mode() != crate::bindings::GameMode::Play {
-            return Ok(false);
-        }
-        let now = host_sys::time::now_ns();
-        {
-            let m = self.map.borrow();
-            if m.navi_at.get(cx.mod_id).is_some_and(|&t| now - t < NAVI_GAP_NS) {
-                return Ok(false);
-            }
-        }
-        let said = game.navi_say(line, options.if_idle == Some(true));
-        if said {
-            self.map.borrow_mut().navi_at.insert(cx.mod_id.clone(), now);
-        }
-        Ok(said)
     }
 }
 

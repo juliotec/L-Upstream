@@ -20,12 +20,10 @@ pub const SUFFIX: &str = " (Longshot)";
 const ICON: u32 = 3;
 const NAME: u32 = 5;
 
-pub(crate) const GAME_ID: u64 = 0x0400_4860_24DE_C000;
-
-/// The names as the games write them, by title id: a .nup's names are fit for a file name (its dumper drops what
-/// Windows refuses in one, so the colon of the name the game shows is gone).
+/// The name as the game writes it, from its package: a .nup's names are fit for a file name (its dumper drops what
+/// Windows refuses in one, a colon say).
 fn known_name(id: u64) -> Option<&'static str> {
-    (id == GAME_ID).then_some("The Legend of Zelda: Ocarina of Time")
+    games::by_title(id).map(|g| g.name.as_str())
 }
 
 /// A title's metadata records, by kind (the first of each); what does not parse ends the list.
@@ -112,6 +110,7 @@ mod tests {
         assert_eq!(r.len(), 2);
         assert_eq!(clean(&String::from_utf8_lossy(r[&5])), "Game Name");
         assert_eq!(known_name(0x0400486024dec000), Some("The Legend of Zelda: Ocarina of Time"));
+        assert_eq!(known_name(0x0100000000001000), None);
     }
 
     #[test]

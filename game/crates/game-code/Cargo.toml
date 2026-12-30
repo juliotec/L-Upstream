@@ -1,0 +1,41 @@
+[package]
+name = "game-code"
+description = "The games' own code: each games/<id>/src/lib.rs, a module here, and what the game side calls in it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+# (the bindings of a game's own part of the mod API, and its services: GameCode::services)
+api.workspace = true
+games.workspace = true
+# (what a game gives the mod API: GameCode::parts)
+game-api.workspace = true
+# (what a game's code may use: the game side's crates. A game adds none of its own)
+content.workspace = true
+debug-progress.workspace = true
+game-core.workspace = true
+game-sites.workspace = true
+guest.workspace = true
+host-sys.workspace = true
+progress.workspace = true
+serde_json.workspace = true
+# (a system mod of a package's that its code calls)
+sysmod-sprint-walk.workspace = true
+
+[features]
+# (the games' own calls of the mod tests' fake game: GameCode::testing)
+fake = []
+
+[dev-dependencies]
+api = { workspace = true, features = ["fake"] }
+content = { workspace = true, features = ["testkit"] }
+game-core = { workspace = true, features = ["fake"] }
+game-sites = { workspace = true, features = ["fake"] }
+guest = { workspace = true, features = ["fake"] }
+host-sys = { workspace = true, features = ["fake"] }
+
+[lints]
+workspace = true

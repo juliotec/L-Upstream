@@ -23,15 +23,10 @@ fn strs(v: &Value) -> Vec<&str> {
     v.as_array().expect("a list").iter().map(|x| x.as_str().expect("a text")).collect()
 }
 
-/// {id: setting} of every mod's settings (game/mods/*/mod.toml).
+/// {id: setting} of every mod's settings (every system mod's mod.toml).
 fn decls() -> BTreeMap<String, toml::Value> {
-    let mut folders: Vec<PathBuf> = std::fs::read_dir(root().join("game/mods"))
-        .unwrap()
-        .flatten()
-        .map(|e| e.path().join("mod.toml"))
-        .filter(|p| p.is_file())
-        .collect();
-    folders.sort();
+    let folders: Vec<PathBuf> =
+        mod_manifest::system_folders(&root()).into_iter().map(|(_, rel)| root().join(rel).join("mod.toml")).collect();
     let mut out = BTreeMap::new();
     for f in folders {
         let text = std::fs::read_to_string(&f).unwrap();

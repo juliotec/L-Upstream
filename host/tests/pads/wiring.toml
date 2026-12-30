@@ -34,26 +34,26 @@ why = "closing a pad forgets its jack reader (host/tests/pads/headphones)"
 [[rule]]
 file = "host/nn_hid.c"
 has = ["controlled += hos_headset_pads(&raw, s);",
-       "    hos_pad_hook(connected, played, &buttons, stick);\n    /* (longshot) Third person's Move direction", "    if (!hos_input_held() && hos_headset_move_now(move_turn) && !game_menu_screen_up())\n        hs_move_turn(stick, move_turn[0], move_turn[1]);",
+       "    hos_pad_hook(connected, played, &buttons, stick);\n    /* (longshot) Third person's Move direction", "    if (!hos_input_held() && hos_headset_move_now(move_turn) && !own_menu)\n        hs_move_turn(stick, move_turn[0], move_turn[1]);",
        "return env ? !env_value_off(env) : menu != 0 || hos_headset_live();",
        "hos_headset_rumble_side(dev, fmaxf(vibration_amp[dev][0], vibration_amp[dev][1]));",
        "hos_headset_rumble_side(0, 0), hos_headset_rumble_side(1, 0);",
-       "const int r2 = hos_headset_hookshot(pads_r2_seen, pads_open_seen, input_source, (int)(buttons >> B_ZR & 1), &fell);",
+       "const int zr_pull = hos_headset_zr_pull(pads_r2_seen, pads_open_seen, input_source, (int)(buttons >> B_ZR & 1), &zr_lost);",
        "        const int n = hos_sdl_pads(&raw, s, &deck_builtin, &r2, &touch);\n        pads_r2_seen = r2, pads_touch_seen = touch;",
        "            *buttons |= pads_touch_buttons();",
        "    *buttons |= pads_touch_buttons();   /* (longshot) the touchpad's Map and Pause, from the pads' reading just above */",
        "                                                : input_source == HS_SOURCE_BEHIND;",
-       "HOS_SETTING(hookshot_cancel, 0), menu_open || fell);",
+       ".zr_lost = zr_lost != 0,",
        "    pads_open_seen = sdl_pads | xinput_pads << 16;",
        "        if (played == MOVIE_PLAY_PAD) {",
        "    input_in_front = 0;\n    input_source = HS_SOURCE_NONE;",
        "const int source = menu_open ? HS_SOURCE_NONE : input_source;",
-       "(void)hos_headset_hookshot(0, 0, HS_SOURCE_NONE, 0, &fell);",
+       "(void)hos_headset_zr_pull(0, 0, HS_SOURCE_NONE, 0, &zr_lost);",
        "        sprint_excluded = 1;\n        input_source = HS_SOURCE_BRIDGE;",
        "        sprint_excluded = 1;\n        input_source = HS_SOURCE_SCRIPT;",
        "pads_read(&pb, ps, deck_builtin_input);\n    pad_raw_player_set((uint32_t)pad_raw_now, PAD_PLAYER_PADS);", "input_source = HS_SOURCE_BEHIND;\n            pads_for_game(buttons, stick, ps, NULL);",
        "input_source = HS_SOURCE_FRONT;   /* (longshot) in front: the pads read for the game just below, and the keys */"]
-why = "the controllers are one more pad before the player's mapping, play the game's vibration and its stop, and their right trigger's pull is the Hookshot's squeeze where their ZR reaches the game"
+why = "the controllers are one more pad before the player's mapping, play the game's vibration and its stop, and their right trigger's pull is the game's rules' where their ZR reaches the game"
 
 [[rule]]
 file = "host/pad_sdl.c"

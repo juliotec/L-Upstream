@@ -1,12 +1,15 @@
-# Routes (assets/routes/, scripts/devtools/routes.py): a route holds no guest words, menu addresses, text or saves of
+# Routes (games/oot/routes/, scripts/devtools/routes.py): a route holds no guest words, menu addresses, text or saves of
 # one's own, and every committed route passes.
+import contextlib
+import io
 import json
 import unittest
+from types import SimpleNamespace
 
 from tests.py.support import ROOT
-from devtools import routes
+from devtools import games, routes
 
-SAVES = str(ROOT / "assets" / "saves")
+SAVES = [str(ROOT / "games" / "oot" / "saves")]
 
 
 def line(**kw):
@@ -56,8 +59,17 @@ class Routes(unittest.TestCase):
         for what, lines in BAD.items():
             self.assertTrue(routes.check_lines(lines, SAVES), what)
 
+    def test_the_command_finds_them(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(routes.cmd_list(None), 0)
+            self.assertEqual(routes.cmd_check(SimpleNamespace(files=[])), 0)
+        self.assertRegex(out.getvalue(), r"(?m)^zora-domain +[0-9.]+ s  from ")
+        self.assertIn("zora-domain.jsonl: ok", out.getvalue())
+        self.assertEqual(routes.read_route(routes.route_file("zora-domain", games.default()))["name"], "zora-domain")
+
     def test_committed_routes(self):
-        folder = ROOT / "assets" / "routes"
+        folder = ROOT / "games" / "oot" / "routes"
         for path in sorted(folder.glob("*.jsonl")):
             self.assertFalse(routes.check_lines(path.read_text(encoding="utf-8").splitlines(), SAVES), path.name)
         self.assertTrue((folder / "README.md").is_file())

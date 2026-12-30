@@ -97,7 +97,7 @@ is set: its saved value stays the player's while the switch chooses the run's pi
 (the Output resolution preview's countdown) are in the status (`question`, `previewSeconds`, which the game fills); the menu mod asks
 them in its own words and `answer(yes)` replies.
 
-**Save.** The power menu tracks each request by `status().save.run`. During play and while paused, `game_core::save_now` asks the game's autosave scheduler to save. The save-slots mod checks the chosen slot. Save and Quit and Save and Restart wait until a save begun after the request is committed and the mods' data of it is written. See [how the power menu confirms a save](saves.md#how-the-power-menu-confirms-a-save).
+**Save.** The power menu tracks each request by `status().save.run`. During play and while paused, `game_core::save_now` asks the game's autosave scheduler to save. The save-slots mod checks the chosen slot. Save and Quit and Save and Restart wait until a save begun after the request is committed and the mods' data of it is written. The menu reaches it through the game's part (`game_api::SaveGame`); a game without one refuses the press, and the menu says the save was not made. See [how the power menu confirms a save](saves.md#how-the-power-menu-confirms-a-save).
 
 When a request fails, `status().save.why` can identify the title screen (`title`), loading (`loading`), an event or movie (`cutscene`), an unsuitable pause state (`paused`), Game Over or the game's safety restriction (`restricted`) or a lack of safe autosave slots (`no_slot`). If a per-save mod write fails (`mod_storage_failed`), game progress may already be on disk. Unknown failures leave the reason empty.
 
@@ -199,7 +199,7 @@ A link or a button's row may show what its page holds: the value of a row (`valu
 picking button, whose page then has that value checked: Time of day shows the hour), or how many of a page's rows are on
 (`count`: the inventory's categories). Neither shows while a row it reads is locked. A page marked `checklist` (the
 inventory's) draws its rows with the kit's `Checklist`: a toggle a thing had or not, a slider a count, a choice a level.
-Those rows are the cheats mod's (`game/mods/cheats`, keys `inv_*`), which keeps each at what the game says Link holds
+Those rows are the cheats mod's (`games/oot/mods/cheats`, keys `inv_*`), which keeps each at what the game says Link holds
 and makes the game's edits for the player's changes.
 
 Its tests (`Longshot.exe mod test game/mods/menu`, run by `cargo test -p modtool` too) hold each page's layout to

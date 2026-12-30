@@ -91,9 +91,6 @@ def check_tool(tool, draw):
             raise SystemExit("the sources' merge: %d records, expected the tour's two and the contributed list's new program" % len(recs))
         if tool.read(os.path.join(src, tool.CONTRIB, "someone-played" + tool.EXT)) != [tool.compute_record(K2), c]:
             raise SystemExit("a contributed list keeps its own records, the tour's too (the tour's list is replaced whole)")
-        os.makedirs(os.path.join(d, tool.SOURCES[0]))
-        os.replace(src, os.path.join(d, *tool.SOURCES))
-        src = os.path.join(d, *tool.SOURCES)
         many = [tool.compute_record(k) for k in range(1, tool.COMPUTE_MOST + 1)]
         path = os.path.join(src, tool.CONTRIB, "too-many" + tool.EXT)
         tool.write(path, many)

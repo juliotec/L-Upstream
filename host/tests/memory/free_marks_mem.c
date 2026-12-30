@@ -13,7 +13,6 @@ int64_t hos_now_ns(void) { return 0; }
 static int cores_away;
 int hos_vcore_away(void) { cores_away++; return 1; }
 void hos_vcore_back(void) { cores_away--; }
-const char hos_main_build_id[] = "test";
 uint32_t hos_output_size(int height) { return height ? 720 : 1280; }
 static void test_given(uint64_t a, uint64_t n, int back) {   /* (cut into given_back_locked's first line) */
     if (back && n) gave_calls++, gave_stale &= !hos_guest_range(a, n) || bytes_are(a, n, 0xAB);

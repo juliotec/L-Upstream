@@ -375,7 +375,7 @@ fn point_ok(what: &str, v: &Vec3) -> ApiResult<[f64; 3]> {
 
 fn rotation_ok(what: &str, r: &Rotation) -> ApiResult<[f32; 9]> {
     if [r.yaw, r.pitch, r.roll].iter().all(|v| v.is_finite() && v.abs() <= ANGLE_LIMIT) {
-        Ok(game_core::actors::rotation_from_angles(r.yaw, r.pitch, r.roll))
+        Ok(game_api::actors::rotation_from_angles(r.yaw, r.pitch, r.roll))
     } else {
         Err(ApiError::argument(format!(
             "{what} is {{yaw, pitch, roll}} in degrees, each a number within {ANGLE_LIMIT}"
@@ -1042,11 +1042,8 @@ impl Services {
             // while it is not listed)
             let (base, turn) = match s.follow {
                 None => ([0.0; 3], None),
-                Some(a) => match game_core::actors::find(
-                    main,
-                    game_core::actors::Handle { id: a.id, generation: a.generation },
-                ) {
-                    Some(game_core::actors::Actor { pos: Some(p), rot, .. }) => (p.map(f64::from), rot),
+                Some(a) => match self.game.actors.find(main, super::actors::game_handle(a)) {
+                    Some(game_api::actors::Actor { pos: Some(p), rot, .. }) => (p.map(f64::from), rot),
                     _ => continue,
                 },
             };
@@ -2144,7 +2141,7 @@ mod tests {
     #[test]
     fn a_models_transform_is_its_rotation_scaled_then_its_place() {
         // (yaw 90: its +z forward faces +x)
-        let r = game_core::actors::rotation_from_angles(90.0, 0.0, 0.0);
+        let r = game_api::actors::rotation_from_angles(90.0, 0.0, 0.0);
         let t = transform(&r, 2.0, [1.0, 2.0, 3.0]);
         let fwd = [t[2], t[6], t[10]];
         assert!((fwd[0] - 2.0).abs() < 1e-5 && fwd[1].abs() < 1e-5 && fwd[2].abs() < 1e-5, "{fwd:?}");

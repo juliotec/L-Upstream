@@ -3,6 +3,7 @@
 // vk_framegen.cpp's framegen_record run together; and dispatch's stamping order.
 #include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "check.h"
+#include "game_shaders_given.h"
 #include "std_all.h"
 #include <climits>
 #include <condition_variable>
@@ -311,6 +312,7 @@ static bool typed_upscale(VkCommandBuffer, VkImageView, VkImageView, Texture*, u
     return true;
 }
 static void route_publish(upscale_route::Route, bool, const Texture*, const Texture*, uint32_t, int = 0, bool = false) {}
+static const GameShadersGiven given("upscaler fd029a317a9a4b94");
 #include "cut/fg_h2d_draw.inc"
 constexpr int kMaxMult = 8;
 #include "cut/fg_h2d_state.inc"
@@ -472,7 +474,7 @@ static void dispatch_gameplay_route(const NvnState& s, const Program& p, bool us
         (void)rejected_taken;
 #ifdef HAS_SCENE_UPSCALE_HELPER
         if (s.in_tex && s.out_tex && s.in_tex->format == s.out_tex->format && framegen_on())
-            temporal_note_scene_upscale(gameplay_network(p.key), s.in_tex, s.out_tex, 0);
+            temporal_note_scene_upscale(gameplay_network(p), s.in_tex, s.out_tex, 0);
 #endif
         return;
     }

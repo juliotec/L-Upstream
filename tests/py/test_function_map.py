@@ -91,9 +91,9 @@ memView(); console.log(JSON.stringify([own, els.mainview.innerHTML]));
 """
 
 DIFF = """\
-diff --git a/game/sites/sites.toml b/game/sites/sites.toml
---- a/game/sites/sites.toml
-+++ b/game/sites/sites.toml
+diff --git a/games/oot/sites.toml b/games/oot/sites.toml
+--- a/games/oot/sites.toml
++++ b/games/oot/sites.toml
 @@ -1,3 +1,12 @@
 +[[site]]
 +name = "demo.kernel"
@@ -773,12 +773,12 @@ class FunctionMap(unittest.TestCase):
              'const ENDS: &[(&str, SiteFn)] = &[\n    ("demo.aEnd", x::on_a_end),\n];\n'
         assert um.engine_sites(rs) == ["demo.a", "demo.b"] and um.engine_sites("") == []
         # (a site a merged pull request added counts when its doc says the host can do the work)
-        docs = {s["name"]: s.get("doc", "") for s in tomllib.loads((ROOT / "game/sites/sites.toml").read_text(encoding="utf-8"))["site"]}
+        docs = {s["name"]: s.get("doc", "") for s in tomllib.loads((ROOT / "games/oot/sites.toml").read_text(encoding="utf-8"))["site"]}
         assert all(um.replaces(docs[s]) for s in (*um.engine_sites((ROOT / um.CLOTH_RS).read_text(encoding="utf-8")), *um.MAIN_SITES))
         assert not any(um.replaces(docs[s]) for s in ("cloth.time", "cloth.solve", "cloth.linksEnd", "movie.frameCount"))
         cloth = um.engine_sites((ROOT / um.CLOTH_RS).read_text(encoding="utf-8"))
         assert "cloth.bend" in cloth and not {"cloth.time", "cloth.solve"} & set(cloth), cloth
-        names = set(re.findall(r'^name = "([^"]+)"', (ROOT / "game/sites/sites.toml").read_text(encoding="utf-8"), re.M))
+        names = set(re.findall(r'^name = "([^"]+)"', (ROOT / "games/oot/sites.toml").read_text(encoding="utf-8"), re.M))
         assert {*cloth, *um.MAIN_SITES} <= names, {*cloth, *um.MAIN_SITES} - names
 
     def test_out_inside_the_checkout_is_refused(self):

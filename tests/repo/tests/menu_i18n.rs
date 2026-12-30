@@ -97,14 +97,7 @@ fn menu() -> BTreeSet<String> {
     menu.extend(c_strings(&text.join("\n")));
     // (the system mods' settings, which the menu system mod draws and translates as its own, as game/mods/*/src writes
     // them, a Rust string's line breaks joined)
-    let mods: Vec<String> = std::fs::read_dir(root().join("game/mods"))
-        .unwrap()
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .map(|e| format!("game/mods/{}", e.file_name().to_string_lossy()))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let mods: Vec<String> = mod_manifest::system_folders(root()).into_iter().map(|(_, rel)| rel).collect();
     for m in &mods {
         for p in glob(&format!("{m}/src"), ".rs") {
             menu.extend(c_strings(&unbreak.replace_all(&read(&p), "")));

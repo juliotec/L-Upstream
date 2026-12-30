@@ -253,7 +253,7 @@ inline bool patch(const std::vector<uint32_t>& in, std::vector<uint32_t>& out, c
     std::map<std::vector<uint32_t>, uint32_t> types;                          // (a type's opcode and operands -> its id)
     std::vector<Match> matches;
     // (a gem's sphere map, the rupees': a 2D lookup whose red, green and blue are each multiplied by 30, that factor a
-    // float constant: c5[106] x 30 x the map in their lit sum (the Eden IR of a5ab9e9efb5f0553). sample -> its 3 bits seen)
+    // float constant: c5[106] x 30 x the map in their lit sum (a gem's Eden IR). sample -> its 3 bits seen)
     std::unordered_map<uint32_t, size_t> samples_2d;                          // (a 2D lookup's result -> its place)
     std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> extracts;     // (a component of one: id -> (lookup, index))
     std::unordered_map<uint32_t, uint32_t> thirty_seen;                       // (lookup -> bits of its components times 30)

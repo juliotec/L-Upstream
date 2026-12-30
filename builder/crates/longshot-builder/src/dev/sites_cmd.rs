@@ -2,8 +2,7 @@
 //! image and its discovery (the same as the lift's: `cfg`, from the image alone), a line each. Exits 1 when a site
 //! does not resolve or does not fit, naming it, as the lift would stop.
 
-use image::Image;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: longshot-builder dev sites --image <dir> --tables <game>";
@@ -39,25 +38,8 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let image = match Image::load(&args.image) {
-        Ok(i) => i,
-        Err(e) => {
-            crate::output::error(format_args!("longshot-builder dev sites: {}: {e}", args.image.display()));
-            return ExitCode::FAILURE;
-        }
-    };
-    let inputs = match cfg::entries::inputs(&image) {
-        Ok(i) => i,
-        Err(e) => {
-            crate::output::error(format_args!("longshot-builder dev sites: the image's modules: {e}"));
-            return ExitCode::FAILURE;
-        }
-    };
-    let mut d = cfg::Discovery::new(&image, inputs);
-    d.run();
-    let plan = d.plan(&args.image.join("image.bin"));
-    match sites::apply(&sites::Tables::new(&args.tables), &image, &plan) {
-        Ok(Some((_, placement))) => {
+    match placed(&args.image, &args.tables) {
+        Ok(Some(placement)) => {
             for line in &placement.log {
                 crate::output::stdout(format_args!("{line}"));
             }
@@ -69,8 +51,16 @@ pub fn run(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            crate::output::error(format_args!("{e}"));
+            crate::output::error(format_args!("longshot-builder dev sites: {e}"));
             ExitCode::FAILURE
         }
     }
+}
+
+/// The sites of `tables` for the build in the folder `image`, placed as the lift places them; `None` when no table names
+/// the build.
+pub fn placed(image: &Path, tables: &Path) -> Result<Option<sites::Placement>, String> {
+    let (image, plan) = re_index::facts::discovered(image)?;
+    let applied = sites::apply(&sites::Tables::new(tables), &image, &plan).map_err(|e| e.to_string())?;
+    Ok(applied.map(|(_, placement)| placement))
 }

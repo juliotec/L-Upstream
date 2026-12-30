@@ -49,7 +49,20 @@ fn dev_commands() -> Vec<(String, Vec<&'static str>)> {
         ),
         (
             format!("{BUILDER}/dev/mod.rs"),
-            vec!["discover", "sites", "site-hooks", "lift", "words", "profile", "decode", "facts", "disasm", "tools"],
+            vec![
+                "discover",
+                "sites",
+                "package",
+                "missing",
+                "site-hooks",
+                "lift",
+                "words",
+                "profile",
+                "decode",
+                "facts",
+                "disasm",
+                "tools",
+            ],
         ),
     ]
 }
@@ -134,7 +147,8 @@ fn doc_files() -> Vec<String> {
             (p.starts_with("docs/") && p.ends_with(".md"))
                 || p == "README.md"
                 || (p.starts_with("builder/") && p.ends_with("/README.md"))
-                || (p.starts_with("game/") && p.rsplit('/').next().unwrap().starts_with("README"))
+                || ((p.starts_with("game/") || p.starts_with("games/"))
+                    && p.rsplit('/').next().unwrap().starts_with("README"))
         })
         .collect()
 }

@@ -43,9 +43,9 @@ fn legacy_ids() -> Vec<(String, i64)> {
             }
         }
     }
-    // (the action is a command, not a setting: game/mods/cheats/src/command.rs CHEAT_ACTION takes settings.rs's number)
-    let cheats = common::read("game/mods/cheats/src/settings.rs");
-    let command = common::read("game/mods/cheats/src/command.rs");
+    // (the action is a command, not a setting: games/oot/mods/cheats/src/command.rs CHEAT_ACTION takes settings.rs's number)
+    let cheats = common::read("games/oot/mods/cheats/src/settings.rs");
+    let command = common::read("games/oot/mods/cheats/src/command.rs");
     assert!(
         command.contains(r#"key: "cheat_action", legacy_id: crate::settings::legacy::ACTION"#),
         "cheat_action has no legacy id"

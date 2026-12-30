@@ -996,7 +996,7 @@ static void dec_acquire(Ctx *c) {
     }
     int held = 0;
     {   /* (longshot, issue 1964) and none ahead of it. The game takes the next picture when its count of the movie's 60ths
-           says so (the game side's movie.frameCount, game/crates/game-core video), and while a movie plays the frames are paced at 240 and the count
+           says so (the game side's movie.frameCount, games/oot/crates/game-core video), and while a movie plays the frames are paced at 240 and the count
            follows their time, not the clock: on an RTX 3080 at ~226 fps the opening's picture ran ahead, 0.2 s after 6 s
            and 0.73 s at its end, while its sound kept the clock (heard as the sound coming late). A picture more than
            `late` ahead waits in the queue, and the buffer handed out shows the last picture again: copied into it from

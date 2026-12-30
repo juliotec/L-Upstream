@@ -10,4 +10,5 @@ permissions = ["hooks.call"]
 requires = ["hooks.call"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

@@ -214,7 +214,7 @@ static int fake_save_root(char *out, size_t cap) {
 }
 /* (the game) the map and the teleport: a teleport asked for is taken by the game's thread at its next frame, as the player's
    update takes it, unless teleport_held (not in play: nobody takes it). Link is the child: destination 2 has no child map,
-   so it is refused, as the game side's teleport (game/crates/game-core travel.rs) refuses it */
+   so it is refused, as the game side's teleport (games/oot/crates/game-core travel.rs) refuses it */
 static const char *const dest_child[3] = {"KokiriForest_Child", "HyruleField_Child", NULL};
 static const char *const dest_adult[3] = {"KokiriForest_Adult", "HyruleField_Adult", "GerudoFortress_Adult"};
 static char fake_map_now[80];
@@ -233,7 +233,7 @@ static int fake_destination(int i, const char **child, const char **adult) {
     return 1;
 }
 /* (the age switch: asked as a teleport is, with teleport_asked = AGE_ASKED + 1 for the adult, + 0 the child; taken, Link
-   that age already: nothing done (result 2), else his age flips and the map reloads in it, as the game side's age switch (game/crates/game-core travel.rs) does.
+   that age already: nothing done (result 2), else his age flips and the map reloads in it, as the game side's age switch (games/oot/crates/game-core travel.rs) does.
    stale_age: the state's sample of the age is the other one, as an old sample can be) */
 enum { AGE_ASKED = 100 };
 static volatile int fake_child = 1, stale_age;

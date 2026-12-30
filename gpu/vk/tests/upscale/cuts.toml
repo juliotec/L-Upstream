@@ -163,7 +163,8 @@ replace = [["flush_mapped_range(", "skip_flush("]]
 # (test_movie_upscale_policy: which networks a dispatch leaves to the linear fallback)
 [movie_upscale_call]
 source = "gpu/vk/vk_draw.cpp"
-parts = [{block = "bool gameplay_network(uint64_t key) {"}, {block = "static bool fixed_share_network(uint64_t key)"}]
+parts = [{block = "bool gameplay_network(uint64_t key) {"}, {block = "bool gameplay_network(const Program& p) {"},
+         {block = "static bool fixed_share_network(uint64_t key)"}, {block = "static bool fixed_share_network(const Program& p)"}]
 
 [movie_upscale_slow]
 source = "gpu/vk/vk_draw.cpp"

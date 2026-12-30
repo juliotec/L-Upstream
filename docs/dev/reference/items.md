@@ -9,9 +9,9 @@ its map and its placement's 64-bit id.
 | What | Where |
 |---|---|
 | The API: `checked`, `granted`, `grant`, `held`, `remove`, the grant queue | `game/crates/api/src/services/items.rs` |
-| The game's half: the pouch's add watched, checks found, give and take | `game/crates/game-core/src/items.rs` |
-| The rules' tables (`rules.rewards`, `prices`, `bottles`, `rupees`) | `game/crates/api/src/services/rules.rs`; the game's side `game/crates/game-core/src/rewards.rs` and `game/crates/game-core/src/rules.rs` |
-| The sites | `items.pouchAdd`, `items.pouchAdded`, `save.load`, `rewards.drop`, `rewards.dropOther`, `rewards.content`, `rewards.gift`, `rewards.giftCount`, `rules.rupees`, `rules.bottle`, `rules.price`, `rules.priceOther` in `game/sites/sites.toml` |
+| The game's half: the pouch's add watched, checks found, give and take | `games/oot/crates/game-core/src/items.rs` |
+| The rules' tables (`rules.rewards`, `prices`, `bottles`, `rupees`) | `games/oot/src/rules.rs`; the game's side `games/oot/crates/game-core/src/rewards.rs` and `games/oot/crates/game-core/src/rules.rs` |
+| The sites | `items.pouchAdd`, `items.pouchAdded`, `save.load`, `rewards.drop`, `rewards.dropOther`, `rewards.content`, `rewards.gift`, `rewards.giftCount`, `rules.rupees`, `rules.bottle`, `rules.price`, `rules.priceOther` in `games/oot/sites.toml` |
 | The checks | `cargo test -p api`, `cargo test -p game-core` |
 
 ## Items that reach Link
@@ -22,7 +22,7 @@ its return (bit 0 of w0: whether the add happened). They run on the game's threa
 per-thread stack, since the add calls itself to grow a wallet or a quiver) and handed over at the next poll on the main
 thread, which fires `items.granted`.
 
-The game's reason numbers map to Longshot's (`REASONS` in `game/crates/game-core/src/items.rs`): 0 `pickedUp`, 1 `used`, 2 `putBack`,
+The game's reason numbers map to Longshot's (`REASONS` in `games/oot/crates/game-core/src/items.rs`): 0 `pickedUp`, 1 `used`, 2 `putBack`,
 3 `broke`, 4 `sold`, 5 `bought`, 6 `borrowed`, 7 `event`, 8 `sequence`, 9 `script`, 10 `museumTrade`, 11
 `museumReturn`; any other number is `unknown`.
 

@@ -1,0 +1,82 @@
+# The game's shader programs the renderer does something for: <role> <key> [<value>=<number>[:<number>]]...
+# The roles, their values and how a key is found: docs/dev/reference/game-shaders.md.
+
+# Its own upscale of the 3D, a neural network by the Render resolution it runs at: 75 % and Auto (after SMAA), 100 %, and
+# 67, 58, 50, 42 and 33 %. (Left out, 9dc98871eb7fc101's picture is black under the HUD)
+upscaler fd029a317a9a4b94
+upscaler-full 9dc98871eb7fc101
+upscaler-share 6676619641320ba7 at=8
+upscaler-share f10782f9e58b6a7c at=7
+upscaler-share 72ba090c70fe2614 at=6
+upscaler-share 19346f9c9299279e at=5
+upscaler-share 0775215f8da720e6 at=4
+
+# Its own anti-aliasing after the tone map: the first finds the edges, the second makes the blend weights from them, and
+# 6637ac1d052d22d4 blends and encodes the picture the upscale takes
+aa-edges 26fe0c70ab9fc547
+aa-weights 685adb41edc19de7
+
+# Link's hair in the depth pre-pass: skinned (the bones in binding 4), its sway along the normal in its vertex stage alone (binding
+# 3 the wind's). Not its lit program (22412f4b555c8582): that pass's depth target is not the scene's, and the positions are the same
+motion-capture e56b2a466be24f0f
+# An alpha-tested shape of the depth pre-pass at Zora's River's falls whose vertices wave
+motion-capture 5c1aa67aea93a84f
+
+# Zora's River's surface, drawn after the fog: its two sides are two programs with the same meshes (the corners in the other
+# order), each culled to its side. The words read from their fragment stage (2026-12-08, child)
+flow-water ffbbbce750243eb1 map=19 time=9:81 strength=11:76 rate=11:78 foam=20 foam-strength=11:77 foam-rate=11:79 foam-scale=11:57
+flow-water f308ffc6713fa5ea map=19 time=9:81 strength=11:76 rate=11:78 foam=20 foam-strength=11:77 foam-rate=11:79 foam-scale=11:57
+# The foam on the pool at the falls' base and on the rapids, drawn after the fog (one model)
+uv-scroll 5bad2b2d41c3107b time=10:80 speed-a=12:74 speed-b=12:75
+# The falls' sheet: three meshes of the lit pass, their depth drawn before by a pre-pass program
+uv-scroll 6826f8fcd217aed9 time=10:80 speed-a=12:74 speed-b=12:75
+
+# The decorative short blades' depth pre-pass
+mesh-capture 8a8304edb7bdf4bf
+
+# The simulated turf (Hyrule Field's and other wide grass). By their code's key: the two programs that list the blades in reach and
+# where c0 names the list (the first Hyrule Field's), and the four that sort the list into the two pools; each with the records
+# its list or pool holds
+turf-list d5a9475f2790532e header=0x40 cap=143360
+turf-list bdcc9ddf7ca7cabd header=0x30 cap=143360
+turf-pools 3de6d86ec7e6720e cap=138240
+turf-pools 64978274654e224c cap=138240
+turf-pools 9a6fe9d7a7ce2007 cap=138240
+turf-pools b0cc49ac253104cc cap=138240
+# The mesh programs that draw the pools in the depth pre-pass (their lit ones, d2836c686e8b1c3c and 3b072f1a3452b908, add nothing)
+turf-blade a6a688bae3c9b80c
+turf-ribbon 6afe3fda3f4b1752
+
+# Ray tracing. The combine of the light mask: another program in each kind of place, not each map. The light a bounce adds, from
+# linear scene colour before the fog, on over off
+# Kokiri Forest, Kakariko Village, the Market (sunlit ground under cover): +11 % at 2
+light-mask d8180bd8c6ecc77b light=2 rays=8
+# Hyrule Field, Lake Hylia (not measured)
+light-mask 590952439f58fc96 light=2 rays=12
+# Inside the Deku Tree, its entrance (either of the two), Zora's Domain, Dodongo's Cavern: +26 % at 2, +16 % at 1, no overbright
+# seen; 1.5 keeps it nearer the outdoors' gain
+light-mask 02ae25f1d5797f30 light=1.5 rays=8
+light-mask 4e7f9b152519b671 light=1.5 rays=8
+# Death Mountain Trail, a rock canyon in full sun: +11 % at 2
+light-mask a3dbbb6cb2054ed3 light=2 rays=8
+# Kokiri Forest's falling leaves, found by per-draw readback at the spawn (4a91d92f1b5a8d3e is the leaves lying on the path)
+falling-leaves 5bea5f63bbd3d665
+# The vertex code of 9be36373b6c47567, a layer of the terrain drawn 5 cm under the ground
+terrain-layer d1d1a84311b024bb height=-0.05
+# The rupees
+gem a5ab9e9efb5f0553
+
+# What one driver does wrong
+# The slices of two 64^3 BC4 noise volumes, 128 draws while an area loads, rendered through raw RGBA16UI views
+skip-without-view 53509044401d78d2
+# The Deku Tree's web, a BC4 texture
+new-pass dc5db6b9f2ab0da3
+# The Deku Tree's web, its vertex code
+inline-loads b449bcdb69b36a8a
+# A cloth's colour pass
+unoptimized 5fa56485a6b07619
+# The meshlet culling's task shader (30 programs use it)
+mesh-no-cull 2c56dc1006942f74
+
+# The fragment code of the picture's last pass, which applies the exposure
+final-pass 73320e720a317817

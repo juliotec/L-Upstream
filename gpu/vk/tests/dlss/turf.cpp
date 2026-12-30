@@ -5,6 +5,7 @@
 // three stages against dlss_turf::Push, which of a frame's noted draws are taken, the switch, and the places in the
 // chain and the draw recording that the pass hangs on.
 #include "check.h"
+#include "game_shaders_given.h"
 #include "source_text.h"
 #include "capture_push.h"
 #include "dlss_turf.h"
@@ -414,13 +415,12 @@ TEST_CASE("RX_VK_DLSS_TURF: on within the default reach when unset, 0 off, a num
 
 TEST_CASE("the turf's programs are the two kinds' pre-pass, and the chain and the draw recording take them") {
     using namespace dlss_turf;
+    const GameShadersGiven given("turf-blade a6a688bae3c9b80c;turf-ribbon 6afe3fda3f4b1752");
     // (the game's own keys: the Grass renderer Original, the menu's default)
     REQUIRE(program(0xa6a688bae3c9b80cull));
     CHECK(program(0xa6a688bae3c9b80cull)->type == kBlade);
-    CHECK(program(0xa6a688bae3c9b80cull)->cut);
     REQUIRE(program(0x6afe3fda3f4b1752ull));
     CHECK(program(0x6afe3fda3f4b1752ull)->type == kRibbon);
-    CHECK(program(0x6afe3fda3f4b1752ull)->cut);
     // (the Longshot renderer's: the same programs keyed again, as vk_shader.cpp keys them)
     static_assert(actor_key(0xa6a688bae3c9b80cull) == 0x33e658058d297eadull);
     static_assert(actor_key(0x6afe3fda3f4b1752ull) == 0x716677ac6f207c53ull);
@@ -430,10 +430,8 @@ TEST_CASE("the turf's programs are the two kinds' pre-pass, and the chain and th
                   "uint64_t hash_bytes(const void* p, size_t n, uint64_t h = 0xcbf29ce484222325ull) {"));
     REQUIRE(program(0x33e658058d297eadull));
     CHECK(program(0x33e658058d297eadull)->type == kBlade);
-    CHECK(program(0x33e658058d297eadull)->cut);
     REQUIRE(program(0x716677ac6f207c53ull));
     CHECK(program(0x716677ac6f207c53ull)->type == kRibbon);
-    CHECK(program(0x716677ac6f207c53ull)->cut);
     // (the lit passes draw the same blades on the pre-pass's depth: not noted)
     CHECK(program(0xd2836c686e8b1c3cull) == nullptr);
     CHECK(program(0x3b072f1a3452b908ull) == nullptr);
@@ -441,7 +439,7 @@ TEST_CASE("the turf's programs are the two kinds' pre-pass, and the chain and th
     CHECK(kPoolAt == 476u * 4u);
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp"), chain = read_repo_file("gpu/vk/vk_temporal.cpp");
     // the draw is noted in both mesh modes: before the fallback's branch returns
-    const size_t note = src_at(draw, "if (const dlss_turf::Known* turf = dlss_turf::program(p.key)) [[unlikely]] turf_motion_note(*turf, p, s, at);");
+    const size_t note = src_at(draw, "if (const dlss_turf::Known* turf = dlss_turf::program(p.key)) [[unlikely]] turf_motion_note(turf->type, p, s, at);");
     REQUIRE(note != std::string::npos);
     CHECK(note < src_at(draw, "if (p.fallback) {   // (longshot: the generated vertex stage reads the records; one vertex a corner)"));
     CHECK(src_has(draw, "if (!at.depth || !temporal_scene_size(at.width, at.height) || !temporal_turf_on()) return;"));

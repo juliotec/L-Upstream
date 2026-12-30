@@ -220,7 +220,7 @@ void hos_thread_affinity(HosThread *t, int ideal, uint64_t mask) {
 #endif
 }
 uint64_t hos_thread_mask(HosThread *t) { return t->core_mask; }
-/* The game's thread-wrapper and core-cache addresses, the named locations thread.* (game/sites/sites.toml, through
+/* The game's thread-wrapper and core-cache addresses, the named locations thread.* (games/oot/sites.toml, through
    hos_locations_resolved): each 0 in a build that names none, and what needs it is inert there. Looked up once the game
    module answers (its table is fixed for the run, so a racing first look finds the same values). */
 static struct {
@@ -2109,7 +2109,7 @@ void hos_thread_background(void) {
    game-core's fixes/barrier.rs bound for itself) Windows: WaitOnAddress from kernelbase.dll, without linking Synchronization.lib, as
    gpu/vk/vk_replay.cpp's recorder waits; none there on an old system (hos_wait_bound 0: every wait returns at once).
    Elsewhere: host/posix's, a futex. Two kinds of word: one in host memory (hos_wait_on, hos_wake_all: the job barriers'
-   own slots, game/crates/game-core's fixes::barrier) and one in the guest window (hos_guest_wait32, hos_guest_wake32: the
+   own slots, games/oot/crates/game-core's fixes::barrier) and one in the guest window (hos_guest_wait32, hos_guest_wake32: the
    SDK's sync words, game/crates/guest's GuestPtr<u32>::wait); both on the same bound functions. */
 static uint32_t *guest_word32(uint64_t a) {   /* (the aligned 32-bit word at guest address a, NULL outside the window) */
     return a % 4 ? NULL : (uint32_t *)hos_guest_range(a, 4);

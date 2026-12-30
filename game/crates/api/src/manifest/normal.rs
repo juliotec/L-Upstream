@@ -128,7 +128,7 @@ pub fn setting(s: &SettingSpec) -> J {
 }
 
 /// The manifest as JSON (format [`FORMAT`]): `{id, name, version, author, licence, runtime, entry, content, api,
-/// builds, permissions: {required, optional}, net, ipc, exports, dependencies: [{kind, id, range}], minNightly, requires, claims,
+/// games (when given), builds, permissions: {required, optional}, net, ipc, exports, dependencies: [{kind, id, range}], minNightly, requires, claims,
 /// reads, replaces, multiplayer, saves, saveFlags: [{id, kind, default, min, max, shared}], defaultLanguage,
 /// gameLanguages: [{id, name, base}], sites, settings, switch}`.
 ///
@@ -200,6 +200,9 @@ pub fn to_json(m: &ModManifest) -> J {
     // (said when there are some, so the answers about every other mod stay as they were)
     if !m.themes.is_empty() {
         out["themes"] = json!(m.themes);
+    }
+    if let Some(g) = &m.games {
+        out["games"] = json!(g);
     }
     if let Some(n) = m.save_flags_max {
         out["saveFlagsMax"] = json!(n);

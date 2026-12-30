@@ -24,8 +24,8 @@ static int key(int vk) { return held[vk]; }
 static int mouse_vk_slot(int vk) { (void)vk; return -1; }
 static int mouse_counts[5], pause_space_reserved, used;
 static void player_used(void) { used++; }
-static LONG oc_consumed_keys[256];
-static uint64_t oc_consumed_pads;
+static LONG row_play_keys[256];
+static uint64_t row_play_pads;
 static unsigned char act_taken_keys[256];
 static uint64_t act_pressed;
 #include "cut/input_in_play.inc"

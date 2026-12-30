@@ -408,14 +408,14 @@ impl<'a> CallCx<'a> {
 
 /// The services' tests' call host: each promise numbered from 1 in settlements of its own, no callback called now, a
 /// heap of 1 MiB for each charge, faults dropped.
-#[cfg(test)]
+#[cfg(any(test, feature = "fake"))]
 #[derive(Default)]
-pub(crate) struct TestHost {
+pub struct TestHost {
     settlements: Arc<Settlements>,
     made: u64,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "fake"))]
 impl CallHost for TestHost {
     fn promise(&mut self) -> Promise {
         self.made += 1;

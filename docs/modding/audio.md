@@ -185,7 +185,7 @@ Longshot reads the player's archives on its audio thread a moment after a route 
 applies from the next sound that starts once they are read; a mode or a rumble change applies within a second. Where
 two routes match a sound, the one made first, of any mod, has it: make the narrower route first. At most 32 routes a
 mod, 64 in all. Released, or when the mod stops, its sounds play with the rest of the game's again. Longshot knows no
-sound by its name: the routes are the mods'. The Controller speaker system mod (`game/mods/controller-speaker`) is the
+sound by its name: the routes are the mods'. The Controller speaker system mod (`games/oot/mods/controller-speaker`) is the
 one Longshot ships, its rows the page's kinds of sound. In the fake game, `game.audio.padRouteOf(archive, asset)` says
 which route has a sound.
 

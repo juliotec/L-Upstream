@@ -10,6 +10,7 @@ ls_test(program_cache_load SOURCES cache_load.cpp NO_DOCTEST CUTS pc_stage pc_pr
         pc_reader pc_io_kept pc_light_load FLAGS -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter DEFINES _CRT_SECURE_NO_WARNINGS)
 ls_test(program_cache_record OPTIMIZE SOURCES cache_record.cpp CUTS pc_stage pc_program pc_disk_record pc_answers pc_idx_put pc_reader pc_io
         FLAGS -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter DEFINES _CRT_SECURE_NO_WARNINGS)
+ls_test(game_shaders SOURCES game_shaders.cpp WARN)
 ls_test(program_stamp_knobs OPTIMIZE SOURCES stamp_knobs.cpp)
 ls_test(program_hooks OPTIMIZE SOURCES hooks.cpp WARN)
 ls_test(material_keys SOURCES material_keys.cpp WARN)

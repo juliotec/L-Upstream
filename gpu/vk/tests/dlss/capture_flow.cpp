@@ -107,15 +107,12 @@ TEST_CASE("the flow shaders' push constants are FlowPush's, and the foam layer i
     // the draw reads the foam's values with the ripples', and a foam it cannot read leaves the capture the ripples' alone
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
     CHECK(src_has(draw, "f.foam = *foam, f.foam_strength = fa, f.foam_rate = std::nearbyint(fb / fa * 0.4f), f.foam_scale = fs;"));
-    CHECK(src_has(draw, "{0xffbbbce750243eb1ull, 19, 9, 81, 11, 76, 11, 78, 20, 11, 77, 11, 79, 11, 57},"));
 }
 
-TEST_CASE("the river's two sides: both programs are known and captured, and the side the game culls writes no motion") {
+TEST_CASE("a river's two sides, a program each: the side the game culls writes no motion") {
     // (the same meshes drawn twice with the corners in the other order, each with its material's own values: a pass with
     // no culling wrote the hidden side's values over the shown side's, a slide three times too large in the dark part)
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp"), chain = read_repo_file("gpu/vk/vk_temporal.cpp");
-    CHECK(src_has(draw, "{0xf308ffc6713fa5eaull, 19, 9, 81, 11, 76, 11, 78, 20, 11, 77, 11, 79, 11, 57},"));
-    CHECK(src_has(chain, "ffbbbce750243eb1,f308ffc6713fa5ea\";"));
     CHECK(src_has(draw, "f.face = (s.poly.front == NVN_FRONT_FACE_CCW ? 0u : 1u) |"));
     CHECK(src_has(chain, "f.push.face = c.fl.face;"));
     const std::string frag = read_repo_file("gpu/vk/shaders/dlss_flow.frag");

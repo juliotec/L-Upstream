@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use game_api::state::{MapEvent, Mode, State};
 use game_sites::MainThread;
 
 use crate::bindings::{
@@ -263,9 +264,6 @@ fn no_enum(name: &str) -> ApiError {
     ApiError::new(ErrorClass::UnknownName, format!("no Enum flag named {name:?} in this game (its GameDataList)"))
 }
 
-/// The hash of the save caption's place, `game.state().savedPlace`'s flag.
-static CAPTION_PLACE: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| flag_hash("CaptionData.LocationName"));
-
 /// A number flag of that name: `Ok(Some)` its value, `Ok(None)` none, `Err` the game's flags are not made yet.
 fn flag_value(hash: u32) -> Result<Option<i64>, ()> {
     game_core::watch::flag_value(hash).map_err(|_| ())
@@ -279,14 +277,17 @@ impl Services {
     /// The game's mode as the API names it: a mod's pause makes play read paused.
     #[must_use]
     pub fn game_mode(&self) -> GameMode {
-        let Some(s) = game_core::state::read() else { return GameMode::Title };
-        match s.mode {
-            game_core::state::Mode::Loading => GameMode::Loading,
-            game_core::state::Mode::Play if self.pause_held() => GameMode::Paused,
-            game_core::state::Mode::Play => GameMode::Play,
-            game_core::state::Mode::Paused => GameMode::Paused,
-            game_core::state::Mode::Movie => GameMode::Movie,
-            game_core::state::Mode::Title => GameMode::Title,
+        self.mode_of(self.game.state.read().as_ref())
+    }
+
+    fn mode_of(&self, s: Option<&State>) -> GameMode {
+        match s.map_or(Mode::Title, |s| s.mode) {
+            Mode::Loading => GameMode::Loading,
+            Mode::Play if self.pause_held() => GameMode::Paused,
+            Mode::Play => GameMode::Play,
+            Mode::Paused => GameMode::Paused,
+            Mode::Movie => GameMode::Movie,
+            Mode::Title => GameMode::Title,
         }
     }
 
@@ -396,19 +397,13 @@ impl Services {
     }
 
     /// A map load's start or end, as the watch saw it: the event fired.
-    pub(crate) fn map_event(
-        &mut self,
-        main: &MainThread,
-        scripts: &mut dyn ScriptHost,
-        e: game_core::watch::MapEvent,
-        frame: i64,
-    ) {
-        self.map_hold_event(matches!(e, game_core::watch::MapEvent::Loaded { .. }));
+    pub(crate) fn map_event(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost, e: MapEvent, frame: i64) {
+        self.map_hold_event(matches!(e, MapEvent::Loaded { .. }));
         let (id, payload) = match e {
-            game_core::watch::MapEvent::Loading { from } => {
+            MapEvent::Loading { from } => {
                 (EventId::GameMapLoading, MapLoading { frame, from: (!from.is_empty()).then_some(from) }.to_value())
             }
-            game_core::watch::MapEvent::Loaded { map, from } => {
+            MapEvent::Loaded { map, from } => {
                 (EventId::GameMapLoaded, MapLoaded { frame, map, from: (!from.is_empty()).then_some(from) }.to_value())
             }
         };
@@ -474,25 +469,21 @@ impl Services {
             game_core::watch::flags_set(main, &[]);
         }
         let names = Rc::clone(&self.game_events.borrow().names);
-        if maps != game_core::watch::maps_on(main) {
-            game_core::watch::maps(main, maps);
-        }
-        if saves != game_core::watch::saves_on() {
-            game_core::watch::saves(saves);
-        }
+        self.game.state.watch_maps(main, maps);
+        self.game.state.watch_saves(saves);
         let frame = self.frame_no();
         if maps {
-            for e in game_core::watch::maps_poll(main) {
+            for e in self.game.state.take_map_events(main) {
                 self.map_event(main, scripts, e, frame);
             }
         }
         // (a load that ended with no map is told by no event: its holds end with it)
-        if !game_core::watch::maps_loading(main) {
+        if !self.game.state.map_loading(main) {
             self.map_hold_no_map();
         }
         if saves {
             // (each request its own event: two in a frame, two)
-            for _ in 0..game_core::watch::saves_take() {
+            for _ in 0..self.game.state.take_saves() {
                 scripts.fire(main, self, EventId::GameSaveWriting as u16, &SaveWriting { frame }.to_value(), None);
             }
         }
@@ -505,7 +496,7 @@ impl Services {
             }
         }
         if pauses {
-            let game = game_core::pause::types().is_some_and(|held| held & game_core::pause::MENU_TYPES != 0);
+            let game = self.game.state.menu_paused();
             let by_mod = self.pause_held();
             let was = self.game_events.borrow().paused_seen;
             if let Some((g, m)) = was
@@ -623,7 +614,8 @@ impl Services {
     /// Whether a listener of `ev` would be told it: one the fire delivers to, its mod holding `permission` (or its
     /// test's setup holding it: [`Services::delivers`]); the fire skips the others, so a watch kept for them reads for
     /// no one, and loses what it saw.
-    pub(crate) fn heard(&self, scripts: &dyn ScriptHost, ev: EventId, permission: crate::bindings::Permission) -> bool {
+    #[must_use]
+    pub fn heard(&self, scripts: &dyn ScriptHost, ev: EventId, permission: crate::bindings::Permission) -> bool {
         scripts.listened(ev as u16) && scripts_subs(scripts, ev).iter().any(|(id, _)| self.delivers(id, permission))
     }
 
@@ -664,8 +656,9 @@ impl Services {
     /// `game.state()`'s value now (a native mod's through [`super::ModApi::game_state`]).
     #[must_use]
     pub fn game_state_now(&self) -> GameState {
-        let s = game_core::state::read();
-        let mode = self.game_mode();
+        let game = &self.game.state;
+        let s = game.read();
+        let mode = self.mode_of(s.as_ref());
         let s = s.unwrap_or_default();
         GameState {
             frame: self.frame_no(),
@@ -677,9 +670,9 @@ impl Services {
             // (the game's own flag, at the title too: a save's load from the file select, before there is a map)
             loading: s.loading == Some(true),
             // (none on the title screen, as map and age: the game keeps the last save's text there)
-            saved_place: game_core::flags::GameData::current()
-                .filter(|_| mode != GameMode::Title)
-                .and_then(|d| d.text(*CAPTION_PLACE))
+            saved_place: (mode != GameMode::Title)
+                .then(|| game.saved_place())
+                .flatten()
                 .filter(|p| !p.is_empty() && p.is_ascii()),
         }
     }
@@ -888,7 +881,7 @@ impl GameFlagsApi for Services {
     }
 
     fn placement(&self, _cx: &mut CallCx<'_>, id: &str) -> ApiResult<Option<bool>> {
-        let Some(key) = super::rules::placement_id(id) else {
+        let Some(key) = game_core::flags::placement_id(id) else {
             let shown: String = id.chars().take(40).collect();
             return Err(ApiError::argument(format!(
                 "{shown:?} is no placement id (16 hex digits, 0x before them or not)"
@@ -926,7 +919,7 @@ impl GameFlagsApi for Services {
         let ids = strings(ids, "ids")?;
         let mut keys = Vec::with_capacity(ids.len());
         for id in &ids {
-            let Some(key) = super::rules::placement_id(id) else {
+            let Some(key) = game_core::flags::placement_id(id) else {
                 let shown: String = id.chars().take(40).collect();
                 return Err(ApiError::argument(format!(
                     "{shown:?} is no placement id (16 hex digits, 0x before them or not)"
@@ -1258,9 +1251,9 @@ pub(super) mod tests {
         layers.enable_rebuilds();
         let _ = layers.resolve("Tex/Kept_Across_Maps.bntx.zs");
         let from = String::from("Field");
-        let loading = game_core::watch::MapEvent::Loading { from: from.clone() };
+        let loading = MapEvent::Loading { from: from.clone() };
         services.map_event(&main, &mut Deaf, loading, 1);
-        let loaded = game_core::watch::MapEvent::Loaded { map: "Woods".into(), from };
+        let loaded = MapEvent::Loaded { map: "Woods".into(), from };
         services.map_event(&main, &mut Deaf, loaded, 2);
         assert!(layers.opened(&content::layers::key("Tex/Kept_Across_Maps.bntx.zs")));
     }

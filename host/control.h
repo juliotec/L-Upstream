@@ -125,7 +125,7 @@ typedef struct HosControlGame {
        game.h game_menu_control_state). NULL: no renderer here */
     int (*overlays)(char *out, size_t cap);
     /* (longshot, issue 1113) input recordings (host/input_movie.c). record_start: a recording from Link's next update to path
-       (NULL: the player's recordings folder; route: no guest words, for assets/routes/), 0 when something is recorded or
+       (NULL: the player's recordings folder; route: no guest words, for games/oot/routes/), 0 when something is recorded or
        played already; play_start: path (NULL: the last recording made) from Link's next update, put back at every sync-th
        update (0 never) while within sync_max metres; 1 started, 0 busy, -1 no such recording, -2 it starts on another map.
        recorder: what is recorded or played now. NULL: no recordings here */

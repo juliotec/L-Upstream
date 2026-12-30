@@ -258,7 +258,6 @@ TEST_CASE("a program's runs: listed, native mesh shaders, one draw, into the sce
     CHECK(!wanted(true, true, true, true));    // (the compute fallback: no task or mesh stage to patch)
     CHECK(!wanted(true, false, false, true));  // (several draws: their tasks' numbers start again in each)
     CHECK(!wanted(true, false, true, false));
-    CHECK(std::string(kDefault) == "8a8304edb7bdf4bf");
 }
 
 TEST_CASE("the chain and the draw recording hang the mesh capture where the others are") {

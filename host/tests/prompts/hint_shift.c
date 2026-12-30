@@ -1,6 +1,6 @@
 /* host/prompts.c's hint_shift (cut): the ocarina hint's icons spaced for what they show. Each note's icon the input on its
    Switch button (an Xbox pad's LB and RB wider than the room the game leaves); once the texts show the Ocarina note rows
-   (rows), a row's input in the column the face shows in place of its button's (host/nn_hid.c oc_notes plays it so), a way
+   (rows), a row's input in the column the face shows in place of its button's (host/nn_hid.c row_plays plays it so), a way
    of the right stick a disc, as wide as the game's icons. A pad input without an icon (none; a paddle past the inputs of
    a hint.bin from before their icons) shows the button's default, so it has that one's room; a paddle with one its own. */
 #include <stdint.h>
@@ -18,7 +18,7 @@ static const unsigned char hos_prompt_switch_pad[HOS_SW_N] = {
 static inline uint32_t rd32le(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 #include "cut/prompts_hint_shift.inc"
 
-/* hint.bin's head as build-assets' layout.rs hint_bin writes it: "HPHN", the pad inputs' count, each one's extra width */
+/* hint.bin's head as games/oot/prompts' layout.rs hint_bin writes it: "HPHN", the pad inputs' count, each one's extra width */
 static uint8_t hint[8 + 4 * 256];
 static void extra(int input, float w) { memcpy(hint + 8 + 4 * input, &w, 4); }
 

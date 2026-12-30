@@ -62,7 +62,7 @@ It needs the permission `ui.pausemenu` ("Can add pages and buttons to the game's
   shows once the game's thread has given it its text (within a frame of the open menu), and nothing of the button it
   replaced, such as a click playing, carries over to it.
 - **Room for two**, all mods together, and one a mod. Past either, `addButton` throws `LimitError`. Longshot's own
-  [pause menu button](../../game/mods/menu-button) is one of them while it is on, so one is left for the player's mods;
+  [pause menu button](../../games/oot/mods/menu-button) is one of them while it is on, so one is left for the player's mods;
   switching it off in the Mods tab frees it.
 - **It looks and sounds like the game's own buttons.** Its glow pulses while the cursor is on it, and choosing it
   plays the game's click: the button's animation and the same sound as the Options button.
@@ -479,7 +479,7 @@ sounds, pointer targets and display settings in the game.
 
 ### Registered pages
 
-`game/crates/game-core/src/menus/pause_pages` keeps the tab order shared by the
+`games/oot/crates/game-core/src/menus/pause_pages` keeps the tab order shared by the
 header and navigation. The strip measures the visible parchment in the stock tab
 row’s local coordinates. It reuses native caption panes for the visible mod tabs,
 all under one pane that inherits the stock row’s position, scale and fade. The same
@@ -510,8 +510,8 @@ adjustments happen outside the body mount and need no per-page settings.
 
 ### System buttons
 
-`game/crates/game-core/src/pause_buttons` uses the five `pauseButtons.*` sites in
-`game/sites/sites.toml` and the shared `menu.update` site.
+`games/oot/crates/game-core/src/pause_buttons` uses the five `pauseButtons.*` sites in
+`games/oot/sites.toml` and the shared `menu.update` site.
 
 - The page draws the panes its layout has, so two hidden panes are added to `PaSystemMenu_00` in memory, as the game
   reads it. No game file is written, the Button prompts' archive and a mod's layout files are left as they are, and a

@@ -220,7 +220,7 @@ fn out_dir() -> PathBuf {
     })
 }
 
-/// Skip title screen's row (game/mods/skip-title/mod.toml, a TypeScript mod).
+/// Skip title screen's row (games/oot/mods/skip-title/mod.toml, a TypeScript mod).
 const SKIP_TITLE_KEY: &str = "skip_title_screen";
 
 /// A system mod's setting this run in the test mode: Skip title screen is on (`skip_title_screen`), so the newest save

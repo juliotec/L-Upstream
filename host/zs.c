@@ -2,11 +2,11 @@
    with none. The dictionaries are the members of Pack/ZsDic.pack.zs (a SARC archive in a zstd frame of its own, made
    without one), read from the RomFS (romfs.h) once, the first time a frame asks for one (hos_zs_dict, by its id).
    Every zstd read of the host's own goes through here: the resource size tables (content::restbl, host/prompts.c), the
-   sound archives (host/audio_source.c), the heart containers' maps (game/mods/heart-containers), the prompts' game
+   sound archives (host/audio_source.c), the heart containers' maps (games/oot/mods/heart-containers), the prompts' game
    files as they stream (hos_zs_romfs_stream), and romfs.c's zstd-stored files of the .nup (hos_zs_frame,
    hos_zs_frame_head). zstd's decoder is third_party/zstd (BSD), built into the executable (builder/crates/build-compile)
    as into the Vulkan back end. hos_zs_write writes a frame of raw blocks (as the button prompts' patch of the files served
-   does, game/mods/prompts/src/base.rs): the game's decoder takes a frame made without its dictionary. */
+   does, games/oot/mods/prompts/src/base.rs): the game's decoder takes a frame made without its dictionary. */
 #ifndef HOS_ZS_ALONE   /* (builder/crates/game-files/testdata/zs_test.c builds this file with romfs.c alone) */
 #include "hos.h"
 #else

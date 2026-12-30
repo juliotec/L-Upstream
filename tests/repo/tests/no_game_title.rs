@@ -10,30 +10,31 @@ const O: &str = concat!("Ocar", "ina");
 const Z: &str = concat!("Zel", "da");
 
 /// Whole files that name it, and why.
-const ALLOWED_FILES: [(&str, &str); 18] = [
+const ALLOWED_FILES: [(&str, &str); 19] = [
     ("README.md", "the trademark notice names the game's owner's marks"),
     ("website/src/lib/public-copy.ts", "the website's scrubber: it finds the title in forge text to replace it"),
     ("website/tests/public-copy.test.ts", "the scrubber's tests feed it the title"),
     ("website/tests/publication.test.ts", "the site check's test feeds it the title, to see it rejected"),
     ("builder/crates/game-files/src/title.rs", "the game's own name by title id, for the window's title"),
-    ("game/mods/cheats/mod.toml", "the cheats' item and song names, as the game shows them to the player"),
-    ("game/mods/cheats/debug.json", "the Debug tools' item and song names, as the game shows them to the player"),
+    ("games/oot/game.toml", "the game's own name, in its package"),
+    ("games/oot/mods/cheats/mod.toml", "the cheats' item and song names, as the game shows them to the player"),
+    ("games/oot/mods/cheats/debug.json", "the Debug tools' item and song names, as the game shows them to the player"),
     ("docs/user/images/guide/manifest.json", "the guide shots' sources: each file's path and hash at a past revision"),
     (
-        "game/crates/progress/data/catalogue.tsv",
-        "the Progress catalogue's tests and effects read and write the game's own flags, by the names the game gives them",
+        "games/oot/crates/progress/data/catalogue.tsv",
+        "the Progress catalogue: the game's own flags, by the names it gives them",
     ),
     (
-        "game/crates/progress/strings/en.json",
-        "the Progress lines' texts: the game's characters and items, as the game shows them to the player",
+        "games/oot/crates/progress/strings/en.json",
+        "the Progress lines' texts, as the game shows its names to the player",
     ),
-    ("game/crates/progress/strings/fr.json", "the same texts in French"),
-    ("game/crates/progress/strings/es.json", "the same texts in Spanish"),
-    ("game/crates/progress/strings/de.json", "the same texts in German"),
-    ("game/crates/progress/strings/it.json", "the same texts in Italian"),
-    ("game/crates/progress/strings/nl.json", "the same texts in Dutch"),
-    ("game/crates/progress/strings/pl.json", "the same texts in Polish"),
-    ("game/crates/progress/strings/pt-BR.json", "the same texts in Brazilian Portuguese"),
+    ("games/oot/crates/progress/strings/fr.json", "the same texts in French"),
+    ("games/oot/crates/progress/strings/es.json", "the same texts in Spanish"),
+    ("games/oot/crates/progress/strings/de.json", "the same texts in German"),
+    ("games/oot/crates/progress/strings/it.json", "the same texts in Italian"),
+    ("games/oot/crates/progress/strings/nl.json", "the same texts in Dutch"),
+    ("games/oot/crates/progress/strings/pl.json", "the same texts in Polish"),
+    ("games/oot/crates/progress/strings/pt-BR.json", "the same texts in Brazilian Portuguese"),
     (
         "game/modapi/flag-names.tsv",
         "the game's own flag names (some name the princess), and a save editor's repository in its credits",
@@ -63,6 +64,10 @@ fn allowed_spans() -> Regex {
             format!(r"{z}-o{{2}}t-oz"),       // (RenoDX's mod for the game: its folder in RenoDX's repository)
             format!(r"{z}-totk"),             // (another port's folder, TOTKPort)
             format!(r"{z}o{{2}}tr"),          // (a reviewer's handle)
+            r"games?/o{2}t\b".to_owned(),     // (the game's package, games/<id>, and its sites' owner)
+            r#""games"(?:, | / )"o{2}t""#.to_owned(), // (that folder, as a script joins it)
+            r#"\["o{2}t"\]"#.to_owned(),      // (that id, as a mod's manifest names its game)
+            r"\(`o{2}t`\)".to_owned(),        // (that id, in the manifest's reference)
             r"EvilO{2}T".to_owned(),          // (a contributor's handle)
             format!(r"NV_USen_Custom_{Z}\w*"), // (the game's voice files' names)
             format!(r"Item_\w*{Z}\w*"),       // (the game's item keys)
@@ -266,6 +271,7 @@ fn pattern() {
         "the game",
         concat!("EvilO", "OT"),
         concat!("o", "ot-save-backups"),
+        concat!("games/", "o", "ot/mods/x"),
     ] {
         assert!(t.hits("x", text).is_empty(), "{text}");
     }

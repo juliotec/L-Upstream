@@ -107,21 +107,10 @@ static inline void gyro_aim_step(int space, const double w[3], const double up[3
     } else laser->laser_have = 0;
 }
 
-/* The aim gate, from the game's own state (host/gyro_aim.c reads it):
-   - the camera input object's settings word (+0x218) bit 32: ZR holds the hookshot's aim (and its chain flies);
-   - Link's item in use (+0xf84 of the controlled Link): 3 the bow or the slingshot drawn, 4 the hookshot, 5 the boomerang
-     (1 and 2 are a sword swing, which is not aiming);
-   - Link's fishing word (+0xe58): 0x400 the rod in his hands, 0x01000000 ZR holds its cast's aim; both together. */
-#define GYRO_AIM_CAM_AIMING (1ull << 32)
-#define GYRO_AIM_FISHING_AIM 0x01000400u
-static inline int gyro_aim_aiming(unsigned long long settings, int item, unsigned fishing) {
-    return (settings & GYRO_AIM_CAM_AIMING) != 0 || item == 3 || item == 4 || item == 5 ||
-           (fishing & GYRO_AIM_FISHING_AIM) == GYRO_AIM_FISHING_AIM;
-}
-
 int hos_gyro_aim_on(void);
 int hos_gyro_aim_owns_sensor(void);
 unsigned hos_gyro_aim_ownership_epoch(void);
 void hos_gyro_aim_focus_lost(void);
 int hos_gyro_aim_input_counts(void);
 void hos_gyro_aim_feed(const float rate_tps[3], const float up[3], int touched, double dt);
+int hos_gyro_aim_take_camera_turn(void);

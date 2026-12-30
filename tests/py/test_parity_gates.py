@@ -16,6 +16,7 @@ def load(name, path):
 
 pg = load("parity_gates", ROOT / "scripts" / "parity_gates.py")
 saves = pg.module("longshot_saves")
+SCENARIO = pg.package().need("parity")
 
 def point(name, kind="spawn", **kw):
     p = {"name": name, "kind": kind, "map": "KokiriForest_Child", "pos": [1.0, 0.0, 2.0], "facing": 90.0,
@@ -25,7 +26,7 @@ def point(name, kind="spawn", **kw):
     return p
 
 def result(points, name="a", error=None):
-    return {"scenario_hash": pg.scenario_hash(), "name": name, "checkpoints": points, "steps": len(points),
+    return {"scenario_hash": pg.scenario_hash(SCENARIO), "name": name, "checkpoints": points, "steps": len(points),
             "error": error, "saves": {"path": "saves"}, "log": "log.txt"}
 
 def caption(jpeg, scene=b"KokiriForest", year=2026, second=7):
@@ -73,7 +74,7 @@ class Behaviour(unittest.TestCase):
                                     result(a_again, "a2") if a_again is not None else None)
 
     def noise(self, **kw):
-        n = {"scenario_hash": pg.scenario_hash(), "runs": ["x", "y"], "checkpoints": {}, "flags": [], "saves": {},
+        n = {"scenario_hash": pg.scenario_hash(SCENARIO), "runs": ["x", "y"], "checkpoints": {}, "flags": [], "saves": {},
              "exact": [], "unfinished": []}
         n.update(kw)
         return n
@@ -218,7 +219,7 @@ class Saves(unittest.TestCase):
         verdict, lines = self.check({"slot_01/progress.sav": PROGRESS}, {"slot_01/progress.sav": bytes(b)})
         self.assertEqual(verdict, "fail")
         self.assertIn("100-100", "\n".join(lines))
-        noise = {"scenario_hash": pg.scenario_hash(), "saves": {"slot_01/progress.sav": [[96, 104]]}}
+        noise = {"scenario_hash": pg.scenario_hash(SCENARIO), "saves": {"slot_01/progress.sav": [[96, 104]]}}
         self.assertEqual(self.check({"slot_01/progress.sav": PROGRESS}, {"slot_01/progress.sav": bytes(b)}, noise)[0],
                          "pass")
 
@@ -354,7 +355,7 @@ class Runs(unittest.TestCase):
         args = SimpleNamespace(save="kokiri-start", boot_save=False)
         with mock.patch.object(pg, "ctl", return_value=fake), mock.patch.object(pg, "hold_stops"), \
                 contextlib.redirect_stderr(io.StringIO()):
-            code = pg.drive(args, tmp, tmp, {}, {}, res)
+            code = pg.drive(args, tmp, SCENARIO["steps"], tmp, {}, {}, res)
         return code, pg.read_json(os.path.join(tmp, "result.json"))
 
     def failing(self, error):
@@ -395,7 +396,7 @@ class Ab(unittest.TestCase):
     def ab(self, b_points, b_code=0, a_missing=False, **b_kw):
         tmp = str(tmpdir(self))
         out = os.path.join(tmp, "o")
-        pts = [point(s["name"], s["kind"]) for s in pg.SCENARIO]
+        pts = [point(s["name"], s["kind"]) for s in SCENARIO["steps"]]
         def launch(cmd):
             name = cmd[cmd.index("--name") + 1]
             if name.startswith("b-"):
@@ -471,7 +472,9 @@ class Queue(unittest.TestCase):
         tmp = str(tmpdir(self))
         for name in ("../up", "a/b", "", "A"):
             self.assertEqual(self.call(["run", "--game", tmp, "--out", tmp, "--name", name], {})[0], 2, name)
-        self.assertEqual(self.call(["run", "--game", tmp, "--out", tmp, "--name", "a", "--save", "../x"], {})[0], 2)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as e:
+            self.call(["run", "--game", tmp, "--out", tmp, "--name", "a", "--save", "../x"], {})
+        self.assertEqual(e.exception.code, 2)
 
     def test_run_dry_run_prints_the_queue_command(self):
         tmp = str(tmpdir(self))
@@ -507,15 +510,22 @@ class Queue(unittest.TestCase):
 
 class Scenario(unittest.TestCase):
     def test_steps(self):
-        names = [s["name"] for s in pg.SCENARIO]
+        names = [s["name"] for s in SCENARIO["steps"]]
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(pg.SCENARIO[0]["do"], "control")
-        for s in pg.SCENARIO:
+        self.assertEqual(SCENARIO["steps"][0]["do"], "control")
+        for s in SCENARIO["steps"]:
             self.assertIn(s["kind"], pg.TOLERANCE)
             for k in pg.SPREAD:
                 self.assertLessEqual(pg.TOLERANCE[s["kind"]][k], pg.CEILING[s["kind"]][k])
             for step in s.get("steps", ()):
                 self.assertTrue(1 <= step["frames"] <= 216000 and 0 <= step["at"] <= 216000, step)
+
+    def test_the_plan_says_every_step(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(pg.main(["plan"]), 0)
+        for s in SCENARIO["steps"]:
+            self.assertIn("  %-11s " % s["name"], out.getvalue())
 
     def test_the_runs_settings_are_per_frame_game_time(self):
         self.assertEqual(pg.BASE_ENV["HOS_FPS_STEP"], "0")
@@ -529,7 +539,7 @@ class Scenario(unittest.TestCase):
         self.assertIn("static uint32_t realtime_step(int64_t now, int cap) {", vi)
         self.assertIn("const uint32_t delivered_cap = (uint32_t)cap;", vi)
         self.assertIn("game_presented(now, delivered_cap);", vi)
-        video = (ROOT / "game" / "crates" / "game-core" / "src" / "video.rs").read_text(encoding="utf-8")
+        video = (ROOT / "games" / "oot" / "crates" / "game-core" / "src" / "video.rs").read_text(encoding="utf-8")
         self.assertIn("REAL_TIME.store(now.is_none_or(|s| s.game_speed != 0), Ordering::Relaxed);", video)
         self.assertIn("per_frame: !real_time()", video)
         self.assertIn("if p.per_frame && p.cap == CAP_CONSOLE {", video)   # (Per frame at the 60 cap: a 60th, then return)
@@ -540,7 +550,7 @@ class Scenario(unittest.TestCase):
         loader = (ROOT / "game" / "crates" / "api" / "src" / "loader" / "mod.rs").read_text(encoding="utf-8")
         self.assertIn('"mods: none in {}', loader)
         self.assertIn('"mods: {} mods from the profile ({})"', loader)
-        self.assertIn('"save trace: reason=', (ROOT / "game" / "crates" / "game-core" / "src" / "session.rs").read_text(encoding="utf-8"))
+        self.assertIn('"save trace: reason=', (ROOT / "games" / "oot" / "crates" / "game-core" / "src" / "session.rs").read_text(encoding="utf-8"))
 
 class FakeGame:
 

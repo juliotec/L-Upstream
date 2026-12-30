@@ -49,6 +49,14 @@ impl GameSource {
             GameSource::Folder { .. } => None,
         }
     }
+
+    /// The .nup or the exefs folder, as game-files' checks take them.
+    pub(crate) fn files(&self) -> (Option<&Path>, Option<&Path>) {
+        match self {
+            GameSource::Nup(p) => (Some(p), None),
+            GameSource::Folder { exefs, .. } => (None, Some(exefs)),
+        }
+    }
 }
 
 /// An upscaler built in on request, as it needs a vendor's files (XeSS needs none at build time: every Windows build
@@ -203,7 +211,7 @@ pub fn system_language(get: impl Fn(&str) -> Option<String>) -> Option<&'static 
 /// Which guest profile the lift uses (docs/dev/reference/builder.md, "The guest profile").
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum GuestProfile {
-    /// The one the tree ships (`assets/profiles/guest.profile.xz`), if it ships one: what players build with.
+    /// The one the tree ships (`games/oot/guest.profile.xz`), if it ships one: what players build with.
     #[default]
     Shipped,
     /// This file instead (a developer's).

@@ -1,4 +1,4 @@
-//! The data rules over a table (the `[[table]]`s of game/sites/sites.toml): the mods' damage, actor-life, scale,
+//! The data rules over a table (the `[[table]]`s of games/oot/sites.toml): the mods' damage, actor-life, scale,
 //! reward, price and bottle rules, the actors' queued writes, binds, holds, poses and animations, the query answers and the lit bombs
 //! (docs/dev/reference/hooks.md#inline-data-rules). Each is the C era's template (nx2/hooks.py's `LIFE_RULES`,
 //! `TABLE_CALL` and `TABLE_ANSWER`) as statements: one relaxed load of the table's pointer while no table is

@@ -316,34 +316,34 @@ impl Answer {
 
 // ---- the files, read as they are needed --------------------------------------------------------------------------
 
-struct Function {
-    entry: u64,
+pub(crate) struct Function {
+    pub(crate) entry: u64,
     insns: u64,
     labels: u64,
-    module: String,
+    pub(crate) module: String,
     runs_text: String,
     runs: Vec<(u64, u64)>,
 }
 
-struct Call {
-    caller: u64,
+pub(crate) struct Call {
+    pub(crate) caller: u64,
     pc: u64,
     kind: &'static str,
     target: u64,
     slot: u64,
 }
 
-struct Calls {
+pub(crate) struct Calls {
     list: Vec<Call>,
     by_caller: Vec<u32>,
     by_target: Vec<u32>,
 }
 
-struct Ref {
-    f: u64,
+pub(crate) struct Ref {
+    pub(crate) f: u64,
     pc: u64,
-    kind: &'static str,
-    target: u64,
+    pub(crate) kind: &'static str,
+    pub(crate) target: u64,
 }
 
 struct Pointer {
@@ -376,7 +376,7 @@ impl Calls {
     fn from(&self, f: u64) -> impl Iterator<Item = &Call> {
         equal(&self.list, &self.by_caller, |c| c.caller, f)
     }
-    fn to(&self, t: u64) -> impl Iterator<Item = &Call> {
+    pub(crate) fn to(&self, t: u64) -> impl Iterator<Item = &Call> {
         equal(&self.list, &self.by_target, |c| c.target, t)
     }
 }
@@ -529,7 +529,7 @@ impl Index {
         Ok(out)
     }
 
-    fn functions(&self) -> Result<&[Function]> {
+    pub(crate) fn functions(&self) -> Result<&[Function]> {
         lazy(&self.functions, || {
             let mut fs = self.parse("functions", |l| {
                 let [e, insns, labels, module, runs] = cols(l)?;
@@ -553,7 +553,7 @@ impl Index {
         .map(Vec::as_slice)
     }
 
-    fn calls_table(&self) -> Result<&Calls> {
+    pub(crate) fn calls_table(&self) -> Result<&Calls> {
         lazy(&self.calls, || {
             let list = self.parse("calls", |l| {
                 let [c, pc, kind, t, slot] = cols(l)?;
@@ -565,7 +565,7 @@ impl Index {
         })
     }
 
-    fn refs(&self) -> Result<&[Ref]> {
+    pub(crate) fn refs(&self) -> Result<&[Ref]> {
         lazy(&self.refs, || {
             self.parse("refs", |l| {
                 let [f, pc, kind, t] = cols(l)?;
@@ -575,7 +575,7 @@ impl Index {
         .map(Vec::as_slice)
     }
 
-    fn strings_table(&self) -> Result<&[(u64, String)]> {
+    pub(crate) fn strings_table(&self) -> Result<&[(u64, String)]> {
         lazy(&self.strings, || {
             let mut s = self.parse("strings", |l| {
                 let [a, text] = cols(l)?;

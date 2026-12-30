@@ -855,8 +855,8 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                     None => {
                         let Some(actor) = g.world.actor(k) else { continue };
                         let listed = main.and_then(|m| {
-                            (0..game_core::actors::count(m))
-                                .filter_map(|i| game_core::actors::at(m, i))
+                            game_api::ActorsGame::list(&game_core::Game, m)
+                                .into_iter()
                                 .find(|a| a.address == actor.address)
                         });
                         let key = listed.as_ref().map(|a| format!("{}.{}", a.handle.id, a.handle.generation));
@@ -923,20 +923,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             }
             Ok(J::Null)
         }
-        "grappleReach" => {
-            use game_core::grapple::{Tool, reach};
-            let tool = match a["tool"].as_str() {
-                Some("hookshot") => Tool::Hookshot,
-                Some("longshot") => Tool::Longshot,
-                _ => return Err("grappleReach: expected hookshot or longshot".into()),
-            };
-            let percent = if services.is_some_and(|s| s.feature_by_name("rules.grappleReach.add")) {
-                reach::test_percent(tool)
-            } else {
-                100
-            };
-            Ok(J::from(percent))
-        }
+        "grappleReach" if !services.is_some_and(|s| s.feature_by_name("rules.grappleReach.add")) => Ok(J::from(100)),
         "grappleContact" => {
             use game_core::grapple::{Tool, test_bounce};
             let tool = match a["tool"].as_str() {
@@ -1580,8 +1567,6 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "mapCursor" => Ok(g.map.cursor_state()),
         "mapMoveCursor" => g.map.move_cursor(a),
         "mapChoose" => g.map.choose(),
-        "naviLines" => Ok(g.map.set_navi(a)),
-        "naviSaid" => Ok(g.map.said()),
         "gfxShapes" => Ok(services.map_or(J::Array(Vec::new()), |s| s.world_shapes_of(&ModId::new(g.id.as_str())))),
         "gfxItems" => Ok(g.drawn.items()),
         "gfxEffects" => {
@@ -1967,6 +1952,8 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             g.ui.call("tick", &json!(dt))
         }
         _ if op.starts_with("ui.") => g.ui.call(op.strip_prefix("ui.").unwrap_or(""), a),
-        _ => Err(format!("game.{op}: not in the fake game yet (Longshot.exe mod test)")),
+        // (what the running game's own code answers of its own)
+        _ => game_code::testing(op, a)
+            .unwrap_or_else(|| Err(format!("game.{op}: not in the fake game yet (Longshot.exe mod test)"))),
     }
 }

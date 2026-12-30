@@ -1,4 +1,5 @@
-//! The Rust the game links: `liblongshot_rs.a`, the workspace's one staticlib (longshot-rs/, over game/crates/).
+//! The Rust the game links: `liblongshot_rs.a`, the workspace's one staticlib (longshot-rs/, over game/crates/
+//! and the game packages' own code, games/<id>/).
 //!
 //! A release's longshot-builder carries the runtime this library is linked into, and its builds need neither. A builder
 //! that `from-source` made carries the library for its own platform, built from the tree it carries, in that tree

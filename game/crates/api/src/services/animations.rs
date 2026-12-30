@@ -151,7 +151,7 @@ impl Services {
 
     pub(crate) fn animation_read(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<Option<Vec<AnimationSlot>>> {
         let main = cx.main()?;
-        let Some(a) = Self::pose_actor(main, actor) else { return Ok(None) };
+        let Some(a) = self.actor(main, actor) else { return Ok(None) };
         let link = is_link(&a.type_name);
         let slots = game_core::anim::slots(a.address);
         self.anim_seen(actor, a.address, slots.as_deref().unwrap_or_default());
@@ -190,14 +190,14 @@ impl Services {
 
     pub(crate) fn anim_face_names(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<Option<Vec<String>>> {
         let main = cx.main()?;
-        let Some(a) = Self::pose_actor(main, actor) else { return Ok(None) };
+        let Some(a) = self.actor(main, actor) else { return Ok(None) };
         Ok(game_core::anim::face_names(a.address))
     }
 
     /// The actor, in play, for a call that asks the game to do something to its animations.
-    fn anim_actor(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<Option<game_core::actors::Actor>> {
+    fn anim_actor(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<Option<game_api::actors::Actor>> {
         let main = cx.main()?;
-        let Some(a) = Self::pose_actor(main, actor) else { return Ok(None) };
+        let Some(a) = self.actor(main, actor) else { return Ok(None) };
         if self.game_mode() != GameMode::Play {
             return Ok(None);
         }
@@ -590,9 +590,10 @@ impl Services {
     /// The frame's tables published, the actors a rule names found by their type, file or key.
     pub(crate) fn anims_frame(&self, main: &MainThread) {
         game_core::anim::frame(main, &mut |f| {
-            let n = game_core::actors::count(main);
-            (0..n)
-                .filter_map(|i| game_core::actors::at(main, i))
+            self.game
+                .actors
+                .list(main)
+                .into_iter()
                 .filter(|a| {
                     f.type_name.as_ref().is_none_or(|t| &a.type_name == t)
                         && f.file.as_ref().is_none_or(|x| &a.file == x)
@@ -609,11 +610,9 @@ impl Services {
             let notes = game_core::anim::take(main, 64);
             let n = notes.len();
             if n > 0 {
-                let mut by: std::collections::HashMap<u64, game_core::actors::Actor> = std::collections::HashMap::new();
-                for i in 0..game_core::actors::count(main) {
-                    if let Some(a) = game_core::actors::at(main, i)
-                        && let Some(c) = game_core::anim::controller(a.address)
-                    {
+                let mut by: std::collections::HashMap<u64, game_api::actors::Actor> = std::collections::HashMap::new();
+                for a in self.game.actors.list(main) {
+                    if let Some(c) = game_core::anim::controller(a.address) {
                         by.insert(c, a);
                     }
                 }

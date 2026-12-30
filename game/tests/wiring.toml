@@ -2,7 +2,7 @@
 
 # (test_hold_toggle: clear_toggles is game-core's one call, in menus.rs focus's !MOUSE_MENUS branch)
 [[rule]]
-file = "game/crates/game-core/src/menus.rs"
+file = "games/oot/crates/game-core/src/menus.rs"
 has = ["pub fn focus(screen: u64, pane: u64, lr: u64) {", "if !MOUSE_MENUS {", "host_sys::input::clear_toggles();"]
 why = "the pause menu's focus drops Hold/Toggle's latch where the menus have no mouse (Linux)"
 
@@ -55,7 +55,7 @@ why = "an options file's menu_size=0 (Auto) loads as Medium"
 
 # (test_game_fov: the core's lens on camera.lens; the Field of view mod is TypeScript over longshot/camera)
 [[rule]]
-file = "game/crates/game-core/src/engine.rs"
+file = "games/oot/crates/game-core/src/engine.rs"
 has = ['rust("camera.lens", on_camera_lens)', "crate::camera::lens::lens(cx.guest())"]
 why = "the core installs the mods' field-of-view factors on camera.lens"
 

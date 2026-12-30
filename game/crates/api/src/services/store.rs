@@ -5,8 +5,9 @@
 use std::sync::Arc;
 
 use crate::bindings::{
-    EventId, Permission, PermissionsApi, SaveFlagChange, SaveFlagsOfApi, SaveProfile, SaveSlot, SaveStart, SettingsApi,
-    StorageSaveApi, StorageSaveFlagsApi, StorageSavesApi, StoreApi, StoreBinding, TitleSkip,
+    EventId, Permission, PermissionsApi, SaveFlagChange, SaveFlagsOfApi, SaveProfile, SaveSlot, SaveStart,
+    SaveStartKind, SettingsApi, StorageSaveApi, StorageSaveFlagsApi, StorageSavesApi, StoreApi, StoreBinding,
+    TitleSkip, TitleSkipState,
 };
 use crate::call::{CallCx, Context, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -15,6 +16,7 @@ use crate::script::ScriptHost;
 use crate::storage::{Scope, Storage, flags_joined};
 use crate::value::Json;
 use crate::value::{Handle, ToValue};
+use game_api::save::Start;
 use game_sites::MainThread;
 use serde_json::Value as J;
 
@@ -308,7 +310,13 @@ impl StorageSavesApi for Services {
         })
     }
     fn start(&self, _cx: &mut CallCx<'_>) -> ApiResult<SaveStart> {
-        Ok(crate::save_start::start_here())
+        let (newest, start) = self.game.save.start();
+        let (kind, slot, asked, why) = match start {
+            Start::Newest => (SaveStartKind::Newest, None, None, None),
+            Start::Slot { slot } => (SaveStartKind::Slot, Some(i64::from(slot)), Some(slot.to_string()), None),
+            Start::List { asked, why } => (SaveStartKind::List, None, Some(asked), Some(why)),
+        };
+        Ok(SaveStart { newest: newest.map(|p| p.display().to_string()), kind, slot, asked, why })
     }
     fn slots(&self, _cx: &mut CallCx<'_>) -> ApiResult<Vec<SaveSlot>> {
         let run = self.saves.borrow();
@@ -317,7 +325,10 @@ impl StorageSavesApi for Services {
             Some(folder) => crate::profiles::profiles_dir(base).join(folder),
             None => base.to_path_buf(),
         };
-        Ok(crate::save_start::slots(&root, &mut self.play_times.borrow_mut())
+        Ok(self
+            .game
+            .save
+            .slots(&root)
             .into_iter()
             .map(|s| SaveSlot {
                 slot: i64::from(s.slot),
@@ -327,7 +338,22 @@ impl StorageSavesApi for Services {
             .collect())
     }
     fn title_skip(&self, _cx: &mut CallCx<'_>) -> ApiResult<TitleSkip> {
-        Ok(crate::title_skip::state())
+        use game_api::save::TitleSkipState as S;
+        let skip = self.game.save.title_skip();
+        Ok(TitleSkip {
+            state: match skip.state {
+                S::None => TitleSkipState::None,
+                S::Waiting => TitleSkipState::Waiting,
+                S::Changed => TitleSkipState::Changed,
+                S::Picked => TitleSkipState::Picked,
+                S::Started => TitleSkipState::Started,
+                S::Refused => TitleSkipState::Refused,
+                S::Failed => TitleSkipState::Failed,
+            },
+            slot: skip.slot.map(i64::from),
+            save: skip.save.map(|p| p.display().to_string()),
+            why: skip.why,
+        })
     }
 }
 
@@ -554,26 +580,34 @@ mod tests {
         assert!(disk.list(Path::new("/u/save")).is_none(), "nothing of a profile written beside the player's saves");
     }
 
-    /// `saves.slots()` gives each slot's number, its save's time and the seconds played its `progress.sav` holds, read
-    /// from the saves folder of the run (the player's own saves here: the default profile).
+    /// `saves.slots()`, `start()` and `titleSkip()` give what the game's part says of the run's saves folder.
     #[test]
-    fn each_slot_listed_gives_its_saves_play_time() {
-        let base = std::env::temp_dir().join(format!("longshot-store-slots-{}", std::process::id()));
-        let put = |slot: &str, bytes: &[u8]| {
-            let dir = base.join("save").join(crate::save_start::ACCOUNT).join(slot);
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("progress.sav"), bytes).unwrap();
-        };
-        let played = progress::hash(crate::save_start::PLAY_SECOND.as_bytes());
-        put("slot_00", &progress::blank_save(&[(played, 4242)], &[]));
-        put("slot_12", b"save");
-        let s = Services::for_tests(Arc::new(MemDisk::new()));
-        s.set_saves(Run { base: Some(base.clone()), ..Run::default() });
-        let slots = call(&s, "b/shared", StorageSavesApi::slots);
-        let _ = std::fs::remove_dir_all(&base);
-        let slots = slots.unwrap();
-        assert_eq!(slots.iter().map(|s| (s.slot, s.play_time)).collect::<Vec<_>>(), [(0, Some(4242)), (6, None)]);
-        assert!(slots.iter().all(|s| s.saved_at > 0), "each with its file's time");
+    fn the_games_saves_are_told_as_its_part_gives_them() {
+        use game_api::save::{SaveGame, Slot, TitleSkipState as S};
+        struct Saves;
+        impl SaveGame for Saves {
+            fn slots(&self, saves: &Path) -> Vec<Slot> {
+                assert_eq!(saves, Path::new("/u"), "the run's own saves");
+                vec![Slot { slot: 6, saved_at: 9, play_time: None }]
+            }
+            fn start(&self) -> (Option<std::path::PathBuf>, Start) {
+                (Some("/u/s".into()), Start::List { asked: "x".into(), why: "no".into() })
+            }
+            fn title_skip(&self) -> game_api::save::TitleSkip {
+                game_api::save::TitleSkip { state: S::Picked, slot: Some(5), ..Default::default() }
+            }
+        }
+        let mut s = Services::for_tests(Arc::new(MemDisk::new()));
+        s.game.save = Arc::new(Saves);
+        assert!(call(&s, "b/shared", StorageSavesApi::slots).unwrap().is_empty(), "no saves folder known");
+        s.set_saves(Run { base: Some("/u".into()), ..Run::default() });
+        let slots = call(&s, "b/shared", StorageSavesApi::slots).unwrap();
+        assert_eq!(slots.iter().map(|s| (s.slot, s.saved_at, s.play_time)).collect::<Vec<_>>(), [(6, 9, None)]);
+        let start = call(&s, "b/shared", StorageSavesApi::start).unwrap();
+        assert_eq!((start.kind, start.newest.as_deref(), start.slot), (SaveStartKind::List, Some("/u/s"), None));
+        assert_eq!((start.asked.as_deref(), start.why.as_deref()), (Some("x"), Some("no")));
+        let skip = call(&s, "b/shared", StorageSavesApi::title_skip).unwrap();
+        assert_eq!((skip.state, skip.slot), (TitleSkipState::Picked, Some(5)));
     }
 
     #[test]

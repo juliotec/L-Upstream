@@ -200,6 +200,14 @@ void hos_mouse_cam_turn_ran(void);
 double hos_mouse_cam_aim_scale(void);
 /* host/mouse_native.c: 1 with `HOS_MOUSE_DEBUG` on. */
 int hos_mouse_cam_debug(void);
+/* host/gyro_aim.c: whether the custom gyro's turn may go to the camera now: 0 not (off, or the controller does not count),
+   1 always, 2 while the game aims. */
+int hos_gyro_cam_counts(void);
+/* host/gyro_aim.c: the turn since the camera's last update, in degrees right and up with the sensitivity rows; `allowed`:
+   it may turn the camera now. 0 with none to add. */
+int hos_gyro_cam_take(int allowed, double turn[2]);
+/* host/gyro_aim.c: the camera took that turn: the mouse's target adopts the camera's angles after it, as after a stick's. */
+void hos_gyro_cam_turned(void);
 /* host/nn_hid.c: the menu's Mouse sensitivity (1 the default). */
 double hos_mouse_sensitivity(void);
 /* host/rx_backend.c: the temporal upscalers' camera jitter for the projection at guest address `projection`, in
@@ -220,12 +228,6 @@ int hos_output_chosen(void);
 uint64_t hos_rt_pool_size(uint64_t game);
 
 /* ---- the host's C site callbacks (a site's `Handler::C`): 1 when it made the call or took the branch, 0 not */
-/* Adds the controller's turn to the processed camera stick before its first store. */
-int hos_gyro_aim_camera(Ctx *c);
-/* Clears the camera's idle bit after a custom gyro turn. */
-int hos_gyro_aim_activity(Ctx *c);
-/* Lets the mouse target adopt the actual angles after a gyro stick turn. */
-int hos_gyro_aim_take_camera_turn(void);
 /* host/hos_zstd.c: `zstd.stream`'s decode on the host's libzstd (x0 its result when it did the call). */
 int hos_zstd_stream(Ctx *c);
 /* host/hos_zstd.c: `zstd.frames`' whole-buffer decode. */

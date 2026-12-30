@@ -335,7 +335,7 @@ impl Services {
     /// Whether a mod's content declared an item or actor of this game name (`Obj_M37444242_Rupee7`): its content is in
     /// the game this session. Not one the merged files left out (its mesh's model not made): the game has no pack of it.
     #[must_use]
-    pub(crate) fn content_declares(&self, name: &str) -> bool {
+    pub fn content_declares(&self, name: &str) -> bool {
         let s = self.content.borrow();
         !s.not_added.contains(name)
             && s.added.values().any(|c| {
@@ -421,7 +421,7 @@ impl Services {
 
 /// A read of a service's own (`longshot/progress`' placements), counted among the reads waiting until it is dropped:
 /// the fake game's frame waits for it as for a mod's ([`Services::content_reads_settle`]).
-pub(crate) struct ReadHold(Arc<Mutex<usize>>);
+pub struct ReadHold(Arc<Mutex<usize>>);
 
 impl Drop for ReadHold {
     fn drop(&mut self) {
@@ -456,7 +456,8 @@ impl Services {
     }
 
     /// A read counted from now until the hold is dropped.
-    pub(crate) fn content_read_hold(&self) -> ReadHold {
+    #[must_use]
+    pub fn content_read_hold(&self) -> ReadHold {
         let waiting = Arc::clone(&self.content.borrow().waiting);
         *waiting.lock().unwrap_or_else(PoisonError::into_inner) += 1;
         ReadHold(waiting)

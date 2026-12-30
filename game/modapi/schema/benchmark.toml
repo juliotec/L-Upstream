@@ -1,5 +1,5 @@
 # The module "longshot/benchmark": the built-in benchmark's run, for the system mod that drives it and shows its results
-# (game/mods/benchmark, TypeScript; #2501). Game side: api::benchmark (the run, armed at game_init from the builder's
+# (games/oot/mods/benchmark, TypeScript; #2501). Game side: api::benchmark (the run, armed at game_init from the builder's
 # LONGSHOT_BENCHMARK, its own save profile, Link's hearts) and api::services::benchmark; the fake game:
 # game/crates/modtool/src/testing_game/. System only: its permission, benchmark, is refused for a player's mod.
 

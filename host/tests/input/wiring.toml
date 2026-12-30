@@ -137,7 +137,7 @@ has = ["t.sprint_layout(on)"]
 why = "the game lays the controls out when Sprint changes"
 
 [[rule]]
-file = "game/mods/sprint-walk/src/settings.rs"
+file = "games/oot/mods/sprint-walk/src/settings.rs"
 has = ['pub const SPRINT: &str = "sprint";', "pub const SPRINT: u16 = 97;"]
 why = "the Sprint setting saves as sprint= and is HOS_OPT_SPRINT's id for input movies"
 

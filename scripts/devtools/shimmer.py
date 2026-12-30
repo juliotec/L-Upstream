@@ -46,7 +46,6 @@ CAPTURE_GATE_PAD = 4
 CAPTURE_MAX_EXTRA = 16
 PUBLISH_WAIT_TIMEOUT = 30.0
 PUBLISH_POLL_INTERVAL = 0.05
-SKIP_TITLE = "system/skip-title:skip_title_screen=1"
 
 _UNSET = object()
 _np = _UNSET
@@ -693,15 +692,15 @@ def _strip_unescaped_edge_commas(text: str) -> str:
     return s
 
 
-def _merge_longshot_set(extra_val: str) -> str:
+def _merge_longshot_set(extra_val: str, skip_title: str) -> str:
     # Preserve the supplied LONGSHOT_SET intact (including values ending in escaped commas `\,`)
-    # and append SKIP_TITLE last so run_set.rs's later-entry-wins rule gives skip_title_screen=1
+    # and append skip_title (the game's) last so run_set.rs's later-entry-wins rule gives skip_title_screen=1
     # explicit precedence without letting a trailing backslash swallow the separator comma.
     current = _strip_unescaped_edge_commas(extra_val)
     if not current:
-        return SKIP_TITLE
+        return skip_title
     sep = " ," if current.endswith("\\") else ","
-    return f"{current}{sep}{SKIP_TITLE}"
+    return f"{current}{sep}{skip_title}"
 
 
 RESERVED_CAPTURE_ENV = frozenset({
@@ -762,22 +761,24 @@ def build_capture_plan(args) -> dict:
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     import longshot_bridge
-    from devtools import build, common, gametests
+    from devtools import build, common, games, gametests
 
-    save = args.save
-    known_saves = longshot_bridge.repo_save_names()
+    runtime = os.path.abspath(args.runtime or build.default_runtime())
+    game = games.of_folder(runtime)
+    skip_title = game.need("skip_title")
+    save = game.need("save") if args.save is None else args.save
+    known_saves = longshot_bridge.repo_save_names(game.saves)
     if not isinstance(save, str) or not longshot_bridge.REPO_SAVE_NAME.fullmatch(save) or save not in known_saves:
         avail = ", ".join(known_saves) if known_saves else "none"
         raise ValueError(f"invalid --save {save!r} (available repo saves: {avail})")
 
-    runtime = os.path.abspath(args.runtime or build.default_runtime())
     stamp = time.strftime("%Y%m%d-%H%M%S")
     folder = os.path.abspath(args.out) if args.out else os.path.join(
         common.dev_path("runs"), "shimmer", f"{stamp}-{save}"
     )
     base_env = dict(gametests.COMMON_ENV)
     base_env.update({
-        "LONGSHOT_SET": SKIP_TITLE,
+        "LONGSHOT_SET": skip_title,
         "HOS_AUDIO_MUTE": "1",
         "HOS_SYSTEM_MODS_OFF": "discord",
         "HOS_WINDOW_NOACTIVATE": "1",
@@ -789,7 +790,7 @@ def build_capture_plan(args) -> dict:
     for k, v in extra_env:
         ku = k.upper()
         if ku == "LONGSHOT_SET":
-            base_env["LONGSHOT_SET"] = _merge_longshot_set(v)
+            base_env["LONGSHOT_SET"] = _merge_longshot_set(v, skip_title)
         elif ku == "HOS_FPS_MAX":
             base_env["HOS_FPS_MAX"] = str(effective_fps_cap)
         elif ku == "HOS_NO_PACING":
@@ -1047,7 +1048,7 @@ def _add_subcommands(sub) -> None:
 
     p = sub.add_parser("capture", help="run live RX_VK_SHOT_GO capture(s) with 860M readback-skew guard")
     p.add_argument("--runtime", metavar="DIR", help="runtime directory (default rt-<checkout>, else rt-base)")
-    p.add_argument("--save", default="kokiri-start", help="repository save name (default %(default)s)")
+    p.add_argument("--save", help="repository save name (default: the one the game's tools/play.toml names)")
     p.add_argument("--out", metavar="DIR", help="output directory (default runs/shimmer/<stamp>-<save>)")
     p.add_argument("--frames", type=int, default=60, help="frames to capture per run (default %(default)s)")
     p.add_argument("--warmup", type=int, default=60, help="frames to wait in play before capture (default %(default)s)")

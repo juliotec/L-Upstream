@@ -422,7 +422,7 @@ reads = ["system/cheats:debug_tools"]
 `settings.get("system/cheats:debug_tools")` is its value now, or `null` while that mod does not run (it is off, or not
 installed). `readChanged` tells its changes, `{ mod, id, value }`: `mod` the mod whose setting it is, `id` its id as
 that mod declares it, `value` the new value as `get` reads it (`changed` never tells another mod's setting). An id `reads` does not list is `UnknownNameError`. Damage taken
-(`game/mods/damage`) reads the Cheats mod's Enable cheats this way. In the fake game, `game.systemMod("cheats")` is that
+(`games/oot/mods/damage`) reads the Cheats mod's Enable cheats this way. In the fake game, `game.systemMod("cheats")` is that
 mod's game (a system mod named in `reads` is in the game, as one named in `dependencies` is), and its `setSetting` is
 what the mod reads.
 

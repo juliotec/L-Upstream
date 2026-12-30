@@ -1,14 +1,15 @@
 //! The map surface's placing on the main thread (docs/modding/ui.md, "The map surface"): once a frame, with no
-//! script running, where the pause map and the minimap are drawn (`game_core::map::placement`), which mods' map roots
+//! script running, where the pause map and the minimap are drawn (`MapGame::placement`), which mods' map roots
 //! show on which, and where each of their `MapAnchor`s' spots is on the map ([`anchor_point`]); the UI thread is told
 //! one [`MapFrame`] when anything moved, and lays nothing out again for it (`game_ui::map`).
 
 use std::sync::Arc;
 
-use game_core::map::{MapKind, Placement, Screen, Spot};
+use game_api::map::{MapKind, Placement, Screen, Spot};
 use game_ui::map::{MapFrame, MapView, view};
 use game_ui::ops::{Kind, MapProps, Surface};
 
+use crate::bindings::Feature;
 use crate::call::ModId;
 
 use super::Services;
@@ -45,16 +46,16 @@ pub fn anchor_point(screen: &Screen, p: &Placement, spot: &Spot) -> Option<[f32;
     game_ui::map::inside([c.x, c.y, c.x + c.w, c.y + c.h], at).then_some(at)
 }
 
-/// A layer's marker's spot, by the layer's name and the marker's id (`game_core::map::marker_spot`, its owner bound).
+/// A layer's marker's spot, by the layer's name and the marker's id (`MapGame::marker_spot`, its owner bound).
 pub type MarkerSpot<'a> = dyn Fn(&str, &str) -> Option<Spot> + 'a;
-/// The page (and floor) a point of the world is on (`game_core::map::page_at`).
+/// The page (and floor) a point of the world is on (`MapGame::page_at`).
 pub type PageAt<'a> = dyn Fn([f32; 3]) -> Option<(String, Option<i32>)> + 'a;
-/// A point of the world in a page's map space (`game_core::map::world_to_page`).
+/// A point of the world in a page's map space (`MapGame::world_to_page`).
 pub type ToPage<'a> = dyn Fn(&str, [f32; 3]) -> Option<[f32; 2]> + 'a;
 
 /// What a MapAnchor's props name as a spot, its page and place worked out from a world point when it gives one
 /// (`page_at`, `world_to_page`), or the marker of its mod's own layer it follows (`marker`: the layer's owner, its name
-/// and the marker's id, to [`game_core::map::marker_spot`]); none when it names none, or the game knows none of it. Its
+/// and the marker's id, to `MapGame::marker_spot`); none when it names none, or the game knows none of it. Its
 /// own `floor`, when it gives one, is the spot's, a marker's too.
 pub fn spot_of(
     m: &MapProps,
@@ -82,7 +83,7 @@ pub fn spot_of(
 }
 
 impl Services {
-    /// The map layers' owner number of mod `id` (`game_core::map::LayerKey::owner`), for a `MapAnchor` that follows a
+    /// The map layers' owner number of mod `id` (`game_api::map::LayerKey::owner`), for a `MapAnchor` that follows a
     /// marker of its mod's own layer: [`Services::map_owner`], none until the mod has made a layer (such an anchor is
     /// hidden).
     fn ui_map_owner(&self, id: &ModId) -> Option<u32> {
@@ -92,7 +93,7 @@ impl Services {
     /// This frame's maps and the map roots' anchors placed, and the UI thread told when anything moved. Only the maps
     /// asked for are read: one a map root is mounted for, and the pause map while the built-in cursor is on (its
     /// reticle and pointer need the view alone); with neither, nothing is read from the game, and the UI thread is told
-    /// once that no map is up. The maps are the host's (`map_game`: the game's own, or the fake game's), and what each
+    /// once that no map is up. The maps are the running game's (`map_game`), and what each
     /// view is, and why a map is not up, is logged as it changes (the line made only then).
     #[allow(clippy::cast_precision_loss)]
     pub(crate) fn ui_map_frame(&self, sink: &Arc<dyn UiSink>) {
@@ -111,7 +112,7 @@ impl Services {
         let game = self.map_game();
         let mut f = MapFrame::default();
         let picture = game_ui::core::picture().map(|[w, h]| [w as f32, h as f32]);
-        let available = game.available();
+        let available = self.feature(Feature::Map);
         let cursor_on = wanted & game_ui::map::maps::PAUSE == 0 && available && game.cursor().is_some();
         if wanted == 0 && !cursor_on {
             let mut g = self.ui.borrow_mut();
@@ -241,7 +242,7 @@ impl Services {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_core::map::{MapView as GameView, Rect};
+    use game_api::map::{MapView as GameView, Rect};
 
     fn screen(page: &str, floor: Option<i32>) -> Screen {
         Screen { kind: MapKind::Pause, page: page.into(), floor, view: GameView::Area, open: true }

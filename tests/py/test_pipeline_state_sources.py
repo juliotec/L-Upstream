@@ -1,4 +1,4 @@
-# The sources of the shipped pipeline state list (assets/pipeline_states/: the tour's list, replaced whole, and the
+# The sources of the shipped pipeline state list (games/oot/pipeline_states/: the tour's list, replaced whole, and the
 # contributed ones, one file each) and scripts/pipeline_states.py's add, tour, merge and check.
 from tests.py import support
 from tests.py.support import ROOT
@@ -86,7 +86,7 @@ class Committed(unittest.TestCase):
             old += recs[:n]
         self.assertEqual(len(set(old)), sum(MIGRATED.values()), "the split lists overlap")
         self.assertEqual(hashlib.sha256(b"".join(sorted(old))).hexdigest(), MIGRATED_SHA256,
-                         "the split lists no longer hold assets/pipeline_states.bin.xz's pipelines")
+                         "the split lists no longer hold games/oot/pipeline_states.bin.xz's pipelines")
         merged = tool.merged(tool.sources_dir())
         self.assertTrue(set(as_merged(old, merged)) <= set(merged))
 

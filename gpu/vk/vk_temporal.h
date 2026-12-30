@@ -95,8 +95,8 @@ void temporal_note_skinned_draw(const SkinnedDraw& k);
 /// by a rule of its own, as Link's hair in the wind; or its texture slides on it, as water) is recorded once more right
 /// after itself, nothing rasterized, and its clip positions captured by transform feedback (vk_rt.h xfb_capture_begin); at
 /// the upscale each capture is paired with the same draw's of the frame before, corner by corner, and its triangles drawn
-/// into the motion over the camera's and the actors' (shaders/dlss_capture.vert). The programs: RX_VK_DLSS_CAPTURE's list
-/// (vk_temporal.cpp kCaptureDefault). Whether captures are asked for at all (the switch, a temporal upscaler or frame
+/// into the motion over the camera's and the actors' (shaders/dlss_capture.vert). The programs: RX_VK_DLSS_CAPTURE's list,
+/// else the game's package's (vk_temporal.cpp capture_list). Whether captures are asked for at all (the switch, a temporal upscaler or frame
 /// generation's inputs, the device's transform feedback): one check before the rest
 bool temporal_capture_on();
 /// Whether this program's draws are captured (its key in the switch's list)
@@ -234,8 +234,8 @@ bool temporal_pre_bloom(VkCommandBuffer cmd, uint64_t key, const std::vector<con
 /// mode): DLSS makes its feature for HDR colour then, with its own exposure (vk_dlss.cpp prepare)
 bool temporal_hdr_input();
 
-/// A gameplay upscale's dispatch (program `key`; vk_draw.cpp's temporal_stand_in finds them: the 4/3 network fd029a317a9a4b94
-/// at the game's usual 3/4, the same-size pass 9dc98871eb7fc101 at full size, and one network of its own for each other
+/// A gameplay upscale's dispatch (program `key`; vk_draw.cpp's temporal_stand_in finds them: the 4/3 network
+/// at the game's usual 3/4, the same-size pass at full size, and one network of its own for each other
 /// share): its input as it samples it (in, in_view) and its output's storage view (out at level 0). known: one of the
 /// gameplay networks by its key; else a network of that shape (the fixed shares' own), taken only when its input is this
 /// frame's scene and its output the picture, and left to run without a word otherwise. true: the engine wrote the output

@@ -338,7 +338,7 @@ fn is_mouse(code: i32) -> bool {
 /// Whether control `i` takes gamepad input `code`: every control with gamepad inputs takes the buttons, the triggers and
 /// the paddles (0 to [`PAD_N`] - 1), and the ocarina's notes the right stick's ways too ([`pad::RS_UP`] to
 /// [`pad::RS_RIGHT`]), which play them as the N64's C buttons did; while the ocarina waits for a note the stick is then
-/// the notes', not the camera's (host/nn_hid.c oc_notes).
+/// the notes', not the camera's (host/nn_hid.c row_plays).
 #[must_use]
 pub fn pad_takes(i: usize, code: i32) -> bool {
     has_pad(i) && ((0..PAD_N).contains(&code) || (is_note(i) && (pad::RS_UP..=pad::RS_RIGHT).contains(&code)))

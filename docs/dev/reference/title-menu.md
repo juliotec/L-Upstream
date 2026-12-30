@@ -3,16 +3,16 @@
 `game.titleMenu`'s additions to Continue taken over (`replaceButton`): one mod's row of its own in the title screen's
 list (Continue or New Game, Options). Mod-facing docs:
 [the title screen](../../modding/title-menu.md). Code:
-[`game-core/src/title_menu/entry.rs`](../../../game/crates/game-core/src/title_menu/entry.rs) (the game side, from the
+[`game-core/src/title_menu/entry.rs`](../../../games/oot/crates/game-core/src/title_menu/entry.rs) (the game side, from the
 menu screens' update hook) and
 [`api/src/services/title_menu/entry.rs`](../../../game/crates/api/src/services/title_menu/entry.rs) (whose the row is,
-its presses). What it reads of the game is rows of [the site table](../../../game/sites/sites.toml)
+its presses). What it reads of the game is rows of [the site table](../../../games/oot/sites.toml)
 ([named locations](hooks.md#named-locations)): the text box's class `ui.textBoxVtable` and the list's fields
 (`ui.buttonName`, `ui.buttonPart`, `ui.partTextBoxes`, `ui.textBoxSize`, `ui.textBoxText`, `ui.textBoxBytes`,
 `{ field = <offset> }` entries read as `layout::menus::TitleList`), found on build e0f3ccfa. The title screen's class
 (`layout::menus::TITLE_SCREEN_VTABLE`), a pane's flags and its y (`layout::map::PANE_FLAGS`, `layout::menus::PANE_Y`)
 are the core's own. Continue taken over is
-[`game-core/src/title_menu.rs`](../../../game/crates/game-core/src/title_menu.rs)
+[`game-core/src/title_menu.rs`](../../../games/oot/crates/game-core/src/title_menu.rs)
 ([the title screen: how the game side does it](../../modding/title-menu.md#how-the-game-side-does-it)).
 
 ## The list

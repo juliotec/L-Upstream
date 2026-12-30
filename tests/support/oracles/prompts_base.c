@@ -1,5 +1,5 @@
 /* (test oracle) host/prompts_base.c as it was in C, before the prompts' base and patch moved to the game side's Rust
-   (game/mods/prompts/src/base.rs, #2434). Frozen: the mod's tests and build-assets' check the Rust and the builder's
+   (games/oot/mods/prompts/src/base.rs, #2434). Frozen: the mod's tests and build-assets' check the Rust and the builder's
    .base files against it. */
 /* (longshot) prompts_base.h: the prompts' game files read as they stream from the RomFS, and what the builder keeps of
    them (the .base files). Plain C over stdio, with nothing of the host's: tests/prompts_base_test.c builds it alone. */

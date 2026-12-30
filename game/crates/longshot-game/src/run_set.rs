@@ -225,6 +225,8 @@ fn system_settings() -> Vec<(String, Vec<api::settings::decl::SettingDecl>)> {
             Err(e) => host_sys::log::warn(&format!("benchmark: system mod {name}'s mod.toml not read ({e:?})")),
         }
     }
+    // (another game's own mods are not in this one)
+    all.retain(|(id, _)| games::running().takes_mod(id));
     all
 }
 

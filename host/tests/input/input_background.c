@@ -19,7 +19,8 @@
 ;
 #include "cut/input_api_keys.inc"
 ;
-#include "cut/input_sprint_blocked.inc"
+#include "cut/input_game_pad.inc"
+#include "cut/game_row_play.inc"
 static volatile long pad_count_now;
 #include "game/settings_abi.h"
 #define HOS_SETTING(field, otherwise) ((void)sizeof(((const LsSettings *)0)->field), setting_value(#field, (otherwise)))
@@ -82,16 +83,16 @@ static int sampled_key(int i, int k) { CHECK(input_snapshot_active); return key_
 static int sampled_pad(int i, int k) { CHECK(input_snapshot_active); return pad_bind[i][k]; }
 static uint64_t pad_after_menu, pad_raw_game;   /* (pad_raw_now stays 0 here: no pad input waits after the menu) */
 static uint64_t bound_pad_buttons(uint64_t raw) { (void)raw; CHECK(!"a pad input waited after the menu"); return 0; }
-static LONG oc_consumed_keys[256];
-static uint64_t oc_consumed_pads;
+static LONG row_play_keys[256];
+static uint64_t row_play_pads;
 static unsigned char act_taken_keys[256];   /* (the In play controls: none bound here, host/tests/input/in_play.c) */
 static uint64_t act_pressed;
 #include "host/tests/in_play_stub.h"
-static uint64_t oc_replaced_sw, oc_latched_in;   /* (oc_notes: a Toggle latched before the wait, oc_pad_word) */
-static int oc_waited;
-volatile uint64_t hos_oc_note_bits;
-volatile uint64_t hos_oc_note_pad_bits;
-static int hos_oc_wait, hos_oc_last_kind;   /* (the game's note wait, as the fixture's game_note_wait answers it) */
+static uint64_t row_play_replaced, row_play_latched;   /* (row_plays: a Toggle latched before the wait, row_play_word) */
+static int row_play_waited;
+static GameRowPlay row_play_rows;   /* (none here) */
+static uint64_t row_play_bits, row_play_pad_bits;
+static int hos_oc_wait;   /* (the game's note wait, as the fixture's game_row_wait answers it) */
 static unsigned char *memory;
 static char last_log[256];
 static int origin_logs, script_logs;
@@ -234,17 +235,18 @@ void rx_flash_dark_arm(void) { commands++; }
 static HoldToggle toggles;
 static uint64_t hud_pad_mask(void);
 #include "cut/input_hid_state.inc"
-static int spy_sprint_on, spy_sprint_down, spy_sprint_l3, spy_sprint_toggle, spy_sprint_reset, spy_sprint_blocked;
-uint64_t hos_sprint_input(uint64_t buttons, int on, int down, int l3, int toggle, int reset, int blocked) {
-    spy_sprint_on = on, spy_sprint_down = down, spy_sprint_l3 = l3, spy_sprint_toggle = toggle;
-    spy_sprint_reset = reset, spy_sprint_blocked = blocked;
-    return buttons;
+/* (the running game's own rules, games/<id>/src: what the last read handed them, and what a case has them make of it) */
+static GamePad handed;
+static void (*pad_rules)(GamePad *);
+static int replays;   /* (a replay's frames they were told of) */
+static int game_menu_up;   /* (a menu of the game's own is up, as its rules say) */
+void game_pad(GamePad *pad) {
+    if (!pad) { replays++; return; }
+    handed = *pad;
+    if (pad_rules) pad_rules(pad);
+    pad->own_menu = game_menu_up != 0;
 }
 void game_live_cheat(int action) { (void)action; CHECK(!"unexpected live cheat"); }
-int game_flight_shortcut_ready(void) { CHECK(!"unexpected cheat readiness query"); return 0; }
-uint64_t game_jump_button(void) { CHECK(!"unexpected Jump button query"); return 0; }
-/* (the Debug tab's Free camera, a game menu up, and that menu's 200 ms ending right after the next ask: free_camera_case) */
-static int free_camera_row, game_menu_up, game_menu_ending;
 /* (Move direction's turn the camera asked for, host/headset_pad.c: none unless move_direction_case asks one) */
 static int move_asked;
 static float move_cs[2];
@@ -252,12 +254,6 @@ int hos_headset_move_now(float cs[2]) {
     if (!move_asked) return 0;
     cs[0] = move_cs[0], cs[1] = move_cs[1];
     return 1;
-}
-int game_menu_screen_up(void) {
-    CHECK((free_camera_row || move_asked) && "unexpected game menu query: no flight here");
-    const int up = game_menu_up;
-    if (game_menu_ending) game_menu_up = 0;
-    return up;
 }
 void rx_option_set(int id, int value) { (void)id; (void)value; CHECK(!"unexpected cheat option change"); }
 /* (the sprint-walk system mod's Walk, game.h game_walk_read and game_walk_stick, as walk.rs does it) */
@@ -278,37 +274,28 @@ void game_walk_stick(int x, int y, int walking, int32_t out[2]) {
     const int32_t tilt = percent ? (int32_t)(32767LL * percent * (x && y ? 7071 : 10000) / 1000000) : 32767;
     out[0] = x * tilt, out[1] = y * tilt;
 }
-int game_note_wait(void) { return hos_oc_wait; }
-int game_note_wait_poll(void) { return hos_oc_wait; }
-int game_note_kind(void) { return hos_oc_last_kind; }
+void game_row_play(GameRowPlay *out) { *out = (GameRowPlay){0}; }
+int game_row_wait(void) { return hos_oc_wait; }
+int game_row_wait_poll(void) { return hos_oc_wait; }
 void hos_gameplay_hud_toggle(void) { CHECK(hud_on_mouse && "unexpected HUD toggle with the shortcut unbound"); hud_toggles++; }
 static void host_stick_read(int32_t stick[4]) { (void)stick; }
 static int pads_open_seen, pads_r2_seen, pads_touch_seen;   /* (nn_hid.c pads_read's reading: none here) */
-static int hook_source = -1;   /* (the source npad_states gave the Hookshot's assist at the last read) */
-int hos_headset_hookshot(int pad, int pads, int source, int zr_held, int *fell) {
-    hook_source = source, (void)pads, (void)zr_held, *fell = 0;
+static int zr_fell;
+static int zr_source = -1;   /* (the source npad_states asked the trigger on ZR for at the last read) */
+int hos_headset_zr_pull(int pad, int pads, int source, int zr_held, int *fell) {
+    zr_source = source, (void)pads, (void)zr_held, *fell = zr_fell;
     return pad;
 }
 static int32_t pad_aim[2];
 static void pads_stick_in(int32_t stick[4], const int32_t ps[4]);
-static void aim_invert(uint64_t buttons, int32_t stick[4]) { (void)buttons, (void)stick; }
 uint64_t game_minimap_input(uint64_t buttons, int enabled, int mode, int blocked) {
     (void)enabled; (void)mode; (void)blocked; return buttons;
 }
-uint64_t game_hookshot_input(uint64_t buttons, int pull, int deep_fire, int cancel, int blocked) {
-    (void)pull, (void)deep_fire, (void)cancel, (void)blocked;
-    return buttons;
-}
 static void host_drag_read(int32_t stick[4]) { (void)stick; }
 static void player_used(void) { player_stamps++; }
-static int flight_row = -1;   /* (No-clip flight: -1 the tools off, 0, 1: free_camera_case) */
-static int flight_mode(void) { return flight_row; }
-static int free_camera_on(void) { return free_camera_row; }
-static int game_setting_get(const char *key) { (void)key; return 0; }
-static void game_setting_set(const char *key, int value) { (void)key; (void)value; }
 static void hos_pad_hook(int connected, int played, uint64_t *buttons, int32_t stick[4]) { (void)connected; (void)played; (void)buttons; (void)stick; }
 static uint64_t hos_pad_menu_played(uint64_t word, const int32_t stick[4]) { (void)stick; return word; }
-static void oc_track(uint64_t word) { (void)word; }
+static void row_play_read(uint64_t word) { (void)word; }
 static uint64_t menu_consumed;
 static int menu_reads;
 static int menu_cancels;
@@ -424,6 +411,7 @@ static void stick_directions_case(void) {
     CHECK(pad_raw_player == (LONG64)((movie_pad.bits & 0xffff) | (uint64_t)PAD_PLAYER_GIVEN << 32));   /* (each read) */
     CHECK(menu_reads == first + 1);
     CHECK(menu_cancels == 1);
+    CHECK(replays == 1);   /* (the rules forget what was under way at the frame, not at its later reads) */
     movie_read = MOVIE_PLAY_PAD;
     movie_pad.pause_cancel = MOVIE_CANCEL_BEFORE;
     packet4(1ULL << B_B, 0, 32767, 12345, 0);
@@ -541,12 +529,12 @@ static void hold_toggle_case(void) {
     bridge_buttons = 0; packet(0, 0, 0, 0);
 }
 
-/* Sprint's input as npad_states hands it to hos_sprint_input (the sprint-walk mod's; a spy here): Sprint never presses A, so the game's buttons
-   are the player's own; held, toggled, a toggled sprint held (never ended) by Insert, Plus and the focus lost, a bridge's
-   exclusive input keeping the player's Sprint out, and a bridge's SPRINT counted as its key, behind other windows too */
-#define SPY(on, down, toggle, reset, blocked) \
-    CHECK(spy_sprint_on == (on) && spy_sprint_down == (down) && spy_sprint_toggle == (toggle) && \
-          spy_sprint_reset == (reset) && spy_sprint_blocked == (blocked) && !spy_sprint_l3)
+/* Sprint's input as npad_states hands it to the game's rules (games/<id>/src): Sprint never presses A, so the game's buttons
+   are the player's own; held, toggled, Insert, Plus and the focus lost told apart, a bridge's exclusive input keeping the
+   player's Sprint out, and a bridge's SPRINT counted as its key, behind other windows too */
+#define SPY(on, down, toggle, away_, pause_) \
+    CHECK(handed.sprint == (on) && handed.sprint_down == (down) && handed.sprint_toggle == (toggle) && \
+          handed.away == (away_) && handed.pause == (pause_) && !handed.sprint_l3 && !handed.script)
 static void sprint_toggle_case(void) {
     const uint64_t a = 1ULL << B_A;
     controls_case = front = 1;
@@ -557,34 +545,31 @@ static void sprint_toggle_case(void) {
     SPY(1, 0, 1, 0, 0);
     held_keys['G'] = 1; packet(0, 0, 32767, 0);   /* (no A from Sprint: the game's run comes from Link's flags) */
     SPY(1, 1, 1, 0, 0);
-    menu_open = 1; packet(0, 0, 0, 0);            /* Insert open: no press is Sprint's, a toggled sprint is held */
-    CHECK(!spy_sprint_reset && spy_sprint_blocked == (SPRINT_BLOCKED | SPRINT_AWAY));   /* (the keys may go to the menu) */
+    menu_open = 1; packet(0, 0, 0, 0);            /* Insert open */
+    CHECK(handed.menu_open && handed.away);
     menu_open = 0; packet(0, 0, 32767, 0);
     SPY(1, 1, 1, 0, 0);
     held_keys['G'] = 0; packet(0, 0, 32767, 0);
     SPY(1, 0, 1, 0, 0);
     physical_buttons = a; packet(a, 0, 32767, 0); /* the player's own A: theirs, untouched */
     physical_buttons = 0; packet(0, 0, 32767, 0);
-    physical_buttons = 1ULL << B_PLUS; packet(1ULL << B_PLUS, 0, 32767, 0);   /* the game's pause: nothing ended, */
-    SPY(1, 0, 1, 0, SPRINT_PAUSE);                /* (its press said, for the hold while the game stops under it) */
+    physical_buttons = 1ULL << B_PLUS; packet(1ULL << B_PLUS, 0, 32767, 0);   /* the game's pause: its press said, */
+    SPY(1, 0, 1, 0, 1);
     packet(1ULL << B_PLUS, 0, 32767, 0);          /* (held: said once) */
     SPY(1, 0, 1, 0, 0);
     physical_buttons = 0; packet(0, 0, 32767, 0);
-    front = 0; packet(0, 0, 0, 0);                /* the focus lost: away, a toggled sprint held, nothing ended */
-    SPY(1, 0, 1, 0, SPRINT_AWAY);
+    front = 0; packet(0, 0, 0, 0);                /* the focus lost */
+    SPY(1, 0, 1, 1, 0);
     front = 1; packet(0, 0, 32767, 0);
     SPY(1, 0, 1, 0, 0);
     sprint_toggle_mode = 0;                       /* Toggle off: Sprint while held */
     held_keys['G'] = 1; packet(0, 0, 32767, 0);
     SPY(1, 1, 0, 0, 0);
-    front = 0; packet(0, 0, 0, 0);                /* (held: the focus lost is not away, as before) */
-    SPY(1, 0, 0, 0, 0);
-    front = 1; packet(0, 0, 32767, 0);
     held_keys['G'] = 0;
     bridge_up = 1; bridge_active = 1; bridge_buttons = 1ULL << B_SPRINT; packet(0, 0, 32767, 0);
-    CHECK(spy_sprint_down && !spy_sprint_blocked);   /* a bridge's SPRINT is Sprint's key, even exclusive */
+    CHECK(handed.script && handed.sprint_down);    /* a bridge's SPRINT is Sprint's key, even exclusive */
     bridge_buttons = 0; packet(0, 0, 32767, 0);
-    CHECK(!spy_sprint_down && spy_sprint_blocked);   /* an exclusive bridge input keeps the player's Sprint out */
+    CHECK(handed.script && !handed.sprint_down);   /* an exclusive bridge input keeps the player's Sprint out */
     bridge_active = 0; packet(0, 0, 32767, 0);
 }
 #undef SPY
@@ -949,7 +934,7 @@ static void popout_case(void) {
     held_keys['Z'] = 1; packet(0, 0, 0, 0);           /* a key typed in it */
     held_keys['Z'] = 0; packet(0, 0, 0, 0);
     physical_buttons = zl; packet(zl, 0, 0, 0);       /* the controller: the game's */
-    CHECK(hook_source == HS_SOURCE_BEHIND);
+    CHECK(zr_source == HS_SOURCE_BEHIND);
     physical_rstick = 20000; packet(zl, 0, 0, 20000);
     menu_open = 1; packet(0, 0, 0, 0);                /* the Insert menu open: its own */
     menu_open = 0; packet(zl, 0, 0, 20000);
@@ -962,43 +947,51 @@ static void popout_case(void) {
     held_keys['Z'] = 0; packet(0, 0, 0, 0);
 }
 
-/* The Debug tab's Free camera takes L and R (its height) and the sticks in play, and leaves them to the game's own menus:
-   there L and R turn the pause menu's pages and the stick moves its cursor. Only the Insert menu stopped it, so with
-   the camera on the pause menu turned no page and its cursor did not move. Flying too, the flight never takes them
-   while the camera is on, even when the menu's moment ends between two reads. Through the real npad_states. */
-static void free_camera_case(void) {
-    const uint64_t a = 1ULL << B_A, l = 1ULL << B_L, r = 1ULL << B_R;
-    const uint64_t axes = (uint64_t)(uint16_t)20000 | (uint64_t)(uint16_t)-9000 << 48;
-    front = bridge_active = free_camera_row = 1;
-    bridge_buttons = a | r, bridge_stick[0] = 20000, bridge_stick[3] = -9000;
-    packet4(a, 0, 0, 0, 0);   /* in play: R and the sticks are the camera's */
-    CHECK(free_camera_height == 1 && free_camera_axes == axes);
-    bridge_buttons = a | l; packet4(a, 0, 0, 0, 0);
-    CHECK(free_camera_height == -1 && free_camera_axes == axes);
-    game_menu_up = 1;   /* the pause menu up: L, R and the sticks are the menu's, and the camera holds still */
-    packet4(a | l, 20000, 0, 0, -9000);
-    CHECK(free_camera_height == 0 && free_camera_axes == 0);
-    bridge_buttons = a | r; packet4(a | r, 20000, 0, 0, -9000);
-    CHECK(free_camera_height == 0 && free_camera_axes == 0);
-    game_menu_up = 0;   /* closed: the camera's again */
-    packet4(a, 0, 0, 0, 0);
-    CHECK(free_camera_height == 1 && free_camera_axes == axes);
-    flight_row = 1;   /* flying too: in play the camera's, never the flight's */
-    bridge_buttons = a | l; packet4(a, 0, 0, 0, 0);
-    CHECK(free_camera_height == -1 && free_camera_axes == axes && flight_input == 0);
-    game_menu_up = game_menu_ending = 1;   /* the menu up as the camera asks, gone as the flight would: the game's */
-    packet4(a | l, 20000, 0, 0, -9000);
-    CHECK(free_camera_height == 0 && free_camera_axes == 0 && flight_input == 0);
-    game_menu_ending = flight_row = 0;
-    free_camera_row = 0;   /* the camera off: the game's, and no menu asked */
-    bridge_buttons = a | r; packet4(a | r, 20000, 0, 0, -9000);
-    CHECK(free_camera_height == 0 && free_camera_axes == 0);
+/* What the game's own rules (games/<id>/src) are handed: the word as the Toggles left it, the pads' right stick apart from
+   what went past it, the trigger on ZR, and where the player is; and what they make of it is what the game and the cheats
+   get. */
+static void rules_take(GamePad *p) {
+    p->buttons = (p->buttons & ~(1ULL << B_L)) | 1ULL << B_X;
+    p->stick[0] = p->stick[1] = 0, p->stick[2] = -p->stick[2];
+    p->flight = 7, p->camera = 8, p->camera_height = -1;
+}
+static void game_rules_case(void) {
+    const uint64_t a = 1ULL << B_A, l = 1ULL << B_L, x = 1ULL << B_X, zr = 1ULL << B_ZR;
+    controls_case = front = 1;
+    toggle_flags = (int)zr;
+    physical_buttons = zr, physical_rstick = 5000, pads_r2_seen = 700;
+    packet(zr, 0, 0, 5000);
+    CHECK(handed.buttons == zr && handed.zr_pull == 700 && !handed.zr_lost);
+    CHECK(handed.stick[2] == 5000 && handed.pads_right[0] == 5000 && handed.pads_right[1] == 0);
+    CHECK(handed.front && !handed.away && !handed.script && !handed.menu_open);
+    physical_buttons = 0; packet(zr, 0, 0, 5000);
+    CHECK(handed.buttons == zr);                             /* let go, the Toggle holds it */
+    toggle_flags = 0;
+    held_keys[VK_RIGHT] = 1; packet(0, 0, 0, 32767);         /* a camera key past the pads' */
+    CHECK(handed.stick[2] == 32767 && handed.pads_right[0] == 5000);
+    held_keys[VK_RIGHT] = 0, zr_fell = 1; packet(0, 0, 0, 5000);
+    CHECK(handed.zr_lost);
+    zr_fell = 0;
+
+    held_keys['W'] = 1, physical_buttons = a | l;
+    packet(a | l, 0, 32767, 5000);
+    CHECK(move_stick_held && !flight_input && !free_camera_axes && !free_camera_height);
+    pad_rules = rules_take; packet(a | x, 0, 0, -5000);
+    CHECK(!move_stick_held && flight_input == 7 && free_camera_axes == 8 && free_camera_height == -1);
+    pad_rules = NULL;
+
+    front = 0; packet(0, 0, 0, 0);                           /* behind another window: the player away, */
+    CHECK(!handed.front && handed.away && !handed.script);
+    popout = 1; packet(a | l, 0, 0, 5000);                   /* (beside a pop-out window of the game's, not) */
+    CHECK(handed.front && !handed.away);
+    popout = 0, bridge_active = 1; packet(0, 0, 0, 0);       /* a test run not */
+    CHECK(!handed.front && !handed.away && handed.script);
 }
 
 /* Third person's Move direction: with a turn asked (90 degrees left), the game is given the player's left stick turned
    (forward full left, a little right a little forward), the right stick as it was; with a game menu up its stick is the
    menu's, as pushed; with Insert up as pushed; a recording keeps the turned stick and its playback is not
-   turned again; none asked, as pushed and no menu asked about (move_asked 0: the stub's check) */
+   turned again; none asked, as pushed */
 static void move_direction_case(void) {
     front = bridge_active = 1;
     move_asked = 1, move_cs[0] = 0, move_cs[1] = 1;
@@ -1075,29 +1068,29 @@ static void background_stick_exclusive_case(void) {
     front = 0;
     /* (the script's press holds the right stick's X for its first 200 ms: the early read is the script's alone) */
     packet(0, 0, 0, 32767); CHECK(native_stick == 1);   /* scripted exclusive, the stick tilted */
-    CHECK(hook_source == HS_SOURCE_SCRIPT);            /* (the Hookshot's source: the script's alone) */
+    CHECK(zr_source == HS_SOURCE_SCRIPT);            /* (the trigger on ZR: the script's alone) */
     now_ns += 1000000000LL;   /* (1 s: the press over, the run still exclusive for 5 s more) */
     packet(0, 0, 0, 0); CHECK(native_stick == 0);      /* scripted exclusive, centred */
     /* (the control bridge's exclusive input, the script's press over) */
     bridge_active = 1;
     bridge_stick[2] = tilt;
     packet(0, 0, 0, tilt); CHECK(native_stick == 1);   /* the bridge's exclusive stick turns it */
-    CHECK(hook_source == HS_SOURCE_BRIDGE);            /* (handed over from the script: another source, not the same) */
+    CHECK(zr_source == HS_SOURCE_BRIDGE);            /* (handed over from the script: another source, not the same) */
     memset(bridge_stick, 0, sizeof bridge_stick);
     packet(0, 0, 0, 0); CHECK(native_stick == 0);      /* the bridge's exclusive input, centred */
     bridge_active = 0;
     packet(0, 0, 0, 0);
-    CHECK(hook_source == HS_SOURCE_SCRIPT);            /* (and back to the script, still exclusive) */
+    CHECK(zr_source == HS_SOURCE_SCRIPT);            /* (and back to the script, still exclusive) */
     /* (the script's run over: the player's again, behind with the pads counting, behind with them not, in front) */
     now_ns += 6000000000LL;
     packet(0, 0, 0, 0);
-    CHECK(hook_source == HS_SOURCE_BEHIND);
+    CHECK(zr_source == HS_SOURCE_BEHIND);
     menu_background = 0;
     packet(0, 0, 0, 0);
-    CHECK(hook_source == HS_SOURCE_NONE);
+    CHECK(zr_source == HS_SOURCE_NONE);
     front = 1;
     packet(0, 0, 0, 0);
-    CHECK(hook_source == HS_SOURCE_FRONT);
+    CHECK(zr_source == HS_SOURCE_FRONT);
     front = 0, menu_background = 1;
 }
 
@@ -1153,7 +1146,7 @@ static void walk_toggle_case(void) {
     held_keys['Z'] = 0; packet(zl, 0, tilt, 0);
     toggle_flags = 0; packet(0, 0, tilt, 0);
     held_keys[VK_CAPITAL] = 1; packet(0, 0, 32767, 0);
-    CHECK(oc_consumed_pads == 0);
+    CHECK(row_play_pads == 0);
 }
 
 static void append_live(const char *text) {
@@ -1227,7 +1220,7 @@ static const struct { const char *name; void (*run)(void); } own_cases[] = {
     {"stick-directions", stick_directions_case}, {"background-stick", background_stick_case},
     {"background-stick-exclusive", background_stick_exclusive_case}, {"held-input", held_input_case},
     {"hold-taps", hold_taps_case}, {"hold-toggle", hold_toggle_case}, {"touch-buttons", touch_buttons_case},
-    {"free-camera", free_camera_case}, {"popout", popout_case}, {"move-direction", move_direction_case},
+    {"game-rules", game_rules_case}, {"popout", popout_case}, {"move-direction", move_direction_case},
 };
 int input_case(const char *name) {
     CHECK(!pads_in_background(NULL, 0));   /* out of the box: the window in front only */
@@ -1274,7 +1267,7 @@ int input_case(const char *name) {
     if (!strcmp(name, "script-background")) CHECK(strstr(last_log, "game window not in front"));
     if (front) CHECK(pad_merges > 0 && key_queries > 0 && mouse_queries > 0);
     CHECK(focus_queries > 0);
-    CHECK(oc_consumed_pads == 0);   /* the note wait stays 0: the ocarina note layer took no pad button */
+    CHECK(row_play_pads == 0);   /* the note wait stays 0: the ocarina note layer took no pad button */
     return 0;
 }
 int hos_headset_live(void) { return 0; }   /* (host/headset_pad.c: no headset) */

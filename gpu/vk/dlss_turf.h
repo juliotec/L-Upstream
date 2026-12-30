@@ -10,7 +10,10 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
+
+#include "game_shaders.h"
 
 namespace dlss_turf {
 
@@ -45,17 +48,16 @@ constexpr uint64_t table_bytes(uint32_t slots_log2) { return (16ull << slots_log
 constexpr uint32_t kCountWords = 16, kPoolsMost = 4;
 constexpr uint64_t kWorkBytes = (kCountWords + kPoolsMost * 4) * 4;
 
-/// The game's programs whose draws are noted, by key: each kind's depth pre-pass, which draws into the scene's depth
+/// The game's programs whose draws are noted (game_shaders::Role::TurfBlade, TurfRibbon): each kind's depth pre-pass, which draws into the scene's depth
 /// target (its fragment stage cuts the blade's outline by a word of its own block, kCutWord of c5). They read the
 /// camera's place from c3 and the turf block from c4 (kEyeWords, kOriginWord and the rest). Each kind's lit pass
-/// (d2836c686e8b1c3c, 3b072f1a3452b908) draws the same blades on that depth and is not noted: it has the pool's
+/// draws the same blades on that depth and is not noted: it has the pool's
 /// address at another place of c0, and nothing it could add. A program has two keys: the game's own, which draws the
 /// game's pool (Grass renderer Original, which the menu's default Auto shows), and, with the Longshot renderer, the same
 /// program reading the renderer's own pool, keyed again (actor_key)
 struct Known {
     uint64_t key;
     Type type;
-    bool cut;
 };
 /// The key of a program of the game's when it reads the Longshot renderer's pool: vk_shader.cpp turf_program_key's,
 /// FNV-1a of "sim-turf-actor" from the game's own key
@@ -64,15 +66,15 @@ constexpr uint64_t actor_key(uint64_t own) {
     for (size_t i = 0; i + 1 < sizeof kSalt; i++) own = (own ^ (uint8_t)kSalt[i]) * 0x100000001b3ull;
     return own;
 }
-constexpr uint64_t kBladeKey = 0xa6a688bae3c9b80cull, kRibbonKey = 0x6afe3fda3f4b1752ull;
-constexpr Known kPrograms[] = {
-    {kBladeKey, kBlade, true},
-    {kRibbonKey, kRibbon, true},
-    {actor_key(kBladeKey), kBlade, true},
-    {actor_key(kRibbonKey), kRibbon, true},
-};
-constexpr const Known* program(uint64_t key) {
-    for (const Known& k : kPrograms)
+inline const Known* program(uint64_t key) {
+    static const std::vector<Known> known = [] {
+        namespace gs = lsvk::game_shaders;
+        std::vector<Known> v;
+        for (const auto& [role, type] : {std::pair{gs::Role::TurfBlade, kBlade}, std::pair{gs::Role::TurfRibbon, kRibbon}})
+            for (const gs::Entry& e : gs::table().of(role)) v.push_back({e.key, type}), v.push_back({actor_key(e.key), type});
+        return v;
+    }();
+    for (const Known& k : known)
         if (k.key == key) return &k;
     return nullptr;
 }

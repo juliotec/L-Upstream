@@ -76,7 +76,7 @@ struct Action {
 
 /// A mod's transform of the controller's reads (`input.pad.transform`).
 struct Transform {
-    tf: game_core::pad::Transform,
+    tf: host_sys::input::PadTransform,
     /// Only while Link is in play (`when: "play"`).
     play: bool,
     live: LiveKey,
@@ -84,7 +84,7 @@ struct Transform {
 
 struct Press {
     owner: ModId,
-    button: game_core::pad::Button,
+    button: host_sys::input::Button,
     until: i64,
 }
 
@@ -103,8 +103,8 @@ struct ApiPad {
     connected: bool,
     buttons: u32,
     stick: [f32; 4],
-    device: game_core::pad::Device,
-    motion: Option<game_core::pad::Motion>,
+    device: host_sys::input::Device,
+    motion: Option<host_sys::input::Motion>,
 }
 
 /// The input service's state.
@@ -113,7 +113,7 @@ pub(crate) struct InputService {
     captures: Slots<LiveKey>,
     transforms: Slots<Transform>,
     /// The transforms together as last handed to the host: `None` none.
-    transform_now: Option<game_core::pad::Transform>,
+    transform_now: Option<host_sys::input::PadTransform>,
     presses: Vec<Press>,
     counts: BTreeMap<ModId, Count>,
     pad_watching: bool,
@@ -275,19 +275,19 @@ fn buttons_bits(p: &PadButtons) -> u32 {
     all.iter().enumerate().fold(0, |acc, (i, on)| if *on { acc | 1 << i } else { acc })
 }
 
-fn device_of(d: game_core::pad::Device) -> PadDevice {
+fn device_of(d: host_sys::input::Device) -> PadDevice {
     match d {
-        game_core::pad::Device::Switch => PadDevice::Nintendo,
-        game_core::pad::Device::Xbox => PadDevice::Xbox,
-        game_core::pad::Device::Ps4 => PadDevice::Ps4,
-        game_core::pad::Device::Ps5 => PadDevice::Ps5,
-        game_core::pad::Device::SteamDeck => PadDevice::SteamDeck,
-        game_core::pad::Device::Keyboard => PadDevice::Keyboard,
+        host_sys::input::Device::Switch => PadDevice::Nintendo,
+        host_sys::input::Device::Xbox => PadDevice::Xbox,
+        host_sys::input::Device::Ps4 => PadDevice::Ps4,
+        host_sys::input::Device::Ps5 => PadDevice::Ps5,
+        host_sys::input::Device::SteamDeck => PadDevice::SteamDeck,
+        host_sys::input::Device::Keyboard => PadDevice::Keyboard,
     }
 }
 
 /// The host's motion as the API's: turns a second as degrees a second; a reading that is no number, none.
-fn gyro_of(m: &game_core::pad::Motion) -> Option<PadGyro> {
+fn gyro_of(m: &host_sys::input::Motion) -> Option<PadGyro> {
     let v = |a: [f32; 3], scale: f64| Vec3 {
         x: f64::from(a[0]) * scale,
         y: f64::from(a[1]) * scale,
@@ -303,7 +303,7 @@ fn gyro_of(m: &game_core::pad::Motion) -> Option<PadGyro> {
 /// The record a mod sees: the controller read (none: not watched, or not read yet: nothing held, and the kind of
 /// controller asked of the host).
 fn state_of(frame: i64, p: Option<ApiPad>) -> PadState {
-    let device = p.map_or_else(game_core::pad::device, |p| p.device);
+    let device = p.map_or_else(host_sys::input::pad_device, |p| p.device);
     let p = p.unwrap_or_default();
     PadState {
         frame,
@@ -319,12 +319,12 @@ fn state_of(frame: i64, p: Option<ApiPad>) -> PadState {
 /// The kind of controller now, as [`state_of`] gives it (`pad.device`, which needs no permission): the frame's read's
 /// while the pad is watched, else the host's.
 fn device_now(i: &mut InputService, frame: i64) -> PadDevice {
-    device_of(i.pad_read(frame).map_or_else(game_core::pad::device, |p| p.device))
+    device_of(i.pad_read(frame).map_or_else(host_sys::input::pad_device, |p| p.device))
 }
 
 /// What the map's cursor takes from the game while it is shown: A (its choice). Its right stick is taken by
 /// [`map_kept`].
-const MAP_TAKES: u32 = game_core::pad::Button::A.bit();
+const MAP_TAKES: u32 = host_sys::input::Button::A.bit();
 
 /// The controller as the game reads it while the map's cursor is shown (`map`): its right stick at rest.
 fn map_kept(p: ApiPad, map: bool) -> ApiPad {
@@ -340,13 +340,13 @@ fn axes_kept(mut p: ApiPad, axes: [bool; 2]) -> ApiPad {
     p
 }
 
-fn host_pad(p: &ApiPad) -> game_core::pad::Pad {
-    game_core::pad::Pad { connected: i32::from(p.connected), buttons: p.buttons, stick: p.stick }
+fn host_pad(p: &ApiPad) -> host_sys::input::Pad {
+    host_sys::input::Pad { connected: i32::from(p.connected), buttons: p.buttons, stick: p.stick }
 }
 
 /// A transform's options read: its factors checked (finite, within [`TRANSFORM_FACTOR`] either way), each part left
 /// out as read.
-fn transform_of(o: &PadTransformOptions) -> ApiResult<(game_core::pad::Transform, bool)> {
+fn transform_of(o: &PadTransformOptions) -> ApiResult<(host_sys::input::PadTransform, bool)> {
     fn factor(v: Option<f64>, what: &str) -> ApiResult<f32> {
         let Some(v) = v else { return Ok(1.0) };
         if !v.is_finite() || v.abs() > TRANSFORM_FACTOR {
@@ -368,13 +368,13 @@ fn transform_of(o: &PadTransformOptions) -> ApiResult<(game_core::pad::Transform
     let motion = u32::from(m.and_then(|m| m.x) == Some(true))
         | u32::from(m.and_then(|m| m.y) == Some(true)) << 1
         | u32::from(m.and_then(|m| m.z) == Some(true)) << 2;
-    let tf = game_core::pad::Transform { stick: [lx, ly, rx, ry], mouse, motion, reserved: 0 };
+    let tf = host_sys::input::PadTransform { stick: [lx, ly, rx, ry], mouse, motion, reserved: 0 };
     Ok((tf, o.when == Some(PadTransformWhen::Play)))
 }
 
 /// Transforms one after the other: their factors multiplied (in f64, so 64 of them neither overflow nor turn a 0 into
 /// NaN), the product held to -4 to 4 as each one is; an axis of the motion reversed twice is as read.
-fn transforms_then<'a>(all: impl Iterator<Item = &'a game_core::pad::Transform>) -> game_core::pad::Transform {
+fn transforms_then<'a>(all: impl Iterator<Item = &'a host_sys::input::PadTransform>) -> host_sys::input::PadTransform {
     let (mut factors, mut motion) = ([1.0f64; 6], 0);
     for t in all {
         for (f, x) in factors.iter_mut().zip(t.stick.iter().chain(&t.mouse)) {
@@ -383,7 +383,7 @@ fn transforms_then<'a>(all: impl Iterator<Item = &'a game_core::pad::Transform>)
         motion ^= t.motion;
     }
     let f = factors.map(|f| f.clamp(-TRANSFORM_FACTOR, TRANSFORM_FACTOR) as f32);
-    game_core::pad::Transform { stick: [f[0], f[1], f[2], f[3]], mouse: [f[4], f[5]], motion, reserved: 0 }
+    host_sys::input::PadTransform { stick: [f[0], f[1], f[2], f[3]], mouse: [f[4], f[5]], motion, reserved: 0 }
 }
 
 impl InputService {
@@ -394,18 +394,18 @@ impl InputService {
             if !self.pad_watching {
                 self.pad_now = None;
             } else {
-                match game_core::pad::last() {
-                    game_core::pad::PadRead::Read(p) => {
+                match host_sys::input::pad_read() {
+                    host_sys::input::PadRead::Read(p) => {
                         self.pad_now = Some(ApiPad {
                             connected: p.connected != 0,
                             buttons: p.buttons & 0xffff,
                             stick: p.stick,
-                            device: game_core::pad::device(),
-                            motion: game_core::pad::motion(),
+                            device: host_sys::input::pad_device(),
+                            motion: host_sys::input::pad_motion(),
                         });
                     }
-                    game_core::pad::PadRead::NotYet => self.pad_now = None,
-                    game_core::pad::PadRead::Torn => {}
+                    host_sys::input::PadRead::NotYet => self.pad_now = None,
+                    host_sys::input::PadRead::Torn => {}
                 }
             }
         }
@@ -417,10 +417,10 @@ impl InputService {
     fn map_take(&mut self, pad: Option<ApiPad>, map: bool) {
         if map {
             let kept = pad.filter(|p| p.connected).map(|p| map_kept(p, true));
-            game_core::pad::set(kept.as_ref().map(host_pad).as_ref(), MAP_TAKES);
+            host_sys::input::pad_publish(kept.as_ref().map(host_pad).as_ref(), MAP_TAKES);
             self.published = true;
         } else if self.published && self.consumed() == 0 {
-            game_core::pad::set(None, 0);
+            host_sys::input::pad_publish(None, 0);
             self.published = false;
         }
     }
@@ -448,7 +448,7 @@ impl InputService {
     }
 
     /// A button's end over every mod's presses still held.
-    fn press_end(&self, button: game_core::pad::Button, now: i64) -> i64 {
+    fn press_end(&self, button: host_sys::input::Button, now: i64) -> i64 {
         self.presses.iter().filter(|p| p.button == button && p.until > now).map(|p| p.until).max().unwrap_or(0)
     }
 }
@@ -482,22 +482,22 @@ impl Services {
             .any(|p| self.held_by_any_p(p));
         let i = self.input.get_mut();
         if want_pad != i.pad_watching {
-            game_core::pad::watch(want_pad);
+            host_sys::input::pad_watch(host_sys::input::PadWatcher::Mods, want_pad);
             i.pad_watching = want_pad;
             i.pad_frame = -1;
             i.pad_now = None;
         }
         if want_camera != i.camera_watching {
-            game_core::camera::watch(want_camera);
+            self.game.camera.watch(want_camera);
             i.camera_watching = want_camera;
         }
         // (nothing of a mod's left: the game reads the controller as it always did, and its mouse look has the mouse)
         if i.published && filters == 0 && i.consumed() == 0 {
-            game_core::pad::set(None, 0);
+            host_sys::input::pad_publish(None, 0);
             i.published = false;
         }
-        if i.pointer_on && i.captures.len() == 0 {
-            game_core::pad::pointer_hold(false);
+        if i.pointer_on && i.captures.is_empty() {
+            host_sys::input::pointer_hold(false);
             i.pointer_on = false;
         }
     }
@@ -519,11 +519,11 @@ impl Services {
         };
         // (a camera rig looking by the right stick turns by the player's own, before any filter)
         let stick = pad.filter(|p| p.connected).map(|p| [p.stick[2], p.stick[3]]);
-        self.camera.get_mut().turn_step(stick, host_sys::time::now_ns());
+        self.camera.get_mut().turn_step(&*self.game.camera, stick, host_sys::time::now_ns());
         // (a colliding rig's ray answered and the next asked)
-        self.camera.get_mut().collide_step(main, frame);
+        self.camera.get_mut().collide_step(main, &self.game, frame);
         // (an actor a rig follows gone: the game's view)
-        self.camera.get_mut().follow_step(main);
+        self.camera.get_mut().follow_step(main, &self.game);
         // (the map's cursor shown on the pause map: the right stick and A are its, kept from the game, whose right
         //  stick would change the floor under it; the floor goes by the wheel and `map.setFloor`)
         let map = self.map_cursor_shown();
@@ -652,7 +652,7 @@ impl Services {
         {
             let i = self.input.get_mut();
             if capture.is_some() != i.pointer_on {
-                game_core::pad::pointer_hold(capture.is_some());
+                host_sys::input::pointer_hold(capture.is_some());
                 i.pointer_on = capture.is_some();
             }
         }
@@ -683,26 +683,26 @@ impl Services {
             let still = scripts.filter_subscribed(FilterId::InputPadIntercept as u16) > 0;
             let i = self.input.get_mut();
             if still {
-                game_core::pad::set(Some(&host_pad(&kept(out))), consume);
+                host_sys::input::pad_publish(Some(&host_pad(&kept(out))), consume);
                 i.published = true;
             } else if sticks {
-                game_core::pad::set(Some(&host_pad(&kept(p))), consume);
+                host_sys::input::pad_publish(Some(&host_pad(&kept(p))), consume);
                 i.published = true;
             } else if consume != 0 || i.published {
-                game_core::pad::set(None, consume);
+                host_sys::input::pad_publish(None, consume);
                 i.published = consume != 0;
             }
         } else {
             let i = self.input.get_mut();
             if sticks {
                 let kept = pad.filter(|p| p.connected).map(kept);
-                game_core::pad::set(kept.as_ref().map(host_pad).as_ref(), consume);
+                host_sys::input::pad_publish(kept.as_ref().map(host_pad).as_ref(), consume);
                 i.published = true;
             } else if consume != 0 {
-                game_core::pad::set(None, consume);
+                host_sys::input::pad_publish(None, consume);
                 i.published = true;
             } else if i.published {
-                game_core::pad::set(None, 0);
+                host_sys::input::pad_publish(None, 0);
                 i.published = false;
             }
         }
@@ -733,22 +733,22 @@ impl Services {
     }
 
     /// The mods' transforms one after the other, handed to the host when that changes:
-    /// those of play's only while Link is in play ([`game_core::pad::in_play`]).
+    /// those of play's only while Link is in play ([`game_api::StateGame::in_play`]).
     fn transform_publish(&self) {
         let mut i = self.input.borrow_mut();
-        if i.transforms.len() == 0 && i.transform_now.is_none() {
+        if i.transforms.is_empty() && i.transform_now.is_none() {
             return;
         }
         let mut play = None;
         let all = transforms_then(
             i.transforms
                 .iter()
-                .filter(|(_, _, t)| !t.play || *play.get_or_insert_with(game_core::pad::in_play))
+                .filter(|(_, _, t)| !t.play || *play.get_or_insert_with(|| self.game.state.in_play()))
                 .map(|(_, _, t)| &t.tf),
         );
-        let next = (all != game_core::pad::Transform::default()).then_some(all);
+        let next = (all != host_sys::input::PadTransform::default()).then_some(all);
         if next != i.transform_now {
-            game_core::pad::transform(next.as_ref());
+            host_sys::input::pad_transform(next.as_ref());
             i.transform_now = next;
         }
     }
@@ -770,7 +770,7 @@ impl Services {
             }
         });
         for b in touched {
-            game_core::pad::press_set(b, i.press_end(b, now));
+            host_sys::input::pad_press_set(b, i.press_end(b, now));
         }
         if i.rumble.as_ref().is_some_and(|(m, _)| m == id) {
             if i.rumble.as_ref().is_some_and(|(_, until)| now < *until) {
@@ -904,9 +904,9 @@ impl InputApi for Services {
         if i.presses.len() >= PRESS_RECORDS {
             return Err(ApiError::limit(format!("the mods hold {PRESS_RECORDS} presses at once already")));
         }
-        let Some(b) = game_core::pad::Button::from_index(button_index(button)) else { return Ok(()) };
+        let Some(b) = host_sys::input::Button::from_index(button_index(button)) else { return Ok(()) };
         i.presses.push(Press { owner: cx.mod_id.clone(), button: b, until });
-        game_core::pad::press(b, until);
+        host_sys::input::pad_press(b, until);
         Ok(())
     }
 
@@ -1104,7 +1104,7 @@ mod tests {
         i.pad_watching = true;
         fake::set_pad(Some(host_sys::ffi::HosPad { connected: 1, buttons: 0, stick: [0; 4] }));
         fake::set_pad_device(3);
-        fake::set_pad_motion(Some(game_core::pad::Motion { accel: [0.0, 0.0, -1.0], gyro: [0.5, -0.25, 0.0] }));
+        fake::set_pad_motion(Some(host_sys::input::Motion { accel: [0.0, 0.0, -1.0], gyro: [0.5, -0.25, 0.0] }));
         let st = state_of(2, i.pad_read(2));
         assert_eq!(st.device, PadDevice::Ps5);
         let g = st.gyro.expect("motion");
@@ -1113,10 +1113,10 @@ mod tests {
         // (a controller lying still, and a reading that is no number: none)
         fake::set_pad_motion(None);
         assert_eq!(state_of(3, i.pad_read(3)).gyro, None);
-        fake::set_pad_motion(Some(game_core::pad::Motion { accel: [f32::NAN; 3], gyro: [0.0; 3] }));
+        fake::set_pad_motion(Some(host_sys::input::Motion { accel: [f32::NAN; 3], gyro: [0.0; 3] }));
         assert_eq!(state_of(4, i.pad_read(4)).gyro, None);
         // (every kind by the host's number, an unknown one the keyboard)
-        let kinds = [0, 1, 2, 3, 4, 5, 9].map(|n| device_of(game_core::pad::Device::from_host(n)));
+        let kinds = [0, 1, 2, 3, 4, 5, 9].map(|n| device_of(host_sys::input::Device::from_host(n)));
         assert_eq!(
             kinds,
             [
@@ -1142,8 +1142,8 @@ mod tests {
 
     #[test]
     fn a_stopped_mods_presses_are_let_go_to_the_others_end_and_its_rumble_ended() {
-        use game_core::pad::Button;
         use host_sys::fake;
+        use host_sys::input::Button;
         let s = services();
         fake::set_now(1_000);
         let (a, b) = (ModId::new("a"), ModId::new("b"));
@@ -1151,7 +1151,7 @@ mod tests {
             let mut i = s.input.borrow_mut();
             for (owner, button, until) in [(&a, Button::L, 5_000), (&b, Button::L, 3_000), (&a, Button::A, 4_000)] {
                 i.presses.push(Press { owner: owner.clone(), button, until });
-                game_core::pad::press(button, until);
+                host_sys::input::pad_press(button, until);
             }
             i.rumble = Some((a.clone(), 2_000));
         }
@@ -1827,7 +1827,7 @@ mod tests {
         s.transform_publish();
         assert_eq!(fake::published_transform(), None, "his update a second gone: out of play");
         // (another mod's of always: it holds out of play, the play one's part comes back with him; what makes play,
-        // the menus, the title and the ocarina's staff, is game_core::pad's test)
+        // the menus, the title and the ocarina's staff, is game_core::state's test)
         let always = PadTransformOptions { left: Some(AxisFactors { x: Some(2.0), y: None }), ..Default::default() };
         transform(&s, &ModId::new("b"), &always).unwrap();
         let t = fake::published_transform().expect("always: held out of play");

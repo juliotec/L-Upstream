@@ -748,6 +748,49 @@ export default {
     assert_eq!(status_of(&r, "a key at the end of its page").status, Status::Passed, "{r:#?}");
 }
 
+/// `longshot/navi` through the script API: her lines as the test gives them, one said in play, and none again at once.
+#[test]
+fn navis_lines_are_said_in_play_and_not_one_after_another() {
+    let s = Scratch::new("navi-lines");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/navi", "name": "N", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["navi"] }"#,
+        ),
+    );
+    s.write("src/main.js", "");
+    s.write(
+        "test/t.test.js",
+        r#"import navi from "longshot/navi";
+import { has } from "longshot";
+export default {
+  "says her lines": async (game, assert) => {
+    assert.ok(has("navi.say"));
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    game.toTitle();
+    await game.frames(1);
+    assert.equal(navi.say("hey"), false, "not in play");
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    assert.deepEqual(navi.lines(), ["hey", "listen", "look", "watchOut"]);
+    assert.throws(() => navi.say("Hello"));
+    assert.equal(navi.say("hey", { ifIdle: true }), true);
+    assert.equal(navi.say("listen"), false, "sooner than 2 seconds after");
+    assert.deepEqual(game.map.naviSaid, [{ line: "hey", ifIdle: true }]);
+  },
+  "a test's own lines, and nothing said before it": async (game, assert) => {
+    assert.deepEqual(game.map.naviSaid, []);
+    game.map.naviLines(["one"]);
+    assert.deepEqual(navi.lines(), ["one"]);
+  },
+};
+"#,
+    );
+    passes(&s, "");
+}
+
 /// `player.attention()` through the script API: the fake game's Navi (`setAttention`) read as the list's snapshot of
 /// that actor with its kind, null when she attends to nothing, outside play and for an actor gone.
 #[test]
@@ -6701,8 +6744,10 @@ fn system_mod_picked_failures(dir: &Path, pick: Option<&dyn Fn(&str) -> bool>, f
     failed
 }
 
-fn system_mods() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods")
+/// The system mod `name`'s folder: every game's, or one game's own.
+fn system_mod(name: &str) -> PathBuf {
+    mod_manifest::system_folder(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.."), name)
+        .unwrap_or_else(|| panic!("no system mod {name}"))
 }
 
 /// A COST_TIMED mod's timed tests (TIMED's), alone: each of them it has must pass.
@@ -6713,7 +6758,7 @@ fn system_mod_timed_tests_pass(name: &str) {
         want.set(want.get() + usize::from(is));
         is
     };
-    let mut failed = system_mod_picked_failures(&system_mods().join(name), Some(&pick), 1);
+    let mut failed = system_mod_picked_failures(&system_mod(name), Some(&pick), 1);
     if want.get() == 0 {
         failed.push(format!("{name}: none of its tests is in TIMED: take it out of COST_TIMED"));
     }
@@ -6765,7 +6810,7 @@ fn shards_by_cost(name: &str, tests: &[String], n: usize) -> Vec<usize> {
 fn system_mod_shard_passes(name: &str, i: usize) {
     let n = COST_TIMED.iter().find(|(m, _)| *m == name).map(|(_, n)| *n).expect("a COST_TIMED mod");
     super::cpu_ref::refuse();
-    let dir = system_mods().join(name);
+    let dir = system_mod(name);
     // (the names first, in a run that picks none)
     let names = std::cell::RefCell::new(Vec::new());
     let list = |t: &str| {
@@ -6825,10 +6870,10 @@ fn the_shards_by_cost_cover_each_test_once() {
 /// Every other system mod's own tests (`game/mods/<mod>/test/`), on the fake game, side by side, shard `i` of
 /// [`SYSTEM_MOD_SHARDS`] of them: each must pass (tests that need the real game are skipped).
 fn every_system_mod_passes_its_tests(i: usize) {
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(system_mods())
-        .expect("game/mods")
-        .flatten()
-        .map(|e| e.path())
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut dirs: Vec<PathBuf> = mod_manifest::system_folders(&root)
+        .into_iter()
+        .map(|(_, rel)| root.join(rel))
         .filter(|p| api::manifest::file::has(p) && p.join("test").is_dir())
         .collect();
     dirs.sort();
@@ -7038,11 +7083,16 @@ fn every_shard_is_a_test() {
     }
 }
 
-/// The pause menu button (`game/mods/menu-button`): its text in the game's language (#3735).
+/// The pause menu button (`games/oot/mods/menu-button`): its text in the game's language (#3735).
 #[test]
 fn the_pause_menu_button_passes_its_tests() {
-    let r = run(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/menu-button"), None, false, &mut |_| {})
-        .expect("a run");
+    let r = run(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../games/oot/mods/menu-button"),
+        None,
+        false,
+        &mut |_| {},
+    )
+    .expect("a run");
     let failed: Vec<String> =
         r.tests.iter().filter(|t| t.status.failed()).map(|t| format!("{}: {}", t.name, t.message)).collect();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
@@ -11111,7 +11161,7 @@ export default {
 /// through the same fake-only helper the loader tests use. No testing API action is added.
 #[test]
 fn guarded_travel_takes_the_requested_age_destination_and_starter_once() {
-    use game_core::actors::{self, ActorRef};
+    use game_core::actors::ActorRef;
     use game_core::travel::{Ask, DESTINATIONS, Outcome, fake_answer};
     let s = a_mod_granted(
         "travel-take",
@@ -11154,8 +11204,10 @@ export default {
                 (Ask::Age { adult: true }, "adult arrival")
             } else if line.ends_with("take guarded map") {
                 let index = DESTINATIONS.iter().position(|d| d.name == "Kakariko Village").expect("destination");
-                let door = (0..actors::count(&main))
-                    .filter_map(|i| actors::at(&main, i))
+                let door = game_core::parts()
+                    .actors
+                    .list(&main)
+                    .into_iter()
                     .find(|a| a.file == "Obj_Test_Door")
                     .expect("listed door");
                 let starter = ActorRef { address: door.address, serial: door.serial };

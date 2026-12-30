@@ -354,7 +354,7 @@ luminance weight each meets first (`weights`, red, green, blue), and the colour 
 peak of the same buffer. The renderer replaces that colour with the curve's: a list of operations (`["fma", a, b, c]`,
 `["imm", 0.5]` ..., at most 4096), each operand a value: 0 to 4 the scene's red, green and blue before the exposure, the
 exposure and the peak (at least 1), operation `i` value `5 + i`, its last three the colour. A program not of the shape
-is left as it is, and the log says why. The hdr system mod's PsychoV35 is one (`game/mods/hdr`, its Rust builds the
+is left as it is, and the log says why. The hdr system mod's PsychoV35 is one (`games/oot/mods/hdr`, its Rust builds the
 list with `api::services::curve::CurveBuilder`). Choose `find` constants that occur as aligned 32-bit immediate
 words in the fragment shader. The log reports when a curve reaches 100,000 shader checks without a candidate
 within the current generation of the hook list.
@@ -740,7 +740,7 @@ The program hooks: `api::services::gfx_programs` (their checks), published by `l
 through `gpu/vk/tests/program/hooks.cpp`) and applied by `gpu/vk/vk_program_hooks.cpp` and `vk_draw.cpp`; the renderer's
 rules are [architecture: program hooks](../dev/reference/architecture.md#program-hooks).
 
-The particle rules: `api::services::particles` (their checks and order), published by `game_core::particles` for the
+The particle rules: `games/oot/src/particles.rs` (their checks and order), published by `game_core::particles` for the
 site `particles.name`, an inline table rule where the game's effect links read an effect's name; what was read of the
 game and how the site answers: [particles](../dev/reference/particles.md).
 

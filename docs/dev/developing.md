@@ -36,9 +36,9 @@ change to one compiles nothing of the others. Pick your part:
 |---|---|---|---|---|
 | The lifter, the hook sites | `builder/crates/lift*/`, `builder/rt/` | `dev.py rt --split=game` | The builder, the lift, the units whose text changed, the game module's link | 43 s (58 s with `dev.py rt`), and the units |
 | The host | `host/` | `dev.py rt` | The files that read what changed, and the link | 22 s |
-| The game's Rust | `game/crates/`, `longshot-rs/` | `dev.py rt` | The crate and those that depend on it (cargo's slow part is the last crate, optimised across all), and the link | About 2 min; under 40 s with `--quick-rust` |
+| The game's Rust | `game/crates/`, a game's own in `games/<id>/`, `longshot-rs/` | `dev.py rt` | The crate and those that depend on it (cargo's slow part is the last crate, optimised across all), and the link | About 2 min; under 40 s with `--quick-rust` |
 | The renderer | `gpu/vk/` | `dev.py rt`; `dev.py vk` to see that it compiles, with no game | The files that read what changed, and the renderer's link | 23 s |
-| A system mod | `game/mods/` | Nothing: play with `HOS_SYSTEM_MODS_DIR=<checkout>/game/mods` | Nothing: a saved file shows in the running game ([system mods](../modding/system-mods.md#working-on-a-system-mod-hos_system_mods_dir)) | None |
+| A system mod | `game/mods/`, a game's own in `games/<id>/mods/` | Nothing: play with `HOS_SYSTEM_MODS_DIR=<checkout>/game/mods` | Nothing: a saved file shows in the running game ([system mods](../modding/system-mods.md#working-on-a-system-mod-hos_system_mods_dir)) | None |
 | The builder, not the lift | `builder/crates/` | `cargo test -p <crate>`, then `dev.py rt` | The builder | 20 to 40 s for the builder |
 
 (Ryzen 9 7900X, nothing else running; `dev.py rt` with nothing changed takes 10 s.)
@@ -48,7 +48,7 @@ release does, in `build-linux/rt-<checkout>-split/`: first the runtime (host, Ru
 the game module over it. Use it when a change touches where the two meet: the module's table (`rt/a64_module.c`), what
 the runtime exports, or a build over a prebuilt runtime.
 
-- **`--split=game` keeps the runtime as it was last made**, whatever has changed in `host/`, `game/` or `gpu/` since: only
+- **`--split=game` keeps the runtime as it was last made**, whatever has changed in `host/`, `game/`, `games/` or `gpu/` since: only
   the module is built. It needs one `dev.py rt --split` first. A runtime the new module does not fit (another
   `A64_MODULE_ABI`, a name it lacks) stops the build; run `--split` again.
 - **The two kinds share the stores** but have work folders of their own (`work/<checkout>`, `-split` and `-runtime`), so going
@@ -124,8 +124,8 @@ python -I scripts/dev.py bases            # the bases and when each was last use
 | `disk [--prune]` | What the development data uses on the disk, and what is safe to remove ([below](#disk-what-uses-it-and-what-goes)) |
 | `update ...` | A game folder of yours kept on main ([below](#keep-a-game-on-main)) |
 
-- **Working on a system mod** (`game/mods/`: the Insert menu is one), start the game with
-  `HOS_SYSTEM_MODS_DIR=<checkout>/game/mods`: it runs those mods from your sources and reloads one when you save it, with
+- **Working on a system mod** (`game/mods/`: the Insert menu is one; a game's own are in `games/<id>/mods/`), start the
+  game with `HOS_SYSTEM_MODS_DIR=<checkout>/game/mods`: it runs those mods, and the checkout's games' own, from your sources and reloads one when you save it, with
   no rebuild or restart ([working on a system mod](../modding/system-mods.md#working-on-a-system-mod-hos_system_mods_dir)).
 - A checkout far past its base builds much of what lies between: `dev.py rt` says when.
 - A base built from a .nup has no `romfs` folder: it and its runtimes read the romfs from the .nup through
@@ -165,10 +165,11 @@ python -I scripts/dev.py packs warm ../base-main --run "<command that plays {run
 
 `dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--headset [--view third] [--fake NAME=VALUE]]` is the check every change the game
 runs gets before its pull request: one game run as a `shared` job of the queue, headless, from a repository save
-(`kokiri-start`) with the title skipped. It waits until the game is in play, lets it present `--frames` frames (900),
-opens the Insert menu, takes a screenshot and quits, then says PASS, or FAIL with why: no play, not playing or stalled
+(the one the [game's package](../../games/README.md) names) with the title skipped. It waits until the game is in play,
+lets it present `--frames` frames (900), takes a picture, opens the Insert menu, takes another and quits, then says PASS, or FAIL with why: no play, not playing or stalled
 after the frames, no menu or a menu without its page, a `FATAL:` line, an unhandled exception or a system mod that did not
-start in the log. The replies, `menu.png` and the log are in the development folder's `runs/smoke/<time>-<runtime>/`. Exit
+start in the log. A game whose package names no save runs from its start, with the same checks but play's. The replies,
+`game.png`, `menu.png` and the log are in the development folder's `runs/smoke/<time>-<runtime>/`. Exit
 status 0 PASS, 1 FAIL, 2 the game did not start, or the command was refused before anything ran: a `--fake` that is not
 one, or used without `--headset`.
 
@@ -359,6 +360,8 @@ need your dump read your work folder, on your PC only:
 | `longshot-builder dev lift --work <dir> --repo <checkout> --exefs <dir>/exefs` | The whole lift: it stops on any hook site that does not resolve or edit it cannot write; an instruction the semantics do not cover becomes a trap where it is, and the log counts them ("instructions lowering does not do") |
 | `longshot-builder dev discover --image <dir>/image` | Discovery alone: the functions, tables and stubs it finds, and its time |
 | `longshot-builder dev sites --image <dir>/image --tables game` | The hook sites placed over the image's discovery, without a lift |
+| `longshot-builder dev package games/<id> [--image <dir>/image]` | A game's package checked, each problem with what to do about it ([porting a game](porting-a-game.md#5-add-its-package)) |
+| `longshot-builder dev missing --image <dir>/image` | The console's functions a game uses that `host/` does not have, by service ([porting a game](porting-a-game.md#2-see-what-longshot-lacks-for-it)) |
 | `python -I scripts/lower_test.py <folder>` | Shader programs that failed to translate (from `RX_VK_DUMP_FAILED`): a renderer tool, not the build's |
 
 The parity gates 3 to 5 (behaviour, saves, nothing started), which a refactor of how Longshot changes the game's code
@@ -385,7 +388,7 @@ the queue (`--mode shared`, or `--mode timing` for numbers). Ways to drive a run
   `longshot_ctl.py launch <game folder> --profile test --repo-save <name>` starts a headless run from one of the
   repository's scrubbed saves ([saves](reference/saves.md#saves-in-the-repository)).
 - **A mod's own tests** (its `test/` folder, or every mod of a folder of mods): `dev.py game-tests <mod folder>` runs
-  them in the game's test mode, headless from a repository save (`--save`, default `kokiri-start`) in the runtime
+  them in the game's test mode, headless from a repository save (`--save`, default the game's) in the runtime
   (`--runtime`, default `rt-<checkout>` else `rt-base`), as one job of the queue in shared mode, and prints the results
   (`--json` for the results' JSON; `--dry-run` for the plan). The builder's `mod test` runs the same files over a fake
   game, with no game run.
@@ -430,7 +433,7 @@ build (`--build` overrides it):
 |---|---|
 | Nothing a build reads (docs, checks, developer tools) | none: the last build |
 | Only TypeScript system mods: `game/mods/<m>/src/**` and `mod.toml` of a mod with no `Cargo.toml`, with no `abi`, `api`, `hooks`, `sites`, `permissions`, `id`, `runtime` or `system` change in its `mod.json` (compared parsed) | none: the last build, with `HOS_SYSTEM_MODS_DIR` set to a copy of the checkout's `game/mods` |
-| The lifter's or the builder's crates, the hook sites (`game/sites/`, `site-table`, `game-sites`, any `sites.toml`), `gen/`, a `Cargo.lock` | a whole build into the check's own game folder, its shaders prepared from the PC's shared cache |
+| The lifter's or the builder's crates, the hook sites (`site-table`, `game-sites`, any `sites.toml`), `gen/`, a `Cargo.lock` | a whole build into the check's own game folder, its shaders prepared from the PC's shared cache |
 | Anything else | `dev.py rt`: this checkout's runtime over the PC's shared base, in its own warm work folder |
 
 The first launch starts alone until its game has written its caches (the driver's pipelines a first boot makes
@@ -702,7 +705,7 @@ it left.
 |---|---|
 | Build | A change: `dev.py base` when missing, then `rt` and `rt --empty` when they are not current (each is kept while its base, the checkout's commit and sources and the build switches are the ones it was made from: `dev_packs.json`'s `head`; else refreshed in place, only what changed builds). A switch: no build, `rt-<checkout>` (else `rt-base`, or `--runtime`) |
 | Start | Each run is one `timing` job of the queue; the game starts once, from the scene's save in a user folder of the run's own, with the title skipped (the Skip title screen row) |
-| Scene | `--scene`: a repository save, then the Debug tab's age switch and teleport (and the hour, set again when the warm-up ends: the clock ran through it, for a time that differs run to run); `--save FOLDER` starts from your own save |
+| Scene | `--scene`, from the [game's package](../../games/README.md) (`tools/play.toml`): a repository save, then the Debug tab's age switch and teleport (and the hour, set again when the warm-up ends: the clock ran through it, for a time that differs run to run); `--save FOLDER` starts from your own save |
 | Settings | One pinned options file (`--options FILE`, else the defaults) copied for every run; `HOS_FPS_MAX=1000`, V-Sync and frame generation off unless `--vsync` / `--framegen`; the Render resolution at 67 % where the file leaves it at Auto, unless `--dynamic`; `--set NAME=VALUE` for both sides |
 | Render resolution | Auto is the game's dynamic resolution: it sizes the 3D to the GPU's load, so a GPU saving shows as a larger picture, not as frames, and each run settles at a size of its own. One switch came out +6.0 % and then -6.5 % at Auto (Hyrule Field at 4K, RTX 3090), +1.1 % at 67 %. `--dynamic` keeps Auto, to see what a player on Auto gets |
 | Warm-up | `--warmup` sets the minimum in whole seconds (0 through 119). Warm-up continues until no frame waited for a pipeline or a shader for 5 s. If this has not settled by 120 s, the run fails and the comparison produces no verdict |
@@ -710,7 +713,7 @@ it left.
 | Check | Refuses to write up runs that differ in a menu setting, a switch, the renderer or the window, apart from what is compared (`--allow KEY` for a row the change adds). A switch whose value is new in every process (the builder's handles, such as `LONGSHOT_CRASH_BLOCK`, and the control bridge's `HOS_CONTROL`) counts as set or not |
 | Write up | Failures are recorded in `results.json` under `runs/ab/` of the development folder (`dev.py paths runs`). When the comparison has a verdict, the Measurements section is printed and saved there as `measurements.md`. Separate runs report each run's fps, 1% low, frame times and hitch count, the medians and observed fps ranges; their verdict cannot distinguish noise with one run a side. In-run comparisons report pooled frame times and hitches per minute of retained steady frames on each side, with a verdict based on an interval across periods; even one launch can provide enough periods. `--threads` is temporarily unavailable because CPU samples cannot yet be matched safely to the measured frames. The timing line reports preparation, the run batch and median run phases, including copy and analysis after stopping; phases (including cleanup on failure) are also in `results.json`. Exit status 1 when a run failed, 3 when the sides differed |
 
-A route that moves: `dev.py ab --route <route>` plays a route of `assets/routes/` in each run and measures while it plays
+A route that moves: `dev.py ab --route <route>` plays a route of the game's package (`routes/`) in each run and measures while it plays
 (`--sync N`, 1 by default), from the route's save; a run whose replay diverged or missed a load is refused
 ([replay a recording](#replay-a-recording)).
 
@@ -1008,6 +1011,31 @@ The same steps for people and agents. Forge commands are Tooling's `forge.py`
     merge makes the next nightly ([releases](reference/releases.md)). Once a release carries the fix, ask the reporter
     to retest, then close the issue.
 
+### A branch from before the `games/` move
+
+What is one game's own moved into its package: `game/crates/{cloth,debug-progress,game-core,occ-raster,progress}` to
+`games/oot/crates/`, that game's system mods from `game/mods/` to `games/oot/mods/`, `game/sites/sites.toml` to
+`games/oot/sites.toml`, and `assets/{saves,routes,pipeline_states}` to `games/oot/`. A branch made before it takes `main`
+with a merge that follows the renames, in two steps, so that each conflict is of one kind:
+
+```sh
+git fetch origin
+split=$(git log --format=%H --diff-filter=A -1 origin/main -- games/oot/game.toml)   # the commit that made the move
+git merge "$split^"                                                                  # main just before it, as always
+git -c merge.renameLimit=20000 -c merge.directoryRenames=true merge "$split"         # the move
+git merge origin/main                                                                # what came after
+```
+
+- **The two settings matter.** Without `renameLimit` git may stop looking for renames; without `directoryRenames` a file your
+  branch adds to a moved folder is a conflict instead of following it.
+- **Merge, don't rebase**, over the move: a rebase asks for the same conflict again at each commit. `jj` does not follow
+  renames in a merge or a rebase: do this one merge with `git`.
+- **Then look for old places in what you added**, which no merge can see (an `include_str!`, a link, a list):
+  `git diff origin/main | grep -E '^\+.*(game/(sites|crates/(cloth|debug-progress|game-core|occ-raster|progress))|assets/(saves|routes|pipeline_states))/'`,
+  passing over the lines that say `games/oot/`.
+- **`builder/crates/sites/tests/site_owners.txt`** conflicts for a branch that adds a hook site of the game: keep both sides'
+  lines, with `game/oot` where yours says `core`.
+
 ## Tools
 
 | Tool | What it does |
@@ -1030,7 +1058,7 @@ The same steps for people and agents. Forge commands are Tooling's `forge.py`
 | `scripts/flash.py framelog\|probe` | Find a flash in a frame log; name the pass from a texel probe |
 | `scripts/perf.py report\|threads\|renderer\|stacks\|chain\|cpu\|ab` | Read profiles, samples, recordings and A/B traces ([profiling](reference/profiling.md#tools)) |
 | `scripts/collect_bench.py [--cc clang] [--reps N]` | The write marks' walk (`collect_in`, `host/rx_backend.c`) timed game-free, as the word walk and as the vector walk (`HOS_COLLECT_VECTOR`), on mark arrays shaped like the game's: an indication only, warm caches on one thread |
-| `scripts/pipeline_tour.py` | The pipeline tour and the play profile's merge, its parts in `scripts/tours/` ([pipeline states](reference/pipeline-states.md)) |
+| `scripts/pipeline_tour.py` | The pipeline tour and the play profile's merge, its parts in `scripts/tours/`, its route in the game's `tools/tour.py` ([pipeline states](reference/pipeline-states.md)) |
 | `cargo run -q --locked -p gen-shaders -- [all\|fsr3\|host\|builtin\|mods] [--check] [--pinned]` (`mise run shaders`) | Compile Longshot's own shaders (the renderer's SPIR-V headers, the built-in mods' effects into `gen/shaders`; nothing compiled is checked in; dev.py's builder runs it itself), or check that they compile; what is compiled is `gpu/vk/shaders/recipes.toml` |
 | `scripts/spirv_operands.py <spirv.core.grammar.json>` | Regenerates `gpu/vk/spirv_operands.h` |
 | `scripts/check_third_party.py` | `third_party/` against its provenance |

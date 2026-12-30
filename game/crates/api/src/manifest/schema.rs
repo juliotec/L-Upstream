@@ -772,9 +772,15 @@ fn properties() -> J {
             "game",
             json!({
                 "type": "object",
-                "description": "builds: [\"*\"] for every game build (the stable API), or a list of game build ids \
-                                for an unsafe mod tied to them",
-                "properties": {"builds": {"anyOf": [
+                "description": "ids: the games the mod is for. builds: [\"*\"] for every game build (the stable API), \
+                                or a list of game build ids for an unsafe mod tied to them",
+                "properties": {"ids": {"anyOf": [
+                    {"const": ["*"]},
+                    {"type": "array", "minItems": 1, "uniqueItems": true,
+                     "items": {"type": "string", "pattern": "^[a-z0-9-]{1,64}$"}}
+                ], "description": "The ids of the games the mod is for, or [\"*\"] for any game. Left out: the game \
+                                   Longshot was first made for. A mod with hook sites of its own names its games"},
+                "builds": {"anyOf": [
                     {"const": ["*"]},
                     {"type": "array", "minItems": 1, "uniqueItems": true,
                      "items": {"type": "string", "pattern": "^[0-9a-f]{8,64}$"}}

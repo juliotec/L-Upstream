@@ -306,10 +306,9 @@ markers as the game would draw them, moves the cursor and chooses, and reads wha
 - The schema is `game/modapi/schema/map.toml`, `map.cursor.toml` and `navi.toml`, with the types (`MapLayer`,
   `MapMarker`, `MapScreen`, `GameIcon`, `MapTarget`...) in `types.toml`; the marker's TypeScript shape is the map
   namespace's `ts_types`, a marker crossing as a structured `value`.
-- The services are `api::services::map` (`game/crates/api/src/services/map.rs`) over `game_core::map`, the contract
-  the map's engine implements (`game/crates/game-core/src/map/`). The services reach it through the trait `MapGame`:
-  the game's own (`GameMap`), or a stand-in the hosts give (`Hosts::map`: the fake game's `testing_game/map.rs`, which
-  also sets `Drawn::map` so the features are there).
+- The services are `api::services::map` (`game/crates/api/src/services/map.rs`) over the trait `MapGame`
+  (`game/crates/game-api/src/map.rs`), which the game's code implements (`games/oot/crates/game-core/src/map/`) and the fake
+  game stands in for (`testing_game/map.rs`).
 - A layer is checked and kept on the host, and handed to the game side whole at the frame's end
   (`Services::map_frame_end`), only when it changed; the game side diffs it by id. A marker's PNG is one of the mod's
   UI images (`api::services::ui`'s image set, kept while a layer names it, and let go at its layers' next change once
@@ -342,4 +341,4 @@ markers as the game would draw them, moves the cursor and chooses, and reads wha
   yet included, so a call is refused at once rather than at the frame's end.
 - While the cursor is shown (`game_core::map::cursor_shown`), the input service publishes the player's controller
   with its right stick at rest and takes A (`Services::input_step`); the cursor reads the player's own reads
-  (`game_core::pad::last`), before any mod.
+  (`host_sys::input::pad_read`), before any mod.

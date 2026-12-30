@@ -20,9 +20,15 @@ const repoFile = (file: string) => path.join(repoRoot, file);
 const publicAssets = repositoryAssets;
 
 /** Every file a page is made from, for rebuilding the pages when one changes in dev. */
-// (the Insert menu's rows: the system mods' settings with a place in the menu, game/mods/*/mod.toml)
-const gameMenu = readdirSync(repoFile('game/mods'), { withFileTypes: true }).filter(entry => entry.isDirectory())
-  .map(entry => `game/mods/${entry.name}/mod.toml`).filter(file => existsSync(repoFile(file))).sort();
+// (the Insert menu's rows: the settings with a place in the menu of every game's system mods, and of each game's own)
+const modFolders = ['game/mods', ...readdirSync(repoFile('games')).sort().map(game => `games/${game}/mods`)]
+  .filter(dir => existsSync(repoFile(dir)));
+const gameMenu = modFolders.flatMap(dir => readdirSync(repoFile(dir)).map(name => `${dir}/${name}/mod.toml`))
+  .filter(file => existsSync(repoFile(file)))
+  .sort((a, b) => a.split('/').at(-2)!.localeCompare(b.split('/').at(-2)!));
+/** The manifests the settings page is laid out by, read. */
+export const menuManifests = async () =>
+  readManifests(await Promise.all(gameMenu.map(file => readFile(repoFile(file), 'utf8'))));
 export const sourceFiles = [...new Set([...Object.values(contentPages), ...gameMenu])].map(repoFile);
 export function isSourceFile(file: string): boolean {
   return sourceFiles.includes(path.resolve(file));
@@ -63,8 +69,7 @@ export async function renderPage(slug: string): Promise<RepoPage> {
   if (source === 'docs/user/using-mods.md') text = formatModsGuide(text);
   if (source === 'docs/user/updates-and-saves.md') text = '\n<div class="save-transfer-guide">\n\n' + text.trim() + '\n\n</div>\n';
   if (source === 'docs/user/graphics-and-controls.md') {
-    const manifests = readManifests(await Promise.all(gameMenu.map(file => readFile(repoFile(file), 'utf8'))));
-    text = await formatGraphicsSettings(text, manifests, await createMarkdownProcessor());
+    text = await formatGraphicsSettings(text, await menuManifests(), await createMarkdownProcessor());
   }
   return { title, description: pageDescriptions[slug], markdown: text, editUrl: editUrl(source),
     // (pages read top to bottom, or with their own way round: no table of contents)

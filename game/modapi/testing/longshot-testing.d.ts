@@ -548,7 +548,7 @@ declare module "longshot/testing" {
     /** The build did not take it (not found in this build): every site of the mod is then left out, as in the game. */
     notBuilt(name: string, why?: string): FakeSites;
     /** A row naming one of the game's sites (`site = "..."`) takes that site's definition from the Longshot checkout's
-     *  host/game/sites.toml; without a checkout, a test gives it here (before the first frame). */
+     *  games/<id>/sites.toml; without a checkout, a test gives it here (before the first frame). */
     define(engine: string, def: { thread: "serial" | "worker"; shape: "event" | "filter" | "data"; at?: string;
       canReturn?: boolean; args?: string[] }): FakeSites;
     /** The game reaches the site: the site's rules run now and may change its arguments, which come back when they
@@ -1433,7 +1433,7 @@ declare module "longshot/testing" {
   export interface GameSetup {
     /** false against the fake game, true in the real game (where the fake game's own helpers throw FakeOnlyError). */
     readonly isReal: boolean;
-    /** The run started from this repository save (assets/saves/<name>): in the fake game, Link where it puts him; in the
+    /** The run started from this repository save (games/oot/saves/<name>): in the fake game, Link where it puts him; in the
      *  game, the test goes on once in play when the run started from it (HOS_MOD_TESTS_SAVE), and is skipped otherwise. */
     loadSave(name: string): Promise<this>;
     /** Link taken to a map (the debug teleport's destination with that map, for his age; the game's own map names) and,
@@ -1496,6 +1496,10 @@ declare module "longshot/testing" {
    *  makes. */
   export interface FakeMenuDecl extends FakeMenuRowFields {
     mod: string;
+    /** The game its mod is of, its package's folder in `games/`; "": every game's. */
+    game: string;
+    /** Whether that is another game than the one the tests run as. */
+    other: boolean;
     key: string;
     kind: FakeMenuDeclKind | "number" | "color";
     label: string;
@@ -1694,7 +1698,7 @@ declare module "longshot/testing" {
      *  setting is not in it. */
     systemSettings(): FakeMenuDecl[];
     /** System mods: the system mods' settings with no place (a row of their mod's own page alone). */
-    unplacedSettings(): { mod: string; key: string; kind: string }[];
+    unplacedSettings(): { mod: string; game: string; key: string; kind: string }[];
     /** System mods: the lines of the settings page's table (docs/user/graphics-and-controls.md), each its cells
      *  [tab, option, choices, default], the tab only on a tab's first line. Read from the checkout around the mod. */
     settingsTable(): string[][];

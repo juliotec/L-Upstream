@@ -1,6 +1,7 @@
 // vk_draw.cpp upscale_picture: the native gameplay picture before the HUD, found for FSR 3.1's frame generation, DLSS FG
 // through NGX (#1075), ReShade, the mods' effects and world layer, and Sharpness, with its size, format and use guards.
 #include "check.h"
+#include "game_shaders_given.h"
 #include <atomic>
 using VkFormat = unsigned;
 constexpr VkFormat VK_FORMAT_UNDEFINED = 0, SCENE = 1, MOVIE = 2, PSYCHO = 3;
@@ -58,6 +59,7 @@ static void texture_view_of(uint32_t handle, unsigned, ViewUse use, VkFormat, Te
     if (use == ViewUse::Sample && handle == 1) *texture = &in_tex;
     if (use == ViewUse::Storage && handle == 2) *texture = &out_tex, *level = output_level;
 }
+static const GameShadersGiven given("upscaler-full 9dc98871eb7fc101");
 #include "cut/fsr3fi_hud_capture.inc"
 static void expect(const char* what, const Program& program, Texture* wanted, bool alone = false) {
     CAPTURE(what);

@@ -1,11 +1,10 @@
 //! `game.titleMenu` (permission `ui.titlemenu`): the title screen's Continue taken over by a mod, over
-//! [`game_core::title_menu`], whose sites note its presses and answer it for a load; the services' frame hands each
+//! [`game_api::TitleMenuGame`], which counts its presses and answers it for a load; the services' frame hands each
 //! press to its button's `pressed`, and gives the button back when the player takes the permission away. And a mod's
 //! own entry in the title's list ([`entry`]).
 
 pub(crate) mod entry;
 
-use game_core::title_menu;
 use game_sites::MainThread;
 
 use crate::bindings::{
@@ -31,11 +30,6 @@ impl Default for TitleMenuService {
     fn default() -> Self {
         Self { buttons: Slots::new(HandleType::TitleMenuButton, 1), taken: None }
     }
-}
-
-/// [`game_core::title_menu::Route`].
-fn route(graph: &[u8]) -> Option<(usize, u32)> {
-    content::ainb::title::continue_route(graph).ok()
 }
 
 /// The game side's key of a handle (never 0: a handle's generation never is).
@@ -84,13 +78,9 @@ impl Services {
     pub(crate) fn title_menu_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
         self.title_menu_check();
         let Some(h) = self.title_menu.get_mut().taken.as_ref().map(|t| t.1) else { return };
-        if self.game_mode() == GameMode::Title {
-            title_menu::step(&mut game_core::call::OwnThread);
-        } else {
-            title_menu::forget();
-        }
+        let on_title = self.game_mode() == GameMode::Title;
         let frame = self.frame_no();
-        for _ in 0..title_menu::presses(key_of(h)) {
+        for _ in 0..self.game.title_menu.frame(main, key_of(h), on_title) {
             let payload = TitleMenuPress { frame }.to_value();
             scripts.fire_handle(main, self, EventId::TitleMenuButtonPressed as u16, h, &payload);
         }
@@ -101,7 +91,7 @@ impl Services {
         let mut t = self.title_menu.borrow_mut();
         let live = t.buttons.remove(id, h)?;
         t.taken = None;
-        title_menu::release(key_of(h));
+        self.game.title_menu.release_button(key_of(h));
         Some(live)
     }
 }
@@ -115,7 +105,7 @@ impl GameTitleMenuApi for Services {
         let h = {
             let mut t = self.title_menu.borrow_mut();
             let h = t.buttons.insert(&id, live).ok_or_else(taken)?;
-            if !title_menu::take(title_menu::Owner { key: key_of(h), route }) {
+            if !self.game.title_menu.take_button(key_of(h)) {
                 t.buttons.remove(&id, h);
                 return Err(taken());
             }
@@ -142,7 +132,7 @@ impl GameTitleMenuApi for Services {
         }
         if t.entry.as_ref().is_none_or(|(_, l)| l != label) {
             t.entry = Some((cx.mod_id.clone(), label.to_owned()));
-            game_core::title_menu::entry::set_entry(Some(label));
+            self.game.title_menu.set_entry(Some(label));
         }
         Ok(true)
     }
@@ -165,7 +155,7 @@ impl GameTitleMenuApi for Services {
         let t = self.title_entry.borrow();
         Ok(t.entry.as_ref().filter(|(o, _)| o == cx.mod_id).map(|(_, label)| TitleEntry {
             label: label.clone(),
-            shown: game_core::title_menu::entry::shown(),
+            shown: self.game.title_menu.entry_shown(),
             focused: t.focused,
             capture: t.capture,
         }))
@@ -175,10 +165,7 @@ impl GameTitleMenuApi for Services {
 impl TitleMenuButtonApi for Services {
     fn load(&self, cx: &mut CallCx<'_>, button: Handle, slot: i64) -> ApiResult<()> {
         cx.main()?;
-        let slot = u32::try_from(slot)
-            .ok()
-            .filter(|&s| s < crate::save_start::QUEST_SLOTS)
-            .ok_or_else(|| ApiError::argument("a save slot is 0 to 49"))?;
+        let slot = u32::try_from(slot).map_err(|_| ApiError::argument("a save slot is 0 or more"))?;
         if self.title_menu.borrow().buttons.get(cx.mod_id, button).is_none() {
             return Err(ApiError::stale("title menu button"));
         }
@@ -188,10 +175,7 @@ impl TitleMenuButtonApi for Services {
         if self.game_mode() != GameMode::Title {
             return Err(ApiError::context("a save is loaded from the title screen"));
         }
-        if !title_menu::load(slot) {
-            return Err(ApiError::context("a save is loaded after the player has chosen the button on the title"));
-        }
-        Ok(())
+        self.game.title_menu.load(slot).map_err(|e| ApiError::refused("titleMenuButton.load", e))
     }
 
     fn release(&self, cx: &mut CallCx<'_>, button: Handle) -> ApiResult<()> {

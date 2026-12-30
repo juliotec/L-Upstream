@@ -1,63 +1,164 @@
-//! The game side's hooks of the host's input and frame that are not the control bridge's: the flight shortcut, the
+//! The game side's hooks of the host's input and frame that are not the control bridge's: the controller's reads, the
 //! frame's numbers and the input movie's game hooks. (The input channel's `!cheat <n>` is `game_live_cheat`,
 //! [`crate::cheats`].)
 
 use core::ffi::c_int;
+use game_code::pad::{PadRead, Rows};
 use game_core::debug::{self, movie, movie::Knob};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 // ---- input (host/nn_hid.c) ----
 
-/// Whether the Debug tab's flight shortcut may act now: Link in play, no event and none of the game's menus up
-/// (`game_core::debug::flight_shortcut_ready`).
-#[unsafe(no_mangle)]
-pub extern "C" fn game_flight_shortcut_ready() -> c_int {
-    c_int::from(game_core::debug::flight_shortcut_ready())
+/// One read of the controller on its way to the game: the host's facts, and what the game's own rules make of them
+/// ([`game_pad`]; the fields are `game_code::pad::PadRead`'s).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GamePad {
+    /// The game's buttons, the player's controls and their Toggles applied. Changed in place.
+    pub buttons: u64,
+    /// Left x, left y, right x, right y. Changed in place.
+    pub stick: [i32; 4],
+    /// Out: the flight cheat's input, 0 none.
+    pub flight: u64,
+    /// Out: the free camera's sticks, 0 none.
+    pub camera: u64,
+    /// Out: the free camera's height, -1 to 1.
+    pub camera_height: i32,
+    /// Out: 1 while a screen of the game's own menus is up, whose sticks are its own.
+    pub own_menu: u8,
+    /// The right stick as the gamepads gave it, 0 where they gave none.
+    pub pads_right: [i32; 2],
+    /// The pull of the trigger on ZR, 0 to 1000.
+    pub zr_pull: i32,
+    /// 1: ZR fell with what held it, not by the player.
+    pub zr_lost: u8,
+    /// 1: the Insert menu or a mod's window has the input.
+    pub menu_open: u8,
+    /// 1: one of the game's windows is in front.
+    pub front: u8,
+    /// 1: the player's devices do not reach the game.
+    pub away: u8,
+    /// 1: a script or the control bridge alone plays this read.
+    pub script: u8,
+    /// 1: Plus or Minus went down.
+    pub pause: u8,
+    /// 1: the Sprint row is on.
+    pub sprint: u8,
+    /// 1: Sprint's Toggle is on.
+    pub sprint_toggle: u8,
+    /// 1: Sprint's control is held.
+    pub sprint_down: u8,
+    /// 1: by the left stick's press alone.
+    pub sprint_l3: u8,
+    /// Moves on when Sprint's control is reset.
+    pub sprint_resets: u32,
 }
 
-/// Whether a screen of the game's menus is up, 1 or 0: its pause menu or a panel's page updated within 200 ms
-/// ([`game_core::menus::up_now`]). There the flight cheat takes no buttons (`host/nn_hid.c` `flight_takes_input`) and
-/// the free camera neither L, R nor the sticks (`npad_states`): the menu's Back (B with the game's Swap Jump Controls
-/// on), page turns and stick are its own. Any thread.
+/// The settings by key, for a game's rules.
+const ROWS: Rows = Rows {
+    get: |key| crate::menu::get(key).unwrap_or(0),
+    set: |key, value| {
+        crate::menu::set(key, value);
+    },
+};
+
+/// The running game's own rules for the controller (`games/<id>/src`, `GameCode::pad`), at each read the game makes of it;
+/// null in place of a read where a replay gives the game its own. A game with none gets the read as it is. The thread that
+/// reads, one at a time.
+///
+/// # Safety
+///
+/// `pad` is null or a record of the caller's alone.
 #[unsafe(no_mangle)]
-pub extern "C" fn game_menu_screen_up() -> c_int {
-    c_int::from(game_core::menus::up_now())
+pub unsafe extern "C" fn game_pad(pad: *mut GamePad) {
+    // SAFETY: the caller's contract.
+    let Some(pad) = (unsafe { pad.as_mut() }) else { return game_code::pad(None, ROWS) };
+    let mut read = PadRead {
+        buttons: pad.buttons,
+        stick: pad.stick,
+        pads_right: pad.pads_right,
+        zr_pull: pad.zr_pull,
+        zr_lost: pad.zr_lost != 0,
+        menu_open: pad.menu_open != 0,
+        front: pad.front != 0,
+        away: pad.away != 0,
+        script: pad.script != 0,
+        pause: pad.pause != 0,
+        sprint: pad.sprint != 0,
+        sprint_toggle: pad.sprint_toggle != 0,
+        sprint_down: pad.sprint_down != 0,
+        sprint_l3: pad.sprint_l3 != 0,
+        sprint_resets: pad.sprint_resets,
+        ..PadRead::default()
+    };
+    game_code::pad(Some(&mut read), ROWS);
+    (pad.buttons, pad.stick) = (read.buttons, read.stick);
+    (pad.flight, pad.camera, pad.camera_height) = (read.flight, read.camera, read.camera_height);
+    pad.own_menu = u8::from(read.own_menu);
 }
 
-/// The game's Jump button in the controller word (host/nn_hid.c's flight cheat): X, or B with the game's own Swap Jump
-/// Controls on (`game_core::controls`). Any thread.
-#[unsafe(no_mangle)]
-pub extern "C" fn game_jump_button() -> u64 {
-    game_core::controls::button(game_core::controls::Role::Jump)
+/// The rows of the controls that play a button of the game's themselves while it waits for just those buttons: `n` of them,
+/// each row's number and its button's (`binds::NAMES`' places).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GameRowPlay {
+    /// How many.
+    pub n: c_int,
+    /// The rows.
+    pub row: [u8; 8],
+    /// The button each plays.
+    pub button: [u8; 8],
 }
 
-/// The ocarina's note wait as the game's sites left it, for the note controls (`host/nn_hid.c`): 0 none, 1 for the
-/// note buttons, 2 another way (the game's own). Any thread.
-#[unsafe(no_mangle)]
-pub extern "C" fn game_note_wait() -> c_int {
-    c_int::from(game_core::video::note_wait() as u8)
+fn row_play() -> &'static GameRowPlay {
+    static ROWS: OnceLock<GameRowPlay> = OnceLock::new();
+    ROWS.get_or_init(|| {
+        let mut out = GameRowPlay::default();
+        let of = |name: &str| binds::NAMES.iter().position(|n| *n == name).and_then(|i| u8::try_from(i).ok());
+        let rows = game_code::row_play().map_or(&[][..], |r| r.rows);
+        let rows = rows.iter().filter_map(|&(row, button)| Some((of(row)?, of(button)?)));
+        for (i, (row, button)) in rows.take(out.row.len()).enumerate() {
+            (out.row[i], out.button[i]) = (row, button);
+            out.n += 1;
+        }
+        out
+    })
 }
 
-/// As [`game_note_wait`], read once a controller read (`oc_notes`): a wait for the buttons that nobody ticked for half
-/// a second is over, and a change of the wait is logged. The input thread.
+/// The running game's [`GameRowPlay`]; none without its own. Any thread.
+///
+/// # Safety
+///
+/// `out` is null or writable.
 #[unsafe(no_mangle)]
-pub extern "C" fn game_note_wait_poll() -> c_int {
-    c_int::from(game_core::video::note_wait_poll() as u8)
+pub unsafe extern "C" fn game_row_play(out: *mut GameRowPlay) {
+    // SAFETY: the caller's contract.
+    if let Some(out) = unsafe { out.as_mut() } {
+        *out = *row_play();
+    }
 }
 
-/// The input kind of the last note wait that began (2: the song lesson, whose own note buttons the note controls add
-/// to, never replace). Any thread.
+/// 1 while the game waits for the buttons of [`game_row_play`]'s rows. Any thread.
 #[unsafe(no_mangle)]
-pub extern "C" fn game_note_kind() -> c_int {
-    game_core::video::note_kind()
+pub extern "C" fn game_row_wait() -> c_int {
+    c_int::from(game_code::row_play().is_some_and(|r| (r.waits)()))
 }
 
-/// One controller read for the ocarina's songs (`host/nn_hid.c` `oc_track`): the five note buttons held in the word the
-/// game reads, and whether the game listens on the microphone now ([`game_core::ocarina::notes`]). The input thread.
+/// As [`game_row_wait`], asked once at each read of the controller: a wait the game left behind is over by it. The input
+/// thread.
 #[unsafe(no_mangle)]
-pub extern "C" fn game_ocarina_notes(held: u64, mic: c_int) {
-    game_core::ocarina::notes(held, mic != 0);
+pub extern "C" fn game_row_wait_poll() -> c_int {
+    c_int::from(game_code::row_play().is_some_and(|r| (r.poll)()))
+}
+
+/// One read of the controller: the buttons of [`game_row_play`]'s rows held in the word the game reads, and whether the
+/// game listens on the microphone now. The input thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_row_read(held: u64, mic: c_int) {
+    if let Some(r) = game_code::row_play() {
+        (r.read)(held, mic != 0);
+    }
 }
 
 /// Check a keyboard chord before the host translates Space to its ordinary controller binding.
@@ -158,6 +259,7 @@ pub extern "C" fn game_set_fast_forward(percent: i32) {
 /// limiter, the engine's rate and the frame's seconds). The present's thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_presented(now_ns: i64, cap: u32) {
+    game_code::presented(now_ns, cap);
     game_core::video::presented(now_ns, cap);
     // (a map load that does not end, told in the log)
     game_core::load_watch::presented(now_ns);
@@ -260,26 +362,19 @@ mod tests {
     use super::*;
     use game_core::debug;
 
-    /// host/nn_hid.c's flight cheat takes off, lands and climbs on what this answers: the game's Jump, X, or B with
-    /// its Swap Jump Controls on.
+    /// The default game's note rows by the numbers of `gpu/vk/vk_api.h` (`HOS_KEY_OC_NOTE_L` on, `HOS_SW_*`), each named row
+    /// among them: one with a name `binds` has not would be left out.
     #[test]
-    fn the_flight_s_jump_is_the_game_s_with_its_swap_jump_controls() {
-        use game_core::controls::{B, X};
-        use host_sys::fake;
-        let game = |swapped: Option<bool>| {
-            fake::reset();
-            game_core::locations::fake::reset();
-            if let Some(on) = swapped {
-                let swap = game_core::flags::hash(b"OptionData.IsChangeJumpButton");
-                game_core::flags::fake_bools(0x8010_0000, &[(swap, on)]);
-            }
-        };
-        game(Some(false));
-        assert_eq!(game_jump_button(), X, "the swap off");
-        game(Some(true));
-        assert_eq!(game_jump_button(), B, "the swap on");
-        game(None);
-        assert_eq!(game_jump_button(), X, "no game data: the game's own layout");
+    fn the_rows_that_play_a_button_are_the_packages() {
+        let mut rows = GameRowPlay::default();
+        // SAFETY: test: a local record.
+        unsafe { game_row_play(&raw mut rows) };
+        assert_eq!(rows.n, 5);
+        assert_eq!(rows.row[..5], [24, 25, 26, 27, 28]);
+        assert_eq!(rows.button[..5], [6, 7, 0, 3, 2], "L, R, A, Y, X");
+        assert_eq!(game_code::row_play().unwrap().rows.len(), 5);
+        // SAFETY: null is taken for nothing to write.
+        unsafe { game_row_play(core::ptr::null_mut()) };
     }
 
     fn value(legacy_id: c_int) -> Option<c_int> {

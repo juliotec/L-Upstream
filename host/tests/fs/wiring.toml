@@ -2,7 +2,7 @@
 
 # (test_damaged_rom_files: an incomplete dump's three damaged textures read as their stand-ins, whoever unpacked the romfs)
 [[rule]]
-file = "game/crates/game-core/src/layout/fixes.rs"
+file = "games/oot/crates/game-core/src/layout/fixes.rs"
 has = ["\"Tex/CmnTex_Map_Soil_FairyFountain_Floor_D_Nrm.bntx.zs\",\n            \"Tex/CmnTex_Map_Sand_FairyFountain_Sand_A_Nrm.bntx.zs\",",
        '("Tex/Rock_WaterTemple_Gate_M_01_Nrm.bntx.zs", ',
        '("Tex/RBake_Scene_GanonStage_G_2_1_d0_t0.bntx.zs", "Tex/RBake_Scene_GanonStage_G_2_2_d0_t0.bntx.zs")']

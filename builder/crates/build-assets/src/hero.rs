@@ -1,4 +1,4 @@
-//! The game's own banner for the launcher's Steam tile: one pinned frame of the game's staff-roll movie, from the
+//! The game's own banner for the launcher's Steam tile: one pinned frame of a movie of the game, from the
 //! player's own dump, with Longshot's mark drawn over its middle.
 //!
 //! Nothing composed ships. The picture exists only in the player's own game folder (`longshot_hero.png`), made from
@@ -7,8 +7,8 @@
 //! it, which would otherwise be a second mark over this one. A game without the movie, or a PC without a decoder, gets
 //! no banner and the launcher's own stands: nothing here stops or fails a build.
 //!
-//! The recipe is pinned to the dump it was chosen on (the movie, the frame, the 1920x620 band of the 1920x1080 frame,
-//! by eye over the two seconds around it), and every step verifies the shape it was promised before using it.
+//! The recipe is the game's package's, pinned to the dump it was chosen on (the movie, the frame, the 1920x620 band of
+//! the 1920x1080 frame), and every step verifies the shape it was promised before using it.
 //!
 //! - The frame is decoded whole and the band is cut here, not by ffmpeg's crop filter, which clamps an out-of-bounds
 //!   band silently and hands back the wrong rows at the right size.
@@ -31,6 +31,7 @@ use crate::raster::{Filter, Image};
 use crate::romfs::Romfs;
 use build_base::{Error, Result, fsx};
 use build_core::report::Reporter;
+use games::Banner;
 use re_rav1d::pixel::{MatrixCoefficients, YUVRange};
 use re_rav1d::{Decoder, Picture, PixelLayout, PlanarImageComponent, Plane, Settings};
 use std::borrow::Cow;
@@ -73,18 +74,14 @@ const MARK_SAFE_BOTTOM: i64 = 498;
 /// The word's top below the glyph, as a share of the word size.
 const WORD_GAP_RATIO: f64 = 0.30;
 
-/// A title's banner recipe: its movie (`/`-separated under the romfs), the whole-file frame, the band's top row.
-pub type Recipe = (&'static str, u32, i32);
+/// The games' recipes: the movie, the frame and the band, from each package that has one.
+pub fn recipes() -> impl Iterator<Item = &'static Banner> {
+    games::games().iter().filter_map(|g| g.banner.as_ref())
+}
 
-/// The recipes by title id: the movie, the frame and the band, chosen by the project lead by eye on a real dump. The
-/// frame is one of the movie's keyframes, so it is the only one decoded: a frame between two keyframes costs every
-/// frame since the earlier one.
-pub static RECIPES: [(u64, Recipe); 1] = [(0x0400_4860_24DE_C000, ("Event/Movie/Dm_StaffCredit_0005.webm", 1284, 110))];
-
-/// The first recipe whose movie this romfs has: a folder built without its .nup, or a game of several titles, still
-/// says which it is by the movies it has.
-pub fn recipe_in(romfs: &dyn Romfs) -> Option<Recipe> {
-    RECIPES.iter().map(|(_, r)| *r).find(|(movie, _, _)| romfs.has(movie))
+/// The recipe whose movie this romfs has: a folder built without its .nup still says which game it is by its movies.
+pub fn recipe_in(romfs: &dyn Romfs) -> Option<&'static Banner> {
+    recipes().find(|b| romfs.has(&b.movie))
 }
 
 /// The movie's `frame` as its whole [`FRAME_W`] x [`FRAME_H`] rgb24, decoded here in process: the movie's own
@@ -378,7 +375,7 @@ pub fn make(romfs: &dyn Romfs, game: &Path, root: &Path, r: &Reporter) -> Result
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(Error::io(&dst, e)),
     }
-    let Some((movie, frame, top)) = recipe_in(romfs) else {
+    let Some(Banner { movie, frame, top }) = recipe_in(romfs) else {
         r.log("no banner recipe for this game's movies: the tile keeps the launcher's own banner");
         return Ok(false);
     };
@@ -392,12 +389,12 @@ pub fn make(romfs: &dyn Romfs, game: &Path, root: &Path, r: &Reporter) -> Result
     let face = ttf_parser::Face::parse(&font, 0)
         .map_err(|e| Error::format(WORD_FONT, format!("not a face this reads ({e})")))?;
 
-    let raw = extract(&romfs.read(movie)?, frame)?;
+    let raw = extract(&romfs.read(movie)?, *frame)?;
     let mut still = Image::new(FRAME_W, FRAME_H, 4, &[0, 0, 0, 255]);
     for (px, rgb) in still.data.as_chunks_mut::<4>().0.iter_mut().zip(raw.as_chunks::<3>().0) {
         px[..3].copy_from_slice(rgb);
     }
-    let mut hero = cut_band(&still, top)?;
+    let mut hero = cut_band(&still, *top)?;
     mark(&glyph, &face)?.draw(&mut hero);
     if hero.size() != (HERO_W, HERO_H) {
         return Err(Error::format("the banner", format!("the hero came out {}x{}", hero.width, hero.height)));
@@ -454,11 +451,11 @@ mod tests {
         let d = scratch("recipe");
         let romfs = Folder::new(&d).unwrap();
         assert!(recipe_in(&romfs).is_none(), "an empty romfs has no recipe");
-        let (movie_name, _, _) = RECIPES[0].1;
-        let movie = d.join(movie_name);
+        let recipe = recipes().next().unwrap();
+        let movie = d.join(&recipe.movie);
         std::fs::create_dir_all(movie.parent().unwrap()).unwrap();
         std::fs::write(&movie, b"stand-in").unwrap();
-        assert_eq!(recipe_in(&Folder::new(&d).unwrap()), Some(RECIPES[0].1));
+        assert_eq!(recipe_in(&Folder::new(&d).unwrap()), Some(recipe));
     }
 
     #[test]
@@ -553,14 +550,14 @@ mod tests {
         assert!(made, "the real movie makes a banner");
         let bytes = std::fs::read(d.join(HERO_FILE)).unwrap();
         assert!(whole_hero(&bytes), "a whole {HERO_W}x{HERO_H} banner");
-        let (_, (name, frame, _)) = RECIPES[0];
-        let movie = crate::webm::read(&Folder::new(Path::new(&romfs)).unwrap().read(name).unwrap()).unwrap();
-        assert!(movie.keyframes[frame as usize], "the recipe's frame {frame} is a keyframe: it alone is decoded");
+        let romfs = Folder::new(Path::new(&romfs)).unwrap();
+        let Banner { movie, frame, .. } = recipe_in(&romfs).unwrap();
+        let movie = crate::webm::read(&romfs.read(movie).unwrap()).unwrap();
+        assert!(movie.keyframes[*frame as usize], "the recipe's frame {frame} is a keyframe: it alone is decoded");
         assert!(bytes.len() > 10_000, "a picture, not a flat fill ({} bytes)", bytes.len());
 
         // and a second run leaves it exactly as it is (the player's own, or the one just made)
-        let made = make(&Folder::new(Path::new(&romfs)).unwrap(), &d, &root(), &reporter()).unwrap();
-        assert!(made);
+        assert!(make(&romfs, &d, &root(), &reporter()).unwrap());
         assert_eq!(std::fs::read(d.join(HERO_FILE)).unwrap(), bytes, "never replaced");
     }
 

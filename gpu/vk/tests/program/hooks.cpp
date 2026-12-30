@@ -849,5 +849,5 @@ TEST_CASE("gpu/vk knows no game's program, tone map or shadow tweak") {
             if (std::distance(std::sregex_iterator(line.begin(), line.end(), fit), std::sregex_iterator()) >= 2) FAIL_CHECK("a tone map fit");
         }
     }
-    CHECK(src_has(read_repo_file("game/mods/shadows/src/draw.rs"), "pub const TREE_MASK: &str = \"3427a1dbefd5e02c\";"));
+    CHECK(src_has(read_repo_file("games/oot/mods/shadows/src/draw.rs"), "pub const TREE_MASK: &str = \"3427a1dbefd5e02c\";"));
 }

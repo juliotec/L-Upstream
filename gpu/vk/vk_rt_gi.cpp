@@ -132,45 +132,16 @@ Tune& tune_now() {
 }
 const Tune& tune() { return tune_now(); }
 
-/// Strength and ray length by the game's map, as the Reddit build was tuned by area. The renderer is not told the map (the
-/// host knows it (its current map), but gives the back end no call for it: vk_api.h would need one, and the executable a
-/// build), so area_by_mask tells the kind of place. Matched by its start, so _Child and _Adult share a row; a map not listed
-/// keeps the defaults. Measured rows (linear scene colour before the fog, on over off): Kokiri +11 % at 2; the Deku Tree +26 %
-/// at 2 and +16 % at 1, no overbright seen, 1.5 kept it nearer the outdoors' gain; Kakariko +3 % at 1. The others are not measured.
-/// Kakariko's row is Kokiri's, as area_by_mask gives it (the village shares the forest's combine).
-void area_set(Tune& t, const char* map) {
-    static const struct { const char* map; float add, length; bool measured; } rows[] = {
-        {"KokiriForest", 2.0f, 8.0f, true},    {"InsideTheDekuTree", 1.5f, 8.0f, true}, {"KakarikoVillage", 2.0f, 8.0f, false},
-        {"HyruleField", 2.0f, 12.0f, false},  {"LinkHouse", 1.5f, 6.0f, false}, {"DeathMountainTrail", 2.0f, 8.0f, true},
-    };
-    for (const auto& r : rows)
-        if (!strncmp(map, r.map, strlen(r.map))) {
-            t.add = r.add, t.length = r.length;
-            logf("vk: rt gi: area %s: add %.1f, rays %.0f m%s", map, r.add, r.length, r.measured ? "" : " (not measured)");
-            return;
-        }
-}
-
-/// The area told from inside the renderer (no call added to vk_api.h for it): the program that draws
-/// last into the light mask before the lighting, the mask's combine, is another one in each kind of place (Kokiri Forest
-/// d8180bd8c6ecc77b, Hyrule Field 590952439f58fc96, Inside the Deku Tree 02ae25f1d5797f30: docs/dev/reference/ray-tracing.md). Its key picks
-/// the row; one not listed is logged once, for the table, and takes the defaults.
-/// Learnt by teleporting (RX_VK_MESH_SHADERS=compute): it tells the KIND of place, not the map. Kakariko Village
-/// keeps Kokiri's d818.. (so the village takes the forest's row: both sunlit ground under cover), Lake Hylia has the
-/// field's 5909.., and the Deku Tree's entrance gave 4e7f9b152519b671 on one visit and 02ae.. on another: both are its row
+/// Strength and ray length by the kind of place. The renderer is not told the game's map, but the program that draws last into
+/// the light mask before the lighting, the mask's combine, is another one in each kind of place (docs/dev/reference/
+/// ray-tracing.md): the game's package gives each its values (game_shaders::Role::LightMask). One not listed is logged once, for
+/// the list, and takes the defaults, not the last place's
 void area_by_mask(Tune& t, uint64_t key) {
-    static const struct { uint64_t key; const char* map; } rows[] = {
-        {0xd8180bd8c6ecc77bull, "KokiriForest"}, {0x590952439f58fc96ull, "HyruleField"}, {0x02ae25f1d5797f30ull, "InsideTheDekuTree"},
-        {0x4e7f9b152519b671ull, "InsideTheDekuTree"},   // (also Zora's Domain and Dodongo's Cavern: the same kind)
-        {0xa3dbbb6cb2054ed3ull, "DeathMountainTrail"},  // (a rock canyon in full sun: Kokiri's numbers, +11 % measured)
-    };
     if (log_on()) logf("vk: rt gi: the light mask's last program is now %016llx", (unsigned long long)key);
-    for (const auto& r : rows)
-        if (r.key == key) return area_set(t, r.map);
-    // (a kind of place not in the table: the defaults, not the last area's)
-    const Tune fresh;
-    t.add = fresh.add, t.length = fresh.length;
-    logf("vk: rt gi: no area row for it: add %.1f, rays %.0f m", t.add, t.length);
+    const game_shaders::Entry* known = game_shaders::table().find(game_shaders::Role::LightMask, key);
+    t.add = known ? known->values[0] : Tune::kAdd, t.length = known ? known->values[1] : Tune::kLength;
+    logf("vk: rt gi: light mask %016llx%s: add %.1f, rays %.0f m", (unsigned long long)key, known ? "" : " (not in the package)", t.add,
+         t.length);
 }
 
 bool gi_on() { return (mode() & kGI) != 0; }

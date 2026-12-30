@@ -23,6 +23,10 @@ impl Loader {
                 continue;
             }
             let id = man.id.to_string();
+            // (another game's own: not of this run at all, no row, no settings)
+            if !games::running().takes_mod(&id) {
+                continue;
+            }
             match native_manifest(man) {
                 Ok(parsed) => {
                     self.found.push(Found {
@@ -85,7 +89,7 @@ impl Loader {
                 "mods: the built-in mod system/{m} is not there: it is not in this Longshot's program"
             ));
         }
-        for s in scan.found {
+        for s in scan.found.into_iter().filter(|s| games::running().takes_mod(&s.id)) {
             let mut f = Found {
                 id: s.id.clone(),
                 path: s.folder.clone(),

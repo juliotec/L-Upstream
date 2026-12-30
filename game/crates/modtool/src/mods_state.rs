@@ -248,6 +248,7 @@ fn read_dev(
         longshot: Some(release.unwrap_or(api::loader::resolve::UNRELEASED)),
         nightly: crate::handle::resolve::longshot_nightly(&places),
         api: crate::handle::resolve::api_version(),
+        game: None,
         game_build: None,
         features: Vec::new(),
         system_table: api::system::table(),

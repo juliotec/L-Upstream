@@ -329,7 +329,7 @@ class ForTooling(unittest.TestCase):
 
     def test_game_paths(self):
         for path in ("gpu/vk/vk_draw.cpp", "host/hos.c", "builder/crates/lift/src/lib.rs",
-                     "game/crates/game-core/src/fov.rs", "longshot-rs/src/lib.rs"):
+                     "game/crates/api/src/lib.rs", "games/oot/crates/game-core/src/fov.rs", "longshot-rs/src/lib.rs"):
             self.assertTrue(path.startswith(check.GAME_PATHS), path)
         for path in ("docs/dev/reference/switches.md", "scripts/release.py", "tests/test.py"):
             self.assertFalse(path.startswith(check.GAME_PATHS), path)

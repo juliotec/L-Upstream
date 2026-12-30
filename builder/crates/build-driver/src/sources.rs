@@ -913,17 +913,16 @@ fn write_files(m: &Member<'_>, held: &Shared<'_>, dir: &Path) -> Result<u64> {
 /// library the program carries beside the pack: [`carried_rust`]), the
 /// third-party code it compiles and the licences the game folder gets, the assets the finish makes its files from, and
 /// the SDK's mod tools the game folder carries (`sdk/tools/`: `sdk.rs`).
-pub const TREE: [&str; 23] = [
+pub const TREE: [&str; 22] = [
     "Cargo.toml",
     "Cargo.lock",
     "longshot-rs",
     "host",
     "game",
+    "games",
     "gpu",
     "third_party",
     "assets/profiles",
-    "assets/pipeline_states",
-    "assets/prompt_faces",
     "assets/longshot.png",
     "assets/longshot.ico",
     "assets/longshot-window.png",
@@ -950,6 +949,16 @@ pub const LEFT_OUT: [&str; 7] = [
     "third_party/renhdrum/Cargo.",
     "third_party/renhdrum/build.rs",
 ];
+/// What of a game package (`games/<id>/`) a player's build never reads: what the developer tools and the tests play it
+/// with.
+pub const PACKAGE_LEFT_OUT: [&str; 3] = ["saves", "routes", "tools"];
+
+/// Whether the tree's path `rel` is in one of the folders `names` of a game package.
+fn in_package(rel: &str, names: &[&str]) -> bool {
+    let mut parts = rel.split('/');
+    parts.next() == Some("games") && parts.nth(1).is_some_and(|n| names.contains(&n)) && parts.next().is_some()
+}
+
 /// The zstd program's arguments for a member: one thread and its checksum, so the same files give the same bytes.
 pub const MEMBER_ZSTD: [&str; 5] = ["-19", "-T1", "-q", "-c", "--check"];
 /// The members that hold the game's Rust and the prebuilt runtime ([`crate::prebuilt_runtime`]): large files that most
@@ -1136,7 +1145,7 @@ pub fn tree_entries_leaving(
     };
     for rel in tracked {
         let full = root.join(rel);
-        if left_out.iter().any(|l| rel.starts_with(l)) || !full.is_file() {
+        if left_out.iter().any(|l| rel.starts_with(l)) || in_package(rel, &PACKAGE_LEFT_OUT) || !full.is_file() {
             continue;
         }
         put(rel.clone(), u8::from(executable_file(&full)), Body::File(full));
@@ -1169,8 +1178,10 @@ pub fn tree_entries_leaving(
         }
         put(rel.replace('\\', "/"), u8::from(executable_file(file)), Body::File(file.to_path_buf()));
     }
-    if !all.keys().any(|r| r.starts_with("assets/pipeline_states/") && r.ends_with(".bin.xz")) {
-        return Err("assets/pipeline_states/ holds no pipeline state list: a release ships them".into());
+    if !all.keys().any(|r| in_package(r, &["pipeline_states"]) && r.ends_with(".bin.xz")) {
+        return Err(
+            "no pipeline state list in any game's package (games/<id>/pipeline_states/): a release ships them".into()
+        );
     }
     Ok(all.into_values().collect())
 }
@@ -1207,6 +1218,8 @@ pub fn group(rel: &str) -> String {
     match parts.as_slice() {
         [_] => "tree/files".into(),
         [top @ ("third_party" | "assets" | "gpu"), name, _, ..] => format!("tree/{top}-{name}"),
+        // (a package's lists and profile change far more often than its code)
+        ["games", id, name, _, ..] => format!("tree/games-{id}-{name}"),
         [top, ..] => format!("tree/{top}"),
         [] => "tree/files".into(),
     }
@@ -1883,7 +1896,7 @@ mod tests {
     fn checkout(d: &Path, list: bool) -> Vec<String> {
         let mut files = vec!["LICENSE", "host/a.c", "third_party/tracy/t.c", "gpu/vk/x/y.cpp"];
         if list {
-            files.push("assets/pipeline_states/contrib/someone.bin.xz");
+            files.push("games/oot/pipeline_states/contrib/someone.bin.xz");
         }
         for f in &files {
             std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
@@ -1961,7 +1974,7 @@ mod tests {
         let tracked = checkout(&d, true);
         let names: Vec<String> =
             tree_entries(&d, &tracked, "v0.0.0-test", None, &[]).unwrap().into_iter().map(|e| e.path).collect();
-        assert!(names.contains(&"assets/pipeline_states/contrib/someone.bin.xz".to_string()));
+        assert!(names.contains(&"games/oot/pipeline_states/contrib/someone.bin.xz".to_string()));
         assert!(names.contains(&"VERSION".to_string()) && names.contains(&"host/a.c".to_string()));
         assert!(!names.iter().any(|n| n.starts_with("third_party/tracy/")), "left out");
         let mut sorted = names.clone();

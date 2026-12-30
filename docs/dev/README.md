@@ -8,6 +8,7 @@ agents also read [AGENTS.md](../../AGENTS.md).
 |---|---|
 | [Setup](setup.md) | take a PC from nothing to a built game: tools, the Tooling repository and plugin, the compiler, your dump |
 | [Developing](developing.md) | build quickly, test against a base, use the job queue, run checks and the game, measure, profile, debug, and take a change from claim to merge |
+| [Porting a game](porting-a-game.md) | take another Switch 2 game from its dump to a supported one: build it with no package, fix what the shared layers lack, add its package, make the options work, check it |
 | [Standards](standards.md) | know what a change must meet: switches, code rules, fixes and checks, measured gains, pull requests |
 
 ## Reference
@@ -26,6 +27,7 @@ How each part is implemented.
 | [Profiling](reference/profiling.md) | the profiling mode, frame trace, Tracy's zones, draw and performance statistics, the readers |
 | [Control bridge](reference/control-bridge.md) | driving a running game from tools and tests: the protocol, `Longshot.exe mod`'s commands and `longshot_ctl.py` |
 | [Pipeline state lists](reference/pipeline-states.md) | the shipped pipeline lists and the pipeline tour |
+| [A game's own shader programs](reference/game-shaders.md) | the programs a package gives the renderer a role for, and what each role does |
 | [Releases](reference/releases.md) | versions, channels, the release workflow, making a release, signing, `tools.lock` |
 | [CI](reference/ci.md) | what Forgejo Actions runs, when, and on which runners |
 | [The C–Rust line](reference/ffi.md) | `game/game.h` and host-sys's `ffi.rs`, each generated from the other side (`cargo run -p ffi-gen`) |

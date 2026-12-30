@@ -1,15 +1,15 @@
-//! The repository's site tables (`game`), each owner's in a file of its own, all in the one format
-//! ([`crate::table`]): the core's sites and named locations (`sites/sites.toml`) and each built-in mod's
-//! (`mods/<name>/sites.toml`), each site with where it is in each supported build (`builds.<id>`), and what the host
-//! gives the sites, read from them ([`Tables::host`]).
+//! The repository's site tables, each owner's in a file of its own, all in the one format ([`crate::table`]): each
+//! game's sites and named locations, in its package (`games/<id>/sites.toml`), and each built-in mod's (its folder's
+//! `sites.toml`, in `game/mods/` or in a package's `mods/`), each site with where it is in each supported build
+//! (`builds.<id>`), and what the host gives the sites, read from them ([`Tables::host`]).
 //!
-//! [`load`] reads a build's sites: every file's rows as the build has them, the core's first, then each mod's by its
-//! folder's name (the order of several hooks at one instruction), checked whole. A site with no entry for the build
-//! is found by its signature when it has one (the lifter's search: [`Site::located`] is false). A required site with
-//! neither is the build's to judge: the core's makes the build one the tables do not support (`None`, nothing placed)
-//! when no site of the core's names the build, and stops the build when one does (a table that lost a site); a built-in
-//! mod's leaves all of that mod's sites out ([`Loaded::left_out`], with why), the others going on, and the game holds
-//! the mod back with the same reason (game-sites' `build.rs` reads which sites a build places from these same tables).
+//! [`load`] reads a build's sites: the rows of the game whose table names the build, then each built-in mod's that is
+//! for it, by its folder's name (the order of several hooks at one instruction), checked whole. No other game's rows are
+//! looked at. A site with no entry for the build is found by its signature when it has one (the lifter's search:
+//! [`Site::located`] is false). A required site with neither stops the build when it is the game's (a table that lost a
+//! site); a built-in mod's leaves all of that mod's sites out ([`Loaded::left_out`], with why), the others going on, and
+//! the game holds the mod back with the same reason (game-sites' `build.rs` reads which sites a build places from these
+//! same tables). A build no game's table names is one the tables do not support (`None`, nothing placed).
 
 use crate::host::{HostList, HostSite, HostValue, host_sites, values_of};
 use crate::table::{Site, TableError, build_entry, check_sites, merge, names_build, parse_definitions, parse_toml};
@@ -17,8 +17,15 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use toml::Table;
 
-/// The owner of the core's sites (`game/sites/sites.toml`), as [`Tables::owned_definitions`] names it.
-pub const CORE: &str = "core";
+/// What the owner of a game's sites starts with: `game/<id>` (`games/<id>/sites.toml`).
+pub const PACKAGE: &str = "game/";
+
+/// Whether the sites of `owner` are a game's own, every mod's to use, and not one mod's.
+#[must_use]
+pub fn is_games(owner: &str) -> bool {
+    owner.starts_with(PACKAGE)
+}
+
 /// A folder's sites file, beside a mod's `mod.toml`.
 pub const DEFINITIONS: &str = "sites.toml";
 
@@ -63,16 +70,19 @@ impl From<TableError> for ReadError {
 /// One owner's sites file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folder {
-    /// Its owner: [`CORE`], or a built-in mod's id (`system/<name>`).
+    /// Its owner: a game (`game/<id>`), or a built-in mod's id (`system/<name>`).
     pub owner: String,
+    /// The game whose package it is in; `None`: a mod of every game.
+    pub game: Option<String>,
     /// Its `sites.toml`.
     pub file: PathBuf,
 }
 
 impl Folder {
-    /// Whether it is the core's.
-    pub fn is_core(&self) -> bool {
-        self.owner == CORE
+    /// Whether it is a game's own table.
+    #[must_use]
+    pub fn is_games(&self) -> bool {
+        is_games(&self.owner)
     }
 }
 
@@ -88,7 +98,7 @@ pub struct LeftOut {
 /// A build's sites, read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Loaded {
-    /// Every site the build places, the core's then each taken mod's, in the rows' order; one with no entry for the
+    /// Every site the build places, the game's then each taken mod's, in the rows' order; one with no entry for the
     /// build is to be found by its signature ([`Site::located`]).
     pub sites: Vec<Site>,
     /// Each site's owner, by its index in [`Loaded::sites`].
@@ -109,26 +119,48 @@ impl Tables {
         Tables { dir: dir.into() }
     }
 
-    /// The core's sites and named locations: `sites/sites.toml`.
-    pub fn definitions(&self) -> PathBuf {
-        self.dir.join("sites").join(DEFINITIONS)
+    /// Every sites file: each game's (`games/<id>/sites.toml`, beside the tables' folder), by its id, then each built-in
+    /// mod's (`mods/<name>/sites.toml`, here or in a game's package), by the folder's name. A built-in mod's sites are
+    /// the game's own as the game's are: each has its flag and slot, made from its row ([`Tables::host`]).
+    pub fn folders(&self) -> Vec<Folder> {
+        let list = |dir: PathBuf| {
+            let entries = std::fs::read_dir(dir).into_iter().flatten().filter_map(Result::ok);
+            let mut out: Vec<(String, PathBuf)> =
+                entries.map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).collect();
+            out.sort();
+            out
+        };
+        // (`..`, not the path's parent: a build script names the folder as `<its crate>/../..`)
+        let games = list(self.dir.join("../games"));
+        let mut mods: Vec<(String, PathBuf, Option<String>)> =
+            list(self.dir.join("mods")).into_iter().map(|(n, p)| (n, p, None)).collect();
+        for (id, at) in &games {
+            mods.extend(list(at.join("mods")).into_iter().map(|(n, p)| (n, p, Some(id.clone()))));
+        }
+        mods.sort();
+        let mut out: Vec<Folder> = games
+            .into_iter()
+            .map(|(id, at)| Folder { owner: format!("{PACKAGE}{id}"), file: at.join(DEFINITIONS), game: Some(id) })
+            .collect();
+        out.extend(mods.into_iter().map(|(n, at, game)| Folder {
+            owner: format!("system/{n}"),
+            file: at.join(DEFINITIONS),
+            game,
+        }));
+        out.retain(|f| f.file.is_file());
+        out
     }
 
-    /// Every sites file: the core's ([`Tables::definitions`]), then each built-in mod's (`mods/<name>/sites.toml`,
-    /// owner `system/<name>`), by the folder's name. A built-in mod's sites are the game's own as the core's are: each
-    /// has its flag and slot, made from its row ([`Tables::host`]).
-    pub fn folders(&self) -> Vec<Folder> {
-        let mut mods: Vec<(String, PathBuf)> = std::fs::read_dir(self.dir.join("mods"))
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path().join(DEFINITIONS)))
-            .filter(|(_, p)| p.is_file())
-            .collect();
-        mods.sort();
-        let mut out = vec![Folder { owner: CORE.to_owned(), file: self.definitions() }];
-        out.extend(mods.into_iter().map(|(n, file)| Folder { owner: format!("system/{n}"), file }));
-        out
+    /// The sites file of the game whose table names build `id` (its whole id, or a table's key for it); `None` when no
+    /// game's does.
+    pub fn game_of(&self, id: &str) -> Result<Option<Folder>, ReadError> {
+        for f in self.folders().into_iter().filter(Folder::is_games) {
+            let rows = parse_definitions(&self.read(&f.file)?, &self.shown(&f.file))?;
+            if rows.iter().any(|d| build_entry(d, id).is_some()) {
+                return Ok(Some(f));
+            }
+        }
+        Ok(None)
     }
 
     /// Every sites file with its owner, in [`Tables::folders`]' order.
@@ -136,11 +168,14 @@ impl Tables {
         self.folders().into_iter().map(|f| (f.owner, f.file)).collect()
     }
 
-    /// The builds the core's sites name (each `builds` key, the shortest of those that name one build), sorted: the
+    /// The builds the games' sites name (each `builds` key, the shortest of those that name one build), sorted: the
     /// supported builds, by the first digits of their ids.
     pub fn builds(&self) -> Result<Vec<String>, ReadError> {
-        let path = self.definitions();
-        let mut keys: Vec<String> = parse_definitions(&self.read(&path)?, &self.shown(&path))?
+        let mut rows = Vec::new();
+        for path in self.folders().into_iter().filter(Folder::is_games).map(|f| f.file) {
+            rows.extend(parse_definitions(&self.read(&path)?, &self.shown(&path))?);
+        }
+        let mut keys: Vec<String> = rows
             .iter()
             .filter_map(|r| r.get("builds").and_then(toml::Value::as_table))
             .flat_map(|b| b.keys().cloned())
@@ -157,17 +192,12 @@ impl Tables {
         Ok(out)
     }
 
-    /// Every site's row, the core's then each built-in mod's ([`Tables::definition_files`]), each with its owner. A
+    /// Every site's row, each game's then each built-in mod's ([`Tables::definition_files`]), each with its owner. A
     /// site defined twice (by two owners, or twice by one) is refused: a site has one owner.
     pub fn owned_definitions(&self) -> Result<Vec<(String, Table)>, ReadError> {
         let mut out: Vec<(String, Table)> = Vec::new();
         for (owner, path) in self.definition_files() {
             let shown = self.shown(&path);
-            if !path.is_file() {
-                return Err(
-                    TableError { place: shown, site: None, what: "the core's sites file is missing".into() }.into()
-                );
-            }
             for def in parse_definitions(&self.read(&path)?, &shown)? {
                 let name = def.get("name").and_then(toml::Value::as_str).unwrap_or_default().to_owned();
                 if let Some((first, _)) =
@@ -186,15 +216,17 @@ impl Tables {
         Ok(out)
     }
 
-    /// The named locations the game's Rust reads: `crates/game-core/src/locations.rs` (its `locations!` list).
-    pub fn game_list(&self) -> PathBuf {
-        self.dir.join("crates").join("game-core").join("src").join("locations.rs")
+    /// The named locations the game's Rust reads: the `locations!` list of the package that has one
+    /// (`games/<id>/crates/game-core/src/locations.rs`).
+    pub fn game_list(&self) -> Option<PathBuf> {
+        let packages = std::fs::read_dir(self.dir.join("../games")).into_iter().flatten().filter_map(Result::ok);
+        packages.map(|e| e.path().join("crates/game-core/src/locations.rs")).find(|p| p.is_file())
     }
 
-    /// `path` as messages name it: from the repository's root (`game/sites/sites.toml`).
+    /// `path` as messages name it: from the repository's root (`games/<id>/sites.toml`).
     pub fn shown(&self, path: &Path) -> String {
         let root = self.dir.parent().unwrap_or(&self.dir);
-        let rel = path.strip_prefix(root).unwrap_or(path);
+        let rel = path.strip_prefix(self.dir.join("..")).or_else(|_| path.strip_prefix(root)).unwrap_or(path);
         rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
     }
 
@@ -203,28 +235,19 @@ impl Tables {
         std::fs::read_to_string(path).map_err(|source| ReadError::Io { path: path.into(), source })
     }
 
-    /// The values and tables the data rules read: the core's `[[value]]` and `[[table]]` ([`crate::host::values_of`],
-    /// in its order). Only the core's file has them: a built-in mod's that holds one is refused.
+    /// The values and tables the data rules read: each game's `[[value]]` and `[[table]]` ([`crate::host::values_of`],
+    /// in its order). Only a game's file has them: a built-in mod's that holds one is refused.
     pub fn values(&self) -> Result<Vec<(String, HostValue)>, ReadError> {
         let mut out = Vec::new();
-        for (owner, file) in self.definition_files() {
-            if !file.is_file() {
-                continue;
+        for f in self.folders() {
+            let shown = self.shown(&f.file);
+            let doc = parse_toml(&self.read(&f.file)?, &shown)?;
+            if f.is_games() {
+                out.extend(values_of(&doc, &shown)?);
+            } else if let Some(k) = ["value", "table"].into_iter().find(|k| doc.contains_key(*k)) {
+                let what = format!("[[{k}]]: the values and tables the data rules read are a game's");
+                return Err(TableError { place: shown, site: None, what }.into());
             }
-            let shown = self.shown(&file);
-            let doc = parse_toml(&self.read(&file)?, &shown)?;
-            if owner != CORE {
-                if let Some(k) = ["value", "table"].into_iter().find(|k| doc.contains_key(*k)) {
-                    return Err(TableError {
-                        place: shown,
-                        site: None,
-                        what: format!("[[{k}]]: the values and tables the data rules read are the core's"),
-                    }
-                    .into());
-                }
-                continue;
-            }
-            out = values_of(&doc, &shown)?;
         }
         Ok(out)
     }
@@ -233,47 +256,48 @@ impl Tables {
     /// in [`Tables::owned_definitions`]' order).
     pub fn host_sites(&self) -> Result<Vec<HostSite>, ReadError> {
         let rows = self.owned_definitions()?;
-        host_sites(&rows).map_err(|what| TableError { place: self.shown(&self.definitions()), site: None, what }.into())
+        host_sites(&rows).map_err(|what| TableError { place: "the site tables".into(), site: None, what }.into())
     }
 
-    /// What the host gives the sites ([`HostList`]), read from every owner's rows and the core's values and tables;
-    /// `None` when there is no core's sites file.
+    /// What the host gives the sites ([`HostList`]), read from every owner's rows and the games' values and tables;
+    /// `None` when there is no sites file.
     pub fn host(&self) -> Result<Option<HostList>, ReadError> {
-        if !self.definitions().is_file() {
+        if self.folders().is_empty() {
             return Ok(None);
         }
         Ok(Some(HostList::new(&self.host_sites()?, self.values()?)))
     }
 }
 
-/// The build's sites ([`Loaded`]), or `None` when the tables do not support it: there are none (no core's sites file),
-/// or no site of the core's names the build and a required one has no signature to be found by (nothing is placed). The id may come padded to 64 digits (an
-/// NSO header's). `host`: the host's list, for the rule on who may change the outcome on a worker thread (`None`: no
-/// host list, the rule left out).
+/// The build's sites ([`Loaded`]), or `None` when the tables do not support it: no game's table names it. The id may
+/// come padded to 64 digits (an NSO header's). `host`: the host's list, for the rule on who may change the outcome on a
+/// worker thread (`None`: no host list, the rule left out).
 pub fn load(tables: &Tables, build_id: &str, host: Option<&HostList>) -> Result<Option<Loaded>, ReadError> {
     let id: String = build_id.to_ascii_lowercase().chars().take(40).collect();
-    if id.is_empty() || !tables.definitions().is_file() {
+    if id.is_empty() {
         return Ok(None);
     }
     let owned = tables.owned_definitions()?;
-    let named = owned.iter().any(|(o, d)| o == CORE && build_entry(d, &id).is_some());
+    let Some(base) = tables.game_of(&id)? else { return Ok(None) };
     let mut out = Loaded::default();
     let mut raws = Vec::new();
     for folder in tables.folders() {
+        // (another game's: its code may look the same where a signature is searched)
+        if folder.game.is_some() && folder.game != base.game {
+            continue;
+        }
         let rows: Vec<Table> = owned.iter().filter(|(o, _)| *o == folder.owner).map(|(_, d)| d.clone()).collect();
         let shown = tables.shown(&folder.file);
         let (mine, unlocated) = merge(&rows, &id, &shown)?;
         if unlocated.is_empty() {
             out.owners.extend(std::iter::repeat_n(folder.owner.clone(), mine.len()));
             raws.extend(mine);
-        } else if folder.is_core() && !named {
-            return Ok(None);
-        } else if folder.is_core() {
+        } else if folder.is_games() {
             return Err(TableError {
                 place: shown,
                 site: unlocated.first().cloned(),
                 what: format!(
-                    "no place in build {id}, which the core's other sites name: builds has no entry for it and it has no \
+                    "no place in build {id}, which the game's other sites name: builds has no entry for it and it has no \
                      signature (require = false lets a build leave it out)"
                 ),
             }
@@ -290,6 +314,6 @@ pub fn load(tables: &Tables, build_id: &str, host: Option<&HostList>) -> Result<
             });
         }
     }
-    out.sites = check_sites(&raws, &tables.shown(&tables.definitions()), host.map(|h| &h.engine))?;
+    out.sites = check_sites(&raws, &tables.shown(&base.file), host.map(|h| &h.engine))?;
     Ok(Some(out))
 }

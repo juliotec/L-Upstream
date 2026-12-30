@@ -664,3 +664,63 @@ fn a_low_permission_is_harmless_without_asking() {
     // no permission at all)
     assert_eq!(risk("content.patch"), schema::Risk::Low);
 }
+
+/// A game's own part of the schema: read after the shared one, its namespace known as the game's.
+#[test]
+fn a_games_own_part_is_read_after_the_shared_one() {
+    let own = |repo: &Repo, module: &str, default: bool| {
+        let dir = repo.root.join("games/racer/modapi/schema");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(repo.root.join("games/racer/game.toml"), format!("id = \"racer\"\ndefault = {default}\n"))
+            .unwrap();
+        std::fs::write(
+            dir.join("api.toml"),
+            format!("namespaces = [\"racer\"]\n\n[[module]]\nname = \"{module}\"\ndoc = \"The race.\"\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("types.toml"),
+            "[[record]]\nname = \"Lap\"\nsince = \"0.1\"\ndoc = \"A lap.\"\n\
+             fields = [{ name = \"at\", type = \"Vec3\", doc = \"Where.\" }]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("racer.toml"),
+            format!(
+                "[namespace]\nname = \"racer\"\nmodule = \"{module}\"\nsince = \"0.1\"\ndoc = \"The race.\"\n\n\
+                 [[function]]\nname = \"lap\"\nsince = \"0.1\"\npermission = \"none\"\ncontexts = [\"mod\"]\n\
+                 doc = \"The lap.\"\nreturns = {{ type = \"Lap?\", doc = \"It.\" }}\n"
+            ),
+        )
+        .unwrap();
+    };
+    let repo = Repo::new("game");
+    let shared = repo.load().unwrap();
+    own(&repo, "longshot/racer", false);
+    let s = repo.load().unwrap();
+    assert_ne!(s.hash, shared.hash, "in the hash");
+    let names: Vec<(&str, Option<&str>)> = s.namespaces.iter().map(|n| (n.name.as_str(), n.game.as_deref())).collect();
+    assert_eq!(names, [("longshot", None), ("game", None), ("racer", Some("racer"))]);
+    assert_eq!(s.records.last().map(|r| r.name.as_str()), Some("Lap"));
+    let rust = emit::rust(&s);
+    assert!(rust.contains("    pub racer: Option<std::rc::Rc<dyn RacerApi>>,"), "the running game's to fill");
+    assert!(rust.contains("rt::own(&svc.own().racer, \"racer.lap\")?.lap(svc.lent(), cx)?"));
+    assert!(!rust.contains("+ RacerApi"), "none of the shared services'");
+
+    // (a module by a plain name: the default game's alone)
+    own(&repo, "longshot/lap", false);
+    assert_eq!(
+        repo.refused(),
+        "games/racer/modapi/schema/api.toml: module 'longshot/lap': a game's own are 'longshot/racer' and below"
+    );
+    own(&repo, "longshot/lap", true);
+    repo.load().unwrap();
+
+    // (a namespace the shared schema has)
+    let dir = repo.root.join("games/racer/modapi/schema");
+    std::fs::write(dir.join("game.toml"), GAME).unwrap();
+    assert_eq!(
+        repo.refused(),
+        "games/racer/modapi/schema/game.toml: the shared schema, or another game's, has a namespace of that name"
+    );
+}

@@ -8,14 +8,14 @@ Progress window ([progress.md](../../modding/progress.md)) tells what is done an
 
 | Part | Where | What it does |
 |---|---|---|
-| The catalog | `game/crates/debug-progress` (pure Rust, tested without the game) | what the pages list, made from the player's RomFS: [`extract`](#the-catalog), the groups' table (`groups.rs`), a group's state and the changes that make it done or not done (`plan.rs`) |
-| The game side | `game/crates/api/src/services/progress_host.rs` | `longshot/progress-host`: the catalog made on a thread and kept in the cache, the values read, the changes made |
-| The pages | `game/mods/debug-progress` (TypeScript, `system/debug-progress`) | the two pages, drawn in the menu's slots `debug_progress` and `debug_collectibles` |
+| The catalog | `games/oot/crates/debug-progress` (pure Rust, tested without the game) | what the pages list, made from the player's RomFS: [`extract`](#the-catalog), the groups' table (`groups.rs`), a group's state and the changes that make it done or not done (`plan.rs`) |
+| The game side | `games/oot/src/progress_host.rs` | `longshot/progress-host`: the catalog made on a thread and kept in the cache, the values read, the changes made |
+| The pages | `games/oot/mods/debug-progress` (TypeScript, `system/debug-progress`) | the two pages, drawn in the menu's slots `debug_progress` and `debug_collectibles` |
 | The menu | `game/mods/menu/src/layout.ts` | the Cheats page's two links, and the two pages as slot pages (`slot`) |
 
 ## Two catalogues
 
-The Progress window's catalogue (`game/crates/progress`, `data/catalogue.tsv`) and this one are kept apart, as they
+The Progress window's catalogue (`games/oot/crates/progress`, `data/catalogue.tsv`) and this one are kept apart, as they
 answer different questions:
 
 - **The window's** is a checklist, written by hand: about 500 things a player can do, each with how the save tells it is
@@ -105,7 +105,7 @@ new game has it: a chapter that waits for no other at `Ready` (the game moves it
 the 33 switches that start on (GameDataList's `DefaultValue`: a fire that burns, a spike that stands) on or off. Anything
 between is part done.
 
-The pages never poll. The acquire phase's step (`progress_host_step`, after the Mods tab's) looks every 15 frames while
+The pages never poll. The acquire phase's step (`ProgressHost`'s `step`) looks every 15 frames while
 a page of a holder of `progress.host` watches (`watch(true)`, counted) and the Insert menu is open with the Debug tools
 on: its first look starts the catalog, and each fires `progressHost.changed` when the state (ready, reading, a save
 played, the Debug tools), an edit's outcome or a value moved since the holders were last told or read them; once more
@@ -217,7 +217,7 @@ change an item's count alone, as before.
   the parts' table against the Progress window's catalogue.
 - `cargo test -p game-core edits`: an edit made whole, or refused with nothing written, on a fake save; its gifts merged,
   stepped and missed, and what comes with an item taken with it.
-- `cargo test -p api progress_host`: the edits asked and their outcomes, the cache's key and file, the ordered reads.
-- `game/mods/debug-progress/test/`: the rows from a catalog of the tests' own, and the pages in the menu's slots
+- `cargo test -p game-code progress_host`: the edits asked and their outcomes, the cache's key and file, the ordered reads.
+- `games/oot/mods/debug-progress/test/`: the rows from a catalog of the tests' own, and the pages in the menu's slots
   (`cargo test -p modtool`).
 - `game/mods/menu/test/text-keys.test.ts`: the new links and pages translated.

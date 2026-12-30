@@ -181,6 +181,19 @@ pub fn source_dir(switch: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     switch(DIR_SWITCH).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
+/// The system mod `name`'s folder in the sources at `dir` ([`source_dir`]): there, or, when `dir` is a checkout's
+/// `game/mods`, in the game package that has it (`games/<id>/mods`).
+#[must_use]
+pub fn source_folder(disk: &dyn Disk, dir: &Path, name: &str) -> PathBuf {
+    let here = dir.join(name);
+    if disk.kind(&here) == Some(EntryKind::Dir) {
+        return here;
+    }
+    // (every package's, not the running game's alone: which mods load is `games`' to say, not the folder's)
+    let own = games::games().iter().map(|g| dir.join("../../games").join(&g.id).join("mods").join(name));
+    own.into_iter().find(|p| disk.kind(p) == Some(EntryKind::Dir)).unwrap_or(here)
+}
+
 /// The folder the embedded script system mods are read at ([`crate::system_disk`]), in no disk.
 #[must_use]
 pub fn embedded_dir(game_dir: &Path) -> PathBuf {
@@ -216,9 +229,12 @@ pub fn scan(
     }
     let dev = source_dir(switch);
     out.dev = dev.is_some();
-    let base = dev.unwrap_or_else(|| embedded_dir(game_dir));
+    let base = embedded_dir(game_dir);
     for e in table.mods.iter().filter(|&e| looked(e)) {
-        let folder = base.join(e.name.as_ref());
+        let folder = match &dev {
+            Some(dir) => source_folder(disk, dir, &e.name),
+            None => base.join(e.name.as_ref()),
+        };
         if disk.kind(&folder) != Some(EntryKind::Dir) {
             out.missing.push(e.name.to_string());
             continue;

@@ -85,8 +85,9 @@ Every hand-off is a job or a present, but for the recorder's packets:
    limit: a GPU without mirrors reads its imported pools itself).
 3. **Fence values are handed out at submit, and a value maps to its last part.** A submission split into parts signals
    its timeline value from its last part only; the parts' recording slots go free with it.
-4. **A readback waits for the part that writes its range back**, the camera block aside. The culling camera block
-   (0x3980 bytes) is read without its wait on every PC (`RX_VK_READBACK_LATE`, `gpu/vk/readback_late.h`): the game reads
+4. **A readback waits for the part that writes its range back**, but for the sizes the game's package names
+   (`RX_VK_READBACK_LATE` in its `[switches]`, `gpu/vk/readback_late.h`): Ocarina's culling camera block (0x3980 bytes) is
+   read without its wait on every PC, as the game reads
    it right after submitting the work that fills it, so on the console it cannot count on that work either, and the
    reads of it were 40 to 45% of the readback wait on a Steam Deck. On a discrete RADV card (RX 9070 XT) a rule naming two further sizes besides the camera block
    (`RX_VK_READBACK_LATE=3980,40,2000`) lowered the median frame time 3.6-10.7% on five of six legs of a heavy

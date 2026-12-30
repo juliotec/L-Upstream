@@ -1,6 +1,6 @@
 /* A stand-in for the In play controls' game side (game.h game_in_play_input) for a host fixture: Link never in play, so
    each input keeps its own control, unless a case sets in_play_takes. The rules themselves are the game's
-   (game/crates/game-core/src/in_play.rs, its Rust tests). Included once, after vk_api.h's keys. */
+   (games/oot/crates/game-core/src/in_play.rs, its Rust tests). Included once, after vk_api.h's keys. */
 #pragma once
 #include <stdint.h>
 #ifndef LONGSHOT_GAME_GAME_H   /* (game.h declares it where the fixture includes it) */
