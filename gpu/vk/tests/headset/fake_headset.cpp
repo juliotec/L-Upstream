@@ -126,8 +126,9 @@ TEST_CASE("every FAKE_XR_ switch is read as its docs say, and a wrong one fails 
     CHECK(c.hz == 90);
     CHECK(c.profile == Profile::kTouch);
     CHECK(c.fov[0] == -50);
+    CHECK_MESSAGE((eye_in_head(c, 0).position.x == -0.0315f && eye_in_head(c, 1).position.x == 0.0315f), "63 mm apart, the left eye to the left");
 
-    REQUIRE(config_of({{"FAKE_XR_HZ", "72"}, {"FAKE_XR_FOV", "-52,48,45,-55"}, {"FAKE_XR_CANT", "10"}, {"FAKE_XR_EYE", "1832x1920"},
+    REQUIRE(config_of({{"FAKE_XR_HZ", "72"}, {"FAKE_XR_FOV", "-52,48,45,-55"}, {"FAKE_XR_CANT", "10"}, {"FAKE_XR_EYE", "1832x1920"}, {"FAKE_XR_IPD", "0"},
                        {"FAKE_XR_STOP", "5-8,20-21.5"}, {"FAKE_XR_RECENTER", "3,4"}, {"FAKE_XR_FOV_FIXED", "warn"},
                        {"FAKE_XR_PROFILE", "simple"}, {"FAKE_XR_STAGE", "1"}, {"FAKE_XR_FAIL_ACQUIRE", "2000"}},
                       c, why) == XR_SUCCESS);
@@ -137,6 +138,7 @@ TEST_CASE("every FAKE_XR_ switch is read as its docs say, and a wrong one fails 
     CHECK(c.fov[2] == 45);
     CHECK(c.fov[3] == -55);
     CHECK_MESSAGE(c.cant[1] == 10, "one cant value: both eyes");
+    CHECK_MESSAGE((eye_in_head(c, 0).position.x == 0 && eye_in_head(c, 1).position.x == 0), "0 mm: both eyes in one place");
     CHECK(c.eye_w == 1832);
     CHECK(c.eye_h == 1920);
     CHECK(c.stops == std::vector<double>{5, 20});
@@ -155,6 +157,7 @@ TEST_CASE("every FAKE_XR_ switch is read as its docs say, and a wrong one fails 
         {"FAKE_XR_FAIL_WAIT", "2.5"},    {"FAKE_XR_PROFILE", "index"},  {"FAKE_XR_PRESS", "2:Z"},      {"FAKE_XR_PRESS", "RA"},
         {"FAKE_XR_FOV_FIXED", "maybe"},  {"FAKE_XR_STALL_MS", "0"},     {"FAKE_XR_DUMP_N", "0"},       {"FAKE_XR_TOUCH", "1"},
         {"FAKE_XR_EYE", "+640x640"},     {"FAKE_XR_EYE", " 640x640"},   {"FAKE_XR_EYE", "640x 640"},   {"FAKE_XR_EYE", "640X640"},
+        {"FAKE_XR_IPD", "-63"},          {"FAKE_XR_IPD", "63mm"},
     };
     for (const auto& [name, value] : bad) {
         CAPTURE(name);

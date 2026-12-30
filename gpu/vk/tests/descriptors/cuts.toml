@@ -30,7 +30,7 @@ block = "struct Pushed {"
 
 [sampler_bind]
 source = "gpu/vk/vk_draw.cpp"
-block = "bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program& p) {"
+parts = [{ between = ["namespace eyes {\n/// Whether a set may be written by its program's template", "bool bind_descriptors(VkCommandBuffer cmd"] }, { block = "bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program& p) {" }]
 
 [material_set]
 source = "gpu/vk/vk_draw.cpp"

@@ -1,5 +1,6 @@
 // (longshot) A picture for each eye of the headset (vk_stereo.h): the images with a layer for each eye, and a second view beside each
-// of their views. The cameras' copies: stereo_uniforms.h, in vk_draw.cpp.
+// of their views, and which submissions are drawn for both. The cameras' copies: stereo_uniforms.h; the right eye's passes:
+// stereo_echo.h; both in vk_draw.cpp.
 #include "vk_stereo.h"
 
 #include <chrono>
@@ -11,7 +12,12 @@
 #include "settings/options.h"
 #include "settings/output.h"
 #include "stereo_rules.h"
+#include "vk_draw.h"
+#include "vk_headset.h"
 #include "vk_internal.h"
+#include "vk_recorder.h"
+#include "vk_texture.h"
+#include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace lsvk::stereo {
 
@@ -20,6 +26,7 @@ rec::ViewTable* right_views = nullptr;
 Counts counts;
 
 namespace {
+Submissions submissions;
 std::atomic<Apart> places{};
 static_assert(std::atomic<Apart>::is_always_lock_free);
 
@@ -75,12 +82,55 @@ VKAPI_ATTR void VKAPI_CALL drop_views(VkDevice device, VkImageView v, const VkAl
 }  // namespace
 
 void start() {
-    if (on()) return;
+    if (on() || !env_on("RX_VK_STEREO")) return;
+    const char* const why = !headset::on()                  ? "no headset"
+                            : rec::mode() != rec::THREAD || !replay_render_thread_on() ? "Threaded rendering is off, and the recorder thread draws the right eye"
+                            : !rec::fast_active()           ? "RX_VK_RECORDER_FAST=0"
+                                                            : nullptr;
+    if (why) return logf_at(log_warn, "vk: stereo: one picture for both eyes: %s", why);
     right_views = new rec::ViewTable;
     make_one = ::vkx::vkCreateImageView, drop_one = ::vkx::vkDestroyImageView;
     ::vkx::vkCreateImageView = make_views, ::vkx::vkDestroyImageView = drop_views;
+    occ_per_draw = 2;
     started.store(true, std::memory_order_release);
     logf("vk: stereo: a picture for each eye");
+}
+
+bool one_history(bool wanted) { return wanted && !on(); }
+Eyes eyes_now() { return on() ? headset::eyes_drawn() : Eyes{}; }
+void submitted(uint64_t value, const Eyes& eyes) {
+    if (on()) submissions.note(value, eyes);
+}
+bool submission_begins(uint64_t value) {
+    if (!on()) return false;
+    const bool was = submissions.once();
+    const Submissions::Begun b = submissions.begins(value);
+    set_apart({{b.eyes.x[0], b.eyes.x[1]}});
+    if (was != submissions.once())
+        logf("vk: stereo: submission %llu: %s", (unsigned long long)value, was ? "drawn for each eye from here" : "no head: drawn once from here");
+    return b.refill;
+}
+uint32_t picture_layers(uint64_t value, const Texture* shown) {
+    return on() && (submissions.picture(value) & (shown && shown->eyes == 2)) ? 2 : 1;
+}
+bool drawn_once() { return submissions.once(); }
+void dispatch_right(VkCommandBuffer cmd, VkPipelineLayout layout, uint32_t n, const VkWriteDescriptorSet* w, uint32_t x, uint32_t y) {
+    if (!on() || drawn_once()) return;
+    VkWriteDescriptorSet right[4];
+    VkDescriptorImageInfo images[4];   // (one image each; a stand-in has two or three)
+    if (n > std::size(right)) return;
+    bool writes = false;
+    for (uint32_t i = 0; i < n; i++) {
+        if (!w[i].pImageInfo) return;
+        right[i] = w[i], images[i] = *w[i].pImageInfo, right[i].pImageInfo = &images[i];
+        images[i].imageView = right_view(images[i].imageView);
+        writes |= w[i].descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && images[i].imageView != w[i].pImageInfo->imageView;
+    }
+    if (!writes) return;
+    full_barrier(cmd);   // (an image of its own may be both's)
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, n, right);
+    vkCmdDispatch(cmd, x, y, 1);
+    counts.dispatches.fetch_add(1, std::memory_order_relaxed);
 }
 
 void set_apart(const Apart& now) { places.store(now, std::memory_order_relaxed); }
@@ -89,6 +139,11 @@ Apart apart() { return places.load(std::memory_order_relaxed); }
 bool eye_size(uint32_t w, uint32_t h) {
     const Sizes s = sizes();
     return stereo_rules::eye_image({w, h, 1, 1, 1, 1, true, true}, s.out_w, s.out_h, s.scene_w, s.scene_h);
+}
+
+VkImageView right_view(VkImageView left) {
+    uint64_t right = 0;
+    return on() && right_views->find((uint64_t)left, right) == rec::ViewTable::Found::twin ? (VkImageView)right : left;
 }
 
 uint32_t eyes_of(const VkImageCreateInfo& ci, bool as_target, bool sparse) {
@@ -121,6 +176,7 @@ void image_gone(VkImage image) {
     images.erase(image);
 }
 
+uint64_t picture() { return submissions.drawing(); }
 void tell() {
     if (!on()) return;
     using Clock = std::chrono::steady_clock;
@@ -131,6 +187,10 @@ void tell() {
     said = Clock::now();
     const double f = (double)std::exchange(pictures, 0);
     const auto take = [&](std::atomic<int64_t>& a) { return (double)a.exchange(0, std::memory_order_relaxed) / f; };
+    logf("vk: stereo: a frame's passes for both eyes %.1f, the left's alone %.1f, ended for the ring %.2f; dispatches %.1f, the left's alone "
+         "%.1f; buffers for each %.1f, not made %.1f; copies %.1f, a left depth attached before %.1f; descriptors built again %.1f",
+         take(counts.passes), take(counts.passes_left), take(counts.passes_long), take(counts.dispatches), take(counts.dispatches_left),
+         take(counts.buffers), take(counts.buffers_left), take(counts.copies), take(counts.depth_again), take(counts.built_again));
     size_t alive;
     {
         std::lock_guard lk(images_mu);

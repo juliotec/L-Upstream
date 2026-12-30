@@ -719,6 +719,26 @@ replace = [
   ["cur->extra.push_back(pool);\n            pools_extra.fetch_add(1, std::memory_order_relaxed);\n        } catch (const std::exception&) {\n            vkDestroyDescriptorPool(dev.device, pool, nullptr);", "cur->extra.push_back(pool);\n            pools_extra.fetch_add(1, std::memory_order_relaxed);\n        } catch (const std::exception&) {"],
 ]
 
+[[ra_descriptors.mutant]]
+name = "a pass that is run again has one set for both eyes"
+replace = [["const uint32_t each = 1 + rec::range_open(cmd);", "const uint32_t each = 1;"]]
+
+[[ra_descriptors.mutant]]
+name = "the pool's count without the right eye's sets"
+replace = [["cur->pool_sets += each;", "cur->pool_sets++;"]]
+
+[ra_eyes_set]
+source = "gpu/vk/vk_draw.cpp"
+between = ["namespace eyes {\n/// Whether a set may be written by its program's template", "bool bind_descriptors(VkCommandBuffer cmd"]
+
+[[ra_eyes_set.mutant]]
+name = "the right eye's set never written"
+replace = [["    if (sets[1]) {", "    if (false) {"]]
+
+[[ra_eyes_set.mutant]]
+name = "a template in a pass that is run again"
+replace = [["return wanted && !rec::range_open(cmd);", "return wanted;"]]
+
 [same_prog]
 source = "gpu/vk/vk_shader.cpp"
 block = "bool prog_same("

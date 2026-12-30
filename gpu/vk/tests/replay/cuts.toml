@@ -560,9 +560,29 @@ source = "gpu/vk/vk_replay.cpp"
 parts = [{between = ["constexpr uint64_t kOccPool", "bool occ_can_list() {"]},
          {between = ["void occ_reset(uint64_t first, uint64_t n) {", "/// The next recording slot, begun"]}]
 
+[[occ_ring.mutant]]
+name = "one query a draw, for both eyes"
+replace = [["s.occ_next += occ_per_draw;", "s.occ_next++;"]]
+
+[[occ_ring.mutant]]
+name = "half the draws a report counts, with two eyes"
+replace = [["kOccRun * occ_per_draw", "kOccRun"]]
+
 [occ_guard]
 source = "gpu/vk/vk_draw.cpp"
 parts = [{between = ["enum OccNotBegun", "void StatsQuery::copy_args(VkCommandBuffer cmd"]}, {block = "void occ_draw_counts(uint64_t out[3]) {"}]
+
+[[occ_guard.mutant]]
+name = "the right eye's query left out where no pass is run again"
+replace = [["    if (!stereo::on() || rec::range_open(cmd)) return;\n    vkCmdBeginQuery", "    return;\n    vkCmdBeginQuery"]]
+
+[[occ_guard.mutant]]
+name = "the right eye's query begun where the recorder runs it"
+replace = [["|| rec::range_open(cmd)) return;", ") return;"]]
+
+[[occ_guard.mutant]]
+name = "a second query with one eye"
+replace = [["    if (!stereo::on() || rec::range_open(cmd)) return;", "    if (rec::range_open(cmd)) return;"]]
 
 [occ_batch]
 source = "gpu/vk/vk_draw.cpp"

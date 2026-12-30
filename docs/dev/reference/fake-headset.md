@@ -70,7 +70,7 @@ ago runs `env` again.
   the head's place and heading then; STAGE (with `FAKE_XR_STAGE=1`) is the floor 1.6 m under the start; VIEW is the
   head.
 - **The head** turns `FAKE_XR_TURN` degrees each side of `FAKE_XR_YAW` over 8 s, tilted `FAKE_XR_PITCH`, and moves
-  `FAKE_XR_SWAY` m each way over 5 s. **The eyes** are 63 mm apart, each `FAKE_XR_EYE` pixels at its `FAKE_XR_FOV` (the right eye the left's
+  `FAKE_XR_SWAY` m each way over 5 s. **The eyes** are `FAKE_XR_IPD` mm apart, each `FAKE_XR_EYE` pixels at its `FAKE_XR_FOV` (the right eye the left's
   mirror image), turned out by `FAKE_XR_CANT`. One view configuration, PRIMARY_STEREO; blend mode OPAQUE (and
   ALPHA_BLEND with `FAKE_XR_ALPHA=1`); frames paced at `FAKE_XR_HZ`.
 - **The controllers:** two hands, held still in the room in front of where the head started (0.2 m out to each side,
@@ -168,6 +168,7 @@ session was made unless a line says otherwise.
 | `FAKE_XR_PITCH=<deg>` | 0 | The head tilted, negative down |
 | `FAKE_XR_SWAY=<m>` | 0 | The head also moves that far each way, over 5 s |
 | `FAKE_XR_FOV=<l>,<r>,<u>,<d>` | -50,50,50,-50 | The left eye's FOV in degrees (left and down negative); the right eye's its mirror image |
+| `FAKE_XR_IPD=<mm>` | 63 | The distance between the eyes (0 to 100): at 0 a picture for each eye is the same picture twice |
 | `FAKE_XR_CANT=<deg>[,<deg>]` | 0 | The eyes turned outward (canted displays); one value: both |
 | `FAKE_XR_EYE=<w>x<h>` | 2064x2208 | An eye's recommended and largest image |
 | `FAKE_XR_FOV_FIXED=1` | 0 | `fovMutable` false: a projection view at another FOV than the located one refuses the frame (`warn`: only counted) |

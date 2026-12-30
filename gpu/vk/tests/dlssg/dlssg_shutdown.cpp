@@ -161,6 +161,7 @@ bool sgsr2_supported() { return true; }
 namespace fsr3 {
 bool supported() { return true; }
 }  // namespace fsr3
+namespace stereo { bool one_history(bool wanted = true) { return wanted; } }   // (one picture for both eyes)
 int env_switch(const char* name) {
     const char* e = getenv(name);
     return e && *e ? atoi(e) : -1;

@@ -660,6 +660,12 @@ struct DevicePolicy {
     // the title-to-tree scene running in local tests with the draw retained. The Xid 31 root cause is unconfirmed;
     // keep this workaround scoped to the tested device, driver and Linux.
     bool maxwell_bc4_pass_split = false;
+    // NVIDIA's own driver (seen on 595.112.07, an RTX 4070): a depth image with a layer for each eye, whose left layer is cleared in a
+    // pass and then its right one, and which a copy, a blit or an upload then fills with no other pass on its depth between, has its
+    // left layer still tested against that clear. Plain Vulkan without the game does the same; a barrier does not help, the right layer
+    // cleared first or the left one attached again before the copy does. Mesa's llvmpipe tests both rightly; no other driver was
+    // tried. Read (vk_texture.cpp texture_depth_fill_begins)
+    bool depth_left_attached = false;
     // Off by default: large GPU ASTC uploads split across bounded submissions (RX_VK_ASTC_CHUNK_MPX), avoiding the one
     // long upload submission that had Windows reset integrated AMD GPUs on Kokiri Forest's terrain arrays.
     // RX_VK_ASTC_CPU forces CPU decoding to RGBA8 and raises the iGPU texture cap above 16 GB RAM. Read
@@ -994,6 +1000,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.compute_builds_serial = f.driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS;
     p.pcache_fetch_lock = f.windows && f.intel();
     p.split_before_draw = f.intel();
+    p.depth_left_attached = f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
     p.maxwell_bc4_pass_split = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY && f.device_id == 0x13b0;
     p.astc_on_cpu = false;
     p.inline_vertex_loads = f.nvidia();
@@ -1299,6 +1306,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("compute_builds_serial", p.compute_builds_serial, p.set(Sw::compute_builds_serial));
         l.flag("pcache_fetch_lock", p.pcache_fetch_lock, p.set(Sw::pcache_fetch_lock), "101.9175");
         l.flag("split_before_draw", p.split_before_draw, p.set(Sw::split_before_draw), "101.9154");
+        l.flag("depth_left_attached", p.depth_left_attached, false, "NVIDIA's own driver");
         l.flag("maxwell_bc4_pass_split", p.maxwell_bc4_pass_split, false, "Quadro M2000M 0x13b0 Linux");
         l.flag("astc_on_cpu", p.astc_on_cpu, p.set(Sw::astc_on_cpu));
         l.flag("inline_vertex_loads", p.inline_vertex_loads);

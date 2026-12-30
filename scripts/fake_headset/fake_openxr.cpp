@@ -229,6 +229,7 @@ enum class Profile { kTouch, kSimple };
 struct Config {
     double hz = 90, turn = 25, yaw = 0, pitch = 0, sway = 0;
     double fov[4] = {-50, 50, 50, -50};   // (the left eye's, degrees: left, right, up, down; the right eye's its mirror image)
+    double ipd = 63;
     double cant[2] = {0, 0};
     uint32_t eye_w = 2064, eye_h = 2208;
     bool stage = false, alpha = false, layers = false, no_hmd = false;
@@ -275,6 +276,7 @@ const Switch kSwitches[] = {
          std::copy(n.begin(), n.end(), c.fov);
          return true;
      }},
+    {"FAKE_XR_IPD", NUM(ipd, 0, 100, "millimetres, 0 to 100")},
     {"FAKE_XR_CANT", [](const char* v, Config& c, std::string& why) {
          std::vector<double> n;
          if (!read_numbers(v, -45, 45, n) || n.size() > 2) return why = "<degrees>[,<degrees>], -45 to 45", false;
@@ -1232,10 +1234,11 @@ void eye_fovs(const Config& c, XrFovf out[2]) {
     out[0] = {l, r, u, d};
     out[1] = {-r, -l, u, d};
 }
-/// Each eye in the view space: 63 mm apart, turned out by FAKE_XR_CANT
+/// Each eye in the view space: FAKE_XR_IPD apart, turned out by FAKE_XR_CANT
 XrPosef eye_in_head(const Config& c, int e) {
     const double cant = c.cant[e] * kDeg / 2;
-    return {{0, (float)(e ? -std::sin(cant) : std::sin(cant)), 0, (float)std::cos(cant)}, {e ? 0.0315f : -0.0315f, 0, 0}};
+    const float x = (float)(c.ipd / 2000);
+    return {{0, (float)(e ? -std::sin(cant) : std::sin(cant)), 0, (float)std::cos(cant)}, {e ? x : -x, 0, 0}};
 }
 
 /// A frame's period: FAKE_XR_HZ's

@@ -207,6 +207,11 @@ static void texture_transition_layout(VkCommandBuffer, Texture* tex, VkImageLayo
 static void gprof_begin(VkCommandBuffer) {}
 static uint64_t w8_serial = 0;
 static void widen8_before_pass(VkCommandBuffer, uint64_t) {}
+namespace eyes {   // (a picture for each eye, off here: headset/eye_passes.cpp)
+static void pass_began(VkCommandBuffer, const Targets&, const VkRenderingInfo&) {}
+[[maybe_unused]] static void pass_ends() {}
+[[maybe_unused]] static void pass_ended(VkCommandBuffer) {}
+}
 // (vk_draw.cpp begin_pass: Widen8 and MeshBatch are MoltenVK's, the perf timeline off)
 struct MeshBatchSt { bool open = false; void draw(int, uint16_t, bool) {} void split() {} };
 struct MeshBp { std::vector<VkCommandBuffer> segs; MeshBatchSt st; };

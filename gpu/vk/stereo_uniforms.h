@@ -11,8 +11,9 @@ struct Pair {
     uint8_t* left = nullptr;
     uint8_t* right = nullptr;
 };
-/// Whether the draw being made is into the eyes' images, and the places it is made for: draw() says them, for its own thread
-static thread_local bool drawing = false;
+/// Whether the draw being made is into the eyes' images, or the dispatch, and the places it is made for: draw() and dispatch() say them,
+/// for their own thread
+static thread_local bool drawing = false, computing = false;
 static thread_local stereo::Apart apart;
 /// What a draw's copies were made by: with another of these, the descriptors that name them are made again
 struct Stand {
@@ -142,7 +143,7 @@ static bool copies_of(uint64_t addr, uint64_t whole, int ns, uint32_t slot, uint
 /// bytes, with the mods' constant hooks run on both eyes'. No buffer: the game's own is read
 static VkDescriptorBufferInfo uniform(uint64_t addr, uint64_t whole, int ns, uint32_t slot, uint64_t n, uint64_t prog) {
     Pair p;
-    if (!drawing || !copies_of(addr, whole, ns, slot, prog, p)) return {VK_NULL_HANDLE, 0, 0};
+    if (!(drawing | computing) || !copies_of(addr, whole, ns, slot, prog, p)) return {VK_NULL_HANDLE, 0, 0};
     n = std::min(n, p.n);
     if (const program_hooks::Table* hooks = prog ? program_hooks_now() : nullptr; hooks && hooks->has_constants(prog, slot, n)) [[unlikely]] {
         Pair own;
@@ -156,7 +157,8 @@ static VkDescriptorBufferInfo uniform(uint64_t addr, uint64_t whole, int ns, uin
 
 /// uniform_range's answer for a buffer of the game's, made the left eye's copy where there is one
 [[gnu::noinline]] static void of_draw(const NvnState& s, const Stage& st, uint32_t index, VkDescriptorBufferInfo& game) {
-    if (!stereo::on() || index < 3 || index >= 3 + 16 || st.nvn_stage == 5) return;   // (5: a dispatch's, made after an eyes' draw)
+    // (5: a dispatch's, which may come right after an eyes' draw)
+    if (!stereo::on() || index < 3 || index >= 3 + 16 || !(st.nvn_stage == 5 ? computing : drawing)) return;
     const int ns = std::clamp(st.nvn_stage, 0, kNvnStages - 1);
     const nvn_p_bind_buf& u = s.ubo[ns][index - 3];
     if (const VkDescriptorBufferInfo eye = uniform(u.addr, u.size, ns, index, game.range, ub_prog_key); eye.buffer) game = eye;

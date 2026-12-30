@@ -36,6 +36,12 @@ inline void slot_done() {}
 inline uint64_t produced() { return 0; }
 struct OwnSlot { OwnSlot() {} };
 inline bool on() { return false; }
+bool eyes_range = false;   // (a pass that is run again for the right eye)
+inline bool range_open(VkCommandBuffer) { return eyes_range; }
+inline int pairs = 0;
+inline void bind_set_pair(VkDevice, VkDescriptorSet left, VkDescriptorSet right, VkCommandBuffer, VkPipelineBindPoint, VkPipelineLayout, uint32_t, const VkWriteDescriptorSet*) {
+    require(sets.count(left) && sets.count(right) && left != right, "each eye's set is a live one of its own"), ++pairs;
+}
 template <class Pack> void update_and_bind_descriptor_set(VkDevice, VkDescriptorSet, VkDescriptorUpdateTemplate, VkCommandBuffer,
                                                           VkPipelineBindPoint, VkPipelineLayout, size_t, const Pack&) {}
 }
@@ -81,7 +87,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateDescriptorSets(VkDevice, const VkDescri
     FakeLock lock(fake_mutex);
     if (!pools.count(info->descriptorPool)) return ++invalid_pool_calls, VK_ERROR_UNKNOWN;
     if (fail_sets > 0) return --fail_sets, VK_ERROR_OUT_OF_POOL_MEMORY;
-    *set = handle<VkDescriptorSet>(), sets[*set] = info->descriptorPool;
+    for (uint32_t i = 0; i < info->descriptorSetCount; i++) set[i] = handle<VkDescriptorSet>(), sets[set[i]] = info->descriptorPool;
     return VK_SUCCESS;
 }
 VKAPI_ATTR void VKAPI_CALL vkUpdateDescriptorSets(VkDevice, uint32_t n, const VkWriteDescriptorSet* w, uint32_t, const VkCopyDescriptorSet*) {
@@ -127,7 +133,7 @@ struct CmdBound { void reset() {} };
 CmdBound& bound() { static CmdBound b; return b; }
 void descriptors_disturbed() {}
 std::unordered_map<int, int>& handle_hits() { static thread_local std::unordered_map<int, int> h; return h; }
-struct Program {};
+struct Program { VkDescriptorSetLayout set_layout{}; VkPipelineLayout layout{}; };
 constexpr int kNvnStages = 8;
 int desc_reuse_level() { return 2; }
 #include "cut/ra_bank_cache.inc"
@@ -150,10 +156,12 @@ void mesh_conv_begin_recording() {}
 void tex_desc_memo_begin_recording() {}
 bool cmd_fast_on() { return false; }
 struct DescTemplate { VkDescriptorUpdateTemplate set_tpl{}; size_t data_bytes = 0; };
-template <class P> const DescTemplate* desc_template_for(const P&) { return nullptr; }
+bool templates = false;
+const DescTemplate* desc_template_for(const Program&) { static const DescTemplate one; return templates ? &one : nullptr; }
 template <class W> void pack_template_data(const W&, uint8_t*) {}
 enum { CK_BindDescriptorSets };
 inline void call_count(int) {}
+#include "cut/ra_eyes_set.inc"
 #include "cut/dsv_begin.inc"
 #define FINE_SCOPE(...) ((void)0)
 #define FINE_N(...) ((void)0)
@@ -176,7 +184,7 @@ struct Writes { std::vector<VkWriteDescriptorSet> writes{VkWriteDescriptorSet{}}
 bool bind_tail() {   // (bind_descriptors from its set's allocation on)
     VkCommandBuffer cmd{};
     VkPipelineBindPoint bp = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    struct { VkDescriptorSetLayout set_layout{}; VkPipelineLayout layout{}; } p;
+    Program p;
     Writes& wr = writes;
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
 #include "cut/ra_descriptors.inc"
@@ -312,6 +320,17 @@ static int run_case(const char* m) {
             require(cur->extra.empty() && pools.size() == before, "failed descriptor pool ownership retained/leaked");
             fail_pool = fail_pool_commit = false, fail_sets = 1;
             require(bind_tail() && cur->extra.size() == 1 && updates == 1 && binds == 1, "descriptor retry did not recover");
+        } else if (mode == "eyes") {   // (a pass that is run again for the right eye: a set for each, in one step)
+            rec::eyes_range = true;
+            require(bind_tail() && rec::pairs == 1 && !binds && !updates, "both eyes' sets written and bound by the recorder");
+            require(cur->pool_sets == 2, "two sets of the pool's room");
+            fail_sets = 1;
+            require(bind_tail() && rec::pairs == 2 && cur->extra.size() == 1, "both sets of the second pool when the first is full");
+            templates = true;
+            require(!eyes::by_template(VkCommandBuffer{}, true), "no template: the right eye's views are put into plain writes");
+            rec::eyes_range = false;
+            require(eyes::by_template(VkCommandBuffer{}, true) && !eyes::by_template(VkCommandBuffer{}, false), "a template everywhere else, where one is wanted");
+            require(bind_tail() && rec::pairs == 2 && binds == 1 && cur->pool_sets == 5, "one set for one picture");
         } else if (mode == "healthy") {
             require(bind_tail() && cur->extra.empty() && updates == 1 && binds == 1, "healthy primary descriptor binding");
             copied(17, 51);
@@ -330,7 +349,7 @@ TEST_CASE("a recording's streams and descriptor pools under failed allocations")
     for (const char* c : {"healthy", "no-recording", "initial-buffer", "initial-map", "initial-commit", "pool-retry", "parallel",
                           "growth-buffer", "growth-map", "growth-commit", "overflow", "rounding", "alignment-zero", "alignment-three",
                           "reuse", "retention", "descriptor-pool", "descriptor-set", "descriptor-commit", "descriptor-retained",
-                          "bank-retry", "bank-same"}) {
+                          "bank-retry", "bank-same", "eyes"}) {
         CAPTURE(c);
         const SelfRun r = run_self(c);
         CHECK_MESSAGE(r.status == 0, r.out);

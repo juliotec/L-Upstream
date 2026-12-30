@@ -3070,20 +3070,56 @@ bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved);
 // (longshot, smoothness: textures prepared ahead, further down) a first upload a draw asked for is remembered
 thread_local bool ahead_running = false;
 void ahead_learn(const Texture& tex);
-/// (a picture for each eye, vk_stereo.h) What the game's memory gave the left eye's layer goes into the right's too. After an upload of
-/// a part also all of it: a picture that the CPU writes into is the same for both eyes until it is drawn again
-[[gnu::noinline]] void upload_both_eyes(Texture& tex, bool uploaded) {
-    if (!uploaded || tex.eyes != 2) return;
-    const VkCommandBuffer cmd = upload_cmd();
-    const UploadLayoutGuard guard(cmd, &tex, VK_IMAGE_LAYOUT_GENERAL, false);   // (a depth picture's; the others are always in it)
+/// (a picture for each eye, vk_stereo.h) The left eye's layer copied into the right's, the picture in GENERAL, its barriers the caller's
+void right_from_left(VkCommandBuffer cmd, const Texture& tex) {
     std::vector<VkImageCopy> levels(tex.levels);
     for (uint32_t l = 0; l < tex.levels; l++) {
         VkImageCopy& c = levels[l];
         c.srcSubresource = {tex.aspect, l, 0, 1}, c.dstSubresource = {tex.aspect, l, 1, 1};
         c.extent = {std::max(1u, tex.width >> l), std::max(1u, tex.height >> l), 1};
     }
-    full_barrier(cmd);
     vkCmdCopyImage(cmd, tex.image, VK_IMAGE_LAYOUT_GENERAL, tex.image, VK_IMAGE_LAYOUT_GENERAL, tex.levels, levels.data());
+}
+/// Whether the driver has to see the left layer attached before a copy fills it (texture_depth_fill_begins)
+bool left_depth_due(const Texture& tex) { return tex.eyes == 2 && is_depth_texture(&tex) && dev.policy.depth_left_attached; }
+/// Its left layer attached in a pass that draws nothing, the picture in the attachment's layout
+void attach_left_depth(VkCommandBuffer cmd, Texture& tex, uint32_t level) {
+    const VkImageView left = cached_image_view(&tex, mix(0xe1ef7, level), [&](VkResult* result) {
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = tex.image, vi.viewType = VK_IMAGE_VIEW_TYPE_2D, vi.format = tex.format;
+        vi.subresourceRange = {tex.aspect, level, 1, 0, 1};
+        VkImageView v = VK_NULL_HANDLE;
+        *result = vkCreateImageView(dev.device, &vi, nullptr, &v);
+        return *result == VK_SUCCESS ? v : VK_NULL_HANDLE;
+    });
+    if (!left) return;
+    VkRenderingAttachmentInfo a{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    a.imageView = left, a.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    a.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea = {{0, 0}, {std::max(1u, tex.width >> level), std::max(1u, tex.height >> level)}};
+    ri.layerCount = 1, ri.pDepthAttachment = &a;
+    if (tex.aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ri.pStencilAttachment = &a;
+    vkCmdBeginRendering(cmd, &ri);
+    vkCmdEndRendering(cmd);
+    stereo::counts.depth_again.fetch_add(1, std::memory_order_relaxed);
+}
+/// Before an upload into a depth picture that the GPU drew: the same
+[[gnu::noinline]] void upload_begins(Texture& tex) {
+    if (!left_depth_due(tex) || !tex.gpu_written || !tex.image) return;
+    const VkCommandBuffer cmd = upload_cmd();
+    const UploadLayoutGuard guard(cmd, &tex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, false);
+    full_barrier(cmd);
+    for (uint32_t l = 0; l < tex.levels; l++) attach_left_depth(cmd, tex, l);
+}
+/// (a picture for each eye, vk_stereo.h) What the game's memory gave the left eye's layer goes into the right's too. After an upload of
+/// a part also all of it: a picture that the CPU writes into is the same for both eyes until it is drawn again
+[[gnu::noinline]] void upload_both_eyes(Texture& tex, bool uploaded) {
+    if (!uploaded || tex.eyes != 2) return;
+    const VkCommandBuffer cmd = upload_cmd();
+    const UploadLayoutGuard guard(cmd, &tex, VK_IMAGE_LAYOUT_GENERAL, false);   // (a depth picture's; the others are always in it)
+    full_barrier(cmd);
+    right_from_left(cmd, tex);
     full_barrier(cmd);
     stereo::counts.uploads.fetch_add(1, std::memory_order_relaxed);
 }
@@ -3094,6 +3130,7 @@ bool upload(Texture& tex, const Ranges* dirty, uint64_t* moved = nullptr) {
     if (!tex.uploaded && !ahead_running) ahead_learn(tex);
     const auto t0 = std::chrono::steady_clock::now();
     up_route = UP_CPU;
+    upload_begins(tex);
     const bool ok = upload_inner(tex, dirty, moved);
     if (ok) tex.image_empty = false;
     upload_both_eyes(tex, ok);
@@ -5557,6 +5594,24 @@ void texture_transition_layout(VkCommandBuffer cmd, Texture* tex, VkImageLayout 
     if (tex->layout == target && !discard) return;
     emit_layout_barrier(cmd, tex, tex->layout, target, discard);
     tex->layout = target;
+}
+
+[[gnu::noinline]] void texture_depth_fill_begins(VkCommandBuffer cmd, Texture* tex, uint32_t level) {
+    if (!left_depth_due(*tex)) return;
+    texture_transition_layout(cmd, tex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    attach_left_depth(cmd, *tex, level);
+}
+void textures_right_from_left(VkCommandBuffer cmd) {
+    int n = 0;
+    full_barrier(cmd);
+    for (const auto& [key, tex] : textures) {
+        if (tex->eyes != 2 || !tex->image) continue;
+        texture_transition_layout(cmd, tex.get(), VK_IMAGE_LAYOUT_GENERAL);
+        right_from_left(cmd, *tex);
+        n++;
+    }
+    full_barrier(cmd);
+    logf("vk: stereo: %d of the eyes' pictures: the right's made the left's", n);
 }
 
 int view_nvn_format(const nvn_tex* t, const nvn_view* v) {

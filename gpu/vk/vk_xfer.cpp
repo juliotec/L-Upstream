@@ -9,6 +9,7 @@
 
 #include "vk_xfer.h"
 #include "vk_draw.h"   // (end_pass: a pass cannot stay open across a transfer)
+#include "vk_stereo.h"
 #include "vk_texture.h"
 #include "span_xfer.h"   // (SegXfer: a buffer side across a segment's cut, gathered into the arena)
 #include "vk_gprof.h"
@@ -225,6 +226,35 @@ int format_class(VkFormat f) {
     }
 }
 
+/// (a picture for each eye, vk_stereo.h) A copy's regions: into a picture of the eyes' the right eye's too, from the right's of another
+/// such, or the same. Out of line: the copies' code stands as it was
+template <class Region> struct EyeRegions {
+    Region r[2];
+    uint32_t n = 1;
+    [[gnu::noinline]] EyeRegions(const Region& one, const Texture* to, const Texture* from = nullptr) : r{one, one} {
+        if (to->eyes != 2) return;
+        stereo::counts.copies.fetch_add(1, std::memory_order_relaxed);
+        if constexpr (requires { r[0].dstSubresource; }) {
+            if (from && from->eyes == 2) r[0].srcSubresource.layerCount = r[0].dstSubresource.layerCount = 2;
+            else n = 2, r[1].dstSubresource.baseArrayLayer = 1;
+        } else {
+            n = 2, r[1].imageSubresource.baseArrayLayer = 1;
+        }
+    }
+};
+/// A region's clear, made for the left eye's layer in a pass of its own: for the right's too
+[[gnu::noinline]] void clear_right(VkCommandBuffer cmd, const Texture* tex, VkRenderingInfo ri, VkRenderingAttachmentInfo a, const VkClearAttachment& ca,
+                                   const VkClearRect& rect) {
+    if (tex->eyes != 2) return;
+    a.imageView = stereo::right_view(a.imageView);
+    if (ri.pColorAttachments) ri.pColorAttachments = &a;
+    if (ri.pDepthAttachment) ri.pDepthAttachment = &a;
+    if (ri.pStencilAttachment) ri.pStencilAttachment = &a;
+    vkCmdBeginRendering(cmd, &ri);
+    vkCmdClearAttachments(cmd, 1, &ca, 1, &rect);
+    vkCmdEndRendering(cmd);
+}
+
 // (longshot, SegXfer) a copy across a cut that cannot be recorded: seg_xfer_refused, vk_internal.h
 } // namespace
 
@@ -320,8 +350,10 @@ void copy_b2t(VkCommandBuffer cmd, NvnState& st, const nvn_p_copy_bt& p, bool to
     if (to_image) {
         const VkImageLayout layout =
             is_depth_texture(s.tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+        texture_depth_fill_begins(cmd, s.tex, s.level);
         texture_transition_layout(cmd, s.tex, layout);
-        vkCmdCopyBufferToImage(cmd, buffer, s.tex->image, layout, 1, &c);
+        const EyeRegions both(c, s.tex);
+        vkCmdCopyBufferToImage(cmd, buffer, s.tex->image, layout, both.n, both.r);
         texture_written(s.tex, "a buffer-to-texture copy");
     } else {
         const VkImageLayout layout =
@@ -415,14 +447,17 @@ void copy_t2t(VkCommandBuffer cmd, NvnState& st, const nvn_p_copy_tt& p) {
     const VkImageLayout dst_layout = same_depth ? VK_IMAGE_LAYOUT_GENERAL
                                    : is_depth_texture(d.tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
                                                              : VK_IMAGE_LAYOUT_GENERAL;
+    texture_depth_fill_begins(cmd, d.tex, d.level);
     texture_transition_layout(cmd, s.tex, src_layout);
     texture_transition_layout(cmd, d.tex, dst_layout);
     if (s.tex->samples != VK_SAMPLE_COUNT_1_BIT && d.tex->samples == VK_SAMPLE_COUNT_1_BIT && same_size) {
         VkImageResolve rs{layers(s), offset(s), layers(d), offset(d), extent(s)};
-        vkCmdResolveImage(cmd, s.tex->image, src_layout, d.tex->image, dst_layout, 1, &rs);
+        const EyeRegions both(rs, d.tex, s.tex);
+        vkCmdResolveImage(cmd, s.tex->image, src_layout, d.tex->image, dst_layout, both.n, both.r);
     } else if (same_size && size_compatible(s, d) && s.tex->samples == d.tex->samples) {
         VkImageCopy cp{layers(s), offset(s), layers(d), offset(d), extent(s)};
-        vkCmdCopyImage(cmd, s.tex->image, src_layout, d.tex->image, dst_layout, 1, &cp);
+        const EyeRegions both(cp, d.tex, s.tex);
+        vkCmdCopyImage(cmd, s.tex->image, src_layout, d.tex->image, dst_layout, both.n, both.r);
     } else {   // scaled or converting: nearest, or linear when the game asked for it (colour only)
         // (what Vulkan allows a blit: BLIT_SRC/BLIT_DST, one format class on both sides, the same format for depth or
         // stencil, single-sampled images, and linear filtering only where the source format supports it; outside that
@@ -446,7 +481,8 @@ void copy_t2t(VkCommandBuffer cmd, NvnState& st, const nvn_p_copy_tt& p) {
         const bool linear = ((p.flags & NVN_COPY_FLAGS_LINEAR_FILTER_BIT) || d.down > s.down) && color &&
                             (tiling_features(s.tex->format) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) &&
                             format_class(s.tex->format) == 0;
-        vkCmdBlitImage(cmd, s.tex->image, src_layout, d.tex->image, dst_layout, 1, &bl,
+        const EyeRegions both(bl, d.tex, s.tex);
+        vkCmdBlitImage(cmd, s.tex->image, src_layout, d.tex->image, dst_layout, both.n, both.r,
                        linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
     }
     full_barrier(cmd);
@@ -471,7 +507,7 @@ void clear_tex(VkCommandBuffer cmd, NvnState& st, const nvn_p_clear_tex& p) {
     const bool volume = s.tex->type == VK_IMAGE_TYPE_3D;
     const bool raw = s.tex->format >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && s.tex->format <= VK_FORMAT_BC7_SRGB_BLOCK;
     if (whole && !volume && !raw) {
-        VkImageSubresourceRange rng{s.tex->aspect, s.level, 1, s.layer, s.layers};
+        VkImageSubresourceRange rng{s.tex->aspect, s.level, 1, s.layer, s.layers * s.tex->eyes};   // (an eyes' picture has one layer to the game)
         if (s.tex->aspect & VK_IMAGE_ASPECT_COLOR_BIT) {
             VkClearColorValue cv{};
             std::memcpy(&cv, &p.c, sizeof cv);
@@ -530,6 +566,7 @@ void clear_tex(VkCommandBuffer cmd, NvnState& st, const nvn_p_clear_tex& p) {
             const VkClearRect rect{{{rx, ry}, {rw, rh}}, 0, 1};
             vkCmdClearAttachments(cmd, 1, &ca, 1, &rect);
             vkCmdEndRendering(cmd);
+            clear_right(cmd, s.tex, ri, a, ca, rect);
             if (attachment.blocks) {
                 full_barrier(cmd);
                 copy_block_attachment(cmd, *s.tex, attachment.blocks, s.level, slice, false);

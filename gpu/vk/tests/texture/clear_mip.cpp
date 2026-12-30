@@ -12,7 +12,7 @@ struct Texture {
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL;
     uint64_t gpu = 0x1000;
-    uint32_t width = 64, height = 32, depth = 1, layers = 4, levels = 4, skip = 0;
+    uint32_t width = 64, height = 32, depth = 1, layers = 4, eyes = 1, levels = 4, skip = 0;
     int nvn_format = 1;
     bool bc = false, astc = false, sparse = false, gpu_written = false, released = false, only_cleared = false;
 } tex;
@@ -29,7 +29,7 @@ struct NvnState { int64_t copy_stride = 0; };
 union Color { float f[4]; uint32_t u[4]; };
 struct nvn_p_clear_tex { const nvn_tex* tex; nvn_view view{}; bool has_view = true; NVNcopyRegion r{}; uint32_t mask = 15; Color c{}; };
 struct TextureAttachment { VkImageView view; VkFormat format; VkImage blocks; };
-unsigned selected_mip, expected_mip, first_layer, clear_count, whole_count, touched[4][4], block_copies;
+unsigned selected_mip, expected_mip, first_layer, clear_count, whole_count, whole_layers, right_clears, touched[4][4], block_copies;
 void warn(int, const char*) {}
 template <typename... T> void logf(const char*, T...) {}
 Texture* texture_get(const nvn_tex*, bool) { return &tex; }
@@ -79,17 +79,20 @@ void vkCmdClearAttachments(VkCommandBuffer, uint32_t, const VkClearAttachment*, 
 void vkCmdEndRendering(VkCommandBuffer) {}
 void vkCmdClearColorImage(VkCommandBuffer, VkImage, VkImageLayout, const VkClearColorValue*, uint32_t, const VkImageSubresourceRange* r) {
     CHECK(r->baseMipLevel == expected_mip);
-    ++whole_count;
+    ++whole_count, whole_layers = r->layerCount;
 }
 void vkCmdClearDepthStencilImage(VkCommandBuffer, VkImage, VkImageLayout, const VkClearDepthStencilValue*, uint32_t,
                                  const VkImageSubresourceRange*) { CHECK(false); }
 #include "cut/tex_copy_block_attachment.inc"
+void clear_right(VkCommandBuffer, const Texture* t, const VkRenderingInfo&, const VkRenderingAttachmentInfo&, const VkClearAttachment&, const VkClearRect&) {
+    right_clears += t->eyes == 2;   // (headset/eye_copies.cpp)
+}
 #include "cut/xfer_sub.inc"
 ;
 #include "cut/xfer_clear.inc"
 
 static void reset(Texture t, unsigned mip) {
-    tex = t, expected_mip = mip, clear_count = whole_count = block_copies = 0;
+    tex = t, expected_mip = mip, clear_count = whole_count = whole_layers = right_clears = block_copies = 0;
     std::memset(touched, 0, sizeof touched);
 }
 
@@ -120,6 +123,21 @@ TEST_CASE("a clear of a view's level and two layers") {
         if (!whole)
             for (unsigned mip = 0; mip < 4; ++mip)
                 for (unsigned l = 0; l < 4; ++l) CHECK(touched[mip][l] == unsigned(mip == expected_mip && l >= layer && l < layer + 2));
+    }
+}
+
+TEST_CASE("a clear of a picture with a layer for each eye, which the game sees one layer of") {
+    for (const bool whole : {true, false}) {
+        Texture t;
+        t.layers = 1, t.eyes = 2, t.levels = 1;
+        reset(t, 0);
+        nvn_tex in;
+        nvn_p_clear_tex p{&in};
+        p.r.width = whole ? 64 : 2, p.r.height = whole ? 32 : 2;
+        NvnState s;
+        clear_tex(VK_NULL_HANDLE, s, p);
+        CHECK_MESSAGE(whole_layers == (whole ? 2u : 0u), "the whole picture: both layers at once");
+        CHECK_MESSAGE(right_clears == (whole ? 0u : 1u), "a part: the right eye's after the left's");
     }
 }
 

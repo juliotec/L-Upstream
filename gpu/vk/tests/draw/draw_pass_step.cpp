@@ -31,6 +31,9 @@ struct Targets {
 };
 struct Program { bool fallback = false, writes = false; };
 struct DrawArgs { bool mesh = false; };
+struct NvnState {};
+int eyes_asked = 0;   // (stereo_echo.h: once a draw, after its pass is there)
+namespace eyes { bool draw_keeps(const NvnState&, const Program&, const Targets&, bool, bool, bool) { return ++eyes_asked; } }
 #define FINE_SCOPE(x) ((void)0)
 #include "cut/draw_pass_keeps.inc"
 Pass ps;
@@ -53,7 +56,9 @@ void begin_pass(VkCommandBuffer, const Targets& at) {
 [[maybe_unused]] bool mesh_batch_on() { return true; }
 [[maybe_unused]] bool writes_memory(const Program& p) { return p.writes; }
 void Step(VkCommandBuffer cmd, const Program& p, const DrawArgs& d, const Targets& at, int lean_mode) {
-    const bool joined = false, batched = false;
+    const bool joined = false, batched = false, depth_fb = false, ahd = false;
+    bool same_desc = true, ubo_delta = false;
+    const NvnState s;
     (void)lean_mode;   // (main's block, before the lean comparison came back, read none)
     {
 #include "cut/draw_pass_step.inc"

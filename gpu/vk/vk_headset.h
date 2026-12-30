@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "stereo_submissions.h"
 #include "vk_loader.h"
 
 namespace lsvk::headset {
@@ -39,6 +40,9 @@ Stamp stamp_now();
 /// What a submission of the newest fill's frame leaves out at the picture's top (unseen_rows.h: a share of its height); 0 when
 /// stamp_now has none
 float left_out_drawn();
+/// (a picture for each eye, vk_stereo.h) The eyes to draw a submission of that frame with: its pose's, as the headset will pose the
+/// picture (HeadPose::eye_x); none when stamp_now has none
+stereo::Eyes eyes_drawn();
 
 /// The picture the game presents (in GENERAL); layers: 1, or 2: the left eye's and the right's, each drawn from its eye's place
 /// sideways of the head's pose (vk_headset.cpp HeadPose::eye_x); head: its stamp (stamp_now at its present)

@@ -128,6 +128,12 @@ void gpu_copies() {
         }
     copies_recorded.clear();
 }
+uint32_t occ_per_draw = 1;   // (vk_draw.h: 2 with a picture for each eye)
+namespace stereo { bool on() { return occ_per_draw == 2; } }
+namespace rec {
+bool range = false;   // (the draw's pass is run again for the right eye: its query is the recorder's)
+bool range_open(VkCommandBuffer) { return range; }
+}
 #include "cut/occ_ring.inc"
 #include "cut/occ_guard.inc"
 struct Program { bool fallback_task = false; } prog;
@@ -580,6 +586,47 @@ TEST_CASE("occlusion counts: summed once done, visible when not known for sure, 
     }
 }
 
+TEST_CASE("a picture for each eye: a counted draw has a query for each, and its report is of what either sees") {
+    occ_pending.clear(), occ_freeing.clear();
+    for (auto& q : gpu) q = {};
+    begun_q.clear(), open_q.clear(), drawn.clear(), begun_twice = false;
+    occ_per_draw = 2, occ_next_all = 0, S = NvnState{}, S.occ_on = false;
+    NvnState none;
+    none.occ_on = false;
+    begin(S, none);
+    path = kDraws, prog.fallback_task = false;
+    const auto one = [&](uint64_t addr, bool in_range, uint64_t left, uint64_t right) {
+        reset();
+        DrawArgs da;
+        occ_take(S, da);
+        REQUIRE(da.occ_pool);
+        CHECK_MESSAGE(da.occ_query % 2 == 0, "the left eye's is the even one");
+        samples_each = left, rec::range = in_range;
+        draw(cmd, S, da);
+        CHECK_MESSAGE(begun_q.count(da.occ_query + 1) == !in_range, "one the recorder runs is not begun here as well");
+        if (in_range) begun_q.insert(da.occ_query + 1), drawn[da.occ_query + 1] = right;   // (the recorder's, beside it: rec::Swaps::query_add)
+        CHECK_MESSAGE((begun_q.count(da.occ_query + 1) && open_q.empty()), "the right eye's is begun and ended too");
+        report(addr, 80);
+        gpu_runs();
+    };
+    value = 70;
+    one(0x5000, true, 0, 6);
+    one(0x5010, true, 0, 0);
+    one(0x5020, false, 4, 0);   // (a pass that is not run again: an empty one for the right eye)
+    done_value = 70;
+    occ_collect();
+    CHECK_MESSAGE(occ_pending.empty(), "no report waits for a query that never ends");
+    CHECK_MESSAGE(guest[0x5000] == 6, "seen by the right eye alone: seen");
+    CHECK_MESSAGE(guest[0x5010] == 0, "by neither: hidden");
+    CHECK_MESSAGE(guest[0x5020] == 4, "by the left, drawn for it alone");
+    CHECK(!begun_twice);
+    value = 71;
+    reset();
+    CHECK_MESSAGE((draws(kOccRun).size() == kOccRun && !S.occ_overflow), "a report counts as many draws as with one eye");
+    CHECK_MESSAGE((draws(1).empty() && S.occ_overflow), "and no more");
+    occ_end_buffer(S);
+    occ_per_draw = 1, rec::range = false;
+}
 TEST_CASE("the wiring: every draw takes its query before it is recorded; each draw command right after its query's issue") {
     const std::string replay = read_repo_file("gpu/vk/vk_replay.cpp"), draw = read_repo_file("gpu/vk/vk_draw.cpp");
     CHECK(src_has(src_block(replay, "bool occ_copy_wanted()"), "return dev.policy.occ_copy;"));

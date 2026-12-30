@@ -96,6 +96,7 @@
 #include "vk_rt_hit.h"
 #include "vk_rt_omm.h"
 #include "vk_shader.h"
+#include "vk_stereo.h"
 #include "vk_temporal.h"   // (longshot, #1449: temporal_capture_program, the motion capture's programs kept at their translation)
 #include "vk_texture.h"
 
@@ -152,9 +153,9 @@ std::atomic<bool> ever_on{false};   // (a frame had a row on since the start or 
 std::atomic<uint64_t> sent_at_present[64];   // (the timeline value sent when each present came, by frame number: retired_done)
 /// RX_VK_RT over the Graphics tab's Ray tracing rows (the game's settings rt_*, as the game holds them now: the rows change while
 /// the game runs). Before the game's first snapshot: 0. And 0, whatever either says, on a device without ray tracing
-/// (scene_supported): no part of it does anything there
+/// (scene_supported): no part of it does anything there. Nor with a picture for each eye (vk_stereo.h): each part traces for one
 int live_mode() {
-    if (!scene_supported()) return 0;
+    if (!scene_supported() || stereo::on()) return 0;
     static const int env = getenv("RX_VK_RT") ? atoi(getenv("RX_VK_RT")) : -1;
     int m = env;
     if (env < 0) {

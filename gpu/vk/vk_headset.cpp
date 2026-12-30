@@ -1027,6 +1027,15 @@ float left_out_drawn() {
     return rules::stamp_fresh(now_ns(), t.drawn_at) ? t.left_out : 0;
 }
 
+stereo::Eyes eyes_drawn() {
+    if (!on()) return {};
+    Third& t = third();
+    std::lock_guard lk(t.mu);
+    const HeadPose& p = t.poses[t.drawn.pose % kPoses];
+    if (!t.drawn.pose || p.n != t.drawn.pose || !rules::stamp_fresh(now_ns(), t.drawn_at)) return {};
+    return {p.n, {p.eye_x[0], p.eye_x[1]}};
+}
+
 /// RX_VK_UNSEEN_ROWS=0: every row drawn (HOS_AB may flip it)
 bool unseen_rows_on() {
     static const int env = env_on_or("RX_VK_UNSEEN_ROWS", true) ? 1 : 0;

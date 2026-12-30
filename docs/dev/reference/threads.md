@@ -177,9 +177,9 @@ The barrier bookkeeping is the recording thread's own (`vk_work.h`: `work_epoch`
 
 ### A pass run again
 
-Groundwork for drawing a picture for each eye; nothing calls it yet. The recorder can run a stretch of its packets a second
-time with other image views, buffer places and query numbers, so the render thread writes a pass once and both eyes get
-it (`vk_recorder.h` "The echo", `echo_tables.h`).
+For [a picture for each eye](headset.md#a-picture-for-each-eye) (`stereo_echo.h`). The recorder can run a stretch of its packets a
+second time with other image views, buffer places and query numbers, so the render thread writes a pass once and both eyes
+get it (`vk_recorder.h` "The echo", `echo_tables.h`).
 
 - **The render thread** opens a range right after the pass's `vkCmdBeginRendering` (`range_begin`), ends it with the last
   packet (`range_end`), begins the second pass and posts the echo (`range_echo`). Dispatches outside a pass have a kind

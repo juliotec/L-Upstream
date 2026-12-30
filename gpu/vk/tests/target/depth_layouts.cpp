@@ -284,6 +284,11 @@ void vkCmdBeginRendering(VkCommandBuffer, const VkRenderingInfo* ri) {
   begins.push_back(r);
 }
 void vkCmdClearAttachments(VkCommandBuffer, uint32_t n, const VkClearAttachment*, uint32_t, const VkClearRect*) { clear_atts += n; }
+namespace eyes {   // (a picture for each eye, off here: headset/eye_passes.cpp)
+void pass_began(VkCommandBuffer, const Targets&, const VkRenderingInfo&) {}
+[[maybe_unused]] void pass_ends() {}
+[[maybe_unused]] void pass_ended(VkCommandBuffer) {}
+}
 #include "cut/depth_pass.inc"
 void reset() { transitions.clear(), begins.clear(), clear_atts = ends = 0; }
 }  // namespace pass
@@ -382,13 +387,20 @@ struct Texture {
   VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
   VkImageLayout layout = GEN;
   VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
-  uint32_t width = 64, height = 64, depth = 1, levels = 2, layers = 2, skip = 0;
+  uint32_t width = 64, height = 64, depth = 1, levels = 2, layers = 2, eyes = 1, skip = 0;
   uint64_t gpu = 0;
   int nvn_format = 0;
   uint32_t id = 1;
   bool astc = false, bc = false, bc_resized = false, gpu_written = false, uploaded = false, released = false, only_cleared = false,
        image_empty = false;
 };
+void texture_depth_fill_begins(VkCommandBuffer, Texture*, uint32_t) {}   // (a picture for each eye, off here: headset/eye_copies.cpp)
+template <class Region> struct EyeRegions {
+  Region r[1];
+  uint32_t n = 1;
+  EyeRegions(const Region& one, const Texture*, const Texture* = nullptr) : r{one} {}
+};
+void clear_right(VkCommandBuffer, const Texture*, const VkRenderingInfo&, const VkRenderingAttachmentInfo&, const VkClearAttachment&, const VkClearRect&) {}
 struct TextureAttachment { VkImageView view = VK_NULL_HANDLE; VkFormat format = VK_FORMAT_UNDEFINED; VkImage blocks = VK_NULL_HANDLE; };
 struct Sub {
   Texture* tex = nullptr;

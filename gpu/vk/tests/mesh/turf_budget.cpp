@@ -29,6 +29,12 @@ struct Stamp { uint64_t pose = 0; float p00 = 0, p11 = 0; };
 float newest = 0;   // (the newest fill's share left out)
 float left_out_drawn() { return newest; }
 }
+namespace stereo {   // (a picture for each eye: the eyes each submission is drawn with, vk_stereo.h)
+struct Eyes { uint64_t pose = 0; };
+Eyes newest, last;
+Eyes eyes_now() { return newest; }
+void submitted(uint64_t, const Eyes& e) { last = e; }
+}
 namespace snapshot_test {
 #include "cut/turf_actor_struct.inc"
 ;
@@ -99,9 +105,10 @@ void check() {
     const uint64_t commands = 123;
     live_x = 10;
     live_valid = true;
-    headset::newest = 0.1f;
+    headset::newest = 0.1f, stereo::newest = {4};
     submit_q(&commands, 1, 7);
     CHECK(unseen_shares.last == 0.1f);
+    CHECK_MESSAGE(stereo::last.pose == 4, "the submission is drawn with its own frame's eyes");
     CHECK((synchronous_snapshot.valid && synchronous_snapshot.position[0] == 10 &&
            synchronous_snapshot.position[1] == 11 && synchronous_snapshot.position[2] == 12));
     ordered = false;

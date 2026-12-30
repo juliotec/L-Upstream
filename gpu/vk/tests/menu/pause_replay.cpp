@@ -150,7 +150,8 @@ struct Source { int image; uint32_t w, h, layers; const int* crop; Stamp head; }
 bool enabled;
 bool on() { return enabled; }
 void present(VkCommandBuffer c, const Source& src, uint64_t read) {
-    CHECK((c == cmd && src.image == 1 && src.w == sw && src.h == sh && src.layers == 1 && src.crop && read == value));
+    CHECK((c == cmd && src.image == 1 && src.w == sw && src.h == sh && src.crop && read == value));
+    CHECK_MESSAGE(src.layers == (pause_scene_display() ? 1 : 2), "a picture for each eye, but for one with the menu drawn into the left's");
     commands += "headset ";
 }
 }
@@ -182,6 +183,7 @@ void present(bool interpolated = false, const int* crop = nullptr) {
     const int headless_fx = 0, src = 1, full[4] = {};
     const headset::Stamp head{};   // (the picture's pose: do_present takes it with the present)
     if (!crop) crop = full;
+    const uint32_t eyes = 2;         // (a picture for each eye: stereo::picture_layers)
     const int* const whole = crop;   // (the headset's crop: do_present's before the rows left out)
     constexpr uint32_t kShotW = 1280, kShotH = 720;
     bool shot_ui_lock = false;

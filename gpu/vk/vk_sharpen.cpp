@@ -16,6 +16,7 @@
 #include "vk_gprof.h"
 #include "settings/options.h"       // (settings_now)
 #include "vk_temporal.h"   // (the scene's camera and depth)
+#include "vk_stereo.h"
 #include "vk_texture.h"
 #include "world_depth.h"
 
@@ -270,27 +271,31 @@ bool sharpen_run(VkCommandBuffer cmd, Texture* picture, const Texture* in) {
     pc.size[0] = (int32_t)w, pc.size[1] = (int32_t)h;
     pc.amount = (float)row / 100.0f;
     full_barrier(cmd, "sharpness: the picture as the upscaler wrote it");
-    const VkImageCopy copy{{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {w, h, 1}};
-    vkCmdCopyImage(cmd, picture->image, VK_IMAGE_LAYOUT_GENERAL, s.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
     VkImageLayout depth_layout = VK_IMAGE_LAYOUT_GENERAL;
     const VkImageView depth = scene_depth(cmd, in, pc, depth_layout);
-    full_barrier(cmd, "sharpness: its copy");
-    // (with no depth its binding is given the copy, which the shader does not read there)
-    const VkDescriptorImageInfo info[3] = {
-        {s.point, s.view, VK_IMAGE_LAYOUT_GENERAL},
-        {VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL},
-        {s.point, depth ? depth : s.view, depth ? depth_layout : VK_IMAGE_LAYOUT_GENERAL}};
-    VkWriteDescriptorSet wr[3]{};
-    for (uint32_t i = 0; i < 3; i++) {
-        wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        wr[i].dstBinding = i, wr[i].descriptorCount = 1, wr[i].pImageInfo = &info[i];
-        wr[i].descriptorType = i == 1 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    const uint32_t eyes = stereo::drawn_once() ? 1 : picture->eyes;
+    for (uint32_t eye = 0; eye < eyes; eye++) {   // (a picture for each eye, vk_stereo.h: one after the other)
+        const VkImageCopy copy{{VK_IMAGE_ASPECT_COLOR_BIT, 0, eye, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {w, h, 1}};
+        vkCmdCopyImage(cmd, picture->image, VK_IMAGE_LAYOUT_GENERAL, s.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+        full_barrier(cmd, "sharpness: its copy");
+        // (with no depth its binding is given the copy, which the shader does not read there)
+        const VkImageView of = !depth ? s.view : eye ? stereo::right_view(depth) : depth;
+        const VkDescriptorImageInfo info[3] = {
+            {s.point, s.view, VK_IMAGE_LAYOUT_GENERAL},
+            {VK_NULL_HANDLE, eye ? stereo::right_view(view) : view, VK_IMAGE_LAYOUT_GENERAL},
+            {s.point, of, depth ? depth_layout : VK_IMAGE_LAYOUT_GENERAL}};
+        VkWriteDescriptorSet wr[3]{};
+        for (uint32_t i = 0; i < 3; i++) {
+            wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            wr[i].dstBinding = i, wr[i].descriptorCount = 1, wr[i].pImageInfo = &info[i];
+            wr[i].descriptorType = i == 1 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        }
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.pipe[rgba]);
+        vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.layout, 0, 3, wr);
+        vkCmdPushConstants(cmd, s.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+        vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
+        full_barrier(cmd, "sharpness: the picture sharpened");
     }
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.pipe[rgba]);
-    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.layout, 0, 3, wr);
-    vkCmdPushConstants(cmd, s.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
-    vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
-    full_barrier(cmd, "sharpness: the picture sharpened");
     texture_written(picture);
     s.ran = texture_frame_no();
     const int how = row * 4 + (depth ? 2 : 0) + (rgba ? 1 : 0);

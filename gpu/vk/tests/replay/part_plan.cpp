@@ -66,6 +66,7 @@ static std::deque<OccReport> occ_pending;
 #include "cut/part_payload.inc"
 #include "cut/part_occ_struct.inc"
 ;
+static uint32_t occ_per_draw = 1;   // (vk_draw.h: one picture for both eyes)
 #include "cut/part_walk.inc"
 
 struct Stream {

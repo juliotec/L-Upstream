@@ -22,7 +22,7 @@ struct NvnState {};
 struct ImageDescriptor { int format = 0; };
 struct Stage { struct { std::vector<ImageDescriptor> image_descriptors{ImageDescriptor{}}; } info; };
 struct Program { uint64_t key = 0; std::vector<Stage> stages{Stage{}}; };
-struct Texture { VkImage image = 7; int aspect = 1, format = VK_FORMAT_R8G8B8A8_UNORM; } weights;
+struct Texture { VkImage image = 7; int aspect = 1, format = VK_FORMAT_R8G8B8A8_UNORM; uint32_t eyes = 2; } weights;
 enum class ViewUse { Sample, Storage };
 bool drawing = true, have_texture = true;
 std::vector<std::string> events;
@@ -39,7 +39,7 @@ void end_pass(VkCommandBuffer) { events.push_back("end"); }
 void full_barrier(VkCommandBuffer) { events.push_back("barrier"); }
 void vkCmdClearColorImage(VkCommandBuffer, VkImage i, int layout, const VkClearColorValue* c, uint32_t n,
                           const VkImageSubresourceRange* r) {
-    assert(i == 7 && layout == VK_IMAGE_LAYOUT_GENERAL && n == 1 && r->baseMipLevel == 0 && r->levelCount == 1);
+    assert(i == 7 && layout == VK_IMAGE_LAYOUT_GENERAL && n == 1 && r->baseMipLevel == 0 && r->levelCount == 1 && r->layerCount == 2);   // (both eyes', where it has two)
     for (float v : c->float32) assert(v == 0.0f);
     events.push_back("clear");
 }

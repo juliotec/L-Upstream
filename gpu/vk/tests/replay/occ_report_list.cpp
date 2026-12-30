@@ -411,6 +411,11 @@ namespace headset {   // (Third person's stamp, as vk_headset.h has it: the cut'
 struct Stamp { uint64_t pose = 0; float p00 = 0, p11 = 0; };
 float left_out_drawn() { return 0; }
 }
+namespace stereo {   // (a picture for each eye: mesh/turf_budget.cpp)
+struct Eyes {};
+Eyes eyes_now() { return {}; }
+void submitted(uint64_t, const Eyes&) {}
+}
 #include "cut/occ_queues.inc"
 
 std::mutex replay_mu, ev_cpu_mu, submit_order_mu;

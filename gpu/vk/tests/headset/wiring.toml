@@ -100,7 +100,7 @@ why = "the renderer exports them under the names the host looks up, and a pictur
 [[rule]]
 file = "gpu/vk/vk_replay.cpp"
 has = ["j.head = headset::stamp_now();", "present_head = headset::stamp_now();", "present_head = held_present.head;",
-       "present_head = j.head;", "headset::present(r.cmd, {src, sw, sh, 1, head.pose ? whole : crop, head}, value);"]
+       "present_head = j.head;", "headset::present(r.cmd, {src, sw, sh, present_pause_display ? 1 : eyes, head.pose ? whole : crop, head}, value);"]
 why = "every present, sync, async or held, carries the pose its picture was drawn with to the headset's copy, which takes the picture whole, and with no pose what the window shows"
 [[rule]]
 file = "gpu/vk/vk_replay.cpp"
@@ -131,7 +131,51 @@ has = ["stereo::image_gone(image);"]
 why = "a destroyed image's handle may be the next image's, which has one layer"
 [[rule]]
 file = "gpu/vk/vk_draw.cpp"
-has = ["cb.desc.valid = cb.desc.valid & !eyes::draw_begins(at);", "eyes::recording_begins(r);",
+has = ["cb.desc.valid = cb.desc.valid & !eyes::draw_begins(cmd, at);", "eyes::recording_begins(r);",
        "VkDescriptorBufferInfo bi = uniform_range(s, st, d.index + k);\n                eyes::of_draw(s, st, d.index + k, bi);",
        "eyes::of_draw(s, p.stages[e.st_index], e.slot, bi);", "eyes::of_draw(s, st, bank.index, u);"]
 why = "every draw says whose it is before its descriptors are looked at, each of the three places that ask uniform_range takes the eye's copy, and a recording's copies end with it"
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["    if (rec == cmd) vkCmdBeginRendering(cmd, &ri);\n    eyes::pass_began(cmd, at, ri);\n",
+       "    eyes::pass_ends();\n    vkCmdEndRendering(cmd);\n    eyes::pass_ended(cmd);\n",
+       "    const bool desc_kept = eyes::draw_keeps(s, p, at, depth_fb, ahd, same_desc | ubo_delta);\n    same_desc &= desc_kept, ubo_delta &= desc_kept;\n",
+       "    build_descriptors(s, p);\n    eyes::dispatch_chosen(s, p);\n    ub_prog_key = 0;\n",
+       "    eyes::dispatch_begins(cmd, s, p, indirect);\n    vkCmdBindPipeline(", "            eyes::dispatch_indirect(cmd, args, indirect);\n",
+       "    eyes::dispatch_ends();\n"]
+why = "the right eye's pass is the left's packets from right after its begin to right before its end, and a dispatch's from before its pipeline to after its last command"
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+has = ["if (stereo::submission_begins(value)) end_pass(rec_cur->cmd), textures_right_from_left(rec_cur->cmd);", "stereo::submitted(j.value, j.eyes);",
+       "stereo::submitted(value, stereo::eyes_now());", "j.eyes = stereo::eyes_now();", "const uint32_t eyes = stereo::picture_layers(value, tex);",
+       "void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation = 0) {\n    stereo::tell();\n"]
+why = "each submission is drawn with the eyes of its own frame's head, a stopped one's when it goes on too, and the headset is given a picture for each eye only where there is one"
+[[rule]]
+file = "gpu/vk/vk_xfer.cpp"
+has = ["        texture_depth_fill_begins(cmd, s.tex, s.level);\n        texture_transition_layout(cmd, s.tex, layout);\n",
+       "    texture_depth_fill_begins(cmd, d.tex, d.level);\n    texture_transition_layout(cmd, s.tex, src_layout);\n",
+       "const EyeRegions both(c, s.tex);", "const EyeRegions both(rs, d.tex, s.tex);", "const EyeRegions both(cp, d.tex, s.tex);", "const EyeRegions both(bl, d.tex, s.tex);",
+       "clear_right(cmd, s.tex, ri, a, ca, rect);"]
+why = "every copy, resolve, blit and clear into an eyes' image is made for both, and a depth one's left layer is attached before a copy fills it"
+[[rule]]
+file = "gpu/vk/vk_texture.cpp"
+has = ["    upload_begins(tex);\n    const bool ok = upload_inner(tex, dirty, moved);\n"]
+why = "an upload fills a depth picture too"
+[[rule]]
+file = "gpu/vk/vk_main.cpp"
+has = ["    headset::start();   // (longshot: before the window's swapchain, which follows it: V-Sync Auto, Frame generation)\n    stereo::start();"]
+why = "the eyes are drawn only with the headset's session made, and are decided on before the game's first image"
+[[rule]]
+file = "gpu/vk/vk_rt_scene.cpp"
+has = ["    if (!scene_supported() || stereo::on()) return 0;\n"]
+why = "the ray tracing's parts trace for one picture: with one for each eye the right's shadows would be black"
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["    g_draw_boxes = (host && host->ab_value ? host->ab_value(\"RX_VK_DRAW_BOXES\", env) : env) != 0 && !stereo::on();\n"]
+why = "the boxes that let draws share a pass are of the game's one camera: two apart there may meet in an eye, and read a depth not settled"
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["        vkCmdDispatch(cmd, (ow + 7) / 8, (oh + 7) / 8, 1);\n        stereo::dispatch_right(cmd, layout, 2, w, (ow + 7) / 8, (oh + 7) / 8);\n",
+       "    vkCmdDispatch(cmd, (size[0] + 7) / 8, (size[1] + 7) / 8, 1);\n    stereo::dispatch_right(cmd, layout, 2, w, (size[0] + 7) / 8, (size[1] + 7) / 8);\n",
+       "    vkCmdDispatch(cmd, (size[0] + 7) / 8, (size[1] + 7) / 8, 1);\n    stereo::dispatch_right(cmd, layout, 3, w, (size[0] + 7) / 8, (size[1] + 7) / 8);\n"]
+why = "each stand-in for the game's upscale is made for the right eye too"

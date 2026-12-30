@@ -66,6 +66,7 @@ struct Texture {
     VkImage image = (VkImage)11;
     VkFormat format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
     unsigned width = 64, height = 32, depth = 1, layers = 1, levels = 1, skip = 0;
+    uint8_t eyes = 1;
     VkImageType type = VK_IMAGE_TYPE_2D;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     bool bc = false;
@@ -269,6 +270,11 @@ void vkCmdBlitImage(VkCommandBuffer, VkImage a, VkImageLayout al, VkImage b, VkI
            r->dstSubresource.mipLevel == 0 && r->dstSubresource.baseArrayLayer == 0);
     assert(r->srcOffsets[1].x == (int32_t)src.width && r->srcOffsets[1].y == (int32_t)src.height &&
            r->dstOffsets[1].x == (int32_t)dst.width && r->dstOffsets[1].y == (int32_t)dst.height);
+    if (r->srcSubresource.layerCount != src.eyes || r->dstSubresource.layerCount != src.eyes) {
+        printf("RED: the blit takes %u layers into %u, of a picture for %u eyes\n", r->srcSubresource.layerCount, r->dstSubresource.layerCount, src.eyes);
+        fflush(stdout);
+        _Exit(16);
+    }
     blits++;
 }
 namespace upscale_route { enum class Route { Network, StandIn, Blit, Engine, Stretch }; }
@@ -297,8 +303,10 @@ static int run_case(const std::string &mode) {
     dst.width = 128;
     dst.height = 64;
     dst.image = (VkImage)22;
-    if (mode == "r11" || mode == "fd-r11")
+    if (mode == "r11" || mode == "fd-r11" || mode == "r11-eyes")
         source.d.format = 63;
+    if (mode == "r11-eyes")   // (a picture for each eye: each eye's from its own)
+        src.eyes = dst.eyes = 2;
     if (mode == "movie") {
         dst.format = VK_FORMAT_R8G8B8A8_UNORM;
         movie = true;
@@ -582,7 +590,7 @@ static int run_case(const std::string &mode) {
 }
 
 TEST_CASE("each upscale case") {
-    for (const char *c : {"captured", "sheet-before", "sheet-after", "sheet-buffer", "sheet-small", "world-depth", "k67", "k58", "k50", "k42", "near50", "near42", "aa-failure", "other", "r11", "movie", "view",
+    for (const char *c : {"captured", "sheet-before", "sheet-after", "sheet-buffer", "sheet-small", "world-depth", "k67", "k58", "k50", "k42", "near50", "near42", "aa-failure", "other", "r11", "r11-eyes", "movie", "view",
                           "skip", "mip", "swizzle", "fd", "fd-r11", "fd-view", "fd-pipeline-failure", "fd-no-storage",
                           "fd-no-e5-sample", "fd-no-e5-linear", "fd-null-input-view", "fd-null-output-view", "9dc", "9dc-same",
                           "9dc-same-world-depth",

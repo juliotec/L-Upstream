@@ -86,6 +86,12 @@ void end_pass(VkCommandBuffer cmd);
 /// (RX_VK_CLEAR_LOAD_OP) Clears waiting for a pass go out now, in one of their own; an open pass stays open
 void flush_pending_clears(VkCommandBuffer cmd);
 void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d);
+/// (vk_replay.cpp) The occlusion queries a counted draw takes: 1, or with a picture for each eye 2 (the left eye's, an even number, then
+/// the right's), and a report's count is of both. Set before the first replay
+extern uint32_t occ_per_draw;
+/// (vk_replay.cpp) The queries' ring, which their numbers go round in
+struct OccPool { VkQueryPool pool; uint32_t count; };
+OccPool occ_pool_now();
 /// (longshot) the occlusion queries draw() left unbegun since the last call, by why: the draw returned before drawing, its
 /// vertex input was not all bound, a mesh fallback's task batches (vk_replay.cpp's RX_VK_OCC_LOG line)
 void occ_draw_counts(uint64_t out[3]);

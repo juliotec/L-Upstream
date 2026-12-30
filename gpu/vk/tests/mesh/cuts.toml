@@ -298,6 +298,10 @@ parts = [{block = "TurfActorSnapshot capture_turf_actor("}, {block = "void submi
 name = "a queued submission reads the actor when it is replayed, not when it was submitted"
 replace = [["j.turf_actor = capture_turf_actor()", "j.turf_actor = TurfActorSnapshot{}"]]
 
+[[turf_submit.mutant]]
+name = "a submission's eyes not told to the replay"
+replace = [["stereo::submitted(value, stereo::eyes_now());", "(void)0;"]]
+
 [turf_writer]
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "bool turf_select_blade_writer("}, {block = "TurfActorSnapshot turf_blade_writer("}, {block = "bool turf_mesh_uses_actor("},

@@ -407,6 +407,12 @@ inline bool is_depth_texture(const Texture* t) {
 /// textures or when already in `target`). When `discard` is true, `oldLayout` is UNDEFINED (caller guarantees the whole
 /// image is overwritten next).
 void texture_transition_layout(VkCommandBuffer cmd, Texture* tex, VkImageLayout target, bool discard = false);
+/// (a picture for each eye, vk_stereo.h; outside a pass) Before a copy or a blit into level of an eyes' depth picture, on a driver that
+/// would test its left layer against an old clear (device_policy.h depth_left_attached): that layer attached in a pass of nothing.
+/// Nothing for any other picture. Leaves the picture in the attachment's layout
+void texture_depth_fill_begins(VkCommandBuffer cmd, Texture* tex, uint32_t level);
+/// (the same; the replay's thread) Every picture of the eyes': the right's made the left's
+void textures_right_from_left(VkCommandBuffer cmd);
 /// Full barriers recorded and left out (RX_VK_BARRIER_DEDUPE_OFF=1: none), since the start
 void barrier_stats(int64_t* made, int64_t* left_out);
 /// (longshot) Set around a draw's sampled-texture lookups (vk_draw.cpp): a new ASTC texture there may wait for a later frame

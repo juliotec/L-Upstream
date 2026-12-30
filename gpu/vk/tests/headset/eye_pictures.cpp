@@ -13,6 +13,39 @@ void logf(const char*, ...) {}
 void logf_at(int, const char*, ...) {}
 void game_size(float, uint32_t& w, uint32_t& h) { w = 2064, h = 2208; }
 void upscale_input_largest(uint32_t, uint32_t, bool, uint32_t& w, uint32_t& h) { w = 1552, h = 1656; }
+struct Texture { uint32_t eyes = 1; };
+uint32_t occ_per_draw = 1;
+bool switched = true;   // (RX_VK_STEREO=1)
+bool env_on(const char* name) {
+    CHECK(std::string(name) == "RX_VK_STEREO");
+    return switched;
+}
+namespace headset {
+bool there = true;
+bool on() { return there; }
+stereo::Eyes newest{};
+stereo::Eyes eyes_drawn() { return newest; }
+}
+namespace rec {
+enum { OFF, THREAD };
+int recorder = THREAD;
+bool fast = true;
+int mode() { return recorder; }
+bool fast_active() { return fast; }
+}
+bool render_thread = true;
+bool replay_render_thread_on() { return render_thread; }
+int barriers = 0, dispatched = 0;
+std::vector<VkImageView> pushed;   // (the views of the last dispatch's descriptors)
+void full_barrier(VkCommandBuffer) { barriers++; }
+void vkCmdPushDescriptorSetKHR(VkCommandBuffer, VkPipelineBindPoint, VkPipelineLayout, uint32_t, uint32_t n, const VkWriteDescriptorSet* w) {
+    pushed.clear();
+    for (uint32_t i = 0; i < n; i++) pushed.push_back(w[i].pImageInfo->imageView);
+}
+void vkCmdDispatch(VkCommandBuffer, uint32_t x, uint32_t y, uint32_t z) {
+    CHECK((x == 258 && y == 276 && z == 1));
+    dispatched++;
+}
 }  // namespace lsvk
 namespace {
 std::map<uint64_t, VkImageViewCreateInfo> views;   // (the driver's, alive)
@@ -68,6 +101,45 @@ TEST_CASE("off until started: the driver's own calls, no table") {   // (first: 
     CHECK(stereo::right_views == nullptr);
     CHECK(stereo::apart() == stereo::Apart{});
     CHECK_MESSAGE(stereo::eyes_of(target(2064, 2208), true, false) == 1, "the picture itself: one layer");
+    headset::newest = {3, {-0.03f, 0.03f}};
+    CHECK_MESSAGE(stereo::eyes_now().pose == 0, "no frame has eyes");
+    stereo::submitted(1, {3, {-0.03f, 0.03f}});
+    CHECK(!stereo::submission_begins(1));
+    CHECK(stereo::apart() == stereo::Apart{});
+    const Texture two{2};
+    CHECK(stereo::picture_layers(2, &two) == 1);
+    CHECK(stereo::right_view((VkImageView)0x5) == (VkImageView)0x5);
+    CHECK_MESSAGE((stereo::one_history() && !stereo::one_history(false)), "an upscaler that is wanted may run");
+}
+TEST_CASE("started only by the switch, with a headset and a recorder that can run a pass again") {
+    switched = true, headset::there = true, rec::recorder = rec::THREAD, rec::fast = true;
+    SUBCASE("the switch not set") { switched = false; }
+    SUBCASE("no headset") { headset::there = false; }
+    SUBCASE("Threaded rendering off") { rec::recorder = rec::OFF; }
+    SUBCASE("no render thread") { render_thread = false; }
+    SUBCASE("RX_VK_RECORDER_FAST=0") { rec::fast = false; }
+    stereo::start();
+    CHECK(!stereo::on());
+    CHECK(occ_per_draw == 1);
+    switched = headset::there = rec::fast = render_thread = true, rec::recorder = rec::THREAD;
+}
+TEST_CASE("a submission sets the places its draws are made for, and its picture has a layer for each eye") {
+    begin();
+    CHECK_MESSAGE(occ_per_draw == 2, "a query for each eye");
+    CHECK_MESSAGE(!stereo::one_history(), "no upscaler that keeps one picture's history");
+    headset::newest = {4, {-0.032f, 0.032f}};
+    CHECK(stereo::eyes_now().pose == 4);
+    stereo::submitted(1, stereo::eyes_now()), stereo::submitted(3, {});
+    const Texture two{2}, one{1};
+    CHECK(!stereo::submission_begins(1));
+    CHECK(stereo::apart() == stereo::Apart{{-0.032f, 0.032f}});
+    CHECK(stereo::picture_layers(2, &two) == 2);
+    stereo::submission_begins(3);
+    CHECK_MESSAGE(stereo::apart() == stereo::Apart{}, "with no head both eyes are in the middle");
+    CHECK_MESSAGE(stereo::picture_layers(4, &two) == 1, "and the left's picture is both's");
+    stereo::submitted(5, stereo::eyes_now()), stereo::submission_begins(5);
+    CHECK_MESSAGE(stereo::picture_layers(6, &one) == 1, "an image of one layer has no other to show");
+    CHECK(stereo::picture_layers(7, nullptr) == 1);
 }
 TEST_CASE("a view of an eyes' image has its twin on the right eye's layer, and takes it along") {
     begin();
@@ -80,11 +152,40 @@ TEST_CASE("a view of an eyes' image has its twin on the right eye's layer, and t
         const VkImageViewCreateInfo l = views.at((uint64_t)left), r = views.at(right);
         CHECK_MESSAGE((l.subresourceRange.baseArrayLayer == 0 && l.subresourceRange.layerCount == 1), "the left's: layer 0 alone, asked for ", layers);
         CHECK_MESSAGE((r.subresourceRange.baseArrayLayer == 1 && r.subresourceRange.layerCount == 1), "the right's: layer 1 alone, asked for ", layers);
+        CHECK(stereo::right_view(left) == (VkImageView)right);
+        CHECK_MESSAGE(stereo::right_view((VkImageView)right) == (VkImageView)right, "the right's own is none's left");
         CHECK((r.image == kEyes && r.format == l.format && r.viewType == l.viewType && r.subresourceRange.baseMipLevel == 2));
         ::vkx::vkDestroyImageView(nullptr, left, nullptr);
         CHECK_MESSAGE(views.size() == before, "both are gone");
         CHECK(stereo::right_views->find((uint64_t)left, right) == Found::nothing);
     }
+}
+TEST_CASE("a stand-in for the game's upscale is made again with the right eye's views, where it writes an eye's picture") {
+    begin();
+    const VkImageView in = make(view_of(kEyes)), out = make(view_of(kEyes)), history = make(view_of(kOther));
+    const VkDescriptorImageInfo info[3] = {{VK_NULL_HANDLE, in, VK_IMAGE_LAYOUT_GENERAL}, {VK_NULL_HANDLE, out, VK_IMAGE_LAYOUT_GENERAL},
+                                           {VK_NULL_HANDLE, history, VK_IMAGE_LAYOUT_GENERAL}};
+    VkWriteDescriptorSet w[3]{};
+    for (int i = 0; i < 3; i++) w[i].descriptorCount = 1, w[i].pImageInfo = &info[i], w[i].descriptorType = i ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    dispatched = barriers = 0;
+    stereo::dispatch_right(nullptr, nullptr, 3, w, 258, 276);
+    CHECK((dispatched == 1 && barriers == 1));
+    CHECK_MESSAGE((pushed == std::vector{stereo::right_view(in), stereo::right_view(out), history}), "read and written: the right's; its own image: the one there is");
+    CHECK((pushed[0] != in && pushed[1] != out));
+    CHECK_MESSAGE(w[1].pImageInfo->imageView == out, "the left's own descriptors are as they were");
+    w[1].pImageInfo = &info[2];
+    stereo::dispatch_right(nullptr, nullptr, 3, w, 258, 276);
+    CHECK_MESSAGE(dispatched == 1, "it writes no eye's picture");
+    w[1].pImageInfo = &info[1];
+    VkWriteDescriptorSet many[5] = {w[0], w[1], w[2], w[2], w[2]};
+    stereo::dispatch_right(nullptr, nullptr, 4, many, 258, 276);
+    CHECK_MESSAGE(dispatched == 2, "four images are the most it takes");
+    stereo::dispatch_right(nullptr, nullptr, 5, many, 258, 276);
+    CHECK_MESSAGE(dispatched == 2, "five are too many: not made for the right eye");
+    w[2].pImageInfo = nullptr;
+    stereo::dispatch_right(nullptr, nullptr, 3, w, 258, 276);
+    CHECK_MESSAGE((dispatched == 2 && barriers == 2), "nor one with a descriptor that is no image");
+    for (VkImageView v : {in, out, history}) ::vkx::vkDestroyImageView(nullptr, v, nullptr);
 }
 TEST_CASE("a view of any other image is made as it was asked for") {
     begin();

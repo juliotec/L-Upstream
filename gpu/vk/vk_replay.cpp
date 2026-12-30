@@ -1200,6 +1200,8 @@ void vk_timeline_wait(uint64_t v) {   // (at most 250 ms: a submission held back
     if (lost) wait_lost("a capture's wait for write-back", v);
 #endif
 }
+uint32_t occ_per_draw = 1;
+
 namespace {
 
 int64_t st_wait_ns;   // (time the replay waited for a recording slot: the GPU behind)
@@ -1701,13 +1703,14 @@ void occ_take(NvnState& s, DrawArgs& da, bool plan = false) {   // (plan: plan_r
     const bool color = s.chmask.mask != 0;
     s.occ_color |= color;
     if (s.occ_overflow) return;   // (its count unknown already: no more queries for it)
-    if (s.occ_next - s.occ_first >= kOccRun || s.occ_next >= s.occ_limit || (color && !occ_all())) {
+    if (s.occ_next - s.occ_first >= kOccRun * occ_per_draw || s.occ_next >= s.occ_limit || (color && !occ_all())) {
         s.occ_overflow = true;
         return;
     }
-    const uint64_t q = s.occ_next++;
+    const uint64_t q = s.occ_next;
+    s.occ_next += occ_per_draw;   // (occ_limit is as many past an even number as a buffer may take, an even number too)
     da.occ_pool = occ_pool, da.occ_query = (uint32_t)(q % kOccPool);
-    if (occ_host && !plan) occ_part_lo = std::min(occ_part_lo, q), occ_part_hi = std::max(occ_part_hi, q + 1);
+    if (occ_host && !plan) occ_part_lo = std::min(occ_part_lo, q), occ_part_hi = std::max(occ_part_hi, q + occ_per_draw);
 }
 
 /// The next recording slot, begun, for the submission that will signal value
@@ -2524,6 +2527,7 @@ void ub_prune(uint64_t done) {
 
 } // namespace
 
+OccPool occ_pool_now() { return {occ_pool, (uint32_t)kOccPool}; }
 uint64_t ub_generation() {
     return ub_gen;
 }
@@ -5330,6 +5334,8 @@ bool run_submit(const uint64_t* handles, int n, uint64_t value, uint64_t queue, 
     }
     // (each piece again: another submission's may have run since it stopped)
     if (unseen_rows::begins(headset::on(), unseen_shares.of(value), unseen_w, unseen_h)) unseen_shares.cut(value);
+    // (a picture for each eye, back after a while of one: vk_stereo.h drawn_once)
+    if (stereo::submission_begins(value)) end_pass(rec_cur->cmd), textures_right_from_left(rec_cur->cmd);
     VkCommandBuffer cmd = rec_cur->cmd;
     const uint8_t* stop = nullptr;
     for (; cb < n; cb++, p = nullptr) {
@@ -8663,6 +8669,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         // (longshot) What the window, its shots and what is drawn over it show of the picture: all but the rows no eye is shown,
         // which its own submissions did not draw (unseen_rows.h), whether or not its pose still stands. The headset cuts the eyes
         // from it whole, and without a pose shows on its screen what the window does
+        const uint32_t eyes = stereo::picture_layers(value, tex);   // (2: a picture for each eye. The window shows the left's)
         float window_share = 0;
         if (head.pose && src) unseen_w = sw, unseen_h = sh;
         if (const float left_out = unseen_shares.picture(value); left_out > 0 && src) {
@@ -8837,7 +8844,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
             }
         }
         // The headset takes the live game image too, after the clean copies and before window effects.
-        if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, head.pose ? whole : crop, head}, value);
+        if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, present_pause_display ? 1 : eyes, head.pose ? whole : crop, head}, value);   // (the menu is drawn into the left's alone)
         if (VkSemaphoreSubmitInfo panel; dev.offscreen)   // (headless, the replay's own timeline says when it is done)
             record_headset_panel(r.cmd, overlay_colour_vision(), value, panel);
         memory_end_submission(r.cmd, r.part);
@@ -11248,6 +11255,7 @@ struct Job {
     int64_t perf_host = 0;      // (PerfInstr T1: a present's game call on T1's CPU clock, perf_present_called; 0: not known)
     headset::Stamp head;        // (a present: the pose its picture was drawn with, at the game's present: vk_headset.h stamp_now)
     float left_out = 0;         // (a submit: the rows its frame's draws leave out, left_out_drawn)
+    stereo::Eyes eyes;          // (a submit: the eyes its frame is drawn with, vk_stereo.h)
     std::vector<uint64_t> occ_list;   // (a submit's samples-passed reports, listed at the submit: occ_visible_ahead)
     bool occ_listed = false;          // (a complete list, which may be empty; otherwise replay walks)
 };
@@ -12262,6 +12270,7 @@ void replay_thread_main() {
         case JOB_SUBMIT: {
             memory_check_expect_capture(j.cap_seq);   // (RX_VK_MEM_CHECK: its take is of the capture its submit made)
             unseen_shares.note(j.value, j.left_out);
+            stereo::submitted(j.value, j.eyes);
             for (const uint64_t h : j.handles)
                 if (h) nvn_late_fill(h);
             submit_job(j.handles, j.value, j.queue, j.turf_actor, j.focal_state, j.occ_listed ? &j.occ_list : nullptr);
@@ -12624,6 +12633,7 @@ void submit_q(const uint64_t* handles, int n, uint64_t queue) {
                 while (value_queue.size() > 8192) value_queue.erase(value_queue.begin());
             }
             unseen_shares.note(value, headset::left_out_drawn());
+            stereo::submitted(value, stereo::eyes_now());
             submit_job(h, value, queue, turf_actor, focal_state);
             update_blocked();
             return;
@@ -12635,6 +12645,7 @@ void submit_q(const uint64_t* handles, int n, uint64_t queue) {
     j.turf_actor = capture_turf_actor();
     j.focal_state = capture_focal_state();
     j.left_out = headset::left_out_drawn();   // (Third person: with the head its frame is drawn with)
+    j.eyes = stereo::eyes_now();
     memory_capture_submit();   // (the pages as they are now, on the game's thread: vk_memory.cpp)
     // (RX_VK_OCC_LIST: list reports in the wait scan once replay has set up the query pool)
     const bool occ_log = occ_log_on();

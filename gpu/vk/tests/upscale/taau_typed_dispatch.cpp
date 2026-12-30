@@ -66,6 +66,10 @@ void vkCmdPushConstants(VkCommandBuffer, VkPipelineLayout, VkShaderStageFlags, u
   push_bits = static_cast<const uint32_t*>(p)[2];
 }
 void vkCmdDispatch(VkCommandBuffer, uint32_t x, uint32_t y, uint32_t z) { REQUIRE((x == 16 && y == 8 && z == 1)); ++dispatches; }
+namespace stereo {
+bool one_history(bool wanted) { return wanted; }
+void dispatch_right(VkCommandBuffer, VkPipelineLayout, uint32_t, const VkWriteDescriptorSet*, uint32_t, uint32_t) {}
+}
 void descriptors_disturbed() { ++disturbed; }
 template <class... T> void logf(const char*, T...) {}
 template <class... T> void probe_image(T...) {}

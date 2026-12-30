@@ -8505,6 +8505,21 @@ bool mesh_args_ready();             // (below: the task programs' firsts)
 extern uint64_t mesh_args_address;
 namespace {
 
+namespace eyes {
+/// Whether a set may be written by its program's template: not in a range that is run again, which needs the views and places in plain
+/// writes (stereo_echo.h). wanted: cmd_fast_on(), an argument so that bind_descriptors has no new branch and keeps its counts
+inline bool by_template(VkCommandBuffer cmd, bool wanted) { return wanted && !rec::range_open(cmd); }
+/// The set written and bound; a second one where there is one, which the right eye's run of the range writes and binds
+[[gnu::noinline]] static void bind_set(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program& p, const std::vector<VkWriteDescriptorSet>& w, const VkDescriptorSet (&sets)[2]) {
+    if (sets[1]) {
+        call_count(CK_BindDescriptorSets);
+        return rec::bind_set_pair(dev.device, sets[0], sets[1], cmd, bp, p.layout, (uint32_t)w.size(), w.data());
+    }
+    vkUpdateDescriptorSets(dev.device, (uint32_t)w.size(), w.data(), 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, bp, p.layout, 0, 1, sets, 0, nullptr);
+}
+}  // namespace eyes
+
 bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program& p) {
 #ifdef TRACY_ENABLE
     HT_SCOPE_DRAW("bind_descriptors");
@@ -8528,7 +8543,7 @@ bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program
             {
                 FINE_SCOPE(FT_PUSHCALL);
                 const bool is_compute = bp == VK_PIPELINE_BIND_POINT_COMPUTE;
-                const DescTemplate* dt = cmd_fast_on() ? desc_template_for(p) : nullptr;
+                const DescTemplate* dt = eyes::by_template(cmd, cmd_fast_on()) ? desc_template_for(p) : nullptr;
                 const VkDescriptorUpdateTemplate push_tpl = dt ? dt->push_tpl[is_compute] : VK_NULL_HANDLE;
                 if (push_tpl && dt->data_bytes) {
                     wr.tpl_data.resize(dt->data_bytes);
@@ -8586,14 +8601,16 @@ bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     ai.descriptorPool = cur->extra.empty() ? cur->pool : cur->extra.back();
     if (!ai.descriptorPool) return false;
-    ai.descriptorSetCount = 1;
-    ai.pSetLayouts = &p.set_layout;
-    VkDescriptorSet set = VK_NULL_HANDLE;
-    if (vkAllocateDescriptorSets(dev.device, &ai, &set) != VK_SUCCESS) {
+    const uint32_t each = 1 + rec::range_open(cmd);   // (a pass that is run again: a set for each eye, eyes::bind_set)
+    const VkDescriptorSetLayout set_layouts[2] = {p.set_layout, p.set_layout};
+    ai.descriptorSetCount = each;
+    ai.pSetLayouts = set_layouts;
+    VkDescriptorSet sets[2] = {};
+    if (vkAllocateDescriptorSets(dev.device, &ai, sets) != VK_SUCCESS) {
         const VkDescriptorPool pool = make_pool();
         if (!pool) return false;
         ai.descriptorPool = pool;
-        if (vkAllocateDescriptorSets(dev.device, &ai, &set) != VK_SUCCESS) {
+        if (vkAllocateDescriptorSets(dev.device, &ai, sets) != VK_SUCCESS) {
             vkDestroyDescriptorPool(dev.device, pool, nullptr);
             return false;
         }
@@ -8605,20 +8622,22 @@ bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program
             return false;
         }
     }
-    cur->pool_sets++;
+    const VkDescriptorSet set = sets[0];
+    cur->pool_sets += each;
     for (auto& w : wr.writes) {
         w.dstSet = set;
+        const uint32_t n = w.descriptorCount * each;
         switch (w.descriptorType) {   // (make_pool's order)
-            case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: cur->pool_descs[0] += w.descriptorCount; break;
-            case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: cur->pool_descs[1] += w.descriptorCount; break;
-            case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: cur->pool_descs[2] += w.descriptorCount; break;
-            case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: cur->pool_descs[3] += w.descriptorCount; break;
-            case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: cur->pool_descs[4] += w.descriptorCount; break;
-            case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: cur->pool_descs[5] += w.descriptorCount; break;
+            case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: cur->pool_descs[0] += n; break;
+            case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: cur->pool_descs[1] += n; break;
+            case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: cur->pool_descs[2] += n; break;
+            case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: cur->pool_descs[3] += n; break;
+            case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: cur->pool_descs[4] += n; break;
+            case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: cur->pool_descs[5] += n; break;
             default: break;
         }
     }
-    if (cmd_fast_on()) {
+    if (eyes::by_template(cmd, cmd_fast_on())) {
         if (const DescTemplate* dt = desc_template_for(p); dt && dt->set_tpl && dt->data_bytes) {
             if (rec::on()) {
                 call_count(CK_BindDescriptorSets);
@@ -8632,12 +8651,10 @@ bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program
                 vkCmdBindDescriptorSets(cmd, bp, p.layout, 0, 1, &set, 0, nullptr);
             }
         } else {
-            vkUpdateDescriptorSets(dev.device, (uint32_t)wr.writes.size(), wr.writes.data(), 0, nullptr);
-            vkCmdBindDescriptorSets(cmd, bp, p.layout, 0, 1, &set, 0, nullptr);
+            eyes::bind_set(cmd, bp, p, wr.writes, sets);
         }
     } else {
-        vkUpdateDescriptorSets(dev.device, (uint32_t)wr.writes.size(), wr.writes.data(), 0, nullptr);
-        vkCmdBindDescriptorSets(cmd, bp, p.layout, 0, 1, &set, 0, nullptr);
+        eyes::bind_set(cmd, bp, p, wr.writes, sets);
     }
     if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) last_desc_set = set;   // (MeshBatch's desc_carry)
     return true;
@@ -9545,6 +9562,24 @@ bool pass_keeps(const Pass& ps, const Targets& at) {
 
 bool vrs_begin_pass(VkCommandBuffer cmd, const Targets& at, VkRenderingFragmentShadingRateAttachmentInfoKHR& fsr_att);
 
+/// (an indirect dispatch whose program reads its grid) The grid as the GPU has it, into the program's c0 (grid_patch_at). It reads what the
+/// dispatch reads: a pass that wrote the arguments is done at the full barrier before, and where that one was left out none of the run's
+/// dispatches wrote them (the game's barrier would stand here: dispatch_start_barrier)
+[[gnu::noinline]] static void patch_grid(VkCommandBuffer cmd, const BufferRef& args) {
+    const DispatchArgsRead args_read;
+    const VkBufferCopy gc{args.offset, grid_patch_at, 12};
+    vkCmdCopyBuffer(cmd, args.buffer, grid_patch_buf, 1, &gc);
+    VkMemoryBarrier2 gb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    gb.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT, gb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    gb.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, gb.dstAccessMask = VK_ACCESS_2_UNIFORM_READ_BIT;
+    VkDependencyInfo gd{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    gd.memoryBarrierCount = 1, gd.pMemoryBarriers = &gb;
+    vkCmdPipelineBarrier2(cmd, &gd);
+    grid_patch_at = UINT64_MAX;
+}
+
+#include "stereo_echo.h"   // (a picture for each eye: the right eye's passes and dispatches)
+
 /// depth_clear_aspect: a whole clear that opens the pass is the depth's and/or the stencil's load op (clear_depth_stencil)
 void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth_clear_aspect = 0,
                 VkClearDepthStencilValue depth_clear_val = VkClearDepthStencilValue(),
@@ -9657,6 +9692,7 @@ void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth
     if (color_clear_mask) ps.written |= (uint16_t)color_clear_mask;
     if (depth_clear_aspect) ps.written |= 1u << 8, ps.boxes.loose = true;
     if (rec == cmd) vkCmdBeginRendering(cmd, &ri);
+    eyes::pass_began(cmd, at, ri);
     ps.open = true;
     st_passes++;
 }
@@ -12404,8 +12440,9 @@ void draw_box_note(const Program& p, const NvnState& s, const Targets& at, uint1
 }
 void draw_boxes_begin_recording() {
     static const int env = env_on_or("RX_VK_DRAW_BOXES", 1) ? 1 : 0;
-    // (HOS_AB=RX_VK_DRAW_BOXES=<v>: each recording runs one way whole)
-    g_draw_boxes = (host && host->ab_value ? host->ab_value("RX_VK_DRAW_BOXES", env) : env) != 0;
+    // (HOS_AB=RX_VK_DRAW_BOXES=<v>: each recording runs one way whole. Never with a picture for each eye: the boxes are the game's one
+    // camera's, and two that are apart there may meet in an eye, as near things shift more)
+    g_draw_boxes = (host && host->ab_value ? host->ab_value("RX_VK_DRAW_BOXES", env) : env) != 0 && !stereo::on();
 }
 
 // doc: docs/dev/reference/architecture.md#replay-rules (rule 5: a draw that samples what its pass wrote gets a pass of its own)
@@ -13093,7 +13130,9 @@ void end_pass(VkCommandBuffer cmd) {
     if (dlss_async_on() && (batch || ps.draws))   // (async DLSS: drawn into, not only cleared)
         for (int i = 0; i < ps.n; i++)
             if (ps.color[i] && ps.tex[i]) dlss_async_drawn(ps.tex[i]->id);
+    eyes::pass_ends();
     vkCmdEndRendering(cmd);
+    eyes::pass_ended(cmd);
     if (batch) draw_binds_carry(cmd);
     ps.open = false;
     ps.depth_layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -14319,6 +14358,16 @@ void StatsQuery::gpu_dump(VkCommandBuffer cmd, const NvnState& s, uint64_t prog,
 // object hidden that may be in view. Made after StatsQuery, so it ends first: StatsQuery's end copies outside the pass.
 enum OccNotBegun { kOccReturned, kOccVertexInput, kOccTaskBatches };
 std::atomic<uint64_t> occ_not_begun[3];
+namespace eyes {
+/// A draw's query ends. The next number is the right eye's, which the echo runs. A draw outside a range has no right eye: that number
+/// ends empty here, or the report's count would never be known. (Both in one call: OccGuard's end stays small enough to be inlined)
+[[gnu::noinline]] static void end_query(VkCommandBuffer cmd, VkQueryPool pool, uint32_t q) {
+    vkCmdEndQuery(cmd, pool, q);
+    if (!stereo::on() || rec::range_open(cmd)) return;
+    vkCmdBeginQuery(cmd, pool, q + 1, 0);
+    vkCmdEndQuery(cmd, pool, q + 1);
+}
+}  // namespace eyes
 struct OccGuard {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkQueryPool pool = VK_NULL_HANDLE;
@@ -14343,11 +14392,11 @@ struct OccGuard {
     /// ends here, inside the pass it began in, and counts the game's draw alone
     void end() {
         if (!begun) return;
-        vkCmdEndQuery(cmd, pool, q);
+        eyes::end_query(cmd, pool, q);
         begun = false, pool = VK_NULL_HANDLE;
     }
     ~OccGuard() {
-        if (begun) vkCmdEndQuery(cmd, pool, q);
+        if (begun) eyes::end_query(cmd, pool, q);
         else drop(kOccReturned);
     }
 };
@@ -19248,7 +19297,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     Targets at = bare_targets(s, targets(s));
     if (!at.width || !at.height) SKIP_HERE();
-    cb.desc.valid = cb.desc.valid & !eyes::draw_begins(at);
+    cb.desc.valid = cb.desc.valid & !eyes::draw_begins(cmd, at);
     if (insert_pause && at.n && at.color[0] && at.color_view[0] && !at.has_block_images && at.samples == VK_SAMPLE_COUNT_1_BIT
         && record_pause_body(cmd, at.color_view[0], at.color_format[0], {0, 0, at.width, at.height}, rec_value, d.pause_body)) {
         texture_written(at.color[0]);
@@ -20010,7 +20059,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                               !glass_inputs && grapple_draw(p, s, d, topo, chain);
     const bool ahd = ahu && ahk->desc_ok && !prev_depth_fb && !repeat_chain;   // (its descriptors are the helper's)
     if (ahd || repeat_chain) cb.desc.valid = false;
-    const bool same_desc = !glass_inputs && !ahd && !ahc && !no_reuse && !early_rebind && !reduction && !prev_depth_fb && !may_depth_fb &&
+    bool same_desc = !glass_inputs && !ahd && !ahc && !no_reuse && !early_rebind && !reduction && !prev_depth_fb && !may_depth_fb &&
                            cb.desc.valid && cb.desc.prog == &p &&
                            (cb.desc.bind == s.bind_gen || (desc_delta_on() && desc_stages_match(cb.desc, s, p, false))) &&
                            cb.desc.ub == ub_gen && cb.desc.dgen == dgen && cb.desc.pgen == pgen &&
@@ -20018,7 +20067,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                            (!p.fallback || dw().prog == &p) &&
                            // (SegBind: never a set holding a gathered snapshot, nor one over pieces since gpu_bind_stamp() moved)
                            (!kMacPaths || (!cb.desc.seg_gathered && (!cb.desc.seg_pieces || cb.desc.seg_stamp == gpu_bind_stamp())));
-    const bool ubo_delta = !glass_inputs && !ahd && !ahc && !same_desc && desc_delta_on() && !no_reuse && !early_rebind && !reduction &&
+    bool ubo_delta = !glass_inputs && !ahd && !ahc && !same_desc && desc_delta_on() && !no_reuse && !early_rebind && !reduction &&
                            !prev_depth_fb && !may_depth_fb && cb.desc.valid && cb.desc.prog == &p &&
                            cb.desc.dgen == dgen && cb.desc.pgen == pgen &&
                            (slotgen ? cb.desc.fp_on && desc_slots_kept(cb.desc, reg_gen) : cb.desc.reg == reg_gen) &&
@@ -20411,6 +20460,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             mesh_batch_opens = false;
         }
     }
+    const bool desc_kept = eyes::draw_keeps(s, p, at, depth_fb, ahd, same_desc | ubo_delta);
+    same_desc &= desc_kept, ubo_delta &= desc_kept;
     // (after begin_pass: a pass-start barrier may advance barrier_last_epoch() before this draw's shader writes run)
     if (fallback_narrow_barriers_on() && writes_memory(p)) shader_write_barrier_epoch = barrier_last_epoch();   // (read only there)
     cmd = mesh_batch_cmd(cmd);   // (MeshBatch: the open batch's draws go into its segment)
@@ -21032,6 +21083,7 @@ bool movie_upscale(VkCommandBuffer cmd, uint32_t in_handle, uint32_t out_handle,
     vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 2, w);
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 8, size);
     vkCmdDispatch(cmd, (size[0] + 7) / 8, (size[1] + 7) / 8, 1);
+    stereo::dispatch_right(cmd, layout, 2, w, (size[0] + 7) / 8, (size[1] + 7) / 8);
     descriptors_disturbed();
     return true;
 }
@@ -21310,8 +21362,8 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
             logf("vk: gameplay RGB9E5 upscale unavailable; the fallback blit may have incorrect colors");
     }
     VkImageBlit bl{};
-    bl.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    bl.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, std::min<uint32_t>(src->eyes, dst->eyes)};   // (a picture for each eye: each its own)
+    bl.dstSubresource = bl.srcSubresource;
     bl.srcOffsets[1] = {(int32_t)src->width, (int32_t)src->height, 1};
     bl.dstOffsets[1] = {(int32_t)dst->width, (int32_t)dst->height, 1};
     vkCmdBlitImage(cmd, src->image, VK_IMAGE_LAYOUT_GENERAL, dst->image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_LINEAR);
@@ -21423,6 +21475,7 @@ static bool fixed_share_upscale(VkCommandBuffer cmd, VkImageView input_view, VkI
     {   // (RX_VK_PASS_TIMING: its GPU time by name)
         GprofSpan gp(cmd, "fixed shares' upscale: FSR 1 EASU");
         vkCmdDispatch(cmd, (ow + 7) / 8, (oh + 7) / 8, 1);
+        stereo::dispatch_right(cmd, layout, 2, w, (ow + 7) / 8, (oh + 7) / 8);
     }
     descriptors_disturbed();   // (the program's own pushes are gone from the bind point)
     return true;
@@ -21553,7 +21606,7 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
     }
     // (bounded when the history is last frame's or so: a pause of the TAAU, a menu, starts again unbounded)
     const uint64_t now_frame = texture_frame_no();
-    size[2] = temporal && !no_clamp && hist_frame && now_frame - hist_frame <= 3 ? 1u : 0u;
+    size[2] = temporal && stereo::one_history(!no_clamp) && hist_frame && now_frame - hist_frame <= 3 ? 1u : 0u;
     // (the gameplay stand-in's edges: FXAA in the shader. RX_VK_TAAU_FXAA=0: the plain linear upscale as before; 2: the
     // pixels it changed drawn red)
     static const int fxaa = getenv("RX_VK_TAAU_FXAA") ? atoi(getenv("RX_VK_TAAU_FXAA")) : 1;
@@ -21574,6 +21627,7 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
     vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 3, w);
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 12, size);
     vkCmdDispatch(cmd, (size[0] + 7) / 8, (size[1] + 7) / 8, 1);
+    stereo::dispatch_right(cmd, layout, 3, w, (size[0] + 7) / 8, (size[1] + 7) / 8);
     descriptors_disturbed();   // (the program's own pushes are gone from the bind point)
     if (temporal) probe_image(cmd, out, level, 0, key, 't');
     return true;
@@ -21953,7 +22007,7 @@ static bool game_aa_left_out(VkCommandBuffer cmd, const NvnState& s, const Progr
     end_pass(cmd);
     full_barrier(cmd);
     const VkClearColorValue none{};
-    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, level, 1, 0, 1};
+    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, level, 1, 0, out->eyes};
     vkCmdClearColorImage(cmd, out->image, VK_IMAGE_LAYOUT_GENERAL, &none, 1, &range);
     full_barrier(cmd);
     texture_written(out);
@@ -25249,6 +25303,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     program_hooks_drawn(p.key);   // (longshot: a watched program's last dispatch, gfx.programs.seen)
     ub_prog_key = p.key;   // (the mods' constant hooks: uniform_range)
     build_descriptors(s, p);
+    eyes::dispatch_chosen(s, p);
     ub_prog_key = 0;
     for (const auto& ds : dw().depth_samples)
         texture_transition_layout(cmd, ds.tex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
@@ -25380,6 +25435,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         jobs_push_serial([q] { compute_optimize(*q); });
     }
     const VkPipeline optimized = p.compute_optimized.load(std::memory_order_acquire);   // (compute_optimize)
+    eyes::dispatch_begins(cmd, s, p, indirect);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, optimized ? optimized : pipe);
     private_memory_bound(optimized ? optimized : pipe, p, true);   // (RX_VK_LMEM_LOG: the pipeline bound)
     push_constants_disturbed();
@@ -25435,20 +25491,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             BufferRef args = seg_args ? BufferRef{seg_args.buffer, seg_args.offset, seg_args.size, seg_args.address}   // (SegBind)
                                       : gpu_buffer_bind(indirect, 12, false);
             if (!args) SKIP_DISPATCH(p.key, "its indirect grid's buffer was not bound");
-            if (grid_patch_at != UINT64_MAX) {   // the grid as the GPU has it, into the program's c0. It reads what the
-                // dispatch reads: a pass that wrote the arguments is done at the full barrier above, and where that one was left
-                // out none of the run's dispatches wrote them (the game's barrier would stand here: dispatch_start_barrier)
-                const DispatchArgsRead args_read;
-                const VkBufferCopy gc{args.offset, grid_patch_at, 12};
-                vkCmdCopyBuffer(cmd, args.buffer, grid_patch_buf, 1, &gc);
-                VkMemoryBarrier2 gb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-                gb.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT, gb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-                gb.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, gb.dstAccessMask = VK_ACCESS_2_UNIFORM_READ_BIT;
-                VkDependencyInfo gd{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-                gd.memoryBarrierCount = 1, gd.pMemoryBarriers = &gb;
-                vkCmdPipelineBarrier2(cmd, &gd);
-                grid_patch_at = UINT64_MAX;
-            }
+            if (grid_patch_at != UINT64_MAX) patch_grid(cmd, args);
             checkpoint(cmd, p, 'i');   // (a device lost's report names it: a grid read from GPU memory)
             if (dump_on() && dump_ssbo_wanted(p.key)) {   // (RX_VK_DUMP_SSBO: the grid as the GPU holds it, and where)
                 char what[128];
@@ -25458,13 +25501,14 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             }
             if (perf_timeline_on()) [[unlikely]] perf_dispatch_span(cmd, p);
             const GameDispatch game(cmd);
-            vkCmdDispatchIndirect(cmd, args.buffer, args.offset);
+            eyes::dispatch_indirect(cmd, args, indirect);
         } else {
             if (perf_timeline_on()) [[unlikely]] perf_dispatch_span(cmd, p);
             const GameDispatch game(cmd);
             vkCmdDispatch(cmd, x, y, z);
         }
     }
+    eyes::dispatch_ends();
     if (population.demand) {
         if (cur) sim_turf_prepare_readback(*cur);
         sim_turf_sample_demand(cmd, s, p, actor_budget, population.demand, population.auto_fade_key, population.fade_power,

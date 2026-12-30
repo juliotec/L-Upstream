@@ -357,6 +357,11 @@ name = "a smaller image of the picture's shape comes before the output"
 replace = [["t.d.width >= tex_w[i] && ", ""]]
 output = "sheet-small: the picture went into the sheet"
 
+[[upfb_stub.mutant]]
+name = "the blit makes the left eye's picture alone"
+replace = [["std::min<uint32_t>(src->eyes, dst->eyes)", "1"]]
+output = "RED: the blit takes 1 layers"
+
 [upfb_stub_key]
 source = "gpu/vk/vk_draw.cpp"
 between = ["const uint64_t stub_key =", "if (stub && upscale_stub("]

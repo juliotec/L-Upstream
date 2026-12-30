@@ -70,6 +70,12 @@ static void vkCmdPushConstants(int, int layout, int, int, size_t size, const voi
     pushed_size = size, pushed_sharpness = size == 12 ? ((const float*)data)[2] : -1;
 }
 static void vkCmdDispatch(int, uint32_t x, uint32_t y, int) { ++dispatches, groups_x = x, groups_y = y; }
+namespace stereo {
+static int asked;
+static void dispatch_right(int, int layout, uint32_t n, const VkWriteDescriptorSet*, uint32_t x, uint32_t y) {
+    CHECK_MESSAGE((++asked == dispatches && layout == bound_layout && n == 2 && x == groups_x && y == groups_y), "the right eye's right after it, the same");
+}
+}
 #include "cut/rs_off.inc"
 static bool run(Texture& in, Texture& out, bool known = true, uint32_t level = 0) {   // (as temporal_upscale for Off)
     if (temporal_mode() != ur::GAME || !temporal_spatial()) return false;
@@ -107,6 +113,7 @@ TEST_CASE("Off's and MAKO's stretch with the RGBA16F scene") {
     }
     mode = ur::OFF, in.format = out.format = 44;
     CHECK_FALSE(run(in, out));
+    CHECK_MESSAGE(stereo::asked == dispatches, "each stretch is made for the right eye too");
     CHECK(dispatches == before);
     in.format = out.format = 97, state.stretch_rgba = 0, rgba_pipeline = false;
     CHECK_FALSE(run(in, out));

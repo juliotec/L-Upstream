@@ -154,6 +154,8 @@ const DescTemplate* desc_template_for(const Program&) { return nullptr; }
 void pack_template_data(const DescWriter&, uint8_t*) {}
 namespace rec {
 inline bool on() { return false; }
+inline bool range_open(VkCommandBuffer) { return false; }
+inline void bind_set_pair(VkDevice, VkDescriptorSet, VkDescriptorSet, VkCommandBuffer, VkPipelineBindPoint, VkPipelineLayout, uint32_t, const VkWriteDescriptorSet*) {}
 inline thread_local size_t g_template_bytes = 0;
 template <class Pack> void update_and_bind_descriptor_set(VkDevice, VkDescriptorSet, VkDescriptorUpdateTemplate, VkCommandBuffer,
                                                           VkPipelineBindPoint, VkPipelineLayout, size_t, const Pack&) {}

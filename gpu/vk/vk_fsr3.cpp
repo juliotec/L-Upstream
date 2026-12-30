@@ -26,6 +26,7 @@
 #include "vk_gprof.h"     // (RX_VK_PASS_TIMING: a span per pass, so the report names them)
 #include "settings/options.h"
 #include "vk_reactive.h"
+#include "vk_stereo.h"
 #include "vk_temporal.h"   // (temporal_env_chosen: RX_VK_DLSS / RX_VK_FSR4 over the row's FSR 3.1)
 #include "vk_texture.h"
 #include "upscaler_rows.h"
@@ -1057,7 +1058,7 @@ bool fsr3_chosen() {
     // (the Upscaler row's FSR 3.1, upscaler_rows.h, read each time as it runs: the row changes it while the game runs, and
     // under Streamline that waits for the restart, vk_temporal.h temporal_row. RX_VK_DLSS=1 / 2 or RX_VK_FSR4=1 / 2 goes over
     // the row, its FSR 3.1 too: vk_temporal.cpp's chain draws then)
-    return (env > 0 || (temporal_row() == upscaler_rows::FSR3 && !temporal_env_chosen())) && fsr3::supported();
+    return (env > 0 || (temporal_row() == upscaler_rows::FSR3 && !temporal_env_chosen())) && stereo::one_history(fsr3::supported());
 }
 
 bool fsr3_on_chain() {

@@ -40,7 +40,7 @@ ls_test(draw_model SOURCES draw_model.cpp CUTS box_model hm_draw_args NEEDS vulk
 ls_test(draw_apart SOURCES draw_apart.cpp CUTS apart_reads apart_rule cmdfast_hazards NEEDS vulkan_headers FLAGS -Wno-unused-parameter WARN)
 # (batch 19-20: a recording's streams and descriptor pools under failed allocations)
 ls_test(recording_admission SOURCES recording_admission.cpp NO_DOCTEST NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk" FLAGS -O1
-        CUTS dsv_sim_turf_sample ra_recording_res ra_pool dsv_stream ra_bank_cache dsv_begin ra_bank_branch ra_descriptors)
+        CUTS dsv_sim_turf_sample ra_recording_res ra_pool dsv_stream ra_bank_cache dsv_begin ra_bank_branch ra_eyes_set ra_descriptors)
 # (batch 21: the same program, pipeline and dynamic state kept)
 ls_test(same_draw SOURCES same_draw.cpp CUTS same_prog NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk" WARN)
 # (batch 25-26: vertex streams; RX_VK_CMD_FAST; RX_VK_DRAW_OVERHEAD_LEAN)

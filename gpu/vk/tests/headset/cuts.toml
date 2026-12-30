@@ -911,6 +911,10 @@ name = "a switch it does not know taken"
 replace = [["if (!s) return why = name + \" is no switch", "if (!s) continue;\n        if (!s) return why = name + \" is no switch"]]
 
 [[fake_openxr.mutant]]
+name = "the eyes 63 mm apart whatever is asked"
+replace = [["(float)(c.ipd / 2000)", "0.0315f"]]
+
+[[fake_openxr.mutant]]
 name = "a frame's displayTime of 0 taken"
 replace = [["if (ei->displayTime <= 0) return why", "if (false) return why"]]
 
@@ -1593,11 +1597,232 @@ replace = [["<= std::max(W, H) && !bloom_width(w)) return false;", "<= std::max(
 name = "a shadow map beside a square eye taken for its bloom"
 replace = [["<= std::max(W, H) && !bloom_width(w)) return false;", "> std::max(W, H) * 99) return false;"]]
 
-# ... and the images' second layer and its views (eye_pictures.cpp)
+# ... which submissions are drawn for each eye (stereo_submissions.cpp)
+[stereo_submissions]
+source = "gpu/vk/stereo_submissions.h"
+whole = true
+
+[[stereo_submissions.mutant]]
+name = "every submission drawn with the newest head"
+replace = [["const Eyes eyes = o.value == value ? o.eyes : Eyes{};", "const Eyes eyes = at_[last_ % kKept].eyes;"], ["at_[last_ % kKept]", "at_[noted_ % kKept]"]]
+
+[[stereo_submissions.mutant]]
+name = "one picture for ever"
+replace = [["if (value != noted_ + 1) pictures_++;", ""]]
+
+[[stereo_submissions.mutant]]
+name = "each submission a picture"
+replace = [["if (value != noted_ + 1) pictures_++;", "pictures_++;"]]
+
+[[stereo_submissions.mutant]]
+name = "the newest submission's picture for one that goes on after a wait"
+replace = [["drawing_ = o.picture;", "drawing_ = pictures_;"]]
+
+[[stereo_submissions.mutant]]
+name = "a number let go long ago still found"
+replace = [["o.value == value ? o.eyes : Eyes{}", "o.eyes"]]
+
+[[stereo_submissions.mutant]]
+name = "a picture judged by the head at the present"
+replace = [["any = true, each |= o.begun;", "any = true, each |= o.begun;\n        each |= at_[(value + 1) % kKept].begun;"]]
+
+[[stereo_submissions.mutant]]
+name = "a picture with a head noted and not drawn shown an eye each"
+replace = [["each |= o.begun", "each |= o.eyes.pose != 0"]]
+
+[[stereo_submissions.mutant]]
+name = "a present with nothing new shown to both eyes"
+replace = [["if (any) shown_ = each,", "shown_ = each,"]]
+
+[[stereo_submissions.mutant]]
+name = "the right eye's pictures never made the left's"
+replace = [["return {eyes, was && !once_};", "return {eyes, false};"]]
+
+[[stereo_submissions.mutant]]
+name = "made the left's at every submission"
+replace = [["return {eyes, was && !once_};", "return {eyes, !once_};"]]
+
+[[stereo_submissions.mutant]]
+name = "drawn for both for ever"
+replace = [["without_ >= kOnceAfter", "false"]]
+
+[[stereo_submissions.mutant]]
+name = "drawn once a picture too soon"
+replace = [["without_ >= kOnceAfter", "without_ >= kOnceAfter - 1"]]
+
+[[stereo_submissions.mutant]]
+name = "drawn once until the picture is over"
+replace = [["o.begun = true, without_ = 0;", "o.begun = true;"]]
+
+[[stereo_submissions.mutant]]
+name = "gaps added up"
+replace = [["without_ = each ? 0 : without_ + 1;", "without_ += !each;"], ["o.begun = true, without_ = 0;", "o.begun = true, without_ = without_ >= kOnceAfter ? 0 : without_;"]]
+
+[stereo_echo]
+source = "gpu/vk/stereo_echo.h"
+whole = true
+replace = [["#pragma once\n", ""]]
+
+[[stereo_echo.mutant]]
+name = "the right's pass into the left's views"
+replace = [["        (r != v ? two : one)++;\n        return r;", "        (r != v ? two : one)++;\n        return v;"]]
+
+[[stereo_echo.mutant]]
+name = "the right's depth left the left's"
+replace = [["e.da.imageView = e.sa.imageView = twin(at.depth_view)", "(void)twin(at.depth_view)"]]
+
+[[stereo_echo.mutant]]
+name = "a target of one eye among them taken for an eye's"
+replace = [["return two && !one;", "return two != 0;"]]
+
+[[stereo_echo.mutant]]
+name = "no head, and both drawn all the same"
+replace = [["if (stereo::drawn_once() || at.has_block_images", "if (at.has_block_images"]]
+
+[[stereo_echo.mutant]]
+name = "block images run again"
+replace = [["stereo::drawn_once() || at.has_block_images ||", "stereo::drawn_once() ||"]]
+
+[[stereo_echo.mutant]]
+name = "with the switch off a pass kept"
+replace = [["VkRenderingInfo& ri) {\n    if (!stereo::on()) return;", "VkRenderingInfo& ri) {"]]
+
+[[stereo_echo.mutant]]
+name = "what was set before the range taken for set"
+replace = [["    draw_state_disturbed();   // (what was set before", "    // (what was set before"]]
+
+[[stereo_echo.mutant]]
+name = "what the right eye's pass bound taken for the left's"
+replace = [["    draw_state_disturbed();   // (the right eye's", "    // (the right eye's"]]
+
+[[stereo_echo.mutant]]
+name = "a pass that is not whole run again"
+replace = [["e.whole && rec::range_echo(swaps())", "rec::range_echo(swaps())"]]
+
+[[stereo_echo.mutant]]
+name = "a pass that is not whole gives the right eye no clear"
+replace = [["    if (!e.on) return;\n", "    if (!e.on || !e.whole) return;\n"]]
+
+[[stereo_echo.mutant]]
+name = "an echo that did not run taken for one"
+replace = [["const bool drawn = e.whole && rec::range_echo(swaps());", "const bool drawn = e.whole;\n    if (drawn) (void)rec::range_echo(swaps());"]]
+
+[[stereo_echo.mutant]]
+name = "kept in another command buffer"
+replace = [["e.range = cmd == rec_cmd && cur && ", "e.range = "]]
+
+[[stereo_echo.mutant]]
+name = "the queries not the right eye's own"
+replace = [["occ.pool, 1, occ.count", "occ.pool, 0, occ.count"]]
+
+[[stereo_echo.mutant]]
+name = "the packets kept until the ring is full"
+replace = [["if (rec::range_long()) count", "if (false) count"]]
+
+[[stereo_echo.mutant]]
+name = "descriptors from before the range used in it"
+replace = [["return draw_begins(at) | (drawing && (!ps.open || !pass_keeps(ps, at)));", "return draw_begins(at);"]]
+
+[[stereo_echo.mutant]]
+name = "descriptors chosen again at each draw"
+replace = [["(drawing && (!ps.open || !pass_keeps(ps, at)))", "drawing"]]
+
+[[stereo_echo.mutant]]
+name = "a shadow map's descriptors made again"
+replace = [["(drawing && (!ps.open", "(true && (!ps.open"]]
+
+[[stereo_echo.mutant]]
+name = "old copies kept"
+replace = [["return draw_begins(at) | (", "return (void(draw_begins(at)), "]]
+
+[[stereo_echo.mutant]]
+name = "descriptors kept over a pass that ended for the draw"
+replace = [["if (!range_began || ahead", "if (true || ahead"]]
+
+[[stereo_echo.mutant]]
+name = "built again with no range begun"
+replace = [["if (!range_began || ahead", "if (ahead"]]
+
+[[stereo_echo.mutant]]
+name = "a draw made ahead built again"
+replace = [["if (!range_began || ahead ||", "if (!range_began ||"]]
+
+[[stereo_echo.mutant]]
+name = "built again and the depth it draws into forgotten"
+replace = [["    if (depth_fb)\n", "    if (false)\n"]]
+
+[[stereo_echo.mutant]]
+name = "a dispatch into any image run for both"
+replace = [["stereo::right_view(w.pImageInfo[i].imageView) != w.pImageInfo[i].imageView", "w.pImageInfo[i].imageView != VK_NULL_HANDLE"]]
+
+[[stereo_echo.mutant]]
+name = "a dispatch with the game's own camera for both"
+replace = [["    computing = true;\n", "    computing = false;\n"]]
+
+[[stereo_echo.mutant]]
+name = "no head, and dispatches run for both"
+replace = [["    if (stereo::drawn_once()) return;\n", ""]]
+
+[[stereo_echo.mutant]]
+name = "both eyes write one list"
+replace = [["        if (right.buffer && !cur->eye.places.put(", "        if (right.buffer && !d.is_written && !cur->eye.places.put("]]
+
+[[stereo_echo.mutant]]
+name = "the right eye reads the left's list"
+replace = [["d.is_written ? rec::Place{} : twin_place(addr, b->range)", "rec::Place{}"]]
+
+[[stereo_echo.mutant]]
+name = "a list of the picture before read"
+replace = [["t.picture != stereo::picture() || addr >= t.addr + t.n", "addr >= t.addr + t.n"]]
+
+[[stereo_echo.mutant]]
+name = "the right's list begun with what it held"
+replace = [["            if (b->range <= kTwinCopied && t->picture != stereo::picture()) {", "            if (false) {"]]
+
+[[stereo_echo.mutant]]
+name = "the left's put over what an earlier dispatch left for the right eye"
+replace = [[" && t->picture != stereo::picture()) {   // (later", ") {   // (later"]]
+
+[[stereo_echo.mutant]]
+name = "both eyes dispatched by the left's counts"
+replace = [["if (!right.buffer) return vkCmdDispatchIndirect", "if (true) return vkCmdDispatchIndirect"]]
+
+[[stereo_echo.mutant]]
+name = "counts at the start of the buffer read"
+replace = [["return {(uint64_t)t.buffer, addr - t.addr};", "return {(uint64_t)t.buffer, 0};"]]
+
+[[stereo_echo.mutant]]
+name = "the grid copied among the packets kept"
+replace = [["    }\n    patch_grid(cmd, args);", "    }\n    (void)args;"]]
+
+[[stereo_echo.mutant]]
+name = "the left's counts in the right eye's c0"
+replace = [["patch_grid(cmd, BufferRef{(VkBuffer)right.buffer, right.offset});", "patch_grid(cmd, args);"]]
+
+[[stereo_echo.mutant]]
+name = "one c0 for counts written for each eye"
+replace = [["twin_place(indirect, 12); right.buffer) {", "twin_place(indirect, 12); false) {"]]
+
+[[stereo_echo.mutant]]
+name = "a second c0 for counts written for neither"
+replace = [["twin_place(indirect, 12); right.buffer) {", "twin_place(indirect, 12); true) {"]]
+
+[[stereo_echo.mutant]]
+name = "the right's c0 with its counts alone"
+replace = [["            driver_bank_fill(s, 0, 5, cur->mapped + at, n);\n", ""]]
+
+[[stereo_echo.mutant]]
+name = "the left's c0 not given its counts back"
+replace = [["        grid_patch_buf = left_in, grid_patch_at = left_at;\n", ""]]
+
+[[stereo_echo.mutant]]
+name = "a dispatch left out half way still kept"
+replace = [["    rec::range_drop();   // (a dispatch's", "    // (a dispatch's"]]
+
 [eye_pictures_header]
 source = "gpu/vk/vk_stereo.h"
 whole = true
-replace = [['#include "vk_loader.h"', "#define VK_NO_PROTOTYPES\n#include <vulkan/vulkan.h>"]]
+replace = [['#include "stereo_submissions.h"', '#include "gpu/vk/stereo_submissions.h"'], ['#include "vk_loader.h"', "#define VK_NO_PROTOTYPES\n#include <vulkan/vulkan.h>"]]
 
 [eye_pictures]
 source = "gpu/vk/vk_stereo.cpp"
@@ -1608,8 +1833,73 @@ replace = [
   ['#include "settings/options.h"', ""],
   ['#include "settings/output.h"', ""],
   ['#include "stereo_rules.h"', '#include "gpu/vk/stereo_rules.h"'],
+  ['#include "vk_draw.h"', ""],
+  ['#include "vk_headset.h"', ""],
   ['#include "vk_internal.h"', ""],
+  ['#include "vk_recorder.h"', ""],
+  ['#include "vk_texture.h"', ""],
+  ['#include "vk_work.h"', ""],
 ]
+
+[[eye_pictures.mutant]]
+name = "started with no render thread"
+replace = [[" || !replay_render_thread_on() ? ", " ? "]]
+
+[[eye_pictures.mutant]]
+name = "the stand-in's second dispatch into the left's again"
+replace = [["        images[i].imageView = right_view(images[i].imageView);\n", "        writes |= right_view(images[i].imageView) != images[i].imageView;\n"]]
+
+[[eye_pictures.mutant]]
+name = "a stand-in for a picture of one eye made twice"
+replace = [["    if (!writes) return;\n", ""]]
+
+[[eye_pictures.mutant]]
+name = "four images too many for a stand-in"
+replace = [["if (n > std::size(right)) return;", "if (n >= std::size(right)) return;"]]
+
+[[eye_pictures.mutant]]
+name = "a fifth image written past the four there is room for"
+replace = [["if (n > std::size(right)) return;", "if (n > 5) return;"]]
+
+[[eye_pictures.mutant]]
+name = "a descriptor with no image read as one"
+replace = [["        if (!w[i].pImageInfo) return;\n", ""]]
+
+[[eye_pictures.mutant]]
+name = "started without the switch"
+replace = [["if (on() || !env_on(\"RX_VK_STEREO\")) return;", "if (on()) return;"]]
+
+[[eye_pictures.mutant]]
+name = "started with no headset"
+replace = [["!headset::on()                  ? \"no headset\"", "false ? \"no headset\""]]
+
+[[eye_pictures.mutant]]
+name = "started with no recorder thread"
+replace = [["rec::mode() != rec::THREAD", "false"]]
+
+[[eye_pictures.mutant]]
+name = "started with a recorder that runs nothing again"
+replace = [["!rec::fast_active()", "false"]]
+
+[[eye_pictures.mutant]]
+name = "one query a draw, for both eyes"
+replace = [["    occ_per_draw = 2;\n", ""]]
+
+[[eye_pictures.mutant]]
+name = "the draws made for the places of the head before"
+replace = [["    set_apart({{b.eyes.x[0], b.eyes.x[1]}});\n", ""]]
+
+[[eye_pictures.mutant]]
+name = "a picture for each eye said of an image of one layer"
+replace = [["(submissions.picture(value) & (shown && shown->eyes == 2))", "submissions.picture(value)"]]
+
+[[eye_pictures.mutant]]
+name = "a picture of one eye's submissions shown an eye each"
+replace = [["(submissions.picture(value) & (shown && shown->eyes == 2))", "(submissions.picture(value) | (shown && shown->eyes == 2))"]]
+
+[[eye_pictures.mutant]]
+name = "a left view given out for the right's"
+replace = [["== rec::ViewTable::Found::twin ? (VkImageView)right : left;", "== rec::ViewTable::Found::twin ? left : left;"]]
 
 [[eye_pictures.mutant]]
 name = "the right eye's view of the left's layer"
@@ -1656,9 +1946,92 @@ replace = [["if (!on() || sparse) return 1;", "if (!on()) return 1;"]]
 source = "gpu/vk/vk_texture.cpp"
 between = ["struct UploadLayoutGuard {", "/// (longshot) Whether an image of this shape uploads through the GPU unswizzle"]
 
+[eye_depth_fill]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{between = ["/// (a picture for each eye, vk_stereo.h) The left eye's layer copied into the right's", "/// (a picture for each eye, vk_stereo.h) What the game's memory gave"]},
+         {block = "[[gnu::noinline]] void texture_depth_fill_begins(VkCommandBuffer cmd, Texture* tex, uint32_t level) {"},
+         {block = "void textures_right_from_left(VkCommandBuffer cmd) {"}]
+
+[[eye_depth_fill.mutant]]
+name = "the pass on any driver"
+replace = [[" && dev.policy.depth_left_attached;", ";"]]
+
+[[eye_depth_fill.mutant]]
+name = "the pass for a picture of one eye"
+replace = [["return tex.eyes == 2 && is_depth", "return is_depth"]]
+
+[[eye_depth_fill.mutant]]
+name = "the pass for a colour picture"
+replace = [["tex.eyes == 2 && is_depth_texture(&tex) && dev", "tex.eyes == 2 && dev"]]
+
+[[eye_depth_fill.mutant]]
+name = "the right layer attached"
+replace = [["{tex.aspect, level, 1, 0, 1}", "{tex.aspect, level, 1, 1, 1}"]]
+
+[[eye_depth_fill.mutant]]
+name = "its depth cleared by it"
+replace = [["a.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD", "a.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR"]]
+
+[[eye_depth_fill.mutant]]
+name = "its depth thrown away by it"
+replace = [["VK_ATTACHMENT_STORE_OP_STORE", "VK_ATTACHMENT_STORE_OP_DONT_CARE"]]
+
+[[eye_depth_fill.mutant]]
+name = "attached in the layout the draws left"
+replace = [["    texture_transition_layout(cmd, tex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);\n    attach", "    attach"]]
+
+[[eye_depth_fill.mutant]]
+name = "none before an upload"
+replace = [["if (!left_depth_due(tex) || !tex.gpu_written || !tex.image) return;", "return;"]]
+
+[[eye_depth_fill.mutant]]
+name = "one before every upload"
+replace = [[" || !tex.gpu_written", ""]]
+
+[[eye_depth_fill.mutant]]
+name = "the right's pictures into the left's"
+replace = [["c.srcSubresource = {tex.aspect, l, 0, 1}, c.dstSubresource = {tex.aspect, l, 1, 1}", "c.srcSubresource = {tex.aspect, l, 1, 1}, c.dstSubresource = {tex.aspect, l, 0, 1}"]]
+
+[[eye_depth_fill.mutant]]
+name = "a picture of one eye copied too"
+replace = [["if (tex->eyes != 2 || !tex->image) continue;", "if (!tex->image) continue;"]]
+
+[eye_regions]
+source = "gpu/vk/vk_xfer.cpp"
+between = ["template <class Region> struct EyeRegions {", "// (longshot, SegXfer) a copy across a cut that cannot be recorded"]
+
+[[eye_regions.mutant]]
+name = "the left eye's alone"
+replace = [["        if (to->eyes != 2) return;\n", "        if (to) return;\n"]]
+
+[[eye_regions.mutant]]
+name = "both layers of an image with one"
+replace = [["        if (to->eyes != 2) return;\n", ""]]
+
+[[eye_regions.mutant]]
+name = "the left's into both, from the eyes' too"
+replace = [["if (from && from->eyes == 2)", "if (false)"]]
+
+[[eye_regions.mutant]]
+name = "a second layer read of an image with one"
+replace = [["if (from && from->eyes == 2)", "if (from)"]]
+
+[[eye_regions.mutant]]
+name = "the buffer's copy into the left's twice"
+replace = [["n = 2, r[1].imageSubresource.baseArrayLayer = 1;", "n = 2;"]]
+
+[[eye_regions.mutant]]
+name = "the left's layer cleared twice"
+replace = [["    a.imageView = stereo::right_view(a.imageView);\n", ""]]
+
+[[eye_regions.mutant]]
+name = "an image of one eye cleared twice"
+replace = [["    if (tex->eyes != 2) return;\n    a", "    (void)tex;\n    a"]]
+
 [upload_both_eyes]
 source = "gpu/vk/vk_texture.cpp"
-block = "[[gnu::noinline]] void upload_both_eyes(Texture& tex, bool uploaded) {"
+parts = [{block = "void right_from_left(VkCommandBuffer cmd, const Texture& tex) {"},
+         {block = "[[gnu::noinline]] void upload_both_eyes(Texture& tex, bool uploaded) {"}]
 
 [[upload_both_eyes.mutant]]
 name = "the right eye's layer copied to itself"
@@ -1780,11 +2153,11 @@ replace = [["if (stereo::on()) r.eye.i = 0, r.eye.used = 0, r.eye.places.clear()
 
 [[stereo_uniforms.mutant]]
 name = "a dispatch taken for the draw before it"
-replace = [[" || st.nvn_stage == 5) return;", ") return;"]]
+replace = [["!(st.nvn_stage == 5 ? computing : drawing)", "!(computing | drawing)"]]
 
 [[stereo_uniforms.mutant]]
 name = "every draw taken for an eye's"
-replace = [["if (!drawing || !copies_of(", "if (!copies_of("]]
+replace = [["if (!(drawing | computing) || !copies_of(", "if (!copies_of("], ["!(st.nvn_stage == 5 ? computing : drawing)", "(st.nvn_stage == 5 && !computing)"]]
 
 [[stereo_uniforms.mutant]]
 name = "descriptors kept from an eye's draw to a shadow map's"

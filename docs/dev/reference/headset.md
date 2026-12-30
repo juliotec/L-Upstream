@@ -131,8 +131,8 @@ and poses no present took (each a picture posed a frame off).
 **The eyes.** A picture with a pose that is still kept is shown as a projection layer of two views on its swapchain:
 each view posed where that head was, at its eye's place; its rectangle the eye's box of the picture widened by the
 margin and kept inside it, whole pixels outward; its FOV those pixels' (`eye_cut`). The runtime turns it to the head at
-display. Both eyes see the same picture (no parallax): nothing draws one for each eye yet. A present that hands over two
-layers (`Source::layers`) has them shown an eye each: the copies and the swapchain have a layer for each eye from the
+display. Both eyes see the same picture (no parallax), unless `RX_VK_STEREO=1` draws [one for each eye](#a-picture-for-each-eye).
+A present that hands over two layers (`Source::layers`) has them shown an eye each: the copies and the swapchain have a layer for each eye from the
 first such picture on, and each view is posed where its picture was drawn from, the eye's place kept with the pose
 (`HeadPose::eye_x`), not where the eye is by then. Shown on the screen in the room it is the left eye's. A runtime whose
 FOV is fixed (`fovMutable` false) gets each eye's located FOV exactly, its rectangle to the nearest pixel; when its eyes
@@ -149,8 +149,11 @@ that fixes the FOV has no margin: any turn before display shows its edge. A rece
 pictures in flight from before it are shown once from the old room, one jump.
 
 The culling's apex is the drawn camera's: in mono it culls, draws and is each eye's view, which the runtime turns and
-never shifts, so nothing at an eye's edge is culled that the picture holds. Stereo's two eyes beside it will need the
-apex pulled back by half their distance over the lens's tangent.
+never shifts, so nothing at an eye's edge is culled that the picture holds. A picture for each eye is drawn from half the eye
+distance beside that apex and culled from it all the same. `kThirdMargin` covers that from about half a metre ahead on: the lens
+culled by is 1.05 times the widest outer tangent `t` of the eyes, so an eye `e` metres to the side sees past it at its outer edge
+only nearer than `e / (0.05 t)`. For eyes 63 mm apart (`e` = 0.0315) that is 0.53 m for an outer edge at 50 degrees and 0.46 m at
+54 (the camera's metres are the head's). A head turned past its picture's pose uses up some of the same margin.
 
 **Steady while the head drives.** The game picks a model's level of detail by its depth along the view and the lens, and
 fits the sun's nearest shadow map to the view each frame: with the head on its camera, every look would change levels
@@ -234,9 +237,11 @@ view with it, as the game's camera does when the stick is pushed sideways.
 
 ## A picture for each eye
 
-Groundwork: nothing starts it yet, so each place below is one test that says no. `gpu/vk/vk_stereo.h` says which pictures and which
-cameras of a frame belong to the eyes; the right eye's pass is the left's run again by the recorder with other views and buffer
-places ([a pass run again](threads.md#a-pass-run-again)).
+`RX_VK_STEREO=1` (off unless set, read at the start) draws Third person for each eye, from the eye's own place. It needs the VR
+Headset row on and Threaded rendering, whose recorder thread draws the right eye; without either the log says why and there is one
+picture for both. `gpu/vk/vk_stereo.h` says which pictures and which cameras of a frame belong to the eyes; the right eye's pass is
+the left's run again by the recorder with other views and buffer places ([a pass run again](threads.md#a-pass-run-again)). Off,
+each place below is one test that says no.
 
 - **The pictures.** An image the game draws an eye's view into gets a second layer, the right eye's. `stereo_rules.h`'s `eye_image`
   tells them by shape: the picture's and the 3D's size, their halves and the bloom's, never a shadow map, a cube or an array. The
@@ -245,8 +250,34 @@ places ([a pass run again](threads.md#a-pass-run-again)).
 - **The cameras.** A draw into the eyes' pictures alone reads a copy of each uniform buffer that holds the camera, moved half the eye
   distance to its side (`stereo_uniforms.h`, the places in `stereo_rules.h`). The scene's own block is known by the matrices in it that
   must agree; another buffer is moved only where its numbers are that camera's. One that does not match, or that the GPU writes, is
-  read as the game made it, and so is every buffer of a dispatch. The game's memory is never changed.
+  read as the game made it. The game's memory is never changed.
 - **For the recorder:** the views in `right_views`, and the right eye's copy of each buffer in the recording's `PlaceTable`.
+- **The passes** (`stereo_echo.h`). A pass into the eyes' pictures is recorded once and run twice, the left's first. One that has a
+  target of another kind, or that the recorder refuses, is drawn into the left alone, and counted.
+- **The dispatches.** One that stores into an eyes' picture is run for both. A buffer it writes on the way, for a later dispatch
+  to read, gets a twin for the right eye, for that picture. A dispatch by group counts written so has each eye's own, also in the
+  constants its program reads them from. A dispatch that only reads the eyes' pictures (the exposure) runs once.
+- **The game's upscale** runs for both, and so does what the renderer puts in its place without a history: the Upscaler row's Off and
+  MAKO Scaler, and the stand-ins on a graphics card that does not run the game's network (`dispatch_right`).
+- **Copies, resolves, blits and clears** into an eyes' picture are made for both layers (`vk_xfer.cpp`), and so is the Sharpness.
+- **What is hidden.** With Occlusion query counts on, a draw has a query for each eye, and the game is told the sum: a thing that either
+  eye sees is seen.
+- **Which head.** Each submission is drawn with the eyes of its own frame's head (`stereo_submissions.h`), kept from a picture's first
+  submission to its last. With no head for 30 pictures (the title, a movie, a menu that stops the game) the left eye's alone is drawn,
+  as with the switch off, and the headset shows the flat screen; when the head is back the right eye's pictures are first filled from
+  the left's, for what a frame reads of the one before.
+- **Upscalers and ray tracing do not run** with it: each upscaler keeps the history of one picture, and each part of the ray tracing
+  traces for one.
+- **Draws share a pass by their boxes** (`draw_box.h`) only without it: the boxes are of the game's one camera, and two draws that are
+  apart there may meet in an eye.
+- **What draws into the left eye's alone:** the mods' screen effects and world layer, and ReShade. They take the one image they are
+  given, whose view is the left's.
+- **NVIDIA's driver** tests the left eye's draws against an old clear after a copy filled both layers of a depth image. An empty pass
+  over the left layer right before such a copy avoids it (`device_policy.h depth_left_attached`).
+
+Every 10 s the log counts a frame's passes and dispatches run for both and those left with the left alone (`vk: stereo: a frame's passes
+for both eyes ...`). `FAKE_XR_IPD` sets [the fake headset](fake-headset.md)'s eye distance: at 0 mm both eyes' pictures are the same to the
+pixel, and at 63 near things shift more than far ones.
 
 ## The controllers
 

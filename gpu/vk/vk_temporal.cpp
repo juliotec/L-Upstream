@@ -101,6 +101,7 @@
 #include "vk_texture.h"
 #include "vk_world_depth.h"   // (longshot: the mods' World roots tested against the scene's depth, temporal_world_depth)
 #include "vk_world_layer.h"   // (longshot: the mods' world layer, world_layer_any and temporal_world_scene)
+#include "vk_stereo.h"
 #include "vk_sharpen.h"       // (longshot: sharpen_depth_wanted)
 #include "vk_program_hooks.h"
 #include "vk_effects.h"       // (longshot: fx_depth_wanted, the mods' screen effects that sample the scene's depth)
@@ -169,6 +170,9 @@ int temporal_row() {
     return v;
 }
 
+/// (a picture for each eye) No engine: it keeps one picture's history, and would give the right eye the left's
+[[gnu::noinline]] static int with_one_history(int row) { return stereo::one_history() ? row : (int)ur::GAME; }
+
 ActiveUpscaler temporal_active() {
     const int dlss = env_dlss(), fsr4 = env_fsr4(), xess = env_xess();
     int v = temporal_row();
@@ -176,6 +180,7 @@ ActiveUpscaler temporal_active() {
     if (dlss > 0) v = ur::DLSS, force_aa = dlss >= 2;
     else if (fsr4 > 0) v = ur::FSR4, force_aa = fsr4 >= 2;
     else if (xess > 0) v = ur::XESS, force_aa = xess >= 2;
+    v = with_one_history(v);
     // (longshot) FSR 3.1, the row's FSR3 or RX_VK_FSR=1, is an engine of this chain (vk_fsr3.h fsr3_on_chain): its inputs are the
     // chain's, the skinned draws' motion in them. A switch above goes over the row's FSR 3.1 (fsr3_chosen asks
     // temporal_env_chosen); RX_VK_FSR=1 goes over them
@@ -3055,6 +3060,7 @@ bool stretch_record(VkCommandBuffer cmd, VkImageView in_view, const Texture* out
     vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 2, w);
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, scaler ? sizeof pc : sizeof pc.size, &pc);
     vkCmdDispatch(cmd, (ow + 7) / 8, (oh + 7) / 8, 1);
+    stereo::dispatch_right(cmd, layout, 2, w, (ow + 7) / 8, (oh + 7) / 8);
     full_barrier(cmd);
     return true;
 }

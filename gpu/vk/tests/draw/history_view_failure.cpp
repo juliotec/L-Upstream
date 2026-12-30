@@ -125,6 +125,10 @@ void VKAPI_CALL push(VkCommandBuffer, VkPipelineBindPoint, VkPipelineLayout, uin
 PFN_vkCmdPushDescriptorSetKHR vkCmdPushDescriptorSetKHR = push;
 void vkCmdPushConstants(VkCommandBuffer, VkPipelineLayout, VkShaderStageFlags, uint32_t, uint32_t, const void*) {}
 void vkCmdDispatch(VkCommandBuffer, uint32_t, uint32_t, uint32_t) { ++dispatches; }
+namespace stereo {
+bool one_history(bool wanted) { return wanted; }
+void dispatch_right(VkCommandBuffer, VkPipelineLayout, uint32_t, const VkWriteDescriptorSet*, uint32_t, uint32_t) {}
+}
 #include "cut/mask_retire.inc"
 #include "cut/history_blend.inc"
 #include "cut/taau_typed_upscale.inc"
