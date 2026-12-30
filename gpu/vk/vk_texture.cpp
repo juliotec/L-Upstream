@@ -9751,44 +9751,81 @@ void texture_frame(uint64_t completed) {
         {
             static std::atomic<bool> busy{false};
             static std::atomic<uint64_t> last_unreturned_mb{0};
+            static std::atomic<uint64_t> last_priv_bytes{0};
+            static std::atomic<bool> trim_deferred{false};
+            static const bool trim_pressure_only = env_on_or("RX_VK_TRIM_PRESSURE_ONLY", 1);
             const bool log_malloc = frame_no % 1800 == 0;
             const bool check_malloc = log_malloc || (linux_pressed && frame_no % 600 == 0);
-            if (check_malloc && !busy.exchange(true)) {
-                const bool pressed_now = linux_pressed;
-                jobs_push([log_malloc, pressed_now] {
-                    static const uint64_t trim_mb = settings_start().malloc_trim_mb > 0 ? (uint64_t)settings_start().malloc_trim_mb - 1 : 192;   // (0 Auto, else n + 1)
-                    const uint64_t threshold_mb = pressed_now && trim_mb > 64 ? 64 : trim_mb;
-                    const struct mallinfo2 a = mallinfo2();
-                    const uint64_t free_mb = (uint64_t)(a.fordblks >> 20);
-                    const uint64_t prev_unreturned = last_unreturned_mb.load(std::memory_order_relaxed);
-                    PROCESS_MEMORY_COUNTERS_EX pm0{};
-                    pm0.cb = sizeof pm0;
-                    K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pm0, sizeof pm0);
-                    if (log_malloc)
-                        logf("vk: malloc: %llu MB in arenas (%llu MB in use, %llu MB free, %llu MB of it at the tops), %llu MB mapped",
-                             (unsigned long long)(a.arena >> 20), (unsigned long long)(a.uordblks >> 20), (unsigned long long)free_mb,
-                             (unsigned long long)(a.keepcost >> 20), (unsigned long long)(a.hblkhd >> 20));
-                    if (threshold_mb && free_mb >= threshold_mb && (log_malloc || !prev_unreturned || free_mb >= prev_unreturned + 64)) {
-                        uint64_t avail0 = 0, swap0 = 0, avail1 = 0, swap1 = 0;
-                        linux_pressure::read_meminfo(&avail0, &swap0);
-                        const auto t0 = std::chrono::steady_clock::now();
-                        malloc_trim(0);
-                        PROCESS_MEMORY_COUNTERS_EX pm1{};
-                        pm1.cb = sizeof pm1;
-                        K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pm1, sizeof pm1);
-                        linux_pressure::read_meminfo(&avail1, &swap1);
-                        const uint64_t now_free_mb = (uint64_t)(mallinfo2().fordblks >> 20);
-                        const uint64_t before_mb = (uint64_t)(pm0.PrivateUsage >> 20), after_mb = (uint64_t)(pm1.PrivateUsage >> 20);
-                        const uint64_t priv_saved_mb = before_mb > after_mb ? before_mb - after_mb : 0;
-                        const uint64_t sys_saved_mb = (avail1 + swap1) > (avail0 + swap0) ? ((avail1 + swap1) - (avail0 + swap0)) >> 20 : 0;
-                        const uint64_t saved_mb = std::max(priv_saved_mb, sys_saved_mb);
-                        last_unreturned_mb.store(saved_mb < 16 ? now_free_mb : 0, std::memory_order_relaxed);
-                        logf("vk: malloc_trim: %llu MB free in the arenas now, the process's private memory %llu -> %llu MB (%.0f ms)",
-                             (unsigned long long)now_free_mb, (unsigned long long)before_mb, (unsigned long long)after_mb,
-                             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
-                    }
-                    busy = false;
-                });
+            const bool light_frame = stream_last_draws.load(std::memory_order_relaxed) < texture_stream::kLightDraws;
+            const bool maybe_deferred = trim_pressure_only && light_frame && trim_deferred.load(std::memory_order_acquire);
+            if ((check_malloc || maybe_deferred) && !busy.exchange(true, std::memory_order_acq_rel)) {
+                const bool had_deferred = trim_deferred.exchange(false, std::memory_order_relaxed);
+                const bool run_deferred = trim_pressure_only && light_frame && had_deferred;
+                if (!check_malloc && !run_deferred) {
+                    busy.store(false, std::memory_order_release);
+                } else {
+                    const bool pressed_now = linux_pressed;
+                    const bool do_log = log_malloc || (trim_pressure_only && had_deferred);
+                    const bool pressure_only = trim_pressure_only;
+                    const uint64_t avail_res = linux_avail_reserve();
+                    const uint64_t commit_res = commit_reserve();
+                    jobs_push([do_log, pressed_now, pressure_only, avail_res, commit_res] {
+                        static const uint64_t trim_mb = settings_start().malloc_trim_mb > 0 ? (uint64_t)settings_start().malloc_trim_mb - 1 : 192;   // (0 Auto, else n + 1)
+                        PROCESS_MEMORY_COUNTERS_EX pm0{};
+                        pm0.cb = sizeof pm0;
+                        const bool have_priv =
+                            K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pm0, sizeof pm0) != 0 &&
+                            pm0.PrivateUsage > 0;
+                        const bool light_now = stream_last_draws.load(std::memory_order_relaxed) < texture_stream::kLightDraws;
+                        if (pressure_only && settings_start().malloc_trim_mb <= 0 && !pressed_now && !light_now) {
+                            uint64_t avail0 = 0, swap0 = 0;
+                            bool has_swap = true;
+                            const bool have_mem = linux_pressure::read_meminfo(&avail0, &swap0, nullptr, nullptr, &has_swap);
+                            const uint64_t priv_base = last_priv_bytes.load(std::memory_order_relaxed);
+                            if (!linux_pressure::should_check_malloc_trim(pressed_now, light_now, avail0, swap0, avail_res,
+                                                                          commit_res, pm0.PrivateUsage, priv_base,
+                                                                          have_mem && have_priv, has_swap)) {
+                                if (have_priv && (!priv_base || pm0.PrivateUsage < priv_base))
+                                    last_priv_bytes.store(pm0.PrivateUsage, std::memory_order_relaxed);
+                                trim_deferred.store(true, std::memory_order_release);
+                                busy.store(false, std::memory_order_release);
+                                return;
+                            }
+                        }
+                        const uint64_t threshold_mb = pressed_now && trim_mb > 64 ? 64 : trim_mb;
+                        const struct mallinfo2 a = mallinfo2();
+                        const uint64_t free_mb = (uint64_t)(a.fordblks >> 20);
+                        const uint64_t prev_unreturned = last_unreturned_mb.load(std::memory_order_relaxed);
+                        if (do_log)
+                            logf("vk: malloc: %llu MB in arenas (%llu MB in use, %llu MB free, %llu MB of it at the tops), %llu MB mapped",
+                                 (unsigned long long)(a.arena >> 20), (unsigned long long)(a.uordblks >> 20), (unsigned long long)free_mb,
+                                 (unsigned long long)(a.keepcost >> 20), (unsigned long long)(a.hblkhd >> 20));
+                        uint64_t next_priv = have_priv ? pm0.PrivateUsage : 0;
+                        if (threshold_mb && free_mb >= threshold_mb && (do_log || !prev_unreturned || free_mb >= prev_unreturned + 64)) {
+                            uint64_t avail0 = 0, swap0 = 0, avail1 = 0, swap1 = 0;
+                            linux_pressure::read_meminfo(&avail0, &swap0);
+                            const auto t0 = std::chrono::steady_clock::now();
+                            malloc_trim(0);
+                            PROCESS_MEMORY_COUNTERS_EX pm1{};
+                            pm1.cb = sizeof pm1;
+                            if (K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pm1, sizeof pm1) &&
+                                pm1.PrivateUsage > 0)
+                                next_priv = pm1.PrivateUsage;
+                            linux_pressure::read_meminfo(&avail1, &swap1);
+                            const uint64_t now_free_mb = (uint64_t)(mallinfo2().fordblks >> 20);
+                            const uint64_t before_mb = (uint64_t)(pm0.PrivateUsage >> 20), after_mb = (uint64_t)(pm1.PrivateUsage >> 20);
+                            const uint64_t priv_saved_mb = before_mb > after_mb ? before_mb - after_mb : 0;
+                            const uint64_t sys_saved_mb = (avail1 + swap1) > (avail0 + swap0) ? ((avail1 + swap1) - (avail0 + swap0)) >> 20 : 0;
+                            const uint64_t saved_mb = std::max(priv_saved_mb, sys_saved_mb);
+                            last_unreturned_mb.store(saved_mb < 16 ? now_free_mb : 0, std::memory_order_relaxed);
+                            logf("vk: malloc_trim: %llu MB free in the arenas now, the process's private memory %llu -> %llu MB (%.0f ms)",
+                                 (unsigned long long)now_free_mb, (unsigned long long)before_mb, (unsigned long long)after_mb,
+                                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+                        }
+                        if (next_priv) last_priv_bytes.store(next_priv, std::memory_order_relaxed);
+                        busy.store(false, std::memory_order_release);
+                    });
+                }
             }
         }
 #endif

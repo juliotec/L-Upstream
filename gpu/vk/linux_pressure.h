@@ -203,4 +203,40 @@ constexpr uint64_t episode_want(uint64_t want, uint64_t deepest_shortfall, uint6
     return want < room ? want : room;
 }
 
+/// Whether periodic glibc heap trimming (mallinfo2 + malloc_trim(0)) should run right now (RX_VK_TRIM_PRESSURE_ONLY).
+/// Both mallinfo2() and malloc_trim(0) lock every glibc arena and madvise(MADV_DONTNEED) triggers cross-core TLB
+/// shootdowns (28-209 ms render-thread stalls on 4-core handhelds). Always runs when:
+/// - Linux memory pressure is active (pressed),
+/// - the frame is a light/loading frame (light_frame: draws < texture_stream::kLightDraws),
+/// - /proc/meminfo or a non-zero private-memory sample is unavailable (!have_meminfo),
+/// - MemAvailable or (when swap is enabled) MemAvailable + SwapFree is within kClearMargin (256 MB) of its reserve,
+/// - or process private memory has grown by at least kTrimPrivGrowthBytes (512 MB) above its initial or post-trim baseline.
+/// Note: this is a periodic trigger sampled every 1800 presents during healthy continuous gameplay (not a hard 512 MB
+/// cap): the initial baseline can already include retained heap memory, and heap growth between 1800-present samples can
+/// overshoot 512 MB until the next sample, a light/loading frame, or memory pressure fires.
+constexpr uint64_t kTrimPrivGrowthBytes = 512ull << 20;
+constexpr bool should_check_malloc_trim(bool pressed, bool light_frame, uint64_t avail_bytes,
+                                        uint64_t swap_free_bytes, uint64_t avail_reserve_bytes,
+                                        uint64_t commit_reserve_bytes, uint64_t priv_bytes,
+                                        uint64_t priv_baseline_bytes, bool have_meminfo,
+                                        bool has_swap = true) {
+    if (pressed || light_frame || !have_meminfo) return true;
+    const uint64_t near_avail = avail_reserve_bytes
+                                    ? (avail_reserve_bytes <= UINT64_MAX - kClearMargin
+                                           ? avail_reserve_bytes + kClearMargin
+                                           : UINT64_MAX)
+                                    : 0;
+    const uint64_t near_commit = commit_reserve_bytes
+                                     ? (commit_reserve_bytes <= UINT64_MAX - kClearMargin
+                                            ? commit_reserve_bytes + kClearMargin
+                                            : UINT64_MAX)
+                                     : 0;
+    if (shortfall(avail_bytes, swap_free_bytes, near_avail, near_commit, has_swap) > 0) return true;
+    if (!priv_baseline_bytes) return false;
+    const uint64_t growth_line = priv_baseline_bytes <= UINT64_MAX - kTrimPrivGrowthBytes
+                                     ? priv_baseline_bytes + kTrimPrivGrowthBytes
+                                     : UINT64_MAX;
+    return priv_bytes >= growth_line;
+}
+
 } // namespace linux_pressure

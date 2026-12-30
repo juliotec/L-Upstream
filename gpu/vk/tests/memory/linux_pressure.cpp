@@ -165,6 +165,41 @@ void test_meminfo_and_shortfall(const std::string& dir) {
     NEED(!is_critical(400 * kMB, 0, 0, 0));
     NEED(!is_critical(600 * kMB, 2000 * kMB, 512 * kMB, kDefaultCommitReserve));
     NEED(is_critical(500 * kMB, 2000 * kMB, 512 * kMB, kDefaultCommitReserve));
+
+    // 7. Periodic Linux malloc_trim gating (RX_VK_TRIM_PRESSURE_ONLY)
+    // Healthy Deck / desktop: comfortable MemAvailable (>= avail_res + 256 MB), comfortable commit, RSS below baseline + 512 MB
+    NEED(!should_check_malloc_trim(false, false, 1792 * kMB, 6000 * kMB, 1536 * kMB, 2560 * kMB, 1511 * kMB, 1000 * kMB, true, true));
+    NEED(should_check_malloc_trim(false, false, 1791 * kMB, 6000 * kMB, 1536 * kMB, 2560 * kMB, 900 * kMB, 1000 * kMB, true, true));      // (< avail_res + 256 MB)
+    NEED(should_check_malloc_trim(false, false, 2000 * kMB, 815 * kMB, 1536 * kMB, 2560 * kMB, 900 * kMB, 1000 * kMB, true, true));       // (< commit_res + 256 MB)
+    NEED(!should_check_malloc_trim(false, false, 2000 * kMB, 816 * kMB, 1536 * kMB, 2560 * kMB, 900 * kMB, 1000 * kMB, true, true));      // (== commit_res + 256 MB)
+    NEED(!should_check_malloc_trim(false, false, 2000 * kMB, 0, 1536 * kMB, 2560 * kMB, 900 * kMB, 1000 * kMB, true, false));             // (swapless: commit ignored)
+    NEED(should_check_malloc_trim(true, false, 8000 * kMB, 6000 * kMB, 1536 * kMB, 2560 * kMB, 500 * kMB, 1000 * kMB, true, true));       // (pressed)
+    NEED(should_check_malloc_trim(false, true, 8000 * kMB, 6000 * kMB, 1536 * kMB, 2560 * kMB, 500 * kMB, 1000 * kMB, true, true));       // (light/loading frame)
+    // High-RAM desktop (4 GB live RssAnon with kept shader modules): skips until RSS grows >= 512 MB above baseline
+    NEED(!should_check_malloc_trim(false, false, 40000 * kMB, 8000 * kMB, 1536 * kMB, 2560 * kMB, 4607 * kMB, 4096 * kMB, true, true));
+    NEED(should_check_malloc_trim(false, false, 40000 * kMB, 8000 * kMB, 1536 * kMB, 2560 * kMB, 4608 * kMB, 4096 * kMB, true, true));
+    // Initial check (baseline == 0): defers cleanly when unpressed and above reserves
+    NEED(!should_check_malloc_trim(false, false, 8000 * kMB, 6000 * kMB, 1536 * kMB, 2560 * kMB, 4096 * kMB, 0, true, true));
+    // !have_meminfo / unavailable private RSS (PrivateUsage == 0) fallback MUST return true even with healthy avail/swap
+    NEED(should_check_malloc_trim(false, false, 8000 * kMB, 6000 * kMB, 1536 * kMB, 2560 * kMB, 900 * kMB, 1000 * kMB, false, true));
+    NEED(should_check_malloc_trim(false, false, 8000 * kMB, 6000 * kMB, 1536 * kMB, 2560 * kMB, 0, 1000 * kMB, false, true));
+    // Deferred periodic trim serviced under pressure preserves full trim eligibility (do_log = log_malloc || (trim_pressure_only && had_deferred))
+    {
+        const bool log_malloc = false, trim_pressure_only = true, had_deferred = true;
+        const bool do_log = log_malloc || (trim_pressure_only && had_deferred);
+        NEED(do_log);
+    }
+    // Zero-reserve ternaries MUST stay 0 even when avail < kClearMargin (catches deleting reserve ? ... : 0)
+    NEED(!should_check_malloc_trim(false, false, 100 * kMB, 0, 0, 0, 1400 * kMB, 1000 * kMB, true, true));
+    NEED(should_check_malloc_trim(false, false, 100 * kMB, 0, 0, 0, 1512 * kMB, 1000 * kMB, true, true));
+    NEED(!should_check_malloc_trim(false, false, 100 * kMB, 4000 * kMB, 0, 2560 * kMB, 1000 * kMB, 1000 * kMB, true, true));               // (avail_res=0, commit met)
+    NEED(should_check_malloc_trim(false, false, 100 * kMB, 2000 * kMB, 0, 2560 * kMB, 1000 * kMB, 1000 * kMB, true, true));                // (avail_res=0, commit near)
+    NEED(!should_check_malloc_trim(false, false, 2000 * kMB, 0, 1536 * kMB, 0, 1000 * kMB, 1000 * kMB, true, true));                       // (commit_res=0, avail met)
+    // UINT64_MAX overflow saturation guards on reserves and priv_baseline
+    NEED(should_check_malloc_trim(false, false, 8000 * kMB, 0, UINT64_MAX, 0, 1000 * kMB, 1000 * kMB, true, false));
+    NEED(should_check_malloc_trim(false, false, 8000 * kMB, 0, 0, UINT64_MAX - 1, 1000 * kMB, 1000 * kMB, true, true));
+    NEED(!should_check_malloc_trim(false, false, 8000 * kMB, 6000 * kMB, 1536 * kMB, 2560 * kMB, UINT64_MAX - 1, UINT64_MAX - 10, true, true));
+    NEED(should_check_malloc_trim(false, false, 8000 * kMB, 6000 * kMB, 1536 * kMB, 2560 * kMB, UINT64_MAX, UINT64_MAX - 10, true, true));
 }
 
 void test_module_drop_and_reload(const std::string& dir) {
@@ -409,6 +444,25 @@ TEST_CASE("the pressure read each frame, its shortfall given back by the imports
     const std::string gfx = src_block(cache, "bool program_cache_complete_graphics(const Program& prog)");
     const std::string tail = gfx.substr(src_at(gfx, "std::lock_guard lk(light_mu);"));
     CHECK(src_at(tail, "it->second.program != &prog") < src_at(tail, "it->second.failed = true;"));
+
+    // RX_VK_TRIM_PRESSURE_ONLY wiring in texture_frame
+    CHECK(src_has(table, "SW(RX_VK_TRIM_PRESSURE_ONLY,"));
+    CHECK(src_has(frame, "env_on_or(\"RX_VK_TRIM_PRESSURE_ONLY\", 1)"));
+    CHECK(src_has(frame, "const bool light_frame = stream_last_draws.load(std::memory_order_relaxed) < texture_stream::kLightDraws;"));
+    CHECK(src_has(frame, "const bool maybe_deferred = trim_pressure_only && light_frame && trim_deferred.load(std::memory_order_acquire);"));
+    CHECK(src_has(frame, "const bool had_deferred = trim_deferred.exchange(false, std::memory_order_relaxed);"));
+    CHECK(src_has(frame, "const bool run_deferred = trim_pressure_only && light_frame && had_deferred;"));
+    CHECK(src_has(frame, "const bool do_log = log_malloc || (trim_pressure_only && had_deferred);"));
+    CHECK(src_has(frame, "pm0.PrivateUsage > 0;"));
+    CHECK(src_has(frame, "pm1.PrivateUsage > 0)"));
+    CHECK(src_has(frame, "const bool light_now = stream_last_draws.load(std::memory_order_relaxed) < texture_stream::kLightDraws;"));
+    CHECK(src_has(frame, "settings_start().malloc_trim_mb <= 0 && !pressed_now && !light_now"));
+    CHECK(src_has(frame, "linux_pressure::should_check_malloc_trim("));
+    CHECK(src_has(frame, "have_mem && have_priv"));
+    CHECK(src_has(frame, "last_priv_bytes.store("));
+    CHECK(src_has(frame, "trim_deferred.store(true, std::memory_order_release);"));
+    CHECK(src_has(frame, "busy.store(false, std::memory_order_release);"));
+    CHECK(src_at(frame, "linux_pressure::should_check_malloc_trim(") < src_at(frame, "const struct mallinfo2 a = mallinfo2();"));
 }
 
 LS_SELF_MAIN(run_case)
