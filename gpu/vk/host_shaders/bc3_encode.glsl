@@ -35,21 +35,26 @@ uint fit_indices(uint c0, uint c1) {
 }
 
 uvec2 encode_color() {
-    vec3 lo = vec3(255.0), hi = vec3(0.0), mean = vec3(0.0);
+    vec3 lo = vec3(255.0), hi = vec3(0.0), sum = vec3(0.0);
+    // Fuse mean and second-moment sums in one pass (px components are integers in [0, 255],
+    // so sums <= 16*255^2 = 1,040,400 < 2^24 and 1/16 is exact in float32 — zero extra VGPR array).
+    float sxx = 0.0, sxy = 0.0, sxz = 0.0, syy = 0.0, syz = 0.0, szz = 0.0;
     for (uint i = 0u; i < 16u; i++) {
         const vec3 p = rgb_of(px[i]);
-        lo = min(lo, p), hi = max(hi, p), mean += p;
+        lo = min(lo, p), hi = max(hi, p), sum += p;
+        sxx += p.x * p.x, sxy += p.x * p.y, sxz += p.x * p.z, syy += p.y * p.y, syz += p.y * p.z, szz += p.z * p.z;
     }
-    mean *= 1.0 / 16.0;
+    const vec3 mean = sum * (1.0 / 16.0);
     uint c0, c1, idx;
     if (all(equal(lo, hi))) {
         c0 = c1 = quant565(lo), idx = 0u;
     } else {
-        float xx = 0.0, xy = 0.0, xz = 0.0, yy = 0.0, yz = 0.0, zz = 0.0;
-        for (uint i = 0u; i < 16u; i++) {
-            const vec3 d = rgb_of(px[i]) - mean;
-            xx += d.x * d.x, xy += d.x * d.y, xz += d.x * d.z, yy += d.y * d.y, yz += d.y * d.z, zz += d.z * d.z;
-        }
+        const float xx = sxx - sum.x * mean.x;
+        const float xy = sxy - sum.x * mean.y;
+        const float xz = sxz - sum.x * mean.z;
+        const float yy = syy - sum.y * mean.y;
+        const float yz = syz - sum.y * mean.z;
+        const float zz = szz - sum.z * mean.z;
         vec3 axis = hi - lo;
         for (int it = 0; it < 2; it++) {
             const vec3 n = vec3(xx * axis.x + xy * axis.y + xz * axis.z, xy * axis.x + yy * axis.y + yz * axis.z,
@@ -116,13 +121,17 @@ uvec2 encode_punch_through() {
 uvec2 fit_alpha(uint a0, uint a1, out float err) {
     const bool eight = a0 > a1;
     const float f0 = float(a0), f1 = float(a1), steps = eight ? 7.0 : 5.0, span = f1 - f0;
+    // Hoist divisions out of the 16-texel loop (32 divisions saved per alpha block, 64 per BC5 block).
+    const float inv_span = span == 0.0 ? 0.0 : steps / span;
+    const float step_size = span * (eight ? (1.0 / 7.0) : (1.0 / 5.0));
     uvec2 bits = uvec2(a0 | a1 << 8u, 0u);
     err = 0.0;
     for (uint i = 0u; i < 16u; i++) {
         const float a = alpha_of(px[i]);
-        const float s = span == 0.0 ? 0.0 : clamp(round((a - f0) / span * steps), 0.0, steps);
+        const float s = clamp(round((a - f0) * inv_span), 0.0, steps);
         uint code = s == 0.0 ? 0u : s == steps ? 1u : uint(s) + 1u;
-        float d = abs(a - mix(f0, f1, s / steps));
+        // Return exact endpoints at s == 0 and s == steps so err8 stays exactly 0 on two-valued blocks.
+        float d = abs(a - (s == 0.0 ? f0 : s == steps ? f1 : f0 + s * step_size));
         if (!eight) {
             if (a < d) d = a, code = 6u;
             if (255.0 - a < d) d = 255.0 - a, code = 7u;

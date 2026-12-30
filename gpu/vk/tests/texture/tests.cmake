@@ -102,3 +102,4 @@ ls_test(astc_decoder_gpu_device SOURCES astc_decoder_gpu.cpp ${texdecode_astc} "
         NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk" LIBS ${CMAKE_DL_LIBS} FLAGS -O2 -Wno-missing-field-initializers WARN
         ARGS "${CMAKE_CURRENT_LIST_DIR}/texdecode_astc_vectors.vec" --gpu LABELS gpu TIMEOUT 300)
 ls_test(gpu_upload_rows SOURCES gpu_upload_rows.cpp CUTS gpu_upload_rows gpu_upload_limit WARN)
+ls_test(bc3_encode SOURCES bc3_encode.cpp CUTS bc3_encode_glsl WARN)

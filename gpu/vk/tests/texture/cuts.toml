@@ -709,3 +709,11 @@ replace = [["v.format = encoded_nvn_format(t->d.format)", "v.format = t->d.forma
 [tex_view_aspect]
 source = "gpu/vk/vk_texture.cpp"
 between = ["    VkImageAspectFlags aspect = tex->aspect;", "    if (use == ViewUse::Attachment) {\n        nlevels = 1, nlayers = 1;"]
+
+[bc3_encode_glsl]
+source = "gpu/vk/host_shaders/bc3_encode.glsl"
+whole = true
+strip = ["glsl_floats"]
+replace = [
+  ["out float err", "float& err"],
+]
