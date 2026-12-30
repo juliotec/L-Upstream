@@ -141,6 +141,10 @@ void vkCmdCopyBuffer(VkCommandBuffer, VkBuffer src, VkBuffer dst, uint32_t n, co
     std::memcpy(reinterpret_cast<uint8_t*>(dst) + c->dstOffset,
                 reinterpret_cast<uint8_t*>(src) + c->srcOffset, c->size);
 }
+namespace eyes {   // (one eye)
+void of_draw(const NvnState&, const Stage&, uint32_t, VkDescriptorBufferInfo&) {}
+bool owns(VkBuffer) { return false; }
+}
 #include "cut/material_inputs.inc"
 
 struct Fixture {

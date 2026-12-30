@@ -58,4 +58,8 @@ replace = [["if (w.value <= mem_completed) continue;", "continue;"]]
 
 [[ub_gpu_write_guard.mutant]]
 name = "noted with the snapshot off"
-replace = [["if (!on || !guest || !size) return;", "if (!guest || !size) return;"]]
+replace = [["if (!(on | stereo::on()) || !guest || !size) return;", "if (!guest || !size) return;"]]
+
+[[ub_gpu_write_guard.mutant]]
+name = "with the snapshot off not noted for a picture for each eye"
+replace = [["if (!(on | stereo::on()) || ", "if (!on || "]]

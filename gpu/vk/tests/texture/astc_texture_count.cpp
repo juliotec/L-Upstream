@@ -16,6 +16,7 @@ struct Image {
     bool bc, sparse;
     int samples;
     uint64_t allocation, bytes = 0, pad = 0;
+    uint8_t eyes = 1;
 };
 static uint64_t allocation_size(uint64_t allocation) { return allocation; }
 static uint64_t total_bytes;

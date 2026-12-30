@@ -81,6 +81,13 @@ bool pool_dynamic_hold() { return use_on; }
 std::unordered_map<uint64_t, target_pool::Use> pool_use;
 std::unordered_map<uint64_t, uint32_t> pool_live;
 uint64_t pool_idle_base = target_pool::kIdlePresents;
+namespace stereo {
+void image_gone(VkImage) {}
+#include "cut/target_eyes_key.inc"
+}
+#include "cut/target_key_of.inc"
+bool is_bc(VkFormat) { return false; }
+bool is_astc(VkFormat) { return false; }
 #include "cut/target_pool_fns.inc"
 bool take_memory(VkImage& image, VmaAllocation& allocation) {   // (a new ImageNeed each, as create makes one a texture)
   ImageNeed n{&the_ci};
@@ -416,6 +423,36 @@ TEST_CASE("dynamic hold runs unrestricted inside the 48 MB cap under Linux UMA a
   CHECK(destroyed_images.size() == destroyed_before + 1);
   pool_pressure = 0, pool_linux_cap = false, pool_emergency = false, use_on = false;
   pool_live_add(96, -1), pool_live_add(96, -1);
+}
+
+// (a picture for each eye) An eyes' image is made as an array of two layers is. A correct run: each comes back to its own kind alone,
+// for the views in the pool beside it: the eyes' have twins on the right eye's layer, the array's have none.
+TEST_CASE("an eyes' image and an array of two layers are not taken for each other") {
+  struct { uint32_t eyes; bool sparse; VkFormat format; VkImageUsageFlags usage; } x{1, false, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT};
+  VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  ci.imageType = VK_IMAGE_TYPE_2D, ci.format = x.format, ci.extent = {2064, 2208, 1}, ci.mipLevels = 1, ci.arrayLayers = 2;
+  ci.samples = VK_SAMPLE_COUNT_1_BIT, ci.usage = x.usage;
+  const bool as_target = true;
+  const auto key = [&](uint32_t eyes) {
+    x.eyes = eyes;
+#include "cut/target_key.inc"
+    return pool_key;
+  };
+  const uint64_t array = key(1), eyes = key(2);
+  CHECK_MESSAGE(array == pool_key_of(ci), "with one eye the key is as it was");
+  CHECK((array && eyes));
+  frame_no = 5000;
+  VkImage image = VK_NULL_HANDLE;
+  VmaAllocation allocation = nullptr;
+  std::unordered_map<uint64_t, VkImageView> v;
+  dead_one(1, array, MB);
+  CHECK_MESSAGE(!pool_take(eyes, image, allocation, v), "the eyes' given the array's");
+  dead_one(2, eyes, MB);
+  REQUIRE(pool_take(array, image, allocation, v));
+  CHECK(image == (VkImage)(uintptr_t)0x301);
+  CHECK_MESSAGE(!pool_take(array, image, allocation, v), "the array's given the eyes'");
+  REQUIRE(pool_take(eyes, image, allocation, v));
+  CHECK(image == (VkImage)(uintptr_t)0x302);
 }
 }  // namespace
 }  // namespace lsvk

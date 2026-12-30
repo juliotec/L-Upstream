@@ -116,3 +116,22 @@ why = "the head is the last writer of camera zero's view, before the matrix is r
 file = "game/crates/game-core/src/engine.rs"
 has = ["crate::camera::head::on_fill(g, record, layout::JITTER_ROWS);"]
 why = "the fill tells the renderer which pose its view record was drawn with"
+# (a picture for each eye, vk_stereo.h: off, each call returns at one test)
+[[rule]]
+file = "gpu/vk/vk_texture.cpp"
+has = ["x.eyes = stereo::eyes_of(ci, as_target, x.sparse);", "ci.arrayLayers *= x.eyes;",
+       "stereo::image_made(x.image, x.eyes);",
+       "const bool in_textures = compact_on() && !x.sparse && !((as_target | stereo::two(x.eyes)) &&",
+       "upload_both_eyes(tex, ok);",
+       "stereo::image_gone(best->image);"]
+why = "an eyes' image has its second layer before the pool is asked for one of its kind, is known before its first view, is given uploads in both layers, and is not among those the compaction makes again with one"
+[[rule]]
+file = "gpu/vk/vk_vma.cpp"
+has = ["stereo::image_gone(image);"]
+why = "a destroyed image's handle may be the next image's, which has one layer"
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["cb.desc.valid = cb.desc.valid & !eyes::draw_begins(at);", "eyes::recording_begins(r);",
+       "VkDescriptorBufferInfo bi = uniform_range(s, st, d.index + k);\n                eyes::of_draw(s, st, d.index + k, bi);",
+       "eyes::of_draw(s, p.stages[e.st_index], e.slot, bi);", "eyes::of_draw(s, st, bank.index, u);"]
+why = "every draw says whose it is before its descriptors are looked at, each of the three places that ask uniform_range takes the eye's copy, and a recording's copies end with it"

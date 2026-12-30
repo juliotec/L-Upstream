@@ -334,7 +334,7 @@ TEST_CASE("every vkCmd* is counted, or known to need no count") {
             if (p < calls.size() && calls[p] == '(') used.insert(calls.substr(at, e - at));
         }
         // (a header that is a part of one .cpp, included after its vk_work.h: its calls are that .cpp's)
-        static const std::map<std::string, std::string> part_of = {{"ahead_draw.h", "vk_draw.cpp"}};
+        static const std::map<std::string, std::string> part_of = {{"ahead_draw.h", "vk_draw.cpp"}, {"stereo_uniforms.h", "vk_draw.cpp"}};
         if (part_of.count(name)) {
             for (const std::string& c : used)
                 CHECK_MESSAGE((macros.count(c) || std::regex_match(c, state_only) || not_counted.count(c)), c, " is not counted");

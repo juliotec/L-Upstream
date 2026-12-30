@@ -25,14 +25,15 @@ struct VkWriteDescriptorSet {
     const VkDescriptorBufferInfo* pBufferInfo;
 };
 static std::vector<uint32_t> pushed_bindings;
+static std::vector<VkBuffer> pushed_buffers;   // (0: an image's)
 static void vkCmdPushDescriptorSetKHR(VkCommandBuffer, int, VkPipelineLayout, uint32_t, uint32_t n, const VkWriteDescriptorSet* w) {
-    pushed_bindings.clear();
-    for (uint32_t i = 0; i < n; i++) pushed_bindings.push_back(w[i].dstBinding);
+    pushed_bindings.clear(), pushed_buffers.clear();
+    for (uint32_t i = 0; i < n; i++) pushed_bindings.push_back(w[i].dstBinding), pushed_buffers.push_back(w[i].pBufferInfo ? w[i].pBufferInfo->buffer : 0);
 }
 
 namespace lsvk {
 struct PipeEntry {};
-struct Program { VkPipelineLayout layout = 1; };
+struct Program { VkPipelineLayout layout = 1; uint64_t key = 0; };
 struct Targets { Texture* depth = nullptr; int n = 0; };
 struct nvn_tex { struct { int format = 0, samples = 0, target = 0; } d; uint64_t gpu = 0; };
 struct nvn_view {
@@ -80,6 +81,15 @@ static bool stream_reserve(uint64_t, uint64_t) { return true; }
 static uint64_t ub_overlay(uint64_t, uint64_t, uint8_t*, uint64_t (*)(uint64_t, uint64_t), uint64_t) { return ~0ull; }
 static struct { struct { struct { uint64_t minUniformBufferOffsetAlignment = 64; } limits; } props; } dev;
 static struct { uint8_t* mapped = nullptr; VkBuffer stream = 7; } recording, *cur = &recording;
+static bool two_eyes = false;
+namespace stereo { static bool on() { return two_eyes; } }
+namespace eyes {   // (the camera is what is bound at stage 0's c4: its left eye's copy is in buffer 70)
+static bool drawing = false;
+static VkDescriptorBufferInfo uniform(uint64_t addr, uint64_t size, int ns, uint32_t slot, uint64_t n, uint64_t) {
+    if (!drawing || ns || slot != 4 || addr != 0xC000 || size != 512) return {0, 0, 0};
+    return {70, 256, n};
+}
+}
 struct Pushed { VkCommandBuffer cmd = 0; VkPipelineLayout layout = 0; size_t n = 0; };
 static std::array<Pushed, 2>& pushed() { static std::array<Pushed, 2> p; return p; }
 struct PipeTls { std::unordered_map<uint64_t, PipeEntry*> mine; };
@@ -91,6 +101,7 @@ namespace ah {
 #include "cut/ah_effects.inc"
 #include "cut/ah_usable.inc"
 static void resolve(const Special&, VkDescriptorBufferInfo&) {}
+#include "cut/ah_eye_copies.inc"
 #include "cut/ah_bind_desc.inc"
 }   // namespace ah
 #include "cut/ah_ring.inc"
@@ -232,6 +243,33 @@ TEST_CASE("after a packet that was not drawn, the next draw has its texture and 
     draw(4);   // (right after 3: the changes are enough)
     CHECK((pushed_bindings == std::vector<uint32_t>{0}));
     CHECK(touched.size() == 1);
+    ahead_finish();
+}
+
+TEST_CASE("a draw into the eyes' images binds the camera's copy, and the draw after it the game's own again") {
+    fresh();
+    ahead_reset(1);
+    NvnState s{};
+    const Targets at;
+    const Program p;
+    const auto draw = [&](int op, bool on, bool drawing) {
+        ah::Pkt& k = prepare(op, op == 1 ? 2 : 0, op == 1);
+        k.w[1] = {1, 1, 1, 1}, k.info[1].b = {7, 512, 256};   // (the second write: that uniform buffer, as the game has it)
+        if (op == 1) k.d[1] = {1, 1, 1, 1};
+        k.n_ubo = 1, k.ubo[0] = {0xC000, 256, 512, 1, 0, 4};
+        two_eyes = on, eyes::drawing = drawing;
+        ah::Pkt* const taken = take(op);
+        REQUIRE(taken);
+        ah::bind_desc(1, p, *taken);
+        two_eyes = eyes::drawing = false;
+        for (size_t i = 0; i < pushed_bindings.size(); i++)
+            if (pushed_bindings[i] == 1) return pushed_buffers[i];
+        return VkBuffer(0);
+    };
+    CHECK_MESSAGE(draw(1, true, true) == 70, "the left eye's copy");
+    CHECK_MESSAGE(draw(2, true, true) == 70, "with nothing else changed: still the copy");
+    CHECK_MESSAGE(draw(3, true, false) == 7, "into a shadow map: the game's");
+    CHECK_MESSAGE(draw(4, true, true) == 70, "into the eyes' again");
     ahead_finish();
 }
 

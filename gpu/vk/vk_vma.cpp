@@ -5,6 +5,7 @@
 #define VMA_STATIC_VULKAN_FUNCTIONS 0
 #define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
 #include "vk_internal.h"
+#include "vk_stereo.h"
 #include "thread_stack.h"
 #include <vk_mem_alloc.h>
 #include <algorithm>
@@ -480,6 +481,7 @@ bool create_image(const VkImageCreateInfo& ci, VkImage& image, VmaAllocation& al
 }
 void destroy_image(VkImage image, VmaAllocation allocation) {
     image_bytes[allocation_in_vram(allocation) ? 0 : 1].fetch_sub(allocation_size(allocation), std::memory_order_relaxed);
+    stereo::image_gone(image);
     vmaDestroyImage(vma, image, allocation);
 }
 

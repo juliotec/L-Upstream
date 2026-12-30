@@ -63,6 +63,7 @@
 #include "vk_fsr4_fg.h"   // (longshot: fsr4_fg_idle)
 #include "vk_fps.h"
 #include "vk_headset.h"
+#include "vk_stereo.h"
 #include "perf_report.h"
 #include "settings/options.h"
 #include "vk_paint.h"
@@ -8547,6 +8548,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
                               VkFormat framegen_format = VK_FORMAT_UNDEFINED);
 
 void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation = 0) {
+    stereo::tell();
     if (skip_tail_on()) {   // (HOS_FRAME_SKIP_TAIL: the frame's end; a frame presented without a part before an upscale has none)
         skip_tail_presented.store(rec_cur_value, std::memory_order_release);
         { std::lock_guard mk(rec_map_mu); }   // (as skip_tail_split's note)

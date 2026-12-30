@@ -648,6 +648,7 @@ static VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, 
     const VkBuffer buf = 0x70000000ull + (g_bind_stamp & 0xFFu) + ((g_cap_view & 0xFu) << 16) + (u.addr >> 20);
     return {buf, off, std::max<uint64_t>(u.size, 16)};
 }
+namespace eyes { static void of_draw(const NvnState&, const Stage&, uint32_t, VkDescriptorBufferInfo&) {} }   // (one eye)
 #include "cut/ds_update_ubo.inc"
 static void init_writer(DescWriter& w, const NvnState& s, const Program& p) {
     w.reset();

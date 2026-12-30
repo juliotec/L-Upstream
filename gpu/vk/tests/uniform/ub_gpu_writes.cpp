@@ -1,11 +1,15 @@
 // The uniform snapshot's guard (vk_memory.cpp, cut) against a plain list: a range the GPU writes in this submission, or
 // in an earlier one it has not done, is reported (uniform_range then binds it in place), kept through split_part's parts,
-// let go once the GPU is done; nothing noted with the snapshot off.
+// let go once the GPU is done; nothing noted with the snapshot off, but for a picture for each eye.
 #include "check.h"
 #include "std_all.h"
 #include <random>
 static bool snapshot = true;
 bool uniform_snapshot_on() { return snapshot; }
+namespace stereo {
+static bool two_eyes = false;
+bool on() { return two_eyes; }
+}
 uint64_t mem_rec_value = 0, mem_rec_high = 0, mem_completed = 0;
 #include "cut/ub_gpu_write_guard.inc"
 
@@ -24,13 +28,20 @@ static bool ref_written(uint64_t at, uint64_t n) {
   return false;
 }
 
-TEST_CASE("the snapshot off: no GPU write is noted") {
-  snapshot = false;
+TEST_CASE("the snapshot off: no GPU write is noted, until two eyes are drawn") {
+  snapshot = false;   // (as on most cards)
   submission(1);
   memory_gpu_writes_note(0x100000, 0x400);
   CHECK_FALSE(memory_gpu_writes_any());
   CHECK(memory_gpu_written(0x100200, 0x40) == 0);
-  snapshot = true;
+  stereo::two_eyes = true;
+  const uint64_t before = memory_gpu_writes_stamp();
+  memory_gpu_writes_note(0x100000, 0x400);
+  CHECK_MESSAGE(memory_gpu_written(0x100200, 0x40) == 1, "a camera there is not copied from the game's memory");
+  CHECK_MESSAGE(memory_gpu_writes_stamp() != before, "a draw after it is told that something was written");
+  gpu_done = 1, submission(2);
+  CHECK_FALSE(memory_gpu_writes_any());
+  gpu_done = mem_completed = mem_rec_high = 0, stereo::two_eyes = false, snapshot = true;
 }
 
 TEST_CASE("GPU writes in this submission or one still on the GPU are reported, and let go once done") {

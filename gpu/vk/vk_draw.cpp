@@ -56,6 +56,9 @@
 #include "vk_progress.h"   // (PrepareWork: prepare_run's count of the programs, each at its cost)
 #include "pipeline_cache_file.h"
 #include "vk_draw.h"
+#include "echo_tables.h"
+#include "stereo_rules.h"
+#include "vk_stereo.h"
 #ifdef TRACY_ENABLE
 #include "../../host/hos_tracy.h"   // (LONGSHOT_TRACY: the profiler's zones; nothing in any other build)
 #endif
@@ -836,6 +839,16 @@ thread_local uint64_t rec_value = 0;
 thread_local uint64_t launcher_recording = 0;
 
 // ---- per recording: a descriptor pool and an upload stream (reset when the recording is reused) ----
+/// (a picture for each eye, stereo_uniforms.h) The buffers a recording's copies of the cameras are in, the left eye's in the first half
+/// of each and the right's in the second. None until a draw needs one; kept for the slot's next recordings
+constexpr uint64_t kEyeHalf = 512ull << 10;
+struct EyeCopies {
+    struct Buffer { VkBuffer buffer = VK_NULL_HANDLE; VmaAllocation alloc = nullptr; uint8_t* mapped = nullptr; };
+    std::vector<Buffer> buffers;
+    size_t i = 0;        // (the one in use)
+    uint64_t used = 0;   // (of each half of it)
+    rec::PlaceTable places;   // (each left eye's copy, and the right's to read in its place when a pass is run again)
+};
 struct RecordingRes {
     VkDescriptorPool pool = VK_NULL_HANDLE;
     std::vector<VkDescriptorPool> extra;   // (pools added when the first ran out)
@@ -872,6 +885,7 @@ struct RecordingRes {
     VkCommandPool batch_pool = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> batch_cbs;
     size_t batch_used = 0;
+    EyeCopies eye;   // (a picture for each eye: the cameras' copies)
 };
 // (a recording's first stream: one for each of the kRecordings slots. RX_VK_STREAM_KB=<n>: that size, 512 by default (or
 // RX_VK_STREAM_MB=<n> in MB); a recording that needs more is given a bigger stream for the rest of it; the most a recording used
@@ -6574,6 +6588,7 @@ void seg_lost(const char* what, uint64_t prog, uint64_t gpu, uint64_t size) {
         logf_at(log_error, "vk: program %016llx: %s at %#llx+%#llx: its draw or dispatch is left out (%lld so far)", (unsigned long long)prog,
                 what, (unsigned long long)gpu, (unsigned long long)size, (long long)n);
 }
+#include "stereo_uniforms.h"   // (a picture for each eye: the cameras' copies)
 VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_t index) {
     VkDescriptorBufferInfo bi = null_ubo();   // (SegBind: on Apple without nullDescriptor 64 KiB of zero_buffer; else VK_NULL_HANDLE)
     const uint64_t align = std::max<uint64_t>(dev.props.limits.minUniformBufferOffsetAlignment, 16);
@@ -7301,7 +7316,8 @@ void build_descriptors(const NvnState& s, const Program& p) {
             for (uint32_t k = 0; k < d.count; k++) {
                 const auto t0 = slow_desc_timing() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 const uint32_t buf_idx = (uint32_t)out.bufs.size();
-                const VkDescriptorBufferInfo bi = uniform_range(s, st, d.index + k);
+                VkDescriptorBufferInfo bi = uniform_range(s, st, d.index + k);
+                eyes::of_draw(s, st, d.index + k, bi);
                 out.bufs.push_back(bi);
                 if (out.ubo_delta_safe && d.index + k >= 3 && d.index + k < 3 + 16) {
                     const nvn_p_bind_buf& u = s.ubo[ns][d.index + k - 3];
@@ -8076,7 +8092,8 @@ void update_ubo_descriptors(const NvnState& s, const Program& p, std::vector<uin
             }
         }
         const auto t0 = slow_desc_timing() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-        const VkDescriptorBufferInfo bi = uniform_range(s, p.stages[e.st_index], e.slot);
+        VkDescriptorBufferInfo bi = uniform_range(s, p.stages[e.st_index], e.slot);
+        eyes::of_draw(s, p.stages[e.st_index], e.slot, bi);
         if (slow_desc_timing()) slow_descriptor(t0, "uniform buffer", e.slot, bi.range);
         if (fast && e.slot >= 3 && e.slot < 3 + 16) {
             const nvn_p_bind_buf& u = s.ubo[e.nvn_stage][e.slot - 3];
@@ -12577,6 +12594,7 @@ void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
              (unsigned long long)pools_grown.load(std::memory_order_relaxed), sets_peak.load(), descs_peak[0].load(), descs_peak[1].load(), descs_peak[2].load(), descs_peak[3].load(),
              descs_peak[4].load(), descs_peak[5].load());
     r.used = 0, r.before = 0;
+    eyes::recording_begins(r);
     r.ai = 0, r.arena_used = 0;   // (SegBind: the arena from its start: the slot's last recording is done, recording_wait)
     r.c1_at.reset();   // (its array kept: emptied at every recording's start, it fills again to about the same size)
     static std::atomic<uint64_t> ub_snap_epochs{0};   // (every recording a number of its own: ub_snap_slot gives out only its copies)
@@ -18353,9 +18371,10 @@ static bool glass_snapshot(VkCommandBuffer cmd, const Program& p, const NvnState
             ub_prog_key = p.key;
             auto& u = out.uniforms[bank.index];
             u = uniform_range(s, st, bank.index);
+            eyes::of_draw(s, st, bank.index, u);
             ub_prog_key = 0;
             if (!u.buffer || !u.range) return false;
-            if (u.buffer == cur->stream) continue;  // already a recording-owned upload
+            if ((u.buffer == cur->stream) | eyes::owns(u.buffer)) continue;  // already a recording-owned upload
             SegArenaRef at;
             if (!copy(u.buffer, u.offset, u.range, align, at)) return false;
             u = {at.buffer, at.offset, at.size};
@@ -19075,6 +19094,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     Targets at = bare_targets(s, targets(s));
     if (!at.width || !at.height) SKIP_HERE();
+    cb.desc.valid = cb.desc.valid & !eyes::draw_begins(at);
     if (insert_pause && at.n && at.color[0] && at.color_view[0] && !at.has_block_images && at.samples == VK_SAMPLE_COUNT_1_BIT
         && record_pause_body(cmd, at.color_view[0], at.color_format[0], {0, 0, at.width, at.height}, rec_value, d.pause_body)) {
         texture_written(at.color[0]);

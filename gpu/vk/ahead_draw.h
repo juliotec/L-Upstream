@@ -5,7 +5,7 @@ namespace ah {
 constexpr uint32_t kRing = 512, kMaxW = 48, kMaxI = 48, kMaxL = 12, kPools = 16;
 enum Why { Y_OK, Y_NOPROG, Y_NOLAYOUT, Y_UNSAFE, Y_LIMIT, Y_TEX, Y_BIND, Y_NORT, Y_N };
 struct Dw { uint8_t binding, kind, count, first; };   // (kind: 1 uniform, 2 storage, 3 image; first: its first info)
-struct Ubo { uint64_t addr; uint32_t n, w; };
+struct Ubo { uint64_t addr; uint32_t n, size; uint8_t w, ns, slot; };   // (n: what is bound of its size)
 struct Sync { uint64_t addr, size, off; VkBuffer buf; };
 struct Miss { uint32_t handle; uint8_t vt, depth; };
 // (a descriptor the render thread fills in: the program's c1, or a driver bank's bytes)
@@ -305,7 +305,7 @@ static int descriptors(Helper& H, Pkt& k, const NvnState& s, const Program& p) {
                     uint64_t off = 0;
                     if (!hbind(H, k, u.addr, n, bf, off) || (off & (ualign - 1))) why = Y_BIND;
                     b = {bf, off, n};
-                    k.ubo[k.n_ubo++] = {u.addr, (uint32_t)n, wi};
+                    k.ubo[k.n_ubo++] = {u.addr, (uint32_t)n, (uint32_t)u.size, (uint8_t)wi, (uint8_t)o.ns, (uint8_t)o.index};
                 }
             }
         } else if (o.kind == 2) {
@@ -491,6 +491,18 @@ static void resolve(const Special& x, VkDescriptorBufferInfo& b) {
     }
     b = {r.buf, r.at, x.n};
 }
+/// (a picture for each eye) The left eye's copies of the camera for a draw into the eyes' images, as eyes::of_draw's: which uniform
+/// buffers are one now
+[[gnu::noinline]] static uint64_t eye_copies(const Program& p, const Pkt& k, VkDescriptorBufferInfo* patched) {
+    if (!stereo::on()) return 0;
+    uint64_t which = 0;
+    for (int i = 0; i < k.n_ubo; i++) {
+        const Ubo& u = k.ubo[i];
+        const VkDescriptorBufferInfo eye = eyes::uniform(u.addr, u.size, u.ns, u.slot, u.n, p.key);
+        if (eye.buffer) which |= 1ull << u.w, patched[u.w] = eye;
+    }
+    return which;
+}
 static void bind_desc(VkCommandBuffer cmd, const Program& p, Pkt& k) {
     Pushed& ps = pushed()[0];
     const uint64_t align = std::max<uint64_t>(dev.props.limits.minUniformBufferOffsetAlignment, 16);
@@ -502,6 +514,7 @@ static void bind_desc(VkCommandBuffer cmd, const Program& p, Pkt& k) {
         const uint64_t at = ub_overlay(u.addr, u.n, cur->mapped, stream_alloc, align);
         if (at != UINT64_MAX) over |= 1ull << u.w, patched[u.w] = {cur->stream, at, u.n};
     }
+    over |= eye_copies(p, k, patched);
     const bool chain = !k.full && ps.cmd == cmd && ps.layout == p.layout && ps.n == ~(size_t)0 && desc_seq == k.desc_prev && !(over_prev & ~over);
     VkWriteDescriptorSet w[kMaxW * 2];
     uint32_t n = 0;
@@ -560,6 +573,7 @@ static void teach_textures(const Pkt& k) {
     }
 }
 static void check(const Pkt& k, const DescWriter& d, const Program& p) {
+    if (eyes::drawing) return;   // (the helper has the game's buffers: bind_desc puts the cameras' copies in)
     if (memory_tail_open() || k.reg != registrations_generation() || k.sgen != sampler_registrations_generation() || k.epoch != texture_epoch() || k.stamp != ahead_ident.load(std::memory_order_relaxed) || k.dgen != texture_destroy_generation()) {
         c.gens++;   // (it would have been refused)
         return;

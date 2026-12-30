@@ -129,7 +129,7 @@ TEST_CASE("vk_work.h routes every packed call and drains before every boundary")
     const std::set<std::string> unbounded_ok = {"vk_coopmat.cpp", "vk_pcie_link.cpp", "vk_main.cpp", "vk_shader.cpp", "vk_progcache.cpp",
                                                 "vk_headset.cpp", "vk_headset_panel.cpp", "vk_paint.cpp"};
     // (headers that are a part of one .cpp, included after its vk_work.h: their calls are routed by it)
-    const std::map<std::string, std::string> part_of = {{"ahead_draw.h", "vk_draw.cpp"}};
+    const std::map<std::string, std::string> part_of = {{"ahead_draw.h", "vk_draw.cpp"}, {"stereo_uniforms.h", "vk_draw.cpp"}};
     const std::set<std::string> packed_set(packed.begin(), packed.end()), bound_set(bounds.begin(), bounds.end());
     for (const fs::path& p : files("gpu/vk", {".cpp", ".h"})) {
         const std::string name = p.filename().string();

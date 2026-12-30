@@ -1,5 +1,10 @@
 # The headset's checks (tests/README.md): its rules and its thread's lifetime (vk_headset.cpp).
 ls_test(headset_rules SOURCES headset_rules.cpp CUTS headset_rules FLAGS -Wall -Wextra)
+ls_test(stereo_rules SOURCES stereo_rules.cpp CUTS stereo_rules FLAGS -Wall -Wextra)
+ls_test(eye_pictures SOURCES eye_pictures.cpp CUTS eye_pictures_header eye_pictures NEEDS vulkan_headers INCLUDES "${REPO}" FLAGS -Wall -Wextra)
+ls_test(eye_uploads SOURCES eye_uploads.cpp CUTS upload_layout_guard upload_both_eyes NEEDS vulkan_headers FLAGS -Wall -Wextra)
+ls_test(eye_cameras SOURCES eye_cameras.cpp CUTS stereo_rules eye_copies stereo_uniforms INCLUDES "${REPO}" FLAGS -Wall -Wextra
+        -Wno-missing-field-initializers)
 ls_test(headset_close_gpu SOURCES headset_close_gpu.cpp CUTS headset_close_gpu FLAGS -Wall -Wextra -Wno-unused-parameter
         -Wno-missing-field-initializers)
 ls_test(headset_start_close SOURCES headset_start_close.cpp NO_DOCTEST CUTS headset_life headset_start_close NEEDS unix

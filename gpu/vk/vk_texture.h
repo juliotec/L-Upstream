@@ -41,6 +41,7 @@ struct Texture {
     // written, so only what the game streams in costs VRAM. MKW's terrain arrays, 8192 x 8192 x 68 BC6H: 5.8 GB
     // each, written by the GPU's copies into level 0, which a texture with its top level left out lost)
     bool sparse = false;
+    uint8_t eyes = 1;         // (2: the image has a second layer, the right eye's, which layers does not count: vk_stereo.h)
     std::vector<std::vector<uint8_t>> tiles;    // (per layer and level: which of its sparse blocks have memory)
     std::vector<uint8_t> tail_bound;            // (per layer, or [0] with SINGLE_MIPTAIL: its mip tail has memory)
     std::vector<VkDeviceMemory> sparse_chunks;  // (the device memory blocks are taken from, 64 MB at a time)

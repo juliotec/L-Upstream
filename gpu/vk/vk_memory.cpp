@@ -90,6 +90,7 @@
 #include "vk_draw.h"   // (extern_guarded_shader_module, extern_guarded_compute)
 #include "ubo_ssbo_fast.h"
 #include "vk_dlss.h"   // (async DLSS)
+#include "vk_stereo.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace lsvk {
@@ -1799,11 +1800,13 @@ bool gpu_pages_on() {
 // from the mirrors at each part's end or written there in place. Not covered: a range memory_note_gpu_write noted where
 // the GPU writes past what is copied back (its pool keeps its mirror: gpu_only), once its submission is done. Kept for good,
 // such a range would bind in place memory the game fills again itself, the rewritten uniforms the snapshot is for. Noted
-// only with the snapshot on (uniform_snapshot_on: nothing else asks)
+// only with the snapshot on (uniform_snapshot_on), or for a picture for each eye, whose copies of the cameras need the same
+// (stereo_uniforms.h): nothing else asks
 struct GpuWrite { uint64_t lo, hi, value; };   // ([lo, hi) in guest memory; its submission's timeline value: UINT64_MAX while it is the one recorded)
 thread_local std::vector<GpuWrite> gpu_writes;   // (by lo, apart: merged where they meet, under the later submission's value)
 thread_local uint64_t gpu_writes_lo = UINT64_MAX, gpu_writes_hi = 0;   // (all of them within: most uniforms are elsewhere)
 thread_local uint64_t gpu_writes_value = 0;   // (the timeline value the notes of the submission being recorded saw)
+thread_local uint64_t gpu_writes_stamp = 0;   // (another at each note)
 void memory_gpu_writes_begin() {
     uint64_t lo = UINT64_MAX, hi = 0;
     size_t kept = 0;
@@ -1818,7 +1821,8 @@ void memory_gpu_writes_begin() {
 }
 void memory_gpu_writes_note(uint64_t guest, uint64_t size) {
     static const bool on = uniform_snapshot_on();
-    if (!on || !guest || !size) return;
+    if (!(on | stereo::on()) || !guest || !size) return;
+    gpu_writes_stamp++;
     uint64_t lo = guest, hi = guest + size;
     gpu_writes_lo = std::min(gpu_writes_lo, lo), gpu_writes_hi = std::max(gpu_writes_hi, hi);
     gpu_writes_value = std::max(gpu_writes_value, mem_rec_value);
@@ -1846,6 +1850,7 @@ int memory_gpu_written(uint64_t guest, uint64_t size) {
     return got;
 }
 bool memory_gpu_writes_any() { return !gpu_writes.empty(); }
+uint64_t memory_gpu_writes_stamp() { return gpu_writes_stamp; }
 // (longshot, a card without 8-bit index buffers: vk_draw.cpp's u8_gpu_written) The GPU writes guest memory may not have yet,
 // for the widening of 8-bit indices, which reads them and the indirect records as submitted. Noted where ub_snapshot's guard
 // notes them (memory_stamp_gpu, memory_note_gpu_write) and at the replay's own GPU-timeline writes (vk_replay.cpp

@@ -38,6 +38,8 @@ void logf(const char*,...) {}
 void invalidate_mapped(VmaAllocation,uint64_t) {}
 struct RecordingRes;
 void sim_turf_begin_recording(RecordingRes&) {}
+struct EyeCopies {};
+namespace eyes { void recording_begins(RecordingRes&) {} }
 bool create_buffer(uint64_t size,VkBufferUsageFlags,bool,VkBuffer& buffer,VmaAllocation& allocation,void** mapped,bool=false) {
     if(fail_buffer) return false;
     buffer=handle<VkBuffer>(); auto& a=buffers[buffer]; a.cpu.assign((size_t)size,0x9a); a.visible.assign((size_t)size,0xc3);

@@ -16,7 +16,7 @@ ls_test(sampler_admission SOURCES sampler_admission.cpp NO_DOCTEST CUTS sampler_
 ls_test(tex_desc_memo SOURCES tex_desc_memo.cpp CUTS tdm_bank hb_handle_of tdm_memo INCLUDES "${CMAKE_CURRENT_LIST_DIR}/tdm_stubs"
         FLAGS -O2 -Wno-missing-field-initializers WARN)
 # (the draw-ahead helper's packets: what is taught, what refuses one, what the draw after a skipped one gets, the ring)
-ls_test(draw_ahead SOURCES draw_ahead.cpp CUTS ah_memo ah_types ah_learn ah_effects ah_usable ah_bind_desc ah_ring
+ls_test(draw_ahead SOURCES draw_ahead.cpp CUTS ah_memo ah_types ah_learn ah_effects ah_usable ah_eye_copies ah_bind_desc ah_ring
         INCLUDES "${CMAKE_CURRENT_LIST_DIR}/tdm_stubs" FLAGS -O1 -Wno-missing-field-initializers -Wno-unused-function
         -Wno-unused-variable -Wno-unused-but-set-global -Wno-unknown-warning-option WARN)
 ls_test(descriptors_bank_range SOURCES bank_range.cpp CUTS bank_cache bank_cache_range bank_texture_fill WARN)

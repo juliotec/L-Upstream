@@ -489,6 +489,25 @@ name = "the changes are pushed whatever was drawn before"
 replace = [["desc_seq == k.desc_prev", "true"]]
 output = "changes were pushed against a packet that was not drawn"
 
+[[ah_bind_desc.mutant]]
+name = "the eyes' camera is not put in"
+replace = [["over |= eye_copies(p, k, patched);", ";"]]
+output = "the left eye's copy"
+
+[[ah_bind_desc.mutant]]
+name = "the eyes' camera stays for the draw after it"
+replace = [[" && !(over_prev & ~over)", ""]]
+output = "into a shadow map: the game's"
+
+[ah_eye_copies]
+source = "gpu/vk/ahead_draw.h"
+block = "[[gnu::noinline]] static uint64_t eye_copies("
+
+[[ah_eye_copies.mutant]]
+name = "every buffer taken for the camera"
+replace = [["if (eye.buffer) which |=", "which |="]]
+output = "into a shadow map: the game's"
+
 [ah_ring]
 source = "gpu/vk/ahead_draw.h"
 parts = [{block = "bool ahead_room() {"}, {block = "void ahead_reset(int level) {"}, {block = "void ahead_finish() {"},

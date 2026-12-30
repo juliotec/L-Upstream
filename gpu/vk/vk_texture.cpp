@@ -52,6 +52,7 @@
 #include "span_segments.h"   // (texel_pieces: a texel view cut at a segmented domain's cuts)
 #include "settings/options.h"
 #include "vk_draw.h"
+#include "vk_stereo.h"
 #include "vk_programs.h"
 #include "vk_gprof.h"
 #include "vk_dump.h"
@@ -694,6 +695,7 @@ bool pool_take_memory(ImageNeed& need, VkImage& image, VmaAllocation& allocation
         rec::Retired retired(best->ring);   // (the recorder past what named them when it was pooled: no wait for it)
         for (auto& kv : best->views)
             if (kv.second) vkDestroyImageView(dev.device, kv.second, nullptr);
+        stereo::image_gone(best->image);
         vkDestroyImage(dev.device, best->image, nullptr);
     }
     auto bucket = target_pool.find(best->key);
@@ -3068,6 +3070,23 @@ bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved);
 // (longshot, smoothness: textures prepared ahead, further down) a first upload a draw asked for is remembered
 thread_local bool ahead_running = false;
 void ahead_learn(const Texture& tex);
+/// (a picture for each eye, vk_stereo.h) What the game's memory gave the left eye's layer goes into the right's too. After an upload of
+/// a part also all of it: a picture that the CPU writes into is the same for both eyes until it is drawn again
+[[gnu::noinline]] void upload_both_eyes(Texture& tex, bool uploaded) {
+    if (!uploaded || tex.eyes != 2) return;
+    const VkCommandBuffer cmd = upload_cmd();
+    const UploadLayoutGuard guard(cmd, &tex, VK_IMAGE_LAYOUT_GENERAL, false);   // (a depth picture's; the others are always in it)
+    std::vector<VkImageCopy> levels(tex.levels);
+    for (uint32_t l = 0; l < tex.levels; l++) {
+        VkImageCopy& c = levels[l];
+        c.srcSubresource = {tex.aspect, l, 0, 1}, c.dstSubresource = {tex.aspect, l, 1, 1};
+        c.extent = {std::max(1u, tex.width >> l), std::max(1u, tex.height >> l), 1};
+    }
+    full_barrier(cmd);
+    vkCmdCopyImage(cmd, tex.image, VK_IMAGE_LAYOUT_GENERAL, tex.image, VK_IMAGE_LAYOUT_GENERAL, tex.levels, levels.data());
+    full_barrier(cmd);
+    stereo::counts.uploads.fetch_add(1, std::memory_order_relaxed);
+}
 bool upload(Texture& tex, const Ranges* dirty, uint64_t* moved = nullptr) {
 #ifdef TRACY_ENABLE
     HT_SCOPE("texture upload");
@@ -3077,6 +3096,7 @@ bool upload(Texture& tex, const Ranges* dirty, uint64_t* moved = nullptr) {
     up_route = UP_CPU;
     const bool ok = upload_inner(tex, dirty, moved);
     if (ok) tex.image_empty = false;
+    upload_both_eyes(tex, ok);
     const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
     frame_upload_ns.fetch_add(ns, std::memory_order_relaxed);
     frame_tex_work_ns.fetch_add(ns, std::memory_order_relaxed);
@@ -5070,6 +5090,8 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
     ci.tiling = VK_IMAGE_TILING_OPTIMAL;
     ci.usage = x.usage;
     ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    x.eyes = stereo::eyes_of(ci, as_target, x.sparse);
+    ci.arrayLayers *= x.eyes;
     if (output_probe) {
         if (!x.sparse && create_image(ci, x.image, x.allocation, false, as_target))
             *output_probe = {x.image, x.allocation, ci};
@@ -5078,14 +5100,14 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
     // (a render target's image, not compressed: from the pool when one of this create info waits there, above)
     const uint64_t pool_key = as_target && !x.sparse && pool_cap() && !is_bc(x.format) && !is_astc(x.format) &&
                                       (x.usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))
-                                  ? pool_key_of(ci)
+                                  ? stereo::pool_key(pool_key_of(ci), x.eyes)
                                   : 0;
     x.pool_key = pool_key;
     const uint64_t reused_before = st_pool_reused, resized_before = st_pool_resized;
     x.create_flags = ci.flags;
     ImageNeed need{&ci};   // (a render target's requirements, asked once: the take by size and the size class read them)
-    // (longshot, RX_VK_COMPACT) an image that is not a render target's: from the textures' own pool, the one compacted
-    const bool in_textures = compact_on() && !x.sparse && !(as_target && !is_bc(x.format) && !is_astc(x.format));
+    // (longshot, RX_VK_COMPACT) an image that is not a render target's or the eyes': from the textures' own pool, the one compacted
+    const bool in_textures = compact_on() && !x.sparse && !((as_target | stereo::two(x.eyes)) && !is_bc(x.format) && !is_astc(x.format));
     if (!x.sparse) take_output_trial_image(t, ci, x.image, x.allocation);
     const bool from_output_trial = x.image != VK_NULL_HANDLE;
     if (x.image) {
@@ -5164,6 +5186,7 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
                  x.levels, (int)x.format, d.format);
         return nullptr;
     }
+    stereo::image_made(x.image, x.eyes);
     if (pool_key && x.image && !x.sparse && !in_textures && !from_output_trial &&
         st_pool_reused == reused_before && st_pool_resized == resized_before) st_pool_made++;
     if (pool_key && x.image && pool_dynamic_hold()) {   // (RX_VK_DYNAMIC_TARGET_POOL_HOLD: one alive more)
@@ -5180,7 +5203,7 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
     for (uint32_t l = 0; l < x.levels; l++)
         px += texture_level_units(x.width >> l, x.height >> l, x.depth >> l, unit_w, unit_h);
     const uint32_t texel = x.bc ? (x.format == VK_FORMAT_BC1_RGBA_UNORM_BLOCK ? 8 : 16) : astc ? 4 : std::max(1, from ? (from == 3 ? 4 : from == 6 ? 8 : 16) : bpb);
-    x.bytes = x.sparse ? 0 : px * x.layers * texel * x.samples;   // (a sparse image's: as its layers are bound)
+    x.bytes = x.sparse ? 0 : px * x.layers * x.eyes * texel * x.samples;   // (a sparse image's: as its layers are bound)
     // (the budget counts what the allocator gave it: the texels' 8% short of that over a scene's 2000 textures, 3228 MB counted for 3504
     // MB held, and a budget of 4035 MB took 4300)
     if (!x.sparse) x.pad = std::max(x.bytes, allocation_size(x.allocation)) - x.bytes;

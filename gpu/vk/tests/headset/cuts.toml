@@ -1505,3 +1505,291 @@ replace = [["s.values[k] <= after || ", ""]]
 [[headset_panel_picture.mutant]]
 name = "the menu's next opening no other"
 replace = [["up ? ++s.openings : 0", "up ? 1 : 0"]]
+
+# A picture for each eye: which images and cameras are the eyes' (stereo_rules.cpp)
+[stereo_rules]
+source = "gpu/vk/stereo_rules.h"
+whole = true
+
+[[stereo_rules.mutant]]
+name = "a camera with a width no integer holds"
+replace = [["c[72] <= kMostWide && ", ""]]
+
+[[stereo_rules.mutant]]
+name = "a camera with a height no integer holds"
+replace = [[" && c[73] <= kMostWide", ""]]
+
+[[stereo_rules.mutant]]
+name = "the eyes the other way round"
+replace = [
+  ["case Rule::clip: m[3] -= p00 * ex; break;", "case Rule::clip: m[3] += p00 * ex; break;"],
+]
+
+[[stereo_rules.mutant]]
+name = "a move by 0 that touches the block"
+replace = [
+  ["if (ex == 0) return;", "if (ex == 0) { for (uint64_t i = 0; i < n; i++) c[i] += 0.0f; return; }"],
+]
+
+[[stereo_rules.mutant]]
+name = "the shadow matrices left at the head"
+replace = [
+  ["for (const uint32_t m : kCascades) p.add(m, Rule::inverse4);", ""],
+]
+
+[[stereo_rules.mutant]]
+name = "a square shadow map taken for an eye's"
+replace = [
+  ["if (part(w, W, k) && part(h, H, k)) return k;", "if (part(w, W, k) || part(h, H, k) || w == h) return k;"],
+]
+
+[[stereo_rules.mutant]]
+name = "the cutscenes' blur left to one eye"
+replace = [
+  ["(i.levels != 1 && !i.as_target)", "i.levels != 1"],
+]
+
+[[stereo_rules.mutant]]
+name = "an effect's way back to the world left at the head"
+replace = [
+  ["    p.add(64, Rule::inverse_columns);", ""],
+]
+
+[[stereo_rules.mutant]]
+name = "an effect's step from the world to the lens left at the head"
+replace = [
+  ["if (n >= 64 && is_product(c + 48, pr, v)) p.add(48, Rule::clip_columns);", ""],
+]
+
+[[stereo_rules.mutant]]
+name = "the step to the lens moved without its lens"
+replace = [
+  ["m[12] -= m[-16] * ex;", "m[12] -= ex;"],
+]
+
+[[stereo_rules.mutant]]
+name = "an effect's step from the lens to the world left at the head"
+replace = [
+  ["    if (n >= 112 && is_product(c + 96, c + 64, c + 80)) p.add(96, Rule::lens_columns);", ""],
+]
+
+[[stereo_rules.mutant]]
+name = "what turns a sprite taken for the camera"
+replace = [
+  ["    p.add(64, Rule::inverse_columns);", "    p.add(64, Rule::inverse_columns), p.add(112, Rule::inverse_columns);"],
+]
+
+[[stereo_rules.mutant]]
+name = "a place moved without a look at what is there"
+replace = [
+  ["if (n >= 64 && is_product(c + 48, pr, v)) p.add(48", "p.add(48"],
+]
+
+[[stereo_rules.mutant]]
+name = "a square eye's bloom left to one eye"
+replace = [["<= std::max(W, H) && !bloom_width(w)) return false;", "<= std::max(W, H)) return false;"]]
+
+[[stereo_rules.mutant]]
+name = "a shadow map beside a square eye taken for its bloom"
+replace = [["<= std::max(W, H) && !bloom_width(w)) return false;", "> std::max(W, H) * 99) return false;"]]
+
+# ... and the images' second layer and its views (eye_pictures.cpp)
+[eye_pictures_header]
+source = "gpu/vk/vk_stereo.h"
+whole = true
+replace = [['#include "vk_loader.h"', "#define VK_NO_PROTOTYPES\n#include <vulkan/vulkan.h>"]]
+
+[eye_pictures]
+source = "gpu/vk/vk_stereo.cpp"
+whole = true
+replace = [
+  ['#include "vk_stereo.h"', ""],
+  ['#include "echo_tables.h"', '#include "gpu/vk/echo_tables.h"'],
+  ['#include "settings/options.h"', ""],
+  ['#include "settings/output.h"', ""],
+  ['#include "stereo_rules.h"', '#include "gpu/vk/stereo_rules.h"'],
+  ['#include "vk_internal.h"', ""],
+]
+
+[[eye_pictures.mutant]]
+name = "the right eye's view of the left's layer"
+replace = [["    one.subresourceRange.baseArrayLayer = 1;\n", ""]]
+
+[[eye_pictures.mutant]]
+name = "a view of all layers left so"
+replace = [["one.subresourceRange.layerCount = 1;   // (the layers", ";   // (the layers"]]
+
+[[eye_pictures.mutant]]
+name = "every image taken for an eyes'"
+replace = [["    if (!eyes) return make_one(device, ci, a, out);\n", "    (void)eyes;\n"]]
+
+[[eye_pictures.mutant]]
+name = "the twin of a destroyed view kept"
+replace = [["    if (right) views_gone++, drop_one(device, (VkImageView)right, a);", "    if (right) views_gone++;"]]
+
+[[eye_pictures.mutant]]
+name = "a destroyed view's pair kept"
+replace = [["        right_views->drop((uint64_t)v);\n", ""]]
+
+[[eye_pictures.mutant]]
+name = "an image that is gone still an eyes'"
+replace = [["    images.erase(image);", "    (void)image;"]]
+
+[[eye_pictures.mutant]]
+name = "a view with no twin not told of"
+replace = [["    right_views->put((uint64_t)*out, 0);", "    ;"]]
+
+[[eye_pictures.mutant]]
+name = "two layers though nothing started it"
+replace = [["if (!on() || sparse) return 1;", "if (sparse) return 1;"]]
+
+[[eye_pictures.mutant]]
+name = "an image of one eye noted as the eyes'"
+replace = [["if (eyes != 2 || !image) return;", "if (!image) return;"]]
+
+[[eye_pictures.mutant]]
+name = "a sparse image with a second layer"
+replace = [["if (!on() || sparse) return 1;", "if (!on()) return 1;"]]
+
+# ... what the game's memory gives to both (eye_uploads.cpp)
+[upload_layout_guard]
+source = "gpu/vk/vk_texture.cpp"
+between = ["struct UploadLayoutGuard {", "/// (longshot) Whether an image of this shape uploads through the GPU unswizzle"]
+
+[upload_both_eyes]
+source = "gpu/vk/vk_texture.cpp"
+block = "[[gnu::noinline]] void upload_both_eyes(Texture& tex, bool uploaded) {"
+
+[[upload_both_eyes.mutant]]
+name = "the right eye's layer copied to itself"
+replace = [["c.srcSubresource = {tex.aspect, l, 0, 1}", "c.srcSubresource = {tex.aspect, l, 1, 1}"]]
+
+[[upload_both_eyes.mutant]]
+name = "an image of one eye copied into a layer it has not"
+replace = [["if (!uploaded || tex.eyes != 2) return;", "if (!uploaded) return;"]]
+
+[[upload_both_eyes.mutant]]
+name = "the first level alone"
+replace = [["VK_IMAGE_LAYOUT_GENERAL, tex.levels, levels.data());", "VK_IMAGE_LAYOUT_GENERAL, 1, levels.data());"]]
+
+[[upload_both_eyes.mutant]]
+name = "a depth picture copied in the layout of its upload"
+replace = [["    const UploadLayoutGuard guard(cmd, &tex, VK_IMAGE_LAYOUT_GENERAL, false);", ""]]
+
+[[upload_both_eyes.mutant]]
+name = "no barrier before what reads it"
+replace = [["    full_barrier(cmd);\n    stereo::counts", "    stereo::counts"]]
+
+# ... and the cameras' copies (eye_cameras.cpp)
+[eye_copies]
+source = "gpu/vk/vk_draw.cpp"
+between = ["constexpr uint64_t kEyeHalf", "struct RecordingRes {"]
+
+[stereo_uniforms]
+source = "gpu/vk/stereo_uniforms.h"
+whole = true
+replace = [["#pragma once\n", ""]]
+
+[[stereo_uniforms.mutant]]
+name = "the eyes the other way round"
+replace = [["std::memcpy(eye ? k.pair.right : k.pair.left,", "std::memcpy(eye ? k.pair.left : k.pair.right,"]]
+
+[[stereo_uniforms.mutant]]
+name = "the right eye's place not told to the recorder"
+replace = [["    if (!cur->eye.places.put({(uint64_t)b.buffer, at}, {(uint64_t)b.buffer, at + kEyeHalf})) return false;\n", ""]]
+
+[[stereo_uniforms.mutant]]
+name = "the right eye's copy moved on from the left's"
+replace = [["        m.moved = m.was;\n", "        if (!eye) m.moved = m.was;\n"]]
+
+[[stereo_uniforms.mutant]]
+name = "a copy kept though the stream wrote over the buffer"
+replace = [["updated ? ub_generation() : 0", "(void(updated), 0)"]]
+
+[[stereo_uniforms.mutant]]
+name = "a copy kept though the CPU wrote the buffer"
+replace = [["k.view == key.view && ", ""]]
+
+[[stereo_uniforms.mutant]]
+name = "a copy of the slot's last recording given out"
+replace = [["k.epoch == key.epoch && ", ""]]
+
+[[stereo_uniforms.mutant]]
+name = "a copy for other places of the eyes given out"
+replace = [[" && k.apart == key.apart) {", ") {"]]
+
+[[stereo_uniforms.mutant]]
+name = "a buffer not asked again when the scene's camera is another"
+replace = [["(kind == Kind::scene || k.scene == key.scene)", "true"]]
+
+[[stereo_uniforms.mutant]]
+name = "the camera forgotten at each recording's start"
+replace = [["m.scenes.clear(), m.scene = 0;", "m.scenes.clear(), m.scene = 0, m.now = {};"]]
+
+[[stereo_uniforms.mutant]]
+name = "what the GPU writes copied"
+replace = [["memory_gpu_writes_any() && ", "false && "]]
+
+[[stereo_uniforms.mutant]]
+name = "a copy given out though the GPU wrote the buffer after it"
+replace = [["    if (memory_gpu_writes_any() && ", "    if (k.addr != key.addr && memory_gpu_writes_any() && "]]
+
+[[stereo_uniforms.mutant]]
+name = "a copy from before the GPU's write given out after it"
+replace = [["        k = {};\n        return false;", "        return false;"]]
+
+[[stereo_uniforms.mutant]]
+name = "descriptors kept though the GPU wrote a buffer"
+replace = [["memory_capture_view(), memory_gpu_writes_stamp()}", "memory_capture_view(), 0}"]]
+
+[[stereo_uniforms.mutant]]
+name = "descriptors kept though the CPU wrote a buffer"
+replace = [["now{apart, memory_capture_view(), ", "now{apart, 0, "]]
+
+[[stereo_uniforms.mutant]]
+name = "a shadow map's descriptors made again at each write"
+replace = [["(drawing && !stands)", "!stands"]]
+
+[[stereo_uniforms.mutant]]
+name = "any camera taken for an eye's"
+replace = [[" || !stereo::eye_size((uint32_t)s.w, (uint32_t)s.h)", ""]]
+
+[[stereo_uniforms.mutant]]
+name = "a mod's constants in the left eye alone"
+replace = [["for (uint8_t* const to : {own.left, own.right})", "for (uint8_t* const to : {own.left})"]]
+
+[[stereo_uniforms.mutant]]
+name = "a mod's constants written into the shared copy"
+replace = [["        if (!room(cur->eye, n, std::max<uint64_t>(dev.props.limits.minUniformBufferOffsetAlignment, 16), own)) return {VK_NULL_HANDLE, 0, 0};", "        own = p;"]]
+
+[[stereo_uniforms.mutant]]
+name = "the left's copies into the right's half"
+replace = [["at + n > kEyeHalf) {", "at + n > kEyeHalf * 2) {"]]
+
+[[stereo_uniforms.mutant]]
+name = "a draw into others too made for two eyes"
+replace = [["    if (!one) return true;", "    return true;"]]
+
+[[stereo_uniforms.mutant]]
+name = "with one eye the camera copied all the same"
+replace = [["if (!stereo::on() || index < 3", "if (index < 3"]]
+
+[[stereo_uniforms.mutant]]
+name = "a slot's copies never used again"
+replace = [["if (stereo::on()) r.eye.i = 0, r.eye.used = 0, r.eye.places.clear();", "(void)r;"]]
+
+[[stereo_uniforms.mutant]]
+name = "a dispatch taken for the draw before it"
+replace = [[" || st.nvn_stage == 5) return;", ") return;"]]
+
+[[stereo_uniforms.mutant]]
+name = "every draw taken for an eye's"
+replace = [["if (!drawing || !copies_of(", "if (!copies_of("]]
+
+[[stereo_uniforms.mutant]]
+name = "descriptors kept from an eye's draw to a shadow map's"
+replace = [["    return was != drawing || (drawing && !stands);", "    return (void(was), drawing && !stands);"]]
+
+[[stereo_uniforms.mutant]]
+name = "descriptors kept though the eyes moved"
+replace = [["now{apart, memory", "now{{}, memory"]]

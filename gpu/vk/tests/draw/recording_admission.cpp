@@ -44,6 +44,8 @@ void logf(const char*, ...) {}
 void invalidate_mapped(VmaAllocation, uint64_t) {}
 struct RecordingRes;
 void sim_turf_begin_recording(RecordingRes&) {}
+struct EyeCopies {};
+namespace eyes { void recording_begins(RecordingRes&) {} }
 bool create_buffer(uint64_t bytes, VkBufferUsageFlags, bool, VkBuffer& buffer, VmaAllocation& allocation, void** map, bool = false) {
     FakeLock lock(fake_mutex);
     ++allocation_calls;

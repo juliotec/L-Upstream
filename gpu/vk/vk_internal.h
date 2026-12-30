@@ -821,6 +821,7 @@ void memory_note_gpu_write(uint64_t gpu, uint64_t size);
 void memory_gpu_writes_begin();
 int memory_gpu_written(uint64_t guest, uint64_t size);
 bool memory_gpu_writes_any();
+uint64_t memory_gpu_writes_stamp();   // (another at each write noted)
 /// (longshot, vk_memory.cpp) the GPU writes guest memory may not have yet, on a card without 8-bit index buffers, for every
 /// recording thread at once: noted with ub_snapshot's guard's and at gpu_write, each until the GPU has done its recording;
 /// asked by vk_draw.cpp's u8_gpu_written before 8-bit indices or indirect records are widened from guest memory

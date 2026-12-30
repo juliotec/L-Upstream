@@ -232,6 +232,22 @@ turned -90.0 degrees from the drawn view's, 600 updates` (with the heading in th
 The game's camera follows Link as it always does: running across its view swings it round behind him, and the head's
 view with it, as the game's camera does when the stick is pushed sideways.
 
+## A picture for each eye
+
+Groundwork: nothing starts it yet, so each place below is one test that says no. `gpu/vk/vk_stereo.h` says which pictures and which
+cameras of a frame belong to the eyes; the right eye's pass is the left's run again by the recorder with other views and buffer
+places ([a pass run again](threads.md#a-pass-run-again)).
+
+- **The pictures.** An image the game draws an eye's view into gets a second layer, the right eye's. `stereo_rules.h`'s `eye_image`
+  tells them by shape: the picture's and the 3D's size, their halves and the bloom's, never a shadow map, a cube or an array. The
+  renderer goes on seeing one image of one layer: each view it makes is the left eye's, and the right's is made and destroyed with it
+  (`vk_stereo.cpp`). What the game's memory writes into such an image goes into both layers.
+- **The cameras.** A draw into the eyes' pictures alone reads a copy of each uniform buffer that holds the camera, moved half the eye
+  distance to its side (`stereo_uniforms.h`, the places in `stereo_rules.h`). The scene's own block is known by the matrices in it that
+  must agree; another buffer is moved only where its numbers are that camera's. One that does not match, or that the GPU writes, is
+  read as the game made it, and so is every buffer of a dispatch. The game's memory is never changed.
+- **For the recorder:** the views in `right_views`, and the right eye's copy of each buffer in the recording's `PlaceTable`.
+
 ## The controllers
 
 The headset's controllers are one more controller, beside the pads SDL and XInput read. `gpu/vk/vk_headset_controls.cpp`

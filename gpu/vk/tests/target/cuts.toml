@@ -82,6 +82,26 @@ replace = [["if (!cap || (pressed && d.bytes > cap)) {", "if (false) {"]]
 name = "pool_put allows post-trim admission to exceed pressure cap"
 replace = [["    if (pressed) {\n        while (pool_bytes > cap && !pool_by_age.empty()) {", "    if (false) {\n        while (pool_bytes > cap && !pool_by_age.empty()) {"]]
 
+[target_key_of]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "uint64_t mix(uint64_t h, uint64_t v) {"}, {block = "uint64_t pool_key_of(const VkImageCreateInfo& ci) {"}]
+
+[target_eyes_key]
+source = "gpu/vk/vk_stereo.h"
+block = "inline uint64_t pool_key(uint64_t key, uint32_t eyes) {"
+
+[[target_eyes_key.mutant]]
+name = "an array's key changed with one eye"
+replace = [["(uint64_t)(eyes - 1) << 63", "(uint64_t)eyes << 62"]]
+
+[target_key]
+source = "gpu/vk/vk_texture.cpp"
+between = ["    const uint64_t pool_key = as_target", "    x.pool_key = pool_key;"]
+
+[[target_key.mutant]]
+name = "an eyes' image pooled as an array of two layers"
+replace = [["stereo::pool_key(pool_key_of(ci), x.eyes)", "pool_key_of(ci)"]]
+
 [target_destroy_later]
 source = "gpu/vk/vk_texture.cpp"
 parts = [{between = ["constexpr uint32_t kGoneLog", "void gone_note(uint32_t id) {"]}, {block = "void gone_note(uint32_t id) {"},
