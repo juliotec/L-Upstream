@@ -8,13 +8,17 @@ import subprocess
 import time
 
 import longshot_bridge
-from tours.memory import MemoryStop, held_mb, meminfo, proc_mb, run_problem
+from tours.memory import MemoryStop, biggest, held_mb, meminfo, proc_kb, run_problem
 
 # Presses that end what holds a map change back (a conversation, a question, an item's prompt), one at a time in turn
 UNSTICK = ["0:A/100", "0:B/100", "0:LDOWN/150,0.3:A/100", "0:B/100", "0:LUP/150,0.3:A/100", "0:B/100,0.4:B/100"]
 
 class Failed(Exception):
     pass
+
+
+class NextGame(Exception):
+    """This game is over, not the route: the tour goes on from the stop after this one in a fresh game"""
 
 
 # ---- the game, through the bridge ----
@@ -126,19 +130,18 @@ class Game:
 
     def held(self):
         """The game's memory that cannot be dropped, MB (its most so far kept in peak); None where it cannot be read"""
-        try:
-            with open("/proc/%d/status" % self.proc.pid) as f:
-                mb = held_mb(f.read())
-        except (OSError, AttributeError, ValueError):
+        text = biggest(self.proc.pid) if self.proc is not None else None
+        if text is None:
             return None
+        mb = held_mb(text)
         self.peak = max(self.peak, mb)
         return mb
 
     def memory(self):
         """The game's resident memory in MB (Linux): {rss, anon, shmem} (guest memory is shared: shmem), {} elsewhere"""
         names = {"VmRSS": "rss", "RssAnon": "anon", "RssShmem": "shmem"}
-        mb = proc_mb("/proc/%d/status" % self.proc.pid, names) if self.proc is not None else None
-        return {names[k]: v for k, v in (mb or {}).items()}
+        text = biggest(self.proc.pid) if self.proc is not None else None
+        return {names[k]: v // 1024 for k, v in proc_kb(text, tuple(names)).items()} if text else {}
 
     def list_len(self):
         """The records in the list so far (its size: a 12-byte head, then records of the size it gives)"""
@@ -264,8 +267,10 @@ def map_change(g, cmd, want, limit_frames=60 * 60 * 3, arrive_s=60, reload=False
 
 
 def teleport(g, index, banc, age, limit_frames=60 * 60 * 2):
-    """The debug teleport to destination `index`, until Link stands in `banc` at `age`"""
-    return map_change(g, "teleport", lambda st: st["map"] == banc and st["age"] == age, limit_frames, to=index)
+    """The debug teleport to destination `index`, until Link stands in `banc` at `age`. From a place of that same map (his
+    house is of the forest's) being in it says nothing: the load's end does"""
+    there = not g.dry and g.status()["map"] == banc
+    return map_change(g, "teleport", lambda st: st["map"] == banc and st["age"] == age, limit_frames, reload=there, to=index)
 
 
 def switch_age(g, age, limit_frames=60 * 60 * 3):
@@ -320,9 +325,9 @@ def start_game(game, run_dir, data, env, prefix=(), timeout=900):
     open(live, "w").close()
     user = os.path.join(data, "user")   # (the run's own user folder, whatever the folder's user/ is or links to)
     os.makedirs(user, exist_ok=True)
-    # (the profile the game plays, the run's own: its saves (none: a new game) and its settings (none: the game copies
-    # the game folder's longshot_options.ini into it at its start), host/longshot_profile.h)
-    profile = longshot_bridge.make_profile(os.path.join(data, "profile"), "tour")
+    # (the profile the game plays, the run's own: no saves, a new game, and the settings of the folder's options file)
+    options = os.path.join(game, "longshot_options.ini")
+    profile = longshot_bridge.make_profile(os.path.join(data, "profile"), "tour", options if os.path.isfile(options) else None)
     no_env = os.path.join(run_dir, "empty-env.txt")   # (HOS_ENV_FILE: not the folder's longshot_env.txt, as longshot_bridge's test profile)
     open(no_env, "w").close()
     full = longshot_bridge.test_run_env(run_environ(os.environ, env))

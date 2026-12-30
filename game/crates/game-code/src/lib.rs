@@ -24,6 +24,34 @@ pub type FindFile<'a> = &'a dyn Fn() -> Option<PathBuf>;
 #[cfg(any(test, feature = "fake"))]
 pub type Answer = Option<Result<serde_json::Value, String>>;
 
+/// Where the control bridge's `teleport` goes in a game: any thread asks, and the game's hooks go there.
+#[derive(Clone, Copy, Debug)]
+pub struct Travel {
+    /// Every place, by the name a client asks for it by; the same ones for the whole run.
+    pub names: fn() -> &'static [String],
+    /// The place of that index asked for: its ticket, over 0. A later ask replaces one still waiting.
+    pub ask: fn(usize) -> Option<i32>,
+    /// What became of a ticket.
+    pub state: fn(i32) -> TravelState,
+    /// A ticket still waiting dropped.
+    pub cancel: fn(i32),
+    /// The place the player was last taken to.
+    pub at: fn() -> Option<String>,
+}
+
+/// What became of a [`Travel`] ticket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TravelState {
+    /// Not there yet.
+    Waiting,
+    /// It went to the place of this name.
+    There(String),
+    /// It cannot: why.
+    Refused(String),
+    /// Dropped, or replaced by a later one.
+    Gone,
+}
+
 /// What a game's own code does. What it has none of stays [`GameCode::NONE`]'s.
 #[derive(Clone, Copy, Debug)]
 pub struct GameCode {
@@ -58,6 +86,11 @@ pub struct GameCode {
     pub pad: Option<fn(Option<&mut PadRead>, Rows)>,
     /// The rows of the controls that play a button themselves while the game waits for it.
     pub row_play: Option<RowPlay>,
+    /// Where the control bridge's `teleport` goes.
+    pub travel: Option<Travel>,
+    /// The game's screens that are up, by its own names with a space between: what a tool looks at before it presses
+    /// anything. Any thread; empty while none is known.
+    pub screen: Option<fn() -> String>,
 }
 
 impl GameCode {
@@ -74,6 +107,8 @@ impl GameCode {
         longshot_chain: None,
         pad: None,
         row_play: None,
+        travel: None,
+        screen: None,
         #[cfg(any(test, feature = "fake"))]
         testing: None,
     };
@@ -112,6 +147,18 @@ pub fn pad(read: Option<&mut PadRead>, rows: Rows) {
 #[must_use]
 pub fn row_play() -> Option<RowPlay> {
     running().and_then(|g| g.row_play)
+}
+
+/// The running game's [`GameCode::travel`].
+#[must_use]
+pub fn travel() -> Option<Travel> {
+    running().and_then(|g| g.travel)
+}
+
+/// The running game's [`GameCode::screen`]; empty for a game that says none.
+#[must_use]
+pub fn screen() -> String {
+    running().and_then(|g| g.screen).map(|f| f()).unwrap_or_default()
 }
 
 /// The running game's [`GameCode::parts`]: none of them without its own.

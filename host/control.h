@@ -83,6 +83,8 @@ typedef struct HosControlGame {
     const char *(*stage_dir)(void);
     /* (the game) the map the game is in, the last one known (Sequence_CurrentBanc): 0 before any */
     int (*map)(char *out, size_t cap);
+    /* (the game) its screens that are up, by its own names with a space between: 0 none known. NULL: this game says none */
+    int (*screen)(char *out, size_t cap);
     /* (the game) the debug teleport's destinations: the index-th's maps for the child and the adult (either NULL when it has
        none), 0 past the last */
     int (*destination)(int index, const char **child, const char **adult);

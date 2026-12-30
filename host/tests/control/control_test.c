@@ -220,6 +220,14 @@ static const char *const dest_adult[3] = {"KokiriForest_Adult", "HyruleField_Adu
 static char fake_map_now[80];
 static volatile int teleport_asked = -1, teleport_held;
 static int tp_ticket, tp_done_ticket, tp_result, tp_taking;   /* (log_lock) */
+static char fake_screen_now[80];
+static int fake_screen(char *out, size_t cap) {
+    log_lock();
+    snprintf(out, cap, "%s", fake_screen_now);
+    const int have = fake_screen_now[0] != 0;
+    log_unlock();
+    return have;
+}
 static int fake_map(char *out, size_t cap) {
     log_lock();
     const int have = fake_map_now[0] != 0;
@@ -309,7 +317,7 @@ static HosControlGame game = {
     .game_setting = fake_game_setting, .game_setting_set = fake_game_setting_set,
     .mem_region = fake_mem_region, .mem_read = fake_mem_read,
     .mem_write = fake_mem_write, .save_root = fake_save_root, .log = fake_log, .quit = fake_quit,
-    .renderer = fake_renderer, .version = "test", .map = fake_map, .destination = fake_destination,
+    .renderer = fake_renderer, .version = "test", .map = fake_map, .screen = fake_screen, .destination = fake_destination,
     .teleport = fake_teleport, .teleport_result = fake_teleport_result, .teleport_cancel = fake_teleport_cancel,
     .age = fake_age, .game_state = fake_state, .game_sample_ask = fake_sample_ask,
     .game_sample_cancel = fake_sample_cancel, .game_sample = fake_sample, .picture = fake_picture, .key = fake_key,
@@ -1320,6 +1328,12 @@ int main(int argc, char **argv) {
     {
         ask(c, "{\"id\":70,\"cmd\":\"status\"}\n", "70", line, sizeof line, 2000);
         CHECK(strstr(line, "\"map\":null") && strstr(line, "\"game\":null"));
+        CHECK(strstr(line, "\"screen\":null"));   /* (none known, then the game's names as they are) */
+        log_lock();
+        snprintf(fake_screen_now, sizeof fake_screen_now, "TitleMenu:NewGame Footer");
+        log_unlock();
+        ask(c, "{\"id\":\"scr\",\"cmd\":\"status\"}\n", "\"scr\"", line, sizeof line, 2000);
+        CHECK(strstr(line, "\"screen\":\"TitleMenu:NewGame Footer\""));
         ask(c, "{\"id\":71,\"cmd\":\"teleport\"}\n", "71", line, sizeof line, 2000);
         CHECK(strstr(line, "\"destinations\":[{\"index\":0,\"child\":\"KokiriForest_Child\"") &&
               strstr(line, "{\"index\":2,\"child\":null,\"adult\":\"GerudoFortress_Adult\"}]"));

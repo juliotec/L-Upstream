@@ -24,6 +24,9 @@ A mod's own tests in the real game, through the queue (scripts/devtools/gametest
                                             run as it is (nothing built: the game compiles its TypeScript) in the
                                             game's test mode from a repository save, headless unless --window, the
                                             results printed and kept (a mod's tests in the real game)
+What does a game look like at its title, its menu and in play, on two builds or at several settings (scripts/devtools/look.py)?
+    dev.py look [PLACE ...] [--runtime DIR ...] [--size WxH,...] [--set MOD:KEY=VALUE,...] [--watch] [--keep]
+                                            a sheet of pictures, kept in runs/look/; --watch: any game, at an interval
 Does a runtime still start and play? One headless run through the queue (scripts/devtools/smoke.py):
     dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--headset [--view third] [--fake NAME=VALUE]] [--dry-run]
                                             in play from the save, the frames presented, the Insert menu opened, a
@@ -82,13 +85,13 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (python -I leaves the script's folder off the path)
-from devtools import ab, build, checks, disk, fakeheadset, gametests, home, jobqueue, packs, routes, shimmer, smoke, testchanged, triage_log, update  # noqa: E402
+from devtools import ab, build, checks, disk, fakeheadset, gametests, home, jobqueue, look, packs, routes, shimmer, smoke, testchanged, triage_log, update  # noqa: E402
 
 
 def parser():
     p = argparse.ArgumentParser(prog="dev.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="group", required=True, metavar="COMMAND")
-    for m in (build, ab, gametests, smoke, fakeheadset, checks, testchanged, routes, jobqueue, packs, home, disk, update, shimmer, triage_log):
+    for m in (build, ab, gametests, smoke, look, fakeheadset, checks, testchanged, routes, jobqueue, packs, home, disk, update, shimmer, triage_log):
         m.add_commands(sub)
     return p
 

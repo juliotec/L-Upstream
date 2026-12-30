@@ -2,6 +2,17 @@
 save = "kokiri-start"
 skip_title = "system/skip-title:skip_title_screen=1"
 memtour = [13, 1, 2, 3, 0, 7, 9, 11]
+look = ["title", "menu", "kokiri-forest"]
+
+[places.title]
+about = "The title screen and its menu"
+save = true   # (Continue, and the saves behind it: without one its first line is New Game)
+steps = ["wait 34"]
+
+[places.menu]
+about = "Continue: the saves"
+from = "title"
+steps = ["A", "wait 5"]
 
 [ab]
 scene = "hyrule-field"

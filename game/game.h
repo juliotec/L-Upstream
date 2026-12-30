@@ -1167,6 +1167,13 @@ int game_state(int *event, int *loading, int *child);
 // `out` writable for `cap` bytes.
 int game_current_map(char *out, size_t cap);
 
+// The game's screens that are up, by its own names, into `out`: 1, or 0 when this game says none or none is known.
+//
+// # Safety
+//
+// `out` writable for `cap` bytes.
+int game_screen(char *out, size_t cap);
+
 // The next sample asked for: its ticket.
 uint64_t game_sample_ask(void);
 

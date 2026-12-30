@@ -55,4 +55,5 @@ class Packages(unittest.TestCase):
 
     def test_the_tree_s_tools_tables_have_only_known_keys(self):
         for game in games.packages(str(ROOT)):
-            self.assertLessEqual(set(game.tools), {"save", "skip_title", "memtour", "ab", "parity"}, game.id)
+            self.assertLessEqual(set(game.tools), {"save", "skip_title", "memtour", "look", "places", "first_start", "ab", "parity"},
+                                 game.id)

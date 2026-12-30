@@ -302,7 +302,9 @@ pub fn resolve(get: &dyn Fn(&str) -> Option<OsString>, cwd: &Path, game: Option<
     let note = game.map(|g| crate::game_layout::data(g).join(games::NOTE));
     match note.as_ref().map(std::fs::read_to_string) {
         Some(Ok(id)) => {
-            if let Some(package) = games::for_build(id.trim()) {
+            let package = games::for_build(id.trim());
+            env.notes.push(package.map_or(format!("{PACKAGE}none"), |g| format!("{PACKAGE}{} ({})", g.name, g.id)));
+            if let Some(package) = package {
                 game_switches(get, package, &mut env);
                 if !package.shaders.is_empty() {
                     env.put(GAME_SHADERS, &package.shaders);
@@ -320,6 +322,9 @@ pub fn resolve(get: &dyn Fn(&str) -> Option<OsString>, cwd: &Path, game: Option<
     }
     env
 }
+
+/// The note of the package the game is started as, by this builder (scripts/devtools/look.py says it).
+const PACKAGE: &str = "env: the game's package: ";
 
 /// The game's shader programs the renderer has a role for, from its package (`games/<id>/shaders.txt`), for
 /// gpu/vk/game_shaders.h: the package's alone, so one the environment brought is taken away.

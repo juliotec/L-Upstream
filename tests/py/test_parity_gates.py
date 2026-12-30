@@ -585,6 +585,33 @@ class Settled(unittest.TestCase):
         with self.assertRaises(pg.Failed):
             pg.settled(g, limit_frames=600)
 
+class TeleportGame(FakeGame):
+    """Its bridge: each teleport sent, and what was waited for after it"""
+    dry = False
+
+    def __init__(self, at):
+        super().__init__([dict(CALM, map=at)])
+        self.waits = []
+
+    def ask(self, cmd, timeout=0, **args):
+        if cmd == "wait":
+            self.waits.append(args["event"])
+        return {"ok": True, "sent": True, "accepted": True, "map": CALM["map"]}
+
+    def calm(self, want, limit):
+        return CALM
+
+    def note(self, text):
+        pass
+
+class Teleport(unittest.TestCase):
+
+    def test_within_the_map_he_is_in_it_waits_for_the_load(self):
+        for at, event in (("Market_Child", "map"), (CALM["map"], "loading_end")):
+            g = TeleportGame(at)
+            pg.tour().teleport(g, 3, CALM["map"], "child")
+            self.assertEqual(g.waits, [event], at)
+
 class Driving(unittest.TestCase):
 
     def test_the_driving_names_are_there(self):

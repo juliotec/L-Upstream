@@ -945,6 +945,10 @@ static void status_reply(int ci, const char *id, const char *sample, int64_t now
     buf_puts(&b, ",\"map\":");
     if (G.map[0]) buf_str(&b, G.map);
     else buf_puts(&b, "null");
+    char screen[1024];
+    buf_puts(&b, ",\"screen\":");
+    if (G.game->screen && G.game->screen(screen, sizeof screen)) buf_str(&b, screen);
+    else buf_puts(&b, "null");
     buf_puts(&b, ",\"game\":");
     status_game(&b, sample);
     HosControlRecorder rec;   /* (longshot, issue 1113: an input recording now) */
@@ -1439,6 +1443,8 @@ static void destination_json(Buf *b, int index, const char *child, const char *a
     if (adult) buf_str(b, adult);
     else buf_puts(b, "null");
 }
+enum { DESTINATIONS_MAX = 1024 };   /* (a game's own places can be hundreds) */
+
 static void cmd_teleport(int ci, const JDoc *d, int req, const char *id) {
     Conn *c = &G.conns[ci];
     if (!G.game->destination || !G.game->teleport) return reply_error(c, id, "unavailable", "this game has no teleport");
@@ -1448,7 +1454,7 @@ static void cmd_teleport(int ci, const JDoc *d, int req, const char *id) {
     if (!to || to->type == J_NULL) {   /* the destinations */
         reply_start(&b, id, 1);
         buf_puts(&b, ",\"destinations\":[");
-        for (int i = 0; i < 256 && G.game->destination(i, &child, &adult); i++) {
+        for (int i = 0; i < DESTINATIONS_MAX && G.game->destination(i, &child, &adult); i++) {
             buf_printf(&b, "%s{\"index\":%d,\"child\":", i ? "," : "", i);
             if (child) buf_str(&b, child);
             else buf_puts(&b, "null");
@@ -1461,11 +1467,11 @@ static void cmd_teleport(int ci, const JDoc *d, int req, const char *id) {
         return reply_end(c, &b);
     }
     int index = -1;
-    if (to->type == J_NUM && to->num == floor(to->num) && to->num >= 0 && to->num < 256) index = (int)to->num;
+    if (to->type == J_NUM && to->num == floor(to->num) && to->num >= 0 && to->num < DESTINATIONS_MAX) index = (int)to->num;
     else if (to->type == J_STR) {   /* (a map's name, the child's or the adult's, in any case) */
         char want[80], name[80];
         name_norm(want, sizeof want, to->s);
-        for (int i = 0; i < 256 && index < 0 && G.game->destination(i, &child, &adult); i++)
+        for (int i = 0; i < DESTINATIONS_MAX && index < 0 && G.game->destination(i, &child, &adult); i++)
             for (int age = 0; age < 2 && index < 0; age++) {
                 const char *m = age ? adult : child;
                 if (m && (name_norm(name, sizeof name, m), !strcmp(name, want))) index = i;
@@ -2738,7 +2744,7 @@ static HosControlGame game = {
     .game_setting = rx_control_game_setting,
     .game_setting_set = rx_control_game_setting_set, .mem_region = game_mem_region, .mem_read = game_mem_read,
     .mem_write = game_mem_write, .save_root = game_save_root, .save_end = hos_fs_save_end, .log = game_log, .quit = game_quit,
-    .renderer = game_renderer, .map = game_current_map, .destination = game_destination,
+    .renderer = game_renderer, .map = game_current_map, .screen = game_screen, .destination = game_destination,
     .teleport = game_teleport_ask, .teleport_result = game_teleport_result,
     .teleport_cancel = game_teleport_cancel, .age = game_age_ask, .game_state = game_state,
     .game_sample_ask = game_sample_ask, .game_sample_cancel = game_sample_cancel,

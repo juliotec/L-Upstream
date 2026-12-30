@@ -80,7 +80,15 @@ shader does. Those show in a run.
 
 ## 3. Get it to its title, then into play
 
-Start it in a run folder of its own and drive it from the shell, so each run is the same
+First let it run and look at what it shows, a picture every five seconds on one sheet, and under it what the run met that
+Longshot lacks:
+
+```sh
+python -I scripts/dev.py look --watch --seconds 60 --runtime work/<id>/game
+python -I scripts/dev.py look --watch --steps "wait 15; A; wait 5; A" --runtime work/<id>/game
+```
+
+Then start it in a run folder of its own and drive it from the shell, so each run is the same
 ([control bridge](reference/control-bridge.md)):
 
 ```sh
@@ -89,7 +97,9 @@ python -I scripts/longshot_ctl.py --run work/<id>/run1 shot
 python -I scripts/longshot_ctl.py --run work/<id>/run1 press A --frames 6
 ```
 
-Write the presses from the title to play into a script early. Every later check starts with it. A press too short, or made
+Write the presses from the title to play into `games/<id>/tools/play.toml` early, as its
+[places](../../games/README.md) `title`, `menu` and `play`: `dev.py look` then goes there in one command, for two builds or
+several settings at once, and `dev.py smoke` checks play. Every later check starts with it. A press too short, or made
 while a screen fades, is lost: look at a picture after each step before you call a game stuck.
 
 Then read the run's log. These lines are the work list, worst first:
@@ -104,6 +114,38 @@ Then read the run's log. These lines are the work list, worst first:
 
 An import that is only asked for at the start may be harmless. Answer it properly all the same: a float or a size read from
 a missing function is a random number.
+
+### Keep the pipelines every run records
+
+From the first picture on, each run writes the pipelines it drew with into the game folder's
+`cache/longshot_pipeline_states.bin`. A person's session and a script's go to different places, so keep both. With them in the
+package, the first start prepares them before the title, and a player has fewer stutters than you had.
+
+- **Never empty `cache/` between runs.** A copy of the build into the folder you play from leaves it out
+  (`rsync --delete --exclude=/cache/`).
+- **After each session, and before you delete a game folder,** put its list aside in `work/<id>/recorded/`, under a name of its
+  own. `python -I scripts/pipeline_states.py work/<id>/recorded/*.bin` counts them, `--out <file>` makes one of all.
+- **Once the game has a package**, add them, and again after each longer session:
+
+  ```sh
+  python -I scripts/pipeline_states.py add <name> work/<id>/recorded/*.bin --dir games/<id>/pipeline_states \
+      --who ... --gpu ... --build ... --settings ... --route ...
+  ```
+
+A list holds the programs' hashes and the drawing state, never code or pictures, so it may be committed. A change to the shader
+translation or to the state's record can make one useless ([the lists](reference/pipeline-states.md#the-lists)): play the same
+places again then.
+
+### A pipeline tour, where the game can be sent to its places
+
+A [tour](reference/pipeline-states.md#the-pipeline-tour) is a script that goes everywhere and records what is drawn.
+
+- **Worth it** when a script can send the game to its places: levels, missions, a teleport. It needs a way there (a
+  [`Travel`](../../game/crates/game-code/src/lib.rs) in the game's code gives the control bridge's `teleport` its destinations)
+  and a short `games/<id>/tools/tour.py`: where to go, how to get there, what to do at a stop. The rest is shared.
+  A game whose menus go online says its screens too (`GameCode::screen`), and the tour looks before each press.
+- **Recorded play is enough** when the places open only by playing through a story. Leave `tools/tour.py` out, and keep adding
+  the lists of real sessions as above.
 
 ## 4. Fix the picture and the sound in the shared layers
 

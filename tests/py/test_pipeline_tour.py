@@ -1,6 +1,7 @@
 # The pipeline tour (scripts/pipeline_tour.py and scripts/tours/) without the game: its wiring in the game's sources,
 # routes, presses, command line, lists, the bridge, memory guard, renderer profile and game copy.
 from tests.py.support import ROOT, load, symlink
+import contextlib
 import json
 import os
 import re
@@ -98,7 +99,7 @@ def source(tour, a):
         keys.update(re.findall(r'&str = "([a-z0-9_\-]+)";', p.read_text(encoding="utf-8")))
     for p in mod_manifest.system_folders(ROOT):   # (a system mod's settings: their ids)
         keys.update(s["id"] for s in mod_manifest.read(p).get("settings", []) if "id" in s)
-    for key in tour.BASE_INI:
+    for key in {**tour.BASE_INI, **route.INI}:
         assert not (key not in keys), "%s: no Insert menu row writes it to longshot_options.ini" % key
     cap = next(s for s in mod_manifest.read(ROOT / "game" / "mods" / "graphics")["settings"] if s["id"] == "frame_rate_cap")
     assert not (tour.BASE_INI["frame_rate_cap"] != "6" or cap["options"][6 - cap.get("first", 0)] != "Uncapped"), "frame_rate_cap=6 is not Uncapped"
@@ -223,8 +224,9 @@ def cli(tour, a):
     r = p.parse_args(["run", "--game", "g", "--out", "o"])
     assert not ((r.part, r.name, r.nice, r.env, r.ini, r.skip_opening) != ("all", "play", 5, [], [], False)), "run's defaults: %s" % r
     t = p.parse_args(["tour", "--game", "g", "--out", "o", "--publish"])
-    assert not (t.parts != "opening,child-overworld,dungeons,adult-overworld" or t.chunk != 8 or t.nice != 19 or not t.publish), "tour's defaults: %s" % t
-    for parts in t.parts.split(","):
+    assert not (t.parts is not None or t.chunk is not None or tour.CHUNK != 8 or t.nice != 19 or not t.publish), "tour's defaults: %s" % t
+    assert route.TOUR_PARTS == ("opening", "child-overworld", "dungeons", "adult-overworld")
+    for parts in route.TOUR_PARTS:
         assert not (parts not in route.PARTS), "a default part that is not one: %s" % parts
     for argv in (["run", "--out", "o"], ["frobnicate"]):
         try:
@@ -256,7 +258,7 @@ def cli(tour, a):
     env = tour.run_env(p.parse_args(["run", "--game", "g", "--out", "o"]))
     for k, v in (("HOS_HEADLESS", "1"), ("HOS_FPS_MAX", "1000"), ("HOS_FPS_STEP", "0"), ("HOS_NO_PACING", "1"),
                  ("RX_VK_FRAMEGEN", "0"),
-                 ("LONGSHOT_SET", "system/gameplay:game_speed=0,system/graphics:output_res=640x360,system/cheats:debug_tools=1,"
+                 ("LONGSHOT_SET", "system/graphics:output_res=640x360,system/gameplay:game_speed=0,system/cheats:debug_tools=1,"
                                   "system/cheats:heart_protection=1,system/skip-title:skip_opening=0")):
         assert not (env.get(k) != v), "the run's %s is %s, not %s" % (k, env.get(k), v)
     env = tour.run_env(p.parse_args(["run", "--game", "g", "--out", "o", "--window", "960x540", "--part", "gameover",
@@ -336,7 +338,7 @@ def list_tools(tour, states, rec):
                   open(os.path.join(part, "report.json"), "w"))
         sources = os.path.join(d, "sources")
         os.makedirs(sources)
-        assert not (tour.publish([os.path.join(part, "states.bin")], [part], ["child"], sources)), "publish failed"
+        assert not (tour.publish([os.path.join(part, "states.bin")], [part], ["child"], route, sources)), "publish failed"
         note = open(os.path.join(sources, "tour.md"), encoding="utf-8").read()
         assert not (states.read(os.path.join(sources, "tour.bin.xz")) != [rec(1, 2, 3), rec(5, 0, 3)]), "publish did not write the parts' pipelines"
         for want in ("Some GPU 9000", "v9.9.9-1-gabc", "640x360", "parts child", "frame_rate_cap=6"):
@@ -624,7 +626,7 @@ def folder_kept(tour):
             pass
         assert not (child.calls != 2 or child.signals != ([tour.signal.SIGTERM] if term else [])), "run_child (%s): waited %d times, signals %s" % ("SIGTERM" if term else "Ctrl+C", child.calls, child.signals)
     del tour.TERMINATED[:]
-    assert not ("run_child(run_command(" not in src), "the tour does not start its runs through run_child"
+    assert not ("code = run_child(" not in src), "the tour does not start its runs through run_child"
 
 def memory_guard(tour, a):
     info = "MemTotal: 31000000 kB\nMemAvailable: %d kB\nSwapTotal: 60000000 kB\nSwapFree: %d kB\n"
@@ -975,6 +977,231 @@ class PipelineTour(unittest.TestCase):
     def test_presses(self):
         presses(self.tour)
 
+    def test_a_plain_tour(self):
+        """A game's part of only PARTS, begin and visit (tours/stops.py): its route, its chunks, a stop missed, three missed"""
+        import types
+        from tours import stops
+        went = []
+
+        def visit(g, part, stop):
+            if stop in bad:
+                raise drive.Failed("%s: refused" % stop)
+            went.append(stop)
+        bad = {"b"}
+        own = types.SimpleNamespace(PARTS={"one": ["a", "b", "c"], "two": ["d", "e"], "more": ["f"]}, TOUR_PARTS=("one", "two"), CHUNK=2,
+                                    begin=lambda g, part, mine: went.append("begin"), visit=visit, SETTINGS=("system/x:y=1",))
+        way = stops.of(own)
+        steps = way.route(None)
+        self.assertEqual([way.describe(None, s) for s in steps],
+                         ["begin all", "visit a (one)", "visit b (one)", "visit c (one)", "visit d (two)", "visit e (two)"])
+        self.assertEqual(way.stop_labels(None, way.route(None, "one", 2, "b")), ["b", "c"])
+        self.assertEqual(self.tour.chunks(way, None, "one", way.CHUNK), [("a", 2), ("c", 1)])
+        with self.assertRaises(SystemExit):
+            way.route(None, "nope")
+        g = types.SimpleNamespace(mem=None, dry=False, profile=None, note=lambda w: None, settle=lambda q, m: None, alive=lambda: True)
+        rows, args = [], types.SimpleNamespace(settle_quiet=None, settle_max=None)
+        way.play(g, None, way.route(None, "one"), rows, rows.append, args)
+        self.assertEqual(went, ["begin", "a", "c"])
+        self.assertEqual(rows, ["begin", "a", "b: MISSED", "c"])
+        bad = {"a", "b", "c"}
+        with self.assertRaisesRegex(drive.Failed, "3 stops in a row"):
+            way.play(g, None, way.route(None, "one"), rows, rows.append, args)
+        with self.assertRaisesRegex(drive.Failed, "one part"):
+            way.play(g, None, steps, rows, rows.append, args)
+
+    def test_a_missed_stop_can_end_its_game_alone(self):
+        """MISSES 1: the next stop starts a fresh game; the first of a game missed, the route is no good"""
+        import types
+
+        def visit(g, part, stop):
+            if stop == bad:
+                raise drive.Failed("no")
+        way = self.tour.stops.Route(types.SimpleNamespace(PARTS={"one": ["a", "b", "c"]}, MISSES=1, begin=lambda *a: None, visit=visit))
+        g = types.SimpleNamespace(profile=None, mem=None, dry=False, note=lambda t: None, alive=lambda: True, settle=lambda q, m: None)
+        args = types.SimpleNamespace(settle_quiet=None, settle_max=None)
+        for bad, ends in (("b", drive.NextGame), ("a", drive.Failed)):
+            rows = []
+            with self.assertRaises(ends):
+                way.play(g, None, way.route(None, "one"), rows, rows.append, args)
+            self.assertEqual(rows[-1], bad + ": MISSED")
+            self.assertEqual(g.at, 2 if bad == "b" else 1)
+
+    @contextlib.contextmanager
+    def played_tour(self):
+        """A tour of three stops, two games, whose second game fails the first time: (its folder, tour(*args), the games played)"""
+        import types
+        with tempfile.TemporaryDirectory() as d:
+            game, out, played = os.path.join(d, "game"), os.path.join(d, "out"), []
+            os.makedirs(os.path.join(game, "data"))
+            with open(os.path.join(game, "data", "image.bin"), "w") as f:
+                f.write("a build")
+            way = self.tour.stops.of(types.SimpleNamespace(PARTS={"one": ["a", "b", "c"], "two": ["d"]}, CHUNK=2, begin=None, visit=None))
+
+            def child(cmd):
+                self.assertEqual(cmd[:2], ["queue", "a b"])
+                name, first, stops, tour = (cmd[cmd.index(o) + 1] if o in cmd else None for o in ("--name", "--first", "--stops", "--tour"))
+                played.append(name)
+                os.makedirs(os.path.join(out, name), exist_ok=True)
+                open(os.path.join(out, name, "states.bin"), "w").close()
+                with open(os.path.join(out, name, "report.json"), "w") as f:
+                    json.dump({"meta": {"completed": len(played) != 2, "asked": [first, int(stops)], "tour": tour}, "stops": []}, f)
+                return 0 if len(played) != 2 else 1
+
+            def go(*more):
+                argv = ["tour", "--game", game, "--out", out, "--through", "queue 'a b'"]
+                return self.tour.tour(self.tour.parser().parse_args(argv + (["--parts", "one"] if "--parts" not in more else []) + list(more)))
+            with mock.patch.multiple(self.tour, run_child=child, merge=lambda a: 0, copy_game=lambda a, b: shutil.copytree(a, b) and None,
+                                     romfs_changed=lambda a, b: [], tour_of=lambda folder: way):
+                yield d, go, played
+
+    def test_a_tour_goes_on_from_its_completed_games(self):
+        """--resume plays only what no report says was completed, and --through starts it through a command"""
+        with self.played_tour() as (d, go, played):
+            self.assertEqual(go(), 1)
+            self.assertEqual(go("--resume"), 0)
+            self.assertEqual(played, ["play-one-0", "play-one-1", "play-one-1"])
+
+    def test_another_tours_lists_are_not_gone_on_with(self):
+        """--resume is refused for another route, build or settings, and with no record of the tour; nothing is played"""
+        with self.played_tour() as (d, go, played):
+            with self.assertRaisesRegex(SystemExit, "no record"):
+                go("--resume")
+            go()
+            for more, what in ((["--parts", "two,one"], "parts"), (["--stops", "2"], "stops"), (["--ini", "hdr=1"], "options"),
+                               (["--env", "RX_VK_FORCE_MESH_FALLBACK=1"], "switches"), (["--chunk", "1"], "stops a game"),
+                               (["--settle-max", "9"], "settle")):
+                with self.assertRaisesRegex(SystemExit, "of another .*" + what, msg=more):
+                    go("--resume", *more)
+            with open(os.path.join(d, "game", "data", "image.bin"), "w") as f:
+                f.write("another build")
+            with self.assertRaisesRegex(SystemExit, "of another build"):
+                go("--resume")
+            self.assertEqual(len(played), 2)
+
+    def test_a_report_of_an_older_tour_is_played_again(self):
+        """A new tour cut short leaves the older one's reports in --out: they are not the new one's, whatever they asked for"""
+        with self.played_tour() as (d, go, played):
+            go()
+            path = os.path.join(d, "out", "play-one-0", "report.json")
+            with open(path) as f:
+                report = json.load(f)
+            report["meta"]["tour"] = "an older one's"
+            with open(path, "w") as f:
+                json.dump(report, f)
+            go("--resume")
+            self.assertEqual(played[2:], ["play-one-0", "play-one-1"])
+
+    @unittest.skipUnless(sys.platform == "linux", "/proc")
+    def test_only_what_the_tour_left_behind_is_removed(self):
+        """--resume beside a <game>-tour: the cut-short tour's own goes; any other, or one in use, stays and is refused"""
+        with self.played_tour() as (d, go, played):
+            go()
+            copy = os.path.join(d, "game-tour")
+            kept = os.path.join(copy, "mine.txt")
+            os.mkdir(copy)
+            open(kept, "w").close()
+            with self.assertRaisesRegex(SystemExit, "nothing in it"):
+                go("--resume")
+            self.assertTrue(os.path.exists(kept))
+            with open(os.path.join(d, "out", "play.tour.json")) as f:
+                tour_id = json.load(f)["id"]
+
+            def left(tour=tour_id, at=copy):
+                shutil.rmtree(copy, ignore_errors=True)
+                os.mkdir(copy)
+                open(kept, "w").close()
+                with open(os.path.join(copy, self.tour.MARKER), "w") as f:
+                    json.dump({"tour": tour, "copy": at}, f)
+            for case in (("another's",), (tour_id, "/x")):
+                left(*case)
+                with self.assertRaisesRegex(SystemExit, "nothing in it"):
+                    go("--resume")
+                self.assertTrue(os.path.exists(kept), case)
+            left()
+            with subprocess.Popen(["sleep", "60"], cwd=copy) as user:   # (the tour is gone, its game is not)
+                try:
+                    with self.assertRaisesRegex(SystemExit, "in use by process %d" % user.pid):
+                        go("--resume")
+                    self.assertTrue(os.path.exists(kept))
+                finally:
+                    user.kill()
+            self.assertEqual(len(played), 2)
+            self.assertEqual(go("--resume"), 0)
+            self.assertFalse(os.path.exists(copy))
+
+    def test_a_second_start_beside_an_active_tour_is_refused(self):
+        """Resumed or fresh, while the first makes its copy and while it plays: it says who has it and touches nothing"""
+        with self.played_tour() as (d, go, played):
+            go()   # (cut short: there is a tour to go on with)
+            copy, record, tried = os.path.join(d, "game-tour"), os.path.join(d, "out", "play.tour.json"), []
+
+            def second(when):
+                with open(record, "rb") as f:
+                    before = f.read(), sorted(os.listdir(copy)), len(played)
+                for more in (["--resume"], [], ["--out", os.path.join(d, "elsewhere")]):
+                    with self.assertRaisesRegex(SystemExit, "another tour .*process %d, .*nothing was touched" % os.getpid()):
+                        go(*more)
+                with open(record, "rb") as f:
+                    self.assertEqual((f.read(), sorted(os.listdir(copy)), len(played)), before)
+                self.assertFalse(os.path.exists(os.path.join(d, "elsewhere")))
+                tried.append(when)
+            play = self.tour.run_child
+
+            def copying(game, to):
+                os.mkdir(to)   # (half made: no marker in it yet)
+                second("copying")
+                shutil.copytree(game, to, dirs_exist_ok=True)
+
+            def playing(cmd):
+                second("playing")
+                return play(cmd)
+            with mock.patch.multiple(self.tour, copy_game=copying, run_child=playing):
+                self.assertEqual(go("--resume"), 0)
+                self.assertEqual(go(), 0)
+            self.assertEqual(tried, ["copying", "playing", "copying", "playing", "playing"])
+
+    def test_a_tour_that_died_holds_nothing(self):
+        """Another process has the lock: refused; killed, with no time to let go: gone on with"""
+        hold = ("import json, sys, time; sys.path.insert(0, sys.argv[1]); import pipeline_tour\n"
+                "with pipeline_tour.only_tour(sys.argv[2], 'there'): print(1, flush=True); time.sleep(60)")
+        with self.played_tour() as (d, go, played):
+            go()
+            with subprocess.Popen([sys.executable, "-I", "-B", "-c", hold, str(ROOT / "scripts"), os.path.join(d, "game-tour")],
+                                  stdout=subprocess.PIPE) as p:
+                try:
+                    self.assertEqual(p.stdout.readline().strip(), b"1")
+                    with self.assertRaisesRegex(SystemExit, "process %d, since .*, --out there" % p.pid):
+                        go("--resume")
+                    self.assertEqual(len(played), 2)
+                finally:
+                    p.kill()
+            self.assertEqual(go("--resume"), 0)
+
+    def test_a_kept_copy_is_nobodys_to_remove(self):
+        with self.played_tour() as (d, go, played):
+            go("--keep")
+            self.assertTrue(os.path.isdir(os.path.join(d, "game-tour")))
+            with self.assertRaisesRegex(SystemExit, "nothing in it"):
+                go("--resume", "--keep")
+            self.assertTrue(os.path.isdir(os.path.join(d, "game-tour")))
+
+    def test_every_packages_tour(self):
+        """Each game's tour gives what the script asks of it, and a game without one is told in a line"""
+        from tours import stops
+        for p in games.packages():
+            if not os.path.isfile(p.path("tools", "tour.py")):
+                with self.assertRaises(SystemExit) as e:
+                    p.tour()
+                self.assertEqual(e.exception.code, 2)
+                continue
+            way = stops.of(p.tour())
+            a = way.actions()
+            for part in way.PARTS:
+                steps = way.route(a, part)
+                self.assertTrue(all(way.describe(a, s) for s in steps), part)
+                self.assertTrue(all(re.fullmatch(r"system/[a-z0-9-]+:[a-z0-9_]+=.+", s) for s in way.settings(part, True)))
+            self.assertTrue(set(way.TOUR_PARTS) <= set(way.PARTS))
+
     def test_cli(self):
         cli(self.tour, self.a)
 
@@ -992,6 +1219,19 @@ class PipelineTour(unittest.TestCase):
 
     def test_memory_guard(self):
         memory_guard(self.tour, self.a)
+
+    @unittest.skipUnless(sys.platform == "linux", "/proc")
+    def test_the_memory_read_is_the_games(self):
+        """The game is started by the builder: the largest of the processes under the one started is the game"""
+        hold = "import time; b = bytearray(64 << 20); print(1, flush=True); time.sleep(30)"
+        launcher = "import subprocess, sys; subprocess.run([sys.executable, '-c', %r])" % hold
+        with subprocess.Popen([sys.executable, "-c", launcher], stdout=subprocess.PIPE, start_new_session=True) as p:
+            try:
+                p.stdout.readline()
+                self.assertGreater(memory.held_mb(memory.biggest(p.pid)), 60)
+            finally:
+                os.killpg(p.pid, 9)
+        self.assertIsNone(memory.biggest(p.pid))
 
     def test_worth(self):
         worth(self.tour, self.states, rec)

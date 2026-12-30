@@ -581,6 +581,10 @@ class Session:
             write_json(self.manifest, value)
         return value
 
+    def unfollow(self):
+        """The game stays up when this process ends (start_session's follow); its longest time still holds"""
+        self.update(follows=None)
+
     @classmethod
     @session_call
     def attach(cls, folder):
@@ -795,6 +799,9 @@ def wait_ready(session, level, timeout, process, present_timeout=None, log_start
             raise Failed("the game failed before ready=%s: %s" % (level, fault), 2)
         if (session.folder / "cancel").exists():
             raise Failed("launch cancelled while waiting for readiness", 3)
+        over = run_over(session, start)
+        if over:
+            raise Failed("the run ended while waiting for readiness: %s" % over, 3)
         left = deadline - time.monotonic()
         if left <= 0:
             check_exit()   # (the child may have exited between the poll and the deadline check)
@@ -848,6 +855,16 @@ def stop_child(process, info, timeout, terminate, cancelled=None):
             "save_drain": "unsupported", "error": error}
 
 
+def run_over(session, started):
+    """Why a run ends with nobody asking (start_session's longest and follow), None while it may go on"""
+    info = session.info()
+    if info.get("longest") and time.monotonic() - started >= info["longest"]:
+        return "longest"
+    if info.get("follows") and not same_process(**info["follows"]):
+        return "client-gone"
+    return None
+
+
 def terminate_child(process):
     # (Only a Popen child held by its original owner, never os.kill(manifest["pid"]))
     if process.poll() is not None:
@@ -871,6 +888,8 @@ def supervise(folder):
     try:
         if (session.folder / "cancel").exists():
             raise Failed("launch cancelled before admission", 3)
+        if run_over(session, time.monotonic()):
+            raise Failed("the tool that asked for this run is gone", 3)
         env = dict(os.environ, **info["environment"])
         # Only the pack validated before copying a save belongs to this run.
         if not info["environment"].get("LONGSHOT_MODPACK"):
@@ -893,6 +912,7 @@ def supervise(folder):
 
         session.update(display="gamescope-headless" if prefix else "headless" if headless else "windowed",
                        display_command=prefix or None)
+        started = time.monotonic()
         process, at = launch(prefix, note)
         birth = process_start(process.pid)
         info = session.update(pid=process.pid, process_start=birth, started_at=utc_now())
@@ -923,6 +943,9 @@ def supervise(folder):
                                state="stopping" if result["process_exited"] else "running")
             if (session.folder / "cancel").exists():
                 method = "cancel-" + terminate_child(process)
+            over = run_over(session, started)
+            if over and process.poll() is None:
+                method = over + "-" + stop_child(process, info, 10, True)["method"]
             time.sleep(POLL)
     except BaseException as e:
         error, code = str(e), e.code if isinstance(e, Failed) else 2
@@ -985,15 +1008,18 @@ def copy_save(src, saves, slot=None):
     plain_tree(src)
     names = os.listdir(src)
     slots = sorted(n for n in names if n.startswith("slot_") and os.path.isdir(os.path.join(src, n)))
-    if not slots or not ({"account.sav", "option.sav"} & set(names)):
-        raise Failed("--save: %s does not look like a save folder (account.sav or option.sav, and slot_NN folders): "
+    # (a game without slots keeps its files in folders of its own names, nothing beside them)
+    folders = [] if slots or any(n.endswith(".sav") for n in names) else sorted(
+        n for n in names if os.path.isdir(os.path.join(src, n)) and any(f.lower().endswith((".sav", ".bin")) for f in os.listdir(os.path.join(src, n))))
+    if not folders and (not slots or not ({"account.sav", "option.sav"} & set(names))):
+        raise Failed("--save: %s does not look like a save folder (account.sav or option.sav, and slot_NN folders, or a game's own folders of .sav or .BIN files): "
                      "it is <data>/longshot/save/<user id>" % src, 2)
     if slot is not None:
         slot = slot_name(slot)
         if slot not in slots:
             raise Failed("--save: %s has no %s (it has %s)" % (src, slot, ", ".join(slots)), 2)
     entries = [(os.path.join(src, n), n) for n in names
-               if (n.startswith("slot_") and os.path.isdir(os.path.join(src, n)) and (slot is None or n == slot)) or
+               if n in folders or (n.startswith("slot_") and os.path.isdir(os.path.join(src, n)) and (slot is None or n == slot)) or
                os.path.isfile(os.path.join(src, n))]
     return place_save(entries, [src], saves, "--save")
 
@@ -1134,18 +1160,24 @@ BUILDER_NAMES = (("longshot-builder.exe", "Longshot.exe") if WINDOWS else
                  ("longshot-builder", "Longshot", "Longshot.x86_64"))   # (Longshot.x86_64: an older install's name)
 
 
+# where dev.py builder and dev.py game put this checkout's longshot-builder
+TREE_BUILDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build-windows" if WINDOWS else "build-linux",
+                            BUILDER_NAMES[0])
+
+
 def builder_for(game, environ=None):
     """The longshot-builder that starts game folder game's GAME_EXE (`longshot-builder game <program> [args]`: the game
     refuses any other start): LONGSHOT_BUILD's program; else the one a runtime's dev_packs.json names (dev.py rt's);
     else one beside the folder or up to two folders above it (a base's or pack's longshot-builder beside game/, a version
-    folder's Longshot above builds/<build>/); else longshot-builder on PATH. Failed when there is none"""
+    folder's Longshot above builds/<build>/); else this checkout's own (dev.py builder's); else longshot-builder on PATH.
+    Failed when there is none"""
     env = os.environ if environ is None else environ
     named = env.get("LONGSHOT_BUILD")
     if named:
         if not os.path.isfile(named):
             raise Failed("LONGSHOT_BUILD names %s, which is not there" % named, 2)
         return os.path.abspath(named)
-    found = own_builder(game) or shutil.which("longshot-builder")
+    found = own_builder(game) or (TREE_BUILDER if os.path.isfile(TREE_BUILDER) else shutil.which("longshot-builder"))
     if found:
         return found
     raise Failed("no longshot-builder to start the game in %s with (only the builder starts it): set LONGSHOT_BUILD to "
@@ -1186,7 +1218,12 @@ def game_command(game, program, args=(), environ=None):
         if builder and os.path.normcase(os.path.abspath(builder)) == os.path.normcase(os.path.abspath(program)):
             builder = None
         return ([builder, "game"] if builder else []) + [program] + list(args)
-    return [builder_for(game, environ), "game", program] + list(args)
+    builder, env = builder_for(game, environ), os.environ if environ is None else environ
+    other = shutil.which("longshot-builder", path=env.get("PATH", os.defpath)) if builder == TREE_BUILDER and not env.get("LONGSHOT_BUILD") else None
+    if other and not os.path.samefile(other, builder):   # (two to take, neither the folder's own: which one is said)
+        print("longshot_bridge: %s starts the game, this checkout's builder, not %s on PATH (LONGSHOT_BUILD names another)"
+              % (builder, other), file=sys.stderr, flush=True)
+    return [builder, "game", program] + list(args)
 
 
 def starts_itself(command):
@@ -1362,11 +1399,14 @@ def ends_with_caller(run, play):
 @session_call
 def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=None, user=None, cwd=None, data=None,
                   save=None, slot=None, profile="default", headless=False, sock=None, env=None, ready="bridge",
-                  timeout=600, wrapper=None, repo_save=None, repo=None, options=None, agent=None, test_label=None):
+                  timeout=600, wrapper=None, repo_save=None, repo=None, options=None, agent=None, test_label=None,
+                  longest=None, follow=False):
     """Start a durable supervisor, optionally through an admission wrapper (argv, never a shell command). The game plays a
     profile (LONGSHOT_PROFILE), optionally with an installed pack (LONGSHOT_MODPACK): the run folder's own
     (<run>/profile, made by make_profile: options its settings.ini, a save copied into its saves/), or the one env's
-    LONGSHOT_PROFILE names. A save goes to the selected pack or profile, whose saves must be empty."""
+    LONGSHOT_PROFILE names. A save goes to the selected pack or profile, whose saves must be empty.
+    A game outlives this process unless it is told not to: longest ends it so many seconds after its start whoever is
+    still there, follow when this process is gone, however it went (Session.unfollow leaves it up)."""
     game = os.path.abspath(game_dir)
     executable = game_exe(game, exe)
     if not os.path.isfile(executable):
@@ -1381,6 +1421,8 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
         raise Failed("unknown profile or ready level", 2)
     if not math.isfinite(timeout) or timeout <= 0:
         raise Failed("launch timeout must be positive seconds", 2)
+    if longest is not None and not (math.isfinite(longest) and longest > 0):
+        raise Failed("longest must be positive seconds", 2)
     if agent is not None or test_label is not None:
         if not agent or not agent.strip() or not test_label or not test_label.strip():
             raise Failed("--agent and --test-label are required together", 2)
@@ -1484,7 +1526,8 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
             "socket": sock, "socket_dir": socket_dir, "builder": builder_program(command), "log": str(log), "pid": None, "process_start": None,
             "owner": {"pid": None, "birth": None}, "created_at": utc_now(), "started_at": None, "ended_at": None,
             "state": "queued", "exit_code": None, "stop_method": None, "save_drain": "unsupported",
-            "process_exited": False, "artifacts": [], "ready": ready, "ready_timeout": timeout, "wrapper": wrapper or []}
+            "process_exited": False, "artifacts": [], "ready": ready, "ready_timeout": timeout, "wrapper": wrapper or [],
+            "longest": longest, "follows": {"pid": os.getpid(), "birth": process_start(os.getpid())} if follow else None}
     write_json(session.manifest, info)
     command = (wrapper or []) + [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "supervise", str(folder)]
     import threading

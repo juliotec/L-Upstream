@@ -464,31 +464,57 @@ class NoTicketInsideAJob(unittest.TestCase):
 
 @unittest.skipIf(os.name == "nt", "the shell commands below")
 class RealQueue(unittest.TestCase):
-    def run_two(self, mode):
+    # One job: its mark is there while it runs. "together" waits for the other's mark (0: seen, 3: not in 20 s), so a slow
+    # PC takes longer and fails nothing; "alone" looks for it all its 1.5 s (0: never seen, 3: seen).
+    JOB = """
+import os, sys, time
+own, other, how = sys.argv[1:]
+open(own, "w").close()
+end = time.monotonic() + (20 if how == "together" else 1.5)
+seen = False
+while not seen and time.monotonic() < end:
+    seen = os.path.exists(other)
+    time.sleep(0.02)
+if how == "together" and seen:
+    open(own + ".met", "w").close()   # (its mark stays until the other has seen it too)
+    while not os.path.exists(other + ".met") and time.monotonic() < end:
+        time.sleep(0.02)
+os.remove(own)
+sys.exit(0 if seen == (how == "together") else 3)
+"""
+
+    def run_two(self, mode, how):
+        """The exit statuses of two jobs of mode, the second asked for once the first runs"""
         with tempfile.TemporaryDirectory() as d:
             env = dict(os.environ, LONGSHOT_QUEUE_DIR=os.path.join(d, "q"), LONGSHOT_QUEUE_STATE=os.path.join(d, "s"),
                        LONGSHOT_QUEUE_SCOPE="0", LONGSHOT_QUEUE_MIN_FREE_GB="0", LONGSHOT_QUEUE_MAX_PRESSURE="100",
                        LONGSHOT_QUEUE_MAX_SWAP_GB="100000")
             for k in q.JOB_MARKERS:   # (every marker: one left makes the queue run the jobs directly, as inside a job)
                 env.pop(k, None)
-            marks = os.path.join(d, "marks")
-            cmd = lambda n: [sys.executable, "-I", SCRIPT, "queue", "run", n, "--mode", mode, "--",
-                             sys.executable, "-c", "import time; f=open(%r, 'a'); f.write('%s+ %%f\\n' %% time.time()); "
-                             "f.flush(); time.sleep(1.5); f.write('%s- %%f\\n' %% time.time())" % (marks, n, n)]
-            a = subprocess.Popen(cmd("a"), env=env, stderr=subprocess.DEVNULL)
-            time.sleep(0.4)
-            b = subprocess.Popen(cmd("b"), env=env, stderr=subprocess.DEVNULL)
-            self.assertEqual((a.wait(30), b.wait(30)), (0, 0))
-            with open(marks) as f:
-                t = {line.split()[0]: float(line.split()[1]) for line in f}
-            return max(t["a+"], t["b+"]) < min(t["a-"], t["b-"])
+            marks = {n: os.path.join(d, n) for n in "ab"}
+            def start(n, other):
+                return subprocess.Popen([sys.executable, "-I", SCRIPT, "queue", "run", n, "--mode", mode, "--",
+                                         sys.executable, "-c", self.JOB, marks[n], marks[other], how],
+                                        env=env, stderr=subprocess.DEVNULL)
+            jobs = [start("a", "b")]
+            try:
+                end = time.monotonic() + 60
+                while not os.path.exists(marks["a"]) and jobs[0].poll() is None and time.monotonic() < end:
+                    time.sleep(0.02)
+                jobs.append(start("b", "a"))
+                return [j.wait(120) for j in jobs]
+            finally:
+                for j in jobs:
+                    if j.poll() is None:
+                        j.kill()
+                        j.wait()
 
     def test_exclusive_one_at_a_time_shared_together(self):
-        # (the two modes in queues of their own, side by side: each waits on its own jobs' sleeps)
+        # (the two modes in queues of their own, side by side: each waits on its own jobs)
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
-            gpu, shared = pool.map(self.run_two, ("gpu", "shared"))
-        self.assertFalse(gpu)
-        self.assertTrue(shared)
+            gpu, shared = pool.map(self.run_two, ("gpu", "shared"), ("alone", "together"))
+        self.assertEqual(gpu, [0, 0], "one gpu job at a time: neither saw the other run")
+        self.assertEqual(shared, [0, 0], "two shared jobs at once: each saw the other run")
 
 class WindowsPlayers(unittest.TestCase):
     PROCS = {   # (pid: (parent, program, command line, environment block; None: its memory can't be read))

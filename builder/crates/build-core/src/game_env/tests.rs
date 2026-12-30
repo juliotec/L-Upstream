@@ -370,17 +370,21 @@ fn a_game_s_shader_programs_are_its_package_s() {
     let stray = |k: &str| (k == GAME_SHADERS).then(|| OsString::from("stray"));
     let env = resolve(&stray, &d, Some(&d));
     assert!(env.get(GAME_SHADERS).is_none() && env.unset.iter().any(|n| n == GAME_SHADERS), "no note: none");
+    assert!(!env.notes.iter().any(|n| n.starts_with(PACKAGE)), "nor is a package said");
     let said = |env: &Env| env.notes.iter().filter(|n| n.contains(games::NOTE)).count();
     assert_eq!(said(&env), 1, "and said: {:?}", env.notes);
     assert_eq!(said(&resolve(&stray, &d, None)), 0, "no game folder: nothing to miss");
+    std::fs::write(d.join(games::NOTE), "0123456789abcdef\n").unwrap();
+    let env = resolve(&stray, &d, Some(&d));
+    assert!(env.notes.contains(&"env: the game's package: none".to_owned()));
+    assert_eq!(said(&env), 0, "a game with no package has a note too");
     let package = &games::games()[0];
     std::fs::write(d.join(games::NOTE), format!("{}\n", package.builds[0])).unwrap();
     let env = resolve(&stray, &d, Some(&d));
     assert_eq!(said(&env), 0);
-    std::fs::write(d.join(games::NOTE), "0123456789abcdef\n").unwrap();
-    assert_eq!(said(&resolve(&stray, &d, Some(&d))), 0, "a game with no package has a note too");
     std::fs::remove_dir_all(&d).unwrap();
     assert!(!package.shaders.is_empty() && !package.shaders.contains(['#', '\n']));
     assert_eq!(env.get(GAME_SHADERS), Some(package.shaders.as_str()));
+    assert!(env.notes.contains(&format!("env: the game's package: {} ({})", package.name, package.id)));
     assert!(refused_on(GAME_SHADERS, "x", true, false).is_some(), "from no file");
 }

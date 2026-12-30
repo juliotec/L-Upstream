@@ -9,6 +9,7 @@ use core::ffi::{c_char, c_int};
 use std::ffi::CString;
 use std::sync::OnceLock;
 
+use game_code::TravelState;
 use game_core::bridge::{self, Slot, Watch};
 use game_core::travel::{self, Outcome, Ticket, TicketState};
 
@@ -34,6 +35,10 @@ fn destinations() -> &'static [(Option<CString>, Option<CString>)] {
     static TABLE: OnceLock<Vec<(Option<CString>, Option<CString>)>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let c = |m: Option<&str>| m.and_then(|m| CString::new(m).ok());
+        if let Some(own) = game_code::travel() {
+            // (a place is the same whoever goes there)
+            return (own.names)().iter().map(|n| (c(Some(n)), c(Some(n)))).collect();
+        }
         (0..).map_while(travel::destination_maps).map(|(child, adult)| (c(child), c(adult))).collect()
     })
 }
@@ -42,6 +47,14 @@ fn destinations() -> &'static [(Option<CString>, Option<CString>)] {
 /// replaced or cancelled; the map it went to and whether the game's event manager took the request.
 #[must_use]
 pub fn ticket_answer(t: i32) -> (i32, String, String, bool) {
+    if let Some(own) = game_code::travel() {
+        return match (own.state)(t) {
+            TravelState::Waiting => (0, String::new(), String::new(), false),
+            TravelState::There(place) => (1, String::new(), place, true),
+            TravelState::Refused(why) => (-1, why, String::new(), false),
+            TravelState::Gone => (-2, "replaced by a later request, or cancelled".into(), String::new(), false),
+        };
+    }
     match travel::ticket_state(Ticket(t)) {
         TicketState::Waiting => (0, String::new(), String::new(), false),
         TicketState::Gone => (-2, "replaced by a later request, or cancelled".into(), String::new(), false),
@@ -84,7 +97,11 @@ pub unsafe extern "C" fn game_destination(index: c_int, child: *mut *const c_cha
 /// A teleport to destination `index` asked, taken at Link's next update in play: its ticket, 0 for no such destination.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_teleport_ask(index: c_int) -> c_int {
-    usize::try_from(index).ok().and_then(travel::ask_teleport).map_or(0, |t| t.0)
+    let Ok(index) = usize::try_from(index) else { return 0 };
+    match game_code::travel() {
+        Some(own) => (own.ask)(index).unwrap_or(0),
+        None => travel::ask_teleport(index).map_or(0, |t| t.0),
+    }
 }
 
 /// The age switch to the adult (1) or the child (0) asked, as a teleport is: its ticket.
@@ -123,7 +140,10 @@ pub unsafe extern "C" fn game_teleport_result(
 /// An ask not taken yet dropped.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_teleport_cancel(ticket: c_int) {
-    travel::cancel(Ticket(ticket));
+    match game_code::travel() {
+        Some(own) => (own.cancel)(ticket),
+        None => travel::cancel(Ticket(ticket)),
+    }
 }
 
 /// Whether an event plays, a map loads, Link is the child: 1, or 0 before Link's first update.
@@ -152,10 +172,24 @@ pub unsafe extern "C" fn game_state(event: *mut c_int, loading: *mut c_int, chil
 /// `out` writable for `cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn game_current_map(out: *mut c_char, cap: usize) -> c_int {
-    let Some(m) = bridge::map() else { return 0 };
+    let at = game_code::travel().map_or_else(bridge::map, |own| (own.at)());
+    let Some(m) = at else { return 0 };
     // SAFETY: the caller's contract.
     unsafe { put_text(&m, out, cap) };
     1
+}
+
+/// The game's screens that are up, by its own names, into `out`: 1, or 0 when this game says none or none is known.
+///
+/// # Safety
+///
+/// `out` writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_screen(out: *mut c_char, cap: usize) -> c_int {
+    let up = game_code::screen();
+    // SAFETY: the caller's contract.
+    unsafe { put_text(&up, out, cap) };
+    c_int::from(!up.is_empty())
 }
 
 // ---- the state tap (game_core::state_tap) ----

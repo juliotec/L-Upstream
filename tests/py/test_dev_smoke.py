@@ -5,6 +5,7 @@ import io
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from devtools import fakeheadset, games, gametests, smoke
 
@@ -72,6 +73,17 @@ class Plan(unittest.TestCase):
         self.assertIn("rt-mine", p["desc"])
         self.assertIn(os.path.join("runs", "smoke"), p["folder"])
 
+
+    def test_the_game_may_live_longer_than_every_wait(self):
+        """The supervisor's clock starts before the first frame: the start, the way to play and the frames all fit in it"""
+        import longshot_bridge
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch.object(longshot_bridge, "start_session", side_effect=longshot_bridge.Failed("no game", 2)) as start:
+            plan = {"folder": os.path.join(d, "run"), "desc": "", "save": "a-save", "env": {}, "runtime": "/x", "headless": True,
+                    "timeout": 1200, "frames": 36000}
+            self.assertEqual(smoke.run(plan), 2)
+        given = start.call_args.kwargs
+        self.assertGreater(given["longest"], given["timeout"] + plan["timeout"] + plan["frames"] / 10)
 
     def test_a_game_with_no_package_runs_from_its_start(self):
         with tempfile.TemporaryDirectory() as rt:

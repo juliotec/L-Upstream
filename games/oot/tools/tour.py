@@ -1,6 +1,14 @@
 """The pipeline tour through this game (scripts/pipeline_tour.py): the Debug tab's action numbers as the source has them
 (games/oot/crates/game-core's debug.rs and travel.rs, the cheats mod's manifest and debug.json), the stops each part visits, the
-presses made there, and the route played (play)."""
+presses made there, and the route played (play).
+
+A new save: the title, New Game, the opening, then control of Link. Then every item, and each debug Teleport destination as child
+and as adult: the teleport, its loading, the camera all around. The sword, the shield and an item from the pause menu are used
+once an age (ITEMS_ONCE) and at the few stops with passes of their own an item's draws could meet (ITEMS_PASSES: water, the Lens
+of Truth, heat haze), not at every stop: a pipeline is a program and its fixed draw state, and a scene's light and fog are inputs
+to the same pipelines. The Debug tab's inventory is the one thing the bridge does not do: it goes through the live input file
+(HOS_INPUT_LIVE, "!cheat <action>"), its lines spaced in wall time as well (the game reads that file every 30 ms). The opening is
+skipped by the game itself (system/skip-title:skip_opening) in every part but the one that watches it."""
 import json
 import os
 import re
@@ -158,6 +166,23 @@ def items_unlock(a):
     return out
 
 
+# ---- the runs ----
+INI = {"text_speed": "3"}   # (text at once)
+TOUR_PARTS = ("opening", "child-overworld", "dungeons", "adult-overworld")
+
+
+def settings(part, skip_opening):
+    """The mods' settings of a run: Game speed Per frame, the Debug tab's tools for the inventory through the live input, hearts
+    protected but for the Game Over, the opening skipped by the game unless this run watches it"""
+    return ["system/gameplay:game_speed=0", "system/cheats:debug_tools=1",
+            "system/cheats:heart_protection=%d" % (part != "gameover"), "system/skip-title:skip_opening=%d" % skip_opening]
+
+
+def watches_opening(part, parts, k):
+    """The opening is watched whole once: by its own part, else by the first part's first game (k: which of the part's)"""
+    return part == "opening" or ("opening" not in parts and part == parts[0] and k == 0)
+
+
 # ---- the route ----
 # Presses: <seconds>:<button>[+<button>][/<ms>] (docs/dev/developing.md, "Scripted input"), in game time: the bridge's
 # sequence with "units": "hos" (docs/dev/reference/control-bridge.md).
@@ -278,6 +303,17 @@ def route(a, part="all", stops=None, first=None):
 def stop_labels(a, steps):
     """The stops of steps, as --first takes them: "<name> (<age>)" """
     return ["%s (%s)" % (a["teleports"][step[2]][0], step[1]) for step in steps if step[0] == "visit"]
+
+
+def describe(a, step):
+    """A step as --dry-run prints it"""
+    if step[0] == "visit":
+        picks = item_stops(a)
+        item = ", sword, shield, item %d" % (picks.index(step[1:3]) + 1) if step[1:3] in picks else ""
+        return "visit %s (%s): teleport %d%s" % (a["teleports"][step[2]][0], step[1], step[2], item)
+    if step[0] == "items":
+        return "items: %d Debug tab actions" % len(items_unlock(a))
+    return " ".join(str(s) for s in step[:2])
 
 
 def settles(args):

@@ -51,6 +51,27 @@ def meminfo(text=None):
     return kb["MemAvailable"] / 1048576, (kb.get("SwapTotal", 0) - kb.get("SwapFree", 0)) / 1048576
 
 
+def biggest(pid, proc="/proc"):
+    """/proc/<pid>/status of the largest of the processes `pid` started and itself: the game's, whose pid is its launcher's (the
+    builder starts the game). None: no such process"""
+    best, left = None, [pid]
+    while left:
+        at = left.pop()
+        try:
+            with open("%s/%d/status" % (proc, at)) as f:
+                text = f.read()
+            for task in os.listdir("%s/%d/task" % (proc, at)):
+                with open("%s/%d/task/%s/children" % (proc, at, task)) as f:
+                    left += [int(c) for c in f.read().split()]
+        except OSError:   # (gone meanwhile)
+            if at == pid:
+                return None
+            continue
+        if best is None or held_mb(text) > held_mb(best):
+            best = text
+    return best
+
+
 def held_mb(status_text):
     """A process's memory that cannot be dropped, MB (/proc/<pid>/status: RssAnon + RssShmem)"""
     kb = proc_kb(status_text, ("RssAnon", "RssShmem"))

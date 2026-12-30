@@ -168,7 +168,8 @@ runs gets before its pull request: one game run as a `shared` job of the queue, 
 (the one the [game's package](../../games/README.md) names) with the title skipped. It waits until the game is in play,
 lets it present `--frames` frames (900), takes a picture, opens the Insert menu, takes another and quits, then says PASS, or FAIL with why: no play, not playing or stalled
 after the frames, no menu or a menu without its page, a `FATAL:` line, an unhandled exception or a system mod that did not
-start in the log. A game whose package names no save runs from its start, with the same checks but play's. The replies,
+start in the log. A game whose package names no save plays its way to
+its `play` place from its start; with neither, it runs from its start, with the same checks but play's. The replies,
 `game.png`, `menu.png` and the log are in the development folder's `runs/smoke/<time>-<runtime>/`. Exit
 status 0 PASS, 1 FAIL, 2 the game did not start, or the command was refused before anything ran: a `--fake` that is not
 one, or used without `--headset`.
@@ -179,6 +180,30 @@ headset, which also checks the session, its frames, the controllers' presses as 
 opens the menu by a controller's held Menu button.
 `--fake NAME=VALUE` asks that runtime for one of its own switches by the name it gives them, repeated as needed:
 `--fake FOV_FIXED=1` is the run of a headset whose FOV cannot change.
+
+### Look at a game
+
+`dev.py look [PLACE ...]` starts a game, brings it to places of its own and pictures each: by default its title, its menu and
+play ([the package](../../games/README.md) says which and how; `--places` lists them). It makes one sheet of the pictures.
+
+```sh
+python -I scripts/dev.py look --runtime <game folder>                             # title, menu, play
+python -I scripts/dev.py look play --runtime <new build> --runtime <old build>      # two builds side by side
+python -I scripts/dev.py look play --size 1280x720,2560x1080,1280x960               # a column a size
+python -I scripts/dev.py look menu --set "system/graphics:vsync=on,off"            # a column a value
+python -I scripts/dev.py look play --steps "PLUS; wait 1" --keep                    # further on, and leave it up
+python -I scripts/dev.py look --watch --every 5 --seconds 120 --runtime <any game>  # no places: a picture every 5 s
+```
+
+A game with no package, or none of these places yet, is watched: started, pictured at an interval whatever it shows, with
+`--steps` pressed on the way. Each run is a `shared` job of the queue, one after another, headless unless `--window`, on a
+profile of its own: a player's is never read or written. It says which builder started the run and which package it took the
+game for, whose switches the run has. After each it lists the console's functions the run called that
+Longshot lacks, by the log's lines. `--keep` leaves the last run up and prints how to go on with it.
+No other game outlives the command, however it ended, and none lasts longer than `--longest` seconds (900). Exit status 1: a place was not reached
+(its last picture is on the sheet), the game ended, or the log has a line that fails a smoke run.
+
+The pictures and logs are in the development folder's `runs/look/<time>-<game>/`. They are of the game: they stay on your PC.
 
 ### Disk: what uses it and what goes
 
@@ -1042,6 +1067,7 @@ git merge origin/main                                                           
 |---|---|
 | `longshot-builder`, `longshot-builder dev` | The builder, and the lifter's own parts ([the build](reference/build.md)) |
 | `scripts/dev.py base`, `rt`, `builder`, `bases`, `game`, `vk`, `env` | Shared bases, runtimes and builds through the queue; `env` prints a player's build environment |
+| `scripts/dev.py look` | A game brought to its title, menu and play and pictured, or watched; builds, sizes and settings side by side ([look at a game](#look-at-a-game)) |
 | `scripts/dev.py smoke` | Does a runtime start and play: one headless run, PASS or FAIL ([a smoke run](#a-smoke-run)); `--headset` with the fake headset |
 | `scripts/dev.py fake-headset build`, `env` | The fake OpenXR runtime: the headset's code run with no headset, Linux ([the fake headset](reference/fake-headset.md)) |
 | `scripts/dev.py disk` | What the development data uses on the disk; `--prune` what is safe to remove ([disk](#disk-what-uses-it-and-what-goes)) |

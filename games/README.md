@@ -38,7 +38,7 @@ Beside `game.toml` a package may have, each found by its folder:
 | `pipeline_states/` | The [pipeline state lists](../docs/dev/reference/pipeline-states.md) its builds ship, prepared at the first start (with the finish step `pipelines`) |
 | `saves/<name>/`, `routes/` | Saves and input recordings of the tools and tests ([the rules](../CONTRIBUTING.md)). No release carries them |
 | `tools/play.toml` | How the developer tools play it (below). No release carries `tools/` |
-| `tools/tour.py` | The [pipeline tour](../docs/dev/reference/pipeline-states.md#the-pipeline-tour)'s route through it: where it goes, and what it does there |
+| `tools/tour.py` | The [pipeline tour](../docs/dev/reference/pipeline-states.md#the-pipeline-tour)'s route through it: where it goes, and what it does there. None: the game has no tour |
 | `src/lib.rs` | The game's own code: a module of [`game-code`](../game/crates/game-code/README.md), its `CODE` naming what runs at its sites, at the start, at each present and at each read of the controller, the parts of the mod API it implements ([`game-api`](../game/crates/game-api/README.md)), and the services of its own part |
 | `crates/<name>/` | Crates of its own, for a game whose code is more than `src/` holds: members of the workspace |
 | `prompts/` | Its [button prompts](../builder/crates/game-prompts/README.md) for other controllers: `src/lib.rs`, a module of `game-prompts`, its `PROMPTS` naming the game's icon font and what else of its files shows buttons; `faces/`, the pictures of controllers drawn by hand. None: the game keeps its own icons |
@@ -51,10 +51,25 @@ that reads it is wanted. With none of them, `dev.py smoke` still checks that the
 |---|---|---|
 | `save` | The save of `saves/` a run starts from | every tool that plays |
 | `skip_title` | The setting that goes straight into that save, `system/<mod>:<setting>=<value>` | every tool that plays |
+| `look` | The places pictured when none is named, in their order | [`dev.py look`](../docs/dev/developing.md#look-at-a-game) |
+| `[places.<name>]` | A place reached by playing: `about`, `steps` (below) and, when it goes on from another, `from`; `save = true` when it starts from `save` (the first place of a way says it; it begins at the title all the same). `play`, where the player plays, is `dev.py smoke`'s too when there is no `save` | `dev.py look`, `dev.py smoke` |
+| `[first_start]` | `about` and `steps`: what a new player goes through once, when it is too long for every run. Its profile is kept in the development folder and each run gets a copy | `dev.py look`, `dev.py smoke` |
 | `[ab.scenes.<name>]` | A place to measure: `about`, `age` and, when it is not where the save loads, `to` (a destination of the Debug tab's teleport) and `hour` | [`dev.py ab`](../docs/dev/developing.md#measure-a-change) |
 | `[ab]` | `scene`: the one measured when none is named; `release_scenes`: those of a release's benchmark | `dev.py ab`, `release_bench.py` |
 | `memtour` | The destinations of the memory tour, by number | `memtour.py` |
 | `[parity]` | The [parity gates](../docs/dev/reference/parity-gates.md)' scenario: `version`, `steps` | `parity_gates.py` |
+
+A place's steps, one string each, `dev.py look --steps` too:
+
+| Step | What it does |
+|---|---|
+| `A`, `L+R 0.5`, `2:A` | Holds buttons, by [the bridge](../docs/dev/reference/control-bridge.md)'s names, for 0.2 s or the seconds said, as player 1 or the one in front, then waits a second |
+| `stick L 0 1 2.5` | Holds a stick at x, y (-1 to 1) for so many seconds |
+| `wait 3`, `wait in_play` | Waits seconds, or until the player has control (a game whose package says when) |
+| `A until 5 10 20 8 #ff8000`, `until ...` | Presses the button every two seconds (or only waits) until the mean colour of that part of the picture is near the one said: x, y, width and height in hundredths of its middle 16:9; a number after it is how near (24 of 255). Better than a long `wait` where a load takes as long as the PC does. Gives up after 90 s |
+| `pads 2` | So many controllers |
+| `menu insert` | A key for the Insert menu |
+| `{ cmd = "...", ... }` | Any other request of the bridge |
 
 **Adding a game** ([the whole way, from its dump](../docs/dev/porting-a-game.md)): copy
 [the template](../docs/dev/game-template) here, fill it in, and check it with `longshot-builder dev package games/<id>`.

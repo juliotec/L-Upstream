@@ -115,8 +115,17 @@ def plan_of(a, fake=None):
         env.update(asked)
         if asked and not a.desc:   # (the switches in the job's name: a comparison's runs tell apart in the queue)
             desc += " (" + " ".join("%s=%s" % (k[len(FAKE):], v) for k, v in sorted(asked.items())) + ")"
-    return {"runtime": runtime, "folder": folder, "save": save, "frames": a.frames, "timeout": a.timeout,
+    return {"runtime": runtime, "game": game, "folder": folder, "save": save, "frames": a.frames, "timeout": a.timeout,
             "headless": not a.window, "desc": desc, "env": env, "headset": headset, "third": third}
+
+
+STARTS = 1800   # (seconds the game gets to its first frame: a first start prepares the shaders)
+
+
+def longest(plan):
+    """The seconds after which the run's game is ended whatever became of this tool: more than all its waits together"""
+    from . import look
+    return STARTS + plan["timeout"] + plan["frames"] / 10 + look.LONGEST   # (the last: the way to play, the pictures, the menu)
 
 
 def bad_lines(log):
@@ -134,7 +143,7 @@ def verdict(started, play, menu, bad, *, frames, shots, from_save=True, by="Inse
     (the frame wait's and the pictures' replies were ok). [] is a PASS"""
     fails = []
     if not started:
-        fails.append("it did not reach play from the save")
+        fails.append("it did not reach play from %s" % ("the save" if from_save else "its start"))
     elif not frames:
         fails.append("it did not present the frames in time")
     elif not play or play.get("stalled") or (from_save and play.get("state") != "play"):
@@ -156,17 +165,27 @@ def run(plan):
     import longshot_bridge
     os.makedirs(plan["folder"])
     say("queued (shared); %s" % plan["desc"])
+    from . import look
+    walk = [] if plan["save"] else look.way_to_play(plan["game"])   # (a game with no save plays from its start, if its package says how)
+    try:
+        profile = look.first_start(plan["game"], plan["runtime"], plan["folder"], plan["headless"], False) if walk else None
+        if profile:
+            plan["env"]["LONGSHOT_PROFILE"] = shutil.copytree(profile, os.path.join(plan["folder"], "profile"))
+    except (look.Lost, longshot_bridge.Failed) as e:
+        say("FAIL: its first start: %s" % e, err=True)
+        return 1
     with gametests.without_switches() as left_out:
         if left_out:
             say("left out of the run (set in this shell): %s" % ", ".join(left_out), err=True)
         try:
             session = longshot_bridge.start_session(
                 plan["runtime"], run=os.path.join(plan["folder"], "game"), repo_save=plan["save"], env=plan["env"],
-                ready="present", headless=plan["headless"], timeout=1800,
-                wrapper=gametests.queue_wrapper(plan["desc"], "smoke"))
+                ready="present", headless=plan["headless"], timeout=STARTS,
+                wrapper=gametests.queue_wrapper(plan["desc"], "smoke"), longest=longest(plan), follow=True)
         except longshot_bridge.Failed as e:
             say("FAIL: the game did not start: %s" % e, err=True)
             return 2
+    say(look.started_by(session.info()))
     started, frames, shots, play, menu = False, False, False, None, None
     try:
         def ask(cmd, timeout=None, **args):
@@ -181,6 +200,12 @@ def run(plan):
             return ask("shot", path=path) is not None and os.path.isfile(path)
         # (a game with no save: ready="present" above, its first frame, is its start)
         started = not plan["save"] or ask("wait", timeout=plan["timeout"], event="in_play") is not None
+        try:
+            for place in walk:
+                look.go(look.walk_of(session, plan["folder"]), session, plan["game"], place)
+        except (look.Lost, longshot_bridge.Failed) as e:
+            say(str(e), err=True)
+            started = False
         if started and plan["headset"]:   # (the fake's presses, from now: its input file, read at its next frame)
             fake_input(plan, fakeheadset.INPUT)
             ask("wait", timeout=30, event="present", frames=180)
@@ -225,7 +250,7 @@ def run(plan):
         say("FAIL: " + f, err=True)
     if not fails:
         say("PASS: %s, %d frames, the menu opened%s (%s)" % (
-            "in play from " + plan["save"] if plan["save"] else "running from its start", plan["frames"],
+            "in play from " + plan["save"] if plan["save"] else "in play from its start" if walk else "running from its start", plan["frames"],
             "; the headset's session, frames, presses and dumps" if plan["headset"] else "",
             plan["folder"]))
     return 1 if fails else 0

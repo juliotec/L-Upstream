@@ -209,6 +209,7 @@ wrote it. A client of its own that asks the game for a path elsewhere gets a sho
 | `replayed` | The renderer's presents (what a shot's `present` counts) |
 | `stalled` | No frame for a second |
 | `map` | The last map known (`Sequence_CurrentBanc`), read every 250 ms in Link's update; kept through loads; `null` until Link is first seen |
+| `screen` | The game's own screens that are up, by its own names with a space between, or `null` for a game that says none. What a tool reads before it presses a button in a menu; known from the second `status` on |
 | `game` | The game's snapshot from Link's update (below), or `null` |
 | `overlays` | What is up over the game, as of the renderer's last present (`null` without the Vulkan renderer): `menu_open` (the Insert menu), `hosted` (the mod whose page the mods' UI hosts and shows: `system/menu` in the Insert menu, a mod's id while its debug page is open in play; `null` none, as while the menu still says it is starting), `focus` (the focused control's name: its label, else a Tabs' shown title, such as the menu's tab bar's, else its `focusKey`; it changes as a tab or a page is switched to; `null` none) and `ui_focus` (a UI window, such as the mod inspector, or the hosted page has the focus and the game gets no input). The menu's tab is the menu mod's own, so it shows here only through `focus`. Shots never show these: use this to tell what a key did |
 | `recorder` | The [input recording](input.md#input-recordings) now: `mode` (`off`, `recording`, `playing`), `started`, `waiting` (a replay waiting for a load), `frame` and `end`, `link_apart` of `link_checked` updates, `syncs` and the `largest` correction in metres, `diverged`, `anchors` met of `anchors_wanted`, and `path` (with `off`, the last recording made) |
@@ -377,6 +378,10 @@ reloaded. Both share one ticket, so a later teleport or age switch replaces one 
 | Refused | `refused`: an event or load in progress, another teleport in the last 8 s, no map for this age |
 | Not taken in time | `timeout`: Link is not being updated (title, file select, pause, load). The request is withdrawn |
 | `"wait": false` | at once, `"sent": null` |
+
+A game whose code has a [`Travel`](../../../game/crates/game-code/src/lib.rs) has destinations of its own, and `age` does not
+apply: `teleport` answers once the player is there, or `refused` with the game's own reason. Give it a longer `timeout` than the
+10 s where getting there takes a load.
 
 After a teleport, `wait map` tells when it arrived. After an age switch, use `wait loading_end`: a dungeon's map has
 the same name for both ages. `age` replies `unavailable` before a save is loaded.
@@ -657,6 +662,10 @@ Import `scripts/longshot_bridge.py`: `start_session(...)`, `list_runs(root)`, `S
 connection (keep subscriptions on their own connection). `Bridge.request(cmd, **args)` sends the bridge's own command
 and fields as they are (`None` ones left out); the one thing it does for a command is take a staged shot, as the
 builder's `shot` does. Errors raise `Failed` with `code` 1 (an error reply), 2 (usage, files) or 3 (timeout).
+
+A game started this way outlives its tool. `start_session(longest=<seconds>)` ends it so long after its start, and
+`follow=True` when the tool is gone, killed too (`Session.unfollow()` lets it stay up): a tool that plays games by itself
+passes both, as `dev.py look` and `dev.py smoke` do.
 
 ### Testing a mod pack
 

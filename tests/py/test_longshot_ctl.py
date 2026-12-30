@@ -3,6 +3,8 @@
 from tests.py import support
 from tests.py.support import ROOT
 import argparse
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -581,8 +583,20 @@ class GamePaths(unittest.TestCase):
             game.mkdir(parents=True)
             exe = str(game / m.GAME_EXE)
             env = {"PATH": ""}
+            m.TREE_BUILDER = str(Path(tmp) / "tree-builder")
             with self.assertRaises(m.Failed):
                 m.builder_for(str(game), env)
+            Path(m.TREE_BUILDER).touch()
+            self.assertEqual(m.builder_for(str(game), env), m.TREE_BUILDER, "a game folder on its own: this checkout's")
+            on_path = Path(tmp) / "path" / ("longshot-builder.exe" if WINDOWS else "longshot-builder")
+            on_path.parent.mkdir()
+            on_path.touch(mode=0o755)
+            with contextlib.redirect_stderr(io.StringIO()) as said:
+                m.game_command(str(game), exe, [], env)
+                self.assertEqual(said.getvalue(), "", "one builder to take")
+                self.assertEqual(m.game_command(str(game), exe, [], {"PATH": str(on_path.parent)})[0], m.TREE_BUILDER)
+            self.assertIn("%s starts the game" % m.TREE_BUILDER, said.getvalue())
+            self.assertIn("not %s on PATH" % on_path, said.getvalue())
             old = version / ("Longshot.exe" if WINDOWS else "Longshot.x86_64")
             old.touch()
             self.assertEqual(m.builder_for(str(game), env), str(old), "an older install's name, two folders up")
@@ -1103,6 +1117,54 @@ class Sessions(unittest.TestCase):
         self.assertIn(result["stop_method"], ("terminate", "kill"))
         self.assertNotEqual(result["exit_code"], 0)
         self.assertEqual(result["save_drain"], "unsupported")
+
+    def ended(self, session, within=20):
+        deadline = time.monotonic() + within
+        while session.info()["state"] not in ("finished", "failed"):
+            self.assertLess(time.monotonic(), deadline, "the game was left up")
+            time.sleep(0.05)
+        info = session.info()
+        self.assertFalse(self.m.same_process(info["pid"], info["process_start"]))
+        return info["stop_method"]
+
+    def test_a_run_ends_at_its_longest(self):
+        self.assertEqual(self.ended(self.start(longest=0.5)), "longest-quit")
+        with self.assertRaisesRegex(self.m.Failed, "longest"):
+            self.start(longest=0)
+
+    def test_a_game_that_hangs_at_its_start_ends_at_the_longest_too(self):
+        with self.assertRaisesRegex(self.m.Failed, "longest"):
+            self.start(longest=0.5, env={"FAKE_NO_BRIDGE": "1"})
+
+    def client(self, then):
+        """A process that starts a game that ends with it, and says its run folder; then: what it does next"""
+        code = ("import sys, time; sys.path.append(sys.argv[1]); import longshot_bridge as b\n"
+                "s = b.start_session(sys.argv[2], root=sys.argv[2] + '/runs', exe=sys.executable, image=sys.argv[3], timeout=5,"
+                " env={'FAKE_SESSION': '1', 'FAKE_LOG': sys.argv[2] + '/requests.jsonl'}, follow=True)\n" + then + "print(s.folder, flush=True); time.sleep(60)")
+        p = subprocess.Popen([sys.executable, "-c", code, str(Path(self.m.__file__).parent), str(self.root), str(self.fake)],
+                             stdout=subprocess.PIPE, text=True)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        session = self.m.Session(Path(p.stdout.readline().strip()))
+        self.sessions.append(session)
+        return p, session
+
+    def test_a_game_ends_with_the_tool_that_started_it_however_that_ends(self):
+        for end in ("kill", "terminate"):
+            with self.subTest(end):
+                p, session = self.client("")
+                self.assertEqual(session.info()["state"], "running")
+                getattr(p, end)()
+                p.wait()
+                self.assertEqual(self.ended(session), "client-gone-quit")
+
+    def test_a_game_let_go_stays_up(self):
+        p, session = self.client("s.unfollow(); ")
+        p.kill()
+        p.wait()
+        time.sleep(1)
+        self.assertEqual(session.info()["state"], "running")
 
     def test_log_cursor_expect_and_bounds(self):
         import threading
@@ -1662,6 +1724,20 @@ class LongshotCtl(unittest.TestCase):
             m.copy_save(src, os.path.join(self.dir, "d-y"), "slot_x")
         with self.assertRaisesRegex(m.Failed, "does not look like a save folder"):
             m.copy_save(os.path.join(src, "slot_00"), os.path.join(self.dir, "d-z"))
+        own = os.path.join(self.dir, "own-folders")   # (a game without slots)
+        os.makedirs(os.path.join(own, "Play"))
+        with open(os.path.join(own, "Play", "account.sav"), "w") as f:
+            f.write("own")
+        dest = m.copy_save(own, os.path.join(self.dir, "d-own"))
+        with open(os.path.join(dest, "Play", "account.sav")) as f:
+            self.assertEqual(f.read(), "own")
+        bins = os.path.join(self.dir, "bin-folders")   # (another's files are .BIN)
+        os.makedirs(os.path.join(bins, "G00"))
+        with open(os.path.join(bins, "G00", "DATA.BIN"), "w") as f:
+            f.write("bin")
+        self.assertEqual(os.listdir(m.copy_save(bins, os.path.join(self.dir, "d-bins"))), ["G00"])
+        with self.assertRaisesRegex(m.Failed, "has no slot_03"):
+            m.copy_save(own, os.path.join(self.dir, "d-own-slot"), "03")
         with self.assertRaisesRegex(m.Failed, "not a folder"):
             m.copy_save(os.path.join(self.dir, "nothing-here"), os.path.join(self.dir, "d-w"))
         with self.assertRaisesRegex(m.Failed, "already holds saves"):
