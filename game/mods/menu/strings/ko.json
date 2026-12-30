@@ -1379,6 +1379,7 @@
   "The game on a screen in front of you.": "눈앞의 화면에 게임이 표시됩니다.",
   "The game around you: the game's camera turns and moves with your head.": "게임이 주변을 둘러쌉니다: 게임 카메라가 머리를 따라 회전하고 움직입니다.",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "VR 헤드셋 사용 시: 게임이 표시되는 방식입니다. 3인칭은 다음 시작부터 헤드셋의 한쪽 눈 크기로 그립니다.",
+  "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "양쪽 눈에 각각 화면을 그려 세계에 실제 깊이감을 줍니다. 프레임마다 시간이 더 걸립니다.",
 "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "재시작 후 적용됩니다. 첫 실행 시 셰이더를 다시 준비하므로 시간이 더 걸립니다.",
   "Adult's Wallet": "어른의 지갑",
   "Arrows": "화살",

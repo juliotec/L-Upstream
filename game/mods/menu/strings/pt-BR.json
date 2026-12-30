@@ -1368,6 +1368,7 @@
   "The game on a screen in front of you.": "O jogo em uma tela à sua frente.",
   "The game around you: the game's camera turns and moves with your head.": "O jogo ao seu redor: a câmera do jogo gira e se move com sua cabeça.",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "Com o headset de RV: como o jogo é mostrado nele. Terceira pessoa desenha a imagem no tamanho de olho do headset a partir do próximo início.",
+  "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "Desenha uma imagem para cada olho, para que o mundo tenha profundidade real. Cada quadro demora mais.",
 "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Entra em vigor após reiniciar. Essa primeira inicialização prepara os shaders novamente e leva mais tempo.",
   "Adult's Wallet": "Carteira de Adulto",
   "Arrows": "Flechas",

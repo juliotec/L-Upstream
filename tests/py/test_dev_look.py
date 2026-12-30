@@ -151,7 +151,7 @@ class Ends(unittest.TestCase):
 
     def test_a_way_of_steps_from_the_save_sees_the_title(self):
         """Only a scene's start skips it: Ocarina's menu is Continue, behind its title"""
-        game = next(g for g in games.packages() if g.id == "oot")
+        game = next(g for g in games.packages() if "skip_title" in g.tools)
         places = look.places_of(game)
         starts = look.routes_to(places, ["title", "menu", "kokiri-forest"])
         self.run_look(lambda *_: None, False, save=game.tools["save"], starts=starts, game=game, places=places)

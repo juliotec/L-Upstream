@@ -1360,6 +1360,7 @@
   "The game on a screen in front of you.": "Het spel op een scherm voor je.",
   "The game around you: the game's camera turns and moves with your head.": "Het spel om je heen: de camera van het spel draait en beweegt mee met je hoofd.",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "Met de VR-headset aan: hoe het spel erin wordt getoond. Derde persoon tekent het beeld vanaf de volgende start op de oog-grootte van de headset.",
+  "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "Tekent een beeld voor elk oog, zodat de wereld echte diepte heeft. Elk frame duurt langer.",
 "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Wordt na een herstart actief. Die eerste start bereidt de shaders opnieuw voor en duurt daarom langer.",
   "Adult's Wallet": "Grote beurs",
   "Arrows": "Pijlen",

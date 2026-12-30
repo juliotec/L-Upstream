@@ -1380,6 +1380,7 @@
   "The game on a screen in front of you.": "Игра на экране перед вами.",
   "The game around you: the game's camera turns and moves with your head.": "Игра вокруг вас: камера игры поворачивается и движется вместе с вашей головой.",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "С VR-гарнитурой: как в ней показывается игра. От третьего лица рисует картинку в размере глаза гарнитуры со следующего запуска.",
+  "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "Рисует отдельное изображение для каждого глаза, поэтому мир получает настоящую глубину. Каждый кадр занимает больше времени.",
 "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Вступит в силу после перезапуска. Первый запуск заново подготовит шейдеры, поэтому займёт больше времени.",
   "Adult's Wallet": "Кошелек взрослого",
   "Arrows": "Стрелы",

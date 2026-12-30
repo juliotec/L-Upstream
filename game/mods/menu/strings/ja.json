@@ -1376,6 +1376,7 @@
   "The game on a screen in front of you.": "目の前のスクリーンにゲームを表示します。",
   "The game around you: the game's camera turns and moves with your head.": "ゲームがあなたを囲みます：ゲームのカメラが頭の動きに合わせて回り、動きます。",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "VRヘッドセット使用時：ゲームの表示方法。三人称では、次回の起動からヘッドセットの片目のサイズで描画します。",
+  "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "左右の目それぞれに映像を描画し、世界に本物の奥行きを出します。1フレームにかかる時間は長くなります。",
 "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "再起動後に有効になります。最初の起動ではシェーダーを再準備するため時間がかかります。",
   "Adult's Wallet": "大人のサイフ",
   "Arrows": "矢",

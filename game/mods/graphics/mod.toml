@@ -463,6 +463,7 @@ place = { tab = "vr" }
 id = "headset_stereo"
 type = "toggle"
 label = "Stereo 3D"
+help = "Draws a picture for each eye, so the world has real depth. Each frame takes longer."
 store = "options"
 restart = true
 presetExempt = true

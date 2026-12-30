@@ -311,6 +311,8 @@ and every model is still drawn ([#579](https://git.magicbean.dev/MagicBeanDev/Lo
 The Ride Child Epona mod before 0.1.2 left young Epona as your horse in the save, even with the mod removed. Update
 Longshot: it takes her out of an adult Link's save as the save is loaded. Nothing else in the save changes.
 
+[Search Epona reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=epona)
+
 ### The menu won't open
 
 Press <kbd>F1</kbd>: it always works. <kbd>Insert</kbd> and <kbd>Esc</kbd> do too, unless **Open menu** or **Esc opens

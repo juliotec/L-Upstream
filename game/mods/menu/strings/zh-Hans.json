@@ -1376,6 +1376,7 @@
   "The game on a screen in front of you.": "游戏显示在你面前的屏幕上。",
   "The game around you: the game's camera turns and moves with your head.": "游戏环绕着你：游戏的镜头随你的头部转动和移动。",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "开启 VR 头显时：游戏在其中的显示方式。第三人称从下次启动起以头显的单眼尺寸绘制画面。",
+  "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "为每只眼睛各绘制一幅画面，让世界有真实的纵深。每一帧耗时更长。",
 "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "重启后生效。首次启动会重新准备着色器，耗时更长。",
   "Adult's Wallet": "成人钱包",
   "Arrows": "箭",
