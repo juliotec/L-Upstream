@@ -1241,7 +1241,7 @@ parts = [{between = ["struct GlassInputs {", "static VkDescriptorSet glass_alloc
 
 [[material_inputs.mutant]]
 name = "keep uniforms pointing into mutable guest storage"
-replace = [["if (u.buffer == cur->stream) continue;", "if (u.buffer) continue;"]]
+replace = [["if ((u.buffer == cur->stream) | eyes::owns(u.buffer)) continue;", "if (u.buffer) continue;"]]
 
 [[material_inputs.mutant]]
 name = "compare virtual GPU addresses without resolving aliases"

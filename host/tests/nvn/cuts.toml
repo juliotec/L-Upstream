@@ -816,7 +816,7 @@ parts = [{block = "static void sync_fenced("}, {between = ["typedef struct { uin
 
 [[nvn_fence_sync.mutant]]
 name = "a list that does not grow: past 64 syncs the game is stopped"
-replace = [["            if (l->n == l->cap) {", "            if (l->n == 64) exit(3);\n            if (l->n == l->cap) {"]]
+replace = [["    if (l->n == l->cap) {", "    if (l->n == 64) exit(3);\n    if (l->n == l->cap) {"]]
 
 [[nvn_fence_sync.mutant]]
 name = "a second recording's syncs in the first's place"
