@@ -309,7 +309,11 @@ static int run_case(const char* mode) {
         free_us = 0;
         freed_on_main = 0;
         NEED(pass_open(), "the case's pass did not open");
+        freed_elsewhere = 0;
         for (int i = 0; i < 200; i++) hand_over(m);
+        // (time for the reaper's thread to run: one that ignores the pass frees one, and is seen however late it is scheduled
+        // within this, rather than the queue read before it woke)
+        for (int i = 0; i < 500 && !freed_elsewhere.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         NEED(images_to_reap() == 200, "an image was destroyed, or left the queue, while a pass was open");
         NEED(!reap_now(64 * kMB, true), "reap_now freed something while a pass was open");
         NEED(overlaps == 0, "a free was made while the case's pass was open");

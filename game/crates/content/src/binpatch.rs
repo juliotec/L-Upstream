@@ -1234,7 +1234,9 @@ mod tests {
         assert_eq!(apply(&o, &p).unwrap(), fresh);
         eprintln!("{} MiB, all new: patch {} bytes, make {made:?}, apply {:?}", n >> 20, p.len(), t.elapsed());
         if !cfg!(debug_assertions) {
-            assert!(made.as_secs_f64() < 10.0);
+            // (about 2 to 5 s on a PC by itself, 10.6 s on a CI machine running other jobs: 30 s still catches a search
+            // gone quadratic)
+            assert!(made.as_secs_f64() < 30.0);
         }
     }
 

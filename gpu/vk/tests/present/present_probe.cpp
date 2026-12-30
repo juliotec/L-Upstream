@@ -355,7 +355,8 @@ TEST_CASE("the window's close") {
   r = run("stuck_taken");   // (the reader already waiting on it: the close bounded)
   CHECK(r.code == 0);
   REQUIRE(!r.line("CLOSE_MS ").empty());
-  CHECK(std::atoi(r.line("CLOSE_MS ").c_str() + 9) < 1000);
+  // (the drain's 500 ms and a loaded machine's lateness; a close that waits out the line's 2 s takes about 1850 ms)
+  CHECK(std::atoi(r.line("CLOSE_MS ").c_str() + 9) < 1500);
   CHECK(src_has(closed(r), "2 lines written, 1 not"));
   r = run("close_first");   // (before the first copy presented ahead: no probe made after it)
   CHECK(r.code == 0);

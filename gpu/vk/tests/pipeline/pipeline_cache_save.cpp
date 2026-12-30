@@ -59,6 +59,7 @@ std::atomic<int> entrants_in{0};
 // boundary. exchange() is the atomic claim (the fix) and never joins, so only one waiter enters there.
 std::atomic<bool> barrier_armed{false};
 int barrier_count{0};  // 0 = nobody at the barrier; 1 = one waiter holding; 2 = both arrived, release.
+std::atomic<bool> barrier_passed{false};   // (both arrived: two waiters read the flag false at once)
 std::mutex barrier_mutex;
 std::condition_variable barrier_cv;
 thread_local bool claimed = false;   // (per-caller, set on its failed initial exchange so the wait loop does not re-count it)
@@ -75,6 +76,7 @@ struct ClaimBarrierAtomic {
                 barrier_cv.wait(lock, [&] { return barrier_count == 0; });
             } else {
                 barrier_count = 0;
+                barrier_passed = true;
                 barrier_cv.notify_all();
             }
         }
@@ -414,10 +416,11 @@ static int run(const std::string& name) {
         // fix lets only one in, so the pile-up never reaches two.
         allow_copy = true;  // The worker finishes, and its Done drops busy=false.
         // In the split claim the waiters read false in lock-step (the barrier) and pile up in the copy
-        // stub (hold_entrants holds them): wait for two bodies in flight. The fix serializes the entrants,
-        // so the wait times out and the pile-up never forms.
-        const auto settle = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
-        while (entrants_in.load() < 2 && std::chrono::steady_clock::now() < settle) Sleep(1);
+        // stub (hold_entrants holds them). Waited for as events, not for a set time, which a loaded machine
+        // misses: the first body in; then, only if both waiters passed the barrier (they do before either
+        // enters), the second. The fix never loads the flag, so one body in is all there is.
+        EXPECT(wait_until(entrants_in, 1));
+        if (barrier_passed.load()) wait_until(entrants_in, 2);
         allow_entrants = true;  // Release the entrants: they finish the save body.
         a.join();
         b.join();
