@@ -185,6 +185,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("headset_menu_up", "&opts.headset_menu_up"),
     ("headset_menu_wide", "&opts.headset_menu_wide"),
     ("headset_move", "&opts.headset_move"), // (new with Third person's Move direction row, 2026-12-21)
+    ("headset_stereo", "&opts.headset_stereo"), // (new with Third person's Stereo 3D row, 2026-12-30)
     ("headset_view", "&opts.headset_view"), // (new with the headset's View row, Third person, 2026-12-17)
     ("hud_area_height", "game:WIDESCREEN"), // (new with the widescreen system mod's hidden HUD area)
     ("hud_area_width", "game:WIDESCREEN"),

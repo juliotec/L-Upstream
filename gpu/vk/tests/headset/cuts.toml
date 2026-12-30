@@ -1866,8 +1866,16 @@ name = "a descriptor with no image read as one"
 replace = [["        if (!w[i].pImageInfo) return;\n", ""]]
 
 [[eye_pictures.mutant]]
-name = "started without the switch"
-replace = [["if (on() || !env_on(\"RX_VK_STEREO\")) return;", "if (on()) return;"]]
+name = "started with the row off"
+replace = [[" || !at.headset_stereo) return;", ") return;"]]
+
+[[eye_pictures.mutant]]
+name = "started with the View on Screen in the room"
+replace = [[" || at.headset_view != 1", ""]]
+
+[[eye_pictures.mutant]]
+name = "started with the VR Headset row off"
+replace = [["on() || !at.headset || ", "on() || "]]
 
 [[eye_pictures.mutant]]
 name = "started with no headset"

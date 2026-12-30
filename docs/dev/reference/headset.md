@@ -131,7 +131,7 @@ and poses no present took (each a picture posed a frame off).
 **The eyes.** A picture with a pose that is still kept is shown as a projection layer of two views on its swapchain:
 each view posed where that head was, at its eye's place; its rectangle the eye's box of the picture widened by the
 margin and kept inside it, whole pixels outward; its FOV those pixels' (`eye_cut`). The runtime turns it to the head at
-display. Both eyes see the same picture (no parallax), unless `RX_VK_STEREO=1` draws [one for each eye](#a-picture-for-each-eye).
+display. Both eyes see the same picture (no parallax), unless the Stereo 3D row draws [one for each eye](#a-picture-for-each-eye).
 A present that hands over two layers (`Source::layers`) has them shown an eye each: the copies and the swapchain have a layer for each eye from the
 first such picture on, and each view is posed where its picture was drawn from, the eye's place kept with the pose
 (`HeadPose::eye_x`), not where the eye is by then. Shown on the screen in the room it is the left eye's. A runtime whose
@@ -237,11 +237,13 @@ view with it, as the game's camera does when the stick is pushed sideways.
 
 ## A picture for each eye
 
-`RX_VK_STEREO=1` (off unless set, read at the start) draws Third person for each eye, from the eye's own place. It needs the VR
-Headset row on and Threaded rendering, whose recorder thread draws the right eye; without either the log says why and there is one
+The **Stereo 3D** row (key `headset_stereo`, off by default, on the VR tab while the View is Third person) draws Third person for each
+eye, from the eye's own place. The pictures' layers and the upscaler are chosen as the run starts, so a change applies after a
+restart; a run that starts with the View on Screen in the room has one picture for both until the next start. It needs Threaded
+rendering, whose recorder thread draws the right eye; without it, or with no headset's session, the log says why and there is one
 picture for both. `gpu/vk/vk_stereo.h` says which pictures and which cameras of a frame belong to the eyes; the right eye's pass is
-the left's run again by the recorder with other views and buffer places ([a pass run again](threads.md#a-pass-run-again)). Off,
-each place below is one test that says no.
+the left's run again by the recorder with other views and buffer places ([a pass run again](threads.md#a-pass-run-again)). Off, each
+place below is one test that says no.
 
 - **The pictures.** An image the game draws an eye's view into gets a second layer, the right eye's. `stereo_rules.h`'s `eye_image`
   tells them by shape: the picture's and the 3D's size, their halves and the bloom's, never a shadow map, a cube or an array. The
@@ -264,7 +266,7 @@ each place below is one test that says no.
   eye sees is seen.
 - **Which head.** Each submission is drawn with the eyes of its own frame's head (`stereo_submissions.h`), kept from a picture's first
   submission to its last. With no head for 30 pictures (the title, a movie, a menu that stops the game) the left eye's alone is drawn,
-  as with the switch off, and the headset shows the flat screen; when the head is back the right eye's pictures are first filled from
+  as with the row off, and the headset shows the flat screen; when the head is back the right eye's pictures are first filled from
   the left's, for what a frame reads of the one before.
 - **Upscalers and ray tracing do not run** with it: each upscaler keeps the history of one picture, and each part of the ray tracing
   traces for one.

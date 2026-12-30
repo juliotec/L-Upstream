@@ -1512,5 +1512,6 @@
   "The left stick moves Link where your left controller points.": "左スティックで左コントローラーが指す方向にリンクが動きます。",
   "In Third person: which way the left stick's forward moves Link.": "三人称で、左スティックを前に倒したときにリンクが動く方向。",
   "Reset panel": "パネルをリセット",
-  "Puts the menu's panel in the headset back to its first place and size.": "ヘッドセット内のメニューのパネルを最初の位置と大きさに戻します。"
+  "Puts the menu's panel in the headset back to its first place and size.": "ヘッドセット内のメニューのパネルを最初の位置と大きさに戻します。",
+  "Stereo 3D": "3D立体視"
 }

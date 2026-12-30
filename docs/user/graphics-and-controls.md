@@ -147,6 +147,7 @@ preset.
 | | Run benchmark | Starts the game again into the benchmark, then back into your game with its results ([the benchmark](#the-benchmark)) | — |
 | | Last results | Shows the last benchmark's results (only once a benchmark has run) | — |
 | VR | View | Screen in the room, Third person: how the game is shown in the headset (shown with VR Headset on; [Headset](advanced.md#headset)) | Screen in the room |
+| | Stereo 3D | Off, On: a picture for each eye in Third person, for real depth; each frame takes longer, and the upscalers with a history and Ray tracing do not run with it (after a restart; shown with View Third person; [Headset](advanced.md#headset)) | Off |
 | | Reset panel | Puts the menu's panel in the headset back to its first place and size (shown with VR Headset on; [Headset](advanced.md#headset)) | — |
 | | Move direction | Camera, Headset, Controller: which way the left stick moves Link in Third person: by the game's camera, where you face, where your left controller points (shown with View Third person; [Headset](advanced.md#headset)) | Camera |
 | | Aim hand | Off, Left, Right: the VR controller that aims where the game uses motion (shown with VR Headset on; [Headset](advanced.md#headset)) | Right |

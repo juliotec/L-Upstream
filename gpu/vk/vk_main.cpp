@@ -2924,7 +2924,7 @@ int start(void* hwnd) {
     for (const std::string& line : game_shaders::table().wrong) logf("vk: the game's package: not a shader program's line: %s", line.c_str());
     auto_profile();   // (the Quality preset Auto (this PC): before the game first asks its mode, which reads the options)
     headset::start();   // (longshot: before the window's swapchain, which follows it: V-Sync Auto, Frame generation)
-    stereo::start();   // (longshot: RX_VK_STEREO, a picture for each eye of it)
+    stereo::start();   // (longshot: the Stereo 3D row, a picture for each eye of it)
     if (!hwnd) {   // (HOS_HEADLESS: no window; the frames are rendered all the same, RX_VK_SHOTS writes them out)
         dev.offscreen = true;
         dev.swap_extent = {1920, 1080};

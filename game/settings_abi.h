@@ -154,6 +154,7 @@ typedef struct LsSettings {
     char gpu_device_id[LS_SETTINGS_ID_BYTES]; /* gpu_device (graphics: renderer, at the next start) */
     int32_t headset;                         /* headset (graphics: renderer, host, at the next start) */
     int32_t headset_view;                    /* headset_view (graphics: renderer, host) */
+    int32_t headset_stereo;                  /* headset_stereo (graphics: renderer, at the next start) */
     int32_t headset_move;                    /* headset_move (graphics: host) */
     int32_t headset_menu_side;               /* headset_menu_side (graphics: renderer) */
     int32_t headset_menu_up;                 /* headset_menu_up (graphics: renderer) */
@@ -506,6 +507,7 @@ typedef struct LsSettings {
     "gpu_device_id char 512\n" \
     "headset int32_t 0\n" \
     "headset_view int32_t 0\n" \
+    "headset_stereo int32_t 0\n" \
     "headset_move int32_t 0\n" \
     "headset_menu_side int32_t 0\n" \
     "headset_menu_up int32_t 0\n" \
@@ -851,6 +853,7 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(amd_anti_lag_2, "amd_anti-lag_2") \
     X(headset, "headset") \
     X(headset_view, "headset_view") \
+    X(headset_stereo, "headset_stereo") \
     X(headset_move, "headset_move") \
     X(headset_menu_side, "headset_menu_side") \
     X(headset_menu_up, "headset_menu_up") \

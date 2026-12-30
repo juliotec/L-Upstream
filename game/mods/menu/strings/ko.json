@@ -1515,5 +1515,6 @@
   "The left stick moves Link where your left controller points.": "왼쪽 스틱이 왼쪽 컨트롤러가 가리키는 방향으로 링크를 움직입니다.",
   "In Third person: which way the left stick's forward moves Link.": "3인칭에서 왼쪽 스틱을 앞으로 밀 때 링크가 움직이는 방향.",
   "Reset panel": "패널 초기화",
-  "Puts the menu's panel in the headset back to its first place and size.": "헤드셋 속 메뉴 패널을 처음 위치와 크기로 되돌립니다."
+  "Puts the menu's panel in the headset back to its first place and size.": "헤드셋 속 메뉴 패널을 처음 위치와 크기로 되돌립니다.",
+  "Stereo 3D": "입체 3D"
 }

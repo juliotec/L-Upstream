@@ -147,6 +147,7 @@ pub const LAYOUT_TEXT: &str = concat!(
     "gpu_device_id char 512\n",
     "headset int32_t 0\n",
     "headset_view int32_t 0\n",
+    "headset_stereo int32_t 0\n",
     "headset_move int32_t 0\n",
     "headset_menu_side int32_t 0\n",
     "headset_menu_up int32_t 0\n",
@@ -521,6 +522,7 @@ pub struct LsSettings {
     pub gpu_device_id: [u8; 512],
     pub headset: i32,
     pub headset_view: i32,
+    pub headset_stereo: i32,
     pub headset_move: i32,
     pub headset_menu_side: i32,
     pub headset_menu_up: i32,
@@ -730,7 +732,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 338] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 339] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -867,6 +869,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 338] = [
     ("gpu_device", "gpu", &["renderer"], true),
     ("headset", "int", &["renderer", "host"], true),
     ("headset_view", "int", &["renderer", "host"], false),
+    ("headset_stereo", "int", &["renderer"], true),
     ("headset_move", "int", &["host"], false),
     ("headset_menu_side", "int", &["renderer"], false),
     ("headset_menu_up", "int", &["renderer"], false),
@@ -1221,6 +1224,7 @@ impl LsSettings {
             gpu_device_id: [0; 512],
             headset: 0,
             headset_view: 0,
+            headset_stereo: 0,
             headset_move: 0,
             headset_menu_side: 0,
             headset_menu_up: 0,
@@ -1570,6 +1574,7 @@ impl LsSettings {
             "gpu_device" => self.gpu_device = v,
             "headset" => self.headset = v,
             "headset_view" => self.headset_view = v,
+            "headset_stereo" => self.headset_stereo = v,
             "headset_move" => self.headset_move = v,
             "headset_menu_side" => self.headset_menu_side = v,
             "headset_menu_up" => self.headset_menu_up = v,
@@ -1916,6 +1921,7 @@ impl LsSettings {
             "gpu_device" => self.gpu_device,
             "headset" => self.headset,
             "headset_view" => self.headset_view,
+            "headset_stereo" => self.headset_stereo,
             "headset_move" => self.headset_move,
             "headset_menu_side" => self.headset_menu_side,
             "headset_menu_up" => self.headset_menu_up,

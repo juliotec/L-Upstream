@@ -82,7 +82,9 @@ VKAPI_ATTR void VKAPI_CALL drop_views(VkDevice device, VkImageView v, const VkAl
 }  // namespace
 
 void start() {
-    if (on() || !env_on("RX_VK_STEREO")) return;
+    const LsSettings& at = settings_start();
+    // (the row is Third person's: with the View on Screen in the room it is not shown, and the upscalers it keeps out stay)
+    if (on() || !at.headset || at.headset_view != 1 || !at.headset_stereo) return;
     const char* const why = !headset::on()                  ? "no headset"
                             : rec::mode() != rec::THREAD || !replay_render_thread_on() ? "Threaded rendering is off, and the recorder thread draws the right eye"
                             : !rec::fast_active()           ? "RX_VK_RECORDER_FAST=0"

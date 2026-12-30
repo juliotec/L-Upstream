@@ -89,6 +89,12 @@ the file select and loads stay on the screen. A change shows at once. While your
 stays steady as you look around (as Steady model detail does), and so does the sun's nearest shadow map (as Steady sun
 shadows' Always does, unless it is Off); your rows are not changed.
 
+**Stereo 3D** (on the same tab, shown in Third person; after a restart) draws a picture for each eye, so the world has
+real depth: near things stand in front of far ones. Off (the default), both eyes see one picture. The graphics card draws
+the game twice, so each frame takes longer. While it is on, DLSS, FSR, XeSS and Snapdragon GSR 2 do not run (the game's own
+upscaler draws in their place), nor does Ray tracing; MAKO Scaler and Off work as before, and your rows are not
+changed. The mods' screen effects and ReShade show in the left eye only. It needs Threaded rendering on, as it is by default.
+
 **Move direction** (on the same tab, shown in Third person) says which way the left stick's forward moves Link. **Camera**
 (the default) moves him by the game's camera, as on a screen, wherever you look. **Headset** moves him where you face:
 turn your head and push forward, and he runs that way. **Controller** moves him where your left VR controller points.

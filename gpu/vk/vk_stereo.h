@@ -9,7 +9,7 @@
 //               (stereo_echo.h); a copy, a clear and the Sharpness are recorded for both (vk_xfer.cpp, vk_sharpen.cpp)
 // What the right eye reads in place of the left's, the recorder is told in its tables (echo_tables.h): the views in right_views, the
 // copies in the recording's PlaceTable.
-// Off without RX_VK_STEREO: then each call returns at one test, and nothing is made. The calls stand without a branch in draw(),
+// Off without the Stereo 3D row: then each call returns at one test, and nothing is made. The calls stand without a branch in draw(),
 // begin_pass, uniform_range, create and their like: a new one would lose such a function its counts in the renderer's play profile
 // until that is recorded again, which cost 0.06 ms a frame.
 #pragma once
@@ -35,7 +35,8 @@ inline bool on() { return __builtin_expect(started.load(std::memory_order_relaxe
 /// Whether an upscaler that keeps a picture's history may run, if it is wanted: not for two. (A call without a branch, for the places asked
 /// at each draw)
 bool one_history(bool wanted = true);
-/// (RX_VK_STEREO, with the headset's session made) For the rest of the run. Before the first image of the game's is made
+/// (Stereo 3D on and the View Third person as the run started, and the headset's session made) For the rest of the run. Before the first
+/// image of the game's is made
 void start();
 
 /// Each eye's place along the camera's right, metres: left, right
@@ -57,7 +58,7 @@ void submitted(uint64_t value, const Eyes& eyes);
 bool submission_begins(uint64_t value);
 uint32_t picture_layers(uint64_t value, const Texture* shown);
 /// (the replay's thread) No head for a while: the headset shows its flat screen, the left's picture to both eyes, and that one alone is
-/// drawn, as with the switch off
+/// drawn, as with the row off
 bool drawn_once();
 /// (the replay's thread, right after a dispatch of the renderer's own that writes a picture in place of the game's: a stand-in for its
 /// upscale) The same for the right eye: w, the descriptors pushed for it, with the right's views. Nothing where it writes no eye's image

@@ -15,11 +15,8 @@ void game_size(float, uint32_t& w, uint32_t& h) { w = 2064, h = 2208; }
 void upscale_input_largest(uint32_t, uint32_t, bool, uint32_t& w, uint32_t& h) { w = 1552, h = 1656; }
 struct Texture { uint32_t eyes = 1; };
 uint32_t occ_per_draw = 1;
-bool switched = true;   // (RX_VK_STEREO=1)
-bool env_on(const char* name) {
-    CHECK(std::string(name) == "RX_VK_STEREO");
-    return switched;
-}
+struct LsSettings { int headset = 1, headset_view = 1, headset_stereo = 1; } rows;   // (VR Headset on, Third person, Stereo 3D on)
+const LsSettings& settings_start() { return rows; }
 namespace headset {
 bool there = true;
 bool on() { return there; }
@@ -111,9 +108,11 @@ TEST_CASE("off until started: the driver's own calls, no table") {   // (first: 
     CHECK(stereo::right_view((VkImageView)0x5) == (VkImageView)0x5);
     CHECK_MESSAGE((stereo::one_history() && !stereo::one_history(false)), "an upscaler that is wanted may run");
 }
-TEST_CASE("started only by the switch, with a headset and a recorder that can run a pass again") {
-    switched = true, headset::there = true, rec::recorder = rec::THREAD, rec::fast = true;
-    SUBCASE("the switch not set") { switched = false; }
+TEST_CASE("started only by the row, in Third person, with a headset and a recorder that can run a pass again") {
+    rows = {}, headset::there = true, rec::recorder = rec::THREAD, rec::fast = true;
+    SUBCASE("Stereo 3D off") { rows.headset_stereo = 0; }
+    SUBCASE("Screen in the room") { rows.headset_view = 0; }
+    SUBCASE("VR Headset off") { rows.headset = 0; }
     SUBCASE("no headset") { headset::there = false; }
     SUBCASE("Threaded rendering off") { rec::recorder = rec::OFF; }
     SUBCASE("no render thread") { render_thread = false; }
@@ -121,7 +120,7 @@ TEST_CASE("started only by the switch, with a headset and a recorder that can ru
     stereo::start();
     CHECK(!stereo::on());
     CHECK(occ_per_draw == 1);
-    switched = headset::there = rec::fast = render_thread = true, rec::recorder = rec::THREAD;
+    rows = {}, headset::there = rec::fast = render_thread = true, rec::recorder = rec::THREAD;
 }
 TEST_CASE("a submission sets the places its draws are made for, and its picture has a layer for each eye") {
     begin();
