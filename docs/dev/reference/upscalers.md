@@ -381,9 +381,9 @@ It runs with the game's own upscaler, with Off, with MAKO Scaler, and at 100%, w
 (`system/graphics:game_aa`) is Game's own.
 
 With the row Off, or while NVIDIA DLSS or DLAA draws that upscale (`temporal_dlss_drawing`: in this frame or the one or two before), the
-weights dispatch is replaced by a clear of the weights image, so the third program passes the picture through
-(`game_aa_left_out` in `vk_draw.cpp`). The edge dispatch still runs: a weights dispatch that is not replaced then always
-has this frame's edges. The row takes effect at once. DLAA before the bloom runs before the tone map, so with Game's own
+edge and weights dispatches are replaced by clears of their images, so the third program passes the picture through
+(`game_aa_left_out` in `vk_draw.cpp`). Clearing Pass 1's edge image guarantees zero edges even if a mid-frame change
+turns Game's own back on or Pass 2 falls back on an unexpected weights image. The row takes effect at once. DLAA before the bloom runs before the tone map, so with Game's own
 the pass stays there. In stills at the Market, DLAA given the unsmoothed picture kept more texture detail with edges as
 clean. The other engines keep the pass: how they hold up in motion without it has not been judged.
 `RX_VK_DLSS_GAME_AA=1` runs the pass under DLSS too; the row's Off holds over it. The row is the game's pass alone: an

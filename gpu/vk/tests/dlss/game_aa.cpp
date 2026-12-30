@@ -1,9 +1,11 @@
-// While NVIDIA DLSS draws, the game's own anti-aliasing is left out (vk_draw.cpp game_aa_left_out, cut): its weights
-// dispatch replaced by a clear, the edges always run; nothing left out when DLSS did not draw, for another program, with
-// RX_VK_DLSS_GAME_AA=1 or another image. The Anti-aliasing row's Off leaves it out whatever draws. What "DLSS draws"
-// means (vk_temporal.cpp dlss_drew_upscale), and the row's declaration. The switch is read once: a process a case.
+// While NVIDIA DLSS draws, the game's own anti-aliasing is left out (vk_draw.cpp game_aa_left_out, cut): both its edge
+// dispatch (R8G8 or R8G8B8A8) and weights dispatch (R8G8B8A8) are replaced by clears, so neither a mid-frame toggle nor
+// an unsupported weights image can ever blend stale edges; nothing left out when DLSS did not draw, for another program,
+// with RX_VK_DLSS_GAME_AA=1 or another image. The Anti-aliasing row's Off leaves it out whatever draws. What "DLSS
+// draws" means (vk_temporal.cpp dlss_drew_upscale), and the row's declaration. The switch is read once: a process a case.
 #include "std_all.h"
 #include "self_run.h"
+#include <cstdarg>
 #include <filesystem>
 #undef NDEBUG
 #include <cassert>
@@ -11,8 +13,8 @@
 using VkCommandBuffer = int;
 using VkImage = int;
 using VkImageViewType = int;
-constexpr int VK_IMAGE_VIEW_TYPE_2D = 1, VK_FORMAT_UNDEFINED = 0, VK_FORMAT_R8G8B8A8_UNORM = 37,
-              VK_IMAGE_ASPECT_COLOR_BIT = 1, VK_IMAGE_LAYOUT_GENERAL = 1;
+constexpr int VK_IMAGE_VIEW_TYPE_2D = 1, VK_FORMAT_UNDEFINED = 0, VK_FORMAT_R8G8_UNORM = 16,
+              VK_FORMAT_R8G8B8A8_UNORM = 37, VK_IMAGE_ASPECT_COLOR_BIT = 1, VK_IMAGE_LAYOUT_GENERAL = 1;
 struct VkClearColorValue { float float32[4]; };
 struct VkImageSubresourceRange { int aspectMask; uint32_t baseMipLevel, levelCount, baseArrayLayer, layerCount; };
 struct NvnState {};
@@ -41,7 +43,15 @@ void vkCmdClearColorImage(VkCommandBuffer, VkImage i, int layout, const VkClearC
     events.push_back("clear");
 }
 void texture_written(Texture* t) { assert(t == &weights); events.push_back("written"); }
-void logf(const char*, ...) {}
+std::vector<std::string> logs;
+void logf(const char* fmt, ...) {
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    logs.push_back(buf);
+}
 #include "cut/dlss_game_aa_left_out.inc"
 static int run_case(const char* name) {
     const std::string mode = name;
@@ -54,22 +64,52 @@ static int run_case(const char* name) {
     if (mode == "kept") {
         assert(!left(edges) && !left(blend_weights) && events.empty());
         snapshot.game_aa = 1;   // (the row's Off over the switch)
-        assert(!left(edges) && left(blend_weights) && !events.empty());
+        assert(left(edges) && !events.empty());
+        events.clear();
+        assert(left(blend_weights) && !events.empty());
+        events.clear();
+        snapshot.game_aa = 0;   // (back on: edges run, weights run)
+        assert(!left(edges) && !left(blend_weights) && events.empty());
     } else if (mode == "on") {
+        const std::vector<std::string> cleared = {"end", "barrier", "clear", "barrier", "written"};
         drawing = false, snapshot.game_aa = 1;   // (the row's Off: whatever draws the upscale)
-        assert(!left(edges) && events.empty() && left(blend_weights));
-        const std::vector<std::string> off = {"end", "barrier", "clear", "barrier", "written"};
-        assert(events == off);
+        assert(left(edges) && events == cleared);
+        events.clear();
+        assert(left(blend_weights) && events == cleared);
         events.clear();
         assert(!left(blend) && !left(other) && events.empty());
         snapshot.game_aa = 0;   // (back at once)
         drawing = false;
         assert(!left(edges) && !left(blend_weights) && events.empty());   // (DLSS not drawing: the game's pass runs)
-        drawing = true;
-        assert(!left(edges) && events.empty());   // (the edges always: a weights dispatch not replaced reads them)
-        assert(left(blend_weights));
-        const std::vector<std::string> want = {"end", "barrier", "clear", "barrier", "written"};
-        assert(events == want);
+        logs.clear();
+        // (Pass 1 with R8G8_UNORM clears cleanly; Pass 2 still rejects R8G8_UNORM)
+        drawing = true, snapshot.game_aa = 0;
+        weights.format = VK_FORMAT_R8G8_UNORM;
+        assert(left(edges) && events == cleared);
+        events.clear();
+        assert(!left(blend_weights) && events.empty());
+        weights.format = VK_FORMAT_R8G8B8A8_UNORM;
+        // (mid-frame toggle back to On after Pass 1 cleared edges: Pass 2 sees zero edges, no bogus DLSS log)
+        logs.clear();
+        drawing = true, snapshot.game_aa = 0;
+        assert(left(edges) && events == cleared);
+        events.clear();
+        drawing = false;
+        assert(!left(blend_weights) && events.empty());
+        assert(!left(edges) && !left(blend_weights) && events.empty());   // (next frame runs both normally)
+        // (IssueBot F1: Pass 1 cleared edges, then Pass 2 weights image has unsupported format -> Pass 1 already zero-cleared)
+        drawing = true, snapshot.game_aa = 0;
+        assert(left(edges) && events == cleared);
+        events.clear();
+        weights.format = 99;
+        assert(!left(blend_weights) && events.empty());
+        assert(!left(edges) && events.empty());   // (unsupported edge image: Pass 1 runs normally)
+        weights.format = VK_FORMAT_R8G8B8A8_UNORM;
+        // (mid-frame toggle to Off after Pass 1 ran: Pass 2 still clears weights)
+        drawing = false, snapshot.game_aa = 0;
+        assert(!left(edges) && events.empty());
+        snapshot.game_aa = 1;
+        assert(left(blend_weights) && events == cleared);
         events.clear();
         weights.format = 99;
         assert(!left(blend_weights) && events.empty());   // (another image: the pass runs)

@@ -21773,12 +21773,17 @@ bool taau_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
 /// (longshot) The game anti-aliases its own 3D after the tone map: 26fe0c70ab9fc547 finds the edges, 685adb41edc19de7 makes
 /// the blend weights from them, and 6637ac1d052d22d4 blends and encodes the picture the upscale takes. With the
 /// Anti-aliasing row Off, and while NVIDIA DLSS or DLAA draws that upscale (DLSS does its own anti-aliasing and keeps more
-/// detail from an unsmoothed picture), the weights dispatch is replaced by a clear of its image, so the third passes the
-/// picture through. The edge dispatch still runs, so a weights dispatch that is not replaced always has this frame's edges.
+/// detail from an unsmoothed picture), the edge and weights dispatches are replaced by clears of their images, so the
+/// third passes the picture through. Clearing Pass 1's edge image guarantees zero edges even if a mid-frame toggle turns
+/// AA back on or Pass 2's weights image fails its format/view check and runs the original weights dispatch.
 /// The other upscalers keep the pass unless the row says Off: not judged in motion. RX_VK_DLSS_GAME_AA=1 runs it under
 /// DLSS too (the row's Off holds over it). true: the dispatch is left out
 static bool game_aa_left_out(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
-    if (p.key != 0x685adb41edc19de7ull) return false;
+    constexpr uint64_t kEdgeKey = 0x26fe0c70ab9fc547ull;
+    constexpr uint64_t kWeightsKey = 0x685adb41edc19de7ull;
+    const bool is_edge = p.key == kEdgeKey;
+    const bool is_weights = p.key == kWeightsKey;
+    if (!is_edge && !is_weights) return false;
     static const bool kept = env_on("RX_VK_DLSS_GAME_AA");
     const bool off = settings_now().game_aa != 0;   // (the Anti-aliasing row, at once)
     if (!off && (kept || !temporal_dlss_drawing())) return false;
@@ -21789,9 +21794,12 @@ static bool game_aa_left_out(VkCommandBuffer cmd, const NvnState& s, const Progr
     Texture* out = nullptr;
     uint32_t level = 0;
     if (handle) texture_view_of(handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
-    if (!out || !out->image || out->aspect != VK_IMAGE_ASPECT_COLOR_BIT || out->format != VK_FORMAT_R8G8B8A8_UNORM)
+    const bool format_ok = out && (out->format == VK_FORMAT_R8G8B8A8_UNORM ||
+                                   (is_edge && out->format == VK_FORMAT_R8G8_UNORM));
+    if (!format_ok || !out->image || out->aspect != VK_IMAGE_ASPECT_COLOR_BIT)
         return false;   // (not the image this was written for: the pass runs as the game has it)
-    // (cleared at each frame's weights dispatch: whatever an earlier frame with the pass on left there would be blended)
+    // (cleared at each skipped dispatch: zero edges for Pass 1 and zero weights for Pass 2, so neither a mid-frame
+    // toggle nor a fallback weights dispatch can ever blend stale edges from an earlier frame)
     end_pass(cmd);
     full_barrier(cmd);
     const VkClearColorValue none{};
