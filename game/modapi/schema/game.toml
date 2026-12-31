@@ -1,4 +1,4 @@
-# The module "longshot/game": the game as a whole, its state and the frame's events. Read-only.
+# The module "longshot/game": the game as a whole: its state, the frame's events, and what a mod asks of it.
 
 [namespace]
 name = "game"
@@ -230,3 +230,47 @@ while the game runs, until the next start. `LONGSHOT_MAP_HOLD=0` leaves it out a
 it is left out, the call is NotAvailableError."""
 returns = { type = "MapHold", doc = "The hold, live until it is released, its load's screen goes, or the mod stops." }
 throws = ["ContextError", "LimitError"]
+
+[[function]]
+name = "playEvent"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Starts one of the game's events by its name, as the game's own flows start one by name \
+(`OneShotEventMemberRequestEventByEventName`): an event of the game's (`Dm_SY_BancChangeGo`), or an EventSetting row \
+a mod's content patch added (its talk, its item-get). Its starter is Link, \
+or the actor `options.starter` names: the talk's `Npc_EventStarter`, the one who speaks (a minigame's host calling \
+Link over as a round is won). Sent at Link's next update in play, out of an event and a load, the same request a \
+teleport sends: asked elsewhere, it waits (up to 30 s, then `{ played: false }`). 8 asks wait at most, every mod \
+together, sent one at a time in the order asked: the next once the event before it is over. The game refuses one at some \
+moments of play: it is sent again for 2 s before its Promise says so. A name it has no event of is refused at \
+once. The event is the game's from there: what it does, when it ends."""
+params = [
+  { name = "name", type = "string", doc = "The event: an EventSetting row's name, 1 to 79 letters, digits and `_`." },
+  { name = "options", type = "PlayEventOptions", optional = true, doc = "Its starter; left out, Link." },
+]
+returns = { type = "value", async = true, doc = """`{ played, why }`: `played` true when the game's event manager took the request (the event starts), false with `why` when it was not sent or not taken (its starter gone, no event of that name or none the game starts now, not in play for 30 s, too many asks waiting, another save loaded or the permission taken back meanwhile)."""  }
+ts = "playEvent(name: string, options?: PlayEventOptions): Promise<{ played: boolean; why: string | null }>"
+throws = ["ArgumentError"]
+
+[[function]]
+name = "skipPrompt"
+since = "0.1"
+permission = "camera.write"
+contexts = ["mod"]
+doc = """Lets the player skip the mod's cutscene the game's own way: the game's skip prompt over it, as over the game's \
+own events. While a prompt is open, the player's top face button shows "Skip" and its button at the bottom right \
+(the game's own screen, EventSkip_00), and Plus while it shows skips: the prompt's `skipped` fires and the prompt \
+goes. Unpressed, it goes by itself after three seconds, and the top face button shows it again. The buttons are read \
+as the player holds them, before any mod's filter, so a scene that keeps the controller from the game \
+(`pad.intercept`) still hears them. It shows over a HUD a mod hides (`hideGameHud`): \
+the rest of the HUD stays hidden. With the player's Debug > Skip cinematics on (the developer mod's \
+`skip_cinematics`), an open prompt skips by itself once it has been open the fade-in grace that setting leaves the \
+game's own cutscenes (750 ms), so the mod's scene follows the player's setting as the game's do. While the \
+prompt shows, Plus is its own: the game reads it as up, also after the skip until that press is let go, so a skip \
+never opens the pause menu; every other button is the game's as before. The mod ends its \
+scene on `skipped` and closes the prompt as the scene ends. \
+In play only: elsewhere ContextError. Any number of mods may have one open (no claim), 8 in all; one press skips \
+every open one."""
+returns = { type = "SkipPrompt", doc = "The prompt, open until it is closed, it is skipped, the mod stops, or the player takes its permission back." }
+throws = ["ContextError", "LimitError", "NotAvailableError"]

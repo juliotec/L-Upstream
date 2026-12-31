@@ -5225,6 +5225,16 @@ builds.e0f3ccfa = { field = 0x60 }
 [[location]]
 name = "nav.pathPoint"           # (a path point's size (hkaiPath::PathPoint))
 builds.e0f3ccfa = { field = 0x30 }
+# the skip prompt over a mod's scene (game_core::skip_prompt)
+[[location]]
+name = "skip.screenFind"          # (the skip prompt's screen by its name's hash: (manager, hash), the screens' index found and cast to UIEventSkipScreen, 0 none; the game's event skip controller's)
+builds.e0f3ccfa = { fn = "f_828a87d0" }
+[[location]]
+name = "skip.guideKind"          # (in UIEventSkipScreen: its guide's kind, u32 (the event skip controller's f_833fbed0 writes it))
+builds.e0f3ccfa = { field = 0x2b8 }
+[[location]]
+name = "ui.screenClose"          # (in a UI screen's table: its own close, (screen, -1) plays its Out (the event skip controller's))
+builds.e0f3ccfa = { field = 0x30 }
 # the answered queries (game_core::queries)
 [[location]]
 name = "queries.dead"
@@ -5286,6 +5296,9 @@ builds.e0f3ccfa = { data = 0x84baa238 }
 [[location]]
 name = "state.eventMgr"           # (the event manager's holder)
 builds.e0f3ccfa = { data = 0x84c9e090 }
+[[location]]
+name = "events.settings"          # (the variable's holder: the game's events by their names' hashes, a mod's EventSetting rows with them; the event request looks its event up there)
+builds.e0f3ccfa = { data = 0x84ca6ab8 }
 [[location]]
 name = "state.world"              # (the world's slot)
 builds.e0f3ccfa = { data = 0x84c9e898 }

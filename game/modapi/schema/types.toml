@@ -1771,6 +1771,15 @@ fields = [
 ]
 
 [[record]]
+name = "PlayEventOptions"
+since = "0.1"
+options = true
+doc = "Who starts an event `game.playEvent` asks for."
+fields = [
+  { name = "starter", type = "string", doc = "The starter actor, by its key (`actors.list`'s `key`): the event's `Npc_EventStarter`, the one who speaks in a talk; left out, Link. One gone when the event is sent is refused." },
+]
+
+[[record]]
 name = "NavPoint"
 since = "0.1"
 doc = "A point on the game's navmesh (`nav.closest`). Frozen."
@@ -1792,6 +1801,28 @@ permission = "none"
 contexts = ["mod"]
 doc = "Lets the loading screen go (when no other mod holds it). A second release, or one after the screen went, does nothing."
 
+[[handle]]
+name = "SkipPrompt"
+since = "0.1"
+release = "release"
+doc = "The game's skip prompt over the mod's cutscene (`game.skipPrompt`): the player shows it and skips with the game's own buttons."
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Closes the prompt (the scene is over): it goes if it shows, and `skipped` no longer fires. A second release, or one after a skip, does nothing."
+
+[[handle.event]]
+name = "skipped"
+since = "0.1"
+permission = "none"
+phase = "acquire"
+order = 52
+payload = "SkipPromptEvent"
+doc = "The player skipped the scene: Plus pressed while the prompt showed, or Debug > Skip cinematics on and the prompt open its grace (750 ms). It fires once; the prompt is gone and closed after it."
+
 [[record]]
 name = "NavPath"
 since = "0.1"
@@ -1809,6 +1840,14 @@ options = true
 doc = "How a navmesh query looks (`nav.closest`, `nav.path`)."
 fields = [
   { name = "radius", type = "number", doc = "How far from the position (a path: from each end) to look, in metres, along the ground and up and down alike: more than 0, at most 50; left out, 2." },
+]
+
+[[record]]
+name = "SkipPromptEvent"
+since = "0.1"
+doc = "What a skip prompt's `skipped` carries."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame it happened in (`Frame.frame`)." },
 ]
 
 # ---- handles a call gives that the mod releases (the grammar: the handles above) ----

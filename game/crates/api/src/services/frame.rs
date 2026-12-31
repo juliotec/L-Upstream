@@ -93,6 +93,8 @@ impl Services {
         game_sites::cost_step!("services.game_events", self.game_events_step(main, scripts));
         // (after the map events' listeners took their holds: the loading screen held while one is)
         game_sites::cost_step!("services.map_hold", self.map_hold_step(main));
+        // (the game's skip prompt over a mod's scene: the player's buttons as held, before any mod's filter)
+        game_sites::cost_step!("services.skip_prompt", self.skip_prompt_step(main, dt, scripts));
         // (the system modules' events: the Insert menu's settings, the Mods tab; orders 25 to 28)
         game_sites::cost_step!("services.settings_host", self.settings_host_step(main, scripts));
         game_sites::cost_step!("services.mods_host", self.mods_host_step(main, scripts));

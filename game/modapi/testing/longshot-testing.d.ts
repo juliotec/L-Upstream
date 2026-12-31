@@ -928,6 +928,13 @@ declare module "longshot/testing" {
     /** The action ring takes a mod's prompt (showActionPrompt) there (the default) or not (false: a game build without
      *  the ring's sites, where showActionPrompt throws NotAvailableError). */
     allowActionPrompt(on?: boolean): this;
+    /** Whether the game's skip prompt shows over a mod's scene (game.skipPrompt: the top face button shows it while
+     *  one is open, Plus while it shows skips; setPad presses them). Set, it is the prompt of one of the game's own
+     *  events, on the same screen. */
+    skipPromptShown: boolean;
+    /** The game's skip prompt there (the default) or not (false: a game build without its screen, where
+     *  game.skipPrompt throws NotAvailableError). */
+    allowSkipPrompt(on?: boolean): this;
     /** The lock-on cursor can be hidden (setHudVisibility("lockOn", ...)) there (the default) or not (false: a game
      *  build without its two sites, where has("ui.hud.lockOn") is false and the call throws NotAvailableError). */
     allowHideLockOn(on?: boolean): this;
@@ -986,6 +993,13 @@ declare module "longshot/testing" {
     /** What Navi attends to (`player.attention()`): an actor's key and the game's kind for it (1 unless given: 1 a
      *  Kokiri, 2 a sign, 3 an enemy in the real game), or null for nothing. In the real game, walk Link near it instead. */
     setAttention(key: string | null, kind?: number): this;
+    /** The events `game.playEvent` asked for and not sent yet, oldest first: each its name and its starter (the actor's
+     *  list key; null for Link). The fake game's Link has no update: they wait until `playEvents`. */
+    readonly events: { name: string; starter: string | null }[];
+    /** Every event asked for sent, as Link's update would send them: `played` (true, the default) settles each
+     *  `{ played: true }`, false as the game's event manager not taking it. The Promises settle at the next frame.
+     *  Answers how many. Nothing of the event plays: a test does what the event would (its flags, its gifts). */
+    playEvents(played?: boolean): number;
     /** A hit, as the game deals it where it writes a life, with the rules it was last given: "Player" (Link, the default)
      *  or an actor's key; `source` the actor's key that hit and `owner` the one that threw it (the life's attacker, as
      *  the game records it), `damageType` what it was dealt with (a DamageType: "smallWeapon", "slingshotBullet").
@@ -1299,6 +1313,9 @@ declare module "longshot/testing" {
     answer(allow: boolean): this;
     /** Dev mode: what dev.enabled() says (the `dev` option). */
     devMode: boolean;
+    /** Debug > Skip cinematics (the developer mod's `skip_cinematics`), off at the start: on, an open game.skipPrompt
+     *  skips by itself after the game's own grace (750 ms), as the game's Dm_* events do. */
+    skipCinematics: boolean;
     /** A hot reload, as the game makes one: dev.reloading, dev.keep's values kept, everything the instance made ended,
      *  its entry run again in a new realm. The game's state, storage and settings stay. */
     hotReload(options?: { reason?: "files" | "request" }): Promise<this>;

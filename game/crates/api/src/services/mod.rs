@@ -99,6 +99,7 @@ pub mod served;
 pub mod settings_host;
 mod settings_push;
 pub mod shared;
+pub mod skip_prompt;
 pub mod slots;
 mod stats;
 mod store;
@@ -211,6 +212,7 @@ pub struct Services {
     /// Whether a mod asks something of the follow camera, or it is yet to be given back ([`Self::camera_turn_step`]).
     camera_turns: std::cell::Cell<bool>,
     map_holds: RefCell<map_hold::MapHolds>,
+    skip_prompts: RefCell<skip_prompt::SkipPrompts>,
     input: RefCell<input::InputService>,
     items: RefCell<items::ItemsService>,
     actors: RefCell<actors::ActorsService>,
@@ -325,6 +327,7 @@ impl Services {
             camera: RefCell::default(),
             camera_turns: std::cell::Cell::new(false),
             map_holds: RefCell::default(),
+            skip_prompts: RefCell::default(),
             input: RefCell::default(),
             items: RefCell::new(items::ItemsService::with_path(items_file)),
             actors: RefCell::default(),

@@ -7,7 +7,7 @@
 //! - [`locations`]: the functions and data each game build names; [`call`]: calling the game's functions.
 //! - [`flags`] and the game services the API reads through: [`actors`], [`attach`], [`camera`], [`items`],
 //!   [`pause`], [`player`], [`queries`], [`rays`], [`rewards`], [`rules`], [`skips`], [`songs`], [`spawn`],
-//!   [`state`], [`texts`], [`watch`], [`travel`].
+//!   [`state`], [`texts`], [`watch`], [`travel`], [`events`].
 //! - The core, always on: [`fixes`], [`state_tap`], [`menus`], [`session`], [`heart_protection`], [`invincible`],
 //!   [`load_watch`], and [`engine::install`], which installs every engine callback of the site tables (a row's
 //!   `engine`) that belongs to the core.
@@ -73,6 +73,7 @@ pub mod rules;
 pub mod save_now;
 pub mod save_start;
 pub mod session;
+pub mod skip_prompt;
 pub mod skips;
 pub mod songbook;
 pub mod songs;
@@ -91,6 +92,7 @@ pub mod watch;
 
 pub mod engine;
 pub mod equipment;
+pub mod events;
 pub mod fixes;
 pub mod foveated;
 pub mod gear;

@@ -128,7 +128,7 @@ import game from "longshot/game";
 
 The game as a whole: what it is doing, its flags, and the events of its frame. Since 0.1.
 
-Exports: `state`, `skipsCutscenes`, `after`, `pause`, `holdMap`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
+Exports: `state`, `skipsCutscenes`, `after`, `pause`, `holdMap`, `playEvent`, `skipPrompt`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
 
 ### state()
 
@@ -216,6 +216,43 @@ Keeps the game's loading screen up after a map has loaded, so what the mod puts 
 | Since | 0.1 |
 | Feature | `game.holdMap` |
 | Returns | [MapHold](#maphold-handle): The hold, live until it is released, its load's screen goes, or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### playEvent()
+
+```
+playEvent(name: string, options?: PlayEventOptions) -> Promise<value>
+```
+
+Starts one of the game's events by its name, as the game's own flows start one by name (`OneShotEventMemberRequestEventByEventName`): an event of the game's (`Dm_SY_BancChangeGo`), or an EventSetting row a mod's content patch added (its talk, its item-get). Its starter is Link, or the actor `options.starter` names: the talk's `Npc_EventStarter`, the one who speaks (a minigame's host calling Link over as a round is won). Sent at Link's next update in play, out of an event and a load, the same request a teleport sends: asked elsewhere, it waits (up to 30 s, then `{ played: false }`). 8 asks wait at most, every mod together, sent one at a time in the order asked: the next once the event before it is over. The game refuses one at some moments of play: it is sent again for 2 s before its Promise says so. A name it has no event of is refused at once. The event is the game's from there: what it does, when it ends.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.playEvent` |
+| `name` | `string`: The event: an EventSetting row's name, 1 to 79 letters, digits and `_`. |
+| `options` | [PlayEventOptions](#playeventoptions-record): Its starter; left out, Link. |
+| Returns | a Promise of [`value`](#values): `{ played, why }`: `played` true when the game's event manager took the request (the event starts), false with `why` when it was not sent or not taken (its starter gone, no event of that name or none the game starts now, not in play for 30 s, too many asks waiting, another save loaded or the permission taken back meanwhile). |
+| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### skipPrompt()
+
+```
+skipPrompt() -> SkipPrompt
+```
+
+Lets the player skip the mod's cutscene the game's own way: the game's skip prompt over it, as over the game's own events. While a prompt is open, the player's top face button shows "Skip" and its button at the bottom right (the game's own screen, EventSkip_00), and Plus while it shows skips: the prompt's `skipped` fires and the prompt goes. Unpressed, it goes by itself after three seconds, and the top face button shows it again. The buttons are read as the player holds them, before any mod's filter, so a scene that keeps the controller from the game (`pad.intercept`) still hears them. It shows over a HUD a mod hides (`hideGameHud`): the rest of the HUD stays hidden. With the player's Debug > Skip cinematics on (the developer mod's `skip_cinematics`), an open prompt skips by itself once it has been open the fade-in grace that setting leaves the game's own cutscenes (750 ms), so the mod's scene follows the player's setting as the game's do. While the prompt shows, Plus is its own: the game reads it as up, also after the skip until that press is let go, so a skip never opens the pause menu; every other button is the game's as before. The mod ends its scene on `skipped` and closes the prompt as the scene ends. In play only: elsewhere ContextError. Any number of mods may have one open (no claim), 8 in all; one press skips every open one.
+
+| | |
+|---|---|
+| Permission | `camera.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.skipPrompt` |
+| Returns | [SkipPrompt](#skipprompt-handle): The prompt, open until it is closed, it is skipped, the mod stops, or the player takes its permission back. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ### frame
@@ -7661,6 +7698,32 @@ Lets the loading screen go (when no other mod holds it). A second release, or on
 | Since | 0.1 |
 | Throws | `ArgumentError`, `ContextError` |
 
+### SkipPrompt (handle)
+
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. The game's skip prompt over the mod's cutscene (`game.skipPrompt`): the player shows it and skips with the game's own buttons. Since 0.1.
+
+#### SkipPrompt.release()
+
+```
+release() -> void
+```
+
+Closes the prompt (the scene is over): it goes if it shows, and `skipped` no longer fires. A second release, or one after a skip, does nothing.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Throws | `ArgumentError`, `ContextError` |
+
+#### SkipPrompt.skipped
+
+```
+skipped.on(listener: (e: SkipPromptEvent) => void) -> Subscription
+```
+
+An [event](#event) of this handle. The player skipped the scene: Plus pressed while the prompt showed, or Debug > Skip cinematics on and the prompt open its grace (750 ms). It fires once; the prompt is gone and closed after it. Phase [`acquire`](#phases), #52 in its order; payload [SkipPromptEvent](#skippromptevent-record). Since 0.1.
+
 ### Action (handle)
 
 A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. One of the mod's actions: a keybind setting of its manifest, held while its key, or its controller buttons, are down. The player rebinds the key in the mod's settings page. Released (its `release()`, a `using` block's end, the mod's stop), it no longer fires. Since 0.1.
@@ -10818,6 +10881,14 @@ An options record: every field may be left out. What a swept shape hits (`world.
 | `ignore` | `string` | As `RayOptions.ignore`. |  |
 | `all` | `bool` | Every touch on the way, nearest first (a list); left out, false: the first. |  |
 
+### PlayEventOptions (record)
+
+An options record: every field may be left out. Who starts an event `game.playEvent` asks for. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `starter` | `string` | The starter actor, by its key (`actors.list`'s `key`): the event's `Npc_EventStarter`, the one who speaks in a talk; left out, Link. One gone when the event is sent is refused. |  |
+
 ### NavPoint (record)
 
 A record. A point on the game's navmesh (`nav.closest`). Frozen. Since 0.1.
@@ -10844,6 +10915,14 @@ An options record: every field may be left out. How a navmesh query looks (`nav.
 | Field | Type | Meaning | Feature |
 |---|---|---|---|
 | `radius` | `number` | How far from the position (a path: from each end) to look, in metres, along the ground and up and down alike: more than 0, at most 50; left out, 2. |  |
+
+### SkipPromptEvent (record)
+
+A record. What a skip prompt's `skipped` carries. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `frame` | `int` | The game frame it happened in (`Frame.frame`). |  |
 
 ### EffectInfo (record)
 
@@ -11717,7 +11796,7 @@ subscribed mod in load order, one callback at a time.
 
 | Phase | Thread | Events | Where |
 |---|---|---|---|
-| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `storage.save.flagChanged`, `settings.pressed`, `game.songbookPreview`, `items.equipmentConfirmed` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
+| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `storage.save.flagChanged`, `settings.pressed`, `game.songbookPreview`, `items.equipmentConfirmed`, `skipPrompt.skipped` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
 
 ## Features
 
@@ -11915,7 +11994,9 @@ A field's feature is the path of the function returning its record (or a list of
 | `game.pauseMenu.addFooterButton` | function |
 | `game.pauseMenu.addPage` | function |
 | `game.paused` | event |
+| `game.playEvent` | function |
 | `game.saveWriting` | event |
+| `game.skipPrompt` | function |
 | `game.skipsCutscenes` | function |
 | `game.songPlayed` | event |
 | `game.songbookPreview` | event |

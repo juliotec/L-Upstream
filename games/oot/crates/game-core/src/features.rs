@@ -86,6 +86,8 @@ pub fn has(name: &str) -> bool {
         // (the map hold: the after-load graph waits on the game's flags)
         "game.holdMap" | "game.flags.set" => crate::locations::Location::flags_setBool.func().is_some(),
         "game.flags.set.enum" => crate::locations::Location::flags_setEnum.func().is_some(),
+        "game.skipPrompt" => crate::skip_prompt::available(),
+        "game.playEvent" => crate::call::travel::has_event_request(),
         "game.pause" => crate::pause::features() & crate::pause::feature::HOLD != 0,
         "player" | "player.state" => player_has(crate::player::field::PRESENT),
         "player.magic" => crate::magic::read_available(),
@@ -550,5 +552,19 @@ mod tests {
             assert!(has(name), "{name}: the build places it");
         }
         host_sys::fake::set_build("", "");
+    }
+
+    /// `game.playEvent` is here only on a build with each call of the event request it sends.
+    #[test]
+    fn an_event_by_name_needs_the_event_requests_calls() {
+        use crate::layout::travel as lt;
+        host_sys::fake::reset();
+        assert!(!has("game.playEvent"), "none of them");
+        for f in [lt::MAKE_ARG, lt::REQUEST, lt::SET_LINK] {
+            host_sys::fake::add_function(f.0, |_| host_sys::call::CallResult::default());
+        }
+        assert!(!has("game.playEvent"), "three of the four");
+        host_sys::fake::add_function(lt::RELEASE_LINK.0, |_| host_sys::call::CallResult::default());
+        assert!(has("game.playEvent"));
     }
 }

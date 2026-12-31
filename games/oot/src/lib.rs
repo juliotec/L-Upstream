@@ -94,6 +94,14 @@ fn testing(op: &str, args: &serde_json::Value) -> super::Answer {
         "start" => {
             navi::testing::reset();
             game_core::title_skip::reset();
+            // (the asks for events and the settings are the process's: not a game's before this one)
+            game_core::events::fake_reset();
+            game_core::skip_prompt::testing::set_skip_cinematics(false);
+            Null
+        }
+        "world" => {
+            game_core::skip_prompt::testing::make();
+            game_core::events::fake_request();
             Null
         }
         "naviLines" => {
@@ -110,6 +118,47 @@ fn testing(op: &str, args: &serde_json::Value) -> super::Answer {
                 _ => return Some(Err("grappleReach: expected hookshot or longshot".into())),
             }
         }
+        // (Debug > Skip cinematics; null reads it)
+        "skipCinematics" => {
+            if let Some(on) = args.as_bool() {
+                game_core::skip_prompt::testing::set_skip_cinematics(on);
+            }
+            game_core::session::skip_cinematics().into()
+        }
+        // (the same screen as an event of the game's shows and closes; null reads it)
+        "skipPromptShown" => {
+            if let Some(on) = args.as_bool() {
+                game_core::skip_prompt::testing::set_shown(on);
+            }
+            game_core::skip_prompt::testing::shown().into()
+        }
+        "allowSkipPrompt" => {
+            if args.as_bool() == Some(false) {
+                game_core::skip_prompt::testing::lack();
+            }
+            Null
+        }
+        "events" => events_asked(),
+        "playEvents" => {
+            use game_core::events::{Outcome, Refusal};
+            let played = args["played"].as_bool().unwrap_or(true);
+            let outcome = if played { Outcome::Started } else { Outcome::Refused(Refusal::NotTaken) };
+            game_core::events::finish_waiting(outcome).into()
+        }
         _ => return None,
     }))
+}
+
+/// The events asked for by `game.playEvent` and not sent yet: the fake game's Link has no update to send them.
+#[cfg(any(test, feature = "fake"))]
+fn events_asked() -> serde_json::Value {
+    use game_api::ActorsGame;
+    let main = game_sites::MainThread::for_tests();
+    let asked = game_core::events::waiting().into_iter().map(|(name, starter)| {
+        let key = starter
+            .and_then(|r| game_core::Game.at_address(&main, r.address, r.serial))
+            .map(|a| format!("{}.{}", a.handle.id, a.handle.generation));
+        serde_json::json!({ "name": name, "starter": key })
+    });
+    serde_json::Value::Array(asked.collect())
 }

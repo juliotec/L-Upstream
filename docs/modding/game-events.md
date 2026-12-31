@@ -203,6 +203,56 @@ if (has("game.textShown"))
 false and subscribing is `NotAvailableError` in this build ([what a run must show](../dev/reference/game-events.md#textshown)).
 Ask `has()` first, as above.
 
+## Starting an event of the game: playEvent
+
+`playEvent(name, { starter })` starts one of the game's events by its name, as the game's own flows do: an event of the
+game's, or one a content patch of the mod added (an EventSetting row). Its starter is Link, or the actor whose key
+(`list()`'s `key`) is given: the one who speaks, in a talk. It needs `state.write`.
+
+```ts
+import { list } from "longshot/actors";
+import { playEvent } from "longshot/game";
+import log from "longshot/log";
+
+const host = list({ type: "Npc_Host" })[0];
+if (host) {
+  const { played, why } = await playEvent("Mb_Talk_Host", { starter: host.key });
+  if (!played) log.info(`the talk did not start: ${why}`);
+}
+```
+
+- It is sent at Link's next update in play, out of an event and a load. Asked elsewhere, it waits up to 30 s, or until
+  another save is loaded.
+- A name the game has no event of is told as soon as its turn comes: `played` false.
+- The game refuses an event at some moments, such as while the skip prompt comes up. It is asked again for two seconds,
+  then `played` is false, also when another event or a load came in between.
+- One event at a time, every mod together, in the order asked: the next is sent once the one before is over. At most 8
+  wait.
+- `played` is true when the game took it. What the event does from there, and when it ends, is the game's.
+
+## Letting the player skip a scene: skipPrompt
+
+`skipPrompt()` puts the game's own skip prompt over a scene the mod plays: the top face button shows "Skip", and Plus
+while it shows skips. It needs `camera.write`.
+
+```ts
+import { skipPrompt } from "longshot/game";
+
+const prompt = skipPrompt();                  // as the scene starts
+prompt.skipped.on(() => endScene());          // the player skipped it: closed already
+function endScene() {
+  prompt.release();                           // as the scene ends (again: nothing)
+}
+```
+
+- The buttons are heard as the player holds them, also while the mod keeps the controller from the game
+  (`pad.intercept`), and the prompt shows over a HUD the mod hides.
+- While "Skip" shows, Plus is the prompt's: the game doesn't see it, nor the press that skipped until it is let go, so
+  a skip never opens the pause menu. Every other button still reaches the game, unless the mod keeps it.
+- With the player's Debug > Skip cinematics on, an open prompt skips by itself after 750 ms, as the game's cutscenes do.
+- Several mods may have one open: a press skips them all.
+- `has("game.skipPrompt")` and `has("game.playEvent")` say whether this game build has each.
+
 ## In the fake game
 
 [`Longshot.exe mod test`](testing.md) runs them all. What a test scripts:
@@ -216,4 +266,6 @@ Ask `has()` first, as above.
 | A flag changes | `game.setFlag(name, value)`: `flagChanged` at the next frame, for a listener that named it, and `flagsChanged` for a listener whose list (or prefix) names it (the flags set in one frame in one call); set the flag before the mod starts, or `on()` refuses the name, as the game does |
 | A song | `game.playSong(song, { source })` (`source` `"buttons"`, the default, or `"microphone"`): the running mods' flags bound to `"ocarina.sung"` set at once (the fake game has a content flag once a test sets it: `game.setFlag(name, false, { kind: "bool" })`), `songPlayed` at the next frame |
 | The game's pause | `game.setGamePaused(true)` (and `false`): `paused` with `game: true` (`false`) at the next frame; `state().mode` is set apart, with `game.setState` |
+| An event asked for (`playEvent`) | `game.events` lists those waiting (`{ name, starter }`), `game.playEvents()` sends them all: `played` true, or false with `game.playEvents(false)` |
+| The skip prompt | `game.input.setPad({ buttons: { x: true } })` shows it (`game.skipPromptShown`), `plus` then skips; `game.skipCinematics = true` is the Debug tab's option, `game.allowSkipPrompt(false)` a game build without the prompt |
 | A text shown | `game.allowTextShown()` before the first frame, then `game.showText(text, { file, label })` (the text with its tags, as the draft has it): the filters run at the next frame, and `game.texts` has `{ frame, file, label, text, shown }` |

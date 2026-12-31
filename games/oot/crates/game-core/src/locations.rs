@@ -207,6 +207,8 @@ locations! {
     // ---- the game's state (crate::state) and flags (crate::flags) ----
     /// The event manager.
     state_eventMgr = "state.eventMgr",
+    /// The game's events by their names' hashes ([`crate::events`]).
+    events_settings = "events.settings",
     /// The world.
     state_world = "state.world",
     /// The world clock's time.
@@ -334,6 +336,13 @@ locations! {
     nav_outputResults = "nav.outputResults",
     /// A path point's size.
     nav_pathPoint = "nav.pathPoint",
+    // ---- the skip prompt (crate::skip_prompt) ----
+    /// The game's skip prompt's screen (UIEventSkipScreen) found: (manager, its name's hash).
+    skip_screenFind = "skip.screenFind",
+    /// In the skip prompt's screen: its guide's kind (a field).
+    skip_guideKind = "skip.guideKind",
+    /// In a screen's table: its own close (a field: `(screen, -1)` plays its Out).
+    ui_screenClose = "ui.screenClose",
 
     // ---- the mods' rays (crate::rays) ----
     /// The ray query's execute.

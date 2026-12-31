@@ -16,11 +16,13 @@ pub fn parts() -> GameParts {
         has: crate::features::has,
         actors: Arc::new(Game),
         camera: Arc::new(Game),
+        events: Arc::new(Game),
         hud: Arc::new(Game),
         map: Arc::new(Game),
         nav: Arc::new(Game),
         rays: Arc::new(Game),
         save: Arc::new(Game),
+        skip_prompt: Arc::new(Game),
         state: Arc::new(Game),
         title_menu: Arc::new(Game),
     }

@@ -1193,6 +1193,11 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             build_changed(services);
             Ok(J::Null)
         }
+        "allowSkipPrompt" => {
+            game_code::testing(op, a).ok_or("the skip prompt is unavailable")??;
+            build_changed(services);
+            Ok(J::Null)
+        }
         "allowHideLockOn" => {
             game_core::hud::lock_on::lack_for_tests(a.as_bool() == Some(false));
             build_changed(services);

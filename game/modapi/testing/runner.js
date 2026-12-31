@@ -422,7 +422,7 @@
     "setEquipment", "allowEquipmentCards", "confirmEquipment",
     "lockOnBlocked", "rewards", "texts", "grants", "prompts", "controls", "claims",
     "saveSlot", "reloads", "turnedOff", "paused", "hudHidden", "actionPrompt", "lockOnHidden", "granted", "system", "devMode", "manifest", "modDir",
-    "navmesh"]);
+    "allowSkipPrompt", "skipPromptShown", "skipCinematics", "events", "playEvents", "navmesh"]);
 
   // ---- the run, in the real game ----
 

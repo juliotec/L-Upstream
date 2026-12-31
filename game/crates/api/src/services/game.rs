@@ -16,9 +16,9 @@ use game_sites::MainThread;
 
 use crate::bindings::{
     ActorInfo, Age, AgeSwitchOptions, EventId, FilterId, FlagChange, FlagsChange, Gait, GameApi, GameFlagKind,
-    GameFlagsApi, GameMode, GamePaused, GameState, MagicMeter, MapLoaded, MapLoading, Permission, PlayerApi,
-    PlayerAttention, PlayerChanges, PlayerSpeeds, PlayerStat, PlayerState, PositionOptions, SaveWriting, Song,
-    SongPlayed, SongSource, SpeedRateOptions, TextShown, Vec3,
+    GameFlagsApi, GameMode, GamePaused, GameState, MagicMeter, MapLoaded, MapLoading, Permission, PlayEventOptions,
+    PlayerApi, PlayerAttention, PlayerChanges, PlayerSpeeds, PlayerStat, PlayerState, PositionOptions, SaveWriting,
+    Song, SongPlayed, SongSource, SpeedRateOptions, TextShown, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -698,6 +698,20 @@ impl GameApi for Services {
 
     fn hold_map(&self, cx: &mut CallCx<'_>) -> ApiResult<Handle> {
         self.map_hold_take(cx)
+    }
+
+    fn skip_prompt(&self, cx: &mut CallCx<'_>) -> ApiResult<Handle> {
+        self.skip_prompt_open(cx)
+    }
+
+    fn play_event(
+        &self,
+        cx: &mut CallCx<'_>,
+        name: &str,
+        options: &PlayEventOptions,
+        promise: Promise,
+    ) -> ApiResult<()> {
+        self.play_event(cx, name, options.starter.as_deref(), promise)
     }
 }
 

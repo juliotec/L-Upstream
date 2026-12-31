@@ -12,6 +12,8 @@ is [Game events](../../modding/game-events.md) in the modding docs.
 | Link's numbers: position, velocity, life, rupees, wallet | `games/oot/crates/game-core/src/player.rs`, `games/oot/crates/game-core/src/layout/player.rs` |
 | The texts a message box shows | `games/oot/crates/game-core/src/texts.rs`, `games/oot/crates/game-core/src/layout/texts.rs` |
 | The pause manager behind `paused` | [Camera: the game's pause manager](camera.md#the-games-pause-manager) |
+| An event asked for by name (`game.playEvent`): its queue, sent from Link's update, again for 2 s while the game refuses it; a name the game's table of events (`events.settings`) lacks is refused unsent | `games/oot/crates/game-core/src/events.rs`, `send_request` in `games/oot/crates/game-core/src/travel.rs` |
+| The game's skip prompt over a mod's scene (`game.skipPrompt`) | `games/oot/crates/game-core/src/skip_prompt.rs`, `game/crates/api/src/services/skip_prompt.rs` |
 | Which features a build has | `games/oot/crates/game-core/src/features.rs` (the game's), `game/crates/api/src/services/features.rs` |
 | The checks | `cargo test -p api`, `cargo test -p game-core` |
 
@@ -59,6 +61,28 @@ made in. While a mod listens, the service polls the corresponding watch once per
   its flag list then). `LONGSHOT_MAP_HOLD=0` leaves the changed graph, the
   flag and the arrival's wait out even then. A load seen late (it began and ended between two polls) may
   have passed the wait before the flag is set: that load is not held.
+
+- **A skip prompt** (`game.skipPrompt`) is the game's own over a mod's cutscene. Over the game's events the prompt
+  is its event skip controller's (a table at `0x84b41598`, its per-frame update `f_80592700`): the top face button
+  (sead bit 3) shows `UIEventSkipScreen` (the layout `EventSkip_00`: "Skip" and Plus's icon at the bottom right) for
+  180 of the game's frames, and Plus (bit 10) while it shows skips (the event fades out and takes its short edge; one
+  tap does it, played 2026-12-08). That controller updates only while one of the game's events plays (a trace of
+  plain play never enters it), so a mod's scene has none: `game_core::skip_prompt` does what it does with the same
+  screen, found with the controller's own find (`skip.screenFind`, `f_828a87d0`: the screens' index by the name's
+  hash, cast to UIEventSkipScreen) through the UI's screen manager (`saves.screenMgrRef`), its guide kind set as the
+  controller's `f_833fbed0` sets it (`+0x2b8`, 9 for a press), opened and closed with the screen's own `+0x28 (1)` and
+  `+0x30 (-1)`. An event that begins under a mod's prompt gets the screen: the mod's prompt is closed once, and at each
+  update the event's controller opens a screen it wants shown (by itself as the event begins, kind 3, or on a press,
+  kind 9) and finds closed, closing or asked to close. The services step it each frame in the acquire phase while a
+  prompt is open, with the player's buttons read before any mod's filter (a scene keeps the controller from the game);
+  an open prompt turns the pad watch on. The game has read a press before the services see it, so Plus is kept from the
+  game (`host_sys::input::pad_publish`'s consumed buttons) from the frame the prompt shows, not from the press, and a Plus down
+  while it was kept stays kept until it is let go: the pause menu, which the game's own events keep shut, would open on
+  it in plain play. Debug > Skip cinematics (the developer mod's `skip_cinematics`, `game_core::session::skip_cinematics`)
+  skips the game's `Dm_*` events after its fade-in grace (`EVENT_SKIP_GRACE_NS`, `event.skip`); with it on, an open
+  prompt skips by itself once open that same grace (`Prompt::skips_by_itself`), so a mod's scene follows the setting
+  too. The fake game has the screen (`skipPromptShown`, `allowSkipPrompt(false)` for a build without it, and
+  `skipCinematics` for the setting).
 - **A watched flag** (up to 1,024, `game_core::watch::FLAGS_MAX`, `flagChanged`'s and `flagsChanged`'s together) is
   read by its hash through `game_core::flags` once a poll and compared with the last read. The game's flags have many
   writers on many threads, so no writer is hooked: a change and its change back between two polls are not seen. The

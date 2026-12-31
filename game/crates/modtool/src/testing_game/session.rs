@@ -213,6 +213,7 @@ impl Game {
         let now = host_sys::time::now_ns();
         game_core::menus::pause_pages::testing::close();
         self.world = World::new();
+        game_code::testing("world", &serde_json::Value::Null);
         host_sys::fake::set_now(now);
         self.notes_waiting.clear();
         self.grants = default_grants(&self.manifest);
@@ -263,6 +264,7 @@ impl Session {
     /// A new game for the mod at `root` (its manifest read), nothing started.
     pub fn new(root: &Path, manifest: Arc<ModManifest>) -> Self {
         let world = World::new();
+        game_code::testing("world", &serde_json::Value::Null);
         super::menu::reset();
         // (the mods' images decoded in the frame each is made: ready or failed at its end)
         api::services::images::set_inline(true);

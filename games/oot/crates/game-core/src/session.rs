@@ -63,7 +63,15 @@ pub(crate) fn on_opening_skip_query(cx: &mut SiteCx<'_, '_>) -> i32 {
 
 // ---- Debug > Skip cinematics (event.skip) ----
 
-const EVENT_SKIP_GRACE_NS: i64 = 750_000_000;
+/// The fade-in grace Debug > Skip cinematics leaves a scene before it skips it, frame-rate-independent: the game's
+/// own `Dm_*` events here, a mod's scene with the game's skip prompt (`skip_prompt::Prompt::skips_by_itself`).
+pub const EVENT_SKIP_GRACE_NS: i64 = 750_000_000;
+
+/// Whether Debug > Skip cinematics (the developer mod's `skip_cinematics`) is on now, as the game's settings say.
+#[must_use]
+pub fn skip_cinematics() -> bool {
+    host_sys::settings_link::now().is_some_and(|s| s.skip_cinematics != 0)
+}
 
 /// How many reasons for not skipping the log says in a run, each once (the rest go unsaid).
 const EVENT_SKIP_TOLD_MAX: usize = 32;
@@ -250,7 +258,7 @@ fn event_name_read(byte: impl Fn(u64) -> Option<u8>, name: &mut String) -> NameR
 /// event.skip (`f_83b6b870+0x6f0`): when Debug > Skip cinematics is enabled during gameplay,
 /// sets bit 2 of `w8` after a 750 ms fade-in grace period so EventManager skips `Dm_*` cutscenes.
 pub(crate) fn on_event_skip(cx: &mut SiteCx<'_, '_>) -> i32 {
-    let enabled = host_sys::settings_link::now().is_some_and(|s| s.skip_cinematics != 0);
+    let enabled = skip_cinematics();
     let in_game = crate::state::read().is_some_and(|s| s.mode != crate::state::Mode::Title);
     let player = cx.guest().x(23);
     let mut name = String::new();

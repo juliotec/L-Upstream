@@ -78,7 +78,7 @@ pub struct GameCode {
     /// any thread.
     pub longshot_chain: Option<fn() -> *const u64>,
     /// What a mod's test asks of the fake game that is this game's own (`game.map.naviSaid`), by the call's name and
-    /// arguments; `"start"` as a test starts; `"has"`, an API feature it fakes.
+    /// arguments; `"world"` as the fake game's world is made; `"start"` as a test starts; `"has"`, an API feature it fakes.
     #[cfg(any(test, feature = "fake"))]
     pub testing: Option<fn(&str, &serde_json::Value) -> Answer>,
     /// The game's own rules for the controller, at each read the game makes of it; `None` in place of a read where a replay

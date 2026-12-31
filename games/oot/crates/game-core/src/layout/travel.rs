@@ -59,6 +59,20 @@ pub const LINK_RELEASED: u64 = 0x8499_4b20;
 pub const MAKE_ARG: GameFn = GameFn(0x80d9_9f10);
 /// The event request itself (`SeqOneShotRequestEvent`'s call, `f_80d9a820`): (event manager, arg), its answer in x0.
 pub const REQUEST: GameFn = GameFn(0x80d9_a820);
+// ---- the events by name, `[[Location::events_settings]]`: an ordered tree by the name's hash, which the request looks
+// its event up in before all else ----
+
+/// The tree's first node, 0 with none.
+pub const SETTINGS_ROOT: Field<u64> = Field::new(16);
+/// Not 0 once the table can be looked in: what the request tests before it does (no count: a run read `0x106d853200`).
+pub const SETTINGS_FILLED: Field<u64> = Field::new(32);
+/// In a node: the next one for a smaller hash ...
+pub const SETTING_SMALLER: Field<u64> = Field::new(0);
+/// ... for a greater one ...
+pub const SETTING_GREATER: Field<u64> = Field::new(8);
+/// ... and its own.
+pub const SETTING_HASH: Field<u32> = Field::new(24);
+
 /// An actor link set: (link, actor, 0).
 pub const SET_LINK: GameFn = GameFn(0x802d_c440);
 /// An actor link released: (link).

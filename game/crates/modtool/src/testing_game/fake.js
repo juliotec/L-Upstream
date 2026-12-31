@@ -1219,6 +1219,8 @@
         return self();
       },
       set devMode(on) { call("dev", !!on); },
+      get skipCinematics() { return call("skipCinematics", null); },
+      set skipCinematics(on) { call("skipCinematics", !!on); },
       storedData(scope, slot) {
         return call("storedData", { scope, slot: slot ?? null });
       },
@@ -1303,10 +1305,13 @@
       get markers() { return call("markers"); },
       get actionPrompt() { return call("actionPrompt"); },
       get lockOnHidden() { return call("lockOnHidden"); },
+      get skipPromptShown() { return call("skipPromptShown", null); },
+      set skipPromptShown(on) { call("skipPromptShown", !!on); },
       allowPause(on = true) { call("allowPause", !!on); return self(); },
       allowHideHud(on = true) { call("allowHideHud", !!on); return self(); },
       allowActionPrompt(on = true) { call("allowActionPrompt", !!on); return self(); },
       allowHideLockOn(on = true) { call("allowHideLockOn", !!on); return self(); },
+      allowSkipPrompt(on = true) { call("allowSkipPrompt", !!on); return self(); },
       get audio() {
         return {
           get plays() { return call("audio").plays; },
@@ -1547,6 +1552,12 @@
       setMost(item, most = null) {
         call("setMost", { item, most });
         return self();
+      },
+      /** The events game.playEvent asked for, not sent yet: [{ name, starter }] (starter an actor's list key, null for Link) */
+      get events() { return call("events"); },
+      /** Every event asked for sent, as Link's update sends them: played (the default) or not taken; how many */
+      playEvents(played) {
+        return call("playEvents", { played: played ?? true });
       },
       removeActor(key) {
         call("removeActor", key);

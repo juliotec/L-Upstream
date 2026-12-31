@@ -5,21 +5,25 @@ use std::sync::Arc;
 
 pub mod actors;
 pub mod camera;
+pub mod events;
 pub mod hud;
 pub mod map;
 pub mod nav;
 pub mod rays;
 pub mod save;
+pub mod skip_prompt;
 pub mod state;
 pub mod title_menu;
 
 pub use actors::ActorsGame;
 pub use camera::CameraGame;
+pub use events::EventsGame;
 pub use hud::HudGame;
 pub use map::MapGame;
 pub use nav::NavGame;
 pub use rays::RaysGame;
 pub use save::SaveGame;
+pub use skip_prompt::SkipPromptGame;
 pub use state::StateGame;
 pub use title_menu::TitleMenuGame;
 
@@ -33,6 +37,8 @@ pub struct GameParts {
     pub actors: Arc<dyn ActorsGame>,
     /// Its camera.
     pub camera: Arc<dyn CameraGame>,
+    /// Its events, started by name.
+    pub events: Arc<dyn EventsGame>,
     /// What it draws over play.
     pub hud: Arc<dyn HudGame>,
     /// Its map screens.
@@ -43,6 +49,8 @@ pub struct GameParts {
     pub rays: Arc<dyn RaysGame>,
     /// Its saves.
     pub save: Arc<dyn SaveGame>,
+    /// Its skip prompt.
+    pub skip_prompt: Arc<dyn SkipPromptGame>,
     /// What it is doing.
     pub state: Arc<dyn StateGame>,
     /// Its title menu.
@@ -56,11 +64,13 @@ impl Default for GameParts {
             has: |_| false,
             actors: Arc::new(NoGame),
             camera: Arc::new(NoGame),
+            events: Arc::new(NoGame),
             hud: Arc::new(NoGame),
             map: Arc::new(NoGame),
             nav: Arc::new(NoGame),
             rays: Arc::new(NoGame),
             save: Arc::new(NoGame),
+            skip_prompt: Arc::new(NoGame),
             state: Arc::new(NoGame),
             title_menu: Arc::new(NoGame),
         }
@@ -71,11 +81,13 @@ struct NoGame;
 
 impl ActorsGame for NoGame {}
 impl CameraGame for NoGame {}
+impl EventsGame for NoGame {}
 impl HudGame for NoGame {}
 impl MapGame for NoGame {}
 impl NavGame for NoGame {}
 impl RaysGame for NoGame {}
 impl SaveGame for NoGame {}
+impl SkipPromptGame for NoGame {}
 impl StateGame for NoGame {}
 impl TitleMenuGame for NoGame {}
 

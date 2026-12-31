@@ -119,6 +119,8 @@ pub(crate) struct InputService {
     pad_watching: bool,
     camera_watching: bool,
     published: bool,
+    /// The buttons the skip prompt keeps from the game this frame (`game.skipPrompt`: Plus while it shows).
+    prompt_takes: u32,
     pointer_on: bool,
     pad_frame: i64,
     pad_now: Option<ApiPad>,
@@ -144,6 +146,7 @@ impl Default for InputService {
             pad_watching: false,
             camera_watching: false,
             published: false,
+            prompt_takes: 0,
             pointer_on: false,
             pad_frame: -1,
             title_take: 0,
@@ -413,11 +416,14 @@ impl InputService {
     }
 
     /// With no action nor filter: while the map's cursor is shown (`map`), the game reads the player's controller with
-    /// its right stick at rest and without A; else what was published for it is let go.
+    /// its right stick at rest and without A; else the player's own, less what the skip prompt keeps.
     fn map_take(&mut self, pad: Option<ApiPad>, map: bool) {
         if map {
             let kept = pad.filter(|p| p.connected).map(|p| map_kept(p, true));
-            host_sys::input::pad_publish(kept.as_ref().map(host_pad).as_ref(), MAP_TAKES);
+            host_sys::input::pad_publish(kept.as_ref().map(host_pad).as_ref(), MAP_TAKES | self.prompt_takes);
+            self.published = true;
+        } else if self.prompt_takes != 0 {
+            host_sys::input::pad_publish(None, self.prompt_takes);
             self.published = true;
         } else if self.published && self.consumed() == 0 {
             host_sys::input::pad_publish(None, 0);
@@ -430,8 +436,8 @@ impl InputService {
         (self.title_take, self.title_axes) = (buttons, axes);
     }
 
-    /// The buttons the actions keep from the game, in the API's order: those a consuming action's chord presses by the
-    /// bindings now, while the chord holds it.
+    /// The buttons kept from the game, in the API's order: the skip prompt's, and those a consuming action's chord
+    /// presses by the bindings now, while the chord holds it.
     fn consumed(&self) -> u32 {
         let inputs = self
             .actions
@@ -444,7 +450,7 @@ impl InputService {
             host_sys::input::api_from_hid(host_sys::bindings::PadSlots::now().controls_pressed(inputs))
         };
         // (a title entry keeping the game's buttons from it: held as an action's are)
-        held | self.title_take
+        held | self.title_take | self.prompt_takes
     }
 
     /// A button's end over every mod's presses still held.
@@ -471,6 +477,8 @@ impl Services {
         let chords = self.input.get_mut().actions.iter().any(|(_, _, a)| !a.pad.is_empty());
         let want_pad = filters > 0
             || chords
+            // (an open skip prompt hears the player's buttons as held: game.skipPrompt)
+            || self.skip_prompts_listen()
             || self.map_cursor_wanted()
             || self.held_by_any_p(Permission::InputRead)
             || self.held_by_any_p(Permission::InputWrite)
@@ -509,6 +517,10 @@ impl Services {
         let presses = host_sys::input::key_take_presses();
         let filters = scripts.filter_subscribed(FilterId::InputPadIntercept as u16);
         self.input_settle(filters);
+        // (the skip prompt's Plus kept from the game from the frame that shows it: its own step, later in the frame,
+        // hears the buttons as held)
+        let prompt_takes = self.skip_prompt_takes();
+        self.input.get_mut().prompt_takes = prompt_takes;
         // (a transform of play's on or off as Link's play starts and ends: the host applies it at every read)
         self.transform_publish();
         self.hud_step(main);

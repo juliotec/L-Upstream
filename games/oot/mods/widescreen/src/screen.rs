@@ -95,13 +95,16 @@ fn refresh_map_mode(screen: u64, mode: MapMode) {
 }
 
 /// Whether a mod's `hideGameHud` leaves a screen undrawn: the gameplay HUD (the HUD toggle's screens, drawn on the 2D
-/// layer that call hides, which is let go while a conversation's log is there), the text boxes and the ocarina; and
-/// while the layer is let go, the HUD's other screens too.
+/// layer that call hides, which is let go while a conversation's log is there or the game's skip prompt shows over a
+/// mod's scene), the text boxes and the ocarina; and while the layer is let go, the HUD's other screens too, but for
+/// the skip prompt's own screen while it shows.
 fn mod_hides(screen: u64, vtable: u64) -> bool {
     is_gameplay_hud_screen(vtable)
         || is_mod_hidden_screen(vtable)
         || log_guide(screen, vtable)
-        || (game_core::pause::hud_let_go_for_log() && is_conversation_hidden_screen(vtable))
+        || (game_core::pause::hud_let_go()
+            && is_conversation_hidden_screen(vtable)
+            && !(game_core::skip_prompt::shown() && vtable == crate::layout::EVENT_SKIP_VTABLE))
 }
 
 /// Whether `screen` is the conversation log's, closed or closing: it draws the text box's button guide then ("Hide",
@@ -416,6 +419,61 @@ mod tests {
             assert_eq!(closed, (false, true), "closed again: the guide undrawn {m}");
             assert!(!after, "the layer hidden again once the conversation is over {m}");
             assert!(given_back, "shown after the release {m}");
+        }
+    }
+
+    /// The game's skip prompt over a mod's scene that hides the HUD: while it shows, the 2D layer is let go and its
+    /// screen (UIEventSkipScreen) drawn, the HUD's other screens undrawn one by one; once it is gone, the layer is
+    /// hidden again. (Before: the layer stayed hidden, and "Skip" was never seen over the Finale's credits.)
+    #[test]
+    fn the_skip_prompt_over_a_hidden_hud_is_drawn_and_the_rest_of_the_hud_is_not() {
+        const DRAWN: [f32; 4] = [0.5, 0.9, 0.5, -0.9];
+        const LAYER: u64 = 0x9200_1000;
+        const HEARTS: u64 = 0x9600_0000;
+        const SKIP: u64 = 0x9800_0000;
+        const TIMER: u64 = 0x9900_0000;
+        // (UIEventSkipScreen's and UITimerScreen's classes: two of the screens a conversation's let-go layer hides)
+        const SKIP_CLASS: u64 = layout::EVENT_SKIP_VTABLE;
+        const TIMER_CLASS: u64 = layout::CONVERSATION_HIDDEN_VTABLES[4];
+        const HEARTS_CLASS: u64 = layout::PLAYER_STATUS_VTABLE;
+        let shown = || fake::read(LAYER + lp::LAYER_FLAGS.offset(), 1)[0] & 1 != 0;
+        let drawn = |screen: u64| {
+            let u = hud_update_begin(screen);
+            let drawn = fake::read(screen + layout::HUD_PROJECTION, 4) != 0f32.to_bits().to_le_bytes();
+            hud_update_end(u);
+            drawn
+        };
+        let _switch = lock(&MOD_SWITCH);
+        let main = MainThread::for_tests();
+        for (i, running) in [false, true].into_iter().enumerate() {
+            RUNNING.store(running, Ordering::Release);
+            make_map_screen(true);
+            for (at, vtable) in [(HEARTS, HEARTS_CLASS), (SKIP, SKIP_CLASS), (TIMER, TIMER_CLASS)] {
+                fake::map(at, 0x1000);
+                fake::write_u64(at, vtable);
+                for (k, v) in layout::HUD_PROJECTION_SCALES.into_iter().zip(DRAWN) {
+                    fake::write_u32(at + layout::HUD_PROJECTION + 4 * k, v.to_bits());
+                }
+            }
+            // (no conversation's log: its screen last updated long ago, as another test may have had it update)
+            fake::set_now(1_000_000_000_000 * (i as i64 + 1));
+            assert!(game_core::pause::hud_hide(&main, true));
+            game_core::pause::hud_frame(&main);
+            let before = shown();
+            game_core::skip_prompt::set_shown_for_tests(true);
+            game_core::pause::hud_frame(&main);
+            let (prompt_layer, skip, hearts, timer) = (shown(), drawn(SKIP), drawn(HEARTS), drawn(TIMER));
+            game_core::skip_prompt::set_shown_for_tests(false);
+            game_core::pause::hud_frame(&main);
+            let after = shown();
+            assert!(game_core::pause::hud_hide(&main, false));
+            RUNNING.store(false, Ordering::Release);
+            let m = format!("(the mod on: {running})");
+            assert!(!before, "hidden before the prompt {m}");
+            assert!(prompt_layer, "the layer let go while the prompt shows {m}");
+            assert!(skip, "the prompt's screen drawn {m}");
+            assert!(!hearts && !timer, "the HUD's other screens undrawn meanwhile {m}");
+            assert!(!after, "the layer hidden again once the prompt is gone {m}");
         }
     }
 

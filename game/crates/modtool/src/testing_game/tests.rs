@@ -2766,6 +2766,386 @@ titleMenu.setEntry("Story");"#,
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
+/// A skip prompt ends as its types say: the declarations give it `release()` and `[Symbol.dispose]` (every handle's) and
+/// no other name, and a TypeScript mod ends one with each, a second time too, with nothing told skipped.
+#[test]
+fn a_skip_prompt_ends_the_way_its_types_say() {
+    let dts = crate::apitypes::LONGSHOT_DTS;
+    let interface = |head: &str| {
+        let from = dts.find(head).unwrap_or_else(|| panic!("{head}: not in the types"));
+        dts[from..].split("\n  }\n").next().unwrap_or_default().to_owned()
+    };
+    let every = interface("export interface Handle {");
+    assert!(every.contains("release(): void;") && every.contains("[Symbol.dispose](): void;"), "{every}");
+    let own = interface("export interface SkipPrompt extends Handle {");
+    assert!(own.contains("readonly skipped: Event<SkipPromptEvent>;") && !own.contains("(): void;"), "{own}");
+
+    let s = Scratch::new("skip-prompt-types");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/ends", "name": "Ends", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.ts", "permissions": ["state.read", "camera.write"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.ts",
+        r#"
+import { skipPrompt, state, update } from "longshot/game";
+import * as log from "longshot/log";
+let done = false;
+update.on(() => {
+  if (done || state().mode !== "play") return;
+  done = true;
+  const first = skipPrompt();
+  first.skipped.on(() => log.info("skipped"));
+  first.release();
+  first.release();
+  log.info("released");
+  {
+    using second = skipPrompt();
+    second.skipped.on(() => log.info("skipped"));
+  }
+  log.info("left its block");
+  log.info(`close: ${"close" in first}`);
+});
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "ends": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(3);
+    game.input.setPad({ buttons: { x: true } });
+    await game.frames(2);
+    assert.equal(game.skipPromptShown, false, "none is open any more");
+    const said = game.logs.map((l) => l.text);
+    assert.deepEqual(said, ["released", "left its block", "close: false"]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "ends");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// The Plus that skips a mod's scene is the prompt's alone, with a mod that never holds the controller: the game reads it
+/// as up from the frame the prompt shows until it is let go, however the prompt ended (the skip, its `release()`, its mod
+/// turned off or reloaded, its permission taken back), or the pause menu would open on it. The other buttons, and Plus with no prompt shown, are the game's.
+#[test]
+fn a_skip_prompt_s_plus_never_reaches_the_game() {
+    let s = Scratch::new("skip-prompt-plus");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/plus", "name": "Plus", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "camera.write"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"
+import { mapLoaded, skipPrompt, state, update } from "longshot/game";
+import log from "longshot/log";
+let prompt = null;
+let opened = false;
+update.on(() => {
+  if (opened || state().mode !== "play") return;
+  opened = true;
+  prompt = skipPrompt();
+  prompt.skipped.on(() => log.info("skipped"));
+});
+// (another map: the scene is over)
+mapLoaded.on(() => { if (prompt) { prompt.release(); log.info("released"); } });
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"const plus = (game) => game.input.gameReads.buttons.plus;
+const pad = (game, buttons) => game.input.setPad({ buttons });
+const said = (game, text) => game.logs.filter((l) => l.text === text).length;
+const start = async (game) => { game.enterMap("test-field"); await game.frames(3); };
+// (Plus let go, then pressed again: the game's, as ever)
+const back = async (game, assert) => {
+  pad(game, { plus: false });
+  await game.frames(2);
+  pad(game, { plus: true });
+  await game.frames(1);
+  assert.equal(plus(game), true, "the next press is the game's");
+  pad(game, { plus: false });
+};
+export default {
+  "the skip": async (game, assert) => {
+    await start(game);
+    pad(game, { plus: true });
+    await game.frames(2);
+    assert.equal(plus(game), true, "no prompt shown: the game's");
+    pad(game, { plus: false });
+    await game.frames(1);
+    pad(game, { x: true, a: true });
+    await game.frames(1);
+    assert.equal(game.skipPromptShown, true);
+    pad(game, { x: false, plus: true });   // (the frame right after the one that showed it)
+    assert.equal(plus(game), false, "kept before the services see the press");
+    assert.equal(game.input.gameReads.buttons.a, true, "the other buttons are the game's");
+    for (let i = 0; i < 30; i++) {
+      await game.frames(1);
+      assert.equal(plus(game), false, `frame ${i} of the press`);
+    }
+    assert.equal(said(game, "skipped"), 1);
+    pad(game, { a: false });
+    await back(game, assert);
+  },
+  "its time over": async (game, assert) => {
+    await start(game);
+    pad(game, { plus: true });
+    await game.frames(2);
+    pad(game, { x: true });
+    await game.frames(2);
+    assert.equal(game.skipPromptShown, true);
+    pad(game, { x: false });
+    await game.frames(200);
+    assert.equal(game.skipPromptShown, false);
+    assert.equal(plus(game), false, "held all along: no new press for the game");
+    assert.equal(said(game, "skipped"), 0);
+    await back(game, assert);
+  },
+  "released as it is pressed": async (game, assert) => {
+    await start(game);
+    pad(game, { x: true });
+    await game.frames(2);
+    pad(game, { x: false, plus: true });
+    game.enterMap("test-cave");
+    await game.frames(5);
+    assert.equal(said(game, "released"), 1);
+    assert.equal(plus(game), false, "that press is no one's");
+    await back(game, assert);
+  },
+  "its mod turned off under it": async (game, assert) => {
+    await start(game);
+    pad(game, { x: true });
+    await game.frames(2);
+    pad(game, { x: false, plus: true });
+    await game.turnOff();
+    await game.frames(5);
+    assert.equal(game.skipPromptShown, false);
+    assert.equal(plus(game), false, "that press is no one's");
+    await back(game, assert);
+  },
+  "its permission taken back under it": async (game, assert) => {
+    await start(game);
+    pad(game, { x: true });
+    await game.frames(2);
+    pad(game, { x: false, plus: true });
+    game.revoke("camera.write");
+    await game.frames(5);
+    assert.equal(game.skipPromptShown, false);
+    assert.equal(said(game, "skipped"), 0);
+    assert.equal(plus(game), false, "that press is no one's");
+    await back(game, assert);
+  },
+  "a reload under it": async (game, assert) => {
+    await start(game);
+    pad(game, { x: true });
+    await game.frames(2);
+    pad(game, { x: false, plus: true });
+    await game.hotReload();
+    await game.frames(5);
+    assert.equal(plus(game), false, "that press is no one's");
+    await back(game, assert);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    for name in [
+        "the skip",
+        "its time over",
+        "released as it is pressed",
+        "its mod turned off under it",
+        "its permission taken back under it",
+        "a reload under it",
+    ] {
+        let t = status_of(&r, name);
+        assert_eq!(t.status, Status::Passed, "{name}: {t:?}");
+    }
+}
+
+/// `game.skipPrompt` in the fake game: the prompt's screen shown by the top face button while one is open, Plus while
+/// it shows skips (its `skipped` fired once, the prompt gone and closed), the buttons heard though the mod keeps the
+/// controller from the game; a held Plus from before is no skip; a closed prompt takes the screen away; with Debug >
+/// Skip cinematics on, it skips by itself after the grace the game's own skip leaves its events; a game without the
+/// screen has no feature.
+#[test]
+fn a_skip_prompt_is_shown_and_skipped_with_the_game_s_own_buttons() {
+    let s = Scratch::new("skip-prompt");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/skip", "name": "Skip", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "camera.write", "input.write"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"
+import { has } from "longshot";
+import * as game from "longshot/game";
+import { pad } from "longshot/input";
+import log from "longshot/log";
+let prompt = null;
+let opened = 0;
+let next = false;
+log.info(`has: ${has("game.skipPrompt")}`);
+game.update.on(() => {
+  if (prompt || opened > 1 || !has("game.skipPrompt") || game.state().mode !== "play") return;
+  opened++;
+  // (the scene keeps the controller from the game; B, read from its draft, ends it: the prompt closed)
+  const hold = pad.intercept((d) => {
+    if (d.buttons.b && prompt) { prompt.release(); prompt = null; hold.off(); log.info("closed"); }
+    // (Y: the next scene right after this one, its prompt opened in the same update)
+    if (d.buttons.y && prompt && !next) { next = true; prompt.release(); open(hold); }
+    d.cancel();
+  });
+  open(hold);
+});
+function open(hold) {
+  prompt = game.skipPrompt();
+  prompt.skipped.on(() => { log.info("skipped"); hold.off(); prompt = null; });
+}
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "shown and skipped": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(3);
+    assert.equal(game.skipPromptShown, false, "not until the player asks");
+    game.input.setPad({ buttons: { plus: true } });
+    await game.frames(2);
+    game.input.setPad({ buttons: { x: true, plus: false } });
+    await game.frames(2);
+    assert.equal(game.skipPromptShown, true, "the top face button shows it");
+    assert.equal(game.input.gameReads.buttons.x, false, "the mod keeps the controller");
+    game.input.setPad({ buttons: { x: false, plus: true } });
+    await game.frames(2);
+    assert.equal(game.skipPromptShown, false, "gone");
+    const said = game.logs.map((l) => l.text);
+    assert.ok(said.includes("has: true") && said.filter((t) => t === "skipped").length === 1, said.join(" | "));
+    game.input.setPad({ buttons: { plus: false } });
+  },
+  "it goes by itself, and with the prompt closed": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(3);
+    game.input.setPad({ buttons: { x: true } });
+    await game.frames(2);
+    game.input.setPad({ buttons: { x: false } });
+    assert.equal(game.skipPromptShown, true);
+    await game.frames(200);
+    assert.equal(game.skipPromptShown, false, "three seconds on");
+    game.input.setPad({ buttons: { x: true } });
+    await game.frames(2);
+    game.input.setPad({ buttons: { x: false } });
+    assert.equal(game.skipPromptShown, true, "shown again");
+    game.input.setPad({ buttons: { b: true } });
+    await game.frames(2);
+    game.input.setPad({ buttons: { b: false } });
+    assert.equal(game.skipPromptShown, false, "closed: taken away");
+  },
+  "Skip cinematics on: it skips by itself after the game's grace": async (game, assert) => {
+    const skips = () => game.logs.filter((l) => l.text === "skipped").length;
+    game.enterMap("test-field");
+    await game.frames(120);
+    assert.equal(skips(), 0, "off: the prompt waits for the player");
+    game.skipCinematics = true;
+    await game.frames(30);
+    assert.equal(skips(), 0, "within the grace (750 ms)");
+    await game.frames(20);
+    assert.equal(skips(), 1, "the grace over: skipped once, unshown");
+    assert.equal(game.skipPromptShown, false);
+  },
+  "a scene right after another: the first one's prompt goes": async (game, assert) => {
+    const press = async (button) => {
+      game.input.setPad({ buttons: { [button]: true } });
+      await game.frames(2);
+      game.input.setPad({ buttons: { [button]: false } });
+      await game.frames(2);
+    };
+    game.enterMap("test-field");
+    await game.frames(3);
+    await press("x");
+    assert.equal(game.skipPromptShown, true);
+    await press("y");
+    assert.equal(game.skipPromptShown, false, "closed with its scene, the next one's not asked for yet");
+    await press("x");
+    assert.equal(game.skipPromptShown, true, "the next one's");
+    await press("plus");
+    assert.equal(game.skipPromptShown, false);
+    assert.equal(game.logs.filter((l) => l.text === "skipped").length, 1);
+  },
+  "the game's own prompt is left to it": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(3);
+    game.skipPromptShown = true;
+    game.skipCinematics = true;
+    await game.frames(60);
+    assert.equal(game.logs.filter((l) => l.text === "skipped").length, 1);
+    assert.equal(game.skipPromptShown, true, "the mod's was never shown: nothing to close");
+  },
+  "an event taking over has the screen": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(3);
+    game.input.setPad({ buttons: { x: true } });
+    await game.frames(2);
+    game.input.setPad({ buttons: { x: false } });
+    await game.frames(10);
+    assert.equal(game.skipPromptShown, true);
+    game.setState({ mode: "movie" });
+    game.input.setPad({ buttons: { x: true } });   // (a press as the event begins, which its controller did not take)
+    await game.frames(2);
+    game.input.setPad({ buttons: { x: false } });
+    assert.equal(game.skipPromptShown, false, "the mod's goes: no event's Skip left on the screen");
+    game.skipPromptShown = true;   // (the event's own: its controller opens the screen again at its next update)
+    await game.frames(400);
+    assert.equal(game.skipPromptShown, true, "the event's, with no press and for as long as it wants");
+    game.input.setPad({ buttons: { x: true } });
+    await game.frames(2);
+    game.input.setPad({ buttons: { x: false } });
+    await game.frames(200);
+    assert.equal(game.skipPromptShown, true, "a press is the event's too");
+    game.setState({ mode: "play" });
+    await game.frames(10);
+    assert.equal(game.skipPromptShown, true, "and its controller's to close");
+  },
+  "the next test's game has it off": async (game, assert) => { assert.equal(game.skipCinematics, false); },
+  "a game without its screen": async (game, assert) => {
+    game.allowSkipPrompt(false);
+    game.enterMap("test-field");
+    await game.frames(3);
+    assert.ok(game.logs.some((l) => l.text === "has: false"), JSON.stringify(game.logs));
+    game.input.setPad({ buttons: { x: true } });
+    await game.frames(2);
+    assert.equal(game.skipPromptShown, false, "no prompt");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    for name in [
+        "shown and skipped",
+        "it goes by itself, and with the prompt closed",
+        "Skip cinematics on: it skips by itself after the game's grace",
+        "a scene right after another: the first one's prompt goes",
+        "the game's own prompt is left to it",
+        "an event taking over has the screen",
+        "the next test's game has it off",
+        "a game without its screen",
+    ] {
+        let t = status_of(&r, name);
+        assert_eq!(t.status, Status::Passed, "{name}: {t:?}");
+    }
+}
+
 /// A test's own code holds the mod's grants, no more (it held the runner's alone: not the mod's `ui.hud`, and
 /// `items.grant` the mod never declared); the runner's setup API holds its own beside them for its calls.
 #[test]
@@ -11084,6 +11464,160 @@ parent.message.on(() => { read.version(); });"#,
     assert_eq!(status_of(&r, "refused").status, Status::Passed, "{r:#?}");
 }
 
+/// Two mods with `game.playEvent` and `game.skipPrompt` at once: each has its own event waiting and its own prompt, one
+/// press skips both; a mod stopped, or whose permission is taken back, takes its waiting event and its prompt with it
+/// and leaves the other's.
+#[test]
+fn two_mods_events_and_skip_prompts_are_each_their_own() {
+    let s = Scratch::new("events-two-mods");
+    for id in ["a", "b", "t"] {
+        s.write(
+            &format!("{id}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "local/{id}", "name": "{id}", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "multiplayer": "all", "entry": "src/main.js", "permissions": ["state.read", "state.write", "camera.write"] }}"#
+            )),
+        );
+        s.write(
+            &format!("{id}/src/main.js"),
+            format!(
+                r#"import {{ playEvent, skipPrompt, state, update }} from "longshot/game";
+import log from "longshot/log";
+let asked = false;
+update.on(() => {{
+  if (asked || state().mode !== "play") return;
+  asked = true;
+  playEvent("Mb_From_{id}").then((r) => log.info(`played ${{r.played}} ${{r.why}}`));
+  skipPrompt().skipped.on(() => log.info("skipped"));
+}});"#
+            ),
+        );
+    }
+    s.write(
+        "t/test/t.test.js",
+        r#"const names = (game) => game.events.map((e) => e.name).sort();
+const said = (m) => m.logs.map((l) => l.text);
+const press = async (game, button) => {
+  game.input.setPad({ buttons: { [button]: true } });
+  await game.frames(2);
+  game.input.setPad({ buttons: { [button]: false } });
+  await game.frames(2);
+};
+export default {
+  "one stopped, one without its permission": async (game, assert) => {
+    const a = game.addMod("../a"), b = game.addMod("../b");
+    game.enterMap("test-field");
+    await game.frames(3);
+    assert.deepEqual(names(game), ["Mb_From_a", "Mb_From_b", "Mb_From_t"]);
+    a.stop();
+    await game.frames(2);
+    assert.deepEqual(names(game), ["Mb_From_b", "Mb_From_t"], "a stopped mod's event is not sent");
+    game.revoke("state.write", "camera.write");
+    await game.frames(2);
+    assert.deepEqual(names(game), ["Mb_From_b"], "nor one of a mod without the permission");
+    assert.match(said(game)[0], /^played false .*state\.write/);
+    await press(game, "x");
+    assert.equal(game.skipPromptShown, true, "the prompt of the mod left");
+    await press(game, "plus");
+    assert.deepEqual([said(a), said(b), said(game).length], [[], ["skipped"], 1]);
+  },
+  "one press skips every open prompt": async (game, assert) => {
+    const a = game.addMod("../a"), b = game.addMod("../b");
+    game.enterMap("test-field");
+    await game.frames(3);
+    await press(game, "x");
+    await press(game, "plus");
+    assert.deepEqual([said(a), said(b), said(game)], [["skipped"], ["skipped"], ["skipped"]]);
+    assert.equal(game.skipPromptShown, false);
+    assert.equal(game.playEvents(), 3, "their events still wait: each its own");
+    await game.frames(2);
+    assert.ok([a, b, game].every((m) => said(m).at(-1) === "played true null"));
+  },
+};
+"#,
+    );
+    passes(&s, "t");
+}
+
+#[test]
+fn game_play_event_asks_for_an_event_by_name_with_its_starter_and_settles_once_sent() {
+    let s = Scratch::new("play-event");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "multiplayer": "all", "entry": "src/main.js", "permissions": ["state.read", "state.write", "actors.read"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"
+import { has } from "longshot";
+import { list } from "longshot/actors";
+import { playEvent, update } from "longshot/game";
+import log from "longshot/log";
+let asked = false;
+update.on(() => {
+  if (asked || !has("game.playEvent")) return;
+  const host = list({ type: "Npc_Host" })[0];
+  if (!host) return;
+  asked = true;
+  playEvent("Mb_Talk_Host", { starter: host.key }).then((r) => log.info(`host: ${r.played} ${r.why}`));
+  playEvent("Mb_Get_Prize").then((r) => log.info(`link: ${r.played} ${r.why}`));
+  try { playEvent("no good"); } catch (e) { log.info(e.name); }
+  try { playEvent("Mb_X", { starter: "nope" }); } catch (e) { log.info(e.name); }
+});
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "asked, then sent": async (game, assert) => {
+    game.enterMap("test-field");
+    game.setActor("host", { type: "Npc_Host", position: { x: 2, y: 0, z: 0 } });
+    await game.frames(4);
+    assert.deepEqual(game.logs.map((l) => l.text), ["ArgumentError", "ArgumentError"]);
+    const asked = game.events;
+    assert.equal(asked.length, 2);
+    assert.equal(asked[0].name, "Mb_Talk_Host");
+    assert.ok(asked[0].starter, "the host's key");
+    assert.deepEqual(asked[1], { name: "Mb_Get_Prize", starter: null }, "Link's");
+    assert.equal(game.playEvents(), 2);
+    await game.frames(2);
+    assert.deepEqual(game.logs.map((l) => l.text).slice(2), ["host: true null", "link: true null"]);
+    assert.equal(game.events.length, 0);
+  },
+  "not into another save": async (game, assert) => {
+    game.enterMap("test-field").saveGame(1);
+    game.setActor("host", { type: "Npc_Host", position: { x: 2, y: 0, z: 0 } });
+    await game.frames(4);
+    assert.equal(game.events.length, 2);
+    game.loadSlot(1);
+    await game.frames(4);
+    assert.equal(game.events.length, 0, "what the save before asked for");
+    assert.ok(game.logs.some((l) => l.text === "link: false not sent: another save was loaded"), JSON.stringify(game.logs));
+  },
+  "given up after 30 s, at any frame rate": { timeout: 6000, run: async (game, assert) => {
+    for (const fps of [30, 120]) {
+      game.fresh();
+      game.enterMap("test-field");
+      game.setActor("host", { type: "Npc_Host", position: { x: 2, y: 0, z: 0 } });
+      await game.frames(29 * fps, { dt: 1 / fps });
+      assert.equal(game.events.length, 2, `${fps} fps, 29 s: they wait`);
+      await game.frames(2 * fps, { dt: 1 / fps });
+      assert.equal(game.events.length, 0, `${fps} fps, 31 s: given up`);
+      assert.ok(game.logs.some((l) => l.text.startsWith("link: false not sent: Link was not in play")), JSON.stringify(game.logs));
+    }
+  } },
+};
+"#,
+    );
+    let r = run_dir(&s, None);
+    for name in ["asked, then sent", "not into another save", "given up after 30 s, at any frame rate"] {
+        assert_eq!(status_of(&r, name).status, Status::Passed, "{r:#?}");
+    }
+}
+
 /// `game.navmesh(areas)`: `nav.closest` answered from flat areas (the closest point within the radius, null past it),
 /// `has("nav.closest")` true while one is set; none at the start, as a build without the query.
 #[test]
@@ -11236,7 +11770,7 @@ export default {
 /// through the same fake-only helper the loader tests use. No testing API action is added.
 #[test]
 fn guarded_travel_takes_the_requested_age_destination_and_starter_once() {
-    use game_core::actors::ActorRef;
+    use game_api::actors::ActorRef;
     use game_core::travel::{Ask, DESTINATIONS, Outcome, fake_answer};
     let s = a_mod_granted(
         "travel-take",

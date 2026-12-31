@@ -3,8 +3,9 @@
 //!
 //! A ray is asked into game-core's slots and settled at a later frame's world step with its hit (or null: no world to ask,
 //! or not cast in [`RAY_FRAMES`] frames). A travel or an age switch goes into the host's one queue of map changes and
-//! is settled by ticket once taken (or given up after [`TRAVEL_WAIT_FRAMES`]). With nothing asked, a frame costs a
-//! load.
+//! is settled by ticket once taken (or given up after [`TRAVEL_WAIT_FRAMES`]). `game.playEvent`'s asks go the same
+//! way through the game's queue of events (sent from Link's update, as a teleport is; given up after
+//! [`EVENT_WAIT_NS`]). With nothing asked, a frame costs a load.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -27,6 +28,8 @@ pub const RAYS_A_FRAME: usize = 64;
 pub const RAY_FRAMES: i64 = 4;
 /// Frames an ask of travel waits to be taken (30 s at 60) before it is cancelled.
 pub const TRAVEL_WAIT_FRAMES: i64 = 1800;
+/// How long an event asked for waits to be sent before it is cancelled: 30 s, whatever the frame rate.
+pub const EVENT_WAIT_NS: i64 = 30_000_000_000;
 /// Asks of travel waiting at once (all mods).
 pub const TRAVELS: usize = 8;
 
@@ -117,12 +120,28 @@ impl TravelStop {
     }
 }
 
+/// A `game.playEvent` ask waiting to be sent: settled once the game says what came of it.
+struct EventWait {
+    owner: ModId,
+    promise: Promise,
+    ticket: game_api::events::Ticket,
+    /// When it was asked ([`EVENT_WAIT_NS`]).
+    asked_at: i64,
+    /// The save it was asked in ([`crate::storage`]'s serial): not sent into another one.
+    save: u32,
+}
+
 /// The world service's state.
 #[derive(Default)]
 pub(crate) struct WorldService {
     rays: Vec<Ray>,
     travels: Vec<Travel>,
     scripts: BTreeMap<ModId, Rc<TravelStop>>,
+    events: Vec<EventWait>,
+}
+
+fn event_json(played: bool, why: Option<&str>) -> Json {
+    Json::from_value(&serde_json::json!({ "played": played, "why": why })).unwrap_or_else(|_| Json::null())
 }
 
 /// An actor's key (`actors.list`'s `key`: `<id>.<generation>`) as the list's handle.
@@ -287,6 +306,55 @@ impl Services {
         ));
     }
 
+    /// `game.playEvent`: the ask handed to the game's queue of events, settled at a later world step.
+    pub(crate) fn play_event(
+        &self,
+        cx: &CallCx<'_>,
+        name: &str,
+        starter: Option<&str>,
+        promise: Promise,
+    ) -> ApiResult<()> {
+        let main = cx.main()?;
+        if !self.game.events.valid_name(name) {
+            let shown: String = name.chars().take(80).collect();
+            return Err(ApiError::argument(format!(
+                "{shown:?} is no event's name (1 to {} letters, digits and _)",
+                self.game.events.name_max()
+            )));
+        }
+        let starter = match starter {
+            None => None,
+            Some(key) => {
+                let Some(h) = key_handle(key) else {
+                    let shown: String = key.chars().take(40).collect();
+                    return Err(ApiError::argument(format!(
+                        "options.starter {shown:?} is no actor's key (actors.list's `key`)"
+                    )));
+                };
+                let Some(a) = self.game.actors.find(main, h) else {
+                    resolve::game_play_event(promise, event_json(false, Some("its starter actor is not listed now")));
+                    return Ok(());
+                };
+                Some(game_api::actors::ActorRef { address: a.address, serial: a.serial })
+            }
+        };
+        let mut w = self.world.borrow_mut();
+        let Some(ticket) = self.game.events.ask(name, starter) else {
+            resolve::game_play_event(promise, event_json(false, Some("too many events asked for, waiting")));
+            return Ok(());
+        };
+        let save = self.storage.borrow().save_serial();
+        w.events.push(EventWait {
+            owner: cx.mod_id.clone(),
+            promise,
+            ticket,
+            asked_at: host_sys::time::now_ns(),
+            save,
+        });
+        host_sys::log::info(&format!("events: {} asked for {name} (ticket {})", cx.mod_id, ticket.0));
+        Ok(())
+    }
+
     /// `player.setAge`.
     pub(crate) fn travel_age(&self, cx: &CallCx<'_>, age: &str, while_here: bool, promise: Promise) -> ApiResult<()> {
         if while_here && !self.feature_by_name("player.setAge.whileHere") {
@@ -408,6 +476,43 @@ impl Services {
                 }
             }
         }
+        let events = std::mem::take(&mut w.events);
+        let save = if events.is_empty() { 0 } else { self.storage.get_mut().save_serial() };
+        let now = if events.is_empty() { 0 } else { host_sys::time::now_ns() };
+        for e in events {
+            use game_api::events::State;
+            match self.game.events.state(e.ticket) {
+                // (a permission taken back holds from the frame it is: an ask not sent yet is not)
+                State::Waiting if !self.perms.get_mut().holds_p(e.owner.as_str(), Permission::StateWrite) => {
+                    self.game.events.cancel(e.ticket);
+                    let why = "not sent: the player took back the permission state.write";
+                    resolve::game_play_event(e.promise, event_json(false, Some(why)));
+                }
+                State::Waiting if e.save != save => {
+                    self.game.events.cancel(e.ticket);
+                    let why = "not sent: another save was loaded";
+                    resolve::game_play_event(e.promise, event_json(false, Some(why)));
+                }
+                State::Waiting => {
+                    if now - e.asked_at < EVENT_WAIT_NS {
+                        w.events.push(e);
+                        continue;
+                    }
+                    self.game.events.cancel(e.ticket);
+                    let why = "not sent: Link was not in play (a menu, an event, a load) for 30 s";
+                    resolve::game_play_event(e.promise, event_json(false, Some(why)));
+                }
+                State::Started => {
+                    self.game.events.cancel(e.ticket);
+                    resolve::game_play_event(e.promise, event_json(true, None));
+                }
+                State::Refused(why) => {
+                    self.game.events.cancel(e.ticket);
+                    resolve::game_play_event(e.promise, event_json(false, Some(&why)));
+                }
+                State::Gone => resolve::game_play_event(e.promise, event_json(false, Some("cancelled"))),
+            }
+        }
     }
 
     /// A runner can outlive its parent. Withdraw only its waiting ticket on the stop itself,
@@ -434,6 +539,15 @@ impl Services {
                 return false;
             }
             true
+        });
+        // (its events not sent yet are not sent: its Promises go with it)
+        w.events.retain(|e| {
+            if &e.owner == id {
+                self.game.events.cancel(e.ticket);
+                false
+            } else {
+                true
+            }
         });
         w.rays.retain(|r| {
             if &r.owner == id {

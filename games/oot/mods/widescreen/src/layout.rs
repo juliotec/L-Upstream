@@ -239,6 +239,10 @@ pub const MOD_HIDDEN_VTABLES: [u64; 7] =
 /// core's site `hud.lockOnHidden`.
 pub const LOCK_ON_VTABLE: u64 = 0x84c0_3f50;
 
+/// UIEventSkipScreen's vtable (the game's skip prompt): one of [`CONVERSATION_HIDDEN_VTABLES`], drawn all the same while
+/// the prompt shows over a mod's scene.
+pub const EVENT_SKIP_VTABLE: u64 = 0x84c0_68f8;
+
 /// The HUD's other screens a mod's `hideGameHud` hides while a conversation has the 2D layer let go for its log (as
 /// the layer hides them otherwise, those drawn on it), by vtable as [`MOD_HIDDEN_VTABLES`]: UIAttentionLockOnScreen,
 /// UINumDisplayScreen, UINumDisplayMiniGameScreen, UIPlayerStatusMiniGameScreen, UITimerScreen, UIPickUpScreen,
@@ -253,7 +257,7 @@ pub const CONVERSATION_HIDDEN_VTABLES: [u64; 11] = [
     0x84c0_ac28,
     0x84c0_30e0,
     0x84c0_3478,
-    0x84c0_68f8,
+    EVENT_SKIP_VTABLE,
     0x84c0_bea0,
     0x84c0_5e30,
 ];

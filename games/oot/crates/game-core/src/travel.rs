@@ -695,36 +695,15 @@ impl Traveller {
         if starter.is_some() && named.is_none() {
             log::info("cheats: teleport: its starter actor is gone: Link starts it");
         }
-        let arg = (g.sp().wrapping_sub(layout::EVENT_ARG_SIZE + layout::EVENT_ARG_GAP)) & !0xf;
-        let mut ok = calls::make_arg(g, arg).is_ok();
-        {
-            // the event's name: the arg points at its buffer, with the buffer's capacity beside it
-            let name = with_nul(TELEPORT_EVENT);
-            let buf = layout::ARG_EVENT_NAME.read_ptr(arg).unwrap_or(0);
-            let cap = layout::ARG_EVENT_NAME_CAP.read(arg).unwrap_or(0);
-            let fits = buf != 0 && name.len() as u64 <= u64::from(cap) && mem::at(buf, 0, name.len() as u64).is_some();
-            if !fits {
-                ok = false;
-            } else if ok {
-                ok = mem::write_bytes(buf, 0, &name);
-            }
-        }
-        ok = ok && event_arg(arg, "NextBanc", EventArg::Text(strings));
-        ok = ok && event_arg(arg, "NextStartPos", EventArg::Text(strings + layout::STRINGS_START_AT));
-        ok = ok && event_arg(arg, "BootEventName", EventArg::Text(strings + layout::STRINGS_BOOT_AT));
-        ok = ok && event_arg(arg, "IsCheckAir", EventArg::Bool(false));
-        if ok {
-            // the starter actor, as OneShotEventMemberRequestEventByEventName sets it: the one named, while it is still that
-            // actor, else Link
-            let by = named.map_or(actor, |r| r.address);
-            let _ = calls::set_link(g, arg, arg + layout::ARG_STARTER_LINK, by);
-        }
-        let answer = if ok { calls::request(g, events, arg).unwrap_or(0) } else { 0 };
-        // SeqOneShotRequestEvent's clean-up of the arg's two actor links
-        for link in [layout::ARG_OTHER_LINK, layout::ARG_STARTER_LINK] {
-            let _ = mem::write::<u64>(arg, link, layout::LINK_RELEASED);
-            let _ = calls::release_link(g, arg, arg + link);
-        }
+        // (its starter the one named, while it is still that actor, else Link)
+        let by = named.map_or(actor, |r| r.address);
+        let sent = send_request(g, events, TELEPORT_EVENT, by, |arg| {
+            event_arg(arg, "NextBanc", EventArg::Text(strings))
+                && event_arg(arg, "NextStartPos", EventArg::Text(strings + layout::STRINGS_START_AT))
+                && event_arg(arg, "BootEventName", EventArg::Text(strings + layout::STRINGS_BOOT_AT))
+                && event_arg(arg, "IsCheckAir", EventArg::Bool(false))
+        });
+        let (ok, answer) = (sent.is_some(), sent.unwrap_or(0));
         // A map-hiding area can leave this saved flag set when a debug teleport skips its exit. Only clear it once
         // the event manager takes the request; the destination may hide its own minimap. The game's Bool setter
         // queues the change for the live value and the save's copy (writing only the live byte restores the HUD until
@@ -1069,6 +1048,45 @@ fn read_pos(actor: u64) -> Option<[f32; 3]> {
         *p = mem::read::<f32>(actor, layout::ACTOR_POS + 4 * i as u64).filter(|v| v.is_finite() && v.abs() <= 1e6)?;
     }
     Some(pos)
+}
+
+/// Builds an event request's arg below the caller's stack and sends it to the event manager `events`, as
+/// `SeqOneShotRequestEvent` makes it: the arg made empty, the event's name written into its buffer, `args` filling its
+/// arguments (a teleport's `NextBanc`...), the starter actor linked (as
+/// `OneShotEventMemberRequestEventByEventName` sets it), the request sent, then the arg's two actor links released.
+/// `None` when the arg could not be built (nothing sent), else the manager's answer (0: not taken).
+pub(crate) fn send_request(
+    g: &mut GuestCtx<'_>,
+    events: u64,
+    event: &str,
+    starter: u64,
+    args: impl FnOnce(u64) -> bool,
+) -> Option<u64> {
+    let arg = (g.sp().wrapping_sub(layout::EVENT_ARG_SIZE + layout::EVENT_ARG_GAP)) & !0xf;
+    let mut ok = calls::make_arg(g, arg).is_ok();
+    {
+        // the event's name: the arg points at its buffer, with the buffer's capacity beside it
+        let name = with_nul(event);
+        let buf = layout::ARG_EVENT_NAME.read_ptr(arg).unwrap_or(0);
+        let cap = layout::ARG_EVENT_NAME_CAP.read(arg).unwrap_or(0);
+        let fits = buf != 0 && name.len() as u64 <= u64::from(cap) && mem::at(buf, 0, name.len() as u64).is_some();
+        if !fits {
+            ok = false;
+        } else if ok {
+            ok = mem::write_bytes(buf, 0, &name);
+        }
+    }
+    ok = ok && args(arg);
+    if ok {
+        let _ = calls::set_link(g, arg, arg + layout::ARG_STARTER_LINK, starter);
+    }
+    let answer = if ok { calls::request(g, events, arg).unwrap_or(0) } else { 0 };
+    // SeqOneShotRequestEvent's clean-up of the arg's two actor links
+    for link in [layout::ARG_OTHER_LINK, layout::ARG_STARTER_LINK] {
+        let _ = mem::write::<u64>(arg, link, layout::LINK_RELEASED);
+        let _ = calls::release_link(g, arg, arg + link);
+    }
+    ok.then_some(answer)
 }
 
 /// One argument of an event request's arg: a string's pointer (which the request does not copy) or a bool.
@@ -2534,6 +2552,146 @@ pub(crate) mod tests {
         fake::advance(TELEPORT_GAP_NS);
         t.teleport_as(&mut g, LINK, field, None, Some(door)).expect("sent");
         assert_eq!((game.requests.get(), by.get()), (4, LINK));
+    }
+
+    /// Link's update sends the events asked for (`game.playEvent`) through the teleport's request, one at a time: by
+    /// the actor named or by Link, the next once the first is seen playing or has had its time to begin; one whose
+    /// starter is gone is not sent, one the manager answers 0 to is sent again, and told not taken once that has gone on
+    /// for its time.
+    #[test]
+    fn an_event_asked_for_is_sent_at_links_update_by_its_starter() {
+        use crate::actors::ActorRef;
+        use crate::events::{self, Outcome, Refusal, State};
+        use crate::layout::actors as la;
+        const LINK: u64 = 0x1238;
+        const HOST: u64 = 0x8007_0000;
+        const VTABLE: u64 = 0x8100_0000;
+        let _alone = events::alone_for_tests();
+        let game = AgeGame::new(true, false, true);
+        fake::map(HOST, 0x2000);
+        crate::locations::fake::set(Location::actors_vtable, VTABLE);
+        fake::write_u64(HOST + la::VTABLE.offset(), VTABLE);
+        fake::write_u32(HOST + la::SERIAL.offset(), 7);
+        fake::write_u32(HOST + la::STATE.offset(), la::STATE_TEARDOWN_FIRST - 1);
+        let linked = std::rc::Rc::new(std::cell::Cell::new(0));
+        let by = linked.clone();
+        fake::add_function(layout::SET_LINK.0, move |a| {
+            by.set(a[1]);
+            host_sys::call::CallResult::default()
+        });
+        let update = || {
+            let mut raw = guest::Ctx::zeroed();
+            raw.x[31] = AgeGame::SP;
+            events::link_update(&mut GuestCtx::new(&mut raw), LINK);
+        };
+        let sent = |name: &str| fake::read(0x8400_b000, name.len() + 1) == with_nul(name).as_slice();
+        let host = ActorRef { address: HOST, serial: 7 };
+        let first = events::ask("Mb_Talk_Host", Some(host)).expect("asked");
+        let second = events::ask("Mb_Get_Prize", None).expect("asked");
+        update();
+        assert_eq!((events::state(first), linked.get()), (State::Done(Outcome::Started), HOST), "the host starts it");
+        assert!(sent("Mb_Talk_Host"));
+        update();
+        assert_eq!((events::state(second), game.requests.get()), (State::Waiting, 1), "the first is still to begin");
+        fake::advance(events::BEGIN_NS);
+        update();
+        assert_eq!((events::state(second), linked.get()), (State::Done(Outcome::Started), LINK), "Link's own");
+        assert!(sent("Mb_Get_Prize"));
+        // (another actor in the host's place: not sent; and the manager's 0)
+        fake::advance(events::BEGIN_NS);
+        fake::write_u32(HOST + la::SERIAL.offset(), 8);
+        let gone = events::ask("Mb_Talk_Host", Some(host)).expect("asked");
+        update();
+        assert_eq!(events::state(gone), State::Done(Outcome::Refused(Refusal::StarterGone)));
+        assert_eq!(game.requests.get(), 2, "nothing sent for it");
+        game.answer.set(0);
+        let late = events::ask("Mb_Get_Prize", None).expect("asked");
+        update();
+        assert_eq!((events::state(late), game.requests.get()), (State::Waiting, 3), "refused once");
+        update();
+        assert_eq!(game.requests.get(), 3, "not at each update");
+        fake::advance(events::AGAIN_EVERY_NS);
+        game.answer.set(1);
+        update();
+        assert_eq!(
+            (events::state(late), game.requests.get()),
+            (State::Done(Outcome::Started), 4),
+            "taken a moment later"
+        );
+        fake::advance(events::BEGIN_NS);
+        game.answer.set(0);
+        let none = events::ask("Mb_NoSuchEvent", None).expect("asked");
+        update();
+        fake::advance(events::AGAIN_FOR_NS);
+        update();
+        assert_eq!(events::state(none), State::Done(Outcome::Refused(Refusal::NotTaken)));
+        // (the game's own table of events there: a name it lacks refused at once, unsent; one it has sent)
+        const EVENTS: u64 = 0x8101_0000;
+        fake::map(EVENTS, 0x1000);
+        crate::locations::fake::set(Location::events_settings, EVENTS);
+        fake::write_u64(EVENTS, EVENTS + 8);
+        fake::write_u64(EVENTS + 8, EVENTS + 0x100);
+        fake::write_u64(EVENTS + 0x100 + layout::SETTINGS_FILLED.offset(), 1);
+        fake::write_u64(EVENTS + 0x100 + layout::SETTINGS_ROOT.offset(), EVENTS + 0x200);
+        fake::write_u32(EVENTS + 0x200 + layout::SETTING_HASH.offset(), crate::flags::hash(b"Mb_Get_Prize"));
+        game.answer.set(1);
+        let sent_before = game.requests.get();
+        let none = events::ask("Mb_NoSuchEvent", None).expect("asked");
+        update();
+        assert_eq!(events::state(none), State::Done(Outcome::Refused(Refusal::NoEvent)));
+        assert_eq!(game.requests.get(), sent_before, "nothing sent for it");
+        let has = events::ask("Mb_Get_Prize", None).expect("asked");
+        update();
+        assert_eq!(events::state(has), State::Done(Outcome::Started));
+
+        // (one of the game's events playing: the ask waits)
+        let game = AgeGame::new(true, true, true);
+        let waits = events::ask("Mb_Get_Prize", None).expect("asked");
+        update();
+        assert_eq!((events::state(waits), game.requests.get()), (State::Waiting, 0));
+        events::fake_reset();
+    }
+
+    /// An ask refused once, then held back by another event: its time goes on, so it is told not taken while that event
+    /// still plays, and never sent once the game would take it.
+    #[test]
+    fn an_ask_refused_then_held_back_by_an_event_ends_in_its_time() {
+        use crate::events::{self, Outcome, Refusal, State};
+        const LINK: u64 = 0x1238;
+        let _alone = events::alone_for_tests();
+        let game = AgeGame::new(true, false, true);
+        let update = || {
+            let mut raw = guest::Ctx::zeroed();
+            raw.x[31] = AgeGame::SP;
+            events::link_update(&mut GuestCtx::new(&mut raw), LINK);
+        };
+        let plays = |on: bool| assert!(layout::EVENT_PLAYING.write(event_manager().expect("there"), u64::from(on)));
+        game.answer.set(0);
+        let late = events::ask("Mb_Get_Prize", None).expect("asked");
+        update();
+        assert_eq!((events::state(late), game.requests.get()), (State::Waiting, 1), "refused once");
+        plays(true);
+        game.answer.set(1);
+        fake::advance(events::AGAIN_FOR_NS);
+        update();
+        assert_eq!(events::state(late), State::Waiting, "its time is not over yet");
+        fake::advance(1);
+        update();
+        assert_eq!(events::state(late), State::Done(Outcome::Refused(Refusal::NotTaken)), "told while it plays");
+        plays(false);
+        update();
+        assert_eq!(game.requests.get(), 1, "never sent again");
+        // (one held back that was never refused has no such time: it waits for its turn)
+        plays(true);
+        let waits = events::ask("Mb_Get_Prize", None).expect("asked");
+        update();
+        fake::advance(2 * events::AGAIN_FOR_NS);
+        update();
+        assert_eq!(events::state(waits), State::Waiting);
+        plays(false);
+        update();
+        assert_eq!((events::state(waits), game.requests.get()), (State::Done(Outcome::Started), 2));
+        events::fake_reset();
     }
 
     #[test]
