@@ -140,6 +140,18 @@ pub use crate::crc::crc32;
 /// the sides do not match the bytes, or one is 0.
 #[must_use]
 pub fn encode_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    encode_rgba_with(width, height, rgba, None)
+}
+
+/// [`encode_rgba`], with a text of its own in the file (`tEXt`: a keyword of 1 to 79 bytes and its value, both ASCII
+/// with no 0 byte: `None` for others), which a program that opens the picture and saves it again may keep.
+#[must_use]
+pub fn encode_rgba_with(width: u32, height: u32, rgba: &[u8], text: Option<(&str, &str)>) -> Option<Vec<u8>> {
+    if text.is_some_and(|(k, v)| {
+        k.is_empty() || k.len() > 79 || !k.is_ascii() || !v.is_ascii() || (k.to_owned() + v).contains('\0')
+    }) {
+        return None;
+    }
     let row = (width as usize).checked_mul(4)?;
     if width == 0 || height == 0 || row.checked_mul(height as usize)? != rgba.len() {
         return None;
@@ -169,6 +181,9 @@ pub fn encode_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     ihdr.extend_from_slice(&height.to_be_bytes());
     ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
     chunk(&mut out, b"IHDR", &ihdr);
+    if let Some((k, v)) = text {
+        chunk(&mut out, b"tEXt", &[k.as_bytes(), b"\0", v.as_bytes()].concat());
+    }
     chunk(&mut out, b"IDAT", &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 3));
     chunk(&mut out, b"IEND", &[]);
     Some(out)
@@ -506,6 +521,17 @@ mod tests {
         let img = decode_rgba(&rgba(2, 2, &px), 0).unwrap();
         assert_eq!((img.width, img.height), (2, 2));
         assert_eq!(img.rgba, px);
+    }
+
+    #[test]
+    fn a_text_is_written_and_the_picture_reads_the_same() {
+        let rgba: Vec<u8> = (0..16).collect();
+        let with = super::encode_rgba_with(2, 2, &rgba, Some(("key", "a value"))).expect("a png");
+        assert!(with.windows(15).any(|w| w == b"tEXtkey\0a value"));
+        assert_eq!(super::decode_rgba(&with, 16).expect("reads").rgba, rgba);
+        for bad in [("", "v"), ("k\0", "v"), ("k", "v\0"), ("k", "\u{e9}")] {
+            assert!(super::encode_rgba_with(2, 2, &rgba, Some(bad)).is_none(), "{bad:?}");
+        }
     }
 
     #[test]

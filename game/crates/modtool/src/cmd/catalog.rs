@@ -30,6 +30,11 @@
 //! another game, or of another build of it, is made again whole, its maps too: the files its index lists are removed
 //! first, and an entry this run could not write leaves no older file in its place.
 
+mod kind;
+mod map;
+mod model;
+mod texture;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::Read as _;
@@ -49,7 +54,7 @@ use crate::out::Out;
 /// The catalog's index shape.
 const SHAPE: u32 = 1;
 /// The model writer's version, in each model's stamp: a change of what a model is written as makes them again.
-const WRITER: u32 = 4;
+const WRITER: u32 = 6;
 /// The text files a mod's names are gathered from.
 const TEXT_EXT: [&str; 7] = ["ts", "tsx", "js", "json", "py", "toml", "md"];
 /// The folders never walked (a catalog's own neither, by its index's mark: [`gather`]).
@@ -59,6 +64,12 @@ const TEXT_MAX: u64 = 16 << 20;
 /// The folders of a catalog, each with what its files end in.
 const FOLDERS: [(&str, &str); 4] =
     [("game/models", ".glb"), ("game/textures", ".png"), ("game/maps", ".json"), ("game/characters", ".json")];
+
+/// Every folder of a catalog: its own and its kinds'.
+fn folders() -> BTreeMap<&'static str, &'static str> {
+    FOLDERS.into_iter().chain(kind::KINDS.iter().flat_map(|k| k.folders().iter().copied())).collect()
+}
+
 /// The renderer library's file name.
 #[cfg(windows)]
 const RENDERER: &str = "longshot_vk.dll";
@@ -67,7 +78,20 @@ const RENDERER: &str = "longshot_vk.so";
 
 /// Runs `mod catalog`.
 pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
-    let a = Args::parse("catalog", args, &["--all-maps"], &["--out", "--game", "--renderer", "--actors", "--maps"])?;
+    let a = Args::parse(
+        "catalog",
+        args,
+        &["--all-maps", "--list", "--yes"],
+        &["--out", "--game", "--renderer", "--actors", "--maps", "--kinds", "--find", "--take"],
+    )?;
+    let asked = kind::asked(&a);
+    if asked && (a.has("--all-maps") || a.value("--actors").or(a.value("--maps")).is_some()) {
+        return Err(Error::Usage(
+            "mod catalog: --actors, --maps and --all-maps are a run of their own, without --list, --kinds, --find or \
+             --take"
+                .to_owned(),
+        ));
+    }
     let dir = moddir::folder(a.at_most("catalog", 1)?);
     let m = ModDir::open(&dir)?;
     let id = m.manifest()?.id.clone();
@@ -92,16 +116,14 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     };
     let romfs = &game.romfs;
     let mut reader = super::data::Reader::new(romfs.as_ref())?;
+    if asked {
+        let decoder = Renderer::find(a.value("--renderer").map(Path::new), game.game.as_deref())?;
+        let mut open = kind::Game { reader, decoder };
+        return kind::run(&kind::KINDS, &a, (&id, &game_stamp(&game)), &mut open, &target, out);
+    }
     let info = reader.table("ActorInfo")?;
-    let models: BTreeMap<String, String> = info
-        .iter()
-        .filter_map(|r| {
-            let id = super::data::row_id(r);
-            let m = r.get("ModelProjectName").and_then(Value::as_str).filter(|m| !m.is_empty())?;
-            let f = r.get("FmdbName").and_then(Value::as_str).filter(|f| !f.is_empty());
-            Some((id, f.map_or_else(|| m.to_owned(), |f| format!("{m}.{f}"))))
-        })
-        .collect();
+    let models: BTreeMap<String, String> =
+        info.iter().filter_map(|r| Some((super::data::row_id(r), model::of_actor(r)?))).collect();
     let actors_known: BTreeSet<String> = info.iter().map(super::data::row_id).collect();
 
     // (what the command line names is checked before anything is written: a name the game has not is a slip of the hand)
@@ -162,6 +184,8 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
         folder.put("index.json", marked(&marker)?.as_bytes())?;
         old = Value::Null;
     }
+    // (what was picked of the whole game's list is this game's still)
+    let taken = old["taken"].as_object().cloned().unwrap_or_default();
     // (the maps written before and still there kept in the index)
     let mut index_maps = previous_maps(&old, &target);
     if a.has("--all-maps") {
@@ -200,9 +224,7 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
                 }
             }
         }
-        let doc = json!({"map": map, "notice": gamedata::NOTICE, "placements": placed, "rails": rails});
-        let text = serde_json::to_string(&doc).map_err(|e| Error::Failed(e.to_string()))? + "\n";
-        folder.put(&rel, text.as_bytes())?;
+        folder.put(&rel, map_text(map, &placed, &rails).as_bytes())?;
         index_maps.insert(map.to_owned(), json!({"file": rel, "placements": placed.len()}));
     }
     // (each character placed in them: its schedule file's rows and events, the actors sharing the file)
@@ -234,16 +256,30 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     let actors: Vec<String> = words.iter().filter(|w| actors_known.contains(*w)).cloned().collect();
     let mut textures: BTreeSet<String> = words.iter().filter(|w| has_texture(w)).cloned().collect();
 
-    // (a model's stamp also says the writer's version: the textures are only the game's)
+    // (a stamp also says the writer's version: a file of an older one may lack the mark that `mod check` knows it by)
     let model_stamp = format!("{stamp}:w{WRITER}");
+    let texture_stamp = format!("{stamp}:w{}", texture::WRITER);
     let cache_file = target.join(".cache.json");
-    let mut cache: BTreeMap<String, String> = same_game
+    let cache: BTreeMap<String, String> = same_game
         .then_some(&cache_file)
         .and_then(|f| serde_json::from_slice(&std::fs::read(f).ok()?).ok())
         .unwrap_or_default();
-    let fresh = |cache: &BTreeMap<String, String>, key: &str, file: &Path| {
-        cache.get(key).is_some_and(|s| *s == stamp) && file.is_file()
-    };
+    // (what an older writer left goes first, whether this run makes it again or not: a picked entry's file is the pick's)
+    let picked = listed(&json!({"taken": taken}));
+    let (now, before): (BTreeMap<_, _>, BTreeMap<_, _>) = cache
+        .into_iter()
+        .partition(|(key, s)| if key.starts_with("texture:") { *s == texture_stamp } else { *s == model_stamp });
+    let mut cache = now;
+    for key in before.keys() {
+        let rel = match key.split_once(':') {
+            Some(("texture", name)) => format!("game/textures/{name}.png"),
+            Some(("model", name)) => format!("game/models/{name}.glb"),
+            _ => continue,
+        };
+        if own_file(&rel) && !picked.contains(&rel) {
+            folder.forget(&rel)?;
+        }
+    }
 
     // the models
     let mut index_actors = serde_json::Map::new();
@@ -253,7 +289,7 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
         let file = target.join(&glb_rel);
         let key = format!("model:{actor}");
         // (kept: its textures are the last index's; a run without this actor left none there, so it is read again)
-        let fresh_model = cache.get(&key).is_some_and(|s| *s == model_stamp) && file.is_file();
+        let fresh_model = cache.contains_key(&key) && file.is_file();
         if !fresh_model {
             folder.forget(&glb_rel)?;
         }
@@ -309,7 +345,7 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
         let png_rel = format!("game/textures/{tex}.png");
         let file = target.join(&png_rel);
         let key = format!("texture:{tex}");
-        if fresh(&cache, &key, &file) {
+        if cache.contains_key(&key) && file.is_file() {
             index_textures.insert(tex.clone(), json!(format!("game/textures/{tex}.png")));
             kept += 1;
             continue;
@@ -328,27 +364,14 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
                 continue;
             }
         };
-        let Some(t) = content::textures::brtis(&b, b.len() as u64)
-            .unwrap_or_default()
-            .into_iter()
-            .find(|t| t.kind == content::textures::Kind::Plain2d)
-        else {
-            missing.push(format!("{rel} (no plain 2D picture)"));
-            continue;
-        };
-        let Some(data) = t.bytes(&b) else {
-            missing.push(format!("{rel} (cut short)"));
-            continue;
-        };
-        let rgba = dec.decode(t.format, t.width, t.height, t.gobs, data);
-        match rgba.and_then(|rgba| content::assets::png::encode_rgba(t.width, t.height, &rgba)) {
-            Some(png) => {
+        match texture::png(&b, dec) {
+            Ok(png) => {
                 folder.put(&png_rel, &png)?;
-                cache.insert(key, stamp.clone());
+                cache.insert(key, texture_stamp.clone());
                 index_textures.insert(tex.clone(), json!(format!("game/textures/{tex}.png")));
                 made += 1;
             }
-            None => missing.push(format!("{rel} (format {:#x} not decoded)", t.format)),
+            Err(why) => missing.push(format!("{rel} ({why})")),
         }
     }
     if decoder.is_none() && untextured > 0 {
@@ -366,6 +389,7 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
         "textures": index_textures,
         "maps": index_maps,
         "characters": index_characters,
+        "taken": taken,
         "missing": missing,
     });
     folder.put("index.json", marked(&index)?.as_bytes())?;
@@ -385,20 +409,25 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
 /// The files a catalog's index lists, in its own folders alone (`game/models/<name>.glb`): an index is a file anyone may
 /// have written, and what it lists is removed.
 fn listed(index: &Value) -> Vec<String> {
-    let ours = |f: &&str| {
-        FOLDERS.iter().any(|(folder, end)| {
-            let name = f.strip_prefix(folder).and_then(|n| n.strip_prefix('/')).and_then(|n| n.strip_suffix(end));
-            name.is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c)))
-        })
-    };
+    let picked = index["taken"].as_object().into_iter().flat_map(|t| t.values());
+    let picked = picked.filter_map(|t| t["files"].as_array()).flatten().filter_map(Value::as_str);
     ["actors", "textures", "maps", "characters"]
         .iter()
         .filter_map(|section| index[*section].as_object())
         .flat_map(|entries| entries.values())
         .filter_map(|e| e.as_str().or_else(|| e["file"].as_str()))
-        .filter(ours)
+        .chain(picked)
+        .filter(|f| own_file(f))
         .map(str::to_owned)
         .collect()
+}
+
+/// Whether `rel` is a file of one of the catalog's own folders (`game/models/<name>.glb`).
+fn own_file(rel: &str) -> bool {
+    folders().iter().any(|(folder, end)| {
+        let name = rel.strip_prefix(folder).and_then(|n| n.strip_prefix('/')).and_then(|n| n.strip_suffix(end));
+        name.is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c)))
+    })
 }
 
 /// An index's text, the game-data notice its first field whatever order an object's keys are written in: the guard reads
@@ -421,7 +450,7 @@ fn refuse_mods(target: &Path) -> Result<()> {
         )));
     }
     let linked = |f: &&str| std::fs::symlink_metadata(target.join(f)).is_ok_and(|m| m.file_type().is_symlink());
-    if let Some(link) = std::iter::once("game").chain(FOLDERS.map(|(f, _)| f)).find(linked) {
+    if let Some(link) = std::iter::once("game").chain(folders().into_keys()).find(linked) {
         return Err(Error::Failed(format!(
             "--out {}: its {link} is a link: the catalog is written in folders of its own",
             target.display()
@@ -448,7 +477,7 @@ impl Folder {
         refuse_mods(target)?;
         let mut folder = Self { target: target.to_path_buf(), real: BTreeMap::new() };
         let root = target.canonicalize().map_err(io)?;
-        for (name, _) in FOLDERS {
+        for name in folders().into_keys() {
             let own = folder.path(name);
             std::fs::create_dir_all(&own).map_err(io)?;
             let real = own.canonicalize().map_err(io)?;
@@ -558,6 +587,11 @@ fn layered(files: &[String]) -> Vec<(&'static str, String)> {
     let mut out: Vec<(&'static str, String)> = files.iter().map(|f| (layer(f), f.clone())).collect();
     out.sort_by_key(|(layer, _)| *layer == "dynamic");
     out
+}
+
+/// A map's file.
+fn map_text(map: &str, placed: &[Value], rails: &[Value]) -> String {
+    kind::noted(&json!({"map": map, "placements": placed, "rails": rails}))
 }
 
 /// A game map's placements, of its files ([`layered`]): each `{"actor", "hash" ("0x" and 16 hex
@@ -868,7 +902,8 @@ fn glb_json(path: &Path) -> Option<Vec<u8>> {
 }
 
 /// A model as a binary glTF: one mesh, one primitive a shape, a material per game material (its albedo the
-/// `../textures/<Tex>.png` beside it), the shapes' names kept.
+/// `../textures/<Tex>.png` beside it), the shapes' names kept. A model of more than one bone has its skeleton, by the
+/// names `mod skeleton` gives, and its shapes hang on it.
 pub(crate) fn glb(name: &str, m: &bfres_read::Model) -> Vec<u8> {
     let mut bin: Vec<u8> = Vec::new();
     let mut views = Vec::new();
@@ -882,6 +917,7 @@ pub(crate) fn glb(name: &str, m: &bfres_read::Model) -> Vec<u8> {
         views.len() - 1
     };
     let mut prims = Vec::new();
+    let skinned = m.bones.len() > 1;
     for p in &m.primitives {
         // (a shape whose material names no texture is a fade or effect shell the game draws over the model only in
         // passing: left out, or it hides the model in Blender)
@@ -914,11 +950,32 @@ pub(crate) fn glb(name: &str, m: &bfres_read::Model) -> Vec<u8> {
         let ind = accessors.len() - 1;
         let mut prim = json!({"attributes": {"POSITION": pos, "NORMAL": nrm, "TEXCOORD_0": tex}, "indices": ind,
             "extras": {"shape": p.name}});
+        if skinned && p.joints.len() == p.positions.len() && p.weights.len() == p.positions.len() {
+            let on: Vec<u8> = p.joints.iter().flatten().flat_map(|j| j.to_le_bytes()).collect();
+            let by: Vec<u8> = p.weights.iter().flatten().flat_map(|w| w.to_le_bytes()).collect();
+            for (name, kind, bytes) in [("JOINTS_0", 5123, on), ("WEIGHTS_0", 5126, by)] {
+                let view = push(&mut bin, &bytes, 34962);
+                let count = p.positions.len();
+                accessors.push(json!({"bufferView": view, "componentType": kind, "count": count, "type": "VEC4"}));
+                prim["attributes"][name] = json!(accessors.len() - 1);
+            }
+        }
         if p.material < m.materials.len() {
             prim["material"] = json!(p.material);
         }
         prims.push(prim);
     }
+    let bones = (skinned && !prims.is_empty()).then(|| {
+        let (nodes, roots, binds) = super::skeleton::skin(&m.bones, 1);
+        while !bin.len().is_multiple_of(4) {
+            bin.push(0);
+        }
+        views.push(json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": binds.len()}));
+        bin.extend_from_slice(&binds);
+        accessors
+            .push(json!({"bufferView": views.len() - 1, "componentType": 5126, "count": nodes.len(), "type": "MAT4"}));
+        (nodes, roots, accessors.len() - 1)
+    });
     // the materials, their textures by file
     let mut images: Vec<String> = Vec::new();
     let image_of = |t: &str, images: &mut Vec<String>| -> usize {
@@ -931,7 +988,8 @@ pub(crate) fn glb(name: &str, m: &bfres_read::Model) -> Vec<u8> {
         .materials
         .iter()
         .map(|mat| {
-            let mut v = json!({"name": mat.name, "extras": {"textures": mat.textures},
+            let mut v = json!({"name": crate::gamedata::marked(&mat.name),
+                "extras": {(crate::gamedata::ASSET): name, "name": mat.name, "textures": mat.textures},
                 "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.9}});
             if let Some(alb) = mat.albedo() {
                 v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": image_of(alb, &mut images)});
@@ -949,7 +1007,7 @@ pub(crate) fn glb(name: &str, m: &bfres_read::Model) -> Vec<u8> {
         "asset": {"version": "2.0", "generator": "Longshot.exe mod catalog (made of your own game's model: never ship it)"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
-        "nodes": [{"name": name, "extras": {"catalog": 1, "actor": name}}],
+        "nodes": [{"name": name, "extras": {"catalog": 1, "actor": name, (crate::gamedata::ASSET): name}}],
         "materials": materials,
         "images": images.iter().map(|t| json!({"uri": format!("../textures/{t}.png"), "name": t})).collect::<Vec<_>>(),
         "textures": (0..images.len()).map(|i| json!({"source": i, "sampler": 0})).collect::<Vec<_>>(),
@@ -962,9 +1020,24 @@ pub(crate) fn glb(name: &str, m: &bfres_read::Model) -> Vec<u8> {
     let mut doc = doc;
     if !prims.is_empty() {
         doc["nodes"][0]["mesh"] = json!(0);
-        doc["meshes"] = json!([{"name": name, "primitives": prims}]);
+        doc["meshes"] = json!([{"name": crate::gamedata::marked(name), "primitives": prims,
+            "extras": {(crate::gamedata::ASSET): name}}]);
     }
-    let mut text = serde_json::to_vec(&doc).unwrap_or_default();
+    if let Some((nodes, roots, binds)) = bones {
+        doc["nodes"][0]["skin"] = json!(0);
+        doc["skins"] = json!([{"name": crate::gamedata::marked(name), "extras": {(crate::gamedata::ASSET): name},
+            "joints": (1..=nodes.len()).collect::<Vec<_>>(), "inverseBindMatrices": binds}]);
+        if let Some(all) = doc["nodes"].as_array_mut() {
+            all.extend(nodes);
+        }
+        doc["scenes"][0]["nodes"] = json!(std::iter::once(0).chain(roots).collect::<Vec<_>>());
+    }
+    packed(&doc, bin)
+}
+
+/// A glTF's JSON and bytes as one binary file.
+pub(crate) fn packed(doc: &Value, mut bin: Vec<u8>) -> Vec<u8> {
+    let mut text = serde_json::to_vec(doc).unwrap_or_default();
     while !text.len().is_multiple_of(4) {
         text.push(b' ');
     }
@@ -1072,18 +1145,101 @@ mod tests {
                 normals: vec![[0.0, 0.0, 1.0]; 3],
                 uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
                 indices: vec![0, 1, 2],
+                ..Default::default()
             }],
-            unread: vec![],
+            ..Default::default()
         };
         let g = glb("Obj_Pot", &m);
         let (json, bin) = content::assets::gltf::glb(&g).expect("a glb");
         let v: Value = serde_json::from_slice(json).unwrap();
         assert_eq!(v["nodes"][0]["extras"]["catalog"], 1);
         assert_eq!(v["images"][0]["uri"], "../textures/Pot_Alb.png");
+        assert_eq!(v["nodes"][0]["name"], "Obj_Pot", "Blender links it by its name");
+        for part in ["nodes", "meshes", "materials"] {
+            assert_eq!(v[part][0]["extras"]["longshot_catalog"], "Obj_Pot", "{part}");
+        }
+        assert_eq!(v["meshes"][0]["name"], "longshot_catalog:Obj_Pot");
+        assert_eq!(v["materials"][0]["name"], "longshot_catalog:Mt");
+        assert_eq!(v["materials"][0]["extras"]["name"], "Mt");
         assert_eq!(v["materials"][0]["extras"]["normal"], "Pot_Nrm");
         assert_eq!(v["materials"][0]["extras"]["game_texture"], "Pot_Alb");
         assert_eq!(v["accessors"][0]["count"], 3);
         assert_eq!(bin.map_or(0, <[u8]>::len) % 4, 0);
+    }
+
+    /// A model's bones at rest leave each vertex where it is, one carried whole and one by two bones: what a skin wrongly
+    /// bound moves as soon as it is opened.
+    #[test]
+    fn a_model_s_bones_at_rest_move_nothing() {
+        use content::assets::bfres::{Bone, Rotation};
+        let bone = |name: &str, parent, translation, turn| Bone {
+            name: name.into(),
+            parent,
+            scale: [1.0, 2.0, 1.0],
+            rotation: Rotation::Euler(turn),
+            translation,
+        };
+        let m = bfres_read::Model {
+            materials: vec![bfres_read::Material { name: "Mt".into(), textures: vec!["A_Alb".into()] }],
+            primitives: vec![bfres_read::Primitive {
+                positions: vec![[0.5, 0.0, 0.0], [1.0, -2.0, 0.0], [0.0, 1.0, 3.0]],
+                normals: vec![[0.0, 1.0, 0.0]; 3],
+                uvs: vec![[0.0; 2]; 3],
+                indices: vec![0, 1, 2],
+                joints: vec![[1, 0, 0, 0], [0, 1, 0, 0], [1, 0, 0, 0]],
+                weights: vec![[1.0, 0.0, 0.0, 0.0], [0.25, 0.75, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]],
+                ..Default::default()
+            }],
+            bones: vec![
+                bone("Root", None, [0.0, 1.0, 0.0], [0.0, 1.2, 0.0]),
+                bone("Head", Some(0), [0.5, 0.25, 0.0], [0.3, 0.0, -0.7]),
+            ],
+            ..Default::default()
+        };
+        let g = glb("Npc", &m);
+        let (json, bin) = content::assets::gltf::glb(&g).expect("a glb");
+        let (v, bin): (Value, &[u8]) = (serde_json::from_slice(json).unwrap(), bin.unwrap());
+        assert_eq!((&v["scenes"][0]["nodes"], &v["skins"][0]["joints"]), (&json!([0, 1]), &json!([1, 2])));
+        assert_eq!((&v["nodes"][1]["children"], &v["nodes"][2]["name"]), (&json!([2]), &json!("Head")));
+        assert_eq!(v["skins"][0]["name"], crate::gamedata::marked("Npc"), "the skin carries the catalog's mark");
+        let at = v["accessors"][v["skins"][0]["inverseBindMatrices"].as_u64().unwrap() as usize]["bufferView"].as_u64();
+        let from = v["bufferViews"][at.unwrap() as usize]["byteOffset"].as_u64().unwrap() as usize;
+        let inverse = |k: usize| -> [[f64; 4]; 4] {
+            std::array::from_fn(|c| {
+                std::array::from_fn(|r| {
+                    let at = from + 64 * k + 16 * c + 4 * r;
+                    f64::from(f32::from_le_bytes(bin[at..at + 4].try_into().unwrap()))
+                })
+            })
+        };
+        // (a node's own move, as a viewer makes it of the file)
+        let moved = |n: &Value, p: [f64; 3]| -> [f64; 3] {
+            let f = |k: &str| n[k].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<f64>>();
+            let (t, q, s) = (f("translation"), f("rotation"), f("scale"));
+            let p = [p[0] * s[0], p[1] * s[1], p[2] * s[2]];
+            let cross = |a: [f64; 3], b: [f64; 3]| {
+                [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+            };
+            let u = [q[0], q[1], q[2]];
+            let c = cross(u, p);
+            let d = cross(u, [c[0] + q[3] * p[0], c[1] + q[3] * p[1], c[2] + q[3] * p[2]]);
+            std::array::from_fn(|k| p[k] + 2.0 * d[k] + t[k])
+        };
+        let shape = &m.primitives[0];
+        for (i, p) in shape.positions.iter().enumerate() {
+            let p = p.map(f64::from);
+            let mut sum = [0.0; 3];
+            for (bone, w) in shape.joints[i].iter().zip(shape.weights[i]).filter(|(_, w)| *w > 0.0) {
+                let inv = inverse(usize::from(*bone));
+                let mut q: [f64; 3] =
+                    std::array::from_fn(|r| (0..3).map(|c| inv[c][r] * p[c]).sum::<f64>() + inv[3][r]);
+                for n in (1..=usize::from(*bone) + 1).rev() {
+                    q = moved(&v["nodes"][n], q);
+                }
+                sum = std::array::from_fn(|k| sum[k] + q[k] * f64::from(w));
+            }
+            assert!((0..3).all(|k| (sum[k] - p[k]).abs() < 1e-5), "vertex {i}: {p:?} lands at {sum:?}");
+        }
     }
 
     #[test]
@@ -1127,7 +1283,7 @@ mod tests {
     /// A made-up game with one map: a character placed with a link to its anchor and a rail it walks, its variant and an
     /// actor of another name sharing its schedule file, and the schedule (a default of a place and a walk, a story state under a flag). No
     /// real game's names or bytes.
-    fn fake_village(v: &Scratch) {
+    pub(super) fn fake_village(v: &Scratch) {
         use content::byml::{Dict, Document, Node};
         let s = |t: &str| Node::String(t.as_bytes().to_vec());
         let dict = |e: Vec<(&str, Node)>| {
@@ -1357,7 +1513,7 @@ mod tests {
 
     /// A made-up game in the folder `at`: actors, each with a model of its own (`Fake.<id>`) of one texture, or, for a
     /// name with `Bad`, a file that is no model, for one with `Half`, a model whose shape `Body` has no vertices.
-    fn fake_game(v: &Scratch, at: &str, actors: &[&str]) {
+    pub(super) fn fake_game(v: &Scratch, at: &str, actors: &[&str]) {
         use content::assets::bfres::make;
         use content::byml::{Dict, Document, Node};
         let s = |t: &str| Node::String(t.as_bytes().to_vec());
@@ -1394,7 +1550,7 @@ mod tests {
     }
 
     /// A mod's folder `m` in `v`.
-    fn fake_mod(v: &Scratch) -> String {
+    pub(super) fn fake_mod(v: &Scratch) -> String {
         let toml = crate::testing::toml_of(r#"{"id": "me/m", "name": "M", "version": "1.0.0", "api": "0.1"}"#);
         v.write("m/mod.toml", toml);
         v.path().join("m").to_string_lossy().into_owned()
@@ -1432,6 +1588,40 @@ mod tests {
         let (again, text) = entry(&with);
         assert_eq!(again, first, "its textures too");
         assert!(text.contains("1 made, 0 kept"), "read again: {text}");
+    }
+
+    #[test]
+    fn a_picture_of_an_older_writer_is_not_kept() {
+        // (a catalog of a build before the mark: its pictures say nowhere that they are the game's)
+        let v = Scratch::new("catalog-unmarked");
+        fake_game(&v, "game", &["Obj_Fake_Pot", "Obj_Fake_Jar"]);
+        let m = fake_mod(&v);
+        let mut b = crate::testing::FakeBuilder::new("catalog-unmarked");
+        b.version_dir = Some(v.path().join("game"));
+        let out = v.path().join("out");
+        let with = ["--actors", "Obj_Fake_Pot"];
+        let (mut index, _) = catalog(&b, &m, &out, &with);
+        let stamp = index["game"].as_str().expect("the game's stamp").to_owned();
+        let png = |name: &str| out.join(format!("game/textures/{name}.png"));
+        let names = ["Obj_Fake_Pot_Alb", "Obj_Fake_Jar_Alb", "Picked", "Now"];
+        for name in names {
+            std::fs::write(png(name), b"a picture").expect("written");
+        }
+        let cache_file = out.join(".cache.json");
+        let mut cache: Value = serde_json::from_slice(&std::fs::read(&cache_file).expect("it")).expect("JSON");
+        for name in names {
+            cache[format!("texture:{name}")] = json!(stamp);
+        }
+        cache["texture:Now"] = json!(format!("{stamp}:w{}", texture::WRITER));
+        cache["texture:../../index"] = json!(stamp);
+        std::fs::write(&cache_file, cache.to_string()).expect("written");
+        index["taken"] = json!({"texture:Picked": {"files": ["game/textures/Picked.png"], "writer": texture::WRITER}});
+        std::fs::write(out.join("index.json"), marked(&index).expect("text")).expect("written");
+
+        let (index, _) = catalog(&b, &m, &out, &with);
+        assert!(!png("Obj_Fake_Pot_Alb").exists() && index["textures"].as_object().is_some_and(|t| t.is_empty()));
+        assert!(!png("Obj_Fake_Jar_Alb").exists(), "nor one this run does not make again");
+        assert!(png("Picked").exists() && png("Now").exists());
     }
 
     /// HumanBean 8876: a normal install, the game in the builder's `builds/default/`. Its renderer is looked for there,

@@ -34,6 +34,8 @@ mod-format.workspace = true
 effect-compiler.workspace = true
 mod-store.workspace = true
 mods-stamp.workspace = true
+# (mod check: the catalog's mark looked for in a .blend saved with Compress, zstd frames)
+ruzstd.workspace = true
 # (mod installed, resolve, build-state: the profile's code mods' stamp, the game folder its next play builds)
 profile-mods.workspace = true
 script.workspace = true

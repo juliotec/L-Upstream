@@ -62,6 +62,10 @@ pub struct Primitive {
     pub uvs: Vec<[f32; 2]>,
     /// The triangles, three vertex indices each.
     pub indices: Vec<u32>,
+    /// The bones that carry each vertex, by their index in [`Model::bones`] (the first of them alone for a rigid shape).
+    pub joints: Vec<[u16; 4]>,
+    /// How much each of them does (1 together).
+    pub weights: Vec<[f32; 4]>,
 }
 
 /// A game model read back: its materials and its shapes.
@@ -71,6 +75,8 @@ pub struct Model {
     pub materials: Vec<Material>,
     /// Its shapes' first LODs.
     pub primitives: Vec<Primitive>,
+    /// Its skeleton, at rest.
+    pub bones: Vec<Bone>,
     /// What of it did not read, a line each: a shape left out, or one without its normals or UVs.
     pub unread: Vec<String>,
 }
@@ -150,7 +156,7 @@ fn mul(a: &Mat, b: &Mat) -> Mat {
 }
 
 /// Euler angles (x, y, z) as a quaternion, `R = Rz Ry Rx` (`mod skeleton`'s order).
-fn euler_quat([x, y, z]: [f32; 3]) -> [f32; 4] {
+pub(super) fn euler_quat([x, y, z]: [f32; 3]) -> [f32; 4] {
     let (sx, cx) = (x / 2.0).sin_cos();
     let (sy, cy) = (y / 2.0).sin_cos();
     let (sz, cz) = (z / 2.0).sin_cos();
@@ -196,6 +202,31 @@ fn worlds(bones: &[Bone]) -> Vec<Mat> {
         m
     }
     (0..bones.len()).map(|i| get(i, bones, &mut out, 0)).collect()
+}
+
+/// The inverse of each bone's world rest matrix, column after column (a glTF skin's `inverseBindMatrices`): what is in
+/// the model's space at rest stays where it is. A bone with no size at rest has the identity.
+#[must_use]
+pub fn inverse_binds(bones: &[Bone]) -> Vec<[f32; 16]> {
+    let inverse = |m: &Mat| -> Option<Mat> {
+        let m = m.map(|c| c.map(f64::from));
+        let cross = |a: [f64; 4], b: [f64; 4]| {
+            [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+        };
+        // (the rows of the inverse of the three columns: each the cross product of two, over the determinant)
+        let rows = [cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1])];
+        let det: f64 = (0..3).map(|k| m[0][k] * rows[0][k]).sum();
+        let mut o = IDENTITY;
+        for (r, row) in rows.iter().enumerate() {
+            for c in 0..3 {
+                o[c][r] = (row[c] / det) as f32;
+            }
+            o[3][r] = (-(0..3).map(|k| row[k] * m[3][k]).sum::<f64>() / det) as f32;
+        }
+        o.iter().flatten().all(|v| v.is_finite()).then_some(o)
+    };
+    let flat = |m: Mat| std::array::from_fn(|k| m[k / 4][k % 4]);
+    worlds(bones).iter().map(|m| flat(inverse(m).unwrap_or(IDENTITY))).collect()
 }
 
 fn apply(m: &Mat, p: [f32; 3], w: f32) -> [f32; 3] {
@@ -343,10 +374,14 @@ pub fn read(model: &[u8]) -> Result<Model, ReadError> {
         let nrm = or_without("_n0", "normals");
         let uv = or_without("_u0", "UVs");
         let pos = read_attr("_p0").map_err(|why| format!("its positions: {why}"))?.ok_or("it has no positions")?;
-        let idx = if skin == 1 { read_attr("_i0").map_err(|why| format!("its bones: {why}"))? } else { None };
+        let idx = if skin >= 1 { read_attr("_i0").map_err(|why| format!("its bones: {why}"))? } else { None };
+        let share = if skin >= 2 { read_attr("_w0").map_err(|why| format!("its weights: {why}"))? } else { None };
 
         let mut positions = Vec::with_capacity(pos.len());
         let mut normals = Vec::with_capacity(pos.len());
+        let (mut joints, mut weights) = (Vec::with_capacity(pos.len()), Vec::with_capacity(pos.len()));
+        let mut no_bone = None;
+        let own = if shape_bone < bones.len() { shape_bone } else { 0 };
         for (i, p) in pos.iter().enumerate() {
             let bone = match skin {
                 0 => Some(shape_bone),
@@ -361,8 +396,31 @@ pub fn read(model: &[u8]) -> Result<Model, ReadError> {
                 None => &IDENTITY,
             };
             positions.push(apply(m, [p[0], p[1], p[2]], 1.0));
+            // (what carries it: a rigid shape's bone whole; a weighted vertex's four first, the shape's for one with none)
+            let (mut on, mut by) = ([bone.unwrap_or(own) as u16, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+            if let (None, Some(w), Some(j)) = (bone, share.as_ref().map(|v| v[i]), idx.as_ref().map(|v| v[i])) {
+                let mut w = [0, 1, 2, 3].map(|k| if k < usize::from(skin) && w[k] > 0.0 { w[k] } else { 0.0 });
+                let mut at = [0u16; 4];
+                for k in 0..4 {
+                    let bone = m2b.get(j[k] as usize).copied().filter(|&b| b < bones.len());
+                    if w[k] > 0.0 && bone.is_none() {
+                        no_bone = Some(j[k] as usize);
+                        w = [0.0; 4];
+                        break;
+                    }
+                    at[k] = if w[k] > 0.0 { bone.unwrap_or(0) as u16 } else { 0 };
+                }
+                let sum: f32 = w.iter().sum();
+                (on, by) =
+                    if sum > 0.0 && sum.is_finite() { (at, w.map(|v| v / sum)) } else { ([own as u16, 0, 0, 0], by) };
+            }
+            joints.push(on);
+            weights.push(by);
             let n = nrm.as_ref().and_then(|v| v.get(i)).map_or([0.0, 1.0, 0.0], |n| [n[0], n[1], n[2]]);
             normals.push(unit(apply(m, n, 0.0)));
+        }
+        if let Some(b) = no_bone {
+            lost.push(format!("some of its weights (they name a bone the skeleton has not, {b})"));
         }
         let uvs = match uv {
             Some(u) => u.iter().map(|u| [u[0], u[1]]).collect(),
@@ -406,7 +464,7 @@ pub fn read(model: &[u8]) -> Result<Model, ReadError> {
             let n = all.len() / 3 - indices.len() / 3;
             lost.push(format!("{n} of its triangles (they name vertices it has not)"));
         }
-        Ok((Primitive { name, material, positions, normals, uvs, indices }, lost))
+        Ok((Primitive { name, material, positions, normals, uvs, indices, joints, weights }, lost))
     };
     let (mut primitives, mut unread) = (Vec::with_capacity(nshp as usize), Vec::new());
     for k in 0..u64::from(nshp) {
@@ -420,7 +478,7 @@ pub fn read(model: &[u8]) -> Result<Model, ReadError> {
             Err(why) => unread.push(format!("shape {name} left out: {why}")),
         }
     }
-    Ok(Model { materials, primitives, unread })
+    Ok(Model { materials, primitives, bones, unread })
 }
 
 #[cfg(test)]
@@ -520,6 +578,40 @@ mod tests {
         put(&mut b, 0x1c, &size);
         let e = read(&b).expect_err("refused").to_string();
         assert!(e.contains("more textures than the file has room for"), "{e}");
+    }
+
+    /// A rigid shape is moved by its bone at rest and carried by it whole; a weighted one is in the model's space already,
+    /// carried by the shape's bone where its weights are none, and by no bone the skeleton has not.
+    #[test]
+    fn what_carries_a_shape_is_read_with_it() {
+        use super::super::bfres::mesh_template_of;
+        let mut b = mesh_template_of("Shape", &[("_p0", 0x1805, 0), ("_w0", 0x0B01, 12), ("_i0", 0x0B03, 16)], 20);
+        b[0x24C..0x250].copy_from_slice(&2f32.to_le_bytes()); // (its one bone 2 m along x)
+        let whole = |v: &[[f32; 4]]| v.iter().all(|w| *w == [1.0, 0.0, 0.0, 0.0]);
+        let rigid = read(&b).expect("it reads");
+        let p = &rigid.primitives[0];
+        assert!(p.positions.iter().all(|p| p[0] == 2.0), "{:?}", p.positions);
+        assert!(p.joints.iter().all(|j| *j == [0; 4]) && whole(&p.weights) && p.joints.len() == 3);
+        b[0x45A] = 2; // (two bones a vertex, no weight written)
+        let smooth = read(&b).expect("it reads");
+        let p = &smooth.primitives[0];
+        assert!(p.positions.iter().all(|p| p[0] == 0.0) && whole(&p.weights), "{p:?}");
+        assert_eq!((smooth.bones.len(), smooth.unread.len()), (1, 0));
+        // (its vertices all ones: every weight and bone index is 255)
+        let start = pool_of(&b);
+        b[start..start + 60].iter_mut().enumerate().filter(|(i, _)| i % 20 >= 12).for_each(|(_, v)| *v = 0xFF);
+        let bad = read(&b).expect("it reads");
+        assert!(whole(&bad.primitives[0].weights));
+        assert_eq!(
+            bad.unread,
+            ["shape Shape without some of its weights (they name a bone the skeleton has not, 255)"]
+        );
+    }
+
+    /// Where the first vertex buffer of a made-up model starts.
+    fn pool_of(b: &[u8]) -> usize {
+        let fvtx = r64(b, r64(b, 0x28) + 0x20);
+        (r64(b, r64(b, 0xB0) + 8) + u64::from(r32(b, fvtx + 0x48))) as usize
     }
 
     #[test]

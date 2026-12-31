@@ -732,6 +732,7 @@ mod tests {
             height,
             levels: 1,
             kind: content::textures::Kind::Plain2d,
+            layers: 1,
             data: 0,
             size: 0,
             gobs: 0,

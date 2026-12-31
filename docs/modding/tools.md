@@ -386,6 +386,7 @@ Result: `{"file", "bones"}`.
 
 ```text
 Longshot.exe mod catalog [folder] [--out DIR] [--game DIR] [--actors A,B,...] [--maps M,N,...] [--all-maps] [--renderer FILE]
+Longshot.exe mod catalog [folder] [--list] [--kinds K,...] [--find WORDS] [--take KIND:NAME,...] [--yes]
 ```
 
 The game's models and textures a mod names, from **your own copy of the game**, as a local catalog for Blender: a map's
@@ -424,8 +425,37 @@ catalog of another build, or of another game, is made again, its maps too, the f
 [`data`](#data)'s output the catalog is your game's, so **never commit or ship it**: its `index.json` carries the same
 notice, and `check` and `pack` refuse a folder holding it, every file under it.
 
+**Everything the game has, by kind.** `--list` writes `list.jsonl` in the catalog's folder: every `map` (the boss rooms
+too), every `model` (an actor's or not, such as broken pieces) and every `texture`, one a line, with the game's file it is
+from, a model's actors, how a mod uses it and the files it would be written as. `--kinds` names some of the
+kinds. Nothing else is written until you pick it:
+
+- `--find` prints the rows that hold every word.
+- `--take model:Fake_Pot*,texture:*_Alb` writes those (`*` stands for any characters), a model with its pictures, in
+  `game/map-files/`, `game/model-files/` and `game/textures/`. It says first how many and about how large, and wants
+  `--yes` over 2 GB. What is there already is kept, and what can't be read is named with its reason. A run of the mod's
+  own names keeps what you picked.
+
+A picture of several layers, or a sky's six faces, is one PNG with them one under the other, at a half or a quarter of
+its size (or less) when it would be more than 32 million pixels. A bright-light one (BC6H) has its light brought between
+black and white: to look at, not to measure. A 3D picture is not written, and named with its reason.
+
+**What the catalog is for.** Keep stand-ins in your `.blend` (an empty with the actor's name, a material with the game
+texture's name), and the game's own models and pictures in the catalog alone. A Blender tool on a PC with its owner's
+catalog can show them in the stand-ins' place while you work, without saving or exporting them, and a PC without a
+catalog shows the stand-ins.
+
+**Every model and picture of the catalog is marked** `longshot_catalog`, so one that ends up in a mod is recognised
+wherever it lies and whatever it is called: in the names of its mesh and materials and in their custom properties, and in
+a picture's text. Blender keeps the names when it imports, saves and exports; it exports the custom properties only with
+**Include > Custom Properties** on. `check` and `pack` look through every `.glb`, `.gltf`, `.bin`, `.blend` (saved with
+Compress too, by Blender 3.0 or later), `.png` and sound of the mod's folder and refuse a marked one by its name: delete
+it, or in Blender take the game's object, material or picture out and save or export again. What the mark can't do: once
+the names are changed and the properties are gone, or a picture is saved in another format, nothing is left to find.
+
 Result: `{"folder", "made", "kept", "missing"}`; `index.json` names the maps too (`"maps": {map: {"file", "placements"}}`)
-and the characters (`"characters": {actor: file}`).
+and the characters (`"characters": {actor: file}`). With `--list`, `--find` or `--take` it has `"found"`, how many rows
+`--find` found, and `"rows"`, the first 200 of them, too, and `index.json` what was picked (`"taken"`).
 
 ### shapes
 

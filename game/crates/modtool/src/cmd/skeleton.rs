@@ -133,6 +133,19 @@ pub(crate) fn gltf(bones: &[Bone]) -> Value {
     })
 }
 
+/// The skeleton as part of another glTF, whose nodes from `first` on it takes: its nodes ([`gltf`]'s), the roots among
+/// them, and the inverse bind matrices of a skin over all of them, in their order.
+pub(crate) fn skin(bones: &[Bone], first: usize) -> (Vec<Value>, Vec<usize>, Vec<u8>) {
+    let mut doc = gltf(bones);
+    let Value::Array(mut nodes) = doc["nodes"].take() else { return (vec![], vec![], vec![]) };
+    for kid in nodes.iter_mut().filter_map(|n| n.get_mut("children")?.as_array_mut()).flatten() {
+        *kid = json!(kid.as_u64().unwrap_or(0) as usize + first);
+    }
+    let roots = bones.iter().enumerate().filter(|(_, b)| b.parent.is_none()).map(|(i, _)| i + first).collect();
+    let binds = content::assets::bfres_read::inverse_binds(bones);
+    (nodes, roots, binds.iter().flatten().flat_map(|v| v.to_le_bytes()).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use crate::testing::{FakeBuilder, Scratch};

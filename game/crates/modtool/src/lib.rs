@@ -109,6 +109,8 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
     catalog [folder] [--out DIR] [--game DIR] [--actors A,B] [--maps M,N | --all-maps] [--renderer FILE]
                                         the game's models and textures the mod names, from your own game, for
                                         Blender (a local folder: never ship or commit it)
+    catalog [folder] [--list] [--kinds K,L] [--find WORDS] [--take KIND:NAME,...] [--yes]
+                                        everything the game has, by kind: listed, searched, and written when picked
     shapes --model <ModelProjectName>.<FmdbName>
                                         a model's shapes and materials from your own game: the parts a mod can
                                         hide (keep the list on this PC)

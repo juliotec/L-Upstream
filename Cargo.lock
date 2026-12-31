@@ -3757,6 +3757,7 @@ dependencies = [
  "rar-reader",
  "re-index",
  "regex",
+ "ruzstd 0.8.3",
  "script",
  "serde",
  "serde_json",

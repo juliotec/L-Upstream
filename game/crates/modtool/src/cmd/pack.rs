@@ -171,7 +171,7 @@ mod tests {
         let out = s.path().join("x.lsmod").to_string_lossy().into_owned();
         let (r, text) = b.run(&["pack", &dir, "--out", &out]);
         assert!(matches!(r, Err(crate::Error::Failed(_))), "{text}");
-        assert!(text.contains("notes/names.json: mod data's reference"), "{text}");
+        assert!(text.contains("notes/names.json: made from your own game"), "{text}");
         assert!(!s.path().join("x.lsmod").exists());
     }
 }

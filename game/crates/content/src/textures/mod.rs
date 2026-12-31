@@ -19,6 +19,7 @@
 //! guide is docs/modding/textures.md; the renderer's rules docs/dev/reference/architecture.md#texture-packs-replace-at-upload.
 //! The start that uses these (the files read, the packs walked) is `api::textures`.
 
+pub mod bright;
 pub mod recipe;
 pub mod upscale;
 
@@ -202,6 +203,8 @@ pub struct Brti {
     pub levels: u32,
     /// What it is.
     pub kind: Kind,
+    /// Its pictures: an array's layers, a cube's faces (six a cube), a 3D one's slices, else 1.
+    pub layers: u32,
     /// Where its data starts in the file.
     pub data: u64,
     /// Its data's size.
@@ -216,6 +219,17 @@ impl Brti {
     pub fn bytes<'a>(&self, b: &'a [u8]) -> Option<&'a [u8]> {
         let at = usize::try_from(self.data).ok()?;
         b.get(at..at.checked_add(self.size as usize)?)
+    }
+
+    /// Layer `i`'s data in `b`, all its levels: an array's layer or a cube's face (each takes as much as the others).
+    #[must_use]
+    pub fn layer<'a>(&self, b: &'a [u8], i: u32) -> Option<&'a [u8]> {
+        let layers = self.layers.max(1);
+        let one = (self.size / layers) as usize;
+        if one == 0 || !self.size.is_multiple_of(layers) || i >= layers {
+            return None;
+        }
+        self.bytes(b)?.get(one * i as usize..one * (i as usize + 1))
     }
 }
 
@@ -288,6 +302,7 @@ pub fn brtis(b: &[u8], total: u64) -> Option<Vec<Brti>> {
             height: rd32(&b[p + 0x28..]),
             levels: u32::from(rd16(&b[p + 0x16..])),
             kind,
+            layers: depth.max(layers).max(1),
             data,
             size,
             gobs: rd32(&b[p + 0x34..]),

@@ -2,6 +2,10 @@
 //! PC (CONTRIBUTING's rule), so `mod check` and `mod pack` refuse a mod folder that holds one, packed or not (a mod's
 //! folder is often a repository). The output says so near its start, in its notice; a file is that output when its
 //! first 4 KiB hold the notice's mark.
+//!
+//! `mod catalog`'s files each carry a mark of their own too ([`ASSET`]), which Blender keeps when it saves or exports
+//! them, so one is refused wherever it lies and whatever its name: a model, a clip or a material has it in its name
+//! and its custom properties, a picture in a text chunk, a sound in a comment.
 
 use std::io::Read;
 use std::path::Path;
@@ -11,6 +15,12 @@ pub(crate) const NOTICE: &str = "longshot mod data: made on this PC from the pla
                                  Keep it on this PC: never put it in a mod, a package, a repository, an issue or a chat.";
 /// What is looked for: the notice's start.
 const MARK: &[u8] = b"longshot mod data: made on this PC from the player's own game";
+/// The mark in every file `mod catalog` writes. Blender keeps a name through every import, save and export; a custom
+/// property (glTF's `extras`) only through an export with "Custom Properties" on, and an animation's never.
+pub(crate) const ASSET: &str = "longshot_catalog";
+/// The files looked at whole for [`ASSET`]: what holds a model, a clip, a picture or a sound (a script or a page that
+/// only speaks of the mark is none).
+const ASSET_ENDS: [&str; 10] = ["glb", "gltf", "bin", "blend", "png", "wav", "ogg", "opus", "flac", "mp3"];
 /// How much of a file is looked at.
 const HEAD: usize = 4096;
 /// The deepest folder walked.
@@ -27,8 +37,76 @@ pub(crate) fn is_game_data(path: &Path) -> bool {
     head.windows(MARK.len()).any(|w| w == MARK)
 }
 
-/// The files of the mod's folder that are `mod data`'s output, relative with `/`, sorted: every file, shipped or not,
-/// dot files too (`node_modules`, `.git` and `.jj` left out; links not followed).
+/// The marked name of a mesh, a material or a clip called `name`. (A node keeps its plain name: Blender links it by it.)
+#[must_use]
+pub(crate) fn marked(name: &str) -> String {
+    format!("{ASSET}:{name}")
+}
+
+/// Whether `file` is of a kind that must carry [`ASSET`] and its `bytes` don't.
+#[must_use]
+pub(crate) fn unmarked(file: &str, bytes: &[u8]) -> bool {
+    looked_at(Path::new(file)) && !holds(&mut &*bytes)
+}
+
+/// Whether the file at `path` is one [`ASSET`] is looked for in, by its name's end.
+fn looked_at(path: &Path) -> bool {
+    let end = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    // (Blender's older saves beside a file: name.blend1, .blend2)
+    let end = if end.starts_with("blend") { end.trim_end_matches(|c: char| c.is_ascii_digit()) } else { &end };
+    ASSET_ENDS.contains(&end)
+}
+
+/// Whether the file at `path` carries [`ASSET`], anywhere in it (a `.blend` saved with Compress by Blender 3.0 or later
+/// is unpacked for it; an older one's gzip isn't).
+fn is_asset(path: &Path) -> bool {
+    if !looked_at(path) {
+        return false;
+    }
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let mut magic = [0u8; 4];
+    let packed = f.read_exact(&mut magic).is_ok() && magic == ZSTD;
+    if std::io::Seek::rewind(&mut f).is_err() {
+        return false;
+    }
+    let mut f = std::io::BufReader::new(f);
+    if !packed {
+        return holds(&mut f);
+    }
+    // (Blender packs a file as many frames one after the other, then an index in a frame to skip, where this ends)
+    while let Ok(mut frame) = ruzstd::decoding::StreamingDecoder::new(&mut f) {
+        if holds(&mut frame) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A zstd frame's first bytes.
+const ZSTD: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
+
+/// Whether `r` holds [`ASSET`], read a piece at a time (a damaged file: what can be read of it).
+fn holds(r: &mut impl Read) -> bool {
+    let keep = ASSET.len() - 1;
+    let mut piece = vec![0u8; 1 << 16];
+    let mut have = 0;
+    loop {
+        let n = match r.read(&mut piece[have..]) {
+            Ok(0) | Err(_) => return false,
+            Ok(n) => n,
+        };
+        have += n;
+        if piece[..have].windows(ASSET.len()).any(|w| w == ASSET.as_bytes()) {
+            return true;
+        }
+        let from = have.saturating_sub(keep);
+        piece.copy_within(from..have, 0);
+        have -= from;
+    }
+}
+
+/// The files of the mod's folder that are `mod data`'s output, or carry `mod catalog`'s mark, relative with `/`,
+/// sorted: every file, shipped or not, dot files too (`node_modules`, `.git` and `.jj` left out; links not followed).
 #[must_use]
 pub(crate) fn files(dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
@@ -54,7 +132,7 @@ fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
         let Ok(kind) = entry.file_type() else { continue };
         if kind.is_dir() && depth < DEPTH_MAX {
             walk(&entry.path(), &sub, depth + 1, out);
-        } else if kind.is_file() && is_game_data(&entry.path()) {
+        } else if kind.is_file() && (is_game_data(&entry.path()) || is_asset(&entry.path())) {
             out.push(sub);
         }
     }
@@ -75,9 +153,10 @@ fn all(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
 }
 
 /// What `check` and `pack` say of such a file.
-pub(crate) const PROBLEM: &str = "mod data's reference of your own game (its names and texts), which must never be in a \
-                                  mod's folder, a package or a repository: delete it (mod data --out writes one \
-                                  anywhere outside the mod)";
+pub(crate) const PROBLEM: &str = "made from your own game by mod data or mod catalog (or saved or exported from a file \
+                                  that was), which must never be in a mod's folder, a package or a repository: delete \
+                                  it, or in Blender take the game's object, material, picture or clip out and save or \
+                                  export again (your stand-ins stay; the catalog itself is kept outside the mod)";
 
 #[cfg(test)]
 mod tests {
@@ -93,6 +172,29 @@ mod tests {
         s.write("node_modules/x/names.json", &doc);
         s.write("src/main.ts", "export {};\n");
         assert_eq!(files(s.path()), [".hidden/copy.json", "notes/names.json"]);
+    }
+
+    #[test]
+    fn a_marked_file_is_refused_wherever_it_lies_whatever_its_name() {
+        let s = Scratch::new("gamedata-mark");
+        // (its mark across two of the pieces read, as a big file's can be)
+        let mut big = vec![b'x'; (1 << 16) - 5];
+        big.extend_from_slice(marked("Pot").as_bytes());
+        s.write("assets/mine.GLB", &big);
+        s.write("art/room.blend", format!("BLENDER{ASSET}\0"));
+        s.write("art/room.blend1", format!("BLENDER{ASSET}\0"));
+        // (two frames, the mark in the second, then an index to skip, as Blender's Compress writes)
+        let pack = |b: &[u8]| ruzstd::encoding::compress_to_vec(b, ruzstd::encoding::CompressionLevel::Fastest);
+        let mut packed = pack(b"BLENDER");
+        packed.extend(pack(marked("Pot").as_bytes()));
+        packed.extend_from_slice(&[0x5E, 0x2A, 0x4D, 0x18, 1, 0, 0, 0, 0]);
+        s.write("art/packed.blend", &packed);
+        s.write("art/own.blend", pack(b"BLENDER my own"));
+        s.write("art/cut.blend", &packed[..6]);
+        s.write("assets/own.glb", "glTF my own longshot_catalo");
+        s.write("tools/show.py", format!("KEY = \"{ASSET}\"\n"));
+        s.write("README.md", format!("never ship {ASSET}\n"));
+        assert_eq!(files(s.path()), ["art/packed.blend", "art/room.blend", "art/room.blend1", "assets/mine.GLB"]);
     }
 
     #[test]
