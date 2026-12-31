@@ -12,6 +12,7 @@
 #include <vector>
 #include "vk_present_rect.h"
 #include "unseen_rows.h"
+#include "color_dcc.h"
 using namespace lsvk;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x); std::exit(1); } } while(0)
 #define OK(x) CHECK((x)==VK_SUCCESS)
@@ -44,6 +45,7 @@ void record_actual(VkCommandBuffer command,VkImage src,uint32_t sw,uint32_t sh,c
     struct { VkCommandBuffer cmd; } f{command};
     VkImageView view=VK_NULL_HANDLE;
     const bool allow_scale=true, source_srgb=false;
+    const VkImageLayout src_layout=VK_IMAGE_LAYOUT_GENERAL;
     [[maybe_unused]] const VkFormat framegen_format=VK_FORMAT_UNDEFINED;
 #include "cut/present_vk_present.inc"
 }

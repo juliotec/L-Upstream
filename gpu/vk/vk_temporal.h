@@ -62,6 +62,10 @@ int temporal_row();
 /// Whether MAKO Scaler wrote `picture` in this frame, asked once: it sharpens by the Sharpness row itself, so the picture
 /// is not sharpened again (vk_draw.cpp finish_upscale_picture)
 bool temporal_mako_drew(const Texture* picture);
+/// Whether Upscaler=Off graphics stretch (RX_VK_STRETCH_GFX) is enabled.
+bool temporal_stretch_gfx_on();
+/// Whether Upscaler=Off can write directly to a DCC-compressed color attachment via a fullscreen graphics pass.
+bool temporal_stretch_gfx_ready(bool rgba);
 /// NVIDIA DLSS is the Upscaler and drew the game's upscale in this frame or the one or two before: not while it
 /// is refused or failing, when the game's network draws, nor DLAA before the bloom. Any thread
 bool temporal_dlss_drawing();
@@ -223,7 +227,7 @@ bool temporal_hdr_input();
 /// (the dispatch is left out); false: the network runs, the reason logged. With a spatial choice (temporal_spatial)
 /// the same dispatches get its scaler in place of an engine
 bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImageView in_view, Texture* out,
-                      VkImageView out_view, uint32_t out_level);
+                      VkImageView out_view, uint32_t out_level, VkImageView out_attach_view = VK_NULL_HANDLE);
 /// (longshot) The same dispatches, whichever upscaler then draws (vk_draw.cpp world_depth_at, before any of them): while a mod's
 /// World root asks for the depth test (vk_world_depth.h world_depth_wanted), the frame's scene depth (the camera's, as
 /// temporal_note_scene_draw took it) is whole here, and the roots' taps are copied out of it (world_depth_record). Its input

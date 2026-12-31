@@ -428,6 +428,9 @@ enum class Sw : unsigned {
     mirror_small,
     present_gate,
     vsync_auto_fifo,
+    color_dcc,
+    color_dcc_shadow,
+    layer_htile_discard,
     kinds_ahead,
     spirv_page_coalesce,
     spirv_fma_relax,
@@ -885,6 +888,16 @@ struct DevicePolicy {
     // (Stage-1 lossless + Stage-2 cross + 4-corner box PCF), 2 aggressive Stage-1. Default 1 on Steam Deck (Linux, deck_apu),
     // 0 (off) elsewhere. RX_VK_SHADOW_PCF_OPT over it. Read (vk_draw.cpp)
     int shadow_pcf_opt = 0;
+    // Linux Mesa RADV on RDNA 2: hardware color DCC on eligible render targets (COLOR_ATTACHMENT_OPTIMAL <->
+    // SHADER_READ_ONLY_OPTIMAL, no STORAGE_BIT). RX_VK_COLOR_DCC over it. Read (vk_texture.cpp color_dcc_on)
+    bool color_dcc = false;
+    // Linux Mesa RADV on RDNA 2: non-DCC storage shadow image for large (>=1024x512) DCC color targets.
+    // RX_VK_COLOR_DCC_SHADOW over it. Read (vk_texture.cpp color_dcc_shadow_on)
+    bool color_dcc_shadow = false;
+    // Linux Mesa RADV on RDNA 2: per-subresource UNDEFINED -> DEPTH_STENCIL_ATTACHMENT_OPTIMAL discard barrier on
+    // full-slice clears of multi-layer/multi-mip depth arrays for HTILE fast-clear. RX_VK_LAYER_HTILE_DISCARD over it.
+    // Read (vk_draw.cpp, vk_texture.cpp)
+    bool layer_htile_discard = false;
 
     // ---- sizes ----
     // The hardware half of the smaller top levels (policy_rule::small_vram_textures); the site adds Minimum's settings.
@@ -1089,6 +1102,10 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.fog_temporal_period = 0u;
     p.froxel_gi_opt = f.radv() ? 1 : 0;
     p.shadow_pcf_opt = 0;
+    const bool radv_rdna2 = f.radv() && f.rdna2();
+    p.color_dcc = radv_rdna2;
+    p.color_dcc_shadow = false;
+    p.layer_htile_discard = radv_rdna2;
 
     // sizes
     p.small_vram_textures = small_vram_textures(allowed, integrated, f.ram);
@@ -1216,6 +1233,18 @@ template <class Get> void device_policy_env(DevicePolicy& p, const DeviceFacts& 
     if (const char* e = get("RX_VK_VSYNC_AUTO_FIFO"); e && *e) {
         p.vsync_auto_fifo = !env_value_off(e);
         mark(Sw::vsync_auto_fifo, "RX_VK_VSYNC_AUTO_FIFO", e);
+    }
+    if (const char* e = get("RX_VK_COLOR_DCC"); e && *e) {
+        p.color_dcc = !env_value_off(e);
+        mark(Sw::color_dcc, "RX_VK_COLOR_DCC", e);
+    }
+    if (const char* e = get("RX_VK_COLOR_DCC_SHADOW"); e && *e) {
+        p.color_dcc_shadow = !env_value_off(e);
+        mark(Sw::color_dcc_shadow, "RX_VK_COLOR_DCC_SHADOW", e);
+    }
+    if (const char* e = get("RX_VK_LAYER_HTILE_DISCARD"); e && *e) {
+        p.layer_htile_discard = !env_value_off(e);
+        mark(Sw::layer_htile_discard, "RX_VK_LAYER_HTILE_DISCARD", e);
     }
     if (const char* e = get("RX_VK_KINDS_AHEAD"); e && *e) {
         p.kinds_ahead = !env_value_off(e);
@@ -1474,6 +1503,9 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
               p.set(Sw::spirv_fma_relax) ? "*" : "", (unsigned)p.fog_temporal_period,
               p.set(Sw::fog_temporal_period) ? "*" : "", p.froxel_gi_opt, p.set(Sw::froxel_gi_opt) ? "*" : "",
               p.shadow_pcf_opt, p.set(Sw::shadow_pcf_opt) ? "*" : "");
+        l.flag("color_dcc", p.color_dcc, p.set(Sw::color_dcc));
+        l.flag("color_dcc_shadow", p.color_dcc_shadow, p.set(Sw::color_dcc_shadow));
+        l.flag("layer_htile_discard", p.layer_htile_discard, p.set(Sw::layer_htile_discard));
         line(l.text);
     }
     {

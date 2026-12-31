@@ -31,7 +31,7 @@ struct Texture { int format = VK_FORMAT_B10G11R11_UFLOAT_PACK32; };
 static Texture texture, input_texture{VK_FORMAT_R16G16B16A16_SFLOAT};
 static struct { bool push_descriptor = false; } dev;
 static bool vkCmdPushDescriptorSetKHR = true;
-struct ImageInfo { VkImageView imageView; };
+struct ImageInfo { VkImageView imageView; int imageLayout = 0; };
 static struct DrawWork { std::vector<ImageInfo> imgs; } draw_work;
 static DrawWork& dw() { return draw_work; }
 static unsigned handle_value = 5;
@@ -49,7 +49,7 @@ static VkImageView texture_view_of(uint32_t handle, int type, ViewUse use, int f
   return 0;
 }
 static bool typed_upscale(VkCommandBuffer cmd, VkImageView input, VkImageView output, Texture* out, uint32_t level, uint64_t key,
-                          const char* text, bool temporal) {
+                          const char* text, bool temporal, int = 0) {
   ++upscale_calls, fwd = {cmd, input, output, out, level, key, text, temporal};
   return upscale_result;
 }

@@ -250,7 +250,7 @@ parts = [
     "// (the shader clamps its index",
   ] },
   { between = [
-    "const bool depth_img = view && is_depth_texture(tex);",
+    "const VkImageView raw_view = view;",
     "if (tm_mode == 2 && !is_table)",
   ] },
 ]
@@ -901,6 +901,13 @@ name = "the depth's layout ignored"
 replace = [["if (p.ds_aspect && a.depth_layout != b.depth_layout) return false;", "// broken: ignore depth_layout"]]
 
 
+[clo_dcc_colors]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "[[gnu::noinline]] static void dcc_pass_transition_colors_slow(" },
+  { block = "[[gnu::always_inline]] inline void dcc_pass_transition_colors(" },
+]
+
 [clo_begin]
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "bool pass_keeps("}, {block = "void begin_pass("}]
@@ -948,6 +955,14 @@ replace = [["        if (!same_open && !at.depth) {", "        if (!same_open) {
 [[clo_color.mutant]]
 name = "a clear clipped to nothing returns early"
 replace = [["    if (clear_load_op_on() && mask == 0xF && full_rect && rect.extent.width && rect.extent.height) {", "    if (clear_load_op_on() && (!rect.extent.width || !rect.extent.height)) return;\n    if (clear_load_op_on() && mask == 0xF && full_rect) {"]]
+
+[[clo_color.mutant]]
+name = "full-rect color clear with depth bound forgets to discard live DCC shadow before begin_pass"
+replace = [["        // Immediate full-image vkCmdClearAttachments below overwrites every texel of this single-mip/single-layer\n        // target, so discard a live storage shadow before begin_pass instead of copying shadow -> DCC only to clear it.\n        texture_dcc_shadow_discard(at.color[index]);", "        (void)at.color[index];"]]
+
+[[clo_color.mutant]]
+name = "partial color clear with depth bound erroneously discards live DCC shadow"
+replace = [["    if (texture_color_dcc_on_fast() && mask == 0xF && full_rect && rect.extent.width && rect.extent.height &&", "    if (texture_color_dcc_on_fast() && mask == 0xF && rect.extent.width && rect.extent.height &&"]]
 
 [clo_depth]
 source = "gpu/vk/vk_draw.cpp"

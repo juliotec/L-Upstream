@@ -89,6 +89,8 @@ struct Output {
     bool unbindable_image = false;
     void present(bool) {}   // (the presence bits: not checked here)
 };
+static bool dcc_bd_note_sample(Output&, VkImageView, Texture*, bool) { return false; }
+static VkImageLayout dcc_bd_non_depth_layout(VkImageView, const Texture*, bool) { return VK_IMAGE_LAYOUT_GENERAL; }
 static std::vector<Texture*>& draw_sampled() {
     static std::vector<Texture*> textures;
     return textures;

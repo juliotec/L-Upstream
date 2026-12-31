@@ -1756,7 +1756,7 @@ struct HudState {
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t pw = 0, ph = 0, sw = 0, sh = 0;
     VkImage picture = VK_NULL_HANDLE;   // (the picture copied: framegen_hud_before's, its image)
-    const Texture* tex = nullptr;       // (and its texture, at gpu: not read unless texture_alive finds it still there)
+    Texture* tex = nullptr;             // (and its texture, at gpu: not read unless texture_alive finds it still there)
     uint64_t gpu = 0;
     bool fresh = false;                 // (copied since the last present)
     bool ready = false;                 // (this present's source made: fsr3fi_frames gives it)
@@ -1983,10 +1983,11 @@ bool hud_source(VkCommandBuffer cmd, VkImageView frame, VkFormat frame_format, u
         logf("vk: fsr3fi: the HUD mask's images (%ux%u) were not made: the HUD guessed", w, h);
         return hud.prev = false;
     }
+    if (is_dcc_color_texture(hud.tex)) texture_transition_layout(cmd, hud.tex, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     full_barrier(cmd);   // (the picture's last writes and reads, and the last readers of this source)
     const VkImageCopy c{{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0},
                         {hud.pw, hud.ph, 1}};
-    vkCmdCopyImage(cmd, hud.picture, VK_IMAGE_LAYOUT_GENERAL, hud.after[k].image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    vkCmdCopyImage(cmd, hud.picture, hud.tex->layout, hud.after[k].image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     full_barrier(cmd);
     // (pq: the native HDR picture, already encoded as the frame is; else linear, sRGB-encoded under the HUD: fg_hud.comp)
     const int32_t pc[5] = {x0, y0, (int32_t)w, (int32_t)h, pq ? 1 : 0};
@@ -2100,10 +2101,11 @@ void framegen_hud_before(VkCommandBuffer cmd, Texture* picture, uint32_t level) 
         logf("vk: fsr3fi: the HUD mask's copy (%ux%u) was not made: the HUD guessed", hud.pw, hud.ph);
         return;
     }
+    if (is_dcc_color_texture(picture)) texture_transition_layout(cmd, picture, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     full_barrier(cmd);   // (the upscale's writes; and the last presents' mask and layer passes, which read this copy)
     const VkImageCopy c{{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0},
                         {hud.pw, hud.ph, 1}};
-    vkCmdCopyImage(cmd, picture->image, VK_IMAGE_LAYOUT_GENERAL, before.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    vkCmdCopyImage(cmd, picture->image, picture->layout, before.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     full_barrier(cmd);   // (before the game draws its HUD into the picture)
     hud.picture = picture->image, hud.tex = picture, hud.gpu = picture->gpu;
     hud.fresh = true;

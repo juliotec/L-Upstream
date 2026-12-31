@@ -118,8 +118,11 @@
 #include "shaders/dlss_meshcap_count_comp_spv.h"
 #include "shaders/dlss_meshcap_frag_spv.h"
 #include "shaders/dlss_meshcap_vert_spv.h"
+#include "color_dcc.h"
 #include "shaders/dlss_out_comp_spv.h"
+#include "shaders/dlss_out_frag_spv.h"
 #include "shaders/dlss_out_rgba_comp_spv.h"
+#include "shaders/fx_vert_spv.h"
 #include "shaders/dlss_prep_comp_spv.h"
 #include "shaders/dlss_prep_packed_comp_spv.h"
 #include "shaders/mako_scale_comp_spv.h"
@@ -312,6 +315,10 @@ struct State {
     VkPipelineLayout mako_layout[2]{};
     VkPipeline mako[2]{};
     bool mako_tried[2]{};
+    VkDescriptorSetLayout stretch_gfx_set = VK_NULL_HANDLE;
+    VkPipelineLayout stretch_gfx_layout = VK_NULL_HANDLE;
+    VkPipeline stretch_gfx[2]{};   // (0: B10G11R11, 1: RGBA16F fullscreen triangle for Upscaler=Off on DCC targets)
+    bool stretch_gfx_tried[2]{};
     const Texture* mako_picture = nullptr;   // (what it wrote last, and the frame: temporal_mako_drew)
     uint64_t mako_frame = 0;
     VkSampler point = VK_NULL_HANDLE, linear = VK_NULL_HANDLE;
@@ -723,6 +730,86 @@ bool make_mako(bool rgba) {
                                 rgba ? "RGBA16F" : "packed");
     }
     return s.mako[rgba] != VK_NULL_HANDLE;
+}
+
+bool stretch_gfx_on() {
+    if (!texture_color_dcc_on_fast()) [[likely]] return false;
+    static const bool on = env_on_or("RX_VK_STRETCH_GFX", 1);
+    return on;
+}
+
+/// Fullscreen 1-triangle graphics pipeline for Upscaler=Off onto DCC-compressed color targets
+/// (writes directly to COLOR_ATTACHMENT_OPTIMAL, avoiding STORAGE_IMAGE dcc_shadow_image copies and full barriers).
+bool make_stretch_gfx(bool rgba) {
+    if (!stretch_gfx_on() || !dev.push_descriptor || !vkCmdPushDescriptorSetKHR) return false;
+    State& s = st();
+    if (s.stretch_gfx[rgba]) return true;
+    if (s.stretch_gfx_tried[rgba]) return false;
+    s.stretch_gfx_tried[rgba] = true;
+    if (!s.stretch_gfx_set) {
+        VkDescriptorSetLayoutBinding b{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+        li.bindingCount = 1, li.pBindings = &b;
+        if (vkCreateDescriptorSetLayout(dev.device, &li, nullptr, &s.stretch_gfx_set) != VK_SUCCESS)
+            return s.stretch_gfx_set = VK_NULL_HANDLE, false;
+        const VkPushConstantRange pr{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 8};
+        VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        pi.setLayoutCount = 1, pi.pSetLayouts = &s.stretch_gfx_set;
+        pi.pushConstantRangeCount = 1, pi.pPushConstantRanges = &pr;
+        if (vkCreatePipelineLayout(dev.device, &pi, nullptr, &s.stretch_gfx_layout) != VK_SUCCESS)
+            return s.stretch_gfx_layout = VK_NULL_HANDLE, false;
+    }
+    if (!s.stretch_gfx_layout) return false;
+    const auto vspv = BUILTIN_SPV(FX_VERT_SPV);
+    const auto fspv = BUILTIN_SPV(DLSS_OUT_FRAG_SPV);
+    VkShaderModuleCreateInfo vmi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    vmi.codeSize = vspv.size, vmi.pCode = vspv.code;
+    VkShaderModuleCreateInfo fmi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    fmi.codeSize = fspv.size, fmi.pCode = fspv.code;
+    VkShaderModule vm = VK_NULL_HANDLE, fm = VK_NULL_HANDLE;
+    {
+        IntelDriverGate gate;
+        if (extern_guarded_shader_module(&vmi, &vm) != VK_SUCCESS ||
+            extern_guarded_shader_module(&fmi, &fm) != VK_SUCCESS) {
+            if (vm) vkDestroyShaderModule(dev.device, vm, nullptr);
+            if (fm) vkDestroyShaderModule(dev.device, fm, nullptr);
+            return false;
+        }
+    }
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vm, "main"};
+    stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fm, "main"};
+    VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    vp.viewportCount = vp.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode = VK_POLYGON_MODE_FILL, rs.cullMode = VK_CULL_MODE_NONE, rs.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineColorBlendAttachmentState ba{};
+    ba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cb.attachmentCount = 1, cb.pAttachments = &ba;
+    const VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    ds.dynamicStateCount = 2, ds.pDynamicStates = dyn;
+    const VkFormat fmt = rgba ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    ri.colorAttachmentCount = 1, ri.pColorAttachmentFormats = &fmt;
+    VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    gi.pNext = &ri;
+    gi.stageCount = 2, gi.pStages = stages;
+    gi.pVertexInputState = &vi, gi.pInputAssemblyState = &ia, gi.pViewportState = &vp, gi.pRasterizationState = &rs;
+    gi.pMultisampleState = &ms, gi.pColorBlendState = &cb, gi.pDynamicState = &ds, gi.layout = s.stretch_gfx_layout;
+    VkPipeline pipe = VK_NULL_HANDLE;
+    const bool ok = extern_guarded_graphics(VK_NULL_HANDLE, &gi, &pipe) == VK_SUCCESS;
+    vkDestroyShaderModule(dev.device, vm, nullptr);
+    vkDestroyShaderModule(dev.device, fm, nullptr);
+    if (ok) s.stretch_gfx[rgba] = pipe;
+    return s.stretch_gfx[rgba] != VK_NULL_HANDLE;
 }
 
 // 32-bit B10G11R11 temporal targets for SDR FSR 3.1 (halves s.color / s.output VRAM & bandwidth).
@@ -2517,6 +2604,7 @@ static bool flow_light_keep(VkCommandBuffer cmd, Image& to, Texture* color, uint
             logf("vk: upscaler: motion capture: a flow-map water's light is not kept: %s; its slide is not written", why);
         return false;
     }
+    if (is_dcc_color_texture(color)) texture_transition_layout(cmd, color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     full_barrier(cmd, "barrier (motion capture: before the water's light is kept)");   // (the draws before)
     VkImageBlit b{};
     b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, layer, 1};
@@ -2700,12 +2788,64 @@ bool temporal_motion_pipeline(const BuiltinSpv& vert, const BuiltinSpv& frag, Vk
 }
 
 namespace {
+bool stretch_record_gfx(VkCommandBuffer cmd, VkImageView in_view, VkImageLayout in_layout, Texture* out, VkImageView out_view,
+                        uint32_t ow, uint32_t oh) {
+    if (!out) return false;
+    const color_dcc::StretchGfxDesc sd{stretch_gfx_on(), false, 0, false, is_dcc_color_texture(out),
+                                       out->usage, out->samples, out->levels, out->layers, out_view != VK_NULL_HANDLE};
+    if (!color_dcc::stretch_gfx_eligible(sd)) return false;
+    State& s = st();
+    const bool rgba = out->format == VK_FORMAT_R16G16B16A16_SFLOAT;
+    if (!make_pipelines() || !make_stretch_gfx(rgba)) return false;
+    struct Disturbed {
+        ~Disturbed() { descriptors_disturbed(); }
+    } disturbed;
+    if (in_layout == VK_IMAGE_LAYOUT_GENERAL) {
+        stage_barrier(cmd,
+                      VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                          VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT |
+                          VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    }
+    texture_transition_layout(cmd, out, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, true);
+    VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    ca.imageView = out_view;
+    ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea = {{0, 0}, {ow, oh}};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &ca;
+    vkCmdBeginRendering(cmd, &ri);
+    const VkViewport vp{0.0f, 0.0f, (float)ow, (float)oh, 0.0f, 1.0f};
+    const VkRect2D sc{{0, 0}, {ow, oh}};
+    vkCmdSetViewport(cmd, 0, 1, &vp);
+    vkCmdSetScissor(cmd, 0, 1, &sc);
+    const VkDescriptorImageInfo info{s.linear, in_view, in_layout};
+    VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    w.dstBinding = 0, w.descriptorCount = 1, w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    w.pImageInfo = &info;
+    const int32_t pc[2] = {(int32_t)ow, (int32_t)oh};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.stretch_gfx[rgba]);
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.stretch_gfx_layout, 0, 1, &w);
+    vkCmdPushConstants(cmd, s.stretch_gfx_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    vkCmdEndRendering(cmd);
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true, std::memory_order_relaxed))
+        logf("vk: upscaler: Off: using 1-triangle graphics DCC pass for %ux%u %s output", ow, oh, rgba ? "RGBA16F" : "packed");
+    return true;
+}
+
 /// The network's input (in_view: square-root encoded) into its output (out, ow x oh), squared back to linear colour and
 /// stretched with a linear filter, at the same size a copy (shaders/dlss_out.comp). The Upscaler's Off (stretch), and the network
 /// after DLAA ran before the bloom (temporal_upscale). mako (the row's MAKO Scaler): its shader in the linear filter's place,
 /// set false when it was not made and the linear one drew. With the chain's lock held; false: no shader was made
-bool stretch_record(VkCommandBuffer cmd, VkImageView in_view, const Texture* out, VkImageView out_view, uint32_t ow, uint32_t oh,
-                    bool* mako = nullptr) {
+bool stretch_record(VkCommandBuffer cmd, VkImageView in_view, VkImageLayout in_layout, Texture* out, VkImageView out_view,
+                    uint32_t ow, uint32_t oh, bool* mako = nullptr) {
     State& s = st();
     const bool rgba = out->format == VK_FORMAT_R16G16B16A16_SFLOAT;
     if (!make_pipelines()) return false;
@@ -2715,12 +2855,16 @@ bool stretch_record(VkCommandBuffer cmd, VkImageView in_view, const Texture* out
     struct Disturbed {   // (the program's descriptor pushes are gone from the bind point and are pushed again)
         ~Disturbed() { descriptors_disturbed(); }
     } disturbed;
+    if (out && is_dcc_color_texture(out) && out->dcc_shadow_image) {
+        const bool full_ow = out->levels == 1u && out->layers == 1u && ow == out->width && oh == out->height;
+        texture_dcc_shadow_enter(cmd, out, true, false, full_ow);
+    }
     full_barrier(cmd);   // (the scene's colour, written before)
     struct {
         int32_t size[2];
         float sharpness;
     } pc{{(int32_t)ow, (int32_t)oh}, scaler ? (float)std::clamp(settings_now().sharpness, 0, 100) / 100.0f : 0.0f};
-    const VkDescriptorImageInfo info[2] = {{s.linear, in_view, VK_IMAGE_LAYOUT_GENERAL},
+    const VkDescriptorImageInfo info[2] = {{s.linear, in_view, in_layout},
                                            {VK_NULL_HANDLE, out_view, VK_IMAGE_LAYOUT_GENERAL}};
     VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
     w[0].dstBinding = 0, w[0].descriptorCount = 1, w[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -2751,10 +2895,10 @@ static void route_drawn(upscale_route::Route route, int engine, uint32_t rw, uin
 /// dispatches, found the same way). known: one of the gameplay networks by its key; else a network of that shape, taken only
 /// when its input is this frame's scene (the camera temporal_note_scene_draw took) and its output the picture. true: written
 bool stretch(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImageView in_view, Texture* out, VkImageView out_view,
-             uint32_t out_level) {
+             uint32_t out_level, VkImageView out_attach_view = VK_NULL_HANDLE) {
     State& s = st();
     std::lock_guard lk(s.mu);
-    if (!in || !in_view || !out || !out_view || !temporal_colour_pair(in->format, out->format)) return false;
+    if (!in || !in_view || !out || (!out_view && !out_attach_view) || !temporal_colour_pair(in->format, out->format)) return false;
     const bool rgba = out->format == VK_FORMAT_R16G16B16A16_SFLOAT;
     const uint32_t ow = std::max(1u, out->width >> out_level), oh = std::max(1u, out->height >> out_level);
     if (ow < in->width || oh < in->height) return false;   // (never a network that makes its picture smaller)
@@ -2767,14 +2911,29 @@ bool stretch(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImage
     } else {
         note_output(out, out_level);
     }
-    s.cam.valid = false;   // (each frame's own camera)
     bool mako = temporal_row() == ur::MAKO;
     const char* const name = mako ? "MAKO" : "Off";
-    if (!stretch_record(cmd, in_view, out, out_view, ow, oh, &mako)) {
-        static bool told = false;
-        if (!told) told = true, logf("vk: upscaler: %s: its shader was not made: the game's upscale runs", name);
-        return false;
+    const bool in_shadow = is_dcc_color_texture(in) && in->dcc_shadow_image && in->dcc_shadow_live &&
+                           texture_dcc_shadow_direct_sample_on();
+    if (in_shadow) texture_dcc_shadow_enter(cmd, in, false, true);
+    else if (is_dcc_color_texture(in)) {
+        if (in->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) in->dcc_sampled_after_write = true;
+        texture_transition_layout(cmd, in, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     }
+    const VkImageLayout in_layout =
+        (is_dcc_color_texture(in) && !in_shadow) ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+    const bool gfx_done = !mako && out_level == 0 && in != out && is_dcc_color_texture(out) &&
+                          out_attach_view != VK_NULL_HANDLE &&
+                          stretch_record_gfx(cmd, in_view, in_layout, out, out_attach_view, ow, oh);
+    if (!gfx_done) {
+        if (!out_view || out_view == out_attach_view) return false;
+        if (!stretch_record(cmd, in_view, in_layout, out, out_view, ow, oh, &mako)) {
+            static bool told = false;
+            if (!told) told = true, logf("vk: upscaler: %s: its shader was not made: the game's upscale runs", name);
+            return false;
+        }
+    }
+    s.cam.valid = false;   // (each frame's own camera)
     s.mako_picture = mako ? out : nullptr, s.mako_frame = texture_frame_no();
     // (the log: once, and again at another size, as the dynamic resolution or the Render resolution row moves it)
     static uint64_t told = 0;
@@ -2855,10 +3014,20 @@ void fg_inputs(VkCommandBuffer cmd, bool known, Texture* in, VkImageView in_view
     // (without a frame before to move from the motion is zero and not handed over, FSR's own inputs this frame; the skinned
     // draws are drawn all the same, as their poses are the next frame's frame before)
     full_barrier(cmd);   // (the scene's colour and depth, written before)
+    VkImageLayout fg_in_layout = VK_IMAGE_LAYOUT_GENERAL;
+    if (is_dcc_color_texture(in)) {
+        if (in->dcc_shadow_image && in->dcc_shadow_live && texture_dcc_shadow_direct_sample_on()) {
+            texture_dcc_shadow_enter(cmd, in, false, true);
+        } else {
+            if (in->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) in->dcc_sampled_after_write = true;
+            texture_transition_layout(cmd, in, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            fg_in_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+    }
     texture_transition_layout(cmd, cam.depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     {
         GprofSpan gp(cmd, "dlss_prep");
-        const VkDescriptorImageInfo info[5] = {{s.point, in_view, VK_IMAGE_LAYOUT_GENERAL},
+        const VkDescriptorImageInfo info[5] = {{s.point, in_view, fg_in_layout},
                                                {s.point, dview, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
                                                {VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, s.depth.view, VK_IMAGE_LAYOUT_GENERAL},
@@ -3143,7 +3312,18 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
 
     const auto prep = [&] {
         GprofSpan gp(cmd, "dlss_prep");
-        const VkDescriptorImageInfo info[5] = {{s.point, in_view, VK_IMAGE_LAYOUT_GENERAL},
+        VkImageLayout prep_in_layout = VK_IMAGE_LAYOUT_GENERAL;
+        if (is_dcc_color_texture(in)) {
+            Texture* in_mut = const_cast<Texture*>(in);
+            if (in_mut->dcc_shadow_image && in_mut->dcc_shadow_live && texture_dcc_shadow_direct_sample_on()) {
+                texture_dcc_shadow_enter(cmd, in_mut, false, true);
+            } else {
+                if (in_mut->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) in_mut->dcc_sampled_after_write = true;
+                texture_transition_layout(cmd, in_mut, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                prep_in_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+        }
+        const VkDescriptorImageInfo info[5] = {{s.point, in_view, prep_in_layout},
                                                {s.point, dview, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
                                                {VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, s.depth.view, VK_IMAGE_LAYOUT_GENERAL},
@@ -3278,8 +3458,13 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     checkpoint_mark(cmd, key, 'n');
     if (!async_moved && !fuse_out && dlss_nr_chain(cmd, f, hdr, nr_picture)) final_picture = nr_picture;   // (else on the compute queue, behind DLSS)
     checkpoint_mark(cmd, key, 'o');
-    const auto output_pass = [ow, oh, sampler = native ? s.linear : s.point, final_picture, out_view = out_view, out_pipe, out_layout](VkCommandBuffer cmd) {
+    const auto output_pass = [pre, out, ow, oh, out_level, sampler = native ? s.linear : s.point, final_picture, out_view = out_view, out_pipe, out_layout](VkCommandBuffer cmd) {
         GprofSpan gp(cmd, "dlss_out");
+        if (!pre && out && is_dcc_color_texture(out) && out->dcc_shadow_image) {
+            const bool full_ow = color_dcc::shadow_discard_allowed(true, ow, oh, out->width, out->height,
+                                                                   out->levels, out->layers, out_level, out->layout);
+            texture_dcc_shadow_enter(cmd, const_cast<Texture*>(out), true, false, full_ow);
+        }
         const int32_t opc[2] = {(int32_t)ow, (int32_t)oh};
         const VkDescriptorImageInfo info[2] = {{sampler, final_picture.view, VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, out_view, VK_IMAGE_LAYOUT_GENERAL}};
@@ -3402,6 +3587,17 @@ bool temporal_mako_drew(const Texture* picture) {
     return drew;
 }
 
+bool temporal_stretch_gfx_on() {
+    return stretch_gfx_on();
+}
+
+bool temporal_stretch_gfx_ready(bool rgba) {
+    if (!stretch_gfx_on()) return false;
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    return make_pipelines() && make_stretch_gfx(rgba);
+}
+
 VkImageView temporal_scene_depth_view(VkCommandBuffer cmd, Texture* depth) {
     if (!depth || !depth->image) return VK_NULL_HANDLE;
     State& s = st();
@@ -3426,13 +3622,13 @@ VkImageView temporal_tail_depth(uint32_t width, uint32_t height, bool* reversed)
 }
 
 bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImageView in_view, Texture* out,
-                      VkImageView out_view, uint32_t out_level) {
+                      VkImageView out_view, uint32_t out_level, VkImageView out_attach_view) {
     const int mode = temporal_mode();
     // (longshot) no engine, and AMD FSR 3.1's frame interpolation asked for: the chain's motion for it all the same, the
     // network (or Off's stretch) drawing the picture as before
     if (temporal_fg_inputs()) fg_inputs(cmd, known, in, in_view, out, out_level);
     if (mode == ur::GAME) temporal_note_scene_upscale(known, in, out, out_level);
-    if (mode == ur::GAME) return temporal_spatial() && stretch(cmd, key, known, in, in_view, out, out_view, out_level);
+    if (mode == ur::GAME) return temporal_spatial() && stretch(cmd, key, known, in, in_view, out, out_view, out_level, out_attach_view);
     State& s = st();
     std::lock_guard lk(s.mu);
     if (!known) {   // (another network of the upscale's shape: only the scene into the picture, the rest untouched and unsaid)
@@ -3469,7 +3665,15 @@ bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in
     if (s.pre_drawn == now) {
         const uint32_t ow = out ? std::max(1u, out->width >> out_level) : 0, oh = out ? std::max(1u, out->height >> out_level) : 0;
         if (!in || !in_view || !out || !out_view || !temporal_colour_pair(in->format, out->format) || ow != in->width ||
-            oh != in->height || !stretch_record(cmd, in_view, out, out_view, ow, oh))
+            oh != in->height)
+            return fail("DLAA ran before the bloom, and the network's input could not be copied");
+        const bool in_shadow = is_dcc_color_texture(in) && in->dcc_shadow_image && in->dcc_shadow_live &&
+                               texture_dcc_shadow_direct_sample_on();
+        if (in_shadow) texture_dcc_shadow_enter(cmd, in, false, true);
+        else if (is_dcc_color_texture(in)) texture_transition_layout(cmd, in, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        const VkImageLayout in_layout =
+            (is_dcc_color_texture(in) && !in_shadow) ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+        if (!stretch_record(cmd, in_view, in_layout, out, out_view, ow, oh))
             return fail("DLAA ran before the bloom, and the network's input could not be copied");
         static std::atomic<uint64_t> told{0};
         if (told.exchange(key) != key)

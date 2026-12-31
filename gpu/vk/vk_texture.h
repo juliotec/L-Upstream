@@ -77,8 +77,10 @@ struct Texture {
     bool gpu_written = false; // the GPU rendered, copied or stored into it: the image is the content
     bool only_cleared = false; // (longshot) all the GPU did was clear it: what the CPU writes after still counts (a font cache's glyphs)
     bool image_empty = false;  // (RX_VK_ASTC_BC1, RX_VK_ASTC_BC5) its image made again holds nothing: the next upload is whole
+    bool color_dcc = false;    // (RX_VK_COLOR_DCC: packed in existing padding beside gpu_written so hot CL0-CL8 offsets match baseline)
     uint64_t gpu_gen = 0;     // (the memory generation when the GPU last wrote it: CPU writes after it are taken)
     bool released = false;    // its texture was finalized after the GPU wrote it: CPU writes count again
+    bool dcc_sampled_after_write = false;   // (RX_VK_COLOR_DCC: eagerly transition COLOR_ATTACHMENT -> SHADER_READ_ONLY on end_open_pass)
     uint64_t release_gen = 0;
     uint64_t gpu_draw_value = 0;   // (last recording that wrote the image, for byte-exact storage invalidation)
     uint64_t gpu_wrote_seen = 0;   // (the newest finished GPU write into its storage it was uploaded after)
@@ -118,6 +120,17 @@ struct Texture {
         uint32_t level;
     };
     std::vector<BlockAttachment> block_attachments;
+    // Cold RX_VK_COLOR_DCC_SHADOW state kept at tail so hot fields preserve baseline cache-line layout;
+    // dcc_shadow_views is heap-allocated lazily only when a storage shadow view is actually created.
+    VkImage dcc_shadow_image = VK_NULL_HANDLE;
+    VmaAllocation dcc_shadow_alloc = nullptr;
+    uint64_t dcc_shadow_bytes = 0;   // (counted in total_bytes and account_sample while dcc_shadow_image is alive)
+    std::unique_ptr<std::unordered_map<uint64_t, VkImageView>> dcc_shadow_views;
+    VkImageLayout dcc_shadow_saved_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    uint64_t dcc_shadow_flushed_rec = 0;   // (up_rec_id when main cmd copied a dirty shadow back; later uploads in same rec go after it)
+    bool dcc_shadow_live = false;
+    bool dcc_shadow_dirty = false;
+    bool dcc_shadow_need_read_barrier = false;
 };
 
 /// Makes texels [x, x + w) x [y, y + h) of level `level`, layers [first, first + count), of a sparse texture resident
@@ -193,7 +206,7 @@ struct OutputTrialBacking {
 std::unique_ptr<OutputTrialBacking> output_probe_backing(const nvn_tex* targets, bool fail_second,
                                                         unsigned& made, uint64_t& bytes);
 void take_output_trial_image(const nvn_tex* t, const VkImageCreateInfo& shape, VkImage& image, VmaAllocation& allocation);
-Texture* texture_get(const nvn_tex* t, bool for_sampling);
+Texture* texture_get(const nvn_tex* t, bool for_sampling, bool allow_color_dcc = false);
 /// (longshot, RX_VK_TEX_AHEAD: texture_ahead.h) Textures made and uploaded before their first draw, while the frames are
 /// light. The host's announcements: a texture the game made, and one it released (any thread)
 void texture_ahead_made(const nvn_tex* t);
@@ -400,12 +413,69 @@ int64_t dispatch_barriers_owed();
 /// Marks cmd clean for pass_start_barrier (clears other_work_since_barrier and syncs last_frag_epoch to work_epoch) after
 /// self-contained fallback/meshconv work that ran after a full_barrier and only wrote private buffers already synced by stage_barrier.
 void note_pass_start_clean(VkCommandBuffer cmd);
+/// Marks cmd clean for pass_start_barrier when end_open_pass already synchronized every written DCC color attachment via emit_layout_barrier.
+void note_pass_start_clean_dcc(VkCommandBuffer cmd);
+/// (RX_VK_COLOR_DCC) Immutable post-device-init fast checks (reflecting device_policy + env overrides).
+[[gnu::always_inline]] inline bool texture_color_dcc_on_fast() {
+    return dev.policy.color_dcc;
+}
+[[gnu::always_inline]] inline bool texture_layer_htile_discard_on_fast() {
+    return dev.policy.layer_htile_discard;
+}
 inline bool is_depth_texture(const Texture* t) {
     return t && (t->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
 }
-/// Transitions a depth/stencil texture to `target` layout on `cmd` if its current layout differs (no-op for colour
-/// textures or when already in `target`). When `discard` is true, `oldLayout` is UNDEFINED (caller guarantees the whole
-/// image is overwritten next).
+inline bool is_dcc_color_texture(const Texture* t) {
+    return texture_color_dcc_on_fast() && t && t->color_dcc;
+}
+inline bool is_tracked_layout_texture(const Texture* t) {
+    return t && ((t->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0 ||
+                 (texture_color_dcc_on_fast() && t->color_dcc));
+}
+/// (vk_draw.cpp) Ends any open render pass, clears cached Targets, and returns the active command buffer for lazy DCC opt-out.
+VkCommandBuffer draw_prepare_for_dcc_drop();
+/// (vk_texture.cpp) Logs close-time RX_VK_COLOR_DCC totals.
+void texture_color_dcc_close();
+/// (vk_texture.cpp, RX_VK_COLOR_DCC) Lazily drops color DCC so a direct storage-image consumer (e.g. sharpen/screen effects)
+/// can access `tex->image` with STORAGE_BIT in GENERAL layout.
+void texture_ensure_color_storage(Texture* tex);
+/// (RX_VK_COLOR_DCC_SHADOW) Transitions storage shadow image to GENERAL (copying DCC -> shadow unless full_overwrite is proven
+/// or the main image layout is UNDEFINED), or emits a read barrier when sampling a live shadow.
+void texture_dcc_shadow_enter(VkCommandBuffer cmd, Texture* tex, bool is_written, bool is_read = true,
+                              bool full_overwrite = false);
+/// (RX_VK_DCC_SHADOW_DIRECT_SAMPLE) Whether sampled reads may bind dcc_shadow_image directly while dcc_shadow_live.
+bool texture_dcc_shadow_direct_sample_on();
+/// (RX_VK_DCC_SHADOW_DIRECT_SAMPLE) Whether texture_dcc_shadow_enter requires ending the active render pass / emitting a barrier.
+bool texture_dcc_shadow_needs_enter(const Texture* tex, bool is_written, bool is_read);
+/// (RX_VK_COLOR_DCC_SHADOW) Inline fast-path counters (updated on dcc_shadow_live flips).
+extern std::atomic<uint64_t> g_dcc_shadow_gen;
+extern std::atomic<int32_t> g_dcc_shadow_live_count;
+[[gnu::always_inline]] inline uint64_t texture_dcc_shadow_gen_fast() {
+    return g_dcc_shadow_gen.load(std::memory_order_relaxed);
+}
+[[gnu::always_inline]] inline bool texture_dcc_any_shadow_live() {
+    return g_dcc_shadow_live_count.load(std::memory_order_relaxed) != 0;
+}
+/// (RX_VK_COLOR_DCC_SHADOW) Generation bumped whenever any texture flips dcc_shadow_live.
+uint64_t texture_dcc_shadow_generation();
+/// (RX_VK_COLOR_DCC_SHADOW) Discards live shadow state immediately when a full-image pending clear is queued.
+void texture_dcc_shadow_discard(Texture* tex);
+/// (RX_VK_DCC_SHADOW_DIRECT_SAMPLE) Exclude active color attachments from direct shadow sampling during build_descriptors.
+void texture_dcc_shadow_set_rt(Texture* const* colors, int n);
+bool texture_dcc_shadow_is_rt(const Texture* tex);
+/// (RX_VK_COLOR_DCC_SHADOW) Marks whether the current ViewUse::Storage lookup reads the image (read/read-write drops DCC if !live).
+void texture_dcc_set_storage_reads(bool reads);
+bool texture_dcc_storage_reads();
+/// (RX_VK_COLOR_DCC_SHADOW) Validates a cached handle_hits entry against the texture's current backing image and storage access.
+bool texture_dcc_handle_hit_valid(const Texture* tex, ViewUse use, bool req_storage_reads, bool cached_color_dcc,
+                                  bool cached_dcc_shadow, bool cached_storage_reads, uint64_t cached_shadow_gen,
+                                  uint64_t cur_shadow_gen, VkImage cached_backing);
+bool texture_dcc_view_uses_shadow(const Texture* tex, ViewUse use);
+/// (RX_VK_COLOR_DCC) Whether `view` format is DCC-compatible with `base` format (same format or sRGB pair).
+bool texture_dcc_format_compatible(VkFormat base, VkFormat view);
+/// Transitions a tracked depth/stencil or color DCC texture to `target` layout on `cmd` if its current layout differs
+/// (no-op for untracked colour textures or when already in `target`). When `discard` is true, `oldLayout` is UNDEFINED
+/// (caller guarantees the whole image is overwritten next).
 void texture_transition_layout(VkCommandBuffer cmd, Texture* tex, VkImageLayout target, bool discard = false);
 /// (a picture for each eye, vk_stereo.h; outside a pass) Before a copy or a blit into level of an eyes' depth picture, on a driver that
 /// would test its left layer against an old clear (device_policy.h depth_left_attached): that layer attached in a pass of nothing.
@@ -413,6 +483,9 @@ void texture_transition_layout(VkCommandBuffer cmd, Texture* tex, VkImageLayout 
 void texture_depth_fill_begins(VkCommandBuffer cmd, Texture* tex, uint32_t level);
 /// (the same; the replay's thread) Every picture of the eyes': the right's made the left's
 void textures_right_from_left(VkCommandBuffer cmd);
+/// Discards a single mip/layer subresource of a multi-layer/multi-mip tracked depth texture (UNDEFINED -> layout)
+/// so full-slice clears on array render targets (e.g. shadow cascades) can use hardware HTILE fast clear.
+void texture_discard_subresource(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, VkImageLayout layout);
 /// Full barriers recorded and left out (RX_VK_BARRIER_DEDUPE_OFF=1: none), since the start
 void barrier_stats(int64_t* made, int64_t* left_out);
 /// (longshot) Set around a draw's sampled-texture lookups (vk_draw.cpp): a new ASTC texture there may wait for a later frame

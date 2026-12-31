@@ -93,6 +93,7 @@ struct { bool in_pass = false; } compact;
 void pool_put(Dead& d) { destroyed.insert(d.image); }
 std::mutex pool_mu;
 void pool_live_add(uint64_t, int) {}
+void retire_dcc_shadow(Texture&, uint64_t) {}
 #include "cut/rb_gone.inc"
 #include "cut/rb_destroy_later.inc"
 void dead_list(uint64_t completed) {

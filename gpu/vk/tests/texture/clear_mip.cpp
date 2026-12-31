@@ -19,6 +19,7 @@ struct Texture {
 inline bool is_depth_texture(const Texture* t) {
     return t && (t->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
 }
+inline bool is_dcc_color_texture(const Texture*) { return false; }
 void texture_transition_layout(VkCommandBuffer, Texture* t, VkImageLayout target, bool = false) {
     if (is_depth_texture(t) && t->image) t->layout = target;
 }

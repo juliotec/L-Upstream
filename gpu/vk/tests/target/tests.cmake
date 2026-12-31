@@ -10,3 +10,6 @@ ls_test(target_image_reuse SOURCES target_image_reuse.cpp CUTS target_dead_struc
 ls_test(depth_layouts SOURCES depth_layouts.cpp CUTS depth_create_init depth_transition depth_pending_struct depth_pass depth_xfer NEEDS vulkan_headers
         FLAGS -O1 -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable
         -Wno-unused-but-set-variable WARN)
+ls_test(color_dcc SOURCES color_dcc.cpp CUTS dcc_tex_ops dcc_upload_zero_clear dcc_pass_end dcc_draw_sync_and_disturbed
+        dcc_stretch_and_fx dcc_dispatch_fx_and_fallback dcc_evict_writeback dcc_pass_and_rt NEEDS vulkan_headers
+        FLAGS -O1 -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable WARN)

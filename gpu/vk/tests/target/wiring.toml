@@ -6,3 +6,103 @@ file = "gpu/vk/switches.def"
 has = ['SETTING(RX_VK_TARGET_REUSE_MEMORY, "system/memory-settings:target_reuse_memory")',
        'SETTING(RX_VK_POOL_IDLE, "system/memory-settings:target_pool_idle_presents")']
 why = "the take by size and the pool's idle wait are switches with their settings"
+
+# Hardware color DCC wiring: verifies creation, layout tracking, eager end-of-pass
+# transitions, PGO-safe helper boundaries, shadow preservation on partial write-only binds,
+# device_policy defaults, and descriptor rebuilds after DCC drop or stretch fallback.
+
+[[rule]]
+file = "gpu/vk/color_dcc.h"
+has = [
+  "should_eager_transition_on_pass_end(",
+  "can_elide_pass_start_barrier_after_dcc(",
+  "decide_view_action(",
+  "handle_hit_valid(",
+  "shadow_discard_allowed(",
+  "CopyDccToShadow",
+  "decide_shadow_enter(",
+  "decide_shadow_flush(",
+  "flush_uses_shadow(",
+  "decide_depth_clear_discard(",
+  "stretch_gfx_eligible(",
+  "present_copy_1to1_eligible(",
+  "present_copy_rect_matches(",
+]
+lacks = [
+  "default_enabled_for_vendor(",
+]
+why = "color_dcc.h preserves untouched texels via CopyDccToShadow unless full overwrite is proven, validates handle_hits backing/shadow state, and delegates vendor defaults to device_policy.h"
+
+[[rule]]
+file = "gpu/vk/device_policy.h"
+has = [
+  "bool color_dcc = false;",
+  "bool color_dcc_shadow = false;",
+  "bool layer_htile_discard = false;",
+  "RX_VK_COLOR_DCC",
+  "RX_VK_COLOR_DCC_SHADOW",
+  "RX_VK_LAYER_HTILE_DISCARD",
+]
+why = "hardware-dependent color DCC, shadow, and layer HTILE discard defaults live in device_policy.h"
+
+[[rule]]
+file = "gpu/vk/vk_texture.cpp"
+has = [
+  "#include \"color_dcc.h\"",
+  "note_pass_start_clean_dcc(",
+  "texture_dcc_shadow_enter(",
+  "texture_dcc_shadow_discard(",
+  "texture_discard_subresource(",
+  "texture_color_dcc_close(",
+  "texture_ensure_color_storage(",
+  "texture_dcc_handle_hit_valid(",
+  "flush_copy_image(",
+  "upload_cmd_for(tex)",
+  "UploadLayoutGuard lg(ucmd, &tex, clear_layout, true);",
+]
+why = "vk_texture.cpp implements color DCC creation, shadow enter/flush/discard, handle_hits validation, UploadLayoutGuard for all-zero color clears, shadow memory budget accounting, and close summary"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = [
+  "#include \"color_dcc.h\"",
+  "dcc_on_pass_end(cmd, ps);",
+  "dcc_draw_hazards_note(at, samples);",
+  "dcc_draw_build_descriptors(s, p, at, dgen);",
+  "dcc_draw_transition_sampled_and_shadows(cmd, at, color_fb, fallback_mesh);",
+  "draw_prepare_for_dcc_drop()",
+  "dispatch_rebuild_descriptors(cmd, s, p, indirect != 0);",
+  "std::exchange(ub_prog_key, p.key)",
+]
+why = "vk_draw.cpp wires color DCC through PGO-safe helper boundaries, eager end_open_pass transitions, and descriptor rebuilds after fx_run DCC drop or graphics-stretch fallback"
+
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+has = [
+  "present_copy_1to1_eligible(pcd)",
+  "present_copy_rect_matches(src_layout",
+  "texture_transition_layout(r.cmd, tex, present_src_layout)",
+]
+why = "do_present transitions any DCC color present texture to TRANSFER_SRC_OPTIMAL for 1:1 copy or GENERAL otherwise"
+
+[[rule]]
+file = "gpu/vk/vk_temporal.cpp"
+has = [
+  "stretch_record_gfx(",
+  "temporal_stretch_gfx_ready(",
+]
+why = "vk_temporal.cpp uses 1-triangle graphics stretch (dlss_out.frag) for Upscaler=Off onto DCC color targets"
+
+[[rule]]
+file = "gpu/vk/vk_main.cpp"
+has = [
+  "texture_color_dcc_close();",
+]
+why = "lsvk_close_asked logs color DCC totals on close"
+
+[[rule]]
+file = "gpu/vk/vk_effects.cpp"
+has = [
+  "texture_ensure_color_storage(target);",
+]
+why = "fx_run ensures color targets drop DCC to storage-capable GENERAL images before mod screen effects write them"

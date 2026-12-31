@@ -34,6 +34,7 @@ struct Texture {
 inline bool is_depth_texture(const Texture* t) {
     return t && (t->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
 }
+inline bool is_tracked_layout_texture(const Texture* t) { return is_depth_texture(t); }
 void texture_transition_layout(VkCommandBuffer, Texture* tex, VkImageLayout target, bool = false) {
     if (is_depth_texture(tex) && tex->image) tex->layout = target;
 }

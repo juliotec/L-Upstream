@@ -281,6 +281,73 @@ TEST_CASE("the memo answers as the real resolution does") {
     CHECK((bind_virtual().buffer == mapping.buffer && bind_virtual().offset == mapping.offset));
     mapping = {};
     CHECK(!bind_virtual().buffer);
+    // Color DCC + dcc_shadow_live memo caching (non-thrashing):
+    // 1) Color DCC texture with shadow NOT live hits with SHADER_READ_ONLY_OPTIMAL + color_dcc_tex set
+    g_textures[5].color_dcc = true;
+    g_textures[5].dcc_shadow_live = false;
+    const uint32_t h_dcc = (1u << 20) | 5u;
+    const VkImageView v_dcc_main = 0x70001u, v_dcc_shadow = 0x70002u;
+    const VkSampler s_dcc = 0x80001u;
+    memo->next_dcc_shadow = false;
+    tex_desc_memo::store(*memo, h_dcc, VK_IMAGE_VIEW_TYPE_2D, false, true, s_dcc, v_dcc_main, &g_textures[5], false,
+                         g_destroy_gen, g_slot_vers[5], g_tex_epoch);
+    tex_desc_memo::HitResult hr_dcc{};
+    CHECK(tex_desc_memo::lookup(*memo, h_dcc, VK_IMAGE_VIEW_TYPE_2D, false, true, g_tex_epoch, g_destroy_gen, true,
+                                kDummy2D, hr_dcc, fake_still_resolved, zero_sampler_cb, touch_cb));
+    CHECK((hr_dcc.img.imageView == v_dcc_main && hr_dcc.img.imageLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
+           hr_dcc.color_dcc_tex == &g_textures[5] && hr_dcc.dcc_shadow_tex == nullptr));
+    // 2) Flipping dcc_shadow_live=true misses once, stores shadow entry (GENERAL + dcc_shadow_tex), then HITS (zero thrash!)
+    g_textures[5].dcc_shadow_live = true;
+    CHECK(!tex_desc_memo::lookup(*memo, h_dcc, VK_IMAGE_VIEW_TYPE_2D, false, true, g_tex_epoch, g_destroy_gen, true,
+                                 kDummy2D, hr_dcc, fake_still_resolved, zero_sampler_cb, touch_cb));
+    memo->next_dcc_shadow = true;
+    tex_desc_memo::store(*memo, h_dcc, VK_IMAGE_VIEW_TYPE_2D, false, true, s_dcc, v_dcc_shadow, &g_textures[5], false,
+                         g_destroy_gen, g_slot_vers[5], g_tex_epoch);
+    CHECK(tex_desc_memo::lookup(*memo, h_dcc, VK_IMAGE_VIEW_TYPE_2D, false, true, g_tex_epoch, g_destroy_gen, true,
+                                kDummy2D, hr_dcc, fake_still_resolved, zero_sampler_cb, touch_cb));
+    CHECK((hr_dcc.img.imageView == v_dcc_shadow && hr_dcc.img.imageLayout == VK_IMAGE_LAYOUT_GENERAL &&
+           hr_dcc.color_dcc_tex == nullptr && hr_dcc.dcc_shadow_tex == &g_textures[5]));
+    // 3) While dcc_shadow_live=true, marking texture as active RT rejects shadow entry and returns main DCC view cleanly
+    g_tdm_active_rt = &g_textures[5];
+    CHECK(!tex_desc_memo::lookup(*memo, h_dcc, VK_IMAGE_VIEW_TYPE_2D, false, true, g_tex_epoch, g_destroy_gen, true,
+                                 kDummy2D, hr_dcc, fake_still_resolved, zero_sampler_cb, touch_cb));
+    memo->next_dcc_shadow = false;
+    tex_desc_memo::store(*memo, h_dcc, VK_IMAGE_VIEW_TYPE_2D, false, true, s_dcc, v_dcc_main, &g_textures[5], false,
+                         g_destroy_gen, g_slot_vers[5], g_tex_epoch);
+    CHECK(tex_desc_memo::lookup(*memo, h_dcc, VK_IMAGE_VIEW_TYPE_2D, false, true, g_tex_epoch, g_destroy_gen, true,
+                                kDummy2D, hr_dcc, fake_still_resolved, zero_sampler_cb, touch_cb));
+    CHECK((hr_dcc.img.imageView == v_dcc_main && hr_dcc.img.imageLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
+           hr_dcc.color_dcc_tex == &g_textures[5] && hr_dcc.dcc_shadow_tex == nullptr));
+    // Clearing active RT while shadow is still live misses main entry so caller re-resolves shadow view
+    g_tdm_active_rt = nullptr;
+    CHECK(!tex_desc_memo::lookup(*memo, h_dcc, VK_IMAGE_VIEW_TYPE_2D, false, true, g_tex_epoch, g_destroy_gen, true,
+                                 kDummy2D, hr_dcc, fake_still_resolved, zero_sampler_cb, touch_cb));
+    // 4) Flipping dcc_shadow_live=false misses once, stores main DCC entry again, then HITS
+    g_textures[5].dcc_shadow_live = false;
+    memo->next_dcc_shadow = false;
+    tex_desc_memo::store(*memo, h_dcc, VK_IMAGE_VIEW_TYPE_2D, false, true, s_dcc, v_dcc_main, &g_textures[5], false,
+                         g_destroy_gen, g_slot_vers[5], g_tex_epoch);
+    CHECK(tex_desc_memo::lookup(*memo, h_dcc, VK_IMAGE_VIEW_TYPE_2D, false, true, g_tex_epoch, g_destroy_gen, true,
+                                kDummy2D, hr_dcc, fake_still_resolved, zero_sampler_cb, touch_cb));
+    CHECK((hr_dcc.img.imageView == v_dcc_main && hr_dcc.img.imageLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
+           hr_dcc.color_dcc_tex == &g_textures[5] && hr_dcc.dcc_shadow_tex == nullptr));
+    // 5) Dropping color_dcc invalidates cached main DCC entry even before destroy_gen moves
+    g_textures[5].color_dcc = false;
+    CHECK(!tex_desc_memo::lookup(*memo, h_dcc, VK_IMAGE_VIEW_TYPE_2D, false, true, g_tex_epoch, g_destroy_gen, true,
+                                 kDummy2D, hr_dcc, fake_still_resolved, zero_sampler_cb, touch_cb));
+    // 6) NVIDIA fast path (!texture_color_dcc_on_fast()): hits cleanly in GENERAL without DCC tracking
+    g_tdm_color_dcc_on = false;
+    g_textures[5].color_dcc = false;
+    tex_desc_memo::store(*memo, h_dcc, VK_IMAGE_VIEW_TYPE_2D, false, true, s_dcc, v_dcc_main, &g_textures[5], false,
+                         g_destroy_gen, g_slot_vers[5], g_tex_epoch);
+    hr_dcc = {};
+    hr_dcc.color_dcc_tex = &g_textures[5];
+    hr_dcc.dcc_shadow_tex = &g_textures[5];
+    CHECK(tex_desc_memo::lookup(*memo, h_dcc, VK_IMAGE_VIEW_TYPE_2D, false, true, g_tex_epoch, g_destroy_gen, true,
+                                kDummy2D, hr_dcc, fake_still_resolved, zero_sampler_cb, touch_cb));
+    CHECK((hr_dcc.img.imageView == v_dcc_main && hr_dcc.img.imageLayout == VK_IMAGE_LAYOUT_GENERAL &&
+           hr_dcc.color_dcc_tex == nullptr && hr_dcc.dcc_shadow_tex == nullptr));
+    g_tdm_color_dcc_on = true;
     // 3. 3,000-op randomized A/B trace against oracle
     uint32_t rng = 0xBADC0FFE;
     for (int step = 0; step < 3000; step++) {

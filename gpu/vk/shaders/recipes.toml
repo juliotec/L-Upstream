@@ -44,6 +44,7 @@ builtin = [
     { name = "dlss_meshcap_frag", source = "dlss_meshcap.frag", target = "vulkan1.3" },
     { name = "dlss_meshcap_vert", source = "dlss_meshcap.vert", target = "vulkan1.3" },
     { name = "dlss_out_comp", source = "dlss_out.comp", target = "vulkan1.3" },
+    { name = "dlss_out_frag", source = "dlss_out.frag", target = "vulkan1.3" },
     { name = "dlss_out_rgba_comp", source = "dlss_out.comp", target = "vulkan1.3", defines = ["DLSS_RGBA16F"] },
     { name = "dlss_nr_composite_comp", source = "dlss_nr_composite.comp", target = "vulkan1.3" },
     { name = "dlss_nr_hdr_proxy_comp", source = "dlss_nr_hdr_proxy.comp", target = "vulkan1.3" },

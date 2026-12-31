@@ -48,7 +48,7 @@ TEST_CASE("the renderer's own compute pipelines are made without the optimizer w
 
 TEST_CASE("the typed upscale helper and the ASTC decoder go through it, and say why they failed") {
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp"), tex = read_repo_file("gpu/vk/vk_texture.cpp");
-    CHECK_MESSAGE(src_has(src_block(draw, "const char* keys, bool temporal) {"), "texture_compute_pipeline(ci, pipe)"),
+    CHECK_MESSAGE(src_has(src_block(draw, "const char* keys, bool temporal,\n                          VkImageLayout in_layout) {"), "texture_compute_pipeline(ci, pipe)"),
                   "the typed upscale helper asks the driver for its pipeline itself, once, with the optimizer");
     const std::string astc = src_block(tex, "bool astc_ready() {");
     CHECK_MESSAGE((src_has(astc, "ASTC decoder") && src_has(astc, "(int)r")), "the GPU ASTC decoder's pipeline can fail with nothing in the log");

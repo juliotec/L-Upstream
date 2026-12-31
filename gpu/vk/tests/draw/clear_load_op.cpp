@@ -33,6 +33,9 @@ struct Texture {
     uint64_t guest_size = 0;
     bool gpu_written = false;   // (what texture_written sets, and build_descriptors reads for gfx_sampled)
     bool pack = false;          // (a texture pack's override, which texture_written detaches)
+    bool color_dcc = false;
+    bool dcc_shadow_live = false;
+    bool dcc_sampled_after_write = false;
     int rendered = 0;
     uint32_t id = 0;
 };
@@ -50,6 +53,8 @@ struct Targets {
     bool private_depth = false;
     int n = 0;
     bool has_block_images = false;
+    bool has_color_dcc = false;
+    uint8_t color_dcc_mask = 0;
     uint32_t width = 0, height = 0;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     uint64_t rt_serial = ~0ull;
@@ -60,6 +65,7 @@ struct Targets {
 
 struct Pass {
     bool open = false;
+    uint8_t color_dcc_mask = 0;
     VkImageView color[8]{};
     VkImage block_image[8]{};
     bool has_block_images = false;
@@ -81,6 +87,7 @@ struct Pass {
     uint16_t sampled_targets = 0;
     uint16_t written = 0;
     lsvk::draw_box::Seen boxes;
+    bool wrote_memory = false;
     uint64_t rt_serial = ~0ull;
     bool vrs_attached = false;
     uint64_t vrs_cache_frame = ~0ull;
@@ -130,8 +137,10 @@ static VkRect2D clear_rect(const NvnState& s, uint32_t w, uint32_t h) {
 
 static std::vector<const Texture*> g_gfx_sampled;
 static std::vector<Texture*> g_gfx_depth_sampled;
+static std::vector<Texture*> g_gfx_color_dcc_sampled;
 static std::vector<const Texture*>& gfx_sampled() { return g_gfx_sampled; }
 static std::vector<Texture*>& gfx_depth_sampled() { return g_gfx_depth_sampled; }
+static std::vector<Texture*>& gfx_color_dcc_sampled() { return g_gfx_color_dcc_sampled; }
 static std::vector<std::pair<uint64_t, uint64_t>> g_dump_mesh_indirect;
 static std::vector<std::pair<uint64_t, uint64_t>>& dump_mesh_indirect() { return g_dump_mesh_indirect; }
 static std::vector<Texture*> g_dump_sampled;
@@ -198,8 +207,19 @@ static void pass_start_barrier(VkCommandBuffer) { g_barriers++; }
 static void copy_block_attachment(VkCommandBuffer, const Texture&, VkImage, uint32_t, uint32_t, bool) {}
 static void texture_written(Texture* t, const char*) { if (t) t->gpu_written = true, t->pack = false; }
 static void texture_rendered(Texture* t) { if (t) t->rendered++; }
+static bool texture_color_dcc_on_fast() { return true; }
+static bool is_dcc_color_texture(const Texture* t) { return texture_color_dcc_on_fast() && t && t->color_dcc; }
+static int g_dcc_shadow_discards = 0;
+static int g_dcc_shadow_live_on_begin = 0;
 static void texture_transition_layout(VkCommandBuffer, Texture* tex, VkImageLayout target, bool discard = false) {
-    if (!tex || !(tex->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))) return;
+    if (!tex) return;
+    const bool depth = (tex->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
+    const bool dcc_color = is_dcc_color_texture(tex);
+    if (!depth && !dcc_color) return;
+    if (dcc_color && tex->dcc_shadow_live) {
+        if (!discard) g_dcc_shadow_live_on_begin++;
+        else tex->dcc_shadow_live = false;
+    }
     if (tex->layout == target && !discard) return;
     g_trans.push_back({tex, tex->layout, target, discard});
     tex->layout = target;
@@ -291,6 +311,39 @@ static void vkCmdSetViewport(VkCommandBuffer, uint32_t, uint32_t, const VkViewpo
 static void vkCmdSetScissor(VkCommandBuffer, uint32_t, uint32_t, const VkRect2D*) {}
 static void vkCmdPushConstants(VkCommandBuffer, VkPipelineLayout, VkShaderStageFlags, uint32_t, uint32_t, const void*) {}
 static void vkCmdDraw(VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t) { g_masked_draws++; }
+static void texture_dcc_shadow_discard(Texture* t) {
+    if (t && t->dcc_shadow_live) {
+        t->dcc_shadow_live = false;
+        g_dcc_shadow_discards++;
+    }
+}
+static void dcc_pass_transition_depth(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags, bool discard) {
+    texture_transition_layout(cmd, at.depth, at.depth_layout, discard);
+}
+#include "cut/clo_dcc_colors.inc"
+static VkImageLayout dcc_pass_color_layout(Pass& ps, const Targets& at, int i) {
+    const uint8_t bit = (uint8_t)(1u << i);
+    if (at.color_dcc_mask & bit) {
+        ps.color_dcc_mask |= bit;
+        return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+    ps.color_dcc_mask &= (uint8_t)~bit;
+    return VK_IMAGE_LAYOUT_GENERAL;
+}
+static void dcc_pass_clear_tail_slot(Pass& ps, int i) {
+    ps.color[i] = VK_NULL_HANDLE;
+    ps.color_dcc_mask &= (uint8_t)~(1u << i);
+}
+static void dcc_draw_hazards_note(const Targets& at, uint16_t& samples) {
+    for (const Texture* t : gfx_color_dcc_sampled()) {
+        if (!t) continue;
+        for (int i = 0; i < at.n; ++i)
+            if (at.color[i] == t) samples |= (uint16_t)(1u << i);
+    }
+}
+static void dcc_on_pass_end(VkCommandBuffer, Pass& ps) {
+    ps.color_dcc_mask = 0;
+}
 
 void end_pass(VkCommandBuffer cmd);
 
@@ -308,9 +361,11 @@ void end_pass(VkCommandBuffer cmd);
 static bool is_depth_texture(const Texture* t) {
     return t && (t->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT));
 }
+static void dcc_draw_transition_sampled_and_shadows(VkCommandBuffer, const Targets&, bool, bool) {}
 // draw()'s own loop over the depths it samples, as it stands there: after draw_hazards, before the draw's begin_pass
 static void sampled_depth_layouts(VkCommandBuffer cmd, const Targets& at, bool depth_fb) {
     Pass& ps = pass();
+    const bool color_fb = false, fallback_mesh = false;
     #include "cut/clo_depth_loop.inc"
 }
 
@@ -325,11 +380,13 @@ static Targets make_mrt(Texture* c0, Texture* c1, Texture* d, uint32_t w, uint32
         at.color[0] = c0;
         at.color_view[0] = H<VkImageView>(reinterpret_cast<uintptr_t>(c0) | 0x10000);
         at.color_format[0] = c0->format;
+        if (c0->color_dcc) at.has_color_dcc = true;
     }
     if (c1) {
         at.color[1] = c1;
         at.color_view[1] = H<VkImageView>(reinterpret_cast<uintptr_t>(c1) | 0x20000);
         at.color_format[1] = c1->format;
+        if (c1->color_dcc) at.has_color_dcc = true;
     }
     if (d) {
         at.depth = d;
@@ -952,4 +1009,79 @@ TEST_CASE("run_submit sends a burst's waiting clears out under replay_mu, ahead 
 
 TEST_CASE("draw_begin_recording reads the switch for each recording") {
     src_has_all(repo_block("gpu/vk/vk_draw.cpp", "void draw_begin_recording("), {"clear_load_op_begin_recording();"});
+}
+
+TEST_CASE("full-rect color clear with depth bound discards live DCC shadow before begin_pass") {
+    g_clear_load_op = true;
+    Texture dcc_c{};
+    dcc_c.gpu = 0x9001, dcc_c.image = reinterpret_cast<VkImage>(0x9001);
+    dcc_c.format = VK_FORMAT_B10G11R11_UFLOAT_PACK32, dcc_c.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    dcc_c.width = 1280, dcc_c.height = 800, dcc_c.color_dcc = true;
+    const float rgba[4] = {0, 0, 0, 1};
+    // 1. Full-rect mask 0xF clear with depth bound (#4050 path): must discard live shadow before begin_pass.
+    g_pass = Pass{};
+    g_targets = make_mrt(&dcc_c, nullptr, &d32, 1280, 800, 40);
+    g_targets.color_dcc_mask = 1u;
+    dcc_c.dcc_shadow_live = true;
+    g_dcc_shadow_discards = 0, g_dcc_shadow_live_on_begin = 0;
+    reset_log();
+    NvnState s{};
+    clear_color_target(cmd, s, 0, rgba, 0xF);
+    CHECK(g_dcc_shadow_discards == 1);
+    CHECK(g_dcc_shadow_live_on_begin == 0);
+    CHECK(!dcc_c.dcc_shadow_live);
+    CHECK(g_clear_atts.size() == 1);
+    end_pass(cmd);
+    // 2. Partial-scissor clear with depth bound: must keep live shadow so begin_pass preserves untouched pixels.
+    g_pass = Pass{};
+    dcc_c.dcc_shadow_live = true;
+    g_dcc_shadow_discards = 0, g_dcc_shadow_live_on_begin = 0;
+    reset_log();
+    NvnState s_part{{{0, 0}, {640, 400}}};
+    clear_color_target(cmd, s_part, 0, rgba, 0xF);
+    CHECK(g_dcc_shadow_discards == 0);
+    CHECK(g_dcc_shadow_live_on_begin == 1);
+    CHECK(dcc_c.dcc_shadow_live);
+    end_pass(cmd);
+    // 3. Multi-mip target full-rect clear with depth bound: must keep live shadow so other mips are preserved.
+    Texture dcc_mip = dcc_c;
+    dcc_mip.gpu = 0x9002, dcc_mip.image = reinterpret_cast<VkImage>(0x9002);
+    dcc_mip.levels = 2, dcc_mip.dcc_shadow_live = true;
+    g_pass = Pass{};
+    g_targets = make_mrt(&dcc_mip, nullptr, &d32, 1280, 800, 41);
+    g_targets.color_dcc_mask = 1u;
+    g_dcc_shadow_discards = 0, g_dcc_shadow_live_on_begin = 0;
+    reset_log();
+    clear_color_target(cmd, s, 0, rgba, 0xF);
+    CHECK(g_dcc_shadow_discards == 0);
+    CHECK(g_dcc_shadow_live_on_begin == 1);
+    CHECK(dcc_mip.dcc_shadow_live);
+    end_pass(cmd);
+    // 4. Real dcc_pass_transition_colors_slow: full color LOAD_OP_CLEAR passes discard=true (discards live shadow);
+    //    multi-mip color LOAD_OP_CLEAR passes discard=false (preserves other mips).
+    dcc_c.dcc_shadow_live = true, dcc_c.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    g_pass = Pass{};
+    g_targets = make_mrt(&dcc_c, nullptr, nullptr, 1280, 800, 42);
+    g_targets.color_dcc_mask = 1u;
+    g_dcc_shadow_discards = 0, g_dcc_shadow_live_on_begin = 0;
+    reset_log();
+    clear_color_target(cmd, s, 0, rgba, 0xF);
+    flush_pending_clears(cmd);
+    CHECK((!dcc_c.dcc_shadow_live && g_dcc_shadow_live_on_begin == 0));
+    REQUIRE(g_trans.size() == 1);
+    CHECK((g_trans[0].tex == &dcc_c && g_trans[0].to == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL && g_trans[0].discard));
+    end_pass(cmd);
+
+    dcc_mip.dcc_shadow_live = true, dcc_mip.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    g_pass = Pass{};
+    g_targets = make_mrt(&dcc_mip, nullptr, nullptr, 1280, 800, 43);
+    g_targets.color_dcc_mask = 1u;
+    g_dcc_shadow_live_on_begin = 0;
+    reset_log();
+    clear_color_target(cmd, s, 0, rgba, 0xF);
+    flush_pending_clears(cmd);
+    CHECK((dcc_mip.dcc_shadow_live && g_dcc_shadow_live_on_begin == 1));
+    REQUIRE(g_trans.size() == 1);
+    CHECK((g_trans[0].tex == &dcc_mip && !g_trans[0].discard));
+    end_pass(cmd);
 }

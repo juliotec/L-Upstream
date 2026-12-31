@@ -37,6 +37,7 @@
 
 #include "ahead.h"   // (RX_VK_DRAW_AHEAD)
 #include "vk_rt.h"
+#include "color_dcc.h"
 #include "vk_temporal.h"
 #include "vk_effects.h"   // (longshot: fx_poll, once a present)
 #include "vk_world_layer.h"   // (longshot: world_layer_poll, once a present)
@@ -7135,7 +7136,7 @@ void capture_host_read_barrier(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSiz
 /// The crop of src (x, y, w, h; w 0: all of it) scaled into a rectangle of dst.
 /// An empty source clears the whole destination image; current callers give that fallback a full-image rectangle.
 void blit_crop_to_rect(VkCommandBuffer cmd, VkImage src, uint32_t sw, uint32_t sh, const int crop[4], VkImage dst,
-                       VkImageLayout dst_layout, PresentRect rect) {
+                       VkImageLayout dst_layout, PresentRect rect, VkImageLayout src_layout = VK_IMAGE_LAYOUT_GENERAL) {
     const PresentSourceRect source = present_source_rect(sw, sh, crop);
     if (!rect.w || !rect.h) return;
     if (!source.w || !source.h) {
@@ -7151,13 +7152,13 @@ void blit_crop_to_rect(VkCommandBuffer cmd, VkImage src, uint32_t sw, uint32_t s
     b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     b.dstOffsets[0] = {(int)rect.x, (int)rect.y, 0};
     b.dstOffsets[1] = {(int)(rect.x + rect.w), (int)(rect.y + rect.h), 1};
-    vkCmdBlitImage(cmd, src, VK_IMAGE_LAYOUT_GENERAL, dst, dst_layout, 1, &b, VK_FILTER_LINEAR);
+    vkCmdBlitImage(cmd, src, src_layout, dst, dst_layout, 1, &b, VK_FILTER_LINEAR);
 }
 
 /// The crop of src scaled to the whole destination (captures keep their existing dimensions).
 void blit_crop(VkCommandBuffer cmd, VkImage src, uint32_t sw, uint32_t sh, const int crop[4], VkImage dst,
-               VkImageLayout dst_layout, uint32_t dw, uint32_t dh) {
-    blit_crop_to_rect(cmd, src, sw, sh, crop, dst, dst_layout, {0, 0, dw, dh});
+               VkImageLayout dst_layout, uint32_t dw, uint32_t dh, VkImageLayout src_layout = VK_IMAGE_LAYOUT_GENERAL) {
+    blit_crop_to_rect(cmd, src, sw, sh, crop, dst, dst_layout, {0, 0, dw, dh}, src_layout);
 }
 
 // ---- PNG (stored deflate blocks: no compression library needed) ----
@@ -8194,7 +8195,7 @@ bool shot_ask_init(uint32_t w, uint32_t h, bool pair) {
 }
 /// (do_present, replay_mu) the copy of this present for the first shot asked for before it, unless one is being read back
 void shot_ask_record(VkCommandBuffer cmd, VkImage src, uint32_t sw, uint32_t sh, const int crop[4], uint64_t value,
-                     std::unique_lock<std::mutex>& ui_lock) {
+                     std::unique_lock<std::mutex>& ui_lock, VkImageLayout src_layout = VK_IMAGE_LAYOUT_GENERAL) {
     const auto layer = std::exchange(pause_layer, PauseLayer::None);
     // A discarded or unmarked header draw can leave a live page without a native layer.
     // The presenter checks this frame's header and page before drawing the fallback.
@@ -8219,7 +8220,7 @@ void shot_ask_record(VkCommandBuffer cmd, VkImage src, uint32_t sw, uint32_t sh,
         return;
     }
     image_barrier(cmd, ask_image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    blit_crop(cmd, src, sw, sh, crop, ask_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, w, h);
+    blit_crop(cmd, src, sw, sh, crop, ask_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, w, h, src_layout);
     image_barrier(cmd, ask_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     const VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {w, h, 1}};
     vkCmdCopyImageToBuffer(cmd, ask_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, ask_buf, 1, &c);
@@ -8597,6 +8598,39 @@ static bool acknowledge_output_trial_frame(OutputTrialFrame frame) {
 void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int crop[4], VkImageView view,
                               bool source_srgb, bool allow_scale, OutputTrialSource trial,
                               VkFormat framegen_format = VK_FORMAT_UNDEFINED);
+thread_local VkImageLayout tl_present_src_layout = VK_IMAGE_LAYOUT_GENERAL;
+
+[[gnu::noinline]] bool dcc_do_present_prepare(Recording& r, Texture* tex, uint32_t sw, uint32_t sh, const int crop[4],
+                                              const char* shots, bool direct_scale, bool hudless_view,
+                                              bool fg_after, PauseLayer pause_layer) {
+    if (!is_dcc_color_texture(tex)) [[likely]] {
+        tl_present_src_layout = VK_IMAGE_LAYOUT_GENERAL;
+        return false;
+    }
+    static const bool copy_1to1_on = env_on_or("RX_VK_PRESENT_COPY_1TO1", 1);
+    bool shot_ask_busy = false;
+    if (copy_1to1_on) {
+        std::lock_guard sk(shot_ask_mu);
+        shot_ask_busy = !shot_asks.empty();
+    }
+    const PresentSourceRect psrc = present_source_rect(sw, sh, crop);
+    const color_dcc::PresentCopyDesc pcd{copy_1to1_on, true, true,
+                                         dev.offscreen, shots != nullptr, direct_scale, hudless_view,
+                                         fg_after, framegen_on(), headset::on(),
+                                         pause_layer != PauseLayer::None, shot_ask_busy,
+                                         tex->format, dev.swap_format,
+                                         psrc.w, psrc.h, dev.swap_extent.width, dev.swap_extent.height};
+    const bool present_copy_1to1 = color_dcc::present_copy_1to1_eligible(pcd);
+    const VkImageLayout present_src_layout =
+        present_copy_1to1 ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+    tl_present_src_layout = present_src_layout;
+    texture_transition_layout(r.cmd, tex, present_src_layout);
+    return present_copy_1to1;
+}
+
+[[gnu::noinline]] void dcc_do_present_barrier(VkCommandBuffer cmd, bool present_copy_1to1) {
+    if (!present_copy_1to1) full_barrier(cmd);
+}
 
 void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation = 0) {
     stereo::tell();
@@ -8757,6 +8791,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
             // Keep the sampled view with the same cached image as the direct present, before advancing its age.
             VkFormat sampled_format = VK_FORMAT_UNDEFINED;
             direct_view = presented_view(tex, t, &sampled_format);
+            src = tex->image;
             source_srgb = sampled_format == VK_FORMAT_R8G8B8A8_SRGB || sampled_format == VK_FORMAT_B8G8R8A8_SRGB ||
                           sampled_format == VK_FORMAT_A8B8G8R8_SRGB_PACK32;
             tex->last_frame = texture_frame_no();
@@ -8771,11 +8806,13 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         const bool preview = trial.native_generation &&
                              trial.native_generation != output_kept_generation.load(std::memory_order_acquire);
         const bool fg_after = !preview && framegen_on() && tex && !fg_inline;
+        const bool present_copy_1to1 =
+            dcc_do_present_prepare(r, tex, sw, sh, crop, shots, direct_scale, hudless_view, fg_after, pause_layer);
         interpolated = !preview && framegen_on() && tex && fg_inline &&
                        framegen_record(r.cmd, presented_view(tex, t), sw,
                                        sh, crop, present_native_pq.load(std::memory_order_relaxed), game_at, game_wait);
         texture_frame(retired ? swept_upto : completed());
-        full_barrier(r.cmd);
+        dcc_do_present_barrier(r.cmd, present_copy_1to1);
         presents++;
         presents_now = presents;
         perf_frame_end(st_barriers, std::exchange(present_perf_host, 0));   // (PerfInstr T1: the frame's CPU side; its present's own recording is its last part)
@@ -8872,7 +8909,8 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         // presenter draw the live UI so an old surface cannot be copied into gameplay.
         const bool pause_marked = pause_layer != PauseLayer::None;
         shot_ask_record(r.cmd, headless_fx ? headless_fx : src, headless_fx ? kShotW : sw, headless_fx ? kShotH : sh,
-                        headless_fx ? nullptr : crop, value, shot_ui_lock);
+                        headless_fx ? nullptr : crop, value, shot_ui_lock,
+                        headless_fx ? VK_IMAGE_LAYOUT_GENERAL : tl_present_src_layout);
         // After any clean copies, restore the published surface or retry a missed draw before scaling,
         // effects and SDR-to-HDR expansion. If that still fails, the window draws the current body.
         // An inline RX_VK_SHOT_MADE recording already took the picture. Keep the presenter fallback for it too.
@@ -10137,6 +10175,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
         note_present_sizes(cropped ? (uint32_t)crop[2] : sw, cropped ? (uint32_t)crop[3] : sh, dev.swap_extent.width,
                                 dev.swap_extent.height);
     }
+    const VkImageLayout src_layout = std::exchange(tl_present_src_layout, VK_IMAGE_LAYOUT_GENERAL);
     // Ordered render jobs retire the preview after the copy has been submitted. On the game thread
     // retirement and the window copy could be handled by different threads.
     bool preview_path;
@@ -10350,7 +10389,26 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
         trace_route = 1;
         blit_crop_to_rect(f.cmd, scaled, rect.w, rect.h, nullptr, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, rect);
     } else if (src && !native_pq) {
-        blit_crop_to_rect(f.cmd, src, sw, sh, crop, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, rect);
+        const PresentSourceRect source = present_source_rect(sw, sh, crop);
+        if (src_layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) {
+            if (color_dcc::present_copy_rect_matches(src_layout, source.w, source.h, rect.w, rect.h)) {
+                VkImageCopy c{};
+                c.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                c.srcOffset = {(int32_t)source.x, (int32_t)source.y, 0};
+                c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                c.dstOffset = {(int32_t)rect.x, (int32_t)rect.y, 0};
+                c.extent = {rect.w, rect.h, 1};
+                vkCmdCopyImage(f.cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+                static std::atomic<bool> logged_copy{false};
+                if (!logged_copy.exchange(true, std::memory_order_relaxed))
+                    logf("vk: present: using 1:1 DCC-preserving vkCmdCopyImage (%ux%u)", rect.w, rect.h);
+            } else {
+                blit_crop_to_rect(f.cmd, src, sw, sh, crop, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, rect, src_layout);
+            }
+        } else {
+            blit_crop_to_rect(f.cmd, src, sw, sh, crop, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, rect);
+        }
     } else {
         if (src) {   // (Native, unscaled, and the HDR pass not made: black, said once, rather than the picture converted)
             static bool told;
@@ -10379,7 +10437,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
         static uint32_t seq;
         LogSlot& l = log_slots[log_slot];
         image_barrier(f.cmd, log_image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        blit_crop(f.cmd, src, sw, sh, crop, log_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kLogW, kLogH);
+        blit_crop(f.cmd, src, sw, sh, crop, log_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kLogW, kLogH, src_layout);
         image_barrier(f.cmd, log_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         const VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {kLogW, kLogH, 1}};
         vkCmdCopyImageToBuffer(f.cmd, log_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, l.buf, 1, &c);

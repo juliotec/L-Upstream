@@ -129,6 +129,7 @@ thread_local bool work_since_barrier = false;
 struct CmdBound { void reset() {} };
 CmdBound& bound() { static CmdBound b; return b; }
 void descriptors_disturbed() {}
+void dcc_begin_recording() {}
 std::unordered_map<int, int>& handle_hits() { static thread_local std::unordered_map<int, int> h; return h; }
 struct Program { VkDescriptorSetLayout set_layout{}; VkPipelineLayout layout{}; };
 constexpr int kNvnStages = 8;

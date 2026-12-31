@@ -10,7 +10,8 @@
 using namespace lsvk;
 typedef void* VkCommandBuffer;
 typedef void* VkImage;
-enum { VK_IMAGE_ASPECT_COLOR_BIT = 1, VK_IMAGE_LAYOUT_GENERAL = 1, VK_SAMPLE_COUNT_1_BIT = 1, VK_FILTER_NEAREST = 0 };
+using VkImageLayout = int;
+enum { VK_IMAGE_ASPECT_COLOR_BIT = 1, VK_IMAGE_LAYOUT_GENERAL = 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL = 6, VK_SAMPLE_COUNT_1_BIT = 1, VK_FILTER_NEAREST = 0 };
 typedef uint32_t VkFormatFeatureFlags;
 enum { VK_FORMAT_FEATURE_BLIT_SRC_BIT = 1, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT = 2 };
 struct VkFormatProperties { VkFormatFeatureFlags optimalTilingFeatures; };
@@ -38,6 +39,8 @@ struct Texture {
 // (the BC1 and BC5 variants are not made here: this fixture only meets BC3 textures)
 bool is_bc1(const Texture&) { return false; }
 bool is_bc5(const Texture&) { return false; }
+bool is_tracked_layout_texture(const Texture*) { return false; }
+void texture_transition_layout(VkCommandBuffer, Texture*, VkImageLayout, bool = false) {}
 
 constexpr uint32_t kBcDim = 2048;
 static uint32_t capacity = 1;

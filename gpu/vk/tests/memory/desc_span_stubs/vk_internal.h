@@ -39,6 +39,7 @@ enum VkImageViewType {
 enum VkImageLayout {
     VK_IMAGE_LAYOUT_GENERAL = 1,
     VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL = 4,
+    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL = 5,
 };
 struct VkDescriptorImageInfo {
     VkSampler sampler;

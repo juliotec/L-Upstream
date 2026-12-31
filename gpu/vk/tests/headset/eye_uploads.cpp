@@ -16,15 +16,21 @@ struct Texture {
     uint8_t eyes = 2;
     uint32_t width = 1032, height = 1104, levels = 1;
     VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL, layout_before_cmd = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageLayout dcc_shadow_saved_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     uint64_t layout_cmd_rec = 0;
+    bool dcc_shadow_live = false, dcc_shadow_dirty = false;
 };
 const VkCommandBuffer kUpload = (VkCommandBuffer)0x99;
+VkCommandBuffer up_cmd = kUpload;
 uint64_t up_rec_id = 7;
 VkImageLayout really = VK_IMAGE_LAYOUT_GENERAL;   // (the image's, as the GPU has it)
 std::vector<std::string> done;
 std::vector<VkImageCopy> copied;
 VkCommandBuffer upload_cmd() { return kUpload; }
 bool is_depth_texture(const Texture* t) { return t->aspect & VK_IMAGE_ASPECT_DEPTH_BIT; }
+bool is_tracked_layout_texture(const Texture* t) { return is_depth_texture(t); }
+bool texture_color_dcc_on_fast() { return false; }
+void texture_dcc_shadow_flush(VkCommandBuffer, Texture&, VkImageLayout, bool) {}
 void emit_layout_barrier(VkCommandBuffer cmd, Texture*, VkImageLayout from, VkImageLayout to, bool) {
     CHECK((cmd == kUpload && from == really));
     really = to;

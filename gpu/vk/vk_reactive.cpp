@@ -408,12 +408,15 @@ bool copy_scene(VkCommandBuffer cmd, Texture* color, uint32_t level, uint32_t la
         return fail("the scene's target cannot be copied and sampled");
     free_dead();
     if (!make_image(cmd, s.opaque, color->format, width, height, 0)) return fail("its copy of the scene was not made");
+    const VkImageLayout src_layout =
+        is_dcc_color_texture(color) ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+    if (is_dcc_color_texture(color)) texture_transition_layout(cmd, color, src_layout);
     full_barrier(cmd);   // (the draws before, into the target)
     VkImageCopy r{};
     r.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, layer, 1};
     r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     r.extent = {width, height, 1};
-    vkCmdCopyImage(cmd, color->image, VK_IMAGE_LAYOUT_GENERAL, s.opaque.image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+    vkCmdCopyImage(cmd, color->image, src_layout, s.opaque.image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
     s.scene = color, s.scene_id = color ? color->id : 0, s.level = level, s.layer = layer, s.width = width, s.height = height;
     s.scene_gen = texture_destroy_generation(), s.frame = texture_frame_no(), s.copied = true;
     return true;
@@ -449,10 +452,13 @@ bool mask(VkCommandBuffer cmd, uint32_t width, uint32_t height, uint32_t image_w
         int32_t flags;
     } pc{{(int32_t)width, (int32_t)height}, scale, limit, show ? 1 : 0};
     static_assert(sizeof pc == 20, "reactive_mask.comp's push constants");
+    const VkImageLayout now_layout =
+        is_dcc_color_texture(s.scene) ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+    if (is_dcc_color_texture(s.scene)) texture_transition_layout(cmd, s.scene, now_layout);
     full_barrier(cmd);   // (the scene's target and the copy, written before; the colour input, by the upscaler's own pass)
     {
         const VkDescriptorImageInfo info[4] = {{s.reactive.point, s.opaque.view, VK_IMAGE_LAYOUT_GENERAL},
-                                               {s.reactive.point, now, VK_IMAGE_LAYOUT_GENERAL},
+                                               {s.reactive.point, now, now_layout},
                                                {VK_NULL_HANDLE, s.mask.view, VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, color, VK_IMAGE_LAYOUT_GENERAL}};
         bind_images(cmd, s.reactive, info, 4);

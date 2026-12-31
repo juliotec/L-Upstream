@@ -54,6 +54,7 @@
 #include "echo_tables.h"
 #include "stereo_rules.h"
 #include "vk_stereo.h"
+#include "color_dcc.h"
 #ifdef TRACY_ENABLE
 #include "../../host/hos_tracy.h"   // (LONGSHOT_TRACY: the profiler's zones; nothing in any other build)
 #endif
@@ -2535,6 +2536,8 @@ struct Targets {
     VkImageLayout depth_layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     int n = 0;
     bool has_block_images = false;
+    bool has_color_dcc = false;   // (RX_VK_COLOR_DCC: true if any attached color target is a DCC color target)
+    uint8_t color_dcc_mask = 0;   // (RX_VK_COLOR_DCC: bit i set <=> color attachment i uses COLOR_ATTACHMENT_OPTIMAL)
     bool private_depth = false;  // A material attachment has no guest storage.
     uint32_t width = 0, height = 0;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
@@ -5956,17 +5959,24 @@ bool handle_is_storage_pointer(const Shader::Info& info, const Shader::TextureDe
 /// The handles a recording resolved, with what they gave (draws bind the same textures again and again: the slot
 /// lookup, the cache's key and the view's are made once a recording, and again when a slot is registered anew)
 struct HandleHit {
+    static constexpr uint8_t kColorDcc = 1u << 0;
+    static constexpr uint8_t kDccShadow = 1u << 1;
+    static constexpr uint8_t kStorageReads = 1u << 2;
     VkImageView view;
     Texture* tex;
     uint64_t destroy_gen;
-    uint64_t pack_gen;   // (longshot: texture_pack_generation when resolved: a texture pack's override came or went since)
-    uint32_t level;   // (the image level the view starts at)
-    uint32_t version; // (the slot's, when resolved)
-    uint32_t tex_epoch;   // (the texture epoch it was last touched in)
-    bool sampling;    // (its use reads the texture's contents)
-    uint32_t tex_id;  // (the texture's creation number, 0 for none: texture_still_resolved)
-    VkFormat format;  // (the resolved view format, which can differ from the image format)
+    uint64_t pack_gen;     // (longshot: texture_pack_generation when resolved: a texture pack's override came or went since)
+    VkImage backing_image; // (the VkImage the cached view references: main image or dcc_shadow_image)
+    uint32_t version;      // (the slot's, when resolved)
+    uint32_t tex_epoch;    // (the texture epoch it was last touched in)
+    uint32_t tex_id;       // (the texture's creation number, 0 for none: texture_still_resolved)
+    VkFormat format;       // (the resolved view format, which can differ from the image format)
+    uint32_t shadow_gen;   // (wrapping 32-bit texture_dcc_shadow_gen_fast when resolved)
+    uint16_t level;        // (the image level the view starts at)
+    bool sampling;         // (its use reads the texture's contents)
+    uint8_t dcc_flags;     // (kColorDcc | kDccShadow | kStorageReads)
 };
+static_assert(sizeof(HandleHit) <= 64);
 TLS_OBJECT(handle_hits, FlatMap<uint64_t, HandleHit>)
 // (longshot) RX_VK_TRACE_TEX=<w>x<h>,...: each draw sampling a texture of that size is logged with its state, every 30th frame, 600 lines: a
 // model that does not show is found by its textures, and whether the game draws it, and how, read from the line
@@ -6004,12 +6014,51 @@ bool log_img_wanted(uint64_t key) {   // (longshot) RX_VK_LOG_IMG=<key prefix,..
     return false;
 }
 
+[[gnu::always_inline]] inline uint64_t dcc_handle_key(uint32_t handle, VkImageViewType want, ViewUse use,
+                                                      VkFormat storage_as, bool& storage_reads) {
+    storage_reads = (use == ViewUse::Storage) && texture_color_dcc_on_fast() && texture_dcc_storage_reads();
+    return (uint64_t)(handle & 0xFFFFF) | (uint64_t)want << 20 | (uint64_t)use << 28 |
+           (uint64_t)(storage_reads ? 1u : 0u) << 30 | (uint64_t)storage_as << 32;
+}
+[[gnu::noinline]] static bool dcc_handle_hit_valid_slow(const HandleHit& h, ViewUse use, bool storage_reads) {
+    const uint32_t sgen = (uint32_t)texture_dcc_shadow_gen_fast();
+    return texture_dcc_handle_hit_valid(h.tex, use, storage_reads, (h.dcc_flags & HandleHit::kColorDcc) != 0,
+                                        (h.dcc_flags & HandleHit::kDccShadow) != 0,
+                                        (h.dcc_flags & HandleHit::kStorageReads) != 0, (uint64_t)h.shadow_gen,
+                                        (uint64_t)sgen, h.backing_image);
+}
+[[gnu::always_inline]] inline bool dcc_handle_pack_and_dcc_ok(const HandleHit& h, uint64_t pgen, ViewUse use,
+                                                              bool storage_reads) {
+    if (h.pack_gen != pgen) return false;
+    if (!(h.dcc_flags & (HandleHit::kColorDcc | HandleHit::kDccShadow))) [[likely]] return true;
+    if (use != ViewUse::Storage && !(h.dcc_flags & HandleHit::kDccShadow) && !texture_dcc_any_shadow_live() &&
+        h.tex && h.tex->color_dcc && h.backing_image == h.tex->image) [[likely]]
+        return true;
+    return dcc_handle_hit_valid_slow(h, use, storage_reads);
+}
+[[gnu::noinline]] static void dcc_handle_hit_populate_slow(HandleHit& h, VkImageView view, Texture* tex, ViewUse use,
+                                                           bool storage_reads) {
+    h.destroy_gen = texture_destroy_generation();
+    h.shadow_gen = (uint32_t)texture_dcc_shadow_gen_fast();
+    const bool hit_dcc = tex && tex->color_dcc;
+    const bool hit_shadow = view && texture_dcc_view_uses_shadow(tex, use);
+    h.backing_image = !tex ? VK_NULL_HANDLE : (hit_shadow ? tex->dcc_shadow_image : tex->image);
+    h.dcc_flags = (uint8_t)((hit_dcc ? HandleHit::kColorDcc : 0u) | (hit_shadow ? HandleHit::kDccShadow : 0u) |
+                            (storage_reads ? HandleHit::kStorageReads : 0u));
+}
+[[gnu::always_inline]] inline void dcc_handle_hit_populate(HandleHit& h, VkImageView view, Texture* tex, ViewUse use,
+                                                           bool storage_reads) {
+    if (!tex || !tex->color_dcc) [[likely]] return;
+    dcc_handle_hit_populate_slow(h, view, tex, use, storage_reads);
+}
+
 VkImageView texture_view_of(uint32_t handle, VkImageViewType want, ViewUse use, VkFormat storage_as = VK_FORMAT_UNDEFINED,
                             Texture** tex_out = nullptr, uint32_t* level_out = nullptr) {
     const uint32_t version = texture_slot_version((int)(handle & 0xFFFFF));
     const uint64_t dgen = texture_destroy_generation();
     const uint64_t pgen = texture_pack_generation();
-    const uint64_t key = (uint64_t)(handle & 0xFFFFF) | (uint64_t)want << 20 | (uint64_t)use << 28 | (uint64_t)storage_as << 32;
+    bool storage_reads = false;
+    const uint64_t key = dcc_handle_key(handle, want, use, storage_as, storage_reads);
     static const bool log_hits = env_on("RX_VK_LOG_HITS");
     static int64_t st_hit, st_new, st_ver, st_gen, st_n;
     const auto it = handle_hits().find(key);
@@ -6028,9 +6077,10 @@ VkImageView texture_view_of(uint32_t handle, VkImageViewType want, ViewUse use, 
         texture_still_resolved(it->second.tex_id, it->second.destroy_gen, dgen))
         it->second.destroy_gen = dgen;
     // (longshot) and a texture pack's override that came or went since stands for no resolved view: not even one the exact
-    // path above kept (texture_pack_generation moves without destroy_gen)
+    // path above kept (texture_pack_generation moves without destroy_gen); nor does a view whose DCC backing image or
+    // storage read access requirement changed since it was cached.
     if (it != handle_hits().end() && it->second.version == version && it->second.destroy_gen == dgen &&
-        it->second.pack_gen == pgen) {
+        dcc_handle_pack_and_dcc_ok(it->second, pgen, use, storage_reads)) {
         if (it->second.tex && it->second.tex_epoch != texture_epoch()) {   // (once a submission: its age and contents)
             if (!texture_touch_quick(it->second.tex, it->second.sampling)) texture_touch(it->second.tex, it->second.sampling);
             it->second.tex_epoch = texture_epoch();
@@ -6071,8 +6121,12 @@ VkImageView texture_view_of(uint32_t handle, VkImageViewType want, ViewUse use, 
                      has_view && v.set_format ? v.format : 0, has_view && v.set_target ? v.target : -1, (int)want, (int)use);
         }
     }
-    handle_hits()[key] = {view, tex, dgen, pgen, level, version, texture_epoch(), use == ViewUse::Sample || use == ViewUse::Storage,
-                          tex && view ? tex->id : 0, last_view_format};
+    const bool sampling = use == ViewUse::Sample || use == ViewUse::Storage;
+    const uint32_t tex_id = tex && view ? tex->id : 0;
+    HandleHit hit{view, tex, dgen, pgen, VK_NULL_HANDLE, version, texture_epoch(), tex_id, last_view_format, 0,
+                  (uint16_t)level, sampling, 0};
+    dcc_handle_hit_populate(hit, view, tex, use, storage_reads);
+    handle_hits()[key] = hit;
     if (tex_out) *tex_out = tex;
     if (level_out) *level_out = level;
     return view;
@@ -6653,6 +6707,15 @@ struct DescWriter {
         size_t img_index;
         const Shader::TextureDescriptor* by;
     };
+    struct ColorDccSample {
+        Texture* tex;
+        size_t img_index;
+    };
+    struct DccStorageBind {
+        Texture* tex;
+        bool is_written;
+        bool is_read;
+    };
     struct UboEntry {
         uint32_t write_idx, buf_idx;
         uint8_t nvn_stage, slot, st_index;
@@ -6665,6 +6728,8 @@ struct DescWriter {
     std::vector<VkBufferView> views;
     std::vector<uint8_t> tpl_data;
     std::vector<DepthSample> depth_samples;   // (all sampled depth/stencil textures and their imgs[] slot)
+    std::vector<ColorDccSample> color_dcc_samples;   // (sampled color DCC textures using the main DCC image)
+    std::vector<DccStorageBind> dcc_storage_binds;   // (DCC storage-shadow binds and direct-sampled live shadow reads)
     std::vector<UboEntry> ubo_entries;
     std::vector<uint32_t> dirty_ubo_writes;
     const Program* prog = nullptr;   // (the program they were built for: a dispatch builds its own over a draw's)
@@ -6685,11 +6750,15 @@ struct DescWriter {
         imgs.reserve(32);
         views.reserve(8);
         depth_samples.reserve(8);
+        color_dcc_samples.reserve(8);
+        dcc_storage_binds.reserve(4);
         ubo_entries.reserve(24);
         dirty_ubo_writes.reserve(16);
     }
     void reset() {
         writes.clear(), bufs.clear(), imgs.clear(), views.clear(), depth_samples.clear();
+        if (!color_dcc_samples.empty()) color_dcc_samples.clear();
+        if (!dcc_storage_binds.empty()) dcc_storage_binds.clear();
         ubo_entries.clear();
         dirty_ubo_writes.clear();
         prog = nullptr;
@@ -6710,6 +6779,21 @@ TLS_OBJECT(draw_sampled, std::vector<const Texture*>)   // (the textures the des
 TLS_OBJECT(gfx_sampled, std::vector<const Texture*>)    // (the last draw's: kept while its descriptors are reused)
 TLS_OBJECT(gfx_depth_sampled, std::vector<Texture*>)    // (the last graphics draw's sampled depth/stencil textures)
 TLS_OBJECT(gfx_depth_by, std::vector<const Shader::TextureDescriptor*>)   // (and the descriptor each is read through)
+TLS_OBJECT(gfx_color_dcc_sampled, std::vector<Texture*>)   // (the last graphics draw's sampled color DCC textures)
+TLS_OBJECT(gfx_dcc_storage_binds, std::vector<DescWriter::DccStorageBind>)   // (the last graphics draw's DCC shadow binds)
+thread_local bool g_has_gfx_color_dcc_sampled = false;
+thread_local bool g_has_gfx_dcc_storage_binds = false;
+void dcc_begin_recording() {
+    if (!texture_color_dcc_on_fast()) [[likely]] return;
+    if (g_has_gfx_color_dcc_sampled) {
+        gfx_color_dcc_sampled().clear();
+        g_has_gfx_color_dcc_sampled = false;
+    }
+    if (g_has_gfx_dcc_storage_binds) {
+        gfx_dcc_storage_binds().clear();
+        g_has_gfx_dcc_storage_binds = false;
+    }
+}
 // (TexelDesc) The last graphics build's presence words (built: at its build's end), and the ones its draw pushed (pushed): a dispatch
 // between two draws builds its own descriptors over dw(), and a draw that reuses its descriptors builds nothing, so push_constants
 // takes a graphics program's words from here, the build's while it is that program's, else the last pushed ones of that program
@@ -7066,6 +7150,79 @@ void tex_desc_memo_begin_recording() {
 }
 
 VkSampler tex_desc_zero_sampler(bool is_depth) { return sampler_for(0, is_depth, false); }
+
+[[gnu::noinline]] static void dcc_bd_note_hit_slow(DescWriter& out, const tex_desc_memo::HitResult& hr) {
+    if (hr.color_dcc_tex) out.color_dcc_samples.push_back({hr.color_dcc_tex, out.imgs.size()});
+    if (hr.dcc_shadow_tex) out.dcc_storage_binds.push_back({hr.dcc_shadow_tex, false, true});
+}
+[[gnu::always_inline]] inline void dcc_bd_note_hit(DescWriter& out, const tex_desc_memo::HitResult& hr) {
+    if (hr.color_dcc_tex || hr.dcc_shadow_tex) [[unlikely]] dcc_bd_note_hit_slow(out, hr);
+}
+[[gnu::noinline]] static bool dcc_bd_note_sample_slow(DescWriter& out, Texture* tex) {
+    if (color_dcc::direct_live_sample_allowed(tex->color_dcc, tex->dcc_shadow_image != VK_NULL_HANDLE,
+                                              tex->dcc_shadow_live, texture_dcc_shadow_direct_sample_on(),
+                                              texture_dcc_shadow_is_rt(tex))) {
+        out.dcc_storage_binds.push_back({tex, false, true});
+        return true;
+    }
+    out.color_dcc_samples.push_back({tex, out.imgs.size()});
+    return false;
+}
+[[gnu::always_inline]] inline bool dcc_bd_note_sample(DescWriter& out, VkImageView raw_view, Texture* tex, bool depth_img) {
+    if (!raw_view || depth_img || !tex || !tex->color_dcc) [[likely]] return false;
+    return dcc_bd_note_sample_slow(out, tex);
+}
+[[gnu::always_inline]] inline VkImageLayout dcc_bd_non_depth_layout(VkImageView raw_view, const Texture* tex,
+                                                                    bool dcc_shadow_sample) {
+    return (raw_view && !dcc_shadow_sample && tex && tex->color_dcc)
+               ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+               : VK_IMAGE_LAYOUT_GENERAL;
+}
+[[gnu::always_inline]] inline void dcc_bd_check_hit_extra(bool& ok, const tex_desc_memo::HitResult& check_hit,
+                                                          VkImageView raw_view, Texture* tex, bool depth_img,
+                                                          bool dcc_shadow_sample) {
+    if (!texture_color_dcc_on_fast()) [[likely]] return;
+    const bool dcc_img = raw_view && !depth_img && !dcc_shadow_sample && is_dcc_color_texture(tex);
+    ok = ok && check_hit.color_dcc_tex == (dcc_img ? tex : nullptr) &&
+         check_hit.dcc_shadow_tex == ((raw_view && dcc_shadow_sample) ? tex : nullptr);
+}
+static thread_local bool tl_dispatch_off_gfx = false;
+static thread_local bool tl_dispatch_off_gfx_attached = false;
+[[gnu::noinline]] static VkImageView dcc_storage_view_of_slow(uint32_t handle, VkImageViewType vt, VkFormat want_fmt,
+                                                              bool is_read, Texture** tex_out, uint32_t* level_out) {
+    if (tl_dispatch_off_gfx) {
+        Texture* t = nullptr;
+        uint32_t lv = 0;
+        const VkImageView av = texture_view_of(handle, vt, ViewUse::Attachment, VK_FORMAT_UNDEFINED, &t, &lv);
+        if (av && t &&
+            color_dcc::stretch_gfx_eligible({temporal_stretch_gfx_ready(t->format == VK_FORMAT_R16G16B16A16_SFLOAT),
+                                             false, lv, false, is_dcc_color_texture(t), t->usage, t->samples,
+                                             t->levels, t->layers, true})) {
+            if (tex_out) *tex_out = t;
+            if (level_out) *level_out = lv;
+            tl_dispatch_off_gfx_attached = true;
+            return av;
+        }
+    }
+    texture_dcc_set_storage_reads(is_read);
+    const VkImageView view = texture_view_of(handle, vt, ViewUse::Storage, want_fmt, tex_out, level_out);
+    texture_dcc_set_storage_reads(false);
+    return view;
+}
+[[gnu::always_inline]] inline VkImageView dcc_storage_view_of(uint32_t handle, VkImageViewType vt, VkFormat want_fmt,
+                                                              bool is_read, Texture** tex_out, uint32_t* level_out) {
+    if (!texture_color_dcc_on_fast())
+        return texture_view_of(handle, vt, ViewUse::Storage, want_fmt, tex_out, level_out);
+    return dcc_storage_view_of_slow(handle, vt, want_fmt, is_read, tex_out, level_out);
+}
+[[gnu::noinline]] static void dcc_bd_note_storage_slow(DescWriter& out, Texture* tex, bool is_written, bool is_read) {
+    out.dcc_storage_binds.push_back({tex, is_written, is_read});
+}
+[[gnu::always_inline]] inline void dcc_bd_note_storage(DescWriter& out, VkImageView view, Texture* tex,
+                                                       bool is_written, bool is_read) {
+    if (view && tex && tex->color_dcc && tex->dcc_shadow_image) [[unlikely]]
+        dcc_bd_note_storage_slow(out, tex, is_written, is_read);
+}
 
 bool program_ubo_delta_safe(const Program& p) {
     const int8_t cached = p.ubo_delta_safe.load(std::memory_order_relaxed);
@@ -7663,6 +7820,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                         }
                         if (hr.sampled_tex) tm_sampled->push_back(hr.sampled_tex);
                         if (hr.depth_tex) out.depth_samples.push_back({hr.depth_tex, out.imgs.size(), &d});
+                        dcc_bd_note_hit(out, hr);
                         if (hr.nonzero_dummy) st_dummy_textures++;
                         if (draw_overhead_lean::image_unbindable(hr.img, dev.null_descriptor)) out.unbindable_image = true;
                         out.imgs.push_back(hr.img);
@@ -7680,10 +7838,12 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     const bool depth_img = raw_view && is_depth_texture(tex);
                     if (raw_view && tex && tex->gpu_written) tm_sampled->push_back(tex);
                     if (depth_img) out.depth_samples.push_back({tex, out.imgs.size(), &d});
+                    const bool dcc_shadow_sample = dcc_bd_note_sample(out, raw_view, tex, depth_img);
                     const VkImageView view = raw_view ? raw_view : (st_dummy_textures += handle != 0, dummy_view);
                     const VkSampler samp = sampler_for((int)(handle >> 20), d.is_depth, tex && tex->levels <= 1);
                     const VkDescriptorImageInfo img{samp, view,
-                        depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
+                        depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                  : dcc_bd_non_depth_layout(raw_view, tex, dcc_shadow_sample)};
                     if (draw_overhead_lean::image_unbindable(img, dev.null_descriptor)) out.unbindable_image = true;
                     out.imgs.push_back(img);
                     out.present(raw_view != VK_NULL_HANDLE);   // (TexelDesc: the element's presence bit, as the plain path sets it)
@@ -7697,6 +7857,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     }
                     if (handle != 0 && samp != VK_NULL_HANDLE && (raw_view != VK_NULL_HANDLE || tex == nullptr) &&
                         texture_slot_version((int)(handle & 0xFFFFF)) == pre_slot_ver) {
+                        tm_st->next_dcc_shadow = dcc_shadow_sample;
                         tex_desc_memo::store(*tm_st, handle, vt, d.is_depth, tm_defer, samp, raw_view, tex, depth_img,
                                              tm_dgen, pre_slot_ver, tm_epoch);
                     }
@@ -7819,8 +7980,10 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     if (!sampler && real && kMacPaths && dummies.made) sampler = d.is_depth ? dummies.default_compare_sampler : dummies.default_sampler;
                 }
                 if (depth_img) out.depth_samples.push_back({tex, out.imgs.size(), &d});
+                const bool dcc_shadow_sample = dcc_bd_note_sample(out, raw_view, tex, depth_img);
                 const VkDescriptorImageInfo actual_img{sampler, view,
-                    depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
+                    depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                              : dcc_bd_non_depth_layout(raw_view, tex, dcc_shadow_sample)};
                 if (draw_overhead_lean::image_unbindable(actual_img, dev.null_descriptor)) out.unbindable_image = true;
                 out.imgs.push_back(actual_img);
                 out.present(real);
@@ -7838,6 +8001,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                              check_hit.sampled_tex == (raw_view && tex && tex->gpu_written ? tex : nullptr) &&
                              check_hit.depth_tex == (depth_img ? tex : nullptr) &&
                              check_hit.nonzero_dummy == (!raw_view && handle != 0) && fp_word_ok && fp_dummy_ok;
+                        dcc_bd_check_hit_extra(ok, check_hit, raw_view, tex, depth_img, dcc_shadow_sample);
                     } else {
                         tex_desc_misses++;
                     }
@@ -7863,6 +8027,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                         tm_st->zero_sampler[d.is_depth ? 1 : 0] = sampler;
                     } else if (handle != 0 && sampler != VK_NULL_HANDLE && (raw_view != VK_NULL_HANDLE || tex == nullptr) &&
                                texture_slot_version((int)(handle & 0xFFFFF)) == pre_slot_ver) {
+                        tm_st->next_dcc_shadow = dcc_shadow_sample;
                         tex_desc_memo::store(*tm_st, handle, vt, d.is_depth, tm_defer, sampler, raw_view, tex, depth_img,
                                              tm_dgen, pre_slot_ver, tm_epoch);
                     }
@@ -7886,10 +8051,11 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 static const bool int_typeless = kMacPaths && dev.policy.typeless_int_view;   // (mac_paths.h: MoltenVK's)
                 const VkFormat want_fmt = int_typeless && d.format == Shader::ImageFormat::Typeless && d.is_integer
                                               ? VK_FORMAT_R32_UINT : image_format(d.format);
-                VkImageView view = handle ? texture_view_of(handle, vt, ViewUse::Storage, want_fmt, &tex, &level)
+                VkImageView view = handle ? dcc_storage_view_of(handle, vt, want_fmt, d.is_read, &tex, &level)
                                           : VK_NULL_HANDLE;
                 if (view && tex && d.is_written) texture_written(tex, "a storage image of a draw");
                 if (view && tex) draw_sampled().push_back(tex);
+                dcc_bd_note_storage(out, view, tex, d.is_written, d.is_read);
                 if (log_img_wanted(p.key)) {
                     static std::atomic<int> told{0};
                     if (told++ < 16)
@@ -9284,6 +9450,7 @@ struct PendingClears {
 };
 struct Pass {
     bool open = false;
+    uint8_t color_dcc_mask = 0;   // (RX_VK_COLOR_DCC: bit i set <=> open color attachment i is COLOR_ATTACHMENT_OPTIMAL)
     VkImageView color[8]{};
     VkImage block_image[8]{};
     bool has_block_images = false;
@@ -9305,6 +9472,7 @@ struct Pass {
     uint16_t sampled_targets = 0;          // (colour i bit i, depth bit 8: targets earlier draws sampled)
     uint16_t written = 0;                  // (its targets written so far: colour i bit i, depth bit 8)
     draw_box::Seen boxes;                  // (where its draws touched its depth: draw_hazards)
+    bool wrote_memory = false;             // (a draw in this pass wrote storage/global memory: pass_start_barrier not elided)
     uint64_t rt_serial = ~0ull;
     bool vrs_attached = false;             // (Phase 0 Mini-Test 3: pass begun with R8_UINT shading-rate attachment)
     uint64_t vrs_cache_frame = ~0ull;      // (pass-local VRS cache, invalidated by g_vrs_state_epoch)
@@ -9344,6 +9512,9 @@ struct DescBound {
     bool fp_on = false;   // (the last build recorded its handles: one made with the row off has none to check)
     uint64_t samp = 0, destroy = 0;
     bool depth_feedback = false;
+    bool color_feedback = false;
+    bool dcc_storage_write = false;
+    uint64_t dcc_gen = 0;
     // (SegBind: the set held a gathered snapshot, or piece arrays, and gpu_bind_stamp() as it was built)
     bool seg_gathered = false, seg_pieces = false;
     uint64_t seg_stamp = 0;
@@ -9536,19 +9707,27 @@ void mesh_batch_recording_begun(RecordingRes& r) {
 thread_local uint64_t targets_serial = ~0ull;   // (the state's render targets resolved once per NOP_SET_RT)
 thread_local Targets cached_targets;
 
+[[gnu::always_inline]] inline void dcc_targets_note_color(Targets& at, int i, const Texture* tex) {
+    if (tex->color_dcc) {
+        at.color_dcc_mask |= (uint8_t)(1u << i);
+        at.has_color_dcc = true;
+    }
+}
+
 Targets targets(NvnState& s) {
     if (targets_serial == s.rt_serial) return cached_targets;
     Targets at;
     at.n = std::clamp(s.rt.n, 0, 8);
     for (int i = 0; i < at.n; i++) {
         const nvn_tex* t = s.rt.color[i];
-        Texture* tex = t ? texture_get(t, false) : nullptr;
+        Texture* tex = t ? texture_get(t, false, true) : nullptr;
         if (tex && !(tex->aspect & VK_IMAGE_ASPECT_COLOR_BIT)) tex = nullptr;
         if (!tex) continue;
         const nvn_view* v = s.rt.has_cview[i] ? &s.rt.cview[i] : nullptr;
         const auto [view, f, blocks] = texture_attachment(tex, t, v);
         if (!view) continue;
         at.color[i] = tex, at.color_view[i] = view, at.color_format[i] = f, at.color_view_nvn[i] = view_nvn_format(t, v);
+        dcc_targets_note_color(at, i, tex);
         at.block_image[i] = blocks;
         at.has_block_images |= blocks != VK_NULL_HANDLE;
         const uint32_t level = image_level(tex, view_level(v));
@@ -9567,6 +9746,7 @@ Targets targets(NvnState& s) {
         for (int j = 0; j < i; j++)
             if (at.color_view[i] && at.color_view[i] == at.color_view[j]) {
                 at.color[i] = nullptr, at.color_view[i] = VK_NULL_HANDLE, at.color_format[i] = VK_FORMAT_UNDEFINED, at.color_view_nvn[i] = 0;
+                at.color_dcc_mask &= (uint8_t)~(1u << i);
                 at.block_image[i] = VK_NULL_HANDLE;
                 break;
             }
@@ -9627,6 +9807,7 @@ bool pending_targets_match(const PendingClears& p, const Targets& b) {
         a.samples != b.samples)
         return false;
     if (p.ds_aspect && a.depth_layout != b.depth_layout) return false;
+    if (((a.color_dcc_mask ^ b.color_dcc_mask) & p.color_mask) != 0) return false;
     for (int i = 0; i < a.n; i++)
         if (a.color_view[i] != b.color_view[i]) return false;
     return true;
@@ -9675,10 +9856,109 @@ void perf_pass_begins(VkCommandBuffer cmd, const Targets& at, const VkRenderingA
     }
 }
 
+bool layer_htile_discard_on() {
+    return dev.policy.layer_htile_discard;
+}
+[[gnu::noinline]] static void dcc_pass_transition_depth_slow(VkCommandBuffer cmd, const Targets& at,
+                                                             VkImageAspectFlags depth_clear_aspect, bool discard) {
+    texture_transition_layout(cmd, at.depth, at.depth_layout, discard);
+    if (!discard && depth_clear_aspect) {
+        const color_dcc::LayerHtileDiscardDesc ld{
+            layer_htile_discard_on(), true, at.depth->image != VK_NULL_HANDLE, depth_clear_aspect, at.depth->aspect,
+            at.width, at.height, at.depth->width, at.depth->height, at.depth->levels, at.depth->layers,
+            at.depth_level, at.depth_layer};
+        if (color_dcc::decide_depth_clear_discard(ld) == color_dcc::DepthClearDiscard::SingleSubresource)
+            texture_discard_subresource(cmd, at.depth, at.depth_level, at.depth_layer, at.depth_layout);
+    }
+}
+[[gnu::always_inline]] inline void dcc_pass_transition_depth(VkCommandBuffer cmd, const Targets& at,
+                                                             VkImageAspectFlags depth_clear_aspect, bool discard) {
+    if (!texture_layer_htile_discard_on_fast()) [[likely]] {
+        texture_transition_layout(cmd, at.depth, at.depth_layout, discard);
+        return;
+    }
+    dcc_pass_transition_depth_slow(cmd, at, depth_clear_aspect, discard);
+}
+[[gnu::noinline]] static void dcc_pass_transition_colors_slow(VkCommandBuffer cmd, const Targets& at,
+                                                              uint8_t color_clear_mask) {
+    for (int i = 0; i < at.n; i++) {
+        Texture* c = at.color[i];
+        if (!is_dcc_color_texture(c)) continue;
+        const bool full_clear = (color_clear_mask & (1u << i)) != 0 && c->levels == 1 && c->layers == 1 &&
+                                at.width == c->width && at.height == c->height;
+        const VkImageLayout want =
+            (at.color_dcc_mask & (1u << i)) ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+        texture_transition_layout(cmd, c, want, full_clear);
+    }
+}
+[[gnu::always_inline]] inline void dcc_pass_transition_colors(VkCommandBuffer cmd, const Targets& at,
+                                                              uint8_t color_clear_mask) {
+    if (!at.has_color_dcc) [[likely]] return;
+    dcc_pass_transition_colors_slow(cmd, at, color_clear_mask);
+}
+[[gnu::always_inline]] inline VkImageLayout dcc_pass_color_layout(Pass& ps, const Targets& at, int i) {
+    if (!at.color_dcc_mask) [[likely]] {
+        ps.color_dcc_mask = 0;
+        return VK_IMAGE_LAYOUT_GENERAL;
+    }
+    const uint8_t bit = (uint8_t)(1u << i);
+    if (at.color_dcc_mask & bit) {
+        ps.color_dcc_mask |= bit;
+        return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+    ps.color_dcc_mask &= (uint8_t)~bit;
+    return VK_IMAGE_LAYOUT_GENERAL;
+}
+[[gnu::always_inline]] inline void dcc_pass_clear_tail_slot(Pass& ps, int i) {
+    ps.color[i] = VK_NULL_HANDLE;
+    ps.color_dcc_mask &= (uint8_t)~(1u << i);
+}
+[[gnu::noinline]] static void dcc_draw_hazards_note_slow(const Targets& at, uint16_t& samples) {
+    for (const Texture* t : gfx_color_dcc_sampled()) {
+        if (!t) continue;
+        for (int i = 0; i < at.n; ++i)
+            if (at.color[i] == t) samples |= (uint16_t)(1u << i);
+    }
+}
+[[gnu::always_inline]] inline void dcc_draw_hazards_note(const Targets& at, uint16_t& samples) {
+    if (!g_has_gfx_color_dcc_sampled || !texture_color_dcc_on_fast()) [[likely]] return;
+    dcc_draw_hazards_note_slow(at, samples);
+}
+[[gnu::noinline]] static void dcc_on_pass_end_slow(VkCommandBuffer cmd, Pass& ps) {
+    bool any_color_written = false;
+    bool all_written_colors_transitioned = true;
+    for (int i = 0; i < ps.n; i++) {
+        Texture* t = ps.tex[i];
+        const bool wrote_i = t && ps.color[i] && ((ps.written & (1u << i)) != 0);
+        if (wrote_i) any_color_written = true;
+        if (t && color_dcc::should_eager_transition_on_pass_end(is_dcc_color_texture(t), t->dcc_sampled_after_write,
+                                                                t->layout)) {
+            texture_transition_layout(cmd, t, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        } else if (wrote_i) {
+            all_written_colors_transitioned = false;
+        }
+    }
+    ps.color_dcc_mask = 0;
+    const bool had_depth_write = (ps.written & (1u << 8)) != 0;
+    if (color_dcc::can_elide_pass_start_barrier_after_dcc(any_color_written && all_written_colors_transitioned,
+                                                          had_depth_write, ps.has_block_images, ps.wrote_memory)) {
+        note_pass_start_clean_dcc(cmd);
+    }
+}
+[[gnu::always_inline]] inline void dcc_on_pass_end(VkCommandBuffer cmd, Pass& ps) {
+    if (!ps.color_dcc_mask) [[likely]] return;
+    if (!texture_color_dcc_on_fast()) [[unlikely]] {
+        ps.color_dcc_mask = 0;
+        return;
+    }
+    dcc_on_pass_end_slow(cmd, ps);
+}
+
 /// Whether begin_pass keeps the open pass for at: the same attachments and extent, in the depth layout begin_pass would give it
 /// (Widen8's widen8_before_draw asks it first too)
 bool pass_keeps(const Pass& ps, const Targets& at) {
-    bool same = ps.open && ps.depth == at.depth_view && (!at.depth || ps.depth_layout == at.depth_layout) &&
+    bool same = ps.open && ((ps.depth == at.depth_view) & (ps.color_dcc_mask == at.color_dcc_mask)) &&
+                (!at.depth || ps.depth_layout == at.depth_layout) &&
                 ps.n == at.n && ps.width == at.width && ps.height == at.height;
     for (int i = 0; i < at.n && same; i++) same = ps.color[i] == at.color_view[i];
     return same;
@@ -9739,15 +10019,16 @@ void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth
     if (at.depth) {
         const bool discard = depth_clear_aspect == at.depth->aspect && at.depth->levels == 1 && at.depth->layers == 1 &&
                              at.width == at.depth->width && at.height == at.depth->height;
-        texture_transition_layout(cmd, at.depth, at.depth_layout, discard);
+        dcc_pass_transition_depth(cmd, at, depth_clear_aspect, discard);
     }
+    dcc_pass_transition_colors(cmd, at, color_clear_mask);
     widen8_before_pass(cmd, ++w8_serial);   // (Widen8: the 8-bit indices of the draws ahead widened for this pass, MoltenVK only)
     work_since_barrier = true;
     VkRenderingAttachmentInfo ca[8]{};
     for (int i = 0; i < at.n; i++) {
         ca[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         ca[i].imageView = at.color_view[i];
-        ca[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        ca[i].imageLayout = dcc_pass_color_layout(ps, at, i);
         if ((color_clear_mask & (1u << i)) && at.color_view[i] && color_clear_val) {
             ca[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             ca[i].clearValue.color = color_clear_val[i];
@@ -9761,7 +10042,7 @@ void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth
         texture_written(at.color[i], "a pass's colour target");
         texture_rendered(at.color[i]);
     }
-    for (int i = at.n; i < 8; i++) ps.color[i] = VK_NULL_HANDLE;
+    for (int i = at.n; i < 8; i++) dcc_pass_clear_tail_slot(ps, i);
     VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     VkRenderingAttachmentInfo sa{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     if (at.depth) {
@@ -9812,7 +10093,7 @@ void begin_pass(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags depth
     ps.draws = 0, ps.format0 = at.n ? at.color_format[0] : at.depth_format;
     ps.wm_or = 0, ps.wm_n = 0;
     ps.clears = consumed_clears, ps.first_prog = 0;
-    ps.sampled.clear(), ps.sampled_targets = 0, ps.written = 0, ps.boxes.clear();
+    ps.sampled.clear(), ps.sampled_targets = 0, ps.written = 0, ps.wrote_memory = false, ps.boxes.clear();
     if (color_clear_mask) ps.written |= (uint16_t)color_clear_mask;
     if (depth_clear_aspect) ps.written |= 1u << 8, ps.boxes.loose = true;
     if (rec == cmd) vkCmdBeginRendering(cmd, &ri);
@@ -11377,6 +11658,8 @@ void vrs_dispatch_adaptive(VkCommandBuffer cmd, const Texture* in, VkImageView i
     bool color_sqrt_encoded = false;
     bool history_reset = false;
     bool color_linear_ok = true;
+    bool color_uses_scene_in = false;
+    bool color_from_tex_view = false;
 
     TemporalVrsInputs tin{};
     if (temporal_vrs_inputs(frame, rw, rh, tin)) {
@@ -11393,6 +11676,8 @@ void vrs_dispatch_adaptive(VkCommandBuffer cmd, const Texture* in, VkImageView i
         // dlss=0 (Game's own upscaler): sample finished scene colour via the upscale's resolved view/format (e.g. RGB9E5
         // inside a B10G11R11 image on Vanilla tone map).
         if (!(in->usage & VK_IMAGE_USAGE_SAMPLED_BIT) || in->samples != VK_SAMPLE_COUNT_1_BIT) return;
+        color_uses_scene_in = true;
+        color_from_tex_view = in_view != VK_NULL_HANDLE;
         color_v = in_view ? in_view : vrs_cached_view(in);
         const VkFormat color_fmt = (in_view && in_format != VK_FORMAT_UNDEFINED) ? in_format : in->format;
         color_sqrt_encoded = true;
@@ -11515,11 +11800,21 @@ void vrs_dispatch_adaptive(VkCommandBuffer cmd, const Texture* in, VkImageView i
     }
     pc.focal_count = valid_focal;
 
+    VkImageLayout color_layout = VK_IMAGE_LAYOUT_GENERAL;
+    if (color_uses_scene_in && is_dcc_color_texture(in)) {
+        if (in->dcc_shadow_live && texture_dcc_shadow_direct_sample_on() && color_from_tex_view) {
+            texture_dcc_shadow_enter(cmd, const_cast<Texture*>(in), false, true);
+        } else {
+            texture_transition_layout(cmd, const_cast<Texture*>(in), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            color_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+    }
+
     const VkDescriptorImageInfo info[5] = {
-        {color_linear_ok ? linear : point, color_v, VK_IMAGE_LAYOUT_GENERAL},
-        {point, has_motion ? motion_v : color_v, VK_IMAGE_LAYOUT_GENERAL},
+        {color_linear_ok ? linear : point, color_v, color_layout},
+        {point, has_motion ? motion_v : color_v, has_motion ? VK_IMAGE_LAYOUT_GENERAL : color_layout},
         {has_prev ? (prev_hist_linear ? linear : point) : point, has_prev ? prev_hist_view : color_v,
-         has_prev ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL},
+         has_prev ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : color_layout},
         {VK_NULL_HANDLE, entry.view[curr], VK_IMAGE_LAYOUT_GENERAL},
         {VK_NULL_HANDLE, entry.hist_view[curr], VK_IMAGE_LAYOUT_GENERAL},
     };
@@ -11730,6 +12025,7 @@ void vrs_debug_overlay(VkCommandBuffer cmd, Texture* picture, const Texture* in)
         std::lock_guard lk(c.mu);
         if (!vrs_debug_pick_mask_locked(c, key, mode, frame, mask_img, mask_view, mask_w, mask_h)) return;
     }
+    if (is_dcc_color_texture(picture)) texture_ensure_color_storage(const_cast<Texture*>(picture));
     VkImageView pic_view = vrs_cached_view(picture);
     if (!pic_view) return;
 
@@ -12600,6 +12896,7 @@ uint16_t draw_hazards(VkCommandBuffer cmd, const Program& p, const NvnState& s, 
             logf("vk: a draw (program %016llx) samples targets it writes (mask %#x, %ux%u)",
                  (unsigned long long)p.key, (unsigned)feedback, at.width, at.height);
     }
+    dcc_draw_hazards_note(at, samples);
     if (!ps.open) {
         if (ps.pending.active && samples && pending_targets_match(ps.pending, at)) {
             const uint16_t pending_written =
@@ -12657,7 +12954,8 @@ void clear_color_target(VkCommandBuffer cmd, NvnState& s, int index, const float
     // (a clear clipped to nothing is not queued: it opens the pass and clears nothing, as it always did)
     if (clear_load_op_on() && mask == 0xF && full_rect && rect.extent.width && rect.extent.height) {
         Pass& ps = pass();
-        bool same_open = ps.open && ps.depth == at.depth_view && (!at.depth || ps.depth_layout == at.depth_layout) &&
+        bool same_open = ps.open && ((ps.depth == at.depth_view) & (ps.color_dcc_mask == at.color_dcc_mask)) &&
+                         (!at.depth || ps.depth_layout == at.depth_layout) &&
                          ps.n == at.n && ps.width == at.width && ps.height == at.height;
         for (int i = 0; i < at.n && same_open; i++) same_open = ps.color[i] == at.color_view[i];
         // (#4050) Not when the targets have a depth: a colour's LOAD_OP_CLEAR in a pass with a depth target left an 8x8 block of
@@ -12665,13 +12963,26 @@ void clear_color_target(VkCommandBuffer cmd, NvnState& s, int index, const float
         // their depth test there and the game's water read the missing values as a deep volume (a red patch with bloom). Such
         // a clear opens its pass at once and clears inside it, as before the switch; a depth clear still waits for its pass
         if (!same_open && !at.depth) {
-            PendingClears& pend = pending_clears(cmd, at);
-            pend.color_mask |= (uint8_t)(1u << index);
-            std::memcpy(&pend.color_val[index], rgba, 16);
-            pend.count++;
-            st_clears++, st_load_op_clears++;
-            return;
+            if (!texture_color_dcc_on_fast() || !at.color[index]->dcc_shadow_live ||
+                (at.color[index]->levels == 1 && at.color[index]->layers == 1 &&
+                 lw == at.color[index]->width && lh == at.color[index]->height)) {
+                PendingClears& pend = pending_clears(cmd, at);
+                if (texture_color_dcc_on_fast() && at.color[index]->dcc_shadow_live)
+                    texture_dcc_shadow_discard(at.color[index]);
+                pend.color_mask |= (uint8_t)(1u << index);
+                std::memcpy(&pend.color_val[index], rgba, 16);
+                pend.count++;
+                st_clears++, st_load_op_clears++;
+                return;
+            }
         }
+    }
+    if (texture_color_dcc_on_fast() && mask == 0xF && full_rect && rect.extent.width && rect.extent.height &&
+        at.color[index] && at.color[index]->dcc_shadow_live && at.color[index]->levels == 1 &&
+        at.color[index]->layers == 1 && lw == at.color[index]->width && lh == at.color[index]->height) {
+        // Immediate full-image vkCmdClearAttachments below overwrites every texel of this single-mip/single-layer
+        // target, so discard a live storage shadow before begin_pass instead of copying shadow -> DCC only to clear it.
+        texture_dcc_shadow_discard(at.color[index]);
     }
     begin_pass(cmd, at);
     cmd = mesh_batch_cmd(cmd);   // (MeshBatch: in the open batch's segment)
@@ -12724,7 +13035,7 @@ void clear_depth_stencil(VkCommandBuffer cmd, NvnState& s, float depth, bool dep
     at.depth_layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;   // (a clear writes the depth: the pass is in the attachment layout)
     const VkClearDepthStencilValue val{std::clamp(depth, 0.0f, 1.0f), stencil & 0xFF};
     Pass& ps = pass();
-    bool same_open = ps.open && ps.depth == at.depth_view &&
+    bool same_open = ps.open && ((ps.depth == at.depth_view) & (ps.color_dcc_mask == at.color_dcc_mask)) &&
                      ps.depth_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL &&
                      ps.n == at.n && ps.width == at.width && ps.height == at.height;
     for (int i = 0; i < at.n && same_open; i++) same_open = ps.color[i] == at.color_view[i];
@@ -12911,6 +13222,7 @@ void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
     pass() = Pass{};
     work_since_barrier = false;
     bound().reset();
+    dcc_begin_recording();
     descriptors_disturbed();
     static thread_local uint64_t hits_value = ~0ull;   // (resolved targets last a submission, through its parts: no CPU write is
     if (value != hits_value) {            // collected between them; resolved handles last while their slot and
@@ -13008,10 +13320,12 @@ void probe_image(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t lay
     probe_meta[slot][i] = {prog, tex->gpu, (uint32_t)tex->format, w, h, kind, draws};
     std::memset((uint8_t*)probe_map + (uint64_t{slot} * kProbePerFrame + i) * 16, 0, 16);
     full_barrier(cmd);
+    const VkImageLayout src_layout = is_dcc_color_texture(tex) ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+    if (is_dcc_color_texture(tex)) texture_transition_layout(cmd, tex, src_layout);
     const VkBufferImageCopy c{(uint64_t{slot} * kProbePerFrame + i) * 16, 0, 0,
                               {VK_IMAGE_ASPECT_COLOR_BIT, level, std::min(layer, tex->layers - 1), 1},
                               {(int32_t)(w / 2), (int32_t)(h / 2), 0}, {1, 1, 1}};
-    vkCmdCopyImageToBuffer(cmd, tex->image, VK_IMAGE_LAYOUT_GENERAL, probe_buf, 1, &c);
+    vkCmdCopyImageToBuffer(cmd, tex->image, src_layout, probe_buf, 1, &c);
     full_barrier(cmd);
 }
 // (the uniform buffers of each pass's first draw: non-finite floats, a global constant gone wrong)
@@ -13228,6 +13542,7 @@ void end_pass(VkCommandBuffer cmd) {
                 copy_block_attachment(cmd, *ps.tex[i], ps.block_image[i], ps.level[i], ps.layer[i], false);
         full_barrier(cmd, "barrier (after BC slice stores)");
     }
+    dcc_on_pass_end(cmd, ps);
     if (dump_on() && !dump_mesh_indirect().empty()) {
         for (const auto& [key, addr] : dump_mesh_indirect()) {
             const BufferRef r = gpu_buffer_bind(addr, 16, false);
@@ -13287,6 +13602,13 @@ void end_pass(VkCommandBuffer cmd) {
 }
 void flush_pending_clears(VkCommandBuffer cmd) {
     if (pass().pending.active) end_pass(cmd);   // (no pass is open while clears wait: end_pass begins theirs and ends it)
+}
+VkCommandBuffer draw_prepare_for_dcc_drop() {
+    if (!rec_cmd) return VK_NULL_HANDLE;
+    end_pass(rec_cmd);
+    targets_serial = ~0ull;
+    bound().dyn_fast.on = false;
+    return rec_cmd;
 }
 
 /// (PerfInstr: RX_VK_PERF_LINES) each op the replay records: what a pass end it causes means (L1), NVN's discards and the copies
@@ -15440,7 +15762,7 @@ void mesh_batch_member(VkCommandBuffer cmd) {
     mesh_bp().st.split();
     mesh_batch_owed = false;   // (the virtual split is the pass end its conversion and dispatches made without batching)
     ps.draws = 0;
-    ps.sampled.clear(), ps.sampled_targets = 0, ps.written = 0, ps.boxes.clear();
+    ps.sampled.clear(), ps.sampled_targets = 0, ps.written = 0, ps.wrote_memory = false, ps.boxes.clear();
     mesh_batch_tally.members++;
 }
 
@@ -16871,6 +17193,7 @@ struct HistoryImages {
 /// (games/oot/mods/shadows), whose streaks over sunlit grass the console's TAAU averaged away. Its history images are the
 /// program's own, kept while its hook is
 void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, const program_hooks::History& hk) {
+    texture_ensure_color_storage(tex);
     if (!tex || !tex->image || tex->format != VK_FORMAT_R8G8B8A8_UNORM || !(tex->usage & VK_IMAGE_USAGE_STORAGE_BIT)) return;
     if (!dev.push_descriptor || !vkCmdPushDescriptorSetKHR) return;
     // (recorded from the draw threads: its state under one lock)
@@ -17031,7 +17354,17 @@ static void rt_capture_drop() { rt::scene_mesh_drop(); }
 /// The capture pass itself: no pipeline, no pass, the fallback's dispatches into its records, then the scene part reads them
 static void rt_capture_draw(VkCommandBuffer cmd, NvnState& s, Program& p, const DrawArgs& d, const Targets& at) {
     if (!p.layout) ensure_layout(p);
+    const uint64_t pre_dgen = texture_color_dcc_on_fast() ? texture_destroy_generation() : 0;
     build_descriptors(s, p);
+    if (texture_color_dcc_on_fast()) [[unlikely]] {
+        if (texture_destroy_generation() != pre_dgen) build_descriptors(s, p);
+        for (const auto& cs : dw().color_dcc_samples)
+            texture_transition_layout(cmd, cs.tex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        for (const auto& sb : dw().dcc_storage_binds)
+            texture_dcc_shadow_enter(cmd, sb.tex, sb.is_written, sb.is_read);
+    }
+    for (const auto& ds : dw().depth_samples)
+        texture_transition_layout(cmd, ds.tex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     bound().desc.valid = false;   // (dw() is this program's now: the next draw builds its own)
     rt::DrawTargets ra;
     for (int i = 0; i < 8; i++)
@@ -18305,6 +18638,210 @@ TLS_OBJECT(prog_fast_mru_tls, ProgFastMru)
                                   serial, sig, ct64, vhash, fnv, set);
 }
 
+namespace {
+[[gnu::noinline]] static bool dcc_desc_prev_fb_or_stale_slow(const DescBound& desc, const Targets& at) {
+    if (desc.color_feedback || desc.dcc_storage_write) return true;
+    if (desc.dcc_gen != texture_dcc_shadow_gen_fast()) return true;
+    if (g_has_gfx_color_dcc_sampled) {
+        for (const Texture* t : gfx_color_dcc_sampled()) {
+            if (!t) continue;
+            for (int i = 0; i < at.n; i++)
+                if (at.color[i] == t) return true;
+        }
+    }
+    if (g_has_gfx_dcc_storage_binds) {
+        for (const auto& sb : gfx_dcc_storage_binds()) {
+            if (!sb.tex) continue;
+            for (int i = 0; i < at.n; i++)
+                if (at.color[i] == sb.tex) return true;
+        }
+    }
+    return false;
+}
+[[gnu::always_inline]] inline bool dcc_desc_prev_fb_or_stale(const DescBound& desc, const Targets& at) {
+    if (desc.depth_feedback | desc.color_feedback | desc.dcc_storage_write) [[unlikely]] return true;
+    if (!g_has_gfx_color_dcc_sampled && !g_has_gfx_dcc_storage_binds &&
+        desc.dcc_gen == texture_dcc_shadow_gen_fast()) [[likely]]
+        return false;
+    if (!texture_color_dcc_on_fast()) return false;
+    return dcc_desc_prev_fb_or_stale_slow(desc, at);
+}
+[[gnu::noinline]] static void dcc_draw_rebuild_after_drop_slow(NvnState& s, const Program& p, Targets& at,
+                                                               uint64_t& dgen, uint64_t after_dgen, bool track_rt) {
+    dgen = after_dgen;
+    targets_serial = ~0ull;
+    at = bare_targets(s, targets(s));
+    if (track_rt || texture_dcc_any_shadow_live()) texture_dcc_shadow_set_rt(at.color, at.n);
+    build_descriptors(s, p);
+}
+[[gnu::always_inline]] inline void dcc_draw_build_descriptors(NvnState& s, const Program& p, Targets& at, uint64_t& dgen) {
+    if (!texture_color_dcc_on_fast()) {
+        build_descriptors(s, p);
+        return;
+    }
+    const bool track_rt = texture_dcc_any_shadow_live();
+    if (track_rt) [[unlikely]] texture_dcc_shadow_set_rt(at.color, at.n);
+    build_descriptors(s, p);
+    const uint64_t after_dgen = texture_destroy_generation();
+    if (after_dgen != dgen) [[unlikely]]
+        dcc_draw_rebuild_after_drop_slow(s, p, at, dgen, after_dgen, track_rt);
+    if (track_rt || texture_dcc_any_shadow_live()) [[unlikely]] texture_dcc_shadow_set_rt(nullptr, 0);
+}
+[[gnu::noinline]] static void dcc_draw_sync_sampled_slow() {
+    const auto& cs_list = dw().color_dcc_samples;
+    if (!cs_list.empty()) {
+        auto& dst = gfx_color_dcc_sampled();
+        dst.clear();
+        for (const auto& cs : cs_list) dst.push_back(cs.tex);
+        g_has_gfx_color_dcc_sampled = true;
+    } else if (g_has_gfx_color_dcc_sampled) {
+        gfx_color_dcc_sampled().clear();
+        g_has_gfx_color_dcc_sampled = false;
+    }
+    const auto& sb_list = dw().dcc_storage_binds;
+    if (!sb_list.empty()) {
+        gfx_dcc_storage_binds() = sb_list;
+        g_has_gfx_dcc_storage_binds = true;
+    } else if (g_has_gfx_dcc_storage_binds) {
+        gfx_dcc_storage_binds().clear();
+        g_has_gfx_dcc_storage_binds = false;
+    }
+}
+[[gnu::always_inline]] inline void dcc_draw_sync_sampled() {
+    if (!texture_color_dcc_on_fast()) return;
+    const auto& w = dw();
+    if (w.color_dcc_samples.empty() && !g_has_gfx_color_dcc_sampled &&
+        w.dcc_storage_binds.empty() && !g_has_gfx_dcc_storage_binds) [[likely]]
+        return;
+    dcc_draw_sync_sampled_slow();
+}
+[[gnu::noinline]] static bool dcc_draw_resolve_color_fb_slow(Targets& at, uint16_t samples) {
+    bool color_fb = false;
+    for (int i = 0; i < at.n; i++) {
+        Texture* c = at.color[i];
+        if (!is_dcc_color_texture(c)) continue;
+        if (samples & (1u << i)) {
+            at.color_dcc_mask &= (uint8_t)~(1u << i);
+            color_fb = true;
+            for (const auto& cs : dw().color_dcc_samples)
+                if (cs.tex == c) dw().imgs[cs.img_index].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        }
+    }
+    if (color_fb) at.rt_serial = ~0ull;
+    return color_fb;
+}
+[[gnu::always_inline]] inline bool dcc_draw_resolve_color_fb(Targets& at, uint16_t samples) {
+    if (!at.has_color_dcc || !(samples & 0xFFu)) [[likely]] return false;
+    return dcc_draw_resolve_color_fb_slow(at, samples);
+}
+[[gnu::always_inline]] inline bool dcc_any_fb(bool depth_fb, bool color_fb) {
+    return depth_fb || color_fb;
+}
+[[gnu::noinline]] static void dcc_draw_transition_sampled_and_shadows_slow(VkCommandBuffer cmd, const Targets& at,
+                                                                           bool color_fb, bool fallback_mesh) {
+    if (g_has_gfx_color_dcc_sampled) {
+        for (Texture* t : gfx_color_dcc_sampled()) {
+            if (!is_dcc_color_texture(t)) continue;
+            bool is_fb = false;
+            if (color_fb) {
+                for (int i = 0; i < at.n; i++)
+                    if (at.color[i] == t && (at.color_dcc_mask & (1u << i)) == 0) {
+                        is_fb = true;
+                        break;
+                    }
+            }
+            const VkImageLayout want = is_fb ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            Pass& ps = pass();
+            if (ps.pending.active) {
+                int ci = -1;
+                for (int i = 0; i < ps.pending.at.n; i++)
+                    if (ps.pending.at.color[i] == t) {
+                        ci = i;
+                        break;
+                    }
+                if (ci >= 0) {
+                    if (!(ps.pending.color_mask & (1u << ci)) && ci < at.n && at.color[ci] == t && !fallback_mesh &&
+                        pending_targets_match(ps.pending, at)) {
+                        texture_transition_layout(cmd, t, want);
+                    } else {
+                        end_pass(cmd);
+                    }
+                }
+            }
+            if (t->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL && want == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                t->dcc_sampled_after_write = true;
+            if (t->layout != want || t->dcc_shadow_live) {
+                if (pass().open) end_pass(cmd);
+                texture_transition_layout(cmd, t, want);
+            }
+        }
+    }
+    if (g_has_gfx_dcc_storage_binds) {
+        for (const auto& sb : gfx_dcc_storage_binds()) {
+            if (!texture_dcc_shadow_needs_enter(sb.tex, sb.is_written, sb.is_read)) continue;
+            Pass& ps = pass();
+            if (ps.open) {
+                end_pass(cmd);
+            } else if (ps.pending.active) {
+                bool uses = ps.pending.at.depth == sb.tex;
+                for (int i = 0; i < ps.pending.at.n && !uses; i++) uses = ps.pending.at.color[i] == sb.tex;
+                if (uses) end_pass(cmd);
+            }
+            texture_dcc_shadow_enter(cmd, sb.tex, sb.is_written, sb.is_read);
+        }
+    }
+}
+[[gnu::always_inline]] inline void dcc_draw_transition_sampled_and_shadows(VkCommandBuffer cmd, const Targets& at,
+                                                                           bool color_fb, bool fallback_mesh) {
+    if ((!g_has_gfx_color_dcc_sampled && !g_has_gfx_dcc_storage_binds) || !texture_color_dcc_on_fast()) [[likely]]
+        return;
+    dcc_draw_transition_sampled_and_shadows_slow(cmd, at, color_fb, fallback_mesh);
+}
+[[gnu::always_inline]] inline bool dcc_pass_open_and_color_layouts_eq(const Pass& ps, const Targets& at) {
+    return ps.open && ps.color_dcc_mask == at.color_dcc_mask;
+}
+[[gnu::always_inline]] inline void dcc_note_pass_writes_memory(Pass& ps, const Program& p) {
+    if (!ps.color_dcc_mask || ps.wrote_memory) [[likely]] return;
+    if (writes_memory(p)) ps.wrote_memory = true;
+}
+[[gnu::always_inline]] inline bool dcc_desc_has_non_general_image(const DescWriter& w) {
+    return !w.depth_samples.empty() || !w.color_dcc_samples.empty();
+}
+[[gnu::noinline]] static void dcc_desc_record_state_slow(DescBound& desc, bool color_fb) {
+    desc.color_feedback = color_fb;
+    desc.dcc_gen = texture_dcc_shadow_gen_fast();
+    bool sw = false;
+    if (g_has_gfx_dcc_storage_binds) {
+        for (const auto& sb : gfx_dcc_storage_binds())
+            if (sb.is_written) {
+                sw = true;
+                break;
+            }
+    }
+    desc.dcc_storage_write = sw;
+}
+[[gnu::always_inline]] inline void dcc_desc_record_state(DescBound& desc, bool color_fb) {
+    if (!texture_color_dcc_on_fast()) return;
+    desc.color_feedback = color_fb;
+    desc.dcc_gen = texture_dcc_shadow_gen_fast();
+    if (!g_has_gfx_dcc_storage_binds) [[likely]] {
+        desc.dcc_storage_write = false;
+        return;
+    }
+    dcc_desc_record_state_slow(desc, color_fb);
+}
+[[gnu::noinline]] static void rt_ensure_dcc_storage_slow(VkCommandBuffer cmd, NvnState& s, Targets& at) {
+    if (at.n < 1 || !is_dcc_color_texture(at.color[0])) return;
+    const VkFormat f0 = at.color_format[0];
+    const bool is_mask_target = f0 == VK_FORMAT_R8G8B8A8_UNORM && (s.chmask.mask & 1) && s.blend[0].eq_rgb == 4;
+    const bool is_lit_target = f0 == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || f0 == VK_FORMAT_R16G16B16A16_SFLOAT;
+    if (!is_mask_target && !is_lit_target) return;
+    end_pass(cmd);
+    texture_ensure_color_storage(at.color[0]);
+    targets_serial = ~0ull;
+    at = bare_targets(s, targets(s));
+}
+} // namespace
 // Shared across the replay threads under replay_mu, as for hidden meshes.
 // A depth-only draw and its forward draw may run on different threads.
 static program_hooks::GlassDepth glass_depth;
@@ -19875,6 +20412,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         }
     } rt_guard;
     if (rt::on()) {
+        if (at.has_color_dcc) [[unlikely]] rt_ensure_dcc_storage_slow(cmd, s, at);
         rt::DrawTargets& ra = rt_guard.at;
         for (int i = 0; i < 8; i++)
             ra.color[i] = at.color[i], ra.color_format[i] = at.color_format[i], ra.color_level[i] = at.color_level[i],
@@ -19954,7 +20492,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     // next: plants and fences glowing white
     const uint64_t reg_gen = registrations_generation(), ub_gen = ub_generation();
     static const bool no_reuse = desc_reuse_level() == 0;   // (RX_VK_DESC_REUSE=never: every draw builds its own)
-    const uint64_t dgen = texture_destroy_generation();
+    uint64_t dgen = texture_destroy_generation();
     const uint64_t pgen = texture_pack_generation();   // (longshot: a view resolved to a pack's image, or to the game's, is stale)
     // (longshot: a mesh fallback draw also pushes the writes at the compute bind point, for its task and mesh
     // dispatches, so they must be its own. A dispatch since its last draw built the compute program's over them: pushed
@@ -19973,7 +20511,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         return false;
     }();
     const bool depth_w = depth_writes_enabled(s, at);
-    const bool prev_depth_fb = cb.desc.valid && cb.desc.depth_feedback;
+    const bool prev_depth_fb = cb.desc.valid && dcc_desc_prev_fb_or_stale(cb.desc, at);
     const bool may_depth_fb = depth_w && at.depth &&
                               std::find(gfx_depth_sampled().begin(), gfx_depth_sampled().end(), at.depth) !=
                                   gfx_depth_sampled().end();
@@ -20031,7 +20569,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         FINE_N(FC_BUILDS, 1);
         trace_tex_hit = nullptr, trace_tex_mask = 0;
         ub_prog_key = p.key;   // (the mods' constant hooks: uniform_range)
-        build_descriptors(s, p);   // (textures first used here are uploaded by the recording's upload command buffer)
+        dcc_draw_build_descriptors(s, p, at, dgen);   // (textures first used here are uploaded by the recording's upload command buffer)
         ub_prog_key = 0;
         if (kMacPaths && seg_build().lost) SKIP_HERE();   // (SegBind: a piece array or a gather it needs could not be made: seg_lost)
         FINE_N(FC_WRITES, (int64_t)dw().writes.size());
@@ -20067,6 +20605,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (!ubo_delta) {
             gfx_depth_sampled().clear(), gfx_depth_by().clear();
             for (const auto& ds : dw().depth_samples) gfx_depth_sampled().push_back(ds.tex), gfx_depth_by().push_back(ds.by);
+            dcc_draw_sync_sampled();
         }
     }
     // (longshot, #1449) a flow-map water's light (vk_temporal.h temporal_flow_under): the scene's colour is kept before
@@ -20127,7 +20666,9 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                 if (ds.tex == at.depth) dw().imgs[ds.img_index].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
         }
     }
-    if (depth_fb || prev_depth_fb) descriptors_disturbed();
+    const bool color_fb = dcc_draw_resolve_color_fb(at, samples);
+    if (dcc_any_fb(depth_fb, color_fb) || prev_depth_fb) descriptors_disturbed();
+    const bool fallback_mesh = (p.fallback & d.mesh) != 0;
     for (Texture* t : gfx_depth_sampled()) {
         if (!is_depth_texture(t)) continue;
         const VkImageLayout want = (depth_fb && t == at.depth) ? VK_IMAGE_LAYOUT_GENERAL
@@ -20139,6 +20680,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (t->layout != want) end_pass(cmd);
         texture_transition_layout(cmd, t, want);
     }
+    dcc_draw_transition_sampled_and_shadows(cmd, at, color_fb, fallback_mesh);
     const bool private_samples = reduction && glass_reductions.substitute(cmd, dw());
     BufferRef mesh_args{};
     uint32_t mesh_args_at = 0;
@@ -20378,7 +20920,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         // compares the attachments' test and the serial's with pass_keeps)
         bool pass_hit = false;
         if (lean_mode != 0) {
-            const bool layout_ok = ps.open && (!at.depth || ps.depth_layout == at.depth_layout);
+            const bool layout_ok = dcc_pass_open_and_color_layouts_eq(ps, at) && (!at.depth || ps.depth_layout == at.depth_layout);
             const bool serial_hit = layout_ok && cmd_fast_on() && ps.rt_serial != ~0ull && ps.rt_serial == at.rt_serial;
             const auto targets_hit = [&] {
                 return layout_ok && draw_overhead_lean::pass_targets_eq(ps.color, ps.n, ps.depth, ps.width, ps.height,
@@ -20402,6 +20944,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     same_desc &= desc_kept, ubo_delta &= desc_kept;
     // (after begin_pass: a pass-start barrier may advance barrier_last_epoch() before this draw's shader writes run)
     if (fallback_narrow_barriers_on() && writes_memory(p)) shader_write_barrier_epoch = barrier_last_epoch();   // (read only there)
+    dcc_note_pass_writes_memory(ps, p);
     cmd = mesh_batch_cmd(cmd);   // (MeshBatch: the open batch's draws go into its segment)
     if (mesh_bp_open()) {   // (MeshBatch: what it samples, writes (stencil too) and may write against the segments before: mesh_batch.h)
         MeshBatchPass& b = mesh_bp();
@@ -20451,9 +20994,10 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             if (!(lean_mode ? bind_descriptors_lean : bind_descriptors)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p)) SKIP_HERE();
         }
         cb.desc.valid = !private_samples, cb.desc.prog = &p, cb.desc.bind = s.bind_gen, cb.desc.reg = reg_gen;
-        if (!ubo_delta || pre_recorded) cb.desc.depth_sampled = !dw().depth_samples.empty();   // (a delta keeps the images)
+        if (!ubo_delta || pre_recorded) cb.desc.depth_sampled = dcc_desc_has_non_general_image(dw());   // (a delta keeps the images)
         cb.desc.ub = ub_gen, cb.desc.dgen = dgen, cb.desc.pgen = pgen;
         cb.desc.depth_feedback = depth_fb;
+        dcc_desc_record_state(cb.desc, color_fb);
         cb.desc.fp_on = desc_fp_on;
         if (kMacPaths)   // (SegBind; mac_paths.h: never off Apple, where same_desc does not read them)
             cb.desc.seg_gathered = seg_build().gathered, cb.desc.seg_pieces = seg_build().pieces, cb.desc.seg_stamp = seg_build().stamp;
@@ -21008,10 +21552,26 @@ bool movie_upscale(VkCommandBuffer cmd, uint32_t in_handle, uint32_t out_handle,
     const VkImageView to = texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, VK_FORMAT_R8G8B8A8_UNORM, &b, &lb);
     if (!in || !to || !b) return false;
     if (!movie_upscale_init()) return false;
+    VkImageLayout in_layout = VK_IMAGE_LAYOUT_GENERAL;
+    if (is_dcc_color_texture(a)) {
+        if (a->dcc_shadow_live && texture_dcc_shadow_direct_sample_on()) {
+            texture_dcc_shadow_enter(cmd, a, false, true);
+        } else {
+            if (a->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) a->dcc_sampled_after_write = true;
+            texture_transition_layout(cmd, a, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            in_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+    }
+    if (is_dcc_color_texture(b) && b->dcc_shadow_image) {
+        const uint32_t bw = std::max(1u, out->width >> lb), bh = std::max(1u, out->height >> lb);
+        const bool full_ow = color_dcc::shadow_discard_allowed(true, bw, bh, b->width, b->height, b->levels,
+                                                               b->layers, lb, b->layout);
+        texture_dcc_shadow_enter(cmd, b, true, false, full_ow);
+    }
     const VkPipeline pipe = movie_upscale_pipe;
     const VkPipelineLayout layout = movie_upscale_layout;
     const VkSampler linear = movie_upscale_linear;
-    const VkDescriptorImageInfo in_info{linear, in, VK_IMAGE_LAYOUT_GENERAL};
+    const VkDescriptorImageInfo in_info{linear, in, in_layout};
     const VkDescriptorImageInfo out_info{VK_NULL_HANDLE, to, VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
     w[0].dstBinding = 0, w[0].descriptorCount = 1, w[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, w[0].pImageInfo = &in_info;
@@ -21051,9 +21611,10 @@ static bool movie_keep_all_networks() {
 }
 
 static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageView output_view,
-                          Texture* out, uint32_t level, uint64_t key, const char* keys, bool temporal);
+                          Texture* out, uint32_t level, uint64_t key, const char* keys, bool temporal,
+                          VkImageLayout in_layout = VK_IMAGE_LAYOUT_GENERAL);
 static bool fixed_share_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageView output_view, const Texture* in,
-                                Texture* out);
+                                Texture* out, VkImageLayout in_layout = VK_IMAGE_LAYOUT_GENERAL);
 static bool temporal_rejected_network(VkCommandBuffer cmd, uint64_t key, Texture* src, const nvn_tex* in, Texture* dst,
                                       const nvn_tex* out);
 
@@ -21146,7 +21707,7 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
     // under the HUD at 100%, and only there)
     if (!in_area || out_area < in_area || (out_area == in_area && !gameplay_network(key))) return false;
     Texture* src = texture_get(&in, true);
-    Texture* dst = texture_get(&out, false);
+    Texture* dst = texture_get(&out, false, true);
     if (!src || !dst || !src->image || !dst->image || (src->aspect | dst->aspect) != VK_IMAGE_ASPECT_COLOR_BIT || src->bc ||
         dst->bc || src->samples != VK_SAMPLE_COUNT_1_BIT || dst->samples != VK_SAMPLE_COUNT_1_BIT)
         return false;
@@ -21234,15 +21795,32 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
             const VkImageView output_view = texture_view(dst, &out, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage,
                                                           &output_format, VK_FORMAT_R16G16B16A16_SFLOAT);
             if (input_view && output_view && input_format == VK_FORMAT_R16G16B16A16_SFLOAT &&
-                output_format == VK_FORMAT_R16G16B16A16_SFLOAT &&
-                typed_upscale(cmd, input_view, output_view, dst, 0, key, "RGBA16F scene TAAU fallback", true)) {
-                stub_input_view = input_view;
-                stub_input_format = input_format;
-                full_barrier(cmd);
-                texture_written(dst);
-                route_publish(upscale_route::Route::StandIn, gameplay_network(key), src, dst, 0, upscaler_rows::GAME, true);
-                note_upscale();
-                return true;
+                output_format == VK_FORMAT_R16G16B16A16_SFLOAT) {
+                VkImageLayout in_layout = VK_IMAGE_LAYOUT_GENERAL;
+                if (is_dcc_color_texture(src)) {
+                    if (src->dcc_shadow_live && texture_dcc_shadow_direct_sample_on()) {
+                        texture_dcc_shadow_enter(cmd, src, false, true);
+                    } else {
+                        if (src->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) src->dcc_sampled_after_write = true;
+                        texture_transition_layout(cmd, src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                        in_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                    }
+                }
+                if (is_dcc_color_texture(dst) && dst->dcc_shadow_image) {
+                    const bool full_ow = color_dcc::shadow_discard_allowed(true, dst->width, dst->height, dst->width,
+                                                                           dst->height, dst->levels, dst->layers, 0,
+                                                                           dst->layout);
+                    texture_dcc_shadow_enter(cmd, dst, true, false, full_ow);
+                }
+                if (typed_upscale(cmd, input_view, output_view, dst, 0, key, "RGBA16F scene TAAU fallback", true, in_layout)) {
+                    stub_input_view = input_view;
+                    stub_input_format = input_format;
+                    full_barrier(cmd);
+                    texture_written(dst);
+                    route_publish(upscale_route::Route::StandIn, gameplay_network(key), src, dst, 0, upscaler_rows::GAME, true);
+                    note_upscale();
+                    return true;
+                }
             }
         }
         return false; // Do not blit the perceptually encoded RGBA16F scene into a linear output.
@@ -21269,27 +21847,44 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
             const VkImageView output_view = texture_view(dst, &out, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage,
                                                          &output_format, VK_FORMAT_B10G11R11_UFLOAT_PACK32);
             if (input_view && output_view && input_format == VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 &&
-                output_format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 &&
-                ((fixed_share_network(key) && fixed_share_upscale(cmd, input_view, output_view, src, dst)) ||
-                 typed_upscale(cmd, input_view, output_view, dst, 0, key, "generic RGB9E5 fallback", false))) {
-                stub_input_view = input_view;
-                stub_input_format = input_format;
-                full_barrier(cmd);
-                texture_written(dst);
-                route_publish(upscale_route::Route::StandIn, gameplay_network(key), src, dst, 0);
-                if (gameplay_taau) {
-                    static std::atomic<bool> logged_gameplay_upscale{false};
-                    if (!logged_gameplay_upscale.exchange(true, std::memory_order_relaxed))
-                        logf("vk: gameplay RGB9E5 upscale uses the typed fallback");
+                output_format == VK_FORMAT_B10G11R11_UFLOAT_PACK32) {
+                VkImageLayout in_layout = VK_IMAGE_LAYOUT_GENERAL;
+                if (is_dcc_color_texture(src)) {
+                    if (src->dcc_shadow_live && texture_dcc_shadow_direct_sample_on()) {
+                        texture_dcc_shadow_enter(cmd, src, false, true);
+                    } else {
+                        if (src->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) src->dcc_sampled_after_write = true;
+                        texture_transition_layout(cmd, src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                        in_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                    }
                 }
-                if (gameplay_full) {
-                    static std::atomic<bool> logged_full{false};
-                    if (!logged_full.exchange(true, std::memory_order_relaxed))
-                        logf("vk: the full-size network %016llx is drawn by the typed fallback (%ux%u -> %ux%u)", (unsigned long long)key,
-                             in.d.width, in.d.height, out.d.width, out.d.height);
+                if (is_dcc_color_texture(dst) && dst->dcc_shadow_image) {
+                    const bool full_ow = color_dcc::shadow_discard_allowed(true, dst->width, dst->height, dst->width,
+                                                                           dst->height, dst->levels, dst->layers, 0,
+                                                                           dst->layout);
+                    texture_dcc_shadow_enter(cmd, dst, true, false, full_ow);
                 }
-                note_upscale();
-                return true;
+                if ((fixed_share_network(key) && fixed_share_upscale(cmd, input_view, output_view, src, dst, in_layout)) ||
+                    typed_upscale(cmd, input_view, output_view, dst, 0, key, "generic RGB9E5 fallback", false, in_layout)) {
+                    stub_input_view = input_view;
+                    stub_input_format = input_format;
+                    full_barrier(cmd);
+                    texture_written(dst);
+                    route_publish(upscale_route::Route::StandIn, gameplay_network(key), src, dst, 0);
+                    if (gameplay_taau) {
+                        static std::atomic<bool> logged_gameplay_upscale{false};
+                        if (!logged_gameplay_upscale.exchange(true, std::memory_order_relaxed))
+                            logf("vk: gameplay RGB9E5 upscale uses the typed fallback");
+                    }
+                    if (gameplay_full) {
+                        static std::atomic<bool> logged_full{false};
+                        if (!logged_full.exchange(true, std::memory_order_relaxed))
+                            logf("vk: the full-size network %016llx is drawn by the typed fallback (%ux%u -> %ux%u)", (unsigned long long)key,
+                                 in.d.width, in.d.height, out.d.width, out.d.height);
+                    }
+                    note_upscale();
+                    return true;
+                }
             }
         }
     }
@@ -21304,7 +21899,11 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
     bl.dstSubresource = bl.srcSubresource;
     bl.srcOffsets[1] = {(int32_t)src->width, (int32_t)src->height, 1};
     bl.dstOffsets[1] = {(int32_t)dst->width, (int32_t)dst->height, 1};
-    vkCmdBlitImage(cmd, src->image, VK_IMAGE_LAYOUT_GENERAL, dst->image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_LINEAR);
+    if (is_dcc_color_texture(src)) texture_transition_layout(cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    if (is_dcc_color_texture(dst))
+        texture_transition_layout(cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, dst->levels == 1 && dst->layers == 1);
+    vkCmdBlitImage(cmd, src->image, is_dcc_color_texture(src) ? src->layout : VK_IMAGE_LAYOUT_GENERAL, dst->image,
+                   is_dcc_color_texture(dst) ? dst->layout : VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_LINEAR);
     full_barrier(cmd);
     texture_written(dst);
     route_publish(upscale_route::Route::Blit, gameplay_network(key), src, dst, 0);
@@ -21339,7 +21938,7 @@ bool taau_key(uint64_t key) {
 /// dimension): 67%, 58% and 50%, not 42% (2.4x) or 33% (3x).
 /// RX_VK_FIXED_SHARE_EASU=0, beyond 2x, or no pipeline: false, and typed_upscale's plain stretch draws it
 static bool fixed_share_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageView output_view, const Texture* in,
-                                Texture* out) {
+                                Texture* out, VkImageLayout in_layout) {
     static const bool easu = !getenv("RX_VK_FIXED_SHARE_EASU") || env_on("RX_VK_FIXED_SHARE_EASU");
     if (!easu || !dev.push_descriptor || !vkCmdPushDescriptorSetKHR || !input_view || !output_view || !in || !out ||
         out->format != VK_FORMAT_B10G11R11_UFLOAT_PACK32)
@@ -21400,7 +21999,7 @@ static bool fixed_share_upscale(VkCommandBuffer cmd, VkImageView input_view, VkI
     const float sx = (float)iw / (float)ow, sy = (float)ih / (float)oh, rx = 1.0f / (float)iw, ry = 1.0f / (float)ih;
     const float con[14] = {sx, sy, 0.5f * sx - 0.5f, 0.5f * sy - 0.5f, rx, ry, rx, -ry, -rx, 2.0f * ry, rx, 2.0f * ry, 0.0f, 4.0f * ry};
     for (int i = 0; i < 14; i++) memcpy(&pc.con[i], &con[i], 4);
-    const VkDescriptorImageInfo src_info{linear, input_view, VK_IMAGE_LAYOUT_GENERAL};
+    const VkDescriptorImageInfo src_info{linear, input_view, in_layout};
     const VkDescriptorImageInfo out_info{VK_NULL_HANDLE, output_view, VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
     w[0].dstBinding = 0, w[0].descriptorCount = 1, w[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -21419,7 +22018,8 @@ static bool fixed_share_upscale(VkCommandBuffer cmd, VkImageView input_view, VkI
     return true;
 }
 static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageView output_view,
-                          Texture* out, uint32_t level, uint64_t key, const char* keys, bool temporal) {
+                          Texture* out, uint32_t level, uint64_t key, const char* keys, bool temporal,
+                          VkImageLayout in_layout) {
     if (!dev.push_descriptor || !vkCmdPushDescriptorSetKHR || !input_view || !output_view || !out) return false;
     const bool rgba = out->format == VK_FORMAT_R16G16B16A16_SFLOAT;
     if (out->format != VK_FORMAT_B10G11R11_UFLOAT_PACK32 && !(rgba && temporal && scene_rgba16f())) return false;
@@ -21550,7 +22150,7 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
     static const int fxaa = getenv("RX_VK_TAAU_FXAA") ? atoi(getenv("RX_VK_TAAU_FXAA")) : 1;
     if (temporal && fxaa) size[2] |= fxaa == 2 ? 6u : 2u;
     hist_frame = now_frame;
-    const VkDescriptorImageInfo in_info{linear, input_view, VK_IMAGE_LAYOUT_GENERAL};
+    const VkDescriptorImageInfo in_info{linear, input_view, in_layout};
     const VkDescriptorImageInfo out_info{VK_NULL_HANDLE, output_view, VK_IMAGE_LAYOUT_GENERAL};
     const VkDescriptorImageInfo hist_info{VK_NULL_HANDLE, hist_view, VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet w[3]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET},
@@ -21561,6 +22161,11 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
     w[1].pImageInfo = &out_info;
     w[2].dstBinding = 2, w[2].descriptorCount = 1, w[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     w[2].pImageInfo = &hist_info;
+    if (is_dcc_color_texture(out) && out->dcc_shadow_image) {
+        const bool full_ow = color_dcc::shadow_discard_allowed(true, size[0], size[1], out->width, out->height,
+                                                               out->levels, out->layers, level, out->layout);
+        texture_dcc_shadow_enter(cmd, out, true, false, full_ow);
+    }
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
     vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 3, w);
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 12, size);
@@ -21702,6 +22307,76 @@ static bool rt_ssao_stand_in(const NvnState& s, const Program& p) {
     texture_view_of(handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
     return out && rt::mask_ssao_stand_in(p.key, out, level, 0);
 }
+/// (longshot, RX_VK_STRETCH_GFX) Whether a dispatch is a candidate for the Upscaler=Off graphics stretch stand-in
+/// onto a DCC-compressed output target, so build_descriptors() avoids ViewUse::Storage shadow allocation.
+static bool temporal_off_gfx_candidate(const Program& p) {
+    if (!temporal_stretch_gfx_on() || fsr3_wanted() || temporal_mode() != upscaler_rows::GAME || !temporal_spatial() ||
+        temporal_row() != upscaler_rows::OFF || temporal_fg_inputs() || p.stages.empty())
+        return false;
+    if (framegen_on() || fx_any() || world_layer_any() || sharpen_on() ||
+        reshade::enabled.load(std::memory_order_relaxed) || world_depth_wanted() || dump_on() || probe_on())
+        return false;
+    const Stage& st = p.stages[0];
+    if (st.info.texture_descriptors.empty() || st.info.image_descriptors.empty()) return false;
+    return gameplay_network(p) ||
+           (st.info.uses_cooperative_matrix && st.info.texture_descriptors.size() == 1 &&
+            st.info.image_descriptors.size() == 1);
+}
+
+[[gnu::noinline]] static void temporal_stand_in_out_tex(uint32_t out_handle, VkFormat storage_fmt, Texture** out,
+                                                        uint32_t* level) {
+    const bool want_off_gfx = temporal_stretch_gfx_on() && !temporal_wanted() && temporal_spatial() &&
+                              temporal_row() == upscaler_rows::OFF;
+    texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, want_off_gfx ? ViewUse::Attachment : ViewUse::Storage,
+                    want_off_gfx ? VK_FORMAT_UNDEFINED : storage_fmt, out, level);
+}
+[[gnu::noinline]] static VkImageView temporal_stand_in_rgba_out(uint32_t out_handle, const Texture* out) {
+    const bool want_off_gfx = temporal_stretch_gfx_on() && !temporal_wanted() && temporal_spatial() &&
+                              temporal_row() == upscaler_rows::OFF && is_dcc_color_texture(out) &&
+                              temporal_stretch_gfx_ready(true);
+    if (want_off_gfx)
+        return texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Attachment, VK_FORMAT_R16G16B16A16_SFLOAT);
+    return texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, VK_FORMAT_R16G16B16A16_SFLOAT);
+}
+[[gnu::noinline]] static bool temporal_stand_in_upscale(VkCommandBuffer cmd, uint64_t key, bool known,
+                                                        uint32_t out_handle, VkFormat storage_fmt, Texture* in,
+                                                        VkImageView in_view, Texture* out, VkImageView out_view,
+                                                        uint32_t level) {
+    const bool want_off_gfx = temporal_stretch_gfx_on() && !temporal_wanted() && temporal_spatial() &&
+                              temporal_row() == upscaler_rows::OFF;
+    const bool rgba_pair = in && out && temporal_colour_pair(in->format, out->format) &&
+                           out->format == VK_FORMAT_R16G16B16A16_SFLOAT;
+    const VkFormat fallback_fmt = rgba_pair ? VK_FORMAT_R16G16B16A16_SFLOAT : storage_fmt;
+    const bool gfx_ok = want_off_gfx && out && out_handle &&
+                        color_dcc::stretch_gfx_eligible({temporal_stretch_gfx_ready(rgba_pair), false, level,
+                                                         in == out, is_dcc_color_texture(out), out->usage,
+                                                         out->samples, out->levels, out->layers, true});
+    if (gfx_ok) {
+        const VkImageView out_attach_view = texture_view_of(
+            out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Attachment,
+            rgba_pair ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_UNDEFINED);
+        if (out_attach_view &&
+            temporal_upscale(cmd, key, known, in, in_view, out, VK_NULL_HANDLE, level, out_attach_view)) {
+            return true;
+        }
+        // Graphics stretch failed or declined: resolve a real storage view (shadow or DCC drop) for compute fallback.
+        texture_dcc_set_storage_reads(false);
+        out_view = texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, fallback_fmt);
+        if (!out_view) return false;
+        return temporal_upscale(cmd, key, known, in, in_view, out, out_view, level, VK_NULL_HANDLE);
+    }
+    if (out_handle && out && is_dcc_color_texture(out) && !(out->usage & VK_IMAGE_USAGE_STORAGE_BIT)) {
+        const VkImageView attach_check = texture_view_of(
+            out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Attachment,
+            rgba_pair ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_UNDEFINED);
+        if (!out->dcc_shadow_image || out_view == attach_check) {
+            texture_dcc_set_storage_reads(false);
+            out_view = texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, fallback_fmt);
+        }
+    }
+    return temporal_upscale(cmd, key, known, in, in_view, out, out_view, level, VK_NULL_HANDLE);
+}
+
 bool temporal_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
     // (the 4/3 network and the full-size pass by their keys; the game's other gameplay upscales, one network for each fixed
     // share of the Render resolution row (67% to 33%), by their shape: a network sampling one texture into one image. temporal_upscale takes those
@@ -21723,13 +22398,14 @@ bool temporal_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p)
     Texture* out = nullptr;
     uint32_t level = 0;
     const uint32_t out_handle = handle_of(s, st, od, 0);
-    if (out_handle) texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
+    if (out_handle) temporal_stand_in_out_tex(out_handle, image_format(od.format), &out, &level);
     VkImageView in_view = dw().imgs[0].imageView, out_view = dw().imgs[ntex].imageView;
     if (in && out && temporal_colour_pair(in->format, out->format) && out->format == VK_FORMAT_R16G16B16A16_SFLOAT) {
         in_view = texture_view_of(in_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, VK_FORMAT_R16G16B16A16_SFLOAT);
-        out_view = texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, VK_FORMAT_R16G16B16A16_SFLOAT);
+        out_view = temporal_stand_in_rgba_out(out_handle, out);
     }
-    const bool done = temporal_upscale(cmd, p.key, gameplay_network(p), in, in_view, out, out_view, level);
+    const bool done = temporal_stand_in_upscale(cmd, p.key, gameplay_network(p), out_handle, image_format(od.format),
+                                                in, in_view, out, out_view, level);
     // (its actor motion may have drawn with a pipeline, viewport and descriptors of its own: the next draw sets all of its again)
     bound().reset();
     return done;
@@ -21813,18 +22489,21 @@ static void route_network_drawn(const NvnState& s, const Program& p) {
 /// upscale's input; not over MAKO Scaler's picture, which it sharpened itself), the mods' screen effects after it (vk_effects.h; mods false: a picture in a format they do not take,
 /// the world layer and Sharpness alone where they take it), then ReShade's, then frame generation's HUD-less copy of it, so
 /// made frames carry them all (others false: not these two). The gameplay HUD underlay follows the copy.
+[[gnu::noinline]] static void dcc_prepare_general(VkCommandBuffer cmd, Texture* picture) {
+    if (is_dcc_color_texture(picture)) texture_transition_layout(cmd, picture, VK_IMAGE_LAYOUT_GENERAL);
+}
 static void finish_upscale_picture(VkCommandBuffer cmd, Texture* picture, uint32_t level, const Texture* in, bool mods = true,
                                    bool others = true) {
     // (the RGBA16F scene's picture with the game's own upscaler too: the world layer draws in it as with an engine's)
     const bool takes = mods || (picture && in && temporal_sharpen_pair(in->format, picture->format));
-    if (picture && takes && !level && world_layer_any() && world_layer_run(cmd, picture)) bound().reset();
+    if (picture && takes && !level && world_layer_any() && (dcc_prepare_general(cmd, picture), world_layer_run(cmd, picture))) bound().reset();
     if (picture && takes && !level && sharpen_on() && !temporal_mako_drew(picture) && sharpen_run(cmd, picture, in)) bound().reset();
     if (picture && mods && !level && fx_any() && fx_run(cmd, LSVK_FX_AFTER_UPSCALE, picture, VK_FORMAT_UNDEFINED))
         bound().reset();
     if (picture && takes && !level && dev.vrs_attach) vrs_debug_overlay(cmd, picture, in);
     if (others) {
         if (picture && reshade::enabled.load(std::memory_order_relaxed) &&
-            reshade::record(cmd, picture, level, dev.hdr && (opts.hdr == hdr_row::native || present_native_pq.load(std::memory_order_relaxed)))) bound().reset();
+            (dcc_prepare_general(cmd, picture), reshade::record(cmd, picture, level, dev.hdr && (opts.hdr == hdr_row::native || present_native_pq.load(std::memory_order_relaxed))))) bound().reset();
         framegen_hud_before(cmd, picture, level);
     }
     // HUD pixels must stay out of frame generation's HUD-less reference, even on a made frame.
@@ -21841,30 +22520,61 @@ static bool temporal_rejected_network(VkCommandBuffer cmd, uint64_t key, Texture
     const VkImageView in_view = texture_view(src, in, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, &in_format);
     const bool rgba_pair = (temporal_colour_pair(src->format, dst->format) || fsr3_inputs::colour_pair(src->format, dst->format)) &&
                            dst->format == VK_FORMAT_R16G16B16A16_SFLOAT;
-    const VkImageView out_view = texture_view(dst, out, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, &out_format,
-                                              rgba_pair ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_B10G11R11_UFLOAT_PACK32);
+    const bool off_gfx = !fsr3_wanted() && temporal_mode() == upscaler_rows::GAME && temporal_spatial() &&
+                         temporal_row() == upscaler_rows::OFF && !temporal_fg_inputs() &&
+                         (!is_dcc_color_texture(src) || texture_dcc_format_compatible(src->format, in_format)) &&
+                         color_dcc::stretch_gfx_eligible({temporal_stretch_gfx_ready(rgba_pair), false, 0, src == dst,
+                                                          is_dcc_color_texture(dst), dst->usage, dst->samples, dst->levels,
+                                                          dst->layers, true});
+    const VkFormat force_out = rgba_pair ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    const VkImageView out_attach = off_gfx
+                                       ? texture_view(dst, out, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Attachment,
+                                                      &out_format, force_out)
+                                       : VK_NULL_HANDLE;
+    VkImageView out_view = off_gfx
+                               ? VK_NULL_HANDLE
+                               : texture_view(dst, out, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, &out_format,
+                                              force_out);
     // (the gameplay networks' own formats: their input is the square root of the scene colour, which the fixed shares' networks
     // sample as RGB9E5 from the B10G11R11 image it is kept in (shaders/taau_upscale.comp), the 3/4 one as B10G11R11. Decoded,
     // both are what the temporal upscaler's prep pass takes. The movies' (RGBA8) are not the scene)
     const bool packed_pair = out_format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 &&
                              (in_format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || in_format == VK_FORMAT_E5B9G9R9_UFLOAT_PACK32);
-    if (!in_view || !out_view || (!packed_pair && !temporal_colour_pair(in_format, out_format) &&
-                                !fsr3_inputs::colour_pair(in_format, out_format)))
+    if (!in_view || (!out_view && !out_attach) ||
+        (!packed_pair && !temporal_colour_pair(in_format, out_format) && !fsr3_inputs::colour_pair(in_format, out_format)))
         return false;
     // (FSR 3.1 first, as fsr3_stand_in comes before temporal_stand_in: its upscale, or its frame interpolation's inputs while
     // another upscaler draws. Without it, on a card that leaves these networks out, FSR 3.1's own Render resolution steps
     // would be a plain stretch). known for a gameplay network, as there: at 100% Render resolution the full-size pass's output
     // is its input's size, which both turn away from any other network
     const bool known = gameplay_network(key);
-    const bool fsr3 = fsr3_upscale(cmd, key, known, src, in_view, dst, out_view, 0);
-    const bool done = fsr3 || ((temporal_wanted() || temporal_spatial() || temporal_fg_inputs()) &&
-                               temporal_upscale(cmd, key, known, src, in_view, dst, out_view, 0));
+    bool fsr3 = false;
+    bool done = false;
+    bool used_gfx = false;
+    if (off_gfx && out_attach) {
+        done = temporal_upscale(cmd, key, known, src, in_view, dst, VK_NULL_HANDLE, 0, out_attach);
+        used_gfx = done;
+        if (!done) {
+            texture_dcc_set_storage_reads(false);
+            out_view = texture_view(dst, out, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, &out_format, force_out);
+            if (out_view) {
+                fsr3 = fsr3_upscale(cmd, key, known, src, in_view, dst, out_view, 0);
+                done = fsr3 || ((temporal_wanted() || temporal_spatial() || temporal_fg_inputs()) &&
+                                temporal_upscale(cmd, key, known, src, in_view, dst, out_view, 0, VK_NULL_HANDLE));
+            }
+        }
+    } else if (out_view) {
+        fsr3 = fsr3_upscale(cmd, key, known, src, in_view, dst, out_view, 0);
+        done = fsr3 || ((temporal_wanted() || temporal_spatial() || temporal_fg_inputs()) &&
+                        temporal_upscale(cmd, key, known, src, in_view, dst, out_view, 0, VK_NULL_HANDLE));
+    }
     bound().reset();
     if (!done) return false;
     stub_input_view = in_view;
     stub_input_format = in_format;
-    full_barrier(cmd);
+    if (!used_gfx) full_barrier(cmd);
     texture_written(dst);
+    if (used_gfx) texture_rendered(dst);
     static std::mutex mu;
     static std::unordered_set<uint64_t> seen;
     std::lock_guard lk(mu);
@@ -21903,7 +22613,7 @@ bool taau_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
         return false;
     }
     const char* keys = getenv("RX_VK_TAAU_KEYS") ? getenv("RX_VK_TAAU_KEYS") : "the game's spatial upscale";
-    if (!typed_upscale(cmd, input_view, output_view, out, level, p.key, keys, true)) return false;
+    if (!typed_upscale(cmd, input_view, output_view, out, level, p.key, keys, true, dw().imgs[0].imageLayout)) return false;
     if (upscale_route::wanted()) {   // (its input's size, for the footer: FXAA over a linear upscale, in the network's place)
         Texture* input = nullptr;
         if (const uint32_t h = handle_of(s, st, st.info.texture_descriptors[0], 0))
@@ -21921,6 +22631,14 @@ bool taau_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
 /// AA back on or Pass 2's weights image fails its format/view check and runs the original weights dispatch.
 /// The other upscalers keep the pass unless the row says Off: not judged in motion. RX_VK_DLSS_GAME_AA=1 runs it under
 /// DLSS too (the row's Off holds over it). true: the dispatch is left out
+[[gnu::noinline]] static void game_aa_clear_color(VkCommandBuffer cmd, Texture* out, uint32_t level) {
+    const VkClearColorValue none{};
+    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, level, 1, 0, out->eyes};
+    const VkImageLayout clear_layout = is_dcc_color_texture(out) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+    if (is_dcc_color_texture(out))
+        texture_transition_layout(cmd, out, clear_layout, level == 0 && out->levels == 1 && out->layers == 1);
+    vkCmdClearColorImage(cmd, out->image, clear_layout, &none, 1, &range);
+}
 static bool game_aa_left_out(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
     const uint32_t roles = program_roles(p);
     const bool is_edge = roles & game_shaders::bit(game_shaders::Role::AaEdges);
@@ -21944,9 +22662,7 @@ static bool game_aa_left_out(VkCommandBuffer cmd, const NvnState& s, const Progr
     // toggle nor a fallback weights dispatch can ever blend stale edges from an earlier frame)
     end_pass(cmd);
     full_barrier(cmd);
-    const VkClearColorValue none{};
-    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, level, 1, 0, out->eyes};
-    vkCmdClearColorImage(cmd, out->image, VK_IMAGE_LAYOUT_GENERAL, &none, 1, &range);
+    game_aa_clear_color(cmd, out, level);
     full_barrier(cmd);
     texture_written(out);
     static std::atomic<bool> told[2];
@@ -24906,6 +25622,85 @@ void compute_retry_alone(Program& q, VkResult first) {
     alone_cv.notify_one();
 }
 
+[[gnu::always_inline]] inline void dispatch_prepare(VkCommandBuffer cmd, const Program& p) {
+    end_pass(cmd);
+    if (!texture_color_dcc_on_fast()) return;
+    tl_dispatch_off_gfx = temporal_off_gfx_candidate(p);
+    tl_dispatch_off_gfx_attached = false;
+}
+[[gnu::noinline]] static void dispatch_build_descriptors_slow(const NvnState& s, const Program& p) {
+    const uint64_t pre_dgen = texture_destroy_generation();
+    tl_dispatch_off_gfx_attached = false;
+    build_descriptors(s, p);
+    if (texture_destroy_generation() != pre_dgen) [[unlikely]] {
+        tl_dispatch_off_gfx_attached = false;
+        build_descriptors(s, p);
+    }
+}
+[[gnu::always_inline]] inline void dispatch_build_descriptors(const NvnState& s, const Program& p) {
+    if (!texture_color_dcc_on_fast()) {
+        build_descriptors(s, p);
+        return;
+    }
+    dispatch_build_descriptors_slow(s, p);
+}
+[[gnu::noinline]] static bool dispatch_post_descriptors_slow(VkCommandBuffer cmd) {
+    const bool used_attach = std::exchange(tl_dispatch_off_gfx_attached, false);
+    tl_dispatch_off_gfx = false;
+    for (const auto& cs : dw().color_dcc_samples) {
+        if (cs.tex && cs.tex->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) cs.tex->dcc_sampled_after_write = true;
+        texture_transition_layout(cmd, cs.tex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
+    return used_attach;
+}
+[[gnu::always_inline]] inline bool dispatch_post_descriptors(VkCommandBuffer cmd) {
+    if (!texture_color_dcc_on_fast()) return false;
+    if (!tl_dispatch_off_gfx && !tl_dispatch_off_gfx_attached && dw().color_dcc_samples.empty()) [[likely]]
+        return false;
+    return dispatch_post_descriptors_slow(cmd);
+}
+[[gnu::noinline]] static void dispatch_rebuild_descriptors(VkCommandBuffer cmd, const NvnState& s, const Program& p,
+                                                           bool indirect = false) {
+    tl_dispatch_off_gfx = false;
+    tl_dispatch_off_gfx_attached = false;
+    const uint64_t prev_prog_key = std::exchange(ub_prog_key, p.key);
+    if (indirect) grid_patch_want = true, grid_patch_at = UINT64_MAX;
+    dispatch_build_descriptors(s, p);
+    ub_prog_key = prev_prog_key;
+    for (const auto& ds : dw().depth_samples)
+        texture_transition_layout(cmd, ds.tex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+    (void)dispatch_post_descriptors(cmd);
+    if (indirect) grid_patch_want = false;
+    descriptors_disturbed();
+}
+[[gnu::noinline]] static void dispatch_enter_dcc_shadows_slow(VkCommandBuffer cmd, const NvnState& s, const Program& p,
+                                                              bool indirect = false) {
+    if (dw().dcc_storage_binds.empty()) return;
+    // If a dispatch both samples and writes the exact same DCC texture, drop DCC on it so the sampled descriptor
+    // never stays in SHADER_READ_ONLY_OPTIMAL while shadow entry moves the main image to TRANSFER_SRC_OPTIMAL.
+    bool dropped = false;
+    if (!dw().color_dcc_samples.empty()) {
+        for (const auto& sb : dw().dcc_storage_binds) {
+            if (!is_dcc_color_texture(sb.tex)) continue;
+            for (const auto& cs : dw().color_dcc_samples) {
+                if (cs.tex == sb.tex) {
+                    texture_ensure_color_storage(sb.tex);
+                    dropped = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (dropped) dispatch_rebuild_descriptors(cmd, s, p, indirect);
+    for (const auto& sb : dw().dcc_storage_binds)
+        texture_dcc_shadow_enter(cmd, sb.tex, sb.is_written, sb.is_read);
+}
+[[gnu::always_inline]] inline void dispatch_enter_dcc_shadows(VkCommandBuffer cmd, const NvnState& s, const Program& p,
+                                                              bool indirect = false) {
+    if (dw().dcc_storage_binds.empty() || !texture_color_dcc_on_fast()) [[likely]] return;
+    dispatch_enter_dcc_shadows_slow(cmd, s, p, indirect);
+}
+
 void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,
               const SubmitSnapshot& snapshot) {
     const FocalSnapshot& focal_state = snapshot.focal_state;
@@ -25259,7 +26054,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         }
     }
     Program& p = seg ? *seg : plain;
-    end_pass(cmd);
+    dispatch_prepare(cmd, p);
     if (spirv_fog_temporal_period() != 0u && spirv_fog_temporal::program_eligible(p.key)) {
         tl_fog_temporal_active = true;
         tl_fog_temporal_frame = static_cast<uint32_t>(texture_frame_no()) + 1u;
@@ -25269,12 +26064,13 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     grid_patch_want = indirect, grid_patch_at = UINT64_MAX;
     program_hooks_drawn(p.key);   // (longshot: a watched program's last dispatch, gfx.programs.seen)
     ub_prog_key = p.key;   // (the mods' constant hooks: uniform_range)
-    build_descriptors(s, p);
+    dispatch_build_descriptors(s, p);
     eyes::dispatch_chosen(s, p);
     ub_prog_key = 0;
     tl_fog_temporal_active = false;
     for (const auto& ds : dw().depth_samples)
         texture_transition_layout(cmd, ds.tex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+    bool off_gfx_used_attach = dispatch_post_descriptors(cmd);
     grid_patch_want = false;
     if (kMacPaths && seg_build().lost) SKIP_DISPATCH(p.key, "a segment's piece array or gather was not made (SegBind)");   // (SegBind: a piece array or a gather it needs could not be made: seg_lost)
     SegArenaRef seg_args;   // (SegBind: an indirect grid across a segment's cut, gathered into the arena with the uniform buffers)
@@ -25339,7 +26135,10 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             logf("%s", line);
         }
     }
+    const uint64_t pre_ssao_dgen = texture_color_dcc_on_fast() ? texture_destroy_generation() : 0;
     if (rt_ssao_stand_in(s, p)) return void(st_dispatches++);   // (the traced AO is written in the game's SSAO dispatch's place: vk_rt_mask.cpp)
+    if (texture_color_dcc_on_fast() && texture_destroy_generation() != pre_ssao_dgen) [[unlikely]]
+        dispatch_rebuild_descriptors(cmd, s, p, indirect != 0);
     // (a gameplay upscale's picture, copied for frame generation's HUD mark once it is written, whoever writes it; and the
     // mods' screen effects on its input before any upscaler takes it, and on the picture after: vk_effects.h)
     uint32_t picture_level = 0;
@@ -25350,6 +26149,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     // One look at fx_any for both the swizzle and the effects' call below: an effect switched on between two looks would
     // otherwise be drawn with the swizzle never asked, false, over a view that moves the channels)
     const bool fx_on = fx_any();
+    const uint64_t pre_fx_dgen = texture_color_dcc_on_fast() ? texture_destroy_generation() : 0;
     Texture* const picture = upscale_picture(s, p, &picture_level, &scene_in, &scene_format, &sharpen_only,
                                              fx_on ? &scene_swizzled : nullptr);
     // (HOS_FRAME_SKIP_TAIL: the upscale's program, for the replay's part before its next dispatch)
@@ -25365,6 +26165,13 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     if (dev.vrs) vrs_note_upscale_dispatch(s, p, &vrs_in, &vrs_in_view, &vrs_in_format);
     if (picture && !sharpen_only && fx_on && fx_run(cmd, LSVK_FX_BEFORE_UPSCALE, scene_in, scene_format, scene_swizzled))
         bound().reset();   // (the effects bound pipelines of their own; the dispatch's descriptors are pushed again: fx_run)
+    if (texture_color_dcc_on_fast()) [[unlikely]] {
+        if (texture_destroy_generation() != pre_fx_dgen) [[unlikely]] {
+            dispatch_rebuild_descriptors(cmd, s, p, indirect != 0);   // (fx_run may have dropped DCC on scene_in, replacing its VkImage and retiring old views)
+            off_gfx_used_attach = false;
+            if (dev.vrs) vrs_note_upscale_dispatch(s, p, &vrs_in, &vrs_in_view, &vrs_in_format);
+        }
+    }
     if (fsr3_stand_in(cmd, s, p)) {
         if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format, focal_state);
         return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
@@ -25380,11 +26187,14 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             bound().reset();
         });
     }
+    if (off_gfx_used_attach) [[unlikely]]
+        dispatch_rebuild_descriptors(cmd, s, p, indirect != 0);   // (graphics-stretch stand-in declined after binding an attachment-only view: rebuild real storage descriptors)
     if (taau_stand_in(cmd, s, p)) {
         if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format, focal_state);
         return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
     }
     if (vrs_in) vrs_dispatch_adaptive(cmd, vrs_in, vrs_in_view, vrs_in_format, focal_state);
+    dispatch_enter_dcc_shadows(cmd, s, p, indirect != 0);
     const VkPipeline pipe = cpipe(p);   // (a segmented variant's compute pipeline was made above)
     if (!pipe) SKIP_DISPATCH(p.key, "no compute pipeline (a network whose stand-in did not take it)");
     dump_ssbos(cmd, p, "before");

@@ -253,7 +253,7 @@ replace = [["bool taau_stand_in(VkCommandBuffer cmd, const NvnState& s, const Pr
 
 [taau_typed_upscale]
 source = "gpu/vk/vk_draw.cpp"
-block = "static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageView output_view,\n                          Texture* out, uint32_t level, uint64_t key, const char* keys, bool temporal) {"
+block = "static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageView output_view,\n                          Texture* out, uint32_t level, uint64_t key, const char* keys, bool temporal,\n                          VkImageLayout in_layout) {"
 
 [[taau_typed_upscale.mutant]]
 name = "the RGBA16F output takes the packed pipeline and history"

@@ -692,6 +692,7 @@ void capture(VkCommandBuffer cmd, State& k) {
         ~Disturbed() { descriptors_disturbed(); }
     } disturbed;
     end_pass(cmd);
+    if (is_dcc_color_texture(color)) texture_transition_layout(cmd, color, VK_IMAGE_LAYOUT_GENERAL);
     const VkImageView scene = game_view(k, color, VK_IMAGE_ASPECT_COLOR_BIT, k.lit_level, k.lit_layer);
     const VkImageView scene_depth = game_view(k, depth, VK_IMAGE_ASPECT_DEPTH_BIT, depth_level, depth_layer);
     if (!scene || !scene_depth) return (void)(k.capture_why = "check 7");
@@ -734,6 +735,7 @@ void show(VkCommandBuffer cmd, State& k) {
         ~Disturbed() { descriptors_disturbed(); }
     } disturbed;
     end_pass(cmd);
+    if (is_dcc_color_texture(color)) texture_transition_layout(cmd, color, VK_IMAGE_LAYOUT_GENERAL);
     const VkImageView scene = game_view(k, color, VK_IMAGE_ASPECT_COLOR_BIT, k.lit_level, k.lit_layer);
     if (!scene) return (void)(k.show_why = "check 4");
     full_barrier(cmd, "barrier (rt refl: before the debug picture)");

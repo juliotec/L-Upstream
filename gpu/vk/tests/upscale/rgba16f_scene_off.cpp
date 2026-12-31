@@ -12,13 +12,26 @@ using VkPipelineLayout = int;
 using VkDescriptorType = int;
 using VkCommandBuffer = int;
 using VkImageView = int;
+using VkImage = int;
+using VkImageLayout = int;
 inline constexpr int VK_NULL_HANDLE = 0, VK_FORMAT_UNDEFINED = 0;
 constexpr int VK_FORMAT_B10G11R11_UFLOAT_PACK32 = 122, VK_FORMAT_R16G16B16A16_SFLOAT = 97;
 constexpr int VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER = 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE = 2, VK_IMAGE_LAYOUT_GENERAL = 1,
+              VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL = 2, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL = 5,
               VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET = 1, VK_PIPELINE_BIND_POINT_COMPUTE = 1, VK_SHADER_STAGE_COMPUTE_BIT = 1;
 struct VkDescriptorImageInfo { int sampler = 0, imageView = 0, imageLayout = 0; };
 struct VkWriteDescriptorSet { int sType = 0, dstBinding = 0, descriptorCount = 0, descriptorType = 0; const VkDescriptorImageInfo* pImageInfo = nullptr; };
-struct Texture { int format = 122; uint32_t width = 1000, height = 600; };
+struct Texture {
+    int format = 122;
+    uint32_t width = 1000, height = 600, levels = 1, layers = 1;
+    bool color_dcc = false, dcc_shadow_live = false, dcc_sampled_after_write = false;
+    VkImage dcc_shadow_image = 0;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL;
+};
+static bool is_dcc_color_texture(const Texture* t) { return t && t->color_dcc; }
+static bool texture_dcc_shadow_direct_sample_on() { return true; }
+static void texture_dcc_shadow_enter(VkCommandBuffer, Texture*, bool, bool = true, bool = false) {}
+static void texture_transition_layout(VkCommandBuffer, Texture* t, VkImageLayout l, bool = false) { if (t) t->layout = l; }
 struct Camera { bool valid = true; uint64_t frame = 10; uint32_t width = 1000, height = 600; };
 struct State {
     std::mutex mu;
@@ -76,6 +89,7 @@ static void dispatch_right(int, int layout, uint32_t n, const VkWriteDescriptorS
     CHECK_MESSAGE((++asked == dispatches && layout == bound_layout && n == 2 && x == groups_x && y == groups_y), "the right eye's right after it, the same");
 }
 }
+static bool stretch_record_gfx(int, int, int, Texture*, int, uint32_t, uint32_t) { return false; }
 #include "cut/rs_off.inc"
 static bool run(Texture& in, Texture& out, bool known = true, uint32_t level = 0) {   // (as temporal_upscale for Off)
     if (temporal_mode() != ur::GAME || !temporal_spatial()) return false;
@@ -134,6 +148,22 @@ TEST_CASE("Off's and MAKO's stretch with the RGBA16F scene") {
     mako_makes = false, in.format = out.format = 122;   // (MAKO's shader not made: the linear stretch, still sharpened)
     CHECK(run(in, out));
     CHECK((bound_pipe == 11 && pushed_size == 8 && !temporal_mako_drew(&out)));
+    // F4: when graphics stretch fails/declines, stretch() MUST NOT fall back to compute stretch_record with an
+    // attachment-only view (out_view == 0 or out_view == out_attach_view), and MUST preserve state.cam.valid for retry.
+    mode = ur::OFF;
+    out.color_dcc = true, out.width = 1500, out.height = 900;
+    state.cam = {true, 10, 1000, 600};
+    const int before_f4 = dispatches;
+    CHECK_FALSE(stretch(1, 123, false, &in, 31, &out, VK_NULL_HANDLE, 0, 99));
+    CHECK(dispatches == before_f4);
+    CHECK(state.cam.valid);
+    CHECK_FALSE(stretch(1, 123, false, &in, 31, &out, 99, 0, 99));
+    CHECK(dispatches == before_f4);
+    CHECK(state.cam.valid);
+    // Retrying with a real storage view (32 != 99) succeeds on compute fallback and consumes the camera.
+    CHECK(stretch(1, 123, false, &in, 31, &out, 32, 0, VK_NULL_HANDLE));
+    CHECK(dispatches == before_f4 + 1);
+    CHECK_FALSE(state.cam.valid);
     CHECK(src_has(src_block(read_repo_file("gpu/vk/vk_temporal.cpp"), "bool temporal_upscale("),
                   "if (mode == ur::GAME) return temporal_spatial() && stretch("));
 }

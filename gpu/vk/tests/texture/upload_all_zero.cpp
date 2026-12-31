@@ -42,10 +42,12 @@ struct Texture {
 using Ranges = std::vector<std::pair<uint64_t, uint64_t>>;
 static bool is_bc(VkFormat) { return false; }
 static bool is_astc(VkFormat) { return false; }
+static bool is_tracked_layout_texture(const Texture*) { return false; }
 static bool memory_has_shadow(uint64_t, uint64_t) { return false; }
 static void texture_resident_flush(Texture*) {}
 static void helper_thread_start() {}   /* (a helper's start: on Linux, its thread's own nice value) */
 static VkCommandBuffer upload_cmd() { return nullptr; }
+static VkCommandBuffer upload_cmd_for(const Texture&) { return upload_cmd(); }
 struct Texture;
 struct UploadLayoutGuard {   /* (vk_texture.cpp: the clear's layout around it, no layouts here) */
     UploadLayoutGuard(VkCommandBuffer, Texture*, VkImageLayout, bool) {}

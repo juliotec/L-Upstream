@@ -11,6 +11,7 @@
 #include <utility>
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
+#include "color_dcc.h"
 #include "dlss_checks.h"
 #include "framegen_auto.h"
 #include "framegen_route.h"
@@ -45,8 +46,15 @@ struct Texture {
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL;
+    VkImage dcc_shadow_image = VK_NULL_HANDLE;
+    bool dcc_shadow_live = false;
     uint32_t id = 1;
 };
+inline bool is_dcc_color_texture(const Texture*) { return false; }
+inline bool texture_dcc_shadow_direct_sample_on() { return false; }
+inline void texture_dcc_shadow_enter(VkCommandBuffer, Texture*, bool, bool = true, bool = false) {}
+inline void texture_transition_layout(VkCommandBuffer, Texture*, VkImageLayout, bool = false) {}
 struct PreBloomFrame {};
 struct PreBloomTrigger {};
 struct Camera {
@@ -153,7 +161,7 @@ static void note_output(const Texture* out, uint32_t level) {
 }
 static void free_dead(bool) {}
 static void pre_learn(TemporalState&) {}
-static bool stretch_record(VkCommandBuffer, VkImageView, Texture*, VkImageView, uint32_t, uint32_t, bool* = nullptr) { return true; }
+static bool stretch_record(VkCommandBuffer, VkImageView, VkImageLayout, Texture*, VkImageView, uint32_t, uint32_t, bool* = nullptr) { return true; }
 static bool fail(const char*) { return false; }
 template <class... T> static void logf(const char*, T...) {}
 static int g_draw_engine_calls = 0;
@@ -163,7 +171,7 @@ static void fg_inputs(VkCommandBuffer, bool, Texture*, VkImageView, Texture*, ui
     if (!temporal_spatial()) g_ts.cam.valid = false;
 }
 static bool stretch(VkCommandBuffer, uint64_t, bool known, Texture* in, VkImageView in_view, Texture* out,
-                    VkImageView out_view, uint32_t out_level) {
+                    VkImageView out_view, uint32_t out_level, VkImageView = VK_NULL_HANDLE) {
     if (!in || !in_view || !out || !out_view) return false;
     const uint32_t ow = std::max(1u, out->width >> out_level), oh = std::max(1u, out->height >> out_level);
     if (ow < in->width || oh < in->height) return false;
@@ -262,6 +270,8 @@ static PFN_vkCmdPushDescriptorSetKHR vkCmdPushDescriptorSetKHR = &push_desc_stub
 static void vkCmdPushConstants(VkCommandBuffer, VkPipelineLayout, VkShaderStageFlags, uint32_t, uint32_t, const void*) {}
 static void vkCmdDispatch(VkCommandBuffer, uint32_t, uint32_t, uint32_t) {}
 static void full_barrier(VkCommandBuffer) {}
+static bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImageView in_view, Texture* out,
+                             VkImageView out_view, uint32_t out_level, VkImageView out_attach_view = VK_NULL_HANDLE);
 #define State TemporalState
 #include "cut/fg_h2d_temporal.inc"
 #include "cut/fg_h2d_fsr3.inc"
@@ -307,12 +317,23 @@ static VkImageView texture_view_of(uint32_t handle, VkImageViewType, ViewUse use
 static bool g_taau_active = false;
 static bool taau_key(uint64_t k) { return g_taau_active && k == 0xfd029a317a9a4b94ull; }
 static int g_taau_calls = 0;
-static bool typed_upscale(VkCommandBuffer, VkImageView, VkImageView, Texture*, uint32_t, uint64_t, const char*, bool) {
+static bool typed_upscale(VkCommandBuffer, VkImageView, VkImageView, Texture*, uint32_t, uint64_t, const char*, bool,
+                          VkImageLayout = VK_IMAGE_LAYOUT_GENERAL) {
     ++g_taau_calls;
     return true;
 }
 static void route_publish(upscale_route::Route, bool, const Texture*, const Texture*, uint32_t, int = 0, bool = false) {}
 static const GameShadersGiven given("upscaler fd029a317a9a4b94");
+static void temporal_stand_in_out_tex(uint32_t out_handle, VkFormat storage_fmt, Texture** out, uint32_t* level) {
+    texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, storage_fmt, out, level);
+}
+static VkImageView temporal_stand_in_rgba_out(uint32_t out_handle, const Texture*) {
+    return texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, VK_FORMAT_R16G16B16A16_SFLOAT);
+}
+static bool temporal_stand_in_upscale(VkCommandBuffer cmd, uint64_t key, bool known, uint32_t, VkFormat, Texture* in,
+                                      VkImageView in_view, Texture* out, VkImageView out_view, uint32_t level) {
+    return temporal_upscale(cmd, key, known, in, in_view, out, out_view, level);
+}
 #include "cut/fg_h2d_draw.inc"
 constexpr int kMaxMult = 8;
 #include "cut/fg_h2d_state.inc"

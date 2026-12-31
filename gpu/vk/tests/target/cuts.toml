@@ -143,6 +143,221 @@ parts = [{block = "VkImageLayout depth_attachment_layout("}, {block = "bool pend
 source = "gpu/vk/vk_xfer.cpp"
 parts = [{block = "void copy_b2t("}, {block = "void copy_t2t("}, {block = "void clear_tex("}]
 
+[[depth_xfer.mutant]]
+name = "clear_tex picks attachment layout before texture_attachment drops color DCC"
+replace = [["const uint32_t slices = volume ? s.d : s.layers;", "const VkImageLayout stale_att_layout = is_depth_texture(s.tex) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : is_dcc_color_texture(s.tex) ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;\n        texture_transition_layout(cmd, s.tex, stale_att_layout);\n        const uint32_t slices = volume ? s.d : s.layers;"], ["a.imageLayout = att_layout;", "a.imageLayout = stale_att_layout;"]]
+
 [[depth_create_init.mutant]]
 name = "no dependency between the clear and what follows (#228)"
 replace = [["    if (!is_bc(x.format) && !is_astc(x.format)) {\n        // (the clear finished", "    if (false) {\n        // (the clear finished"]]
+
+# (RX_VK_COLOR_DCC: hardware color DCC transitions, shadow enter/budget, upload zero-clear guard,
+# layer HTILE discard, eager end_open_pass, descriptor sync/invalidation, graphics stretch fallback, and fx_run rebuild)
+[dcc_tex_ops]
+source = "gpu/vk/vk_texture.cpp"
+parts = [
+  { block = "void emit_layout_barrier(" },
+  { block = "VkCommandBuffer upload_cmd_for(" },
+  { block = "struct UploadLayoutGuard {" },
+  { block = "void texture_transition_layout(" },
+  { block = "void texture_discard_subresource(" },
+  { block = "void texture_dcc_shadow_enter(" },
+  { block = "void retire_dcc_shadow(" },
+  { block = "bool ensure_dcc_shadow(" },
+  { block = "void texture_dcc_shadow_flush(VkCommandBuffer cmd, Texture& t, VkImageLayout target, bool discard) {" },
+  { block = "bool texture_drop_color_dcc(" },
+  { block = "void texture_ensure_color_storage(" },
+]
+replace = [["void texture_transition_layout(", ";\nvoid texture_transition_layout("]]
+
+[[dcc_tex_ops.mutant]]
+name = "texture_dcc_shadow_flush swaps copy src and dst (copies main over shadow)"
+replace = [["vkCmdCopyImage(cmd, t.dcc_shadow_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.image,\n                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, t.levels, regions_ptr);", "vkCmdCopyImage(cmd, t.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.dcc_shadow_image,\n                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, t.levels, regions_ptr);"]]
+
+[[dcc_tex_ops.mutant]]
+name = "texture_drop_color_dcc omits VK_IMAGE_USAGE_STORAGE_BIT on recreated image"
+replace = [["ci.usage = t.usage | VK_IMAGE_USAGE_STORAGE_BIT;", "ci.usage = t.usage;"]]
+
+[[dcc_tex_ops.mutant]]
+name = "UploadLayoutGuard ignores live DCC shadow on upload"
+replace = [["if (texture_color_dcc_on_fast() && t->dcc_shadow_live) {\n                const bool was_dirty = t->dcc_shadow_dirty;", "if (false) {\n                const bool was_dirty = t->dcc_shadow_dirty;"]]
+
+[[dcc_tex_ops.mutant]]
+name = "UploadLayoutGuard restores to UNDEFINED layout"
+replace = [["if (active && cur != restore && restore != VK_IMAGE_LAYOUT_UNDEFINED)", "if (active && cur != restore)"]]
+
+[[dcc_tex_ops.mutant]]
+name = "upload_cmd_for records upload onto up_cmd even after main cmd copied shadow back in same recording (#174723)"
+replace = [["if (texture_color_dcc_on_fast() && tex.dcc_shadow_flushed_rec == up_rec_id) [[unlikely]] {", "if (false) [[unlikely]] {"]]
+
+[[dcc_tex_ops.mutant]]
+name = "texture_drop_color_dcc skips draw_prepare_for_dcc_drop when target was never written (#174721)"
+replace = [["VkCommandBuffer cmd = draw_prepare_for_dcc_drop();", "VkCommandBuffer cmd = (t.gpu_written || t.uploaded) ? draw_prepare_for_dcc_drop() : VK_NULL_HANDLE;"]]
+
+[[dcc_tex_ops.mutant]]
+name = "color DCC shadow enter forgets to set dcc_shadow_live on discard"
+replace = [["tex->dcc_shadow_saved_layout = tex->layout;\n        tex->layout = VK_IMAGE_LAYOUT_UNDEFINED;\n        tex->dcc_shadow_live = true;", "tex->dcc_shadow_saved_layout = tex->layout;\n        tex->layout = VK_IMAGE_LAYOUT_UNDEFINED;\n        tex->dcc_shadow_live = false;"]]
+
+[[dcc_tex_ops.mutant]]
+name = "color DCC shadow enter forgets to set dcc_shadow_live on copy"
+replace = [["tex->dcc_shadow_saved_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;\n        tex->layout = VK_IMAGE_LAYOUT_UNDEFINED;\n        tex->dcc_shadow_live = true;", "tex->dcc_shadow_saved_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;\n        tex->layout = VK_IMAGE_LAYOUT_UNDEFINED;\n        tex->dcc_shadow_live = false;"]]
+
+[[dcc_tex_ops.mutant]]
+name = "color DCC shadow read barrier never clears dcc_shadow_need_read_barrier"
+replace = [["tex->dcc_shadow_need_read_barrier = false;", ""]]
+
+[[dcc_tex_ops.mutant]]
+name = "layer HTILE discard discards all layers instead of 1"
+replace = [["b.subresourceRange = {tex->aspect, level, 1, layer, 1};", "b.subresourceRange = {tex->aspect, level, 1, 0, tex->layers};"]]
+
+[[dcc_tex_ops.mutant]]
+name = "unproven write-only shadow enter skips copying DCC to shadow"
+replace = [["is_written, is_read, full_overwrite, tex->layout);", "is_written, is_read, true, tex->layout);"]]
+
+[[dcc_tex_ops.mutant]]
+name = "shadow allocation bypasses total_bytes accounting"
+replace = [["total_bytes += t.dcc_shadow_bytes;", "(void)t.dcc_shadow_bytes;"]]
+
+[[dcc_tex_ops.mutant]]
+name = "shadow retirement leaks total_bytes accounting"
+replace = [["total_bytes -= std::min(total_bytes, t.dcc_shadow_bytes);", "(void)t.dcc_shadow_bytes;"]]
+
+[dcc_upload_zero_clear]
+source = "gpu/vk/vk_texture.cpp"
+between = ["    if (tex.aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) {\n        UploadLayoutGuard lg(ucmd, &tex, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true);\n        const VkClearDepthStencilValue z{0.0f, 0};", "    if (told.fetch_add(1) < 4)"]
+
+[[dcc_upload_zero_clear.mutant]]
+name = "all-zero color clear bypasses UploadLayoutGuard and clears DCC target in GENERAL"
+replace = [["is_tracked_layout_texture(&tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;", "VK_IMAGE_LAYOUT_GENERAL;"]]
+
+[dcc_pass_end]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "[[gnu::noinline]] static void dcc_on_pass_end_slow(" },
+  { block = "[[gnu::always_inline]] inline void dcc_on_pass_end(" },
+]
+
+[[dcc_pass_end.mutant]]
+name = "dcc_on_pass_end elides pass_start_barrier even when depth was written"
+replace = [["const bool had_depth_write = (ps.written & (1u << 8)) != 0;", "const bool had_depth_write = false;"]]
+
+[[dcc_pass_end.mutant]]
+name = "dcc_on_pass_end elides pass_start_barrier even when shader wrote memory"
+replace = [["ps.has_block_images, ps.wrote_memory)) {", "ps.has_block_images, false)) {"]]
+
+[[dcc_pass_end.mutant]]
+name = "dcc_on_pass_end never transitions dcc_sampled_after_write targets eagerly"
+replace = [["texture_transition_layout(cmd, t, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);", "(void)cmd;"]]
+
+[dcc_draw_sync_and_disturbed]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "void descriptors_disturbed() {" },
+  { block = "[[gnu::noinline]] static void dcc_draw_sync_sampled_slow() {" },
+  { block = "[[gnu::always_inline]] inline void dcc_draw_sync_sampled() {" },
+  { block = "[[gnu::noinline]] static void dcc_draw_transition_sampled_and_shadows_slow(" },
+  { block = "[[gnu::always_inline]] inline void dcc_draw_transition_sampled_and_shadows(" },
+]
+
+[[dcc_draw_sync_and_disturbed.mutant]]
+name = "descriptors_disturbed wipes current draw DCC resource lists before transitions"
+replace = [["push_constants_disturbed();", "push_constants_disturbed(); gfx_color_dcc_sampled().clear(); g_has_gfx_color_dcc_sampled = false; gfx_dcc_storage_binds().clear(); g_has_gfx_dcc_storage_binds = false;"]]
+
+[dcc_stretch_and_fx]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "[[gnu::noinline]] static VkImageView dcc_storage_view_of_slow(" },
+  { block = "[[gnu::always_inline]] inline VkImageView dcc_storage_view_of(" },
+  { block = "[[gnu::noinline]] static bool temporal_stand_in_upscale(" },
+  { block = "[[gnu::noinline]] static void dispatch_build_descriptors_slow(" },
+  { block = "[[gnu::always_inline]] inline void dispatch_build_descriptors(" },
+  { block = "[[gnu::noinline]] static bool dispatch_post_descriptors_slow(" },
+  { block = "[[gnu::always_inline]] inline bool dispatch_post_descriptors(" },
+  { block = "[[gnu::noinline]] static void dispatch_rebuild_descriptors(" },
+  { block = "[[gnu::noinline]] static void dispatch_enter_dcc_shadows_slow(" },
+  { block = "[[gnu::always_inline]] inline void dispatch_enter_dcc_shadows(" },
+]
+
+[[dcc_stretch_and_fx.mutant]]
+name = "dispatch_enter_dcc_shadows_slow skips dropping DCC on same-dispatch sample+write hazard"
+replace = [["if (cs.tex == sb.tex) {\n                    texture_ensure_color_storage(sb.tex);", "if (false) {\n                    texture_ensure_color_storage(sb.tex);"]]
+
+[[dcc_stretch_and_fx.mutant]]
+name = "dcc_storage_view_of returns attachment view even when graphics stretch is not ready"
+replace = [["temporal_stretch_gfx_ready(t->format == VK_FORMAT_R16G16B16A16_SFLOAT)", "true"]]
+
+[[dcc_stretch_and_fx.mutant]]
+name = "temporal_stand_in_upscale omits storage view resolution on graphics stretch fallback"
+replace = [["out_view = texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, fallback_fmt);\n        if (!out_view) return false;", "(void)fallback_fmt;\n        if (!out_view) return false;"]]
+
+[[dcc_stretch_and_fx.mutant]]
+name = "temporal_stand_in_upscale keeps attachment-only view when RX_VK_STRETCH_GFX=0"
+replace = [["if (!out->dcc_shadow_image || out_view == attach_check) {", "if (false) {"]]
+
+[[dcc_stretch_and_fx.mutant]]
+name = "dispatch_rebuild_descriptors skips setting ub_prog_key to p.key (F16)"
+replace = [["const uint64_t prev_prog_key = std::exchange(ub_prog_key, p.key);", "const uint64_t prev_prog_key = ub_prog_key;"]]
+
+[[dcc_stretch_and_fx.mutant]]
+name = "dispatch_rebuild_descriptors forgets to restore ub_prog_key after rebuild (F16)"
+replace = [["ub_prog_key = prev_prog_key;", "(void)prev_prog_key;"]]
+
+[[dcc_stretch_and_fx.mutant]]
+name = "dispatch_rebuild_descriptors omits grid_patch_want for indirect dispatch rebuild (#174725)"
+replace = [["if (indirect) grid_patch_want = true, grid_patch_at = UINT64_MAX;", "(void)indirect;"]]
+
+[dcc_dispatch_fx_and_fallback]
+source = "gpu/vk/vk_draw.cpp"
+between = ["    if (picture && !sharpen_only && fx_on && fx_run(", "    if (taau_stand_in(cmd, s, p))"]
+
+[[dcc_dispatch_fx_and_fallback.mutant]]
+name = "dispatch does not rebuild descriptors when fx_run drops DCC and bumps destroy_gen"
+replace = [["if (texture_destroy_generation() != pre_fx_dgen)", "if (false)"]]
+
+[[dcc_dispatch_fx_and_fallback.mutant]]
+name = "dispatch does not rebuild descriptors when graphics-stretch stand-in declines after attachment bind"
+replace = [["if (off_gfx_used_attach)", "if (false)"]]
+
+[dcc_evict_writeback]
+source = "gpu/vk/vk_texture.cpp"
+parts = [
+  { block = "void flush_copy_image(" },
+  { block = "bool flush_record(" },
+  { block = "bool retire_record(" },
+]
+
+[[dcc_evict_writeback.mutant]]
+name = "eviction write-back ignores live shadow and copies stale main image (F15)"
+replace = [["if (color_dcc::flush_uses_shadow(t.color_dcc, t.dcc_shadow_image != VK_NULL_HANDLE, t.dcc_shadow_live)) {", "if (false) {"]]
+
+[[dcc_evict_writeback.mutant]]
+name = "eviction write-back copies main image instead of dcc_shadow_image in shadow branch (F15)"
+replace = [["vkCmdCopyImageToBuffer(cmd, t.dcc_shadow_image, VK_IMAGE_LAYOUT_GENERAL, dst, count, copies);", "vkCmdCopyImageToBuffer(cmd, t.image, VK_IMAGE_LAYOUT_GENERAL, dst, count, copies);"]]
+
+[[dcc_evict_writeback.mutant]]
+name = "eviction write-back omits shadow memory barrier before copying live shadow (F15)"
+replace = [["vkCmdPipelineBarrier2(cmd, &di);\n        vkCmdCopyImageToBuffer(cmd, t.dcc_shadow_image, VK_IMAGE_LAYOUT_GENERAL, dst, count, copies);", "(void)di;\n        vkCmdCopyImageToBuffer(cmd, t.dcc_shadow_image, VK_IMAGE_LAYOUT_GENERAL, dst, count, copies);"]]
+
+[dcc_pass_and_rt]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "[[gnu::noinline]] static void dcc_pass_transition_depth_slow(" },
+  { block = "[[gnu::noinline]] static void dcc_pass_transition_colors_slow(" },
+  { block = "[[gnu::noinline]] static void rt_ensure_dcc_storage_slow(" },
+]
+
+[[dcc_pass_and_rt.mutant]]
+name = "dcc_pass_transition_colors_slow ignores full_clear and always passes false"
+replace = [["texture_transition_layout(cmd, c, want, full_clear);", "texture_transition_layout(cmd, c, want, false);"]]
+
+[[dcc_pass_and_rt.mutant]]
+name = "dcc_pass_transition_depth_slow omits single-subresource HTILE discard"
+replace = [["texture_discard_subresource(cmd, at.depth, at.depth_level, at.depth_layer, at.depth_layout);", "(void)cmd;"]]
+
+[[dcc_pass_and_rt.mutant]]
+name = "rt_ensure_dcc_storage_slow skips ensuring storage on RT mask/lit DCC targets"
+replace = [["texture_ensure_color_storage(at.color[0]);", "(void)at;"]]
+
+[[dcc_pass_and_rt.mutant]]
+name = "rt_ensure_dcc_storage_slow forgets to invalidate targets_serial before re-resolving targets (#174721)"
+replace = [["targets_serial = ~0ull;", ""]]

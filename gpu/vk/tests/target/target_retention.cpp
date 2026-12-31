@@ -14,7 +14,7 @@
 namespace lsvk {
 struct Texture {
   uint64_t gpu = 0, guest = 0, guest_size = 0, last_frame = 0, last_written = 0, first_written = 0, first_render_frame = 0,
-           last_value = 0, bytes = 0, pad = 0;
+           last_value = 0, bytes = 0, pad = 0, dcc_shadow_bytes = 0;
   uint32_t levels = 1, layers = 1, depth = 1, width = 0, height = 0, id = 0, release_gen = 0;
   int nvn_format = 0;
   bool gpu_written = false, released = false, retiring = false;
@@ -275,4 +275,22 @@ TEST_CASE("smooth budget eviction paces live textures without a 1/8 cliff") {
   populate_live(550, 256ull << 10);   // (~137.5 MB across 550 textures)
   auto small = choose(frame_no, false, 64ull << 20, false, 0, 0, (64ull << 20) / 8 * 7);
   CHECK(small.size() == vram_compact::kEvictStepCount);
+}
+
+TEST_CASE("eviction choice accounts for color DCC shadow bytes in pending eviction credit") {
+  textures.clear(), by_gpu.clear(), gpu_owned.clear(), gpu_owned_btree = {}, written_since_release.clear();
+  frame_no = 100, total_bytes = 0, retiring_bytes = 0;
+  Texture* t1 = make_tile(0x20000000, 8ull << 20, 0);
+  t1->dcc_shadow_bytes = 8ull << 20;
+  total_bytes += t1->dcc_shadow_bytes;
+  t1->released = true;
+  t1->last_frame = t1->last_written = t1->first_written = 1;
+  Texture* t2 = make_tile(0x30000000, 8ull << 20, 0);
+  t2->released = true;
+  t2->last_frame = t2->last_written = t2->first_written = 2;
+  // Total = 24 MiB (t1 main 8 + t1 shadow 8 + t2 main 8), budget = 10 MiB:
+  // Evicting t1 alone frees 16 MiB (down to 8 MiB <= 10 MiB), so t2 must NOT be evicted.
+  const std::vector<Texture*> gone = choose(frame_no, false, 10ull << 20);
+  REQUIRE(gone.size() == 1);
+  CHECK(gone[0] == t1);
 }

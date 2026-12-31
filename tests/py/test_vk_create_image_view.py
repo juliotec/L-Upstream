@@ -21,7 +21,8 @@ from tests.py.support import block   # noqa: E402
 HISTORY_BLEND = "void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, const program_hooks::History& hk) {"
 TYPED_UPSCALE = (
     "static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageView output_view,\n"
-    "                          Texture* out, uint32_t level, uint64_t key, const char* keys, bool temporal) {"
+    "                          Texture* out, uint32_t level, uint64_t key, const char* keys, bool temporal,\n"
+    "                          VkImageLayout in_layout) {"
 )
 
 

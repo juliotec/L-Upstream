@@ -53,6 +53,7 @@ struct Targets {
     bool private_depth = false;
     int n = 0;
     bool has_block_images = false;
+    uint8_t color_dcc_mask = 0;
     uint32_t width = 0, height = 0;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     uint64_t rt_serial = ~0ull;
@@ -61,6 +62,7 @@ struct Targets {
 ;
 struct Pass {
     bool open = false;
+    uint8_t color_dcc_mask = 0;
     VkImageView color[8]{};
     VkImage block_image[8]{};
     bool has_block_images = false;
@@ -82,6 +84,7 @@ struct Pass {
     uint16_t sampled_targets = 0;
     uint16_t written = 0;
     lsvk::draw_box::Seen boxes;
+    bool wrote_memory = false;
     uint64_t rt_serial = ~0ull;
     bool vrs_attached = false;
     uint64_t vrs_cache_frame = ~0ull;
@@ -147,6 +150,24 @@ static void full_barrier(VkCommandBuffer, const char* = "") {}
 static void pass_start_barrier(VkCommandBuffer) {}
 static void copy_block_attachment(VkCommandBuffer, const Texture&, VkImage, uint32_t, uint32_t, bool) {}
 static void texture_transition_layout(VkCommandBuffer, Texture*, VkImageLayout, bool = false) {}
+static void dcc_pass_transition_depth(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags, bool discard) {
+    texture_transition_layout(cmd, at.depth, at.depth_layout, discard);
+}
+static void dcc_pass_transition_colors(VkCommandBuffer, const Targets&, uint8_t) {}
+static VkImageLayout dcc_pass_color_layout(Pass& ps, const Targets& at, int i) {
+    const uint8_t bit = (uint8_t)(1u << i);
+    if (at.color_dcc_mask & bit) {
+        ps.color_dcc_mask |= bit;
+        return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+    ps.color_dcc_mask &= (uint8_t)~bit;
+    return VK_IMAGE_LAYOUT_GENERAL;
+}
+static void dcc_pass_clear_tail_slot(Pass& ps, int i) {
+    ps.color[i] = VK_NULL_HANDLE;
+    ps.color_dcc_mask &= (uint8_t)~(1u << i);
+}
+static void dcc_draw_hazards_note(const Targets&, uint16_t&) {}
 static void texture_written(Texture*, const char*) {}
 static void texture_rendered(Texture*) {}
 static void gprof_begin(VkCommandBuffer) {}

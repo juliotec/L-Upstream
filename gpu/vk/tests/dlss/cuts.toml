@@ -70,7 +70,10 @@ between = ["constexpr size_t kNgxKept", "namespace fs = std::filesystem;"]
 
 [dlss_game_aa_left_out]
 source = "gpu/vk/vk_draw.cpp"
-block = "static bool game_aa_left_out("
+parts = [
+  { block = "[[gnu::noinline]] static void game_aa_clear_color(" },
+  { block = "static bool game_aa_left_out(" },
+]
 
 [dlss_drew]
 source = "gpu/vk/vk_temporal.cpp"

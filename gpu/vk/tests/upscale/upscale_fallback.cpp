@@ -27,7 +27,9 @@ constexpr uint32_t VK_FORMAT_UNDEFINED = 0, VK_FORMAT_B10G11R11_UFLOAT_PACK32 = 
                    VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 = 123, VK_FORMAT_R8G8B8A8_UNORM = 37,
                    VK_FORMAT_R16G16B16A16_SFLOAT = 97;
 constexpr uint32_t VK_IMAGE_TYPE_2D = 1, VK_IMAGE_ASPECT_COLOR_BIT = 1, VK_SAMPLE_COUNT_1_BIT = 1,
-                   VK_IMAGE_LAYOUT_GENERAL = 1, VK_FILTER_LINEAR = 1;
+                   VK_IMAGE_LAYOUT_GENERAL = 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL = 2,
+                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL = 5, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL = 6,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL = 7, VK_FILTER_LINEAR = 1;
 constexpr uint32_t VK_FORMAT_FEATURE_BLIT_SRC_BIT = 1, VK_FORMAT_FEATURE_BLIT_DST_BIT = 2,
                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT = 4,
                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT = 8, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT = 16;
@@ -71,8 +73,37 @@ struct Texture {
     VkImageType type = VK_IMAGE_TYPE_2D;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     bool bc = false;
+    bool color_dcc = false, dcc_shadow_live = false, dcc_sampled_after_write = false;
+    VkImage dcc_shadow_image = 0;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    uint32_t usage = 0;
 };
+namespace color_dcc {
+inline bool shadow_discard_allowed(bool known_full, uint32_t ww, uint32_t wh, uint32_t tw, uint32_t th,
+                                   uint32_t levels, uint32_t layers, uint32_t level, VkImageLayout) {
+    return known_full && level == 0 && levels == 1 && layers == 1 && ww == tw && wh == th;
+}
+struct StretchGfxCheck {
+    bool pipe_ready;
+    bool has_fx_before;
+    uint32_t level;
+    bool same_tex;
+    bool dst_dcc;
+    uint32_t dst_usage;
+    VkSampleCountFlagBits dst_samples;
+    uint32_t dst_levels, dst_layers;
+    bool switch_on;
+};
+inline bool stretch_gfx_eligible(const StretchGfxCheck &) { return false; }
+}
+bool is_dcc_color_texture(const Texture *t) { return t && t->color_dcc; }
+bool texture_dcc_shadow_direct_sample_on() { return true; }
+bool texture_dcc_format_compatible(VkFormat, VkFormat) { return true; }
+void texture_dcc_set_storage_reads(bool) {}
+void texture_dcc_shadow_enter(VkCommandBuffer, Texture *, bool, bool = true, bool = false) {}
+void texture_transition_layout(VkCommandBuffer, Texture *t, VkImageLayout l, bool = false) { if (t) t->layout = l; }
+void texture_rendered(Texture *) {}
 Texture src, dst, sheet_image;
 nvn_tex source, destination, sheet, buffer;   // (sheet: another pass's image in a slot the program does not use; buffer: the network's own)
 bool with_sheet = false, with_buffer = false;
@@ -104,7 +135,7 @@ bool texture_of(int h, nvn_tex *t, nvn_view *v, bool *hv) {
     *hv = override_view;
     return true;
 }
-Texture *texture_get(const nvn_tex *t, bool) { return t->gpu == 10 ? &src : t->gpu == 30 ? &sheet_image : &dst; }
+Texture *texture_get(const nvn_tex *t, bool, bool = false) { return t->gpu == 10 ? &src : t->gpu == 30 ? &sheet_image : &dst; }
 void vkGetPhysicalDeviceFormatProperties(VkPhysicalDevice, VkFormat format, VkFormatProperties *p) {
     p->optimalTilingFeatures = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
                                VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
@@ -134,6 +165,9 @@ bool temporal_wanted() { return temporal_draws; }
 bool temporal_spatial() { return spatial_draws; }
 bool temporal_fg_inputs() { return false; }
 int temporal_mode() { return 0; }
+int temporal_row() { return 0; }
+bool temporal_stretch_gfx_ready(bool) { return false; }
+bool fsr3_wanted() { return false; }
 bool scene_rgba16f() { return psycho; }
 namespace fsr3_inputs {
 bool wanted() { return false; }   // (FSR 3.1, off here too)
@@ -142,7 +176,8 @@ bool colour_pair(VkFormat, VkFormat) { return false; }
 static bool fsr3_upscale(VkCommandBuffer, uint64_t, bool, Texture *, VkImageView, Texture *, VkImageView, uint32_t) {
     return false;
 }
-static bool temporal_upscale(VkCommandBuffer, uint64_t, bool, Texture *, VkImageView, Texture *, VkImageView, uint32_t) {
+static bool temporal_upscale(VkCommandBuffer, uint64_t, bool, Texture *, VkImageView, Texture *, VkImageView, uint32_t,
+                             VkImageView = VK_NULL_HANDLE) {
     temporal_upscale_calls++;
     return temporal_draws || spatial_draws;
 }
@@ -187,6 +222,7 @@ bool world_layer_on = false, sharpen_now = false, fx_on = false;
 unsigned world_layer_calls = 0, sharpen_calls = 0, fx_calls = 0, reshade_calls = 0, hud_calls = 0;
 static bool world_layer_any() { return world_layer_on; }
 static bool world_layer_run(VkCommandBuffer, Texture *) { world_layer_calls++; return true; }
+static void dcc_prepare_general(VkCommandBuffer, Texture *) {}
 static bool sharpen_on() { return sharpen_now; }
 static bool temporal_mako_drew(const Texture *) { return false; }
 static bool sharpen_run(VkCommandBuffer, Texture *, const Texture *) { sharpen_calls++; return true; }
@@ -232,7 +268,7 @@ static void vrs_note_upscale_pair(bool known, const Texture *in, const Texture *
     vrs_notes++, vrs_noted_known = known, vrs_noted_in = in, vrs_noted_out = out, vrs_noted_level = level;
     if (stamped) *stamped = known;
 }
-enum class ViewUse { Sample, Storage };
+enum class ViewUse { Sample, Storage, Attachment };
 VkImageView texture_view(Texture *t, const nvn_tex *, const nvn_view *v, VkImageViewType type,
                          ViewUse use, VkFormat *f, VkFormat forced = VK_FORMAT_UNDEFINED) {
     assert(!v && type == VK_IMAGE_VIEW_TYPE_2D);
@@ -247,7 +283,8 @@ VkImageView texture_view(Texture *t, const nvn_tex *, const nvn_view *v, VkImage
     return missing_output_view ? 0 : (VkImageView)102;
 }
 static bool typed_upscale(VkCommandBuffer, VkImageView input, VkImageView output, Texture *t,
-                          uint32_t level, uint64_t, const char *, bool temporal) {
+                          uint32_t level, uint64_t, const char *, bool temporal,
+                          VkImageLayout = VK_IMAGE_LAYOUT_GENERAL) {
     assert(input == (VkImageView)101 && output == (VkImageView)102 && t == &dst && level == 0 &&
            temporal == psycho);
     typed_calls++;
@@ -255,7 +292,8 @@ static bool typed_upscale(VkCommandBuffer, VkImageView input, VkImageView output
 }
 unsigned aa_calls = 0;
 bool aa_ok = true;
-static bool fixed_share_upscale(VkCommandBuffer, VkImageView input, VkImageView output, const Texture *in, Texture *out) {
+static bool fixed_share_upscale(VkCommandBuffer, VkImageView input, VkImageView output, const Texture *in, Texture *out,
+                                VkImageLayout = VK_IMAGE_LAYOUT_GENERAL) {
     assert(input == (VkImageView)101 && output == (VkImageView)102 && in == &src && out == &dst && !psycho);
     aa_calls++;
     return aa_ok;
@@ -281,7 +319,7 @@ void vkCmdBlitImage(VkCommandBuffer, VkImage a, VkImageLayout al, VkImage b, VkI
     blits++;
 }
 namespace upscale_route { enum class Route { Network, StandIn, Blit, Engine, Stretch }; }
-namespace upscaler_rows { enum { GAME = 0, FSR3 = 1 }; }
+namespace upscaler_rows { enum { GAME = 0, FSR3 = 1, OFF = 2 }; }
 static void route_publish(upscale_route::Route, bool, const Texture *, const Texture *, uint32_t, int = 0, bool = false) {}
 static const GameShadersGiven given("upscaler fd029a317a9a4b94;upscaler-full 9dc98871eb7fc101;upscaler-share 6676619641320ba7 at=8;upscaler-share f10782f9e58b6a7c at=7;upscaler-share 72ba090c70fe2614 at=6;"
                                     "upscaler-share 19346f9c9299279e at=5;upscaler-share 0775215f8da720e6 at=4");

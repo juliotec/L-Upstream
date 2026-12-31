@@ -14,7 +14,10 @@ constexpr VkImageLayout UNDEF = VK_IMAGE_LAYOUT_UNDEFINED, GEN = VK_IMAGE_LAYOUT
                         RO = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, SRC = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                         DST = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 constexpr VkImageAspectFlags DEPTH = VK_IMAGE_ASPECT_DEPTH_BIT, DS = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+static bool texture_color_dcc_on_fast() { return true; }
 template <class T> static bool is_depth_texture(const T* t) { return t && (t->aspect & DS) != 0; }
+template <class T> static bool is_dcc_color_texture(const T* t) { return texture_color_dcc_on_fast() && t && t->color_dcc; }
+template <class T> static bool is_tracked_layout_texture(const T* t) { return is_depth_texture(t) || is_dcc_color_texture(t); }
 
 namespace create_init {
 std::vector<VkImageMemoryBarrier2> barriers;
@@ -33,10 +36,10 @@ void vkCmdClearDepthStencilImage(VkCommandBuffer, VkImage, VkImageLayout l, cons
 void vkCmdClearColorImage(VkCommandBuffer, VkImage, VkImageLayout l, const VkClearColorValue*, uint32_t, const VkImageSubresourceRange*) {
   clears.push_back({false, l}), order += 'c';
 }
-struct FakeTex { VkImage image; VkFormat format; VkImageAspectFlags aspect; VkImageLayout layout; };
+struct FakeTex { VkImage image; VkFormat format; VkImageAspectFlags aspect; VkImageLayout layout; bool color_dcc = false; };
 VkImageLayout run(VkFormat format, bool depth, VkImageAspectFlags aspect) {
   barriers.clear(), clears.clear(), order.clear();
-  FakeTex x{reinterpret_cast<VkImage>(0x101), format, aspect, GEN};
+  FakeTex x{reinterpret_cast<VkImage>(0x101), format, aspect, GEN, false};
 #include "cut/depth_create_init.inc"
   return x.layout;
 }
@@ -91,6 +94,9 @@ struct Texture {
   VkImageLayout layout = GEN;
   uint64_t layout_cmd_rec = 0;
   VkImageLayout layout_before_cmd = GEN;
+  uint64_t dcc_shadow_flushed_rec = 0;
+  bool color_dcc = false, dcc_shadow_live = false, dcc_shadow_dirty = false;
+  VkImageLayout dcc_shadow_saved_layout = VK_IMAGE_LAYOUT_UNDEFINED;
 };
 VkCommandBuffer up_cmd = reinterpret_cast<VkCommandBuffer>(0x99);
 uint64_t up_rec_id = 1;
@@ -98,6 +104,7 @@ std::vector<VkImageMemoryBarrier2> barriers;
 void vkCmdPipelineBarrier2(VkCommandBuffer, const VkDependencyInfo* di) {
   for (uint32_t i = 0; i < di->imageMemoryBarrierCount; i++) barriers.push_back(di->pImageMemoryBarriers[i]);
 }
+void texture_dcc_shadow_flush(VkCommandBuffer, Texture&, VkImageLayout, bool) {}
 void texture_transition_layout(VkCommandBuffer cmd, Texture* tex, VkImageLayout target, bool discard = false);
 #include "cut/depth_transition.inc"
 static bool one(VkImageLayout from, VkImageLayout to, size_t i = 0) {
@@ -176,6 +183,7 @@ struct Texture {
   VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
   VkImageLayout layout = GEN;
   uint32_t width = 1280, height = 720, levels = 1, layers = 1;
+  bool color_dcc = false;
 };
 struct Targets {
   Texture* color[8]{};
@@ -190,6 +198,7 @@ struct Targets {
   bool private_depth = false;
   int n = 0;
   bool has_block_images = false;
+  uint8_t color_dcc_mask = 0;
   uint32_t width = 1280, height = 720;
   VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
   uint64_t rt_serial = ~0ull;
@@ -198,6 +207,7 @@ struct Targets {
 ;
 struct Pass {
   bool open = false;
+  uint8_t color_dcc_mask = 0;
   VkImageView color[8]{};
   VkImage block_image[8]{};
   bool has_block_images = false;
@@ -215,6 +225,7 @@ struct Pass {
   std::vector<const Texture*> sampled;
   uint16_t sampled_targets = 0, written = 0;
   lsvk::draw_box::Seen boxes;
+  bool wrote_memory = false;
   uint64_t rt_serial = ~0ull;
   bool vrs_attached = false;
   uint64_t vrs_cache_frame = ~0ull;
@@ -274,6 +285,23 @@ void texture_transition_layout(VkCommandBuffer, Texture* tex, VkImageLayout targ
   if (!is_depth_texture(tex) || !tex->image || (tex->layout == target && !discard)) return;
   transitions.push_back({tex, tex->layout, target, discard});
   tex->layout = target;
+}
+void dcc_pass_transition_depth(VkCommandBuffer cmd, const Targets& at, VkImageAspectFlags, bool discard) {
+  texture_transition_layout(cmd, at.depth, at.depth_layout, discard);
+}
+void dcc_pass_transition_colors(VkCommandBuffer, const Targets&, uint8_t) {}
+VkImageLayout dcc_pass_color_layout(Pass& ps, const Targets& at, int i) {
+  const uint8_t bit = (uint8_t)(1u << i);
+  if (at.color_dcc_mask & bit) {
+    ps.color_dcc_mask |= bit;
+    return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  }
+  ps.color_dcc_mask &= (uint8_t)~bit;
+  return GEN;
+}
+void dcc_pass_clear_tail_slot(Pass& ps, int i) {
+  ps.color[i] = VK_NULL_HANDLE;
+  ps.color_dcc_mask &= (uint8_t)~(1u << i);
 }
 void vkCmdBeginRendering(VkCommandBuffer, const VkRenderingInfo* ri) {
   Begin r{};
@@ -392,7 +420,7 @@ struct Texture {
   int nvn_format = 0;
   uint32_t id = 1;
   bool astc = false, bc = false, bc_resized = false, gpu_written = false, uploaded = false, released = false, only_cleared = false,
-       image_empty = false;
+       image_empty = false, color_dcc = false, dcc_shadow_live = false;
 };
 void texture_depth_fill_begins(VkCommandBuffer, Texture*, uint32_t) {}   // (a picture for each eye, off here: headset/eye_copies.cpp)
 template <class Region> struct EyeRegions {
@@ -474,11 +502,22 @@ bool resolve(const nvn_tex* t, const nvn_view* v, bool has_v, const NVNcopyRegio
   s.layers = 1, s.x = r.xoffset, s.y = r.yoffset, s.z = 0, s.w = (uint32_t)r.width, s.h = (uint32_t)r.height, s.d = 1;
   return true;
 }
-TextureAttachment texture_attachment(Texture* t, const nvn_tex*, const nvn_view*) { return {reinterpret_cast<VkImageView>(0x500), t->format, VK_NULL_HANDLE}; }
+bool drop_dcc_on_attach = false;
+int trans_before_attach = 0;
+bool attach_called = false;
+TextureAttachment texture_attachment(Texture* t, const nvn_tex*, const nvn_view*) {
+  attach_called = true;
+  if (drop_dcc_on_attach && t->color_dcc) {
+    t->color_dcc = false;
+    t->layout = GEN;
+  }
+  return {reinterpret_cast<VkImageView>(0x500), t->format, VK_NULL_HANDLE};
+}
 VkImageLayout b2t = UNDEF, t2b = UNDEF, copy_src = UNDEF, copy_dst = UNDEF, blit_src = UNDEF, blit_dst = UNDEF, clear_ds = UNDEF,
-              clear_col = UNDEF, rend_ds = UNDEF;
+              clear_col = UNDEF, rend_ds = UNDEF, rend_col = UNDEF;
 void texture_transition_layout(VkCommandBuffer, Texture* tex, VkImageLayout target, bool = false) {
-  if (is_depth_texture(tex) && tex->image) tex->layout = target;
+  if (!attach_called) trans_before_attach++;
+  if (is_tracked_layout_texture(tex) && tex->image) tex->layout = target;
 }
 void vkCmdCopyBufferToImage(VkCommandBuffer, VkBuffer, VkImage, VkImageLayout l, uint32_t, const VkBufferImageCopy*) { b2t = l; }
 void vkCmdCopyImageToBuffer(VkCommandBuffer, VkImage, VkImageLayout l, VkBuffer, uint32_t, const VkBufferImageCopy*) { t2b = l; }
@@ -487,7 +526,10 @@ void vkCmdBlitImage(VkCommandBuffer, VkImage, VkImageLayout sl, VkImage, VkImage
 void vkCmdResolveImage(VkCommandBuffer, VkImage, VkImageLayout sl, VkImage, VkImageLayout dl, uint32_t, const VkImageResolve*) { copy_src = sl, copy_dst = dl; }
 void vkCmdClearDepthStencilImage(VkCommandBuffer, VkImage, VkImageLayout l, const VkClearDepthStencilValue*, uint32_t, const VkImageSubresourceRange*) { clear_ds = l; }
 void vkCmdClearColorImage(VkCommandBuffer, VkImage, VkImageLayout l, const VkClearColorValue*, uint32_t, const VkImageSubresourceRange*) { clear_col = l; }
-void vkCmdBeginRendering(VkCommandBuffer, const VkRenderingInfo* ri) { if (ri->pDepthAttachment) rend_ds = ri->pDepthAttachment->imageLayout; }
+void vkCmdBeginRendering(VkCommandBuffer, const VkRenderingInfo* ri) {
+  if (ri->pDepthAttachment) rend_ds = ri->pDepthAttachment->imageLayout;
+  if (ri->colorAttachmentCount && ri->pColorAttachments) rend_col = ri->pColorAttachments[0].imageLayout;
+}
 void vkCmdClearAttachments(VkCommandBuffer, uint32_t, const VkClearAttachment*, uint32_t, const VkClearRect*) {}
 void vkCmdEndRendering(VkCommandBuffer) {}
 static uint64_t glass_dst, glass_n;
@@ -535,4 +577,23 @@ TEST_CASE("vk_xfer: depth copies and clears in TRANSFER_SRC/DST, a same-image co
   CHECK((rend_ds == ATT && d1.layout == ATT));
   clear_tex(cmd, st, cc);
   CHECK(clear_col == GEN);
+
+  // Region clear on a color-DCC target: same-format stays COLOR_ATTACHMENT_OPTIMAL; aliased-format view dropping
+  // DCC inside texture_attachment() must choose and transition to GENERAL after the drop, never COLOR_ATTACHMENT_OPTIMAL.
+  Texture cdcc{reinterpret_cast<VkImage>(0x14), VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  cdcc.color_dcc = true;
+  nvn_tex nt_cdcc{reinterpret_cast<uintptr_t>(&cdcc), {}};
+  nvn_p_clear_tex cdp_dcc{&nt_cdcc, {}, 0, 0, half, 0xf, {{0, 0, 0, 0}}};
+  drop_dcc_on_attach = false, attach_called = false, trans_before_attach = 0, rend_col = UNDEF;
+  clear_tex(cmd, st, cdp_dcc);
+  CHECK((rend_col == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL && cdcc.layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
+  CHECK(trans_before_attach == 0);
+
+  cdcc.color_dcc = true, cdcc.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  drop_dcc_on_attach = true, attach_called = false, trans_before_attach = 0, rend_col = UNDEF;
+  clear_tex(cmd, st, cdp_dcc);
+  CHECK((!cdcc.color_dcc && rend_col == GEN && cdcc.layout == GEN));
+  CHECK(trans_before_attach == 0);
+  drop_dcc_on_attach = false;
 }

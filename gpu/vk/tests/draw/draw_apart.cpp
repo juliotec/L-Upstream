@@ -65,6 +65,7 @@ DrawBox g_box;
 const DrawBox& draw_box_now(const Program&, const NvnState&, const Targets&) { return g_box; }
 namespace draw_box = lsvk::draw_box;
 namespace draw_shape = lsvk::draw_shape;
+template <class... T> void dcc_draw_hazards_note(T...) {}
 #include "cut/apart_reads.inc"
 #include "cut/apart_rule.inc"
 #include "cut/cmdfast_hazards.inc"

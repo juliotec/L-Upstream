@@ -707,6 +707,7 @@ void capture(VkCommandBuffer cmd, State& k, Texture* color, uint32_t level, uint
         ~Disturbed() { descriptors_disturbed(); }
     } disturbed;
     end_pass(cmd);
+    if (is_dcc_color_texture(color)) texture_transition_layout(cmd, color, VK_IMAGE_LAYOUT_GENERAL);
     const VkImageView scene = game_view(k, color, VK_IMAGE_ASPECT_COLOR_BIT, level, layer);
     if (!scene) return;
     const Tune& t = tune();

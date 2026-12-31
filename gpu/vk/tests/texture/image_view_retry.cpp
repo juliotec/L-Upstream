@@ -50,6 +50,15 @@ bool is_bc5(const Texture&) { return false; }   // (RX_VK_ASTC_BC5: no BC5 textu
 bool is_depth_format(VkFormat f) { return f == VK_FORMAT_D32_SFLOAT; }
 bool is_astc(VkFormat f) { return f >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK && f <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK; }
 void logf(const char*, ...) {}
+template <class Make>
+VkImageView cached_image_view(Texture* tex, uint64_t key, Make&& make);
+bool dcc_prepare_view(Texture*, ViewUse, VkFormat) { return false; }
+template <class MakeFn>
+VkImageView dcc_cached_or_shadow_view(Texture* tex, bool, uint64_t key, VkImageViewType, VkFormat,
+                                      VkImageAspectFlags, uint32_t, uint32_t, uint32_t, uint32_t,
+                                      VkComponentMapping, ViewUse, MakeFn&& make_fn) {
+    return cached_image_view(tex, key, std::forward<MakeFn>(make_fn));
+}
 VkImageView pack_view(Texture*, VkImageViewType, VkFormat, const unsigned*, uint32_t, uint32_t, uint32_t, uint32_t, VkFormat*) {
     return VK_NULL_HANDLE;   // (texture packs, vk_texture.cpp: never reached, no texture has one here)
 }

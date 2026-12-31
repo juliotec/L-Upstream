@@ -29,6 +29,7 @@
 #include "vk_stereo.h"
 #include "vk_temporal.h"   // (temporal_env_chosen: RX_VK_DLSS / RX_VK_FSR4 over the row's FSR 3.1)
 #include "vk_texture.h"
+#include "color_dcc.h"
 #include "upscaler_rows.h"
 
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
@@ -1246,6 +1247,11 @@ bool fsr3_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, Vk
     // (what the scene's transparent draws changed, when RX_VK_REACTIVE asks for it and there were any: vk_reactive.h)
     if (reactive::Mask m; reactive::mask(cmd, f.width, f.height, f.width, f.height, f.color, m)) ai.reactive = m.view;
     if (!fsr3::upscale(cmd, ai)) return fail("its passes could not be recorded");
+    if (out && is_dcc_color_texture(out) && out->dcc_shadow_image) {
+        const bool full_ow = color_dcc::shadow_discard_allowed(true, ow, oh, out->width, out->height,
+                                                               out->levels, out->layers, out_level, out->layout);
+        texture_dcc_shadow_enter(cmd, out, true, false, full_ow);
+    }
     {
         const int32_t pc[2] = {(int32_t)ow, (int32_t)oh};
         const VkDescriptorImageInfo info[2] = {{o.point, fsr3::output_view(), VK_IMAGE_LAYOUT_GENERAL},

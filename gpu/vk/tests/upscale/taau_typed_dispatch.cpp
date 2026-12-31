@@ -7,8 +7,18 @@
 #include "std_all.h"
 #include "gpu/vk/shaders/taau_upscale_comp_spv.h"
 #include "gpu/vk/shaders/taau_upscale_rgba_comp_spv.h"
+#include "gpu/vk/color_dcc.h"
+namespace color_dcc = lsvk::color_dcc;
 using VmaAllocation = void*;
-struct Texture { uint32_t width = 128, height = 64; VkFormat format = VK_FORMAT_B10G11R11_UFLOAT_PACK32; };
+struct Texture {
+    uint32_t width = 128, height = 64, levels = 1, layers = 1;
+    VkFormat format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL;
+    VkImage dcc_shadow_image = VK_NULL_HANDLE;
+    bool color_dcc = false;
+};
+bool is_dcc_color_texture(const Texture* t) { return t && t->color_dcc; }
+void texture_dcc_shadow_enter(VkCommandBuffer, Texture*, bool, bool, bool = false) {}
 struct { bool push_descriptor = true; VkDevice device = nullptr; } dev;
 template <class T> T handle(uintptr_t n) { return reinterpret_cast<T>(n); }
 uintptr_t next_handle = 100;
@@ -77,7 +87,7 @@ template <class... T> void probe_image(T...) {}
 
 TEST_CASE("typed_upscale: format changes reset and retire history; FXAA only for the temporal call") {
   Texture out;
-  auto run = [&](bool temporal = true) { return typed_upscale(nullptr, handle<VkImageView>(31), handle<VkImageView>(32), &out, 0, 1, "test", temporal); };
+  auto run = [&](bool temporal = true) { return typed_upscale(nullptr, handle<VkImageView>(31), handle<VkImageView>(32), &out, 0, 1, "test", temporal, VK_IMAGE_LAYOUT_GENERAL); };
   CHECK((run() && push_bits == 2 && images == 1));
   const VkPipeline packed = bound;
   ++frame;

@@ -14,15 +14,32 @@
 using VkCommandBuffer = int;
 using VkImage = int;
 using VkImageViewType = int;
+using VkImageLayout = int;
 constexpr int VK_IMAGE_VIEW_TYPE_2D = 1, VK_FORMAT_UNDEFINED = 0, VK_FORMAT_R8G8_UNORM = 16,
-              VK_FORMAT_R8G8B8A8_UNORM = 37, VK_IMAGE_ASPECT_COLOR_BIT = 1, VK_IMAGE_LAYOUT_GENERAL = 1;
+              VK_FORMAT_R8G8B8A8_UNORM = 37, VK_IMAGE_ASPECT_COLOR_BIT = 1, VK_IMAGE_LAYOUT_GENERAL = 1,
+              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL = 7;
 struct VkClearColorValue { float float32[4]; };
 struct VkImageSubresourceRange { int aspectMask; uint32_t baseMipLevel, levelCount, baseArrayLayer, layerCount; };
 struct NvnState {};
 struct ImageDescriptor { int format = 0; };
 struct Stage { struct { std::vector<ImageDescriptor> image_descriptors{ImageDescriptor{}}; } info; };
 struct Program { uint64_t key = 0; std::vector<Stage> stages{Stage{}}; };
-struct Texture { VkImage image = 7; int aspect = 1, format = VK_FORMAT_R8G8B8A8_UNORM; uint32_t eyes = 2; } weights;
+struct Texture {
+    VkImage image = 7;
+    int aspect = 1, format = VK_FORMAT_R8G8B8A8_UNORM;
+    uint32_t levels = 1, layers = 1, eyes = 2;
+    bool color_dcc = false;
+} weights;
+bool is_dcc_color_texture(const Texture* t) { return t && t->color_dcc; }
+VkImageLayout last_clear_layout = VK_IMAGE_LAYOUT_GENERAL;
+VkImageLayout last_trans_layout = VK_IMAGE_LAYOUT_GENERAL;
+bool last_trans_discard = false;
+int trans_calls = 0;
+void texture_transition_layout(VkCommandBuffer, Texture*, VkImageLayout l, bool discard = false) {
+    trans_calls++;
+    last_trans_layout = l;
+    last_trans_discard = discard;
+}
 enum class ViewUse { Sample, Storage };
 bool drawing = true, have_texture = true;
 std::vector<std::string> events;
@@ -39,7 +56,9 @@ void end_pass(VkCommandBuffer) { events.push_back("end"); }
 void full_barrier(VkCommandBuffer) { events.push_back("barrier"); }
 void vkCmdClearColorImage(VkCommandBuffer, VkImage i, int layout, const VkClearColorValue* c, uint32_t n,
                           const VkImageSubresourceRange* r) {
-    assert(i == 7 && layout == VK_IMAGE_LAYOUT_GENERAL && n == 1 && r->baseMipLevel == 0 && r->levelCount == 1 && r->layerCount == 2);   // (both eyes', where it has two)
+    const int want_layout = weights.color_dcc ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+    assert(i == 7 && layout == want_layout && n == 1 && r->baseMipLevel == 0 && r->levelCount == 1 && r->layerCount == 2);   // (both eyes', where it has two)
+    last_clear_layout = layout;
     for (float v : c->float32) assert(v == 0.0f);
     events.push_back("clear");
 }
@@ -112,6 +131,21 @@ static int run_case(const char* name) {
         snapshot.game_aa = 1;
         assert(left(blend_weights) && events == cleared);
         events.clear();
+        drawing = true, snapshot.game_aa = 0;
+        assert(left(blend_weights));
+        const std::vector<std::string> want = {"end", "barrier", "clear", "barrier", "written"};
+        assert(events == want && trans_calls == 0 && last_clear_layout == VK_IMAGE_LAYOUT_GENERAL);
+        events.clear();
+        // Real game_aa_clear_color on a DCC color target transitions to TRANSFER_DST_OPTIMAL with discard=true for single-mip/single-layer
+        weights.color_dcc = true, weights.levels = 1, weights.layers = 1, trans_calls = 0;
+        assert(left(blend_weights));
+        assert(events == want && trans_calls == 1 && last_trans_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL &&
+               last_trans_discard && last_clear_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        events.clear();
+        weights.levels = 2, trans_calls = 0;
+        assert(left(blend_weights));
+        assert(trans_calls == 1 && !last_trans_discard && last_clear_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        weights.color_dcc = false, weights.levels = 1, events.clear();
         weights.format = 99;
         assert(!left(blend_weights) && events.empty());   // (another image: the pass runs)
         weights.format = VK_FORMAT_R8G8B8A8_UNORM, have_texture = false;

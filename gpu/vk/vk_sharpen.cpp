@@ -247,6 +247,7 @@ bool sharpen_depth_wanted() {
 bool sharpen_run(VkCommandBuffer cmd, Texture* picture, const Texture* in) {
     const int row = std::clamp(settings_now().sharpness, 0, 100);
     if (!row) return false;
+    texture_ensure_color_storage(picture);
     State& s = st();
     std::lock_guard lk(s.mu);
     const char* why = not_sharpened(picture);

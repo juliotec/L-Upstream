@@ -12,10 +12,11 @@
 using VkCommandBuffer = int;
 using VkImage = int;
 using VkBuffer = int;
+using VkImageLayout = int;
 using VkDeviceSize = uint64_t;
 using VmaAllocation = void*;
 constexpr int VK_NULL_HANDLE = 0, VK_IMAGE_LAYOUT_UNDEFINED = 0, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL = 1,
-              VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL = 2, VK_IMAGE_ASPECT_COLOR_BIT = 1;
+              VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL = 2, VK_IMAGE_LAYOUT_GENERAL = 3, VK_IMAGE_ASPECT_COLOR_BIT = 1;
 struct Subresource { int aspect, mip, layer, count; };
 struct Offset { int x, y, z; };
 struct Extent { uint32_t w, h, d; };
@@ -34,7 +35,8 @@ PresentSourceRect present_source_rect(uint32_t w, uint32_t h, const int[4]) { re
 void image_barrier(VkCommandBuffer, VkImage, int, int) {}
 static uint8_t image_pixel;
 static uint8_t clean_pixels[16], marked_pixels[16];
-void blit_crop(VkCommandBuffer, VkImage, uint32_t, uint32_t, const int[4], VkImage, int, uint32_t, uint32_t) {
+void blit_crop(VkCommandBuffer, VkImage, uint32_t, uint32_t, const int[4], VkImage, int, uint32_t, uint32_t,
+               VkImageLayout = VK_IMAGE_LAYOUT_GENERAL) {
     image_pixel = static_cast<uint8_t>(presents);
 }
 void vkCmdCopyImageToBuffer(VkCommandBuffer, VkImage, int, VkBuffer buffer, int, const VkBufferImageCopy*) {

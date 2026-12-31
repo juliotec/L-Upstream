@@ -18,7 +18,8 @@ struct Texture {
   struct BlockAttachment { VkImage image; VmaAllocation allocation; int format; uint32_t level; };
   std::vector<BlockAttachment> block_attachments;
 };
-static uint64_t destroy_gen = 1, total_bytes = 0, cap = 256ull << 20;
+static uint64_t destroy_gen = 1, total_bytes = 0, cap = 256ull << 20, rec_value = 0;
+static void retire_dcc_shadow(Texture&, uint64_t) {}
 static uint64_t pool_cap() { return cap; }
 static std::set<VkImage> freed, pooled;
 namespace rec { inline uint64_t ring_mark() { return UINT64_MAX; } }

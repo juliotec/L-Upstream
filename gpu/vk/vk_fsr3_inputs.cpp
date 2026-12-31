@@ -354,9 +354,19 @@ bool prepare(VkCommandBuffer cmd, Texture* in, VkImageView in_view, Frame& out) 
     pc.flags = (motion ? 1 : 0) | (camera.flip_depth ? 2 : 0);
 
     full_barrier(cmd);   // (the scene's colour and depth, written before)
+    VkImageLayout in_layout = VK_IMAGE_LAYOUT_GENERAL;
+    if (is_dcc_color_texture(in)) {
+        if (in->dcc_shadow_image && in->dcc_shadow_live && texture_dcc_shadow_direct_sample_on()) {
+            texture_dcc_shadow_enter(cmd, in, false, true);
+        } else {
+            if (in->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) in->dcc_sampled_after_write = true;
+            texture_transition_layout(cmd, in, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            in_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+    }
     texture_transition_layout(cmd, cam.depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     {
-        const VkDescriptorImageInfo info[5] = {{s.point, in_view, VK_IMAGE_LAYOUT_GENERAL},
+        const VkDescriptorImageInfo info[5] = {{s.point, in_view, in_layout},
                                                {s.point, dview, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
                                                {VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, s.depth.view, VK_IMAGE_LAYOUT_GENERAL},

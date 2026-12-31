@@ -1,20 +1,25 @@
 // FlatMap (gpu/vk/flat_map.h), behind the replay's per-draw caches (handle_hits, picks, a thread's pipelines), answers as
 // std::unordered_map did on keys shaped like the replay's, through growth and clears; texture_view_of, built over each,
 // makes the same views, asks its stubs the same things in the same order.
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan_core.h>
 #include "check.h"
 #include "source_text.h"
 #include "std_all.h"
 #include <random>
 #include <utility>
+#include "color_dcc.h"
 #include "flat_map.h"
 #include "compat/longshot_env.h"   // (env_on, env_value_off: RX_VK_LOG_HITS, RX_VK_EXACT_STALE)
 
-typedef struct VkImageView_T* VkImageView;
-enum VkImageViewType { VK_IMAGE_VIEW_TYPE_1D, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_VIEW_TYPE_3D, VK_IMAGE_VIEW_TYPE_CUBE };
-enum VkFormat { VK_FORMAT_UNDEFINED = 0, VK_FORMAT_R8G8B8A8_UNORM = 37, VK_FORMAT_R32_UINT = 98 };
-#define VK_NULL_HANDLE nullptr
 enum class ViewUse { Sample, Attachment, Storage };
-struct Texture { uint32_t id; };   // (its creation number, as vk_texture.h's)
+struct Texture {
+    uint32_t id = 0;
+    VkImage image = VK_NULL_HANDLE;
+    VkImage dcc_shadow_image = VK_NULL_HANDLE;
+    bool color_dcc = false;
+    bool dcc_shadow_live = false;
+};   // (its creation number, as vk_texture.h's)
 struct nvn_tex {
     struct { int target, format; uint32_t width, height, depth, levels; } d;
     uint64_t gpu;
@@ -24,6 +29,10 @@ struct nvn_view { bool set_format, set_target; int format, target; uint32_t leve
 std::string trace;   // what the stubs were asked, in order
 uint32_t versions[4096];
 uint64_t destroy_gen = 1;
+uint64_t shadow_gen = 1;
+bool storage_reads_req = false;
+bool shadow_direct_sample = true;
+const Texture* active_rt_tex = nullptr;
 uint32_t epoch = 1;
 Texture textures[4096];
 void note(const char* what, uint64_t a, uint64_t b = 0) {
@@ -34,6 +43,39 @@ void note(const char* what, uint64_t a, uint64_t b = 0) {
 uint32_t texture_slot_version(int id) { return versions[id & 4095]; }
 uint64_t texture_destroy_generation() { return destroy_gen; }
 uint64_t texture_pack_generation() { return 1; }   // (no texture pack: vk_texture.cpp's, which never moves then)
+uint64_t texture_dcc_shadow_gen_fast() { return shadow_gen; }
+bool texture_dcc_any_shadow_live() { return true; }
+bool texture_color_dcc_on_fast() { return true; }
+bool texture_dcc_storage_reads() { return storage_reads_req; }
+bool texture_dcc_view_uses_shadow(const Texture* tex, ViewUse use) {
+    if (!tex || !tex->color_dcc || !tex->dcc_shadow_image) return false;
+    if (use == ViewUse::Storage) return true;
+    return use == ViewUse::Sample && tex->dcc_shadow_live && shadow_direct_sample && tex != active_rt_tex;
+}
+bool texture_dcc_handle_hit_valid(const Texture* tex, ViewUse use, bool req_storage_reads, bool cached_color_dcc,
+                                  bool cached_dcc_shadow, bool cached_storage_reads, uint64_t cached_shadow_gen,
+                                  uint64_t cur_shadow_gen, VkImage cached_backing) {
+    const lsvk::color_dcc::HandleHitCheck hc{
+        tex != nullptr,
+        tex && tex->color_dcc,
+        tex && tex->dcc_shadow_image != VK_NULL_HANDLE,
+        tex && tex->dcc_shadow_live,
+        shadow_direct_sample,
+        tex && tex == active_rt_tex,
+        use == ViewUse::Sample,
+        use == ViewUse::Storage,
+        req_storage_reads,
+        cached_color_dcc,
+        cached_dcc_shadow,
+        cached_storage_reads,
+        cached_shadow_gen,
+        cur_shadow_gen,
+        cached_backing,
+        tex ? tex->image : VK_NULL_HANDLE,
+        tex ? tex->dcc_shadow_image : VK_NULL_HANDLE,
+    };
+    return lsvk::color_dcc::handle_hit_valid(hc);
+}
 uint32_t texture_epoch() { return epoch; }
 // (RX_VK_EXACT_STALE: whether the texture a handle resolved to is still there since that generation; either answer, in
 // the trace, so both maps must ask it alike)
@@ -62,15 +104,19 @@ Texture* texture_get(const nvn_tex* t, bool for_sampling) {
     const uint64_t id = t->gpu >> 12;
     if (id % 13 == 0) return nullptr;
     textures[id & 4095].id = (uint32_t)id;
+    if (!textures[id & 4095].image) textures[id & 4095].image = (VkImage)(uintptr_t)(0x100000 + id);
     return &textures[id & 4095];
 }
 VkImageView texture_view(Texture* tex, const nvn_tex*, const nvn_view* v, VkImageViewType want, ViewUse use, VkFormat* last,
                          VkFormat storage_as) {
+    const bool use_shadow = texture_dcc_view_uses_shadow(tex, use);
     note("texture_view", (uint64_t)tex->id, (uint64_t)want << 8 | (uint64_t)use << 4 | (v != nullptr));
     *last = storage_as;
     if ((tex->id + (int)want) % 11 == 0) return VK_NULL_HANDLE;
     return (VkImageView)(uintptr_t)(((uint64_t)tex->id << 16 | (uint64_t)want << 8 | (uint64_t)use << 4) + destroy_gen * 0x1000000 +
-                                    (uint64_t)storage_as * 0x100000000ull + versions[tex->id & 4095] * 0x10000000000ull);
+                                    (uint64_t)storage_as * 0x100000000ull + versions[tex->id & 4095] * 0x10000000000ull +
+                                    (use_shadow ? 0x800000000000ull + shadow_gen * 0x1000000000000ull : 0ull) +
+                                    (use == ViewUse::Storage && storage_reads_req ? 0x400000000000ull : 0ull));
 }
 uint32_t view_level(const nvn_view* v) { return v->level; }
 uint32_t image_level(Texture*, uint32_t level) { return level + 1; }
@@ -209,4 +255,71 @@ TEST_CASE("FlatMap answers as std::unordered_map, and texture_view_of the same o
         }
     }
     CHECK(old_impl::handle_hits().size() == new_impl::handle_hits().size());
+}
+
+TEST_CASE("texture_view_of handle_hits invalidates cached views across DCC shadow, active-RT, and storage-read changes") {
+    new_impl::handle_hits().clear();
+    const uint32_t id = 42;
+    Texture& t = textures[id];
+    t = {};
+    t.id = id;
+    t.image = (VkImage)(uintptr_t)0xA000;
+    t.dcc_shadow_image = (VkImage)(uintptr_t)0xB000;
+    t.color_dcc = true;
+    t.dcc_shadow_live = false;
+    shadow_gen = 10;
+    storage_reads_req = false;
+    shadow_direct_sample = true;
+    active_rt_tex = nullptr;
+
+    // 1) Initial sampled lookup returns main-image view and caches it.
+    Texture* out = nullptr;
+    trace.clear();
+    const VkImageView v_main = new_impl::texture_view_of(id, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, VK_FORMAT_UNDEFINED, &out);
+    REQUIRE(v_main != VK_NULL_HANDLE);
+    CHECK(out == &t);
+    CHECK(trace.find("texture_view") != std::string::npos);
+
+    // Repeating with unchanged state hits the cache (no texture_view call).
+    trace.clear();
+    const VkImageView v_main_hit = new_impl::texture_view_of(id, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, VK_FORMAT_UNDEFINED, &out);
+    CHECK(v_main_hit == v_main);
+    CHECK(trace.find("texture_view") == std::string::npos);
+
+    // 2) Shadow becomes live + shadow_gen bumps: sampled lookup MUST miss and return the shadow view (not stale main view).
+    t.dcc_shadow_live = true;
+    shadow_gen++;
+    trace.clear();
+    const VkImageView v_shadow = new_impl::texture_view_of(id, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, VK_FORMAT_UNDEFINED, &out);
+    CHECK(v_shadow != v_main);
+    CHECK(trace.find("texture_view") != std::string::npos);
+
+    // 3) Binding the texture as an active render target excludes direct shadow sampling -> MUST miss and return main view.
+    active_rt_tex = &t;
+    trace.clear();
+    const VkImageView v_rt = new_impl::texture_view_of(id, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, VK_FORMAT_UNDEFINED, &out);
+    CHECK(v_rt == v_main);
+    CHECK(trace.find("texture_view") != std::string::npos);
+    active_rt_tex = nullptr;
+
+    // 4) Storage write-only vs storage read access use distinct cache keys and miss when read requires dropping DCC (!live).
+    t.dcc_shadow_live = false;
+    shadow_gen++;
+    storage_reads_req = false;
+    trace.clear();
+    const VkImageView v_sto_wo = new_impl::texture_view_of(id, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, VK_FORMAT_UNDEFINED, &out);
+    CHECK(trace.find("texture_view") != std::string::npos);
+    storage_reads_req = true;
+    trace.clear();
+    const VkImageView v_sto_rw = new_impl::texture_view_of(id, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, VK_FORMAT_UNDEFINED, &out);
+    CHECK(v_sto_rw != v_sto_wo);
+    CHECK(trace.find("texture_view") != std::string::npos);
+    // Subsequent storage-read lookup while !live MUST STILL miss (never serve cached shadow view without giving drop_color_dcc a chance).
+    trace.clear();
+    (void)new_impl::texture_view_of(id, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, VK_FORMAT_UNDEFINED, &out);
+    CHECK(trace.find("texture_view") != std::string::npos);
+
+    storage_reads_req = false;
+    t.color_dcc = false;
+    t.dcc_shadow_image = VK_NULL_HANDLE;
 }

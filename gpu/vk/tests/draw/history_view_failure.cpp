@@ -15,10 +15,12 @@
 using VmaAllocation = void*;
 struct Texture {
   uint64_t id = 1;
-  uint32_t width = 64, height = 32;
+  uint32_t width = 64, height = 32, levels = 1, layers = 1;
   VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
   VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT;
   VkImage image = VK_NULL_HANDLE;
+  VkImage dcc_shadow_image = VK_NULL_HANDLE;
+  VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL;
 };
 struct { bool push_descriptor = true; VkDevice device = nullptr; } dev;
 template <class T> T handle(uintptr_t n) { return reinterpret_cast<T>(n); }
@@ -129,6 +131,13 @@ namespace stereo {
 bool one_history(bool wanted) { return wanted; }
 void dispatch_right(VkCommandBuffer, VkPipelineLayout, uint32_t, const VkWriteDescriptorSet*, uint32_t, uint32_t) {}
 }
+bool texture_ensure_color_storage(Texture*) { return true; }
+bool is_dcc_color_texture(const Texture*) { return false; }
+namespace color_dcc {
+inline VkImageMemoryBarrier2 barrier_general(VkImage, uint32_t, uint32_t, VkImageLayout) { return {}; }
+template <class... T> inline bool shadow_discard_allowed(T...) { return false; }
+}
+void texture_dcc_shadow_enter(VkCommandBuffer, Texture*, bool, bool, bool = false) {}
 #include "cut/mask_retire.inc"
 #include "cut/history_blend.inc"
 #include "cut/taau_typed_upscale.inc"
@@ -139,7 +148,7 @@ namespace {
   void blend() { history_blend(handle<VkCommandBuffer>(1), &target, 0, 0, hk); }
   Texture out;
   bool upscale(bool temporal = true) {
-    return typed_upscale(handle<VkCommandBuffer>(1), handle<VkImageView>(31), handle<VkImageView>(32), &out, 0, 1, "test", temporal);
+    return typed_upscale(handle<VkCommandBuffer>(1), handle<VkImageView>(31), handle<VkImageView>(32), &out, 0, 1, "test", temporal, VK_IMAGE_LAYOUT_GENERAL);
   }
 }
 

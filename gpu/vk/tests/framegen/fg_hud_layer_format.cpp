@@ -23,10 +23,13 @@ struct Texture {
   VkImage image = VK_NULL_HANDLE;
   VkFormat format = VK_FORMAT_UNDEFINED;
   VkImageType type = VK_IMAGE_TYPE_2D;
+  VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL;
   uint32_t width = 1, height = 1, levels = 1, layers = 1;
   VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
   uint64_t gpu = 0;
 };
+inline bool is_dcc_color_texture(const Texture*) { return false; }
+inline void texture_transition_layout(VkCommandBuffer, Texture*, VkImageLayout, bool = false) {}
 void logf(const char*, ...) {}
 uint64_t next_handle = 0x1000;
 template <class T> T handle() { return (T)(uintptr_t)(next_handle += 0x10); }

@@ -5,7 +5,7 @@ ls_test(early_split_before_draw SOURCES early_split_before_draw.cpp NO_DOCTEST
         CUTS replay_split_counters replay_split_parts replay_split_loop_before replay_split_loop_after INCLUDES "${REPO}/gpu/vk"
         FLAGS -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter WARN TIMEOUT 120)
 ls_test(flash_sampling SOURCES flash_sampling.cpp CUTS flash_sampling flash_detector flash_decision FLAGS -O1 -w TIMEOUT 60)
-ls_test(flat_map SOURCES flat_map.cpp CUTS flat_texture_view_of INCLUDES "${REPO}/gpu/vk" FLAGS -O1 -Wall -Wno-unused-variable -Wno-unused-function TIMEOUT 120)
+ls_test(flat_map SOURCES flat_map.cpp CUTS flat_texture_view_of INCLUDES "${REPO}/gpu/vk" NEEDS vulkan_headers FLAGS -O1 -Wall -Wno-unused-variable -Wno-unused-function TIMEOUT 120)
 ls_test(frame_wait_bounds SOURCES frame_wait_bounds.cpp NO_DOCTEST CUTS replay_frame_wait FLAGS -O0 DEFINES _CRT_SECURE_NO_WARNINGS WARN)
 ls_test(frame_overlap SOURCES frame_overlap.cpp WARN)
 # (batch 11: inline GPU writes in stream order; invalidate_quick and its marks)

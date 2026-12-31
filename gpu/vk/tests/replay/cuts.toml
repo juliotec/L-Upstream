@@ -76,7 +76,7 @@ between = ["((hits >= fl_cells", " {"]
 [flat_texture_view_of]
 source = "gpu/vk/vk_draw.cpp"
 parts = [{between = ["struct HandleHit {", "\n// (longshot) RX_VK_TRACE_TEX"]},
-         {between = ["VkImageView texture_view_of(", "/// A uniform buffer's descriptor range"]}]
+         {between = ["[[gnu::always_inline]] inline uint64_t dcc_handle_key(", "/// A uniform buffer's descriptor range"]}]
 replace = [["TLS_OBJECT(handle_hits, FlatMap<uint64_t, HandleHit>)",
             "inline FlatMap<uint64_t, HandleHit>& handle_hits() { static FlatMap<uint64_t, HandleHit> m; return m; }"]]
 

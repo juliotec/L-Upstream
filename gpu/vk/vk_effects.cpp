@@ -844,6 +844,7 @@ namespace {
 bool run_effects(State& s, VkCommandBuffer cmd, int point, const std::vector<Effect*>& run, Texture* target,
                  VkFormat view_format, bool swizzled) {
     if (run.empty() || !s.made) return false;
+    texture_ensure_color_storage(target);
     if (point == LSVK_FX_BEFORE_UPSCALE && packed_e5(target, view_format) && s.before == VK_FORMAT_R32G32B32A32_SFLOAT) e5_ready(s);
     const char* why = not_drawable(s, target, view_format, swizzled);
     // (the upscale's input as RGB9E5 bits, before the upscale only: read through an RGB9E5 view, written back packed

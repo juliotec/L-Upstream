@@ -42,6 +42,7 @@
 
 #include "ahead.h"   // (RX_VK_DRAW_AHEAD)
 #include "vk_texture.h"
+#include "color_dcc.h"
 #include "setting_text.h"   // (target_reuse_memory and target_pool_idle_presents as their old switches' text, for target_pool's rules)
 #include "vk_new.h"
 #include "cube_compat.h"
@@ -2596,9 +2597,29 @@ void texture_pipelines_warm() {
 }
 namespace {
 
+void texture_dcc_shadow_flush(VkCommandBuffer cmd, Texture& t, VkImageLayout target, bool discard);
+
+[[gnu::noinline]]
 void emit_layout_barrier(VkCommandBuffer cmd, Texture* tex, VkImageLayout old_l, VkImageLayout new_l, bool discard) {
+    if (texture_color_dcc_on_fast() && tex->dcc_shadow_live && cmd != up_cmd) [[unlikely]] {
+        const bool was_dirty = tex->dcc_shadow_dirty;
+        tex->layout = tex->dcc_shadow_saved_layout;
+        texture_dcc_shadow_flush(cmd, *tex, new_l, discard);
+        if (!discard && was_dirty) tex->dcc_shadow_flushed_rec = up_rec_id;
+        if (!discard && was_dirty && tex->layout == new_l) return;
+        old_l = tex->layout;
+        if (old_l == new_l && !discard) return;
+    }
     VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     switch (old_l) {
+    case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+        b.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        b.srcAccessMask = discard ? 0 : VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        break;
+    case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+        b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        b.srcAccessMask = 0;
+        break;
     case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
         b.srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
         b.srcAccessMask = discard ? 0 : VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
@@ -2625,6 +2646,14 @@ void emit_layout_barrier(VkCommandBuffer cmd, Texture* tex, VkImageLayout old_l,
         break;
     }
     switch (new_l) {
+    case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+        b.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        b.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        break;
+    case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+        b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        b.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        break;
     case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
         b.dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
         b.dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
@@ -2657,9 +2686,23 @@ void emit_layout_barrier(VkCommandBuffer cmd, Texture* tex, VkImageLayout old_l,
     vkCmdPipelineBarrier2(cmd, &di);
 }
 
+// Chooses the command buffer for uploading/clearing `tex`: normally `upload_cmd()` (runs before main `r.cmd`),
+// except when `r.cmd` in this recording already copied a dirty DCC shadow back into `tex` (`dcc_shadow_flushed_rec == up_rec_id`),
+// in which case recording on `upload_cmd()` would be overwritten by that copy-back; record directly on `r.cmd` after it instead.
+VkCommandBuffer upload_cmd_for(const Texture& tex) {
+    if (texture_color_dcc_on_fast() && tex.dcc_shadow_flushed_rec == up_rec_id) [[unlikely]] {
+        if (VkCommandBuffer main_cmd = draw_prepare_for_dcc_drop()) {
+            full_barrier(main_cmd);
+            return main_cmd;
+        }
+    }
+    return upload_cmd();
+}
+
 // Brackets layout transitions recorded onto r.upload (which runs before r.cmd on the GPU): if r.cmd already recorded
 // transitions for tex in this recording, transition from layout_before_cmd and restore layout_before_cmd on exit
-// while leaving tex->layout (r.cmd's tail layout) unchanged.
+// while leaving tex->layout (r.cmd's tail layout) unchanged. When recording directly onto r.cmd (c != up_cmd),
+// transition in place from tex->layout without restoring.
 struct UploadLayoutGuard {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     Texture* tex = nullptr;
@@ -2670,7 +2713,7 @@ struct UploadLayoutGuard {
     UploadLayoutGuard() = default;
     UploadLayoutGuard(VkCommandBuffer c, Texture* t, VkImageLayout want, bool discard) { begin(c, t, want, discard); }
     void begin(VkCommandBuffer c, Texture* t, VkImageLayout want, bool discard) {
-        if (!is_depth_texture(t) || !t->image) return;
+        if (!is_tracked_layout_texture(t) || !t->image) return;
         if (entered) {
             if (active && cur != want) {
                 emit_layout_barrier(cmd, tex, cur, want, false);
@@ -2683,7 +2726,13 @@ struct UploadLayoutGuard {
         }
         entered = true;
         cmd = c, tex = t;
-        if (t->layout_cmd_rec != up_rec_id) {
+        if (c != up_cmd || t->layout_cmd_rec != up_rec_id) {
+            if (texture_color_dcc_on_fast() && t->dcc_shadow_live) {
+                const bool was_dirty = t->dcc_shadow_dirty;
+                t->layout = t->dcc_shadow_saved_layout;
+                texture_dcc_shadow_flush(c, *t, want, discard);
+                if (!discard && was_dirty && t->layout == want) return;
+            }
             if (t->layout != want || discard) {
                 emit_layout_barrier(c, t, t->layout, want, discard);
                 t->layout = want;
@@ -2692,6 +2741,8 @@ struct UploadLayoutGuard {
         }
         active = true;
         restore = t->layout_before_cmd;
+        if (restore == VK_IMAGE_LAYOUT_UNDEFINED && t->dcc_shadow_saved_layout != VK_IMAGE_LAYOUT_UNDEFINED)
+            restore = t->dcc_shadow_saved_layout;
         cur = restore;
         if (cur != want || discard) {
             emit_layout_barrier(c, t, cur, want, discard);
@@ -2699,7 +2750,7 @@ struct UploadLayoutGuard {
         }
     }
     ~UploadLayoutGuard() {
-        if (active && cur != restore)
+        if (active && cur != restore && restore != VK_IMAGE_LAYOUT_UNDEFINED)
             emit_layout_barrier(cmd, tex, cur, restore, false);
     }
 };
@@ -3969,6 +4020,290 @@ uint32_t storage_kinds(uint64_t gpu, uint64_t size, uint32_t bw, uint32_t bh, ui
     return kinds;
 }
 void gone_note(uint32_t id);   // (below)
+// (RX_VK_COLOR_DCC) Lean color render target hardware DCC support on RADV/RDNA2:
+// - Create eligible color render targets without STORAGE_BIT / incompatible mutable formats and track optimal layouts.
+// - Keep a non-DCC storage shadow for large (>= 1024x512) DCC targets: proven full-image overwrites (e.g. upscaler
+//   stand-ins) enter without copying, partial/unproven storage writes copy DCC -> shadow first, direct sampled reads
+//   avoid flushing while live, and full-rect clears discard dirty shadows without copying back.
+// - Drop DCC cleanly on read/read+write storage binds (when shadow not live) or incompatible view formats.
+}  // namespace
+std::atomic<uint64_t> g_dcc_shadow_gen{0};
+std::atomic<int32_t> g_dcc_shadow_live_count{0};
+namespace {
+std::mutex dcc_optout_mu;
+std::unordered_set<uint64_t> dcc_optout_gpus;
+std::atomic<int64_t> st_dcc_made{0}, st_dcc_drop_storage{0}, st_dcc_drop_format{0};
+std::atomic<int64_t> st_dcc_shadow_made{0}, st_dcc_to_shadow_wo_skip{0}, st_dcc_to_shadow_copy{0}, st_shadow_to_dcc{0},
+    st_shadow_discard_skip{0}, st_dcc_shadow_direct_sample{0};
+bool color_dcc_on() { return dev.policy.color_dcc; }
+bool color_dcc_shadow_on() { return dev.policy.color_dcc_shadow; }
+bool layer_htile_discard_enabled() { return dev.policy.layer_htile_discard; }
+void retire_dcc_shadow(Texture& t, uint64_t wait_val) {
+    if (!t.dcc_shadow_image) return;
+    const bool was_live = t.dcc_shadow_live;
+    Dead d{wait_val, t.dcc_shadow_image, t.dcc_shadow_alloc, {}, {}};
+    if (t.dcc_shadow_views) {
+        for (auto& kv : *t.dcc_shadow_views)
+            if (kv.second) d.views.push_back(kv.second);
+        t.dcc_shadow_views.reset();
+    }
+    dead.push_back(std::move(d));
+    total_bytes -= std::min(total_bytes, t.dcc_shadow_bytes);
+    t.dcc_shadow_bytes = 0;
+    t.dcc_shadow_image = VK_NULL_HANDLE;
+    t.dcc_shadow_alloc = nullptr;
+    t.dcc_shadow_live = false;
+    t.dcc_shadow_dirty = false;
+    t.dcc_shadow_need_read_barrier = false;
+    if (was_live) {
+        g_dcc_shadow_live_count.fetch_sub(1, std::memory_order_relaxed);
+        g_dcc_shadow_gen.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+bool ensure_dcc_shadow(Texture& t) {
+    if (t.dcc_shadow_image) return true;
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+    if (t.cube) ci.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+    ci.imageType = t.type;
+    ci.format = t.format;
+    ci.extent = {t.width, t.height, t.depth};
+    ci.mipLevels = t.levels;
+    ci.arrayLayers = t.layers;
+    ci.samples = t.samples;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+               VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+    ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImage img = VK_NULL_HANDLE;
+    VmaAllocation alloc = nullptr;
+    if (!create_image(ci, img, alloc, false, true)) return false;
+    VkCommandBuffer ucmd = upload_cmd();
+    VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    b.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+    b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = img;
+    b.subresourceRange = {t.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(ucmd, &di);
+    t.dcc_shadow_image = img;
+    t.dcc_shadow_alloc = alloc;
+    t.dcc_shadow_bytes = std::max(t.bytes, allocation_size(alloc));
+    total_bytes += t.dcc_shadow_bytes;
+    const int64_t n = st_dcc_shadow_made.fetch_add(1, std::memory_order_relaxed);
+    if (n < 16)
+        logf("vk: color DCC storage shadow made #%u %#llx %ux%u vk %d (levels %u layers %u)",
+             t.id, (unsigned long long)t.gpu, t.width, t.height, (int)t.format, t.levels, t.layers);
+    return true;
+}
+void texture_dcc_shadow_flush(VkCommandBuffer cmd, Texture& t, VkImageLayout target, bool discard) {
+    const color_dcc::ShadowFlushAction action =
+        color_dcc::decide_shadow_flush(t.dcc_shadow_live, t.dcc_shadow_dirty, discard);
+    if (action == color_dcc::ShadowFlushAction::None) return;
+    if (action != color_dcc::ShadowFlushAction::CopyShadowToDcc) {
+        if (action == color_dcc::ShadowFlushAction::SkipDiscardDirty)
+            st_shadow_discard_skip.fetch_add(1, std::memory_order_relaxed);
+        t.dcc_shadow_live = false;
+        t.dcc_shadow_dirty = false;
+        t.dcc_shadow_need_read_barrier = false;
+        g_dcc_shadow_live_count.fetch_sub(1, std::memory_order_relaxed);
+        g_dcc_shadow_gen.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    // Safety fallback when a dirty shadow is read back without discard (e.g. LOAD_OP_LOAD / present / copy).
+    VkImageMemoryBarrier2 bs[2]{};
+    bs[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    bs[0].srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
+    bs[0].srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    bs[0].dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    bs[0].dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+    bs[0].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    bs[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    bs[0].srcQueueFamilyIndex = bs[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    bs[0].image = t.dcc_shadow_image;
+    bs[0].subresourceRange = {t.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+    bs[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    bs[1].srcStageMask =
+        VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    bs[1].srcAccessMask = 0;
+    bs[1].dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    bs[1].dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    bs[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    bs[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    bs[1].srcQueueFamilyIndex = bs[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    bs[1].image = t.image;
+    bs[1].subresourceRange = {t.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.imageMemoryBarrierCount = 2, di.pImageMemoryBarriers = bs;
+    vkCmdPipelineBarrier2(cmd, &di);
+    VkImageCopy regions_buf[16];
+    std::vector<VkImageCopy> regions_heap;
+    VkImageCopy* regions_ptr = regions_buf;
+    if (t.levels > 16u) {
+        regions_heap.resize(t.levels);
+        regions_ptr = regions_heap.data();
+    }
+    for (uint32_t l = 0; l < t.levels; l++) {
+        VkImageCopy r{};
+        r.srcSubresource = r.dstSubresource = {t.aspect, l, 0, t.layers};
+        r.extent = {std::max(1u, t.width >> l), std::max(1u, t.height >> l), std::max(1u, t.depth >> l)};
+        regions_ptr[l] = r;
+    }
+    vkCmdCopyImage(cmd, t.dcc_shadow_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.image,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, t.levels, regions_ptr);
+    VkImageMemoryBarrier2 back[2]{};
+    back[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    back[0].srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    back[0].srcAccessMask = 0;
+    back[0].dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
+    back[0].dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
+    back[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    back[0].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    back[0].srcQueueFamilyIndex = back[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    back[0].image = t.dcc_shadow_image;
+    back[0].subresourceRange = {t.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+    back[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    back[1].srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    back[1].srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    if (target == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+        back[1].dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        back[1].dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    } else if (target == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+        back[1].dstStageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        back[1].dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    } else {
+        back[1].dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        back[1].dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    }
+    back[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    back[1].newLayout = target;
+    back[1].srcQueueFamilyIndex = back[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    back[1].image = t.image;
+    back[1].subresourceRange = {t.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+    di.imageMemoryBarrierCount = 2, di.pImageMemoryBarriers = back;
+    vkCmdPipelineBarrier2(cmd, &di);
+    t.layout = target;
+    t.dcc_shadow_live = false;
+    t.dcc_shadow_dirty = false;
+    t.dcc_shadow_need_read_barrier = false;
+    g_dcc_shadow_live_count.fetch_sub(1, std::memory_order_relaxed);
+    g_dcc_shadow_gen.fetch_add(1, std::memory_order_relaxed);
+    st_shadow_to_dcc.fetch_add(1, std::memory_order_relaxed);
+}
+bool color_dcc_opted_out(uint64_t gpu) {
+    std::lock_guard lk(dcc_optout_mu);
+    return dcc_optout_gpus.count(gpu) != 0;
+}
+bool texture_drop_color_dcc(Texture& t, bool is_storage, VkFormat req_fmt) {
+    if (!t.color_dcc || !t.image) return true;
+    {
+        std::lock_guard lk(dcc_optout_mu);
+        dcc_optout_gpus.insert(t.gpu);
+    }
+    if (is_storage) st_dcc_drop_storage.fetch_add(1, std::memory_order_relaxed);
+    else st_dcc_drop_format.fetch_add(1, std::memory_order_relaxed);
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 24)
+        logf("vk: color DCC dropped #%u %#llx %ux%u vk %d -> req vk %d (%s)",
+             t.id, (unsigned long long)t.gpu, t.width, t.height, (int)t.format, (int)req_fmt,
+             is_storage ? "storage" : "format");
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+    if (t.cube) ci.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+    ci.imageType = t.type;
+    ci.format = t.format;
+    ci.extent = {t.width, t.height, t.depth};
+    ci.mipLevels = t.levels;
+    ci.arrayLayers = t.layers;
+    ci.samples = t.samples;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = t.usage | VK_IMAGE_USAGE_STORAGE_BIT;
+    ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImage new_img = VK_NULL_HANDLE;
+    VmaAllocation new_alloc = nullptr;
+    if (!create_image(ci, new_img, new_alloc, false, true)) return false;
+    VkCommandBuffer cmd = draw_prepare_for_dcc_drop();
+    const bool copy_contents = (t.gpu_written || t.uploaded) && cmd != VK_NULL_HANDLE;
+    if (copy_contents) {
+        full_barrier(cmd);
+        texture_transition_layout(cmd, &t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+        b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        b.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = new_img;
+        b.subresourceRange = {t.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+        VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &b;
+        vkCmdPipelineBarrier2(cmd, &di);
+        std::vector<VkImageCopy> regions;
+        regions.reserve(t.levels);
+        for (uint32_t l = 0; l < t.levels; l++) {
+            VkImageCopy r{};
+            r.srcSubresource = r.dstSubresource = {t.aspect, l, 0, t.layers};
+            r.extent = {std::max(1u, t.width >> l), std::max(1u, t.height >> l), std::max(1u, t.depth >> l)};
+            regions.push_back(r);
+        }
+        vkCmdCopyImage(cmd, t.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, new_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       (uint32_t)regions.size(), regions.data());
+        b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        vkCmdPipelineBarrier2(cmd, &di);
+        full_barrier(cmd);
+    } else {
+        VkCommandBuffer ucmd = upload_cmd();
+        VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = new_img;
+        b.subresourceRange = {t.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+        VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &b;
+        vkCmdPipelineBarrier2(ucmd, &di);
+        const VkClearColorValue z{};
+        vkCmdClearColorImage(ucmd, new_img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &b.subresourceRange);
+        full_barrier(ucmd);
+    }
+    if (t.live_key) {
+        std::lock_guard lk(pool_mu);
+        pool_live_add(t.live_key, -1);
+        t.live_key = 0;
+    }
+    t.pool_key = 0;
+    Dead d{std::max(t.last_value, rec_value), t.image, t.allocation, {}, {}};
+    for (auto& kv : t.views)
+        if (kv.second) d.views.push_back(kv.second);
+    t.views.clear();
+    dead.push_back(std::move(d));
+    retire_dcc_shadow(t, std::max(t.last_value, rec_value));
+    gone_note(t.id);
+    total_bytes -= std::min(total_bytes, t.bytes + t.pad);
+    t.image = new_img;
+    t.allocation = new_alloc;
+    t.usage = ci.usage;
+    t.create_flags = ci.flags;
+    t.color_dcc = false;
+    t.dcc_sampled_after_write = false;
+    t.layout = VK_IMAGE_LAYOUT_GENERAL;
+    t.pad = std::max(t.bytes, allocation_size(new_alloc)) - t.bytes;
+    total_bytes += t.bytes + t.pad;
+    return true;
+}
 /// A BC1 texture whose blocks are no longer all opaque, or a BC5 one whose blocks are no longer all gray, or one a copy needs as
 /// BC3: its image made again as BC3 (BC7 where that is on, which the upload route then encodes), as create() made it (the old
 /// one and its views go once the GPU is done with them, as compaction moves one), to be uploaded whole (image_empty, until an
@@ -4236,15 +4571,19 @@ bool upload_all_zero(Texture& tex, uint64_t total, const Ranges* dirty, bool wid
         return false;
     }
     texture_resident_flush(&tex);
-    checkpoint_mark(upload_cmd(), tex.gpu, 'u');
+    const VkCommandBuffer ucmd = upload_cmd_for(tex);
+    checkpoint_mark(ucmd, tex.gpu, 'u');
     const VkImageSubresourceRange range{tex.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
     if (tex.aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) {
-        UploadLayoutGuard lg(upload_cmd(), &tex, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true);
+        UploadLayoutGuard lg(ucmd, &tex, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true);
         const VkClearDepthStencilValue z{0.0f, 0};
-        vkCmdClearDepthStencilImage(upload_cmd(), tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &z, 1, &range);
+        vkCmdClearDepthStencilImage(ucmd, tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &z, 1, &range);
     } else {
+        const VkImageLayout clear_layout =
+            is_tracked_layout_texture(&tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+        UploadLayoutGuard lg(ucmd, &tex, clear_layout, true);
         const VkClearColorValue z{};
-        vkCmdClearColorImage(upload_cmd(), tex.image, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &range);
+        vkCmdClearColorImage(ucmd, tex.image, clear_layout, &z, 1, &range);
     }
     if (told.fetch_add(1) < 4)
         logf("vk: upload: %ux%u NVN %#x (%llu MB) is all zero: cleared on the GPU (checked in %.1f ms, %s)", tex.width, tex.height,
@@ -4383,6 +4722,7 @@ bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved) {
     std::vector<VkBufferImageCopy> copies;
     std::vector<uint8_t> scratch, lin;
     VkBuffer buffer = VK_NULL_HANDLE;
+    VkCommandBuffer ucmd = VK_NULL_HANDLE;
     UploadLayoutGuard up_guard;
     uint64_t astc_bad_blocks = 0;   // (illegal ASTC blocks decoded here, over every level and layer)
     for (uint32_t level = 0; level < tex.levels; level++) {
@@ -4417,11 +4757,12 @@ bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved) {
                 }
                 if (buffer && st.buffer != buffer && !copies.empty()) {   // (a new arena: copy what the last one holds)
                     texture_resident_flush(&tex);
-                    checkpoint_mark(upload_cmd(), tex.gpu, 'u');
+                    if (!ucmd) ucmd = upload_cmd_for(tex);
+                    checkpoint_mark(ucmd, tex.gpu, 'u');
                     const VkImageLayout up_layout =
-                        is_depth_texture(&tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
-                    up_guard.begin(upload_cmd(), &tex, up_layout, !dirty);
-                    vkCmdCopyBufferToImage(upload_cmd(), buffer, tex.image, up_layout,
+                        is_tracked_layout_texture(&tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+                    up_guard.begin(ucmd, &tex, up_layout, !dirty);
+                    vkCmdCopyBufferToImage(ucmd, buffer, tex.image, up_layout,
                                            (uint32_t)copies.size(), copies.data());
                     copies.clear();
                 }
@@ -4581,11 +4922,12 @@ bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved) {
     if (astc_bad_blocks) astc_error_blocks_told(tex, astc_bad_blocks);
     if (!copies.empty()) {
         texture_resident_flush(&tex);
-        checkpoint_mark(upload_cmd(), tex.gpu, 'u');
+        if (!ucmd) ucmd = upload_cmd_for(tex);
+        checkpoint_mark(ucmd, tex.gpu, 'u');
         const VkImageLayout up_layout =
-            is_depth_texture(&tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
-        up_guard.begin(upload_cmd(), &tex, up_layout, !dirty);
-        vkCmdCopyBufferToImage(upload_cmd(), buffer, tex.image, up_layout, (uint32_t)copies.size(),
+            is_tracked_layout_texture(&tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+        up_guard.begin(ucmd, &tex, up_layout, !dirty);
+        vkCmdCopyBufferToImage(ucmd, buffer, tex.image, up_layout, (uint32_t)copies.size(),
                                copies.data());
     }
     return true;
@@ -4728,6 +5070,7 @@ void destroy_later(Texture& tex, uint64_t completed) {
     else dead_pooled_n.fetch_add(d.pool_key ? 1 : 0, std::memory_order_relaxed), dead.push_back(std::move(d));
     for (const auto& attachment : tex.block_attachments)
         dead.push_back(Dead{tex.last_value, attachment.image, attachment.allocation, {}, {}});
+    retire_dcc_shadow(tex, std::max(tex.last_value, rec_value));
     total_bytes -= std::min(total_bytes, tex.bytes + tex.pad);
 }
 
@@ -4835,7 +5178,7 @@ static std::unique_ptr<Texture> probe_texture_metadata() {
 }
 
 Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw, int bh, int bpb, bool as_target,
-                OutputTrialBacking::Image* output_probe = nullptr) {
+                OutputTrialBacking::Image* output_probe = nullptr, bool allow_color_dcc = false) {
 #ifdef TRACY_ENABLE
     HT_SCOPE("texture create");
 #endif
@@ -5066,13 +5409,31 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
     x.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) x.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
     VkImageCreateFlags flags = 0;
+    VkFormat dcc_fmt_list[2]{};
+    VkImageFormatListCreateInfo dcc_fli{VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO};
+    bool use_dcc_fli = false;
     if (depth) {
         x.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     } else if (!is_bc(x.format) && !is_astc(x.format)) {
-        // (any format of the class may be a view: attachments and storage where one of them can)
-        flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
-        x.usage |= VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        if (x.samples == VK_SAMPLE_COUNT_1_BIT) x.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        const bool dcc_on = color_dcc_on();
+        const color_dcc::CreateDesc dcc_desc{dcc_on, as_target && allow_color_dcc, x.type, x.samples, x.sparse,
+                                             x.width, x.height, x.format, dcc_on && color_dcc_opted_out(t->gpu)};
+        if (color_dcc::create_eligible(dcc_desc)) {
+            x.color_dcc = true;
+            x.usage |= VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            if (color_dcc::srgb_pair(x.format, dcc_fmt_list)) {
+                flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+                dcc_fli.viewFormatCount = 2;
+                dcc_fli.pViewFormats = dcc_fmt_list;
+                use_dcc_fli = true;
+            }
+            st_dcc_made.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            // (any format of the class may be a view: attachments and storage where one of them can)
+            flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+            x.usage |= VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            if (x.samples == VK_SAMPLE_COUNT_1_BIT) x.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        }
     } else {
         // Raw storage views address one compressed block per texel (8 or 16 bytes).
         flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT |
@@ -5119,6 +5480,7 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
     }
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ci.flags = flags;
+    if (use_dcc_fli) ci.pNext = &dcc_fli;
     ci.imageType = x.type;
     ci.format = x.format;
     ci.extent = {x.width, x.height, x.depth};
@@ -5253,7 +5615,9 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
     b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
     b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    b.newLayout = depth ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+    b.newLayout = depth ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+                : x.color_dcc ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+                              : VK_IMAGE_LAYOUT_GENERAL;
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.image = x.image;
     b.subresourceRange = {x.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
@@ -5266,7 +5630,8 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
         vkCmdClearDepthStencilImage(cmd, x.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &z, 1, &b.subresourceRange);
     } else if (!is_bc(x.format) && !is_astc(x.format)) {
         const VkClearColorValue z{};
-        vkCmdClearColorImage(cmd, x.image, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &b.subresourceRange);
+        vkCmdClearColorImage(cmd, x.image, x.color_dcc ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL,
+                             &z, 1, &b.subresourceRange);
     }
     if (!is_bc(x.format) && !is_astc(x.format)) {
         // (the clear finished before anything after it in this command buffer writes the image: the upload of its contents
@@ -5278,11 +5643,15 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
         b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
         b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-        b.oldLayout = depth ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
-        b.newLayout = depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+        b.oldLayout = (depth || x.color_dcc) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+        b.newLayout = depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                    : x.color_dcc ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                                  : VK_IMAGE_LAYOUT_GENERAL;
         vkCmdPipelineBarrier2(cmd, &di);
     }
-    x.layout = depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+    x.layout = depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+             : x.color_dcc ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                           : VK_IMAGE_LAYOUT_GENERAL;
     Texture* p = tex.get();
     static uint32_t ids;
     p->id = ++ids;
@@ -5562,6 +5931,11 @@ void note_pass_start_clean(VkCommandBuffer cmd) {
     last_frag_cmd = cmd;
     last_frag_epoch = work_epoch;
 }
+void note_pass_start_clean_dcc(VkCommandBuffer cmd) {
+    if (cmd != last_barrier_cmd || other_work_since_barrier) return;
+    last_frag_cmd = cmd;
+    last_frag_epoch = work_epoch;
+}
 void stage_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
                    VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access, const char* why) {
     if (!fallback_narrow_barriers_on()) {
@@ -5587,14 +5961,264 @@ void stage_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src_stage, VkAcces
 }
 
 void texture_transition_layout(VkCommandBuffer cmd, Texture* tex, VkImageLayout target, bool discard) {
-    if (!is_depth_texture(tex) || !tex->image) return;
+    if (!is_tracked_layout_texture(tex) || !tex->image) return;
     if (cmd != up_cmd && tex->layout_cmd_rec != up_rec_id) {
         tex->layout_cmd_rec = up_rec_id;
-        tex->layout_before_cmd = tex->layout;
+        tex->layout_before_cmd = tex->dcc_shadow_live ? tex->dcc_shadow_saved_layout : tex->layout;
     }
     if (tex->layout == target && !discard) return;
     emit_layout_barrier(cmd, tex, tex->layout, target, discard);
     tex->layout = target;
+}
+void texture_discard_subresource(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, VkImageLayout layout) {
+    if (!tex || !color_dcc::discard_subresource_valid(layer_htile_discard_enabled(), is_depth_texture(tex),
+                                                      tex->image != VK_NULL_HANDLE, level, tex->levels, layer,
+                                                      tex->layers))
+        return;
+    VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    b.srcAccessMask = 0;
+    b.dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+    b.dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    b.newLayout = layout;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = tex->image;
+    b.subresourceRange = {tex->aspect, level, 1, layer, 1};
+    VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    d.imageMemoryBarrierCount = 1;
+    d.pImageMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(cmd, &d);
+}
+bool texture_dcc_format_compatible(VkFormat base, VkFormat view) {
+    return color_dcc::format_compatible(base, view);
+}
+bool texture_dcc_shadow_direct_sample_on() {
+    static const bool on = env_on_or("RX_VK_DCC_SHADOW_DIRECT_SAMPLE", 1);
+    return on;
+}
+uint64_t texture_dcc_shadow_generation() {
+    return g_dcc_shadow_gen.load(std::memory_order_relaxed);
+}
+void texture_dcc_shadow_discard(Texture* tex) {
+    if (!tex || !tex->dcc_shadow_live) return;
+    if (tex->dcc_shadow_dirty) st_shadow_discard_skip.fetch_add(1, std::memory_order_relaxed);
+    tex->layout = tex->dcc_shadow_saved_layout;
+    tex->dcc_shadow_live = false;
+    tex->dcc_shadow_dirty = false;
+    tex->dcc_shadow_need_read_barrier = false;
+    g_dcc_shadow_live_count.fetch_sub(1, std::memory_order_relaxed);
+    g_dcc_shadow_gen.fetch_add(1, std::memory_order_relaxed);
+}
+static thread_local const Texture* g_dcc_shadow_rt_colors[8]{};
+static thread_local int g_dcc_shadow_rt_n = 0;
+static thread_local bool g_dcc_storage_reads = false;
+void texture_dcc_shadow_set_rt(Texture* const* colors, int n) {
+    g_dcc_shadow_rt_n = std::clamp(n, 0, 8);
+    for (int i = 0; i < g_dcc_shadow_rt_n; i++) g_dcc_shadow_rt_colors[i] = colors[i];
+}
+bool texture_dcc_shadow_is_rt(const Texture* tex) {
+    for (int i = 0; i < g_dcc_shadow_rt_n; i++)
+        if (g_dcc_shadow_rt_colors[i] == tex) return true;
+    return false;
+}
+void texture_dcc_set_storage_reads(bool reads) {
+    g_dcc_storage_reads = reads;
+}
+bool texture_dcc_storage_reads() {
+    return g_dcc_storage_reads;
+}
+bool texture_dcc_view_uses_shadow(const Texture* tex, ViewUse use) {
+    if (!tex || !tex->color_dcc || !tex->dcc_shadow_image) return false;
+    if (use == ViewUse::Storage) return true;
+    if (use == ViewUse::Sample)
+        return color_dcc::direct_live_sample_allowed(tex->color_dcc, true, tex->dcc_shadow_live,
+                                                     texture_dcc_shadow_direct_sample_on(),
+                                                     texture_dcc_shadow_is_rt(tex));
+    return false;
+}
+bool texture_dcc_handle_hit_valid(const Texture* tex, ViewUse use, bool req_storage_reads, bool cached_color_dcc,
+                                  bool cached_dcc_shadow, bool cached_storage_reads, uint64_t cached_shadow_gen,
+                                  uint64_t cur_shadow_gen, VkImage cached_backing) {
+    if (!tex) return !cached_color_dcc && !cached_dcc_shadow;
+    if (!tex->color_dcc && !cached_color_dcc && !cached_dcc_shadow) return tex->image == cached_backing;
+    const color_dcc::HandleHitCheck hc{
+        tex != nullptr,
+        tex && tex->color_dcc,
+        tex && tex->dcc_shadow_image != VK_NULL_HANDLE,
+        tex && tex->dcc_shadow_live,
+        texture_dcc_shadow_direct_sample_on(),
+        tex && texture_dcc_shadow_is_rt(tex),
+        use == ViewUse::Sample,
+        use == ViewUse::Storage,
+        req_storage_reads,
+        cached_color_dcc,
+        cached_dcc_shadow,
+        cached_storage_reads,
+        cached_shadow_gen,
+        cur_shadow_gen,
+        cached_backing,
+        tex ? tex->image : VK_NULL_HANDLE,
+        tex ? tex->dcc_shadow_image : VK_NULL_HANDLE,
+    };
+    return color_dcc::handle_hit_valid(hc);
+}
+bool texture_dcc_shadow_needs_enter(const Texture* tex, bool is_written, bool is_read) {
+    if (!tex) return false;
+    return color_dcc::shadow_needs_enter(tex->color_dcc, tex->dcc_shadow_image != VK_NULL_HANDLE,
+                                         tex->dcc_shadow_live, tex->dcc_shadow_need_read_barrier,
+                                         is_written, is_read);
+}
+void texture_dcc_shadow_enter(VkCommandBuffer cmd, Texture* tex, bool is_written, bool is_read, bool full_overwrite) {
+    if (!tex) return;
+    const color_dcc::ShadowEnterAction action = color_dcc::decide_shadow_enter(
+        tex->color_dcc, tex->dcc_shadow_image != VK_NULL_HANDLE, tex->dcc_shadow_live,
+        tex->dcc_shadow_need_read_barrier, is_written, is_read, full_overwrite, tex->layout);
+    if (action == color_dcc::ShadowEnterAction::None) return;
+    if (action == color_dcc::ShadowEnterAction::DiscardWriteOnly) {
+        if (cmd != up_cmd && tex->layout_cmd_rec != up_rec_id) {
+            tex->layout_cmd_rec = up_rec_id;
+            tex->layout_before_cmd = tex->layout;
+        }
+        VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COPY_BIT;
+        b.srcAccessMask = 0;
+        b.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
+        b.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = tex->dcc_shadow_image;
+        b.subresourceRange = {tex->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+        VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &b;
+        vkCmdPipelineBarrier2(cmd, &di);
+        tex->dcc_shadow_saved_layout = tex->layout;
+        tex->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        tex->dcc_shadow_live = true;
+        tex->dcc_shadow_dirty = true;
+        tex->dcc_shadow_need_read_barrier = true;
+        g_dcc_shadow_live_count.fetch_add(1, std::memory_order_relaxed);
+        g_dcc_shadow_gen.fetch_add(1, std::memory_order_relaxed);
+        st_dcc_to_shadow_wo_skip.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    if (action == color_dcc::ShadowEnterAction::CopyDccToShadow) {
+        if (cmd != up_cmd && tex->layout_cmd_rec != up_rec_id) {
+            tex->layout_cmd_rec = up_rec_id;
+            tex->layout_before_cmd = tex->layout;
+        }
+        VkImageMemoryBarrier2 bs[2]{};
+        bs[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+        if (tex->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+            bs[0].srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            bs[0].srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        } else if (tex->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+            bs[0].srcStageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            bs[0].srcAccessMask = 0;
+        } else {
+            bs[0].srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            bs[0].srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+        }
+        bs[0].dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        bs[0].dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+        bs[0].oldLayout = tex->layout;
+        bs[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        bs[0].srcQueueFamilyIndex = bs[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        bs[0].image = tex->image;
+        bs[0].subresourceRange = {tex->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+        bs[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+        bs[1].srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COPY_BIT;
+        bs[1].srcAccessMask = 0;
+        bs[1].dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        bs[1].dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        bs[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        bs[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        bs[1].srcQueueFamilyIndex = bs[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        bs[1].image = tex->dcc_shadow_image;
+        bs[1].subresourceRange = {tex->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+        VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        di.imageMemoryBarrierCount = 2, di.pImageMemoryBarriers = bs;
+        vkCmdPipelineBarrier2(cmd, &di);
+        VkImageCopy regions_buf[16];
+        std::vector<VkImageCopy> regions_heap;
+        VkImageCopy* regions_ptr = regions_buf;
+        if (tex->levels > 16u) {
+            regions_heap.resize(tex->levels);
+            regions_ptr = regions_heap.data();
+        }
+        for (uint32_t l = 0; l < tex->levels; l++) {
+            VkImageCopy r{};
+            r.srcSubresource = r.dstSubresource = {tex->aspect, l, 0, tex->layers};
+            r.extent = {std::max(1u, tex->width >> l), std::max(1u, tex->height >> l), std::max(1u, tex->depth >> l)};
+            regions_ptr[l] = r;
+        }
+        vkCmdCopyImage(cmd, tex->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex->dcc_shadow_image,
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, tex->levels, regions_ptr);
+        VkImageMemoryBarrier2 after{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        after.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        after.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        after.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
+        after.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | (is_read ? VK_ACCESS_2_SHADER_READ_BIT : 0u);
+        after.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        after.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        after.srcQueueFamilyIndex = after.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        after.image = tex->dcc_shadow_image;
+        after.subresourceRange = {tex->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+        di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &after;
+        vkCmdPipelineBarrier2(cmd, &di);
+        tex->dcc_shadow_saved_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        tex->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        tex->dcc_shadow_live = true;
+        tex->dcc_shadow_dirty = true;
+        tex->dcc_shadow_need_read_barrier = true;
+        g_dcc_shadow_live_count.fetch_add(1, std::memory_order_relaxed);
+        g_dcc_shadow_gen.fetch_add(1, std::memory_order_relaxed);
+        st_dcc_to_shadow_copy.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    if (action == color_dcc::ShadowEnterAction::ReadBarrierOnly) {
+        VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
+        b.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        b.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
+        b.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | (is_written ? VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT : 0u);
+        b.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = tex->dcc_shadow_image;
+        b.subresourceRange = {tex->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+        VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &b;
+        vkCmdPipelineBarrier2(cmd, &di);
+        tex->dcc_shadow_need_read_barrier = false;
+    }
+    if (is_written) {
+        tex->dcc_shadow_dirty = true;
+        tex->dcc_shadow_need_read_barrier = true;
+    }
+}
+void texture_color_dcc_close() {
+    if (!color_dcc_on()) return;
+    size_t opt_n = 0;
+    {
+        std::lock_guard lk(dcc_optout_mu);
+        opt_n = dcc_optout_gpus.size();
+    }
+    logf("vk: color DCC (RX_VK_COLOR_DCC) (close): made=%lld dropped_storage=%lld dropped_format=%lld optout_addrs=%zu "
+         "shadow_made=%lld dcc_to_shadow_wo_skip=%lld dcc_to_shadow_copy=%lld shadow_to_dcc=%lld shadow_discard_skip=%lld direct_sample=%lld",
+         (long long)st_dcc_made.load(std::memory_order_relaxed),
+         (long long)st_dcc_drop_storage.load(std::memory_order_relaxed),
+         (long long)st_dcc_drop_format.load(std::memory_order_relaxed), opt_n,
+         (long long)st_dcc_shadow_made.load(std::memory_order_relaxed),
+         (long long)st_dcc_to_shadow_wo_skip.load(std::memory_order_relaxed),
+         (long long)st_dcc_to_shadow_copy.load(std::memory_order_relaxed),
+         (long long)st_shadow_to_dcc.load(std::memory_order_relaxed),
+         (long long)st_shadow_discard_skip.load(std::memory_order_relaxed),
+         (long long)st_dcc_shadow_direct_sample.load(std::memory_order_relaxed));
+}
+void texture_ensure_color_storage(Texture* tex) {
+    if (is_dcc_color_texture(tex)) texture_drop_color_dcc(*tex, true, tex->format);
 }
 
 [[gnu::noinline]] void texture_depth_fill_begins(VkCommandBuffer cmd, Texture* tex, uint32_t level) {
@@ -5743,7 +6367,7 @@ void note_in_captures(const Texture& tex) {
     if (tex.gpu < (1ull << 40) && tex.guest_size < cap_max) memory_note_texture_upload(tex.gpu, tex.guest_size);
 }
 
-Texture* texture_get(const nvn_tex* t, bool for_sampling) {
+Texture* texture_get(const nvn_tex* t, bool for_sampling, bool allow_color_dcc) {
     PROF_HOT(PROF_TEXGET);
     if (!t || !t->gpu || t->d.target == NVN_TEXTURE_TARGET_BUFFER) return nullptr;
     const int mode = tex_btree_fast_cur_mode();
@@ -5802,7 +6426,7 @@ Texture* texture_get(const nvn_tex* t, bool for_sampling) {
         const bool collect = burst_minimum() > 0 && bursts_logged < 40 && burst_lines.size() < 160;
         const uint64_t pool_reused0 = st_pool_reused, pool_resized0 = st_pool_resized, pool_made0 = st_pool_made;
         const auto create_t0 = (collect || track_stream) ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-        tex = create(k, t, fi.format, fi.astc, bw, bh, bpb, !for_sampling);
+        tex = create(k, t, fi.format, fi.astc, bw, bh, bpb, !for_sampling, nullptr, allow_color_dcc);
         if (!tex) return nullptr;
         if (track_stream) {
             const int64_t cns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - create_t0).count();
@@ -7041,12 +7665,75 @@ VkImageView presented_view(Texture* tex, const nvn_tex* t, VkFormat* format) {
     return texture_view(tex, t, &v, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, format);
 }
 
+// (RX_VK_COLOR_DCC) PGO-safe helpers extracted out of texture_view() so texture_view()'s Clang CFG hash is unchanged.
+[[gnu::noinline]] static bool dcc_prepare_view_slow(Texture* tex, ViewUse use, VkFormat f) {
+    const color_dcc::ViewDesc vd{tex->color_dcc, tex->dcc_shadow_image != VK_NULL_HANDLE, tex->dcc_shadow_live,
+                                 texture_dcc_shadow_direct_sample_on(), texture_dcc_shadow_is_rt(tex),
+                                 color_dcc_shadow_on(), use == ViewUse::Storage, g_dcc_storage_reads,
+                                 use == ViewUse::Sample, tex->format, f, tex->type, tex->samples, tex->sparse,
+                                 tex->width, tex->height};
+    const color_dcc::ViewAction va = color_dcc::decide_view_action(vd);
+    if (va == color_dcc::ViewAction::UseShadow || va == color_dcc::ViewAction::UseShadowDirectSample) {
+        if (ensure_dcc_shadow(*tex)) {
+            if (va == color_dcc::ViewAction::UseShadowDirectSample)
+                st_dcc_shadow_direct_sample.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        }
+        if (use == ViewUse::Storage || !color_dcc::format_compatible(tex->format, f))
+            texture_drop_color_dcc(*tex, use == ViewUse::Storage, f);
+    } else if (va == color_dcc::ViewAction::DropDcc) {
+        texture_drop_color_dcc(*tex, use == ViewUse::Storage, f);
+    }
+    return false;
+}
+[[gnu::always_inline]] inline bool dcc_prepare_view(Texture* tex, ViewUse use, VkFormat f) {
+    if (!texture_color_dcc_on_fast() || !tex->color_dcc) [[likely]] return false;
+    return dcc_prepare_view_slow(tex, use, f);
+}
+[[gnu::noinline]] static VkImageView dcc_shadow_view_slow(Texture* tex, uint64_t key, VkImageViewType type,
+                                                          VkFormat f, VkImageAspectFlags aspect, uint32_t level0,
+                                                          uint32_t nlevels, uint32_t layer0, uint32_t nlayers,
+                                                          VkComponentMapping cm, ViewUse use) {
+    if (tex->dcc_shadow_views) {
+        if (auto it = tex->dcc_shadow_views->find(key); it != tex->dcc_shadow_views->end()) return it->second;
+    }
+    VkImageViewUsageCreateInfo uci{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
+    uci.usage = use == ViewUse::Storage ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_SAMPLED_BIT;
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.pNext = &uci;
+    vi.image = tex->dcc_shadow_image;
+    vi.viewType = type;
+    vi.format = f;
+    vi.components = cm;
+    vi.subresourceRange = {aspect, level0, nlevels, layer0, nlayers};
+    VkImageView sv = VK_NULL_HANDLE;
+    if (vkCreateImageView(dev.device, &vi, nullptr, &sv) == VK_SUCCESS && sv) {
+        if (!tex->dcc_shadow_views)
+            tex->dcc_shadow_views = std::make_unique<std::unordered_map<uint64_t, VkImageView>>();
+        tex->dcc_shadow_views->emplace(key, sv);
+        return sv;
+    }
+    return VK_NULL_HANDLE;
+}
+template <class MakeFn>
+[[gnu::always_inline]] inline VkImageView dcc_cached_or_shadow_view(Texture* tex, bool use_dcc_shadow, uint64_t key,
+                                                                    VkImageViewType type, VkFormat f,
+                                                                    VkImageAspectFlags aspect, uint32_t level0,
+                                                                    uint32_t nlevels, uint32_t layer0, uint32_t nlayers,
+                                                                    VkComponentMapping cm, ViewUse use,
+                                                                    MakeFn&& make_fn) {
+    if (texture_color_dcc_on_fast() && use_dcc_shadow) [[unlikely]]
+        return dcc_shadow_view_slow(tex, key, type, f, aspect, level0, nlevels, layer0, nlayers, cm, use);
+    return cached_image_view(tex, key, std::forward<MakeFn>(make_fn));
+}
+
 VkImageView texture_view(Texture* tex, const nvn_tex* t, const nvn_view* v, VkImageViewType type, ViewUse use,
                          VkFormat* format_out, VkFormat force_format) {
     if (!tex) return VK_NULL_HANDLE;
     const int nf = view_nvn_format(t, v);
     const VkFormat f = view_format_of(tex->format, tex->astc, tex->bc, nf, use, force_format);
     if (f == VK_FORMAT_UNDEFINED) return VK_NULL_HANDLE;
+    const bool use_dcc_shadow = dcc_prepare_view(tex, use, f);
     const bool depth = is_depth_format(tex->format);
 
     const uint32_t vl = view_level(v);
@@ -7139,7 +7826,8 @@ VkImageView texture_view(Texture* tex, const nvn_tex* t, const nvn_view* v, VkIm
                                   : use == ViewUse::Storage ? VK_IMAGE_USAGE_STORAGE_BIT
                                   : depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
                                           : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    return cached_image_view(tex, key, [&](VkResult* result) {
+    return dcc_cached_or_shadow_view(tex, use_dcc_shadow, key, type, f, aspect, level0, nlevels, layer0, nlayers, cm, use,
+                                     [&](VkResult* result) {
         const VkImageView view = make_view(tex, type, f, aspect, level0, nlevels, layer0, nlayers, cm, usage, result);
         if (!view) {
             static int logged;
@@ -7297,6 +7985,9 @@ bool texture_copy_into_bc(VkCommandBuffer cmd, Texture* src, uint32_t src_level,
     if (keeps && !(format_props(dst->format).optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT)) return false;
     const int ix = keeps ? (int)b.inside_x : 0, iy = keeps ? (int)b.inside_y : 0;   // (the region's place in the scratch)
     if (!bc_scratch_layout(cmd, dst->bc_resized)) return false;
+    const VkImageLayout src_bc_layout =
+        is_tracked_layout_texture(src) ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+    texture_transition_layout(cmd, src, src_bc_layout);
     for (uint32_t l0 = 0; l0 < layers; l0 += bc_layers()) {   // (a run is the scratch's layers: one, as an upload's)
         const uint32_t n = std::min(bc_layers(), layers - l0);
         full_barrier(cmd);
@@ -7310,11 +8001,11 @@ bool texture_copy_into_bc(VkCommandBuffer cmd, Texture* src, uint32_t src_level,
         const VkImageCopy cp{{VK_IMAGE_ASPECT_COLOR_BIT, src_level, src_layer + l0, n}, {sx, sy, 0},
                              {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, n}, {ix, iy, 0}, {w, h, 1}};
         if (bit_for_bit) {
-            vkCmdCopyImage(cmd, src->image, VK_IMAGE_LAYOUT_GENERAL, bc_scratch, VK_IMAGE_LAYOUT_GENERAL, 1, &cp);
+            vkCmdCopyImage(cmd, src->image, src_bc_layout, bc_scratch, VK_IMAGE_LAYOUT_GENERAL, 1, &cp);
         } else {
             const VkImageBlit bl{cp.srcSubresource, {{sx, sy, 0}, {sx + (int)w, sy + (int)h, 1}},
                                  cp.dstSubresource, {{ix, iy, 0}, {ix + (int)w, iy + (int)h, 1}}};
-            vkCmdBlitImage(cmd, src->image, VK_IMAGE_LAYOUT_GENERAL, bc_scratch, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_NEAREST);
+            vkCmdBlitImage(cmd, src->image, src_bc_layout, bc_scratch, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_NEAREST);
         }
         if (dst->bc_resized)
             bc_encode_resized(cmd, w, h, ow, oh, n, *dst, dst_level, dst_layer + l0);
@@ -7481,6 +8172,31 @@ struct Flush {
 };
 // (cached host memory, which the CPU reads: the sequential-write kind is write-combined, or VRAM behind the BAR, and every read
 // of it by the unswizzle goes over PCIe uncached: flush_record's staging buffer)
+void flush_copy_image(VkCommandBuffer cmd, Texture& t, VkBuffer dst, uint32_t count,
+                      const VkBufferImageCopy* copies) {
+    if (color_dcc::flush_uses_shadow(t.color_dcc, t.dcc_shadow_image != VK_NULL_HANDLE, t.dcc_shadow_live)) {
+        VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT |
+                         VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        b.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        b.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        b.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+        b.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = t.dcc_shadow_image;
+        b.subresourceRange = {t.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+        VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &b;
+        vkCmdPipelineBarrier2(cmd, &di);
+        vkCmdCopyImageToBuffer(cmd, t.dcc_shadow_image, VK_IMAGE_LAYOUT_GENERAL, dst, count, copies);
+        return;
+    }
+    const VkImageLayout flush_layout =
+        is_tracked_layout_texture(&t) ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+    texture_transition_layout(cmd, &t, flush_layout);
+    vkCmdCopyImageToBuffer(cmd, t.image, flush_layout, dst, count, copies);
+}
 /// The copies of f's image into a staging buffer of its own, recorded into cmd (rb_cmd, begun by the caller, when none is
 /// given); false: nothing recorded
 bool flush_record(Flush& f, VkCommandBuffer cmd = VK_NULL_HANDLE) {
@@ -7511,7 +8227,7 @@ bool flush_record(Flush& f, VkCommandBuffer cmd = VK_NULL_HANDLE) {
         r.imageExtent = {p.g.w, p.g.h, p.g.d};
         c.push_back(r);
     }
-    vkCmdCopyImageToBuffer(cmd, t.image, VK_IMAGE_LAYOUT_GENERAL, f.buf, (uint32_t)c.size(), c.data());
+    flush_copy_image(cmd, t, f.buf, (uint32_t)c.size(), c.data());
     f.ring = rec::ring_mark();
     return f.ok = true;
 }
@@ -9024,11 +9740,18 @@ void compact_step(uint64_t completed) {
         Texture* t = f == by_allocation.end() ? nullptr : f->second;   // (none: an image the GPU is not done with)
         const VkImageUsageFlags both = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         bool ok = t && t->image && !t->sparse && t != present_source && t->layout_cmd_rec != up_rec_id &&
-                  t->samples == VK_SAMPLE_COUNT_1_BIT && (t->usage & both) == both;
+                  !t->dcc_shadow_live && t->samples == VK_SAMPLE_COUNT_1_BIT && (t->usage & both) == both;
         VkImage image = VK_NULL_HANDLE;
         if (ok) {
             VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};   // (as create() made it)
+            VkFormat dcc_fmt_list[2]{};
+            VkImageFormatListCreateInfo dcc_fli{VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO};
             ci.flags = t->create_flags;
+            if (t->color_dcc && color_dcc::srgb_pair(t->format, dcc_fmt_list)) {
+                dcc_fli.viewFormatCount = 2;
+                dcc_fli.pViewFormats = dcc_fmt_list;
+                ci.pNext = &dcc_fli;
+            }
             ci.imageType = t->type;
             ci.format = t->format;
             ci.extent = {t->width, t->height, t->depth};
@@ -9053,10 +9776,10 @@ void compact_step(uint64_t completed) {
             cmd = upload_cmd();
             full_barrier(cmd, "compaction: before the copies");
         }
-        const bool depth_copy = is_depth_texture(t);
-        const VkImageLayout src_layout = depth_copy ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
-        const VkImageLayout dst_layout = depth_copy ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
-        if (depth_copy) texture_transition_layout(cmd, t, src_layout);
+        const bool tracked_copy = is_tracked_layout_texture(t);
+        const VkImageLayout src_layout = tracked_copy ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+        const VkImageLayout dst_layout = tracked_copy ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+        if (tracked_copy) texture_transition_layout(cmd, t, src_layout);
         VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
         b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
@@ -9109,7 +9832,7 @@ void compact_step(uint64_t completed) {
 
 
 Texture* texture_for_present(const nvn_tex* t) {
-    Texture* tex = texture_get(t, false);
+    Texture* tex = texture_get(t, false, true);
     if ((t && t->output_preview) || (tex && tex->gpu_written)) return present_source = tex, tex;
     Texture* best = nullptr;   // (one rendered at its storage in another description)
     auto [a, b] = by_gpu.equal_range(t ? t->gpu : 0);
@@ -9363,6 +10086,11 @@ void account_sample(uint64_t block_free) {
         for (const auto& attachment : t.block_attachments) known[ledger(attachment.allocation)] += allocation_size(attachment.allocation);
         // (a sparse texture's chunks are device memory of its own, outside the blocks)
         (t.sparse ? account.sparse : t.allocation && ledger(t.allocation) == RAM ? account.in_ram : account.textures) += t.bytes + t.pad;
+        if (t.dcc_shadow_alloc) {
+            const auto sl = ledger(t.dcc_shadow_alloc);
+            known[sl] += allocation_size(t.dcc_shadow_alloc);
+            (sl == RAM ? account.in_ram : account.textures) += t.dcc_shadow_bytes;
+        }
     }
     {
         std::lock_guard lk(pool_mu);
@@ -9533,7 +10261,7 @@ bool retire_room(const Texture& tex) {   // (one at least, however big)
 /// first): false with no staging memory, and it goes as a failed write-back's did
 bool retire_record(Texture* tex, VkCommandBuffer& cmd) {
     Retiring r{rec_value, frame_no, Flush{tex, tex->gpu, tex->gpu + tex->guest_size}, tex->id,
-               {tex->last_frame, tex->last_written, tex->released}, tex->bytes + tex->pad};
+               {tex->last_frame, tex->last_written, tex->released}, tex->bytes + tex->pad + tex->dcc_shadow_bytes};
     if (!cmd) {
         cmd = upload_cmd();
         full_barrier(cmd, "eviction write-back: before the copies");
@@ -10580,7 +11308,7 @@ void texture_frame(uint64_t completed) {
             if (tex->last_value > completed || tex->retiring) continue;
             const bool shifted = drawn_over_shifted(tex);
             if (frame_no - last < need_unused && !shifted) continue;
-            if (shifted || drawn_over(tex)) hold_dead += tex->bytes + tex->pad;
+            if (shifted || drawn_over(tex)) hold_dead += tex->bytes + tex->pad + tex->dcc_shadow_bytes;
         }
     const uint64_t evict_stop_at = vram_compact::evict_stop_target(budget, evict_drain_target);
     uint64_t evict_live_bytes = 0;
@@ -10664,12 +11392,13 @@ void texture_frame(uint64_t completed) {
         // uploaded from there with what the GPU drew. Evicted without it, it comes back empty or stale: a terrain chunk dark, a
         // tiled pattern over the Deku Tree's planks and Hyrule Field's path)
         evict.push_back({tex, !overwritten && tex->gpu_written && !tex->released && flushable(*tex), shifted, overwritten || obsolete});
-        pending_bytes += tex->bytes + tex->pad;
+        const uint64_t evict_bytes = tex->bytes + tex->pad + tex->dcc_shadow_bytes;
+        pending_bytes += evict_bytes;
         if (!overwritten && !obsolete) {
-            evict_live_bytes += tex->bytes + tex->pad;
+            evict_live_bytes += evict_bytes;
             evict_live_n++;
         }
-        if (by_hold && !overwritten && !obsolete) hold_live += tex->bytes + tex->pad;
+        if (by_hold && !overwritten && !obsolete) hold_live += evict_bytes;
     }
     {   // (longshot) nor one whose storage another image was drawn into after its own last drawing (evict_reason.h's
         // write_back_stale): its write-back puts old texels over memory that is the other image's now, and marks those pages

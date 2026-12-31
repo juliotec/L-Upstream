@@ -135,7 +135,8 @@ void insert(bool marked, Targets at = {}) {
     struct { uint64_t pause_body; } d{marked ? visit : 0};
 #include "cut/pause_insert.inc"
 }
-void shot_ask_record(VkCommandBuffer, int, uint32_t, uint32_t, const int*, uint64_t, bool&) {
+void shot_ask_record(VkCommandBuffer, int, uint32_t, uint32_t, const int*, uint64_t, bool&,
+                     VkImageLayout = VK_IMAGE_LAYOUT_GENERAL) {
 #include "cut/pause_route.inc"
     if (capture) commands += "readback ";
 }
@@ -181,6 +182,7 @@ void present(bool interpolated = false, const int* crop = nullptr) {
     const int t = 0;
     struct { bool offscreen; } dev{headless};
     const int headless_fx = 0, src = 1, full[4] = {};
+    const VkImageLayout tl_present_src_layout = VK_IMAGE_LAYOUT_GENERAL;
     const headset::Stamp head{};   // (the picture's pose: do_present takes it with the present)
     if (!crop) crop = full;
     const uint32_t eyes = 2;         // (a picture for each eye: stereo::picture_layers)

@@ -7,13 +7,18 @@
 #include <windows.h>
 #include <vulkan/vulkan.h>
 #include "std_all.h"
+#include "gpu/vk/color_dcc.h"
 #define API_LIST(X) X(vkCreateInstance) X(vkDestroyInstance) X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceFeatures) X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceFormatProperties) X(vkGetPhysicalDeviceImageFormatProperties) X(vkCreateDevice) X(vkDestroyDevice) X(vkCreateImage) X(vkDestroyImage) X(vkGetImageMemoryRequirements) X(vkAllocateMemory) X(vkFreeMemory) X(vkBindImageMemory) X(vkCreateImageView) X(vkDestroyImageView)
 #define DECLARE(n) PFN_##n n;
 API_LIST(DECLARE)
 struct {VkDevice device;VkPhysicalDevice physical;} dev{};
-struct Texture {VkImage image;VkFormat format;VkImageUsageFlags usage;VkSampleCountFlagBits samples;VkImageType type;bool bc;uint32_t width,height;};
+struct Texture {VkImage image;VkFormat format;VkImageUsageFlags usage;VkSampleCountFlagBits samples;VkImageType type;bool bc;uint32_t width,height;uint64_t gpu;bool sparse,color_dcc;};
+bool color_dcc_on(){return false;}   // (colour compression is for the images that are not BC)
+bool color_dcc_opted_out(uint64_t){return false;}
+std::atomic<uint64_t> st_dcc_made{0};
 template<class... A> void logf(const char*, A...) {}
 VkFormatProperties format_props(VkFormat f){VkFormatProperties p{};vkGetPhysicalDeviceFormatProperties(dev.physical,f,&p);return p;}
+namespace color_dcc=lsvk::color_dcc;
 #include "cut/tex_bc_view_helpers.inc"
 TEST_CASE("BC images and their raw storage views are made with the real flags" * doctest::skip(!std::getenv("LS_GPU"))) {
     HMODULE loader=LoadLibraryA("vulkan-1.dll");REQUIRE(loader);
@@ -40,7 +45,7 @@ TEST_CASE("BC images and their raw storage views are made with the real flags" *
         {VK_FORMAT_BC5_UNORM_BLOCK,VK_FORMAT_R32G32B32A32_UINT,16},{VK_FORMAT_BC7_UNORM_BLOCK,VK_FORMAT_R32G32B32A32_UINT,16}};
     int storage_views=0;
     for(auto c:cases){
-        Texture x{};x.format=c.compressed;x.type=VK_IMAGE_TYPE_2D;x.samples=VK_SAMPLE_COUNT_1_BIT;bool depth=false;int bpb=c.bytes;x.bc=false;x.width=32;x.height=16;
+        Texture x{};x.format=c.compressed;x.type=VK_IMAGE_TYPE_2D;x.samples=VK_SAMPLE_COUNT_1_BIT;bool depth=false,as_target=false;const Texture* t=&x;int bpb=c.bytes;x.bc=false;x.width=32;x.height=16;
 #include "cut/tex_bc_view_flags.inc"
 
         const bool storage=(x.usage & VK_IMAGE_USAGE_STORAGE_BIT)!=0;

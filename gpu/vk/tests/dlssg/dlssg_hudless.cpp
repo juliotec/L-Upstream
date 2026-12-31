@@ -138,10 +138,13 @@ struct Texture {   // (vk_texture.h's, the fields framegen_hud_before reads)
     VkImage image = VK_NULL_HANDLE;
     VkFormat format = VK_FORMAT_UNDEFINED;
     VkImageType type = VK_IMAGE_TYPE_2D;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL;
     uint32_t width = 1, height = 1, levels = 1, layers = 1;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     uint64_t gpu = 0;
 };
+inline bool is_dcc_color_texture(const Texture*) { return false; }
+inline void texture_transition_layout(VkCommandBuffer, Texture*, VkImageLayout, bool = false) {}
 bool make_pipe(Pipe& p, const uint32_t*, size_t, std::initializer_list<VkDescriptorType>, uint32_t,
                const VkSpecializationInfo* = nullptr) {
     p.pipe = handle<VkPipeline>(), p.layout = handle<VkPipelineLayout>(), p.set = handle<VkDescriptorSetLayout>();

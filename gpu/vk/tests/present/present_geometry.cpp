@@ -12,9 +12,24 @@ using VkImage = uint64_t;
 using VkImageView = uint64_t;
 enum VkFormat { VK_FORMAT_UNDEFINED = 0, VK_FORMAT_A2B10G10R10_UNORM_PACK32 = 64 };
 constexpr VkImage VK_NULL_HANDLE = 0;
-constexpr int VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL = 1, VK_IMAGE_ASPECT_COLOR_BIT = 1;
+constexpr int VK_IMAGE_LAYOUT_GENERAL = 0, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL = 1,
+              VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL = 2, VK_IMAGE_ASPECT_COLOR_BIT = 1;
 struct VkClearColorValue { float r, g, b, a; };
 struct VkImageSubresourceRange { int aspect, mip, levels, layer, layers; };
+struct VkImageSubresourceLayers { int aspectMask; uint32_t mipLevel, baseArrayLayer, layerCount; };
+struct VkOffset3D { int32_t x, y, z; };
+struct VkExtent3D { uint32_t width, height, depth; };
+struct VkImageCopy {
+    VkImageSubresourceLayers srcSubresource;
+    VkOffset3D srcOffset;
+    VkImageSubresourceLayers dstSubresource;
+    VkOffset3D dstOffset;
+    VkExtent3D extent;
+};
+namespace color_dcc {
+inline bool present_copy_rect_matches(int, uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
+}
+inline void vkCmdCopyImage(int, VkImage, int, VkImage, int, uint32_t, const VkImageCopy*) {}
 struct {
     struct { uint32_t width = 1720, height = 720; } swap_extent;
     bool hdr = false;
@@ -69,7 +84,7 @@ VkImage framegen_scale(int, VkImageView, VkImage, uint32_t, uint32_t, const int*
     ++scales, scale_w = w, scale_h = h;
     return filtered ? 99 : VK_NULL_HANDLE;
 }
-void blit_crop_to_rect(int, VkImage src, uint32_t, uint32_t, const int* crop, VkImage, int, PresentRect rect) {
+void blit_crop_to_rect(int, VkImage src, uint32_t, uint32_t, const int* crop, VkImage, int, PresentRect rect, int = 0) {
     ++blits, drawn = rect, drawn_crop = crop, drawn_source = src;
 }
 void present(VkImage src = 1, uint32_t sw = 3440, uint32_t sh = 1440, const int* crop = nullptr, VkImageView view = 2,
@@ -78,6 +93,7 @@ void present(VkImage src = 1, uint32_t sw = 3440, uint32_t sh = 1440, const int*
     clears = blits = scales = barriers = hdr_calls = hdr_barriers = tells = 0;
     struct { int cmd = 1; uint64_t done = 4; } f;
     VkImage dst = 3;
+    [[maybe_unused]] const int src_layout = VK_IMAGE_LAYOUT_GENERAL;
     [[maybe_unused]] const unsigned index = 0;
 #include "cut/present_geometry.inc"
 }

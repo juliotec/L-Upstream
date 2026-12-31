@@ -21,6 +21,8 @@ constexpr size_t kSsboWays = 2;
 enum : uint8_t {
     kOutDepth = 1u << 0,
     kOutDummy = 1u << 1,
+    kOutColorDcc = 1u << 2,
+    kOutDccShadow = 1u << 3,
 };
 
 [[gnu::always_inline]] inline uint8_t pack_key_flags(VkImageViewType vt, bool is_depth, bool defer_ok) {
@@ -61,12 +63,15 @@ struct State {
     uint8_t next_victim[kSets];
     SsboEntry ssbo_ways[kSsboSets][kSsboWays];
     uint8_t ssbo_mru[kSsboSets];
+    bool next_dcc_shadow;
 };
 
 struct HitResult {
     VkDescriptorImageInfo img;
     Texture* sampled_tex;
     Texture* depth_tex;
+    Texture* color_dcc_tex;
+    Texture* dcc_shadow_tex;
     Texture* tex = nullptr;   // (the texture itself, whatever it is sampled as: ahead_draw.h)
     uint64_t fp_word;
     bool fp_dummy;
@@ -153,6 +158,71 @@ template <typename SlotVerFn>
     }
 }
 
+[[gnu::noinline]] inline bool dcc_entry_state_valid_slow(const Entry& e) {
+    const bool depth_img = (e.out_flags & kOutDepth) != 0;
+    const bool want_shadow = texture_dcc_any_shadow_live() && e.tex && is_dcc_color_texture(e.tex) &&
+                             e.tex->dcc_shadow_live && texture_dcc_shadow_direct_sample_on() &&
+                             !texture_dcc_shadow_is_rt(e.tex);
+    if (want_shadow != ((e.out_flags & kOutDccShadow) != 0)) return false;
+    const bool dcc_img = (e.out_flags & kOutColorDcc) != 0;
+    const bool want_dcc = !depth_img && !want_shadow && is_dcc_color_texture(e.tex);
+    return want_dcc == dcc_img;
+}
+
+[[gnu::always_inline]] inline bool dcc_dummy_or_stale(const Entry& e) {
+    if (!(e.out_flags & (kOutDummy | kOutColorDcc | kOutDccShadow))) [[likely]] return false;
+    if (e.out_flags & kOutDummy) return true;
+    if (!texture_dcc_any_shadow_live() && !(e.out_flags & kOutDccShadow) && e.tex && is_dcc_color_texture(e.tex)) [[likely]]
+        return false;
+    return !dcc_entry_state_valid_slow(e);
+}
+
+[[gnu::always_inline]] inline VkImageLayout dcc_entry_layout(uint8_t out_flags) {
+    return (out_flags & kOutColorDcc) ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+}
+
+[[gnu::always_inline]] inline void dcc_clear_hit_result(HitResult& out) {
+    out.color_dcc_tex = nullptr;
+    out.dcc_shadow_tex = nullptr;
+}
+
+[[gnu::always_inline]] inline void dcc_fill_hit_result(const Entry& e, HitResult& out) {
+    if (!(e.out_flags & (kOutColorDcc | kOutDccShadow))) [[likely]] {
+        out.color_dcc_tex = nullptr;
+        out.dcc_shadow_tex = nullptr;
+        return;
+    }
+    out.color_dcc_tex = (e.out_flags & kOutColorDcc) ? e.tex : nullptr;
+    out.dcc_shadow_tex = (e.out_flags & kOutDccShadow) ? e.tex : nullptr;
+}
+
+[[gnu::always_inline]] inline bool dcc_fill_dummy_or_miss(const Entry& e, uint32_t handle, VkImageView dummy_view,
+                                                          HitResult& out) {
+    if (!(e.out_flags & kOutDummy)) return false;
+    out.img = {e.sampler, dummy_view, VK_IMAGE_LAYOUT_GENERAL};
+    out.sampled_tex = nullptr;
+    out.depth_tex = nullptr;
+    out.color_dcc_tex = nullptr;
+    out.dcc_shadow_tex = nullptr;
+    out.tex = nullptr;
+    out.fp_word = ((uint64_t)e.slot_ver << 20) | (handle & 0xFFFFFu);
+    out.fp_dummy = false;
+    out.nonzero_dummy = true;
+    return true;
+}
+
+[[gnu::always_inline]] inline void dcc_fill_peek_dummy_or_miss(const Entry& e, uint32_t handle, VkImageView dummy_view,
+                                                               PeekResult& r) {
+    if (!(e.out_flags & kOutDummy)) return;
+    r.hit = true;
+    r.img = {e.sampler, dummy_view, VK_IMAGE_LAYOUT_GENERAL};
+    r.tex = nullptr;
+    r.depth_img = false;
+    r.fp_word = ((uint64_t)e.slot_ver << 20) | (handle & 0xFFFFFu);
+    r.fp_dummy = false;
+    r.nonzero_dummy = true;
+}
+
 /// AskWritten false (the draw-ahead helper's): gpu_written is the render thread's, left alone, and sampled_tex stays null
 template <bool AskWritten = true, typename StillResolvedFn, typename ZeroSampFn, typename TouchFn, typename SlotVerFn>
 [[gnu::always_inline]] inline bool lookup(State& st, uint32_t handle, VkImageViewType vt, bool is_depth, bool defer_ok,
@@ -169,6 +239,7 @@ template <bool AskWritten = true, typename StillResolvedFn, typename ZeroSampFn,
         out.img = {zs, dummy_view, VK_IMAGE_LAYOUT_GENERAL};
         out.sampled_tex = nullptr;
         out.depth_tex = nullptr;
+        dcc_clear_hit_result(out);
         out.fp_word = ((uint64_t)st.slot0_ver << 20);
         out.fp_dummy = true;
         out.nonzero_dummy = false;
@@ -193,23 +264,18 @@ template <bool AskWritten = true, typename StillResolvedFn, typename ZeroSampFn,
                     return false;
                 }
             }
-            if (e.out_flags & kOutDummy) {
-                out.img = {e.sampler, dummy_view, VK_IMAGE_LAYOUT_GENERAL};
-                out.sampled_tex = nullptr;
-                out.depth_tex = nullptr;
-                out.fp_word = ((uint64_t)e.slot_ver << 20) | (handle & 0xFFFFFu);
-                out.fp_dummy = false;
-                out.nonzero_dummy = true;
-                return true;
+            if (dcc_dummy_or_stale(e)) {
+                return dcc_fill_dummy_or_miss(e, handle, dummy_view, out);
             }
             if (e.tex && e.tex_epoch != build_tex_epoch) touch_fn(st, e, build_tex_epoch, defer_ok);
             const bool depth_img = (e.out_flags & kOutDepth) != 0;
             out.img = {e.sampler, e.view,
-                       depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
+                       depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : dcc_entry_layout(e.out_flags)};
             if constexpr (AskWritten) out.sampled_tex = (e.tex && e.tex->gpu_written) ? e.tex : nullptr;
             else out.sampled_tex = nullptr;
             out.depth_tex = depth_img ? e.tex : nullptr;
             out.tex = e.tex;
+            dcc_fill_hit_result(e, out);
             out.fp_word = ((uint64_t)e.slot_ver << 20) | (handle & 0xFFFFFu);
             out.fp_dummy = false;
             out.nonzero_dummy = false;
@@ -259,20 +325,14 @@ inline PeekResult peek(const State& st, uint32_t handle, VkImageViewType vt, boo
                     return r;
                 }
             }
-            if (e.out_flags & kOutDummy) {
-                r.hit = true;
-                r.img = {e.sampler, dummy_view, VK_IMAGE_LAYOUT_GENERAL};
-                r.tex = nullptr;
-                r.depth_img = false;
-                r.fp_word = ((uint64_t)e.slot_ver << 20) | (handle & 0xFFFFFu);
-                r.fp_dummy = false;
-                r.nonzero_dummy = true;
+            if (dcc_dummy_or_stale(e)) {
+                dcc_fill_peek_dummy_or_miss(e, handle, dummy_view, r);
                 return r;
             }
             const bool depth_img = (e.out_flags & kOutDepth) != 0;
             r.hit = true;
             r.img = {e.sampler, e.view,
-                     depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
+                     depth_img ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : dcc_entry_layout(e.out_flags)};
             r.tex = e.tex;
             r.tex_epoch = e.tex_epoch;
             r.depth_img = depth_img;
@@ -291,6 +351,20 @@ inline PeekResult peek(const State& st, uint32_t handle, VkImageViewType vt, boo
                        StillResolvedFn&& still_resolved_fn) {
     return peek(st, handle, vt, is_depth, defer_ok, cur_destroy_gen, exact_stale, dummy_view, still_resolved_fn,
                 [](int) -> uint32_t { return 0; });
+}
+
+[[gnu::noinline]] inline uint8_t store_dcc_flags_slow(State& st, bool is_dummy, bool depth_img, const Texture* tex) {
+    const bool dcc_shadow_sample = st.next_dcc_shadow;
+    st.next_dcc_shadow = false;
+    if (is_dummy || !tex) return 0;
+    if (dcc_shadow_sample) return kOutDccShadow;
+    return (!depth_img && is_dcc_color_texture(tex)) ? kOutColorDcc : 0;
+}
+
+[[gnu::always_inline]] inline uint8_t store_dcc_flags(State& st, bool is_dummy, bool depth_img, const Texture* tex) {
+    if (!texture_color_dcc_on_fast()) return 0;
+    if (!st.next_dcc_shadow && (is_dummy || depth_img || !tex || !is_dcc_color_texture(tex))) [[likely]] return 0;
+    return store_dcc_flags_slow(st, is_dummy, depth_img, tex);
 }
 
 [[gnu::noinline]] inline void store(State& st, uint32_t handle, VkImageViewType vt, bool is_depth, bool defer_ok,
@@ -325,7 +399,8 @@ inline PeekResult peek(const State& st, uint32_t handle, VkImageViewType vt, boo
     e.tex_epoch = tex_epoch;
     e.tex_id = (tex && !is_dummy) ? tex->id : 0;
     e.key_flags = kf;
-    e.out_flags = is_dummy ? kOutDummy : (depth_img ? kOutDepth : 0);
+    e.out_flags = (uint8_t)((is_dummy ? kOutDummy : (depth_img ? kOutDepth : 0)) |
+                            store_dcc_flags(st, is_dummy, depth_img, tex));
     std::memset(e.pad, 0, sizeof e.pad);
 }
 

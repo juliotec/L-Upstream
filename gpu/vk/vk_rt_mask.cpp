@@ -934,8 +934,9 @@ void mask_before_draw(VkCommandBuffer cmd, const NvnState& s, const Program&, co
 /// samples. Each is noted (its image the SSAO's); left out (true) from the frame after the AO first went into that image,
 /// so a place's first frame still has the game's SSAO, and a frame where the AO did not run has the last one it wrote
 bool mask_ssao_stand_in(uint64_t key, Texture* out, uint32_t level, uint32_t layer) {
-    if (!(mode() & kAO) || !out || !out->image || out->format != VK_FORMAT_R8_UNORM || !(out->usage & VK_IMAGE_USAGE_STORAGE_BIT))
-        return false;
+    if (!(mode() & kAO) || !out || !out->image || out->format != VK_FORMAT_R8_UNORM) return false;
+    if (is_dcc_color_texture(out)) texture_ensure_color_storage(out);
+    if (!(out->usage & VK_IMAGE_USAGE_STORAGE_BIT)) return false;
     State& k = st();
     if (debug_mode()) return false;   // (a debug picture shows the pass's own values)
     const uint64_t now = texture_frame_no();

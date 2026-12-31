@@ -3072,6 +3072,7 @@ void lsvk_close_asked(void) {
     pipe_fast_close();                // (RX_VK_PIPE_FAST: pipeline L1 cache summary and check counts, vk_draw.cpp)
     vrs_close();                      // (RX_VK_VRS: stats-only close summary; cached images live until process exit)
     present_probe_close();            // (RX_VK_PRESENT_PROBE: its lines queued written, its file flushed and closed, vk_replay.cpp)
+    texture_color_dcc_close();        // (RX_VK_COLOR_DCC: close summary, vk_texture.cpp)
     import_stats_log("close");        // (guest-memory imports made, refused by the driver, held after a refusal: vk_memory.cpp)
     fsr4_close();             // (AMD FSR 4's tuned layers: their background builds stopped first, what they made then saved below)
     xess_close();             // (XeSS's pipeline cache, after its context initializations)

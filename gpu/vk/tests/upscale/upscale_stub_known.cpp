@@ -15,13 +15,17 @@ using VkCommandBuffer = uintptr_t;
 using VkImageView = uintptr_t;
 using VkFormat = uint32_t;
 using VkImageViewType = uint32_t;
+constexpr VkImageView VK_NULL_HANDLE = 0;
 constexpr uint32_t VK_IMAGE_VIEW_TYPE_2D = 1;
 constexpr VkFormat VK_FORMAT_UNDEFINED = 0, VK_FORMAT_B10G11R11_UFLOAT_PACK32 = 122, VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 = 123,
                    VK_FORMAT_R16G16B16A16_SFLOAT = 97;
-struct Texture { VkFormat format = VK_FORMAT_B10G11R11_UFLOAT_PACK32; uint32_t width = 0, height = 0; };
+struct Texture {
+    VkFormat format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    uint32_t width = 0, height = 0, usage = 0, samples = 1, levels = 1, layers = 1;
+};
 struct nvn_tex {};
 struct nvn_view {};
-enum class ViewUse { Sample, Storage };
+enum class ViewUse { Sample, Storage, Attachment };
 static VkImageView texture_view(Texture* t, const nvn_tex*, const nvn_view*, VkImageViewType, ViewUse, VkFormat* f,
                                 VkFormat forced = VK_FORMAT_UNDEFINED) {
     *f = forced ? forced : t->format;
@@ -30,6 +34,21 @@ static VkImageView texture_view(Texture* t, const nvn_tex*, const nvn_view*, VkI
 static void end_pass(VkCommandBuffer) {}
 static void full_barrier(VkCommandBuffer) {}
 static void texture_written(Texture*) {}
+static void texture_rendered(Texture*) {}
+static void texture_dcc_set_storage_reads(bool) {}
+static bool is_dcc_color_texture(const Texture*) { return false; }
+static bool texture_dcc_format_compatible(VkFormat, VkFormat) { return true; }
+static bool temporal_stretch_gfx_ready(bool) { return false; }
+namespace color_dcc {
+struct StretchGfxDesc {
+    bool feature_on, mako;
+    uint32_t out_level;
+    bool same_texture, out_color_dcc;
+    uint32_t out_usage, out_samples, out_levels, out_layers;
+    bool has_attach_view;
+};
+static bool stretch_gfx_eligible(const StretchGfxDesc&) { return false; }
+}
 static void logf(const char*, ...) {}
 struct Bound { void reset() {} };
 static Bound& bound() { static Bound b; return b; }
@@ -37,10 +56,12 @@ static bool temporal_colour_pair(VkFormat in, VkFormat out) {
     return in == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && out == VK_FORMAT_B10G11R11_UFLOAT_PACK32;
 }
 namespace fsr3_inputs { static bool colour_pair(VkFormat in, VkFormat out) { return temporal_colour_pair(in, out); } }
-namespace upscaler_rows { enum { GAME = 0, FSR3 = 3 }; }
+namespace upscaler_rows { enum { GAME = 0, FSR3 = 3, OFF = 4 }; }
 static bool fsr3 = false, temporal = false;   // (which upscaler the Upscaler row wants)
 static int drew = 0;
+static bool fsr3_wanted() { return fsr3; }
 static int temporal_mode() { return temporal ? 1 : upscaler_rows::GAME; }
+static int temporal_row() { return upscaler_rows::GAME; }
 static bool temporal_wanted() { return temporal; }
 static bool temporal_spatial() { return false; }
 static bool temporal_fg_inputs() { return false; }
@@ -52,7 +73,7 @@ static bool fsr3_upscale(VkCommandBuffer, uint64_t, bool known, Texture* in, VkI
     return drew = 1, true;
 }
 static bool temporal_upscale(VkCommandBuffer, uint64_t, bool known, Texture* in, VkImageView, Texture* out, VkImageView,
-                             uint32_t level) {
+                             uint32_t level, VkImageView = VK_NULL_HANDLE) {
     if (!temporal || (!known && (out->width >> level) <= in->width)) return false;
     return drew = 2, true;
 }

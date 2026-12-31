@@ -140,7 +140,7 @@ file = "gpu/vk/vk_draw.cpp"
 has = ["    if (rec == cmd) vkCmdBeginRendering(cmd, &ri);\n    eyes::pass_began(cmd, at, ri);\n",
        "    eyes::pass_ends();\n    vkCmdEndRendering(cmd);\n    eyes::pass_ended(cmd);\n",
        "    const bool desc_kept = eyes::draw_keeps(s, p, at, depth_fb, ahd, same_desc | ubo_delta);\n    same_desc &= desc_kept, ubo_delta &= desc_kept;\n",
-       "    build_descriptors(s, p);\n    eyes::dispatch_chosen(s, p);\n    ub_prog_key = 0;\n",
+       "    dispatch_build_descriptors(s, p);\n    eyes::dispatch_chosen(s, p);\n    ub_prog_key = 0;\n",
        "    eyes::dispatch_begins(cmd, s, p, indirect);\n    vkCmdBindPipeline(", "            eyes::dispatch_indirect(cmd, args, indirect);\n",
        "    eyes::dispatch_ends();\n"]
 why = "the right eye's pass is the left's packets from right after its begin to right before its end, and a dispatch's from before its pipeline to after its last command"

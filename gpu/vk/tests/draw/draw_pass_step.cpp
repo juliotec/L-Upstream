@@ -13,19 +13,23 @@ T H(uint64_t v) { return reinterpret_cast<T>(static_cast<uintptr_t>(v)); }
 struct Texture {};
 struct Pass {
     bool open = false;
+    uint8_t color_dcc_mask = 0;
     VkImageView color[8]{};
     VkImageView depth = VK_NULL_HANDLE;
     VkImageLayout depth_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     int n = 0;
     uint32_t width = 0, height = 0;
     uint64_t rt_serial = ~0ull;
+    bool wrote_memory = false;
 };
 struct Targets {
+    Texture* color[8]{};
     VkImageView color_view[8]{};
     Texture* depth = nullptr;
     VkImageView depth_view = VK_NULL_HANDLE;
     VkImageLayout depth_layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     int n = 0;
+    uint8_t color_dcc_mask = 0;
     uint32_t width = 0, height = 0;
     uint64_t rt_serial = ~0ull;
 };
@@ -34,6 +38,10 @@ struct DrawArgs { bool mesh = false; };
 struct NvnState {};
 int eyes_asked = 0;   // (stereo_echo.h: once a draw, after its pass is there)
 namespace eyes { bool draw_keeps(const NvnState&, const Program&, const Targets&, bool, bool, bool) { return ++eyes_asked; } }
+[[maybe_unused]] bool dcc_pass_open_and_color_layouts_eq(const Pass& ps, const Targets& at) {
+    return ps.open && ps.color_dcc_mask == at.color_dcc_mask;
+}
+[[maybe_unused]] void dcc_note_pass_writes_memory(Pass&, const Program&) {}
 #define FINE_SCOPE(x) ((void)0)
 #include "cut/draw_pass_keeps.inc"
 Pass ps;
@@ -48,7 +56,7 @@ void begin_pass(VkCommandBuffer, const Targets& at) {
     ++begins, opens_in_call = mesh_batch_opens;
     if (pass_keeps(ps, at)) return;   // (begin_pass's own test: the pass kept, no barrier)
     ++barrier_epoch;   // (a pass-start barrier)
-    ps.open = true, ps.n = at.n, ps.depth = at.depth_view, ps.depth_layout = at.depth ? at.depth_layout : VK_IMAGE_LAYOUT_UNDEFINED;
+    ps.open = true, ps.color_dcc_mask = at.color_dcc_mask, ps.n = at.n, ps.depth = at.depth_view, ps.depth_layout = at.depth ? at.depth_layout : VK_IMAGE_LAYOUT_UNDEFINED;
     ps.width = at.width, ps.height = at.height, ps.rt_serial = at.rt_serial;
     for (int i = 0; i < 8; i++) ps.color[i] = i < at.n ? at.color_view[i] : VK_NULL_HANDLE;
 }

@@ -376,7 +376,7 @@ void dump_image(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t laye
             return;
         full_barrier(cmd);
         const VkImageLayout src_layout =
-            !raw_9e5 && is_depth_texture(tex) ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+            !raw_9e5 && is_tracked_layout_texture(tex) ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
         if (!raw_9e5) texture_transition_layout(cmd, tex, src_layout);
         const VkBufferImageCopy c{0, 0, 0, {(VkImageAspectFlags)(raw_9e5 ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT), level,
                                             std::min(layer, tex->layers - 1), 1}, {0, 0, 0},
@@ -426,7 +426,10 @@ void dump_image(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t laye
     b.srcOffsets[1] = {(int32_t)it.src_w, (int32_t)it.src_h, z + 1};
     b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     b.dstOffsets[1] = {(int32_t)it.w, (int32_t)it.h, 1};
-    vkCmdBlitImage(cmd, tex->image, VK_IMAGE_LAYOUT_GENERAL, it.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
+    const VkImageLayout blit_src =
+        is_tracked_layout_texture(tex) ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+    texture_transition_layout(cmd, tex, blit_src);
+    vkCmdBlitImage(cmd, tex->image, blit_src, it.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
                    VK_FILTER_NEAREST);
     barrier(cmd, it.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     const VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {it.w, it.h, 1}};

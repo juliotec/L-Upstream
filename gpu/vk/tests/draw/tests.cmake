@@ -59,7 +59,7 @@ ls_test(prog_memo_dyn_fast SOURCES prog_memo_dyn_fast.cpp CUTS pm_memo_body NEED
 ls_test(tls_objects OPTIMIZE SOURCES tls_objects.cpp)
 ls_test(uint8_quads SOURCES uint8_quads.cpp CUTS uint8_quads u8_restart FLAGS -Wno-unused-variable)
 # (RX_VK_CLEAR_LOAD_OP: full-rect clears wait for their pass and go out as its LOAD_OP_CLEAR)
-ls_test(clear_load_op SOURCES clear_load_op.cpp CUTS clo_pending clo_pass_open clo_match clo_begin clo_pending_clears
+ls_test(clear_load_op SOURCES clear_load_op.cpp CUTS clo_pending clo_pass_open clo_match clo_dcc_colors clo_begin clo_pending_clears
         clo_after_draws clo_hazards clo_color clo_depth clo_end clo_flush clo_depth_loop clo_reader NEEDS vulkan_headers
         DEFINES VK_NO_PROTOTYPES FLAGS -Wno-unused-function -Wno-missing-field-initializers WARN)
 

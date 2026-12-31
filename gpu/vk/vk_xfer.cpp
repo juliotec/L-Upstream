@@ -349,7 +349,7 @@ void copy_b2t(VkCommandBuffer cmd, NvnState& st, const nvn_p_copy_bt& p, bool to
     const VkBuffer buffer = arena ? arena.buffer : span.buffer;
     if (to_image) {
         const VkImageLayout layout =
-            is_depth_texture(s.tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+            is_tracked_layout_texture(s.tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
         texture_depth_fill_begins(cmd, s.tex, s.level);
         texture_transition_layout(cmd, s.tex, layout);
         const EyeRegions both(c, s.tex);
@@ -357,7 +357,7 @@ void copy_b2t(VkCommandBuffer cmd, NvnState& st, const nvn_p_copy_bt& p, bool to
         texture_written(s.tex, "a buffer-to-texture copy");
     } else {
         const VkImageLayout layout =
-            is_depth_texture(s.tex) ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+            is_tracked_layout_texture(s.tex) ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
         texture_transition_layout(cmd, s.tex, layout);
         vkCmdCopyImageToBuffer(cmd, s.tex->image, layout, buffer, 1, &c);
         if (arena) {
@@ -430,7 +430,10 @@ void copy_t2t(VkCommandBuffer cmd, NvnState& st, const nvn_p_copy_tt& p) {
                 bl.srcOffsets[1] = {s.x + (int32_t)s.w, s.y + (int32_t)s.h, s.z + (int32_t)s.d};
                 bl.dstOffsets[0] = offset(d);
                 bl.dstOffsets[1] = {d.x + (int32_t)d.w, d.y + (int32_t)d.h, d.z + (int32_t)d.d};
-                vkCmdBlitImage(cmd, s.tex->image, VK_IMAGE_LAYOUT_GENERAL, d.tex->image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl,
+                const VkImageLayout dst_bl =
+                    is_tracked_layout_texture(d.tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+                texture_transition_layout(cmd, d.tex, dst_bl);
+                vkCmdBlitImage(cmd, s.tex->image, VK_IMAGE_LAYOUT_GENERAL, d.tex->image, dst_bl, 1, &bl,
                                VK_FILTER_NEAREST);
                 done = true;
             }
@@ -440,13 +443,13 @@ void copy_t2t(VkCommandBuffer cmd, NvnState& st, const nvn_p_copy_tt& p) {
         if (done) texture_written(d.tex, "a copy into a BC texture");
         return;
     }
-    const bool same_depth = s.tex == d.tex && is_depth_texture(s.tex);
-    const VkImageLayout src_layout = same_depth ? VK_IMAGE_LAYOUT_GENERAL
-                                   : is_depth_texture(s.tex) ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
-                                                             : VK_IMAGE_LAYOUT_GENERAL;
-    const VkImageLayout dst_layout = same_depth ? VK_IMAGE_LAYOUT_GENERAL
-                                   : is_depth_texture(d.tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
-                                                             : VK_IMAGE_LAYOUT_GENERAL;
+    const bool same_tracked = s.tex == d.tex && is_tracked_layout_texture(s.tex);
+    const VkImageLayout src_layout = same_tracked ? VK_IMAGE_LAYOUT_GENERAL
+                                   : is_tracked_layout_texture(s.tex) ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+                                                                      : VK_IMAGE_LAYOUT_GENERAL;
+    const VkImageLayout dst_layout = same_tracked ? VK_IMAGE_LAYOUT_GENERAL
+                                   : is_tracked_layout_texture(d.tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+                                                                      : VK_IMAGE_LAYOUT_GENERAL;
     texture_depth_fill_begins(cmd, d.tex, d.level);
     texture_transition_layout(cmd, s.tex, src_layout);
     texture_transition_layout(cmd, d.tex, dst_layout);
@@ -511,7 +514,11 @@ void clear_tex(VkCommandBuffer cmd, NvnState& st, const nvn_p_clear_tex& p) {
         if (s.tex->aspect & VK_IMAGE_ASPECT_COLOR_BIT) {
             VkClearColorValue cv{};
             std::memcpy(&cv, &p.c, sizeof cv);
-            vkCmdClearColorImage(cmd, s.tex->image, VK_IMAGE_LAYOUT_GENERAL, &cv, 1, &rng);
+            const VkImageLayout cl =
+                is_dcc_color_texture(s.tex) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+            const bool whole_image = s.tex->levels == 1 && s.tex->layers == 1;
+            texture_transition_layout(cmd, s.tex, cl, whole_image);
+            vkCmdClearColorImage(cmd, s.tex->image, cl, &cv, 1, &rng);
         } else {
             VkClearDepthStencilValue dv{};
             if (s.tex->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) dv.depth = p.c.f[0];
@@ -522,9 +529,6 @@ void clear_tex(VkCommandBuffer cmd, NvnState& st, const nvn_p_clear_tex& p) {
         }
     } else {   // (a region: a pass over that level and layer, and vkCmdClearAttachments)
         const nvn_view* v = p.has_view ? &p.view : nullptr;
-        const VkImageLayout att_layout =
-            is_depth_texture(s.tex) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
-        texture_transition_layout(cmd, s.tex, att_layout);
         const uint32_t slices = volume ? s.d : s.layers;
         for (uint32_t k = 0; k < slices; k++) {
             const uint32_t slice = (volume ? (uint32_t)s.z : s.layer) + k;
@@ -541,6 +545,13 @@ void clear_tex(VkCommandBuffer cmd, NvnState& st, const nvn_p_clear_tex& p) {
             const uint32_t rw = std::min<uint32_t>(raw ? (s.x + s.w + 3) / 4 - rx : s.w, aw - std::min<uint32_t>(aw, (uint32_t)rx));
             const uint32_t rh = std::min<uint32_t>(raw ? (s.y + s.h + 3) / 4 - ry : s.h, ah - std::min<uint32_t>(ah, (uint32_t)ry));
             if (!rw || !rh) continue;
+            // Choose the attachment layout after texture_attachment(): an aliased-format view on a color-DCC target
+            // can trigger texture_drop_color_dcc(), replacing the image in GENERAL.
+            const VkImageLayout att_layout =
+                is_depth_texture(s.tex)       ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                : is_dcc_color_texture(s.tex) ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                                              : VK_IMAGE_LAYOUT_GENERAL;
+            texture_transition_layout(cmd, s.tex, att_layout);
             if (attachment.blocks) {
                 full_barrier(cmd);
                 copy_block_attachment(cmd, *s.tex, attachment.blocks, s.level, slice, true);
