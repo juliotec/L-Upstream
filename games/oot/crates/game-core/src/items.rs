@@ -19,8 +19,11 @@
 //!   ([`crate::state::in_play`]). A save's load writes them after save.load, before Link plays again, and a map's
 //!   load may: their values are taken as they are then, a reset told when one changed. While Link reads as stopped
 //!   otherwise (the pause menu, a long frame) nothing is read, and an opening then is told once he plays;
-//! - a save loaded puts the flags back as that save had them: a lasting flag (one the game never resets by itself)
-//!   going from 1 to 0, or the container itself replaced, says so ([`Sink::reloaded`]).
+//! - a save loaded puts the flags back as that save had them: the container itself replaced, or a song forgotten, says
+//!   so ([`Sink::reloaded`]). A lasting flag (its entry's reset kind 0) going from 1 to 0 may be a load's too, but it
+//!   is no proof of one (game runs point to one going back at a change of map with no load, after an enemy was beaten;
+//!   the flag itself was not read there), so it only tells the places to be read again ([`Sink::checks_reset`]);
+//!   storage tells the loads of a slot, whatever the flags do.
 //!
 //! Nothing here runs with nothing watching: no site is on and no flag is read until [`watch`] turns it on.
 //!
@@ -173,8 +176,9 @@ pub trait Sink {
     }
 
     /// A save was loaded: the flags went back; checks were taken anew, none reported. `certain`: the game's
-    /// save.load was reached; `false` when only the flags said so (a lasting flag back to 0, the container replaced,
-    /// a song forgotten), which the game's own give of an item can do too.
+    /// save.load was reached; `false` when only the flags said so (the container replaced, more checks at once than the
+    /// player makes, a song forgotten), which the game's own give of an item can do too. Never for a lasting flag back
+    /// to 0 alone: that is no proof of a load ([`ScanOutcome::Cleared`]).
     fn reloaded(&mut self, certain: bool) {
         let _ = certain;
     }
@@ -652,9 +656,12 @@ fn edits_aged() {
 pub enum ScanOutcome {
     /// The first pass: the copy taken, nothing reported.
     First,
-    /// A reload: the copy taken anew, nothing reported (a lasting entry back to 0, another container, another count,
-    /// another id in a place, or more than [`layout::SCAN_MAX`] checks at once).
+    /// A reload: the copy taken anew, nothing reported (another container, another count, another id in a place, or
+    /// more than [`layout::SCAN_MAX`] checks at once).
     Reloaded,
+    /// A lasting entry back to 0: the copy taken anew, nothing reported, as at a reload, but it need not be one: game
+    /// runs point to one going back at a change of map with no load, after an enemy was beaten.
+    Cleared,
     /// Compared: each entry that went from 0 to 1 was reported.
     Compared,
 }
@@ -679,24 +686,22 @@ impl Scan {
         self.last = None;
     }
 
-    /// How many entries went from 0 to 1 against the copy, `None` when it is a reload.
-    fn ups(copy: &[u8], now: &[u8]) -> Option<u32> {
+    /// How many entries went from 0 to 1 against the copy, and whether a lasting one went back to 0; `None` when it is
+    /// a reload.
+    fn changes(copy: &[u8], now: &[u8]) -> Option<(u32, bool)> {
         let stride = flag_layout::BOOL64_STRIDE as usize;
         let value = flag_layout::BOOL64_VALUE as usize;
-        let mut ups = 0;
+        let (mut ups, mut cleared) = (0, false);
         for (a, b) in copy.chunks_exact(stride).zip(now.chunks_exact(stride)) {
             // (another id in the place: the container was written anew)
             if a[..8] != b[..8] && !Self::fake_filled(&a[..8]) {
                 return None;
             }
             let (was, is) = (a[value] != 0, b[value] != 0);
-            // (a lasting flag back to 0: only a save loaded does that)
-            if was && !is && b[layout::BOOL64_RESETS] == 0 {
-                return None;
-            }
+            cleared |= was && !is && b[layout::BOOL64_RESETS] == 0;
             ups += u32::from(!was && is);
         }
-        Some(ups)
+        Some((ups, cleared))
     }
 
     /// Whether an entry's id was empty and the fake game filled it. The game's container holds every place from the
@@ -751,11 +756,12 @@ impl Scan {
             None => ScanOutcome::First,
             // (another container, or another size: a save's)
             Some((at, copy)) if *at != entries || copy.len() != now.len() => ScanOutcome::Reloaded,
-            Some((_, copy)) => match Self::ups(copy, now) {
+            Some((_, copy)) => match Self::changes(copy, now) {
                 // (a save loaded on top of one with fewer done: not the player's doing)
                 None => ScanOutcome::Reloaded,
-                Some(ups) if ups > layout::SCAN_MAX => ScanOutcome::Reloaded,
-                Some(ups) => {
+                Some((ups, _)) if ups > layout::SCAN_MAX => ScanOutcome::Reloaded,
+                Some((_, true)) => ScanOutcome::Cleared,
+                Some((ups, false)) => {
                     if ups > 0 {
                         Self::report(copy, now, map, checked);
                     }
@@ -885,8 +891,8 @@ impl Chests {
 
     /// Each chest whose Bool went from 0 to 1 since the last pass to `checked`, with `map`; a chest the game resets
     /// that went back to 0 is only noted. A save's, not the player's (none reported, and `false`): more than
-    /// [`layout::SCAN_MAX`] at once, or a lasting chest back to 0 (only a load does that, as the scan takes a lasting
-    /// flag back to 0: a save loaded from the pause menu reaches neither save.load nor the container). One an edit
+    /// [`layout::SCAN_MAX`] at once, or a lasting chest back to 0 (only a load does that: a save loaded from the pause
+    /// menu reaches neither save.load nor the container). One an edit
     /// changed ([`note_edit`]) is taken as it is, told by `by_edit`.
     fn compare(&mut self, map: &str, by_edit: &mut bool, checked: &mut dyn FnMut(Check)) -> bool {
         let mut ups = Vec::new();
@@ -1154,6 +1160,8 @@ fn poll_report(main: &MainThread, songs: &Songs) -> Report {
     let p = &mut *guard;
     let mut reloaded = false;
     let mut certain = false;
+    // (`reloaded` only for a lasting flag back to 0: the poll takes the flags as a load's, but tells no load)
+    let mut cleared = false;
     let l = LOADS.load(Ordering::Acquire);
     if p.began_load(l) {
         reloaded = true;
@@ -1183,7 +1191,8 @@ fn poll_report(main: &MainThread, songs: &Songs) -> Report {
             let by_edit = p.scan.adopt(entries, &p.buf, |id, on| edited(Edited::Place(id), on));
             let outcome = p.scan.pass(entries, &p.buf, &map, &mut |c| out.checks.push(c));
             out.checks_reset = by_edit || outcome != ScanOutcome::Compared;
-            reloaded = outcome == ScanOutcome::Reloaded;
+            cleared = outcome == ScanOutcome::Cleared;
+            reloaded = cleared || outcome == ScanOutcome::Reloaded;
             // the chests: their list made anew at the container's load (even rewritten in place), compared where the
             // container was ([`Chests::pass`]); one the container told too is told once. A chest first read open with
             // no load is a reset too
@@ -1219,6 +1228,7 @@ fn poll_report(main: &MainThread, songs: &Songs) -> Report {
             } else if !edited(Edited::Switch(songs.flags[i]), false) {
                 // (a song is never forgotten but by a load)
                 reloaded = true;
+                cleared = false;
             }
         }
     }
@@ -1267,7 +1277,7 @@ fn poll_report(main: &MainThread, songs: &Songs) -> Report {
         // (counted in play alone: what an edit changed while the game is held still is compared once it runs again)
         edits_aged();
     }
-    out.reloaded = reloaded.then_some(certain);
+    out.reloaded = (reloaded && !cleared).then_some(certain);
 
     // the adds, in their order
     let mut rec = lock(&RECORDED);
@@ -2006,7 +2016,7 @@ pub(crate) mod tests {
         assert_eq!(s.pass(0x9000, &now, "M", &mut |c| told.push(c.id)), ScanOutcome::Compared, "no save loaded");
         assert_eq!(told, [0x12], "only what the player took");
         assert!(!s.adopt(0x9000, &now, |_, _| true), "nothing changed: nothing to take");
-        assert_eq!(s.pass(0x9000, &at([0, 0, 1]), "M", &mut |_| {}), ScanOutcome::Reloaded, "no edit's: a load");
+        assert_eq!(s.pass(0x9000, &at([0, 0, 1]), "M", &mut |_| {}), ScanOutcome::Cleared, "no edit's");
         assert!(!s.adopt(0x9100, &at([1, 1, 1]), |_, _| true), "another container: not compared");
     }
 
@@ -2294,19 +2304,78 @@ pub(crate) mod tests {
         watch(&main, false);
     }
 
+    /// Game runs point to a lasting place (reset kind 0) going back to 0 at a change of map with no load, after an
+    /// enemy was beaten; this test plays it as that enemy's. So such a place back to 0 is a reset, for a tracker to
+    /// read its places again, and no load: a load gives the mods' grants again, and nothing took them from Link. A load
+    /// save.load tells, the places replaced and more places done at once than the player does are a load still, with
+    /// such a place back to 0 beside them too. The ids are made up.
+    #[test]
+    fn a_lasting_place_back_to_0_is_a_reset_and_no_load() {
+        let _one = lock(&WATCHING);
+        const ENEMY: u64 = 0x2468_ace0_1357_9bdf;
+        const HEART: u64 = 0x0a1b_2c3d_4e5f_6071;
+        const OTHER: u64 = 0xf7e6_d5c4_b3a2_9180;
+        let more = u64::from(layout::SCAN_MAX) + 1;
+        let ids: Vec<u64> = [ENEMY, HEART].into_iter().chain((0..more).map(|i| 0x100 + i)).collect();
+        let loading = crate::layout::state::FLAG_LOADING_BANC;
+        let save = FakeSave::new(&ids, &[loading], 16);
+        let main = MainThread::for_tests();
+        let songs = Songs { names: Vec::new(), flags: Vec::new() };
+        let told = || {
+            let r = poll_report(&main, &songs);
+            (r.checks.iter().map(|c| c.id).collect::<Vec<_>>(), r.checks_reset, r.reloaded)
+        };
+        watch(&main, true);
+        assert_eq!(told(), (vec![], true, None), "the places taken as the watch went on");
+        FakeSave::set_entry(1, 1);
+        assert_eq!(told(), (vec![HEART], false, None), "a heart taken");
+
+        // (seen while the next map loads, or once it has)
+        for on in [1, 0] {
+            FakeSave::set_entry(0, 1);
+            assert_eq!(told(), (vec![ENEMY], false, None), "the enemy beaten");
+            save.set_bool(loading, on);
+            FakeSave::set_entry(0, 0);
+            assert_eq!(told(), (vec![], true, None), "set back at the change of map: a reset, no load");
+            save.set_bool(loading, 0);
+            assert_eq!(told(), (vec![], false, None), "told once");
+        }
+
+        let beaten = || {
+            FakeSave::set_entry(0, 1);
+            told();
+            FakeSave::set_entry(0, 0);
+        };
+        beaten();
+        LOADS.fetch_add(1, Ordering::Release);
+        assert_eq!(told(), (vec![], true, Some(true)), "save.load seen: a load");
+        told();
+        beaten();
+        FakeSave::set_id(1, OTHER);
+        assert_eq!(told(), (vec![], true, Some(false)), "another id in a place: a load");
+        beaten();
+        for i in 0..more {
+            FakeSave::set_entry(2 + i, 1);
+        }
+        assert_eq!(told(), (vec![], true, Some(false)), "more places at once than the player does: a load");
+        watch(&main, false);
+    }
+
     /// What an edit of the Progress pages changes is neither the player's check nor a save loaded, which would give the
     /// mods' grants again: a chest, a place (a Gold Skulltula) and a song, each taken back and given again, by the
-    /// edit's own writes. Once a map loaded since, a place back to 0 is a load's again. The ids are made up.
+    /// edit's own writes. Once a map loaded since, a place back to 0 is no edit's any more: the checks of its poll are
+    /// not told, as at a load. The ids are made up.
     #[test]
     fn what_an_edit_changes_is_no_check_and_no_load() {
         use crate::edits::{Outcome, Write, made};
         const CHEST: u64 = 0x0a1b_2c3d_4e5f_6071;
         const PLACE: u64 = 0x2468_ace0_1357_9bdf;
+        const OTHER: u64 = 0xf7e6_d5c4_b3a2_9180;
         const SETTER: u64 = 0x8e60_0000;
         let _one = lock(&WATCHING);
         let songs = Songs::new(vec!["Item_Melody_Test".into()]);
         let (song, loading) = (songs.flags[0], crate::layout::state::FLAG_LOADING_BANC);
-        let save = FakeSave::new(&[CHEST, PLACE], &[chest(CHEST), song, loading], 16);
+        let save = FakeSave::new(&[CHEST, PLACE, OTHER], &[chest(CHEST), song, loading], 16);
         fake::add_function(SETTER, |_| host_sys::call::CallResult::default());
         locations::set(Location::flags_setBool, SETTER);
         let main = MainThread::for_tests();
@@ -2372,15 +2441,20 @@ pub(crate) mod tests {
         // (an edit's change first seen as a map starts to load is the edit's still)
         edit(Write::Bool64 { key: PLACE, on: false });
         save.set_bool(loading, 1);
-        assert!(!told().1, "cleared by an edit, then a map loads");
+        FakeSave::set_entry(2, 1);
+        assert_eq!(told(), (vec![OTHER], false, 0), "cleared by an edit, then a map loads: the player's check told");
         save.set_bool(loading, 0);
         FakeSave::set_entry(1, 1);
-        told();
+        fake::write(FakeSave::ENTRIES + 2 * flag_layout::BOOL64_STRIDE + layout::BOOL64_RESETS as u64, &[1]);
+        FakeSave::set_entry(2, 0);
+        assert_eq!(told(), (vec![PLACE], false, 0), "the player's again");
         save.set_bool(loading, 1);
         told();
         save.set_bool(loading, 0);
         FakeSave::set_entry(1, 0);
-        assert!(told().1, "a map loaded since: a place back to 0 is a save's");
+        FakeSave::set_entry(2, 1);
+        let r = poll_report(&main, &songs);
+        assert!(r.checks.is_empty() && r.checks_reset, "a map loaded since: a place back to 0 is no edit's");
         watch(&main, false);
     }
 
@@ -2697,7 +2771,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_scan_reports_each_flag_set_and_takes_a_lasting_flag_cleared_as_a_load() {
+    fn a_scan_reports_each_flag_set_and_tells_a_lasting_flag_cleared_from_a_load() {
         let mut s = Scan::new();
         let mut seen = Vec::new();
         let mut note = |c: Check| seen.push((c.id, c.resets, c.map));
@@ -2708,7 +2782,7 @@ pub(crate) mod tests {
         let c = container(&[entry(1, 1, 0), entry(2, 0, 1), entry(3, 1, 0)]);
         assert_eq!(s.pass(0x9000, &c, "M", &mut note), ScanOutcome::Compared, "a resettable flag cleared");
         let d = container(&[entry(1, 0, 0), entry(2, 0, 1), entry(3, 1, 0)]);
-        assert_eq!(s.pass(0x9000, &d, "M", &mut note), ScanOutcome::Reloaded, "a lasting flag cleared");
+        assert_eq!(s.pass(0x9000, &d, "M", &mut note), ScanOutcome::Cleared, "a lasting flag cleared");
         assert_eq!(s.pass(0x9100, &d, "M", &mut note), ScanOutcome::Reloaded, "another container");
         let e = container(&[entry(9, 0, 0), entry(2, 0, 1), entry(3, 1, 0)]);
         assert_eq!(s.pass(0x9100, &e, "M", &mut note), ScanOutcome::Reloaded, "another id in a place");

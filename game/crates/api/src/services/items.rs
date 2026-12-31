@@ -4062,6 +4062,37 @@ mod tests {
         assert_eq!((it.settled, it.window_seen, it.window_same), (0, None, 0), "and the window's watch starts again");
     }
 
+    /// The loads storage tells give the grants since the last save again by themselves, with nothing said by the item
+    /// watch: a slot's file read (the title's Continue, the pause menu's load, Try Again; the same slot or another), one
+    /// whose slot is not known, the title screen (which a new game passes), and a new game's slot when the title was not
+    /// seen. A reset of the places alone gives none again.
+    #[test]
+    fn a_load_storage_tells_gives_a_grant_again_and_a_reset_of_the_places_none() {
+        use crate::storage::Note;
+        for (load, note, title) in [
+            ("the same slot read", Some(Note::Read(2)), Some(false)),
+            ("another slot read", Some(Note::Read(4)), Some(false)),
+            ("a slot not known read", Some(Note::UnknownLoad), Some(false)),
+            ("the title screen", None, Some(true)),
+            ("a new game, the title not seen", Some(Note::Created(5)), None),
+        ] {
+            let main = MainThread::for_tests();
+            let disk = std::sync::Arc::new(crate::disk::MemDisk::new());
+            let mut s = playing_with_one_grant(&main, &disk, "once");
+            s.items.get_mut().frames += GIVEN_GRACE_FRAMES + 100;
+            let seen = Seen { checks_reset: true, ..Seen::default() };
+            s.items_apply(seen, &main, &mut Told::default());
+            s.items_step(&main, &mut Told::default());
+            assert_eq!(rows(&s.items.borrow()), [("once", 'g', Some(2))], "a reset: still given");
+            if let Some(note) = note {
+                s.storage.get_mut().notes().note(note);
+            }
+            s.save_frame(&main, 1, title);
+            s.items_step(&main, &mut Told::default());
+            assert_eq!(rows(&s.items.borrow()), [("once", 'q', Some(2))], "{load}: to be given again");
+        }
+    }
+
     #[test]
     fn a_window_asked_after_a_load_seen_is_kept() {
         // (the frame's order: the load's poll, then the grant a mod made in storage.save.loaded)

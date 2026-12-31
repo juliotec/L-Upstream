@@ -53,8 +53,13 @@ button does stays the game's item of that value.
 
 A checked place (a heart taken, a collectible) is a `Bool64bitKey` flag named by the placement's id. The game's setter
 was not found, so each poll compares the container with its copy from the last: a flag gone from 0 to 1 is a check. A
-save loaded puts the flags back as that save had them: a lasting flag going from 1 to 0, or the container replaced,
-says so, and the next poll starts again from the save's flags. The game's `save.load` says so too: the first poll that
+save loaded puts the flags back as that save had them: the container replaced says so, and the next poll starts again
+from the save's flags. A lasting flag (reset kind 0) going from 1 to 0 may be a load's too, but it is no proof of
+one: game runs point to one going back at a change of map with no load, after an enemy was beaten. The flag itself was
+not read there.
+That poll tells `items.checksReset` and no check, and starts again from the flags as they are, but it is not taken for a
+load, which would give the mods' grants again and hold them for up to 30 frames ([Grants](#grants)). The game's
+`save.load` tells a load too: the first poll that
 reads the container after it takes the flags anew and tells `items.checksReset`, the poll that saw the load or, when
 the container could not be read then, a later one (it may come back at the same address with the same ids).
 
@@ -76,7 +81,7 @@ load's reset reads them again). The watch turned on while Link plays is no load:
 compares against the values taken then, so a chest opened in that update is told (turned on while he does not play, the
 values that come are a load's). While Link reads as stopped otherwise (the pause menu, his update not seen for 250 ms),
 nothing is read: a chest opened then is told once he plays. A chest the game resets gone back to 0 is only noted; a
-lasting one back to 0 is a load's, as a lasting `Bool64bitKey` flag back to 0 is (a save loaded from the pause menu
+lasting one back to 0 is a load's (a save loaded from the pause menu
 reaches neither `save.load` nor the container, and its chest Bools change after its map's load, while Link plays):
 that poll tells `items.checksReset` and no check. What the Progress pages or the Inventory change by an edit
 (`items::note_edit`: a chest, a place, a song) is neither: the watch takes that one change as it is, once (waited for up to
@@ -180,7 +185,11 @@ no thread) waits as for a full pouch.
 
 A grant is queued, then given (the game took it since its last save: a save loaded or the game's next start puts it
 back to queued), then saved (the game saved after it: one with a key is kept so for ever, so the key stays known; one
-without is dropped). Each grant belongs to the save slot whose playthrough was loaded when it was made. The queue is one
+without is dropped). A load is what storage tells (a slot's `progress.sav` opened to be read, from the title or the
+pause menu, one whose slot is not known, the title screen), or `save.load`; a load only the flags say (the container
+replaced, more than 64 checks at once, a song forgotten) puts back the grants given 600 frames ago or more. A lasting
+place back to 0 puts none back ([Checks](#checks)).
+Each grant belongs to the save slot whose playthrough was loaded when it was made. The queue is one
 file per save tree, `longshot_mod_items.txt`, as each tree has slots of its own: a launcher profile's run
 (`LONGSHOT_PROFILE`, the services' `launcher_profile`) keeps it in the profile's `saves/modstore/` (so when `--user` is
 that saves folder too), a mod's own save profile (`"saves": "separate"`, `save.flags`) in `.profiles/<profile>/` of the
@@ -446,7 +455,9 @@ These cases still need in-game verification:
   menu with fewer chests open telling a reset and no check, and a game over's Try Again (which saves and reloads the
   map, the flags kept) telling nothing, were seen in game runs.)
 - Loading a pre-grant save within the same session gives the grant again, and loading a save made after the grant
-  leaves it saved. Slot deletion, starting a new game in a used slot, and copying a save also need a game run.
+  leaves it saved. A grant given, an enemy beaten and a change of map with no save between, 600 frames after the grant:
+  it is not given again. Try Again in the final battle, which reads a save of its own and no `progress.sav`, with a
+  grant given since that save. Slot deletion, starting a new game in a used slot, and copying a save also need a game run.
 - Grant queues stay separate on Linux and Steam Deck, with and without confinement, and when the Longshot Launcher
   starts a portable profile. A confined profile start of an older game still writes the user folder's queue.
 - A reward changes a pot's or an enemy's drop, its model and what reaches the pouch; an event's gift and its count
