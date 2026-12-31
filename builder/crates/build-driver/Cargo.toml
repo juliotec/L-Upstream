@@ -25,8 +25,9 @@ game-prompts.workspace = true
 image.workspace = true
 launcher-profile.workspace = true
 lift.workspace = true
-# (sources/shared.rs: the pack\'s files found in the program)
+# (sources/shared.rs: the pack's files found in the program)
 memchr = "2.8.2"
+re-index.workspace = true
 # (mod: the Mod API's tools and its channel ops, modhook.rs; the store of source mods in the storage budget)
 mod-store.workspace = true
 modtool.workspace = true

@@ -96,6 +96,20 @@ impl Icons {
         Ok(Icons { outlines, upem })
     }
 
+    /// The keyboard's icons for a game whose icons are pictures ([`super::glyphs::key_outlines`]): a key's by its code, then
+    /// the mouse's movement.
+    pub fn keys(label: Option<&[u8]>, kenney: &[u8]) -> Result<Icons> {
+        let outlines = super::glyphs::key_outlines(label, kenney)?;
+        Ok(Icons { outlines, upem: super::glyphs::KEYS_EM })
+    }
+
+    /// The paddles' icons alone, the same on every face, from `font` ([`faces::PADDLE_FONT`]).
+    pub fn paddles(font: Option<&[u8]>) -> Result<Icons> {
+        let all = Icons::new("xbox", &[], font, font)?;
+        let outlines = all.outlines.into_iter().enumerate().map(|(pad, o)| o.filter(|_| pad >= PADDLE)).collect();
+        Ok(Icons { outlines, upem: all.upem })
+    }
+
     /// Whether the face has an icon for pad input `pad` (a number of [`PADS`]).
     pub fn has(&self, pad: usize) -> bool {
         self.outlines[pad].is_some()

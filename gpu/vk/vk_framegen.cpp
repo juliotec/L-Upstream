@@ -524,7 +524,7 @@ bool init_scale() {
     scale.init = scale.failed = true;
     if (!dev.push_descriptor || !vkCmdPushDescriptorSetKHR) return false;
     const VkDescriptorType S = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, I = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    if (make_pipe(scale.pipe, BUILTIN_SPV_ARGS(FG_SCALE_COMP_SPV), {S, I, S}, 32)) {
+    if (make_pipe(scale.pipe, BUILTIN_SPV_ARGS(FG_SCALE_COMP_SPV), {S, I, S}, 36)) {
         VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         si.maxLod = 0.25f;
@@ -1384,9 +1384,10 @@ void framegen_idle(bool recorded) {
 // Ultrawide's menu sides: while a menu shows, the sides of the middle 16:9 to show out of focus (1) or black (2), as
 // fractions of the width, and whether the frame drew the game's world (the output effects' worldDrawn and when). The game
 // side decides both (the widescreen system mod, from the programs it watches: LsVkHost.wide_sides); the renderer only
-// draws them. The middle is centred: its right edge is 1 - x0. One 8-byte atomic: frame generation's display thread reads
+// draws them. The middle is centred: its right edge is 1 - x0; on a picture narrower than 16:9 (down) they are above and
+// below it, x0 its top edge as a fraction of the height. One 8-byte atomic: frame generation's display thread reads
 // it (framegen_scale) while the replay thread writes it (wide_sides_tick)
-struct WideSides { float x0 = 0.0f; int side = 0; };
+struct WideSides { float x0 = 0.0f; int16_t side = 0, down = 0; };
 std::atomic<WideSides> wide_now;          // (wide_sides_tick's, each present)
 std::atomic<bool> wide_possible{false};   // (the sides may show: vk_replay.cpp takes the scale pass's path for them)
 std::atomic<bool> world_now{true};        // (the frame drew the world: frame generation's display thread reads it too)
@@ -1434,7 +1435,7 @@ VkImage framegen_scale(VkCommandBuffer cmd, VkImageView src, VkImage image, uint
     if (pq && !scale.pq_tried) {
         scale.pq_tried = true;
         const VkDescriptorType S = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, I = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-        if (!make_pipe(scale.pipe_pq, BUILTIN_SPV_ARGS(FG_SCALE_PQ_COMP_SPV), {S, I, S}, 32))
+        if (!make_pipe(scale.pipe_pq, BUILTIN_SPV_ARGS(FG_SCALE_PQ_COMP_SPV), {S, I, S}, 36))
             logf("vk: the 10-bit window scaling pass could not be made: Native HDR's picture is shown unscaled");
     }
     if (pq && !scale.pipe_pq.pipe) return VK_NULL_HANDLE;
@@ -1505,9 +1506,9 @@ VkImage framegen_scale(VkCommandBuffer cmd, VkImageView src, VkImage image, uint
     // mode 3, one texelFetch). Not beside an ultrawide menu, either side: its soft edge mixes the filter's own result)
     const bool one_to_one = source.w == dw && source.h == dh && !wide.side;
     const int filter = opts.upscale;   // (read once: the pass's mode and its log line, as the menu may change it meanwhile)
-    struct { int mode; float x0, x1; int side; int crop[4]; } pc{
+    struct { int mode; float x0, x1; int side; int crop[4]; int down; } pc{
         one_to_one ? 3 : filter, wide.x0, 1.0f - wide.x0, wide.side,
-        {(int)source.x, (int)source.y, (int)source.w, (int)source.h}};
+        {(int)source.x, (int)source.y, (int)source.w, (int)source.h}, wide.down};
     if (wide.side == 1) {   // (the blurred sides: first the picture at 1/8, each pixel the mean of its 8 x 8, which they blur)
         // (the checked source rectangle, as the crop above: the picture src now holds)
         const uint32_t smw = std::max(1u, source.w / 8), smh = std::max(1u, source.h / 8);
@@ -2598,10 +2599,10 @@ void framegen_queue(uint64_t value, uint64_t pause_display) {
 
 /// Each present (vk_replay.cpp): the game side's tick, and the menu sides and world it tells
 void wide_sides_tick() {
-    LsVkWideSides g{0.0f, 0, 0, 1};
+    LsVkWideSides g{0.0f, 0.0f, 0, 0, 1};
     if (host && host->wide_sides) host->wide_sides(&g);
     WideSides w;
-    if (g.side == 1 || g.side == 2) w.x0 = std::clamp(g.x0, 0.0f, 0.5f), w.side = g.side;
+    if (g.side == 1 || g.side == 2) w.down = g.y0 > 0.0f, w.x0 = std::clamp(w.down ? g.y0 : g.x0, 0.0f, 0.5f), w.side = (int16_t)g.side;
     wide_now = w;
     wide_possible.store(g.possible != 0, std::memory_order_relaxed);
     world_now.store(g.world != 0, std::memory_order_relaxed);

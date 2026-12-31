@@ -5,10 +5,10 @@ its folder alone, and nothing else in the tree names it.
 
 ## Main parts
 
-- `GameCode` (`src/lib.rs`): what a game's code gives, as its `CODE`: the callbacks at its hook sites, the picture's size at
-  the start, the skip of its title, the file it opens in place of a mod's, each present, its rules for the controller, what the mod API reaches of it ([`game-api`](../game-api/README.md)), and the services of its
+- `GameCode` (`src/lib.rs`): what a game's code gives, as its `CODE`: the callbacks at its hook sites,
+  the skip of its title, the file it opens in place of a mod's, each present, its rules for the controller, what the mod API reaches of it ([`game-api`](../game-api/README.md)), and the services of its
   [own part of that API](../../../docs/modding/api-schema.md#a-games-own-part). A part it does not have is `GameCode::NONE`'s.
-- `sites()`, `picture()`, `skip_title()`, `romfs()`, `presented()`, `pad()`, `parts()`, `services()`: the calls into them;
+- `sites()`, `skip_title()`, `romfs()`, `presented()`, `pad()`, `parts()`, `services()`: the calls into them;
   `testing()` (feature `fake`): what a mod's test asks of the game's own.
 - `PadRead` (`src/pad.rs`): one read of the controller, as the rules see it.
 

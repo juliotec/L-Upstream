@@ -6,8 +6,9 @@ use std::sync::Arc;
 use host_sys::fake;
 
 use super::*;
-use crate::base::Run;
-use crate::live::{Pool, Put, Textures};
+use crate::live::{Pool, Textures};
+use prompt_files::base::Run;
+use prompt_files::region::Put;
 
 const POOL: u64 = 0x20_0000;
 /// Each texture's bytes, the middle half of them where the prompts write.
@@ -389,13 +390,13 @@ fn a_mod_s_layouts_take_ours_where_its_archive_has_them() {
     let moves = base.moves.as_ref().unwrap();
     for name in ["Ring.bflyt", "Hint.bflyt"] {
         let (from, to) = (member(&game, name) + 0x20, member(&file, name) + 0x20);
-        assert_eq!(crate::base::moved(moves, from as u32, 16), Some(to as u32));
+        assert_eq!(prompt_files::base::moved(moves, from as u32, 16), Some(to as u32));
         let mut bytes = [0; 16];
         assert!(base.at(to as u64, &mut bytes));
         assert_eq!(bytes, file[to..to + 16]);
     }
     let item = member(&game, "Item.bflyt") as u32;
-    assert_eq!(crate::base::moved(moves, item, 16), None, "none of ours");
+    assert_eq!(prompt_files::base::moved(moves, item, 16), None, "none of ours");
     let mut ends = [0; 96];
     assert!(base.at(0, &mut ends[..32]) && base.at(file.len() as u64 - 64, &mut ends[32..]));
     assert_eq!((&ends[..32], &ends[32..]), (&file[..32], &file[file.len() - 64..]));
@@ -416,8 +417,8 @@ fn a_layout_the_mod_made_is_the_mod_s() {
         let (base, left) = over(&file).expect("the hint's is ours");
         assert_eq!(left, ["Ring.bflyt"]);
         let moves = base.moves.as_ref().unwrap();
-        assert_eq!(crate::base::moved(moves, member(&game, "Ring.bflyt") as u32 + 0x20, 16), None);
-        assert!(crate::base::moved(moves, member(&game, "Hint.bflyt") as u32 + 0x20, 16).is_some());
+        assert_eq!(prompt_files::base::moved(moves, member(&game, "Ring.bflyt") as u32 + 0x20, 16), None);
+        assert!(prompt_files::base::moved(moves, member(&game, "Hint.bflyt") as u32 + 0x20, 16).is_some());
     }
 }
 
@@ -455,7 +456,7 @@ fn every_copy_of_a_layout_is_ours_or_none() {
     assert!(left.is_empty());
     for (from, to) in rings(&game).into_iter().zip(rings(&grown)) {
         let moves = moved.moves.as_ref().unwrap();
-        assert_eq!(crate::base::moved(moves, from as u32 + 0x20, 16), Some(to as u32 + 0x20));
+        assert_eq!(prompt_files::base::moved(moves, from as u32 + 0x20, 16), Some(to as u32 + 0x20));
     }
     // (one copy the mod's: all of them; one copy left out by the mod: the other is ours still)
     let one = copies(|of| of[3].1[0x28] ^= 1);

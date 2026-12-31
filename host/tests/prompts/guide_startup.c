@@ -143,6 +143,8 @@ static void live_textures_start(const void *base, const Run *runs, size_t count)
 }
 static void part_served(int part, int face, const int *bind) { (void)part; (void)face; (void)bind; }
 void hos_log(const char *format, ...) { (void)format; }
+static int pictures(void) { return 0; }   /* (a game with a font and layouts) */
+static int picture_file(const char *key, char *out, size_t cap) { (void)key; (void)out; (void)cap; return 0; }
 #include "cut/prompts_guide_startup.inc"
 
 static void open_as(const char *key, const char *mod, const char *expected) {

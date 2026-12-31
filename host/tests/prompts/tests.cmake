@@ -35,16 +35,23 @@ foreach(c admit "Input 2 only" "early archive" "early font override" "staging fa
   ls_test(prompts_guide_startup_${n} SOURCES guide_startup.c "${REPO}/host/prompts_binds.c" NO_DOCTEST CUTS prompts_guide_startup
           ARGS "${c}" ENV ${env} FLAGS -std=c11 WARN)
 endforeach()
-# (batch 33-34: the controller guide on every face; the faces read from build-assets and the package by guide_faces.rs, built with rustc)
-find_program(LS_RUSTC rustc)
-if(LS_RUSTC)
-  set(faces_exe "${CMAKE_BINARY_DIR}/guide_faces/guide_faces${CMAKE_EXECUTABLE_SUFFIX}")
+# (batch 33-34: the controller guide on every face; the faces read from build-assets and the package by game-prompts' example
+# guide_faces, built with cargo. Without cargo the check fails under --strict: nothing would be checked)
+find_program(LS_CARGO cargo)
+if(NOT LS_CARGO)
+  if(LS_STRICT)
+    message(SEND_ERROR "host/prompts/guides needs cargo, which was not found")
+  endif()
+else()
   set(faces_txt "${CMAKE_BINARY_DIR}/guide_faces/faces.txt")
+  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/guide_faces")
+  file(GLOB_RECURSE faces_srcs CONFIGURE_DEPENDS "${REPO}/builder/crates/build-assets/src/prompts/*.rs"
+       "${REPO}/builder/crates/game-prompts/*.rs")
   add_custom_command(OUTPUT "${faces_txt}"
-                     COMMAND "${LS_RUSTC}" --edition=2024 "${CMAKE_CURRENT_LIST_DIR}/guide_faces.rs" -o "${faces_exe}"
-                     COMMAND "${faces_exe}" > "${faces_txt}"
-                     DEPENDS "${CMAKE_CURRENT_LIST_DIR}/guide_faces.rs" "${REPO}/builder/crates/build-assets/src/prompts/faces.rs"
-                             "${REPO}/games/oot/prompts/src/parts.rs")
+                     COMMAND "${LS_CARGO}" run --quiet --locked -p game-prompts --example guide_faces
+                             --target-dir "${CMAKE_BINARY_DIR}/cargo-guide-faces" > "${faces_txt}"
+                     WORKING_DIRECTORY "${REPO}" DEPENDS ${faces_srcs} "${REPO}/games/oot/prompts/src/parts.rs" "${REPO}/Cargo.lock"
+                     COMMENT "the controllers' faces, by game-prompts (for host/prompts/guides)")
   add_custom_target(ls_guide_faces DEPENDS "${faces_txt}")
   ls_test(prompts_guides SOURCES guides.cpp "${REPO}/host/prompt_guides.c" LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m>
           ENV LS_GUIDE_FACES=${faces_txt} FLAGS $<$<COMPILE_LANGUAGE:C>:-O2> TIMEOUT 300)
@@ -56,6 +63,8 @@ foreach(c found later changed none tries missed_look moved no_tail no_tail_runs)
   ls_test(prompts_layouts_${c} SOURCES layouts_found.c NO_DOCTEST CUTS prompts_run_type prompts_layout_type prompts_find_layouts ARGS ${c}
           INCLUDES "${REPO}/host" FLAGS -std=c11 -Wno-unused-function WARN)
 endforeach()
+ls_test(prompts_pictures SOURCES pictures.c NO_DOCTEST CUTS prompts_pictures INCLUDES "${REPO}/host" FLAGS -std=c11 -Wno-unused-function
+        -Wno-unused-variable WARN)
 ls_test(prompts_layouts_live SOURCES layouts_live.c NO_DOCTEST CUTS prompts_live INCLUDES "${REPO}/host" FLAGS -std=c11 -Wno-unused-function WARN)
 # (the Ocarina note rows in play: the font written live, the layouts again; the hint's spacing, #4349)
 ls_test(prompts_ocarina_row_live SOURCES ocarina_row_live.c NO_DOCTEST CUTS prompts_live INCLUDES "${REPO}/host" FLAGS -std=c11 -Wno-unused-function WARN)

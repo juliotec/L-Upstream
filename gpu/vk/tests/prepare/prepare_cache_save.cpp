@@ -54,6 +54,7 @@ void program_cache_save(Program&, int) {
     if (precompile_covers_notes()) std::exit(30);
     saved_variants++;
 }
+size_t prepare_variants() { return 64; }
 void seed_compute(size_t k, size_t cap, const std::function<void(Program&)>& made, bool (*select)(uint64_t),
                   const std::function<bool(Program&)>& before_save) {
     if (k != 1 || cap != 64 || !select(11) || select(12)) std::exit(13);

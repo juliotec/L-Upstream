@@ -15,6 +15,7 @@
 //! pieces, each with its own tests.
 
 pub mod bffh;
+pub mod bffnt;
 pub mod cache;
 pub mod census;
 pub mod draw;

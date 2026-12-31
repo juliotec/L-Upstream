@@ -10,6 +10,9 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use wide_size::shown::Sides;
+use wide_size::shown::menus;
+
 use crate::picture::{KEEP_ALL, KEEP_COMMON, KEEP_LOADING_FADE};
 
 /// The item wheel's background (the last frame of play, blurred, over the whole picture): drawn behind the wheel only,
@@ -21,22 +24,6 @@ pub const GRACE: i64 = 4;
 /// menus, and the loading fade, which the HUD's layout then places. The item wheel's background and the event fade keep
 /// covering the whole picture.
 pub const MENUS: u32 = KEEP_COMMON | KEEP_LOADING_FADE;
-
-/// What the renderer's present takes (`game.h`'s `GameWideSides`).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Sides {
-    /// The middle 16:9's left edge, a share of the width (its right edge is `1 - x0`); 0 with no sides.
-    pub x0: f32,
-    /// 0 no sides, 1 out of focus, 2 black (the Ultrawide menus row's value).
-    pub side: i32,
-    /// The sides may show (a margin and Blurred or Black): the renderer keeps its scale pass ready for them.
-    pub possible: bool,
-}
-
-impl Sides {
-    /// No sides: what the renderer takes while the mod is off.
-    pub const NONE: Sides = Sides { x0: 0.0, side: 0, possible: false };
-}
 
 /// What the watches saw: the world (the scene mod's) and the wheel (this mod's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,13 +45,13 @@ pub fn keep_mask(wide_menus: i64) -> u32 {
 /// either watch (`None`) there are no sides.
 #[must_use]
 pub fn decide(wide_menus: i64, margin: f32, seen: Option<Seen>) -> Sides {
-    // (3, Extended: the menus at their own size with their side panes at the screen's edges: no sides of their own)
-    let centred = wide_menus == 1 || wide_menus == 2;
+    // (0 for the menus as wide as the picture, and for Extended, their side panes at the screen's edges)
+    let side = menus::side(wide_menus);
     let Some(seen) = seen else { return Sides::NONE };
-    let possible = centred && margin > 0.0;
+    let possible = side != 0 && margin > 0.0;
     let menu = !seen.world && !seen.wheel;
-    let (x0, side) = if possible && menu { (margin, i32::try_from(wide_menus).unwrap_or(0)) } else { (0.0, 0) };
-    Sides { x0, side, possible }
+    let (x0, side) = if possible && menu { (margin, side) } else { (0.0, 0) };
+    Sides { x0, side, possible, ..Sides::NONE }
 }
 
 static WATCHING: AtomicBool = AtomicBool::new(false);
@@ -102,14 +89,14 @@ mod tests {
 
     #[test]
     fn a_menu_shows_the_sides_blurred_or_black() {
-        assert_eq!(decide(1, 0.1, MENU), Sides { x0: 0.1, side: 1, possible: true });
-        assert_eq!(decide(2, 0.1, MENU), Sides { x0: 0.1, side: 2, possible: true });
+        assert_eq!(decide(1, 0.1, MENU), Sides { x0: 0.1, side: 1, possible: true, ..Sides::NONE });
+        assert_eq!(decide(2, 0.1, MENU), Sides { x0: 0.1, side: 2, possible: true, ..Sides::NONE });
     }
 
     #[test]
     fn play_and_the_item_wheel_show_none() {
-        assert_eq!(decide(1, 0.1, PLAY), Sides { x0: 0.0, side: 0, possible: true });
-        assert_eq!(decide(1, 0.1, WHEEL_UP), Sides { x0: 0.0, side: 0, possible: true });
+        assert_eq!(decide(1, 0.1, PLAY), Sides { x0: 0.0, side: 0, possible: true, ..Sides::NONE });
+        assert_eq!(decide(1, 0.1, WHEEL_UP), Sides { x0: 0.0, side: 0, possible: true, ..Sides::NONE });
     }
 
     #[test]

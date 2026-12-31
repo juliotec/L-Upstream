@@ -12,6 +12,7 @@
 //! the render targets' pool is sized from the picture, and DLSS's working size is a multiple of 8.
 
 pub mod ffi;
+pub mod shown;
 #[cfg(test)]
 mod tests;
 

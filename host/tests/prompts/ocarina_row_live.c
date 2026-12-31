@@ -53,6 +53,9 @@ static int live_font(const char *dir, int face, const int *bind) {
     fonts_written++;
     return !font_fails;
 }
+static int pictures(void) { return 0; }   /* (a game with a font and layouts) */
+static int game_pictures_found(void) { return 0; }
+static void live_pictures(void) {}
 #include "cut/prompts_live.inc"
 static int fail(const char *what, int got) {
     printf("%s (%d)\n", what, got);

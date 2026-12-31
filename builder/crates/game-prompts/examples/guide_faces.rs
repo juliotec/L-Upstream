@@ -1,8 +1,13 @@
-#![allow(dead_code)]
+//! Every face's controller picture as the page's test (host/tests/prompts/guides.cpp) reads it: a line per control, and the boxes
+//! the page's lines keep off, moved to where the page draws the picture.
+//!
+//! ```text
+//! cargo run -p game-prompts --example guide_faces > faces.txt
+//! ```
 
-#[path = "../../../builder/crates/build-assets/src/prompts/faces.rs"]
-mod faces;
-#[path = "../../../games/oot/prompts/src/parts.rs"]
+use build_assets::prompts::faces;
+
+#[path = "../../../../games/oot/prompts/src/parts.rs"]
 mod parts;
 
 fn main() {

@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use content::textures::{Brti, brtis};
 
-use crate::base::{Base, Move};
+use prompt_files::base::{Base, Move};
 
 /// The textures, under the RomFS.
 pub const TEXTURES: &str = "UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.bntx.zs";

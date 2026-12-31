@@ -16,6 +16,7 @@ api.workspace = true
 content.workspace = true
 guest.workspace = true
 host-sys.workspace = true
+prompt-files.workspace = true
 
 # (the tests link the crates the game side is built on with their fake host, as api's do)
 [dev-dependencies]

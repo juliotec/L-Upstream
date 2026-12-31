@@ -8,7 +8,7 @@ are in [`games/README.md`](../../games/README.md).
 
 ## Before you start
 
-- **Your own dump of the game** and about 30 GB free. Never a file of the game, or anything made from one, in a commit, an
+- **Your own dump of the game**, copied whole (a file still being copied is refused as incomplete), and about 30 GB free beside it. Never a file of the game, or anything made from one, in a commit, an
   issue or a chat ([the rule](../../CONTRIBUTING.md#the-rule-with-no-exceptions)). Notes from reverse engineering, frame
   dumps and builds are made from the game: they stay in `work/`, which is git-ignored.
 - **The exact version.** A build id is one version of one game: another update is another program, whose hook sites are
@@ -39,6 +39,10 @@ Run it through the [job queue](developing.md#share-a-pc-the-job-queue) on a shar
 module layout no other had. Fix that in `builder/`, with a test on made-up code
 ([write a check](developing.md#write-a-check)), never by leaving the function out.
 
+A first build takes from a few minutes to a quarter of an hour and more, by the size of the game's code. Leave `host/`, `gpu/` and
+`builder/` alone until it is done: it lists what the host lacks at its start and compiles the host later, so a call added in
+between is there twice (`duplicate symbol`), and the whole game is compiled again. To check an edit meanwhile, use a second checkout.
+
 Its first lines say which game it is. Keep them: the package needs both ids.
 
 ```
@@ -65,18 +69,37 @@ nn::pl:
       6 nn::pl::RequestSharedFontLoad  _ZN2nn2pl21RequestSharedFontLoadENS0_14SharedFontTypeE
 ```
 
-A list by service, the most used first. The number is in how many places of the game's code, not how often it runs: one call
+The builder is `build-linux/longshot-builder` once step 1 has made it. A list by service, the most used first. The number is in how many places of the game's code, not how often it runs: one call
 in the loop of every frame matters more than thirty in an online mode. Each line works like this in the game:
 
 | Service | What the game gets now | Where to add it |
 |---|---|---|
-| `nn::...`: the console's system | 0 from every call, and `unimplemented import` in the log at the first | `HLE(<symbol>)` in the service's `host/nn_*.c` |
+| `nn::...`: the console's system | 0 from every call, and `unimplemented import` in the log at the first | `HLE(<symbol>)` in the service's `host/nn_*.c`, at the start of a line: the build looks for it there, so not inside a macro of your own |
 | `nvn`: the console's graphics | nothing is done, and `nvn: ... is not implemented` in the log at the first call | a row in the table of `host/nvn_native.c`, its work in `gpu/vk/` |
+
+What a call takes and does is often written down already. [ScarletNX](https://scarletnx.github.io/), another recompiler (GPL-3.0),
+documents the calls it implements: the console's system in its [nn API](https://scarletnx.github.io/manual/nn/), and the
+graphics in its [NVN API](https://scarletnx.github.io/manual/nvn/), where what only the Switch 2 has is marked. The nn pages
+are of the first Switch: a Switch 2 game's SDK is newer, so compare the symbol and its arguments with your game's.
+
+A stub's 0 is an answer the game believes. It means "worked" from a call that returns a result, with nothing written where the
+game looks for the value; the first socket from one that opens a socket; "never" from one the game waits on. Look first for
+calls that fill something in, open something or say something is done.
 
 Do not write them all first. Read the list for what the game cannot do without (a font, a sound output, a draw), and
 keep it beside you: when something is missing in a later step, look here before you search. What it cannot show: a call
 through a pointer made by hand, a service the SDK reaches by messages (`ipc: ... answered empty` in the log), and what a
 shader does. Those show in a run.
+
+A build of a game with no package says the same in a player's words, and puts the whole list in the game folder's
+`compatibility.txt`. After each play through the builder, `compatibility-last-play.txt` (in the folder's diagnostics) has
+what that play ran into: the calls and the shader programs that failed, names alone. For a developer's run, ask its log:
+
+```sh
+longshot-builder dev missing --log <run>/log.txt
+```
+
+Start with that one: what the game did call matters more than what it could.
 
 ## 3. Get it to its title, then into play
 
@@ -110,7 +133,17 @@ Then read the run's log. These lines are the work list, worst first:
 | `unimplemented import <symbol>` | The game called an SDK function we do not have. It got whatever was in the register, so a later fault may come from it | `host/nn_*.c` |
 | `nvn...: is not implemented` | A graphics call left out: something is not drawn, or drawn wrongly | `host/nvn_native.c`, `gpu/vk/` |
 | `no image`, `cannot make` | A texture format, size or copy the renderer refused | `gpu/vk/vk_texture.cpp` |
+| `does not lower at ...` | A shader in a form the lowering does not have: its draws are left out | `gpu/vk/eden/shader_recompiler/frontend/ampere/lower_to_maxwell.h`, with a test in `gpu/vk/tests/recompiler/` |
+| `has no Vulkan format` | A texture format not mapped yet | `gpu/vk/vk_formats.cpp` |
 | Presents about a second apart | The present waits for work that only starts after it | a switch in the package (below) |
+
+**It stops with no error**, no picture and no new log lines: its threads wait for each other. `HOS_HOSTCALL_STATS=1 HOS_STATS_AFTER=<seconds>` writes
+the last calls of the host and each stopped fiber with the game's calls that led there; `HOS_SAMPLE_ALL=<file>` samples every
+thread's stack ([profiling](reference/profiling.md)). A lost
+answer is the usual cause: an event of ours nobody signals, a read never told done. An engine that runs its work in fibers and
+changes between them with **its own hand-written code** is another: lifted code returns by the host's stack, so a change made by
+writing the return address never arrives. Look in the game's strings for an option that uses the console's fibers, which the host
+has. `HOS_GAME_ARGS="<arguments>"` gives a program its command line; keep it in the package's `[switches]`.
 
 An import that is only asked for at the start may be harmless. Answer it properly all the same: a float or a size read from
 a missing function is a random number.
@@ -154,7 +187,9 @@ A [tour](reference/pipeline-states.md#the-pipeline-tour) is a script that goes e
 pass that is wrong. Then look at what that pass reads: its textures, its constants, its depth. A surface that is black but
 shaped right usually reads a texture that was never filled. `RX_VK_VALIDATION=1` turns Vulkan's own checks on.
 
-**Sound.** Some sounds playing and others not is a routing fault, not an output one. `HOS_AUDIO_TRACE=1` logs the graph the
+**Sound.** There are two ways out. Most games build a graph with `nn::audio`'s renderer; an engine with a mixer of its own (Wwise)
+writes finished sound to an output stream (`audio out: stream ... opened` in the log), and what is wrong there is before it, in the
+game. In a graph, some sounds playing and others not is a routing fault, not an output one. `HOS_AUDIO_TRACE=1` logs the graph the
 game sets up (voices, mixes, splitters, effects), and `HOS_AUDIO_STATS=1` logs each second which mixes carry a signal: find
 the mix that has one and whose destination does not. `HOS_AUDIO_DUMP=<file>` writes the output as a WAV.
 
@@ -174,13 +209,16 @@ Keep three rules, since other games run the same code:
 
 ## 5. Add its package
 
-Copy the template to a folder named by the game's id, a short name in lower-case letters and digits (`racer` here):
+Copy the template's `game.toml` to a folder named by the game's id, a short name in lower-case letters and digits (`racer`
+here):
 
 ```sh
-cp -r docs/dev/game-template games/racer
+mkdir games/racer
+cp docs/dev/game-template/game.toml games/racer/
 ```
 
-Nothing else in the tree changes: the folder is found by the build. Then put a value for each word in capitals:
+That one file is a whole package. [The template's page](game-template/README.md) says what each other file adds: take them from
+there when [step 6](#6-make-the-options-work) needs them. Nothing else in the tree changes: the folder is found by the build. Then put a value for each word in capitals:
 
 | In the template | Put | From |
 |---|---|---|
@@ -206,7 +244,9 @@ longshot-builder dev package games/racer --image work/racer/w/image
 the package's files are read. `cargo test -p games -p game-code -p sites` checks the package together with the others.
 
 From here another version of the game is refused with a message that says so. Mods and settings that are one game's are in
-that game's `[own]`: when you see one that makes no sense in yours, that is where it belongs.
+that game's `[own]`: when you see one that makes no sense in yours, that is where it belongs. One that works in some games is in
+the `[own]` of each: the **Anti-aliasing** row shows only in a game whose anti-aliasing can be left out (a program with the
+role `aa-weights`, or code of the game's).
 
 A package can be kept outside the tree, in a commit of its own on top or in another repository, and put in `games/` for a
 build.
@@ -226,6 +266,21 @@ Find the places with [reverse engineering](reference/reverse-engineering.md): `r
 from a string, a constant or a value you can see to the function. Two games on one engine share its libraries: a routine
 known in the first is often in the second under another address, and its objects have the same layout.
 
+**Look for the engine's own settings first.** Many engines read what they do by name (`render.refresh_rate`,
+`render.volumetric_fog_enabled`), and the names are in the game's strings. Each read of one is a place where a row can answer
+instead, and the engine then does the rest itself: it leaves the passes out, sizes its targets, keeps its own
+exceptions. A frame rate, a render resolution, fog and anti-aliasing are often such reads, or a number made from one.
+
+Four things to know before you call a row done:
+
+- **Use the row that is there.** The same meaning is the same row and key in every game; a row of the game's own is for what no other
+  has. Its text is shown in every game that has it, so it names no place of one.
+- **What is drawn in place of what you turned off?** An engine often falls back to something simpler that nobody has looked at: with
+  its volumetric fog off, one drew a violet sky. Compare in several places, a dark one too.
+- **At the row's default nothing changes**, to the last value handed back.
+- **Look at it in motion.** A trail, a flicker or a sight that fades does not show in one picture: take a few frames in a row while
+  the camera turns.
+
 Then:
 
 1. **Add the site**, with a signature, so a wrong place stops the build and is never hooked by guess
@@ -238,13 +293,39 @@ Then:
    `CODE` ([`game-api`](../../game/crates/game-api/README.md)). A service that needs the game itself (its map screens, its
    navmesh) is a trait there to implement.
 
-**Frame rate.** Find out how the game counts time before you raise its cap. One that reads the clock follows any rate. One
-that advances in fixed steps runs too fast above its own: decide the number of steps from the clock instead. Its speed is
-then right at any rate, and frames above its own rate repeat the last step.
+**Frame rate.** Find out how the game counts time before you raise its cap. One that reads the clock follows any rate. Look at its
+cutscenes too, which may be made for half the rate, and compare how long one takes at 30, 60 and uncapped. One that advances in
+fixed steps runs too fast above its own: decide the number of steps from the clock instead. Its speed is then right at any rate.
+Check presses in its menus above its own rate: if it reads the controllers once a frame but looks for a press in a step only,
+those read before a frame without a step are lost, so leave the read out of such a frame. A frame above its own rate repeats the
+last step. To make those frames smooth, draw what moves between its last two steps:
+[`step-blend`](../../game/crates/step-blend/README.md) keeps the poses and makes the one between, and the game's code finds the
+places a camera and a model's matrices go from the game's state to the draw. Blend the camera and everything it looks at by the
+same fraction, or they shake against each other; never write a blended pose where the game reads it back.
 
 **Aspect ratio.** Three things, each with places of its own: the size of the targets, the cameras' ratio (culling follows it
-where it is made from the same projection) and the 2D. Leave the 2D in the middle 16:9 first; moving it to the edges is
-separate work.
+where it is made from the same projection) and the 2D. Leave the 2D in the middle 16:9 first: look for the
+one place where its projection is set for drawing, and divide it there by `wide_size::shown::canvas`: that keeps the 2D whole
+on a picture narrower than 16:9 (16:10, 4:3) too, whose cameras are opened up and down by the same. Moving the HUD to the edges is a system mod of the
+game's own after that; what a menu has beside it is the renderer's work, told through `wide_size::shown`. That module has what
+every game needs of the picture: its size, how much wider than 16:9 it is, a camera's angle, the canvas, and what the Ultrawide
+menus row's values show beside a menu. Which panes go where is the game's alone.
+
+### Name its buttons, and show the player's
+
+The Bindings page works in every game: the player's inputs become the Switch's buttons before the game reads them. Two things
+are the game's:
+
+- **What each button does**: the package's `[names]` ([the keys](../../games/README.md)), a name for a row
+  (`"system/controls:bind_a" = "A: Jump"`). Take them from the game's own controls screen and hints, and press each
+  button to see. Leave a button you are not sure of with its own name.
+- **Its button icons**, so its menus show the player's controller, keys and bindings: a `prompts/src/lib.rs` in the package
+  ([`game-prompts`](../../builder/crates/game-prompts/README.md)), which says where the game's icons are. Look in the RomFS's
+  `Font/` and `Layout/`. An icon font whose glyphs are outlines is `Prompts::Font`; a sheet of pictures (a `.bffnt`,
+  `build_assets::bffnt`) or a picture with a button drawn in it is `Prompts::Pictures`: give each file's cells, the control
+  each shows and how the game draws a button (its size, its greys, its line), and the rest is done for you, the change while
+  the game runs too. See what it made with `PROMPTS_DUMP=<folder> cargo run --release -p game-prompts --example prompts --
+  games/<id> <romfs> <out>`. No picture goes in the package: they are made at the build from the player's own files.
 
 ### Name its shader programs
 
@@ -284,6 +365,7 @@ play, put it in `games/<id>/saves/` and name it in `games/<id>/tools/play.toml`
 - From the title into play, driven by the script, at normal settings, with pictures and a clean log.
 - Each option at two values, not only the default. Speed against a clock at 30, 60 and uncapped.
 - A longer session played by a person, then a restart: saves, sounds and what a script does not notice.
+- **Everything still compiles**: `cargo test --workspace --no-run`, above all when a file moved. A test may read it by its path.
 - **The other games still build, start and play.** A change under `host/`, `gpu/`, `builder/` or `game/` is theirs too:
   `dev.py rt` and `dev.py smoke`, and an [A/B](developing.md#measure-a-change) where it could cost time.
 - What was not tried, written down: other GPUs, Windows, other versions of the game.

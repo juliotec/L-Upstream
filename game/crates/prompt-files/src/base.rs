@@ -341,5 +341,15 @@ impl<'a, W: Write> Patch<'a, W> {
     }
 }
 
+/// The game's file (`rel` in the RomFS) as it streams, checked against `base`, with `runs` written over it, written to
+/// `out` as a zstd frame of raw blocks: `true` when the whole file came as the base says it, and was written.
+#[must_use]
+pub fn patch_file(rel: &str, base: &Base, runs: Vec<Run<'_>>, out: &std::path::Path) -> bool {
+    let Ok(f) = std::fs::File::create(out) else { return false };
+    let Some(mut patch) = Patch::begin(std::io::BufWriter::new(f), base, runs) else { return false };
+    let streamed = host_sys::romfs::zs_stream(rel, |piece| patch.feed(piece));
+    streamed && patch.end()
+}
+
 #[cfg(test)]
 mod tests;

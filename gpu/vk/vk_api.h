@@ -62,6 +62,7 @@ enum { HOS_MONITOR_CURRENT = 1, HOS_MONITOR_PRIMARY = 2 };
 /* (version 73) ultrawide's menu sides at a present (LsVkHost.wide_sides; game/game.h's GameWideSides) */
 typedef struct LsVkWideSides {
     float x0;        /* the middle 16:9's left edge, a share of the width; 0 with no sides */
+    float y0;        /* ... or, on a picture narrower than 16:9, its top edge, a share of the height; 0 with none */
     int32_t side;    /* 0 no sides, 1 out of focus, 2 black */
     int32_t possible;/* 1 when the sides may show: the scale pass kept ready */
     int32_t world;   /* 1 when the frame drew the game's world (the output effects' worldDrawn and when) */

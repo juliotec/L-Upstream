@@ -1,0 +1,20 @@
+# A package made up for the tests, of no real game: what a second game brings that the default one does not. It is not in
+# games(), so no build has it and the builder never offers it: `games::sample()`, with the feature `sample`, is the one way to it.
+id = "sample"
+name = "Sample Game"
+title = "0100000000001000"
+builds = ["5a3b1e005a3b1e005a3b1e005a3b1e005a3b1e00", "5a3b1e015a3b1e015a3b1e015a3b1e015a3b1e01"]
+versions = ["1.0.0", "1.1.0"]
+updates = [0, 65536]
+
+[[needs]]
+file = ["Sample/Start.bin", "Sample/Start.pack"]
+
+[own]
+settings = ["system/graphics:game_aa"]
+
+[names]
+"system/controls:bind_a" = "A: Jump"
+
+[switches]
+HOS_GAME_ARGS = "-sample"

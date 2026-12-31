@@ -20,6 +20,7 @@
 use super::guides::{self, BARS, GUIDES, HAND_GUIDES};
 use super::notes::{N64_A as A_OUTLINE, N64_A_COUNTER};
 use super::parts::parts;
+use build_assets::prompts::controllers;
 use build_assets::prompts::faces::{DEFAULT, PADS, pad, sw};
 use build_assets::prompts::icons::{Icons, Masks, coverage};
 use build_assets::prompts::runs::{keep_within, put_runs};
@@ -328,7 +329,10 @@ pub fn face_layers(face: &str, inp: &Inputs<'_>, log: &mut dyn FnMut(String)) ->
     }
     let mut own = None;
     if face != "switch" {
-        own = inp.hand_image(&format!("{}.png", PICTURES[0]), 4)?;
+        own = match inp.hand_image(&format!("{}.png", PICTURES[0]), 4)? {
+            Some(im) => Some(im),
+            None => controllers::drawing(face)?,
+        };
         let lines: Vec<&str> = HAND_GUIDES
             .iter()
             .copied()

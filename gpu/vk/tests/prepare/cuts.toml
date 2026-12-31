@@ -218,7 +218,7 @@ block = "if (i % 3 == 0) {"
 
 [[seed_fresh_worker.mutant]]
 name = "omit the listed alternate during fresh preparation"
-replace = [["own = seed_compute(k, 64, warm_compute, want_variant);", "own = {};"]]
+replace = [["own = seed_compute(k, prepare_variants(), warm_compute, want_variant);", "own = {};"]]
 
 [[seed_fresh_worker.mutant]]
 name = "share progress credit between stock and alternate"

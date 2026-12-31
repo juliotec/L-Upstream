@@ -57,9 +57,6 @@ pub enum TravelState {
 pub struct GameCode {
     /// What runs at its hook sites (`games/<id>/sites.toml`), by site: installed at start. The sites are in its builds alone.
     pub sites: &'static [(&'static str, SiteFn)],
-    /// The picture's size (the Output resolution at the Aspect ratio; 0 either way: the game's own), once, before the game
-    /// makes its window. Called for every game: which one runs is not known yet.
-    pub picture: Option<fn((u32, u32))>,
     /// The game presented a frame, shown at the first argument (ns on the host's clock), the host pacing at the second,
     /// frames a second. The present's thread; the running game's alone.
     pub presented: Option<fn(i64, u32)>,
@@ -97,7 +94,6 @@ impl GameCode {
     /// Nothing of its own.
     pub const NONE: Self = Self {
         sites: &[],
-        picture: None,
         presented: None,
         parts: None,
         skip_title: None,
@@ -117,11 +113,6 @@ impl GameCode {
 /// Every game's callbacks at its sites ([`GameCode::sites`]).
 pub fn sites() -> impl Iterator<Item = &'static (&'static str, SiteFn)> {
     GAMES.iter().flat_map(|(_, g)| g.sites)
-}
-
-/// [`GameCode::picture`].
-pub fn picture(size: (u32, u32)) {
-    GAMES.iter().filter_map(|(_, g)| g.picture).for_each(|f| f(size));
 }
 
 /// The running game's code, when its package has some.

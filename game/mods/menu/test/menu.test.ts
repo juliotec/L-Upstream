@@ -2282,11 +2282,11 @@ export default {
 
   "a row's help, its hint and why it is locked fit the help box together in any language (#3101)": async (
     game: Game, assert: Assert) => {
-    // (Game frame rate cap in Russian: its help is 918 bytes (strings/ru.json), its frame generation hint at 180 Hz
-    //  153; the UI takes a help of 1024 bytes at most, and the menu faulted making the row until it was stopped)
+    // (Game frame rate cap in Russian: its help is 856 bytes (strings/ru.json), its frame generation hint at 180 Hz
+    //  153, why it is locked more; the UI takes a help of 1024 bytes at most, and the menu faulted making the row until it was stopped)
     const help = "Limits frames rendered by the game. Generated frames are additional. Changes at once. Past 60 is "
-      + "experimental: the game keeps real time, but some cutscenes and bosses can misbehave (Gohma, the intro's "
-      + "narration). 60 is the safe choice. Uncapped: as fast as the PC can, still at real time; with V-Sync on, the "
+      + "experimental: the game keeps real time, but some cutscenes and bosses can misbehave. 60 is the safe "
+      + "choice. Uncapped: as fast as the PC can, still at real time; with V-Sync on, the "
       + "display's refresh rate is the limit. Sub-60 caps (30-59 FPS) use real-time game speed, even when Game speed "
       + "is Per frame.";
     const hint = "> 60 -> 180 FPS (3x): ровный ритм. Фиксированный 3x снижает задержку ввода, если ПК держит 60 FPS.";

@@ -64,6 +64,9 @@ static int made_dir(char *out, size_t n) { snprintf(out, n, "m/"); return 1; }
 static int hos_zs_keep(const char *path, const uint8_t *b, size_t n) { (void)path; (void)b; (void)n; return 1; }
 static void part_served(int p, int face, const int *bind) { part_face[p] = face; memcpy(part_bind[p], bind, sizeof part_bind[p]); }
 static void hos_log(const char *format, ...) { (void)format; }
+static int pictures(void) { return 0; }   /* (a game with a font and layouts) */
+static int game_pictures_found(void) { return 0; }
+static void live_pictures(void) {}
 #include "cut/prompts_live_pass.inc"
 #include "cut/prompts_font_build.inc"
 static int fail(const char *what, int got) {

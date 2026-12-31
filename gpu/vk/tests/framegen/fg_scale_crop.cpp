@@ -93,7 +93,7 @@ TEST_CASE("a cropped picture is sampled directly, its crop in the push constants
   reset(), opts.upscale = 2;   // (Lanczos2, a 16:9 crop of a 16:10 picture)
   CHECK(framegen_scale(1, 12, 11, 2560, 1600, crop169, 2880, 1620, false));
   CHECK((blits == 0 && copies == 0 && last_sampled_view == 12));
-  CHECK((last_push_bytes == 32 && last_pipe_push == 32 && !scale.cropped.image));
+  CHECK((last_push_bytes == 36 && last_pipe_push == 36 && !scale.cropped.image));
   CHECK(crop_is(0, 80, 2560, 1440));
   CHECK(framegen_scale(1, 12, 11, 2560, 1600, crop169, 2880, 1620, true));   // (native HDR PQ)
   CHECK((blits == 0 && copies == 0 && last_sampled_view == 12 && !scale.cropped.image));

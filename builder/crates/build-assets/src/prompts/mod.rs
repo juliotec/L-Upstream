@@ -1,11 +1,14 @@
-//! The button prompts of other controllers: what every game's take. A game's button-icon font is redrawn with each
-//! controller face's icons, from Kenney's Input Prompts (CC0, `third_party/kenney_input`). What else of its files shows
-//! buttons (textures, layouts) is the game's own, in its package's `prompts/` (the `game-prompts` crate), and is made with
-//! what is here: the faces and their icons, the formats, the cache.
+//! The button prompts of other controllers: what every game's take. A game's button-icon font, or the pictures it draws its
+//! buttons from, are redrawn with each controller face's icons, from Kenney's Input Prompts (CC0,
+//! `third_party/kenney_input`). What else of its files shows buttons (textures, layouts) is the game's own, in its package's
+//! `prompts/` (the `game-prompts` crate), and is made with what is here: the faces and their icons, the controllers' pictures
+//! ([`controllers`]) and the lines on them ([`lines`]), the formats, the cache.
 //!
 //! The outputs go in the game folder's `prompts/`, and `host/prompts.c` serves them in place of the game's files:
 //!
 //! - `External.bfotf`: one font with every face's icons ([`glyphs`]);
+//! - `pictures.bin` and each face's: the buttons of a game that draws them from pictures ([`pictures`]), and its
+//!   picture of the controller ([`guide`]);
 //! - `<file>.base`: the game's bytes under what is written over one of its files ([`base`]: the host reads the file itself
 //!   from the romfs), and in files of the package's own the runs to write ([`runs`]).
 //!
@@ -13,10 +16,14 @@
 //! `0x18029a7f` and the font's size (big-endian), each XORed with the same key as the font.
 
 pub mod base;
+pub mod controllers;
 pub mod faces;
 pub mod glyphs;
+pub mod guide;
 pub mod icons;
 pub mod keys;
+pub mod lines;
+pub mod pictures;
 pub mod runs;
 
 use crate::cache::Cache;
@@ -70,11 +77,16 @@ pub const PS5_MARK_RECIPE: &str = "larger face marks 1";
 
 /// A game's button prompts, as its package gives them (`games/<id>/prompts/src/lib.rs`).
 #[derive(Clone, Copy, Debug)]
-pub struct Prompts {
-    /// The font every text's button icons are in.
-    pub font: IconFont,
-    /// What else of the game's files shows buttons, made once the font is.
-    pub pictures: fn(&mut Making<'_>, &MadeFont) -> Result<()>,
+pub enum Prompts {
+    /// A game whose texts draw their icons from a font of outlines.
+    Font {
+        /// That font.
+        font: IconFont,
+        /// What else of the game's files shows buttons, made once the font is.
+        pictures: fn(&mut Making<'_>, &MadeFont) -> Result<()>,
+    },
+    /// A game that draws its buttons from pictures alone ([`Making::pictures`]).
+    Pictures(fn(&mut Making<'_>) -> Result<()>),
 }
 
 /// A game's button-icon font.
@@ -174,6 +186,9 @@ impl Making<'_> {
     /// That file into the key of what is made from it.
     pub fn key(&self, key: &mut Key, rel: &str) -> Result<()> {
         self.cache.key_romfs(key, self.romfs, rel)?;
+        if !self.romfs.has(zs::DICTIONARY_PACK) {
+            return Ok(());
+        }
         self.cache.key_romfs(key, self.romfs, zs::DICTIONARY_PACK)
     }
 
@@ -261,8 +276,13 @@ pub fn make(
 ) -> Result<Made> {
     let dictionaries = OnceCell::new();
     let mut m = Making { romfs, sources, out, cache, options, report, dictionaries, made: Made::default() };
-    let font = m.font(&prompts.font)?;
-    (prompts.pictures)(&mut m, &font)?;
+    match prompts {
+        Prompts::Font { font, pictures } => {
+            let font = m.font(font)?;
+            pictures(&mut m, &font)?;
+        }
+        Prompts::Pictures(pictures) => pictures(&mut m)?,
+    }
     Ok(m.made)
 }
 

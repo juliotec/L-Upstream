@@ -26,7 +26,7 @@
    the start (#1109: a crash reading guest 0x1030, the game's system object never made). Without a table of the name the game
    opens, or without a font entry in it, the game's table is its own and the font the game's. The game files the prompts
    change (the textures, the layouts) are read from the RomFS as they stream and patched by the game side
-   (game_prompts_patch: games/oot/mods/prompts/src/base.rs); the build keeps only what is needed of them besides
+   (game_prompts_patch: game/crates/prompt-files/src/base.rs); the build keeps only what is needed of them besides
    (prompts/Common.bntx.base, Common.blarc.base: the game's bytes under every run), and they are left the game's when those
    were made from another game version (game_base).
 
@@ -190,6 +190,7 @@ static void find_built(const char *dir) {
     free(font);
 }
 
+static int pictures(void);
 static int configured_face(void) {
     const int choice = HOS_SETTING_START(button_prompts, 0);
     return choice >= 1 && choice <= HOS_PROMPT_N ? choice - 1 : -1;
@@ -215,7 +216,9 @@ static int choose_face(const char *dir) {
     snprintf(path, sizeof path, "%sprompts/keyboard/textures.bin", dir);
     keyboard_textures = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
     find_built(dir);
-    if (!n64_a_built)
+    if (pictures())
+        paddles_built = 1;   /* (every face's pictures have them) */
+    else if (!n64_a_built)
         hos_log("prompts: this build has no N64 A for the staff (made before it, or without the notes' textures): N64 ocarina button prompts show the notes as bound");
     const int chosen = configured_face();
     const int64_t deadline = start_auto(chosen);
@@ -583,6 +586,7 @@ static int texture_binds_moved(const int *was, const int *bind) {
 
 static void live_textures_start(const void *base, const Run *runs, size_t nruns);
 static void part_served(int p, int face, const int *bind);
+static void live_start(int face, const int *bind);
 enum { PART_TEXTURES, PART_LAYOUTS, PART_FONT, PARTS };
 /* (the font written live: from then on the game side rewrites the texts, the ocarina's note line among them (game-core
    prompts.rs note_box, note_code), so the line shows the Ocarina note rows' inputs and follows them without another write;
@@ -600,7 +604,7 @@ static int rows_set(const int *bind) {
 static int lay_rows_part;
 static int hint_rows(const int *bind) { return font_live > 0 && rows_set(bind); }
 
-/* what the build kept of a game file (prompts/<name>.base: games/oot/mods/prompts/src/base.rs) into *b, read once: 1 when it is there and made
+/* what the build kept of a game file (prompts/<name>.base: game/crates/prompt-files/src/base.rs) into *b, read once: 1 when it is there and made
    from the RomFS's file (rel, its size unpacked the same; its bytes are checked as it streams); else the game's own file
    is served: the RomFS is another dump or game version than the one the build read */
 static int game_base(const char *dir, const char *name, const char *rel, const void **b) {
@@ -1037,6 +1041,39 @@ static int live_face(void) {
     return auto_face(name, sdl, type);
 }
 
+/* ---- (longshot) a game that draws its buttons from pictures (game/crates/prompt-files pictures.rs: an icon sheet, pictures with
+   buttons in them): no font of ours, no layouts, no size table (its files keep their sizes). The game side knows the files and
+   what each shows; from here come the face, the controls and the folder. */
+static int pictures(void) {   /* (the running game is one) */
+    static volatile LONG state;   /* 0 not looked, 1 looking, 2 one, 3 none */
+    if (InterlockedCompareExchange(&state, 1, 0) == 0) {
+        char dir[MAX_PATH], path[MAX_PATH];
+        const int here = prompt_dir(dir, sizeof dir) && snprintf(path, sizeof path, "%sprompts", dir) < (int)sizeof path &&
+                         game_pictures_here(path);
+        if (here) (void)start_auto(configured_face());   /* (the first controller looked for while the game loads) */
+        InterlockedExchange(&state, here ? 2 : 3);
+    }
+    while (state == 1) Sleep(1);
+    return state == 2;
+}
+
+static int picture_file(const char *key, char *out, size_t cap) {
+    char dir[MAX_PATH], made[MAX_PATH];
+    int face, bind[BINDS];
+    if (!game_pictures_file(key) || !setup(dir, sizeof dir, &face) || !made_dir(made, sizeof made)) return 0;
+    hos_prompts_current_binds(face, bind);
+    live_start(face, bind);
+    return game_pictures_serve(key, face, bind, made, out, cap);
+}
+
+static void live_pictures(void) {
+    int bind[BINDS];
+    const int face = live_face();
+    hos_prompts_current_binds(face, bind);
+    __atomic_store_n(&live_face_now, face, __ATOMIC_RELAXED);
+    game_pictures_show(face, bind);
+}
+
 /* nn_hid.c, as the game reads its controller (every frame; looked at every 100 ms): the face or the controls changed, or a
    part found since that still shows what was before? */
 static int live_parts(void);
@@ -1046,6 +1083,12 @@ void hos_prompts_live(void) {
     uint32_t found_times = 0;
     const int pool = game_prompts_textures_found(&found_times);   /* (the Button prompts mod, told of the pools by nvn_native.c) */
     if (__atomic_load_n(&live_face_now, __ATOMIC_RELAXED) < 0 || InterlockedCompareExchange(&busy, 1, 0)) return;
+    if (pictures()) {
+        const int64_t t = hos_now_ns();
+        if (t - last >= 100000000) last = t, live_pictures();
+        InterlockedExchange(&busy, 0);
+        return;
+    }
     if (!pool && !__atomic_load_n(&lay_n, __ATOMIC_ACQUIRE) && !game_prompts_layouts_at() && !game_prompts_font_at()) {
         InterlockedExchange(&busy, 0);
         return;
@@ -1118,6 +1161,7 @@ static volatile LONG romfs_state[3];
 /* what the Insert menu's Button prompts row can change at once (vk_api.h HOS_PROMPTS_LIVE_*): the parts the game has loaded
    from files served here, found, and the ones none was served for (a restart changes them no more); 0 with none found */
 static int live_parts(void) {
+    if (pictures()) return game_pictures_found() ? HOS_PROMPTS_LIVE_ALL : 0;
     const int found = (game_prompts_textures_found(NULL) ? HOS_PROMPTS_LIVE_TEXTURES : 0) |
                       (game_prompts_layouts_at() ? HOS_PROMPTS_LIVE_LAYOUTS : 0) | (game_prompts_font_at() ? HOS_PROMPTS_LIVE_TEXTS : 0);
     if (!found) return 0;
@@ -1559,6 +1603,7 @@ int hos_prompts_startup_file(const char *key, char *out, size_t cap) {
    A mod's own wins, but for the size table, which gets our entries merged in (sizes), and the layouts, ours put in where
    the mod left the game's (build_layouts_for); its textures are its own here, drawn on once loaded (textures_over) */
 int hos_prompts_romfs(const char *key, const char *mod, char *out, size_t cap) {
+    if (pictures()) return !mod && picture_file(key, out, cap);   /* (a mod's own file: as the mod has it) */
     volatile LONG *const state = romfs_state;
     const size_t kn = strlen(key);
     if (!strncmp(key, SIZES_PATH, sizeof SIZES_PATH - 1) && kn > 14 && !strcmp(key + kn - 14, ".rsizetable.zs")) {

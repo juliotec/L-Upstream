@@ -19,7 +19,7 @@ pub struct Missing {
 }
 
 /// `nn::audio::Foo` of `_ZN2nn5audio3FooE...` and `foo` of `_Z3foo...` (the arguments left out); any other as it is.
-fn cpp_name(symbol: &str) -> String {
+pub fn cpp_name(symbol: &str) -> String {
     let Some(rest) = symbol.strip_prefix("_Z") else { return symbol.into() };
     let nested = rest.strip_prefix('N');
     let mut rest = nested.unwrap_or(rest);

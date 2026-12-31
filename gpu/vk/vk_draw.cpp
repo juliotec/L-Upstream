@@ -21838,7 +21838,7 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background, b
                         return true;
                     };
                     for (size_t k = 0; k < count && !prepare_stopped(); k++)
-                        if (seed_is_compute(k)) seed_compute(k, 64, {}, want_variant, refresh);
+                        if (seed_is_compute(k)) seed_compute(k, prepare_variants(), {}, want_variant, refresh);
                     if (moved) {
                         // New pipelines can replace bytes without growing the driver's cache.
                         pcache_saved_size = 0;   // invalidate the size shortcut for this save
@@ -21990,12 +21990,12 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background, b
             if (seed_is_compute(k)) {   // (longshot) a compute program with each of its texture variants, each warmed
                 if (i % 3 == 0) {
                     warm_credited = 0, warm_seen = false;
-                    const SeedVariants v = seed_compute(k, 64, warm_compute);
+                    const SeedVariants v = seed_compute(k, prepare_variants(), warm_compute);
                     uint64_t credited = warm_credited;
                     SeedVariants own;
                     if (seed_lists && !prepare_stopped()) {
                         warm_credited = 0;   // the alternate gets its own share
-                        own = seed_compute(k, 64, warm_compute, want_variant);
+                        own = seed_compute(k, prepare_variants(), warm_compute, want_variant);
                         credited += warm_credited;
                     }
                     if (!apart) {

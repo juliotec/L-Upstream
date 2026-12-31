@@ -37,6 +37,7 @@ TEST_CASE("progress counts listed keys only when the seed can produce them") {
 struct SeedVariants { size_t variants = 0; bool capped = false; };
 static bool prepare_stopped() { return false; }
 // Use the worker and seed_compute's real selection. Stop at the point where translation would start.
+static size_t prepare_variants() { return 64; }
 template<class Warm>
 static SeedVariants seed_compute(size_t i, size_t, Warm warm, bool (*want_variant)(uint64_t) = nullptr) {
 #include "cut/seed_compute_selection.inc"

@@ -34,8 +34,11 @@ pub struct Dictionaries {
 }
 
 impl Dictionaries {
-    /// The dictionaries of `romfs`'s pack.
+    /// The dictionaries of `romfs`'s pack; none for a game without one, whose frames name none.
     pub fn load(romfs: &dyn Romfs) -> Result<Dictionaries> {
+        if !romfs.has(DICTIONARY_PACK) {
+            return Ok(Dictionaries { files: Vec::new() });
+        }
         Dictionaries::from_pack(&romfs.read(DICTIONARY_PACK)?)
     }
 

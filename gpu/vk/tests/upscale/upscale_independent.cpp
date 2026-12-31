@@ -93,7 +93,7 @@ VkImageCopy last_copy;
 bool make_pipe(Pipe& p, const uint32_t* code, size_t bytes, std::initializer_list<int> types, uint32_t push) {
     const bool pq = code == FG_SCALE_PQ_COMP_SPV;
     EXPECT((pq ? bytes == sizeof FG_SCALE_PQ_COMP_SPV : code == FG_SCALE_COMP_SPV && bytes == sizeof FG_SCALE_COMP_SPV));
-    EXPECT(types.size() == 3 && push == 32);
+    EXPECT(types.size() == 3 && push == 36);
     EXPECT(*types.begin() == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && *(types.begin() + 1) == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
     const bool fail = pq ? pq_pipe_fail : pipe_fail;
     ++pipe_calls; p.set = 1; p.layout = 2; p.pipe = fail ? 0 : pq ? 5 : 3; return !fail;
@@ -131,10 +131,10 @@ void vkCmdCopyImage(int, VkImage src, int, VkImage dst, int, int count, const Vk
 }
 void pass(int, const Pipe& p, std::initializer_list<std::pair<VkImageView, VkSampler>> b,
           uint32_t w, uint32_t h, const void* data, uint32_t bytes) {
-    EXPECT((p.pipe == 3 || p.pipe == 5) && b.size() == 3 && b.begin()->first && b.begin()->second == 4 && bytes == 32);
+    EXPECT((p.pipe == 3 || p.pipe == 5) && b.size() == 3 && b.begin()->first && b.begin()->second == 4 && bytes == 36);
     EXPECT((b.begin() + 2)->first && (b.begin() + 2)->second == 4);
     EXPECT((b.begin() + 1)->first && !(b.begin() + 1)->second);
-    struct PC { int mode; float x0, x1; int side; int crop[4]; } pc;
+    struct PC { int mode; float x0, x1; int side; int crop[4]; int down; } pc;
     std::memcpy(&pc, data, sizeof pc);
     ++dispatches; dispatched_mode = pc.mode;
     dispatched_side = pc.side; dispatched_x0 = pc.x0; dispatched_x1 = pc.x1;
@@ -207,7 +207,7 @@ static int run_case(const std::string&) {
         uint32_t sw = 0, sh = 0, dw = 0, dh = 0;
         EXPECT(std::sscanf(first, "%d %d %u %u %u %u %d", &f, &side, &sw, &sh, &dw, &dh, &cy) == 7);
         reset(); opts.upscale = f;
-        if (side) wide_now = WideSides{0.125f, side};
+        if (side) wide_now = WideSides{0.125f, (int16_t)side};
         const int crop[] = {0, cy, int(sw), int(sh) - 2 * cy};
         framegen_scale(1, 12, 11, sw, sh, cy ? crop : nullptr, dw, dh, pq_first);
         const uint32_t cw = sw, ch = sh - 2 * uint32_t(cy);
@@ -392,7 +392,7 @@ static int run_case(const std::string&) {
                 for (int filter : {0, 1, 2})
                     for (const G& g : gs) {
                         if (!side && x0 != 0.25f) continue;
-                        reset(); opts.upscale = filter; wide_now = WideSides{side ? x0 : 0.0f, side};
+                        reset(); opts.upscale = filter; wide_now = WideSides{side ? x0 : 0.0f, (int16_t)side};
                         in_state(state);
                         if (filter == 0) {   // (Off: beside sides a pass, the plain filter's, mode 0, never mode 3; else none at 1:1)
                             framegen_scale(1, 12, 11, g.sw, g.sh, g.crop, g.dw, g.dh, pq);
@@ -425,7 +425,7 @@ static int run_case(const std::string&) {
                     for (int dx = -2; dx <= 2; dx++)
                         for (int dy = -2; dy <= 2; dy++) {
                             if (!side && x0 != 0.25f) continue;
-                            reset(); opts.upscale = filter; wide_now = WideSides{side ? x0 : 0.0f, side};
+                            reset(); opts.upscale = filter; wide_now = WideSides{side ? x0 : 0.0f, (int16_t)side};
                             in_state(state);
                             EXPECT(framegen_scale(1, 12, 11, 5120, 1440, nullptr, 5120 + dx, 1440 + dy, pq) && dispatches >= 1);
                             EXPECT(dispatched_mode == (dx == 0 && dy == 0 && !side ? 3 : filter));

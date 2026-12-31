@@ -1,0 +1,11 @@
+[package]
+name = "step-blend"
+description = "What is drawn between two steps of a game that advances in fixed ones: each object's last two poses, and the pose between them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true

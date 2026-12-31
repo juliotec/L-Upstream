@@ -8,7 +8,8 @@ use std::fs::{File, OpenOptions};
 use std::sync::Arc;
 
 use game_core::prompts::{BINDS, FontWrite};
-use sysmod_prompts::base::{Base, Run, moved};
+use prompt_files::base::{Base, Run, moved, patch_file};
+use prompt_files::pictures::{self, Shown};
 use sysmod_prompts::guide::{Placement, PreparedGuide};
 
 mod guide_text;
@@ -301,7 +302,7 @@ pub unsafe extern "C" fn game_prompts_patch(
     // SAFETY: the caller's contract.
     let rs = unsafe { runs(rs, n) };
     let out = std::path::PathBuf::from(out.to_string_lossy().into_owned());
-    c_int::from(sysmod_prompts::patch_file(&rel.to_string_lossy(), &base, rs, &out))
+    c_int::from(patch_file(&rel.to_string_lossy(), &base, rs, &out))
 }
 
 /// The textures as served: their base and the runs written over it. 1 when they are a texture file known, and their
@@ -402,6 +403,7 @@ pub unsafe extern "C" fn game_prompts_runs_move(base: *const c_void, rs: *mut Ga
 #[unsafe(no_mangle)]
 pub extern "C" fn game_prompts_pool(mem: u64, size: u64) {
     sysmod_prompts::pool(mem, size);
+    pictures::pool(mem, size);
 }
 
 /// The host's event (`nvnMemoryPoolFinalize`): the game finalized the memory pool of storage `mem`. A change being
@@ -409,6 +411,7 @@ pub extern "C" fn game_prompts_pool(mem: u64, size: u64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn game_prompts_pool_gone(mem: u64) {
     sysmod_prompts::pool_gone(mem);
+    pictures::pool_gone(mem);
 }
 
 /// The textures' pool: 1 found now (else 0); `*found` how many times it was found (null: not wanted).
@@ -431,7 +434,7 @@ pub unsafe extern "C" fn game_prompts_textures_found(found: *mut u32) -> c_int {
 /// # Safety
 ///
 /// Each pointer null or writable.
-unsafe fn put_out(p: sysmod_prompts::live::Put, written: *mut usize, put_back: *mut usize, outside: *mut usize) {
+unsafe fn put_out(p: prompt_files::region::Put, written: *mut usize, put_back: *mut usize, outside: *mut usize) {
     for (to, v) in [(written, p.written), (put_back, p.put_back), (outside, p.outside)] {
         if !to.is_null() {
             // SAFETY: the caller's contract.
@@ -629,4 +632,90 @@ pub unsafe extern "C" fn game_prompts_font_bind(otf: *mut u8, n: usize, face: c_
     // SAFETY: the caller's contract.
     let (otf, bind) = unsafe { (core::slice::from_raw_parts_mut(otf, n), binds(bind)) };
     game_core::prompts::bind_font(otf, face, &bind)
+}
+
+/// The host's list of the controls the prompts follow ([`GAME_PROMPTS_BINDS`]) on `face`.
+///
+/// # Safety
+///
+/// `bind` holds [`GAME_PROMPTS_BINDS`] numbers.
+unsafe fn shown(face: c_int, bind: *const c_int) -> Option<Shown> {
+    // SAFETY: the caller's contract.
+    let binds = unsafe { core::slice::from_raw_parts(bind, BINDS) };
+    Some(Shown::of(usize::try_from(face).ok()?, binds))
+}
+
+/// Whether the game draws its buttons from pictures the builder made others for (`dir`: the game folder's `prompts/`, read at
+/// the first call): then the prompts' other parts, a font and layouts, are not this game's.
+///
+/// # Safety
+///
+/// `dir` NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_pictures_here(dir: *const c_char) -> c_int {
+    // SAFETY: the caller's contract.
+    let dir = unsafe { core::ffi::CStr::from_ptr(dir) }.to_str();
+    c_int::from(dir.is_ok_and(|d| pictures::here(std::path::Path::new(d))))
+}
+
+/// The file at `key` (a RomFS path, lower case) with this face's buttons for these controls, made in the folder `made`: 1 with
+/// its path in `out`, 0 when the game's own is to be served.
+///
+/// # Safety
+///
+/// `key` and `made` NUL-terminated, `bind` [`GAME_PROMPTS_BINDS`] numbers, `out` writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_pictures_serve(
+    key: *const c_char,
+    face: c_int,
+    bind: *const c_int,
+    made: *const c_char,
+    out: *mut c_char,
+    cap: usize,
+) -> c_int {
+    // SAFETY: the caller's contract.
+    let (key, made, shown) = unsafe {
+        (core::ffi::CStr::from_ptr(key).to_str(), core::ffi::CStr::from_ptr(made).to_str(), shown(face, bind))
+    };
+    let (Ok(key), Ok(made), Some(shown)) = (key, made, shown) else { return 0 };
+    let path = pictures::serve(key, &shown, std::path::Path::new(made));
+    let Some(path) = path.and_then(|p| p.into_os_string().into_string().ok()).filter(|p| p.len() < cap) else {
+        return 0;
+    };
+    // SAFETY: the path and its end fit in the caller's `cap` bytes.
+    unsafe {
+        core::ptr::copy_nonoverlapping(path.as_ptr(), out.cast(), path.len());
+        out.add(path.len()).write(0);
+    }
+    1
+}
+
+/// Whether the game opens one of the pictures' files (`key`: a RomFS path, lower case).
+///
+/// # Safety
+///
+/// `key` NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_pictures_file(key: *const c_char) -> c_int {
+    // SAFETY: the caller's contract.
+    c_int::from(unsafe { core::ffi::CStr::from_ptr(key) }.to_str().is_ok_and(pictures::file))
+}
+
+/// These controls shown in every such file the game has loaded.
+///
+/// # Safety
+///
+/// `bind` holds [`GAME_PROMPTS_BINDS`] numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_pictures_show(face: c_int, bind: *const c_int) {
+    // SAFETY: the caller's contract.
+    if let Some(shown) = unsafe { shown(face, bind) } {
+        pictures::show(&shown);
+    }
+}
+
+/// Whether one was found where the game keeps it: a change shows at once.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_pictures_found() -> c_int {
+    c_int::from(pictures::found())
 }

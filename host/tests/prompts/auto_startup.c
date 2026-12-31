@@ -21,6 +21,7 @@ static volatile LONG setup_state, romfs_state[3], guide_state;
 static char opened_table[MAX_PATH], prompt_paths[3][MAX_PATH], guide_locale[MAX_PATH], guide_paths[3][MAX_PATH];
 static const char *const faces[HOS_PROMPT_N] = {[HOS_PROMPT_SWITCH] = "switch", [HOS_PROMPT_PS5] = "ps5", [HOS_PROMPT_KEYBOARD] = "keyboard"};
 static int keyboard_built, keyboard_textures, n64_a_built, face, tables;
+__attribute__((unused)) static int paddles_built;
 static int setting_button_prompts, setting_layout_preset = 5, layout_ms;
 static int now_ms, arrival_ms, spurious, started_ms;
 static volatile LONG64 auto_deadline_ns;
@@ -86,6 +87,7 @@ static int wait_for_pad(DWORD ms) {
 #define AcquireSRWLockShared(lock) ((void)0)
 #define ReleaseSRWLockShared(lock) ((void)0)
 #define SleepConditionVariableSRW(cv, lock, ms, flags) wait_for_pad(ms)
+static int pictures(void) { return 0; }   /* (a game with a font and layouts) */
 #include "cut/prompts_auto_wait.inc"
 
 static int setup(char *dir, size_t cap, int *out);
@@ -109,6 +111,7 @@ static int prompt_archive(const char *key) { assert(!strcmp(key, FONT_PATH)); re
 #define guide_locale_key(key, kn) 0
 #define hos_mods_replaces_any(files, n) ((void)(files), 0)
 #define startup_guide_files(key, paths) ((void)(paths), 0)
+static int picture_file(const char *key, char *out, size_t cap) { (void)key; (void)out; (void)cap; return 0; }
 #include "cut/prompts_auto_startup.inc"
 
 static void check(int table, int load_ms, int arrival, int expected_ms, int expected_face) {

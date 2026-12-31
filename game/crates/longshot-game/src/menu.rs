@@ -177,7 +177,7 @@ fn startup_rows() -> Arc<Vec<MenuRow>> {
                 rows.push(MenuRow {
                     mod_id: man.id.to_string(),
                     key: d.key.to_string(),
-                    label: d.label.to_string(),
+                    label: games::running().name_of(&man.id, &d.key, &d.label),
                     help: d.help.to_string(),
                     kind: d.kind.clone(),
                     section: d.section.clone(),

@@ -10,10 +10,15 @@ exactly its inputs.
 - [`src/lib.rs`](src/lib.rs): `Finish`, what the driver calls; `title_res`, the exe's name for Windows.
 - [`src/texts.rs`](src/texts.rs): the text that names the console, reworded for a PC in every language (`texts/`).
 - [`src/prompts/`](src/prompts/mod.rs): what every game's button prompts for other controllers take: the icon font redrawn
-  per face, the faces and their icons, the files' formats and their cache (`prompts/`, served by `host/prompts.c`). A game's
-  own textures and layouts are in its package ([`game-prompts`](../game-prompts/README.md)). With
-  [`src/font/`](src/font/mod.rs) (an OpenType CFF font with glyphs added), [`src/texture/`](src/texture/mod.rs) (the game's
-  ASTC and BC4 textures read and written back) and [`src/bffh.rs`](src/bffh.rs) (its layouts read).
+  per face, or the pictures a game draws its buttons from ([`pictures.rs`](src/prompts/pictures.rs)), the faces and their
+  icons, the files' formats and their cache (`prompts/`, served by `host/prompts.c`). For a game that shows the controller
+  itself: Longshot's drawings of them (`controllers/`) and where each control is in one
+  ([`controllers.rs`](src/prompts/controllers.rs)), the lines from a label to a control
+  ([`lines.rs`](src/prompts/lines.rs)), and a picture made of both in a game's look, following the bindings
+  ([`guide.rs`](src/prompts/guide.rs)). A game's own textures and layouts are
+  in its package ([`game-prompts`](../game-prompts/README.md)). With [`src/font/`](src/font/mod.rs) (an OpenType CFF font
+  with glyphs added), [`src/bffnt.rs`](src/bffnt.rs) (a Nintendo picture font read), [`src/texture/`](src/texture/mod.rs)
+  (the game's ASTC and BC4 textures read and written back) and [`src/bffh.rs`](src/bffh.rs) (its layouts read).
 - [`src/census.rs`](src/census.rs): every shader program in the game's archives (`longshot_shaders.bin`).
 - [`src/pipelines.rs`](src/pipelines.rs): the pipeline lists a release ships (`longshot_pipeline_states_shipped.bin`);
   [`src/share.rs`](src/share.rs): a player's list zipped for the "Submit your pipelines" issue (`longshot-builder dev share`).

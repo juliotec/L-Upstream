@@ -1,6 +1,7 @@
-// The System page's controller guide (host/prompt_guides.c) on every face (build-assets' faces, read by guide_faces.rs) under
-// the game's controls and wild ones: one line a bound row, straight pieces that neither cross nor loop, rows inside the page
-// and apart, the game's own rows for its own controls; and the builder's face geometry (HPGF) and startup plan.
+// The System page's controller guide (host/prompt_guides.c) on every face (build-assets' faces, read by game-prompts'
+// example guide_faces.rs) under the game's controls and wild ones: one line a bound row, straight pieces that neither
+// cross nor loop, rows inside the page and apart, the game's own rows for its own controls; and the builder's face
+// geometry (HPGF) and startup plan.
 #include "check.h"
 #include <algorithm>
 #include <array>

@@ -9,6 +9,7 @@
    Environment: HOS_TRACE=1 (log HLE calls), HOS_MEMORY_MB (memory the game is told it has),
                 HOS_NVN_CONTINUE=1 (go on past nvnBootstrapLoader). */
 #include "hos.h"
+#include "program_args.h"
 #include "romfs.h"
 #include "romfs_index.h"
 #ifdef TRACY_ENABLE
@@ -266,6 +267,15 @@ uint64_t hos_guest_size(void) { return GUEST_SPACE; }
 
 /* Call guest code at `addr` as a fresh call from the top of the main thread's stack, with whatever arguments the
    caller put in x0-x7 (call_guest clears x0 and x1 first; call_guest_args keeps them). */
+/* HOS_GAME_ARGS=<text>: the program's arguments, some of which choose between two ways a game has of doing a thing */
+static uint64_t program_args(void) {
+    const char *args = getenv("HOS_GAME_ARGS");
+    if (!args || !*args) return 0;
+    const uint64_t area = hos_sys_xalloc(PROGRAM_ARGS_AREA, 16);
+    if (program_args_fill((uint8_t *)GP(area), args)) hos_log("boot: the program's arguments: %s", args);
+    else hos_log("boot: HOS_GAME_ARGS is too long (over %d characters): left out", PROGRAM_ARGS_TEXT);
+    return area;
+}
 static void call_guest_args(Ctx *c, uint64_t addr, uint64_t sp, const char *what) {
     A64Fn f = hos_game_lookup(addr);
     if (!addr || !f) hos_fatal(c, "%s: no function at %#llx", what, (unsigned long long)addr);
@@ -1046,7 +1056,7 @@ static int game_main(int argc, char **argv) {
     call_guest(c, im->entry_init_libc0, sp, "_init_libc0");
     hos_start_mark("libc0");
     c->x[0] = hos_thread_handle(hos_self());   /* the main thread's handle */
-    c->x[1] = 0;                               /* program arguments: none (an unmapped address) */
+    c->x[1] = program_args();                  /* program arguments: 0 for none (an unmapped address) */
     call_guest_args(c, im->entry_nnosInitialize, sp, "nnosInitialize");
     hos_start_mark("nnos");
     void hos_thread_adopt_guest(HosThread *t);

@@ -18,9 +18,9 @@ or draw it by hand and put it in [`faces/`](faces).
 | --- | --- | --- |
 | `OcarinaButton<A B X Y L R>_00.<pad input>.png` | the ocarina's notes: the note of that Switch button when it is on that pad input | the face's icon for the pad input (the face's `icons` in build-assets' `faces.rs`, a glyph of the face's Kenney font), the size of the game's own notes; for `switch`, a note on another note's button is the game's picture of that button |
 | `KeyTexFont<A B X Y>_00.<pad input>.png` | the white letters on black (the Talk ring's small buttons) | the icon's letter (its holes), or its shape when it has none |
-| `Controller_Pro.png` | the controller in the pause menu's controls page (System) | the game's own picture, its four face buttons with the face's labels |
+| `Controller_Pro.png` | the controller in the pause menu's controls page (System) | Longshot's drawing of the face's controller (build-assets' `controllers/`, which every game's pictures are made from); with none (the keyboard), the game's own picture, its four face buttons with the face's labels |
 | `Controller_Pro1.png`, `ControllerSh_Pro1.png` | the page's tinted copy of the controller, and its shadow | `Controller_Pro.png` (yours if you made one): each grey takes the colour the game's own picture and tinted copy give it |
-| `ControllerGuide_Pro_0<0 1>.png` | the page's leader lines that stay, whatever the controls | the face's place in `src/parts.rs` (where each control is in the picture) and the router in `src/guides.rs` |
+| `ControllerGuide_Pro_0<0 1>.png` | the page's leader lines that stay, whatever the controls | where each control is in the picture (build-assets' `controllers.rs`; the Switch's in `src/parts.rs`), this page's labels and look (`src/guides.rs`) and the router (build-assets' `lines.rs`) |
 | `ControllerGuide_Pro_0<0 1>.<Switch button>.<pad input>.png` | the line of that Switch button's label when it is on that pad input, drawn over the lines that stay | the same |
 | `ControllerGuide_Pro_0<2 3 4>.png` | the page's other lines: ZR (2), the d-pad's frame and line (3), L and R (4); they don't follow the controls | not made: the game's own, drawn for its Pro Controller, unless the face gives them by hand |
 
@@ -47,7 +47,7 @@ Switch buttons: `a b x y ls rs l r zl zr plus minus left up right down`.
 
 3. Build the game (or only the prompts, as in step 1 without `PROMPTS_DUMP`): your image takes the
    place of the made one. A controller picture of yours also makes the tinted copy and the shadow, unless you give those too.
-   Draw it in the game's greys, as `Controller_Pro.png` is (the body `#333333`, the buttons `#646464`, black outlines): the
+   Draw it in the greys of build-assets' `controllers/` (the body `#333333`, the buttons `#646464`, black outlines): the
    tinted copy gives each grey the game's own colour. A picture in colours of its own gives its `Controller_Pro1.png` too.
 
 An image of the wrong size stops the build with its name. A leader line of yours is written only where it has any of
@@ -56,5 +56,6 @@ whole over the game's, with the game's labels' bars kept under it: draw only the
 `xbox/`'s and `steamdeck/`'s were drawn with the router's lines and frames (`src/guides.rs`) to the face's `parts`, from
 the game's rows: ZR 333, L and R 446, the d-pad 1016).
 
-When a face's picture changes, its `parts` must follow it (the lines end on them): the pictures' pixels, `(x, y, r)` for each
-control, see the face's in `src/parts.rs`. Lines of yours in `ControllerGuide_Pro_0<2 3 4>.png` must follow too.
+A better drawing of a controller goes in build-assets' `controllers/`, for every game; one in `faces/<face>/` is this page's
+alone. When a face's picture changes, its `parts` must follow it (the lines end on them): the pictures' pixels, `(x, y, r)`
+for each control, see the face's in build-assets' `src/prompts/controllers.rs`. Lines of yours in `ControllerGuide_Pro_0<2 3 4>.png` must follow too.

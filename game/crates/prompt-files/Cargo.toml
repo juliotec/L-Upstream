@@ -1,0 +1,22 @@
+[package]
+name = "prompt-files"
+description = "The button prompts' part every game has: a game's file served with other bytes over it, the same file changed where the game keeps it, and the pictures of buttons a game draws"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+guest.workspace = true
+host-sys.workspace = true
+
+[dev-dependencies]
+build-assets.workspace = true
+build-base.workspace = true
+build-core.workspace = true
+guest = { workspace = true, features = ["fake"] }
+host-sys = { workspace = true, features = ["fake"] }
+
+[lints]
+workspace = true

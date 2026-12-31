@@ -16,3 +16,7 @@ toml.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# games::sample(), the package made up for the tests: for dev-dependencies alone
+sample = []

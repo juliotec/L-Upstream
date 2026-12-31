@@ -5992,7 +5992,7 @@ Exports: `state`, `decls`, `rows`, `texts`, `set`, `press`, `putText`, `putPad`,
 state() -> value
 ```
 
-Whether the renderer answers (`channel`; false: no renderer, or one too old to declare its settings, and `why` says so in a sentence to show), the calls it takes now (`ops`), the declarations' generation (it moves on when they change: built, or the menu's language changed), whether the Insert menu is open, and the vendor's upscaler that runs now (`upscaler`, null for none: the game's own network, Off, or a renderer too old to say), for what names it. `absent`: the menu's tabs, pages and settings that are another game's (its package's `[own]`), by their keys, the same for the whole run.
+Whether the renderer answers (`channel`; false: no renderer, or one too old to declare its settings, and `why` says so in a sentence to show), the calls it takes now (`ops`), the declarations' generation (it moves on when they change: built, or the menu's language changed), whether the Insert menu is open, and the vendor's upscaler that runs now (`upscaler`, null for none: the game's own network, Off, or a renderer too old to say), for what names it. `absent`: the menu's tabs, pages and settings that are another game's (its package's `[own]`), by their keys, the same for the whole run. `supported`: whether Longshot has a package made for this game, not its shared part alone.
 
 | | |
 |---|---|
@@ -6000,7 +6000,7 @@ Whether the renderer answers (`channel`; false: no renderer, or one too old to d
 | Context | `mod` |
 | Since | 0.1 |
 | Feature | `settingsHost.state` |
-| Returns | [`value`](#values): `{ channel, why, ops, generation, menuOpen, upscaler, absent }`. |
+| Returns | [`value`](#values): `{ channel, why, ops, generation, menuOpen, upscaler, absent, supported }`. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### decls()

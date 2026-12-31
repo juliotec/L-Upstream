@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 
 use guest::Ctx;
 use host_sys::ctx::{CtxBiased, enter};
-use sysmod_widescreen::Picture;
+use sysmod_widescreen::{Picture, Sides};
 
 /// First controller's mapped buttons before Toggle. Save a new choice only on a completed hold.
 #[unsafe(no_mangle)]
@@ -147,7 +147,8 @@ pub unsafe extern "C" fn game_wide_picture(
         ));
     }
     let picture = Picture::for_screen(want, (output_w, output_h), max_px, max_switch.is_some(), headset != 0);
-    game_code::picture(picture.as_ref().map_or((output_w, output_h), |p| p.out));
+    let size = picture.as_ref().map_or((output_w, output_h), |p| p.out);
+    wide_size::shown::set_picture(size);
     sysmod_widescreen::set_picture(picture);
     let Some(p) = picture else {
         // (the shape asked for, as the picture took it: an output of a shape of its own over want)
@@ -193,6 +194,8 @@ pub fn hex_prefix(s: &str) -> u32 {
 pub struct GameWideSides {
     /// The middle 16:9's left edge, a share of the width; 0 with no sides.
     pub x0: f32,
+    /// The middle 16:9's top edge on a narrower picture, a share of the height; 0 with nothing above and below.
+    pub y0: f32,
     /// 0 no sides, 1 out of focus, 2 black.
     pub side: i32,
     /// 1 when the sides may show (the renderer keeps its scale pass ready).
@@ -207,7 +210,7 @@ impl GameWideSides {
     #[must_use]
     pub fn of(s: sysmod_widescreen::Sides, world: Option<bool>) -> Self {
         let world = i32::from(world.unwrap_or(true));
-        GameWideSides { x0: s.x0, side: s.side, possible: i32::from(s.possible), world }
+        GameWideSides { x0: s.x0, y0: s.y0, side: s.side, possible: i32::from(s.possible), world }
     }
 }
 
@@ -219,7 +222,8 @@ pub(crate) fn world_program() -> (u64, &'static core::ffi::CStr) {
 
 /// Each present (`host/rx_backend.c`'s `host_wide_sides`, on the presenting thread): the widescreen mod's tick, the
 /// HUD's layout planned for the picture's shape, and the menu sides it gives the renderer in `*out`, with the scene
-/// mod's world (the output effects' `worldDrawn`, the widescreen mod on or off).
+/// mod's world (the output effects' `worldDrawn`, the widescreen mod on or off). A game without that mod has its own tell
+/// the sides (`wide_size::shown`).
 ///
 /// # Safety
 ///
@@ -227,7 +231,10 @@ pub(crate) fn world_program() -> (u64, &'static core::ffi::CStr) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hos_wide_ui_tick(out: *mut GameWideSides) {
     let world = sysmod_scene::world_drawn();
-    let sides = GameWideSides::of(sysmod_widescreen::present(wide_keep_forced(), world), world);
+    let own = sysmod_widescreen::present(wide_keep_forced(), world);
+    // (off, or in another game: that game's own mod)
+    let sides = if own == Sides::NONE { wide_size::shown::sides() } else { own };
+    let sides = GameWideSides::of(sides, world);
     // SAFETY: the caller's contract.
     if let Some(out) = unsafe { out.as_mut() } {
         *out = sides;
@@ -411,13 +418,17 @@ mod tests {
     #[test]
     fn the_world_reaches_the_renderer_with_the_widescreen_mod_off() {
         let tick = || {
-            let mut out = GameWideSides { x0: 1.0, side: 9, possible: 9, world: 9 };
+            let mut out = GameWideSides { x0: 1.0, y0: 1.0, side: 9, possible: 9, world: 9 };
             // SAFETY: test: a local.
             unsafe { hos_wide_ui_tick(&raw mut out) };
             out
         };
         sysmod_scene::note(Some(false));
-        assert_eq!(tick(), GameWideSides { x0: 0.0, side: 0, possible: 0, world: 0 }, "a menu: no world, no sides");
+        assert_eq!(
+            tick(),
+            GameWideSides { x0: 0.0, y0: 0.0, side: 0, possible: 0, world: 0 },
+            "a menu: no world, no sides"
+        );
         sysmod_scene::note(Some(true));
         assert_eq!(tick().world, 1);
         sysmod_scene::note(None);

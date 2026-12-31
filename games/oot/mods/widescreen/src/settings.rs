@@ -38,7 +38,7 @@ pub mod legacy {
 }
 
 /// Ultrawide menus' value for Extended (`HOS_WIDE_MENUS_EXTENDED`).
-pub const WIDE_MENUS_EXTENDED: i64 = 3;
+pub const WIDE_MENUS_EXTENDED: i64 = wide_size::shown::menus::EXTENDED;
 /// HUD layout's value for Middle 16:9.
 pub const HUD_LAYOUT_MIDDLE: i64 = 1;
 /// HUD layout's value for Custom.

@@ -8,6 +8,7 @@ license = "GPL-3.0-or-later"
 api = "0.1"
 runtime = "js"
 entry = "src/main.ts"
+requires = ["camera.setFovScale"]
 permissions = ["camera.write"]
 system = { enabled = "always" }
 

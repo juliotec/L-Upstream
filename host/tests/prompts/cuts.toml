@@ -492,3 +492,21 @@ between = ["                const int type = hos_sdl_pad_type(pads[i].gc);", "  
 [[prompts_pad_type.mutant]]
 name = "SDL's type kept as it is, the HORI pad's the Switch's"
 replace = [["state_type = hos_prompts_type_of_pad(sdl, type, pads[i].vendor, pads[i].product, pads[i].steam != 0);", "state_type = type;"]]
+
+# (a game that draws its buttons from pictures: its files, its live changes and its parts are the game side's)
+[prompts_pictures]
+source = "host/prompts.c"
+parts = [{block = "static int pictures(void) {"}, {block = "static int picture_file("}, {block = "static void live_pictures(void) {"},
+         {block = "static int live_parts(void) {"}, {block = "void hos_prompts_live(void) {"}, {block = "int hos_prompts_romfs("}]
+
+[[prompts_pictures.mutant]]
+name = "a mod's own file replaced"
+replace = [["return !mod && picture_file(key, out, cap);", "return picture_file(key, out, cap);"]]
+
+[[prompts_pictures.mutant]]
+name = "a change waits for the next start"
+replace = [["if (t - last >= 100000000) last = t, live_pictures();", ""]]
+
+[[prompts_pictures.mutant]]
+name = "the menu told a change shows at once, with nothing found"
+replace = [["return game_pictures_found() ? HOS_PROMPTS_LIVE_ALL : 0;", "return HOS_PROMPTS_LIVE_ALL;"]]

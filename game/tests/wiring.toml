@@ -61,7 +61,7 @@ why = "the core installs the mods' field-of-view factors on camera.lens"
 
 [[rule]]
 file = "game/mods/fov/mod.toml"
-has = ["runtime = \"js\"\nentry = \"src/main.ts\"\npermissions = [\"camera.write\"]", """id = "field_of_view"
+has = ["runtime = \"js\"\nentry = \"src/main.ts\"\nrequires = [\"camera.setFovScale\"]\npermissions = [\"camera.write\"]", """id = "field_of_view"
 type = "slider\"""", "min = 50\nmax = 150\nstep = 5\ndefault = 100", "store = \"options\"\nlegacyId = 51", 'defaultText = "100% (original)"']
 lacks = ["[[sites]]", "sites ="]
 why = "the mod sets the core's factor (no site of its own); the row keeps its range and option id 51 for old files and input movies"

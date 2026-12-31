@@ -52,6 +52,10 @@ impl Need {
     }
 }
 
+fn pipelines() -> Vec<Step> {
+    vec![Step::Pipelines]
+}
+
 /// What is a game's alone: no other game has it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,9 +86,18 @@ pub struct Game {
     pub title: String,
     /// The builds it is made for: `main`'s build ids, 40 lower-case hex digits (32 when the rest is zeros).
     pub builds: Vec<String>,
+    /// Each build's version as the console shows it (`1.2.0`), in the order of `builds`: what a player with another one is
+    /// told to use.
+    #[serde(default)]
+    pub versions: Vec<String>,
+    /// Each build's update number as a dump has it (0 the game with no update, then 65536 more each), in the same order: tells
+    /// a newer dump from an older one that does not say its version.
+    #[serde(default)]
+    pub updates: Vec<u32>,
     /// How a whole dump's size tells it from a damaged one, as a player with a damaged one reads it.
     pub dump_size: Option<String>,
-    /// The finish steps its files have what it takes for.
+    /// The finish steps its files have what it takes for: `pipelines`, which every game has, when it says none.
+    #[serde(default = "pipelines")]
     pub finish: Vec<Step>,
     /// The picture of its Steam tile, when it has one.
     pub banner: Option<Banner>,
@@ -94,6 +107,9 @@ pub struct Game {
     /// What is its alone.
     #[serde(default)]
     pub own: Own,
+    /// Names of its own for settings of every game's system mods, each by `<mod's id>:<setting's id>`: what a button does in it.
+    #[serde(default)]
+    pub names: BTreeMap<String, String>,
     /// Switches it needs another value of, under the player's.
     #[serde(default)]
     pub switches: BTreeMap<String, String>,
@@ -104,6 +120,12 @@ pub struct Game {
 }
 
 impl Game {
+    /// Whether a package is made for it: not the base alone ([`generic`]), which the menu and the builder say.
+    #[must_use]
+    pub fn supported(&self) -> bool {
+        !self.builds.is_empty()
+    }
+
     /// Whether the builder's finish runs `step` for it.
     #[must_use]
     pub fn does(&self, step: Step) -> bool {
@@ -129,6 +151,12 @@ impl Game {
         let settings = others().flat_map(|o| &o.settings).filter(|s| !self.own.settings.contains(s));
         let pages = others().flat_map(|o| &o.pages).filter(|p| !self.own.pages.contains(p));
         settings.filter_map(|s| s.split_once(':').map(|(_, key)| key)).chain(pages.map(String::as_str))
+    }
+
+    /// The name the system mod `id`'s setting `key` has in this game: its own for it, else `label`, the setting's.
+    #[must_use]
+    pub fn name_of(&self, id: &str, key: &str, label: &str) -> String {
+        self.names.get(&format!("{id}:{key}")).map_or(label, String::as_str).to_owned()
     }
 
     fn others(&self) -> impl Iterator<Item = &'static Game> + '_ {
@@ -165,15 +193,30 @@ pub fn generic() -> &'static Game {
         default: false,
         title: String::new(),
         builds: Vec::new(),
+        versions: Vec::new(),
+        updates: Vec::new(),
         dump_size: None,
-        finish: vec![Step::Pipelines],
+        finish: pipelines(),
         banner: None,
         needs: Vec::new(),
         own: Own::default(),
+        names: BTreeMap::new(),
         switches: BTreeMap::new(),
         shaders: String::new(),
     });
     &GENERIC
+}
+
+/// The package made up for the tests (`games/tests/sample`): a second game, which is none. Not one of [`games`], so nothing that
+/// looks for a package finds it.
+#[cfg(any(test, feature = "sample"))]
+#[must_use]
+pub fn sample() -> &'static Game {
+    static SAMPLE: LazyLock<Game> = LazyLock::new(|| {
+        toml::from_str(include_str!("../tests/sample/game.toml"))
+            .unwrap_or_else(|e| panic!("games/tests/sample/game.toml: {e}"))
+    });
+    &SAMPLE
 }
 
 /// Whether `a` and `b` are one build's id: either may be cut short (8 digits or more) or have the id field's zeros after
@@ -271,13 +314,21 @@ mod tests {
         ids.sort();
         assert_eq!(folders, ids);
         assert!(games()[0].default && games()[1..].iter().all(|g| !g.default), "the default one is the first");
+        for g in games() {
+            assert_eq!(
+                (g.versions.len(), g.updates.len()),
+                (g.builds.len(), g.builds.len()),
+                "{}: a version each",
+                g.id
+            );
+        }
         for ((id, ..), g) in FILES.iter().zip(games()) {
             assert_eq!(*id, g.id);
         }
     }
 
-    /// An own setting is one of every game's mods: a renamed one would show in every game, one of a game's own mod is the
-    /// game's already.
+    /// An own setting, or one named, is one of every game's mods: a renamed one would show in every game, one of a game's own
+    /// mod is the game's already.
     #[test]
     fn what_a_game_owns_is_there() {
         let mods = root().join("../game/mods");
@@ -287,7 +338,7 @@ mod tests {
                 let manifest = mods.join(id.strip_prefix("system/").unwrap()).join("mod.toml");
                 assert!(!manifest.exists(), "{id}: every game's and {}'s", g.id);
             }
-            for s in &g.own.settings {
+            for s in g.own.settings.iter().chain(g.names.keys()) {
                 let (id, key) = s.split_once(':').unwrap();
                 let file = mods.join(id.strip_prefix("system/").unwrap()).join("mod.toml");
                 let text = std::fs::read_to_string(&file).unwrap();
@@ -341,7 +392,49 @@ mod tests {
         assert!(["cheats", "nfc", "lens_of_truth_eye"].iter().all(|k| absent(&another).contains(k)));
         assert!(!absent(&owner).contains(&"cheats") && !absent(&owner).contains(&"lens_of_truth_eye"));
         assert!(absent(&owner).contains(&"nfc"));
-        assert!(absent(default).is_empty());
+        assert!(default.own.settings.iter().all(|s| !absent(default).contains(&s.split_once(':').unwrap().1)));
+        owner.names = [("system/controls:bind_a".to_owned(), "A: Jump".to_owned())].into();
+        assert_eq!(owner.name_of("system/controls", "bind_a", "A"), "A: Jump");
+        assert_eq!(owner.name_of("system/controls", "bind_b", "B"), "B", "a row it has no name for keeps its own");
+    }
+
+    #[test]
+    fn a_game_whose_anti_aliasing_the_renderer_leaves_out_has_its_row() {
+        for g in games().iter().filter(|g| g.shaders.contains("aa-weights ")) {
+            assert!(g.takes_setting("system/graphics", "game_aa"), "{}: system/graphics:game_aa in [own]", g.id);
+        }
+    }
+
+    #[test]
+    fn a_name_a_title_and_a_build_are_enough() {
+        let text = "id = \"racer\"\nname = \"A Racing Game\"\ntitle = \"0100000000001000\"\nbuilds = [\"00112233445566778899aabbccddeeff\"]";
+        let game: Game = toml::from_str(text).unwrap();
+        let base = generic();
+        assert!(game.supported() && !base.supported());
+        assert_eq!((&game.finish, &game.own, &game.switches), (&base.finish, &base.own, &base.switches));
+        assert_eq!(game.shaders, "");
+        // (what the base cannot do by itself is not promised in it)
+        for g in [&game, base] {
+            assert!(!g.takes_setting("system/graphics", "game_aa") && g.absent().any(|k| k == "game_aa"));
+        }
+    }
+
+    #[test]
+    fn the_sample_is_a_second_game_and_never_offered() {
+        let (default, sample) = (&games()[0], sample());
+        assert!(games().iter().all(|g| g.id != sample.id && g.title != sample.title));
+        for build in &sample.builds {
+            assert_eq!(for_build(build), None);
+        }
+        assert_eq!(by_title(u64::from_str_radix(&sample.title, 16).unwrap()), None);
+        assert_eq!((sample.versions.len(), sample.updates.len()), (sample.builds.len(), sample.builds.len()));
+        assert!(sample.supported() && sample.does(Step::Pipelines) && !sample.does(Step::ShaderList));
+        // (what is the default game's alone is not in it, what every game has is, and what it says itself)
+        assert!(!sample.takes_mod("system/heart-alert") && sample.takes_mod("system/graphics"));
+        assert!(!sample.takes_setting("system/graphics", "lens_of_truth_eye"));
+        assert!(sample.takes_setting("system/graphics", "game_aa"));
+        assert_eq!(sample.name_of("system/controls", "bind_a", "A"), "A: Jump");
+        assert_eq!(default.name_of("system/controls", "bind_a", "A"), "A");
     }
 
     #[test]

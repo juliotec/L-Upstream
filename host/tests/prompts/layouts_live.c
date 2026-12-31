@@ -52,6 +52,9 @@ static void live_layouts(const char *dir, int face, const int *bind) {
     (void)dir; written_face = face; written_binding = bind[0]; layout_writes++;
 }
 static int live_font(const char *dir, int face, const int *bind) { (void)dir; (void)face; (void)bind; return 1; }
+static int pictures(void) { return 0; }   /* (a game with a font and layouts) */
+static int game_pictures_found(void) { return 0; }
+static void live_pictures(void) {}
 #include "cut/prompts_live.inc"
 int main(void) {
     layout_at = 0x10000; /* found, search closed; textures and font supplied by a mod */

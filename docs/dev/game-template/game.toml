@@ -4,13 +4,22 @@ name = "GAME_NAME"      # as the game writes it
 # The build's log says both on its line "the game: ...".
 title = "TITLE_ID"      # 16 hex digits
 builds = ["BUILD_ID"]   # 32 or 40 hex digits, one for each version of the game the package is made for
-# The pipeline lists work for every game. The other steps need files of a kind this game may not have.
-finish = ["pipelines"]
+versions = ["1.0.0"]    # each build's version, as the console shows it
+updates = [0]           # and its update number: 0 with no update, 131072 for a dump named v131072
 
 # What the game cannot start without: a dump that lacks it is refused before a long build. One [[needs]] for each file
 # or folder of its RomFS, with every name it may have.
 # [[needs]]
 # file = ["Folder/File.ext"]
+
+# Settings of the Insert menu only some games have, which work in this one. An option another game's [own] lists is hidden here
+# until this does too.
+# [own]
+# settings = ["system/graphics:game_aa"]
+
+# What each button does in this game, for the Bindings page.
+# [names]
+# "system/controls:bind_a" = "A: Jump"
 
 # The switches (gpu/vk/switches.def) this game needs another value of, each with what was seen without it.
 [switches]

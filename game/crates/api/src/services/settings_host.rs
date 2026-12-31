@@ -1986,6 +1986,7 @@ impl SettingsHostApi for Services {
             "menuOpen": host_sys::settings_link::menu_open(),
             "upscaler": link::status().and_then(|s| upscaler_id(s.upscaler)),
             "absent": games::running().absent().collect::<Vec<_>>(),
+            "supported": games::running().supported(),
         }))
     }
 
@@ -2429,7 +2430,8 @@ fn restart_now(save_options: &dyn Fn(), act: &dyn Fn(link::Action<'_>)) {
     act(link::Action::Press("restart"));
 }
 
-/// Tests using the stand-in renderer's process-wide capabilities and status take turns.
+/// Tests using the stand-in renderer's process-wide capabilities and status, or setting the run's Output resolution
+/// (`devices::set_output_for_tests`), take turns.
 #[cfg(test)]
 pub(crate) static FAKE_RENDERER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

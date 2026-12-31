@@ -13,11 +13,11 @@ const float kSteps = 1023.0;   // (the destination's steps: the dither below)
 layout(binding = 1, rgba8) uniform writeonly image2D dst;
 const float kSteps = 255.0;
 #endif
-// (and ultrawide's menus: while a menu shows, the picture's sides outside the middle 16:9, x0..x1 of its width, out of focus
-// (side 1) or black (side 2), with a short soft edge; vk_framegen.cpp wide_sides. Side 3: this dispatch makes the picture at
+// (and ultrawide's menus: while a menu shows, the picture's sides outside the middle 16:9, x0..x1 of its width, or of its
+// height with down (above and below it), out of focus (side 1) or black (side 2), with a short soft edge; vk_framegen.cpp wide_sides. Side 3: this dispatch makes the picture at
 // 1/8 for side 1's blur instead, into dst; side 1 then reads it as small)
 layout(binding = 2) uniform sampler2D small;
-layout(push_constant) uniform P { int mode; float x0; float x1; int side; int crop_x; int crop_y; int crop_w; int crop_h; } pc;
+layout(push_constant) uniform P { int mode; float x0; float x1; int side; int crop_x; int crop_y; int crop_w; int crop_h; int down; } pc;
 // Map crop-normalized UVs [0, 1] into full-texture UVs clamped strictly to the crop's texel centers so
 // bilinear sampling never bleeds across padding outside the crop rectangle.
 vec2 crop_uv(vec2 uv) {
@@ -102,7 +102,8 @@ void main() {
     float outside = 0.0;
     if (pc.side != 0 && pc.x1 > pc.x0) {
         const float feather = 0.006;
-        outside = max(1.0 - smoothstep(pc.x0 - feather, pc.x0, uv.x), smoothstep(pc.x1, pc.x1 + feather, uv.x));
+        const float at = pc.down != 0 ? uv.y : uv.x;
+        outside = max(1.0 - smoothstep(pc.x0 - feather, pc.x0, at), smoothstep(pc.x1, pc.x1 + feather, at));
         if (outside >= 1.0) {
             imageStore(dst, g, vec4(pc.side == 2 ? vec3(0.0) : side_fill(uv) + dither(g), 1.0));
             return;

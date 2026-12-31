@@ -17,7 +17,7 @@ pub mod parts;
 mod system;
 pub mod textures;
 
-use build_assets::prompts::{IconFont, MadeFont, Making, PS5_MARK_RECIPE, Prompts, base, faces, runs};
+use build_assets::prompts::{IconFont, MadeFont, Making, PS5_MARK_RECIPE, Prompts, base, controllers, faces, runs};
 use build_assets::texture::{self, Texture};
 use build_base::key::{Key, sha1_hex};
 use build_base::{IoContext, Result, fsx};
@@ -28,13 +28,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What the builder makes.
-pub const PROMPTS: Prompts = Prompts {
-    font: IconFont {
-        path: "Font2/Scalable/External.Nin_Ounce_NVN2.bfotf.zs",
-        label: "Font2/Scalable/ClarimoUDPE-DemiBold.Nin_Ounce_NVN2.bfotf.zs",
-        own: notes::icons,
-    },
-    pictures,
+pub const PROMPTS: Prompts = Prompts::Font { font: FONT, pictures };
+
+/// The font every text's button icons are in.
+const FONT: IconFont = IconFont {
+    path: "Font2/Scalable/External.Nin_Ounce_NVN2.bfotf.zs",
+    label: "Font2/Scalable/ClarimoUDPE-DemiBold.Nin_Ounce_NVN2.bfotf.zs",
+    own: notes::icons,
 };
 
 /// The recipes' versions: raised when the same inputs would make another output (`build_assets::cache`).
@@ -184,7 +184,7 @@ fn face_textures(m: &mut Making<'_>, font: &MadeFont, archive: &Archive) -> Resu
         if face == "ps5" {
             key.text("ps5 marks", PS5_MARK_RECIPE);
         }
-        m.key(&mut key, PROMPTS.font.path)?;
+        m.key(&mut key, FONT.path)?;
         let kenney = |name: &str| font.kenney.get(name).map(|b| sha1_hex(b)).unwrap_or_default();
         if face == "keyboard" {
             key.text("font", &font.inputs);
@@ -193,6 +193,9 @@ fn face_textures(m: &mut Making<'_>, font: &MadeFont, archive: &Archive) -> Resu
                 key.text("kenney", &kenney(f.font));
             }
             key.text("paddles", &kenney(faces::PADDLE_FONT));
+        }
+        if let Some(drawing) = controllers::png(face) {
+            key.text("controller", &sha1_hex(drawing));
         }
         m.cache.key_tree(&mut key, "hand", &m.sources.faces.join(face), ".png")?;
         let part = format!("prompts.textures.{face}");

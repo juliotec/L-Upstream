@@ -117,7 +117,7 @@ preset.
 | | DLSS model | Transformer (K), Transformer 2 (M), Transformer 2 (L), NVIDIA default, CNN (E), CNN (F) (shown where DLSS runs, with DLSS or DLAA chosen as the Upscaler) | Transformer (K) with CNN (E) in its place below 7 GiB of video memory, or below 9 GiB while DLSS runs in Quality |
 | | FSR 4 model | Auto (AMD's), Lite (INT8). Shown only on AMD GPUs that run FSR 4, on Windows with FSR SDK 2.4's upscaler DLL (the one the build fetches, checked by its SHA-256). On a GPU AMD lists no FSR 4 model for, Lite stands in and the row is not shown. Linux retains a saved Lite value but uses Auto. | Auto (AMD's) |
 | | DLAA before the bloom | Off, On: where NVIDIA DLAA smooths the picture, after the game's bloom and tone map or before them (shown with DLAA only, that is NVIDIA DLSS at Render resolution 100%; changes at once) | Off |
-| | Anti-aliasing | Game's own, Off: the game's smoothing of jagged edges, after its tone map. Off leaves it out for crisper detail and harder edges; an upscaler's own anti-aliasing is not affected. While NVIDIA DLSS or DLAA draws, it is left out either way, except with DLAA before the bloom, where Game's own keeps it (changes at once) | Game's own |
+| | Anti-aliasing | Game's own, Off: the game's smoothing of jagged edges, after its tone map. Shown in the games whose smoothing Longshot can leave out. Off leaves it out for crisper detail and harder edges; an upscaler's own anti-aliasing is not affected. While NVIDIA DLSS or DLAA draws, it is left out either way, except with DLAA before the bloom, where Game's own keeps it (changes at once) | Game's own |
 | | Dynamic resolution | Off, On: lets the renderer adjust the 3D resolution dynamically between Dynamic res. min. (50% by default) and 100% to hold Dynamic res. target across every upscaler (works with frame generation; hides the fixed Render resolution slider while On) | On; a quality preset sets it |
 | | Dynamic res. target | Auto, or 30, 40, 45, 48, 50, 60, 72, 80, 90, 100, 120, 144, 165, 180 or 240 FPS (the Game frame rate cap's rates), or Custom: any rate from 20 to 240 FPS: the frame rate Dynamic resolution holds, frame generation's frames not counted, and no higher than the Game frame rate cap. Auto: the Game frame rate cap; with V-Sync on, the display's refresh when that is lower; Uncapped, the display's refresh (shown while Dynamic resolution is On) | Auto |
 | | Dynamic res. min. | Lowest 3D render scale Dynamic resolution may drop to, filtered by the active Upscaler (50% to 75% on Game's own; 33% or 50% to 75% on DLSS; 33% to 75% on FSR 4, FSR 3.1, XeSS, GSR 2, MAKO and Off). Each stop shows the drawn 3D size; an unsupported saved floor stays saved and clamps up with a hint; [details](#about-some-settings) (shown while Dynamic resolution is On) | 50% (default) |
@@ -880,6 +880,12 @@ controller's prompts show the notes that way on the staff and the line under it,
 play on their rows' inputs or their buttons, and the keyboard's prompts still show keys. A profile that had the old Ocarina controls setting on N64 /
 GameCube gets N64 ocarina button prompts on, once; its bindings stay as they are, so bind the note rows to the stick
 yourself to play the notes there.
+
+**Another game** has the rows it uses on the Bindings page, and a row may say what its button does there (A: Accelerate).
+These names are in English in every language. A game that draws its buttons from pictures shows those of **Button prompts**
+and of your bindings, and follows a change at once. With the keyboard's prompts, the left stick shows its four keys and the
+right stick the mouse. A button bound to nothing keeps the game's own icon, and a controller the game draws whole stays the
+Switch's, with your buttons beside it.
 
 **In play controls:** the six **In play** rows on the Bindings page give a button another job while Link is in play. In
 menus, conversations, cutscenes and while the ocarina is out, the button does what it is bound to in the rows above. The

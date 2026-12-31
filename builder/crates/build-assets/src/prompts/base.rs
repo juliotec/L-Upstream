@@ -1,5 +1,5 @@
 //! What the game folder keeps of the two game files the prompts write over (the textures, the layouts): not a copy
-//! (the host reads them from the romfs as they stream: `games/oot/mods/prompts/src/base.rs`), only the game's bytes under every run
+//! (the host reads them from the romfs as they stream: `game/crates/prompt-files/src/base.rs`), only the game's bytes under every run
 //! any face may write, and the few bytes the host knows the file by.
 //!
 //! ```text
@@ -38,7 +38,7 @@ pub fn base(file: &[u8], ranges: &[(usize, usize)], samples: &[u64]) -> Vec<u8> 
     out
 }
 
-/// The bytes a sample holds (`games/oot/mods/prompts/src/live.rs SAMPLE_LEN`).
+/// The bytes a sample holds (`game/crates/prompt-files/src/region.rs SAMPLE_LEN`).
 pub const SAMPLE: usize = 64;
 
 fn u64_at(d: &[u8], at: usize) -> Option<usize> {
@@ -69,6 +69,50 @@ pub fn textures_base(bntx: &[u8], ranges: &[(usize, usize)]) -> Vec<u8> {
         }
     }
     base(bntx, &r, &samples)
+}
+
+/// Where the texture archive at `archive` in `file` has its textures' data: `None` when there is no such archive.
+fn texture_data(file: &[u8], archive: usize) -> Option<std::ops::Range<usize>> {
+    (file.get(archive..archive.checked_add(4)?)? == b"BNTX").then_some(())?;
+    let brtd = archive.checked_add(u64_at(file, archive + 0x30)?)?;
+    (file.get(brtd..brtd.checked_add(4)?)? == b"BRTD").then_some(())?;
+    Some(brtd + 16..brtd.checked_add(u64_at(file, brtd + 8)?)?.min(file.len()))
+}
+
+/// The base of `file` under `ranges`, its texture archive at `archive`, with what [`textures_base`]'s has: `None` when there is
+/// no such archive, or nothing in it to know its memory by. The samples are bytes that differ (an icon sheet is mostly
+/// empty, and an empty sample would be found in any memory), and that none of the `others` (a file, its archive's place) has
+/// where this one has them: two pictures of one controller are the same but for a few places.
+pub fn archive_base(
+    file: &[u8],
+    archive: usize,
+    ranges: &[(usize, usize)],
+    others: &[(&[u8], usize)],
+) -> Option<Vec<u8>> {
+    let data = texture_data(file, archive)?;
+    let (start, brtd) = (data.start, data.start - 16);
+    let others: Vec<&[u8]> = others.iter().filter_map(|&(f, at)| f.get(texture_data(f, at)?)).collect();
+    let mut sorted = ranges.to_vec();
+    sorted.sort_unstable();
+    let mut next = 0;
+    let places: Vec<u64> = data
+        .step_by(SAMPLE)
+        .filter(|&at| {
+            while sorted.get(next).is_some_and(|&(o, n)| o + n <= at) {
+                next += 1;
+            }
+            let free = sorted.get(next).is_none_or(|&(o, _)| at + SAMPLE <= o);
+            let bytes = file.get(at..at + SAMPLE).unwrap_or_default();
+            free && bytes.iter().collect::<std::collections::BTreeSet<_>>().len() >= 12
+                && others.iter().all(|o| o.get(at - start..at - start + SAMPLE) != Some(bytes))
+        })
+        .map(|at| at as u64)
+        .collect();
+    let samples: Vec<u64> = (1..=3).filter_map(|s| places.get(places.len() / 4 * s).copied()).collect();
+    (places.len() >= 4).then_some(())?;
+    let mut all = ranges.to_vec();
+    all.extend([(archive, 0x38), (brtd, 16)]);
+    Some(base(file, &all, &samples))
 }
 
 #[cfg(test)]

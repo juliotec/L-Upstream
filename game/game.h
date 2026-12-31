@@ -675,6 +675,8 @@ typedef struct GameWidePicture {
 typedef struct GameWideSides {
     // The middle 16:9's left edge, a share of the width; 0 with no sides.
     float x0;
+    // The middle 16:9's top edge on a narrower picture, a share of the height; 0 with nothing above and below.
+    float y0;
     // 0 no sides, 1 out of focus, 2 black.
     int32_t side;
     // 1 when the sides may show (the renderer keeps its scale pass ready).
@@ -1793,6 +1795,44 @@ int game_prompts_font_paddles(const uint8_t *otf, size_t n);
 // `otf` writable for `n` bytes; `bind` readable for `GAME_PROMPTS_BINDS` ints.
 int game_prompts_font_bind(uint8_t *otf, size_t n, int face, const int *bind);
 
+// Whether the game draws its buttons from pictures the builder made others for (`dir`: the game folder's `prompts/`, read at
+// the first call): then the prompts' other parts, a font and layouts, are not this game's.
+//
+// # Safety
+//
+// `dir` NUL-terminated.
+int game_pictures_here(const char *dir);
+
+// The file at `key` (a RomFS path, lower case) with this face's buttons for these controls, made in the folder `made`: 1 with
+// its path in `out`, 0 when the game's own is to be served.
+//
+// # Safety
+//
+// `key` and `made` NUL-terminated, `bind` [`GAME_PROMPTS_BINDS`] numbers, `out` writable for `cap` bytes.
+int game_pictures_serve(const char *key,
+                        int face,
+                        const int *bind,
+                        const char *made,
+                        char *out,
+                        size_t cap);
+
+// Whether the game opens one of the pictures' files (`key`: a RomFS path, lower case).
+//
+// # Safety
+//
+// `key` NUL-terminated.
+int game_pictures_file(const char *key);
+
+// These controls shown in every such file the game has loaded.
+//
+// # Safety
+//
+// `bind` holds [`GAME_PROMPTS_BINDS`] numbers.
+void game_pictures_show(int face, const int *bind);
+
+// Whether one was found where the game keeps it: a change shows at once.
+int game_pictures_found(void);
+
 // 1 when the builder starts the game again (the host then exits with 0), else 0 (the host only exits). The host's
 // close of the window for a restart (`host/hos_close.c`), any thread.
 int game_restart_via_builder(void);
@@ -1962,7 +2002,8 @@ int game_wide_picture(uint32_t want_w,
 
 // Each present (`host/rx_backend.c`'s `host_wide_sides`, on the presenting thread): the widescreen mod's tick, the
 // HUD's layout planned for the picture's shape, and the menu sides it gives the renderer in `*out`, with the scene
-// mod's world (the output effects' `worldDrawn`, the widescreen mod on or off).
+// mod's world (the output effects' `worldDrawn`, the widescreen mod on or off). A game without that mod has its own tell
+// the sides (`wide_size::shown`).
 //
 // # Safety
 //

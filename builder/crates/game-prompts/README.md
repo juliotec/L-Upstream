@@ -13,7 +13,7 @@ and nothing else in the tree names it.
 ## Used by / uses
 
 Used by `build-driver`, and by `game-core`'s tests. Uses `build-assets` (the icon font, the controllers' icons, the
-textures' and layouts' formats), `build-base` and `build-core`.
+buttons of a game that draws them from pictures, the textures' and layouts' formats), `build-base` and `build-core`.
 
 ## Tests
 

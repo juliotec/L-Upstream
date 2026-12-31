@@ -4,6 +4,8 @@ name = "The Legend of Zelda: Ocarina of Time"
 default = true
 title = "0400486024dec000"
 builds = ["e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"]
+versions = ["1.1.1"]
+updates = [131072]
 dump_size = "a complete dump is about 23.8 GB, an incomplete one 23.3 GB"
 finish = ["shader-list", "pipelines"]
 
@@ -112,6 +114,7 @@ settings = [
     "system/gameplay:scan_tag",
     "system/gameplay:tap_tag",
     "system/graphics:dlss_pre_bloom",
+    "system/graphics:game_aa",
     "system/graphics:headset",
     "system/graphics:headset_menu_away",
     "system/graphics:headset_menu_reset",

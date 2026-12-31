@@ -179,7 +179,7 @@ fn oracle(dir: &std::path::Path) -> Option<std::path::PathBuf> {
         eprintln!("no C compiler ({cc}): the comparison with the C oracle is left out");
         return None;
     }
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let exe = dir.join("prompts_base_test");
     let built = std::process::Command::new(&cc)
         .args(["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror"])

@@ -3579,6 +3579,14 @@ size_t seed_compute_warm_count(size_t i, bool (*stock)(uint64_t), bool (*selecte
     return size_t(stock(cs->key)) + size_t(alternate);
 }
 
+// Each variant is a compile of the driver's: seconds for a program of 200 KB, minutes for its 64. A game with such programs has
+// fewer made (its package's [switches]), the one of plain textures first, and play makes another when it is needed
+size_t prepare_variants() {
+    static const char* const e = getenv("RX_VK_PREPARE_VARIANTS");
+    static const size_t most = e ? (size_t)std::clamp(atoi(e), 1, 64) : 64;
+    return most;
+}
+
 // (longshot) The seed's compute programs, each with its texture variants. A program's texture questions are answered in play by the
 // textures bound (Program::answers), which nothing before the game knows; the questions themselves are few, so each is tried with every
 // answer it can get, and an answer that changes the SPIR-V makes a variant. Variants of two answers and more are taken fewest first, up
@@ -3656,10 +3664,10 @@ SeedVariants seed_compute(size_t i, size_t cap, const std::function<void(Program
     r.questions = base_asked.size();
     // each question alone: the answers that change the SPIR-V
     std::vector<std::vector<uint8_t>> options(base_asked.size());
-    for (size_t q = 0; q < base_asked.size(); q++) {
+    for (size_t q = 0; q < base_asked.size() && kept.size() < cap; q++) {
         const uint8_t kind = base_asked[q].second, plain = kind ? 0 : (uint8_t)Shader::TextureType::Color2D;
         for (uint8_t a = 0; a < (kind ? 2 : 9); a++) {
-            if (a == plain) continue;
+            if (a == plain || kept.size() >= cap) continue;
             Try t = run({{base_asked[q], a}});
             if (!t.p->failed && t.asked == base_asked && t.spirv != base_spirv && kept.size() < cap) {
                 options[q].push_back(a);

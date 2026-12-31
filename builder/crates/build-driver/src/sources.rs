@@ -939,8 +939,10 @@ pub const TREE: [&str; 22] = [
 ];
 /// What of [`TREE`] a player's build never reads: the third-party code only developers build (Tracy's client,
 /// FidelityFX SDK's shader sources), oxc's formatter's two crates (the builder links them) and RenHDrum's Rust sources
-/// (it is in the game's Rust, which comes as a file added: `--add`).
-pub const LEFT_OUT: [&str; 7] = [
+/// (it is in the game's Rust, which comes as a file added: `--add`); and the packages' tests, the made-up sample package
+/// with them.
+pub const LEFT_OUT: [&str; 8] = [
+    "games/tests/",
     "third_party/a64-kit/",
     "third_party/tracy/",
     "third_party/fidelityfx-sdk/",
@@ -1977,6 +1979,15 @@ mod tests {
         assert!(names.contains(&"games/oot/pipeline_states/contrib/someone.bin.xz".to_string()));
         assert!(names.contains(&"VERSION".to_string()) && names.contains(&"host/a.c".to_string()));
         assert!(!names.iter().any(|n| n.starts_with("third_party/tracy/")), "left out");
+        // (the made-up package of the tests, `games::sample`, is in no release)
+        let sample = "games/tests/sample/game.toml".to_string();
+        assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").join(&sample).is_file(), "where it is kept");
+        std::fs::create_dir_all(d.join("games/tests/sample")).unwrap();
+        std::fs::write(d.join(&sample), "").unwrap();
+        let mut with = tracked.clone();
+        with.push(sample.clone());
+        let packed = tree_entries(&d, &with, "v0.0.0-test", None, &[]).unwrap();
+        assert!(!packed.iter().any(|e| e.path == sample), "{sample} in a release");
         let mut sorted = names.clone();
         sorted.sort();
         assert_eq!(names, sorted);

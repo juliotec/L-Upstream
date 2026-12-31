@@ -28,6 +28,7 @@ pub mod dev_runtime;
 pub mod folder;
 pub mod game_ops;
 pub mod hle;
+pub mod lacks;
 pub mod layout;
 pub mod log;
 pub mod modhook;

@@ -6,7 +6,6 @@
 //! the host calls are `longshot-game`'s (`sysmods.rs`, `game.h`), over the functions here. Each takes the lock of its
 //! file: a finalize waits for a change being written, as the game frees the memory once it returns.
 
-pub mod base;
 pub mod guide;
 pub mod live;
 pub mod over;
@@ -16,9 +15,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use api::mods::{Mod, ModCx, ModError};
 
-use base::{Base, Patch, Run};
-use live::{Pool, Put, Range, Region, Textures};
+use live::{Pool, Textures};
 use over::Pictures;
+use prompt_files::base::{Base, Run};
+use prompt_files::region::{Put, Range, Region};
 
 /// The mod's id.
 pub const ID: &str = "system/prompts";
@@ -51,16 +51,6 @@ static POOL_LO: AtomicU64 = AtomicU64::new(0);
 static POOL_FOUND: AtomicU32 = AtomicU32::new(0);
 /// Where the layouts are (0 not found, or gone).
 static LAYOUTS_AT: AtomicU64 = AtomicU64::new(0);
-
-/// The game's file (`rel` in the RomFS) as it streams, checked against `base`, with `runs` written over it, written to
-/// `out` as a zstd frame of raw blocks: `true` when the whole file came as the base says it, and was written.
-#[must_use]
-pub fn patch_file(rel: &str, base: &Base, runs: Vec<Run<'_>>, out: &std::path::Path) -> bool {
-    let Ok(f) = std::fs::File::create(out) else { return false };
-    let Some(mut patch) = Patch::begin(std::io::BufWriter::new(f), base, runs) else { return false };
-    let streamed = host_sys::romfs::zs_stream(rel, |piece| patch.feed(piece));
-    streamed && patch.end()
-}
 
 /// The textures as served (`Common.bntx`'s base and the runs written over it): the pool is looked for from now on.
 /// `false` when they are not a texture file known (they change at the next start then).

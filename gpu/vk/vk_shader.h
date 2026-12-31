@@ -250,6 +250,7 @@ struct SeedVariants {
 };
 /// With want_variant, only the variant over the package's lists of a program that has one (vk_game_lists.h), if its key is wanted.
 /// On a refresh with a complete cache, require the driver's pipeline before keeping a new variant.
+size_t prepare_variants();   // (the cap a preparation gives it: RX_VK_PREPARE_VARIANTS)
 SeedVariants seed_compute(size_t i, size_t cap, const std::function<void(Program&)>& made,
                           const std::function<bool(uint64_t)>& want_variant = {},
                           const std::function<bool(Program&)>& before_save = {});

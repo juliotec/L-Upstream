@@ -89,15 +89,20 @@ impl Kenney<'_> {
 /// The glyph `kn` of `k` scaled into the box of the game's glyph `target` (as a square round its centre); a wide one
 /// as high as the box, up to [`WIDE`] times as wide, the glyph widened. (The outline, its advance.)
 fn draw(game: &FontEdit<'_>, target: u16, k: &Kenney<'_>, kn: &str, scale: f64) -> Option<(Outline, i32)> {
+    let (o, over) = draw_in(bounds_of(&game.outline(target)), k, kn, scale)?;
+    Some((o, i32::from(game.advance(target)) + round_even(over)))
+}
+
+/// [`draw`] in the box `gb`: the outline, and how much wider than the box it is.
+fn draw_in(gb: Bounds, k: &Kenney<'_>, kn: &str, scale: f64) -> Option<(Outline, f64)> {
     let glyph = k.glyph(kn)?;
-    let gb = bounds_of(&game.outline(target));
     let kb = glyph.bounds()?;
     let side = (gb.2 - gb.0).max(gb.3 - gb.1);
     let s = scale * (side * WIDE / (kb.2 - kb.0)).min(side / (kb.3 - kb.1));
     let over = (s * (kb.2 - kb.0) - side).max(0.0);
     let dx = (gb.0 + gb.2 + over) / 2.0 - s * (kb.0 + kb.2) / 2.0;
     let dy = (gb.1 + gb.3) / 2.0 - s * (kb.1 + kb.3) / 2.0;
-    Some((glyph.transformed(s, dx, dy), i32::from(game.advance(target)) + round_even(over)))
+    Some((glyph.transformed(s, dx, dy), over))
 }
 
 /// A rounded rectangle's contour (counter-clockwise, y up).
@@ -317,6 +322,34 @@ pub fn faces_font(fonts: &Fonts<'_>, names: &[&str]) -> Result<Made> {
     Ok(Made { font: game.write(&mapping, &singles)?, widths })
 }
 
+/// The key `code` in the box `b`, and how much wider than the box it is.
+fn key_outline(code: u32, b: Bounds, label: Option<&Label<'_>>, k: &Kenney<'_>) -> Option<(Outline, f64)> {
+    if let Some(which) = keys::mouse(code) {
+        return Some((mouse(which, b), 0.0));
+    }
+    label.zip(keys::label(code)).and_then(|(l, text)| word_key(&text, b, l)).or_else(|| {
+        keys::key(code)?;
+        draw_in(b, k, &keys::kenney_name(code), 1.0)
+    })
+}
+
+/// The em of [`key_outlines`].
+pub const KEYS_EM: f64 = 1000.0;
+
+/// Every key's icon by its code (256; none for a code that is no key), then the mouse's movement, for a game whose icons are
+/// pictures: in a box of [`KEYS_EM`], from Kenney's keyboard font and the game's bold font `label` (unwrapped; without it
+/// Kenney's words).
+pub fn key_outlines(label: Option<&[u8]>, kenney: &[u8]) -> Result<Vec<Option<Outline>>> {
+    let parse = |b, what: &str| {
+        ttf_parser::Face::parse(b, 0).map_err(|e| Error::format(what, format!("not a font this reads ({e})")))
+    };
+    let k = Kenney { face: parse(kenney, keys::FONT)?, dualsense: false };
+    let label = label.map(|b| parse(b, "the game's bold font")).transpose()?.map(|face| Label { face });
+    let b = (0.0, 0.0, KEYS_EM, KEYS_EM);
+    let keys = (0..256).map(|code| key_outline(code, b, label.as_ref(), &k).map(|(o, _)| o));
+    Ok(keys.chain([draw_in(b, &k, "mouse_move", 1.0).map(|(o, _)| o)]).collect())
+}
+
 /// The keyboard face's glyphs: every key at [`keys::KEY_BASE`] + its code and the sticks at [`keys::STICK_KEYS`]..,
 /// and each key's advance by its code (256 of them, 0 none).
 fn keyboard_glyphs(
@@ -332,17 +365,8 @@ fn keyboard_glyphs(
     let mut widths = vec![0u16; 256];
     for code in 1..256u32 {
         let name = format!("key_{code:02x}");
-        let g = if let Some(which) = keys::mouse(code) {
-            game.add(&name, &mouse(which, b), width0)
-        } else if let Some((o, over)) = label.zip(keys::label(code)).and_then(|(l, text)| word_key(&text, b, l)) {
-            game.add(&name, &o, width0 + round_even(over))
-        } else if keys::key(code).is_some()
-            && let Some((o, w)) = draw(game, target, k, &keys::kenney_name(code), 1.0)
-        {
-            game.add(&name, &o, w)
-        } else {
-            continue;
-        };
+        let Some((o, over)) = key_outline(code, b, label, k) else { continue };
+        let g = game.add(&name, &o, width0 + round_even(over));
         placed.insert(keys::KEY_BASE + code, g);
         widths[code as usize] = game.advance(g);
     }

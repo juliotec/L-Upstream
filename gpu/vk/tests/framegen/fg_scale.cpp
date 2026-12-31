@@ -273,14 +273,15 @@ namespace sdr {
 // (a dispatch as framegen_scale makes it, vk_framegen.cpp pass(): (w + 7) / 8 by (h + 7) / 8 groups of the shader's own
 // local size, so invocations past the window's edge too; the push constants framegen_scale's bytes, its struct's layout,
 // which the shader's must match; side 1's 1/8 picture a grey one, read only beside a menu)
-static void dispatch(const Picture& pic, int mode, int side, const int* crop, int dw, int dh) {
+static void dispatch(const Picture& pic, int mode, int side, const int* crop, int dw, int dh, int down = 0) {
     static Picture grey;
     grey.w = grey.h = 4, grey.px.assign(16, vec3(0.5f));
     src.p = &pic, small.p = &grey;
     dst.w = dw, dst.h = dh, dst.alpha_off = 0;
     dst.px.assign((size_t)dw * dh, vec3(-1.0f)), dst.stores.assign((size_t)dw * dh, 0);
     const float x0 = side ? 0.125f : 0.0f;
-    const struct { int mode; float x0, x1; int side; int crop[4]; } host{mode, x0, 1.0f - x0, side, {crop[0], crop[1], crop[2], crop[3]}};
+    const struct { int mode; float x0, x1; int side; int crop[4]; int down; } host{
+        mode, x0, 1.0f - x0, side, {crop[0], crop[1], crop[2], crop[3]}, down};
     static_assert(sizeof host == sizeof pc, "the shader's push constants are not framegen_scale's");
     std::memcpy(&pc, &host, sizeof host);
     reads = Reads{};
@@ -359,6 +360,21 @@ static void check(const char* build) {
                 EXPECT(!off && !not_stored_once() && !dst.alpha_off && !reads.outside && !reads.undefined);
             }
     }
+    {   // (black beside the middle, or with down above and below it: the picture in it, the first and last eighths black)
+        const Picture pic = random_picture(64, 48, kSteps, seed++);
+        const int whole[4] = {0, 0, 64, 48};
+        for (int down : {0, 1}) {
+            dispatch(pic, 0, 2, whole, 64, 48, down);
+            const auto is = [&](int x, int y, vec3 v) {
+                const vec3 got = dst.px[(size_t)y * 64 + x];
+                return std::fabs(got.r - v.r) + std::fabs(got.g - v.g) + std::fabs(got.b - v.b) < 1e-3f;
+            };
+            const bool side = is(1, 24, vec3(0.0f)) && is(62, 24, vec3(0.0f)), level = is(32, 1, vec3(0.0f)) && is(32, 46, vec3(0.0f));
+            EXPECT(side == !down);
+            EXPECT(level == !!down);
+            EXPECT(is(32, 24, pic.at(32, 24)));
+        }
+    }
     std::printf("PASS: fg_scale.comp run (%s): at the window's own size mode 3 stores each pixel's own value, read once and "
                 "exactly, the filters come to its codes, and every read stays in the crop\n", build);
 }
@@ -369,14 +385,15 @@ namespace pq {
 // (a dispatch as framegen_scale makes it, vk_framegen.cpp pass(): (w + 7) / 8 by (h + 7) / 8 groups of the shader's own
 // local size, so invocations past the window's edge too; the push constants framegen_scale's bytes, its struct's layout,
 // which the shader's must match; side 1's 1/8 picture a grey one, read only beside a menu)
-static void dispatch(const Picture& pic, int mode, int side, const int* crop, int dw, int dh) {
+static void dispatch(const Picture& pic, int mode, int side, const int* crop, int dw, int dh, int down = 0) {
     static Picture grey;
     grey.w = grey.h = 4, grey.px.assign(16, vec3(0.5f));
     src.p = &pic, small.p = &grey;
     dst.w = dw, dst.h = dh, dst.alpha_off = 0;
     dst.px.assign((size_t)dw * dh, vec3(-1.0f)), dst.stores.assign((size_t)dw * dh, 0);
     const float x0 = side ? 0.125f : 0.0f;
-    const struct { int mode; float x0, x1; int side; int crop[4]; } host{mode, x0, 1.0f - x0, side, {crop[0], crop[1], crop[2], crop[3]}};
+    const struct { int mode; float x0, x1; int side; int crop[4]; int down; } host{
+        mode, x0, 1.0f - x0, side, {crop[0], crop[1], crop[2], crop[3]}, down};
     static_assert(sizeof host == sizeof pc, "the shader's push constants are not framegen_scale's");
     std::memcpy(&pc, &host, sizeof host);
     reads = Reads{};
@@ -454,6 +471,21 @@ static void check(const char* build) {
                                  reads.undefined);
                 EXPECT(!off && !not_stored_once() && !dst.alpha_off && !reads.outside && !reads.undefined);
             }
+    }
+    {   // (black beside the middle, or with down above and below it: the picture in it, the first and last eighths black)
+        const Picture pic = random_picture(64, 48, kSteps, seed++);
+        const int whole[4] = {0, 0, 64, 48};
+        for (int down : {0, 1}) {
+            dispatch(pic, 0, 2, whole, 64, 48, down);
+            const auto is = [&](int x, int y, vec3 v) {
+                const vec3 got = dst.px[(size_t)y * 64 + x];
+                return std::fabs(got.r - v.r) + std::fabs(got.g - v.g) + std::fabs(got.b - v.b) < 1e-3f;
+            };
+            const bool side = is(1, 24, vec3(0.0f)) && is(62, 24, vec3(0.0f)), level = is(32, 1, vec3(0.0f)) && is(32, 46, vec3(0.0f));
+            EXPECT(side == !down);
+            EXPECT(level == !!down);
+            EXPECT(is(32, 24, pic.at(32, 24)));
+        }
     }
     std::printf("PASS: fg_scale.comp run (%s): at the window's own size mode 3 stores each pixel's own value, read once and "
                 "exactly, the filters come to its codes, and every read stays in the crop\n", build);

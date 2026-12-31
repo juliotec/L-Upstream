@@ -3,7 +3,7 @@
 //! The Builder records native pane offsets in action order. A layout moves those panes instead of borrowing another
 //! action's text or writing into a live message table. The two outputs travel together until the file loader accepts them.
 
-use crate::base::Base;
+use prompt_files::base::Base;
 
 const ROWS: usize = 16;
 const SECONDARY_OWNERS: [usize; 2] = [0, 5]; // Confirm/Dash, Rotate Camera/Reset Camera.

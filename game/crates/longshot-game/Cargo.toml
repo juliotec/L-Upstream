@@ -16,6 +16,7 @@ game-api.workspace = true
 game-renderers.workspace = true
 guest.workspace = true
 host-sys.workspace = true
+prompt-files.workspace = true
 game-core.workspace = true
 cloth.workspace = true
 occ-raster.workspace = true

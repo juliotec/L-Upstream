@@ -652,6 +652,7 @@ dependencies = [
  "modtool",
  "net-broker",
  "profile-mods",
+ "re-index",
  "ruzstd 0.9.1",
  "schema",
  "serde",
@@ -3453,6 +3454,7 @@ dependencies = [
  "mod-manifest",
  "occ-raster",
  "profile-mods",
+ "prompt-files",
  "schema",
  "script",
  "serde_json",
@@ -5340,6 +5342,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "prompt-files"
+version = "0.1.0"
+dependencies = [
+ "build-assets",
+ "build-base",
+ "build-core",
+ "guest",
+ "host-sys",
+]
+
+[[package]]
 name = "pulldown-cmark"
 version = "0.13.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6598,6 +6611,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "step-blend"
+version = "0.1.0"
+
+[[package]]
 name = "str_indices"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6834,6 +6851,7 @@ dependencies = [
  "game-sites",
  "guest",
  "host-sys",
+ "prompt-files",
 ]
 
 [[package]]

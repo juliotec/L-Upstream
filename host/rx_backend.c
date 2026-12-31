@@ -568,9 +568,9 @@ static void host_output_picture(uint32_t *width, uint32_t *height) {
     *width = w, *height = h;
 }
 static void host_wide_sides(LsVkWideSides *out) {   /* (LsVkHost.wide_sides: the widescreen system mod's) */
-    GameWideSides g = {0.0f, 0, 0, 1};
+    GameWideSides g = {0.0f, 0.0f, 0, 0, 1};
     hos_wide_ui_tick(&g);
-    out->x0 = g.x0, out->side = g.side, out->possible = g.possible, out->world = g.world;
+    out->x0 = g.x0, out->y0 = g.y0, out->side = g.side, out->possible = g.possible, out->world = g.world;
 }
 int hos_mouse_pointer(LsVkPointer *out);   /* display.c, posix/display_sdl.c */
 int hos_keyboard_counts(int key);   /* nn_hid.c: the keyboard acceptance policy */

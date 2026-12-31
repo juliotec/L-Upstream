@@ -6,8 +6,9 @@ A system mod, always on: the button prompts' textures and layouts changed where 
 The host builds the prompts' files at the start (`host/prompts.c`: the face, the controls, the files served from
 `cache/prompts/`) and chooses the runs a change writes. This mod owns what reaches the game's memory:
 
-- `base.rs`: what the builder keeps of the game's files (`prompts/<file>.base`) and the patch of a file as it streams
-  out of the RomFS (the files served).
+- [`prompt-files`](../../../../game/crates/prompt-files/README.md), every game's: what the builder keeps of the game's files
+  (`prompts/<file>.base`), the patch of a file as it streams out of the RomFS (the files served), and a change's runs written
+  over a file in the game's memory.
 - `live.rs`: the textures' memory pool, known by bytes no run writes (a mod's own copy: by the header before its
   data), from the host's events as the game makes and finalizes its NVN memory pools (`game_prompts_pool`,
   `game_prompts_pool_gone`, from `host/nvn_native.c`); the layouts where the host found them; a change's runs written

@@ -5,6 +5,7 @@
 use crate::nso;
 use crate::nup::{Nup, Part};
 use crate::romfs::{self, Index};
+use crate::title::{self, Version};
 use build_base::{Error, IoContext, Result};
 use games::{Game, Need, Support};
 use std::path::Path;
@@ -34,20 +35,40 @@ pub fn check_modules(exefs: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The words for a game Longshot does not build: another build of a game it has a package for (`game`), or a dump that
-/// says neither.
-fn other_build(id: &str, game: Option<&Game>) -> String {
+/// The words for a game Longshot does not build: another version of a game it has a package for (`game`), with what to do
+/// about it, or a dump that says neither. `version`: the dump's own.
+fn other_build(id: &str, version: &Version, game: Option<&Game>) -> String {
     let short = |id: &str| id[..id.len().min(8)].to_owned();
-    match game {
-        Some(g) => {
-            let ours: Vec<String> = g.builds.iter().map(|b| short(b)).collect();
-            format!("This is build {} of {}. Longshot supports build {}.", short(id), g.name, ours.join(", "))
-        }
-        None => format!(
+    let Some(g) = game else {
+        return format!(
             "This is build {}, which Longshot does not know, in a dump that does not say which game it is.",
             short(id)
-        ),
-    }
+        );
+    };
+    let numbers = |v: &str| v.split('.').map_while(|n| n.parse().ok()).collect::<Vec<u32>>();
+    let Some(newest) = g.versions.iter().max_by_key(|v| numbers(v)) else {
+        let ours: Vec<String> = g.builds.iter().map(|b| short(b)).collect();
+        return format!("This is build {} of {}. Longshot supports build {}.", short(id), g.name, ours.join(", "));
+    };
+    let ours = g.versions.join(", ");
+    let have = match &version.shown {
+        Some(v) => format!("This is {} {v}. Longshot supports {ours}.", g.name),
+        None => format!("This is a version of {} that Longshot does not support. It supports {ours}.", g.name),
+    };
+    let older = match (&version.shown, version.update, g.updates.iter().max()) {
+        (Some(v), ..) => numbers(v) < numbers(newest),
+        (None, Some(update), Some(&ours)) => update < ours,
+        _ => false,
+    };
+    // (every game's first version is 1.0.0: the game with no update)
+    let next = if older {
+        format!("Update the game on your console to {newest}, then make a new dump with the update.")
+    } else if numbers(newest) == [1, 0, 0] {
+        "Use a dump of the game without its update.".into()
+    } else {
+        format!("Use a dump of the game with the {newest} update.")
+    };
+    format!("{have} {next}")
 }
 
 /// main's build id, or the player told the dump has no game executable.
@@ -68,18 +89,19 @@ fn title_of(exefs: &Path) -> Option<u64> {
 }
 
 /// The package a game of this `support` is built with, or the player told it can't be built.
-fn package_of(support: Support, id: &str) -> Result<&'static Game> {
+fn package_of(support: Support, id: &str, version: &Version) -> Result<&'static Game> {
     match support {
         Support::Made(g) => Ok(g),
         Support::Generic => Ok(games::generic()),
-        Support::OtherBuild(g) => Err(Error::player("unsupported_build", other_build(id, Some(g)))),
-        Support::Unknown => Err(Error::player("unsupported_build", other_build(id, None))),
+        Support::OtherBuild(g) => Err(Error::player("unsupported_build", other_build(id, version, Some(g)))),
+        Support::Unknown => Err(Error::player("unsupported_build", other_build(id, version, None))),
     }
 }
 
-/// The package the game of `exefs` is built with ([`games`]), or the player told it can't be built.
-pub fn check_supported_build(exefs: &Path) -> Result<&'static Game> {
-    package_of(support(exefs)?, &main_build_id(exefs)?)
+/// The package the game of `exefs` is built with ([`games`]), or the player told it can't be built, and what to use
+/// instead of this `version` (the dump's, [`title::version_of_nup`]; the default for a folder, which says none).
+pub fn check_supported_build(exefs: &Path, version: &Version) -> Result<&'static Game> {
+    package_of(support(exefs)?, &main_build_id(exefs)?, version)
 }
 
 /// main is one of `builds` (each a build id's start): a test builds its synthetic game, of a build of its own, through
@@ -87,7 +109,7 @@ pub fn check_supported_build(exefs: &Path) -> Result<&'static Game> {
 pub fn check_build_in(exefs: &Path, builds: &[&str]) -> Result<&'static Game> {
     let id = main_build_id(exefs)?;
     if !builds.iter().any(|b| id.starts_with(b)) {
-        return Err(Error::player("unsupported_build", other_build(&id, None)));
+        return Err(Error::player("unsupported_build", other_build(&id, &Version::default(), None)));
     }
     Ok(games::generic())
 }
@@ -178,12 +200,20 @@ pub fn check_allowed(nup: Option<&Path>, exefs: Option<&Path>, allowed: Option<&
 /// `check`'s answer: (whether Longshot supports it, main's build id short, the sentence).
 pub fn check(nup: Option<&Path>, exefs: Option<&Path>) -> Result<(bool, String, String)> {
     let (id, _, support) = read_support(nup, exefs)?;
+    let version = nup.and_then(|p| Nup::open(p).ok()).map(|n| title::version_of_nup(&n)).unwrap_or_default();
     let short = id[..8.min(id.len())].to_string();
     Ok(match support {
-        Support::Made(_) => (true, short.clone(), format!("This is the version Longshot supports (build {short}).")),
+        Support::Made(g) => (
+            true,
+            short.clone(),
+            match version.shown.as_ref().or(g.versions.first().filter(|_| g.versions.len() == 1)) {
+                Some(v) => format!("This is {} {v}, which Longshot supports (build {short}).", g.name),
+                None => format!("This is the version Longshot supports (build {short})."),
+            },
+        ),
         Support::Generic => (false, short.clone(), format!("Longshot does not support this game yet (build {short}).")),
-        Support::OtherBuild(g) => (false, short, other_build(&id, Some(g))),
-        Support::Unknown => (false, short, other_build(&id, None)),
+        Support::OtherBuild(g) => (false, short, other_build(&id, &version, Some(g))),
+        Support::Unknown => (false, short, other_build(&id, &version, None)),
     })
 }
 
@@ -390,7 +420,7 @@ mod tests {
         std::fs::write(d.join("main.npdm"), b"META").unwrap();
         check_modules(&d).unwrap();
         // (the synthetic main's id is e0 and zeros: not the supported build)
-        let e = check_supported_build(&d).unwrap_err();
+        let e = check_supported_build(&d, &Version::default()).unwrap_err();
         assert_eq!(e.code(), "unsupported_build");
         assert!(e.to_string().starts_with("This is build e0000000, which Longshot does not know"), "{e}");
         assert_eq!(exefs_problem(&d).as_deref(), Some("another build of the game"));
@@ -399,14 +429,18 @@ mod tests {
         let ocarina = &games::games()[0];
         std::fs::write(d.join("main.npdm"), npdm(u64::from_str_radix(&ocarina.title, 16).unwrap())).unwrap();
         assert_eq!(
-            check_supported_build(&d).unwrap_err().to_string(),
-            format!("This is build e0000000 of {}. Longshot supports build e0f3ccfa.", ocarina.name)
+            check_supported_build(&d, &Version::default()).unwrap_err().to_string(),
+            format!(
+                "This is a version of {} that Longshot does not support. It supports 1.1.1. Use a dump of the game with the \
+                 1.1.1 update.",
+                ocarina.name
+            )
         );
         assert!(!check(None, Some(&d)).unwrap().0);
         check_allowed(None, Some(&d), None).unwrap(); // (the read stage's to refuse, whatever the player's yes)
         assert_eq!(unsupported_title(None, Some(&d)).unwrap(), None);
         std::fs::write(d.join("main.npdm"), npdm(0x0100_0000_0000_1000)).unwrap();
-        assert_eq!(check_supported_build(&d).unwrap().id, "generic");
+        assert_eq!(check_supported_build(&d, &Version::default()).unwrap().id, "generic");
         assert_eq!(exefs_problem(&d), None);
         let (ok, _, text) = check(None, Some(&d)).unwrap();
         assert!(!ok && text.contains("does not support this game yet"), "{text}");
@@ -422,6 +456,35 @@ mod tests {
         std::fs::write(d.join("sdk"), b"garbage!").unwrap();
         assert_eq!(check_modules(&d).unwrap_err().code(), "not_a_module");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn another_version_is_told_what_to_use_instead() {
+        let with = |versions: &[&str]| Game {
+            name: "A Game".into(),
+            versions: versions.iter().map(|v| (*v).to_owned()).collect(),
+            updates: vec![131_072],
+            builds: vec!["11223344".into()],
+            ..games::generic().clone()
+        };
+        let of = |shown: Option<&str>, update| Version { shown: shown.map(str::to_owned), update };
+        let said =
+            |have: Option<&str>, versions: &[&str]| other_build("aabbccddee", &of(have, None), Some(&with(versions)));
+        assert_eq!(
+            said(Some("1.9.0"), &["1.0.0"]),
+            "This is A Game 1.9.0. Longshot supports 1.0.0. Use a dump of the game without its update."
+        );
+        assert_eq!(
+            said(Some("1.0.0"), &["1.2.0"]),
+            "This is A Game 1.0.0. Longshot supports 1.2.0. Update the game on your console to 1.2.0, then make a new dump \
+             with the update."
+        );
+        assert!(said(Some("1.10.0"), &["1.2.0", "1.9.0"]).ends_with("Use a dump of the game with the 1.9.0 update."));
+        assert!(said(None, &["1.2.0"]).starts_with("This is a version of A Game that Longshot does not support."));
+        let by_number = |update| other_build("aabbccddee", &of(None, Some(update)), Some(&with(&["1.2.0"])));
+        assert!(by_number(65_536).contains("Update the game on your console to 1.2.0"));
+        assert!(by_number(196_608).ends_with("Use a dump of the game with the 1.2.0 update."));
+        assert_eq!(said(Some("1.9.0"), &[]), "This is build aabbccdd of A Game. Longshot supports build 11223344.");
     }
 
     /// A main.npdm of the program `title`, its ACI0 alone.

@@ -6,7 +6,7 @@
    files as they stream (hos_zs_romfs_stream), and romfs.c's zstd-stored files of the .nup (hos_zs_frame,
    hos_zs_frame_head). zstd's decoder is third_party/zstd (BSD), built into the executable (builder/crates/build-compile)
    as into the Vulkan back end. hos_zs_write writes a frame of raw blocks (as the button prompts' patch of the files served
-   does, games/oot/mods/prompts/src/base.rs): the game's decoder takes a frame made without its dictionary. */
+   does, game/crates/prompt-files/src/base.rs): the game's decoder takes a frame made without its dictionary. */
 #ifndef HOS_ZS_ALONE   /* (builder/crates/game-files/testdata/zs_test.c builds this file with romfs.c alone) */
 #include "hos.h"
 #else

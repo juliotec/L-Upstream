@@ -49,6 +49,8 @@ members = [
     "game/crates/hos-sync",
     "game/crates/hos-audio-dsp",
     "game/crates/wide-size",
+    "game/crates/prompt-files",
+    "game/crates/step-blend",
     "game/crates/site-table",
     "game/crates/game-sites",
     "game/crates/schema",
@@ -153,6 +155,9 @@ hos-sync = { path = "game/crates/hos-sync" }
 hos-audio-dsp = { path = "game/crates/hos-audio-dsp" }
 # (the widescreen picture's size, once: host/hos_wide_size.h's C, the widescreen mod and the menu's Output resolution)
 wide-size = { path = "game/crates/wide-size" }
+# (what is drawn between two steps of a game of fixed ones: the games' code)
+prompt-files = { path = "game/crates/prompt-files" }
+step-blend = { path = "game/crates/step-blend" }
 game-sites = { path = "game/crates/game-sites" }
 schema = { path = "game/crates/schema" }
 content = { path = "game/crates/content" }
@@ -443,6 +448,10 @@ opt-level = 2
 
 # (the zip reader and its CRC-32: mod-store's large-entry test unpacks and checks 512 MiB through them)
 [profile.dev.package.mod-archive]
+opt-level = 2
+
+# (the button prompts are drawn, routed and encoded whole in the tests of it, game-prompts and prompt-files)
+[profile.dev.package.build-assets]
 opt-level = 2
 
 [profile.release]

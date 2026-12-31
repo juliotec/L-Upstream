@@ -589,7 +589,7 @@ fn the_codes_are_the_fonts_as_built() {
 /// game's codes.
 fn built_font() -> Vec<u8> {
     use build_assets::font::FontEdit;
-    use build_assets::prompts::{faces, glyphs, keys};
+    use build_assets::prompts::{Prompts, faces, glyphs, keys};
     use std::collections::{BTreeMap, BTreeSet};
 
     let third_party = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../third_party");
@@ -613,7 +613,10 @@ fn built_font() -> Vec<u8> {
         keyboard.cmap().into_values().filter(|&g| keyboard.outline(g).bounds().is_some()).collect();
     assert!(drawn.len() >= codes.len());
     let game = keyboard.write(&codes.into_iter().zip(drawn).collect(), &BTreeSet::new()).unwrap();
-    let own = game_prompts::of(&games::running().id).unwrap().font.own;
+    let Some(&Prompts::Font { font, .. }) = game_prompts::of(&games::running().id) else {
+        panic!("its icons are a font")
+    };
+    let own = font.own;
     let fonts = glyphs::Fonts { game: &game, label: None, kenney: &kenney, own };
     glyphs::faces_font(&fonts, &faces::all_faces()).unwrap().font
 }

@@ -423,8 +423,11 @@ impl Services {
     /// The game's moments of this frame (after `dev.reloading` and `stopping`): the watches set from the
     /// running mods' listeners, then polled, and what they saw fired in order.
     pub(crate) fn game_events_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
-        // (the GameDataList read off the frame, once, so a mod's first `flags.evaluate` does not wait for it)
-        super::flag_exps::warm();
+        // (the GameDataList read off the frame, once, so a mod's first `flags.evaluate` does not wait for it: in a game
+        // with those flags, another's list of that name is its own)
+        if (self.game.has)("game.flags.evaluate") {
+            super::flag_exps::warm();
+        }
         // (a listener looked for first, with no list made: most frames no mod listens to most of them)
         let listens = |s: &Services, ev: EventId| -> Vec<(ModId, Option<Value>)> {
             if !scripts.listened(ev as u16) {

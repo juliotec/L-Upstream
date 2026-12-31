@@ -1608,7 +1608,8 @@ impl Settings {
             m.settings.iter().filter_map(|s| s.preset_values.as_ref().map(|p| p.setting.as_str())).collect();
         specs
             .into_iter()
-            .map(|s| {
+            .map(|mut s| {
+                s.label = games::running().name_of(id, &s.id, &s.label);
                 let preset = presets.contains(s.id.as_str());
                 self.row(storage, id, m, s, running, save_open, preset)
             })
@@ -2708,7 +2709,7 @@ impl Settings {
                 rows.push(MenuRow {
                     mod_id: id.clone(),
                     key: d.key.to_string(),
-                    label: d.label.to_string(),
+                    label: games::running().name_of(id, &d.key, &d.label),
                     help: d.help.to_string(),
                     kind,
                     section: d.section.clone(),
@@ -3070,6 +3071,8 @@ mod tests {
     /// drew, unless the Output resolution is of a shape of its own: then that shape, the picture drawn.
     #[test]
     fn a_saved_aspect_ratio_past_the_monitors_shape_reads_as_the_monitors_shape() {
+        let _one =
+            crate::services::settings_host::FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let path = format!("{}/../../mods/graphics/mod.toml", env!("CARGO_MANIFEST_DIR"));
         let man =
             crate::manifest::parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("graphics");
@@ -3117,6 +3120,8 @@ mod tests {
     /// value's); and a 16:9 size typed after a shape puts the line back to the monitor's shape.
     #[test]
     fn the_aspect_ratio_and_the_output_resolution_move_each_other_from_the_menu() {
+        let _one =
+            crate::services::settings_host::FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         use crate::services::{devices, output};
         host_sys::fake::reset();
         let screen = (1920, 1080);
@@ -3177,6 +3182,8 @@ mod tests {
     /// turned on, a screen's run still takes no such size.
     #[test]
     fn the_headset_row_changed_in_a_run_leaves_the_eyes_shape_until_the_next_start() {
+        let _one =
+            crate::services::settings_host::FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         use crate::services::{devices, output};
         host_sys::fake::reset();
         let screen = (1920, 1080);
@@ -3234,6 +3241,8 @@ mod tests {
     /// refused; and a choice leaves the saved Output resolution as it is.
     #[test]
     fn under_the_handheld_profile_the_aspect_ratio_is_two_pictures_and_leaves_the_output_resolution() {
+        let _one =
+            crate::services::settings_host::FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         use crate::services::{devices, output};
         host_sys::fake::reset();
         let screen = (3440, 1440);
@@ -3292,6 +3301,8 @@ mod tests {
     /// too.
     #[test]
     fn a_shape_picked_while_the_handheld_profile_waits_for_the_restart_saves_as_the_monitors_shape() {
+        let _one =
+            crate::services::settings_host::FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         use crate::services::{devices, output};
         host_sys::fake::reset();
         let screen = (3440, 1440);

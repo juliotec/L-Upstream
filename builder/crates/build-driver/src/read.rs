@@ -414,10 +414,12 @@ pub fn read_exefs_of(
     // (made again from nothing: a module an earlier build or another dump left would be loaded with these)
     fsx::remove_tree(exefs)?;
     let mut read = GameRead::default();
+    let mut version = title::Version::default();
     match game {
         GameSource::Nup(p) => {
             let n = Nup::open(p)?;
             let t = n.pick_title(None)?;
+            version = title::version_of_nup(&n);
             // (beside its place, then renamed: a read stopped half way leaves no exefs that looks whole)
             let part = exefs.with_extension("part");
             fsx::remove_tree(&part)?;
@@ -445,7 +447,7 @@ pub fn read_exefs_of(
     checks::check_modules(exefs)?;
     read.game = match builds {
         Some(b) => checks::check_build_in(exefs, b)?,
-        None => checks::check_supported_build(exefs)?,
+        None => checks::check_supported_build(exefs, &version)?,
     };
     read.build_id = checks::main_build_id(exefs)?;
     // (into the game folder's data/, for its starts: games::NOTE)
@@ -470,6 +472,30 @@ pub fn read_exefs_of(
 mod tests {
     use super::*;
     use build_core::report::Format;
+
+    /// A .nup says its version, so a build tells the player with an older one to update it, as `check` does.
+    #[test]
+    fn a_build_from_an_older_dump_says_to_update_it() {
+        let d = crate::scratch("read-older");
+        let ocarina = &games::games()[0];
+        let title = u64::from_str_radix(&ocarina.title, 16).unwrap();
+        let mut main = vec![0u8; 0x100];
+        main[..4].copy_from_slice(b"NSO0");
+        main[0x40] = 0xe0;
+        let mut npdm = vec![0u8; 0x100];
+        npdm[..4].copy_from_slice(b"META");
+        npdm[0x70..0x74].copy_from_slice(&0x80u32.to_le_bytes());
+        npdm[0x80..0x84].copy_from_slice(b"ACI0");
+        npdm[0x90..0x98].copy_from_slice(&title.to_le_bytes());
+        let exefs = vec![("main".into(), main, 0), ("main.npdm".into(), npdm, 0)];
+        let nup = game_files::testkit::NupBuilder { titles: vec![(title, 0, exefs, vec![("a".into(), vec![1], 0)])] };
+        std::fs::write(d.join("game.nup"), nup.build()).unwrap();
+        let r = Reporter::to(Format::Text, Box::new(Vec::new()));
+        let read = read_exefs_of(&GameSource::Nup(d.join("game.nup")), &d.join("exefs"), &d.join("staging"), &r, None);
+        let said = read.expect_err("another build of the game").to_string();
+        assert!(said.contains("Update the game on your console to 1.1.1"), "{said}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn the_sdk_s_version_is_read_from_its_library_s_line() {

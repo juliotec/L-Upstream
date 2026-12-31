@@ -43,6 +43,7 @@ fn problems(folder: &Path, image: Option<&Path>) -> Vec<String> {
         Err(e) => return vec![format!("game.toml: {e}: a package is a folder with one (docs/dev/porting-a-game.md)")],
     };
     let mut out = values(&game, &folder.file_name().unwrap_or_default().to_string_lossy());
+    out.extend(strangers(&game, &tables(folder).join("mods")));
     if let Err(e) = build_assets::texts::strings(folder) {
         out.push(e.to_string());
     }
@@ -81,6 +82,14 @@ fn values(game: &Game, name: &str) -> Vec<String> {
     for b in game.builds.iter().filter(|b| !matches!(b.len(), 32 | 40) || !hex(b)) {
         out.push(format!("builds has {b:?}: a build id is 32 or 40 lower-case hex digits ({LOG})"));
     }
+    if (game.versions.len(), game.updates.len()) != (game.builds.len(), game.builds.len()) {
+        out.push(format!(
+            "versions has {} and updates {}, for {} in builds: one of each for a build, which a player with another one is told",
+            game.versions.len(),
+            game.updates.len(),
+            game.builds.len()
+        ));
+    }
     if game.needs.iter().any(|n| n.names().is_empty()) {
         out.push("a [[needs]] names no file and no folder: no RomFS has it".into());
     }
@@ -92,6 +101,26 @@ fn values(game: &Game, name: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// The settings it names that no mod in `mods`, every game's, has. None said of a folder that is not in a checkout.
+fn strangers(game: &Game, mods: &Path) -> Vec<String> {
+    let there = |id: &str, key: &str| {
+        let text = std::fs::read_to_string(mods.join(id.strip_prefix("system/")?).join("mod.toml")).ok()?;
+        let settings = text.parse::<toml::Table>().ok()?;
+        settings.get("settings")?.as_array()?.iter().any(|r| r["id"].as_str() == Some(key)).then_some(())
+    };
+    if !mods.is_dir() {
+        return Vec::new();
+    }
+    let named = [("[own]", game.own.settings.iter().collect::<Vec<_>>()), ("[names]", game.names.keys().collect())];
+    let named = named.into_iter().flat_map(|(place, l)| l.into_iter().map(move |s| (place, s)));
+    named
+        .filter(|(_, s)| s.split_once(':').and_then(|(id, key)| there(id, key)).is_none())
+        .map(|(place, s)| {
+            format!("{place} has {s:?}: no setting of game/mods is that (system/<mod>:<setting's id>, as system/controls:bind_a)")
+        })
+        .collect()
 }
 
 /// The tables of the checkout the package is in.
@@ -182,6 +211,33 @@ mod tests {
     #[test]
     fn the_template_filled_in_is_a_package() {
         assert_eq!(problems(&racer("template-filled", &FILLED), None), [""; 0]);
+    }
+
+    /// A package that is its `game.toml` alone, in a folder with nothing else.
+    #[test]
+    fn a_game_toml_alone_is_a_package() {
+        let folder = racer("template-alone", &FILLED);
+        for file in ["README.md", "sites.toml", "src/lib.rs"] {
+            std::fs::remove_file(folder.join(file)).unwrap();
+        }
+        std::fs::remove_dir(folder.join("src")).unwrap();
+        assert_eq!(problems(&folder, None), [""; 0]);
+        // its own names, a switch and a setting of its own, in a checkout with the mods they are of
+        let mods = folder.join("../../game/mods/controls");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::copy(root().join("game/mods/controls/mod.toml"), mods.join("mod.toml")).unwrap();
+        let text = std::fs::read_to_string(folder.join("game.toml")).unwrap();
+        let more = "RX_VK_PREPARE_VARIANTS = \"1\"\n[own]\nsettings = [\"system/controls:mouse_sensitivity\"]\n\
+                    [names]\n\"system/controls:bind_a\" = \"A: Accelerate\"\n";
+        std::fs::write(folder.join("game.toml"), format!("{text}{more}")).unwrap();
+        assert_eq!(problems(&folder, None), [""; 0]);
+        let typed = more.replace("bind_a", "bind_q").replace("controls:mouse", "control:mouse");
+        std::fs::write(folder.join("game.toml"), format!("{}{typed}", text.replace("updates = [0]", ""))).unwrap();
+        let said = problems(&folder, None);
+        for want in ["updates 0, for 1", "[names] has \"system/controls:bind_q\"", "[own] has \"system/control:"] {
+            assert!(said.iter().any(|p| p.contains(want)), "{want}: {said:?}");
+        }
+        assert_eq!(said.len(), 3, "{said:?}");
     }
 
     #[test]

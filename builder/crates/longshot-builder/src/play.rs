@@ -758,6 +758,12 @@ impl Host for Player<'_> {
             let end = block.as_ref().map(build_core::crash_block::Block::end).unwrap_or_default();
             crate::after::after_game(&paths, pid, started, status, watch.oom(), end);
         }
+        if let Some(log) = &self.last_log
+            && let Some(file) =
+                build_driver::lacks::after_play(&crate::after::folder_of(program), log, exit_status(status))
+        {
+            crate::output::log(format!("what this game ran into that Longshot lacks: {}", file.display()));
+        }
         if benchmark {
             self.benchmark_ran = Some(crate::benchmark::Ran {
                 log: self.last_log.clone(),

@@ -410,6 +410,11 @@ fn finished_files(
         }
     }
     files.push((p.work.image.join("image.bin"), p.out.join("data/image.bin")));
+    // (a game with no package alone has one)
+    let lacks = p.work.image.join(crate::lacks::FILE);
+    if lacks.is_file() {
+        files.push((lacks, p.out.join(crate::lacks::FILE)));
+    }
     // (shaderc's: linked into the game's Rust, for the mods' screen effects)
     let shaderc = ["LICENSE.shaderc", "LICENSE.glslang", "LICENSE.spirv-tools", "LICENSE.spirv-headers"];
     // (RenHDrum's: linked into the game's Rust, host/rumble_renhdrum.c. OpenXR's: its headers compiled into every
@@ -444,6 +449,47 @@ fn finished_files(
         files.push((display_font.join(name), p.out.join("data/licenses/longshot-display").join(name)));
     }
     Ok((files, game_dir.join(exe_name)))
+}
+
+/// What an earlier build installed in the game folder `out` that would still count there, of the files a build does not
+/// always make: those that are not among this one's `files`.
+fn left_over(out: &Path, files: &[(PathBuf, PathBuf)], windows: bool) -> Vec<PathBuf> {
+    folder::installed(out)
+        .into_iter()
+        .filter(|rel| {
+            let rel = rel.strip_prefix("data/").unwrap_or(rel);
+            let made = crate::assets::MADE.iter().any(|m| rel == *m || rel.starts_with(&format!("{m}/")));
+            // (an older build's system mods: embedded in the program now, never read from there; its RenHDrum
+            // library: part of the game now)
+            let library = rel == "renhdrum.so" || rel == "renhdrum.dll";
+            // (the name of a dump read in place, which the game reads before anything else: out in the swap itself)
+            let noted = rel == build_core::game_layout::ROMFS_NOTE;
+            // (a macOS driver, loader or manifest an earlier build installed and this one did not make)
+            let runtime = cfg!(target_os = "macos") && !windows && MACOS_BESIDE.contains(&rel);
+            // (the OpenXR loader an earlier build put there, when this one has none: a builder without tools.lock's
+            // openxr. The game would still open it; a player's own copy stays, as every removal's. Neither name is a
+            // macOS file)
+            let loader = !(cfg!(target_os = "macos") && !windows)
+                && (rel == build_compile::OPENXR_LOADER_SO || rel == build_compile::OPENXR_LOADER_DLL);
+            // (the game module of an earlier build that had the lifted game apart)
+            let module = rel == build_compile::GAME_MODULE_SO || rel == build_compile::GAME_MODULE_DLL;
+            // (the DLSS plugin of an earlier build with DLSS: the game would still offer it)
+            let dlss = [true, false].iter().any(|w| rel == build_compile::dlss_plugin_name(*w));
+            // (what an earlier build said the game lacks: the game has its package now, or this build could not list it)
+            let lacks = rel == crate::lacks::FILE;
+            made || noted
+                || lacks
+                || module
+                || dlss
+                || library
+                || runtime
+                || loader
+                || crate::sdk::is_tools(rel)
+                || rel.starts_with(&format!("{SYSTEM_MODS}/"))
+        })
+        .map(|rel| out.join(rel))
+        .filter(|dst| !files.iter().any(|f| &f.1 == dst))
+        .collect()
 }
 
 /// The early shader preparation stopped when the build ends before its shader step (any error on the way out of
@@ -854,6 +900,7 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
             };
             let lifted_list = crate::modsites::lifted(&p.work.gen_dir, !ask.mod_sites.is_empty());
             let mod_list = crate::modsites::list(&mod_sites, lifted_list.as_deref());
+            crate::lacks::note(read.game, &p.work.image, &p.root, r)?;
             clock.done("lift");
 
             // ---- compile
@@ -915,39 +962,7 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
     for rel in &assets {
         files.push((finish.join(rel), p.out.join("data").join(rel)));
     }
-    let mut remove: Vec<PathBuf> = folder::installed(&p.out)
-        .into_iter()
-        .filter(|rel| {
-            let rel = rel.strip_prefix("data/").unwrap_or(rel);
-            let made = crate::assets::MADE.iter().any(|m| rel == *m || rel.starts_with(&format!("{m}/")));
-            // (an older build's system mods: embedded in the program now, never read from there; its RenHDrum
-            // library: part of the game now)
-            let library = rel == "renhdrum.so" || rel == "renhdrum.dll";
-            // (the name of a dump read in place, which the game reads before anything else: out in the swap itself)
-            let noted = rel == build_core::game_layout::ROMFS_NOTE;
-            // (a macOS driver, loader or manifest an earlier build installed and this one did not make)
-            let runtime = cfg!(target_os = "macos") && !windows && MACOS_BESIDE.contains(&rel);
-            // (the OpenXR loader an earlier build put there, when this one has none: a builder without tools.lock's
-            // openxr. The game would still open it; a player's own copy stays, as every removal's. Neither name is a
-            // macOS file)
-            let loader = !(cfg!(target_os = "macos") && !windows)
-                && (rel == build_compile::OPENXR_LOADER_SO || rel == build_compile::OPENXR_LOADER_DLL);
-            // (the game module of an earlier build that had the lifted game apart)
-            let module = rel == build_compile::GAME_MODULE_SO || rel == build_compile::GAME_MODULE_DLL;
-            // (the DLSS plugin of an earlier build with DLSS: the game would still offer it)
-            let dlss = [true, false].iter().any(|w| rel == build_compile::dlss_plugin_name(*w));
-            made || noted
-                || module
-                || dlss
-                || library
-                || runtime
-                || loader
-                || crate::sdk::is_tools(rel)
-                || rel.starts_with(&format!("{SYSTEM_MODS}/"))
-        })
-        .map(|rel| p.out.join(rel))
-        .filter(|dst| !files.iter().any(|f| &f.1 == dst))
-        .collect();
+    let mut remove = left_over(&p.out, &files, windows);
     // (an upscaler no longer asked for: the vendor's files the builder put there go, so the game does not offer what
     // was not built in; the player's own stay)
     for u in [Upscaler::Dlss, Upscaler::Fsr4, Upscaler::Xess].into_iter().filter(|u| !o.upscalers.contains(u)) {
@@ -1672,6 +1687,28 @@ echo '@@done shaders'
             let at = Path::new("data/licenses").join(dest).join("OFL.txt");
             assert!(placed.contains(&at), "{}: {placed:?}", at.display());
         }
+    }
+
+    /// A game built with no package, then with its own in the same folder: `lacks::after_play` goes by the file.
+    #[test]
+    fn the_list_of_what_a_game_lacks_goes_once_the_game_has_a_package() {
+        let d = crate::scratch("lacks-left-over");
+        let out = d.join("game");
+        let files: Vec<_> = ["longshot-game", crate::lacks::FILE]
+            .iter()
+            .map(|n| {
+                std::fs::write(d.join(n), n).unwrap();
+                (d.join(n), out.join(n))
+            })
+            .collect();
+        let install = |files: &[(PathBuf, PathBuf)]| {
+            folder::install(&out, files, &[], &left_over(&out, files, false), None).unwrap().removed
+        };
+        assert!(install(&files).is_empty() && install(&files).is_empty(), "this build's own stays");
+        assert!(out.join(crate::lacks::FILE).is_file());
+        assert_eq!(install(&files[..1]), [crate::lacks::FILE]);
+        assert!(!out.join(crate::lacks::FILE).exists() && out.join("longshot-game").is_file());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

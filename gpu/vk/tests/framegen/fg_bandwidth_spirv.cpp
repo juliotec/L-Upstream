@@ -1,5 +1,5 @@
 // SPIR-V built by glslangValidator as gen-shaders builds it: fg_scale.comp's push constants (both builds) at the
-// 32-byte scalar offsets vk_framegen.cpp pushes, and dlss_prep.comp's DLSS_PREP_PACKED storage image R11fG11fB10f.
+// 36-byte scalar offsets vk_framegen.cpp pushes, and dlss_prep.comp's DLSS_PREP_PACKED storage image R11fG11fB10f.
 #include "check.h"
 #include "std_all.h"
 #include <regex>
@@ -24,7 +24,7 @@ template <class F> static void each_op(const std::vector<uint32_t>& w, F f) {
   }
 }
 
-TEST_CASE("fg_scale.comp's push constants are the 32-byte scalar struct") {
+TEST_CASE("fg_scale.comp's push constants are the 36-byte scalar struct") {
   TempDir dir;
   for (const char* defines : {"", "-DFG_SCALE_PQ"}) {
     CAPTURE(defines);
@@ -39,7 +39,7 @@ TEST_CASE("fg_scale.comp's push constants are the 32-byte scalar struct") {
     REQUIRE(pc_ptrs.size() == 1);
     std::vector<uint32_t> got;
     for (const auto& [member, at] : offsets[ptr_target[*pc_ptrs.begin()]]) got.push_back(at);
-    CHECK(got == std::vector<uint32_t>{0, 4, 8, 12, 16, 20, 24, 28});
+    CHECK(got == std::vector<uint32_t>{0, 4, 8, 12, 16, 20, 24, 28, 32});
   }
 }
 

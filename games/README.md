@@ -9,8 +9,10 @@ Longshot is three layers. Each knows only the ones under it.
 | Games | `games/<id>/` | One game |
 
 A game's folder is its **package**: `game.toml`, read by the crate here (`games`) for the builder and for the running
-game. The package is chosen by the game's build id; a game with none runs with the base alone
-(`generic`), and a player's build of it needs `--allow-unsupported`.
+game. The package is chosen by the game's build id; a game with none runs with the base alone (`generic`), and a player's
+build of it needs `--allow-unsupported`. The builder and the menu then say Longshot does not support it yet, and the menu
+shows only the settings that work in any game
+([what it lacks](../docs/dev/porting-a-game.md#2-see-what-longshot-lacks-for-it)).
 
 | Key | What it is |
 |---|---|
@@ -18,14 +20,17 @@ game. The package is chosen by the game's build id; a game with none runs with t
 | `default` | `true` in one package: the game whose mods, settings and texts the tree's are, taken by the tools and tests when no game runs |
 | `title` | The program id in the game's `main.npdm`, 16 lower-case hex digits: tells another build of this game (refused: the package is not made for it) from a game with no package (built with the base alone) |
 | `builds` | The builds it is made for: `main`'s build ids |
+| `versions`, `updates` | Each build's version, in the order of `builds`: as the console shows it (`1.2.0`), and its update number in a dump (0 with no update, `131072` for `v131072`). A player with another version is told which one to use, and how to get it |
 | `dump_size` | How a whole dump's size tells it from a damaged one, as words for a player whose dump has damaged files |
-| `finish` | The builder's finish steps this game's files have what it takes for: `shader-list`, `pipelines` |
+| `finish` | The builder's finish steps this game's files have what it takes for: `shader-list`, `pipelines`. None: `pipelines`, which every game has |
 | `[banner]` | The picture `longshot-builder steam-art` makes: `movie`, a file of its RomFS; `frame`, a keyframe of it; `top`, the first row of the band taken from the frame |
 | `[[needs]]` | What its RomFS must hold: one of `file`'s names, or one of `folder`'s |
 | `[own]` | What is this game's and shows only in the games that list it: `settings` (`system/<mod>:<id>`), of [every game's mods](../game/mods); `pages`, tabs and pages of the Insert menu ([`layout.ts`](../game/mods/menu/src/layout.ts)) |
+| `[names]` | Names of its own for settings of every game's mods, by `system/<mod>:<id>`: what each button does in this game, for the Bindings page's rows (`"system/controls:bind_a" = "A: Accelerate"`). A row without one keeps its mod's |
 | `[switches]` | Switches (`gpu/vk/switches.def`) this game needs another value of. The builder gives them to the game under the player's own: the environment and `longshot_env.txt` go first |
 
-Beside `game.toml` a package may have, each found by its folder:
+`id`, `name`, `title`, `builds`, `versions` and `updates` are the whole of what a package must have. Beside `game.toml` it may
+have, each optional and found by its folder:
 
 | File | What it is |
 |---|---|
@@ -41,7 +46,7 @@ Beside `game.toml` a package may have, each found by its folder:
 | `tools/tour.py` | The [pipeline tour](../docs/dev/reference/pipeline-states.md#the-pipeline-tour)'s route through it: where it goes, and what it does there. None: the game has no tour |
 | `src/lib.rs` | The game's own code: a module of [`game-code`](../game/crates/game-code/README.md), its `CODE` naming what runs at its sites, at the start, at each present and at each read of the controller, the parts of the mod API it implements ([`game-api`](../game/crates/game-api/README.md)), and the services of its own part |
 | `crates/<name>/` | Crates of its own, for a game whose code is more than `src/` holds: members of the workspace |
-| `prompts/` | Its [button prompts](../builder/crates/game-prompts/README.md) for other controllers: `src/lib.rs`, a module of `game-prompts`, its `PROMPTS` naming the game's icon font and what else of its files shows buttons; `faces/`, the pictures of controllers drawn by hand. None: the game keeps its own icons |
+| `prompts/` | Its [button prompts](../builder/crates/game-prompts/README.md) for other controllers: `src/lib.rs`, a module of `game-prompts`, its `PROMPTS` making the game's icon font, the pictures it draws buttons from and what else of its files shows buttons; `faces/`, pictures drawn by hand for this game alone. None: the game keeps its own icons |
 | `renderer/` | The game's [own rendering](../docs/dev/reference/game-renderer.md): Rust and shaders that stand in for some of its passes, or add to them |
 
 The developer tools name no game: `scripts/devtools/games.py` finds the package of the game folder a tool runs, by its
@@ -72,7 +77,8 @@ A place's steps, one string each, `dev.py look --steps` too:
 | `menu insert` | A key for the Insert menu |
 | `{ cmd = "...", ... }` | Any other request of the bridge |
 
-**Adding a game** ([the whole way, from its dump](../docs/dev/porting-a-game.md)): copy
+**Adding a game** ([the whole way, from its dump](../docs/dev/porting-a-game.md)): copy the `game.toml` of
 [the template](../docs/dev/game-template) here, fill it in, and check it with `longshot-builder dev package games/<id>`.
-Nothing else in the tree changes, so a package can be kept outside it and put in `games/` for a build. No game files, and nothing made from them, go in it
+Nothing else in the tree changes (only a Rust crate, in `crates/` or of a system mod, is listed in the workspace too:
+[adding a system mod](../docs/modding/system-mods.md)), so a package can be kept outside it and put in `games/` for a build. No game files, and nothing made from them, go in it
 ([the rule](../CONTRIBUTING.md#the-rule-with-no-exceptions)).
