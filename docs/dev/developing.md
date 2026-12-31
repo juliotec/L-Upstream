@@ -996,6 +996,14 @@ the recordings and the profile do not belong together.
 
 A profile holds function names, shape hashes and branch counts of Longshot's own renderer code, nothing of the game.
 
+### Record the Direct3D 12 back end's
+
+`assets/profiles/longshot_d3d12.profdata.xz` is one recording, made on Windows. `RX_D3D12_PGO=gen` builds the counting
+back end, `RX_D3D12_PGO_FILE=<file>` in the run names its counters (`<file>.reset` and `<file>.dump` as above), and
+`llvm-profdata merge --sparse -o longshot_d3d12.profdata <file>` makes the profile, by an `llvm-profdata` of the compiler's
+LLVM version: llvm-mingw has none, `rustup component add llvm-tools` brings one when `rustc -vV` names that LLVM. Try it
+with `RX_D3D12_PGO=<file>`, then commit it packed with `xz -9e`.
+
 ## From claim to merge
 
 The same steps for people and agents. Forge commands are Tooling's `forge.py`

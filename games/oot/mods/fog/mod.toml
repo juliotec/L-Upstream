@@ -13,6 +13,7 @@ system = { enabled = "always", required = true }
 # Volumetric Fog. The game chooses a global or area profile; settings/fog.cpp takes the active values.
 [[settings]]
 id = "fog_volumetric_off"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "toggle"
 label = "Disable volumetric fog"
 help = "Removes volumetric fog everywhere, including the dark fog at Lost Woods exits."
@@ -24,6 +25,7 @@ place = { tab = "fog_settings", order = 10 }
 
 [[settings]]
 id = "fog_preset"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "choice"
 label = "Preset"
 help = "Less close Fog uses 300% of the area's Ground scattering. Custom shows both layers' controls."
@@ -36,6 +38,7 @@ place = { tab = "fog_settings", order = 20 }
 
 [[settings]]
 id = "fog_use_global_settings"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "toggle"
 label = "Use global settings"
 help = "Off saves separate Custom values for each area."
@@ -62,7 +65,7 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_ground", order = 40 }
 
 [[settings]]
@@ -83,7 +86,7 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_ground", order = 50 }
 
 [[settings]]
@@ -104,7 +107,7 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_ground", order = 60 }
 
 [[settings]]
@@ -123,7 +126,7 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_ground", order = 70 }
 
 [[settings]]
@@ -144,7 +147,7 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_ground", order = 80 }
 
 [[settings]]
@@ -163,7 +166,7 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_ground", order = 90 }
 
 [[settings]]
@@ -184,7 +187,7 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_ground", order = 100 }
 
 [[settings]]
@@ -203,7 +206,7 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_sky", order = 110 }
 
 [[settings]]
@@ -224,7 +227,7 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_sky", order = 120 }
 
 [[settings]]
@@ -245,7 +248,7 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_sky", order = 130 }
 
 [[settings]]
@@ -264,7 +267,7 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_sky", order = 140 }
 
 [[settings]]
@@ -285,7 +288,7 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_sky", order = 150 }
 
 [[settings]]
@@ -304,7 +307,7 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_sky", order = 160 }
 
 [[settings]]
@@ -325,7 +328,7 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_sky", order = 170 }
 
 [[settings]]
@@ -360,7 +363,7 @@ help = "Restores the game's values for this layer."
 verb = "Reset"
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_ground", order = 200 }
 
 [[settings]]
@@ -395,5 +398,5 @@ help = "Restores the game's values for this layer."
 verb = "Reset"
 shownIf = "fog_preset"
 shownIn = [5]
-lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }, { when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
 place = { tab = "fog_settings", section = "fog_sky", order = 200 }

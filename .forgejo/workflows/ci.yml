@@ -1185,6 +1185,8 @@ jobs:
           key: ${{ steps.ccache.outputs.key }}
           restore-keys: ${{ steps.ccache.outputs.prefix }}
       - name: host/, game/ and gpu/, for Windows
+        # (the Direct3D 12 back end's files too, as in every Windows build, so a change to vk_api.h or the translator that breaks it is
+        # seen here; without XeSS Frame Generation, whose headers are never in the repository)
         env:
           RX_TARGET: windows
           RX_MARCH: x86-64-v3
@@ -1387,6 +1389,11 @@ jobs:
               return 1
             fi
             cat "$RUNNER_TEMP/runtime-$1/runtime.json"
+            # (Windows: the Direct3D 12 back end is in it, with the compiler of Mesa's it loads)
+            if [ "$1" = windows ] && ! grep -q '"longshot_d3d12.dll"' "$RUNNER_TEMP/runtime-$1/runtime.json"; then
+              echo "::error::the Windows runtime has no Direct3D 12 back end"
+              return 1
+            fi
           }
           failed=0
           runtime linux || failed=1

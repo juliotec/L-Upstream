@@ -15,6 +15,7 @@
 #define HT_WRAP_LOCKS   /* (LONGSHOT_TRACY: this file's locks that have to wait are zones) */
 #include "hos_tracy.h"
 #endif
+#include "kept_pages.h"
 
 #define R_OK 0
 /* (mkw-recomp) the region of GetInfo 29/30: 128 GB at 192 GB, between the heap (up from 64 GB) and the address
@@ -416,6 +417,8 @@ void a64_svc(Ctx *c, uint32_t imm) {
         if (c->x[1] < hos_heap_size)   /* (longshot: as nn::os::SetMemoryHeapSize, hos_mem.c) */
             hos_pages_mark_given_back(HOS_HEAP_BASE + c->x[1], hos_heap_size - c->x[1], 1);
         else if (c->x[1] > hos_heap_size) hos_pages_mark_given_back(HOS_HEAP_BASE + hos_heap_size, c->x[1] - hos_heap_size, 0);
+        void rx_guest_heap(uint64_t lo, uint64_t hi);
+        if (c->x[1] > hos_heap_size) rx_guest_heap(HOS_HEAP_BASE + hos_heap_size, HOS_HEAP_BASE + c->x[1]);   /* (as there) */
         hos_heap_size = c->x[1];
         hos_output_page_change_end();
         c->x[0] = R_OK;
@@ -537,7 +540,11 @@ void a64_svc(Ctx *c, uint32_t imm) {
             c->x[0] = 0xCA01;
             return;
         }
-        if (hos_commit(c->x[0], c->x[1])) hos_pages_mark_given_back(c->x[0], c->x[1], 0);   /* (longshot: mapped, the game's) */
+        void rx_guest_heap(uint64_t lo, uint64_t hi);
+        if (hos_commit(c->x[0], c->x[1])) {   /* (longshot: mapped, the game's; the renderer opens them first, hos_mem.c) */
+            hos_pages_mark_given_back(c->x[0], c->x[1], 0);
+            rx_guest_heap(c->x[0], c->x[0] + c->x[1]);
+        }
         hos_output_page_change_end();
         if (hos_trace) hos_log("MapPhysicalMemory(%#llx, %#llx)", (unsigned long long)c->x[0], (unsigned long long)c->x[1]);
         c->x[0] = R_OK;
@@ -571,7 +578,19 @@ void a64_svc(Ctx *c, uint32_t imm) {
             extern int rx_guest_imported(uint64_t lo, uint64_t hi);
             hos_pages_mark_given_back(c->x[0], c->x[1], 1);   /* (longshot: before the zeros, hos_mem.c) */
             if (rx_guest_imported(c->x[0], c->x[0] + c->x[1])) hos_guest_fill(c->x[0], 0, c->x[1]);
-            else VirtualFree(GP(c->x[0]), (SIZE_T)c->x[1], MEM_DECOMMIT);
+            else if (!VirtualFree(GP(c->x[0]), (SIZE_T)c->x[1], MEM_DECOMMIT)) {
+                /* (refused, as hos_mem.c FreeMemoryPages: a Direct3D 12 heap opened in place holds some of them. Those
+                   zeroed in place and marked written, as imported pages, where the game's bytes stayed) */
+                const unsigned long why = (unsigned long)GetLastError();
+                const HosKeptPages kept = hos_kept_pages_zero(c->x[0], c->x[0] + c->x[1]);
+                static int told;
+                if (told < 16 || kept.left) {
+                    told++;
+                    hos_log("svc: UnmapPhysicalMemory(%#llx, %#llx): the system kept pages (error %lu): %#llx bytes zeroed in place%s",
+                            (unsigned long long)c->x[0], (unsigned long long)c->x[1], why, (unsigned long long)kept.zeroed,
+                            kept.left ? ", and some could not be written: they keep the game's bytes" : "");
+                }
+            }
         }
 #endif
         hos_output_page_change_end();

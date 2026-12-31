@@ -23,6 +23,7 @@ label = "Kokiri tunic"
 help = "Choose a colour or select Custom and enter a hex colour below. Original restores the game's colours. The first change may take a moment."
 options = ["Original", "Crimson", "Azure", "Gold", "Violet", "White", "Custom"]
 default = 0
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 place = { tab = "gameplay", section = "tunic_colours", order = 0 }
 store = "options"
 presetExempt = true
@@ -35,6 +36,7 @@ label = "Kokiri tunic hex"
 help = "Select Custom above to use this colour. Enter #rrggbb, for example #ff8000 for orange."
 default = "#ff8000"
 hideWhen = "kokiri_tunic_colour != 6"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 place = { tab = "gameplay", section = "tunic_colours", order = 1 }
 store = "options"
 presetExempt = true
@@ -46,6 +48,7 @@ label = "Goron tunic"
 help = "Choose a colour or select Custom and enter a hex colour below. Original restores the game's colours. The first change may take a moment."
 options = ["Original", "Crimson", "Azure", "Gold", "Violet", "White", "Custom"]
 default = 0
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 place = { tab = "gameplay", section = "tunic_colours", order = 2 }
 store = "options"
 presetExempt = true
@@ -58,6 +61,7 @@ label = "Goron tunic hex"
 help = "Select Custom above to use this colour. Enter #rrggbb, for example #ff8000 for orange."
 default = "#ff8000"
 hideWhen = "goron_tunic_colour != 6"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 place = { tab = "gameplay", section = "tunic_colours", order = 3 }
 store = "options"
 presetExempt = true
@@ -69,6 +73,7 @@ label = "Zora tunic"
 help = "Choose a colour or select Custom and enter a hex colour below. Original restores the game's colours. The first change may take a moment."
 options = ["Original", "Crimson", "Azure", "Gold", "Violet", "White", "Custom"]
 default = 0
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 place = { tab = "gameplay", section = "tunic_colours", order = 4 }
 store = "options"
 presetExempt = true
@@ -81,6 +86,7 @@ label = "Zora tunic hex"
 help = "Select Custom above to use this colour. Enter #rrggbb, for example #ff8000 for orange."
 default = "#ff8000"
 hideWhen = "zora_tunic_colour != 6"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 place = { tab = "gameplay", section = "tunic_colours", order = 5 }
 store = "options"
 presetExempt = true
@@ -92,6 +98,7 @@ label = "Leather"
 help = "Choose a colour or select Custom and enter a hex colour below. Original restores the game's colours. The first change may take a moment."
 options = ["Original", "Crimson", "Azure", "Gold", "Violet", "White", "Custom"]
 default = 0
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 place = { tab = "gameplay", section = "tunic_colours", order = 6 }
 store = "options"
 presetExempt = true
@@ -104,6 +111,7 @@ label = "Leather hex"
 help = "Select Custom above to use this colour. Enter #rrggbb, for example #ff8000 for orange."
 default = "#ff8000"
 hideWhen = "leather_colour != 6"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 place = { tab = "gameplay", section = "tunic_colours", order = 7 }
 store = "options"
 presetExempt = true
@@ -115,6 +123,7 @@ label = "Hair"
 help = "Choose a colour or select Custom and enter a hex colour below. Original restores the game's colours. The first change may take a moment."
 options = ["Original", "Crimson", "Azure", "Gold", "Violet", "White", "Custom"]
 default = 0
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 place = { tab = "gameplay", section = "tunic_colours", order = 8 }
 store = "options"
 presetExempt = true
@@ -127,6 +136,7 @@ label = "Hair hex"
 help = "Select Custom above to use this colour. Enter #rrggbb, for example #ff8000 for orange."
 default = "#ff8000"
 hideWhen = "hair_colour != 6"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 place = { tab = "gameplay", section = "tunic_colours", order = 9 }
 store = "options"
 presetExempt = true

@@ -41,4 +41,4 @@ replace = [["h->version != LSVK_API_VERSION", "h->version != LSVK_API_VERSION &&
 # (ui_output_abi: the host's load of the renderer library, which refuses a renderer of an older LsUiOutput)
 [load_vulkan]
 source = "host/rx_backend.c"
-between = ["static const LsVkRenderer *load_vulkan(const char *dll) {", "\nint rx_start(void *hwnd) {"]
+block = "static const LsVkRenderer *load_vulkan(const char *dll) {"

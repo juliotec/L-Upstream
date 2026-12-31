@@ -67,6 +67,13 @@ TEST_CASE("compare-exchange loops end at the ceiling") {
     const std::string atomg = "// (longshot) ATOMG.CAS's:";
     if (has(source, atomg))
         single = count(block(source, "const auto cas{[&](Id pointer)", source.find(atomg)), "OpAtomicCompareExchange(");
+    // (the Direct3D 12 profile's workgroup float adds: a loop on the slot's sum, and one compare-exchange that claims the slot)
+    if (has(source, "Id GroupF32Add(EmitContext& ctx, u32 slot) {")) {
+        const std::string add = block(source, "Id GroupF32Add(EmitContext& ctx, u32 slot) {");
+        CHECK_MESSAGE((has(add, "CasTriesVariable(ctx)") && has(add, "CasLoopDone(ctx, tries_var, ctx.OpIEqual(ctx.U1, result, expected))")),
+                      "the workgroup float adds leave only on success");
+        single += count(add, "const Id found{ctx.OpAtomicCompareExchange(");
+    }
     const size_t exchanges = count(source, "OpAtomicCompareExchange(") - single;
     CHECK_MESSAGE(exchanges == count(source, "CasLoopDone(") - 1, "a compare-exchange loop without the ceiling");
 }

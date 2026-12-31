@@ -77,6 +77,13 @@ key in the game folder's `cache/longshot_prepare_failed_key.txt` (`shaders::FAIL
 ask for it again until those inputs change; a preparation that works removes the note. A profile with
 `prepare_shaders` off never has the shaders as a reason.
 
+A game folder with the [Direct3D 12 renderer](build.md#the-direct3d-12-renderer) (`longshot_d3d12.dll` beside the game)
+has that back end's shaders prepared in place of the Vulkan ones: the same run with `RX_D3D12=1`
+(`gpu/d3d12/d3d_prepare.cpp`), into the game folder's own `cache/`. Its record is apart
+(`cache/longshot_d3d12_prepared.json`, `build-driver`'s `shaders_d3d12.rs`): the back end's and Mesa's DLLs, the shader
+list and the driver, and the size of the program cache it left. A play a person starts with none that stands has the
+game prepare them as it runs (`RX_D3D12_PREPARE=1`).
+
 For Native HDR with PsychoV35, preparation reads the selected profile's settings and also resolves candidate RGBX16F
 scene pipeline keys from version 2 lists. The list cannot identify every property used by live texture promotion, so
 some candidates may be unused. Multisampled targets are excluded. Builder preparation refreshes the lists even with a

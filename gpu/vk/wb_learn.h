@@ -124,6 +124,9 @@ public:
         return false;
     }
 
+    // Whether all of [lo, hi) is noted already: every binding planned over it since has written it back
+    bool touched(uint64_t lo, uint64_t hi) const { return covered(lo, hi); }
+
     uint64_t resets() const { return resets_; }
     size_t seen() const { return seen_.size(); }
     size_t reads() const { return read_.size(); }

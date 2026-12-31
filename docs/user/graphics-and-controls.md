@@ -85,6 +85,7 @@ preset.
 | | Window scaling filter | Off, Catmull-Rom, Lanczos (shows "Not needed (window = output)" while the window is the Output resolution's size) | Off; a quality preset sets it |
 | | NVIDIA Reflex | Off, On, On + Boost (shown only on NVIDIA GPUs with `VK_NV_low_latency2`). Raised to at least On while frame generation or NVIDIA Streamline runs (with Streamline's frame limit active while generating frames with V-Sync On or Auto and the menu closed; [details](#about-some-settings)) | Off |
 | | AMD Anti-Lag 2 | Off, On (shown only on AMD GPUs with `VK_AMD_anti_lag`) | Off |
+| | Intel XeLL | Off, On (shown only with the Direct3D 12 renderer and Intel's `libxell.dll` beside `longshot-game.exe`). Intel's latency reduction: each frame starts as late as the GPU allows (after a restart). XeSS Frame Generation keeps it on | Off |
 | | Frame generation | Off, Auto (shows who makes its frames: DLSS FG, FSR 4 FG, FSR 3.1 FG or Built-in FG), Fixed. Changes at once; with Game queue priority at Low on NVIDIA Windows, switching to or from Fixed waits for the next start except Streamline Fixed to Off ([details](#about-some-settings)) | Off |
 | | Frame gen. multiplier | Stepped slider from 2x to 8x (shown while Frame generation is Fixed); with DLSS FG up to what NVIDIA's runtime makes on the GPU (6x on an RTX 50, 2x on an RTX 40 without mods; with MFG Unlocker, its help box first names the multipliers only the mod makes, as experimental), and fixed 2x with FSR 4 FG. One multiplier to another changes at once | 2x |
 | | Visual FPS target | Display Hz, 60, 72, 90, 120 (shown while Frame generation is Auto; caps the frame rate Auto aims for, never above the display's refresh; changes at once) | Display Hz |
@@ -141,6 +142,7 @@ preset.
 | | Volumetric Fog | Opens volumetric-fog presets: Game's; Less close Fog; Clear Ground; Clear Sky; Fully clear; Custom. Custom reveals the Ground and Sky controls and can use one global profile or separate profiles for each area. | Game's |
 | | Tree shadow smoothing | 0 to 95%, in steps of 5: evens the tree and grass shadows out over frames, so thin streaks near leaves settle (for this run only; experimental: with it on, the GPU hung once) | 0% (off) |
 | | Tree shadow bound | 0 to 4: keeps the smoothed tree shadows within a (2r+1) x (2r+1) square of this frame's; 0 not bounded (for this run only) | 0 |
+| | Renderer | Vulkan (default), Direct3D 12 (experimental, usually slower, fewer features) (shown only on Windows with an Intel GPU; after a restart) | Vulkan (default) |
 | | GPU device | Auto, or each graphics card by name (after a restart) | Auto |
 | | VR Headset | Off, On: the game on a screen in an OpenXR headset (after a restart; [what it needs](advanced.md#headset)) | Off |
 | | Benchmark settings | Your settings, 720p, 1080p, 1440p, 4K: what Run benchmark measures with. A preset is that output resolution with no upscaler and no frame generation, for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap ([the benchmark](#the-benchmark)) | 1080p |
@@ -650,6 +652,12 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   through global illumination's light, so it needs that row on, and shows at night (by day the bulbs are out). With Ray-traced
   reflections on as well, the lights also give glossy surfaces (water, metal, polished floors) a highlight. Torches and
   campfires are not lights of this row yet.
+- **Renderer** shows only on Windows with an Intel GPU. Leave it on Vulkan unless you want to try Direct3D 12, which is
+  experimental and usually slower. It has XeSS Frame Generation and Intel XeLL, and lacks some of Vulkan's settings: those rows are locked while it
+  runs and keep your choices. After you change it, restart the game; the first start on Direct3D 12 may prepare its
+  shaders, which can take an hour and more than 3 GB of disk space. Each new Longshot version prepares them again in its
+  own folder. It needs more memory than Vulkan: a PC with 16 GB or less will likely start on Vulkan. If it can't start, the
+  game plays on Vulkan and the row says why.
 - **GPU device** matters on a PC with more than one graphics card: Auto prefers a dedicated one. The card you choose is
   remembered as that card, not its place in the list.
 - **Threaded rendering:** On draws the picture on threads of its own (a render thread and a recorder thread) while the

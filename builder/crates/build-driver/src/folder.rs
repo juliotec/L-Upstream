@@ -1198,6 +1198,13 @@ pub struct Record {
     /// build not asked for it. A launcher offers DLSS Frame Generation through Streamline on `placed` alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub streamline: Option<String>,
+    /// The Direct3D 12 back end, for a build asked for it (crate::runtimes::Fetched::d3d12): `placed` beside the game,
+    /// `no_frame_generation` (placed, Intel's XeSS Frame Generation left out: its files could not be downloaded, or its
+    /// plugin not compiled), `no_gpu` (placed, the same left out: no GPU here played on Direct3D 12) or
+    /// `skipped` (left out, the game plays on Vulkan: Mesa's file could not be downloaded). A Rebuild tries what is
+    /// missing again (crate::play::left_out_pending). None for a build not asked for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub d3d12: Option<String>,
     /// The mods whose code the build took ([`game_files::code_mods::stamp`]): what the game compares the mods with
     /// when it starts. `None` in a record of an earlier builder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1236,6 +1243,7 @@ impl Record {
             stamp: None,
             features: Vec::new(),
             streamline: None,
+            d3d12: None,
             mods: None,
             runtime: None,
             runtime_switch: None,

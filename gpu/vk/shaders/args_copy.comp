@@ -1,0 +1,11 @@
+#version 450
+// (longshot) The Direct3D 12 back end's indirect dispatches: the game's three group counts, in a pool the shaders reach through raw
+// views, to a slot of a buffer the command signature reads (d3d_draw.cpp dispatch_args_copied, docs/d3d12.md section 6)
+layout(local_size_x = 1) in;
+layout(std430, binding = 0) buffer Args { uint w[3]; } args;
+layout(std430, binding = 1) buffer Slot { uint w[3]; } slot;
+void main() {
+    slot.w[0] = args.w[0];
+    slot.w[1] = args.w[1];
+    slot.w[2] = args.w[2];
+}

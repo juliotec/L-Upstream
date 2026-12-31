@@ -549,6 +549,7 @@ fn dev_build_options(a: &Args) -> Result<BuildOptions> {
     o.upscalers = a.upscalers.clone().unwrap_or_default();
     o.licenses = a.licenses.clone().unwrap_or_default();
     (o.work, o.store, o.root, o.jobs, o.log) = (a.work.clone(), a.store.clone(), a.root.clone(), a.jobs, a.log.clone());
+    o.d3d12 = build_driver::runtimes::makes_d3d12(build_driver::env);
     o.compile_shaders = a.compile_shaders;
     o.prepare_shaders = !a.no_prepare;
     o.guest_profile = a.guest_profile.clone().unwrap_or_default();
@@ -1523,7 +1524,17 @@ fn main() -> ExitCode {
     #[cfg(windows)]
     {
         let mut args = std::env::args_os().skip(1);
-        if args.next().as_deref() == Some(std::ffi::OsStr::new(build_driver::shaders::PIPELINE_CACHE_PROBE_ARG)) {
+        let first = args.next();
+        if first.as_deref() == Some(std::ffi::OsStr::new(build_driver::d3d12_gpu::PROBE_ARG)) {
+            return match build_driver::d3d12_gpu::adapters().and_then(|all| serde_json::to_string(&all).ok()) {
+                Some(json) => {
+                    println!("{json}");
+                    ExitCode::SUCCESS
+                }
+                None => ExitCode::FAILURE,
+            };
+        }
+        if first.as_deref() == Some(std::ffi::OsStr::new(build_driver::shaders::PIPELINE_CACHE_PROBE_ARG)) {
             let validation = args.next().as_deref() == Some(std::ffi::OsStr::new("1"));
             let devices = build_core::vulkan::pipeline_cache_devices(validation);
             return match serde_json::to_string(&devices) {

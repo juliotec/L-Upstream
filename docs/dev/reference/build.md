@@ -1071,6 +1071,7 @@ winning over its variable. Every other variable here is a developer's or a test'
 | `LONGSHOT_WATCH_STORES=1` | (development) Every guest store the lift writes tests the write-watch's range, for the control bridge's `watch` ([reverse engineering](reverse-engineering.md#the-write-watch); `dev.py rt --re` sets it). Off (unset, or anything but `1`), the IR and every key are as without it. Never measured |
 | `RX_MARCH=<level>` | The game's CPU level; over a prebuilt runtime, the game module's alone: the runtime is x86-64-v3, and a CPU without it is refused (`cpu_too_old`) whatever this says ([building for another PC](#build-on-one-pc-for-another)). Default: this PC's CPU (`-march=native`); `cpu_unknown` when clang cannot say what that is. A release's build (its tools' `BUILD_ORIGIN` `release`) on a CPU without x86-64-v3 (as LLVM defines it: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE and v2's) fails with `cpu_too_old`; a build from source (a checkout, `from-source`) on such a CPU is built at native, its third-party code too, without the prebuilt set. A build from source's carried game Rust (`from-source`) compiles the cloth's kernels at `RX_MARCH`'s level, else this PC's x86-64 level (`LONGSHOT_CLOTH_CPU`), fixed when the version folder is made: a later game build at a lower level, or the folder moved to an older PC, keeps them. `RX_MARCH` is not checked |
 | `RX_VK_PGO=gen\|<file>` | The renderer counts branches for a profile, or builds with this one. Default: `assets/profiles/longshot_vk.profdata.xz` ([recording one](../developing.md#record-the-renderers-play-profile)) |
+| `RX_D3D12_PGO=gen\|<file>` | The same for the Direct3D 12 back end. Default: `assets/profiles/longshot_d3d12.profdata.xz` ([recording it](../developing.md#record-the-direct3d-12-back-ends)) |
 | `RX_VK_LTO=0` | The renderer's own files built each on its own, not as ThinLTO bitcode optimised together at its link. Default: ThinLTO on Linux (Market, RTX 3090: +0.7 % fps at 720p, +1.2 % at 4K, the link ~5 s longer on 24 threads); Windows builds file by file |
 | `RX_RELEASE=1` | A release build: no console window, shaders prepared before the title. `build`, play's builds and `dev build` always are; `dev compile` only with it |
 | `LONGSHOT_THIRD_PARTY_OBJECTS=<dir>\|0` | The prebuilt third-party objects. Default: the tools' `third_party_objects/`; `0`: compile them. With `compile --third-party-objects` (the release's set) only a folder named here is read: the objects it holds by their keys are taken into the new set as they are (the release's: the last release's set, `longshot-packager release last-objects`) |
@@ -1223,6 +1224,63 @@ launcher's id or a folder.
 | `xess` | Intel, XeSS 2.0.2.68 | Windows only: `libxess.dll` and Intel's licence and notices beside the game (XeSS is in every Windows build) |
 
 A vendor DLL in the game folder that is not the pinned one (the player's own, newer) is left alone.
+
+## The Direct3D 12 renderer
+
+Every Windows build has the [Direct3D 12 back end](../../d3d12.md) beside Vulkan. It is experimental, and nothing of it runs
+until the player asks: the game plays on Vulkan until the Insert menu's **Renderer** row (Graphics, More graphics settings) is
+set to Direct3D 12 and the game restarted. **It is for Intel GPUs:** it has been tested on Intel Arc alone, so the row shows
+only on a PC that plays on an Intel GPU, and on an NVIDIA or AMD GPU the game starts Vulkan whatever the row says.
+`RX_D3D12_ANY_VENDOR=1` shows it and lets it start on those for testing.
+
+- **A release carries it built** ([the prebuilt runtime](builder.md#what-a-release-carries)): `longshot_d3d12.dll`, and
+  `spirv_to_dxil.dll`, Mesa's SPIR-V to DXIL compiler, which it loads (MIT;
+  [the pins and licences](../../../third_party/mesa-spirv-to-dxil/PROVENANCE.md)). A player's build puts both beside
+  `longshot-game.exe`, with Mesa's licence in `data/licenses/`: nothing compiled, nothing downloaded.
+- **Any other Windows build**, a checkout's or a runtime's (`compile --runtime`), compiles `gpu/d3d12` with the renderer, from
+  the same objects of the shader recompiler, and takes Mesa's DLL out of mesa-dist-win's archive of Mesa 26.2.6 (56 MB, from
+  GitHub, once: kept in `<cache>/runtimes/`; the archive's SHA-256 and the DLL's checked). mesa-dist-win is a third party's
+  prebuilt Mesa for Windows, not Mesa's own release. `LONGSHOT_D3D12=0` leaves the back end out of the build.
+- **Intel's frame generation is a plugin**, as NVIDIA's DLSS is: XeSS Frame Generation's headers carry Intel's proprietary
+  notice, so neither the repository nor a release has anything made with them. A build with `xess`, on a PC whose GPU plays
+  on Direct3D 12, downloads them with `libxess_fg.dll` and `libxell.dll` from XeSS's pinned commit, under the licence
+  accepted for XeSS, and compiles `gpu/d3d12/xefg_plugin` into `longshot_xefg.dll` on that PC. The line between it and the
+  back end is `gpu/d3d12/xefg_plugin.h`. `LONGSHOT_XEFG_SDK=<dir>` names another copy of the SDK. XeSS's and XeLL's own
+  headers are MIT and in the repository.
+
+A build also:
+
+- prepares the shaders of the renderer the game would play on ([how](shader-preparation.md)): Vulkan's until the Renderer row
+  says otherwise. After the row is changed the next play prepares the other's, Direct3D 12's up to an hour the first time.
+
+The game chooses as it starts (`host/rx_backend.c` `d3d12_chosen`): `RX_D3D12`, else `HOS_D3D12` (in the environment or
+the file of switches; 1 Direct3D 12, anything else Vulkan), else the Renderer row. A back end that does not start leaves
+the game on Vulkan, and the row says why.
+
+**One answer** decides the launch, which shaders are prepared and what their record is kept for
+(`build_driver::d3d12_gpu`): the builder asks Windows for the GPUs in a process of its own
+(`--probe-direct3d12-adapters`, 10 s at most), takes the one the back end takes (`RX_D3D12_ADAPTER`, the GPU device row,
+else Auto's: the first in Windows' high-performance order that can run it, past the first only a card with memory of its
+own) and looks for what that back end needs: resource binding tier 3, shader model 6.6, GPU
+upload heaps, 9 GB of system memory that Windows lets a process hold for the GPU, and an Intel GPU unless `RX_D3D12_ANY_VENDOR=1`. Without them the Vulkan shaders are prepared. The record's key has that GPU and its driver, so a change of
+either prepares again, and another GPU's driver does not. If Windows gives no answer, every adapter's driver is in the key
+and the back end is tried. The record says what came of it (`longshot_build.json`'s `d3d12`, absent for a build without it):
+`placed`; `no_gpu` (XeSS Frame Generation left out, since no GPU here played on Direct3D 12 as the game was built; a build keeps
+it where an earlier one put it); `no_frame_generation` (Intel's files could not be had, `xefg_skipped`, or its plugin did not
+compile, `xefg_plugin_failed`: the build goes on without it); `skipped` (Mesa's could not be had,
+`d3d12_skipped`: the game is built and plays on Vulkan; never with a release's builder, which carries it). After the last two
+a Rebuild tries again, after `no_gpu` once a GPU here plays on it; a play does not.
+
+**The settings** are one file for both renderers. With the Quality preset on **Auto (this PC)**, going from one to the other
+counts as other hardware, as a new graphics card does, and Auto chooses again at that start. It writes over the Upscaler, the
+Render resolution, the window scaling, Sharpness, Frame pacing, Game speed, the Handheld profile and the VRAM budget
+(`engine_rules::preset_lines`), and begins its tuning again: on Direct3D 12 Intel XeSS at 67 % with the High tier, on Vulkan what that back end chooses for the card.
+A change made by hand to one of those rows puts the preset on Custom, and then nothing is rewritten. The GPU device row holds for
+both. An upscaler the renderer does not have (DLSS and FSR 4 on Direct3D 12) keeps its setting and does not run there.
+
+With the game folder on a hard drive the first play after a build lags: on a SATA one the save took 8 minutes to load and the
+forest ran mostly under 10 frames a second for about a minute and a half, then at full speed. Wait a minute or two before
+judging or measuring it, or keep the folder on an SSD.
 
 ## The compiler memory gate
 

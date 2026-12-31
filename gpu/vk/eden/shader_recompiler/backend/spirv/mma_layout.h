@@ -56,6 +56,12 @@ inline bool frag_nan_guard = false;
 // the colour pass is then rejected in spots: holes showing the bright sky, blown up by bloom (the glowing flowers).
 // On for every card but NVIDIA (vk_coopmat.cpp); position_invariant=Off turns it off. From NX2navi patch 0007.
 inline bool position_invariant = false;
+// (longshot) A pixel shader's own depth (FragCoord.z, EmitGetAttribute's PositionZ) read this many floats nearer, in one
+// that does not write depth; 0 reads it as the GPU gives it. On Intel's GPUs under Direct3D 12 a pixel shader's
+// SV_Position.z is, at some pixels, one float past the depth the depth test stored for the same triangle, and a shader
+// that discards what lies past a depth pass of its own geometry dropped those pixels (the ground fog drawn in dashes).
+// Set by the Direct3D 12 back end alone (gpu/d3d12/d3d_shader.cpp frag_z_nudge_for: 1 on Intel's GPUs; docs/d3d12.md 8.6)
+inline uint32_t frag_z_nudge = 0;
 // (longshot) An out-of-bounds texel fetch answers zero, as NVIDIA's GPUs answer it (measured on an RTX 3090), rather than
 // whatever the host's does (EmitImageFetch). Vulkan leaves it undefined without robustImageAccess; on AMD the ground fog's
 // off-screen depth reads drew a pale box at the screen's edges. Every card but NVIDIA (gpu/vk/device_policy.h); fetch_bounds
@@ -80,6 +86,12 @@ inline bool mesh_fallback_strict_fmul = false;
 // mesh-drawn rocks and doors white, the forest grey. In a loop: 12 s. On for Intel's Mesa driver (vk_coopmat.cpp); RX_VK_GM_LOOP=0 or 1.
 // MoltenVK and KosmicKrisp take Profile::search_tables_in_loops instead, which loops the 8/16-bit stores' and float adds' tables too
 inline bool global_table_loop = false;
+// (longshot) A stage's single storage buffers declared as one descriptor array (one per typed view, at the first one's binding:
+// the registers stay as they were), so that the search over them for a global access (DefineGlobalMemoryFunctions) is a loop the
+// driver is asked not to unroll, as global_table_loop's over a table, not one test a buffer written out at every access: the
+// largest compute stages carried 13 of them at each of their 49 accesses. Only where every single comes before every table
+// (StorageArrayMode). Set by the Direct3D 12 back end alone (gpu/d3d12/d3d_shader.cpp translator_init, RX_D3D12_SSBO_LOOP)
+inline bool storage_search_loop = false;
 // (longshot) The mesh fallback's task and mesh stages read global memory through the guest page table alone, the way the console's
 // GPU reads it, not by searching the program's storage buffers (DefineGlobalMemoryFunctions). The search is the cost there: on an
 // Iris Xe the fallback's colour mesh stages are held to 32 lanes at the register file's limit, and each of their global loads,
@@ -96,7 +108,8 @@ inline uint32_t task_mesh_cap = 0;
 // over every bound storage buffer, inlined at each load, made a vertex stage with 61 loads 585 ms of RADV's compile (44 ms through
 // the table); a native task or mesh stage inlines it at every load (#994). 1: the table alone; 2: the search kept, a load where the
 // two disagree recorded in the miss log's buffer (vk_draw.cpp gp_table_check_log; not the fallback's task and mesh stages). On by
-// default where the table holds the pools (vk_coopmat.cpp); RX_VK_GP_TABLE=0, 1 or 2
+// default where the table holds the pools (vk_coopmat.cpp); RX_VK_GP_TABLE=0, 1 or 2.
+// The Direct3D 12 back end's own: 3, both ways behind one branch on the pushed word's bit 0; 5, that branch with no search, 0 instead
 inline int graphics_table_loads = 0;
 // (longshot, macOS) A 64- or 128-bit load through the guest page table read as 32-bit words, one load each. The guest's address is
 // only 4-byte aligned (a vertex stage's 128-bit loads at ...c4), and MoltenVK's MSL reads a uvec4 through a `device uint4*`, which

@@ -363,6 +363,17 @@ fn finished_files(
     if let Some(vk) = &built.renderer {
         files.push((vk.clone(), game_dir.join(vk.file_name().unwrap_or_default())));
     }
+    if let Some(d3d12) = &built.d3d12 {
+        files.push((d3d12.clone(), game_dir.join(build_compile::D3D12_MODULE)));
+        // (Mesa's compiler beside it, crate::runtimes: its licences)
+        let part = "mesa-spirv-to-dxil";
+        for file in ["LICENSE", "PROVENANCE.md"] {
+            files.push((
+                p.root.join("third_party").join(part).join(file),
+                p.out.join("data/licenses").join(part).join(file),
+            ));
+        }
+    }
     // (SDL2.dll is sdl2-compat: it loads SDL3.dll from beside the exe, else no controller works. DLSS 5's forwarder
     // beside the renderer, which loads it from its own folder: a Windows build with NVIDIA's NGX SDK makes it. The DLSS
     // plugin likewise, on Windows and Linux: every build with that SDK makes it. The
@@ -374,6 +385,7 @@ fn finished_files(
             "SDL3.dll",
             build_compile::NR_FORWARDER,
             build_compile::dlss_plugin_name(true),
+            build_compile::XEFG_PLUGIN,
             build_compile::OPENXR_LOADER_DLL,
         ]
     } else if macos {
@@ -480,8 +492,13 @@ pub fn report_plan(o: &BuildOptions, work: &Work, jobs: usize, launching: bool, 
     let out = layout::game_folder(&o.out);
     let program = crate::play::game_program(&out);
     let level = o.compile_shaders.or_else(|| folder::folder_compile_shaders(&out)).unwrap_or(CompileShaders::Most);
-    let shaders_cached =
-        shaders && !shaders::would_prepare(program.parent().unwrap_or(&out), o.profile.as_deref(), windows, level, env);
+    // (the game plays on Direct3D 12 with this build, or did with the last: the other one's shaders are still to prepare)
+    let chosen = shaders::would_play_d3d12(&out, o.profile.as_deref(), windows, env);
+    let d3d12 = chosen && o.d3d12;
+    let same = !chosen || shaders::has_d3d12(&program) == o.d3d12;
+    let shaders_cached = shaders
+        && same
+        && !shaders::would_prepare(program.parent().unwrap_or(&out), o.profile.as_deref(), windows, level, env);
     let cpu = (24.0 / jobs.max(1) as f64).powf(0.85);
     let prior = times::last(&work.times(), if o.update { "update" } else { "build" });
     let time = |stage, default| {
@@ -516,7 +533,8 @@ pub fn report_plan(o: &BuildOptions, work: &Work, jobs: usize, launching: bool, 
     if shaders {
         // The saved shader time can be only the tail of work done during compile, or a cached read.
         // Use the cold baseline until this run can measure its own preparation rate.
-        plan.push((Stage::Shaders, 311.0));
+        // (Direct3D 12's: an hour on an Intel Arc A750 the first time)
+        plan.push((Stage::Shaders, if d3d12 { 3500.0 } else { 311.0 }));
     }
     if launching {
         // A managed launch also loads cached pipelines before presenting its first frame.
@@ -637,12 +655,24 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
 
     // ---- read
     r.stage(Stage::Read, "Reading your game files");
+    let prebuilt = crate::prebuilt_runtime::chosen(&p.root, env_settings.windows, o.prebuilt_runtime.as_deref())
+        .map_err(|e| damaged_tools(p, r).unwrap_or(e))?;
+    // (the Direct3D 12 back end: the runtime's, with Mesa's compiler, where the build is made over one; else compiled here.
+    // Intel's frame generation only where a GPU here plays on it, or it is in the game folder already: 23 MB, and a plugin
+    // to compile)
+    let mesa = prebuilt.as_ref().map(|(dir, _)| dir.join(runtimes::MESA_NAME));
+    let d3d12 = (o.d3d12 && prebuilt.as_ref().is_none_or(|(_, m)| m.has_d3d12())).then(|| runtimes::Direct3D12 {
+        mesa: mesa.as_deref(),
+        frames: o.upscalers.contains(&Upscaler::Xess)
+            && (runtimes::has_frames(&p.out) || crate::d3d12_gpu::offered(&p.out, o.profile.as_deref(), &env)),
+    });
     let fetched = runtimes::fetch(
         &o.upscalers,
         env_settings.windows,
         env_settings.ngx_sdk.as_deref(),
         env_settings.sl_sdk.is_some(),
         o.streamline,
+        d3d12,
         o.cache_only,
         &layout::cache_root(crate::env_os),
         &p.out,
@@ -659,11 +689,14 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
     let read = st.game.read_exefs(&o.game, &p.work.exefs, &p.work.finish(), r)?;
     r.progress(0.3);
     let mut compile_opts = compile_options(p, &o.upscalers, fetched.ngx_sdk.as_deref())?;
+    // (the Direct3D 12 back end only with the files it needs had, crate::runtimes: they would not be beside it)
+    compile_opts.settings.d3d12 = fetched.builds_d3d12();
+    if let Some(sdk) = &fetched.xefg_sdk {
+        compile_opts.settings.xefg_sdk = Some(sdk.clone());
+    }
     // (the builder's stamp, which the game says in its hello: the builder that starts it refuses another's)
     compile_opts.settings.build_stamp = o.stamp.as_ref().map(|s| s.builder.clone());
     let windows = compile_opts.settings.windows;
-    let prebuilt = crate::prebuilt_runtime::chosen(&p.root, windows, o.prebuilt_runtime.as_deref())
-        .map_err(|e| damaged_tools(p, r).unwrap_or(e))?;
     match &prebuilt {
         Some((dir, m)) => {
             r.log(format!("the prebuilt runtime: {} for {} ({}), from {}", m.version, m.platform, m.cpu, dir.display()))
@@ -697,12 +730,15 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
             let translator = shaders::game_translator(&translator, &p.work.finish());
             shaders::cache_for(&layout::cache_root(crate::env_os), &translator, env)
         });
-    if shared.as_deref().is_some_and(|cache| !shaders::has_prepared_outputs(cache)) {
+    // (made here and played on: its shaders are the ones prepared, after the finish)
+    let plays_d3d12 = fetched.builds_d3d12() && shaders::would_play_d3d12(&p.out, o.profile.as_deref(), windows, env);
+    if shared.as_deref().is_some_and(|cache| !shaders::has_prepared_outputs(cache)) && !plays_d3d12 {
         r.shaders_cached(false);
     }
     let early = shaders::Early::new(
         o.prepare_shaders,
         windows,
+        plays_d3d12,
         env,
         &p.out,
         shared.as_deref(),
@@ -922,6 +958,11 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
     if !runtimes::streamline_stays(fetched.streamline) {
         remove.extend(runtimes::streamline_files(&p.out));
     }
+    // (the Direct3D 12 back end and its files, those this build has none of: a developer's build without it, a file not had)
+    if windows {
+        let goes = |d: &PathBuf| !files.iter().any(|f| f.1 == *d) && !runtimes::d3d12_stays(&fetched, &p.out, d);
+        remove.extend(runtimes::d3d12_files(&p.out).into_iter().filter(goes));
+    }
     // Only the manifest can authorize removing a loose file from a previous build.
     for (_, dst) in &files {
         if let Ok(rel) = dst.strip_prefix(p.out.join("data")) {
@@ -1107,6 +1148,7 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
             .stamp(&patches.switches),
     );
     record.streamline = fetched.streamline.map(str::to_string);
+    record.d3d12 = fetched.d3d12_state(compiled.xefg.is_some()).map(str::to_string);
     record.runtime_switch = o.prebuilt_runtime.clone();
     record.runtime = prebuilt.map(|(_, m)| m.version);
     record.write(&p.out)?;
@@ -1474,7 +1516,13 @@ pub fn runtime_only(
     }
     let b = compile_with(p, upscalers, Some(build_compile::Mode::Runtime), rust, st, r)?;
     let s = ToolVars::of_tree(&p.root).settings();
-    let files: Vec<&Path> = [&b.game, &b.renderer].into_iter().flatten().map(PathBuf::as_path).collect();
+    // (Windows: the Direct3D 12 back end, with the compiler of Mesa's it loads, so that no player downloads it)
+    let mesa = match &b.d3d12 {
+        Some(_) => Some(runtimes::mesa_for_runtime(&p.cache, r)?),
+        None => None,
+    };
+    let files: Vec<&Path> =
+        [&b.game, &b.renderer, &b.d3d12, &mesa].into_iter().flatten().map(PathBuf::as_path).collect();
     let version = build_compile::generated::version::describe(&p.root, s.version.as_deref());
     let cpu = s.march.unwrap_or_else(|| crate::prebuilt_runtime::CPU.into());
     let m = crate::prebuilt_runtime::write(dir, &files, s.windows, version, cpu)?;

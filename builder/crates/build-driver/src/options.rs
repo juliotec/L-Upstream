@@ -254,6 +254,9 @@ pub struct BuildOptions {
     /// the profile accepted NVIDIA's licenses for it (crate::play::Profile::streamline_wanted). Never on the command
     /// line.
     pub streamline: bool,
+    /// The Direct3D 12 back end beside the Vulkan one, with its files: every Windows build's
+    /// ([`crate::runtimes::makes_d3d12`]). Which of them plays, the Insert menu's Renderer row says, Vulkan until then.
+    pub d3d12: bool,
     /// What the shader preparation builds (`None`: the folder's choice, else most).
     pub compile_shaders: Option<CompileShaders>,
     /// Prepare the shaders after the build (the built game, `--prepare-shaders`).
@@ -301,6 +304,7 @@ impl BuildOptions {
             upscalers: Vec::new(),
             licenses: Vec::new(),
             streamline: false,
+            d3d12: false,
             compile_shaders: None,
             prepare_shaders: true,
             profile: None,

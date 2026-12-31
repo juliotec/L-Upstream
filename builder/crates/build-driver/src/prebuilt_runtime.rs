@@ -1,5 +1,6 @@
 //! A runtime built with no game in it (`longshot-packager compile --runtime <dir>`), for every player's game module: the
-//! executable and the renderer's module, and [`MANIFEST`], which says what they are. The host's libraries (FFmpeg, SDL,
+//! executable and the renderer's module, on Windows the Direct3D 12 back end's too with Mesa's shader compiler, which it
+//! loads, and [`MANIFEST`], which says what they are. The host's libraries (FFmpeg, SDL,
 //! OpenXR's loader) are not among them: every build takes those from tools.lock's.
 //!
 //! [`write`] makes the folder and reads it back with [`open`], as the builder that carries it does ([`chosen`]), so a
@@ -79,6 +80,13 @@ pub struct Manifest {
     pub files: BTreeMap<String, File>,
 }
 
+impl Manifest {
+    /// Whether it has the Direct3D 12 back end (Windows).
+    pub fn has_d3d12(&self) -> bool {
+        self.files.contains_key(build_compile::D3D12_MODULE)
+    }
+}
+
 /// Writes the runtime `files` (as the links left them) into `dir`, an earlier runtime's there replaced.
 pub fn write(dir: &Path, files: &[&Path], windows: bool, version: String, cpu: String) -> Result<Manifest> {
     std::fs::create_dir_all(dir).at(dir)?;
@@ -127,10 +135,18 @@ pub fn open(dir: &Path, windows: bool) -> Result<Manifest> {
         )));
     }
     let exe = build_core::game_layout::program_name(windows);
-    for name in [exe, renderer(windows)] {
+    // (Windows: the Direct3D 12 back end too, so that no release goes out without it and drops it from a player's game)
+    for name in [exe, renderer(windows)].into_iter().chain(windows.then_some(build_compile::D3D12_MODULE)) {
         if !m.files.contains_key(name) {
             return Err(bad(format!("it has no {name}")));
         }
+    }
+    if m.has_d3d12() && !m.files.contains_key(crate::runtimes::MESA_NAME) {
+        return Err(bad(format!(
+            "it has no {}, which {} loads",
+            crate::runtimes::MESA_NAME,
+            build_compile::D3D12_MODULE
+        )));
     }
     for (name, f) in &m.files {
         if Path::new(name).file_name().is_none_or(|n| n != name.as_str()) {
@@ -162,10 +178,15 @@ mod tests {
         let (exe, vk) = (build_core::game_layout::program_name(true), renderer(true));
         std::fs::write(d.join(exe), "the executable").unwrap();
         std::fs::write(d.join(vk), "the renderer").unwrap();
-        let (out, from) = (d.join("out"), [d.join(exe), d.join(vk)]);
+        // (the Direct3D 12 back end, and the compiler it loads)
+        let (d3d12, mesa) = (d.join(build_compile::D3D12_MODULE), d.join(crate::runtimes::MESA_NAME));
+        std::fs::write(&d3d12, "the other renderer").unwrap();
+        std::fs::write(&mesa, "its compiler").unwrap();
+        let (out, from) = (d.join("out"), [d.join(exe), d.join(vk), d3d12, mesa]);
         let make = |files: &[&Path]| write(&out, files, true, "v1".into(), CPU.into());
-        let m = make(&[&from[0], &from[1]]).unwrap();
-        assert_eq!((m.platform.as_str(), m.files.len(), m.files[exe].size), ("windows-x64", 2, 14));
+        let m = make(&[&from[0], &from[1], &from[2], &from[3]]).unwrap();
+        assert_eq!((m.platform.as_str(), m.files.len(), m.files[exe].size), ("windows-x64", 4, 14));
+        assert!(m.has_d3d12());
         assert_eq!(open(&out, true).unwrap(), m);
         let refused = |why: &str| {
             let e = open(&out, true).unwrap_err().to_string();
@@ -184,7 +205,15 @@ mod tests {
         put(&m);
         std::fs::write(out.join(vk), "another file").unwrap();
         refused("is not the file it names");
-        assert!(make(&[&from[0]]).unwrap_err().to_string().contains("it has no"), "the renderer missing");
+        // (a Windows release never without the Direct3D 12 back end, nor that without the compiler it loads)
+        std::fs::write(d.join(vk), "the renderer").unwrap();
+        let lacks = |files: &[&Path], name: &str| {
+            let e = make(files).unwrap_err().to_string();
+            assert!(e.contains(&format!("it has no {name}")), "{name}: {e}");
+        };
+        lacks(&[&from[0], &from[1], &from[2]], crate::runtimes::MESA_NAME);
+        lacks(&[&from[0], &from[1]], build_compile::D3D12_MODULE);
+        lacks(&[&from[0]], vk);
     }
 
     #[test]

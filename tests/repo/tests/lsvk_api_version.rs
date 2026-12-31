@@ -11,7 +11,7 @@ fn no_code_compares_the_renderer_interfaces_version_in_order() {
     )
     .unwrap();
     let mut bad = Failures::default();
-    for top in ["host", "gpu/vk", "game", "tests/support"] {
+    for top in ["host", "gpu/vk", "gpu/d3d12", "game", "tests/support"] {
         for f in walk(
             top,
             &[".c", ".cpp", ".h", ".hpp", ".inc"],

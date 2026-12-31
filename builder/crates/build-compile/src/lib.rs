@@ -145,6 +145,11 @@ pub struct Built {
     pub game_module: Option<PathBuf>,
     /// The renderer's module, when linked.
     pub renderer: Option<PathBuf>,
+    /// The Direct3D 12 back end's module, when asked for ([`options::Settings::d3d12`]).
+    pub d3d12: Option<PathBuf>,
+    /// Its XeSS Frame Generation plugin ([`XEFG_PLUGIN`]): `None` without Intel's headers, and where it could not be made,
+    /// which is said and stops nothing.
+    pub xefg: Option<PathBuf>,
     /// The keys of every object this build used: what a store's clean-up of this work folder keeps.
     pub keys: Vec<String>,
 }
@@ -485,7 +490,9 @@ fn anchors(o: &Options, tc: &toolchain::Toolchain, p: &plan::Plan) -> key::Ancho
         a.add("spirv", sp);
         a.add("vma", vma);
     }
-    for (name, dir) in [("ffmpeg_windows", &p.ffmpeg_windows), ("dav1d", &p.dav1d), ("ngx", &p.ngx), ("sl", &p.sl)] {
+    for (name, dir) in
+        [("ffmpeg_windows", &p.ffmpeg_windows), ("dav1d", &p.dav1d), ("ngx", &p.ngx), ("sl", &p.sl), ("xefg", &p.xefg)]
+    {
         if let Some(d) = dir {
             a.add(name, d);
         }
@@ -545,6 +552,12 @@ fn prepare(o: &Options, r: &Reporter) -> Result<Prepared> {
         None
     };
 
+    let d3d12_stamp = if renderer && plan::builds_d3d12(&o.settings, tc.mingw.is_some()) {
+        Some(generated::shader_stamp::d3d12_stamp(&o.root.join("gpu"))?)
+    } else {
+        None
+    };
+
     // ---- the compilers, and the plan
     let mut compilers = HashMap::new();
     for cc in [&tc.cc, &tc.cxx] {
@@ -552,12 +565,28 @@ fn prepare(o: &Options, r: &Reporter) -> Result<Prepared> {
         compilers.insert(cc.clone(), id);
     }
     let vk_pgo = if renderer {
-        vk_profile::choose(&o.settings.vk_pgo, &o.root, &o.work, &tc.cc, &tc.target, &log)?
+        vk_profile::choose(&vk_profile::VULKAN, &o.settings.vk_pgo, &o.root, &o.work, &tc.cc, &tc.target, &log)?
     } else {
         o.settings.vk_pgo.clone()
     };
+    let d3d12_pgo = if d3d12_stamp.is_some() {
+        let asked = &o.settings.d3d12_pgo;
+        vk_profile::choose(&vk_profile::DIRECT3D_12, asked, &o.root, &o.work, &tc.cc, &tc.target, &log)?
+    } else {
+        o.settings.d3d12_pgo.clone()
+    };
     let api_version = generated::version::api_define(&o.root).at(o.root.join("gpu/vk/vk_api.h"))?;
-    let inputs = plan::Inputs { options: o, tc: &tc, layout: &l, version, api_version, shader_stamp, vk_pgo };
+    let inputs = plan::Inputs {
+        options: o,
+        tc: &tc,
+        layout: &l,
+        version,
+        api_version,
+        shader_stamp,
+        d3d12_stamp,
+        vk_pgo,
+        d3d12_pgo,
+    };
     let p = plan::plan(&inputs)?;
     for n in &p.notes {
         r.log(n.as_str());
@@ -678,10 +707,10 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
         .as_ref()
         .filter(|_| p.link_game && tc.windows == cfg!(windows))
         .filter(|_| o.over_runtime().is_some() || units.iter().any(|u| u.module.graphics()));
-    let wanted = |u: &Unit| u.module.graphics() || in_prepare(u);
+    let wanted = |u: &Unit| (u.module.graphics() && u.module != Module::XefgPlugin) || in_prepare(u);
     // (the game's Rust, cargo's build of it a minute cold, on a thread of its own beside the C: the links take it)
     let rust = RustLink::default();
-    let c = std::thread::scope(|sc| {
+    let mut c = std::thread::scope(|sc| {
         if p.link_game && o.over_runtime().is_none() && !matches!(o.mode, Mode::ThirdPartySet(_)) {
             let (tc, l, rust) = (&tc, &l, &rust);
             sc.spawn(move || rust.start(o, r, tc, l));
@@ -726,6 +755,7 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
         )
     })?;
     state.save()?;
+    let plugin = !plugin_failed(units, &mut c.failed);
     if !c.failed.is_empty() {
         return Ok(Outcome::Failed(Failure {
             stopped: Stopped::Compile,
@@ -751,6 +781,7 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
         Some(rt) => links_over_runtime(o, r, &tc, &l, &p, &cc_id, jobs, rt)?,
         _ => links(o, r, &tc, &l, &p, &cc_id, jobs, &rust)?,
     };
+    let xefg = if tc.windows && linked.is_ok() { link_xefg_plugin(r, &tc, &l, &p, &cc_id, plugin)? } else { None };
     let _ = state.save();
     match linked {
         Err(mut f) => {
@@ -763,7 +794,7 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
                 .collect();
             Ok(Outcome::Failed(f))
         }
-        Ok(Linked { game, game_module, renderer }) => Ok(Outcome::Built(Built {
+        Ok(Linked { game, game_module, renderer, d3d12 }) => Ok(Outcome::Built(Built {
             units: units.len(),
             compiled: compiled + retried,
             retried,
@@ -772,6 +803,8 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
             game,
             game_module,
             renderer,
+            d3d12,
+            xefg,
             keys: used,
         })),
     }
@@ -1260,6 +1293,7 @@ struct Linked {
     game: Option<PathBuf>,
     game_module: Option<PathBuf>,
     renderer: Option<PathBuf>,
+    d3d12: Option<PathBuf>,
 }
 
 type Links = std::result::Result<Linked, Failure>;
@@ -1330,7 +1364,7 @@ fn module_fits(r: &Reporter, exe: &Path, imports: &link::Imports) -> Result<std:
     Ok(Ok(()))
 }
 
-/// The links of a build over the prebuilt runtime in `rt`: the game module against its executable, and the DLSS plugin.
+/// The links of a build over the prebuilt runtime in `rt`: the game module against its executable, and the vendors' plugins.
 /// The executable and the renderer are the runtime's own files, where they are.
 #[allow(clippy::too_many_arguments)]
 fn links_over_runtime(
@@ -1364,7 +1398,9 @@ fn links_over_runtime(
     if let Err(f) = link_dlss_plugin(r, tc, l, p, cc_id)? {
         return Ok(Err(f));
     }
-    Ok(Ok(Linked { game: Some(exe), game_module: Some(module), renderer: Some(rt.join(renderer_name(tc))) }))
+    // (the runtime's own Direct3D 12 back end, unless this build is to have none)
+    let d3d12 = Some(rt.join(D3D12_MODULE)).filter(|f| o.settings.d3d12 && tc.windows && f.is_file());
+    Ok(Ok(Linked { game: Some(exe), game_module: Some(module), renderer: Some(rt.join(renderer_name(tc))), d3d12 }))
 }
 
 /// The shader preparation's driver of a build over the prebuilt runtime in `rt`: its executable, which has no game in it
@@ -1599,7 +1635,119 @@ fn links(
         Ok(m) => m,
         Err(f) => return Ok(Err(f)),
     };
-    Ok(Ok(Linked { game, game_module, renderer: module }))
+    let d3d12 = match link_d3d12(o, r, tc, l, p, cc_id, jobs)? {
+        Ok(m) => m,
+        Err(f) => return Ok(Err(f)),
+    };
+    Ok(Ok(Linked { game, game_module, renderer: module, d3d12 }))
+}
+
+/// The Direct3D 12 back end's module, beside the game.
+pub const D3D12_MODULE: &str = "longshot_d3d12.dll";
+
+/// [`D3D12_MODULE`], linked (or found as the last link left it) from its own objects and the renderer's of the shader
+/// translator ([`plan::in_both_back_ends`]); `None` for a build without Direct3D 12.
+fn link_d3d12(
+    o: &Options,
+    r: &Reporter,
+    tc: &toolchain::Toolchain,
+    l: &Layout,
+    p: &plan::Plan,
+    cc_id: &str,
+    jobs: usize,
+) -> Result<std::result::Result<Option<PathBuf>, Failure>> {
+    if !p.units.iter().any(|u| u.module == Module::Direct3D12) {
+        return Ok(Ok(None));
+    }
+    let objs: Vec<PathBuf> = p
+        .units
+        .iter()
+        .filter(|u| u.module == Module::Direct3D12 || plan::in_both_back_ends(u, &o.root))
+        .map(|u| u.object.clone())
+        .collect();
+    let dll = l.out.join(D3D12_MODULE);
+    let rsp = l.out.join("d3d12_objs.rsp");
+    link::response_file(&rsp, &objs)?;
+    let mut cmd = vec![tc.cxx.display().to_string()];
+    cmd.extend(tc.native_target.iter().cloned());
+    cmd.extend(tc.native_link.iter().cloned());
+    cmd.extend(["-shared".into(), "-o".into(), dll.display().to_string()]);
+    cmd.extend(tc.linker(&[format!("/map:{}", dll.with_extension("map").display()), format!("/threads:{jobs}")]));
+    cmd.push(format!("@{}", rsp.display()));
+    cmd.extend(["-ld3d12", "-ldxgi", "-ldxguid", "-luser32", "-lole32"].map(String::from));
+    let t = Instant::now();
+    let res = link::run(&cmd, &dll, cc_id, &|t: &str| r.log(t))?;
+    if !res.ok {
+        let text = compile::short(&res.said, 3000);
+        r.trace(|| tracing::error!(code = "link_failed", output = D3D12_MODULE, "{D3D12_MODULE} link FAILED"));
+        r.log(text.as_str());
+        return Ok(Err(Failure { stopped: Stopped::RendererLink, units: Vec::new(), text, objects: Vec::new() }));
+    }
+    if !res.skipped {
+        let kb = std::fs::metadata(&dll).map_or(0, |m| m.len() >> 10);
+        r.log(format!("linked {}: {kb} KB ({:.1}s)", dll.display(), compile::since(t)));
+    }
+    Ok(Ok(Some(dll)))
+}
+
+/// Whether the XeSS Frame Generation plugin's unit is among those that did not compile (`failed`), taken out of them: it is
+/// one extra of an opt-in back end, compiled on the player's PC alone, so a build goes on without it.
+fn plugin_failed(units: &[Unit], failed: &mut Vec<FailedUnit>) -> bool {
+    let n = failed.len();
+    failed.retain(|f| !units.iter().any(|u| u.module == Module::XefgPlugin && u.name == f.name));
+    failed.len() < n
+}
+
+/// The Direct3D 12 back end's XeSS Frame Generation plugin, beside it (gpu/d3d12/xefg_plugin.h `LS_XEFG_PLUGIN`).
+pub const XEFG_PLUGIN: &str = "longshot_xefg.dll";
+
+/// [`XEFG_PLUGIN`] linked in the build's folder (or found as the last link left it), exporting one function; Intel's library
+/// is loaded in the game, never linked. `None` in a build without Intel's headers, and where the plugin did not compile
+/// (`compiled`) or link, which leaves the game without XeSS Frame Generation and stops no build; one an earlier build left
+/// there is removed then: the back end has frame generation wherever its plugin is.
+fn link_xefg_plugin(
+    r: &Reporter,
+    tc: &toolchain::Toolchain,
+    l: &Layout,
+    p: &plan::Plan,
+    cc_id: &str,
+    compiled: bool,
+) -> Result<Option<PathBuf>> {
+    let dst = l.out.join(XEFG_PLUGIN);
+    let Some(unit) = p.units.iter().find(|u| u.module == Module::XefgPlugin) else {
+        build_base::fsx::remove_file(&dst)?;
+        return Ok(None);
+    };
+    let left_out = || {
+        r.warn(
+            "xefg_plugin_failed",
+            "XeSS Frame Generation is left out of this build's Direct3D 12 back end: its part could not be compiled on \
+             this PC (the build's log says why). Everything else is built. Choose Rebuild to try again.",
+        );
+        build_base::fsx::remove_file(&dst)?;
+        Ok(None)
+    };
+    if !compiled {
+        return left_out();
+    }
+    let mut cmd = vec![tc.cc.display().to_string()];
+    cmd.extend(tc.native_target.iter().cloned());
+    cmd.extend(tc.native_link.iter().cloned());
+    cmd.extend(["-shared".into(), "-o".into(), dst.display().to_string(), unit.object.display().to_string()]);
+    cmd.push(tc.link_opt("/Brepro"));
+    let t = Instant::now();
+    let res = link::run(&cmd, &dst, cc_id, &|t: &str| r.log(t))?;
+    if !res.ok {
+        let text = compile::short(&res.said, 3000);
+        r.trace(|| tracing::error!(code = "link_failed", output = XEFG_PLUGIN, "{XEFG_PLUGIN} link FAILED"));
+        r.log(text.as_str());
+        return left_out();
+    }
+    if !res.skipped {
+        let kb = std::fs::metadata(&dst).map_or(0, |m| m.len() >> 10);
+        r.log(format!("linked {}: {kb} KB ({:.1}s)", dst.display(), compile::since(t)));
+    }
+    Ok(Some(dst))
 }
 
 /// (macOS) A Vulkan loader's driver manifest for `lib` beside it (the loader reads a `./` path from the manifest's own

@@ -1023,13 +1023,20 @@ pub fn options(version: &Path, profile: &Path, p: &Profile, builder: &str) -> Re
 }
 
 /// Whether profile `p`'s game folder in the version folder at `version` was built with an upscaler left out (its
-/// record's `left_out`), or Streamline's runtime deferred by a play's recovery: a launcher's Rebuild (`build --profile`) builds again then, to try its download whatever the
+/// record's `left_out`), Streamline's runtime deferred by a play's recovery, or a part of the Direct3D 12 back end's that
+/// could not be had, or that a GPU here can use now (crate::runtimes::d3d12_pending): a launcher's Rebuild (`build --profile`) builds again then, to try its download whatever the
 /// cache holds, where a play waits for the files ([`RebuildReason::Upscaler`]).
 pub fn left_out_pending(version: &Path, profile: &Path, p: &Profile, builder: &str) -> bool {
     let mods = mods_of(profile);
     let now = stamp_of(profile, p, builder, &mods);
-    Record::read(&game_folder(version, now.mods.as_deref()))
-        .is_ok_and(|r| !r.left_out.is_empty() || r.streamline.as_deref() == Some(crate::runtimes::SL_DEFERRED))
+    let folder = game_folder(version, now.mods.as_deref());
+    Record::read(&folder).is_ok_and(|r| {
+        !r.left_out.is_empty()
+            || r.streamline.as_deref() == Some(crate::runtimes::SL_DEFERRED)
+            || crate::runtimes::d3d12_pending(r.d3d12.as_deref(), || {
+                crate::d3d12_gpu::offered(&folder, Some(profile), &crate::env)
+            })
+    })
 }
 
 /// [`ensure_built`]'s routine, shared by `longshot-builder build` and `play`: profile `p` (at `profile`, absolute) in
@@ -1130,6 +1137,7 @@ fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf, shade
     o.upscalers = p.upscalers.clone();
     o.licenses = p.licenses();
     o.streamline = p.streamline_wanted();
+    o.d3d12 = crate::runtimes::makes_d3d12(crate::env);
     o.profile = Some(std::path::absolute(profile).unwrap_or_else(|_| profile.to_path_buf()));
     o.stamp = Some(stamp);
     Ok(o)

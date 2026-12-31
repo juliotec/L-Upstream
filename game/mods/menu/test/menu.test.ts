@@ -463,7 +463,8 @@ const PLACED: Record<string, readonly string[]> = {
   //  and colour vision, from Graphics; HDR's tuning on a page of its own)
   display: [
     "# screen", "fullscreen", "fullscreen_monitor", "fullscreen_mode", "vsync", "hdr", "> hdr_custom", "# output",
-    "ultrawide", "lens_of_truth_eye", "output_res", "custom_output_size", "upscaling", "nvidia_reflex", "amd_anti-lag_2", "# framegen",
+    "ultrawide", "lens_of_truth_eye", "output_res", "custom_output_size", "upscaling", "nvidia_reflex", "amd_anti-lag_2",
+    "intel_xell", "# framegen",
     "frame_generation", "frame_generation_multiplier", "frame_generation_target", "frame_generation_by",
     "dlss_fg_through", "# crt", "crt_filter", "crt_lines", "# picture", "picture_brightness", "picture_contrast",
     "picture_saturation", "picture_gamma", "reshade_preset", "reshade_user_pick", "reshade_rescan",
@@ -481,7 +482,7 @@ const PLACED: Record<string, readonly string[]> = {
     "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "variable_rate_shading", "vrs_focal_protection", "bloom_resolution", "depth_of_field", "shadow_resolution", "shadow_steady_fit",
     "character_shadow_bias", "sun_shadow_bias", "> sim_turf_settings", "fluid_simulation_off",
     "ground_mist_off", "> fog_settings",
-    "tree_shadow_smoothing", "tree_shadow_radius", "# more", "gpu_device", "headset",
+    "tree_shadow_smoothing", "tree_shadow_radius", "# more", "renderer", "gpu_device", "headset",
     "# benchmark", "benchmark_preset", "run_benchmark", "last_benchmark",
   ],
   // (the VR tab, 2026-12-29: the rows VR Headset shows, from Graphics' More graphics settings and the Motion page)

@@ -112,6 +112,7 @@ const uint TRIT = 2u;
 
 // ASTC Encodings data, sorted in ascending order based on their BitLength value
 // (see GetBitLength() function)
+#ifndef ASTC_NO_TABLES
 const uint encoding_values[22] = uint[](
     (JUST_BITS), (JUST_BITS | (1u << 8u)), (TRIT), (JUST_BITS | (2u << 8u)),
     (QUINT), (TRIT | (1u << 8u)), (JUST_BITS | (3u << 8u)), (QUINT | (1u << 8u)),
@@ -119,6 +120,18 @@ const uint encoding_values[22] = uint[](
     (JUST_BITS | (5u << 8u)), (QUINT | (3u << 8u)), (TRIT | (4u << 8u)), (JUST_BITS | (6u << 8u)),
     (QUINT | (4u << 8u)), (TRIT | (5u << 8u)), (JUST_BITS | (7u << 8u)), (QUINT | (5u << 8u)),
     (TRIT | (6u << 8u)), (JUST_BITS | (8u << 8u)));
+#define EncodingValue(i) encoding_values[i]
+#else
+// (Longshot, built with ASTC_NO_TABLES: the Direct3D 12 back end's, gpu/d3d12/d3d_draw.cpp) No constant array is read: Mesa's
+// spirv_to_dxil makes each place that reads one an array of its own, which every invocation fills and keeps in scratch memory
+// (6 KB a block, 10 to 70 times slower on an Arc A750 than the same decoder in Vulkan). The table above, computed: from the
+// fourth on, its values go round bits i / 3 + 1, quints i / 3 - 1, trits i / 3
+uint EncodingValue(uint i) {
+    if (i < 2u) return JUST_BITS | (i << 8u);
+    const uint third = (i * 0x5556u) >> 16u, kind = i - third * 3u;
+    return kind == 0u ? JUST_BITS | ((third + 1u) << 8u) : kind == 1u ? QUINT | ((third - 1u) << 8u) : TRIT | (third << 8u);
+}
+#endif
 
 #define MAX_WEIGHT_VALUES 64u
 
@@ -334,7 +347,7 @@ uint StreamColorBits(uint num_bits) {
 
 // Returns the number of bits required to encode n_vals values.
 uint GetBitLength(uint n_vals, uint encoding_index) {
-    const uint packed = encoding_values[encoding_index];
+    const uint packed = EncodingValue(encoding_index);
     const uint encoding = packed & 0xFFu;
     const uint num_bits = (packed >> 8u) & 0xFFu;
     uint total_bits = num_bits * n_vals;
@@ -487,6 +500,7 @@ uint UnquantizeTexelWeightArith(uint encoding, uint bitlen, uint bitval, uint D)
 // (Longshot) The texel weights' unquantized values, a table: kWeightAt[encoding * 6 + bits] is where the range's values start
 // (0xFFFF: none in the table, a range texel weights never use), value D << bits | bitval there. Made from
 // UnquantizeTexelWeightArith above (every value of every range), which the decoder's fixture holds bit-exact
+#ifndef ASTC_NO_TABLES
 const uint kWeightAt[18] = uint[](
     0u, 1u, 3u, 7u, 15u, 31u,
     63u, 68u, 78u, 65535u, 65535u, 65535u,
@@ -507,6 +521,9 @@ uint UnquantizeTexelWeight(uint encoding, uint bitlen, uint bitval, uint D) {
     const uint at = bitlen < 6u ? kWeightAt[encoding * 6u + bitlen] : 0xFFFFu;
     return at != 0xFFFFu ? kWeightLut[at + ((D << bitlen) | bitval)] : UnquantizeTexelWeightArith(encoding, bitlen, bitval, D);
 }
+#else
+#define UnquantizeTexelWeight UnquantizeTexelWeightArith
+#endif
 
 void EmitDecodedValue(uint tid, uint encoding, uint num_bits, uint bit_val, uint qt_val, bool is_color) {
     if (result_index >= result_vector_max_index) {
@@ -604,7 +621,7 @@ void DecodeTritBlock(uint tid, uint num_bits, bool is_color) {
 }
 
 void DecodeIntegerSequence(uint tid, uint max_range, uint num_values, bool is_color) {
-    const uint packed = encoding_values[max_range];
+    const uint packed = EncodingValue(max_range);
     const uint encoding = packed & 0xFFu;
     const uint num_bits = (packed >> 8u) & 0xFFu;
     uint vals_decoded = 0u;

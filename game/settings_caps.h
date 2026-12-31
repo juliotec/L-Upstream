@@ -8,7 +8,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_CAPS_LAYOUT 31u   /* moves on with any change below: a mirror of another is refused */
+#define LS_CAPS_LAYOUT 32u   /* moves on with any change below: a mirror of another is refused */
 
 /* (each a bit of LsCapabilities.has, in api::settings::decl::CAPABILITIES' order) */
 enum {
@@ -46,6 +46,14 @@ enum {
     LS_CAP_VRS = 1u << 23,
     /* (AMD FSR 4 Frame Generation runs here: gpu/vk/vk_fsr4_fg.h) */
     LS_CAP_FSR4_FG = 1u << 24,
+    /* (Intel XeLL, Intel's latency reduction, runs here: the Direct3D 12 back end with Intel's libxell.dll beside the game) */
+    LS_CAP_XELL = 1u << 25,
+    /* (frame generation has an Auto that follows the display: the Vulkan back end's. Without it the row is Off and On, On
+       at the multiplier's row: the Direct3D 12 back end's Intel XeSS Frame Generation makes a fixed number of frames) */
+    LS_CAP_FRAMEGEN_AUTO = 1u << 26,
+    /* (the Renderer row has a choice: this game folder was built with the Direct3D 12 back end and the card is one it starts
+       on. The host's, not the renderer's: host/rx_backend.c rx_capabilities) */
+    LS_CAP_DIRECT3D12 = 1u << 27,
 };
 
 #define LS_CAPS_SIZES 64     /* output sizes, at most */
@@ -189,7 +197,8 @@ typedef struct LsRendererStatus {
     uint32_t auto_load_serial; /* moves on with each measurement: the game takes each once */
     /* (the rows' lines the game words, #2434: the renderer's state, each by its own enum) */
     uint8_t fg_maker;         /* who makes the frames now: vk_framegen.h FgMaker (0 none, 1 built-in, 2 DLSS, 3 FSR 3.1,
-                                 4 DLSS paused, 5 FSR 4) */
+                                 4 DLSS paused, 5 FSR 4; 6 Intel XeSS-FG, the Direct3D 12 back end's; 7 XeSS-FG paused:
+                                 started, making none now) */
     uint8_t fg_unavailable;   /* why DLSS FG cannot run this run: vk_dlss.h FG_SKIP_* (0 it can), bit 7 RX_VK_DLSS_FG=1 chooses */
     uint8_t fg_skip;          /* why DLSS FG does not make the frames now: FG_SKIP_* (dlss_fg_skip) */
     uint8_t fg_most;          /* and its runtime's most made frames (FG_SKIP_TOO_MANY) */
@@ -198,6 +207,9 @@ typedef struct LsRendererStatus {
     uint8_t nfc_scan;         /* the NFC Scan row's scan: host/nn_nfp.c SCAN_* (0 none ... 6 not read or not written) */
     uint8_t gyro_calibration; /* 0 idle, 1 learning, 2 done, 3 no sensor reading, 4 motion disabled, 5 interrupted */
     uint8_t running_upscaler; /* the exact resolved upscaler that runs now (upscaler() + 1; 0 not known) */
+    uint8_t fg_note;          /* the Direct3D 12 back end's Frame generation line (Intel XeSS-FG), 0 none: 1 its frames wait for
+                                 Intel XeSS on the Upscaler row; 2 it did not start on this GPU (the log says why); 3 Auto makes
+                                 one frame between two of the game's */
     char nfc_scan_name[LS_STATUS_TEXT_BYTES];   /* the scanned tag's file name (nfc_scan 2: saved), cut */
     uint32_t row_bits;        /* LS_ROW_*: the rows' state the game words (a device not connected, the filter not needed) */
     uint8_t dlss_env_preset;  /* RX_VK_DLSS_PRESET for the DLSS model now: 0 not set, '0' NVIDIA's default, else its letter */
@@ -209,7 +221,20 @@ typedef struct LsRendererStatus {
     uint16_t picture_size[2]; /* the picture's whole output size (w, h), from which Rust facts.rs computes fixed twelfth
                                  and Dynamic res. min. render sizes */
     uint8_t hdr_shown;        /* what the picture on the screen is: gpu/vk/hdr_row.h Shown (0 SDR, 1 expanded, 2 the game's HDR) */
+    uint8_t renderer;         /* LS_RENDERER_*: the back end that runs, the host's (host/rx_backend.c rx_renderer_status) */
+    uint8_t reserved6[2];
 } LsRendererStatus;
+/* (LsRendererStatus.renderer: Vulkan, Direct3D 12, or Vulkan because Direct3D 12, chosen, did not start, and why; the
+   Direct3D 12 back end answers these by lsvk_start_refused, gpu/d3d12/d3d_api.cpp) */
+enum {
+    LS_RENDERER_VULKAN = 0,
+    LS_RENDERER_DIRECT3D12 = 1,
+    LS_RENDERER_NOT_STARTED = 2,   /* the log says why */
+    LS_RENDERER_OLD_DRIVER = 3,    /* the card or its driver lacks resource binding tier 3 or shader model 6.6 */
+    LS_RENDERER_NO_REBAR = 4,      /* no GPU upload heaps: resizable BAR off, or Windows 10 */
+    LS_RENDERER_NOT_INTEL = 5,     /* another maker's card, without RX_D3D12_ANY_VENDOR=1 */
+    LS_RENDERER_LOW_MEMORY = 6     /* Windows lets the game hold too little system memory for the GPU */
+};
 /* (LsRendererStatus.fg_bits) */
 enum {
     LS_FG_STREAMLINE = 1u << 0,         /* NVIDIA Streamline makes DLSS FG's frames in this run (vk_dlssg.h dlssg_active) */
@@ -401,7 +426,7 @@ LS_CAPS_ASSERT(offsetof(LsCapabilities, nfc_tags) == 19528, "LsCapabilities.nfc_
 LS_CAPS_ASSERT(offsetof(LsCapabilities, auto_fingerprint) == 21576, "LsCapabilities.auto_fingerprint");
 LS_CAPS_ASSERT(sizeof(LsRendererStatus) == 364, "LsRendererStatus");
 LS_CAPS_ASSERT(offsetof(LsRendererStatus, mic_levels) == 48, "LsRendererStatus.mic_levels");
-LS_CAPS_ASSERT(offsetof(LsRendererStatus, nfc_scan_name) == 89, "LsRendererStatus.nfc_scan_name");
+LS_CAPS_ASSERT(offsetof(LsRendererStatus, nfc_scan_name) == 90, "LsRendererStatus.nfc_scan_name");
 LS_CAPS_ASSERT(sizeof(LsRendererAction) == 32, "LsRendererAction (64-bit targets alone)");
 LS_CAPS_ASSERT(offsetof(LsRendererAction, key) == 24, "LsRendererAction.key");
 LS_CAPS_ASSERT(sizeof(LsEffectStatus) == 136, "LsEffectStatus");

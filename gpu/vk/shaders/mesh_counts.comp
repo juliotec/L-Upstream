@@ -1,0 +1,10 @@
+#version 450
+// (longshot) The Direct3D 12 back end's mesh batches: an indirect draw's {count, first} as its task or mesh dispatch's {count, 1, 1},
+// in unused words of the draw's own records header (d3d_draw.cpp mesh_batch_emit, docs/d3d12.md section 7.2). The 1s are in the
+// header already. A copy of the count did the same, and a draw after a copy begins a command list of its own on the B580
+layout(local_size_x = 1) in;
+layout(std430, binding = 0) buffer Args { uint w[]; } args;       // (from the draw's {count, first})
+layout(std430, binding = 1) buffer Header { uint w[]; } header;   // (word 11: d3d_draw.cpp kGroupsWord)
+void main() {
+    header.w[11] = args.w[0];
+}

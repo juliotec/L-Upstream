@@ -1,0 +1,80 @@
+// (longshot) The temporal upscaler's frame chain on the Direct3D 12 back end (d3d_temporal.cpp; docs/d3d12.md section 9): the
+// scene's camera and depth taken at its draws, its colour, depth and motion made at the gameplay upscale, and Intel XeSS
+// (d3d_xess.cpp) drawing the game's gameplay upscale with them
+#pragma once
+
+#include <atomic>
+
+#include "d3d_internal.h"
+
+namespace d3d {
+
+/// (api_start, the swapchain made) XeSS asked for (d3d_options.cpp options_xess) and found here: the chain is on, and XeSS's
+/// pipelines are built in the background meanwhile. Logged either way. Not asked for: nothing (no library loaded at a start
+/// that does not use it); the Upscaler row can ask later (temporal_follow)
+void temporal_start();
+
+/// Whether the chain is on: XeSS draws the gameplay upscale (temporal_start, then temporal_follow as the Upscaler row
+/// changes). Read by every draw before it calls temporal_note_scene, and by the host's thread (the jitter) and the menu's
+extern std::atomic<bool> temporal_on;
+
+/// (any thread) Intel's library loaded and an XeSS context made on a thread of its own (xess_probe), and a context made
+/// ahead for the first frame (xess_prebuild), once a run: the menu asks when it shows the Upscaler row, the chain when the
+/// row chooses XeSS. Nothing when asked before
+void temporal_probe();
+
+/// (any thread) XeSS here, as far as is known: -1 not asked yet, 0 being asked (temporal_probe), 1 here, 2 not here
+int temporal_xess_here();
+
+/// (any thread) XeSS runs when asked for: here, and not failed for good this run (a failure the row's change takes back:
+/// temporal_retry)
+bool temporal_xess_runs();
+
+/// (any thread) The same of AMD FSR 3.1, which is built in
+bool temporal_fsr3_runs();
+
+/// (any thread) The upscaler the row chose runs here: XeSS or FSR 3.1, whose depth and motion XeSS-FG takes
+bool temporal_draws();
+
+/// (any thread: the menu's, as the Upscaler row or the Render resolution changes) A failed XeSS tried again at the next
+/// gameplay upscale, as the Vulkan back end's temporal_reset_failure
+void temporal_retry();
+
+/// (replay_mu, each of the game's upscale passes that does not run here: d3d_draw.cpp upscale_stub) The chain follows the
+/// Upscaler row: on when XeSS is chosen and here (asked for first when it was not: temporal_probe), its history new; off when
+/// it is not, its context and images let go (their video memory given back once the GPU is past them); XeSS's Native AA
+/// as the row says. Logged as it changes
+void temporal_follow();
+
+/// The Upscaler row's Off with XeSS not drawing: no upscaler, the gameplay upscale a plain linear stretch of the 3D
+/// (d3d_draw.cpp upscale_stub; the Vulkan back end's temporal_off)
+bool temporal_stretch();
+
+/// XeSS's Native AA is on: the game draws its 3D at the output's size (the host's options 2 and 3, as the Vulkan back end's
+/// temporal_full_scale), XeSS anti-aliasing it alone
+bool temporal_full_scale();
+
+/// (replay_mu) A draw into colour target color0 (its view's format and the area drawn, width x height) with depth target depth
+/// (at level depth_level), its vertex stage's uniform buffer 0 at camera (camera_size bytes): the scene's camera and depth when
+/// it is the scene's draw (the largest of the frame, its target the scene's format, the block a perspective camera's)
+void temporal_note_scene(const Target* color0, DXGI_FORMAT format, uint32_t width, uint32_t height, Target* depth,
+                         uint32_t depth_level, uint64_t camera, uint64_t camera_size);
+
+/// (replay_mu) Whether a target of that view format and size can be the scene the gameplay upscale takes
+bool temporal_scene_size(DXGI_FORMAT format, uint32_t width, uint32_t height);
+
+/// (replay_mu, d3d_draw.cpp upscale_stub) the game's gameplay upscale, a network that does not run here, drawn by XeSS instead:
+/// from in (the network's input, the scene as it samples it) into out (its picture). false: not this time (the reason is
+/// logged), the stand-in draws it
+bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_view, const nvn_tex& out, const nvn_view* out_view);
+
+/// (present, replay_mu, the picture copied into the window's buffer) The picture without the game's HUD made for XeSS Frame
+/// Generation and given to it (xefg_hudless), from the upscale's picture kept before the HUD and shown, the texture presented
+/// with its region: nothing when this frame's upscale kept none (a menu, a movie, frame generation off)
+void temporal_hudless(Target* shown, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+
+/// (any thread: the host's, once a frame) The camera jitter the host gives the game's projection (host/rx_backend.c
+/// hos_dlss_jitter_clip): the scene's size and the sequence's length while XeSS draws the upscale; none otherwise
+LsVkJitter temporal_jitter_sample();
+
+}  // namespace d3d

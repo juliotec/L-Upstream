@@ -150,6 +150,8 @@ typedef struct LsSettings {
     int32_t frame_rate_cap_custom;           /* frame_rate_cap_custom (graphics: renderer, host) */
     int32_t nvidia_reflex;                   /* nvidia_reflex (graphics: renderer) */
     int32_t amd_anti_lag_2;                  /* amd_anti-lag_2 (graphics: renderer) */
+    int32_t intel_xell;                      /* intel_xell (graphics: renderer, at the next start) */
+    int32_t renderer;                        /* renderer (graphics: host, at the next start) */
     int32_t gpu_device;                      /* gpu_device (graphics: renderer, at the next start) */
     char gpu_device_id[LS_SETTINGS_ID_BYTES]; /* gpu_device (graphics: renderer, at the next start) */
     int32_t headset;                         /* headset (graphics: renderer, host, at the next start) */
@@ -503,6 +505,8 @@ typedef struct LsSettings {
     "frame_rate_cap_custom int32_t 0\n" \
     "nvidia_reflex int32_t 0\n" \
     "amd_anti_lag_2 int32_t 0\n" \
+    "intel_xell int32_t 0\n" \
+    "renderer int32_t 0\n" \
     "gpu_device int32_t 0\n" \
     "gpu_device_id char 512\n" \
     "headset int32_t 0\n" \
@@ -851,6 +855,8 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(frame_rate_cap_custom, "frame_rate_cap_custom") \
     X(nvidia_reflex, "nvidia_reflex") \
     X(amd_anti_lag_2, "amd_anti-lag_2") \
+    X(intel_xell, "intel_xell") \
+    X(renderer, "renderer") \
     X(headset, "headset") \
     X(headset_view, "headset_view") \
     X(headset_stereo, "headset_stereo") \

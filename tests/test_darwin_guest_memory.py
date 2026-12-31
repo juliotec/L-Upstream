@@ -151,6 +151,7 @@ void hos_hle_counted(HleCount *h, void (*fn)(Ctx *c), Ctx *c) { (void)h; fn(c); 
 int64_t darwin_now_ns(void) { return hos_now_ns(); }
 static unsigned commit_init_calls, import_checks;
 void hos_commit_init(void) { commit_init_calls++; }
+void rx_guest_heap(uint64_t lo, uint64_t hi) { (void)lo; (void)hi; } /* Direct3D 12's: Windows alone. */
 int rx_guest_imported(uint64_t lo, uint64_t hi) {
     (void)lo; (void)hi; import_checks++;
     fprintf(stderr, "FAIL: querying a renderer is not an import lifetime pin\n"); exit(1);

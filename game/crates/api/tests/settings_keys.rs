@@ -261,6 +261,8 @@ const FROZEN: &[(&str, &str)] = &[
     ("pad_speaker_bottle", "&opts.pad_speaker[11]"),
     ("mouse_item_choice", "&opts.mouse_item_choice"), // (new with the mouse's turns of the item carousel, 2026-12-07)
     ("mouse_aim_sensitivity", "&opts.mouse_aim_sensitivity"), // (new with the native mouse's aims, 2026-12-04)
+    ("renderer", "&opts.renderer"),                   // (new with the Renderer row: Vulkan or Direct3D 12, 2026-12-22)
+    ("intel_xell", "&opts.intel_xell"), // (new with the Intel XeLL row: the Direct3D 12 back end's, 2026-12-10)
     ("mouse_camera", "&opts.mouse_native"),
     ("minimap", "&opts.minimap"),
     ("in_play_layout", "&opts.in_play_layout"), // (new with the In play controls)

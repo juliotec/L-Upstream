@@ -111,6 +111,7 @@ RENDERER = (
     "assets/longshot-window.ico",
     "assets/longshot-desktop.ico",
     "assets/profiles/longshot_vk.profdata.xz",
+    "assets/profiles/longshot_d3d12.profdata.xz",
     "builder/*",
     "Cargo.toml",
     "Cargo.lock",

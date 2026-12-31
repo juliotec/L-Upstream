@@ -120,6 +120,7 @@ struct Ctx : Sirit::Module {
         rescaling_push_constants = AddGlobalVariable(TypePointer(spv::StorageClass::PushConstant, push_block),
                                                      spv::StorageClass::PushConstant);
         const Id zero{Const(0U)};
+        const u64 table_mask{~u64{0}};   // (graphics_table_loads 3 and 5 alone clear the pushed word's low bits, for a draw's)
 #include "cut/gp_psb_load.inc"
 #include "cut/gp_lookups.inc"
 #include "cut/gp_word_load.inc"

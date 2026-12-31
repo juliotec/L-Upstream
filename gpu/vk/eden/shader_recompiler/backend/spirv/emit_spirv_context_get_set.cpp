@@ -324,6 +324,9 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Attribute attr, Id vertex) {
         if (ctx.stage == Stage::Fragment && ctx.runtime_info.point_coord_generics.test(index)) {
             // (longshot) the point sprite's coordinate in place of the generic (RuntimeInfo::point_coord_generics)
             if (element < 2) {
+                if (!ValidId(ctx.point_coord)) {   // (Profile::has_no_point_coord: the pixel's centre)
+                    return ctx.Const(0.5f);
+                }
                 return ctx.OpLoad(ctx.F32[1],
                                   ctx.OpAccessChain(ctx.input_f32, ctx.point_coord, ctx.Const(element)));
             }
@@ -367,13 +370,26 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Attribute attr, Id vertex) {
     case IR::Attribute::PositionX:
     case IR::Attribute::PositionY:
     case IR::Attribute::PositionZ:
-    case IR::Attribute::PositionW:
-        return ctx.OpLoad(
+    case IR::Attribute::PositionW: {
+        const Id value{ctx.OpLoad(
             ctx.F32[1],
             ctx.need_input_position_indirect
                 ? AttrPointer(ctx, ctx.input_f32, vertex, ctx.input_position, ctx.u32_zero_value,
                               ctx.Const(element))
-                : AttrPointer(ctx, ctx.input_f32, vertex, ctx.input_position, ctx.Const(element)));
+                : AttrPointer(ctx, ctx.input_f32, vertex, ctx.input_position, ctx.Const(element)))};
+        if (attr != IR::Attribute::PositionZ || ctx.stage != Stage::Fragment || frag_z_nudge == 0 ||
+            ValidId(ctx.frag_depth)) {
+            return value;
+        }
+        // (longshot, mma_layout.h frag_z_nudge) a pixel shader's own depth that many floats nearer: a positive finite one
+        // more than that many above zero. Not in one that writes depth, whose depth stays the rasterizer's
+        const Id bits{ctx.OpBitcast(ctx.U32[1], value)};
+        const Id k{ctx.Const(frag_z_nudge)};
+        const Id nearer{ctx.OpBitcast(ctx.F32[1], ctx.OpISub(ctx.U32[1], bits, k))};
+        const Id moved{ctx.OpLogicalAnd(ctx.U1, ctx.OpUGreaterThan(ctx.U1, bits, k),
+                                        ctx.OpULessThan(ctx.U1, bits, ctx.Const(0x7f800000u)))};
+        return ctx.OpSelect(ctx.F32[1], moved, nearer, value);
+    }
     case IR::Attribute::InstanceId:
         if (ctx.profile.support_vertex_instance_id) {
             return ctx.OpBitcast(ctx.F32[1], ctx.OpLoad(ctx.U32[1], ctx.instance_id));
@@ -399,9 +415,15 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Attribute attr, Id vertex) {
                             ctx.OpBitcast(ctx.F32[1], ctx.Const((std::numeric_limits<u32>::max)())),
                             ctx.f32_zero_value);
     case IR::Attribute::PointSpriteS:
+        if (!ValidId(ctx.point_coord)) {   // (longshot: Profile::has_no_point_coord, the pixel's centre)
+            return ctx.Const(0.5f);
+        }
         return ctx.OpLoad(ctx.F32[1],
                           ctx.OpAccessChain(ctx.input_f32, ctx.point_coord, ctx.u32_zero_value));
     case IR::Attribute::PointSpriteT:
+        if (!ValidId(ctx.point_coord)) {
+            return ctx.Const(0.5f);
+        }
         return ctx.OpLoad(ctx.F32[1],
                           ctx.OpAccessChain(ctx.input_f32, ctx.point_coord, ctx.Const(1U)));
     case IR::Attribute::TessellationEvaluationPointU:

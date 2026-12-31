@@ -222,6 +222,9 @@ pub const CAPABILITIES: &[&str] = &[
     "rayTracing",
     "vrs",
     "fsr4Fg",
+    "xell",
+    "framegenAuto",
+    "direct3d12",
 ];
 
 /// The capabilities' numbers a declaration's values may stop at (`"choiceTop"`): `fgMakerMost`, the most frames the

@@ -13,12 +13,14 @@ export interface Credit {
 
 export const CREDITS: readonly Credit[] = [
   { folder: "crt_shaders", name: "libretro slang-shaders (CRT filters)", licence: "Public domain, MIT and GPL-2.0-or-later", url: "https://github.com/libretro/slang-shaders" },
+  { folder: "directx-headers", name: "Microsoft DirectX-Headers (the Direct3D 12 renderer's)", licence: "MIT", url: "https://github.com/microsoft/DirectX-Headers" },
   { folder: "fidelityfx", name: "AMD FidelityFX SDK, FSR API headers", licence: "MIT", url: "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK" },
   { folder: "fidelityfx-sdk", name: "AMD FidelityFX SDK", licence: "MIT", url: "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK" },
   { folder: "fonts", name: "Atkinson Hyperlegible Next and Libertinus (the menu's fonts)", licence: "SIL Open Font License 1.1", url: "https://github.com/googlefonts/atkinson-hyperlegible-next" },
   { folder: "kenney_input", name: "Kenney Input Prompts", licence: "CC0", url: "https://kenney.nl/assets/input-prompts" },
   { folder: "kenney_input_keyboard", name: "Kenney Input Prompts: Keyboard & Mouse", licence: "CC0", url: "https://kenney.nl/assets/input-prompts" },
   { folder: "mako", name: "MAKO (its spatial upscaler)", licence: "GPL-3.0-or-later", url: "https://github.com/eugeniosegala/MAKO" },
+  { folder: "mesa-spirv-to-dxil", name: "Mesa's spirv_to_dxil (the Direct3D 12 renderer's shader compiler)", licence: "MIT", url: "https://gitlab.freedesktop.org/mesa/mesa" },
   { folder: "noto-color-emoji", name: "Noto Color Emoji (the emoji in text)", licence: "SIL Open Font License 1.1", url: "https://github.com/googlefonts/noto-emoji" },
   { folder: "openxr", name: "Khronos OpenXR headers and loader", licence: "Apache-2.0 OR MIT; JsonCpp MIT", url: "https://github.com/KhronosGroup/OpenXR-SDK" },
   { folder: "opus", name: "libopus", licence: "BSD-3-Clause", url: "https://opus-codec.org" },

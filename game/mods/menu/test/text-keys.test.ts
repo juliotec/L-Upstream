@@ -41,6 +41,7 @@ const UNTRANSLATED: Record<string, string> = {
   "V-Sync": "a name",
   "NVIDIA Reflex": "a name",
   "AMD Anti-Lag 2": "a name",
+  "Intel XeLL": "a name",
   "DualSense HD Haptics": "a name",
   "NFC": "a name",
   "DLAA before the bloom": "a name (a developer row)",

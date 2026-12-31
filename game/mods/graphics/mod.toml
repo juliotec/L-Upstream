@@ -11,6 +11,7 @@ system = { enabled = "always", required = true }
 
 [[settings]]
 id = "anisotropic_filtering"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 switch = "RX_VK_ANISO"
 switchValues = ["0", "2", "4", "8", "16"]
 type = "choice"
@@ -88,6 +89,7 @@ place = { tab = "display", section = "screen" }
 
 [[settings]]
 id = "fullscreen_mode"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "choice"
 options = [
   { label = "Auto", hint = "The graphics driver chooses, as before. AMD's can take the screen for itself while the game is in front." },
@@ -118,6 +120,7 @@ place = { tab = "display", after = "fullscreen_monitor", order = 80 }
 
 [[settings]]
 id = "upscaling"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 textWhen = [
   { when = "bit(status.rowBits, 16)", text = "Not needed (window = output)" },
 ]
@@ -137,19 +140,26 @@ place = { tab = "display", section = "output", order = 30 }
 id = "frame_generation"
 hintWhen = [
   { when = "value == 1 && fg.running == 1 && bit(status.fgBits, 32)", text = "NVIDIA DLSS Frame Generation at the highest fixed multiplier the display shows at the game's frame rate cap, each frame at its own time." },
+  { when = "value > 0 && status.fgMaker == 7", text = "XeSS FG paused: it makes its frames from Intel XeSS's gameplay picture, which the menus, movies and loading screens do not draw, so only the game's own frames show." },
+  { when = "value > 0 && status.fgNote == 1", text = "XeSS Frame Generation makes its frames from Intel XeSS's depth and motion: choose Intel XeSS on the Upscaler row. Only the game's own frames show now." },
+  { when = "value > 0 && status.fgNote == 2", text = "XeSS Frame Generation did not start on this GPU (the log says why): only the game's own frames show." },
+  { when = "value == 1 && status.fgNote == 3", text = "One made frame between each two of the game's: XeSS Frame Generation makes a fixed number." },
   { when = "value > 0", from = "framegen.uxHint" },
 ]
 textWhen = [
+  { when = "value > 0 && caps.framegenAuto == 0 && caps.intel == 0 && caps == 1", text = "Off" },
+  { when = "value > 0 && caps.framegenAuto == 0 && caps == 1", text = "On" },
   { when = "value == 1 && fg.running == 1 && status.fgMaker == 2", text = "Auto (DLSS FG)" },
   { when = "value == 1 && fg.running == 1 && status.fgMaker == 5", text = "Auto (FSR 4 FG)" },
   { when = "value == 1 && fg.running == 1 && status.fgMaker == 3", text = "Auto (FSR 3.1 FG)" },
   { when = "value == 1 && fg.running == 1 && status.fgMaker == 1", text = "Auto (Built-in FG)" },
+  { when = "value == 1 && fg.running == 1 && status.fgMaker == 6", text = "Auto (XeSS FG)" },
 ]
 restartWhen = "bit(status.fgBits, 8)"
 type = "choice"
 options = [
   { label = "Off", hint = "Only the game's own frames: no added delay." },
-  { label = "Auto", hint = "A frame for each of the display's refreshes: none made when the game keeps up. Frame pacing does not apply." },
+  { label = "Auto", hint = "A frame for each of the display's refreshes: none made when the game keeps up. Frame pacing does not apply.", needs = "framegenAuto" },
   { label = "Fixed", hint = "A fixed multiplier of made frames between each two of the game's: choose 2x to 8x below." },
 ]
 label = "Frame generation"
@@ -187,6 +197,7 @@ place = { tab = "display", section = "framegen" }
 
 [[settings]]
 id = "frame_generation_target"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 textWhen = [
   { when = "value == 0", from = "framegen.displayHzChoice" },
 ]
@@ -220,6 +231,7 @@ textWhen = [
   { when = "value == 3 && !bit(status.fgUnavailable, 128)", text = "FSR 4 FG" },
 ]
 lockedWhen = [
+  { when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." },
   { when = "framegen.fsr4Forced == 1", text = "%s is set: it chooses for this run.", vars = ["'RX_VK_FSR4_FG=1'"] },
 ]
 hintWhen = [
@@ -412,6 +424,55 @@ abi = ["renderer"]
 place = { tab = "display", section = "output", order = 50 }
 
 [[settings]]
+id = "intel_xell"
+textWhen = [
+  { when = "value == 1 && caps == 1 && caps.intel == 0", text = "Off" },
+  { when = "value == 0 && (status.fgMaker == 6 || status.fgMaker == 7)", text = "On" },
+]
+type = "choice"
+options = ["Off", "On"]
+hints = ["The game as without it.", "Each frame starts as late as the GPU allows, for less input delay. Applies at the next start."]
+needs = "xell"
+label = "Intel XeLL"
+help = "Intel's latency reduction (Direct3D 12): each frame starts as late as it can, for less input delay. XeSS Frame Generation keeps it on."
+store = "options"
+restart = true
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "display", section = "output", order = 55 }
+
+[[settings]]
+id = "renderer"
+# (chosen by the host as the game starts: host/rx_backend.c d3d12_chosen, and by the builder for the shaders it prepares:
+# build-driver shaders.rs chooses_d3d12. status.renderer: game/settings_caps.h LS_RENDERER_*)
+lockedWhen = [
+  { when = "env.RX_D3D12", text = "%s is set: it chooses for this run.", vars = ["'RX_D3D12'"] },
+  { when = "env.HOS_D3D12", text = "%s is set: it chooses for this run.", vars = ["'HOS_D3D12'"] },
+]
+hintWhen = [
+  { when = "value == 1 && status.renderer == 1", text = "Direct3D 12 runs now." },
+  { when = "value == 1 && status.renderer == 2", text = "Vulkan runs now: Direct3D 12 did not start (the log says why)." },
+  { when = "value == 1 && status.renderer == 3", text = "Vulkan runs now: Direct3D 12 needs shader model 6.6 and resource binding tier 3 from the graphics card and its driver. A newer driver may have them." },
+  { when = "value == 1 && status.renderer == 4", text = "Vulkan runs now: Direct3D 12 needs Windows 11 and Resizable BAR turned on in the PC's BIOS." },
+  { when = "value == 1 && status.renderer == 5", text = "Vulkan runs now: Direct3D 12 needs an Intel GPU." },
+  { when = "value == 1 && status.renderer == 6", text = "Vulkan runs now: Direct3D 12 needs more system memory (RAM) than Windows lets the game use for graphics on this PC." },
+  { when = "value == 1", text = "Vulkan runs until you restart the game. The first start on Direct3D 12 may prepare its shaders, which can take an hour." },
+  { when = "status.renderer == 1", text = "Direct3D 12 runs until you restart the game. The first start on Vulkan may prepare its shaders." },
+  { text = "Vulkan runs now." },
+]
+type = "choice"
+options = ["Vulkan (default)", "Direct3D 12 (experimental)"]
+default = 0
+needs = "direct3d12"
+label = "Renderer"
+help = "What draws the game. Vulkan is the best choice for most players. Direct3D 12 is experimental and for Intel GPUs: it is usually slower and lacks some of Vulkan's features, whose settings are locked while it runs. It has XeSS Frame Generation and Intel XeLL. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+abi = ["host"]
+place = { tab = "graphics", section = "more", before = "gpu_device" }
+
+[[settings]]
 id = "gpu_device"
 type = "choice"
 options = [
@@ -429,6 +490,7 @@ place = { tab = "graphics", section = "more" }
 
 [[settings]]
 id = "headset"
+lockedWhen = [{ when = "status.renderer == 1 && value == 0", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "toggle"
 label = "VR Headset"
 help = "The game in an OpenXR headset. Applies after a restart."
@@ -602,6 +664,7 @@ place = { tab = "display", section = "output", order = 10 }
 # lens_eye_left, gpu/vk/eden/shader_recompiler/ir_opt/lens_eye_pass.h; in the eye's program key, so only that program
 # is translated again)
 id = "lens_of_truth_eye"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "choice"
 options = [
   { label = "Match the reveal", hint = "The eye as wide as what the Lens shows: on a screen wider than 16:9, narrower than the screen." },
@@ -717,6 +780,7 @@ hidden = true
 
 [[settings]]
 id = "reshade_preset"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "choice"
 options = ["Off", "User"]
 choicesFrom = "reshadePresets"
@@ -730,6 +794,7 @@ place = { tab = "display", section = "picture", order = 40 }
 
 [[settings]]
 id = "reshade_user_pick"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "choice"
 options = ["Choose a preset"]
 choicesFrom = "reshadeFiles"
@@ -744,6 +809,7 @@ place = { tab = "display", section = "picture", order = 50 }
 
 [[settings]]
 id = "reshade_rescan"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "button"
 label = "Rescan ReShade presets"
 help = "Refreshes the user preset list and reloads the selected file."
@@ -836,6 +902,7 @@ place = { tab = "graphics", section = "resolution", order = 30 }
 
 [[settings]]
 id = "game_aa"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "choice"
 options = [
   { label = "Game's own", hint = "The game smooths jagged edges after its tone map, as on the console." },
@@ -870,6 +937,7 @@ place = { tab = "debug", after = "save_pipeline_list", order = 65 }
 id = "dynamic_resolution"
 hintWhen = [
   { when = "!start.known" },
+  { when = "value != 0 && status.renderer == 1", text = "Direct3D 12 has no dynamic resolution yet: On draws at full size. Turn it off to choose a Render resolution." },
   { when = "value != 0", text = "Automatic: the game adjusts the 3D resolution dynamically to maintain frame rate." },
   { when = "value == 0", text = "Fixed render resolution: choose a steady scale on the Render resolution slider below." },
 ]
@@ -889,6 +957,7 @@ place = { tab = "graphics", section = "resolution", order = 35 }
 
 [[settings]]
 id = "drs_min_scale"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 hintWhen = [
   { when = "drsMin.clamped != 0", from = "drsMin.clampedHint" },
   { when = "value == 0 && !drsMin.has42", text = "Looks blurry in heavy scenes. Use only when 50% still cannot hold your target FPS." },
@@ -918,6 +987,7 @@ place = { tab = "graphics", section = "resolution", order = 37 }
 
 [[settings]]
 id = "drs_target_fps"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "slider"
 min = 20
 max = 240

@@ -44,6 +44,8 @@ serde_json.workspace = true
 sha2.workspace = true
 # (`runtimes import`: a vendor's repository ZIP read as it is, on every system: build-tools' version and features)
 zip = { version = "9.1", default-features = false, features = ["deflate-flate2"] }
+# (runtimes.rs: Mesa's SPIR-V to DXIL compiler out of its release's 7z, for the Direct3D 12 back end)
+sevenz-rust2.workspace = true
 # (build-tools' own: the workspace's takes no window over 100 MB, which a pack's tools need, sources.rs MAX_WINDOW)
 ruzstd = "=0.9.1"
 # (the script system mods' shipped files: the rule the game's table of them is hashed by)
@@ -60,6 +62,8 @@ libc.workspace = true
 [target.'cfg(windows)'.dependencies]
 # (the broker's save_download: the game's file handle duplicated out of its process)
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading"] }
+# (d3d12_gpu.rs: which GPU the Direct3D 12 back end takes, asked of DXGI and Direct3D 12)
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
 
 [dev-dependencies]
 # (the synthetic .nup builder, for tests/driver.rs's index of a moved .nup)

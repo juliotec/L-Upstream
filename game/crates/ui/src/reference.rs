@@ -465,6 +465,77 @@ mod tests {
     use crate::draw::{DrawList, Texture, Transform};
     use crate::style::rgba8;
 
+    /// Quads and points of every kind with their colours here, as `gpu/d3d12/tests/ui_quads.txt` holds them:
+    /// `gpu/d3d12/tests/test_d3d12_ui_shader.py` compares the Direct3D 12 drawer's shader with that file. A line: the
+    /// texture (0 none, 1 coverage, 2 RGBA, each one flat texel), kind, blur, rect, uv, color, `border_color`, radii,
+    /// border, the point, then the colour.
+    fn quad_table() -> String {
+        use std::fmt::Write as _;
+        let flat = |texel| Tex { width: 1, height: 1, texels: vec![texel] };
+        // (a soft texel that holds a bright colour: straight alpha)
+        let (mask, image) = (flat([0.4; 4]), flat([0.9, 0.5, 0.1, 0.25]));
+        let base = Quad {
+            rect: [10.0, 10.0, 50.0, 34.0],
+            uv: [0.0, 0.0, 1.0, 1.0],
+            color: [0.4, 0.3, 0.2, 0.8],
+            border_color: [0.0, 0.25, 0.5, 0.5],
+            radii: [8.0, 2.0, 12.0, 0.0],
+            border: [0.0; 4],
+            ..Quad::default()
+        };
+        let quads = [
+            (0, Quad { kind: quad::SHAPE, ..base }),
+            (0, Quad { kind: quad::SHAPE, border: [3.0, 1.0, 2.0, 5.0], ..base }),
+            (0, Quad { kind: quad::SHADOW, uv: [0.0; 4], blur: 0.0, ..base }),
+            (0, Quad { kind: quad::SHADOW, uv: [0.0; 4], blur: 4.0, ..base }),
+            (0, Quad { kind: quad::SHADOW, uv: [12.0, 8.0, 48.0, 30.0], blur: 6.0, ..base }),
+            (1, Quad { kind: quad::MASK, ..base }),
+            (1, Quad { kind: quad::MASK, border: [20.0, 0.0, 40.0, 0.0], ..base }),
+            (2, Quad { kind: quad::IMAGE, ..base }),
+            (2, Quad { kind: quad::IMAGE, border: [40.0, 0.0, 20.0, 0.0], ..base }),
+            (1, Quad { kind: quad::IMAGE, ..base }),
+            (0, Quad { kind: quad::GRADIENT, uv: [30.0, 20.0, 25.0, 15.0], ..base }),
+        ];
+        let mut out = String::new();
+        for (tex, q) in &quads {
+            let t = match tex {
+                1 => Some((&mask, true)),
+                2 => Some((&image, false)),
+                _ => None,
+            };
+            for p in [[10.5, 10.5], [12.5, 12.5], [30.5, 22.5], [44.5, 31.5], [49.5, 33.5], [10.5, 33.5], [25.5, 8.5]] {
+                // (a drawer's box ends at the quad's edge, but for a shadow's)
+                if p[1] < q.rect[1] && q.kind != quad::SHADOW {
+                    continue;
+                }
+                let _ = write!(out, "{tex} {} {}", q.kind, q.blur);
+                for v in [q.rect, q.uv, q.color, q.border_color, q.radii, q.border].iter().flatten().chain(&p) {
+                    let _ = write!(out, " {v}");
+                }
+                for v in quad_color(q, p, t) {
+                    let _ = write!(out, " {v:.6}");
+                }
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_direct3d_12_check_has_these_colours() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../gpu/d3d12/tests/ui_quads.txt");
+        let now = quad_table();
+        if std::env::var_os("UI_QUADS_WRITE").is_some() {
+            std::fs::write(path, &now).unwrap();
+        }
+        let kept = std::fs::read_to_string(path).unwrap();
+        assert_eq!(kept.lines().count(), now.lines().count(), "UI_QUADS_WRITE=1 writes {path} again");
+        for (a, b) in kept.split_whitespace().zip(now.split_whitespace()) {
+            let (a, b): (f32, f32) = (a.parse().unwrap(), b.parse().unwrap());
+            assert!((a - b).abs() < 2e-5, "{a} against {b}: UI_QUADS_WRITE=1 writes {path} again");
+        }
+    }
+
     #[test]
     fn pause_preview_fades_in_both_directions_and_clips_at_the_band() {
         for kind in [quad::MASK, quad::IMAGE] {

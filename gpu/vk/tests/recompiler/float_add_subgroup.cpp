@@ -22,6 +22,9 @@ using Shader::Stage;
 struct NotImplementedException : std::runtime_error {
     template <typename... A> explicit NotImplementedException(const char* what, A&&...) : std::runtime_error(what) {}
 };
+struct LogicError : std::runtime_error {
+    template <typename... A> explicit LogicError(const char* what, A&&...) : std::runtime_error(what) {}
+};
 static bool g_result_read = false;   // (the add's result read: ATOM; not read: RED)
 namespace IR {
 struct Value {   // (immediate binding and offset only: what the fixture's one add uses)
@@ -45,13 +48,26 @@ struct EmitContext : Sirit::Module {
     bool mesh_fallback{};
     Id U1{};
     std::array<Id, 5> U32{}, F32{};
-    Id u32_zero_value{};
+    Id u32_zero_value{}, f32_zero_value{};
     bool uses_explicit_workgroup_layout{};
     Id shared_memory_u32{};
     StorageTypes storage_types{};
     std::array<StorageDefinitions, 1> ssbos{};
     Id f32_add_cas{};
     Id f32_red_cas{};
+    Id f32_add_combined{};   // (Direct3D 12's profile alone, as the workgroup's sums: neither here)
+    struct {
+        bool active{};
+        u32 next{};
+        std::vector<u32> bindings;
+        std::vector<Id> adds;
+        Id keys{}, sums{}, word_pointer{};
+    } group_f32;
+    Id SsboStruct(size_t index, Id StorageDefinitions::*member) { return ssbos[index].*member; }   // (no array mode: as ever)
+    template <typename... Ts>
+    Id SsboChain(size_t index, Id StorageDefinitions::*member, Id result_type, Ts&&... rest) {
+        return OpAccessChain(result_type, ssbos[index].*member, rest...);
+    }
     std::unordered_map<u32, Id> cas_operations;
     struct SegArg { Id type; Id value; };
     bool StorageThroughHelper(const IR::Value&) const { return false; }   // (no segmented or guarded storage here)   // (MslArrayPtr: CasLoopHere's loops)

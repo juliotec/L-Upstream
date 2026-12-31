@@ -232,10 +232,32 @@ pub fn files(vk: &Path) -> Vec<PathBuf> {
 
 /// `LONGSHOT_SHADER_STAMP`'s 16 hex digits for the translator below `vk`.
 pub fn stamp(vk: &Path) -> Result<String> {
+    stamp_of(vk, &files(vk))
+}
+
+/// What drives the translator in the Direct3D 12 back end, below `gpu/d3d12`: the program cache's own code too, which reads
+/// and writes its records (gpu/d3d12/tests/test_d3d12_program_cache.py holds the list to what those files read).
+const D3D12_FILES: [&str; 4] = ["d3d_shader.cpp", "d3d_shader.h", "d3d_bank.cpp", "d3d_progcache.cpp"];
+
+/// The stamped files of the Direct3D 12 back end below `gpu`: the same translator, and [`D3D12_FILES`].
+pub fn d3d12_files(gpu: &Path) -> Vec<PathBuf> {
+    let vk = gpu.join("vk");
+    let mut found: Vec<PathBuf> =
+        files(&vk).into_iter().filter(|f| DIRS.iter().any(|d| f.starts_with(vk.join(d)))).collect();
+    found.extend(D3D12_FILES.iter().map(|f| gpu.join("d3d12").join(f)));
+    found
+}
+
+/// `LONGSHOT_D3D12_SHADER_STAMP`'s 16 hex digits: what that back end's program cache is good for.
+pub fn d3d12_stamp(gpu: &Path) -> Result<String> {
+    stamp_of(gpu, &d3d12_files(gpu))
+}
+
+fn stamp_of(top: &Path, files: &[PathBuf]) -> Result<String> {
     let mut h = sha1_smol::Sha1::new();
-    for f in files(vk) {
-        let rel = f.strip_prefix(vk).unwrap_or(&f).to_string_lossy().replace('\\', "/");
-        let data = std::fs::read(&f).at(&f)?;
+    for f in files {
+        let rel = f.strip_prefix(top).unwrap_or(f).to_string_lossy().replace('\\', "/");
+        let data = std::fs::read(f).at(f)?;
         h.update(rel.as_bytes());
         h.update(&normal(&rel, &crlf_to_lf(&data)));
     }
@@ -264,5 +286,13 @@ mod tests {
         assert_eq!(normal("x.cpp", b"auto s = R\"(x)\";"), b"auto s = R\"(x)\";", "a raw string: unsure");
         assert_eq!(&normal("x.h", b"#include <a//b>\n")[..], b"#include <a//b>\n");
         assert_eq!(&normal("x.h", b"a /* x\n y */ b")[NORMAL_TAG.len()..], b"a /*\n*/ b");
+    }
+
+    #[test]
+    fn the_direct3d_12_stamp_is_of_the_shared_translator_and_its_own_files() {
+        let gpu = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../gpu");
+        let files = d3d12_files(&gpu);
+        assert!(files.iter().all(|f| f.is_file()) && files.iter().any(|f| f.starts_with(gpu.join("vk/eden"))));
+        assert_eq!(d3d12_stamp(&gpu).unwrap().len(), 16);
     }
 }

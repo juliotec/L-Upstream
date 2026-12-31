@@ -1,0 +1,744 @@
+// (longshot) The temporal upscaler's frame chain on the Direct3D 12 back end (docs/d3d12.md section 9): Intel XeSS draws the game's
+// gameplay upscale, a network of compute passes that does not run here (its matrix multiplies do not translate: d3d_draw.cpp
+// upscale_stub, whose stand-in draws it otherwise). The Vulkan back end's chain (gpu/vk/vk_temporal.cpp) is the reference;
+// what is shared is the game's side of it: the scene camera's block (scene_camera.h), the camera math (dlss_math.h), the sizes
+// an upscale takes (dlss_checks.h), the prep and out passes (gpu/vk/shaders/dlss_prep.comp, dlss_out.comp, translated here by
+// builtin_pass) and the host's jitter (temporal_jitter.h).
+//
+//  - the scene: each draw into an R11G11B10F target with a depth target, whose vertex stage's uniform buffer 0 holds a
+//    perspective camera's block for that target's size, 1 to 3 times smaller than the upscale's output (temporal_note_scene):
+//    the frame's largest gives its camera and its depth target
+//  - at the upscale (temporal_upscale), XeSS's inputs at the render size, in one pass (dlss_prep.comp): the colour, the
+//    network's input as it samples it (the square root of the tonemapped scene: LDR); the depth, as a float image; and the
+//    camera's motion, the scene depth taken back through the frame before's camera (dlss_math.h reprojection, this frame's
+//    jitter off); then the characters' own motion drawn over it (d3d_actor.cpp)
+//  - XeSS's picture at the output's size (d3d_xess.cpp), squared back into the network's output (dlss_out.comp)
+//  - the jitter: while XeSS draws, the host shears the game's projection by a sub-pixel offset each frame
+//    (temporal_jitter_sample, host/rx_backend.c hos_dlss_jitter_clip), read back from the camera's block. It is made for the
+//    render size XeSS drew last: a frame the game's dynamic resolution drew larger has it past half a pixel at the sequence's
+//    edges, held at the half when a little past (kJitterSlack), else drawn by the stand-in
+// A new history (XeSS's reset) on the first frame, after a gap of more than two presents, when the motion cannot be made, and
+// when XeSS's context is made again. Anything missing on a frame leaves it to the stand-in, the reason logged when it changes.
+// The Upscaler row switches it in the game (temporal_follow, at each gameplay upscale): chosen, XeSS draws from the next
+// frame once Intel's library is here (asked on a thread of its own the first time); left, its context and images go and
+// the stand-in draws (or, at the row's Off, a plain linear stretch: temporal_stretch)
+#include "d3d_temporal.h"
+#include "d3d_recorder.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "d3d_actor.h"
+#include "d3d_options.h"
+#include "d3d_fsr3.h"
+#include "d3d_xefg.h"
+#include "d3d_xess.h"
+#include "../vk/dlss_checks.h"
+#include "../vk/dlss_math.h"
+#include "scene_camera.h"   // (the Vulkan back end's copy left with 4.x: kept here)
+#include "../vk/temporal_jitter.h"
+#include "../vk/shaders/dlss_out_comp_spv.h"
+#include "../vk/shaders/dlss_prep_comp_spv.h"
+#include "../vk/shaders/fg_hud_comp_spv.h"
+#include "../vk/shaders/sharpen_comp_spv.h"
+#include "../vk/fsr3_math.h"
+#include "../vk/world_depth.h"   // (model_of: a depth as a distance)
+
+namespace d3d {
+
+std::atomic<bool> temporal_on{false};
+
+namespace {
+
+std::atomic<bool> native{false};   // (XeSS's Native AA asked for: temporal_start, then temporal_follow from the row)
+std::atomic<int> here{-1};         // (temporal_xess_here: -1 not asked, 0 being asked, 1 here, 2 not here)
+std::atomic<bool> retry{false};    // (temporal_retry: taken by temporal_follow)
+
+namespace sc = lsvk::scene_camera;
+
+/// How far past half a pixel a frame's jitter may be and still be drawn by XeSS, held at the half (temporal_upscale): a
+/// sixteenth of a pixel, that frame's samples placed that much off
+constexpr float kJitterSlack = 1.0f / 16.0f;
+/// The frames XeSS draws between the summaries in the log (Chain::Window)
+constexpr uint32_t kWindow = 600;
+
+/// The frame's jitter as XeSS takes it, in render pixels (x right and y down), from the camera's (clip space: the host made it
+/// for the render size it was last given) at the render size rw x rh, into out: 1 within half a pixel; 2 a little past it,
+/// by kJitterSlack at the most, and held at the half; 0 further, or not a number (the stand-in draws the frame)
+int xess_jitter(const float clip[2], uint32_t rw, uint32_t rh, float out[2]) {
+    lsvk::dlss_math::jitter_to_pixels(clip, rw, rh, out);
+    const float x = std::fabs(out[0]), y = std::fabs(out[1]);   // (each its own: std::max would drop a y that is no number)
+    if (!(x <= 0.5f + kJitterSlack && y <= 0.5f + kJitterSlack)) return 0;
+    out[0] = std::clamp(out[0], -0.5f, 0.5f), out[1] = std::clamp(out[1], -0.5f, 0.5f);
+    return x > 0.5f || y > 0.5f ? 2 : 1;
+}
+
+/// One of the chain's own images: made at the size asked for, at rest in UNORDERED_ACCESS
+struct Image {
+    Ref<ID3D12Resource> res;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+    uint32_t width = 0, height = 0;
+    D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+};
+
+/// The scene's camera and depth target, from its largest draw of the frame
+struct Scene {
+    sc::Camera cam;
+    bool valid = false;
+    int64_t frame = -1;              // (the presents counted when it was taken)
+    uint32_t width = 0, height = 0;  // (its target's area)
+    Target* depth = nullptr;         // (compared, not followed, until target_live says it is there)
+    uint64_t depth_gpu = 0;
+};
+
+/// Who draws the gameplay upscale while the chain is on
+enum class Engine { kXess, kFsr3 };
+
+struct Chain {
+    Scene scene;
+    std::atomic<Engine> engine{Engine::kXess};
+    std::atomic<bool> fsr_failed{false}, fsr_retry{false};   // (FSR 3.1's, as failed below is XeSS's; its row changed)
+    Image reversed;                        // (the scene's depth with 1 at the near plane, as FSR's passes take it)
+    uint32_t out_w = 0, out_h = 0;   // the gameplay upscale's output, as last seen (the scene's draws are 1 to 3 times smaller)
+    Image color, depth, motion, output;
+    Image unsharp;                   // (the picture in linear light before the Sharpness row's pass; made while it is above 0)
+    // (XeSS Frame Generation's picture without the HUD: the upscale's picture before the game draws its HUD into it, whose
+    // picture and present it was, and what is made of it at the present: temporal_hudless)
+    Image before, hudless, marked;
+    nvn_tex before_of{};
+    int64_t before_frame = -1;
+    std::vector<std::pair<uint64_t, ID3D12Resource*>> retired;   // (images made again: let go once the GPU is past the value)
+    int64_t last_frame = 0;          // the presents counted when XeSS last drew (0: none, a new history)
+    uint64_t last_out = 0;           // (the picture it drew into then)
+    float last_vp[16]{}, last_jitter[2]{};
+    const char* reason = nullptr;    // why it did not draw the last time it did not
+    uint64_t repeats = 0;
+    bool drew_before = false, told_camera = false, told_jitter = false;
+    /// What the frames XeSS drew had, logged every kWindow of them: the game's dynamic resolution's sizes, and the frames whose
+    /// jitter it took past half a pixel
+    struct Window {
+        uint32_t frames = 0, sizes = 0, held = 0, skipped = 0;
+        uint32_t min_w = ~0u, min_h = ~0u, max_w = 0, max_h = 0;
+    } window;
+    uint32_t last_w = 0, last_h = 0;   // (the render size XeSS drew last)
+    std::atomic<bool> failed{false};   // (for good: the stand-in from then on; read by the host's thread, the jitter)
+    lsvk::TemporalJitter jitter;
+};
+Chain& st() {
+    static Chain& s = *new Chain;   // (never destroyed: Longshot leaves through ExitProcess with the device alive)
+    return s;
+}
+
+bool fsr3_on(const Chain& s) { return s.engine.load(std::memory_order_relaxed) == Engine::kFsr3; }
+const char* engine_name(const Chain& s) { return fsr3_on(s) ? "AMD FSR 3.1" : "Intel XeSS"; }
+
+/// Not this time: the reason logged when it changes (then every 600th time), the stand-in draws
+bool fail(Chain& s, const char* why) {
+    if (why != s.reason || ++s.repeats % 600 == 0)
+        logf("d3d12: %s: not this frame (%s): the upscale stand-in draws it", engine_name(s), why);
+    if (why != s.reason) s.reason = why, s.repeats = 0;
+    return false;
+}
+
+/// The images let go that the GPU is past: released
+void release_retired(Chain& s) {
+    if (s.retired.empty()) return;
+    const uint64_t done = dev.fence ? dev.fence->GetCompletedValue() : 0;
+    auto keep = s.retired.begin();
+    for (auto& r : s.retired)
+        if (r.first <= done) r.second->Release();
+        else *keep++ = r;
+    s.retired.erase(keep, s.retired.end());
+}
+
+/// An image of the chain let go: released once the GPU is past the open list (release_retired)
+void let_go(Chain& s, Image& im) {
+    if (im.res) s.retired.push_back({dev.signaled + 1, std::exchange(im.res.p, nullptr)});
+    im.format = DXGI_FORMAT_UNKNOWN, im.width = im.height = 0, im.state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+}
+
+/// For good: the stand-in from now on (why logged); XeSS's context and the chain's images let go, released as the GPU passes
+/// the open list (temporal_upscale's start, which the gameplay upscale still reaches each frame)
+bool stop(Chain& s, const char* why) {
+    (fsr3_on(s) ? s.fsr_failed : s.failed) = true;
+    logf("d3d12: %s: %s: the upscale stand-in from now on", engine_name(s), why);
+    for (Image* im : {&s.color, &s.depth, &s.motion, &s.output, &s.unsharp, &s.before, &s.hudless, &s.marked, &s.reversed}) let_go(s, *im);
+    if (fsr3_on(s)) fsr3_tidy(true);
+    else xess_tidy(true);
+    return false;
+}
+
+/// An image of the chain at w x h (made again at another size, the old one let go once the GPU is past the open list)
+bool make(Chain& s, Image& im, DXGI_FORMAT format, uint32_t w, uint32_t h, const char* what) {
+    if (im.res && im.width == w && im.height == h && im.format == format) return true;
+    let_go(s, im);
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    rd.Width = w, rd.Height = h, rd.DepthOrArraySize = 1, rd.MipLevels = 1;
+    rd.Format = format;
+    rd.SampleDesc.Count = 1;
+    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    if (format == DXGI_FORMAT_R16G16_FLOAT) rd.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;   // (the motion: d3d_actor.cpp)
+    if (!device_ok(dev.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr,
+                                                    IID_PPV_ARGS(im.res.put())),
+                   what)) {
+        im.res.reset();
+        return false;
+    }
+    im.format = format, im.width = w, im.height = h;
+    return true;
+}
+
+/// A transition of one of the chain's images, added to b (none when it is in that state)
+void to(Image& im, D3D12_RESOURCE_STATES state, std::vector<D3D12_RESOURCE_BARRIER>& b) {
+    if (im.state == state) return;
+    D3D12_RESOURCE_BARRIER x{};
+    x.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    x.Transition.pResource = im.res.get();
+    x.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    x.Transition.StateBefore = im.state, x.Transition.StateAfter = state;
+    b.push_back(x);
+    im.state = state;
+}
+void flush_barriers(ID3D12GraphicsCommandList* l, std::vector<D3D12_RESOURCE_BARRIER>& b) {
+    if (!b.empty()) l->ResourceBarrier((UINT)b.size(), b.data());
+    b.clear();
+}
+
+void uav(const Image& im, D3D12_CPU_DESCRIPTOR_HANDLE at) {
+    D3D12_UNORDERED_ACCESS_VIEW_DESC d{};
+    d.Format = im.format;
+    d.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+    view_uav(im.res.get(), nullptr, &d, at);
+}
+void srv(const Image& im, D3D12_CPU_DESCRIPTOR_HANDLE at) {
+    D3D12_SHADER_RESOURCE_VIEW_DESC d{};
+    d.Format = im.format;
+    d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    d.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    d.Texture2D.MipLevels = 1;
+    view_srv(im.res.get(), &d, at);
+}
+
+/// The prep's and the out pass's sampler: the nearest texel, clamped (the Vulkan back end's point sampler)
+D3D12_SAMPLER_DESC point_sampler() {
+    D3D12_SAMPLER_DESC d{};
+    d.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+    d.AddressU = d.AddressV = d.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    d.MaxAnisotropy = 1;
+    d.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+    d.MaxLOD = D3D12_FLOAT32_MAX;
+    return d;
+}
+
+int64_t presents_now() {
+    int64_t now = 0;
+    frame_info(&now, nullptr, nullptr, nullptr);
+    return now;
+}
+
+}  // namespace
+
+namespace {
+
+/// The probe itself (temporal_probe's thread, or temporal_start's): Intel's library and a context, then the first frame's
+/// context made ahead. here is stored last, so a thread that reads it as 1 finds the context made ahead (xess_prepare takes it
+/// only once the chain is on, which takes here's 1 first)
+void probe_now() {
+    const bool ok = xess_probe();
+    if (ok) xess_prebuild();
+    here.store(ok ? 1 : 2);
+}
+
+}  // namespace
+
+void temporal_probe() {
+    int expected = -1;
+    if (!here.compare_exchange_strong(expected, 0)) return;
+    std::thread(probe_now).detach();
+}
+
+int temporal_xess_here() { return here.load(); }
+
+bool temporal_xess_runs() { return here.load() == 1 && !st().failed.load(std::memory_order_relaxed); }
+
+void temporal_retry() { retry.store(true), st().fsr_retry.store(true); }
+
+bool temporal_fsr3_runs() { return !st().fsr_failed.load(std::memory_order_relaxed); }
+
+bool temporal_draws() { return options_fsr3() ? temporal_fsr3_runs() : options_xess() && temporal_xess_runs(); }
+
+void temporal_start() {
+    if (options_fsr3()) {   // (built in: nothing to look for)
+        st().engine = Engine::kFsr3;
+        native = false;
+        temporal_on = true;
+        logf("d3d12: AMD FSR 3.1 draws the game's gameplay upscale once it has the scene's camera and depth");
+        return;
+    }
+    if (!options_xess()) return;
+    int expected = -1;
+    if (here.compare_exchange_strong(expected, 0)) probe_now();   // (at the start: before the game's first frame needs it)
+    if (here.load() != 1) {   // (2: not here; 0: being asked elsewhere, temporal_follow turns it on once it is)
+        if (here.load() == 2) logf("d3d12: Intel XeSS: asked for, not here: the gameplay upscale stays the stand-in");
+        return;
+    }
+    native = options_xess_native();
+    temporal_on = true;
+    logf("d3d12: Intel XeSS draws the game's gameplay upscale once it has the scene's camera and depth (%s)",
+         native ? "its Native AA: the 3D at the output's size" : "Intel XeSS");
+}
+
+void temporal_follow() {
+    Chain& s = st();
+    if (retry.exchange(false) && s.failed.load()) {   // (the row changed: a failed XeSS tries again, as on Vulkan)
+        s.failed = false, s.reason = nullptr, s.repeats = 0;
+        logf("d3d12: Intel XeSS: tried again (the Upscaler row changed)");
+    }
+    if (s.fsr_retry.exchange(false) && s.fsr_failed.load()) s.fsr_failed = false, s.reason = nullptr, s.repeats = 0;
+    const bool fsr = options_fsr3() && !s.fsr_failed.load();
+    if (fsr && temporal_on && fsr3_on(s)) return;
+    if (fsr) {   // (from XeSS, or from no chain)
+        if (temporal_on) actor_forget(), xess_tidy(true);
+        s.engine = Engine::kFsr3, native = false;
+        s.last_frame = 0, s.scene.valid = false;
+        temporal_on = true;
+        logf("d3d12: AMD FSR 3.1 draws the game's gameplay upscale from the next frame (the Upscaler row)");
+        return;
+    }
+    if (fsr3_on(s)) {   // (left: XeSS from here on, when the row or its switch asks for it)
+        if (temporal_on) {
+            temporal_on = false;
+            s.last_frame = 0, s.scene.valid = false;
+            actor_forget();
+            if (!s.fsr_failed.load())
+                for (Image* im : {&s.color, &s.depth, &s.motion, &s.output, &s.unsharp, &s.before, &s.hudless, &s.marked, &s.reversed})
+                    let_go(s, *im);
+            fsr3_tidy(true);
+            logf("d3d12: AMD FSR 3.1: off (the Upscaler row)");
+        }
+        s.engine = Engine::kXess;
+    }
+    const bool failed = s.failed.load();
+    const bool want = options_xess() && !failed;
+    if (want && !temporal_on) {
+        const int h = here.load();
+        if (h < 0) temporal_probe();   // (the row chose it before the menu asked: the next frames draw it once here)
+        if (h != 1) return;
+        native = options_xess_native();
+        s.last_frame = 0, s.scene.valid = false;   // (a new history, from the next frame's scene on)
+        temporal_on = true;
+        logf("d3d12: Intel XeSS draws the game's gameplay upscale from the next frame (the Upscaler row: %s)",
+             native.load() ? "its Native AA" : "Intel XeSS");
+    } else if (!want && temporal_on) {
+        temporal_on = false;
+        s.last_frame = 0, s.scene.valid = false;
+        actor_forget();
+        if (!failed) {   // (a failure let them go: stop)
+            for (Image* im : {&s.color, &s.depth, &s.motion, &s.output, &s.unsharp, &s.before, &s.hudless, &s.marked, &s.reversed}) let_go(s, *im);
+            xess_tidy(true);
+            logf("d3d12: Intel XeSS: off (the Upscaler row): %s from now on",
+                 temporal_stretch() ? "a plain linear stretch" : "the upscale stand-in");
+        }
+    } else if (temporal_on) {
+        native = options_xess_native();   // (its Native AA in or out: xess_prepare makes its context again)
+    }
+    if (!temporal_on) release_retired(s), xess_tidy(false), fsr3_tidy(false);   // (what was let go, released as the GPU passes it)
+}
+
+bool temporal_stretch() { return options_upscaler_off() && !temporal_on; }
+
+bool temporal_full_scale() { return temporal_on && native && !st().failed.load(std::memory_order_relaxed); }
+
+bool temporal_scene_size(DXGI_FORMAT format, uint32_t width, uint32_t height) {
+    const Chain& s = st();
+    return format == DXGI_FORMAT_R11G11B10_FLOAT && lsvk::dlss_checks::scene_size_fits(width, height, s.out_w, s.out_h);
+}
+
+void temporal_note_scene(const Target* color0, DXGI_FORMAT format, uint32_t width, uint32_t height, Target* depth,
+                         uint32_t depth_level, uint64_t camera, uint64_t camera_size) {
+    // (only a size the gameplay upscale's output can come from: 1 to 3 times smaller. A smaller target with a camera (the pause
+    // screen's model views, a reflection) is never the scene; one this size that is not either is left by the checks below: the
+    // format, the camera's own size and perspective, the largest in the frame, and the upscale's input)
+    if (!color0 || !depth || depth_level || !camera || camera_size < sc::kBytes || format != DXGI_FORMAT_R11G11B10_FLOAT) return;
+    Chain& s = st();
+    if (!lsvk::dlss_checks::scene_size_fits(width, height, s.out_w, s.out_h)) return;
+    const int64_t now = presents_now();
+    Scene& k = s.scene;
+    if (k.valid && k.frame == now && (uint64_t)width * height <= (uint64_t)k.width * k.height) return;   // (the largest wins)
+    float c[sc::kBytes / 4];
+    ub_read(camera, c, sizeof c);   // (as the draw reads it: the stream's uniform updates over the game's memory)
+    sc::Camera cam;
+    if (!sc::parse(c, width, height, &cam)) return;
+    k.cam = cam, k.valid = true, k.frame = now, k.width = width, k.height = height, k.depth = depth, k.depth_gpu = depth->gpu;
+}
+
+/// The upscale's picture kept as it is before the game draws its HUD into it, while XeSS Frame Generation makes frames
+/// (temporal_hudless; the Vulkan back end's framegen_hud_before)
+static void keep_before(Chain& s, const nvn_tex& out, uint32_t w, uint32_t h, int64_t now) {
+    s.before_frame = -1;
+    if (!xefg_takes_hudless()) {
+        for (Image* im : {&s.before, &s.hudless, &s.marked}) let_go(s, *im);
+        return;
+    }
+    Target* t = target_for(&out);
+    if (!t || t->format != DXGI_FORMAT_R11G11B10_FLOAT || t->d.width != w || t->d.height != h || std::max(t->d.samples, 1) != 1 ||
+        !make(s, s.before, DXGI_FORMAT_R11G11B10_FLOAT, w, h, "CreateCommittedResource (the picture before the HUD)"))
+        return;
+    target_state(t, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    ID3D12GraphicsCommandList* l = cmd();
+    if (!l) return;
+    std::vector<D3D12_RESOURCE_BARRIER> b;
+    to(s.before, D3D12_RESOURCE_STATE_COPY_DEST, b);
+    flush_barriers(l, b);
+    D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+    dst.pResource = s.before.res.get(), src.pResource = t->res.get();
+    dst.Type = src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    const D3D12_BOX box{0, 0, 0, w, h, 1};
+    l->CopyTextureRegion(&dst, 0, 0, 0, &src, &box), list_copied();
+    s.before_of = out, s.before_frame = now;
+}
+
+void temporal_hudless(Target* shown, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    Chain& s = st();
+    if (s.before_frame < 0 || s.before_frame != presents_now() || !xefg_takes_hudless()) return;
+    s.before_frame = -1;
+    // (as the Vulkan back end: a copy that is not the presented picture's size is not its scene. And only a picture shown from
+    // its own corner: the shader takes the frame as cropped already)
+    if (!shown || x || y || (shown->format != DXGI_FORMAT_R8G8B8A8_UNORM && shown->format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) ||
+        shown->d.width != s.before.width || shown->d.height != s.before.height)
+        return;
+    static BuiltinPass* const pass =
+        builtin_pass("XeSS-FG's picture without the HUD (fg_hud.comp)", FG_HUD_COMP_SPV, sizeof FG_HUD_COMP_SPV / 4, 3, 2);
+    if (!pass || !make(s, s.hudless, DXGI_FORMAT_R8G8B8A8_UNORM, w, h, "CreateCommittedResource (the picture without the HUD)") ||
+        !make(s, s.marked, DXGI_FORMAT_R8G8B8A8_UNORM, w, h, "CreateCommittedResource (the HUD's mark)"))
+        return;
+    target_state(shown, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    ID3D12GraphicsCommandList* l = cmd();
+    if (!l) return;
+    std::vector<D3D12_RESOURCE_BARRIER> b;
+    to(s.before, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, b);
+    flush_barriers(l, b);
+    const D3D12_SAMPLER_DESC samplers[3] = {point_sampler(), point_sampler(), point_sampler()};
+    // (pq: 0, the SDR picture)
+    const int32_t push[5] = {(int32_t)x, (int32_t)y, (int32_t)w, (int32_t)h, 0};
+    const bool made = builtin_dispatch(
+        pass,
+        [&](const D3D12_CPU_DESCRIPTOR_HANDLE* at) {
+            D3D12_SHADER_RESOURCE_VIEW_DESC d{};
+            d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;   // (its bytes as the window gets them, encoded)
+            d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            d.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            d.Texture2D.MipLevels = 1;
+            view_srv(shown->res.get(), &d, at[0]);
+            srv(s.before, at[1]);
+            if (!texture_srv(&s.before_of, nullptr, D3D12_SRV_DIMENSION_TEXTURE2D, at[2])) return false;
+            uav(s.marked, at[3]), uav(s.hudless, at[4]);
+            return true;
+        },
+        samplers, push, sizeof push, (w + 7) / 8, (h + 7) / 8);
+    if (made) xefg_hudless(s.hudless.res.get(), s.hudless.state, w, h);
+}
+
+bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_view, const nvn_tex& out, const nvn_view* out_view) {
+    struct SkinsDone {   // (the skinned draws, each frame's own: actor_draw takes them, or they go here, as on Vulkan)
+        ~SkinsDone() { actor_frame_done(); }
+    } skins_done;
+    Chain& s = st();
+    const uint32_t ow = std::max(1u, out.d.width), oh = std::max(1u, out.d.height);
+    const uint32_t rw = in.d.width, rh = in.d.height;
+    s.out_w = ow, s.out_h = oh;   // (what the next scene draws are taken against)
+    release_retired(s), xess_tidy(false);   // (before the failure's return: what stop let go is released too)
+    const bool fsr = fsr3_on(s);
+    if ((fsr ? s.fsr_failed : s.failed).load(std::memory_order_relaxed)) return false;
+    const int64_t now = presents_now();
+    // (a later pass of the network into the picture XeSS drew this frame: it is drawn, and its history is not run twice. A scene
+    // drawn since is the next frame's: a frame shown before its work was replayed, present_hold, is upscaled past its present,
+    // and the next one before another is counted)
+    if (s.last_frame == now && now && s.last_out == out.gpu && !s.scene.valid) return true;
+    // (each frame's own camera, as the Vulkan back end's: a frame whose scene was not noted is not drawn with the camera, jitter
+    // and depth of the one before)
+    const Scene k = s.scene;
+    s.scene.valid = false;
+    if (!k.valid || now - k.frame > 1) return fail(s, "no scene camera this frame");
+    if (rw != k.width || rh != k.height) return fail(s, "the input is not the scene's size");
+    if (!target_live(k.depth_gpu, k.depth)) return fail(s, "the scene's depth target was let go");
+    if (k.depth->d.width != rw || k.depth->d.height != rh || std::max(k.depth->d.samples, 1) != 1)
+        return fail(s, "unexpected scene depth");
+    if (!lsvk::dlss_checks::scene_size_fits(rw, rh, ow, oh)) return fail(s, "unexpected output");
+    // (the jitter in render pixels, x right and y down. The host made it for the render size it was last given (the publish
+    // below, a frame or two behind); when the game's dynamic resolution draws this frame larger, the offset grows with it,
+    // past half a pixel at the sequence's edges, which XeSS refuses (xess_d3d12.h: each in [-0.5, 0.5]). A little past is held
+    // at the half (kJitterSlack); further, the stand-in draws this frame, the history kept for the next (the motion is taken
+    // to the frame XeSS drew last), and the host is given this size)
+    float jitter[2];
+    const int fit = xess_jitter(k.cam.jitter, rw, rh, jitter);
+    if (!fit) {
+        s.jitter.publish(rw, rh, (uint32_t)dlss_jitter_phases(rw, rh, ow, oh), (uint64_t)now);
+        s.window.skipped++;
+        if (!s.told_jitter) {
+            s.told_jitter = true;
+            logf("d3d12: Intel XeSS: not this frame (its jitter %+.3f %+.3f px, past half a pixel: the scene grew to %ux%u "
+                 "since the jitter was made): the upscale stand-in draws it; counted from now on",
+                 jitter[0], jitter[1], rw, rh);
+        }
+        return false;
+    }
+    if (fit == 2) s.window.held++;
+    static BuiltinPass* const prep =
+        builtin_pass("XeSS's inputs (dlss_prep.comp)", DLSS_PREP_COMP_SPV, sizeof DLSS_PREP_COMP_SPV / 4, 2, 3);
+    static BuiltinPass* const outp =
+        builtin_pass("XeSS's picture into the upscale's (dlss_out.comp)", DLSS_OUT_COMP_SPV, sizeof DLSS_OUT_COMP_SPV / 4, 1, 1);
+    if (!prep || !outp) return stop(s, "its passes do not translate");
+    uint32_t iw = rw, ih = rh;
+    const char* why = nullptr;
+    const int ready = fsr ? fsr3_prepare(rw, rh, ow, oh, settings_now().resolution == 0, &iw, &ih, &why)
+                          : xess_prepare(rw, rh, ow, oh, native, &iw, &ih, &why);
+    if (ready < 0) return stop(s, why ? why : "it failed");
+    if (ready == 0) return fail(s, why ? why : "not this frame");
+    if (ready == 2) s.last_frame = 0;   // (made just now: a new history, also when an image below is not made this frame)
+    if (!make(s, s.color, DXGI_FORMAT_R16G16B16A16_FLOAT, iw, ih, "CreateCommittedResource (XeSS's colour)") ||
+        !make(s, s.depth, DXGI_FORMAT_R32_FLOAT, iw, ih, "CreateCommittedResource (XeSS's depth)") ||
+        !make(s, s.motion, DXGI_FORMAT_R16G16_FLOAT, iw, ih, "CreateCommittedResource (XeSS's motion)") ||
+        !make(s, s.output, DXGI_FORMAT_R16G16B16A16_FLOAT, ow, oh, "CreateCommittedResource (XeSS's picture)"))
+        return fail(s, "its images were not made");
+    // (FSR's passes are built for a depth of 1 at the near plane: a copy that way round where the game's is 0 there. The depth
+    // itself stays for the characters' motion, the sharpening and XeSS-FG)
+    float projection[16];
+    std::memcpy(projection, k.cam.projection, sizeof projection);
+    bool flip = false;
+    if (fsr) {
+        lsvk::dlss_math::unjitter(projection, k.cam.jitter);
+        lsvk::fsr3_math::Camera camera;
+        if (!lsvk::fsr3_math::camera_from_projection(projection, camera)) return fail(s, "the scene's projection is not one FSR takes");
+        flip = camera.flip_depth;
+        if (flip && !make(s, s.reversed, DXGI_FORMAT_R32_FLOAT, iw, ih, "CreateCommittedResource (FSR's depth)"))
+            return fail(s, "its images were not made");
+    }
+
+    // (the motion without the jitter: from this frame's jittered clip space to the frame before's without its jitter. A jitter
+    // moves clip x by jitter * w: taken off the previous matrix's first two rows)
+    bool reset = !s.last_frame || now - s.last_frame > 2;
+    struct {
+        float reproject[16];
+        float jitter[2];
+        int32_t size[2];
+        int32_t flags;
+    } pc{};
+    static_assert(sizeof pc == 21 * 4, "dlss_prep.comp's push constants");
+    float previous[16];
+    std::memcpy(previous, s.last_vp, sizeof previous);
+    lsvk::dlss_math::unjitter(previous, s.last_jitter);
+    const bool motion = !reset && lsvk::dlss_math::reprojection(k.cam.current, previous, pc.reproject);
+    if (!motion) reset = true;   // (without a valid reprojection, the history has no mapping to this camera)
+    pc.jitter[0] = k.cam.jitter[0], pc.jitter[1] = k.cam.jitter[1];
+    pc.size[0] = (int32_t)rw, pc.size[1] = (int32_t)rh;
+    pc.flags = motion ? 1 : 0;
+
+    ID3D12GraphicsCommandList* l = cmd();
+    if (!l) return false;
+    std::vector<D3D12_RESOURCE_BARRIER> b;
+    b.reserve(4);
+    for (Image* im : {&s.color, &s.depth, &s.motion, &s.output}) to(*im, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, b);
+    flush_barriers(l, b);
+    const D3D12_SAMPLER_DESC samplers[2] = {point_sampler(), point_sampler()};
+    // (its views: the scene as the network samples it and its depth, then the colour, depth and motion it writes)
+    const auto prepare = [&](const Image& depth) {
+        return builtin_dispatch(
+            prep,
+            [&](const D3D12_CPU_DESCRIPTOR_HANDLE* at) {
+                if (!texture_srv(&in, in_view, D3D12_SRV_DIMENSION_TEXTURE2D, at[0]) || !depth_srv(k.depth, at[1])) return false;
+                uav(s.color, at[2]), uav(depth, at[3]), uav(s.motion, at[4]);
+                return true;
+            },
+            samplers, &pc, sizeof pc, (rw + 7) / 8, (rh + 7) / 8);
+    };
+    if (flip) {   // (bit 3: 1 - the depth. The colour and the motion are written again below, the same)
+        to(s.reversed, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, b);
+        flush_barriers(l, b);
+        const int32_t flags = std::exchange(pc.flags, pc.flags | 8);
+        const bool made = prepare(s.reversed);
+        pc.flags = flags;
+        if (!made) return fail(s, "its inputs were not made: the scene or its depth was refused");
+    }
+    const bool prepped = prepare(s.depth);
+    if (!prepped) return fail(s, "its inputs were not made: the scene or its depth was refused");
+    if (!(l = cmd())) return false;   // (the dispatch may have sent the list on and opened another)
+    // (the characters' own motion over the camera's: d3d_actor.cpp)
+    to(s.depth, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, b), to(s.motion, D3D12_RESOURCE_STATE_RENDER_TARGET, b);
+    flush_barriers(l, b);
+    ActorPass actors;
+    actors.scene_depth = k.depth, actors.depth = s.depth.res.get(), actors.motion = s.motion.res.get();
+    actors.width = rw, actors.height = rh, actors.current = k.cam.current, actors.before = previous;
+    actors.jitter[0] = k.cam.jitter[0], actors.jitter[1] = k.cam.jitter[1];
+    actors.history = motion, actors.last = s.last_frame;
+    actor_draw(actors);
+    list_state_lost();
+    if (!(l = cmd())) return false;
+    // (RX_D3D12_MOTION_VIEW=1: the motion shown as the picture, red across and green down, 16 pixels at the brightest)
+    static const bool motion_view = env_on("RX_D3D12_MOTION_VIEW");
+    if (motion_view) {
+        to(s.depth, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, b), to(s.motion, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, b);
+        flush_barriers(l, b);
+        pc.flags = 4;
+        if (!prepare(s.depth) || !(l = cmd())) return fail(s, "its motion was not shown");
+    }
+    for (Image* im : {&s.color, &s.depth, &s.motion}) to(*im, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, b);
+    flush_barriers(l, b);
+
+    bool drawn = false;
+    if (fsr) {
+        if (flip) to(s.reversed, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, b), flush_barriers(l, b);
+        Fsr3Frame a;
+        a.color = s.color.res.get(), a.depth = (flip ? s.reversed : s.depth).res.get(), a.motion = s.motion.res.get();
+        a.output = s.output.res.get();
+        a.render_w = rw, a.render_h = rh;
+        a.jitter[0] = jitter[0], a.jitter[1] = jitter[1], a.phases = (uint32_t)dlss_jitter_phases(rw, rh, ow, oh);
+        std::memcpy(a.projection, projection, sizeof a.projection);
+        a.reset = reset;
+        if (!fsr3_execute(a)) {
+            for (Image* im : {&s.color, &s.depth, &s.motion}) to(*im, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, b);
+            if ((l = cmd())) flush_barriers(l, b);
+            s.last_frame = 0;
+            return fail(s, "its passes were not recorded");
+        }
+        if (!(l = cmd())) return false;
+        drawn = true;
+    }
+    XessFrame f;
+    f.color = s.color.res.get(), f.depth = s.depth.res.get(), f.motion = s.motion.res.get(), f.output = s.output.res.get();
+    f.render_w = rw, f.render_h = rh;
+    f.jitter[0] = jitter[0], f.jitter[1] = jitter[1];
+    f.reset = reset;
+    if (!fsr) drawn = xess_execute(cmd_direct(), f);   // (the list itself: Intel records on it, the recorder settled)
+    // (Intel's passes set descriptor heaps, a root signature and pipelines of their own: the next draw or dispatch sets this
+    // back end's again; and may copy, after which the next draw begins a list of its own, as after a copy of this back end's)
+    list_state_lost();
+    list_copied();
+    for (Image* im : {&s.color, &s.depth, &s.motion}) to(*im, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, b);
+    if (!drawn) {
+        flush_barriers(l, b);
+        return stop(s, "its execution failed");
+    }
+    to(s.output, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, b);
+    flush_barriers(l, b);
+    if (xefg_proxy()) {   // (XeSS Frame Generation: the frame's depth and motion, as they are until the present: d3d_xefg.cpp)
+        XefgFrame g;
+        g.depth = s.depth.res.get(), g.motion = s.motion.res.get(), g.state = s.depth.state;
+        g.render_w = rw, g.render_h = rh;
+        std::memcpy(g.projection, k.cam.projection, sizeof g.projection);
+        std::memcpy(g.view_projection, k.cam.current, sizeof g.view_projection);
+        g.clip_jitter[0] = k.cam.jitter[0], g.clip_jitter[1] = k.cam.jitter[1];
+        g.jitter[0] = jitter[0], g.jitter[1] = jitter[1];
+        g.reset = reset;
+        if (s.motion.state == g.state) xefg_tag(g);
+    }
+    if (!s.told_camera && k.cam.near_z > 0.0f) {
+        s.told_camera = true;
+        logf("d3d12: Intel XeSS: the scene's camera: near %.3f, far %.1f, vertical field of view %.1f degrees", k.cam.near_z,
+             k.cam.far_z, k.cam.fov_y * 57.29578f);
+    }
+    // (XeSS's picture, square-root encoded as its input was, squared back into the network's output: its R11G11B10F image)
+    // With the Sharpness row above 0 into an image of the chain's own, which AMD's RCAS then reads (sharpen.comp, the Vulkan back
+    // end's vk_sharpen.cpp): before the HUD and before XeSS-FG's frames
+    const int sharpness = std::clamp(settings_now().sharpness, 0, 100);
+    static BuiltinPass* sharpen = nullptr;
+    if (sharpness && !sharpen)
+        sharpen = builtin_pass("the Sharpness row (sharpen.comp)", SHARPEN_COMP_SPV, sizeof SHARPEN_COMP_SPV / 4, 2, 1);
+    const bool sharp = sharpness && sharpen &&
+                       make(s, s.unsharp, DXGI_FORMAT_R11G11B10_FLOAT, ow, oh, "CreateCommittedResource (the picture to sharpen)");
+    const int32_t opc[2] = {(int32_t)ow, (int32_t)oh};
+    const D3D12_SAMPLER_DESC osamp = point_sampler();
+    bool written = builtin_dispatch(
+        outp,
+        [&](const D3D12_CPU_DESCRIPTOR_HANDLE* at) {
+            srv(s.output, at[0]);
+            if (sharp) return uav(s.unsharp, at[1]), true;
+            ImageUse u;
+            u.as = DXGI_FORMAT_R11G11B10_FLOAT;
+            u.written = true;
+            return texture_uav(&out, out_view, u, at[1]);
+        },
+        &osamp, opc, sizeof opc, (ow + 7) / 8, (oh + 7) / 8);
+    if (written && sharp) {
+        struct {
+            float model[4], jitter[2];
+            int32_t size[2];
+            float amount, sky;
+            int32_t deep;
+        } sc{};
+        static_assert(sizeof sc == 11 * 4, "sharpen.comp's push constants");
+        sc.size[0] = (int32_t)ow, sc.size[1] = (int32_t)oh, sc.amount = (float)sharpness / 100.0f;
+        const world_depth::Model m = world_depth::model_of(k.cam.projection);
+        if (m.ok) {   // (by depth: the sky left alone, what is far and outlines less; vk_sharpen.cpp scene_depth)
+            sc.sky = (float)std::min(1e9, std::max(world_depth::view_distance(m, 0.0), world_depth::view_distance(m, 1.0)));
+            sc.model[0] = (float)m.a, sc.model[1] = (float)m.b, sc.model[2] = (float)rw, sc.model[3] = (float)rh;
+            sc.jitter[0] = k.cam.jitter[0] * 0.5f, sc.jitter[1] = k.cam.jitter[1] * -0.5f;
+            sc.deep = 1;
+        }
+        if (!(l = cmd())) return false;
+        for (Image* im : {&s.unsharp, &s.depth}) to(*im, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, b);
+        flush_barriers(l, b);
+        written = builtin_dispatch(
+            sharpen,
+            [&](const D3D12_CPU_DESCRIPTOR_HANDLE* at) {
+                srv(s.unsharp, at[0]), srv(s.depth, at[1]);
+                ImageUse u;
+                u.as = DXGI_FORMAT_R11G11B10_FLOAT;
+                u.written = true;
+                return texture_uav(&out, out_view, u, at[2]);
+            },
+            samplers, &sc, sizeof sc, (ow + 7) / 8, (oh + 7) / 8);
+        static int told = -1;
+        if (written && told != sharpness) {
+            told = sharpness;
+            logf("d3d12: sharpness: %d%% on the 3D scene before the HUD, %ux%u, %s", sharpness, ow, oh,
+                 m.ok ? "by the scene's depth" : "no scene depth");
+        }
+        if ((l = cmd())) to(s.unsharp, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, b), to(s.depth, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, b);
+    }
+    if ((l = cmd())) {
+        to(s.output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, b);
+        flush_barriers(l, b);
+    }
+    // (the history goes on whatever the out pass did: XeSS drew this frame)
+    s.last_frame = now, s.last_out = out.gpu;
+    std::memcpy(s.last_vp, k.cam.current, sizeof s.last_vp);
+    s.last_jitter[0] = k.cam.jitter[0], s.last_jitter[1] = k.cam.jitter[1];
+    s.jitter.publish(rw, rh, (uint32_t)dlss_jitter_phases(rw, rh, ow, oh), (uint64_t)now);
+    Chain::Window& w = s.window;
+    if (s.last_w && (s.last_w != rw || s.last_h != rh)) w.sizes++;
+    s.last_w = rw, s.last_h = rh;
+    w.min_w = std::min(w.min_w, rw), w.min_h = std::min(w.min_h, rh), w.max_w = std::max(w.max_w, rw), w.max_h = std::max(w.max_h, rh);
+    if (++w.frames == kWindow) {
+        logf("d3d12: %s: its last %u frames: render sizes %ux%u to %ux%u (%u changes of size); the jitter past half a "
+             "pixel in %u of them, held at the half, and in %u more the stand-in drew",
+             engine_name(s), w.frames, w.min_w, w.min_h, w.max_w, w.max_h, w.sizes, w.held, w.skipped);
+        w = Chain::Window{};
+    }
+    if (!written) return fail(s, "its picture was not written: the network's output was refused");
+    keep_before(s, out, ow, oh, now);
+    if (s.reason) logf("d3d12: %s draws the upscale again (present %lld)", engine_name(s), (long long)now);
+    s.reason = nullptr;
+    if (!s.drew_before) {
+        s.drew_before = true;
+        logf("d3d12: %s draws the game's upscale: %ux%u -> %ux%u (%s), at program %llu", engine_name(s), rw, rh, ow, oh,
+             fsr ? "its passes as Vulkan's" : xess_preset_name(), (unsigned long long)program);
+    }
+    return true;
+}
+
+LsVkJitter temporal_jitter_sample() {
+    Chain& s = st();
+    if (!temporal_on || (fsr3_on(s) ? s.fsr_failed : s.failed).load(std::memory_order_relaxed)) return {};
+    return s.jitter.read((uint64_t)presents_now());
+}
+
+}  // namespace d3d

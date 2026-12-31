@@ -19,6 +19,7 @@
 #include "game_settings.h"   /* (HOS_SETTING_START) */
 #include "game_host.h"   /* (hos_output_size) */
 #include "hos_wide_size.h"
+#include "long_path.h"
 #include "../gpu/vk/dlss_math.h"
 #include "control.h"
 #if defined(__APPLE__)
@@ -928,7 +929,7 @@ static const LsVkHost vk_host = {
 #endif
 };
 
-static const LsVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */
+static const LsVkRenderer *vk;   /* the back end that started: Vulkan, or Direct3D 12 with RX_D3D12=1 (the same table) */
 static HMODULE vk_module;   /* (the last back end loaded: rx_close_asked) */
 /* (longshot) its lsvk_texture_decode (hos_texture_decode), set once the module is loaded: before its start, which can take
    minutes (the shaders prepared) */
@@ -1001,17 +1002,46 @@ static void flush_early(void) {
     ReleaseSRWLockExclusive(&early_lock);
 }
 
-/* dll: longshot_vk.dll (longshot_vk.so on Linux), the Vulkan back end: one export */
+#ifdef _WIN32
+/* The module dll beside the executable, loaded by its wide path, with the extended-length prefix past MAX_PATH
+   (long_path.h). said: the path in UTF-8, for the log (cut to cap). NULL: not loaded (GetLastError) */
+static HMODULE load_beside(const char *dll, char *said, size_t cap) {
+    static wchar_t path[32768];   /* (the one thread that starts the renderer) */
+    const size_t room = sizeof path / sizeof path[0];
+    const DWORD n = GetModuleFileNameW(NULL, path, (DWORD)room);
+    size_t at = n < room ? n : 0;
+    while (at && path[at - 1] != L'\\' && path[at - 1] != L'/') at--;
+    snprintf(said, cap, "%s", dll);
+    if (!at || at + strlen(dll) >= room) return SetLastError(ERROR_FILENAME_EXCED_RANGE), NULL;
+    for (size_t i = 0; i <= strlen(dll); i++) path[at + i] = (unsigned char)dll[i];   /* (our own names: ASCII) */
+    const int told = WideCharToMultiByte(CP_UTF8, 0, path, -1, said, (int)cap, NULL, NULL);
+    if (!told) snprintf(said, cap, "%s", dll);   /* (too long for the log's line) */
+    static wchar_t file[sizeof path / sizeof path[0] + 8];
+    if (!long_path(path, file, sizeof file / sizeof file[0])) return SetLastError(ERROR_FILENAME_EXCED_RANGE), NULL;
+    return LoadLibraryW(file);
+}
+#endif
+
+/* dll: longshot_vk.dll (longshot_vk.so on Linux), the Vulkan back end: one export. (longshot) Or longshot_d3d12.dll, the
+   Direct3D 12 back end, after whose failure Vulkan starts (rx_start): its lines say what failed, not that nothing is drawn */
 static const LsVkRenderer *load_vulkan(const char *dll) {
+    const char *then = strcmp(dll, "longshot_d3d12.dll") ? ": nothing is drawn" : "";   /* (what a failure leaves) */
+#ifdef _WIN32
+    char path[1024];
+    HMODULE m = load_beside(dll, path, sizeof path);
+#else
     char path[MAX_PATH];
     const DWORD n = GetModuleFileNameA(NULL, path, MAX_PATH);
-    char *slash = n ? (strrchr(path, '\\') ? strrchr(path, '\\') : strrchr(path, '/')) : NULL;   /* (linux: '/') */
+    char *slash = n ? strrchr(path, '/') : NULL;
     if (!slash || (size_t)(slash + 1 - path) + strlen(dll) >= sizeof path) return NULL;   /* (a path near MAX_PATH) */
     memcpy(slash + 1, dll, strlen(dll) + 1);
     HMODULE m = LoadLibraryA(path);
+#endif
     if (!m) {
 #ifdef _WIN32
-        hos_log("rx: %s did not load (%lu): nothing is drawn", path, GetLastError());
+        const DWORD error = GetLastError();
+        if (*then) hos_log("rx: %s did not load (%lu): nothing is drawn", path, error);
+        else hos_log("rx: %s did not load (%lu)", path, error);   /* (Direct3D 12's: Vulkan starts next, rx_start) */
 #else   /* (why, as dlerror() said: a missing file, a glibc too old, a wrong ELF class. The line names the file
            LoadLibraryA opened, longshot_vk.so, and drops dlerror()'s leading "<that file>: ", so the path, home folder
            included, is in it once. wgr_start draws nothing) */
@@ -1020,7 +1050,7 @@ static const LsVkRenderer *load_vulkan(const char *dll) {
         const char *why = hos_load_error();
         const size_t n_path = strlen(path);
         if (!strncmp(why, path, n_path) && !strncmp(why + n_path, ": ", 2)) why += n_path + 2;
-        hos_log("rx: %s did not load (%s): nothing is drawn", path, why);
+        hos_log("rx: %s did not load (%s): nothing is drawn", path, why);   /* (no Direct3D 12 back end here) */
 #endif
         return NULL;
     }
@@ -1034,23 +1064,109 @@ static const LsVkRenderer *load_vulkan(const char *dll) {
     (void)InterlockedExchangePointer((PVOID *)&headset_drawn_fn, (void *)GetProcAddress(m, "lsvk_headset_drawn"));
     lsvk_init_fn init = (lsvk_init_fn)(void *)GetProcAddress(m, "lsvk_init");
     if (!init) {
-        hos_log("rx: %s has no lsvk_init: nothing is drawn", path);
+        hos_log("rx: %s has no lsvk_init%s", path, then);
         return NULL;
     }
     const LsVkRenderer *r = init(&vk_host);
     if (!r) {
-        hos_log("rx: lsvk_init returned NULL: nothing is drawn");
+        hos_log("rx: lsvk_init returned NULL%s", then);
         return NULL;
     }
     if (r->version != LSVK_API_VERSION) {
-        hos_log("rx: lsvk_init version mismatch (%u vs %u): nothing is drawn", r->version, LSVK_API_VERSION);
+        hos_log("rx: lsvk_init version mismatch (%u vs %u)%s", r->version, LSVK_API_VERSION, then);
         return NULL;
     }
     return r;
 }
 
+#ifdef _WIN32
+/* (longshot) A Direct3D 12 back end that loaded and then did not start: nothing asks it for anything again (rx_close_asked,
+   the texture decoder, the headset's controllers), whether Vulkan's load fills these next or there is no longshot_vk.dll.
+   Its module stays loaded: a start that failed can leave a thread of its own, and a game's thread can be in its texture
+   decoder at this moment */
+static void forget_d3d12(void) {
+    vk_module = NULL;
+    (void)InterlockedExchangePointer((PVOID *)&startup_renderer, NULL);
+    (void)InterlockedExchangePointer((PVOID *)&texture_decoder, NULL);
+    (void)InterlockedExchangePointer((PVOID *)&headset_pad_fn, NULL);
+    (void)InterlockedExchangePointer((PVOID *)&headset_rumble_fn, NULL);
+    (void)InterlockedExchangePointer((PVOID *)&gpu_writers_fn, NULL);
+    (void)InterlockedExchangePointer((PVOID *)&headset_head_fn, NULL);
+    (void)InterlockedExchangePointer((PVOID *)&headset_drawn_fn, NULL);
+}
+#endif
+
+/* (longshot) the back end that runs, LS_RENDERER_*: Vulkan until rx_start chose, then what the Renderer row says of it */
+static volatile LONG renderer_now = LS_RENDERER_VULKAN;
+
+#ifdef _WIN32
+/* (longshot) Whether this start asks for the Direct3D 12 back end (longshot_d3d12.dll beside the executable, docs/d3d12.md) in
+   place of Vulkan, which starts instead when that DLL is missing or does not start: the Insert menu's Renderer row, as this run
+   started with it; RX_D3D12 over it (1 Direct3D 12, anything else Vulkan), and where that is unset HOS_D3D12 the same: the
+   Test Farm's scenarios set only RX_VK_, HOS_ and LONGSHOT_ names. The builder answers the same (shaders.rs chooses_d3d12) */
+static int d3d12_chosen(void) {
+    const char *d3d12 = getenv("RX_D3D12");
+    if (!d3d12) d3d12 = getenv("HOS_D3D12");
+    if (d3d12) return d3d12[0] == '1';
+    return HOS_SETTING_START(renderer, 0) == 1;
+}
+#endif
+
+#ifdef _WIN32
+/* (longshot) Guest memory [lo, hi) is about to be the game's (its heap, or pages it maps), nothing in it yet: the
+   Direct3D 12 back end opens it for the GPU here (lsvk_guest_heap). Opening memory that another thread writes meanwhile loses
+   what it writes to the first byte of a page: the kernel reads that byte and writes it back (docs/d3d12.md section 5.4). The
+   renderer starts beside the game, so this waits until its device is made: 0.1 s, or over 4 s where Intel's driver has filled
+   its shader cache for the game (512 MB, which it reads then; the game loaded beside that before) */
+static void *volatile guest_heap_fn;
+static volatile LONG guest_heap_known;   /* (rx_start loaded the back end, or it is not Direct3D 12's) */
+#endif
+void rx_guest_heap(uint64_t lo, uint64_t hi) {
+#ifdef _WIN32
+    if (hi <= lo || !d3d12_chosen()) return;
+    const int large = hi - lo >= 1ULL << 30;   /* (the heap) */
+    if (!large && !InterlockedOr(&guest_heap_known, 0)) return;   /* (a small one is not worth a wait: opened pool by pool) */
+    const int away = hos_vcore_away();
+    const int64_t t0 = hos_now_ns();
+    while (!InterlockedOr(&guest_heap_known, 0) && hos_now_ns() - t0 < 20000000000LL) Sleep(1);
+    void *const f = InterlockedCompareExchangePointer((PVOID *)&guest_heap_fn, NULL, NULL);
+    if (f) ((void (*)(uint64_t, uint64_t))f)(lo, hi);
+    static volatile LONG told;
+    if (large && InterlockedIncrement(&told) == 1)
+        hos_log("rx: the game's heap: %.0f ms for the renderer%s", (double)(hos_now_ns() - t0) / 1e6, f ? "" : ", which does not take it");
+    if (away) hos_vcore_back();
+#else
+    (void)lo, (void)hi;
+#endif
+}
+
 int rx_start(void *hwnd) {
-    /* (longshot: Vulkan, the only renderer; RX_BACKEND, which once picked the WebGPU one, is not read) */
+#ifdef _WIN32
+    if (d3d12_chosen()) {
+        const LsVkRenderer *d = load_vulkan("longshot_d3d12.dll");
+        (void)InterlockedExchangePointer((PVOID *)&guest_heap_fn, d ? (void *)GetProcAddress(vk_module, "lsvk_guest_heap") : NULL);
+        InterlockedExchange(&guest_heap_known, 1);
+        /* (the crash report's renderer, as Vulkan's below: before start(), which makes the swapchain and starts Intel XeSS
+           and the shader preparation. A start that fails is followed by Vulkan's line, the last, which the report reads) */
+        if (d) hos_log("report: renderer Direct3D 12");
+        /* (the banner's version and the menu's language are asked of it: rx_startup_view) */
+        (void)InterlockedExchangePointer((PVOID *)&startup_renderer, (void *)d);
+        if (d && d->start(hwnd)) {
+            vk = d;
+            InterlockedExchange(&renderer_now, LS_RENDERER_DIRECT3D12);
+            hos_log("rx: renderer: Direct3D 12 (longshot_d3d12.dll)");
+            flush_early();
+            return 1;
+        }
+        /* (why, for the Renderer row: asked of the module, as a card it does not start on gives no back end at all) */
+        int (*const refused)(void) = vk_module ? (int (*)(void))(void *)GetProcAddress(vk_module, "lsvk_start_refused") : NULL;
+        const int why = refused ? refused() : 0;
+        InterlockedExchange(&renderer_now, why > LS_RENDERER_NOT_STARTED ? why : LS_RENDERER_NOT_STARTED);
+        hos_log("rx: the Direct3D 12 back end did not start: Vulkan instead");
+        forget_d3d12();
+    }
+#endif
+    /* (longshot: Vulkan, the renderer; RX_BACKEND, which once picked the WebGPU one, is not read) */
     const char *dll = "longshot_vk.dll";
     const LsVkRenderer *r = load_vulkan(dll);
     /* (the crash report's renderer: builder/crates/crash/src/facts.rs reads it. Before start(), which prepares the shaders: a crash in there
@@ -1072,6 +1188,17 @@ int rx_start(void *hwnd) {
 /* (longshot) longshot --prepare-shaders: the Vulkan back end started with no window and no game, which prepares
    every shader in its start (gpu/vk/vk_main.cpp started_up) and is then let go. 0 when there is no usable Vulkan */
 int rx_prepare_shaders(void) {
+#ifdef _WIN32
+    /* (longshot) Direct3D 12 chosen, as rx_start: its back end's preparation in Vulkan's place, the shader list translated
+       into its program cache (gpu/d3d12/d3d_prepare.cpp), to its end. One that does not load or finish leaves Vulkan's to run
+       instead */
+    if (d3d12_chosen()) {
+        const LsVkRenderer *d = load_vulkan("longshot_d3d12.dll");
+        if (d && d->start(NULL)) return 1;
+        hos_log("rx: the Direct3D 12 back end's preparation did not finish: Vulkan's instead");
+        forget_d3d12();
+    }
+#endif
     const LsVkRenderer *r = load_vulkan("longshot_vk.dll");
     return r && r->start(NULL);
 }
@@ -1201,11 +1328,41 @@ static void control_picture_note(const nvn_tex *t, const int crop[4]) {
 int rx_settings_apply(const LsSettings *now, const LsSettings *at_start) {
     return vk && vk->settings_apply ? vk->settings_apply(now, at_start) : 0;
 }
+#ifdef _WIN32
+/* (longshot) Whether the Renderer row has a choice on a card of `vendor` (LS_CAP_DIRECT3D12): this game folder has the
+   Direct3D 12 back end, and it runs, was asked for, or would start on this maker's card (gpu/d3d12/d3d_device.cpp
+   device_lacks). The file looked for once: a build replaces it, never a run */
+static int d3d12_offered(uint32_t vendor) {
+    static volatile LONG have;   /* (0 not looked for, 1 there, 2 not) */
+    if (!have) {
+        wchar_t path[1024];
+        const DWORD n = GetModuleFileNameW(NULL, path, 1024);
+        size_t at = n < 1024 ? n : 0;
+        while (at && path[at - 1] != L'\\' && path[at - 1] != L'/') at--;
+        static const wchar_t dll[] = L"longshot_d3d12.dll";
+        int there = 0;
+        if (at && at + sizeof dll / sizeof dll[0] <= 1024) {
+            memcpy(path + at, dll, sizeof dll);
+            there = GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+        }
+        InterlockedExchange(&have, there ? 1 : 2);
+    }
+    const char *any = getenv("RX_D3D12_ANY_VENDOR");
+    return renderer_now == LS_RENDERER_DIRECT3D12 ||
+           (have == 1 && (renderer_now != LS_RENDERER_VULKAN || vendor == 0x8086 || (any && *any && strcmp(any, "0"))));
+}
+#endif
 int rx_capabilities(LsCapabilities *out) {
-    return vk && vk->capabilities ? vk->capabilities(out) : 0;
+    const int ok = vk && vk->capabilities ? vk->capabilities(out) : 0;
+#ifdef _WIN32
+    if (ok && d3d12_offered(out->vendor)) out->has |= LS_CAP_DIRECT3D12;
+#endif
+    return ok;
 }
 int rx_renderer_status(LsRendererStatus *out) {
-    return vk && vk->renderer_status ? vk->renderer_status(out) : 0;
+    const int ok = vk && vk->renderer_status ? vk->renderer_status(out) : 0;
+    if (ok) out->renderer = (uint8_t)renderer_now;   /* (the host's: which back end it started) */
+    return ok;
 }
 int rx_renderer_action(const LsRendererAction *action) {
     return vk && vk->renderer_action ? vk->renderer_action(action) : 0;

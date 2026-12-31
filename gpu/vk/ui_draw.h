@@ -18,7 +18,7 @@
 #define LS_UI_QUAD_SHAPE 0u    /* a rounded rect: its fill, and its border inside its edge (a width a side) */
 #define LS_UI_QUAD_SHADOW 1u   /* a rounded rect's shadow: its fill blurred by a Gaussian of sigma blur (an erf) */
 #define LS_UI_QUAD_MASK 2u     /* a glyph: the texture's red (an R8 page's coverage) times color */
-#define LS_UI_QUAD_IMAGE 3u    /* a picture: the texture's RGBA (premultiplied) times color, cut to the radii */
+#define LS_UI_QUAD_IMAGE 3u    /* a picture: the texture's RGBA (straight alpha: rgb * a) times color, cut to the radii */
 #define LS_UI_QUAD_GRADIENT 4u /* a radial gradient, dithered: border_color at its centre to color a radius away */
 /* a batch's kind */
 #define LS_UI_BATCH_QUADS 0u   /* count quads from first, instanced */
@@ -27,7 +27,7 @@
 #define LS_UI_PAGE_BIT 0x80000000u
 /* a page's format */
 #define LS_UI_FORMAT_R8 1u     /* coverage, a byte a texel */
-#define LS_UI_FORMAT_RGBA8 2u  /* premultiplied RGBA, sRGB-encoded bytes, sampled as linear */
+#define LS_UI_FORMAT_RGBA8 2u  /* RGBA of straight alpha, sRGB-encoded bytes, sampled as linear */
 
 /* the input's actions, pressed (or repeated, as the Insert menu repeats them) this present */
 #define LS_UI_NAV_UP 1u
@@ -164,7 +164,7 @@ typedef struct LsUiImage {
     uint32_t id;              /* never 0, never with LS_UI_PAGE_BIT, never used again in a run */
     uint32_t width, height;
     uint32_t fresh;           /* 1: new since the last frame taken (upload rgba) */
-    const uint8_t *rgba;      /* width * height * 4 bytes, premultiplied, sRGB-encoded (fresh only, else NULL) */
+    const uint8_t *rgba;      /* width * height * 4 bytes, straight alpha, sRGB-encoded (fresh only, else NULL) */
 } LsUiImage;
 
 /* One root's batches (and its slots' fillers'), and how they are placed (88 bytes) */

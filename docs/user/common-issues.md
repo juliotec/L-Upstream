@@ -253,6 +253,15 @@ needs it, a short stutter, and it is smooth the next time you pass. You can help
 
 [Search stutter reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=stutter)
 
+### On a hard drive, the first minutes of play lag
+
+With the game folder on a hard drive, the start takes minutes and the first minute or two after a save loads can run at a
+few frames a second while the game's files and shaders are read, most of all on the first play after a build. Wait a
+minute or two before you judge the speed: it settles by itself. An SSD for the game folder avoids most of it. The
+experimental Direct3D 12 renderer behaves the same.
+
+[Search hard drive reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=hard+drive)
+
 ### Windows, NVIDIA: it stutters on every start, in places you have seen
 
 The driver's shader cache is too small to keep them all (Longshot's take about 2 GB, and a driver with a small cache

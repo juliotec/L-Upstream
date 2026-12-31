@@ -12,6 +12,7 @@
 #include <bit>
 #include <climits>
 #include <cstdlib>
+#include <functional>
 
 #include <boost/container/static_vector.hpp>
 
@@ -328,7 +329,29 @@ void DefineSsbos(EmitContext& ctx, StorageTypeDefinition& type_def,
 
     u32 index{};
     size_t table{};
-    for (size_t desc_index = 0; desc_index < info.storage_buffers_descriptors.size(); ++desc_index) {
+    size_t first{};
+    if (ctx.ssbo_array_mode) {
+        // (longshot, mma_layout.h storage_search_loop) the singles, all before the tables (StorageArrayMode), as one array at
+        // the first one's binding: single j is element j and binding + j, the bindings after them as they were
+        while (first < info.storage_buffers_descriptors.size() && info.storage_buffers_descriptors[first].count == 1) {
+            ++first;
+        }
+        const Id array{ctx.TypeArray(struct_type, ctx.Const(static_cast<u32>(first)))};
+        const Id id{ctx.AddGlobalVariable(ctx.TypePointer(spv::StorageClass::StorageBuffer, array),
+                                          spv::StorageClass::StorageBuffer)};
+        ctx.Decorate(id, spv::Decoration::Binding, binding);
+        ctx.Decorate(id, spv::Decoration::DescriptorSet, 0U);
+        ctx.Name(id, "ssbo_array");
+        if (ctx.profile.supported_spirv >= 0x00010400) {
+            ctx.interfaces.push_back(id);
+        }
+        for (size_t i = 0; i < first; ++i) {
+            ctx.ssbos[i].*member_type = id;
+        }
+        index = static_cast<u32>(first);
+        binding += static_cast<u32>(first);
+    }
+    for (size_t desc_index = first; desc_index < info.storage_buffers_descriptors.size(); ++desc_index) {
         const StorageBufferDescriptor& desc{info.storage_buffers_descriptors[desc_index]};
         if (desc.count > 1) {   // (longshot: a storage buffer table, Info::global_tables)
             // (longshot: bound as pieces, RuntimeInfo::segmented: entry k's piece j is element k * pieces + j)
@@ -535,6 +558,127 @@ Id SubgroupCasLoop(EmitContext& ctx, Id cas_func, Id array_pointer) {
     return func;
 }
 
+// (longshot) A float add to a storage buffer word, the subgroup's adds summed first (profile.combine_f32_adds: the Direct3D
+// 12 back end, whose DXIL has no float atomic add, so each add is a compare-exchange loop, cas_func). When every active
+// invocation adds to the same word, the first of them runs the loop once with their sum, and each gets the word as the loop
+// found it plus the adds of the invocations before it in the subgroup (an exclusive scan): what the loops would have
+// returned run one after another in that order. Otherwise each runs the loop it would without (SubgroupCasLoop's where it
+// wraps cas_func: one invocation of the subgroup at a time). A word the whole subgroup adds to took an attempt of each
+// invocation's loop at least, every one an atomic round trip and all but one failing: one now. Summing first can overflow
+// where adding each to the stored value would not (main's note at EmitStorageAtomicAddF32): the game's adds are
+// luminance and counts, far from it.
+// Compute stages only, which have no helper invocations (a helper's add does nothing, so it may not be the one to add)
+Id CombinedF32Add(EmitContext& ctx, Id cas_func, Id array_pointer) {
+    const Id scope{ctx.Const(static_cast<u32>(spv::Scope::Subgroup))};
+    const Id func_type{ctx.TypeFunction(ctx.F32[1], ctx.U32[1], ctx.F32[1], array_pointer)};
+    const Id func{ctx.OpFunction(ctx.F32[1], spv::FunctionControlMask::MaskNone, func_type)};
+    const Id index{ctx.OpFunctionParameter(ctx.U32[1])};
+    const Id value{ctx.OpFunctionParameter(ctx.F32[1])};
+    const Id base{ctx.OpFunctionParameter(array_pointer)};
+    ctx.AddLabel();
+    const Id together_block{ctx.OpLabel()};
+    const Id first_block{ctx.OpLabel()};
+    const Id together_merge{ctx.OpLabel()};
+    const Id alone_block{ctx.OpLabel()};
+    const Id merge_block{ctx.OpLabel()};
+    // (each condition before its OpSelectionMerge, which must come right before the branch)
+    const Id same{ctx.OpGroupNonUniformAllEqual(ctx.U1, scope, index)};
+    ctx.OpSelectionMerge(merge_block, spv::SelectionControlMask::MaskNone);
+    ctx.OpBranchConditional(same, together_block, alone_block);
+
+    ctx.AddLabel(together_block);
+    const Id sum{ctx.OpGroupNonUniformFAdd(ctx.F32[1], scope, spv::GroupOperation::Reduce, value)};
+    const Id before{ctx.OpGroupNonUniformFAdd(ctx.F32[1], scope, spv::GroupOperation::ExclusiveScan, value)};
+    const Id elected{ctx.OpGroupNonUniformElect(ctx.U1, scope)};
+    ctx.OpSelectionMerge(together_merge, spv::SelectionControlMask::MaskNone);
+    ctx.OpBranchConditional(elected, first_block, together_merge);
+    ctx.AddLabel(first_block);
+    const Id found{ctx.OpFunctionCall(ctx.F32[1], cas_func, index, sum, base)};
+    ctx.OpBranch(together_merge);
+    ctx.AddLabel(together_merge);
+    // (the first invocation's word, which the elected one is: both the lowest active id)
+    const Id found_first{ctx.OpGroupNonUniformBroadcastFirst(
+        ctx.F32[1], scope, ctx.OpPhi(ctx.F32[1], found, first_block, ctx.f32_zero_value, together_block))};
+    const Id together{ctx.OpFAdd(ctx.F32[1], found_first, before)};
+    ctx.OpBranch(merge_block);
+
+    ctx.AddLabel(alone_block);
+    const Id alone{ctx.OpFunctionCall(ctx.F32[1], cas_func, index, value, base)};
+    ctx.OpBranch(merge_block);
+
+    ctx.AddLabel(merge_block);
+    ctx.OpReturnValue(ctx.OpPhi(ctx.F32[1], together, together_merge, alone, alone_block));
+    ctx.OpFunctionEnd();
+    return func;
+}
+
+// (longshot) Slot `slot` of the workgroup's float adds (profile.group_f32_adds, GroupF32Adds): the add of the workgroup that
+// finds the slot free claims it for its word (keys[slot] = index + 1), and an add to the slot's word adds into sums[slot], a
+// compare-exchange loop on workgroup memory, which takes the place of the loop on the storage buffer: EmitGroupF32End adds
+// the sum to the word once. An add to another word runs the storage buffer's loop (f32_add_cas) as before. Returns 0: an
+// add takes this only where its result goes unused (DefineGroupF32Adds)
+Id GroupF32Add(EmitContext& ctx, u32 slot) {
+    const Id func_type{ctx.TypeFunction(ctx.F32[1], ctx.U32[1], ctx.F32[1], ctx.storage_types.U32.array)};
+    const Id func{ctx.OpFunction(ctx.F32[1], spv::FunctionControlMask::MaskNone, func_type)};
+    const Id index{ctx.OpFunctionParameter(ctx.U32[1])};
+    const Id value{ctx.OpFunctionParameter(ctx.F32[1])};
+    const Id base{ctx.OpFunctionParameter(ctx.storage_types.U32.array)};
+    ctx.AddLabel();
+    const Id expected_var{ctx.AddLocalVariable(ctx.TypePointer(spv::StorageClass::Function, ctx.U32[1]),
+                                               spv::StorageClass::Function)};
+    const Id tries_var{CasTriesVariable(ctx)};   // (with the other variable, before any other instruction)
+    const Id workgroup{ctx.Const(static_cast<u32>(spv::Scope::Workgroup))};
+    const Id zero{ctx.u32_zero_value};
+    const Id at{ctx.Const(slot)};
+    const Id key_pointer{ctx.OpAccessChain(ctx.group_f32.word_pointer, ctx.group_f32.keys, at)};
+    const Id sum_pointer{ctx.OpAccessChain(ctx.group_f32.word_pointer, ctx.group_f32.sums, at)};
+    const Id key{ctx.OpIAdd(ctx.U32[1], index, ctx.Const(1U))};
+    const Id found{ctx.OpAtomicCompareExchange(ctx.U32[1], key_pointer, workgroup, zero, zero, key, zero)};
+    const Id mine{ctx.OpLogicalOr(ctx.U1, ctx.OpIEqual(ctx.U1, found, zero), ctx.OpIEqual(ctx.U1, found, key))};
+    const Id here_block{ctx.OpLabel()};
+    const Id loop_header{ctx.OpLabel()};
+    const Id continue_block{ctx.OpLabel()};
+    const Id loop_merge{ctx.OpLabel()};
+    const Id direct_block{ctx.OpLabel()};
+    const Id merge_block{ctx.OpLabel()};
+    ctx.OpSelectionMerge(merge_block, spv::SelectionControlMask::MaskNone);
+    ctx.OpBranchConditional(mine, here_block, direct_block);
+
+    ctx.AddLabel(here_block);
+    ctx.OpStore(expected_var, ctx.OpLoad(ctx.U32[1], sum_pointer));
+    ctx.OpBranch(loop_header);
+    ctx.AddLabel(loop_header);
+    ctx.OpLoopMerge(loop_merge, continue_block, spv::LoopControlMask::MaskNone);
+    ctx.OpBranch(continue_block);
+    ctx.AddLabel(continue_block);
+    const Id expected{ctx.OpLoad(ctx.U32[1], expected_var)};
+    const Id sum{ctx.OpFAdd(ctx.F32[1], ctx.OpBitcast(ctx.F32[1], expected), value)};
+    const Id result{ctx.OpAtomicCompareExchange(ctx.U32[1], sum_pointer, workgroup, zero, zero,
+                                                ctx.OpBitcast(ctx.U32[1], sum), expected)};
+    ctx.OpStore(expected_var, result);
+    ctx.OpBranchConditional(CasLoopDone(ctx, tries_var, ctx.OpIEqual(ctx.U1, result, expected)), loop_merge,
+                            loop_header);
+    ctx.AddLabel(loop_merge);
+    ctx.OpBranch(merge_block);
+
+    ctx.AddLabel(direct_block);
+    ctx.OpFunctionCall(ctx.F32[1], ctx.f32_add_cas, index, value, base);
+    ctx.OpBranch(merge_block);
+
+    ctx.AddLabel(merge_block);
+    ctx.OpReturnValue(ctx.f32_zero_value);
+    ctx.OpFunctionEnd();
+    return func;
+}
+
+// (longshot) A group barrier that makes the workgroup's writes to workgroup memory before it seen after it (GroupF32Adds)
+void GroupF32Barrier(EmitContext& ctx) {
+    const Id workgroup{ctx.Const(static_cast<u32>(spv::Scope::Workgroup))};
+    const u32 semantics{static_cast<u32>(spv::MemorySemanticsMask::AcquireRelease) |
+                        static_cast<u32>(spv::MemorySemanticsMask::WorkgroupMemory)};
+    ctx.OpControlBarrier(workgroup, workgroup, ctx.Const(semantics));
+}
+
 template <typename Desc>
 std::string NameOf(Stage stage, const Desc& desc, std::string_view prefix) {
     if (desc.count > 1) {
@@ -676,6 +820,7 @@ EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_inf
     DefineConstantBuffers(program.info, uniform_binding);
     DefineConstantBufferIndirectFunctions(program.info);
     DefineStorageBuffers(program.info, storage_binding);
+    DefineGroupF32Adds(program);
     DefineTextureBuffers(program.info, texture_binding);
     DefineImageBuffers(program.info, image_binding);
     DefineTexelCodecFunctions(program.info);   // (longshot: RuntimeInfo::texel_codecs' decodes, encodes and writes; none without)
@@ -700,6 +845,204 @@ EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_inf
 }
 
 EmitContext::~EmitContext() = default;
+
+namespace {
+thread_local const char* group_f32_verdict{};   // (GroupF32Verdict: the stage this thread emitted last)
+} // Anonymous namespace
+
+const char* GroupF32Verdict() {
+    return group_f32_verdict;
+}
+
+// (longshot) profile.group_f32_adds (GroupF32Adds in spirv_emit_context.h). The program takes it when it is a compute stage
+// with the subgroup's sums (f32_add_combined) whose float adds to storage buffers all discard their results and name their
+// buffer, at most 8 of them, to buffers no other instruction reads or writes (and no global memory instruction, which could
+// name the same words), and whose syntax list starts with a block, ends with its one return at the top level and returns
+// nowhere else but inside ifs outside any loop, with no unreachable end at the top level: each such return (and an
+// unreachable end outside any loop) can leave the loop that runs once (EmitGroupF32Start), so every invocation passes the
+// first barrier before any add and reaches the second after its last, and after that nothing reads a word the adds left in
+// workgroup memory
+void EmitContext::DefineGroupF32Adds(const IR::Program& program) {
+    group_f32_verdict = nullptr;
+    if (!profile.group_f32_adds || stage != Stage::Compute || mesh_fallback || !Sirit::ValidId(f32_add_combined)) {
+        return;
+    }
+    const auto& list{program.syntax_list};
+    if (list.empty() || list.front().type != IR::AbstractSyntaxNode::Type::Block) {
+        group_f32_verdict = "not summed by workgroup: its code does not start with a block";
+        return;
+    }
+    if (list.back().type != IR::AbstractSyntaxNode::Type::Return) {
+        group_f32_verdict = "not summed by workgroup: its code does not end with a return";
+        return;
+    }
+    u32 depth{}, loops{}, early{};
+    for (size_t i = 0; i < list.size(); ++i) {
+        switch (list[i].type) {
+        case IR::AbstractSyntaxNode::Type::If:
+            ++depth;
+            break;
+        case IR::AbstractSyntaxNode::Type::Loop:
+            ++depth;
+            ++loops;
+            break;
+        case IR::AbstractSyntaxNode::Type::EndIf:
+            depth -= depth ? 1 : 0;
+            break;
+        case IR::AbstractSyntaxNode::Type::Repeat:
+            depth -= depth ? 1 : 0;
+            loops -= loops ? 1 : 0;
+            break;
+        case IR::AbstractSyntaxNode::Type::Return:
+            if (loops != 0) {
+                group_f32_verdict = "not summed by workgroup: it returns inside a loop";
+                return;
+            }
+            if ((depth == 0) != (i + 1 == list.size())) {
+                group_f32_verdict = "not summed by workgroup: it returns at the top level before its end";
+                return;
+            }
+            early += depth != 0 ? 1 : 0;
+            break;
+        case IR::AbstractSyntaxNode::Type::Unreachable:
+            // (an end no invocation reaches, as after an indirect branch's targets: outside any loop it leaves the loop that
+            // runs once as a return does, inside one it stays as it is; at the top level the code after it would be cut off)
+            if (depth == 0) {
+                group_f32_verdict = "not summed by workgroup: its code has an unreachable end at the top level";
+                return;
+            }
+            early += loops == 0 ? 1 : 0;
+            break;
+        default:
+            break;
+        }
+    }
+    std::vector<u32> sites, others;   // (the adds' buffers in emission order; those other storage instructions name)
+    for (const IR::AbstractSyntaxNode& node : list) {
+        if (node.type != IR::AbstractSyntaxNode::Type::Block) {
+            continue;
+        }
+        for (const IR::Inst& inst : node.data.block->Instructions()) {
+            const IR::Opcode opcode{inst.GetOpcode()};
+            if (opcode == IR::Opcode::StorageAtomicAddF32) {
+                if (inst.HasUses()) {
+                    group_f32_verdict = "not summed by workgroup: an add's result is read";
+                    return;
+                }
+                if (!inst.Arg(0).IsImmediate()) {
+                    group_f32_verdict = "not summed by workgroup: an add's buffer is chosen as it runs";
+                    return;
+                }
+                sites.push_back(inst.Arg(0).U32());
+                continue;
+            }
+            const std::string_view name{IR::NameOf(opcode)};
+            if (name.starts_with("LoadGlobal") || name.starts_with("WriteGlobal") || name.starts_with("GlobalAtomic")) {
+                group_f32_verdict = "not summed by workgroup: it reaches global memory";
+                return;
+            }
+            if (name.starts_with("LoadStorage") || name.starts_with("WriteStorage") || name.starts_with("StorageAtomic")) {
+                if (!inst.Arg(0).IsImmediate()) {
+                    group_f32_verdict = "not summed by workgroup: a storage buffer is chosen as it runs";
+                    return;
+                }
+                others.push_back(inst.Arg(0).U32());
+            }
+        }
+    }
+    if (sites.empty() || sites.size() > 8) {
+        group_f32_verdict = sites.empty() ? "not summed by workgroup: no add in its blocks"
+                                          : "not summed by workgroup: more than 8 adds";
+        return;
+    }
+    for (const u32 binding : sites) {
+        if (std::find(others.begin(), others.end(), binding) != others.end()) {
+            group_f32_verdict = "not summed by workgroup: an add's buffer is also read or written otherwise";
+            return;
+        }
+    }
+    // (Direct3D 12's 32 KB of group shared memory, the slots' 8 bytes each beside the program's own)
+    if (program.shared_memory_size + 8 * sites.size() > 32768) {
+        group_f32_verdict = "not summed by workgroup: its shared memory leaves no room for the slots";
+        return;
+    }
+    const u32 slots{static_cast<u32>(sites.size())};
+    const Id array_type{TypeArray(U32[1], Const(slots))};
+    group_f32.word_pointer = TypePointer(spv::StorageClass::Workgroup, U32[1]);
+    group_f32.keys = DefineVariable(*this, array_type, std::nullopt, spv::StorageClass::Workgroup);
+    group_f32.sums = DefineVariable(*this, array_type, std::nullopt, spv::StorageClass::Workgroup);
+    Name(group_f32.keys, "group_f32_keys");
+    Name(group_f32.sums, "group_f32_sums");
+    group_f32.local_index = DefineInput(*this, U32[1], false, spv::BuiltIn::LocalInvocationIndex);
+    group_f32.bindings = sites;
+    for (u32 slot = 0; slot < slots; ++slot) {
+        // (as f32_add_cas: one invocation of the subgroup at a time, and the subgroup's adds to one word summed first)
+        const Id add{SubgroupCasLoop(*this, GroupF32Add(*this, slot), storage_types.U32.array)};
+        group_f32.adds.push_back(CombinedF32Add(*this, add, storage_types.U32.array));
+    }
+    group_f32.active = true;
+    group_f32_verdict = early ? "summed by workgroup first (it returns early too)" : "summed by workgroup first";
+}
+
+// (longshot) GroupF32Adds at the top of the entry point, before the block labelled `first` (the program's first): in a block of
+// its own, every invocation zeroes the slots, then a group barrier, before any add; then the loop that runs once, whose
+// header branches to `first`. The program's blocks keep their labels, which their phis name
+void EmitContext::EmitGroupF32Start(Id first) {
+    AddLabel();
+    for (u32 slot = 0; slot < group_f32.bindings.size(); ++slot) {
+        const Id at{Const(slot)};
+        OpStore(OpAccessChain(group_f32.word_pointer, group_f32.keys, at), u32_zero_value);
+        OpStore(OpAccessChain(group_f32.word_pointer, group_f32.sums, at), u32_zero_value);
+    }
+    GroupF32Barrier(*this);
+    group_f32.header = OpLabel();
+    group_f32.continue_label = OpLabel();
+    group_f32.merge = OpLabel();
+    OpBranch(group_f32.header);
+    AddLabel(group_f32.header);
+    OpLoopMerge(group_f32.merge, group_f32.continue_label, spv::LoopControlMask::MaskNone);
+    OpBranch(first);
+}
+
+// (longshot) GroupF32Adds: a return of the program leaves the loop that runs once, the last (the end of its code, at the top
+// level) through the loop's continue block, an early one (inside an if) straight to its merge
+void EmitContext::EmitGroupF32Return(bool last) {
+    OpBranch(last ? group_f32.continue_label : group_f32.merge);
+}
+
+// (longshot) GroupF32Adds after the program's code: the loop's continue block, which does not loop, then at its merge, which
+// every invocation reaches, a group barrier, after which every add of the workgroup is in its slot, and the first invocation
+// adds each claimed slot's sum to its word (the storage buffer's loop, once a workgroup); then the entry point's one return
+void EmitContext::EmitGroupF32End() {
+    AddLabel(group_f32.continue_label);
+    OpBranchConditional(false_value, group_f32.header, group_f32.merge);
+    AddLabel(group_f32.merge);
+    GroupF32Barrier(*this);
+    const Id first{OpIEqual(U1, OpLoad(U32[1], group_f32.local_index), u32_zero_value)};
+    const Id flush_block{OpLabel()};
+    const Id end_block{OpLabel()};
+    OpSelectionMerge(end_block, spv::SelectionControlMask::MaskNone);
+    OpBranchConditional(first, flush_block, end_block);
+    AddLabel(flush_block);
+    for (u32 slot = 0; slot < group_f32.bindings.size(); ++slot) {
+        const Id at{Const(slot)};
+        const Id key{OpLoad(U32[1], OpAccessChain(group_f32.word_pointer, group_f32.keys, at))};
+        const Id claimed{OpINotEqual(U1, key, u32_zero_value)};   // (before the merge, which must come right before the branch)
+        const Id add_block{OpLabel()};
+        const Id next_block{OpLabel()};
+        OpSelectionMerge(next_block, spv::SelectionControlMask::MaskNone);
+        OpBranchConditional(claimed, add_block, next_block);
+        AddLabel(add_block);
+        const Id sum{OpBitcast(F32[1], OpLoad(U32[1], OpAccessChain(group_f32.word_pointer, group_f32.sums, at)))};
+        OpFunctionCall(F32[1], f32_add_cas, OpISub(U32[1], key, Const(1U)), sum,
+                       SsboStruct(group_f32.bindings[slot], &StorageDefinitions::U32));
+        OpBranch(next_block);
+        AddLabel(next_block);
+    }
+    OpBranch(end_block);
+    AddLabel(end_block);
+    OpReturn();
+}
 
 Id EmitContext::Def(const IR::Value& value) {
     if (!value.IsImmediate()) {
@@ -1136,7 +1479,6 @@ void EmitContext::DefineWriteStorageCasLoopFunction(const Info& info) {
     if (!info.uses_int8 && !info.uses_int16) {
         return;
     }
-
     AddCapability(spv::Capability::VariablePointersStorageBuffer);
 
     const Id ptr_type{TypePointer(spv::StorageClass::StorageBuffer, U32[1])};
@@ -1271,6 +1613,17 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
     const bool table_alone{graphics_table && graphics_table_loads == 1};
     const bool table_check{graphics_table && graphics_table_loads == 2 &&
                            !(mesh_fallback && (stage == Stage::Task || stage == Stage::Mesh))};
+    // (longshot, 3, the Direct3D 12 back end's: each load both ways behind one branch on the pushed word's bit 0, which the back
+    // end sets for a draw whose bindings the table does not give, d3d_draw.cpp push_block. Clear: the table alone, as 1; set: the
+    // search, as 0. The table's address is the word with its low three bits cleared, in every stage)
+    const bool table_per_draw{graphics_table && graphics_table_loads == 3};
+    // (longshot, 5, the Direct3D 12 back end's vertex stages with two programs: 3's branch, the other side answering 0 and not the
+    // search: d3d_shader.cpp translate_back)
+    const bool table_or_none{graphics_table && graphics_table_loads == 5};
+    const u64 table_mask{graphics_table_loads == 3 || graphics_table_loads == 5 ? ~u64{7} : ~u64{0}};
+    // (define_load's branch to the table alone, run by define_body right after the function's variables: an OpVariable must stand
+    // in the function's first block)
+    std::function<void(Id)> body_prologue;
     // (longshot) size: the access's bytes. An access that runs past its 4 KB page is left to the miss path: the table maps pages one
     // by one, the next page may be another allocation's or none, and a 16-byte read at a page's end faulted the device (the culling
     // passes 53caac5f, b6122162 at a save's load)
@@ -1313,10 +1666,12 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
     };
     const auto guest_lookup = [&](Id addr, u32 size, auto&& hit) {
         if (!follow_pointers || gp_level < 2) return;
-        const Id table{wants_guest_pages && rescaling_push_constants.value != 0
-                           ? OpLoad(U64, OpAccessChain(TypePointer(spv::StorageClass::PushConstant, U64), rescaling_push_constants,
-                                                       Const(guest_pages_member_index)))
-                           : Constant(U64, u64{0})};   // (pushed: the table's device address, 0 for none)
+        Id table{wants_guest_pages && rescaling_push_constants.value != 0
+                     ? OpLoad(U64, OpAccessChain(TypePointer(spv::StorageClass::PushConstant, U64), rescaling_push_constants,
+                                                 Const(guest_pages_member_index)))
+                     : Constant(U64, u64{0})};   // (pushed: the table's device address, 0 for none)
+        if (table_mask != ~u64{0} && wants_guest_pages && rescaling_push_constants.value != 0)
+            table = OpBitwiseAnd(U64, table, Constant(U64, table_mask));   // (3: the draw's bit off the address)
         Id in_window, fits, slot_offset, page_offset;
         if (fast32) {
             const Lookup32 l{table_window32(addr)};
@@ -1383,7 +1738,8 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         }
         const Id log{ssbos[miss_index].U32};
         // (longshot, NullShader: Profile::emulate_null_descriptors; a log that could not be made is a dummy of 1 byte, vk_draw.cpp
-        // miss_binding: its counter and each address pair only where its words are, as a null descriptor drops them)
+        // miss_binding: its counter and each address pair only where its words are, as a null descriptor drops them. Never
+        // with StorageArrayMode, the Direct3D 12 back end's, where log is the singles' array)
         const bool guarded{profile.emulate_null_descriptors};
         const Id words{guarded ? OpArrayLength(U32[1], log, 0U) : Id{}};
         Id skip_label{};
@@ -1395,7 +1751,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             OpBranchConditional(has_counter, counter_label, skip_label);
             AddLabel(counter_label);
         }
-        const Id counter{OpAccessChain(storage_types.U32.element, log, zero, zero)};
+        const Id counter{SsboChain(miss_index, &StorageDefinitions::U32, storage_types.U32.element, zero, zero)};
         const Id scope{Const(static_cast<u32>(spv::Scope::Device))};
         const Id slot{OpAtomicIAdd(U32[1], counter, scope, zero, Const(1U))};
         // (the condition before the merge: OpSelectionMerge must come right before its branch; the driver crashed on it)
@@ -1409,8 +1765,8 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         OpBranchConditional(room, then_label, end_label);
         AddLabel(then_label);
         const Id at{OpIAdd(U32[1], OpShiftLeftLogical(U32[1], slot, Const(1U)), Const(1U))};
-        OpStore(OpAccessChain(storage_types.U32.element, log, zero, at), OpUConvert(U32[1], addr));
-        OpStore(OpAccessChain(storage_types.U32.element, log, zero, OpIAdd(U32[1], at, Const(1U))),
+        OpStore(SsboChain(miss_index, &StorageDefinitions::U32, storage_types.U32.element, zero, at), OpUConvert(U32[1], addr));
+        OpStore(SsboChain(miss_index, &StorageDefinitions::U32, storage_types.U32.element, zero, OpIAdd(U32[1], at, Const(1U))),
                 OpUConvert(U32[1], OpShiftRightLogical(U64, addr, Const(32U))));
         OpBranch(end_label);
         AddLabel(end_label);
@@ -1472,10 +1828,14 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         // (longshot, global_table_loop: the tables' entries in a loop, its counter here, where the function's variables must be.
         // The CAS loops' callers open the block themselves: theirs stay written out. GmLoop, Profile::search_tables_in_loops:
         // theirs in the loop too, the counter made here right after their own variables, before anything else of the function)
-        const Id table_counter{((global_table_loop && add_label) || profile.search_tables_in_loops) && !ssbo_tables.empty()
-                                   ? AddLocalVariable(TypePointer(spv::StorageClass::Function, U32[1]), spv::StorageClass::Function)
-                                   : Id{}};
+        // (storage_search_loop: the singles' runs loop on the same counter, one loop after another)
+        const bool tables_loop{((global_table_loop && add_label) || profile.search_tables_in_loops) && !ssbo_tables.empty()};
+        const Id loop_counter{tables_loop || (ssbo_array_mode && add_label)
+                                  ? AddLocalVariable(TypePointer(spv::StorageClass::Function, U32[1]), spv::StorageClass::Function)
+                                  : Id{}};
+        const Id table_counter{tables_loop ? loop_counter : Id{}};
         if (Sirit::ValidId(table_counter)) AddCapability(spv::Capability::StorageBufferArrayDynamicIndexing);   // (the tables by k)
+        if (body_prologue) body_prologue(addr);   // (3: the table alone for a draw whose bit is clear, the search below if set)
         const size_t num_buffers{info.storage_buffers_descriptors.size()};
         // (from Fritchii) Info::native_global_bounds: the candidate pointers the storage buffer pass bound for accesses it
         // left global (any single descriptor not in the driver bank) carry no NVN size word: the address goes to the
@@ -1503,7 +1863,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                     segmented[index] = seg_pieces(struct_pointer_of(ssbo_member), ssbos[index].*ssbo_member, pieces, constant_element);
                     bound_end = OpIAdd(U64, bases[index], seg_bytes(segmented[index], shift));
                 } else {
-                    const Id elements{OpArrayLength(U32[1], ssbos[index].*ssbo_member, 0U)};
+                    const Id elements{OpArrayLength(U32[1], SsboStruct(index, ssbo_member), 0U)};
                     bound_end = OpIAdd(U64, bases[index], OpUConvert(U64, OpShiftLeftLogical(U32[1], elements, Const(shift))));
                 }
                 const Id distance{OpISub(U64, addr, bases[index])};
@@ -1527,11 +1887,12 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                 if (SegmentedStoragePieces(index)) {
                     seg_hit(segmented[index], ssbos[index].*ssbo_member, element_pointer, ssbo_index, callback);
                 } else {
-                    callback(OpAccessChain(element_pointer, ssbos[index].*ssbo_member, zero, ssbo_index));
+                    callback(SsboChain(index, ssbo_member, element_pointer, zero, ssbo_index));
                 }
                 AddLabel(else_label);
             }
         }
+        std::vector<size_t> searched;
         for (size_t index = 0; index < num_buffers; ++index) {
             if (index == miss_index || candidate[index]) {
                 continue;
@@ -1545,6 +1906,13 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             if (info.storage_buffers_descriptors[index].count > 1 || IsSimTurfStorage(info.storage_buffers_descriptors[index])) {
                 continue;
             }
+            const auto& searched_ssbo{info.storage_buffers_descriptors[index]};
+            if (!Sirit::ValidId(cbufs[searched_ssbo.cbuf_index].U32x2)) {
+                continue;
+            }
+            searched.push_back(index);
+        }
+        const auto search_single{[&](size_t index) {
             const auto& ssbo{info.storage_buffers_descriptors[index]};
             const Id ssbo_addr_cbuf_offset{Const(ssbo.cbuf_offset / 8)};
             const Id ssbo_size_cbuf_offset{Const(ssbo.cbuf_offset / 4 + 2)};
@@ -1567,7 +1935,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                 const Id bound_end{OpIAdd(U64, ssbo_addr, seg_bytes(segmented, shift))};
                 ssbo_end = OpSelect(U64, OpULessThan(U1, bound_end, ssbo_end), bound_end, ssbo_end);
             } else if (Sirit::ValidId(struct_pointer_of(ssbo_member)) && Sirit::ValidId(ssbos[index].*ssbo_member)) {
-                const Id elements{OpArrayLength(U32[1], ssbos[index].*ssbo_member, 0U)};
+                const Id elements{OpArrayLength(U32[1], SsboStruct(index, ssbo_member), 0U)};
                 const Id bound_end{OpIAdd(U64, ssbo_addr, OpUConvert(U64, OpShiftLeftLogical(U32[1], elements, Const(shift))))};
                 ssbo_end = OpSelect(U64, OpULessThan(U1, bound_end, ssbo_end), bound_end, ssbo_end);
             }
@@ -1578,16 +1946,98 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             OpSelectionMerge(else_label, spv::SelectionControlMask::MaskNone);
             OpBranchConditional(cond, then_label, else_label);
             AddLabel(then_label);
-            const Id ssbo_id{ssbos[index].*ssbo_member};
             const Id ssbo_offset{OpUConvert(U32[1], OpISub(U64, addr, ssbo_addr))};
             const Id ssbo_index{OpShiftRightLogical(U32[1], ssbo_offset, Const(shift))};
             if (!segmented.lengths.empty()) {
-                seg_hit(segmented, ssbo_id, element_pointer, ssbo_index, callback);
+                seg_hit(segmented, ssbos[index].*ssbo_member, element_pointer, ssbo_index, callback);
             } else {
-                const Id ssbo_pointer{OpAccessChain(element_pointer, ssbo_id, zero, ssbo_index)};
+                const Id ssbo_pointer{SsboChain(index, ssbo_member, element_pointer, zero, ssbo_index)};
                 callback(ssbo_pointer);
             }
             AddLabel(else_label);
+        }};
+        // (longshot, mma_layout.h storage_search_loop) a run of STORAGE_ARRAY_MIN or more searched singles in one bank, each
+        // at a whole U32x2 word, is a loop over a constant list of them (descriptor << 16 | word), the driver asked not to
+        // unroll it: the same test as search_single's, entry k of the counter, in descriptor order (the first hit wins, as
+        // written out). The index is the same in every invocation that runs it: dynamic indexing, not non-uniform
+        const bool singles_loop{ssbo_array_mode && Sirit::ValidId(loop_counter)};
+        for (size_t at = 0; at < searched.size();) {
+            const auto& head{info.storage_buffers_descriptors[searched[at]]};
+            size_t end{at + 1};
+            if (singles_loop && head.cbuf_offset % 8 == 0) {
+                while (end < searched.size() && info.storage_buffers_descriptors[searched[end]].cbuf_index == head.cbuf_index &&
+                       info.storage_buffers_descriptors[searched[end]].cbuf_offset % 8 == 0) {
+                    ++end;
+                }
+            }
+            if (end - at < STORAGE_ARRAY_MIN) {
+                for (size_t n = at; n < end; ++n) {
+                    search_single(searched[n]);
+                }
+                at = end;
+                continue;
+            }
+            const u32 bank{head.cbuf_index};
+            const u32 count{static_cast<u32>(end - at)};
+            std::vector<Id> words;
+            for (size_t n = at; n < end; ++n) {
+                words.push_back(Const(static_cast<u32>(searched[n] << 16 | info.storage_buffers_descriptors[searched[n]].cbuf_offset / 8)));
+            }
+            const Id list_type{TypeArray(U32[1], Const(count))};
+            const Id list{AddGlobalVariable(TypePointer(spv::StorageClass::Private, list_type), spv::StorageClass::Private,
+                                            ConstantComposite(list_type, words))};
+            if (profile.supported_spirv >= 0x00010400) {
+                interfaces.push_back(list);
+            }
+            const Id array_id{ssbos[searched[at]].*ssbo_member};
+            const Id header{OpLabel()};
+            const Id check{OpLabel()};
+            const Id body{OpLabel()};
+            const Id next{OpLabel()};
+            const Id done{OpLabel()};
+            OpStore(loop_counter, zero);
+            OpBranch(header);
+            AddLabel(header);
+            OpLoopMerge(done, next, spv::LoopControlMask::DontUnroll);
+            OpBranch(check);
+            AddLabel(check);
+            const Id k{OpLoad(U32[1], loop_counter)};
+            OpBranchConditional(OpULessThan(U1, k, Const(count)), body, done);
+            AddLabel(body);
+            const Id entry{OpLoad(U32[1], OpAccessChain(TypePointer(spv::StorageClass::Private, U32[1]), list, k))};
+            const Id index{OpShiftRightLogical(U32[1], entry, Const(16U))};
+            const Id word{OpBitwiseAnd(U32[1], entry, Const(0xffffU))};
+            // (the address in U32x2 word cbuf_offset / 8, the size in the first half of the next: the 32-bit word at
+            // cbuf_offset / 4 + 2 that search_single reads, cbuf_offset being a multiple of 8)
+            const Id size_word_index{OpIAdd(U32[1], word, Const(1U))};
+            const u64 ssbo_align_mask{~(profile.min_ssbo_alignment - 1U)};
+            const Id unaligned_addr{
+                OpBitcast(U64, OpLoad(U32[2], OpAccessChain(uniform_types.U32x2, cbufs[bank].U32x2, zero, word)))};
+            const Id ssbo_addr{OpBitwiseAnd(U64, unaligned_addr, Constant(U64, ssbo_align_mask))};
+            const Id size_word{OpCompositeExtract(
+                U32[1], OpLoad(U32[2], OpAccessChain(uniform_types.U32x2, cbufs[bank].U32x2, zero, size_word_index)), 0U)};
+            Id ssbo_end{OpIAdd(U64, unaligned_addr, OpUConvert(U64, size_word))};
+            if (const Id struct_pointer{struct_pointer_of(ssbo_member)}; Sirit::ValidId(struct_pointer)) {   // (as search_single)
+                const Id elements{OpArrayLength(U32[1], OpAccessChain(struct_pointer, array_id, index), 0U)};
+                const Id bound_end{OpIAdd(U64, ssbo_addr, OpUConvert(U64, OpShiftLeftLogical(U32[1], elements, Const(shift))))};
+                ssbo_end = OpSelect(U64, OpULessThan(U1, bound_end, ssbo_end), bound_end, ssbo_end);
+            }
+            const Id cond{OpLogicalAnd(U1, OpUGreaterThanEqual(U1, addr, ssbo_addr), OpULessThan(U1, addr, ssbo_end))};
+            const Id then_label{OpLabel()};
+            const Id else_label{OpLabel()};
+            OpSelectionMerge(else_label, spv::SelectionControlMask::MaskNone);
+            OpBranchConditional(cond, then_label, else_label);
+            AddLabel(then_label);
+            const Id ssbo_offset{OpUConvert(U32[1], OpISub(U64, addr, ssbo_addr))};
+            const Id ssbo_index{OpShiftRightLogical(U32[1], ssbo_offset, Const(shift))};
+            callback(OpAccessChain(element_pointer, array_id, index, zero, ssbo_index));   // (ends in a return)
+            AddLabel(else_label);
+            OpBranch(next);
+            AddLabel(next);
+            OpStore(loop_counter, OpIAdd(U32[1], k, Const(1U)));
+            OpBranch(header);
+            AddLabel(done);
+            at = end;
         }
         for (const GlobalTableVars& table : ssbo_tables) {   // (longshot: Info::global_tables)
             const Id table_id{table.vars.*ssbo_member};
@@ -1727,8 +2177,9 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         return words == 4 ? OpCompositeConstruct(type, w[0], w[1], w[2], w[3]) : OpCompositeConstruct(type, w[0], w[1]);
     };
     const auto page_load = [&](Id type, Id addr) {
-        const Id table{OpLoad(U64, OpAccessChain(TypePointer(spv::StorageClass::PushConstant, U64), rescaling_push_constants,
-                                                 Const(guest_pages_member_index)))};
+        Id table{OpLoad(U64, OpAccessChain(TypePointer(spv::StorageClass::PushConstant, U64), rescaling_push_constants,
+                                           Const(guest_pages_member_index)))};
+        if (table_mask != ~u64{0}) table = OpBitwiseAnd(U64, table, Constant(U64, table_mask));   // (3: the draw's bit off)
         const Id u64_zero{Constant(U64, u64{0})};
         if (fast32) {   // (the same words: the 32-bit lookup, the entry's byte 0 outside the windows, so the table's first word)
             const Lookup32 l{table_window32(addr)};
@@ -1774,6 +2225,37 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             OpFunctionEnd();
             return func_id;
         }
+        if (table_or_none) {   // (5: 3's branch, never taken the other way: no draw of these programs sets the bit)
+            AddLabel();
+            const Id word{OpLoad(U64, OpAccessChain(TypePointer(spv::StorageClass::PushConstant, U64), rescaling_push_constants,
+                                                    Const(guest_pages_member_index)))};
+            const Id alone{OpIEqual(U1, OpBitwiseAnd(U64, word, Constant(U64, u64{1})), Constant(U64, u64{0}))};
+            const Id table_label{OpLabel()};
+            const Id none_label{OpLabel()};
+            OpSelectionMerge(none_label, spv::SelectionControlMask::MaskNone);
+            OpBranchConditional(alone, table_label, none_label);
+            AddLabel(table_label);
+            OpReturnValue(page_load(type, addr));
+            AddLabel(none_label);
+            OpReturnValue(ConstantNull(type));
+            OpFunctionEnd();
+            return func_id;
+        }
+        if (table_per_draw) {   // (3: one branch, the same for the whole draw: its pushed word's bit 0)
+            body_prologue = [&](Id at) {
+                const Id word{OpLoad(U64, OpAccessChain(TypePointer(spv::StorageClass::PushConstant, U64), rescaling_push_constants,
+                                                        Const(guest_pages_member_index)))};
+                // (the condition before the merge: OpSelectionMerge must come right before its branch)
+                const Id alone{OpIEqual(U1, OpBitwiseAnd(U64, word, Constant(U64, u64{1})), Constant(U64, u64{0}))};
+                const Id table_label{OpLabel()};
+                const Id search_label{OpLabel()};
+                OpSelectionMerge(search_label, spv::SelectionControlMask::MaskNone);
+                OpBranchConditional(alone, table_label, search_label);
+                AddLabel(table_label);
+                OpReturnValue(page_load(type, at));
+                AddLabel(search_label);
+            };
+        }
         define_body(ssbo_member, addr, element_pointer, shift, [&](Id ssbo_pointer) {
             const Id value{OpLoad(type, ssbo_pointer)};
             if (table_check) {   // (the bound buffer's words against the table's, every component)
@@ -1799,6 +2281,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             }
             OpReturnValue(value);
         });
+        body_prologue = nullptr;
         guest_lookup(addr, 1U << shift, [&](Id target) {
             if (gp_level >= 3) OpReturnValue(psb_load(type, target, 4U));
             else OpReturnValue(ConstantNull(type));
@@ -2328,6 +2811,34 @@ void EmitContext::DefineConstantBufferIndirectFunctions(const Info& info) {
     }
 }
 
+Id EmitContext::SsboStruct(size_t index, Id StorageDefinitions::*member) {
+    const Id var{ssbos[index].*member};
+    if (!ssbo_array_mode || !Sirit::ValidId(var)) {
+        return var;
+    }
+    const auto& m{member};
+    const StorageTypeDefinition& type{m == &StorageDefinitions::U8    ? storage_types.U8
+                                      : m == &StorageDefinitions::S8  ? storage_types.S8
+                                      : m == &StorageDefinitions::U16 ? storage_types.U16
+                                      : m == &StorageDefinitions::S16 ? storage_types.S16
+                                      : m == &StorageDefinitions::U32 ? storage_types.U32
+                                      : m == &StorageDefinitions::F32 ? storage_types.F32
+                                      : m == &StorageDefinitions::U64 ? storage_types.U64
+                                      : m == &StorageDefinitions::U32x2 ? storage_types.U32x2
+                                                                        : storage_types.U32x4};
+    return OpAccessChain(type.array, var, Const(static_cast<u32>(index)));
+}
+
+Id EmitContext::SsboChain(size_t index, Id StorageDefinitions::*member, Id result_type, std::span<const Id> rest) {
+    const Id var{ssbos[index].*member};
+    if (!ssbo_array_mode) {
+        return OpAccessChain(result_type, var, rest);
+    }
+    std::vector<Id> chain{Const(static_cast<u32>(index))};
+    chain.insert(chain.end(), rest.begin(), rest.end());
+    return OpAccessChain(result_type, var, std::span<const Id>(chain));
+}
+
 void EmitContext::DefineStorageBuffers(const Info& info, u32& binding) {
     // (longshot) RED/ATOM.ADD.F32 as the GPU's own float add where it has one, on an f32 view of the buffer: the
     // compare-exchange loop gives up after CAS_LOOP_MAX_TRIES attempts, and an add that gives up is lost. Decided before
@@ -2341,6 +2852,10 @@ void EmitContext::DefineStorageBuffers(const Info& info, u32& binding) {
         return;
     }
     AddExtension("SPV_KHR_storage_buffer_storage_class");
+    ssbo_array_mode = StorageArrayMode(info);
+    if (ssbo_array_mode) {
+        AddCapability(spv::Capability::StorageBufferArrayDynamicIndexing);   // (the searches' loops index it by their counter)
+    }
 
     IR::Type used_types{profile.support_descriptor_aliasing ? info.used_storage_buffer_types
                                                             : IR::Type::U32};
@@ -2407,6 +2922,13 @@ void EmitContext::DefineStorageBuffers(const Info& info, u32& binding) {
             profile.SupportsSubgroupStage(stage)) {
             AddCapability(spv::Capability::GroupNonUniform);
             f32_add_cas = SubgroupCasLoop(*this, f32_add_cas, storage_types.U32.array);
+        }
+        if (profile.combine_f32_adds && stage == Stage::Compute) {   // (longshot) the subgroup's adds summed first
+            AddCapability(spv::Capability::GroupNonUniform);
+            AddCapability(spv::Capability::GroupNonUniformVote);
+            AddCapability(spv::Capability::GroupNonUniformArithmetic);
+            AddCapability(spv::Capability::GroupNonUniformBallot);
+            f32_add_combined = CombinedF32Add(*this, f32_add_cas, storage_types.U32.array);
         }
     }
     if (info.uses_atomic_f16x2_add) {
@@ -3642,8 +4164,10 @@ void EmitContext::DefineInputs(const IR::Program& program) {
     if (loads[IR::Attribute::FrontFace]) {
         front_face = DefineInput(*this, U1, true, spv::BuiltIn::FrontFacing);
     }
-    if (loads[IR::Attribute::PointSpriteS] || loads[IR::Attribute::PointSpriteT] ||
-        (stage == Stage::Fragment && runtime_info.point_coord_generics.any())) {
+    if (profile.has_no_point_coord) {
+        // (longshot) none to declare: EmitGetAttribute reads the pixel's centre
+    } else if (loads[IR::Attribute::PointSpriteS] || loads[IR::Attribute::PointSpriteT] ||
+               (stage == Stage::Fragment && runtime_info.point_coord_generics.any())) {
         point_coord = DefineInput(*this, F32[2], true, spv::BuiltIn::PointCoord);
     }
     if (loads[IR::Attribute::TessellationEvaluationPointU] ||

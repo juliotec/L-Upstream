@@ -73,3 +73,16 @@ Recorded (8,834 functions have counts; compiler: LLVM 23.1.5's clang on each, ll
   Market fps 142.3 to 148.2 and at Zora's River (not in the recording) 186.3 to 194.9; with all 32 threads, two runs, no
   difference.
 - Not yet: AMD and Intel GPUs on Windows, RDNA cards, FSR 4, XeSS, DLSS frame generation.
+
+## longshot_d3d12.profdata.xz: the Direct3D 12 back end's
+
+The same for `longshot_d3d12.dll` (`RX_D3D12_PGO`; docs/dev/developing.md, "Record the Direct3D 12 back end's"): 1,319
+functions have counts, merged by LLVM 23.1.5's llvm-profdata with `--sparse`. One recording: 2026-12-29, Intel Arc B580
+(driver 101.9261), Windows 11, Core i5-13600K, the game's benchmark (the Market, Hyrule Field, Zora's Domain) with its 1080p
+preset, one pass, the counters cleared as the Market's pass started.
+
+- Measured with it and the CPU's own instructions (`-march=native`, which the back end was built without before) against
+  neither, both in one step, on the PC and in the scenes it was recorded in (nine runs, the sides in turns; two of the five
+  with it by a profile recorded an hour before): fps 84.5 to 85.2 with it, 80.4 to 84.0 without, means 85.0 and 82.9; the
+  Market's 84.1 to 86.0 and 79.7 to 83.0; 1 % low 47.4 to 57.5 and 45.8 to 48.0, so better in most runs, not in each.
+- Not yet: another GPU or place, an upscaler, frame generation, adult Link's areas

@@ -8,7 +8,10 @@ host = [
     { name = "astc_decoder" },
     { name = "astc_texels", source = "astc_decoder", defines = ["ASTC_TO_TEXELS"] },
     { name = "astc_bc", source = "astc_decoder", defines = ["ASTC_TO_BC"] },
+    { name = "astc_decoder_no_tables", source = "astc_decoder", defines = ["ASTC_NO_TABLES"] },
+    { name = "astc_texels_no_tables", source = "astc_decoder", defines = ["ASTC_TO_TEXELS", "ASTC_NO_TABLES"] },
     { name = "bc3_from_texels" },
+    { name = "bc3_texels_pitched", source = "bc3_from_texels", defines = ["OUT_PITCH"] },
     { name = "bc7_encoder" },
     { name = "bc_encoder" },
     { name = "block_linear_unswizzle_2d" },
@@ -18,6 +21,10 @@ host = [
 # The renderer's own passes (gpu/vk/shaders/<name>_spv.h): the header, whose array is its name in capitals, its source in
 # gpu/vk/shaders, glslang's target and defines (ffx: it includes the FidelityFX SDK's GPU headers)
 builtin = [
+    # (the Direct3D 12 back end's: gpu/d3d12/d3d_draw.cpp back_diffs, mesh_counts_ready and args_copy_ready)
+    { name = "args_copy_comp", source = "args_copy.comp", target = "vulkan1.2" },
+    { name = "back_diff_comp", source = "back_diff.comp", target = "vulkan1.2" },
+    { name = "mesh_counts_comp", source = "mesh_counts.comp", target = "vulkan1.2" },
     { name = "clear_f_frag", source = "clear_f.frag", target = "vulkan1.3" },
     { name = "clear_i_frag", source = "clear_i.frag", target = "vulkan1.3" },
     { name = "clear_u_frag", source = "clear_u.frag", target = "vulkan1.3" },

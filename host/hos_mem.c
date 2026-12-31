@@ -17,6 +17,7 @@
 #define HT_WRAP_LOCKS   /* (LONGSHOT_TRACY: this file's locks that have to wait are zones) */
 #include "hos_tracy.h"
 #endif
+#include "kept_pages.h"
 static SRWLOCK lock = SRWLOCK_INIT;
 #define LOCK() AcquireSRWLockExclusive(&lock)
 #define UNLOCK() ReleaseSRWLockExclusive(&lock)
@@ -313,7 +314,11 @@ static uint64_t region_alloc(uint64_t size, uint64_t align, int boot_output, int
     }
     UNLOCK();
     if (boot_output) return found;
-    if (found) hos_commit(found, size);
+    if (found) {
+        hos_commit(found, size);
+        void rx_guest_heap(uint64_t lo, uint64_t hi);
+        rx_guest_heap(found, found + size);   /* (as the heap, SetMemoryHeapSize: before the game has it) */
+    }
     if (!found) hos_fatal(NULL, "address space exhausted (%#llx bytes asked, heap %#llx)", (unsigned long long)size,
                           (unsigned long long)hos_heap_size);
     return found;
@@ -546,6 +551,8 @@ HLE(_ZN2nn2os17SetMemoryHeapSizeEm) {
 #else
     if (size > hos_heap_size) hos_commit(HOS_HEAP_BASE + hos_heap_size, size - hos_heap_size);
 #endif
+    void rx_guest_heap(uint64_t lo, uint64_t hi);
+    if (size > hos_heap_size) rx_guest_heap(HOS_HEAP_BASE + hos_heap_size, HOS_HEAP_BASE + size);   /* (before the game has it) */
     hos_heap_size = size;
     hos_output_page_change_end();
     hos_log("heap: %llu MB at %#llx", (unsigned long long)(size >> 20), (unsigned long long)HOS_HEAP_BASE);
@@ -705,6 +712,8 @@ HLE(_ZN2nn2os19AllocateMemoryPagesEmm) {
            instead: only newly mapped pages read as zero. A commit leaves committed pages as they are and gives fresh
            ones zeroed; FreeMemoryPages decommits. */
         hos_commit(a, n);
+        void rx_guest_heap(uint64_t lo, uint64_t hi);
+        rx_guest_heap(a, a + n);   /* (as the heap, SetMemoryHeapSize: before the game has them) */
     } else if (zero_all || end > (1ULL << 32) || end < a) {
         hos_writing(GP(a), n);
         memset(GP(a), 0, n);
@@ -786,7 +795,21 @@ HLE(_ZN2nn2os15FreeMemoryPagesEmm) {
         extern int rx_guest_imported(uint64_t lo, uint64_t hi);
         if (hi > lo && rx_guest_imported(lo, hi)) hos_guest_fill(lo, 0, hi - lo);
 #if defined(_WIN32)
-        else if (hi > lo) VirtualFree(GP(lo), (SIZE_T)(hi - lo), MEM_DECOMMIT);
+        /* (refused: a Direct3D 12 heap opened in place holds the pages, and MEM_DECOMMIT under it is refused, docs/d3d12.md
+           section 5; the renderer answered before it was opened, or while a closing one was not released yet. Left so, the
+           pages kept the game's bytes where it reads zeros when it takes them again: those held are zeroed in place and
+           marked written, as imported pages, kept_pages.h) */
+        else if (hi > lo && !VirtualFree(GP(lo), (SIZE_T)(hi - lo), MEM_DECOMMIT)) {
+            const unsigned long why = (unsigned long)GetLastError();
+            const HosKeptPages kept = hos_kept_pages_zero(lo, hi);
+            static int told;
+            if (told < 16 || kept.left) {
+                told++;
+                hos_log("mem: FreeMemoryPages(%#llx, %#llx): the system kept pages (error %lu): %#llx bytes zeroed in place%s",
+                        (unsigned long long)lo, (unsigned long long)(hi - lo), why, (unsigned long long)kept.zeroed,
+                        kept.left ? ", and some could not be written: they keep the game's bytes" : "");
+            }
+        }
 #else
         else if (hi > lo) {   /* (linux: kept mapped, the pages read as zero; MADV_REMOVE on the memfd window) */
             extern int hos_posix_guest_discard(void *p, size_t n);

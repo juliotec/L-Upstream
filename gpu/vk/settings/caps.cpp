@@ -77,7 +77,8 @@ int fill_capabilities(LsCapabilities* out) {
                     has(ur::SGSR2, LS_CAP_SGSR2);
     if (framegen_by_dlss_offered()) bits |= LS_CAP_DLSS_FG;
     if (framegen_by_fsr4_offered()) bits |= LS_CAP_FSR4_FG;
-    bits |= LS_CAP_BUILTIN_FG | LS_CAP_FSR3_FG | LS_CAP_FRAMEGEN | LS_CAP_PRESENT_QUEUE | LS_CAP_MICROPHONE;
+    bits |= LS_CAP_BUILTIN_FG | LS_CAP_FSR3_FG | LS_CAP_FRAMEGEN | LS_CAP_FRAMEGEN_AUTO | LS_CAP_PRESENT_QUEUE |
+            LS_CAP_MICROPHONE;
     if (dev.hdr || (dev.hdr_sdr_why != hdr_sdr_no_extension && dev.hdr_sdr_why != hdr_sdr_driver)) bits |= LS_CAP_HDR;
     if (reflex_available()) bits |= LS_CAP_REFLEX;
     if (antilag_available()) bits |= LS_CAP_ANTI_LAG;

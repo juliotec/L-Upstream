@@ -21,7 +21,7 @@ const DEVELOPER_MODS: [&str; 3] = ["developer", "fps-counter", "mod-inspector"];
 const DEVELOPER_TABS: [&str; 2] = ["debug", "recordings"];
 
 /// Names: the same in every language.
-const NAMES: [&str; 50] = [
+const NAMES: [&str; 51] = [
     "A",
     "B",
     "X",
@@ -42,6 +42,7 @@ const NAMES: [&str; 50] = [
     "MAKO Scaler",
     "AMD FSR 4",
     "Intel XeSS",
+    "Intel XeLL",
     "Snapdragon GSR 2",
     "DLSS 5",
     "DLSS FG",

@@ -626,6 +626,10 @@ impl Host for Player<'_> {
             .env(play::MOD_STORE_VAR, play::mod_store())
             .envs(self.env.iter().map(|(k, v)| (k, v)));
         play::game_profile(&mut c, profile);
+        // (the game chooses its renderer itself, by the Renderer row or a switch: host/rx_backend.c d3d12_chosen. Where that is
+        // Direct3D 12, its shaders not prepared yet are, as the game runs: below, once a benchmark is known)
+        let prepares = build_driver::shaders::plays_d3d12(program, Some(profile), build_driver::env)
+            && build_driver::shaders::d3d12_prepares_in_play(program, Some(profile), build_driver::env);
         // (a restart the game asked for: not a Safe start again, nor --set's settings, which were the first start's; but
         // --set's Headset entry stays, so a play in the headset comes back in it: play::set_kept_on_restart)
         // (read as the game reads it, its bytes not Unicode replaced: another entry's cannot lose the Headset's)
@@ -643,6 +647,15 @@ impl Host for Player<'_> {
         // it; benchmark.rs)
         let prepare = args.iter().any(|a| a == "--prepare-shaders");
         let benchmark = crate::benchmark::arm(&mut c, &mut self.benchmark, profile, prepare);
+        // (not beside a benchmark: the driver's compiler on every worker would be timed with the game)
+        if prepares && crate::benchmark::armed(&c) {
+            crate::output::log(
+                "the Direct3D 12 shaders are not prepared: this benchmark also times those it makes. Prepare them first for \
+                 numbers that can be compared",
+            );
+        } else if prepares {
+            c.env("RX_D3D12_PREPARE", "1");
+        }
         if managed {
             c.env("LONGSHOT_LAUNCHER_STARTUP", "1");
         } else {
@@ -1127,6 +1140,12 @@ pub fn run_with(
         _ => env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).or_else(|| std::env::var_os(k)),
     };
     build_driver::use_switches_file(&real, &std::env::current_dir().unwrap_or_default(), None);
+    // (the renderer this play's own variables choose (an RX_D3D12=0 for one play): the builder's as well, over its
+    // environment and that file, so the check, the shader preparation and the start below go by one answer:
+    // build_driver::shaders::renderer_switches)
+    for (name, value) in build_driver::shaders::renderer_switches(env) {
+        build_driver::set_flag(name, &value);
+    }
     // (HOS_HEADLESS from that file too: no window for a run its switches say nobody looks at)
     crate::output::headless_from_switches(&|k| build_driver::env(k));
     // (one copy per profile: held while it builds and while the game runs; a second start, or a build of it, stops

@@ -24,8 +24,11 @@ struct EmitContext : Sirit::Module {
     std::array<Id, 2> mesh_outputs_marker{};
     bool mesh_zero_outputs_marker{};
     std::array<Id, 4> mesh_tasks_marker{};
+    struct { bool active{}; } group_f32;   // (the workgroup's float adds, compute alone: never in a mesh shader)
+    void EmitGroupF32Return(bool) {}
 };
 static void unreachable_case(EmitContext& ctx) {
+    [[maybe_unused]] const u32 loop_depth = 0;
     switch (IR::AbstractSyntaxNode::Type::Unreachable) {
 #include "cut/mesh_unreachable_case.inc"
     }

@@ -40,6 +40,7 @@ void hos_vcore_back(void) { if (!held) held = 1, takes++; }
    is discarded, as a second thread freeing it would, and whether the region is still listed after that is kept. With
    alloc_size set, a region of that size is allocated while it is discarded, as another thread would, and where kept. */
 void hos_region_free(uint64_t addr);
+void rx_guest_heap(uint64_t lo, uint64_t hi) { (void)lo, (void)hi; }   /* (what it opens: gpu/d3d12/tests/test_d3d12_heap_once) */
 uint64_t hos_region_alloc(uint64_t size, uint64_t align);
 static unsigned page_ops_in_discard;
 static int discards, held_in_discard, listed_in_discard, locked_in_discard, twice, listed_after_second;

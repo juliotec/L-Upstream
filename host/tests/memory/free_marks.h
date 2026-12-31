@@ -25,6 +25,7 @@ void test_written(const void *p, size_t n) {
 }
 static int imported_answer, imported_calls;
 int rx_guest_imported(uint64_t lo, uint64_t hi) { (void)lo, (void)hi; imported_calls++; return imported_answer; }
+void rx_guest_heap(uint64_t lo, uint64_t hi) { (void)lo, (void)hi; }   /* (what it opens: gpu/d3d12/tests/test_d3d12_heap_once.py) */
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); return 1; } } while (0)
 static void stale(uint64_t a, uint64_t n) {
     memset(GP(a), 0xAB, (size_t)n);

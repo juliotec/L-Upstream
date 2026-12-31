@@ -326,6 +326,84 @@ const XESS_FILES: &[File] = &[
     ),
 ];
 
+/// What Direct3D 12's frame generation and low latency need of Intel's XeSS SDK, for a build with both the Direct3D 12
+/// back end and XeSS: the two libraries beside the game (gpu/d3d12/d3d_xefg.cpp, d3d_xell.cpp), and the headers the
+/// compile reads ([`XEFG_HEADERS`]), which are Intel's and not in the repository. From XeSS's pinned commit, under the
+/// licence XeSS's own files are.
+const XEFG_FILES: &[File] = &[
+    f("bin/libxess_fg.dll", "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27", "libxess_fg.dll"),
+    f("bin/libxell.dll", "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7", "libxell.dll"),
+];
+const XEFG_HEADERS: &[File] = &[
+    f(
+        "inc/xess_fg/xefg_swapchain.h",
+        "39f20fc1eef0b5d3fd41e25a2c5c04734d1a2cbdcf3f3da1c86cefef181ce976",
+        "inc/xess_fg/xefg_swapchain.h",
+    ),
+    f(
+        "inc/xess_fg/xefg_swapchain_d3d12.h",
+        "1aa9a1c31214aaefb2c4ca4fd3bce29a166c8384148466d69f679ea554cf2dbc",
+        "inc/xess_fg/xefg_swapchain_d3d12.h",
+    ),
+    f(
+        "inc/xess_fg/xefg_swapchain_debug.h",
+        "3600f2698fc747810948deb6fe568f105a8f40c003c73b6940262ae311f33aeb",
+        "inc/xess_fg/xefg_swapchain_debug.h",
+    ),
+];
+
+/// Mesa's SPIR-V to DXIL compiler for the Direct3D 12 back end (MIT; third_party/mesa-spirv-to-dxil's PROVENANCE.md
+/// names the same files): mesa-dist-win's archive of Mesa 26.2.6, its URL and SHA-256, and the one file taken out of it.
+const MESA_7Z: (&str, &str) = (
+    "https://github.com/pal1000/mesa-dist-win/releases/download/26.2.6/mesa3d-26.2.6-release-msvc.7z",
+    "b2e00615feaba45942343c265cc8c5f576142ca682c1ac6661922d4b72492877",
+);
+const MESA_DLL: File =
+    f("x64/spirv_to_dxil.dll", "8c6e6f8e1810c8aa530a9266ee8125af7b1d394608bbfbdbace0463c40fcff6a", "spirv_to_dxil.dll");
+/// Mesa's compiler's name beside the game and in a prebuilt runtime (crate::prebuilt_runtime).
+pub const MESA_NAME: &str = MESA_DLL.dest;
+
+/// Whether a build made in this environment (`get`) has the Direct3D 12 back end: every one for Windows, unless a developer
+/// leaves it out (`LONGSHOT_D3D12=0`).
+pub fn makes_d3d12(get: impl Fn(&str) -> Option<String>) -> bool {
+    let windows =
+        get("RX_TARGET").filter(|t| !t.is_empty()).map_or(cfg!(windows), |t| t.eq_ignore_ascii_case("windows"));
+    windows && get("LONGSHOT_D3D12").is_none_or(|v| build_core::switch(&v) != Some(false))
+}
+
+/// The Direct3D 12 back end's part of a [`fetch`].
+#[derive(Clone, Copy, Debug)]
+pub struct Direct3D12<'a> {
+    /// Mesa's compiler, where the prebuilt runtime carries it; `None`: from the cache, or downloaded.
+    pub mesa: Option<&'a Path>,
+    /// Intel's frame generation and low latency too, for a build with XeSS: on a PC whose GPU plays on Direct3D 12.
+    pub frames: bool,
+}
+
+/// Mesa's compiler for a runtime made for every player (crate::build::runtime_only): from the cache, or downloaded.
+pub fn mesa_for_runtime(cache: &Path, r: &Reporter) -> Result<PathBuf> {
+    let get = |to: &Path| download(MESA_7Z.0, to, &[], r).map_err(|e| e.to_string());
+    let named = Path::new(MESA_DLL.dest);
+    let at = mesa_cached(&cache.join("runtimes"), MESA_7Z, &MESA_DLL, false, get, r)
+        .map_err(|why| Error::format(MESA_DLL.dest, why))?;
+    // (the cache's name has its SHA-256 before it: the runtime takes a file by its own)
+    let to = cache.join("runtimes").join(format!("mesa-{}", &MESA_DLL.sha256[..12])).join(named);
+    if sha256_of(&to).as_deref() != Some(MESA_DLL.sha256) {
+        fsx::link_or_copy(&at, &to)?;
+    }
+    Ok(to)
+}
+
+/// A game folder record's `d3d12` (crate::folder::Record::d3d12): the back end and all its files are beside the game.
+pub const D3D12_PLACED: &str = "placed";
+/// The same, without Intel's XeSS Frame Generation: its files could not be downloaded, or its plugin not compiled.
+pub const D3D12_NO_FRAMES: &str = "no_frame_generation";
+/// The same, without it since no GPU here played on Direct3D 12 when the build was made: a Rebuild takes it once one does
+/// ([`d3d12_pending`]).
+pub const D3D12_NO_GPU: &str = "no_gpu";
+/// Left out of the build, which plays on Vulkan: Mesa's file could not be downloaded.
+pub const D3D12_SKIPPED: &str = "skipped";
+
 /// NVIDIA Streamline 2.14.16's release zip, which its runtime comes out of: its URL and SHA-256 (scripts/sl_sdk.py's
 /// URL and ZIP_SHA256, tests/py/test_sl_sdk.py).
 const SL_ZIP: (&str, &str) = (
@@ -489,6 +567,23 @@ pub struct Fetched {
     /// The upscalers left out of this build because a file of theirs could not be downloaded (offline, a network that
     /// does not reach GitHub, a file that is not the pinned one): each with why, said to the player ([`left_out_text`]).
     pub left_out: Vec<(Upscaler, String)>,
+    /// The Direct3D 12 back end, for a build asked for it: [`D3D12_PLACED`], [`D3D12_NO_FRAMES`], [`D3D12_NO_GPU`]
+    /// or [`D3D12_SKIPPED`];
+    /// `None` for one not asked for it.
+    pub d3d12: Option<&'static str>,
+    /// Intel's XeSS Frame Generation headers, for the Direct3D 12 back end's plugin ([`build_compile::XEFG_PLUGIN`]; `LONGSHOT_XEFG_SDK`'s place).
+    pub xefg_sdk: Option<PathBuf>,
+}
+
+impl Fetched {
+    /// Whether the compile makes the Direct3D 12 back end: asked for, with Mesa's compiler for it here.
+    pub fn builds_d3d12(&self) -> bool {
+        self.d3d12.is_some_and(|s| s != D3D12_SKIPPED)
+    }
+    /// The game folder record's `d3d12` once the compile is done; `plugin`: it made the frame generation plugin.
+    pub fn d3d12_state(&self, plugin: bool) -> Option<&'static str> {
+        self.d3d12.map(|s| if s == D3D12_PLACED && self.xefg_sdk.is_some() && !plugin { D3D12_NO_FRAMES } else { s })
+    }
 }
 
 /// A file's SHA-256, streamed (the DLSS runtime is 60 MB), as hex.
@@ -634,7 +729,9 @@ const EARLIER_PINS: &[(&str, &str)] = &[];
 /// Every vendor file this builder puts in the game folder: (its name there, its SHA-256).
 fn pinned_files() -> impl Iterator<Item = (String, &'static str)> {
     let dlss = DLSS_WINDOWS[1..].iter().chain(&DLSS_LINUX[1..]).map(|f| (dlss_dest(f), f.sha256));
-    let rest = FSR_FILES.iter().chain(XESS_FILES).chain(SL_RUNTIME).map(|f| (PathBuf::from(f.dest), f.sha256));
+    let d3d12 = XEFG_FILES.iter().chain(std::iter::once(&MESA_DLL));
+    let rest =
+        FSR_FILES.iter().chain(XESS_FILES).chain(SL_RUNTIME).chain(d3d12).map(|f| (PathBuf::from(f.dest), f.sha256));
     dlss.chain(rest).map(|(p, h)| (p.to_string_lossy().replace('\\', "/"), h))
 }
 
@@ -657,9 +754,12 @@ fn players(out: &Path, dsts: impl Iterator<Item = PathBuf>) -> Vec<String> {
     players_with(out, dsts, EARLIER_PINS)
 }
 
+/// A file for the game folder: where it is, where it goes, and the SHA-256 it must have there.
+type Placed = (PathBuf, PathBuf, &'static str);
+
 /// A vendor's files for the game folder taken (with the SHA-256 each must have there), unless one of them is the
 /// player's (then all are left as they are).
-fn take_or_keep(out: &Path, files: Vec<(PathBuf, PathBuf, &'static str)>, got: &mut Fetched) {
+fn take_or_keep(out: &Path, files: Vec<Placed>, got: &mut Fetched) {
     let theirs = players(out, files.iter().map(|f| f.1.clone()));
     if theirs.is_empty() {
         for (src, dst, sha) in files {
@@ -704,6 +804,152 @@ pub fn streamline_files(out: &Path) -> Vec<PathBuf> {
 /// it goes (crate::build), so the game never loads a runtime that build was not made with.
 pub fn streamline_stays(state: Option<&str>) -> bool {
     matches!(state, Some(SL_PLACED | SL_KEPT))
+}
+
+/// Every place in the game folder the builder puts a file of the Direct3D 12 back end's: the back end itself, its
+/// frame generation plugin, Mesa's compiler, and Intel's frame generation and low latency. A build without one takes out the builder's own.
+pub fn d3d12_files(out: &Path) -> Vec<PathBuf> {
+    let module = out.join(build_compile::D3D12_MODULE);
+    let plugin = out.join(build_compile::XEFG_PLUGIN);
+    [module, plugin].into_iter().chain(std::iter::once(&MESA_DLL).chain(XEFG_FILES).map(|f| out.join(f.dest))).collect()
+}
+
+/// Whether an earlier build put Intel's frame generation in the game folder at `out`: a build with XeSS keeps it, whatever
+/// GPU the PC has as it is made.
+pub fn has_frames(out: &Path) -> bool {
+    out.join(build_compile::XEFG_PLUGIN).is_file()
+        && XEFG_FILES.iter().all(|f| sha256_of(&out.join(f.dest)).as_deref() == Some(f.sha256))
+}
+
+/// Whether a Rebuild of a game folder whose record's `d3d12` is `state` builds again for a part of the Direct3D 12 back end
+/// left out of it; `offered`: whether a GPU here plays on it now ([`crate::d3d12_gpu::offered`]).
+pub fn d3d12_pending(state: Option<&str>, offered: impl FnOnce() -> bool) -> bool {
+    match state {
+        None | Some(D3D12_PLACED) => false,
+        Some(D3D12_NO_GPU) => offered(),
+        Some(_) => true,
+    }
+}
+
+/// [`d3d12_files`] a build that fetched `got` leaves in place though it places none of them: Intel's, when one of them
+/// is the player's own ([`take_or_keep`] then takes none), as frame generation needs both libraries.
+pub fn d3d12_stays(got: &Fetched, out: &Path, file: &Path) -> bool {
+    let intels = |p: &Path| XEFG_FILES.iter().any(|f| out.join(f.dest) == p);
+    intels(file) && got.kept.iter().any(|k| intels(&out.join(k)))
+}
+
+/// [`MESA_DLL`] in the cache, as [`cached`] keeps a file; when it is not there, [`MESA_7Z`] (`archive`) is downloaded by
+/// `get` and checked, the DLL taken out of it and checked, and the archive deleted.
+fn mesa_cached(
+    dir: &Path,
+    archive: (&str, &str),
+    file: &File,
+    cache_only: bool,
+    get: impl FnOnce(&Path) -> std::result::Result<(), String>,
+    r: &Reporter,
+) -> std::result::Result<PathBuf, String> {
+    let at = dir.join(cached_name(file));
+    if sha256_of(&at).as_deref() == Some(file.sha256) {
+        crate::storage::mark_used(&at);
+        return Ok(at);
+    }
+    if cache_only {
+        return Err("it is not in the builder's cache".into());
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let name = archive.0.rsplit('/').next().unwrap_or(archive.0);
+    let packed = fsx::temporary(&dir.join(format!("{}-{name}", archive.1)));
+    let part = fsx::temporary(&at);
+    let done = (|| {
+        r.log(format!("downloading {} (56 MB)", archive.0));
+        get(&packed).map_err(|e| format!("{} could not be downloaded ({e})", archive.0))?;
+        let got = sha256_of(&packed).unwrap_or_default();
+        if got != archive.1 {
+            return Err(format!("{name}'s SHA-256 is {got}, not the pinned {}", archive.1));
+        }
+        // (a 7z packed with BCJ2, which Windows 10's tar does not read: in the program itself)
+        let opened = std::fs::File::open(&packed).map_err(|e| e.to_string())?;
+        let bytes = sevenz_rust2::ArchiveReader::new(std::io::BufReader::new(opened), sevenz_rust2::Password::empty())
+            .and_then(|mut z| z.read_file(file.path))
+            .map_err(|e| format!("{name} could not be unpacked ({e})"))?;
+        std::fs::write(&part, bytes).map_err(|e| format!("{}: {e}", part.display()))?;
+        if sha256_of(&part).as_deref() != Some(file.sha256) {
+            return Err(format!("{} in {name} is not the pinned file (SHA-256)", file.path));
+        }
+        fsx::rename(&part, &at).map_err(|e| format!("{}: {e}", at.display()))
+    })();
+    let _ = std::fs::remove_file(&packed);
+    let _ = std::fs::remove_file(&part);
+    done.map(|()| at)
+}
+
+/// The Direct3D 12 back end's files for a build asked for it: Mesa's compiler, taken by `mesa` from the cache or its
+/// archive, and for one with XeSS (`xess`: asked for, its licence accepted, its own files had) Intel's frame generation
+/// and low latency, each taken by `intel`. What can't be had is said and left out, never the build: without Mesa's the
+/// game plays on Vulkan, without Intel's it has no XeSS Frame Generation.
+fn d3d12_runtime(
+    dir: &Path,
+    out: &Path,
+    xess: bool,
+    got: &mut Fetched,
+    mesa: impl FnOnce() -> std::result::Result<PathBuf, String>,
+    intel: impl Fn(&File) -> Result<PathBuf>,
+    r: &Reporter,
+) -> &'static str {
+    // (the pinned file there already: taken from where it is, with no cache and no network)
+    let there = |f: &File| {
+        let dst = out.join(f.dest);
+        (sha256_of(&dst).as_deref() == Some(f.sha256)).then_some(dst)
+    };
+    let from = match there(&MESA_DLL).map_or_else(mesa, Ok) {
+        Ok(from) => from,
+        Err(why) => {
+            r.warn(
+                "d3d12_skipped",
+                format!(
+                    "Direct3D 12 is left out of this build, and the game plays on Vulkan: Mesa's shader compiler could \
+                     not be had. Choose Rebuild to try again. Why: {why}"
+                ),
+            );
+            return D3D12_SKIPPED;
+        }
+    };
+    take_or_keep(out, vec![(from, out.join(MESA_DLL.dest), MESA_DLL.sha256)], got);
+    if !xess {
+        return D3D12_PLACED;
+    }
+    let taken = (|| -> Result<(Vec<Placed>, PathBuf)> {
+        let sdk = dir.join(format!("xefg-{}", &XESS_REPO.1[..12]));
+        for h in XEFG_HEADERS {
+            let to = sdk.join(h.dest);
+            if sha256_of(&to).as_deref() != Some(h.sha256) {
+                fsx::link_or_copy(&intel(h)?, &to)?;
+            }
+        }
+        let _ = fsx::write_atomic(&sdk.join(SDK_USED), b"");
+        let files = XEFG_FILES
+            .iter()
+            .map(|f| Ok((there(f).map_or_else(|| intel(f), Ok)?, out.join(f.dest), f.sha256)))
+            .collect::<Result<_>>()?;
+        Ok((files, sdk))
+    })();
+    match taken {
+        Ok((files, sdk)) => {
+            take_or_keep(out, files, got);
+            got.xefg_sdk = Some(sdk);
+            D3D12_PLACED
+        }
+        Err(e) => {
+            r.warn(
+                "xefg_skipped",
+                format!(
+                    "XeSS Frame Generation and low latency are left out of this build's Direct3D 12 back end: Intel's \
+                     files could not be had. Choose Rebuild to try again. Why: {e}"
+                ),
+            );
+            D3D12_NO_FRAMES
+        }
+    }
 }
 
 /// Streamline's runtime for the game folder (`files`, [`SL_RUNTIME`], out of `zip`, [`SL_ZIP`]): in `got`'s files
@@ -1100,7 +1346,8 @@ pub fn import(from: &Path, cache: &Path, windows: bool) -> Result<Imported> {
 
 /// The files the upscalers need, fetched into `cache` (`<cache>/runtimes`): the DLSS SDK put together for the compile
 /// (unless the developer's `own_ngx_sdk` is used), Streamline's runtime for one `sl_asked` ([`takes_streamline`]:
-/// not with the developer's own Streamline SDK, `own_sl_sdk`), and the game folder's files. The vendors' licenses must
+/// not with the developer's own Streamline SDK, `own_sl_sdk`), the Direct3D 12 back end's files for one asked for it
+/// (`d3d12`, on Windows), and the game folder's files. The vendors' licenses must
 /// have been accepted ([`check_accepted`]); Streamline's runtime needs the player's receipt (`sl_asked`).
 #[allow(clippy::too_many_arguments)]
 pub fn fetch(
@@ -1109,6 +1356,7 @@ pub fn fetch(
     own_ngx_sdk: Option<&Path>,
     own_sl_sdk: bool,
     sl_asked: bool,
+    d3d12: Option<Direct3D12<'_>>,
     cache_only: bool,
     cache: &Path,
     out: &Path,
@@ -1160,7 +1408,7 @@ pub fn fetch(
             }
         };
         // (DLSS's runtimes in the game folder's ngx/, where gpu/vk/vk_dlss.cpp looks first; none when it was left out)
-        let placed: Vec<(PathBuf, PathBuf, &'static str)> = platform[1..]
+        let placed: Vec<Placed> = platform[1..]
             .iter()
             .map(|f| (sdk.join(f.dest), out.join(dlss_dest(f)), f.sha256))
             .filter(|(f, _, _)| f.is_file() && !got.left_out.iter().any(|(u, _)| *u == Upscaler::Dlss))
@@ -1197,6 +1445,19 @@ pub fn fetch(
                 got.files.push((from, dst));
             }
         }
+    }
+    if let Some(d3d12) = d3d12.filter(|_| windows) {
+        let xess = d3d12.frames
+            && upscalers.contains(&Upscaler::Xess)
+            && !got.left_out.iter().any(|(u, _)| *u == Upscaler::Xess);
+        let get = |to: &Path| download(MESA_7Z.0, to, &[out], r).map_err(|e| e.to_string());
+        let mesa = || match d3d12.mesa {
+            Some(at) => Ok(at.to_path_buf()),
+            None => mesa_cached(&dir, MESA_7Z, &MESA_DLL, cache_only, get, r),
+        };
+        let state = d3d12_runtime(&dir, out, xess, &mut got, mesa, |f| cached(&dir, XESS_REPO, f, out, r), r);
+        let no_gpu = state == D3D12_PLACED && !d3d12.frames && upscalers.contains(&Upscaler::Xess);
+        got.d3d12 = Some(if no_gpu { D3D12_NO_GPU } else { state });
     }
     for k in &got.kept {
         r.log(format!("{k} in the game folder is not the pinned one: left as it is (delete it to get the pinned one)"));
@@ -1348,8 +1609,8 @@ mod tests {
         let d = crate::scratch("runtimes-cache-only");
         let r = Reporter::to(build_core::report::Format::Text, Box::new(std::io::sink()));
         // (nothing cached: no download tried, the build stopped, not the upscaler left out)
-        let e =
-            fetch(&[Upscaler::Xess], true, None, false, false, true, &d.join("cache"), &d.join("out"), &r).unwrap_err();
+        let e = fetch(&[Upscaler::Xess], true, None, false, false, None, true, &d.join("cache"), &d.join("out"), &r)
+            .unwrap_err();
         assert_eq!(e.code(), "runtimes_not_cached", "{e}");
         // (a damaged file under the right name: not valid, so no recovery starts for it)
         let dir = d.join("cache/runtimes");
@@ -1422,7 +1683,8 @@ mod tests {
         let r = Reporter::to(build_core::report::Format::Text, Box::new(std::io::sink()));
         for (windows, own_sl) in [(false, false), (true, true)] {
             let got =
-                fetch(&dlss, windows, Some(&ngx), own_sl, true, false, &d.join("cache"), &d.join("out"), &r).unwrap();
+                fetch(&dlss, windows, Some(&ngx), own_sl, true, None, false, &d.join("cache"), &d.join("out"), &r)
+                    .unwrap();
             assert_eq!(got.streamline, None);
         }
         assert!(!d.join("cache/runtimes").exists(), "nothing downloaded");
@@ -1484,7 +1746,7 @@ mod tests {
         assert!(theirs.is_empty(), "the builder's own earlier files are not the player's: {theirs:?}");
         std::fs::write(&dsts[0], b"the player's own").unwrap();
         assert_eq!(players(&out, dsts.iter().cloned()).len(), 1);
-        let got = fetch(&[Upscaler::Xess], true, None, false, false, false, &cache, &out, &r);
+        let got = fetch(&[Upscaler::Xess], true, None, false, false, None, false, &cache, &out, &r);
         assert!(got.is_ok_and(|g| g.files.is_empty() && g.kept.len() == 1));
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1530,7 +1792,7 @@ mod tests {
         let d = crate::scratch("runtimes");
         std::fs::write(d.join("libxess.dll"), b"the player's own").unwrap();
         let r = Reporter::to(build_core::report::Format::Text, Box::new(std::io::sink()));
-        let got = fetch(&[Upscaler::Xess], true, None, false, false, false, &d.join("cache"), &d, &r).unwrap();
+        let got = fetch(&[Upscaler::Xess], true, None, false, false, None, false, &d.join("cache"), &d, &r).unwrap();
         assert_eq!(got.kept, ["libxess.dll"]);
         assert!(got.files.is_empty(), "nothing downloaded or copied");
         let _ = std::fs::remove_dir_all(&d);
@@ -1549,14 +1811,15 @@ mod tests {
         std::fs::write(&cache, b"a file, not a folder").unwrap();
         let said = Said::default();
         let r = Reporter::to(build_core::report::Format::Json, Box::new(said.clone()));
-        let got = fetch(&[Upscaler::Dlss], true, Some(&ngx), false, false, false, &cache, &d.join("out"), &r);
+        let got = fetch(&[Upscaler::Dlss], true, Some(&ngx), false, false, None, false, &cache, &d.join("out"), &r);
         let text = said.text();
         assert!(got.is_ok_and(|g| g.streamline.is_none()), "{text}");
         assert!(!text.contains("streamline_skipped"), "not asked for its runtime: nothing to say: {text}");
         // (its runtime asked for: left out, said once, nothing downloaded, the build goes on)
         let said = Said::default();
         let r = Reporter::to(build_core::report::Format::Json, Box::new(said.clone()));
-        let got = fetch(&[Upscaler::Dlss], true, Some(&ngx), false, true, false, &cache, &d.join("out"), &r).unwrap();
+        let got =
+            fetch(&[Upscaler::Dlss], true, Some(&ngx), false, true, None, false, &cache, &d.join("out"), &r).unwrap();
         assert_eq!(got.streamline, Some(SL_SKIPPED));
         assert!(got.files.iter().all(|f| !f.1.ends_with("sl.interposer.dll")));
         assert_eq!(said.text().matches("\"streamline_skipped\"").count(), 1, "{}", said.text());
@@ -1861,5 +2124,100 @@ mod tests {
         fn text(&self) -> String {
             String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
         }
+    }
+
+    #[test]
+    fn direct3d_12_s_files_are_had_or_left_out_and_never_stop_the_build() {
+        let d = crate::scratch("runtimes-d3d12");
+        let (dir, out) = (d.join("cache"), d.join("out"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let (dll, intels) = (dir.join("mesa"), dir.join("intels"));
+        std::fs::write(&dll, b"mesa").unwrap();
+        std::fs::write(&intels, b"intel").unwrap();
+        let no = || Error::player("download_failed", "offline");
+        let run = |xess: bool, mesa: bool, intel: bool| {
+            let said = Said::default();
+            let r = Reporter::to(build_core::report::Format::Json, Box::new(said.clone()));
+            let mut got = Fetched::default();
+            let had = || if mesa { Ok(dll.clone()) } else { Err("offline".to_string()) };
+            let theirs = |_: &File| if intel { Ok(intels.clone()) } else { Err(no()) };
+            let state = d3d12_runtime(&dir, &out, xess, &mut got, had, theirs, &r);
+            got.d3d12 = Some(state);
+            let names: Vec<String> =
+                got.files.iter().map(|f| f.1.file_name().unwrap().to_string_lossy().into_owned()).collect();
+            (state, names, got, said.text())
+        };
+        // (no Mesa: no back end at all, whatever Intel's say)
+        let (state, names, got, text) = run(true, false, true);
+        assert!(state == D3D12_SKIPPED && names.is_empty() && !got.builds_d3d12() && got.xefg_sdk.is_none());
+        assert!(text.contains("d3d12_skipped"), "{text}");
+        // (no XeSS: Mesa's alone, nothing of Intel's asked for)
+        let (state, names, got, text) = run(false, true, false);
+        assert!(state == D3D12_PLACED && names == ["spirv_to_dxil.dll"] && got.builds_d3d12(), "{names:?}");
+        assert!(got.xefg_sdk.is_none() && !text.contains("warning"), "{text}");
+        // (XeSS, Intel's not had: the back end without frame generation, said)
+        let (state, names, got, text) = run(true, true, false);
+        assert!(state == D3D12_NO_FRAMES && names == ["spirv_to_dxil.dll"] && got.builds_d3d12());
+        assert!(got.xefg_sdk.is_none() && text.contains("xefg_skipped"), "{text}");
+        // (all of it: the headers in the SDK folder the compile reads, each file with the SHA-256 it must have)
+        let (state, names, got, _) = run(true, true, true);
+        assert!(state == D3D12_PLACED && names == ["spirv_to_dxil.dll", "libxess_fg.dll", "libxell.dll"], "{names:?}");
+        assert!(got.xefg_sdk.as_ref().unwrap().join("inc/xess_fg/xefg_swapchain_d3d12.h").is_file());
+        assert_eq!(got.pins.len(), 3);
+        // (a player's own frame generation library: Intel's low latency beside it, which it needs, stays too; the rest,
+        // and all of it once none is the player's, goes)
+        let own = Fetched { kept: vec!["libxess_fg.dll".into()], ..Fetched::default() };
+        assert!(d3d12_stays(&own, &out, &out.join("libxell.dll")));
+        assert!(!d3d12_stays(&own, &out, &out.join("spirv_to_dxil.dll")));
+        assert!(!d3d12_stays(&Fetched::default(), &out, &out.join("libxell.dll")));
+        // (what the record says once the plugin was compiled, or was not: a Rebuild tries it again then)
+        assert_eq!((got.d3d12_state(true), got.d3d12_state(false)), (Some(D3D12_PLACED), Some(D3D12_NO_FRAMES)));
+        let without = Fetched { d3d12: Some(D3D12_NO_GPU), ..Fetched::default() };
+        assert!(without.builds_d3d12() && without.d3d12_state(false) == Some(D3D12_NO_GPU));
+        let never = || -> bool { panic!("the GPUs are asked for only where the answer needs them") };
+        assert!(!d3d12_pending(None, never) && !d3d12_pending(Some(D3D12_PLACED), never));
+        assert!(d3d12_pending(Some(D3D12_NO_FRAMES), never) && d3d12_pending(Some(D3D12_SKIPPED), never));
+        assert!(d3d12_pending(Some(D3D12_NO_GPU), || true) && !d3d12_pending(Some(D3D12_NO_GPU), || false));
+        assert!(!has_frames(&out), "nothing of Intel's there");
+        // (every one of them goes again with the choice)
+        let all = d3d12_files(&out);
+        assert!(
+            got.files.iter().all(|f| all.contains(&f.1))
+                && all.contains(&out.join("longshot_d3d12.dll"))
+                && all.contains(&out.join("longshot_xefg.dll"))
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn mesa_s_compiler_is_taken_from_the_cache_and_a_wrong_archive_leaves_nothing() {
+        let d = crate::scratch("runtimes-mesa");
+        let r = Reporter::to(build_core::report::Format::Text, Box::new(std::io::sink()));
+        let sha = |b: &[u8]| {
+            &*Box::leak(build_base::key::to_hex(&<sha2::Sha256 as sha2::Digest>::digest(b)).into_boxed_str())
+        };
+        let file = f("x64/spirv_to_dxil.dll", sha(b"the dll"), "spirv_to_dxil.dll");
+        let left = || std::fs::read_dir(&d).map_or(0, |e| e.count());
+        let wrong = |to: &Path| std::fs::write(to, b"another file").map_err(|e| e.to_string());
+        let why = mesa_cached(&d, ("https://h/m.7z", sha(b"the archive")), &file, false, wrong, &r).unwrap_err();
+        assert!(why.contains("not the pinned") && left() == 0, "{why}");
+        let why = mesa_cached(&d, ("https://h/m.7z", sha(b"another file")), &file, false, wrong, &r).unwrap_err();
+        assert!(why.contains("unpacked") && left() == 0, "no 7z: {why}");
+        let why = mesa_cached(&d, ("https://h/m.7z", ""), &file, true, |_| panic!("downloaded"), &r).unwrap_err();
+        assert!(why.contains("cache"), "{why}");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(cached_name(&file)), b"the dll").unwrap();
+        let at = mesa_cached(&d, ("https://h/m.7z", ""), &file, true, |_| panic!("downloaded"), &r).unwrap();
+        assert_eq!(std::fs::read(at).unwrap(), b"the dll");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The pins of Mesa's compiler are the ones its note in the repository names, where its licence is.
+    #[test]
+    fn mesa_s_pins_are_its_provenance_s() {
+        let note = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../third_party/mesa-spirv-to-dxil/PROVENANCE.md");
+        let note = std::fs::read_to_string(note).unwrap();
+        assert!([MESA_7Z.0, MESA_7Z.1, MESA_DLL.sha256, MESA_DLL.path].iter().all(|p| note.contains(p)));
     }
 }

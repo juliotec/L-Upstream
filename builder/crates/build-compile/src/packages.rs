@@ -240,6 +240,11 @@ pub fn ngx_sdk(s: &Settings) -> (Option<PathBuf>, Option<String>) {
     (None, Some(why))
 }
 
+/// `LONGSHOT_XEFG_SDK` as the build takes it: Intel's XeSS Frame Generation SDK when it has the Direct3D 12 header.
+pub fn xefg_sdk(s: &Settings) -> Option<PathBuf> {
+    s.xefg_sdk.clone().filter(|d| d.join("inc/xess_fg/xefg_swapchain_d3d12.h").is_file())
+}
+
 /// NVIDIA Streamline's SDK as the build takes it, for DLSS Frame Generation through Streamline (Windows): a developer's
 /// `LONGSHOT_SL_SDK` when it is set, the folder when it has Streamline's headers (`include/sl.h`) and the build is
 /// Windows', else none and why (never the tree's in its place); without it, `tree` (the tree's third_party/streamline,

@@ -35,6 +35,13 @@ layout(push_constant) uniform Push {   // (vk_texture.cpp Bc3TexelsPush)
     uint height;
     uint out_offset;
     uint mode;   // (0 BC3, 1 BC1, 2 BC5)
+#ifdef OUT_PITCH
+    // (built with OUT_PITCH: bc3_texels_pitched_comp_spv.h, the Direct3D 12 back end's, gpu/d3d12/d3d_draw.cpp astc_decode_bc) a
+    // row of blocks out_pitch blocks from the next and a layer out_layer from the next, as a copy into a texture there reads
+    // them: its row pitch a multiple of 256 bytes, each layer at a multiple of 512)
+    uint out_pitch;
+    uint out_layer;
+#endif
 } pc;
 
 #include "bc3_encode.glsl"
@@ -48,5 +55,9 @@ void main() {
         const uint x = min(id.x * 4u + (k & 3u), pc.width - 1u), y = min(id.y * 4u + (k >> 2u), pc.height - 1u);
         px[k] = texels[base + y * pc.width + x];
     }
+#ifdef OUT_PITCH
+    bc_store(pc.mode, pc.out_offset, id.z * pc.out_layer + id.y * pc.out_pitch + id.x);
+#else
     bc_store(pc.mode, pc.out_offset, (id.z * rows + id.y) * columns + id.x);
+#endif
 }

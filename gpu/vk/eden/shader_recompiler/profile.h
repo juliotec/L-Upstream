@@ -68,6 +68,16 @@ struct Profile {
     /// after a later atomic, TO-01 flag off: reports/2026-11-14-kosmickrisp.md); the translator stamp gets a word for it only when it
     /// is on. Off, nothing reads it: no new IDs, the same SPIR-V byte for byte
     bool materialize_image_reads{};
+    /// (longshot) A compute stage's float adds to storage buffers that take the compare-exchange loop (no native add) sum
+    /// their subgroup's adds to one word first, and one invocation's loop adds them all (CombinedF32Add: the Direct3D 12
+    /// back end, whose DXIL has no float atomic add)
+    bool combine_f32_adds{};
+    /// (longshot) With combine_f32_adds: a compute stage whose float adds to storage buffers all discard their results, at
+    /// most 8 of them in its code and to buffers nothing else in it reads or writes, and which returns inside no loop, adds
+    /// each workgroup's sum to a word once (GroupF32Adds): its waves add into workgroup memory, and after a group barrier
+    /// every invocation reaches one invocation's loop adds the sum to the word. The waves' loops on one word each were the
+    /// Direct3D 12 back end's slowest dispatch (a frame's light measure, 16 waves a workgroup on 4 words)
+    bool group_f32_adds{};
     bool support_shared_int64_atomics{};
     bool support_derivative_control{};
     bool support_geometry_shader_passthrough{};
@@ -154,6 +164,9 @@ struct Profile {
     /// initializer (Metal can keep that array in registers). Set by vk_shader.cpp make_profile on MoltenVK only; the translator
     /// stamp gets a word for it only when it is on. Off, nothing reads it: the same SPIR-V byte for byte
     bool zero_local_memory_by_loop{};
+    /// (longshot) The host has no point sprite coordinate (Direct3D 12, whose points are a pixel each): the fragment stage
+    /// declares no PointCoord, and its reads are the pixel's centre, (0.5, 0.5)
+    bool has_no_point_coord{};
     u32 max_subgroup_size{};
 
     u32 gl_max_compute_smem_size{};

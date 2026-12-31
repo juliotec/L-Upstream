@@ -36,12 +36,13 @@ typedef void* HMODULE;
 typedef void* PVOID;
 #define MAX_PATH 260
 static DWORD GetModuleFileNameA(void*, char* to, DWORD) {
-    static const char exe[] = "C:\\game\\longshot.exe";
+    static const char exe[] = "/game/longshot";   // (load_vulkan asks for it off Windows alone: load_beside is Windows')
     std::memcpy(to, exe, sizeof exe);
     return sizeof exe - 1;
 }
 static int library;
 static HMODULE LoadLibraryA(const char*) { return &library; }
+[[maybe_unused]] static HMODULE load_beside(const char*, char* said, size_t) { return *said = 0, &library; }   // (Windows')
 static DWORD GetLastError(void) { return 0; }
 static void hos_log(const char*, ...) {}
 static void hos_start_mark(const char*) {}

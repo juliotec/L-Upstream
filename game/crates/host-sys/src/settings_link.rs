@@ -9,7 +9,7 @@
 use crate::settings_abi::LsSettings;
 
 /// `LS_CAPS_LAYOUT`: moves on with any change of [`LsCapabilities`] or [`LsRendererStatus`].
-pub const CAPS_LAYOUT: u32 = 31;
+pub const CAPS_LAYOUT: u32 = 32;
 /// `LS_CAPS_SIZES`: the output sizes, at most.
 pub const CAPS_SIZES: usize = 64;
 /// `LS_CAPS_NAMES`: the monitors and the GPUs, at most.
@@ -50,7 +50,7 @@ pub const STATUS_TEXT_BYTES: usize = 256;
 pub const FX_WHY_BYTES: usize = 128;
 
 /// The capabilities' bits, `LS_CAP_*`, by name: the names `api::settings::decl::CAPABILITIES` lists, in its order.
-pub const CAP_NAMES: [&str; 25] = [
+pub const CAP_NAMES: [&str; 28] = [
     "dlss",
     "fsr3",
     "fsr4",
@@ -76,6 +76,9 @@ pub const CAP_NAMES: [&str; 25] = [
     "rayTracing",
     "vrs",
     "fsr4Fg",
+    "xell",
+    "framegenAuto",
+    "direct3d12",
 ];
 
 /// `LsSize`: an output size.
@@ -414,6 +417,8 @@ pub struct LsRendererStatus {
     pub nfc_scan: u8,
     pub gyro_calibration: u8,
     pub running_upscaler: u8,
+    /// The Direct3D 12 back end's Frame generation line (Intel XeSS-FG), 0 none.
+    pub fg_note: u8,
     pub nfc_scan_name: [u8; STATUS_TEXT_BYTES],
     pub row_bits: u32,
     pub dlss_env_preset: u8,
@@ -422,6 +427,8 @@ pub struct LsRendererStatus {
     pub fg_through: u8,
     pub picture_size: [u16; 2],
     pub hdr_shown: u8,
+    pub renderer: u8,
+    pub reserved6: [u8; 2],
 }
 
 /// `LsRendererStatus.fg_bits`'s (`game/settings_caps.h` `LS_FG_*`).
@@ -492,6 +499,7 @@ impl Default for LsRendererStatus {
             nfc_scan: 0,
             gyro_calibration: 0,
             running_upscaler: 0,
+            fg_note: 0,
             nfc_scan_name: [0; STATUS_TEXT_BYTES],
             row_bits: 0,
             dlss_env_preset: 0,
@@ -500,6 +508,8 @@ impl Default for LsRendererStatus {
             fg_through: 0,
             picture_size: [0; 2],
             hdr_shown: 0,
+            renderer: 0,
+            reserved6: [0; 2],
         }
     }
 }
@@ -1382,6 +1392,7 @@ mod tests {
                 "nfc_scan",
                 "gyro_calibration",
                 "running_upscaler",
+                "fg_note",
                 "nfc_scan_name",
                 "row_bits",
                 "dlss_env_preset",
@@ -1389,7 +1400,9 @@ mod tests {
                 "fg_running",
                 "fg_through",
                 "picture_size",
-                "hdr_shown"
+                "hdr_shown",
+                "renderer",
+                "reserved6"
             ]
         );
         assert_eq!(std::mem::size_of::<LsSize>(), 12);
@@ -1407,7 +1420,7 @@ mod tests {
                 + 3 * CAPS_NAMES * CAPS_ID_BYTES,
             "no padding: a multiple of 8"
         );
-        assert_eq!(std::mem::size_of::<LsRendererStatus>(), 100 + STATUS_TEXT_BYTES + 4 + 4);
+        assert_eq!(std::mem::size_of::<LsRendererStatus>(), 100 + STATUS_TEXT_BYTES + 8);
         assert!(CAPS_H.contains(&format!("#define LS_STATUS_TEXT_BYTES {STATUS_TEXT_BYTES} ")));
         assert_eq!(names(c_fields("LsRendererAction")), ["size", "layout", "kind", "value", "on", "reserved", "key"]);
         assert_eq!(names(c_fields("LsEffectStatus")), ["point", "on", "player_on", "state", "gpu_us", "why"]);

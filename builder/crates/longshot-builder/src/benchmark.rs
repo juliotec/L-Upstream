@@ -170,6 +170,13 @@ pub fn arm(
     false
 }
 
+/// Whether this start of `cmd` runs a benchmark, `--benchmark`'s or the menu's ([`arm`]).
+pub fn armed(cmd: &std::process::Command) -> bool {
+    cmd.get_envs().any(|(name, value)| {
+        value.is_some() && build_core::game_env::BENCHMARK_NAMES.iter().any(|n| name == std::ffi::OsStr::new(n))
+    })
+}
+
 /// A play's `--benchmark` and its options.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Benchmark {
@@ -426,6 +433,19 @@ mod tests {
 
     fn words(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn armed_only_where_a_benchmark_starts() {
+        let nowhere = std::path::Path::new("no such profile");
+        let mut c = std::process::Command::new("game");
+        super::arm(&mut c, &mut None, nowhere, false);
+        assert!(!super::armed(&c), "no benchmark asked for (its switches only removed)");
+        let vars = || Some(vec![(build_core::game_env::BENCHMARK_NAMES[0], "cli".to_owned())]);
+        super::arm(&mut c, &mut vars(), nowhere, true);
+        assert!(!super::armed(&c), "a --prepare-shaders start plays nothing");
+        super::arm(&mut c, &mut vars(), nowhere, false);
+        assert!(super::armed(&c));
     }
 
     #[test]

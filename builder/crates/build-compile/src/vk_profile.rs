@@ -3,6 +3,9 @@
 //! profile), and only when this compiler reads it (it is recorded with one LLVM, and another may not read it: the
 //! renderer is then built without it, a little slower in play, and the log says why).
 //!
+//! The Direct3D 12 back end has one of its own the same way (`longshot_d3d12.profdata.xz`, `RX_D3D12_PGO`), as its
+//! functions are other ones.
+//!
 //! It is unpacked into the work folder under a name of its own (`longshot_vk.shipped.profdata`), written only when its
 //! bytes change: the objects' keys hold its content (plan.rs, the unit's `profile`), so the same profile anywhere
 //! keeps every object.
@@ -11,30 +14,57 @@ use crate::options::Pgo;
 use build_core::{IoContext, Result};
 use std::path::{Path, PathBuf};
 
-/// The committed profile, from the tree's root.
-pub const SHIPPED: &str = "assets/profiles/longshot_vk.profdata.xz";
-/// Its unpacked copy in the work folder.
-pub const UNPACKED: &str = "longshot_vk.shipped.profdata";
+/// A back end's committed profile.
+pub struct Shipped {
+    /// The back end, in the log's words.
+    pub who: &'static str,
+    /// The file, from the tree's root.
+    pub file: &'static str,
+    /// Its unpacked copy in the work folder.
+    pub unpacked: &'static str,
+}
 
-/// The profile the renderer is built with: `asked` (`RX_VK_PGO`) when it says anything, else the committed one when
+/// The Vulkan back end's.
+pub const VULKAN: Shipped = Shipped {
+    who: "the Vulkan back end",
+    file: "assets/profiles/longshot_vk.profdata.xz",
+    unpacked: "longshot_vk.shipped.profdata",
+};
+/// The Direct3D 12 back end's.
+pub const DIRECT3D_12: Shipped = Shipped {
+    who: "the Direct3D 12 back end",
+    file: "assets/profiles/longshot_d3d12.profdata.xz",
+    unpacked: "longshot_d3d12.shipped.profdata",
+};
+
+/// The profile the back end is built with: `asked` (`RX_VK_PGO`, `RX_D3D12_PGO`) when it says anything, else the committed one when
 /// the tree has it and `cc` reads it, else none. `log` gets a line saying which.
-pub fn choose(asked: &Pgo, root: &Path, work: &Path, cc: &Path, target: &[String], log: &dyn Fn(&str)) -> Result<Pgo> {
+pub fn choose(
+    of: &Shipped,
+    asked: &Pgo,
+    root: &Path,
+    work: &Path,
+    cc: &Path,
+    target: &[String],
+    log: &dyn Fn(&str),
+) -> Result<Pgo> {
+    let Shipped { who, file, unpacked } = of;
     if *asked != Pgo::Off {
         return Ok(asked.clone());
     }
-    let xz = root.join(SHIPPED);
+    let xz = root.join(file);
     let Ok(packed) = std::fs::read(&xz) else { return Ok(Pgo::Off) };
     let mut data = Vec::new();
     if let Err(e) = lzma_rs::xz_decompress(&mut &packed[..], &mut data) {
-        log(&format!("the Vulkan back end: {SHIPPED} does not unpack ({e}): built without a profile"));
+        log(&format!("{who}: {file} does not unpack ({e}): built without a profile"));
         return Ok(Pgo::Off);
     }
-    let prof = unpack(work, &data)?;
+    let prof = unpack(work, unpacked, &data)?;
     match readable(cc, target, &prof, work) {
         Ok(()) => Ok(Pgo::Use(prof)),
         Err(why) => {
             log(&format!(
-                "the Vulkan back end: this compiler ({}) does not read the committed play profile, so the renderer is \
+                "{who}: this compiler ({}) does not read the committed play profile, so the renderer is \
                  built without it (a little slower in play): {why}",
                 cc.display()
             ));
@@ -43,13 +73,13 @@ pub fn choose(asked: &Pgo, root: &Path, work: &Path, cc: &Path, target: &[String
     }
 }
 
-/// `data` as `<work>/longshot_vk.shipped.profdata`, written only when it differs (a compiler still ending from a
+/// `data` as `<work>/<name>`, written only when it differs (a compiler still ending from a
 /// stopped build may hold the old one open on Windows).
-pub fn unpack(work: &Path, data: &[u8]) -> Result<PathBuf> {
-    let prof = work.join(UNPACKED);
+pub fn unpack(work: &Path, name: &str, data: &[u8]) -> Result<PathBuf> {
+    let prof = work.join(name);
     if std::fs::read(&prof).ok().as_deref() != Some(data) {
         std::fs::create_dir_all(work).at(work)?;
-        let tmp = work.join(format!("{UNPACKED}.new"));
+        let tmp = work.join(format!("{name}.new"));
         std::fs::write(&tmp, data).at(&tmp)?;
         std::fs::rename(&tmp, &prof).at(&prof)?;
     }
@@ -94,41 +124,45 @@ mod tests {
         let d = scratch("asked");
         let cc = Path::new("/nonexistent/cc");
         for asked in [Pgo::Generate, Pgo::Use("/p.profdata".into())] {
-            assert_eq!(choose(&asked, &d, &d, cc, &[], &|_| {}).unwrap(), asked);
+            assert_eq!(choose(&VULKAN, &asked, &d, &d, cc, &[], &|_| {}).unwrap(), asked);
         }
     }
 
     #[test]
     fn no_committed_profile_is_none() {
         let d = scratch("none");
-        assert_eq!(choose(&Pgo::Off, &d, &d, Path::new("cc"), &[], &|_| {}).unwrap(), Pgo::Off);
+        assert_eq!(choose(&VULKAN, &Pgo::Off, &d, &d, Path::new("cc"), &[], &|_| {}).unwrap(), Pgo::Off);
     }
 
     #[test]
     fn a_compiler_that_cannot_read_it_builds_without_it() {
         let d = scratch("unread");
-        let xz = d.join(SHIPPED);
-        std::fs::create_dir_all(xz.parent().unwrap()).unwrap();
-        let mut packed = Vec::new();
-        lzma_rs::xz_compress(&mut &b"not a profile"[..], &mut packed).unwrap();
-        std::fs::write(&xz, packed).unwrap();
-        let lines = std::cell::RefCell::new(Vec::new());
-        let got =
-            choose(&Pgo::Off, &d, &d, Path::new("/nonexistent/cc"), &[], &|l| lines.borrow_mut().push(l.to_string()));
-        assert_eq!(got.unwrap(), Pgo::Off);
-        assert!(lines.borrow()[0].contains("does not read the committed play profile"), "{:?}", lines.borrow());
-        assert_eq!(std::fs::read(d.join(UNPACKED)).unwrap(), b"not a profile");
+        for of in [&VULKAN, &DIRECT3D_12] {
+            let xz = d.join(of.file);
+            std::fs::create_dir_all(xz.parent().unwrap()).unwrap();
+            let mut packed = Vec::new();
+            lzma_rs::xz_compress(&mut &b"not a profile"[..], &mut packed).unwrap();
+            std::fs::write(&xz, packed).unwrap();
+            let lines = std::cell::RefCell::new(Vec::new());
+            let got = choose(of, &Pgo::Off, &d, &d, Path::new("/nonexistent/cc"), &[], &|l| {
+                lines.borrow_mut().push(l.to_string())
+            });
+            assert_eq!(got.unwrap(), Pgo::Off);
+            assert!(lines.borrow()[0].contains("does not read the committed play profile"), "{:?}", lines.borrow());
+            assert!(lines.borrow()[0].starts_with(of.who), "{:?}", lines.borrow());
+            assert_eq!(std::fs::read(d.join(of.unpacked)).unwrap(), b"not a profile");
+        }
     }
 
     #[test]
     fn the_copy_is_written_only_when_it_differs() {
         let d = scratch("unpack");
-        let p = unpack(&d, b"one").unwrap();
+        let p = unpack(&d, VULKAN.unpacked, b"one").unwrap();
         let t = std::fs::metadata(&p).unwrap().modified().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
-        unpack(&d, b"one").unwrap();
+        unpack(&d, VULKAN.unpacked, b"one").unwrap();
         assert_eq!(std::fs::metadata(&p).unwrap().modified().unwrap(), t);
-        unpack(&d, b"two").unwrap();
+        unpack(&d, VULKAN.unpacked, b"two").unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), b"two");
     }
 }

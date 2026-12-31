@@ -589,7 +589,8 @@ recompiler, sirit, ReShade's FX compiler and zbic's zstd. `cargo run -p build-co
   the guest profile saw never run) at `-O1` (`RX_COLD_OPT`), the runtime at `-O2`
   (`RX_A64_RT_O2=0`: at the lifted units' level). The renderer is built with its play profile,
   `assets/profiles/longshot_vk.profdata.xz` (`RX_VK_PGO` overrides it), and on Linux with ThinLTO: its own files
-  optimised together at its link (`RX_VK_LTO=0`: each on its own).
+  optimised together at its link (`RX_VK_LTO=0`: each on its own). The Direct3D 12 back end has a profile of its own,
+  `assets/profiles/longshot_d3d12.profdata.xz` (`RX_D3D12_PGO`), and is built for the game's CPU level as the renderer is.
 - **CPU level**: the game at `-march=native` (`RX_MARCH` sets another); the third-party code at x86-64-v3, so a
   player's keys are those of the release's prebuilt third-party objects. On a CPU without every feature of v3 as
   LLVM defines it (`toolchain::V3`: v2's, then AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE) a release's build
@@ -649,7 +650,8 @@ the program, then a pack with all that a player's PC builds the game with (`buil
 the pack's one writer and reader; `longshot-packager release sources` makes it):
 
 - **The prebuilt runtime** (`prebuilt_runtime/<platform>/`): the host, the game's Rust and the renderer, linked with no
-  game in them. Every build of that tree is made [over it](#the-game-and-its-runtime-apart), so a player's PC compiles
+  game in them; for Windows [the Direct3D 12 renderer](build.md#the-direct3d-12-renderer) too, with Mesa's compiler, which
+  it loads (about 2.8 MB more in the pack). Every build of that tree is made [over it](#the-game-and-its-runtime-apart), so a player's PC compiles
   the game's own code alone. The release makes it with `longshot-packager compile --runtime <dir> --upscaler fsr4
   --game-rust <library>` and adds each file (`release sources --add`); `release dry-run` checks that it is whole and fits
   the builder.
@@ -817,10 +819,11 @@ The game a player runs is made of two parts that meet at one interface, the modu
 
 | Part | Files | Made from | Who makes it |
 |---|---|---|---|
-| **The runtime** | `longshot-game`, `longshot_vk.so` (`.exe`, `.dll`) | the host, the game's Rust, the lift's runtime (`rt/`) and the renderer | a release, once for everyone; a checkout's build, on its own PC |
+| **The runtime** | `longshot-game`, `longshot_vk.so` (`.exe`, `.dll`); on Windows `longshot_d3d12.dll` and `spirv_to_dxil.dll` | the host, the game's Rust, the lift's runtime (`rt/`) and the renderer | a release, once for everyone; a checkout's build, on its own PC |
 | **The game module** | `game.so` (`game.dll`) | the lifted game: made from the player's own files, so it never leaves their PC | every build |
 
-A player with DLSS has a third, the small plugin that NVIDIA's SDK is linked in, made on their PC too. Neither part's sources are
+A player with DLSS has a third, the small plugin that NVIDIA's SDK is linked in, made on their PC too; one with XeSS and an
+Intel GPU has the same for Intel's frame generation (`longshot_xefg.dll`). Neither part's sources are
 in the other's keys: an update that changes only the runtime compiles nothing of the game, and a change to the lifter
 compiles nothing of the runtime.
 
@@ -831,7 +834,7 @@ compiles nothing of the runtime.
 | `LONGSHOT_PREBUILT_RUNTIME=<dir>` | the one in the folder (`compile --runtime <dir>` made it) | a module over it |
 | Any other build of a checkout, or by a builder that `from-source` made | compiled here | in the executable, or a module with `RX_GAME_MODULE` |
 
-**A build over a runtime** (`Options::runtime`) compiles the module alone, and the DLSS plugin for a player who chose DLSS. The
+**A build over a runtime** (`Options::runtime`) compiles the module alone, and the plugins of the player's choices (DLSS's; Intel's frame generation). The
 module is linked against the runtime's executable, which is installed as it is with the renderer. That executable, with
 no game in it, is also the shader preparation's driver, so the preparation starts at once. A runtime that is damaged or
 does not fit stops the build.
@@ -851,7 +854,7 @@ What a runtime for everyone cannot have compiled in:
 - **The game's name** in the Windows executable's properties, which is Longshot there.
 - **A choice of upscaler**: FSR 4's code is in it for everyone, and the automatic settings pick FSR 4 only where AMD's
   library is in the game folder.
-- **NVIDIA's DLSS SDK**, refused: its plugin is the player's own build's. Streamline's two files are compiled in on
+- **NVIDIA's DLSS SDK**, refused: its plugin is the player's own build's. Intel's XeSS Frame Generation headers, left out in the same way. Streamline's two files are compiled in on
   Windows, as its headers are MIT and its libraries the player's.
 
 ### The module's link

@@ -89,9 +89,9 @@ pub fn describe(root: &Path, env: Option<&str>) -> String {
 }
 
 /// The renderer interface's version, `LSVK_API_VERSION` (`gpu/vk/vk_api.h`): the first 32 bits of the SHA-256 of
-/// [`api_headers`]' paths and texts, line ends aside (0, the value without the builder, made 1). Given only to the two
-/// files that compare it, `host/rx_backend.c` and `gpu/vk/vk_main.cpp`, which include those headers and so compile
-/// again when one changes anyway. A hash, not a number written in the header: two changes to the interface never
+/// [`api_headers`]' paths and texts, line ends aside (0, the value without the builder, made 1). Given only to the
+/// files that compare it, `host/rx_backend.c`, `gpu/vk/vk_main.cpp` and the Direct3D 12 back end's `gpu/d3d12/d3d_api.cpp`,
+/// which include those headers and so compile again when one changes anyway. A hash, not a number written in the header: two changes to the interface never
 /// conflict on it. `scripts/replay_bench.py`'s `api_define` is the same.
 pub fn api_define(root: &Path) -> std::io::Result<String> {
     use sha2::Digest as _;

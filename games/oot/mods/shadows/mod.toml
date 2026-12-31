@@ -42,6 +42,7 @@ presetExempt = true
 
 [[settings]]
 id = "tree_shadow_smoothing"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "slider"
 min = 0
 max = 95
@@ -56,6 +57,7 @@ place = { tab = "graphics", section = "detail", order = 30 }
 
 [[settings]]
 id = "tree_shadow_radius"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "slider"
 min = 0
 max = 4
@@ -69,6 +71,7 @@ place = { tab = "graphics", section = "detail", after = "tree_shadow_smoothing",
 
 [[settings]]
 id = "character_shadow_bias"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "text"
 maxLength = 32
 default = "250000,0"
@@ -80,6 +83,7 @@ place = { tab = "graphics", section = "detail", after = "shadow_steady_fit", ord
 
 [[settings]]
 id = "sun_shadow_bias"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "text"
 maxLength = 32
 default = ""

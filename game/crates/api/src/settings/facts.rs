@@ -34,6 +34,7 @@ pub const STATUS: &[&str] = &[
     "fgBits",
     "fgRunning",
     "fgThrough",
+    "fgNote",
     "dlssWhy",
     "hdrSdrWhy",
     "hdrShown",
@@ -42,6 +43,7 @@ pub const STATUS: &[&str] = &[
     "rowBits",
     "dlssEnvPreset",
     "micTesting",
+    "renderer",
 ];
 
 /// Dynamic res. min.'s choices (33%, 42%, 50%, 58%, 67%, 75%) in twelfths of the output.
@@ -223,6 +225,7 @@ fn status_field(s: &LsRendererStatus, f: &str) -> Option<Val> {
         "fgSkip" => i(s.fg_skip.into()),
         "fgMost" => i(s.fg_most.into()),
         "fgBits" => i(s.fg_bits.into()),
+        "fgNote" => i(s.fg_note.into()),
         "fgRunning" => i(s.fg_running.into()),
         "fgThrough" => i(s.fg_through.into()),
         "dlssWhy" => i(s.dlss_why.into()),
@@ -233,6 +236,7 @@ fn status_field(s: &LsRendererStatus, f: &str) -> Option<Val> {
         "rowBits" => i(s.row_bits.into()),
         "dlssEnvPreset" => i(s.dlss_env_preset.into()),
         "micTesting" => i((s.mic_state & 1).into()),
+        "renderer" => i(s.renderer.into()),
         _ => None,
     }
 }

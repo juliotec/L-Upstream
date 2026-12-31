@@ -11,6 +11,7 @@
 //! `cache/`, where a game started by itself keeps them.
 
 use crate::options::CompileShaders;
+use crate::shaders_d3d12;
 use build_core::report::{Reporter, ShaderStatus, Stage};
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
@@ -386,9 +387,15 @@ pub fn prepare(exe: &Path, folder: &Path, level: CompileShaders, jobs: usize, r:
     } else {
         None
     };
+    // (one back end's shaders, the one the game would play on: [`prepare_unless_kept`]'s rule)
+    if plays_d3d12(exe, None, crate::env) {
+        return prepare_d3d12(exe, folder, &cache, None, level, jobs, r);
+    }
     prepare_in(exe, folder, &cache, None, level, jobs, r)
 }
 
+/// The Vulkan back end's preparation, and no other's: a game folder that also has the Direct3D 12 one is prepared for it
+/// only when it plays on it ([`prepare_d3d12`]).
 fn prepare_in(
     exe: &Path,
     folder: &Path,
@@ -420,6 +427,129 @@ fn prepare_in(
         }
         Err(e) => not_prepared(r, &e.why),
     }
+}
+
+/// The Direct3D 12 back end's own preparation (gpu/d3d12/d3d_prepare.cpp), for a game folder that has it
+/// ([`D3D12_MODULE`] beside the game): `longshot --prepare-shaders` again with `RX_D3D12=1`, the game's shader list
+/// translated into that back end's program and pipeline caches in the game folder's `cache/`, so that its first start
+/// does not translate them behind a black window or in play (an hour on an Intel Arc A750 the first time; a later run
+/// only looks up what is kept). Its own stage; like the Vulkan one it never fails a build: what it leaves, the game's
+/// RX_D3D12_PREPARE or its draws make.
+fn prepare_d3d12(
+    exe: &Path,
+    folder: &Path,
+    cache: &Path,
+    profile: Option<&Path>,
+    level: CompileShaders,
+    jobs: usize,
+    r: &Reporter,
+) -> bool {
+    if !has_d3d12(exe) {
+        return false;
+    }
+    r.stage(Stage::Shaders, D3D12_STEP);
+    let run = supervised_as(
+        exe,
+        folder,
+        cache,
+        profile,
+        level,
+        jobs,
+        None,
+        true,
+        &|stream, line| said(r, stream, line),
+        &|_| {},
+        &|| false,
+    );
+    match run {
+        Ok(()) => {
+            r.progress(1.0);
+            true
+        }
+        Err(e) => {
+            r.log(format!(
+                "shaders: the Direct3D 12 shaders were not prepared ({}): the game prepares them as it runs",
+                e.why
+            ));
+            false
+        }
+    }
+}
+
+/// The shader step's words for the Direct3D 12 back end's.
+const D3D12_STEP: &str = "Preparing the Direct3D 12 shaders";
+
+/// The Direct3D 12 back end's file, beside the game program (host/rx_backend.c loads it for RX_D3D12=1).
+pub const D3D12_MODULE: &str = "longshot_d3d12.dll";
+
+/// Whether the game program `exe` has the Direct3D 12 back end beside it ([`D3D12_MODULE`]).
+pub fn has_d3d12(exe: &Path) -> bool {
+    exe.parent().is_some_and(|dir| dir.join(D3D12_MODULE).is_file())
+}
+
+/// Whether the game program `exe`, started with `profile`, plays on the Direct3D 12 back end: it is beside it, a switch or
+/// the Renderer row chooses it, and the GPU it would take can run it. The shader preparation goes by the same answer.
+pub fn plays_d3d12(exe: &Path, profile: Option<&Path>, get: impl Fn(&str) -> Option<String>) -> bool {
+    exe.parent().is_some_and(|dir| shaders_d3d12::plays(dir, profile, cfg!(windows), &get))
+}
+
+/// Whether a start asks for the Direct3D 12 back end where a game folder has it (host/rx_backend.c `d3d12_chosen`):
+/// `RX_D3D12`, else `HOS_D3D12`, from the environment (`get`), 1 Direct3D 12 and anything else Vulkan; with neither set the
+/// Insert menu's Renderer row (`row`), Vulkan until the player changes it.
+pub(crate) fn chooses_d3d12(get: &impl Fn(&str) -> Option<String>, row: impl FnOnce() -> bool) -> bool {
+    get("RX_D3D12").or_else(|| get("HOS_D3D12")).map_or_else(row, |v| v.starts_with('1'))
+}
+
+/// Whether the game folder `out`, once it has the Direct3D 12 back end, would play on it with `profile`: what a build that
+/// makes it prepares the shaders for.
+pub fn would_play_d3d12(
+    out: &Path,
+    profile: Option<&Path>,
+    windows: bool,
+    get: impl Fn(&str) -> Option<String>,
+) -> bool {
+    windows && shaders_d3d12::chosen(out, profile, &get)
+}
+
+/// The switches that choose the renderer and its GPU ([`chooses_d3d12`], crate::d3d12_gpu): what decides which back end
+/// the game plays on, so which one's shaders are prepared.
+pub const RENDERER_SWITCHES: [&str; 4] = ["RX_D3D12", "HOS_D3D12", "RX_D3D12_ANY_VENDOR", "RX_D3D12_ADAPTER"];
+
+/// Of a play's own variables for the game (`env`: a launcher's or a dev run's, not the builder's environment), the
+/// [`RENDERER_SWITCHES`], by their names as written there, Unicode only. A play makes them the builder's too
+/// (crate::set_flag), so the check before the start, the shader preparation and the start go by one answer: an
+/// `RX_D3D12=0` given for one play starts Vulkan, and Vulkan's shaders are the ones prepared (review F11).
+pub fn renderer_switches(env: &[(std::ffi::OsString, std::ffi::OsString)]) -> Vec<(&'static str, String)> {
+    RENDERER_SWITCHES
+        .into_iter()
+        .filter_map(|name| {
+            let (_, v) =
+                env.iter().rev().find(|(k, _)| k.to_str().is_some_and(|k| build_core::game_env::same_name(k, name)))?;
+            Some((name, v.to_str()?.to_string()))
+        })
+        .collect()
+}
+
+/// The back end a preparation's child prepares, whatever the environment says (host/rx_backend.c rx_prepare_shaders), and
+/// for Direct3D 12 the GPU the launch will take: the builder's own answer (`get`: a play's variables and the file of
+/// switches too, which the child does not inherit), so the caches are made for that card (review F11).
+fn renderer_env(cmd: &mut Command, d3d12: bool, get: &impl Fn(&str) -> Option<String>) {
+    cmd.env("RX_D3D12", if d3d12 { "1" } else { "0" });
+    if d3d12 {
+        for name in ["RX_D3D12_ANY_VENDOR", "RX_D3D12_ADAPTER"] {
+            if let Some(value) = get(name) {
+                cmd.env(name, value);
+            }
+        }
+    }
+}
+
+/// Whether the game at `exe`, started on the Direct3D 12 back end, is left its shaders' preparation: none that stands
+/// (the preparation off in the profile, or left to the start by the play that found a new driver). Vulkan's prepares by
+/// itself at such a start; this back end does when told (`RX_D3D12_PREPARE=1`, gpu/d3d12/d3d_prepare.cpp).
+pub fn d3d12_prepares_in_play(exe: &Path, profile: Option<&Path>, get: impl Fn(&str) -> Option<String>) -> bool {
+    get("RX_D3D12_PREPARE").is_none()
+        && exe.parent().is_some_and(|dir| shaders_d3d12::would_prepare(dir, profile, &get))
 }
 
 /// How a preparation that did not get to its end ended: what an early one's choice goes by ([`early_gives_way`]).
@@ -507,14 +637,44 @@ fn supervised(
     started: &dyn Fn(u32),
     stop: &dyn Fn() -> bool,
 ) -> std::result::Result<(), NotPrepared> {
+    supervised_as(exe, folder, cache, profile, level, jobs, room_mb, false, line, started, stop)
+}
+
+/// Whether a preparation's line says the Direct3D 12 back end's did not finish and Vulkan's ran in its place
+/// (host/rx_backend.c `rx_prepare_shaders`): the run then ends well, with none of the shaders it was started for.
+fn vulkan_prepared_instead(line: &str) -> bool {
+    line.contains("the Direct3D 12 back end's preparation did not finish")
+}
+
+/// [`supervised`], on the Direct3D 12 back end when `d3d12` ([`prepare_d3d12`]).
+#[allow(clippy::too_many_arguments)]
+fn supervised_as(
+    exe: &Path,
+    folder: &Path,
+    cache: &Path,
+    profile: Option<&Path>,
+    level: CompileShaders,
+    jobs: usize,
+    room_mb: Option<u64>,
+    d3d12: bool,
+    line: &dyn Fn(Option<&'static str>, &str),
+    started: &dyn Fn(u32),
+    stop: &dyn Fn() -> bool,
+) -> std::result::Result<(), NotPrepared> {
     let _ = std::fs::create_dir_all(cache);
     let shared = (cache != folder.join("cache")).then_some(cache);
     let limit = crate::supervisor::entry_limit(crate::env);
     let cache_unavailable = std::cell::Cell::new(false);
-    // The renderer reports coverage of RGBA16F pipelines only when scene expansion was requested.
-    let psycho_expected = scene_preparation_mode(folder, profile, &crate::env) == Some(PreparationMode::CurveRgba16f);
+    let vulkan_instead = std::cell::Cell::new(false);
+    // The renderer reports coverage of RGBA16F pipelines only when scene expansion was requested, and only Vulkan's does:
+    // a Direct3D 12 preparation never says it.
+    let psycho_expected =
+        !d3d12 && scene_preparation_mode(folder, profile, &crate::env) == Some(PreparationMode::CurveRgba16f);
     let psycho_ready = std::cell::Cell::new(false);
     let report = |stream, message: &str| {
+        if d3d12 && vulkan_prepared_instead(message) {
+            vulkan_instead.set(true);
+        }
         if says_scene_ready(message) {
             psycho_ready.set(true);
         }
@@ -529,8 +689,9 @@ fn supervised(
     let unstarted = std::cell::Cell::new(false);
     let start = |extra: &[String]| {
         cache_unavailable.set(false);
+        vulkan_instead.set(false);
         psycho_ready.set(false);
-        let ran = run_once(exe, folder, shared, profile, level, jobs, room_mb, extra, &report, started, stop);
+        let ran = run_once(exe, folder, shared, profile, level, jobs, room_mb, d3d12, extra, &report, started, stop);
         if ran.as_ref().is_err_and(|e| e.kind() != std::io::ErrorKind::Interrupted) {
             unstarted.set(true);
         }
@@ -544,6 +705,9 @@ fn supervised(
         Err(e) => not(End::Failed, e.to_string()),
         Ok((_, d)) if d.action == crate::supervisor::Action::Done && cache_unavailable.get() => {
             not(End::Failed, "the renderer could not use its shader cache".into())
+        }
+        Ok((_, d)) if d.action == crate::supervisor::Action::Done && vulkan_instead.get() => {
+            not(End::Failed, "the Direct3D 12 renderer gave up, and Vulkan's shaders were prepared instead".into())
         }
         Ok((_, d)) if d.action == crate::supervisor::Action::Done && psycho_expected && !psycho_ready.get() => {
             not(End::Failed, "PsychoV35 pipeline coverage was not confirmed; the cache needs refresh".into())
@@ -588,6 +752,7 @@ fn run_once(
     level: CompileShaders,
     jobs: usize,
     room_mb: Option<u64>,
+    d3d12: bool,
     extra: &[String],
     line: &dyn Fn(Option<&'static str>, &str),
     started: &dyn Fn(u32),
@@ -603,6 +768,7 @@ fn run_once(
     if let Some(mb) = room_mb {
         cmd.env(ROOM_VAR, mb.to_string());
     }
+    renderer_env(&mut cmd, d3d12, &crate::env);
     if let Some(dir) = shared {
         cmd.env(SHADER_CACHE_VAR, dir);
     }
@@ -624,12 +790,34 @@ pub(crate) type PipelineCacheIdentity = [u8; 24];
 #[cfg(windows)]
 pub const PIPELINE_CACHE_PROBE_ARG: &str = "--probe-pipeline-cache-devices";
 
+/// The last line a private subcommand of the builder prints, run in a process of its own for 10 s at most, with the
+/// builder's working directory and environment. `None` when it failed.
+#[cfg(windows)]
+pub(crate) fn own_probe(args: &[&str]) -> Option<String> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let mut cmd = build_core::child::command(&exe);
+    cmd.args(args).current_dir(exe.parent()?);
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child = build_core::child::spawn(&mut cmd).ok()?;
+    let result = std::cell::RefCell::new(None);
+    let start = std::time::Instant::now();
+    let exit = wait_for_child(
+        child,
+        &|stream, line| {
+            if stream == Some("stdout") {
+                *result.borrow_mut() = Some(line.to_owned());
+            }
+        },
+        &|| start.elapsed() >= Duration::from_secs(10),
+    );
+    if matches!(exit, Ok(Some(0))) { result.into_inner() } else { None }
+}
+
 /// Ask the system Vulkan driver from a bounded subprocess of the builder. Only GPU settings and switches are read
 /// from the game folder. The probe starts with the builder's own working directory and environment.
 #[cfg(windows)]
 pub(crate) fn pipeline_cache_identity(game: &Path, profile: Option<&Path>) -> Option<PipelineCacheIdentity> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let cwd = exe.parent()?;
     if exe.starts_with(game.canonicalize().ok()?) {
         return None;
     }
@@ -661,27 +849,8 @@ pub(crate) fn pipeline_cache_identity(game: &Path, profile: Option<&Path>) -> Op
         |key: &str| get(key).map(|s| s.to_string_lossy().into_owned()).or_else(|| switches.get(key).map(str::to_owned));
     let validation = switch("RX_VK_VALIDATION")
         .is_some_and(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "off" | "no"));
-    let mut cmd = build_core::child::command(&exe);
-    cmd.args([PIPELINE_CACHE_PROBE_ARG, if validation { "1" } else { "0" }]).current_dir(cwd);
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let child = build_core::child::spawn(&mut cmd).ok()?;
-    let result = std::cell::Cell::new(None);
-    let start = std::time::Instant::now();
-    let exit = wait_for_child(
-        child,
-        &|stream, line| {
-            if stream == Some("stdout")
-                && let Ok(devices) = serde_json::from_str::<build_core::vulkan::Vulkan>(line)
-            {
-                result.set(Some(devices));
-            }
-        },
-        &|| start.elapsed() >= Duration::from_secs(10),
-    );
-    if !matches!(exit, Ok(Some(0))) {
-        return None;
-    }
-    let devices = result.into_inner()?;
+    let answer = own_probe(&[PIPELINE_CACHE_PROBE_ARG, if validation { "1" } else { "0" }])?;
+    let devices = serde_json::from_str::<build_core::vulkan::Vulkan>(&answer).ok()?;
     let raw = switch("RX_VK_DEVICE");
     let (mut menu, card) = if raw.is_none() { gpu_settings(game, profile.as_deref()) } else { (0, String::new()) };
     if let Some(value) = switch("LONGSHOT_SET") {
@@ -697,8 +866,21 @@ pub(crate) fn pipeline_cache_identity(game: &Path, profile: Option<&Path>) -> Op
 }
 
 /// The game's GPU row from settings.toml or an older settings file, and its saved card ID (gpu_choice.h).
-#[cfg(any(windows, test))]
-fn gpu_settings(game: &Path, profile: Option<&Path>) -> (usize, String) {
+pub(crate) fn gpu_settings(game: &Path, profile: Option<&Path>) -> (usize, String) {
+    saved_row(game, profile, "gpu_device", &[])
+}
+
+/// A row's value as written: its number, or its choice's name in `names`.
+pub(crate) fn row_number(value: &str, names: &[&str]) -> Option<i64> {
+    let value = value.trim().trim_matches('"');
+    value.parse().ok().or_else(|| names.iter().position(|&n| n == value).map(|n| n as i64))
+}
+
+/// Row `key`'s number in the game's settings (settings.toml, or an older settings file; the launcher's own over it), 0 with
+/// none, and the ID saved beside it (`<key>_id`), empty for a row that has none. `names`: a choice's names by their numbers,
+/// as settings.toml keeps them (`api::settings::decl::choice_name` of its labels).
+pub(crate) fn saved_row(game: &Path, profile: Option<&Path>, key: &str, names: &[&str]) -> (usize, String) {
+    let id = format!("{key}_id");
     let path = crate::folder::settings_path(profile, game);
     let dir = path.parent().expect("settings folder").to_path_buf();
     let mut menu = 0;
@@ -730,13 +912,13 @@ fn gpu_settings(game: &Path, profile: Option<&Path>) -> (usize, String) {
         if path.extension().is_some_and(|ext| ext == "toml") {
             if let Ok(doc) = text.parse::<toml::Table>() {
                 for table in doc.values().filter_map(toml::Value::as_table) {
-                    if let Some(value) = table.get("gpu_device")
-                        && let Some(n) = value.as_integer().or_else(|| value.as_str()?.trim().parse().ok())
+                    if let Some(value) = table.get(key)
+                        && let Some(n) = value.as_integer().or_else(|| row_number(value.as_str()?, names))
                         && n >= 0
                     {
                         menu = n.min(i64::from(i32::MAX)) as usize;
                     }
-                    if let Some(value) = table.get("gpu_device_id").and_then(toml::Value::as_str) {
+                    if let Some(value) = table.get(&id).and_then(toml::Value::as_str) {
                         card = value.to_owned();
                     }
                     if let Some(value) = table.get("launcher_read").and_then(toml::Value::as_str) {
@@ -745,19 +927,19 @@ fn gpu_settings(game: &Path, profile: Option<&Path>) -> (usize, String) {
                 }
             }
         } else {
-            menu = ini(&text, "gpu_device").map_or(0, |s| atoi(&s).max(0) as usize);
-            card = ini(&text, "gpu_device_id").unwrap_or_default();
+            menu = ini(&text, key).map_or(0, |s| atoi(&s).max(0) as usize);
+            card = ini(&text, &id).unwrap_or_default();
             launcher_read = ini(&text, "launcher_read").unwrap_or_default();
         }
     }
     if let Ok(text) = std::fs::read_to_string(dir.join(launcher_profile::SETTINGS_LAUNCHER))
-        && let Some(value) = ini(&text, "gpu_device")
+        && let Some(value) = ini(&text, key)
     {
         let n = atoi(&value).max(0) as usize;
         if !launcher_read
             .split(';')
             .filter_map(|s| s.split_once('='))
-            .any(|(key, value)| key == "gpu_device" && atoi(value).max(0) as usize == n)
+            .any(|(name, value)| name == key && atoi(value).max(0) as usize == n)
         {
             menu = n;
         }
@@ -765,7 +947,6 @@ fn gpu_settings(game: &Path, profile: Option<&Path>) -> (usize, String) {
     (menu, card)
 }
 
-#[cfg(any(windows, test))]
 fn atoi(value: &str) -> i32 {
     let value = value.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
     let sign_len = usize::from(value.starts_with(['+', '-']));
@@ -987,11 +1168,13 @@ impl Early {
     /// An early preparation for game folder `out` (its assets made in `finish`; its caches in `shared`, the shared
     /// shader cache folder, or its own `cache/`), staged in `staging`, let in by the build's memory `gate`, or `None`
     /// when the preparation is not for now ([`skipped`]: a Windows game built on Linux among them), is not from nothing
-    /// (the caches have their program cache), or `LONGSHOT_PREPARE_EARLY=0` (after the finish, as before).
+    /// (the caches have their program cache), a build whose game plays on Direct3D 12 (`d3d12`), or
+    /// `LONGSHOT_PREPARE_EARLY=0` (after the finish, as before).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         asked: bool,
         windows: bool,
+        d3d12: bool,
         get: impl Fn(&str) -> Option<String>,
         out: &Path,
         shared: Option<&Path>,
@@ -1008,7 +1191,10 @@ impl Early {
         remove_staging(staging);
         let off = get("LONGSHOT_PREPARE_EARLY").is_some_and(|v| v == "0");
         let caches = shared.map_or_else(|| out.join("cache"), Path::to_path_buf);
-        if off || skipped(asked, windows, &get).is_some() || caches.join("longshot_programs.bin").exists() {
+        // (a build whose game plays on Direct3D 12 (`d3d12`): this preparation runs the Vulkan renderer's early link,
+        // and a finish it answered would stand for the build's preparation, so the Direct3D 12 one (prepare_d3d12) and its
+        // receipt would never be made. That build prepares after the finish, as before)
+        if off || d3d12 || skipped(asked, windows, &get).is_some() || caches.join("longshot_programs.bin").exists() {
             return None;
         }
         let cache_lock = match shared {
@@ -1605,7 +1791,8 @@ fn scene_preparation_mode(
 }
 
 /// Whether [`prepare_unless_kept`] would run the preparation in game folder `folder` now (its last one's key is not
-/// this one's, or it has none), read with no Vulkan call and nothing run: a launcher says a wait is coming.
+/// this one's, or it has none), read with no Vulkan call: a launcher says a wait is coming. Nothing is run but, for a game
+/// with the Direct3D 12 back end, the question which GPU it takes (crate::d3d12_gpu).
 pub fn would_prepare(
     folder: &Path,
     profile: Option<&Path>,
@@ -1615,6 +1802,9 @@ pub fn would_prepare(
 ) -> bool {
     if skipped(true, windows, &get).is_some() {
         return false;
+    }
+    if shaders_d3d12::plays(folder, profile, windows, &get) {
+        return shaders_d3d12::would_prepare(folder, profile, &get);
     }
     let cache = cache_of(folder, &get);
     match Preparation::check(folder, &cache, profile, windows, level, &get) {
@@ -1643,6 +1833,9 @@ pub fn note_failed(
     level: CompileShaders,
     get: impl Fn(&str) -> Option<String>,
 ) {
+    if shaders_d3d12::plays(folder, profile, windows, &get) {
+        return shaders_d3d12::note_failed(folder, profile, &get);
+    }
     let cache = cache_of(folder, &get);
     if let Some(p) = Preparation::check(folder, &cache, profile, windows, level, &get) {
         let path = folder.join(FAILED_KEY);
@@ -1676,6 +1869,24 @@ pub fn prepare_unless_kept(
     } else {
         None
     };
+    // (a game that plays on Direct3D 12 (the Renderer row, or a switch): its shaders alone, by a record of their own; the
+    // Vulkan ones are prepared once the choice is back on Vulkan)
+    if shaders_d3d12::plays(folder, profile, windows, &get) {
+        let kept = shaders_d3d12::kept(folder, profile, &get);
+        r.shaders_cached(kept);
+        if kept {
+            r.stage(Stage::Shaders, D3D12_STEP);
+            r.log("shaders: the Direct3D 12 shaders were prepared before from the same back end, shader list and driver: kept");
+            r.progress(1.0);
+            return true;
+        }
+        shaders_d3d12::forget(folder);
+        let done = prepare_d3d12(exe, folder, &cache, profile, level, jobs, r);
+        if done {
+            shaders_d3d12::remember(folder, profile, &get);
+        }
+        return done;
+    }
     let checked = Preparation::check(folder, &cache, profile, windows, level, &get);
     r.shaders_cached(checked.as_ref().is_some_and(|p| p.reuse.is_some()));
     if let Some(p) = &checked
@@ -2069,6 +2280,45 @@ fn windows_drivers(
     id
 }
 
+/// [`driver_id`] for the Direct3D 12 back end where Windows did not say which GPU it takes (crate::d3d12_gpu): each adapter's Direct3D driver
+/// and device, and what chooses among them (gpu/d3d12/d3d_device.cpp): `RX_D3D12_ADAPTER`, else the GPU device row,
+/// `row` ([`gpu_settings`]). `None` but on Windows.
+pub(crate) fn d3d12_driver_id(
+    row: impl FnOnce() -> (usize, String),
+    get: &impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    cfg!(windows).then(|| d3d12_drivers(build_core::machine_registry, row, get))
+}
+
+fn d3d12_drivers(
+    reg: impl Fn(&str) -> (Vec<(String, String)>, Vec<String>),
+    row: impl FnOnce() -> (usize, String),
+    get: &impl Fn(&str) -> Option<String>,
+) -> String {
+    let mut id = String::new();
+    let (_, mut adapters) = reg(WINDOWS_ADAPTERS);
+    adapters.sort();
+    for a in adapters.iter().filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_digit())) {
+        let (values, _) = reg(&format!(r"{WINDOWS_ADAPTERS}\{a}"));
+        let value = |k: &str| values.iter().find(|v| v.0.eq_ignore_ascii_case(k)).map_or("", |v| v.1.as_str());
+        id.push_str(&format!(
+            "adapter {a} {} {} {} {}\n",
+            value("DriverDesc"),
+            value("MatchingDeviceId"),
+            value("DriverVersion"),
+            value("UserModeDriverName").replace('\n', " ")
+        ));
+    }
+    match get("RX_D3D12_ADAPTER").filter(|w| !w.is_empty()) {
+        Some(want) => id.push_str(&format!("named {want}\n")),
+        None => {
+            let (menu, card) = row();
+            id.push_str(&format!("row {menu} {card}\n"));
+        }
+    }
+    id
+}
+
 /// A driver manifest's line: its path, size and write time, then its library's (`"library_path"`: a path with a folder
 /// in it is the manifest's folder's when relative, as the loader takes it; a bare name is looked for in `search`).
 fn manifest_stamp(manifest: &Path, search: &[PathBuf]) -> String {
@@ -2171,6 +2421,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         let said = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    fn a_direct3d_12_preparation_that_vulkan_s_replaced_is_told_by_the_game_s_own_line() {
+        let host = include_str!("../../../../host/rx_backend.c");
+        let said = host.lines().filter(|l| l.contains("hos_log(") && vulkan_prepared_instead(l)).count();
+        assert_eq!(said, 1, "rx_prepare_shaders says it, and nothing else does");
+        assert!(!vulkan_prepared_instead("d3d12: the preparation: 38809 programs"));
+    }
+
+    #[test]
+    fn d3d12_preparation_only_where_its_back_end_is() {
+        let dir = crate::scratch("d3d12-preparation");
+        let exe = dir.join("longshot.exe");
+        std::fs::write(&exe, b"").unwrap();
+        assert!(!has_d3d12(&exe));
+        std::fs::write(dir.join(D3D12_MODULE), b"").unwrap();
+        assert!(has_d3d12(&exe));
+    }
+
+    #[test]
+    fn the_environment_s_renderer_is_the_one_prepared() {
+        let set = |rx: Option<&str>, hos: Option<&str>, row: bool| {
+            let (rx, hos) = (rx.map(String::from), hos.map(String::from));
+            let get = move |k: &str| match k {
+                "RX_D3D12" => rx.clone(),
+                "HOS_D3D12" => hos.clone(),
+                _ => None,
+            };
+            chooses_d3d12(&get, || row)
+        };
+        assert!(!set(None, None, false), "built in alone does not play on it");
+        assert!(set(None, None, true), "the Renderer row");
+        for row in [false, true] {
+            assert!(set(Some("1"), None, row) && set(None, Some("1"), row) && set(Some("1"), Some("0"), row));
+            assert!(!set(Some("0"), None, row) && !set(None, Some("0"), row));
+            assert!(!set(Some("0"), Some("1"), row) && !set(Some(""), None, row));
+        }
+    }
+
+    #[test]
+    fn direct3d_12_s_drivers_are_the_adapters_own_and_the_gpu_chosen() {
+        let version = std::cell::Cell::new("32.0.101.8250");
+        // (an adapter with no Vulkan driver counts too)
+        let reg = |path: &str| -> (Vec<(String, String)>, Vec<String>) {
+            match path {
+                WINDOWS_ADAPTERS => (vec![], vec!["0000".into(), "Configuration".into()]),
+                p if p == format!(r"{WINDOWS_ADAPTERS}\0000") => (
+                    vec![("DriverDesc".into(), "A card".into()), ("DriverVersion".into(), version.get().into())],
+                    vec![],
+                ),
+                _ => (vec![], vec![]),
+            }
+        };
+        let row = |n: usize, id: &'static str| move || (n, id.to_string());
+        let first = d3d12_drivers(reg, row(0, ""), &|_| None);
+        assert!(first.contains("A card") && first.contains("32.0.101.8250"), "{first}");
+        assert_eq!(d3d12_drivers(reg, row(0, ""), &|_| None), first);
+        assert_ne!(d3d12_drivers(reg, row(2, "8086:e20b:0"), &|_| None), first, "another GPU chosen");
+        let named = |k: &str| (k == "RX_D3D12_ADAPTER").then(|| "Radeon".to_string());
+        assert_ne!(d3d12_drivers(reg, row(0, ""), &named), first);
+        version.set("32.0.101.9000");
+        assert_ne!(d3d12_drivers(reg, row(0, ""), &|_| None), first, "a driver update");
     }
 
     #[test]
@@ -2435,6 +2748,53 @@ mod tests {
         std::sync::Arc::new(build_core::memory::Gate::with_probes(0, None, 1, || None, |_| None))
     }
 
+    #[test]
+    fn a_plays_own_renderer_switches_are_taken_and_its_other_variables_left() {
+        let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = [
+            ("LONGSHOT_SET", "a:b=1"),
+            ("RX_D3D12", "1"),
+            ("RX_D3D12_ANY_VENDOR", "1"),
+            ("RX_D3D12", "0"),
+            ("RX_VK_FRAMEGEN", "0"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.into(), v.into()))
+        .collect();
+        let taken = renderer_switches(&env);
+        // (the last of a name, as the game has it: Vulkan, so its shaders are the ones prepared)
+        assert_eq!(taken, [("RX_D3D12", "0".to_string()), ("RX_D3D12_ANY_VENDOR", "1".to_string())]);
+        // (the row on Direct3D 12: the switch goes first)
+        assert!(!chooses_d3d12(&|k: &str| taken.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone()), || true));
+        assert!(renderer_switches(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_preparation_is_told_the_gpu_the_launch_will_take() {
+        let get = |k: &str| match k {
+            "RX_D3D12" => Some("0".to_string()),
+            "RX_D3D12_ANY_VENDOR" => Some("1".to_string()),
+            "RX_D3D12_ADAPTER" => Some("Radeon".to_string()),
+            _ => None,
+        };
+        let given = |d3d12: bool, get: &dyn Fn(&str) -> Option<String>| {
+            let mut cmd = Command::new("game");
+            renderer_env(&mut cmd, d3d12, &get);
+            let mut set: Vec<(String, String)> = cmd
+                .get_envs()
+                .map(|(k, v)| (k.to_str().unwrap().into(), v.unwrap().to_str().unwrap().into()))
+                .collect();
+            set.sort();
+            set
+        };
+        let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(
+            given(true, &get),
+            [pair("RX_D3D12", "1"), pair("RX_D3D12_ADAPTER", "Radeon"), pair("RX_D3D12_ANY_VENDOR", "1")]
+        );
+        assert_eq!(given(true, &|_| None), [pair("RX_D3D12", "1")]);
+        assert_eq!(given(false, &get), [pair("RX_D3D12", "0")], "Vulkan's preparation");
+    }
+
     /// A game folder to be, its assets made in `finish/`, and a preparation's driver: a script that makes a program
     /// cache and adds to the notes, as `--prepare-shaders` does, in the folder it runs in.
     #[cfg(unix)]
@@ -2493,10 +2853,11 @@ mod tests {
         std::fs::write(&driver, fixture).unwrap();
         let staging = out.parent().unwrap().join("work/prepare");
         let r = Reporter::to(build_core::report::Format::Text, Box::new(std::io::sink()));
-        let new = |asked: bool, windows: bool| {
+        let new_for = |asked: bool, windows: bool, d3d12: bool| {
             Early::new(
                 asked,
                 windows,
+                d3d12,
                 |_| None,
                 &out,
                 None,
@@ -2510,7 +2871,11 @@ mod tests {
                 &gate(),
             )
         };
+        let new = |asked: bool, windows: bool| new_for(asked, windows, false);
         assert!(new(false, false).is_none(), "not asked for");
+        // (a clean folder, asked for, room for it: still none for a build whose game plays on Direct3D 12, whose
+        // preparation is that back end's, after the finish (review F25))
+        assert!(new_for(true, false, true).is_none(), "a Direct3D 12 build");
         assert!(new(true, true).is_none(), "a Windows game built on Linux");
         let early = new(true, false).unwrap();
         assert_eq!(early.finish(&r), None, "never started: the preparation runs at the end, as before");
@@ -2538,6 +2903,7 @@ mod tests {
         let early = Early::new(
             true,
             false,
+            false,
             |_| None,
             &out,
             None,
@@ -2557,6 +2923,7 @@ mod tests {
         assert!(!out.join("cache/longshot_programs.bin").exists());
         let early = Early::new(
             true,
+            false,
             false,
             |_| None,
             &out,
@@ -2581,6 +2948,7 @@ mod tests {
         let early = Early::new(
             true,
             false,
+            false,
             |_| None,
             &out,
             None,
@@ -2603,6 +2971,7 @@ mod tests {
             std::fs::write(&driver, format!("#!/bin/sh\necho 'a line'\nexit {exit}\n")).unwrap();
             let early = Early::new(
                 true,
+                false,
                 false,
                 |_| None,
                 &out,
@@ -2642,6 +3011,7 @@ mod tests {
         let early = Early::new(
             true,
             false,
+            false,
             |_| None,
             &out,
             None,
@@ -2673,6 +3043,7 @@ mod tests {
     ) -> std::sync::Arc<Early> {
         let early = Early::new(
             true,
+            false,
             false,
             |_| None,
             out,
@@ -2831,6 +3202,7 @@ mod tests {
         let early = Early::new(
             true,
             false,
+            false,
             |_| None,
             &out,
             None,
@@ -2860,6 +3232,7 @@ mod tests {
         std::fs::remove_file(&pid_file).unwrap();
         let early = Early::new(
             true,
+            false,
             false,
             |_| None,
             &out,
@@ -2900,6 +3273,7 @@ mod tests {
         let next = Early::new(
             true,
             false,
+            false,
             |k| (k == "LONGSHOT_PREPARE_EARLY").then(|| "0".to_string()),
             &out,
             None,
@@ -2913,6 +3287,30 @@ mod tests {
             &gate(),
         );
         assert!(next.is_none() && !staging.exists());
+    }
+
+    /// A folder with both back ends that plays on Vulkan (`RX_D3D12=0`, another maker's GPU) waits for Vulkan's shaders alone,
+    /// not for the Direct3D 12 ones too (up to an hour more).
+    #[cfg(unix)]
+    #[test]
+    fn vulkan_s_preparation_never_runs_direct3d_12_s_after_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::scratch("shaders-vulkan-alone");
+        std::fs::create_dir_all(d.join("cache")).unwrap();
+        std::fs::write(d.join(D3D12_MODULE), b"back end").unwrap();
+        let exe = d.join("longshot");
+        std::fs::write(&exe, "#!/bin/sh\necho \"$RX_D3D12\" >> ran\necho '@@done shaders'\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let r = Reporter::to(build_core::report::Format::Text, Box::new(std::io::sink()));
+        let run = |d3d12| {
+            let _ = std::fs::remove_file(d.join("ran"));
+            let of = if d3d12 { prepare_d3d12 } else { prepare_in };
+            assert!(of(&exe, &d, &d.join("cache"), None, CompileShaders::Most, 1, &r));
+            std::fs::read_to_string(d.join("ran")).unwrap()
+        };
+        assert_eq!(run(false), "0\n", "Vulkan's, once, and nothing after it");
+        assert_eq!(run(true), "1\n", "Direct3D 12's, once, and nothing before it");
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
@@ -2951,6 +3349,7 @@ mod tests {
         let staging = d.join("work/prepare");
         let early = Early::new(
             true,
+            false,
             false,
             |_| None,
             &out,
@@ -3091,6 +3490,7 @@ mod tests {
         let early = Early::new(
             true,
             false,
+            false,
             |_| None,
             &out,
             None,
@@ -3150,6 +3550,7 @@ mod tests {
         let new = || {
             Early::new(
                 true,
+                false,
                 false,
                 |_| None,
                 &out,

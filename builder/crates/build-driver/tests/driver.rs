@@ -1726,8 +1726,15 @@ fn a_runtime_alone_leaves_the_lift_in_its_work_folder() {
     let rust = d.join("liblongshot_rs.a");
     assert!(build::runtime_only(&p, &[], Some(&rust), &out, &st, &r).is_err(), "no such library");
     std::fs::write(&rust, b"the game's Rust").unwrap();
-    build::runtime_only(&p, &[], Some(&rust), &out, &st, &r).unwrap();
-    assert!(build_driver::prebuilt_runtime::open(&out, cfg!(windows)).is_ok());
+    let made = build::runtime_only(&p, &[], Some(&rust), &out, &st, &r);
+    if cfg!(windows) {
+        // (the stand-in makes no Direct3D 12 back end, and no Windows release goes out without it)
+        let e = made.err().unwrap().to_string();
+        assert!(e.contains(&format!("it has no {}", build_compile::D3D12_MODULE)), "{e}");
+    } else {
+        made.unwrap();
+        assert!(build_driver::prebuilt_runtime::open(&out, false).is_ok());
+    }
     assert_eq!(std::fs::read_to_string(&header).unwrap(), old);
     assert!(build::runtime_only(&p, &[build_driver::Upscaler::Dlss], None, &out, &st, &r).is_err(), "NVIDIA's SDK");
 }
@@ -1748,6 +1755,7 @@ impl Compile for EitherCompile {
             game: Some(rt.join(build_core::game_layout::program_name(w))),
             renderer: Some(rt.join(if w { "longshot_vk.dll" } else { "longshot_vk.so" })),
             game_module: Some(module),
+            d3d12: (w && o.settings.d3d12).then(|| rt.join(build_compile::D3D12_MODULE)),
             ..Compiled::default()
         }))
     }
@@ -1764,10 +1772,16 @@ fn a_build_over_the_carried_runtime_installs_it_and_one_without_takes_the_module
     let nup = d.join("game.nup");
     std::fs::write(&nup, b"stand-in").unwrap();
     let (exe, vk) = (build_core::game_layout::program_name(w), if w { "longshot_vk.dll" } else { "longshot_vk.so" });
-    let from = [d.join(exe), d.join(vk)];
-    std::fs::write(&from[0], b"the prebuilt executable").unwrap();
-    std::fs::write(&from[1], b"the prebuilt renderer").unwrap();
-    rt::write(&rt::carried(&root, w), &[&from[0], &from[1]], w, "v9.9-test".into(), rt::CPU.into()).unwrap();
+    let d3d12 = [build_compile::D3D12_MODULE, build_driver::runtimes::MESA_NAME];
+    let d3d12: &[&str] = if w { &d3d12 } else { &[] };
+    std::fs::write(d.join(exe), b"the prebuilt executable").unwrap();
+    std::fs::write(d.join(vk), b"the prebuilt renderer").unwrap();
+    for name in d3d12 {
+        std::fs::write(d.join(name), format!("the prebuilt {name}")).unwrap();
+    }
+    let from: Vec<PathBuf> = [exe, vk].iter().chain(d3d12).map(|name| d.join(name)).collect();
+    let from: Vec<&Path> = from.iter().map(PathBuf::as_path).collect();
+    rt::write(&rt::carried(&root, w), &from, w, "v9.9-test".into(), rt::CPU.into()).unwrap();
     let out = d.join("Longshot");
     let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
     (o.root, o.work, o.store, o.jobs) = (Some(root.clone()), Some(d.join("work")), Some(d.join("store")), Some(2));
@@ -1777,13 +1791,28 @@ fn a_build_over_the_carried_runtime_installs_it_and_one_without_takes_the_module
     let r = Reporter::to(Format::Json, Box::new(Buf::default()));
     let module = out.join(if w { build_compile::GAME_MODULE_DLL } else { build_compile::GAME_MODULE_SO });
 
+    // (Mesa's licences go into the game folder with its DLL)
+    let licences = root.join("third_party/mesa-spirv-to-dxil");
+    std::fs::create_dir_all(&licences).unwrap();
+    for file in ["LICENSE", "PROVENANCE.md"] {
+        std::fs::write(licences.join(file), "MIT").unwrap();
+    }
     o.prebuilt_runtime = None;
+    if w {
+        // (the runtime's own copy of Mesa's compiler is the one taken, not a downloaded one: this stand-in is refused, as
+        // any that is not the pinned file is)
+        o.d3d12 = true;
+        let e = build::build(&o, &places(&o), &st, &r).unwrap_err().to_string();
+        assert!(e.contains(build_driver::runtimes::MESA_NAME) && e.contains("a vendor's file"), "{e}");
+        o.d3d12 = false;
+    }
     build::build(&o, &places(&o), &st, &r).unwrap();
     assert_eq!(std::fs::read(out.join(exe)).unwrap(), b"the prebuilt executable");
     assert_eq!(std::fs::read(out.join(vk)).unwrap(), b"the prebuilt renderer");
     assert_eq!(std::fs::read(&module).unwrap(), b"the module");
     let rec = build_driver::folder::Record::read(&out).unwrap();
     assert_eq!((rec.runtime.as_deref(), rec.runtime_switch.as_deref()), (Some("v9.9-test"), None));
+    assert!(d3d12.iter().all(|name| !out.join(name).exists()), "the Direct3D 12 back end, not asked for");
 
     std::fs::remove_dir_all(rt::carried(&root, w)).unwrap();
     build::build(&o, &places(&o), &st, &r).unwrap();

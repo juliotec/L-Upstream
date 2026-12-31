@@ -35,6 +35,8 @@ export const RESTART_BADGE = 'After a restart';
 export const BADGES = [
   { test: /shown only on NVIDIA GPUs/i, label: 'NVIDIA GPUs only', shown: true },
   { test: /shown only on AMD GPUs/i, label: 'AMD GPUs only', shown: true },
+  { test: /shown only on Windows with an Intel GPU/i, label: 'Intel GPUs on Windows', shown: true },
+  { test: /shown only with the Direct3D 12 renderer/i, label: 'With Direct3D 12', shown: true },
   { test: /shown where DLSS runs/i, label: 'Where DLSS runs', shown: true },
   { test: /\bshown with NVIDIA DLSS\b/i, label: 'With NVIDIA DLSS', shown: true },
   { test: /\bshown with DLAA only\b/i, label: 'With DLAA', shown: true },

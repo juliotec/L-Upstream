@@ -36,6 +36,8 @@
 #include "astc_hand_blocks.h"
 #include "host_shaders/astc_decoder_comp_spv.h"
 #include "host_shaders/astc_texels_comp_spv.h"
+#include "host_shaders/astc_decoder_no_tables_comp_spv.h"   // (the Direct3D 12 back end's builds: --no-tables)
+#include "host_shaders/astc_texels_no_tables_comp_spv.h"
 #include "host_shaders/astc_bc_comp_spv.h"
 #include "host_shaders/bc3_from_texels_comp_spv.h"
 #include "host_shaders/bc_encoder_comp_spv.h"
@@ -252,6 +254,7 @@ struct Buf {
     void* ptr = nullptr;
 };
 
+bool g_no_tables = false;   // (--no-tables: the decoders built with ASTC_NO_TABLES, the Direct3D 12 back end's)
 bool g_spec = false;   // (--spec: every level decoded by the pipeline specialized for its footprint)
 
 struct Gpu {
@@ -387,6 +390,7 @@ struct Gpu {
 
         VkShaderModuleCreateInfo smci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         smci.codeSize = sizeof(ASTC_DECODER_COMP_SPV), smci.pCode = ASTC_DECODER_COMP_SPV;
+        if (g_no_tables) smci.codeSize = sizeof(ASTC_DECODER_NO_TABLES_COMP_SPV), smci.pCode = ASTC_DECODER_NO_TABLES_COMP_SPV;
         VkShaderModule shader{};
         CHECK(vkCreateShaderModule(device, &smci, nullptr, &shader) == VK_SUCCESS);
         const VkDescriptorSetLayoutBinding bindings[2] = {
@@ -730,7 +734,8 @@ struct Err {
 
 bool make_bc3_pipes(Gpu& gpu, Bc3Pipes& p) {
     struct Spec { const uint32_t* code; size_t bytes; VkDescriptorType b0; uint32_t push; };
-    const Spec specs[3] = {{ASTC_TEXELS_COMP_SPV, sizeof ASTC_TEXELS_COMP_SPV, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sizeof(AstcPush) + 12},
+    const Spec specs[3] = {{g_no_tables ? ASTC_TEXELS_NO_TABLES_COMP_SPV : ASTC_TEXELS_COMP_SPV,
+                            g_no_tables ? sizeof ASTC_TEXELS_NO_TABLES_COMP_SPV : sizeof ASTC_TEXELS_COMP_SPV, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sizeof(AstcPush) + 12},
                            {BC3_FROM_TEXELS_COMP_SPV, sizeof BC3_FROM_TEXELS_COMP_SPV, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 20},
                            {BC_ENCODER_COMP_SPV, sizeof BC_ENCODER_COMP_SPV, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 24}};
     const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1}};
@@ -1164,7 +1169,8 @@ int run_gpu(const std::vector<Vector>& vectors, const char* device) {
     }
     if (failed) return 1;
     std::printf("PASS: the GPU ASTC decoder equals astcenc and texdecode on the GPU%s\n",
-                g_spec ? ", specialized a footprint (specialization constants 1 and 2)" : "");
+                g_no_tables ? ", built with no constant arrays (ASTC_NO_TABLES)"
+                : g_spec ? ", specialized a footprint (specialization constants 1 and 2)" : "");
     return 0;
 }
 
@@ -1179,14 +1185,15 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--device") && i + 1 < argc) gpu = true, device = argv[++i];
         else if (!std::strcmp(argv[i], "--cpu-only")) gpu = false;
         else if (!std::strcmp(argv[i], "--spec")) g_spec = true;
+        else if (!std::strcmp(argv[i], "--no-tables")) g_no_tables = true;
         else if (!vectors_arg) vectors_arg = i;
         else {
-            std::fprintf(stderr, "usage: %s vectors.vec [--cpu-only | --gpu [--device NAME_SUBSTRING] [--spec]]\n", argv[0]);
+            std::fprintf(stderr, "usage: %s vectors.vec [--cpu-only | --gpu [--device NAME_SUBSTRING] [--spec] [--no-tables]]\n", argv[0]);
             return 2;
         }
     }
     if (!vectors_arg) {
-        std::fprintf(stderr, "usage: %s vectors.vec [--cpu-only | --gpu [--device NAME_SUBSTRING] [--spec]]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s vectors.vec [--cpu-only | --gpu [--device NAME_SUBSTRING] [--spec] [--no-tables]]\n", argv[0]);
         return 2;
     }
     if (const char* on = std::getenv("LS_GPU"); gpu && (!on || std::strcmp(on, "1"))) {

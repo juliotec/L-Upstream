@@ -143,6 +143,8 @@ pub const LAYOUT_TEXT: &str = concat!(
     "frame_rate_cap_custom int32_t 0\n",
     "nvidia_reflex int32_t 0\n",
     "amd_anti_lag_2 int32_t 0\n",
+    "intel_xell int32_t 0\n",
+    "renderer int32_t 0\n",
     "gpu_device int32_t 0\n",
     "gpu_device_id char 512\n",
     "headset int32_t 0\n",
@@ -518,6 +520,8 @@ pub struct LsSettings {
     pub frame_rate_cap_custom: i32,
     pub nvidia_reflex: i32,
     pub amd_anti_lag_2: i32,
+    pub intel_xell: i32,
+    pub renderer: i32,
     pub gpu_device: i32,
     pub gpu_device_id: [u8; 512],
     pub headset: i32,
@@ -732,7 +736,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 339] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 341] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -866,6 +870,8 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 339] = [
     ("frame_rate_cap_custom", "int", &["renderer", "host"], false),
     ("nvidia_reflex", "int", &["renderer"], false),
     ("amd_anti-lag_2", "int", &["renderer"], false),
+    ("intel_xell", "int", &["renderer"], true),
+    ("renderer", "int", &["host"], true),
     ("gpu_device", "gpu", &["renderer"], true),
     ("headset", "int", &["renderer", "host"], true),
     ("headset_view", "int", &["renderer", "host"], false),
@@ -1220,6 +1226,8 @@ impl LsSettings {
             frame_rate_cap_custom: 0,
             nvidia_reflex: 0,
             amd_anti_lag_2: 0,
+            intel_xell: 0,
+            renderer: 0,
             gpu_device: 0,
             gpu_device_id: [0; 512],
             headset: 0,
@@ -1571,6 +1579,8 @@ impl LsSettings {
             "frame_rate_cap_custom" => self.frame_rate_cap_custom = v,
             "nvidia_reflex" => self.nvidia_reflex = v,
             "amd_anti-lag_2" => self.amd_anti_lag_2 = v,
+            "intel_xell" => self.intel_xell = v,
+            "renderer" => self.renderer = v,
             "gpu_device" => self.gpu_device = v,
             "headset" => self.headset = v,
             "headset_view" => self.headset_view = v,
@@ -1918,6 +1928,8 @@ impl LsSettings {
             "frame_rate_cap_custom" => self.frame_rate_cap_custom,
             "nvidia_reflex" => self.nvidia_reflex,
             "amd_anti-lag_2" => self.amd_anti_lag_2,
+            "intel_xell" => self.intel_xell,
+            "renderer" => self.renderer,
             "gpu_device" => self.gpu_device,
             "headset" => self.headset,
             "headset_view" => self.headset_view,

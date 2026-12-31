@@ -1,0 +1,76 @@
+#version 450
+// (longshot) The Direct3D 12 back end's bounce: a home goes back to its pool as far as the views changed it (d3d_draw.cpp
+// back_diff, docs/d3d12.md section 5.1). home: the live copy in VRAM the views wrote; shadow: the home as its pool has it (its
+// copies in, and what went back); pool: the range in guest memory. Each from the range's start, count words. Each word where the
+// home differs from its shadow is written to the pool and to the shadow; every other word is left as the pool has it, the ones
+// beside it too: the CPU may have written them since the copy in. A group compares a tile of 4096 words (16 KB), 16 words an
+// invocation, a wave's lanes at words side by side. A tile inside the range, as each is but a range's last, has all its reads
+// issued before any is compared.
+// The pool is system memory across PCIe, and how its words are written is the cost (section 5.1): a store of a wave's lanes side
+// by side is one write where it fills a line of 64 bytes, but goes word by word, one after the other, where the line has gaps.
+// So a line changed whole is written side by side, and the others by an invocation a line, a word at a time: each store then has
+// a word of many lines. No atomics on the pool: the B580 writes the line around one back whole, over the CPU's words
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) buffer Home { uint w[]; } home;
+layout(std430, binding = 1) buffer Shadow { uint w[]; } shadow;
+layout(std430, binding = 2) buffer Pool { uint w[]; } pool;
+layout(std430, binding = 3) buffer Mirror { uint w[]; } mirror;   // (the range in the pool's VRAM mirror: each word the pool gets)
+// how, bits: 1, each word the pool gets goes to the mirror too. 2 (alone), the range is left out of the pool (RX_D3D12_BACK_LEAVE):
+// every word of the home to the mirror, none compared, the pool and the shadow as they are. 4, the range was left out before: a word
+// the pool has not as the shadow has it is one the CPU wrote since, and stays
+layout(push_constant) uniform P { uint count; uint how; } pc;
+shared uint changed[256];   // (the tile's 256 lines of 16 words: a bit for each word that differs)
+shared uint word[4096];     // (the home's words of the tile)
+void main() {
+    const uint lane = gl_LocalInvocationID.x;
+    const uint tile = (gl_WorkGroupID.x + gl_WorkGroupID.y * 65535u) * 4096u;   // (past 65535 groups: rows of 65535)
+    if (pc.how == 2u) {
+        for (uint k = 0u; k < 16u; k++) {
+            const uint i = tile + k * 256u + lane;
+            if (i < pc.count) mirror.w[i] = home.w[i];
+        }
+        return;
+    }
+    changed[lane] = 0u;
+    barrier();
+    uint w[16];   // (the home's words this invocation read)
+    uint s[16];   // (and its shadow's)
+    if (tile + 4096u <= pc.count) {   // (the whole tile in the range: every read issued, then the compares)
+        for (uint k = 0u; k < 16u; k++) w[k] = home.w[tile + k * 256u + lane];
+        for (uint k = 0u; k < 16u; k++) s[k] = shadow.w[tile + k * 256u + lane];
+    } else {   // (a range's last tile, partly past its end, or a group past it all)
+        for (uint k = 0u; k < 16u; k++) {
+            const uint i = tile + k * 256u + lane;
+            w[k] = 0u;
+            s[k] = 0u;
+            if (i < pc.count) {
+                w[k] = home.w[i];
+                s[k] = shadow.w[i];
+            }
+        }
+    }
+    if ((pc.how & 4u) != 0u)
+        for (uint k = 0u; k < 16u; k++)
+            if (w[k] != s[k] && pool.w[tile + k * 256u + lane] != s[k]) w[k] = s[k];
+    for (uint k = 0u; k < 16u; k++) {
+        const uint at = k * 256u + lane;
+        if (w[k] != s[k]) {
+            word[at] = w[k];
+            atomicOr(changed[at >> 4], 1u << (at & 15u));
+        }
+    }
+    barrier();
+    for (uint k = 0u; k < 16u; k++) {
+        const uint at = k * 256u + lane;
+        if (w[k] != s[k]) {
+            shadow.w[tile + at] = w[k];
+            if ((pc.how & 1u) != 0u) mirror.w[tile + at] = w[k];
+            if (changed[at >> 4] == 0xffffu) pool.w[tile + at] = w[k];
+        }
+    }
+    const uint bits = changed[lane];
+    if (bits != 0u && bits != 0xffffu) {   // (a line with gaps: this invocation's own)
+        for (uint k = 0u; k < 16u; k++)
+            if ((bits & (1u << k)) != 0u) pool.w[tile + lane * 16u + k] = word[lane * 16u + k];
+    }
+}

@@ -2107,7 +2107,10 @@
                 "sgsr2",
                 "rayTracing",
                 "vrs",
-                "fsr4Fg"
+                "fsr4Fg",
+                "xell",
+                "framegenAuto",
+                "direct3d12"
               ]
             },
             "type": "array"
@@ -2461,7 +2464,10 @@
               "sgsr2",
               "rayTracing",
               "vrs",
-              "fsr4Fg"
+              "fsr4Fg",
+              "xell",
+              "framegenAuto",
+              "direct3d12"
             ]
           },
           "notPickable": {

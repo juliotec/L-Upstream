@@ -168,6 +168,12 @@ pub struct Settings {
     pub sl_sdk: Option<PathBuf>,
     /// `LONGSHOT_FSR=1`: AMD FSR 4.
     pub fsr: bool,
+    /// The Direct3D 12 back end (`longshot_d3d12.dll`, gpu/d3d12) beside the Vulkan one, for a Windows game on the
+    /// llvm-mingw route; `LONGSHOT_D3D12=0` leaves it out: nothing of it is read, compiled or linked.
+    pub d3d12: bool,
+    /// `LONGSHOT_XEFG_SDK`: Intel's XeSS Frame Generation SDK (its `inc/`), for that back end's plugin
+    /// ([`crate::XEFG_PLUGIN`]); without it the back end has no frame generation.
+    pub xefg_sdk: Option<PathBuf>,
     /// `LONGSHOT_TRACY=1`: a Tracy build (a developer's).
     pub tracy: bool,
     /// `LONGSHOT_TRACY_FIBERS=1`: the game's fibers told to Tracy.
@@ -176,6 +182,8 @@ pub struct Settings {
     pub release: bool,
     /// `RX_VK_PGO`: the renderer's profile.
     pub vk_pgo: Pgo,
+    /// `RX_D3D12_PGO`: the Direct3D 12 back end's.
+    pub d3d12_pgo: Pgo,
     /// `RX_HOT_OPT`: the guest profile's hot units' level (O2).
     pub hot_level: Level,
     /// `RX_A64_RT_O2` (on unless off): the lift's runtime (`gen/rt/a64_rt.c`, `a64_fp.c`) at -O2.
@@ -276,10 +284,13 @@ impl Settings {
             ngx_sdk: path(get("LONGSHOT_NGX_SDK")),
             sl_sdk: path(get("LONGSHOT_SL_SDK")),
             fsr: get("LONGSHOT_FSR").as_deref() == Some("1"),
+            d3d12: get("LONGSHOT_D3D12").is_none_or(|v| build_core::switch(&v) != Some(false)),
+            xefg_sdk: path(get("LONGSHOT_XEFG_SDK")),
             tracy: get("LONGSHOT_TRACY").as_deref() == Some("1"),
             tracy_fibers: get("LONGSHOT_TRACY_FIBERS").as_deref() == Some("1"),
             release: get("RX_RELEASE").as_deref() == Some("1"),
             vk_pgo: Pgo::from(get("RX_VK_PGO")),
+            d3d12_pgo: Pgo::from(get("RX_D3D12_PGO")),
             hot_level: level("RX_HOT_OPT", Level::O2),
             // (on unless set off)
             a64_rt_o2: get("RX_A64_RT_O2").is_none_or(|v| build_core::switch(&v) != Some(false)),
@@ -443,6 +454,8 @@ mod tests {
         assert!(!s.a64_rt_o2, "RX_A64_RT_O2 set but empty is off");
         assert_eq!(s.third_party_objects, Some(None));
         assert_eq!(settings(&[("RX_VK_PGO", "gen")]).vk_pgo, Pgo::Generate);
+        let d3d12 = settings(&[("RX_D3D12_PGO", "gen")]);
+        assert!(d3d12.d3d12_pgo == Pgo::Generate && d3d12.vk_pgo == Pgo::Off, "each back end has its own");
     }
 
     #[test]

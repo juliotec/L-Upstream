@@ -2,6 +2,7 @@
    its shaders, so the host must know the renderer before the start returns; a start that failed is not started. */
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>   /* (getenv: rx_start reads RX_D3D12 on Windows) */
 #include "c_check.h"
 typedef void *PVOID;
 typedef void *HMODULE;
@@ -18,6 +19,9 @@ static int wgr_start(void *hwnd) { (void)hwnd; return 0; }
 static void flush_early(void) {}
 static const LsVkRenderer *load_vulkan(const char *dll);
 int rx_startup_view(LsStartupView *out);
+/* (Vulkan's start alone: the Direct3D 12 back end's, Windows' only, asks more of the host than stands here;
+   gpu/d3d12/tests has its own) */
+#undef _WIN32
 #include "cut/startup_view.inc"
 
 static int starts, during, during_on;
