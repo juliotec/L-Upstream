@@ -686,7 +686,7 @@ Your manifest lists the permissions the mod needs (`permissions`) and those it m
 | `audio.pad` | Can choose which of the game's sounds play from your controller's speaker | low |
 | `ui.hud` | Can draw on your screen over the game | low |
 | `ui.pausemenu` | Can add pages and buttons to the game's pause menu | low |
-| `ui.titlemenu` | Can change the title screen's logo and video, replace its Continue, choose which of your saves it loads and add an entry of its own to the title screen's list | medium |
+| `ui.titlemenu` | Can change the title screen's logo, video and music, replace its Continue, choose which of your saves it loads and add an entry of its own to the title screen's list | medium |
 | `ui.window` | Can open its own windows | low |
 | `ui.settings` | Can show its own page in the Mods tab | low |
 | `gfx.world` | Can draw its own shapes and labels in the game's world | low |
@@ -1128,10 +1128,12 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `game.titleMenu.removeEntry`,
 `game.titleMenu.replaceButton`,
 `game.titleMenu.resetLogo`,
+`game.titleMenu.resetMusic`,
 `game.titleMenu.resetVideo`,
 `game.titleMenu.setCapture`,
 `game.titleMenu.setEntry`,
 `game.titleMenu.setLogo`,
+`game.titleMenu.setMusic`,
 `game.titleMenu.setVideo`,
 `game.update`,
 `gfx`,

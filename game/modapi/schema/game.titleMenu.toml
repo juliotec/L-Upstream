@@ -1,7 +1,7 @@
 # game.titleMenu: the title screen's buttons (api::services::title_menu over game_api::TitleMenuGame), and a mod's own
 # entry in its list with the presses it gets (game_core::title_menu::entry, the title list's spare slot found by the
 # menu screens' hook). The fake game: modtool testing_game (game.titleMenu). A nested namespace of `game`.
-# The logo and video are handled by services::title_menu::look.
+# The logo, video and music are handled by services::title_menu::look.
 
 [namespace]
 name = "game.titleMenu"
@@ -15,9 +15,9 @@ or stops, and meanwhile another's `setEntry` answers false. It is apart from `re
 Continue and another the entry. While the entry has the focus the game gets none of A, left and right: they come to \
 the mod as `entryPressed`; with `setCapture(true)` (a choice being made on the entry) B, up and down come to it too, \
 so the focus stays. The entry shows only while the title's list does (not while the title is skipped, nor on the file \
-list).\n\nA mod can also show its own logo and video in \
-place of the game's (docs/modding/title-menu.md). One mod holds those at a time: the first to set either, until \
-it has put both back or stops; meanwhile another's `setLogo` and `setVideo` answer false. They are \
+list).\n\nA mod can also show its own logo, video and music in \
+place of the game's (docs/modding/title-menu.md). One mod holds those at a time: the first to set any of them, until \
+it has put them all back or stops; meanwhile another's `setLogo`, `setVideo` and `setMusic` answer false. They are \
 apart from `replaceButton`: one mod may have Continue and another the look."""
 
 [[function]]
@@ -123,8 +123,8 @@ contexts = ["mod"]
 doc = """Plays this video in place of the title's, from the next time the title starts playing it (set before the \
 title shows, it is the title's from its start): a WebM of the mod's own folder (a path as `longshot/files` takes it), \
 whose video is AV1, as the game's movies are: 1920x1080 at 60 frames a second, 8-bit 4:2:0, with no sound track (the \
-title's music is a stream of its own, and stays the game's). ArgumentError for another file (its start is checked); \
-false when another mod holds the title's look."""
+music is `setMusic`'s). ArgumentError for another file (its start is checked); false when another mod holds the title's \
+look."""
 params = [{ name = "video", type = "string", doc = "The WebM's path in the mod's folder." }]
 returns = { type = "bool", doc = "True when it is the title's video from its next start." }
 
@@ -134,3 +134,28 @@ since = "0.1"
 permission = "ui.titlemenu"
 contexts = ["mod"]
 doc = "The game's own video again, from the title's next start (nothing when the mod set none). Its stop does it too."
+
+[[function]]
+name = "setMusic"
+since = "0.1"
+permission = "ui.titlemenu"
+contexts = ["mod"]
+doc = """Plays this music in place of the title's, from the next time the title starts playing it: an Ogg Vorbis or \
+WAV file of the mod's own folder, at most 16 MB, made the game's own stream on the player's PC as \
+`longshot/content`'s `sound` makes one (the title's channels, 48 kHz, played once as the title's is: this game's title \
+stream doesn't loop), on a thread of its own and once: the next start with the same file finds it made, and the same \
+file asked for again starts nothing over. Until it is made, the game's music plays (the log says \
+when it is). The title's music in this game is a 6-channel Opus stream: the file's left and right are put on its channels of \
+pan 0 and 1, the others silent, by the game's own Opus encoder (docs/modding/title-menu.md#music). False when \
+another mod holds the title's look, or when this game's title stream is of a kind that cannot be \
+replaced. A file that turns out damaged or too long still answers true: it is read after the call, the log says why it \
+failed, and the game's music plays."""
+params = [{ name = "music", type = "string", doc = "The sound file's path in the mod's folder." }]
+returns = { type = "bool", doc = "True when it was asked for: made (or found made) for the title's next start." }
+
+[[function]]
+name = "resetMusic"
+since = "0.1"
+permission = "ui.titlemenu"
+contexts = ["mod"]
+doc = "The game's own music again, from the title's next start (nothing when the mod set none). Its stop does it too."

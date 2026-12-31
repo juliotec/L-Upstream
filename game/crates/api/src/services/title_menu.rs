@@ -1,7 +1,7 @@
 //! `game.titleMenu` (permission `ui.titlemenu`): the title screen's Continue taken over by a mod, over
 //! [`game_api::TitleMenuGame`], which counts its presses and answers it for a load; the services' frame hands each
 //! press to its button's `pressed`, and gives the button back when the player takes the permission away. And a mod's
-//! own entry in the title's list ([`entry`]) and its own logo and video ([`look`]).
+//! own entry in the title's list ([`entry`]) and its own logo, video and music ([`look`]).
 
 pub(crate) mod entry;
 pub(crate) mod look;
@@ -48,7 +48,7 @@ impl Services {
         {
             self.title_entry_let_go(&owner);
         }
-        // (the logo and video a mod set too)
+        // (the logo, video and music a mod set too)
         if let Some(holder) = self.title_look.get_mut().holder.clone()
             && !self.holds_p(&holder, Permission::UiTitlemenu)
         {
@@ -173,7 +173,7 @@ impl GameTitleMenuApi for Services {
         }))
     }
 
-    // ---- a mod's own logo and video (look) ----
+    // ---- a mod's own logo, video and music (look) ----
 
     fn set_logo(&self, cx: &mut CallCx<'_>, image: &str) -> ApiResult<bool> {
         if !self.title_look.borrow().may(cx.mod_id) || !crate::textures::title_logo_swappable() {
@@ -208,6 +208,42 @@ impl GameTitleMenuApi for Services {
             if crate::title_media::set_video(None) {
                 host_sys::log::info(&format!("title screen: {} put the game's video back", cx.mod_id));
             }
+            t.settle();
+        }
+        Ok(())
+    }
+
+    fn set_music(&self, cx: &mut CallCx<'_>, music: &str) -> ApiResult<bool> {
+        if !self.title_look.borrow().may(cx.mod_id) {
+            return Ok(false);
+        }
+        let lower = music.to_ascii_lowercase();
+        if !lower.ends_with(".ogg") && !lower.ends_with(".wav") {
+            return Err(ApiError::argument(format!(
+                "{music}: the title's music is an Ogg Vorbis (.ogg) or WAV (.wav) file"
+            )));
+        }
+        let file = self.files_host_file(cx, music)?;
+        let Some(title) = self.game.title_menu.music() else {
+            host_sys::log::warn(&format!(
+                "title screen: {}'s music ({music}) is not played: none is known here",
+                cx.mod_id
+            ));
+            return Ok(false);
+        };
+        if let Err(e) = crate::title_media::music_replaceable(title) {
+            host_sys::log::warn(&format!("title screen: {}'s music ({music}) is not played: {e}", cx.mod_id));
+            return Ok(false);
+        }
+        Ok(self.title_music_play(cx, title, music, file))
+    }
+
+    fn reset_music(&self, cx: &mut CallCx<'_>) -> ApiResult<()> {
+        let mut t = self.title_look.borrow_mut();
+        if t.music && t.holder.as_ref() == Some(cx.mod_id) {
+            t.music = false;
+            crate::title_media::set_music(None);
+            host_sys::log::info(&format!("title screen: {} put the game's music back", cx.mod_id));
             t.settle();
         }
         Ok(())

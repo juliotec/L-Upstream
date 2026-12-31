@@ -585,5 +585,8 @@ pub fn from_sound(pcm: &[i16], channels: usize, rate: u32, stream: Stream, how: 
     write(&at48, to, start).map_err(|e| e.to_string())
 }
 
+/// Codec 2 (Opus): the game's Opus streams (the title's music) made from a mod's sound.
+pub mod opus;
+
 #[cfg(test)]
 mod tests;

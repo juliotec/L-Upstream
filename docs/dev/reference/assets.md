@@ -39,6 +39,14 @@ sRGB colour. Every other texture and byte of the model is the game's.
   swapped), the block height of a level the first's lowered to its rows. R8G8B8A8 and BC7, unorm or sRGB, are written;
   BC7 by the port of bc7enc (`bc7`).
 - **BWAV** (`bwav.rs`): DSP-ADPCM, one or two channels, with a loop; the layout is the one `host/audio_source.h` reads.
+  Opus (codec 2, `bwav/opus.rs`), the title's music stream (`Sound/Resource/Stream/Dm_Title_0005.bwav`): 6 channels,
+  pans 0 to 5, each its own data (an Opus header chunk `0x80000001`, a data chunk `0x80000004`, then each 20 ms packet
+  as a big-endian length, its final range and its bytes), every channel's data the same size (833,170 bytes: 4,930
+  packets of about 161 bytes, 64.4 kb/s) at a fixed stride from 0x200 (0xCB6C0). The stream's first second is a
+  prefetch in `Sound/Resource/Event_Dm_Title_0005.bars.zs` (a BWAV at 0x700 with the stream's CRC and its channel
+  table, the stream's offsets included: 0xCB8C0, 0x196F80... at each channel's +0x30), and the game reads each channel
+  on from those offsets: a made stream keeps every channel where the game's is (measured 2026-12-01: six tones, one a
+  channel, only the first heard while the channels sat elsewhere).
 
 - **Animations** (`clips.rs`, `resfile.rs`): a BFRES 10 with no model; each clip an FSKA record (0x50 bytes) and a block
   of its own (bones of 0x38 bytes, their base values, curves of 0x30, the curves' frames and keys), which no other clip

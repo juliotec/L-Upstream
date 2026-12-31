@@ -618,11 +618,12 @@ impl Session {
         self.services.set_start(&root, true, Vec::new());
         // (the title screen as a game start leaves it: no entry)
         game_core::title_menu::entry::set_entry(None);
-        // (the title screen as a game start leaves it: the game's logo and video; its logo swappable, as with a
+        // (the title screen as a game start leaves it: the game's logo, video and music; its logo swappable, as with a
         // mod listing ui.titlemenu)
         api::textures::stand_in_logo_swappable(true);
         api::textures::set_title_logo(None);
         api::title_media::set_video(None);
+        api::title_media::set_music(None);
         // (the system mods it depends on start first, as the game starts its own before the player's; one switched off
         // is linked still, as the build's are: its exports are known, its calls refused while it does not run)
         // (and the mods beside it the resolver chose: the stand-ins, the added mods not switched off)

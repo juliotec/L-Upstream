@@ -997,6 +997,8 @@
       get logo() { return call("titleMenuLogo"); },
       /** The video shown in place of the title's: its file's name; null for the game's own */
       get video() { return call("titleMenuVideo"); },
+      /** The music asked for in place of the title's: its file, as the mod named it; null for the game's own */
+      get music() { return call("titleMenuMusic"); },
     });
     const camera = Object.freeze({
       set(view) { call("cameraSet", view ?? null); return self(); },

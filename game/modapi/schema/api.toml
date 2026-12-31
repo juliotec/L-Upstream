@@ -659,7 +659,7 @@ since = "0.1"
 [[permission]]
 name = "ui.titlemenu"
 risk = "medium"
-told = "Can change the title screen's logo and video, replace its Continue, choose which of your saves it loads and add an entry of its own to the title screen's list"
+told = "Can change the title screen's logo, video and music, replace its Continue, choose which of your saves it loads and add an entry of its own to the title screen's list"
 since = "0.1"
 
 [[permission]]

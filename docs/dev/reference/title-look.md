@@ -1,10 +1,10 @@
-# The title screen's look: a mod's logo and video
+# The title screen's look: a mod's logo, video and music
 
-`game.titleMenu`'s `setLogo` and `setVideo`: a mod's own in place of the game's. Mod-facing docs:
+`game.titleMenu`'s `setLogo`, `setVideo` and `setMusic`: a mod's own in place of the game's. Mod-facing docs:
 [the title screen](../../modding/title-menu.md). Code:
 [`api/src/services/title_menu/look.rs`](../../../game/crates/api/src/services/title_menu/look.rs) (who holds the look),
 [`api/src/textures.rs`](../../../game/crates/api/src/textures.rs) (the logo) and
-[`api/src/title_media.rs`](../../../game/crates/api/src/title_media.rs) (the video).
+[`api/src/title_media.rs`](../../../game/crates/api/src/title_media.rs) (the video and the music).
 
 ## The logo
 
@@ -39,15 +39,24 @@ to the renderer a new logo is another replacement, as an edited pack image is. T
 `game_texture_replacements_generation` publishes the list again when the stamp moved, and the renderer's live packs
 (`texture_frame`, `pack_resweep`; [architecture](architecture.md)) take it in over the next frames.
 
-## The video
+## The video and the music
 
-`api::title_media` serves a file in place of the title's: `longshot-game`'s `hos_mods_romfs` (every RomFS open of the
+`api::title_media` serves files in place of the title's: `longshot-game`'s `hos_mods_romfs` (every RomFS open of the
 host's `nn_fs.c`) asks `game_code::romfs` before the layers. [The game package](../../../games/oot/src/lib.rs) asks
 `title_media::served` before the title skip. One atomic load when nothing is set.
 
 | The title's | RomFS path | Opened by | What is served |
 |---|---|---|---|
 | video | `Event/Movie/Dm_Title_0005.webm` | `MovieOperateThread`, once, as the title starts its movie (after the mods start) | the mod's WebM as it is, checked by `api::movies::check` (from its header: DocType `webm`, its picture's track `V_AV1`, 8-bit 4:2:0, 16:9, at most 1920x1080) |
+| music | `Sound/Resource/Stream/Dm_Title_0005.bwav` | the audio thread, beside the movie | the mod's Ogg/WAV made the game's stream (Opus here, `bwav::opus::write`; DSP-ADPCM `bwav::from_sound`), cached in `modcache/title-screen/` |
 
 The game's movie (probed 2026-11-30): WebM, AV1 Main 8-bit 4:2:0 1920x1080, 60/1 CFR, limited range, BT.709 primaries
 and matrix, sRGB transfer, no audio, a keyframe every 321 frames, 99.1 s. The host's `nn_video.c` decodes it (dav1d).
+
+**The music.** The title's stream is 6 channels (pans 0 to 5) of Opus, 48 kHz, 98.6 s, not looping; its first 49152
+samples (`title_media::MUSIC_PREFETCH`, silent) are a prefetch in `Sound/Resource/Event_Dm_Title_0005.bars.zs`. The
+game plays the prefetch from the archive, then the rest from the stream, so a made stream keeps the prefetch's channel
+table: `title_media::make_music` encodes the mod's left and right with the game's own libopus (`host_sys::opus`) on
+the channels of pan 0 and 1, the others silent, each at its place in the game's file (`bwav::opus::write`), and the
+music starts after the silent prefetch. A game whose title stream is DSP-ADPCM gets `bwav::from_sound`'s. The player's
+side is docs/modding/title-menu.md#music.

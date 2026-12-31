@@ -1210,6 +1210,9 @@ declare module "longshot/testing" {
       readonly logo: { readonly width: number; readonly height: number; readonly bytes: number } | null;
       /** The video shown in place of the title's (`setVideo`): its file's name; null for the game's own. */
       readonly video: string | null;
+      /** The music asked for in place of the title's (`setMusic`): its file, as the mod named it; null for the game's
+       *  own. The fake game plays neither, and makes no music. */
+      readonly music: string | null;
     };
     /** The renderer's frame statistics as longshot/stats' frame() reads them from now on (null: none, as with no
      *  renderer). Left out: 0, "" or none; `render` given: the render lines asked for are these. */

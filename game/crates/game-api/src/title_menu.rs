@@ -16,10 +16,24 @@ pub enum LogoPart {
 /// Identifies a title texture by archive and name, returning the part and the language it belongs to.
 pub type LogoMatcher = for<'a> fn(&str, &'a str) -> Option<(LogoPart, &'a str)>;
 
+/// The music a game's title screen plays: a stream of its RomFS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TitleMusic {
+    /// The stream's RomFS path, as the game opens it.
+    pub stream: &'static str,
+    /// The samples the game plays from elsewhere (a prefetch) before it goes on in the stream: a stream made in its
+    /// place leaves them silent, and its music starts after them.
+    pub prefetch: usize,
+}
+
 /// A game's title menu. Main thread.
 pub trait TitleMenuGame: Send + Sync {
     /// The title's texture matcher, used at startup and on the texture reload thread.
     fn logo_matcher(&self) -> Option<LogoMatcher> {
+        None
+    }
+    /// The title's music, which a mod's may be served in place of.
+    fn music(&self) -> Option<TitleMusic> {
         None
     }
     /// The button that goes on with a save given to `key` (not 0): false when another has it.

@@ -1,12 +1,14 @@
-//! `game.titleMenu`'s look (permission `ui.titlemenu`): the title screen's logo and video, a mod's own in place of the
-//! game's. The logo is a live texture replacement (`crate::textures`'
+//! `game.titleMenu`'s look (permission `ui.titlemenu`): the title screen's logo, video and music, a mod's own in place
+//! of the game's. The logo is a live texture replacement (`crate::textures`'
 //! [`set_title_logo`](crate::textures::set_title_logo)): the renderer draws the image the holder set in place of the
-//! game's logo textures. The video is a file served at the title's own when it opens it
+//! game's logo textures. The video and music are files served at the title's own when it opens them
 //! ([`crate::title_media`]).
 //!
-//! One mod holds the look: the first to set a logo or a video, until it has put both back or stops.
+//! One mod holds the look: the first to set a logo, a video or music, until it has removed them all or stops.
 
 use std::collections::HashMap;
+
+use game_api::title_menu::TitleMusic;
 
 use crate::call::{CallCx, ModId};
 use crate::error::{ApiError, ApiResult};
@@ -28,19 +30,21 @@ pub(crate) struct TitleLookService {
     pub(super) logo: bool,
     /// It set a video.
     pub(super) video: bool,
+    /// It set music.
+    pub(super) music: bool,
     /// How many times each mod changed the logo in this run, kept when it stops ([`LOGO_CHANGES`]).
     logo_changes: HashMap<ModId, u32>,
 }
 
 impl Services {
-    /// The look `id` held given back now (it lost `ui.titlemenu`): the game's logo and video again.
+    /// The look `id` held given back now (it lost `ui.titlemenu`): the game's logo, video and music again.
     pub(crate) fn title_look_let_go(&mut self, id: &ModId) {
         if self.title_look.get_mut().holder.as_ref() != Some(id) {
             return;
         }
         self.title_look_gone(id);
         host_sys::log::info(&format!(
-            "title screen: {id} no longer holds ui.titlemenu: the game's logo and video again"
+            "title screen: {id} no longer holds ui.titlemenu: the game's logo, video and music again"
         ));
     }
 
@@ -54,6 +58,9 @@ impl Services {
             if t.video {
                 crate::title_media::set_video(None);
             }
+            if t.music {
+                crate::title_media::set_music(None);
+            }
             *t = TitleLookService { logo_changes: std::mem::take(&mut t.logo_changes), ..TitleLookService::default() };
         }
     }
@@ -65,9 +72,9 @@ impl TitleLookService {
         self.holder.as_ref().is_none_or(|h| h == id)
     }
 
-    /// The holder let go once it has neither a logo nor a video.
+    /// The holder let go once it has none of a logo, a video and music.
     pub(super) fn settle(&mut self) {
-        if !self.logo && !self.video {
+        if !self.logo && !self.video && !self.music {
             self.holder = None;
         }
     }
@@ -123,6 +130,22 @@ impl Services {
         }
         Ok(true)
     }
+
+    /// `file` (named `what` in the log, a host path) made the game's title music `title` on its own thread, the look
+    /// held by the caller: true (the making says in the log how it went).
+    pub(super) fn title_music_play(
+        &self,
+        cx: &CallCx<'_>,
+        title: TitleMusic,
+        what: &str,
+        file: std::path::PathBuf,
+    ) -> bool {
+        let mut t = self.title_look.borrow_mut();
+        t.holder = Some(cx.mod_id.clone());
+        t.music = true;
+        crate::title_media::set_music(Some((title, format!("{}'s {what}", cx.mod_id), file)));
+        true
+    }
 }
 
 #[cfg(test)]
@@ -145,14 +168,14 @@ mod tests {
         s.perms.borrow_mut().started(me.as_str(), crate::perms::Grants::from_names(["ui.titlemenu"]));
         let hold = |s: &mut Services| {
             let t = s.title_look.get_mut();
-            (t.holder, t.video) = (Some(me.clone()), true);
+            (t.holder, t.video, t.music) = (Some(me.clone()), true, true);
         };
         hold(&mut s);
         s.title_menu_revoked("local/other", "ui.titlemenu");
         assert_eq!(s.title_look.get_mut().holder.as_ref(), Some(&me), "another mod's switch");
         s.title_menu_revoked(me.as_str(), "ui.titlemenu");
         let t = s.title_look.get_mut();
-        assert!(t.holder.is_none() && !t.video, "{t:?}");
+        assert!(t.holder.is_none() && !t.video && !t.music, "{t:?}");
         // (the frame's check gives it back too, once the permission is gone)
         hold(&mut s);
         s.perms.borrow_mut().started(me.as_str(), crate::perms::Grants::from_names(["state.read"]));
@@ -160,10 +183,10 @@ mod tests {
         assert!(s.title_look.get_mut().holder.is_none());
     }
 
-    /// The look is the first mod's to set any of it, whichever of the two that is, until it has put both back or
+    /// The look is the first mod's to set any of it, whichever of the two that is, until it has put all of it back or
     /// stops: meanwhile the other's calls answer false and change nothing of it.
     #[test]
-    fn the_look_is_the_first_mods_until_it_puts_both_back_or_stops() {
+    fn the_look_is_the_first_mods_until_it_puts_all_of_it_back_or_stops() {
         let _alone = crate::textures::title_look_alone();
         let main = MainThread::for_tests();
         let (a, b) = (ModId::new("a/x"), ModId::new("b/y"));
@@ -176,22 +199,26 @@ mod tests {
             let holder = || s.title_look.borrow().holder.clone();
             {
                 let mut t = s.title_look.borrow_mut();
-                (t.holder, t.logo, t.video) = (Some(first.clone()), true, true);
+                (t.holder, t.logo, t.video, t.music) = (Some(first.clone()), true, true, true);
             }
             assert!(!Api::set_video(&s, &mut two, "t.webm").unwrap(), "taken");
+            assert!(!Api::set_music(&s, &mut two, "t.wav").unwrap(), "taken");
             assert!(!Api::set_logo(&s, &mut two, "t.png").unwrap(), "taken");
             Api::reset_logo(&s, &mut two).unwrap();
             Api::reset_video(&s, &mut two).unwrap();
+            Api::reset_music(&s, &mut two).unwrap();
             s.title_look_gone(second);
             assert_eq!(holder().as_ref(), Some(first), "the other's resets and stop change nothing");
             {
                 let t = s.title_look.borrow();
-                assert!(t.logo && t.video, "{t:?}");
+                assert!(t.logo && t.video && t.music, "{t:?}");
             }
             Api::reset_video(&s, &mut one).unwrap();
-            assert_eq!(holder().as_ref(), Some(first), "its logo still set");
+            assert_eq!(holder().as_ref(), Some(first), "its logo and music still set");
             Api::reset_logo(&s, &mut one).unwrap();
-            assert_eq!(holder(), None, "both put back");
+            assert_eq!(holder().as_ref(), Some(first), "its music still set");
+            Api::reset_music(&s, &mut one).unwrap();
+            assert_eq!(holder(), None, "all of it put back");
             s.title_look.borrow_mut().holder = Some(second.clone());
             s.title_look_gone(second);
             assert_eq!(holder(), None, "its mod stopped");
@@ -233,10 +260,11 @@ mod tests {
         assert!(s.title_logo_show(&two, "logo.png", png(7)).unwrap(), "another mod's count is its own");
     }
 
-    /// A mod from the store (its files are blobs with no name of their own) shows its logo and video: the title is
-    /// served the store's file. What is no such file is refused and holds nothing, and a mod that stops gives both back.
+    /// A mod from the store (its files are blobs with no name of their own) shows its logo, video and music: the title
+    /// is served the store's file. What is no such file is refused and holds nothing, and a mod that stops gives all
+    /// three back.
     #[test]
-    fn a_store_mods_logo_and_video_are_shown_and_given_back_when_it_stops() {
+    fn a_store_mods_logo_video_and_music_are_shown_and_given_back_when_it_stops() {
         use std::sync::Arc;
 
         use mod_store::{Data, Input, Meta, Source, Store};
@@ -244,7 +272,7 @@ mod tests {
         use crate::disk::{Disk, OsDisk};
         use crate::error::ErrorClass;
         use crate::textures::{stand_in_logo_swappable, title_logo_png};
-        use crate::title_media::served;
+        use crate::title_media::{music_asked, served};
 
         const VIDEO: &str = "Movie/Title.webm";
 
@@ -253,10 +281,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("title-look-store-{}", std::process::id()));
         let png = content::assets::png::encode_rgba(2, 1, &[255; 8]).expect("a PNG");
         let webm = crate::movies::tests::webm("webm", "a title", "V_AV1", 0x0C, (1920, 1080));
-        let files: [(&str, &[u8]); 4] = [
+        let files: [(&str, &[u8]); 5] = [
             ("mod.toml", b"id = \"a/x\"\nname = \"X\"\nversion = \"1.0.0\"\napi = \"0.3\"\n"),
             ("logo.png", &png),
             ("title.webm", &webm),
+            ("title.wav", b"RIFF"),
             ("notes.txt", b"no picture"),
         ];
         let meta = Meta {
@@ -269,6 +298,7 @@ mod tests {
         let hash = Store::at(&dir).put(&meta, inputs, std::time::SystemTime::now()).expect("put").hash;
         let disk = crate::store_disk::StoreDisk::new(Arc::new(OsDisk), &dir);
         let mut s = Services::for_tests(Arc::new(disk) as Arc<dyn Disk>);
+        let song = s.game.title_menu.music().expect("the title's music").stream;
         let (main, me) = (MainThread::for_tests(), ModId::new("a/x"));
         s.set_mod_root(&me, Some(crate::store_disk::pin_dir(&dir, "a/x", "1.0.0", &hash)));
         let mut h = TestHost::default();
@@ -279,20 +309,25 @@ mod tests {
         let class = |r: ApiResult<bool>| r.err().map(|e| e.class);
         assert_eq!(class(Api::set_logo(&s, &mut cx, "notes.txt")), Some(ErrorClass::Argument));
         assert_eq!(class(Api::set_video(&s, &mut cx, "logo.png")), Some(ErrorClass::Argument));
+        assert_eq!(class(Api::set_music(&s, &mut cx, "title.webm")), Some(ErrorClass::Argument));
         assert_eq!(class(Api::set_logo(&s, &mut cx, "none.png")), Some(ErrorClass::NotFound));
         assert_eq!(class(Api::set_video(&s, &mut cx, "none.webm")), Some(ErrorClass::NotFound));
+        assert_eq!(class(Api::set_music(&s, &mut cx, "none.wav")), Some(ErrorClass::NotFound));
         assert_eq!(s.title_look.borrow().holder, None, "nothing shown: another mod may still have the look");
 
         assert!(Api::set_logo(&s, &mut cx, "logo.png").unwrap());
         assert!(Api::set_video(&s, &mut cx, "title.webm").unwrap());
+        assert!(Api::set_music(&s, &mut cx, "title.wav").unwrap());
         assert_eq!(title_logo_png().as_deref(), Some(&png[..]));
-        let file = served(VIDEO, VIDEO).expect("the mod's video");
+        let file = served(VIDEO, VIDEO, song).expect("the mod's video");
         assert!(file.starts_with(dir.join("blobs")), "{}", file.display());
         assert_eq!(std::fs::read(&file).unwrap(), webm);
+        assert_eq!(music_asked().as_deref(), Some("a/x's title.wav"));
 
         s.mod_stopped(&main, &me);
         assert_eq!(s.title_look.borrow().holder, None);
-        assert_eq!((title_logo_png(), served(VIDEO, VIDEO)), (None, None));
+        assert_eq!((title_logo_png(), served(VIDEO, VIDEO, song), served(song, VIDEO, song)), (None, None, None));
+        assert_eq!(music_asked(), None);
         stand_in_logo_swappable(false);
         std::fs::remove_dir_all(&dir).unwrap();
     }

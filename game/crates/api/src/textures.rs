@@ -245,14 +245,15 @@ pub fn live_image(r: &Replacement, max_side: u32) -> Option<Result<Image, String
     })
 }
 
-/// The title screen's look (this logo, [`crate::title_media`]'s video) to one test at a time, the game's own at its
-/// start.
+/// The title screen's look (this logo, [`crate::title_media`]'s video and music) to one test at a time, the game's own
+/// at its start.
 #[cfg(test)]
 pub(crate) fn title_look_alone() -> std::sync::MutexGuard<'static, ()> {
     static ALONE: Mutex<()> = Mutex::new(());
     let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     set_title_logo(None);
     crate::title_media::set_video(None);
+    crate::title_media::set_music(None);
     stand_in_logo_swappable(false);
     LOGO_FOUND.store(false, Ordering::Relaxed);
     alone

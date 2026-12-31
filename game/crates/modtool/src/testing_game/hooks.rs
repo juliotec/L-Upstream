@@ -1184,10 +1184,11 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 Err(_) => serde_json::json!({ "width": 0, "height": 0, "bytes": png.len() }),
             }
         })),
-        // (the file a mod set, by its name: the fake game doesn't play it)
-        "titleMenuVideo" => Ok(api::title_media::served("the title's", "the title's")
+        // (the files a mod set, by their names: the fake game plays neither, nor makes the music)
+        "titleMenuVideo" => Ok(api::title_media::served("the title's", "the title's", "its music")
             .and_then(|p| p.file_name().map(|n| J::String(n.to_string_lossy().into_owned())))
             .unwrap_or(J::Null)),
+        "titleMenuMusic" => Ok(api::title_media::music_asked().map_or(J::Null, J::String)),
         "allowPause" | "allowHideHud" | "allowActionPrompt" => {
             use game_core::locations::Location;
             let lacking = a.as_bool() == Some(false);

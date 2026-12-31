@@ -904,7 +904,7 @@
           },
           {
             "const": "ui.titlemenu",
-            "description": "Can change the title screen's logo and video, replace its Continue, choose which of your saves it loads and add an entry of its own to the title screen's list"
+            "description": "Can change the title screen's logo, video and music, replace its Continue, choose which of your saves it loads and add an entry of its own to the title screen's list"
           },
           {
             "const": "ui.window",
@@ -1178,7 +1178,7 @@
           },
           {
             "const": "ui.titlemenu",
-            "description": "Can change the title screen's logo and video, replace its Continue, choose which of your saves it loads and add an entry of its own to the title screen's list"
+            "description": "Can change the title screen's logo, video and music, replace its Continue, choose which of your saves it loads and add an entry of its own to the title screen's list"
           },
           {
             "const": "ui.window",

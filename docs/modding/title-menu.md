@@ -1,19 +1,20 @@
 # The title screen
 
-`game.titleMenu` (permission `ui.titlemenu`, "Can change the title screen's logo and video, replace its Continue,
-choose which of your saves it loads and add an entry of its own to the title screen's list") lets a mod:
+`game.titleMenu` (permission `ui.titlemenu`, "Can change the title screen's logo, video and music, replace its
+Continue, choose which of your saves it loads and add an entry of its own to the title screen's list") lets a mod:
 
 - take over the title screen's **Continue**, to show a save list of its own and load the save the player picks there;
 - add **an entry of its own** to the title's list, under Continue or New Game and Options, with the presses it gets;
-- show **its own logo and video** in place of the game's.
+- show **its own logo, video and music** in place of the game's.
 
-Any mod can use them. Ask `longshot.has("game.titleMenu.setLogo")` and `longshot.has("game.titleMenu.setVideo")` for
+Any mod can use them. Ask `longshot.has("game.titleMenu.setLogo")`, and the same for `setVideo` and `setMusic`, for
 the running game's support for each. Every function is in [the reference](reference.md#gametitlemenu).
 
 - [Continue, taken over](#continue-taken-over)
 - [An entry of your own](#an-entry-of-your-own)
 - [Your logo](#your-logo)
 - [Your video](#your-video)
+- [Music](#music)
 - [Testing](#testing)
 - [How the game side does it](#how-the-game-side-does-it)
 
@@ -110,9 +111,10 @@ text boxes Longshot doesn't know yet.
 
 ## One mod at a time: the look
 
-The logo and the video are one mod's at a time: the first to set either holds them until it has put both back
-(`resetLogo`, `resetVideo`) or stops. Meanwhile another mod's `setLogo` and `setVideo` answer `false`, so two mods never
-fight over them, and when their holder stops both go back to the game's own. Continue is held on its own (above): one mod may have Continue while another has the look.
+The logo, the video and the music are one mod's at a time: the first to set any of them holds them until it has put
+them all back (`resetLogo`, `resetVideo`, `resetMusic`) or stops. Meanwhile another mod's `setLogo`, `setVideo` and
+`setMusic` answer `false`, so two mods never fight over them, and when their holder stops everything goes back to the
+game's own. Continue is held on its own (above): one mod may have Continue while another has the look.
 
 ## Your logo
 
@@ -147,7 +149,7 @@ its own movies, so make it what they are:
 |---|---|
 | Container | WebM (`.webm`) |
 | Video | AV1, 8-bit 4:2:0, 1920x1080, 60 frames a second (constant) |
-| Sound | none (the title's music is a stream of its own, and stays the game's) |
+| Sound | none (the title's music is its own: [Music](#music)) |
 
 `setVideo` checks the file's start and throws `ArgumentError` for another kind (an MP4, a Matroska `.mkv`, VP9, more than
 8 bits a colour, a picture over 1920x1080 or not 16:9, a file that leaves out its codec, colours or size). From an MP4,
@@ -161,11 +163,30 @@ ffmpeg -i title.mp4 -an -vf "setpts=N/(60*TB)" -r 60 -pix_fmt yuv420p -c:v libsv
 drifts. `-crf` is the quality: lower is better and bigger.) The game's own title video is about 99 s; a longer one plays
 whole.
 
+## Music
+
+`setMusic("title/title.ogg")` plays an Ogg Vorbis or WAV file in place of the title's music, made the game's own
+stream on the player's PC (on a thread of its own, about a second and a half for a few minutes of music, then kept in
+the game folder's `modcache/title-screen/`, so the next start makes nothing; four more, the ones used last, stay there).
+Until it is made, the game's music plays.
+`true` means it was asked for: a damaged file is found out after the call, the log says why, and the game's music plays.
+Asking again for the same file changes nothing. The title's stream doesn't loop, so your music is played once.
+
+The title's music in this game is a 6-channel stream of Opus: Longshot encodes your music with the game's own Opus
+encoder, your left and right on its channels of pan 0 and 1 (left and right), the others silent. Each channel is put
+at the same place in the file as the game's own channel, at the constant bitrate that fills the room between them (the
+title's: 64.4 kb/s a channel, the game's own): the title's prefetch (below) keeps the game's channel table, and the
+game reads each channel on from the place that table names, in whichever file is served. The title plays its first
+second from a prefetch in its event's sound archive, which is silence and which a mod's file does not replace, so your
+music starts after that second. The stream keeps the game's length, the title movie's (98.6 s): a longer file is cut
+there with a half-second fade, a shorter one ends in silence. In a game whose title stream is 1 or 2 channels of
+DSP-ADPCM, it is made as [`longshot/content`'s `sound`](content.md#sounds-the-games-music-replaced) makes one.
+
 ## Testing
 
 The fake game's title screen is `game.titleMenu`: `logo` is the image your mod set (`{ width, height, bytes }`, null for
-the game's own) and `video` your video's file name (null for the game's). The fake game's logo can always be swapped,
-and it plays no video.
+the game's own), `video` your video's file name and `music` the music asked for (null for the game's). The fake game's
+logo can always be swapped, and its music always asked for: it plays neither the video nor the music.
 
 ```ts
 "the title screen is ours": async (game, assert) => {
@@ -200,5 +221,5 @@ own steps apart from it.
 The entry is `title_menu/entry.rs`: for Longshot's developers, [the title screen's list](../dev/reference/title-menu.md)
 has how it is made.
 
-The logo is `api::textures`, the video `api::title_media`: for Longshot's developers,
+The logo is `api::textures`, the video and the music `api::title_media`: for Longshot's developers,
 [the title screen's look](../dev/reference/title-look.md) has how each is made.

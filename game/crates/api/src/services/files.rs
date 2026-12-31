@@ -256,7 +256,7 @@ impl Services {
     }
 
     /// A file of the caller's folder (as `files_now` finds it: no link, a plain file) as the host file that holds it,
-    /// for a reader that opens it itself (the title screen's video).
+    /// for a reader that opens it itself (the title screen's video and music).
     pub(crate) fn files_host_file(&self, cx: &CallCx<'_>, path: &str) -> ApiResult<PathBuf> {
         let rel = path_ok(path, false)?;
         let root = self.files_root(cx)?;

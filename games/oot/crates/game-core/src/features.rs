@@ -55,7 +55,9 @@ pub fn has(name: &str) -> bool {
         "game.titleMenu.setLogo"
         | "game.titleMenu.resetLogo"
         | "game.titleMenu.setVideo"
-        | "game.titleMenu.resetVideo" => true,
+        | "game.titleMenu.resetVideo"
+        | "game.titleMenu.setMusic"
+        | "game.titleMenu.resetMusic" => true,
         // (a mod's own entry: the text box's class and the list's fields; the menu screens' update checked above)
         "game.titleMenu.setEntry"
         | "game.titleMenu.removeEntry"

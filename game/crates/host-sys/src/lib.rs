@@ -156,6 +156,9 @@ pub mod gyro;
 /// The game's own files as the host indexes them (the dump's RomFS, before any mod's layer).
 pub mod romfs;
 
+/// The Opus encoder of the libopus the game is built with (a mod's sound made one of the game's Opus streams).
+pub mod opus;
+
 /// The renderer's CPU texture decoder, for an upscale recipe's job (the game's own pictures of its textures).
 pub mod textures;
 

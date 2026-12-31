@@ -1,9 +1,13 @@
-//! The title screen's own logo textures and video, for `game.titleMenu`.
+//! The title screen's own logo textures, video and music, for `game.titleMenu`.
 
-use game_api::title_menu::LogoPart;
+use game_api::title_menu::{LogoPart, TitleMusic};
 
 /// The title's movie, as the game opens it (RomFS path).
 pub const VIDEO: &str = "Event/Movie/Dm_Title_0005.webm";
+
+/// The title's music: the stream its movie plays beside it. The title plays the first second from the music's prefetch
+/// (`Sound/Resource/Event_Dm_Title_0005.bars.zs`, silent) before it goes on in the stream.
+pub const MUSIC: TitleMusic = TitleMusic { stream: "Sound/Resource/Stream/Dm_Title_0005.bwav", prefetch: 49_152 };
 
 /// The logo's other textures, `Logo_<this>_<language>_00`: its two glows, its words alone (they shimmer over the title's
 /// logo; the common layout has a glow of theirs) and the shape its smoke rises from.

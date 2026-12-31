@@ -122,6 +122,10 @@ impl TitleMenuGame for crate::Game {
         Some(media::title_logo_part)
     }
 
+    fn music(&self) -> Option<game_api::title_menu::TitleMusic> {
+        Some(media::MUSIC)
+    }
+
     fn take_button(&self, key: u64) -> bool {
         let mut s = state();
         if s.owner.is_some_and(|o| o != key) {

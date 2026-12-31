@@ -183,6 +183,7 @@ pub extern "C" fn game_init() -> c_int {
     // (texture packs and recipes: over the layers just published, before the renderer's first upload)
     // (the title screen's logo swappable only when a loading mod lists ui.titlemenu: game.titleMenu's setLogo)
     let title_logo = loader.title_logo_wanted();
+    api::title_media::start(&game_dir.join("modcache"));
     textures::start(&game_dir, &loader.texture_packs(), title_logo);
     mods_host::set_tab(loader.tab());
     runtime::prepare(runtime::Start { hosts, game_dir, loader, saves });
