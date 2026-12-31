@@ -499,7 +499,7 @@ between = ["enum { TEXT_QUEUE", "int nvn_output_preview_request("]
 
 [[text_policy_queue.mutant]]
 name = "the row judged at the drain, not at the event"
-replace = [["    if (!(c & TEXT_PASTED) && !hos_keyboard_counts(0)) return;\n", ""]]
+replace = [["    if (!(c & TEXT_PASTED) && !hos_keyboard_counts(0) && !game_text_keys_count()) return;\n", ""]]
 
 [text_policy_clipboard]
 source = "host/display.c"

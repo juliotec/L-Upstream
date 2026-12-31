@@ -500,7 +500,7 @@ replace = [["if (!tex_prev1_var || !tex_prev1_ty || tex_prev1_res_ty != v4f32_ty
 
 [[spirv_fog_temporal_pass.mutant]]
 name = "fog temporal rewrites programs that never receive c0[3] frame_id"
-replace = [["inline bool program_eligible(uint64_t prog_key) { return prog_key == kProgKey; }", "inline bool program_eligible(uint64_t) { return true; }"]]
+replace = [["return prog_key != 0 && t.find(lsvk::game_shaders::Role::FogTemporal, prog_key) != nullptr;", "return (void)t, prog_key != 0;"]]
 
 # (spirv_froxel_gi_opt.h: Froxel Pass 0 4 KB page cache and half-Z GI DCE)
 [spirv_froxel_gi_opt_pass]

@@ -407,7 +407,7 @@ replace = [["            if (queue) deferred++;", "            if (queue) deferr
 
 [[part_walk.mutant]]
 name = "batch-room-ignored"
-replace = [["[&] { return deferred < plan.fallback_capacity; }", "[&] { return true; }"]]
+replace = [["return !ind && deferred < plan.fallback_capacity;", "return !ind;"]]
 
 [[part_walk.mutant]]
 name = "batch-drawn-no-pass"

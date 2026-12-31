@@ -57,9 +57,9 @@ int main(void) {
     /* nothing open: the game's long sleeps are sleeps */
     for (int i = 0; i < 100; i++) sleep_away(10000000, 1);
     CHECK(presents == 1);
-    /* a question open and the game goes on with its frames: none beside them */
+    /* a question open and the game goes on with its frames, sleeping more than once in each: none beside them */
     hos_frames_alone = 1;
-    for (int i = 0; i < 30; i++) { sleep_away(16000000, 1); present_texture(&window, 1, 0); }
+    for (int i = 0; i < 30; i++) { sleep_away(8000000, 1), sleep_away(8000000, 1); present_texture(&window, 1, 0); }
     CHECK(presents == 31 && steps == 0);
     /* another thread's sleeps make none, nor do the host's own */
     thread = 2;

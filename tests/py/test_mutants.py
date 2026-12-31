@@ -52,6 +52,23 @@ class RunVerdict(unittest.TestCase):
 decoded = runner.tsv_output
 
 
+class EveryCut(unittest.TestCase):
+    def test_every_cut_and_mutant_is_still_made_from_the_source(self):
+        """Mutants are built on main alone: one whose text a change moved from under it says so here, on the change"""
+        tomls = [t for top in ("builder", "game", "games", "gpu", "host", "tests") for t in (cuts.ROOT / top).rglob("cuts.toml")
+                 if not {"build", "target", "node_modules"} & set(t.relative_to(cuts.ROOT).parts)]
+        every = cuts.load(sorted({t.parent for t in tomls}))
+        self.assertGreater(len(every), 500)
+        bad = []
+        for name, cut in every.items():
+            for mutant in [None, *range(len(cut.get("mutant", [])))]:
+                try:
+                    cuts.make(name, cut, mutant)
+                except cuts.CutError as e:
+                    bad.append(str(e))
+        self.assertFalse(bad, "\n" + "\n".join(bad))   # (every one named: a compared list is cut short)
+
+
 class OutputField(unittest.TestCase):
     def test_none(self):
         self.assertEqual(cuts._cmake_output("c", {"name": "m"}), "-")
