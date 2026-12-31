@@ -26,6 +26,7 @@ pub mod attach;
 pub mod bridge;
 pub mod camera;
 pub mod debug;
+pub mod fade;
 pub mod fixes;
 pub mod items;
 pub mod menus;

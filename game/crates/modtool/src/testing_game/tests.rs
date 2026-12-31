@@ -4868,6 +4868,376 @@ update.on(() => {
 }
 
 #[test]
+fn the_screen_fade_in_play_only() {
+    let s = Scratch::new("fade");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "camera.write"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { fadeIn, fadeOut, fadeState, state, update } from "longshot/game";
+import log from "longshot/log";
+let n = 0;
+let seen;
+update.on(() => {
+  const mode = state().mode;
+  if (mode !== "play") {
+    if (n > 0) log.info(`${mode} ${fadeOut()} ${fadeState()}`);
+    return;
+  }
+  n += 1;
+  if (n === 1) log.info(`out ${fadeOut({ color: "white", speed: 3 })} ${fadeState()}`);
+  if (n === 2) log.info(`in ${fadeIn({ instant: true })} ${fadeState()}`);
+  if (n === 3) {
+    try { fadeOut({ speed: 5 }); } catch (e) { log.info(`speed ${e.name}`); }
+  }
+  if (n === 4) log.info(`cover ${fadeOut()}`);
+  // (each change in what fadeState answers in play: null in the pause menu, where the fade is not looked for)
+  if (n > 4) {
+    const st = fadeState();
+    if (st !== seen) log.info(`play ${st}`);
+    seen = st;
+  }
+});"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "fade": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(6);
+    // (the pause menu held, the mode still play: not looked for, null; the fade is still out after it)
+    game.setGamePaused(true);
+    await game.frames(2);
+    game.setGamePaused(false);
+    await game.frames(2);
+    // (the pause screen still updating, its pause over: not looked for until it has gone a moment)
+    game.setScreenUp("pause");
+    const looked = game.fadeLookups;
+    await game.frames(2);
+    assert.equal(game.fadeLookups, looked, "the fade looked up with the pause screen up");
+    game.setScreenUp(null);
+    await game.frames(60);
+    // (an event: no fade of a mod's, but it is read)
+    game.setState({ mode: "movie" });
+    await game.frames(1);
+    // (the title: not looked for)
+    game.toTitle();
+    await game.frames(1);
+    const said = game.logs.map((l) => l.text).filter((t) => /^(title|movie|out|in|speed|cover|play) /.test(t));
+    assert.deepEqual(said.slice(0, 11), [
+      "out true out", "in true clear", "speed ArgumentError", "cover true",
+      "play out", "play null", "play out", "play null", "play out", "movie false out", "title false null",
+    ]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "fade").status, Status::Passed, "{r:#?}");
+}
+
+/// A `fadeIn` given no colour comes back from the colour the fade has; a mod that stops while its `fadeOut` covers the
+/// screen has it brought back, unless another's fade came after.
+#[test]
+fn a_fade_in_keeps_the_colour_and_a_stopped_mods_fade_comes_back() {
+    let s = Scratch::new("fade-owner");
+    let manifest = |id: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "camera.write"] }}"#
+        ))
+    };
+    s.write("t/mod.toml", manifest("local/t"));
+    s.write(
+        "t/src/main.js",
+        r#"import { fadeIn, fadeOut, state, update } from "longshot/game";
+let n = 0;
+update.on(() => {
+  if (state().mode !== "play") return;
+  n += 1;
+  if (n === 1) fadeOut({ color: "white" });
+  if (n === 2) fadeIn();
+  if (n === 3) fadeOut({ color: "white", speed: 2 });
+  if (n === 4) fadeIn({ speed: 0 });
+  if (n === 5) fadeOut();
+});"#,
+    );
+    s.write("b/mod.toml", manifest("local/b"));
+    s.write(
+        "b/src/main.js",
+        r#"import { fadeOut, state, update } from "longshot/game";
+let n = 0;
+update.on(() => {
+  if (state().mode !== "play") return;
+  n += 1;
+  if (n === 10) fadeOut({ color: "white" });
+});"#,
+    );
+    s.write(
+        "t/test/t.test.js",
+        r#"export default {
+  "fade": async (game, assert) => {
+    const b = game.addMod("../b");
+    game.enterMap("test-field");
+    const seen = [];
+    const look = () => { const f = game.fade(); return `${f.state} ${f.color}`; };
+    for (let i = 0; i < 8; i++) {
+      await game.frames(1);
+      const now = look();
+      if (seen.length > 0 ? seen[seen.length - 1] !== now : now !== "clear black") seen.push(now);
+    }
+    assert.deepEqual(seen, ["out white", "clear white", "out white", "clear white", "out black"]);
+    await game.frames(4);
+    assert.equal(look(), "out white", "b's fade (its 10th frame)");
+    game.stop();
+    await game.frames(1);
+    assert.equal(look(), "out white", "t stopped: b's fade came after, it stays");
+    b.stop();
+    await game.frames(1);
+    assert.equal(look(), "clear white", "b stopped: its fade comes back, in its colour");
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
+
+/// A mod stopped outside play while its `fadeOut` covers the screen (it held a pause, the mode reads paused) has its
+/// screen brought back once play resumes; a mod whose fade the game took back (an event's fade clearing it, then the
+/// game's own covering) leaves the game's fade alone when it stops, and so does one that stops while an open the game
+/// asked for after its own waits. A load ends a mod's fade, so a fade the game shows in it or after it is never taken
+/// for the mod's: neither a mod stopped in the load nor one stopped after it closes it.
+#[test]
+fn a_stopped_mods_fade_comes_back_in_play_and_never_closes_the_games() {
+    let s = Scratch::new("fade-return");
+    let manifest = |id: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "camera.write"] }}"#
+        ))
+    };
+    let main = r#"import { fadeOut, pause, state, update } from "longshot/game";
+let n = 0;
+update.on(() => {
+  if (state().mode !== "play") return;
+  n += 1;
+  if (n === 1) fadeOut();
+  if (n === 2 && HOLD) pause();
+});"#;
+    s.write("t/mod.toml", manifest("local/t"));
+    s.write("t/src/main.js", main.replace("HOLD", "true"));
+    s.write("g/mod.toml", manifest("local/g"));
+    s.write("g/src/main.js", main.replace("HOLD", "false"));
+    s.write("h/mod.toml", manifest("local/h"));
+    s.write("h/src/main.js", main.replace("HOLD", "false"));
+    s.write(
+        "t/test/t.test.js",
+        r#"export default {
+  "fade": async (game, assert) => {
+    const look = () => { const f = game.fade(); return `${f.state} ${f.color}`; };
+    game.enterMap("test-field");
+    await game.frames(3);
+    assert.equal(look(), "out black", "t's fade, and t holds a pause");
+    // (the mode reads paused: t stops with its fade and its pause)
+    game.setState({ mode: "paused" });
+    game.stop();
+    await game.frames(2);
+    assert.equal(look(), "out black", "not in play: kept until play resumes");
+    game.setState({ mode: "play" });
+    await game.frames(1);
+    assert.equal(look(), "clear black", "play resumed: the screen comes back");
+  },
+};"#,
+    );
+    passes(&s, "t");
+    s.write(
+        "g/test/g.test.js",
+        r#"export default {
+  "fade": async (game, assert) => {
+    const look = () => { const f = game.fade(); return `${f.state} ${f.color}`; };
+    game.enterMap("test-field");
+    await game.frames(2);
+    assert.equal(look(), "out black", "g's fade");
+    // (an event's fade clears it; later the game covers the screen with its own)
+    game.gameFade(false);
+    await game.frames(1);
+    game.gameFade(true);
+    await game.frames(1);
+    game.stop();
+    await game.frames(2);
+    assert.equal(look(), "out black", "g stopped: the game's own fade stands");
+  },
+};"#,
+    );
+    passes(&s, "g");
+    // (the handoff no frame step sees: h's fade shown and taken, then the game asks for an open of its own and h stops
+    // before the layout's update takes it: the open waiting is the game's, so h's stop leaves it)
+    s.write(
+        "h/test/h.test.js",
+        r#"export default {
+  "fade": async (game, assert) => {
+    const look = () => { const f = game.fade(); return `${f.state} ${f.color}`; };
+    game.enterMap("test-field");
+    await game.frames(2);
+    assert.equal(look(), "out black", "h's fade, taken");
+    game.deferFade(true);
+    game.gameFade(true);
+    game.stop();
+    await game.frames(2);
+    assert.equal(look(), "out black", "h stopped: the game's open waiting was not h's, it stands");
+  },
+};"#,
+    );
+    passes(&s, "h");
+    // (a load ends the mod's fade: the game clears it and may show its own before play resumes, which a mod stopped in
+    // the load (l) or after it (m) must leave standing)
+    for (id, stop_in_load) in [("l", true), ("m", false)] {
+        s.write(&format!("{id}/mod.toml"), manifest(&format!("local/{id}")));
+        s.write(&format!("{id}/src/main.js"), main.replace("HOLD", "false"));
+        s.write(
+            &format!("{id}/test/{id}.test.js"),
+            r#"export default {
+  "fade": async (game, assert) => {
+    const look = () => { const f = game.fade(); return `${f.state} ${f.color}`; };
+    game.enterMap("test-field");
+    await game.frames(2);
+    assert.equal(look(), "out black", "the mod's fade, taken");
+    game.setState({ mode: "loading" });
+    if (STOP_IN_LOAD) game.stop();
+    await game.frames(1);
+    // (the load clears the mod's fade, then the game shows its own before play resumes)
+    game.gameFade(false);
+    await game.frames(1);
+    game.gameFade(true);
+    await game.frames(1);
+    game.enterMap("test-field");
+    await game.frames(2);
+    if (!STOP_IN_LOAD) {
+      game.stop();
+      await game.frames(2);
+    }
+    assert.equal(look(), "out black", "the game's own fade stands");
+  },
+};"#
+            .replace("STOP_IN_LOAD", if stop_in_load { "true" } else { "false" }),
+        );
+        passes(&s, id);
+    }
+    // (the title's screen ends it too, whatever the mode reads (an event for a while after leaving for the title): q
+    // stops there, the game shows its own fade, and q's return leaves it)
+    s.write("q/mod.toml", manifest("local/q"));
+    s.write("q/src/main.js", main.replace("HOLD", "false"));
+    s.write(
+        "q/test/q.test.js",
+        r#"export default {
+  "fade": async (game, assert) => {
+    const look = () => { const f = game.fade(); return `${f.state} ${f.color}`; };
+    game.enterMap("test-field");
+    await game.frames(2);
+    assert.equal(look(), "out black", "q's fade, taken");
+    game.setState({ mode: "movie" });
+    game.setScreenUp("title");
+    await game.frames(1);
+    game.stop();
+    await game.frames(1);
+    game.gameFade(false);
+    await game.frames(1);
+    game.gameFade(true);
+    await game.frames(1);
+    game.setScreenUp(null);
+    game.setState({ mode: "play" });
+    await game.frames(60);
+    assert.equal(look(), "out black", "the game's own fade stands");
+  },
+};"#,
+    );
+    passes(&s, "q");
+    // (Link's update stopped long with no pause held reads as the title with the map kept: it is not one, so p's fade
+    // is still p's after it, and comes back when p stops)
+    s.write("p/mod.toml", manifest("local/p"));
+    s.write(
+        "p/src/main.js",
+        format!(
+            "{}\nlet was;\nupdate.on(() => {{ const m = state().mode; if (m !== was) log.info(`mode ${{m}}`); was = m; }});",
+            main.replace("HOLD", "false").replacen("import {", "import log from \"longshot/log\";\nimport {", 1)
+        ),
+    );
+    s.write(
+        "p/test/p.test.js",
+        r#"export default {
+  "fade": async (game, assert) => {
+    const look = () => { const f = game.fade(); return `${f.state} ${f.color}`; };
+    game.enterMap("test-field");
+    await game.frames(2);
+    assert.equal(look(), "out black", "p's fade");
+    // (Link's update stopped over 90 s: the mode reads the title, the map kept)
+    game.setState({ mode: "paused" });
+    await game.frames(2, { dt: 50 });
+    game.setState({ mode: "play" });
+    await game.frames(2);
+    const modes = game.logs.map((l) => l.text).filter((t) => t.startsWith("mode "));
+    assert.ok(modes.includes("mode title"), `the long stop read as the title: ${modes.join(", ")}`);
+    assert.equal(look(), "out black", "p's fade kept through it");
+    game.stop();
+    await game.frames(2);
+    assert.equal(look(), "clear black", "p stopped in play: its screen comes back");
+  },
+};"#,
+    );
+    passes(&s, "p");
+}
+
+/// The game's fade layout takes a fade at its next update: a mod stopped after it asked for a `fadeOut` and before the
+/// layout took it has its open replaced by a close, so the screen never covers.
+#[test]
+fn a_mod_stopped_before_its_fade_is_taken_leaves_the_screen_clear() {
+    let s = Scratch::new("fade-pending");
+    s.write(
+        "t/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "camera.write"] }"#,
+        ),
+    );
+    s.write(
+        "t/src/main.js",
+        r#"import { fadeOut, state, update } from "longshot/game";
+import log from "longshot/log";
+let n = 0;
+update.on(() => {
+  if (state().mode !== "play") return;
+  n += 1;
+  if (n === 1) log.info(`out ${fadeOut()}`);
+});"#,
+    );
+    s.write(
+        "t/test/t.test.js",
+        r#"export default {
+  "taken at the next update": async (game, assert) => {
+    game.deferFade(true).enterMap("test-field");
+    await game.frames(1);
+    assert.equal(game.fade().state, "clear", "asked for, not taken yet");
+    await game.frames(1);
+    assert.equal(game.fade().state, "out", "taken at the layout's next update");
+  },
+  "stopped in between": async (game, assert) => {
+    game.deferFade(true).enterMap("test-field");
+    await game.frames(1);
+    assert.ok(game.logs.some((l) => l.text === "out true"), "the mod asked for its fade");
+    assert.equal(game.fade().state, "clear", "asked for, not taken yet");
+    game.stop();
+    await game.frames(2);
+    assert.equal(game.fade().state, "clear", "the stop's close replaced the open: the screen never covers");
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
+
+#[test]
 fn game_paused_precedes_pause_page_and_footer_events() {
     let s = a_mod(
         "pause-page-order",

@@ -281,13 +281,15 @@ impl Session {
         game_code::testing("start", &serde_json::Value::Null);
         let own = game_code::parts();
         let game = game_api::GameParts {
-            // (its map screens, and what the game's own code fakes, are there whatever sites the build it poses as has)
+            // (its map screens, its screen fade, and what the game's own code fakes, are there whatever sites the build it poses as has)
             has: |name| {
                 game_api::map::is_feature(name)
+                    || game_api::fade::is_feature(name)
                     || game_code::testing("has", &name.into()).is_some()
                     || (game_code::parts().has)(name)
             },
             map: Arc::clone(&map) as Arc<dyn game_api::MapGame>,
+            fade: Arc::new(super::fade::FakeFade(Arc::clone(&own.fade))),
             save: Arc::new(super::menu::FakeSave(Arc::clone(&own.save))),
             ..own
         };

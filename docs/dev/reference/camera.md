@@ -11,6 +11,7 @@ sees is [Camera](../../modding/camera.md) in the modding docs.
 | The gameplay lens (`camera.lens`'s engine callback: the mods' field-of-view factor, events, camera zero's view) | `games/oot/crates/game-core/src/camera/lens.rs` |
 | The fields a rig writes (the player camera's angles and state, the projection's near plane), the lens's links | `games/oot/crates/game-core/src/layout/camera.rs` |
 | The pause manager and the 2D layer | `games/oot/crates/game-core/src/pause.rs`, `games/oot/crates/game-core/src/layout/pause.rs` |
+| The screen fade (`game.fadeOut` / `fadeIn` / `fadeState`) | `games/oot/crates/game-core/src/call/fade.rs` ([below](#the-screen-fade)) |
 | The mouse turning the player camera (Mouse camera: Native) | [`games/oot/crates/game-core/src/camera/mouse.rs`](../../../games/oot/crates/game-core/src/camera/mouse.rs) (its host half: [`host/mouse_native.c`](../../../host/mouse_native.c)) |
 | The sites | `camera.view`, `camera.lens`, `camera.update` in `games/oot/sites.toml` |
 | Disable camera centering (`camera.followYaw`, an outcome site: the follow camera's movement yaw skipped) | the camera-centering system mod, [`games/oot/mods/camera-centering`](../../../games/oot/mods/camera-centering) |
@@ -288,3 +289,37 @@ thread); a mod's stop gives its request back. The cursor has two parts, each hid
 `has("ui.hud.lockOn")` and the element need both sites placed, `hud.lockOnHidden` and the update wrap `hud.screenUpdate`
 (`lock_on::available()`): a build without either refuses the element (`NotAvailableError`) rather than hide one part
 alone.
+
+## The screen fade
+
+`game.fadeOut` / `fadeIn` play the game's own fade as its flows' fade steps do (build e0f3ccfa; `game_core::call::fade`),
+called on the main thread at the mod's call, in play only. The service reaches it through
+[`game-api`](../../../game/crates/game-api/README.md)'s `FadeGame`; the fake game has a fade of its own
+(`game/crates/modtool/src/testing_game/fade.rs`):
+
+| Step | What the code does |
+|---|---|
+| The fade layout | the UI manager `[[fade.uiManager]]`'s lookup `fade.uiLookup(manager, 0xf7450aa2)` (`f_826caf30`); 0: no fade now (false) |
+| Colour and speed | `fade.set(layout, color, speed, 0, 0)` (`f_833fb780`): sets the layout's "Color" animation frame (0 black, 1 white) and its speed preset (0 to 4, from tables at +0x2b0 / +0x2d8); only field writes, which the layout's update reads. A `fadeIn` given neither colour nor speed skips it: the layout keeps the colour and speed of the last set (the game's or a mod's). The setter leaves the colour alone while the layout opens, so a `fadeIn` given a speed alone sets the colour the layout shows: its "Color" controller's frame, found as `fade.set` finds it (the animator at +0x28, `fade.animFind(animator, fade.colorName)` (`f_8045d870`), the frame the f32 at +0x18 of the controller's +0x20); nothing is set when it can't be read |
+| Out | the layout's vtable +0x28 (open) with 1 (played) or 3 (at once), as `ExecuteEventFadeOut*` / `SeqExecuteEventFadeOut` |
+| In | vtable +0x30 (close) with -1 (played) or -4 (at once), as `ExecuteEventFadeIn` |
+| `fadeState` | the layout's byte +0x1a6: 0 clear, 1 opening, 2 shown, 3 closing |
+| The request | the layout's byte +0x1a5, taken at its next update: above 0 an open, below 0 a close. The vtable's open (`f_804d6100`) keeps the higher of the pending request and its own, its close (`f_802f6990`) the lower, so a close replaces a pending open |
+
+Seen in game (`dev.py game-tests`, a save in play, the calls made on `sead::MainThread`): out with speed 1 went 0 → 1
+(opening) → 2 (shown) in about 64 frames; a played in went 3 (closing) → 0 (clear); in at once went to 0 the next frame. The game's flows call the
+same functions from their worker threads (`ModuleSystemWorker*`); a call on the main thread between frames' updates
+leaves the request (+0x1a5) that the layout's next update takes. That no worker runs a flow's fade step while the
+acquire phase runs is not proven: both write the request byte without a lock, so the worst case is one of two fades asked
+in the same frame being taken instead of the other.
+
+The addresses are named locations in `games/oot/sites.toml` (`fade.*`, the lift checks them; `game_core::locations`),
+the hash, vtable slots and state byte in `game_core::layout::fade`. A mod's `fadeOut` is its live effect (the service's
+`Provided::fade`, until any mod's `fadeIn` or another mod's `fadeOut`): when the mod stops, `fade_release` moves it to
+`Provided::fade_return`, and the screen is brought back (the layout closed, played, no set) at once or at a later frame
+step (`Services::fade_step`) once a mod's fade may be played, while what covers the screen is still the mod's: shown,
+or its own open asked for and not yet taken (the request byte; an open waiting after the mod's was taken is a later
+fade's, as is a clear screen). The frame step looks the layout up only where it may (`fade_lookup_allowed`: play or an
+event, the pauses read and none the menu's, no menu screen in the last few frames, the title's screen not up); a load
+or the title's screen ends both the hold and a waiting return without a look-up, since the game's own fade takes the
+screen there.

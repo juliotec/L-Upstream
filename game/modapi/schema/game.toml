@@ -191,6 +191,35 @@ not yet run in it, so `has("game.textShown")` is false and subscribing is NotAva
 game runs it (`allowTextShown()`)."""
 
 [[function]]
+name = "fadeOut"
+since = "0.1"
+permission = "camera.write"
+contexts = ["mod"]
+doc = """Fades the screen to black (or white) with the game's own fade, the one its cutscenes and doors play (`EventEventFadeOut`). It stays until `fadeIn`; a mod that stops first has the screen brought back in play (at once, or once play resumes when it stops outside play), unless another mod's fade came after or the game's own fade has taken the screen back. In play only, the pause menu refused from the moment it opens and for a few frames after it closes, and while a mod's `game.pause()` holds the game: false elsewhere, and false when the game's UI has no fade now. True says the fade was asked for: the game takes the last asked at the fade's next update, and while a fade is under way it keeps that fade's colour. The game holds one fade for everyone, the game's own events included: an event that fades in takes it back. A ContextError from a `longshot/hooks` listener running in place at a serial hook site (the game's code is stopped part-way there): call it from a frame's callback."""
+params = [{ name = "options", type = "FadeOptions", optional = true, doc = "Its colour, speed, or at once." }]
+returns = { type = "bool", doc = "True when the fade was asked for." }
+throws = ["ArgumentError", "ContextError"]
+
+[[function]]
+name = "fadeIn"
+since = "0.1"
+permission = "camera.write"
+contexts = ["mod"]
+doc = """Brings the screen back from the game's fade (`EventEventFadeIn`), the mod's own `fadeOut` or the game's. In play only, the pause menu refused from the moment it opens and for a few frames after it closes, and while a mod's `game.pause()` holds the game: false elsewhere, and false when the game's UI has no fade now. True says the fade was asked for (see `fadeOut`). A ContextError from a `longshot/hooks` listener running in place at a serial hook site, as `fadeOut`."""
+params = [{ name = "options", type = "FadeOptions", optional = true, doc = "Its colour (left out, the fade's own), speed, or at once." }]
+returns = { type = "bool", doc = "True when the fade was asked for." }
+throws = ["ArgumentError", "ContextError"]
+
+[[function]]
+name = "fadeState"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """Where the game's screen fade is now, the game's own or a mod's: `"fadingOut"` then `"out"` after `fadeOut`, `"fadingIn"` after `fadeIn`. Null when the game's UI has no fade, and where the fade is not looked for: on the title, in a load, in the pause menu and for a few frames after it closes, while a mod's `game.pause()` holds the game (or on a build whose pauses Longshot cannot read), where the UI's screens may be being made or torn down. A ContextError from a `longshot/hooks` listener running in place at a serial hook site, as `fadeOut`."""
+returns = { type = "FadeState?", doc = "Its state, or null." }
+throws = ["ContextError"]
+
+[[function]]
 name = "pause"
 since = "0.1"
 permission = "camera.write"

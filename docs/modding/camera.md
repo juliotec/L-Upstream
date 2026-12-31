@@ -8,7 +8,7 @@ member; [`photo-mode`](examples/photo-mode) is a worked example. How it works in
 | Permission | Allows |
 |---|---|
 | `state.read` | `camera.state()`, `camera.shakeRunning()` |
-| `camera.write` | `camera.override()` and its handle's setters, `camera.setFovScale()`, `camera.setAutoTurn()`, `camera.setLockOnMode()`, `camera.shake()`, `camera.stopShake()`, `game.pause()`, `longshot/ui`'s `hideGameHud()` |
+| `camera.write` | `camera.override()` and its handle's setters, `camera.setFovScale()`, `camera.setAutoTurn()`, `camera.setLockOnMode()`, `camera.shake()`, `camera.stopShake()`, `game.pause()`, `game.fadeOut()` / `fadeIn()`, `longshot/ui`'s `hideGameHud()` |
 | `input.write` (with `camera.write`) | `camera.shake({ rumble: true })`: the controller rumbling with the shake |
 
 ## Reading the camera
@@ -327,6 +327,56 @@ update.on(() => {
   `NotAvailableError`, so guard them as the example does.
 - Call them from a frame's callback (`update`, a timer, an event), not from a `longshot/hooks` listener running in place
   at a serial hook site: there the game's code is stopped part-way, and both throw `ContextError`.
+
+## The game's screen fade: game.fadeOut and fadeIn
+
+The game fades the screen to black (or white) and back with one fade of its own: its cutscenes, doors and warps play it
+(their flows' `EventEventFadeOut` and `EventEventFadeIn` steps). A mod plays the same fade:
+
+```js
+import game, { update } from "longshot/game";
+
+let faded = false;
+update.on(() => {
+  if (!faded) {
+    faded = game.fadeOut({ color: "black" });   // asked: the screen goes black over about a second
+    return;
+  }
+  // (a later frame: fadeState() reads "fadingOut", then "out". A fadeIn asked before the fade is out replaces it,
+  // and the screen never goes black)
+  if (game.fadeState() === "out") {
+    game.fadeIn();                              // and comes back: "fadingIn", then "clear"
+    faded = false;
+  }
+});
+```
+
+- **Options**: `color` `"black"` (the default) or `"white"`; `speed` the game's preset, 0 (fastest) to 4, 1 (the
+  default) about a second, 3 slower (the game's flows use 0, 1 and 3); `instant: true` at once, with no fade. A
+  `fadeIn` with no `color` comes back from the colour the fade has (white stays white); with neither `color` nor
+  `speed`, at the fade's own speed too.
+- **`true` says the fade was asked for**, not that it shows yet: the game takes it at the fade's next update, and the
+  last asked before then is the one taken. While a fade is under way (`fadingOut` or `fadingIn`) the game keeps the
+  colour it is fading in: asking for black while a white fade is still fading out answers `true` and the fade stays
+  white. Ask for a new colour once `fadeState()` reads `"out"` or `"clear"`.
+- **A mod that stops** (turned off, reloaded, stopped for faults) while its `fadeOut` covers the screen has the screen
+  brought back in play: at once, or, when it stops outside play (paused, in an event or a menu), once play resumes.
+  Not when another mod's `fadeOut` or any `fadeIn` came after it, nor once the game's own fade has taken the screen
+  back (an event's fade clearing it, or asking for its own over it): a later fade of the game's is its own and stays.
+  A map's load or the title ends a mod's fade: the game's own fade takes the screen there, so the screen is not
+  brought back for a mod stopped in the load or after it.
+- **In play only**: elsewhere (the title screen, a map's load, an event, the pause menu from the moment it opens until a
+  few frames after it closes, a mod's `game.pause()`) both answer false and nothing fades. Call them from a frame's
+  callback (`update`, a timer, an event), not from a `longshot/hooks` listener running in place at a serial hook site:
+  there they and `fadeState()` throw `ContextError`. They need `camera.write`; `fadeState()` needs `state.read`.
+- **One fade for everyone**: the game's own events use the same fade, so an event that fades in brings the screen back
+  from a mod's fade too, and two mods' fades replace each other. `game.fadeState()` says where it is now: `"clear"`,
+  `"fadingOut"`, `"out"` or `"fadingIn"`; in play and in events only, null elsewhere (the title, a load, the pause menu
+  and a few frames after it, a mod's `game.pause()`, or a build whose pauses Longshot cannot read: the UI's screens may
+  be being made or torn down there, so the fade is not looked for).
+- **The fake game** has a fade of its own that takes each fade at once (`fadeOut` → `"out"`, `fadeIn` → `"clear"`).
+
+A game build without the fade says so: `has("game.fadeOut")` is false and the calls throw `NotAvailableError`.
 
 ## Testing a camera mod in the fake game
 

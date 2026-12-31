@@ -307,6 +307,37 @@ fields = [
   { name = "rupees", type = "int", doc = "The rupees he carries, 0 to his wallet's size (`maxRupees`)." },
 ]
 
+[[enum]]
+name = "FadeColor"
+since = "0.1"
+doc = "The colour a screen fade goes to: the game's two (its flows' `Color` 0 and 1)."
+values = [
+  { name = "black", doc = "Black (the game's colour 0, its usual fade)." },
+  { name = "white", doc = "White (the game's colour 1)." },
+]
+
+[[enum]]
+name = "FadeState"
+since = "0.1"
+doc = "Where the game's screen fade is."
+values = [
+  { name = "clear", doc = "Not shown: the screen is clear." },
+  { name = "fadingOut", doc = "Going to its colour." },
+  { name = "out", doc = "Shown: the screen is its colour." },
+  { name = "fadingIn", doc = "Coming back from its colour." },
+]
+
+[[record]]
+name = "FadeOptions"
+since = "0.1"
+options = true
+doc = "How `fadeOut` and `fadeIn` play: each field left out takes its default."
+fields = [
+  { name = "color", type = "FadeColor", doc = "The colour (`fadeOut`: black when left out), or the colour it comes back from (`fadeIn`: left out, the colour the fade has)." },
+  { name = "speed", type = "int", doc = "The game's speed preset, 0 (fastest) to 4: its flows use 0, 1 and 3; 1 (the default) takes about a second. A `fadeIn` given neither colour nor speed comes back at the fade's own speed." },
+  { name = "instant", type = "bool", doc = "At once instead of played: false when left out." },
+]
+
 # ---- the game's moments (docs/modding/game-events.md; where each comes from in the game: docs/dev/reference/game-events.md) ----
 
 [[record]]

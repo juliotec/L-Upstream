@@ -561,6 +561,8 @@ impl World {
         game_core::spawn::fake_reset();
         game_core::songbook::fake_reset();
         game_core::grapple::fake_reset();
+        // (the screen fade, clear, and no screen held up)
+        super::fade::reset();
         // (game-core keeps Link's tokens and pieces of heart in globals: none counted yet in a new world)
         game_core::player::progress(None, None);
         game_core::texts::fake_reset();
@@ -2716,6 +2718,8 @@ impl World {
     /// A frame of `dt` seconds, before the mods' phase: the clock moved on, and Link's update (while he plays).
     pub fn frame(&mut self, dt: f64) {
         self.frame += 1;
+        // (the screen fade's update: a request held by deferFade is taken now, before the mods' phase)
+        super::fade::update();
         // (at most an hour: a test's dt is checked by the caller's range)
         let ns = (dt.clamp(0.0, 3600.0) * 1e9).round();
         self.ns = self.ns.saturating_add(ns as i64);

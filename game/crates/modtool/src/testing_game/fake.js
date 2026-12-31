@@ -1305,7 +1305,9 @@
       },
       setGamePaused(on) { call("setGamePaused", !!on); return self(); },
       setGameHudShown(on) { call("setGameHudShown", !!on); return self(); },
+      setScreenUp(screen) { call("setScreenUp", screen ?? null); return self(); },
       get paused() { return call("paused"); },
+      get fadeLookups() { return call("fadeLookups"); },
       get watched() { return call("watched"); },
       get hudHidden() { return call("hudHidden"); },
       get markers() { return call("markers"); },
@@ -1346,6 +1348,14 @@
       },
       refuseSpawn(name) {
         call("refuseSpawn", name);
+        return self();
+      },
+      deferFade(on) {
+        call("deferFade", on);
+        return self();
+      },
+      gameFade(out) {
+        call("gameFade", out);
         return self();
       },
       get rulesPublished() { return call("rulesPublished"); },
@@ -1406,6 +1416,8 @@
         call("setSounds", { key, keys });
         return this;
       },
+      /** The game's screen fade: its state and colour */
+      fade() { return call("fade"); },
       /** The actor's animation graph also has these states (its face animations begin with `Face`) */
       setFaces(key, names) {
         call("setFaces", { key, names });

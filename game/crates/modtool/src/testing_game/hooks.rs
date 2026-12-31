@@ -992,11 +992,22 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             g.world.set_game_paused(a.as_bool().unwrap_or(false));
             Ok(J::Null)
         }
+        "setScreenUp" => {
+            let screen = match a {
+                J::String(s) if s == "title" => Some(true),
+                J::String(s) if s == "pause" => Some(false),
+                J::Null => None,
+                other => return Err(format!("setScreenUp: \"title\", \"pause\" or null, not {other}")),
+            };
+            super::fade::hold_screen(screen);
+            Ok(J::Null)
+        }
         "setGameHudShown" => {
             g.world.set_hud_shown(a.as_bool().unwrap_or(true));
             Ok(J::Null)
         }
         "paused" => Ok(json!(game_core::pause::held())),
+        "fadeLookups" => Ok(json!(super::fade::lookups())),
         // (what the game reads each frame for the running mods: their cost to its frame while they only wait)
         "watched" => Ok(json!({
             "flags": game_core::watch::flags_count(main.ok_or("watched: off the main thread")?),
@@ -1252,6 +1263,14 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             // (an effect's name as the game's effect links read it; the name of the one that plays)
             Ok(json!(g.world.particle_name(str_of(a, "particleName(name): the effect's name")?)))
         }
+        "deferFade" => {
+            super::fade::defer(a.as_bool().ok_or("deferFade(on): true or false")?);
+            Ok(J::Null)
+        }
+        "gameFade" => {
+            super::fade::game_fade(a.as_bool().ok_or("gameFade(out): true or false")?);
+            Ok(J::Null)
+        }
         "refuseSpawn" => {
             World::refuse_spawn(str_of(a, "refuseSpawn(name): the actor file's name")?);
             Ok(J::Null)
@@ -1261,6 +1280,17 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "bones" => {
             let key = str_of(a, "bones(key): the actor's key")?;
             g.world.bones(key).ok_or_else(|| format!("bones: no actor {key:?} (setActor first)"))
+        }
+        "fade" => {
+            use game_api::fade::State as S;
+            let (state, color) = super::fade::now();
+            let state = match state {
+                S::Clear => "clear",
+                S::FadingOut => "fadingOut",
+                S::Out => "out",
+                S::FadingIn => "fadingIn",
+            };
+            Ok(json!({ "state": state, "color": if color == 1 { "white" } else { "black" } }))
         }
         "animation" => {
             let key = str_of(a, "animation(key): the actor's key")?;

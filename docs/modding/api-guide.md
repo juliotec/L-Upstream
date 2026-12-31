@@ -28,7 +28,7 @@ import, it cannot reach.
 | Module | What it is | Guide |
 |---|---|---|
 | `longshot` | The API itself: `version`, `has()`, the error classes, the shared types, and `stopping`, before the player's switch stops the mod | [Features](#features-has-and-notavailableerror), [Errors](#errors), [When the player turns your mod off](scripting.md#when-the-player-turns-your-mod-off) |
-| `longshot/game` | `state()`, flags, frame events (`frame`, `update`), game events (`mapLoaded`, `saveWriting`, `flagChanged`, `flagsChanged`, `paused`), `pause()`, game-time `after()` and `pauseMenu` for System buttons and native page registrations | [Scripting](scripting.md#the-api), [The game's moments](game-events.md), [Writes](writes.md), [Pause menu](pause-menu.md#feature-index) |
+| `longshot/game` | `state()`, flags, frame events (`frame`, `update`), game events (`mapLoaded`, `saveWriting`, `flagChanged`, `flagsChanged`, `paused`), `pause()`, the screen fade (`fadeOut()`, `fadeIn()`), game-time `after()` and `pauseMenu` for System buttons and native page registrations | [Scripting](scripting.md#the-api), [The game's moments](game-events.md), [Writes](writes.md), [Camera](camera.md#the-games-screen-fade-gamefadeout-and-fadein), [Pause menu](pause-menu.md#feature-index) |
 | `longshot/player` | Link: `state()` (position, velocity, life, rupees), `set()`, `setPosition()`, `setAge()` | [Scripting](scripting.md#reading-the-games-state), [Writes](writes.md) |
 | `longshot/log` | The mod's log: `debug`, `info`, `warn`, `error` | [Scripting](scripting.md#logging) |
 | `longshot/storage` | The mod's own data, in three scopes: `global`, `profile`, `save` | [Storage](storage.md) |

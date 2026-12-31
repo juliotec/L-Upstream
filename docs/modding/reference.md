@@ -128,7 +128,7 @@ import game from "longshot/game";
 
 The game as a whole: what it is doing, its flags, and the events of its frame. Since 0.1.
 
-Exports: `state`, `skipsCutscenes`, `after`, `pause`, `holdMap`, `playEvent`, `skipPrompt`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
+Exports: `state`, `skipsCutscenes`, `after`, `fadeOut`, `fadeIn`, `fadeState`, `pause`, `holdMap`, `playEvent`, `skipPrompt`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
 
 ### state()
 
@@ -183,6 +183,59 @@ Calls `fn` once, after `seconds` of game time: time that passes while the game i
 | `fn` | [`callback`](#callbacks): What to call. |
 | Returns | [`Subscription`](#subscription): Cancels it. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### fadeOut()
+
+```
+fadeOut(options?: FadeOptions) -> bool
+```
+
+Fades the screen to black (or white) with the game's own fade, the one its cutscenes and doors play (`EventEventFadeOut`). It stays until `fadeIn`; a mod that stops first has the screen brought back in play (at once, or once play resumes when it stops outside play), unless another mod's fade came after or the game's own fade has taken the screen back. In play only, the pause menu refused from the moment it opens and for a few frames after it closes, and while a mod's `game.pause()` holds the game: false elsewhere, and false when the game's UI has no fade now. True says the fade was asked for: the game takes the last asked at the fade's next update, and while a fade is under way it keeps that fade's colour. The game holds one fade for everyone, the game's own events included: an event that fades in takes it back. A ContextError from a `longshot/hooks` listener running in place at a serial hook site (the game's code is stopped part-way there): call it from a frame's callback.
+
+| | |
+|---|---|
+| Permission | `camera.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.fadeOut` |
+| `options` | [FadeOptions](#fadeoptions-record): Its colour, speed, or at once. |
+| Returns | `bool`: True when the fade was asked for. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### fadeIn()
+
+```
+fadeIn(options?: FadeOptions) -> bool
+```
+
+Brings the screen back from the game's fade (`EventEventFadeIn`), the mod's own `fadeOut` or the game's. In play only, the pause menu refused from the moment it opens and for a few frames after it closes, and while a mod's `game.pause()` holds the game: false elsewhere, and false when the game's UI has no fade now. True says the fade was asked for (see `fadeOut`). A ContextError from a `longshot/hooks` listener running in place at a serial hook site, as `fadeOut`.
+
+| | |
+|---|---|
+| Permission | `camera.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.fadeIn` |
+| `options` | [FadeOptions](#fadeoptions-record): Its colour (left out, the fade's own), speed, or at once. |
+| Returns | `bool`: True when the fade was asked for. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### fadeState()
+
+```
+fadeState() -> FadeState?
+```
+
+Where the game's screen fade is now, the game's own or a mod's: `"fadingOut"` then `"out"` after `fadeOut`, `"fadingIn"` after `fadeIn`. Null when the game's UI has no fade, and where the fade is not looked for: on the title, in a load, in the pause menu and for a few frames after it closes, while a mod's `game.pause()` holds the game (or on a build whose pauses Longshot cannot read), where the UI's screens may be being made or torn down. A ContextError from a `longshot/hooks` listener running in place at a serial hook site, as `fadeOut`.
+
+| | |
+|---|---|
+| Permission | `state.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.fadeState` |
+| Returns | [FadeState](#fadestate-enum)?: Its state, or null. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### pause()
 
@@ -9501,6 +9554,26 @@ An enum: one of these strings. How Link moves as the player steers him (`player.
 | `run` | From 0.8 of his run to 1.09 of it. |
 | `sprint` | From 1.09 of his run: the game's sprint, 1.18 his run. |
 
+### FadeColor (enum)
+
+An enum: one of these strings. The colour a screen fade goes to: the game's two (its flows' `Color` 0 and 1). Since 0.1.
+
+| Value | Meaning |
+|---|---|
+| `black` | Black (the game's colour 0, its usual fade). |
+| `white` | White (the game's colour 1). |
+
+### FadeState (enum)
+
+An enum: one of these strings. Where the game's screen fade is. Since 0.1.
+
+| Value | Meaning |
+|---|---|
+| `clear` | Not shown: the screen is clear. |
+| `fadingOut` | Going to its colour. |
+| `out` | Shown: the screen is its colour. |
+| `fadingIn` | Coming back from its colour. |
+
 ### Song (enum)
 
 An enum: one of these strings. An ocarina song, in the game's own order (games/oot/crates/game-core/src/ocarina.rs). Since 0.1.
@@ -10172,6 +10245,16 @@ An options record: every field may be left out. What `player.set` changes: each 
 | `maxLife` | [QuarterHearts](#quarterhearts-unit) | His heart containers: 4 (1 heart) to 80 (20), whole hearts (a multiple of 4). Lowering it below his health lowers his health to it; a `life` given too is bounded by this new value. |  |
 | `life` | [QuarterHearts](#quarterhearts-unit) | Link's health, 0 (a defeat, as `player.kill`) to his heart containers (`maxLife`; the new one when `maxLife` is given too). |  |
 | `rupees` | `int` | The rupees he carries, 0 to his wallet's size (`maxRupees`). |  |
+
+### FadeOptions (record)
+
+An options record: every field may be left out. How `fadeOut` and `fadeIn` play: each field left out takes its default. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `color` | [FadeColor](#fadecolor-enum) | The colour (`fadeOut`: black when left out), or the colour it comes back from (`fadeIn`: left out, the colour the fade has). |  |
+| `speed` | `int` | The game's speed preset, 0 (fastest) to 4: its flows use 0, 1 and 3; 1 (the default) takes about a second. A `fadeIn` given neither colour nor speed comes back at the fade's own speed. |  |
+| `instant` | `bool` | At once instead of played: false when left out. |  |
 
 ### MapLoading (record)
 
@@ -12210,6 +12293,9 @@ A field's feature is the path of the function returning its record (or a list of
 | `files.textSync` | function |
 | `game` | namespace |
 | `game.after` | function |
+| `game.fadeIn` | function |
+| `game.fadeOut` | function |
+| `game.fadeState` | function |
 | `game.flagChanged` | event |
 | `game.flags` | namespace |
 | `game.flags.enumArray` | function |

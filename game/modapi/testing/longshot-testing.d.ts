@@ -904,6 +904,9 @@ declare module "longshot/testing" {
     readonly claims: { readonly [claim: string]: string };
     /** The mod holds the game still (game.pause), or hides its HUD (hideGameHud). */
     readonly paused: boolean;
+    /** How many times the game's screen fade has been looked up so far (fadeState, fadeOut / fadeIn, the frame step's
+     *  watch): two readings show whether the fade was looked for between them. */
+    readonly fadeLookups: number;
     readonly hudHidden: boolean;
     /** The marks the game's marker reader takes now (longshot/mods' registry `markers`): the running mods' entries on
      *  the map Link is in or on every map. An entry the reader refuses (a key it does not know, a label past 64 UTF-8
@@ -942,6 +945,11 @@ declare module "longshot/testing" {
      *  frame. After menu.openPause(), use false then true with a frame between to simulate a cached screen
      *  closing and reopening. state().mode is the test's to set (setState). */
     setGamePaused(on?: boolean): this;
+    /** A game screen held up, as the screen fade sees it: the title's ("title") or the pause screen ("pause"), whatever
+     *  state().mode reads; null lets it go. The fade is not looked for while either is up, and the title's ends a mod's
+     *  held fade. It holds no pause (setGamePaused does). The game counts a screen as up for a moment after its last
+     *  update; here it is up until let go. */
+    setScreenUp(screen: "title" | "pause" | null): this;
     /** The game shows or hides its own HUD (a cutscene's): HUD roots mounted with hideWithGame (the default) are hidden
      *  while it is hidden (ui.hud() leaves them out). */
     setGameHudShown(on?: boolean): this;
@@ -1033,6 +1041,14 @@ declare module "longshot/testing" {
     };
     /** The game makes no actor of this type (no such actor file): a spawn of it settles with null. */
     refuseSpawn(type: string): this;
+    /** The screen fade takes a `fadeOut` or `fadeIn` at the next frame's start, as the game's fade layout does at its
+     *  next update, instead of at once: what `fade()` says in between is the fade's state before it. Only the state
+     *  waits: a colour the request gives is set at once, so a white `fadeOut` from `clear black` reads `clear white`
+     *  until the update. */
+    deferFade(on: boolean): this;
+    /** The game's own fade (an event's, a door's), not a mod's: out (`true`, covering the screen) or clear, at once;
+     *  with `deferFade` on, asked for and taken at the next frame's start as a mod's is, in place of any request held. */
+    gameFade(out: boolean): this;
     /** The mod's attachments (actors.attach) as the game has them, by the test's actor keys: those asked for or made
      *  (made at the frame after the call), and those that ended, with why: `detached` (detach, or attached again),
      *  `gone` (the child left the list), `died` (the child died), `parent` (the parent died or went), `busy` (the game
@@ -1060,6 +1076,9 @@ declare module "longshot/testing" {
     /** The actor's sound user has these sound events, by key, in this order: what `actors.sounds` reads and
      *  `actors.playSound` takes. Each play the game makes is an `actorWrites` record with its `sound`. */
     setSounds(key: string, keys: readonly string[]): this;
+    /** The game's screen fade as it is now (`fadeOut` / `fadeIn`): its state and the colour it shows or last showed;
+     *  null with no fade layout (on the title screen until the fake game makes it). */
+    fade(): { state: "clear" | "fadingOut" | "out" | "fadingIn"; color: "black" | "white" } | null;
     /** The actor's animation graph has these states too besides its own (`Idle`, `Walk`, `Roll`): the ones whose names
      *  begin `Face` are its face animations. */
     setFaces(key: string, names: readonly string[]): this;

@@ -138,7 +138,7 @@
  "Can hide or change the game's own particle effects (sparks, dust, smoke)": "可以隱藏或更換遊戲本身的粒子特效（火花、塵土、煙霧）",
  "Can keep its own data on this PC": "可以在本機儲存自己的資料",
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "可以讓角色、敵人和物體出現在你的遊戲中，並移除它自己生成的那些",
- "Can move the camera, pause the game and hide its HUD": "可以移動鏡頭、暫停遊戲並隱藏其 HUD",
+ "Can move the camera, pause the game, hide its HUD and cover the whole screen in black or white": "可以移動鏡頭、暫停遊戲、隱藏其 HUD，並用黑色或白色遮住整個畫面",
  "Can add pages and buttons to the game's pause menu": "可以在遊戲的暫停選單中新增頁面和按鈕",
  "Can cover the game's world with a coat of one colour (snow)": "可以用單一顏色的覆蓋層覆蓋遊戲世界（雪）",
  "Can change the title screen's logo, video and music, replace its Continue, choose which of your saves it loads and add an entry of its own to the title screen's list": "可以變更標題畫面的標誌、影片和音樂，取代「繼續」，選擇載入你的哪個存檔，並在標題畫面的清單中新增自己的選項",

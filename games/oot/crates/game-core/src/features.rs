@@ -96,6 +96,7 @@ pub fn has(name: &str) -> bool {
         "game.flags.set.enum" => crate::locations::Location::flags_setEnum.func().is_some(),
         "game.skipPrompt" => crate::skip_prompt::available(),
         "game.playEvent" => crate::call::travel::has_event_request(),
+        "game.fadeOut" | "game.fadeIn" | "game.fadeState" => crate::call::fade::available(),
         "game.pause" => crate::pause::features() & crate::pause::feature::HOLD != 0,
         "player" | "player.state" => player_has(crate::player::field::PRESENT),
         "player.magic" => crate::magic::read_available(),

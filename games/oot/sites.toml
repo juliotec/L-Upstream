@@ -5503,6 +5503,22 @@ builds.e0f3ccfa = { data = 0x84b6dfc0 }
 name = "camera.gyroGlobalStep"
 builds.e0f3ccfa = { data = 0x84d61fc8 }
 
+# the screen fade (game_core::call::fade): the UI layout the flows' EventEventFadeOut / EventEventFadeIn steps play
+[[location]]
+name = "fade.uiManager"           # (the slot of the UI manager's holder: the manager is at [[this]])
+builds.e0f3ccfa = { data = 0x84c9e098 }
+[[location]]
+name = "fade.uiLookup"            # (the UI manager's lookup of a layout by its hash, 0 when none)
+builds.e0f3ccfa = { fn = "f_826caf30" }
+[[location]]
+name = "fade.set"                 # (the fade layout's colour and speed preset for its next open or close)
+builds.e0f3ccfa = { fn = "f_833fb780" }
+[[location]]
+name = "fade.animFind"            # (an animator's controller by name: (animator, name) -> controller, 0 when none; fade.set's own lookup)
+builds.e0f3ccfa = { fn = "f_8045d870" }
+[[location]]
+name = "fade.colorName"           # (the name "Color", of the fade's colour animation, that fade.set hands fade.animFind)
+builds.e0f3ccfa = { data = 0x83d1c412 }
 # The values the data rules read (a rule site's `value`): each a C variable of the host's, volatile, defined by the
 # host's feature that owns it (`symbol`, of the C type `type`). game-sites' build.rs declares each; the lift's rule code
 # reads it (docs/dev/reference/hooks.md, "Inline data rules").

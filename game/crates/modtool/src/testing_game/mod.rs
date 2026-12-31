@@ -17,6 +17,7 @@ mod camera;
 mod content;
 mod cpu_ref;
 mod disk;
+mod fade;
 mod game_types;
 mod gfx;
 mod hooks;

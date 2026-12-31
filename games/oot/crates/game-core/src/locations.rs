@@ -435,6 +435,19 @@ locations! {
     /// The slot of the game's framework object (its graphics at +0xd8), whose flag the preview's window swap sets.
     present_framework = "present.framework",
 
+    // ---- the screen fade (crate::call::fade) ----
+    /// The slot of the UI manager's holder: the manager is at `[[this]]`.
+    fade_uiManager = "fade.uiManager",
+    /// The UI manager's lookup by hash: `(manager, hash) -> layout`, 0 when none.
+    fade_uiLookup = "fade.uiLookup",
+    /// `(layout, color, length, force, instant)`: the fade's colour and speed preset (0 to 4) for its next open or close.
+    fade_set = "fade.set",
+    /// `(animator, name) -> controller`, 0 when none: an animator's controller by its name (what `fade.set` looks the
+    /// fade's "Color" up with).
+    fade_animFind = "fade.animFind",
+    /// The name "Color" (a C string), of the fade layout's colour animation.
+    fade_colorName = "fade.colorName",
+
     // ---- the simulated turf (the grass system mod, games/oot/mods/grass) ----
     /// The slot of the scene manager, whose native scene's turf holder has the area's turf resource.
     turf_sceneManager = "turf.sceneManager",

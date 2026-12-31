@@ -868,7 +868,7 @@
           },
           {
             "const": "camera.write",
-            "description": "Can move the camera, pause the game and hide its HUD"
+            "description": "Can move the camera, pause the game, hide its HUD and cover the whole screen in black or white"
           },
           {
             "const": "content.add",
@@ -1142,7 +1142,7 @@
           },
           {
             "const": "camera.write",
-            "description": "Can move the camera, pause the game and hide its HUD"
+            "description": "Can move the camera, pause the game, hide its HUD and cover the whole screen in black or white"
           },
           {
             "const": "content.add",

@@ -385,7 +385,7 @@ The API is a few modules, each imported by name. *From the schema:*
 | Module | What it is | Exports | Permission | Reference |
 |---|---|---|---|---|
 | `longshot` | The API itself: its version, `has()`, the error classes, the types the other modules share, and `stopping`, before the player's switch in the Mods tab stops the mod. | `LongshotError`, `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError`, `ClaimError`, `StaleHandleError`, `ModCallError`, `NetError`, `MemoryError`, `NewerDataError`, `QuotaError`, `WriteRefusedError`, `LimitError`, `NotFoundError`, `HostError`, `SettingsHostError`, `ModsHostError`, `version`, `has`, `stopping` | `none` | [longshot](reference.md#longshot) |
-| `longshot/game` | The game as a whole: its state, its flags, and the events of its frame. | `state`, `skipsCutscenes`, `after`, `pause`, `holdMap`, `playEvent`, `skipPrompt`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu` | `camera.write`, `none`, `state.read`, `state.write`, `ui.pausemenu`, `ui.titlemenu` | [longshot/game](reference.md#longshotgame) |
+| `longshot/game` | The game as a whole: its state, its flags, and the events of its frame. | `state`, `skipsCutscenes`, `after`, `fadeOut`, `fadeIn`, `fadeState`, `pause`, `holdMap`, `playEvent`, `skipPrompt`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu` | `camera.write`, `none`, `state.read`, `state.write`, `ui.pausemenu`, `ui.titlemenu` | [longshot/game](reference.md#longshotgame) |
 | `longshot/player` | Link. | `state`, `actor`, `target`, `attention`, `blockLockOn`, `preferTarget`, `clearPreferredTarget`, `magic`, `refillMagic`, `setFullMagicHighlight`, `set`, `setPosition`, `kill`, `resetAirPeak`, `speeds`, `setSpeedRate`, `clearSpeedRate`, `roll`, `setRollRate`, `clearRollRate`, `setAge`, `provideStat` | `actors.read`, `state.read`, `state.write` | [longshot/player](reference.md#longshotplayer) |
 | `longshot/log` | The mod's log. | `debug`, `info`, `warn`, `error` | `none` | [longshot/log](reference.md#longshotlog) |
 | `longshot/ui` | Custom UI (spec 11) includes components and hooks over the game's primitives (Box, Text, Pressable, List, Slider, Window, World, Slot ...), interned styles with state blocks and the player's theme tokens. | [ui.md](ui.md) | (none) | [longshot/ui](reference.md#longshotui) |
@@ -677,7 +677,7 @@ Your manifest lists the permissions the mod needs (`permissions`) and those it m
 | `items.read` | Can see the items you find and the places you take them from | low |
 | `input.read` | Can see the buttons you press on your controller | low |
 | `input.write` | Can press buttons for you, and change what your controller does | medium |
-| `camera.write` | Can move the camera, pause the game and hide its HUD | medium |
+| `camera.write` | Can move the camera, pause the game, hide its HUD and cover the whole screen in black or white | medium |
 | `content.add` | Can add new items, characters and places to your game | medium |
 | `content.read` | Can read the names and data of the game's actors and texts | low |
 | `items.grant` | Can give you items, and keeps a list of what it gave | medium |
@@ -1083,6 +1083,9 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `files.textSync`,
 `game`,
 `game.after`,
+`game.fadeIn`,
+`game.fadeOut`,
+`game.fadeState`,
 `game.flagChanged`,
 `game.flags`,
 `game.flags.enumArray`,

@@ -138,7 +138,7 @@
  "Can hide or change the game's own particle effects (sparks, dust, smoke)": "ゲームのパーティクルエフェクトを非表示にしたり変更したりできます（火花、ほこり、煙）",
  "Can keep its own data on this PC": "このPCに独自のデータを保存できます",
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "キャラクター、敵、物をゲームに出現させ、自分で出したものを消せます",
- "Can move the camera, pause the game and hide its HUD": "カメラを動かし、ゲームを一時停止し、HUDを隠せます",
+ "Can move the camera, pause the game, hide its HUD and cover the whole screen in black or white": "カメラを動かし、ゲームを一時停止し、HUDを隠し、画面全体を黒または白で覆えます",
  "Can add pages and buttons to the game's pause menu": "ゲームのポーズメニューにページやボタンを追加できます",
  "Can cover the game's world with a coat of one colour (snow)": "ゲームの世界を一色の層で覆えます（雪）",
  "Can change the title screen's logo, video and music, replace its Continue, choose which of your saves it loads and add an entry of its own to the title screen's list": "タイトル画面のロゴ、ムービー、BGMを変更し、「つづきから」を置き換え、どのセーブデータをロードするか選び、タイトル画面のリストに独自の項目を追加できます",

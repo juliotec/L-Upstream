@@ -6,6 +6,7 @@ use std::sync::Arc;
 pub mod actors;
 pub mod camera;
 pub mod events;
+pub mod fade;
 pub mod hud;
 pub mod map;
 pub mod music;
@@ -19,6 +20,7 @@ pub mod title_menu;
 pub use actors::ActorsGame;
 pub use camera::CameraGame;
 pub use events::EventsGame;
+pub use fade::FadeGame;
 pub use hud::HudGame;
 pub use map::MapGame;
 pub use music::MusicGame;
@@ -39,6 +41,8 @@ pub struct GameParts {
     pub actors: Arc<dyn ActorsGame>,
     /// Its camera.
     pub camera: Arc<dyn CameraGame>,
+    /// Its screen fade.
+    pub fade: Arc<dyn FadeGame>,
     /// Its events, started by name.
     pub events: Arc<dyn EventsGame>,
     /// What it draws over play.
@@ -68,6 +72,7 @@ impl Default for GameParts {
             has: |_| false,
             actors: Arc::new(NoGame),
             camera: Arc::new(NoGame),
+            fade: Arc::new(NoGame),
             events: Arc::new(NoGame),
             hud: Arc::new(NoGame),
             map: Arc::new(NoGame),
@@ -86,6 +91,7 @@ struct NoGame;
 
 impl ActorsGame for NoGame {}
 impl CameraGame for NoGame {}
+impl FadeGame for NoGame {}
 impl EventsGame for NoGame {}
 impl HudGame for NoGame {}
 impl MapGame for NoGame {}

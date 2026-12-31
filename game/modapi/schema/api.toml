@@ -581,12 +581,13 @@ since = "0.1"
 [[permission]]
 name = "camera.write"
 risk = "medium"
-told = "Can move the camera, pause the game and hide its HUD"
+told = "Can move the camera, pause the game, hide its HUD and cover the whole screen in black or white"
 since = "0.1"
 # (spec 12.4's camera.control, named for what it changes as state.write is.) game.pause and longshot/ui's hideGameHud
 # need it too: they are what a photo mode asks for beside the camera (docs/modding/camera.md). Medium (#4048: a low one
 # is granted without asking): it changes how the game plays, not only what is drawn over it, as input.write does: the
-# view taken from the player, the world held still, the HUD hidden, for as long as the mod likes.
+# view taken from the player, the world held still, the HUD hidden, for as long as the mod likes. game.fadeOut and
+# fadeIn need it too: they can hold the whole screen black or white.
 
 [[permission]]
 name = "content.add"
