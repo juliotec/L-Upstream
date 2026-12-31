@@ -258,6 +258,7 @@ static void pointer_update(HWND w, uint32_t pressed, int wheel) { pointer_update
 
 static HANDLE renderer_up;
 static int fullscreen;
+static int startup_sizing;   /* ignore WM_DPICHANGED while display_main sizes and centres the hidden startup window */
 static WINDOWPLACEMENT windowed_place;
 static LsVkMonitor window_monitors[HOS_MONITOR_MAX];
 static HMONITOR window_monitor_handles[HOS_MONITOR_MAX];
@@ -1061,6 +1062,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         set_window_icons(w, 0);
         break;
     case WM_DPICHANGED:
+        if (startup_sizing) return 0;
         set_window_icons(w, LOWORD(wp));
         if (!fullscreen) {
             const RECT *s = (const RECT *)lp;
@@ -1202,16 +1204,41 @@ static DWORD WINAPI display_main(void *p) {
     }
     RECT r = {0, 0, win_w, win_h};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    hwnd = CreateWindowA("Longshot", HOS_GAME_TITLE, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
-                         CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
+    const POINT zero = {0, 0};
+    const HMONITOR mon = MonitorFromPoint(zero, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi;
+    mi.cbSize = sizeof mi;
+    const int have_work = mon && GetMonitorInfoA(mon, &mi) &&
+                          mi.rcWork.right > mi.rcWork.left && mi.rcWork.bottom > mi.rcWork.top;
+    const int width = r.right - r.left, height = r.bottom - r.top;
+    int x = CW_USEDEFAULT, y = CW_USEDEFAULT, seed_w = width, seed_h = height;
+    if (have_work) {
+        x = mi.rcWork.left;
+        y = mi.rcWork.top;
+        if (seed_w > mi.rcWork.right - x) seed_w = mi.rcWork.right - x;
+        if (seed_h > mi.rcWork.bottom - y) seed_h = mi.rcWork.bottom - y;
+    }
+    startup_sizing = 1;
+    hwnd = CreateWindowA("Longshot", HOS_GAME_TITLE, WS_OVERLAPPEDWINDOW, x, y,
+                         seed_w, seed_h, NULL, NULL, wc.hInstance, NULL);
     if (!hwnd) display_start_failed("CreateWindowA");
     set_window_icons(hwnd, window_dpi(hwnd));
-    if (window_dpi(hwnd) != 96) {
+    if (window_dpi(hwnd) != 96 || seed_w != width || seed_h != height) {
         const UINT dpi = window_dpi(hwnd);
         RECT s = {0, 0, (LONG)(win_w * dpi / 96), (LONG)(win_h * dpi / 96)};
         AdjustWindowRect(&s, WS_OVERLAPPEDWINDOW, FALSE);
-        SetWindowPos(hwnd, NULL, 0, 0, s.right - s.left, s.bottom - s.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(hwnd, NULL, 0, 0, s.right - s.left, s.bottom - s.top,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
+    RECT wr;
+    if (have_work && GetWindowRect(hwnd, &wr)) {
+        const LONG dx = (mi.rcWork.right - mi.rcWork.left) - (wr.right - wr.left);
+        const LONG dy = (mi.rcWork.bottom - mi.rcWork.top) - (wr.bottom - wr.top);
+        SetWindowPos(hwnd, NULL, mi.rcWork.left + (dx > 0 ? dx / 2 : 0),
+                     mi.rcWork.top + (dy > 0 ? dy / 2 : 0), 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    startup_sizing = 0;
     {   /* the game's own name for the window (host/hos_paths.h hos_game_title), as Unicode: the class is an ANSI one */
         wchar_t title[256];
         if (MultiByteToWideChar(CP_UTF8, 0, hos_game_title(HOS_GAME_TITLE), -1, title, 256))

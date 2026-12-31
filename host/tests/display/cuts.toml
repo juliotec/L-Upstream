@@ -225,3 +225,29 @@ block = "        if (__atomic_load_n(&launcher_window, __ATOMIC_ACQUIRE) == 2) {
 [[ffr_turn.mutant]]
 name = "the first frame let go before the window is shown"
 replace = [["            if (!hos_sdl_show_window(window)) {", "            SetEvent(window_shown);\n            if (!hos_sdl_show_window(window)) {"]]
+
+# (window_center: Windows' main window creation, DPI sizing, and primary work-area centering)
+[window_center_start]
+source = "host/display.c"
+between = ["    RECT r = {0, 0, win_w, win_h};", "    {   /* the game's own name for the window"]
+
+[[window_center_start.mutant]]
+name = "the window is not centred after sizing"
+replace = [["SetWindowPos(hwnd, NULL, mi.rcWork.left + (dx > 0 ? dx / 2 : 0),\n                     mi.rcWork.top + (dy > 0 ? dy / 2 : 0), 0, 0,\n                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);", "(void)dx, (void)dy;"]]
+
+[[window_center_start.mutant]]
+name = "the window starts at CW_USEDEFAULT instead of the primary work area"
+replace = [["WS_OVERLAPPEDWINDOW, x, y,", "WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,"]]
+output = "create_x == 0 && create_y == 0"
+
+[[window_center_start.mutant]]
+name = "startup_sizing stays set after startup placement finishes"
+replace = [["    startup_sizing = 0;", ""]]
+
+[window_center_dpi]
+source = "host/display.c"
+between = ["    case WM_NCDESTROY:\n        set_window_icons(w, 0);\n        break;\n    case WM_DPICHANGED:", "    case WM_SETFOCUS:\n        gm_focus_changed(1);"]
+
+[[window_center_dpi.mutant]]
+name = "WM_DPICHANGED re-enters during startup sizing"
+replace = [["        if (startup_sizing) return 0;\n", ""]]

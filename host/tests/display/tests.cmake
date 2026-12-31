@@ -30,3 +30,4 @@ ls_test(wayland_libdecor_hint SOURCES wayland_libdecor.cpp NO_DOCTEST CUTS displ
         NEEDS linux)
 # (batch 40: Restart now hands the foreground only to an accepting builder while the game is in front)
 ls_test(restart_foreground SOURCES restart_foreground.c NO_DOCTEST CUTS restart_foreground FLAGS -std=c11 WARN)
+ls_test(window_center SOURCES window_center.c NO_DOCTEST CUTS window_center_start window_center_dpi FLAGS -std=c11 WARN)

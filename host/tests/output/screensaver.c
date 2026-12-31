@@ -48,7 +48,7 @@ typedef struct {
 #define CHECK(name, condition) do { if (!(condition)) { \
     fprintf(stderr, "FAIL: %s (line %d)\n", name, __LINE__); exit(1); } } while (0)
 static HWND game = (HWND)(uintptr_t)1, foreground;
-static int renderer, fullscreen, mouse_captured, pointer_tracking;
+static int renderer, fullscreen, startup_sizing, mouse_captured, pointer_tracking;
 static int esc_had_capture __attribute__((unused));   /* (Esc's note: host/display.c sets it here) */
 static volatile LONG mouse_dx, mouse_dy;
 static int iconic, query_ok, query_writes, policy_secure, query_calls, forwarded, cases;
