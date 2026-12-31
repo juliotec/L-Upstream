@@ -191,5 +191,11 @@
  "Can change your save's story progress, chests and collectibles": "Peut modifier la progression de l'histoire, les coffres et les objets à collectionner de votre sauvegarde",
  "{option} (changed)": "{option} (modifié)",
  "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "Rien de ce mod n'est dans le jeu tant que vous ne l'autorisez pas. Une fois autorisé, il se charge au prochain démarrage.",
- "This mod keeps its own saves. Until it loads, the game uses yours.": "Ce mod a ses propres sauvegardes. Tant qu'il n'est pas chargé, le jeu utilise les vôtres."
+ "This mod keeps its own saves. Until it loads, the game uses yours.": "Ce mod a ses propres sauvegardes. Tant qu'il n'est pas chargé, le jeu utilise les vôtres.",
+ "Part of the campaign {what}: choose the story to turn it on or off.": "Fait partie de la campagne {what} : choisissez l’histoire pour l’activer ou la désactiver.",
+ "With the story": "Avec l’histoire",
+ "Part of the campaign {what}, which is not loaded until you allow this mod.": "Fait partie de la campagne {what}, qui n'est pas chargée tant que vous n'autorisez pas ce mod.",
+ "{campaign} is not loaded: {mod}, a mod inside it, waits for your permission. See the Mods tab.": "{campaign} n'est pas chargée : {mod}, un mod qu'elle contient, attend votre autorisation. Voir l'onglet Mods.",
+ "{campaign} is not loaded: {mod}, a mod inside it, needs a permission that cannot be given while the sandbox is on.": "{campaign} n'est pas chargée : {mod}, un mod qu'elle contient, demande une autorisation impossible à donner quand le bac à sable est actif.",
+ "The game uses your own saves in this run.": "Le jeu utilise vos propres sauvegardes pour cette session."
 }

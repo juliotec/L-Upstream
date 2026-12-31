@@ -60,6 +60,24 @@ impl Services {
         self.features_changed();
     }
 
+    /// Whether the mod `id` loads in this run (`hasMod`): one of the ids last given to [`Services::set_loading`].
+    #[must_use]
+    pub fn loads_mod(&self, id: &str) -> bool {
+        self.loading.borrow().iter().any(|m| m == id)
+    }
+
+    /// The mods that load in this run, as the loader sees them now (`hasMod`): set before the content stage and
+    /// whenever they change. The same ids in the same order change nothing and make no list.
+    pub fn set_loading<'a>(&self, ids: impl Iterator<Item = &'a str> + Clone) {
+        {
+            let now = self.loading.borrow();
+            if now.len() == ids.clone().count() && now.iter().map(String::as_str).eq(ids.clone()) {
+                return;
+            }
+        }
+        *self.loading.borrow_mut() = ids.map(str::to_owned).collect();
+    }
+
     /// Features this game lacks whatever it has, as a build lacks a feature whose hook site is not placed yet: a fake
     /// game's (`Longshot.exe mod test`, a test's `game.removeFeature`). A namespace's members go with it.
     pub fn set_removed_features(&self, names: Vec<String>) {
@@ -259,7 +277,7 @@ const GAMES_SAVES: [&str; 4] =
 
 /// Whether the feature is of the host's own services, there in every game; the others are the game's to say.
 fn host_own(name: &str) -> bool {
-    const OWN: [&str; 32] = [
+    const OWN: [&str; 33] = [
         "log",
         "game",
         "game.frame",
@@ -291,10 +309,11 @@ fn host_own(name: &str) -> bool {
         "i18n",
         "stats",
         "benchmark",
+        "check",
         "playersHost",
         "keyboardHost",
     ];
-    const OWN_PREFIXES: [&str; 22] = [
+    const OWN_PREFIXES: [&str; 23] = [
         "log.",
         "settings.",
         "permissions.",
@@ -315,6 +334,7 @@ fn host_own(name: &str) -> bool {
         "i18n.",
         "stats.",
         "benchmark.",
+        "check.",
         "playersHost.",
         "keyboardHost.",
     ];
@@ -332,7 +352,10 @@ fn host_own(name: &str) -> bool {
                 | "ui.icon.commonTexture"
                 | "content.patch.flagItem"
         );
-    !of_the_game && (name == "has" || OWN.contains(&name) || OWN_PREFIXES.iter().any(|p| name.starts_with(p)))
+    !of_the_game
+        && (matches!(name, "has" | "hasMod" | "ownId")
+            || OWN.contains(&name)
+            || OWN_PREFIXES.iter().any(|p| name.starts_with(p)))
 }
 
 #[cfg(test)]
@@ -500,6 +523,23 @@ mod tests {
     fn a_settings_layout_is_a_manifest_requirement() {
         let name = "settings.get.layout";
         assert!(present(false, Drawn::default(), &GameParts::default()).iter().any(|n| n == name), "missing {name}");
+    }
+
+    /// A campaign, and a mod that serves one, name what they need of this Longshot in `requires`: an older one ignores
+    /// `campaign` and `anchor` in a manifest and would load the mod as any other.
+    #[test]
+    fn what_a_campaign_needs_is_a_manifest_requirement() {
+        let here = present(false, Drawn::default(), &GameParts::default());
+        for name in [
+            "files.campaign",
+            "check.brought",
+            "check.named",
+            "modsHost.packs",
+            "modsHost.switchPack",
+            "modsHost.campaignWaits",
+        ] {
+            assert!(here.iter().any(|n| n == name), "missing {name}");
+        }
     }
 
     /// A mod whose rows a preset setting greys (`presetValues`) names it in `requires`.

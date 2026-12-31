@@ -297,14 +297,19 @@ pub fn pump() {
 /// the file itself).
 pub fn set_mods(mods: &[api::loader::SinkEntry]) -> bool {
     let Some(l) = builder_link::link() else { return false };
+    with(|p| p.send(Some(l), "set_mods", json!({"mods": as_sent(mods)}), Purpose::SetMods));
+    true
+}
+
+/// The entries of a `set_mods` request.
+fn as_sent(mods: &[api::loader::SinkEntry]) -> Vec<Value> {
     // (a list of names as sent: none of the unsafe tier's, which are the trust file's; an empty list for none)
     let names = |json: Option<&str>| -> Vec<String> {
         let all = json.and_then(|g| serde_json::from_str::<Vec<String>>(g).ok()).unwrap_or_default();
         all.into_iter().filter(|n| !api::loader::trust::is_unsafe(n)).collect()
     };
-    let list: Vec<Value> = mods
-        .iter()
-        .map(|(id, on, granted, extras)| {
+    mods.iter()
+        .map(|(id, on, granted, extras, brought)| {
             let mut e = json!({"id": id, "on": on});
             // (the player's yes to its permissions, kept by the builder: the confined game cannot write the profile;
             // the unsafe tier's are the trust file's and never sent)
@@ -315,11 +320,13 @@ pub fn set_mods(mods: &[api::loader::SinkEntry]) -> bool {
             // the entry's key out)
             e["unasked"] = json!(names(extras.unasked.as_deref()));
             e["takenBack"] = json!(names(extras.taken_back.as_deref()));
+            // (one a campaign or a reused pack brings: the builder keeps the answers of that one's alone)
+            if let Some(by) = brought {
+                e["brought"] = json!(by);
+            }
             e
         })
-        .collect();
-    with(|p| p.send(Some(l), "set_mods", json!({"mods": list}), Purpose::SetMods));
-    true
+        .collect()
 }
 
 impl Page {

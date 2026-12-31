@@ -82,6 +82,9 @@ pub enum Op {
     Import(PathArgs),
     /// The store's versions no profile pins, removed (not from the game).
     StoreGc(GcArgs),
+    /// The installed packs of the player's profile and the one this start plays, each with whether it fits this
+    /// version and its campaign (a story chooser's choices): reads only.
+    Packs(PacksArgs),
     /// A save slot's progress: every line of the Progress catalogue, its texts and its state (not from the game).
     SaveProgress(SaveProgressArgs),
     /// A line of the Progress catalogue marked done in a save slot, the game closed (not from the game).
@@ -147,6 +150,7 @@ pub const HOOK_OPS: &[&str] = &[
     "add_file",
     "import",
     "store_gc",
+    "packs",
     "save_progress",
     "save_progress_mark",
 ];
@@ -294,6 +298,11 @@ pub struct PathArgs {
     #[serde(default)]
     pub name: Option<String>,
 }
+
+/// `packs`' arguments: none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PacksArgs {}
 
 /// `store_gc`'s arguments.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

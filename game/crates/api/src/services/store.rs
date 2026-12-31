@@ -276,6 +276,8 @@ impl StorageSavesApi for Services {
         let (Some(base), Some(dir)) = (run.base.as_deref(), run.dir()) else {
             return Err(ApiError::context("the game has no saves folder in this run"));
         };
+        // (a campaign's inline mod chooses its campaign's: the folder has that one's name)
+        let id = run.profile.inline.get(id).map_or(id, String::as_str);
         let (mut names, newer) = crate::profiles::read_names(&*self.disk, base);
         if newer {
             return Err(ApiError::context(format!(
@@ -295,8 +297,8 @@ impl StorageSavesApi for Services {
         {
             return Err(ApiError::context("the profile's name could not be written to the saves folder"));
         }
-        let now = run.profile.owners.get(id).cloned().flatten();
-        Ok(run.profile.owners.contains_key(id) && now.as_deref() == name)
+        let now = run.profile.owners.get(cx.mod_id.as_str());
+        Ok(now.is_some_and(|n| n.as_deref() == name))
     }
 
     fn current(&self, cx: &mut CallCx<'_>) -> ApiResult<SaveProfile> {
@@ -474,7 +476,7 @@ mod tests {
         assert!(!services.plays_in_flags_profile("mooki/chests"), "the player's own saves");
         let mut owners = BTreeMap::new();
         owners.insert("mooki/chests".to_owned(), None);
-        let profile = Profile { folder: Some("mooki~chests".into()), owners, vanilla_compatible: false };
+        let profile = Profile { folder: Some("mooki~chests".into()), owners, ..Profile::default() };
         services.set_saves(Run { base: Some("/u".into()), profile: profile.clone() });
         assert!(services.plays_in_flags_profile("mooki/chests"));
         assert!(!services.plays_in_flags_profile("other/mod"), "a profile it does not own");
@@ -569,6 +571,32 @@ mod tests {
         assert_eq!(e.class, ErrorClass::Context);
         let e = call(&s, "a/rando", |s, cx| s.profile(cx, "../up")).unwrap_err();
         assert_eq!(e.class, ErrorClass::Argument);
+    }
+
+    /// A name an inline mod chooses is its campaign's: the folder has that id, so the campaign's next start plays in it.
+    #[test]
+    fn an_inline_mod_names_its_campaigns_profile() {
+        let disk = Arc::new(MemDisk::new());
+        let play = || {
+            let mut s = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+            let (story, look) = (man("m/story", "separate", ""), man("m/look", "separate", ""));
+            let mods =
+                [ProfileMod::of(&story), ProfileMod { campaign: Some("m/story".to_owned()), ..ProfileMod::of(&look) }];
+            s.set_manifest(&ModId::new("m/story"), Some(story));
+            s.set_manifest(&ModId::new("m/look"), Some(look));
+            let (names, _) = profiles::read_names(&*disk, Path::new("/u"));
+            s.set_saves(Run { base: Some("/u".into()), profile: profiles::choose(&mods, &names) });
+            s
+        };
+        let s = play();
+        assert_eq!(call(&s, "m/look", StorageSavesApi::current).unwrap().id, "m~story");
+        assert_eq!(call(&s, "m/look", |s, cx| s.profile(cx, "two")), Ok(false), "from the next start");
+        let s = play();
+        for id in ["m/story", "m/look"] {
+            let cur = call(&s, id, StorageSavesApi::current).unwrap();
+            assert_eq!((cur.id.as_str(), cur.name.as_deref()), ("m~story@two", Some("two")), "{id}");
+            assert_eq!(call(&s, id, |s, cx| s.profile(cx, "two")), Ok(true), "{id}: the one playing");
+        }
     }
 
     #[test]

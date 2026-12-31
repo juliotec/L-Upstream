@@ -115,6 +115,18 @@ impl ModsTabHost for Game {
         let _ = host_sys::settings_link::action(host_sys::settings_link::Action::Press("restart"));
     }
 
+    fn packs(&self, ask: bool) -> Option<Result<serde_json::Value, String>> {
+        crate::rebuild::packs(ask)
+    }
+
+    fn switch_pack(&self, pack: &str) {
+        if crate::rebuild::set_pack(pack, host_sys::paths::modpack().as_deref()) {
+            self.restart();
+        } else {
+            host_sys::log::info("mods: the pack asked for is the one played: nothing to restart for");
+        }
+    }
+
     fn cheats(&self) -> Vec<CheatLine> {
         sysmod_cheats::tab::rows()
             .into_iter()
@@ -192,6 +204,7 @@ mod tests {
             settings_page: None,
             changes: String::new(),
             permissions: Vec::new(),
+            campaign: None,
         };
         let row = |id: &str, page: Option<Page>| TabRow {
             id: id.into(),
@@ -204,6 +217,8 @@ mod tests {
             live: page.is_some(),
             system: false,
             required: false,
+            part_of: String::new(),
+            part_title: String::new(),
             asks: false,
             warning: String::new(),
             build: false,

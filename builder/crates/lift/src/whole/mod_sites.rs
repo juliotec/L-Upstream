@@ -23,6 +23,10 @@ pub fn key(k: &mut Key, mods: &[ModTable]) {
         for part in [&m.id, &m.hash, &m.text] {
             text.push_str(&format!("{}:{part}\n", part.len()));
         }
+        // (its own table alone, the fallback when the shared rows do not place: a key part only when there is one)
+        if let Some(own) = &m.own {
+            text.push_str(&format!("own {}:{own}\n", own.len()));
+        }
     }
     k.text("mod_sites", &text);
 }

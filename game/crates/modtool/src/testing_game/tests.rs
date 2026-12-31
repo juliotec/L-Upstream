@@ -41,6 +41,152 @@ update.on(() => {
 });
 "#;
 
+/// `hasMod` and a system mod this build does not have (`game.systemMod(name, { absent: true })`): a mod that names it
+/// optional runs, is told it is not there at its content stage and at its entry, and `load` answers null; a mod that
+/// requires it is refused at its start, as the resolver holds one whose dependency is missing.
+#[test]
+fn a_mod_asks_whether_an_optional_system_mod_is_there_and_runs_without_it() {
+    let manifest = |dep: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js", "multiplayer": "all",
+  "content": "src/content.js", "entry": "src/main.js", "permissions": ["content.add"], "dependencies": ["{dep}"] }}"#
+        ))
+    };
+    let files = |s: &Scratch| {
+        s.write("src/content.js", "import { hasMod } from \"longshot\";\nimport log from \"longshot/log\";\nlog.info(`content: discord ${hasMod(\"system/discord\")}, nobody ${hasMod(\"nobody/none\")}`);");
+        s.write(
+            "src/main.js",
+            "import { hasMod } from \"longshot\";\nimport { load, running } from \"longshot/mods\";\nimport log from \"longshot/log\";\n\
+             log.info(`entry: has ${hasMod(\"system/discord\")}, itself ${hasMod(\"local/t\")}, lib ${(await load(\"system/discord\")) === null ? \"null\" : \"there\"}, running ${running(\"system/discord\")}`);",
+        );
+    };
+    let s = Scratch::new("has-mod-optional");
+    s.write("mod.toml", manifest("? system/discord"));
+    files(&s);
+    s.write(
+        "test/t.test.js",
+        r#"const lines = async (game) => { for (let i = 0; i < 20 && game.logs.length < 2; i++) await game.frames(1); return game.logs.map((l) => l.text); };
+export default {
+  "the system mod is there": async (game, assert) => {
+    assert.deepEqual(await lines(game), ["content: discord true, nobody false", "entry: has true, itself true, lib there, running true"]);
+  },
+  "this build has no such system mod": async (game, assert) => {
+    assert.equal(game.systemMod("discord", { absent: true }).absent, true);
+    assert.deepEqual(await lines(game), ["content: discord false, nobody false", "entry: has false, itself true, lib null, running false"]);
+    assert.deepEqual(game.faults, []);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    for t in &r.tests {
+        assert_eq!(t.status, Status::Passed, "{}: {}", t.name, t.message);
+    }
+    assert_eq!(r.tests.len(), 2);
+
+    let s = Scratch::new("has-mod-required");
+    s.write("mod.toml", manifest("system/discord"));
+    files(&s);
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "required and missing: the mod does not start": async (game, assert) => {
+    game.systemMod("discord", { absent: true });
+    await assert.rejects(game.start(), /a mod it needs is missing \(system\/discord\)/);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(r.tests[0].status, Status::Passed, "{}: {}", r.tests[0].name, r.tests[0].message);
+}
+
+/// `ownId`: a mod reads its own id at its content stage, in its entry and in its tests, as the game gives it (a
+/// family's shared library names its siblings from it).
+#[test]
+fn a_mod_reads_its_own_id_in_its_content_module_and_its_entry() {
+    let s = Scratch::new("own-id");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/own.hud", "name": "Own", "version": "0.1.0", "api": "0.1", "runtime": "js", "multiplayer": "all",
+  "content": "src/content.js", "entry": "src/main.js", "permissions": ["content.add"] }"#,
+        ),
+    );
+    s.write(
+        "src/content.js",
+        "import { ownId } from \"longshot\";\nimport log from \"longshot/log\";\nlog.info(`content: ${ownId()}`);",
+    );
+    s.write(
+        "src/main.js",
+        "import { ownId } from \"longshot\";\nimport { self } from \"longshot/mods\";\nimport log from \"longshot/log\";\nlog.info(`entry: ${ownId()}, the same as self: ${ownId() === self}`);",
+    );
+    s.write(
+        "test/t.test.js",
+        r#"import { ownId } from "longshot";
+export default {
+  "its own id, at both": async (game, assert) => {
+    for (let i = 0; i < 20 && game.logs.length < 2; i++) await game.frames(1);
+    assert.deepEqual(game.logs.map((l) => l.text), ["content: local/own.hud", "entry: local/own.hud, the same as self: true"]);
+  },
+  "and in its tests: the mod's": (game, assert) => {
+    assert.equal(ownId(), game.manifest.id);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(r.tests.len(), 2);
+    for t in &r.tests {
+        assert_eq!(t.status, Status::Passed, "{}: {}", t.name, t.message);
+    }
+}
+
+/// `game.addMod(dir, { id, dependencies })`: a test names its helper mod from the tested mod's id, so the same test
+/// folder runs under any id the tested mod has; the helper's own manifest says neither.
+#[test]
+fn a_test_names_its_helper_mod_from_the_tested_mods_id() {
+    let s = Scratch::new("added-named");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/own.hud", "name": "Own", "version": "0.1.0", "api": "0.1", "runtime": "js", "multiplayer": "all",
+  "entry": "src/main.js", "exports": ["hello"] }"#,
+        ),
+    );
+    s.write("src/main.js", "export function hello() { return \"hi\"; }");
+    s.write(
+        "test/helper/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/placeholder", "name": "Helper", "version": "0.1.0", "api": "0.1", "runtime": "js", "multiplayer": "all",
+  "entry": "src/main.js" }"#,
+        ),
+    );
+    s.write(
+        "test/helper/src/main.js",
+        "import { ownId } from \"longshot\";\nimport { load } from \"longshot/mods\";\nimport log from \"longshot/log\";\n\
+         const lib = await load(ownId().replace(/\\.helper$/, \"\"));\nlog.info(`${ownId()}: ${lib ? await lib.hello() : \"no lib\"}`);",
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "named by the test": async (game, assert) => {
+    const id = game.manifest.id;
+    const helper = game.addMod("test/helper", { id: `${id}.helper`, dependencies: [`? ${id} >= 0.1.0`] });
+    assert.equal(helper.id, "local/own.hud.helper");
+    for (let i = 0; i < 20 && helper.logs.length < 1; i++) await game.frames(1);
+    assert.deepEqual(helper.logs.map((l) => l.text), ["local/own.hud.helper: hi"]);
+    assert.deepEqual(helper.faults, []);
+  },
+  "its own manifest's id otherwise": async (game, assert) => {
+    assert.equal(game.addMod("test/helper").id, "local/placeholder");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(r.tests.len(), 2);
+    for t in &r.tests {
+        assert_eq!(t.status, Status::Passed, "{}: {}", t.name, t.message);
+    }
+}
+
 /// A mod's own file is there at the frame after the one it is asked in, however slow the disk is: a test counts the
 /// same frames on every PC. One that never comes ends the test, said, where it would hang it.
 #[test]
@@ -1241,6 +1387,41 @@ export default {
 };"#,
     );
     passes(&s, "r");
+}
+
+/// `files.campaign()`: a mod started beside a campaign the fake game plays (`game.addMod`) answers its id; with no
+/// campaign, null (docs/modding/data-files.md, "Which campaign").
+#[test]
+fn files_campaign_answers_the_campaign_added_beside_the_mod() {
+    let s = Scratch::new("files-campaign");
+    let manifest = |id: &str, extra: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "N", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all"{extra} }}"#
+        ))
+    };
+    let says = r#"import files from "longshot/files";
+import log from "longshot/log";
+log.info(`serves ${files.campaign()}`);"#;
+    s.write("t/mod.toml", manifest("local/t", ""));
+    s.write("t/src/main.js", says);
+    s.write("tale/mod.toml", manifest("local/tale", r#", "campaign": {}"#));
+    s.write("tale/src/main.js", "");
+    s.write(
+        "t/test/t.test.js",
+        r#"export default {
+  "no campaign": async (game, assert) => {
+    await game.frames(1);
+    assert.deepEqual(game.logs.map((l) => l.text), ["serves null"]);
+  },
+  "the campaign beside it": async (game, assert) => {
+    game.addMod("../tale");
+    await game.frames(1);
+    assert.deepEqual(game.logs.map((l) => l.text), ["serves local/tale"]);
+  },
+};"#,
+    );
+    passes(&s, "t");
 }
 
 /// `player.setSpeedRate`: a mod's rate held, changed and cleared; several mods' rates multiply, a stopped mod's taken
@@ -3744,6 +3925,9 @@ update.on(() => log.info(String(isSelected(":First"))));
     assert.deepEqual(game.usableDisplay(":First"), {count: 7, selected: false});
     game.selectUsable(":First", {cancel: true});
     assert.equal(game.usableDisplay(":First").selected, false);
+    game.selectUsable(`${game.manifest.id}:First`);
+    assert.equal(game.usableDisplay(`${game.manifest.id}:First`).selected, true, "a mod's item by its owner's id too");
+    game.selectUsable(null);
     game.selectUsable(":First");
     game.input.setPad({buttons: {zl: true, zr: true}});
     await game.frames(1);
@@ -8181,12 +8365,14 @@ fn every_example_passes_its_timed_tests() {
 /// their other tests run in. Such a mod's timed tests (TIMED) are a test of their own, which .config/nextest.toml runs
 /// with the machine to itself; its other tests are split into that many tests, which run beside the rest (the menu's
 /// walk every page and control, minutes in one process). every_system_mod_passes_its_tests leaves these mods out.
-const COST_TIMED: [(&str, usize); 4] = [("menu", 16), ("mod-inspector", 3), ("fps-counter", 4), ("progress", 1)];
+const COST_TIMED: [(&str, usize); 5] =
+    [("menu", 16), ("mod-inspector", 3), ("fps-counter", 4), ("mods-tab", 3), ("progress", 1)];
 
 /// The tests of COST_TIMED's mods and of the examples that time their own script CPU (they read game.cpuScale), by the
 /// start of their name: a test that reads it in a shard or beside the other examples fails, naming this list.
-const TIMED: [&str; 7] = [
+const TIMED: [&str; 8] = [
     "cost: ",
+    "the tab costs nothing before the menu's first open",
     "a redraw of 64 bars and the line costs under 0.2 ms of script", // (docs/modding/examples/sparkline)
     "speed: a tab switched to is drawn whole",
     "a held scroll, an open dropdown, the pointer moving and typing cost the script almost nothing",
@@ -8421,6 +8607,12 @@ fn the_fps_counter_passes_its_timed_tests() {
     system_mod_timed_tests_pass("fps-counter");
 }
 
+/// The Mods tab's cost test (nothing built before the menu's first open), alone.
+#[test]
+fn the_mods_tab_passes_its_timed_tests() {
+    system_mod_timed_tests_pass("mods-tab");
+}
+
 /// Progress's cost test (a second's work of the corner panel and the labels), alone.
 #[test]
 fn the_progress_passes_its_timed_tests() {
@@ -8504,7 +8696,8 @@ update.on(() => stats.frame("fps", false));"#,
 
 /// COST_TIMED's shards, a test each: the menu's parity with the C++ menu's every row, the mod inspector's window over
 /// stand-ins' numbers (`game.fakeMod`, `game.modStats`, `game.controls`), the FPS counter's levels over the fake
-/// renderer's statistics (`game.frameStats`), Progress's window, corner panel and labels over `longshot/progress`.
+/// renderer's statistics (`game.frameStats`), the Mods tab's rows and edits over a tab the test gives (`game.modsTab`),
+/// Progress's window, corner panel and labels over `longshot/progress`.
 macro_rules! shards {
     ($($test:ident: $name:literal, $i:literal;)*) => {$(
         #[test]
@@ -8538,6 +8731,9 @@ shards! {
     the_fps_counter_passes_its_tests_1: "fps-counter", 1;
     the_fps_counter_passes_its_tests_2: "fps-counter", 2;
     the_fps_counter_passes_its_tests_3: "fps-counter", 3;
+    the_mods_tab_passes_its_tests_0: "mods-tab", 0;
+    the_mods_tab_passes_its_tests_1: "mods-tab", 1;
+    the_mods_tab_passes_its_tests_2: "mods-tab", 2;
     the_progress_passes_its_tests_0: "progress", 0;
 }
 
@@ -8672,6 +8868,64 @@ update.on(() => {
 };"#,
     );
     passes(&s, "t");
+}
+
+/// A system mod the tested mod depends on is run beside it by the fake game; a test may stand in for it instead
+/// (`game.fakeMod("system/<name>")`): the stand-in takes its place, and its exports are the ones the mod calls. An id
+/// the game has otherwise (the tested mod's own) is still refused, and a stand-in the game refuses leaves the system mod
+/// in its place.
+#[test]
+fn a_stand_in_takes_the_place_of_a_system_mod_the_game_would_run() {
+    let s = Scratch::new("stand-in-for-a-system-mod");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read"], "dependencies": ["system/discord"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"
+import { load } from "longshot/mods";
+import log from "longshot/log";
+const discord = await load("system/discord");
+// (the real one refuses a caller without its permission: said, not thrown)
+try {
+  log.info(`set: ${JSON.stringify(await discord.setActivity({ details: "from the mod" }))}`);
+} catch (e) {
+  log.info(`refused: ${e.name}`);
+}
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "a stand-in for the system mod": async (game, assert) => {
+    const lib = game.fakeMod("system/discord", { exports: { setActivity: (a) => `stood in for ${a.details}` } });
+    for (let i = 0; i < 20 && game.logs.length === 0; i++) await game.frames(1);
+    assert.deepEqual(lib.calls, [{ caller: "local/t", name: "setActivity", args: [{ details: "from the mod" }] }]);
+    assert.deepEqual(game.logs.map((l) => l.text), ['set: "stood in for from the mod"']);
+  },
+  "an id the game has otherwise": async (game, assert) => {
+    assert.throws(() => game.fakeMod("local/t", { exports: {} }), /the game has a mod of that id already/);
+    // (no stand-in: the build's own system mod is the one called)
+    for (let i = 0; i < 20 && game.logs.length === 0; i++) await game.frames(1);
+    assert.deepEqual(game.logs.map((l) => l.text), ["refused: PermissionError"]);
+  },
+  "a stand-in the game refuses": async (game, assert) => {
+    // (its manifest refused, a permission that is none: the build's own system mod is left in its place, and called)
+    assert.throws(() => game.fakeMod("system/discord", { permissions: ["no.such"] }), /its manifest: permissions/);
+    for (let i = 0; i < 20 && game.logs.length === 0; i++) await game.frames(1);
+    assert.deepEqual(game.logs.map((l) => l.text), ["refused: PermissionError"]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    for t in &r.tests {
+        assert_eq!(t.status, Status::Passed, "{}: {:?}", t.name, t.message);
+    }
+    assert_eq!(r.tests.len(), 3);
 }
 
 #[test]
@@ -9380,6 +9634,105 @@ update.on(() => {
 };"#,
     );
     passes(&s, "insp");
+}
+
+#[test]
+fn an_added_mod_s_own_store_is_seeded_and_read_by_the_test() {
+    let s = Scratch::new("added-store");
+    s.write(
+        "t/mod.toml",
+        crate::testing::toml_of(r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js", "entry": "src/main.js",
+  "dependencies": ["local/lib"] }"#),
+    );
+    s.write(
+        "t/src/main.js",
+        r#"import log from "longshot/log";
+import { bump } from "mod:local/lib";
+bump().then((v) => log.info(`count ${v}`));"#,
+    );
+    s.write(
+        "lib/mod.toml",
+        crate::testing::toml_of(r#"{ "id": "local/lib", "name": "Lib", "version": "1.0.0", "api": "0.1", "runtime": "js", "entry": "src/main.js",
+  "permissions": ["storage"], "exports": ["bump"] }"#),
+    );
+    s.write(
+        "lib/src/main.js",
+        r#"import { save } from "longshot/storage";
+export function bump() { const n = (save.get("n") ?? 0) + 1; save.set("n", n); return n; }"#,
+    );
+    s.write(
+        "t/test/t.test.js",
+        r#"export default {
+  "the library's slot read back, its change seen in its own store, the tested mod's untouched": async (game, assert) => {
+    const lib = game.addMod("../lib", { grant: ["storage"] });
+    lib.seedStorage("save", { n: 4 }, { slot: 0 });
+    await game.start();
+    game.loadSlot(0);
+    await game.frames(1);
+    assert.deepEqual(lib.storedData("save", 0), { n: 4 });
+    await game.hotReload();
+    await game.frames(2);
+    const n = lib.storedData("save")?.n;
+    assert.ok(typeof n === "number" && n > 4, `${n}: counted on from the slot's 4`);
+    assert.equal(game.logs.map((l) => l.text).at(-1), `count ${n}`);
+    assert.deepEqual(game.storedData("save"), {});
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
+
+#[test]
+fn a_campaign_s_anchored_submod_beside_it_reads_its_data_and_makes_its_content() {
+    let s = Scratch::new("anchored-beside");
+    s.write(
+        "c/mod.toml",
+        crate::testing::toml_of(r#"{ "id": "local/c", "name": "C", "version": "0.1.0", "api": "0.1", "runtime": "js", "entry": "src/main.js",
+  "permissions": ["items.grant", "items.read", "state.read"], "multiplayer": "all", "saves": "separate", "dependencies": ["local/c.lib"], "campaign": { "title": "C" } }"#),
+    );
+    s.write("c/data/things/one.json", r#"{ "id": "Lamp" }"#);
+    s.write(
+        "c/src/main.js",
+        r#"import log from "longshot/log";
+import items from "longshot/items";
+import { update } from "longshot/game";
+items.grant("local/c.lib:Lamp");
+let n = 0;
+update.on(() => { if (++n === 2) log.info(`held ${items.held("local/c.lib:Lamp")}`); });"#,
+    );
+    s.write(
+        "c/mods/lib/mod.toml",
+        crate::testing::toml_of(r#"{ "id": "local/c.lib", "name": "Lib", "version": "1.0.0", "api": "0.1", "runtime": "js",
+  "content": "src/content.js", "entry": "src/main.js", "anchor": "data", "permissions": ["content.add"], "multiplayer": "all" }"#),
+    );
+    s.write(
+        "c/mods/lib/src/content.js",
+        r#"import { item } from "longshot/content";
+import files from "longshot/files";
+item({ id: JSON.parse(files.textSync("things/one.json")).id, from: "Item_Test" });"#,
+    );
+    s.write(
+        "c/mods/lib/src/main.js",
+        r#"import log from "longshot/log";
+import files from "longshot/files";
+log.info(`lib reads ${files.list("things").join(",")}`);"#,
+    );
+    s.write(
+        "c/test/t.test.js",
+        r#"export default {
+  "the submod beside the campaign: its data the campaign's, its item made and given": async (game, assert) => {
+    const lib = game.addMod("mods/lib", { grant: ["content.add"] });
+    game.enterMap("test-shop");
+    await game.start();
+    await game.frames(4);
+    assert.equal(lib.content?.error, null, `its content stage ran: ${JSON.stringify(lib.content)}`);
+    assert.ok(String(lib.content?.names?.Lamp).endsWith("_Lamp"), "the campaign's data made its item");
+    assert.deepEqual(lib.logs.map((l) => l.text), ["lib reads things/one.json"]);
+    assert.deepEqual(game.logs.map((l) => l.text), ["held 1"]);
+  },
+};"#,
+    );
+    passes(&s, "c");
 }
 
 #[test]

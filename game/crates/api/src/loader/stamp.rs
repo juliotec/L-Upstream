@@ -49,7 +49,9 @@ impl Loader {
         let files = self.code_files(i);
         let accepted = self.trusted(&r.id).and_then(|e| e.string("accepted")).flatten();
         let names: Vec<String> = files.iter().map(|(n, _)| n.clone()).collect();
+        let in_pack = self.profile_is_pack();
         Some(Found {
+            scope: mods_stamp::scope(in_pack, r.inline_of.as_deref()),
             id: r.id.clone(),
             manifest: true,
             code_hash: (!files.is_empty()).then(|| code_hash(&files)),
@@ -60,6 +62,13 @@ impl Loader {
                 Some(m.exefs_option(|key| value(&m, key)).unwrap_or_default().to_owned())
             }),
             files: names,
+            // (`Choices::story_switch`, the builder's: a campaign's own copy has the switch of its own entry)
+            switch: if self.unplayed(r) {
+                Some(false)
+            } else {
+                let own = || self.on_with_story(r) || Self::entry_of(&self.list, r).is_none_or(|e| e.enabled);
+                r.inline_of.is_some().then(own)
+            },
         })
     }
 }

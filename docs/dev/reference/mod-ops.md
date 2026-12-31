@@ -71,6 +71,7 @@ again with `accept_key`. The repo format is in the modding spec's chapter 15.
 | `installed` | *`profile`* | `{format: 1, game, mods: [...]}`, every mod the profile's next start sees as the game's loader reads it (its manifest, state, trust, warning, build), each with its entry's `sha256`, `source`, `pinned` (the version it is pinned at, or null), `update` (the newest release of the mod's source that loads here and is newer, `{version, sha256, size, prerelease}`, or null; a pinned mod: null), `held` (a newer one that does not load, as `Summary`'s) and `beta`: `docs/modding/tools.md`, "What the game will do" | yes |
 | `check_updates` | *`refresh`* (bool) | `[{id, from, to: {version, sha256}, source}]` | yes |
 | `resolve` | `mods`: `[{id, version?}]` | `{order: [id], missing: [{id, needs, range}], conflicts: [{a, b, why}], api: [{id, wants}]}`: the load order and what keeps a set from loading (the loader's own rules) | yes |
+| `packs` | none | `{active, packs: [{folder, name, fits, why, campaign: {id, title, description} or null, ...}]}`: the installed mod packs ([mod-packs.md](../../modding/mod-packs.md)) and the one played (`active`, `""` the player's own profile); a campaign pack's root names its story (`modsHost.packs()` lists them, `restart` with `pack` switches) | yes |
 
 `search`'s `revision` names the list a page was read from: a hash of each source's spec, key, `follow_branch` and
 listing, and of the player's beta preferences and of what loads here (its Longshot, nightly number, API, game build and

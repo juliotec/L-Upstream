@@ -49,6 +49,7 @@ mod benchmark;
 pub mod calls;
 pub mod camera;
 mod camera_turn;
+pub mod check;
 pub mod coat;
 pub mod content;
 pub mod curve;
@@ -211,6 +212,8 @@ pub struct Services {
     notices: RefCell<notices::Board>,
     notice_owners: RefCell<notices::Owners>,
     dev: RefCell<dev::Dev>,
+    /// A campaign check's run (`longshot/check`), none outside one.
+    check: RefCell<Option<check::CheckRun>>,
     camera: RefCell<camera::CameraService>,
     /// Whether a mod asks something of the follow camera, or it is yet to be given back ([`Self::camera_turn_step`]).
     camera_turns: std::cell::Cell<bool>,
@@ -266,6 +269,8 @@ pub struct Services {
     pub(crate) natives: RefCell<BTreeMap<ModId, &'static crate::mods::Manifest>>,
     /// The save profile the run plays in (`storage.saves`), as `game_init` chose it ([`Services::set_saves`]).
     pub(crate) saves: RefCell<crate::profiles::Run>,
+    /// The ids of the mods that load in this run, in the loader's order ([`Services::set_loading`]): `hasMod`.
+    loading: RefCell<Vec<String>>,
     /// Features a fake game took away ([`Services::set_removed_features`]).
     removed_features: RefCell<Vec<String>>,
     /// Preview features a fake game has ([`Services::set_previews_on`]).
@@ -335,6 +340,7 @@ impl Services {
             notices: RefCell::default(),
             notice_owners: RefCell::default(),
             dev: RefCell::default(),
+            check: RefCell::default(),
             camera: RefCell::default(),
             camera_turns: std::cell::Cell::new(false),
             map_holds: RefCell::default(),
@@ -376,6 +382,7 @@ impl Services {
             start: RefCell::default(),
             natives: RefCell::default(),
             saves: RefCell::default(),
+            loading: RefCell::default(),
             removed_features: RefCell::default(),
             previews_on: RefCell::default(),
             message_close: RefCell::default(),

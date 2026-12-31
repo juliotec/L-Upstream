@@ -2987,6 +2987,517 @@
     "r/rando@1.0.0"
    ],
    "off": []
+  },
+  {
+   "name": "campaign: the player's other mods load beside it (its mod pack keeps a campaign's mods apart)",
+   "longshot": "0.9.0",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "system": [
+    {
+     "id": "system/menu",
+     "name": "Menu",
+     "version": "1.0.0"
+    }
+   ],
+   "installed": [
+    {
+     "id": "a/hud",
+     "name": "hud",
+     "version": "1.0.0"
+    },
+    {
+     "id": "a/journey",
+     "name": "journey",
+     "version": "1.0.0",
+     "dependencies": [
+      "a/kit"
+     ],
+     "saves": "separate",
+     "campaign": {
+      "title": "Journey"
+     }
+    },
+    {
+     "id": "a/kit",
+     "name": "kit",
+     "version": "1.0.0",
+     "dependencies": [
+      "a/base"
+     ]
+    },
+    {
+     "id": "a/base",
+     "name": "base",
+     "version": "1.0.0"
+    }
+   ],
+   "list": [
+    {
+     "id": "a/hud",
+     "enabled": true
+    },
+    {
+     "id": "a/journey",
+     "enabled": true
+    },
+    {
+     "id": "a/kit",
+     "enabled": true
+    },
+    {
+     "id": "a/base",
+     "enabled": true
+    },
+    {
+     "id": "system/menu",
+     "enabled": true
+    }
+   ],
+   "order": [
+    "a/hud@1.0.0",
+    "a/base@1.0.0",
+    "a/kit@1.0.0",
+    "a/journey@1.0.0",
+    "system/menu@1.0.0"
+   ],
+   "off": []
+  },
+  {
+   "name": "campaign: two campaigns on: the first in the list is played",
+   "longshot": "0.9.0",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "a/journey",
+     "name": "journey",
+     "version": "1.0.0",
+     "saves": "separate",
+     "campaign": {
+      "title": "Journey"
+     }
+    },
+    {
+     "id": "b/other",
+     "name": "other",
+     "version": "1.0.0",
+     "saves": "separate",
+     "campaign": {
+      "title": "Other"
+     }
+    }
+   ],
+   "list": [
+    {
+     "id": "b/other",
+     "enabled": true
+    },
+    {
+     "id": "a/journey",
+     "enabled": true
+    }
+   ],
+   "order": [
+    "b/other@1.0.0"
+   ],
+   "off": [
+    {
+     "id": "a/journey",
+     "reason": "campaign",
+     "other": "b/other"
+    }
+   ]
+  },
+  {
+   "name": "campaign: installed and off, the player's mods load as before",
+   "longshot": "0.9.0",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "a/journey",
+     "name": "journey",
+     "version": "1.0.0",
+     "saves": "separate",
+     "campaign": {
+      "title": "Journey"
+     }
+    },
+    {
+     "id": "a/hud",
+     "name": "hud",
+     "version": "1.0.0"
+    }
+   ],
+   "list": [
+    {
+     "id": "a/journey",
+     "enabled": false
+    },
+    {
+     "id": "a/hud",
+     "enabled": true
+    }
+   ],
+   "order": [
+    "a/hud@1.0.0"
+   ],
+   "off": []
+  },
+  {
+   "name": "campaign: an optional dependency of the campaign loads as any mod's",
+   "longshot": "0.9.0",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "a/extra",
+     "name": "extra",
+     "version": "1.0.0"
+    },
+    {
+     "id": "a/journey",
+     "name": "journey",
+     "version": "1.0.0",
+     "dependencies": [
+      "?a/extra"
+     ],
+     "saves": "separate",
+     "campaign": {
+      "title": "Journey"
+     }
+    },
+    {
+     "id": "a/hud",
+     "name": "hud",
+     "version": "1.0.0"
+    }
+   ],
+   "list": [
+    {
+     "id": "a/extra",
+     "enabled": true
+    },
+    {
+     "id": "a/journey",
+     "enabled": true
+    },
+    {
+     "id": "a/hud",
+     "enabled": true
+    }
+   ],
+   "order": [
+    "a/extra@1.0.0",
+    "a/journey@1.0.0",
+    "a/hud@1.0.0"
+   ],
+   "off": []
+  },
+  {
+   "name": "campaign: one whose required mod is missing is not played: the player's mods load",
+   "longshot": "0.9.0",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "a/hud",
+     "name": "hud",
+     "version": "1.0.0"
+    },
+    {
+     "id": "a/journey",
+     "name": "journey",
+     "version": "1.0.0",
+     "dependencies": [
+      "a/kit"
+     ],
+     "saves": "separate",
+     "campaign": {
+      "title": "Journey"
+     }
+    }
+   ],
+   "list": [
+    {
+     "id": "a/hud",
+     "enabled": true
+    },
+    {
+     "id": "a/journey",
+     "enabled": true
+    }
+   ],
+   "order": [
+    "a/hud@1.0.0"
+   ],
+   "off": [
+    {
+     "id": "a/journey",
+     "reason": "dependency-missing",
+     "other": "a/kit"
+    }
+   ]
+  },
+  {
+   "name": "campaign: the first on cannot load: no other is played in its place",
+   "longshot": "0.9.0",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "b/broken",
+     "name": "broken",
+     "version": "1.0.0",
+     "dependencies": [
+      "a/kit"
+     ],
+     "saves": "separate",
+     "campaign": {
+      "title": "Broken"
+     }
+    },
+    {
+     "id": "a/journey",
+     "name": "journey",
+     "version": "1.0.0",
+     "saves": "separate",
+     "campaign": {
+      "title": "Journey"
+     }
+    },
+    {
+     "id": "a/hud",
+     "name": "hud",
+     "version": "1.0.0"
+    }
+   ],
+   "list": [
+    {
+     "id": "b/broken",
+     "enabled": true
+    },
+    {
+     "id": "a/journey",
+     "enabled": true
+    },
+    {
+     "id": "a/hud",
+     "enabled": true
+    }
+   ],
+   "order": [
+    "a/hud@1.0.0"
+   ],
+   "off": [
+    {
+     "id": "b/broken",
+     "reason": "dependency-missing",
+     "other": "a/kit"
+    },
+    {
+     "id": "a/journey",
+     "reason": "campaign",
+     "other": "b/broken"
+    }
+   ]
+  },
+  {
+   "name": "campaign: only the older version is one: the newest loads as any mod, the next campaign is played",
+   "longshot": "0.9.0",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "a/first",
+     "name": "first",
+     "version": "1.0.0",
+     "campaign": {
+      "title": "T"
+     }
+    },
+    {
+     "id": "a/first",
+     "name": "first",
+     "version": "1.1.0"
+    },
+    {
+     "id": "b/tale",
+     "name": "tale",
+     "version": "1.0.0",
+     "campaign": {
+      "title": "T"
+     }
+    }
+   ],
+   "list": [
+    {
+     "id": "a/first",
+     "enabled": true
+    },
+    {
+     "id": "b/tale",
+     "enabled": true
+    }
+   ],
+   "order": [
+    "a/first@1.1.0",
+    "b/tale@1.0.0"
+   ],
+   "off": []
+  },
+  {
+   "name": "campaign: only the newest version is one: it is played",
+   "longshot": "0.9.0",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "a/first",
+     "name": "first",
+     "version": "1.0.0"
+    },
+    {
+     "id": "a/first",
+     "name": "first",
+     "version": "1.1.0",
+     "campaign": {
+      "title": "T"
+     }
+    },
+    {
+     "id": "b/tale",
+     "name": "tale",
+     "version": "1.0.0",
+     "campaign": {
+      "title": "T"
+     }
+    }
+   ],
+   "list": [
+    {
+     "id": "a/first",
+     "enabled": true
+    },
+    {
+     "id": "b/tale",
+     "enabled": true
+    }
+   ],
+   "order": [
+    "a/first@1.1.0"
+   ],
+   "off": [
+    {
+     "id": "b/tale",
+     "reason": "campaign",
+     "other": "a/first"
+    }
+   ]
+  },
+  {
+   "name": "campaign: the version pinned says whether it is one",
+   "longshot": "0.9.0",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "a/first",
+     "name": "first",
+     "version": "1.0.0"
+    },
+    {
+     "id": "a/first",
+     "name": "first",
+     "version": "1.1.0",
+     "campaign": {
+      "title": "T"
+     }
+    },
+    {
+     "id": "b/tale",
+     "name": "tale",
+     "version": "1.0.0",
+     "campaign": {
+      "title": "T"
+     }
+    }
+   ],
+   "list": [
+    {
+     "id": "a/first",
+     "enabled": true,
+     "version": "1.0.0"
+    },
+    {
+     "id": "b/tale",
+     "enabled": true
+    }
+   ],
+   "order": [
+    "a/first@1.0.0",
+    "b/tale@1.0.0"
+   ],
+   "off": []
+  },
+  {
+   "name": "campaign: the first's pinned version is not there: no other is played in its place",
+   "longshot": "0.9.0",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "a/first",
+     "name": "first",
+     "version": "1.0.0",
+     "campaign": {
+      "title": "T"
+     }
+    },
+    {
+     "id": "b/tale",
+     "name": "tale",
+     "version": "1.0.0",
+     "campaign": {
+      "title": "T"
+     }
+    }
+   ],
+   "list": [
+    {
+     "id": "a/first",
+     "enabled": true,
+     "version": "2.0.0"
+    },
+    {
+     "id": "b/tale",
+     "enabled": true
+    }
+   ],
+   "order": [],
+   "off": [
+    {
+     "id": "a/first",
+     "reason": "version-not-installed",
+     "other": null
+    },
+    {
+     "id": "b/tale",
+     "reason": "campaign",
+     "other": "a/first"
+    }
+   ]
   }
  ]
 }

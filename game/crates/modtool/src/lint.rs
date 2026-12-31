@@ -295,9 +295,12 @@ fn permissions_reached(scan: &Scan) -> Vec<&'static str> {
     perms
 }
 
-/// The modules lint reads: the mod's shipped scripts, but what it vendored.
-fn sources(shipped: &[Shipped]) -> impl Iterator<Item = &Shipped> {
-    shipped.iter().filter(|f| is_module(&f.rel) && !f.rel.starts_with("vendor/"))
+/// The modules lint reads: the mod's shipped scripts, but what it vendored and, in a campaign, its inline submods'
+/// (`inline`: their folders), each checked as its own mod, with its own manifest.
+fn sources<'a>(shipped: &'a [Shipped], inline: &'a [String]) -> impl Iterator<Item = &'a Shipped> {
+    shipped.iter().filter(|f| {
+        is_module(&f.rel) && !f.rel.starts_with("vendor/") && !inline.iter().any(|d| f.rel.starts_with(d.as_str()))
+    })
 }
 
 /// Whether a file is a module the game loads: `.js`, `.mjs`, `.ts`, `.tsx` or `.mts` (no declarations).
@@ -486,7 +489,8 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
     let mut possibly_used = BTreeSet::new();
     let mut frame_uses = 0usize;
     let mut read_any = false;
-    for f in sources(shipped) {
+    let inline = crate::files::inline_submod_folders(&m.dir);
+    for f in sources(shipped, &inline) {
         let Ok(src) = std::fs::read_to_string(&f.path) else { continue };
         // (a module that does not parse is the compile's to say)
         let Ok(scan) = Scan::read(&src, &f.rel) else { continue };
@@ -579,6 +583,10 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
                 }
             }
         }
+        let files_ok = |lit: &str, k: Read| -> Option<String> {
+            // (an anchored mod reads its files from its campaign's folder, which the checker does not have)
+            if manifest.anchor.is_none() { data_problem(&m.dir, lit, k, &shipped_names) } else { None }
+        };
         possibly_used.extend(may_use(&scan));
         for u in scan.uses() {
             let bind = &scan.bindings[u.binding];
@@ -613,7 +621,7 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
                         f if f.starts_with("text") => Some(Read::Text),
                         _ => Some(Read::Bytes),
                     };
-                    if let Some(p) = kind.and_then(|k| data_problem(&m.dir, lit, k, &shipped_names)) {
+                    if let Some(p) = kind.and_then(|k| files_ok(lit, k)) {
                         report.at(Severity::Error, "files.path", rel, line, format!("files.{func}({lit:?}): {p}"));
                     }
                 }
@@ -1235,6 +1243,41 @@ createPausePage({ id: "journal", label: "Journal" });"#,
         );
         let l = lint_of(s.path());
         assert!(!l.iter().any(|x| x.starts_with("error") || x.contains("does not seem to use")), "{l:#?}");
+    }
+
+    #[test]
+    fn an_anchored_mod_checks_no_files_in_its_own_folder() {
+        let s = test_mod(
+            "lint-anchor",
+            json!({"anchor": "data"}),
+            &[("main.js", "\nimport files from \"longshot/files\";\nfiles.json(\"data/not-in-this-mod.json\");\n")],
+        );
+        let l = lint_of(s.path());
+        assert!(!has(&l, &["files.path"]), "{l:#?}");
+    }
+
+    #[test]
+    fn a_campaign_leaves_its_inline_submods_code_to_their_own_check() {
+        let s = test_mod(
+            "lint-campaign",
+            json!({"permissions": ["state.read"], "saves": "separate"}),
+            &[
+                ("main.js", "import player from \"longshot/player\";\nplayer.state();\n"),
+                (
+                    "mods/screen/mod.toml",
+                    "id = \"mooki/test-mod.screen\"\nname = \"Screen\"\nversion = \"1.0.0\"\nlicense = \"MIT\"\n\
+                     api = \"0.1\"\nruntime = \"js\"\nentry = \"main.js\"\nanchor = \"data\"\npermissions = []\n\
+                     [game]\nbuilds = [\"*\"]\n",
+                ),
+                ("mods/screen/main.js", "import files from \"longshot/files\";\nfiles.json(\"main-screen.json\");\n"),
+            ],
+        );
+        let mut toml = std::fs::read_to_string(s.path().join("mod.toml")).expect("its manifest");
+        toml.push_str("\n[campaign]\ntitle = \"A\"\n");
+        s.write("mod.toml", toml);
+        let l = lint_of(s.path());
+        assert!(!has(&l, &["files.path"]), "the submod's anchored read is its own check's: {l:#?}");
+        assert!(!l.iter().any(|x| x.starts_with("error")), "{l:#?}");
     }
 
     #[test]

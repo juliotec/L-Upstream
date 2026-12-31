@@ -275,6 +275,11 @@ moved lifts again. The licence: a mod built into the game carries a GPL-compatib
 
 A site several mods need is a candidate to become a named hook: open an issue with yours.
 
+The mods of a mod pack share their tables, optionally: a name two of them give, or a shared site this game version
+lacks, costs only the sharing ([Mod packs](mod-packs.md#a-packs-mods-share-their-hook-sites)), so a pack's mod keeps
+every site of its own. A campaign's inline submods share theirs, one site per name:
+[A submod's own hooks](campaigns.md#a-submods-own-hooks).
+
 ### Calling the game's functions
 
 A mod can call one of the game's own functions, under the permission `hooks.call`. It names each in its `sites.toml`,

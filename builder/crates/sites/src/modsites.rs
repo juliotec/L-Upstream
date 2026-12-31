@@ -97,6 +97,10 @@ pub struct ModTable {
     pub hash: String,
     /// Its `sites.toml`.
     pub text: String,
+    /// Its `sites.toml` alone, when `text` also has the rows its pack or campaign shares with it ([`gathered`]):
+    /// placed instead when the whole does not place (a sibling's site this game version lacks), so a shared row costs
+    /// the sharing only, never the mod's own sites.
+    pub own: Option<String>,
 }
 
 /// One row of a mod's table, checked.
@@ -479,6 +483,112 @@ pub fn table_permissions(rows: &[ModSite]) -> Vec<&'static str> {
         out.push(HOOKS_CALL);
     }
     out
+}
+
+/// The names of a table's rows, its sites' and its functions' (none when it does not read).
+fn row_names(text: &str) -> Vec<String> {
+    let Ok(doc) = text.parse::<Table>() else { return Vec::new() };
+    ["site", "function"]
+        .into_iter()
+        .filter_map(|k| doc.get(k).and_then(Value::as_array))
+        .flatten()
+        .filter_map(|r| r.get("name").and_then(Value::as_str).map(String::from))
+        .collect()
+}
+
+/// A campaign's inline submods' tables, gathered (docs/modding/campaigns.md, "A submod's own hooks"): `tables` are
+/// the submods' `(id, sites.toml)` in the list's order. For each, why it is left out, or `None`:
+///
+/// - **one site per name**: a name an earlier submod's table already has is a clash, an error: the later table is
+///   left out whole, naming the other submod;
+/// - **no function to call**: a game function a campaign needs is behind a Mod API service, a row of Longshot's own
+///   table (games/oot/sites.toml), never a submod's `[[function]]` (`hooks.call`).
+#[must_use]
+pub fn campaign_clashes(tables: &[(&str, &str)]) -> Vec<Option<String>> {
+    shared_clashes(tables, &[], Scope::Campaign)
+}
+
+/// Whose sites a table shares ([`shared_clashes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// A campaign's inline submods (C): no function to call; they see the pack's sites too.
+    Campaign,
+    /// A mod pack's mods (P): every mod of the pack's list.
+    Pack,
+}
+
+/// The tables of one scope gathered, `taken` the names another scope's tables have already (`(name, its mod)`: a
+/// campaign's submods see their pack's, so a name both have is a clash too). For each table, why it is left out, or
+/// `None`: one site per name (a name an earlier table or `taken` has is an error, the later table left out whole,
+/// naming the other mod); a campaign's submod calls no game function ([`campaign_clashes`]).
+#[must_use]
+pub fn shared_clashes(tables: &[(&str, &str)], taken: &[(String, String)], scope: Scope) -> Vec<Option<String>> {
+    let mut owners: BTreeMap<String, String> = taken.iter().cloned().collect();
+    let mut out = Vec::new();
+    for (id, text) in tables {
+        if scope == Scope::Campaign && text.parse::<Table>().ok().is_some_and(|d| d.contains_key("function")) {
+            out.push(Some(
+                "a campaign's submod calls no game function ([[function]], hooks.call): a game function a campaign \
+                 needs is behind a Mod API service, a row of Longshot's own table"
+                    .to_owned(),
+            ));
+            continue;
+        }
+        let names = row_names(text);
+        let clash = names.iter().find_map(|n| owners.get(n).map(|o| (n.clone(), o.clone())));
+        if let Some((name, other)) = clash {
+            let pack_s = taken.iter().any(|(n, o)| *n == name && *o == other);
+            out.push(Some(match (scope, pack_s) {
+                (Scope::Pack, _) => {
+                    format!("its site \"{name}\" is also {other}'s: a mod pack's mods share their sites, one site per name")
+                }
+                (Scope::Campaign, true) => format!(
+                    "its site \"{name}\" is also {other}'s, a mod of its pack: a campaign's submods see their pack's \
+                     sites, one site per name"
+                ),
+                (Scope::Campaign, false) => {
+                    format!("its site \"{name}\" is also {other}'s: a campaign's submods share their sites, one site per name")
+                }
+            }));
+            continue;
+        }
+        for n in names {
+            owners.insert(n, (*id).to_owned());
+        }
+        out.push(None);
+    }
+    out
+}
+
+/// The names of a table's rows, its sites' and its functions' (none when it does not read): what [`shared_clashes`]
+/// counts.
+#[must_use]
+pub fn table_names(text: &str) -> Vec<String> {
+    row_names(text)
+}
+
+/// A submod's table with its siblings' rows (each `[[site]]` of `siblings`' tables after its own), so that it hooks
+/// them by their names as its own: each sibling's row is placed for it too, at the same point, one slot and one chain
+/// ([`place_mods`]: two mods' sites at one point share a slot). The siblings are those the caller found free of
+/// [`campaign_clashes`] and whose tables' permissions the submod holds. An error when the whole would not be one
+/// table ([`parse_mod_table`]: more than [`SITES_A_MOD`] sites, a name taken).
+pub fn gathered(own: &str, siblings: &[&str]) -> Result<String, String> {
+    let mut doc = own.parse::<Table>().map_err(|e| e.to_string())?;
+    let mut sites = match doc.remove("site") {
+        Some(Value::Array(a)) => a,
+        None => Vec::new(),
+        Some(_) => return Err("site is an array of tables ([[site]])".into()),
+    };
+    for text in siblings {
+        let theirs = text.parse::<Table>().map_err(|e| e.to_string())?;
+        if let Some(Value::Array(a)) = theirs.get("site") {
+            sites.extend(a.iter().cloned());
+        }
+    }
+    doc.insert("site".into(), Value::Array(sites));
+    let text = toml::to_string(&doc).map_err(|e| e.to_string())?;
+    parse_mod_table(&text, TABLE).map_err(|e| e.to_string())?;
+    Ok(text)
 }
 
 /// One line of the list: a site's row, or a whole mod's (`site` `None`: `*`, its note why it was left out).
@@ -940,19 +1050,34 @@ pub fn place_mods(mods: &[ModTable], image: &Image, plan: &Plan, around: &Around
                 continue;
             }
         };
-        let engine: Result<Vec<Option<Target>>, String> = sites
-            .iter()
-            .map(|s| match s {
-                ModSite::Engine { name, target } => {
-                    engine_target(target, around.sites, around.placed).map(Some).map_err(|e| format!("{name}: {e}"))
-                }
-                ModSite::Own { .. } | ModSite::Function { .. } => Ok(None),
-            })
-            .collect();
         let before = Before { taken: &taken, points: &points, next };
-        let placed = engine.and_then(|engine| {
-            place_one(&sites, &lift, plan, &space, &build_id, around, &before).map(|mine| (engine, mine))
-        });
+        let place = |sites: &[ModSite]| {
+            let engine: Result<Vec<Option<Target>>, String> = sites
+                .iter()
+                .map(|s| match s {
+                    ModSite::Engine { name, target } => {
+                        engine_target(target, around.sites, around.placed).map(Some).map_err(|e| format!("{name}: {e}"))
+                    }
+                    ModSite::Own { .. } | ModSite::Function { .. } => Ok(None),
+                })
+                .collect();
+            engine.and_then(|engine| {
+                place_one(sites, &lift, plan, &space, &build_id, around, &before).map(|mine| (engine, mine))
+            })
+        };
+        let mut sites = sites;
+        let mut placed = place(&sites);
+        // (the rows shared with it are optional: when the whole does not place, its own table alone)
+        let whole_why = placed.as_ref().err().cloned();
+        if let (Some(why), Some(own)) = (whole_why, m.own.as_deref())
+            && let Ok(alone) = parse_mod_table(own, &format!("{}'s {TABLE}", m.id))
+        {
+            let again = place(&alone);
+            if again.is_ok() {
+                out.log.push(format!("mod sites: {}: its own sites only: the ones shared with it: {why}", m.id));
+                (sites, placed) = (alone, again);
+            }
+        }
         let (engine, mine, why) = match placed {
             Ok((e, mine)) => (e, Some(mine), String::new()),
             Err(why) => (vec![None; sites.len()], None, why),

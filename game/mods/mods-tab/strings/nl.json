@@ -191,5 +191,11 @@
  "Can change your save's story progress, chests and collectibles": "Kan de verhaalvoortgang, kisten en verzamelobjecten van je opslag wijzigen",
  "{option} (changed)": "{option} (gewijzigd)",
  "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "Niets van deze mod zit in het spel totdat je hem toestaat. Daarna laadt hij bij de volgende start.",
- "This mod keeps its own saves. Until it loads, the game uses yours.": "Deze mod heeft eigen saves. Totdat hij laadt, gebruikt het spel de jouwe."
+ "This mod keeps its own saves. Until it loads, the game uses yours.": "Deze mod heeft eigen saves. Totdat hij laadt, gebruikt het spel de jouwe.",
+ "Part of the campaign {what}: choose the story to turn it on or off.": "Onderdeel van de campagne {what}: kies het verhaal om het aan of uit te zetten.",
+ "With the story": "Met het verhaal",
+ "Part of the campaign {what}, which is not loaded until you allow this mod.": "Onderdeel van de campagne {what}, die pas laadt als je deze mod toestaat.",
+ "{campaign} is not loaded: {mod}, a mod inside it, waits for your permission. See the Mods tab.": "{campaign} is niet geladen: {mod}, een mod erin, wacht op je toestemming. Zie het tabblad Mods.",
+ "{campaign} is not loaded: {mod}, a mod inside it, needs a permission that cannot be given while the sandbox is on.": "{campaign} is niet geladen: {mod}, een mod erin, heeft een recht nodig dat je niet kunt geven zolang de sandbox aan staat.",
+ "The game uses your own saves in this run.": "Het spel gebruikt in deze sessie je eigen saves."
 }

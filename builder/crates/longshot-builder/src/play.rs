@@ -771,7 +771,15 @@ impl Host for Player<'_> {
                 status: exit_status(status),
             });
         }
-        Ok(play::Started { status: exit_status(status), restart: restart.action })
+        Ok(play::Started { status: exit_status(status), restart: restart.action, pack: restart.pack })
+    }
+
+    fn check_switch(&mut self, dir: &Path) -> Result<(), String> {
+        // (a pack, as play --modpack checks it; the player's own profile needs nothing)
+        if modhook::packs::parent(dir).is_none() {
+            return Ok(());
+        }
+        check_pack(self.version, dir)
     }
 
     fn too_many_restarts(&mut self) {

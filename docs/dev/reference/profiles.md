@@ -158,6 +158,28 @@ folder of `mods/` the player switched off stays off. An entry stays when its fol
 the same id has the old switch. Every writer of `profile.json` keeps both keys. A safe start
 and the game's test mode write nothing here, nor does `longshot-builder game`.
 
+**A mod a campaign or a reused pack brings is not in the list.** Its entry is written when the player answers something
+of it in the game (a permission, its switch), and holds those answers alone: `{ "id", "brought", "on" }` with the
+permissions' lists, `"brought"` being the campaign's id or the reused pack's folder. A yes is given to one mod from one
+place: another campaign's mod of the same id is asked about anew, and its answers take the entry's place.
+
+A player's own mod of that id and the campaign's are two mods. Where the list has an entry of theirs, the campaign's
+answers are in an entry beside it, `<brought>~<id>`, and neither has the other's permissions or switch: a campaign may
+ship other code under the id of a mod the player trusts. The one exception saves a question: a campaign's inline mod not
+answered yet has the permissions of the player's own copy when every file of the two is the same. A mod of that id the
+player copies into `mods/` while the game runs is written down off, as any copied mod, with none of the campaign's
+answers, which move to the entry beside it. To the tools it is no mod of the profile: `installed`, an export and a
+pack's check do not count it, and a pack's update keeps it.
+
+The builder takes such an answer only by the files on disk, never on the game's word: the campaign must be one of the
+profile, on or off, and hold that mod inline, or the reused pack must bring it, and each permission given must be one
+the mod's own `mod.toml` asks for. Else the whole request is refused and nothing is written. An answer whose id is a mod
+of the profile's own by then is written beside it, as `<brought>~<id>`. The entry pins no version, so an update
+keeps the answers: the player is asked again for each permission the new `mod.toml` adds, and the campaign waits until
+they answer. `mod remove` of a campaign takes out the answers of its inline mods, as it does its own, and `modpack
+remove` those of the removed pack's mods in every pack that reused it: either one installed again asks again. The entry
+stays when a campaign's or a pack's folder is only deleted, as any mod's does.
+
 `trust.json` beside `profile.json` is the profile's trust file, and the only one: the code the player accepted and the
 unsafe permissions granted, each entry bound to the copy of the mod it was given to by its `"from"` (a store mod's source
 and id, a hand-added mod's content). The confined game reads it and never writes it ([the sandbox](sandbox.md#the-trust-file)).
@@ -165,7 +187,9 @@ and id, a hand-added mod's content). The confined game reads it and never writes
 The game reads the profile `LONGSHOT_PROFILE` names directly (`api::loader`); no other switch stands for its list, its
 trust file or its mods folder. A game started without a profile has no player's mods: the system mods alone, and it
 writes no list. `LONGSHOT_DEV_MODS` (mod folders joined by the OS's path separator; `longshot-builder mod run`, and the
-game's test mode) adds development mods: loaded beside the profile's, on, and never written into its list. A test run
+game's test mode) adds development mods: loaded beside the profile's, on, and never written into its list; the developer's
+launch grants each the permissions its manifest lists (the unsafe tier only as `trust.json` grants it), as it confirms
+their network grants, so none is asked at each start. A test run
 (`--mod-tests`) loads the mods it tests that way alone: the profile's own mods are not loaded and its `profile.json` is
 neither read nor written; its `trust.json` is read for the unsafe tier and never written.
 

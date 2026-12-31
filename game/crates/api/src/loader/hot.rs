@@ -477,9 +477,20 @@ impl Loader {
             return None;
         }
         let t0 = host_sys::time::now_ns();
-        let rows: Vec<usize> = (0..self.rows.len())
+        let mut rows: Vec<usize> = (0..self.rows.len())
             .filter(|&i| self.loads(&self.rows[i].id) && roots.iter().any(|r| same_path(&self.rows[i].path, r)))
             .collect();
+        // (and the mods anchored in a changed campaign: their declarations name its data's files, a .glb or an image
+        // its content stage makes the game's files of)
+        let anchored: Vec<usize> = (0..self.rows.len())
+            .filter(|&j| {
+                !rows.contains(&j)
+                    && self.loads(&self.rows[j].id)
+                    && self.manifest(&self.rows[j].id).is_some_and(|m| m.anchor.is_some())
+                    && self.campaign_of(j).is_some_and(|c| rows.contains(&c))
+            })
+            .collect();
+        rows.extend(anchored);
         let names: Vec<&str> = rows.iter().map(|&i| self.rows[i].id.as_str()).collect();
         let names = if names.is_empty() { "a mod".to_owned() } else { names.join(", ") };
         if self.layers_changed() {

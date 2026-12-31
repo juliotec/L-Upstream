@@ -101,6 +101,7 @@ At most 512 settings. Every setting has:
 | `readOnly` | no | `true`: the mod writes it (`settings.set`) and the player only reads it: a launcher shows its value to copy, the Mods tab's row is greyed out, and the player's changes are refused (`mod settings` too). Not with `place` |
 | `renamedFrom` | no | Its old id, or a list of them (newest first), after a rename: a value saved under an old id, and none under its id, is read as this setting's, then saved under its id |
 | `legacyId` | no | (Longshot's own system mods only, until input movies name settings by key) its old option number, which an input movie recorded before holds |
+| `hidden` | no | `true`: no row anywhere, never shown. A player's mod's only with `store = "run"` (and no `place`): a developer's or a test's switch, set for one run by `LONGSHOT_SET=<mod id>:<id>=<value>` or `--set`, its default otherwise |
 | `abi`, `needs`, `choiceNeeds`, `choicesFrom`, `codec`, `first`, `shownIn`, `verb`, `closesMenu`, `stopsAtEnds`, `wraps`, `commitOnRelease` | no | (Longshot's own area mods only: [The engine's settings](#the-engines-settings)) a player's mod that gives one is refused |
 
 and the fields of its type (a field of another type is refused, so a typo does not go unnoticed; fields the reader does

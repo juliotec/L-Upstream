@@ -933,6 +933,13 @@ pub trait ModsTabHost: Send + Sync {
     fn edit(&self, e: crate::loader::Edit);
     /// Everything saved and the game started again now (the menu's Restart).
     fn restart(&self);
+    /// The installed mod packs as the builder lists them (its channel's `packs`: `{ active, packs }`): a fresh answer
+    /// asked for when `ask` (none asked yet, or the last one in), the newest answer once one is in (`Err`: why there is
+    /// none, such as no builder).
+    fn packs(&self, ask: bool) -> Option<Result<serde_json::Value, String>>;
+    /// [`Self::restart`] into the mod pack whose folder is `pack` (`""`: the player's own profile): the builder starts
+    /// the game again in it.
+    fn switch_pack(&self, pack: &str);
     /// The cheats the folders bring, in the list's order.
     fn cheats(&self) -> Vec<CheatLine>;
     /// A data cheat switched, at the cheats mod's next frame.

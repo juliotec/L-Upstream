@@ -10,6 +10,8 @@ fn manifest(id: &str, files: &[&str], hash: &str) -> Found {
         accepted: Some(hash.into()),
         observe_only: false,
         option: None,
+        scope: String::new(),
+        switch: None,
     }
 }
 
@@ -23,6 +25,8 @@ fn emulator(name: &str, files: &[&str], hash: &str) -> Found {
         accepted: None,
         observe_only: false,
         option: None,
+        scope: String::new(),
+        switch: None,
     }
 }
 
@@ -192,7 +196,13 @@ fn an_observe_only_mods_sites_are_taken_with_no_acceptance_and_kept_out_of_the_t
     let taken = of(std::slice::from_ref(&watcher), &[], &[]);
     assert_eq!(
         taken.mods,
-        [Entry { id: "a/watch".into(), code_hash: "sha256:w".into(), parts: vec![Part::Sites], option: None }]
+        [Entry {
+            id: "a/watch".into(),
+            code_hash: "sha256:w".into(),
+            parts: vec![Part::Sites],
+            option: None,
+            scope: String::new()
+        }]
     );
     assert_eq!(taken.trust, hex(&sha256(b"")), "no acceptance relied on");
     // (its code changed: taken as it is, nothing asked again; only the list's hash moves)
@@ -221,4 +231,19 @@ fn an_options_change_takes_a_build_only_without_switches() {
     assert_eq!(switches, ["a/fly", "a/fly"]);
     assert_eq!(of("bird", &switches), of("z", &switches));
     assert_eq!(of("z", &switches).mods[0].option, None);
+}
+
+/// BeanBot 8387 F42: the same mods in a pack (or a campaign's) share hook tables otherwise, so their stamp differs from
+/// the profile's; a profile's own mods' stamp is the one made before scopes.
+#[test]
+fn a_mods_sharing_scope_is_part_of_the_stamp() {
+    let l = list(&[]);
+    let choices = Choices { list: &l, switches: &[], broken: false };
+    let own = [manifest("a/x", &["sites.toml"], "sha256:x")];
+    let packed = [Found { scope: scope(true, None), ..manifest("a/x", &["sites.toml"], "sha256:x") }];
+    let inline = [Found { scope: scope(true, Some("a/tale")), ..manifest("a/x", &["sites.toml"], "sha256:x") }];
+    let (own, packed, inline) = (stamp(&own, choices), stamp(&packed, choices), stamp(&inline, choices));
+    assert_ne!(own.hash, packed.hash);
+    assert_ne!(packed.hash, inline.hash);
+    assert_eq!(own.hash, hex(&sha256(format!("{LIST_HEAD}a/x\tsha256:x\tsites\n").as_bytes())), "as before scopes");
 }

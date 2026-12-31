@@ -11,10 +11,11 @@
 //! ([`own`]): the game reads no file of switches, so it has no copy.
 
 /// The names, each whole.
-pub const OWN: [&str; 9] = [
+pub const OWN: [&str; 10] = [
     "HOS_SANDBOX",
     "LONGSHOT_BUILDER_PIPES",
     "LONGSHOT_MODPACK",
+    PACK_USES,
     "LONGSHOT_PADS_FD",
     "LONGSHOT_FILES_FD",
     "LONGSHOT_CRASH_BLOCK",
@@ -22,6 +23,11 @@ pub const OWN: [&str; 9] = [
     crate::game_env::GAME_SHADERS,
     crate::portable::DATA_VAR,
 ];
+
+/// The packs a campaign reuses (`[campaign] uses`, docs/modding/campaigns.md#reusing-a-mod-pack): their folders,
+/// joined by the OS's path separator (`:`, `;` on Windows), set by the builder beside `LONGSHOT_MODPACK`. Each one's
+/// `profile.json` and `mods/` are read, never written.
+pub const PACK_USES: &str = "LONGSHOT_PACK_USES";
 
 /// And every name that starts with this (the sandbox's own switches).
 pub const OWN_PREFIX: &str = "LONGSHOT_SANDBOX_";
@@ -31,7 +37,7 @@ pub const PATH_TAILS: [&str; 7] = ["_FILE", "_DIR", "_DIRS", "_PATH", "_STORE", 
 
 /// The switches whose value is a file or a folder under a name that does not say so, or that press buttons and
 /// menu keys on a timer (a shared file erased a save from the file select).
-pub const PATH_BY_NAME: [&str; 34] = [
+pub const PATH_BY_NAME: [&str; 35] = [
     "HOS_AUDIO_DUMP",
     "HOS_AUDIO_WB_DUMP",
     "HOS_SHADER_DUMP",
@@ -50,6 +56,7 @@ pub const PATH_BY_NAME: [&str; 34] = [
     "LONGSHOT_BUILDER_CHANNEL",
     "LONGSHOT_DEV_MODS",
     "LONGSHOT_MODPACK",
+    PACK_USES,
     "LONGSHOT_PROFILE",
     "LONGSHOT_SHADER_CACHE",
     "LONGSHOT_SHADER_STORE",

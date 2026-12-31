@@ -235,7 +235,10 @@ impl Loader {
             .iter()
             .filter_map(|id| Some((id.clone(), self.manifest(id)?.exefs_choice.clone()?)))
             .collect();
-        for r in &mut self.rows {
+        let unplayed: Vec<bool> = self.rows.iter().map(|r| self.unplayed(r)).collect();
+        for (r, unplayed) in self.rows.iter_mut().zip(unplayed) {
+            // (a campaign's inline submod is off with it)
+            let on = r.enabled && !unplayed;
             let manifest = manifest_exefs.contains(&r.id);
             // (a converted copy's original has no code of its own in the build's lists)
             if r.copied || (!matches!(r.kind, RowKind::Files { exefs: true, .. }) && !manifest) {
@@ -299,14 +302,14 @@ impl Loader {
                 let switched = line.is_some_and(ExefsLine::switched);
                 let said = match kind {
                     Some(k) if switched && k.applies() => {
-                        if r.enabled {
+                        if on {
                             "built into the game behind a switch: on"
                         } else {
                             "built into the game behind a switch: off"
                         }
                     }
-                    None if r.enabled && r.asks => "not applied: it waits for the player to accept it",
-                    None if r.enabled => "not in the game yet: it is applied when the game is built again",
+                    None if on && r.asks => "not applied: it waits for the player to accept it",
+                    None if on => "not in the game yet: it is applied when the game is built again",
                     None => "not applied: its mod is off",
                     Some(ExefsKind::Code | ExefsKind::Data) => "built into the game",
                     Some(ExefsKind::Other) => "for another game version: not used",
@@ -319,7 +322,7 @@ impl Loader {
                     Some(ExefsKind::Code | ExefsKind::Data) => {
                         e.built += 1;
                         e.fixed += usize::from(!switched);
-                        if !r.enabled && !switched {
+                        if !on && !switched {
                             stale += 1;
                         }
                     }

@@ -899,7 +899,7 @@ and `manifest` `null`. Only `build-state` needs the game: on a profile not set u
   `[{"id", "on"}]` (`[]` without them); a mod the profile has no entry of is read as if it had `{"id", "on"}`. `order`: the ids that load, in load order. `off`: each mod
   that is on and does not load, `{"id", "reason", "other", "text"}`: the resolver's reason (`not-installed`,
   `version-not-installed`, `api`, `longshot`, `dependency-missing`, `dependency-disabled`, `dependency-failed`,
-  `dependency-version`, `incompatible`, `claim`, `cycle`) or the loader's own (`broken`: its `mod.toml` is refused or
+  `dependency-version`, `incompatible`, `claim`, `cycle`, `campaign`) or the loader's own (`broken`: its `mod.toml` is refused or
   two copies claim its id; `held`: its code waits for its warning or a build, or the build left it out); `other` the mod, feature or claim it
   names; `text` the Mods tab's words. `needs`: by id, for each mod that is on, its dependencies on other mods,
   `[{"dep": {"kind", "id", "range"}, "state", "have"}]`, `state` `loads`, `wrong-version`, `missing`, `off` or

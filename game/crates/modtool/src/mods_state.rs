@@ -61,6 +61,7 @@ impl Places {
     /// The places of the builder's context, for the profile at `profile` (`None`: no profile, the system mods alone).
     pub(crate) fn of(cx: &BuilderCx<'_>, profile: Option<PathBuf>) -> Self {
         let store = crate::profile::store(cx);
+        game_files::code_mods::set_pack_uses(|dir, store| crate::packs::pack_uses(dir, store).unwrap_or_default());
         let stamp = profile.as_deref().and_then(|p| code_mods::mods_stamp(p, Some(store.root())));
         let (game_dir, built) = match &cx.version_dir {
             Some(v) => {
@@ -243,6 +244,12 @@ fn read_dev(
         game_dir: places.game_dir.clone(),
         profile: places.profile.clone(),
         dev_mods: dev,
+        // (a pack's campaign's reused packs, as the builder names them to the game)
+        pack_uses: places
+            .profile
+            .as_deref()
+            .map(|p| crate::packs::pack_uses(p, &places.store).unwrap_or_default())
+            .unwrap_or_default(),
         cache_dir: places.game_dir.join("modcache"),
         // (not known: the highest, so no mod's need of a release refuses it)
         longshot: Some(release.unwrap_or(api::loader::resolve::UNRELEASED)),

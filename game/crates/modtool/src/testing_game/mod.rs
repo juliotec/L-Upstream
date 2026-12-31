@@ -14,6 +14,7 @@
 
 mod beside;
 mod camera;
+pub mod campaign_check;
 mod content;
 mod cpu_ref;
 mod disk;
@@ -179,15 +180,24 @@ pub fn run_picked(
         api::manifest::parse(&text, reader).map_err(|e| Error::Failed(format!("{}: {e}", manifest_path.display())))?;
     let manifest = Arc::new(manifest);
     let files = find_tests(dir);
-    if files.is_empty() {
+    // (a campaign's check is a suite of its own: a data-only campaign with no test file runs it alone)
+    if files.is_empty() && manifest.campaign.is_none() {
         return Err(Error::Failed(format!(
             "no tests: put *.test.ts (or *.test.js) files in {}",
             dir.join("test").display()
         )));
     }
+    // (a campaign's first test: the campaign check, its mods' checks over its data and its save flags, as `mod check`
+    // runs it; before the game's lock, which the check takes)
+    let first = (manifest.campaign.is_some() && pick.is_none() && filter.is_none_or(|f| CAMPAIGN_TEST.contains(f)))
+        .then(|| campaign_test(dir));
     let _one = ONE_GAME.lock().unwrap_or_else(PoisonError::into_inner);
     let root = std::fs::canonicalize(dir).map_err(|e| Error::io(dir, e))?;
     let mut out = Run { id: manifest.id.clone(), tests: Vec::new() };
+    if let Some(t) = first {
+        print(&line(&t));
+        out.tests.push(t);
+    }
     // (the tests picked, by their number among those the filter keeps: the names listed by a run that picks none)
     let picked: Option<Vec<usize>> = pick.map(|pick| {
         let mut session = session::Session::new(&root, Arc::clone(&manifest));
@@ -201,6 +211,9 @@ pub fn run_picked(
             None => vec![0],
         }
     });
+    if files.is_empty() {
+        return Ok(out);
+    }
     let mut at = 0;
     let mut k = match &picked {
         Some(p) if p.is_empty() => return Ok(out),
@@ -284,6 +297,47 @@ pub fn run_picked(
         }
     }
     Ok(out)
+}
+
+/// The campaign check's name as a campaign's `mod test` lists it.
+pub const CAMPAIGN_TEST: &str = "the campaign check: its mods' checks over its data, its save flags";
+
+/// The campaign check as a test ([`campaign_check`]): failed with each mod's error and each flag not kept; passed
+/// with the flags declared and named by none in its message (warnings, as `mod check` says them).
+fn campaign_test(dir: &Path) -> TestResult {
+    let started = std::time::Instant::now();
+    let (status, message) = match campaign_check::run(dir) {
+        Ok(Some(c)) => {
+            let mut why: Vec<String> =
+                c.mods.iter().filter_map(|m| m.error.as_ref().map(|e| format!("{}: {e}", m.id))).collect();
+            why.extend(
+                c.missing
+                    .iter()
+                    .map(|f| format!("the flag \"{f}\" is named by the data and not declared in saveFlags")),
+            );
+            if why.is_empty() {
+                let extra = if c.extra.is_empty() {
+                    String::new()
+                } else {
+                    format!("declared and named by none: {}", c.extra.join(", "))
+                };
+                (Status::Passed, extra)
+            } else {
+                (Status::Failed, why.join("\n"))
+            }
+        }
+        Ok(None) => (Status::Skipped, "not a campaign".into()),
+        Err(e) => (Status::Error, e),
+    };
+    TestResult {
+        name: CAMPAIGN_TEST.into(),
+        file: "mod.toml".into(),
+        status,
+        message,
+        stack: String::new(),
+        frames: 0,
+        ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    }
 }
 
 /// A test's line: `ok - file: name`, `ok - file: name # skip why`, or `not ok - file: name` and its error indented.

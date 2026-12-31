@@ -387,6 +387,15 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
         .filter(|d| is_dir(Some(d)))
         .take(4)
         .collect();
+    // (a campaign's reused packs: each one's list and manual mods, read)
+    let pack_uses = super::split_windows_paths(env.get(crate::env_own::PACK_USES).unwrap_or(""))
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .filter_map(|p| whole(Some(&p), &cwd))
+        .flat_map(|d| [format!("{d}\\profile.json"), format!("{d}\\mods")])
+        .filter(|d| std::path::Path::new(d).exists())
+        .take(16)
+        .collect();
     let store = whole(env.get("LONGSHOT_MOD_STORE"), &cwd);
     let mod_store = ["blobs", "versions"]
         .iter()
@@ -442,6 +451,7 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
         mods_trust: trust.filter(|p| exists(p)),
         mods_dir,
         dev_mods,
+        pack_uses,
         mod_store,
         romfs: romfs.filter(|r| is_dir(Some(r))),
         romfs_note: noted.map(|n| n.0),

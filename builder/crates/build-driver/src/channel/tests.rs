@@ -356,6 +356,44 @@ fn a_message_box_s_text_is_checked() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
+/// `restart`'s `pack`: the next start plays an installed pack of the player's profile, or the profile itself (`""`),
+/// checked as it is asked: a pack not installed is refused, as a `pack` that is not a name; the one played now is no
+/// switch.
+#[test]
+fn restart_into_a_pack_is_checked_and_noted() {
+    let (d, cfg) = profile("restart-pack");
+    let pack = cfg.profile.join("modpacks").join("local.story");
+    std::fs::create_dir_all(&pack).unwrap();
+    std::fs::write(pack.join("modpack.json"), r#"{"v":1,"name":"Story"}"#).unwrap();
+    std::fs::write(pack.join("profile.json"), r#"{"v":1,"name":"Story","mods":[]}"#).unwrap();
+    let asked = cfg.restart.clone();
+    let mut g = Game::plain(cfg.clone());
+    g.hello();
+    assert_eq!(g.ask(r#"{"id":2,"op":"restart","args":{"pack":"nope"}}"#)["code"], "not_found");
+    assert_eq!(g.ask(r#"{"id":3,"op":"restart","args":{"pack":"../x"}}"#)["code"], "not_found");
+    assert_eq!(g.ask(r#"{"id":4,"op":"restart","args":{"pack":3}}"#)["code"], "bad_args");
+    assert_eq!(asked.get().action, Restart::No, "a refused restart is not noted");
+    let r = g.ask(r#"{"id":5,"op":"restart","args":{"pack":""}}"#);
+    assert!(r["ok"] == true && r["result"].get("pack").is_none(), "the profile played now: no switch: {r}");
+    assert_eq!(asked.get().pack, None);
+    let r = g.ask(r#"{"id":6,"op":"restart","args":{"pack":"local.story"}}"#);
+    assert_eq!(r["result"]["pack"], "local.story", "{r}");
+    assert_eq!(asked.get().pack.as_deref(), Some(pack.as_path()));
+    assert_eq!(g.end().restart, Restart::Start);
+    // (from the pack: back to the player's own profile, `""`)
+    let mut in_pack = cfg.clone();
+    in_pack.profile = pack.clone();
+    in_pack.restart = Default::default();
+    let asked = in_pack.restart.clone();
+    let mut g = Game::plain(in_pack);
+    g.hello();
+    let r = g.ask(r#"{"id":2,"op":"restart","args":{"pack":""}}"#);
+    assert_eq!(r["result"]["pack"], "", "{r}");
+    assert_eq!(asked.get().pack.as_deref(), Some(cfg.profile.as_path()));
+    g.end();
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 /// Steam's keyboard is asked for with on, lines and digits alone: no link of the game's.
 #[test]
 fn steam_s_keyboard_takes_no_link() {
@@ -802,6 +840,162 @@ fn set_mods_keeps_the_switch_of_a_mod_copied_in_since_the_start() {
     assert_eq!(r["code"], "not_found", "{r}");
     g.end();
     std::fs::remove_dir_all(d).unwrap();
+}
+
+/// The player's yes to a permission of a mod the list does not name, one the pack's campaign holds inline or a frozen
+/// copy of one: the builder writes it down, marked as no mod of the list, and the tools count no mod more. A mod
+/// nothing brings is still refused, as is a permission the mod does not ask for, read from its files on disk, and a
+/// refusal writes nothing. Once its campaign is gone, its entry takes no new answer and holds no other change back.
+#[test]
+fn set_mods_keeps_the_answers_of_a_mod_the_story_brings() {
+    let (d, mut cfg) = profile("set-mods-brought");
+    let pack = cfg.profile.join("modpacks/local.story");
+    let put = |rel: &str, text: &str| {
+        let p = pack.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    let man = |id: &str, more: &str| format!("id = \"{id}\"\nname = \"N\"\nversion = \"1.0.0\"\napi = \"0.3\"\n{more}");
+    let asks = "permissions = [\"input.write\"]\n";
+    put("modpack.json", r#"{"v":1,"name":"Story"}"#);
+    put("mods/tale/mod.toml", &man("me/tale", "[campaign]\ntitle = \"T\"\n"));
+    put("mods/tale/mods/look/mod.toml", &man("me/tale.look", asks));
+    put("mods/tale/mods/lib/mod.toml", &man("tb/lib", asks));
+    put("mods/lib/mod.toml", &man("tb/lib", ""));
+    let list =
+        r#"{"v":1,"mods":[{"id":"me/tale","path":"mods/tale","on":true},{"id":"tb/lib","path":"mods/lib","on":true}]}"#;
+    put("profile.json", list);
+    cfg.profile = pack.clone();
+    let mut g = Game::plain(cfg);
+    g.hello();
+    let ask = |n: u32, id: &str| {
+        let of = format!(
+            r#"{{"id":"{id}","brought":"me/tale","on":true,"granted":["input.write"],"unasked":[],"takenBack":[]}}"#
+        );
+        let own = r#"{"id":"me/tale","on":true},{"id":"tb/lib","on":true}"#;
+        format!(r#"{{"id":{n},"op":"set_mods","args":{{"mods":[{own},{of}]}}}}"#)
+    };
+    let read =
+        || -> Value { serde_json::from_str(&std::fs::read_to_string(pack.join("profile.json")).unwrap()).unwrap() };
+    for (n, id) in [(2, "me/tale.look"), (3, "me/tale~tb/lib")] {
+        let r = g.ask(&ask(n, id));
+        assert_eq!(r["ok"], true, "{id}: {r}");
+        let after = read();
+        let entry = after["mods"].as_array().unwrap().iter().find(|e| e["id"] == id).cloned();
+        assert_eq!(
+            entry,
+            Some(json!({"id": id, "brought": "me/tale", "on": true, "granted": ["input.write"]})),
+            "{after}"
+        );
+    }
+    assert_eq!(modtool::profile::Profile::read(&pack).unwrap().mods().len(), 2, "the list's own mods alone");
+    let before = std::fs::read_to_string(pack.join("profile.json")).unwrap();
+    let same = || assert_eq!(std::fs::read_to_string(pack.join("profile.json")).unwrap(), before, "nothing written");
+    let r = g.ask(&ask(4, "me/nope"));
+    assert_eq!(r["code"], "not_found", "{r}");
+    same();
+    // (one there, but not from what the request says: not taken, and the answers kept are not that one's)
+    let r = g.ask(&ask(11, "me/tale.look").replace(r#""brought":"me/tale""#, r#""brought":"me/other""#));
+    assert_eq!(r["code"], "not_found", "{r}");
+    same();
+    // (a permission its mod.toml does not ask for, named in any of the three lists, of an answered mod)
+    let more = |n: u32, lists: &str| {
+        let own = r#"{"id":"me/tale","on":true},{"id":"tb/lib","on":true}"#;
+        format!(
+            r#"{{"id":{n},"op":"set_mods","args":{{"mods":[{own},{{"id":"me/tale.look","brought":"me/tale","on":true,{lists}}}]}}}}"#
+        )
+    };
+    for (n, list) in [(5, "granted"), (6, "unasked"), (7, "takenBack")] {
+        let r = g.ask(&more(n, &format!(r#""{list}":["input.write","ui.hud"]"#)));
+        assert_eq!(r["code"], "refused", "{list}: {r}");
+        assert!(r["text"].as_str().is_some_and(|e| e.contains("does not ask for ui.hud")), "{list}: {r}");
+        same();
+    }
+    // (nor when the request leaves out what brings it)
+    let r = g.ask(&more(12, r#""granted":["input.write","ui.hud"]"#).replace(r#""brought":"me/tale","#, ""));
+    assert_eq!(r["code"], "refused", "{r}");
+    same();
+    // (an update that asks for more: taken now, its files being what counts)
+    put("mods/tale/mods/look/mod.toml", &man("me/tale.look", "permissions = [\"input.write\", \"ui.hud\"]\n"));
+    let r = g.ask(&more(8, r#""granted":["input.write","ui.hud"]"#));
+    assert_eq!(r["ok"], true, "{r}");
+    // (the answers kept of another campaign's mod of that id: replaced whole by this one's, none of them left)
+    let text = std::fs::read_to_string(pack.join("profile.json")).unwrap();
+    let mut old: Value = serde_json::from_str(&text).unwrap();
+    let e = old["mods"].as_array_mut().unwrap().iter_mut().find(|e| e["id"] == "me/tale.look").unwrap();
+    (e["brought"], e["granted"]) = (json!("old/story"), json!(["input.write", "map.draw"]));
+    std::fs::write(pack.join("profile.json"), old.to_string()).unwrap();
+    // (the event of that write comes before the answer)
+    g.say(&more(13, r#""granted":["input.write","ui.hud"]"#));
+    assert_eq!(g.hear()["event"], "profile_changed");
+    let r = g.hear();
+    assert_eq!(r["ok"], true, "{r}");
+    let after = read();
+    let e = after["mods"].as_array().unwrap().iter().find(|e| e["id"] == "me/tale.look").cloned();
+    let one = json!({"id": "me/tale.look", "brought": "me/tale", "on": true, "granted": ["input.write", "ui.hud"]});
+    assert_eq!(e, Some(one), "{after}");
+    // (the campaign deleted: no new answer, the entry sent as it is passes with the other mod's switch)
+    std::fs::remove_dir_all(pack.join("mods/tale")).unwrap();
+    let r = g.ask(&more(9, r#""granted":["input.write","ui.hud","map.draw"]"#));
+    assert_eq!(r["code"], "not_found", "{r}");
+    let off = r#"{"id":"tb/lib","on":false},{"id":"me/tale.look","on":true,"granted":["input.write","ui.hud"]}"#;
+    let r = g.ask(&format!(r#"{{"id":10,"op":"set_mods","args":{{"mods":[{off}]}}}}"#));
+    assert_eq!(r["ok"], true, "{r}");
+    let after = read();
+    let of = |id: &str| after["mods"].as_array().unwrap().iter().find(|e| e["id"] == id).cloned().unwrap();
+    assert_eq!((&of("tb/lib")["on"], &of("me/tale.look")["brought"]), (&json!(false), &json!("me/tale")), "{after}");
+    g.end();
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// The player allows a campaign's mod and copies their own mod of that id into `mods/` in the same run, before the answer
+/// or after it: theirs is written down off, with none of the campaign's answers, which are kept under an id of their own,
+/// and the request's other switch is kept.
+#[test]
+fn set_mods_gives_no_campaigns_answer_to_a_mod_copied_in_since() {
+    for before in [false, true] {
+        let (d, mut cfg) = profile("set-mods-copied-since");
+        let pack = cfg.profile.join("modpacks/local.story");
+        let put = |rel: &str, text: &str| {
+            let p = pack.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        let man =
+            |id: &str, more: &str| format!("id = \"{id}\"\nname = \"N\"\nversion = \"1.0.0\"\napi = \"0.3\"\n{more}");
+        let asks = "permissions = [\"input.write\"]\n";
+        put("modpack.json", r#"{"v":1,"name":"Story"}"#);
+        put("mods/tale/mod.toml", &man("me/tale", "[campaign]\ntitle = \"T\"\n"));
+        put("mods/tale/mods/look/mod.toml", &man("tb/look", asks));
+        put("mods/lib/mod.toml", &man("tb/lib", ""));
+        let own = r#"{"id":"me/tale","path":"mods/tale","on":true},{"id":"tb/lib","path":"mods/lib","on":true}"#;
+        put("profile.json", &format!(r#"{{"v":1,"mods_recorded":1,"mods":[{own}]}}"#));
+        cfg.profile = pack.clone();
+        let mut g = Game::plain(cfg);
+        g.hello();
+        let ask = |n: u32, lib: bool| {
+            let look = r#"{"id":"tb/look","brought":"me/tale","on":true,"granted":["input.write"]}"#;
+            format!(
+                r#"{{"id":{n},"op":"set_mods","args":{{"mods":[{{"id":"me/tale","on":true}},{{"id":"tb/lib","on":{lib}}},{look}]}}}}"#
+            )
+        };
+        if !before {
+            let r = g.ask(&ask(2, true));
+            assert_eq!(r["ok"], true, "{r}");
+        }
+        put("mods/look/mod.toml", &man("tb/look", asks));
+        let r = g.ask(&ask(3, false));
+        assert_eq!(r["ok"], true, "{r}");
+        let after: Value = serde_json::from_str(&std::fs::read_to_string(pack.join("profile.json")).unwrap()).unwrap();
+        let of = |id: &str| after["mods"].as_array().unwrap().iter().find(|e| e["id"] == id).cloned().unwrap();
+        let theirs = json!({"id": "tb/look", "path": "mods/look", "on": false, "copied": true});
+        assert_eq!(of("tb/look"), theirs, "{after}");
+        let kept = json!({"id": "me/tale~tb/look", "brought": "me/tale", "on": true, "granted": ["input.write"]});
+        assert_eq!(of("me/tale~tb/look"), kept, "{after}");
+        assert_eq!(of("tb/lib")["on"], json!(false), "{after}");
+        g.end();
+        std::fs::remove_dir_all(d).unwrap();
+    }
 }
 
 /// A built-in mod's first switch in the game's Mods tab (the profile has no entry for it yet): the builder writes its

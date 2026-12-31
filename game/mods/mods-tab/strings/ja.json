@@ -191,5 +191,11 @@
  "Can change your save's story progress, chests and collectibles": "セーブデータのストーリー進行、宝箱、収集品を変更できます",
  "{option} (changed)": "{option} (変更済み)",
  "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "許可するまで、このModの内容は一切ゲームに入りません。許可すると、次回の起動時に読み込まれます。",
- "This mod keeps its own saves. Until it loads, the game uses yours.": "このModには専用のセーブデータがあります。読み込まれるまで、ゲームはあなたのセーブデータを使います。"
+ "This mod keeps its own saves. Until it loads, the game uses yours.": "このModには専用のセーブデータがあります。読み込まれるまで、ゲームはあなたのセーブデータを使います。",
+ "Part of the campaign {what}: choose the story to turn it on or off.": "キャンペーン「{what}」の一部です：オン／オフはストーリーを選んで切り替えます。",
+ "With the story": "ストーリーと一緒",
+ "Part of the campaign {what}, which is not loaded until you allow this mod.": "キャンペーン「{what}」の一部です。このMODを許可するまでキャンペーンは読み込まれません。",
+ "{campaign} is not loaded: {mod}, a mod inside it, waits for your permission. See the Mods tab.": "「{campaign}」は読み込まれていません：その中のMOD「{mod}」が許可を待っています。「MOD」タブへ。",
+ "{campaign} is not loaded: {mod}, a mod inside it, needs a permission that cannot be given while the sandbox is on.": "「{campaign}」は読み込まれていません：その中のMOD「{mod}」に必要な権限は、サンドボックスが有効な間は許可できません。",
+ "The game uses your own saves in this run.": "今回はあなた自身のセーブデータを使用します。"
 }

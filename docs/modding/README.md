@@ -63,7 +63,8 @@ How to do one thing, each starting with an example:
   [automated tests](testing.md#pause-pages) and [the F8 inspector](pause-menu.md#checking-a-page-in-the-game).
 - [The map](map.md): the pause map and the minimap, the mod's own markers on them, the game's icons, the map cursor,
   and Navi's lines.
-- [The title screen](title-menu.md): Continue taken over, for a save list of the mod's own.
+- [The title screen](title-menu.md): Continue taken over, for a save list of the mod's own; a row of your own in the
+  title's list, and your logo, video and music in place of the game's.
 - [Camera](camera.md): the view each frame, an override, and the pause and HUD a photo mode asks for.
 - [Cutscenes](cinematics.md): scenes of the mod's own, written as files, and what starts them (a flag, a map, an enemy's
   death, a hit, an item, a chest, a song).
@@ -84,6 +85,8 @@ How to do one thing, each starting with an example:
 - [The navmesh](nav.md): the closest point a character could stand, from the game's own navmesh.
 - [Screen effects](gfx.md): a GLSL shader over the picture.
 - [Mods working together](mods-together.md): libraries, events between mods, registries and claims.
+- [Campaigns](campaigns.md): a mod pack that is a story of its own, played in saves of its own and with only its own
+  mods: a story of its own, a named set of mods, or a workspace to develop mods in.
 - [The network](net.md) and [workers](workers.md).
 - [Local IPC](ipc.md): another program's Unix socket or Windows named pipe, ones the manifest declares (system mods
   only for now).

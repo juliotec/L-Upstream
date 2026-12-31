@@ -51,6 +51,8 @@ pub(crate) fn run(args: &[OsString], _cx: &BuilderCx<'_>, out: &mut Out) -> Resu
         check(&m, &mut report)?;
     }
     let types = if a.has("--types") { Some(types(&m, &mut report)?) } else { None };
+    // (a campaign: its mods' check modules over its data, and the flags they name against its save flags)
+    let campaign = if built_in { serde_json::Value::Null } else { campaign_step(&dir, &mut report) };
     report.print(out);
     let (errors, warnings) = (report.count(Severity::Error), report.count(Severity::Warning));
     let (id, version) = match &m.manifest {
@@ -62,6 +64,7 @@ pub(crate) fn run(args: &[OsString], _cx: &BuilderCx<'_>, out: &mut Out) -> Resu
     out.result(json!({
         "id": id, "version": version, "problems": report.json(), "errors": errors, "warnings": warnings,
         "types": types.map(|t| if t { "checked" } else { "not installed" }), "reads": reads,
+        "campaign": campaign,
     }));
     let name = id.as_deref().unwrap_or("the mod");
     if !reads.is_empty() {
@@ -83,6 +86,72 @@ pub(crate) fn run(args: &[OsString], _cx: &BuilderCx<'_>, out: &mut Out) -> Resu
     Ok(())
 }
 
+/// The campaign step (`crate::testing_game::campaign_check`) of a campaign, into `report`: each mod that failed an
+/// error (`campaign.check`), each flag named and not declared an error (`campaign.flags`), each declared and named by
+/// none a warning. Its result for `--output json`: `{"id", "mods": [{id, ok, check, error, named}], "flags": {named,
+/// missing, extra}}` (`named` null when a mod was not found or failed: nothing compared); null for a mod that is no
+/// campaign.
+fn campaign_step(dir: &Path, report: &mut Report) -> serde_json::Value {
+    let c = match crate::testing_game::campaign_check::run(dir) {
+        Ok(Some(c)) => c,
+        Ok(None) => return serde_json::Value::Null,
+        Err(e) => {
+            report.error("campaign.check", Some("mod.toml"), format!("the campaign check could not run: {e}"));
+            return serde_json::Value::Null;
+        }
+    };
+    for m in &c.mods {
+        if let Some(e) = &m.error {
+            let what = m.check.as_deref().map_or_else(|| "it".to_owned(), |c| format!("its check ({c})"));
+            report.error("campaign.check", Some("mod.toml"), format!("{}: {what}: {e}", m.id));
+        } else if m.folder.is_none() {
+            report.warning(
+                "campaign.check",
+                Some("mod.toml"),
+                format!(
+                    "{}: required and not found here (none of its submods, its pack's mods or this build's system \
+                     mods: a reused pack's, or one the player installs): its check, if it has one, is not run",
+                    m.id
+                ),
+            );
+        }
+    }
+    if c.named.is_none() {
+        report.warning(
+            "campaign.flags",
+            Some("mod.toml"),
+            "the save flags are not compared with the flags the mods name: a mod of the campaign failed or is not here",
+        );
+    }
+    for f in &c.missing {
+        report.error(
+            "campaign.flags",
+            Some("mod.toml"),
+            format!(
+                "the flag \"{f}\" is named by the campaign's data and not declared in its saveFlags: it is never kept"
+            ),
+        );
+    }
+    for f in &c.extra {
+        report.warning(
+            "campaign.flags",
+            Some("mod.toml"),
+            format!("the save flag \"{f}\" is named by none of the campaign's mods' checks"),
+        );
+    }
+    campaign_json(&c)
+}
+
+/// The campaign step's result as JSON (`campaign_step`).
+pub(crate) fn campaign_json(c: &crate::testing_game::campaign_check::CampaignCheck) -> serde_json::Value {
+    let mods: Vec<_> = c
+        .mods
+        .iter()
+        .map(|m| json!({ "id": m.id, "ok": m.ok(), "check": m.check, "error": m.error, "named": m.named }))
+        .collect();
+    json!({ "id": c.id, "mods": mods, "flags": { "named": c.named, "missing": c.missing, "extra": c.extra } })
+}
+
 /// Everything but the types, into `report`.
 pub(crate) fn check(m: &ModDir, report: &mut Report) -> Result<()> {
     let shipped = files::shipped(&m.dir)?;
@@ -90,11 +159,15 @@ pub(crate) fn check(m: &ModDir, report: &mut Report) -> Result<()> {
     compile(&shipped, report);
     let mut content_modules = BTreeSet::new();
     if let Ok(man) = &m.manifest {
-        for (key, module, content) in [("entry", &man.entry, false), ("content", &man.content, true)] {
+        // (the check module links as the content module does: it runs in its context)
+        for (key, module, content) in
+            [("entry", &man.entry, false), ("content", &man.content, true), ("check", &man.check, true)]
+        {
             let Some(rel) = module.as_deref() else { continue };
             if shipped.iter().any(|f| f.rel == rel) {
                 let modules = link(m, &shipped, rel, content, report);
-                if content {
+                // (not the check module's: what it reads makes no model)
+                if key == "content" {
                     content_modules = modules;
                 }
             } else if m.dir.join(rel).is_file() {
@@ -740,13 +813,17 @@ fn inside(root: &Path, model_dir: &Path, uri: &str) -> Option<PathBuf> {
 /// The mod's images and models, as the game reads them. A glTF is a world layer's model (`gfx.model`), or a content one
 /// (`content.model({ gltf })`), whose mesh alone is read: the content module's sources (`content`) say which by a `gltf`
 /// key with the file as its value. A file they name in another way, or in code this does not run, may be either: where
-/// one reader takes it and the other does not, a warning says which refuses it.
+/// one reader takes it and the other does not, a warning says which refuses it. A campaign's inline submod's glTF is
+/// left to that submod's own check, which has the modules that name it.
 fn assets(m: &ModDir, shipped: &[Shipped], content: &BTreeSet<String>, report: &mut Report) {
     let read = |rel: &String| std::fs::read_to_string(m.dir.join(rel)).ok();
     let sources: Vec<(&String, String)> = content.iter().filter_map(|f| Some((f, read(f)?))).collect();
+    // (a campaign's inline submod names its own files, by paths from its own folder)
+    let inline = files::inline_submod_folders(&m.dir);
+    let of_inline = |rel: &str| inline.iter().any(|d| rel.starts_with(d.as_str()));
     let scripts: Vec<String> = shipped
         .iter()
-        .filter(|f| lint::is_module(&f.rel) && !content.contains(&f.rel))
+        .filter(|f| lint::is_module(&f.rel) && !content.contains(&f.rel) && !of_inline(&f.rel))
         .filter_map(|f| read(&f.rel))
         .collect();
     let models: BTreeSet<String> = sources
@@ -770,6 +847,9 @@ fn assets(m: &ModDir, shipped: &[Shipped], content: &BTreeSet<String>, report: &
                     format!("{e} (an image the game takes is a PNG of 1 to 4096 pixels a side)"),
                 );
             }
+            continue;
+        }
+        if of_inline(&f.rel) {
             continue;
         }
         // (a glTF with no mesh is an animation's source, not a model the world layer draws)
@@ -1574,6 +1654,35 @@ mod tests {
         assert!(has(&e, &["asset.gltf models/a.gltf", "JPEG"]), "gfx.model's: {e:#?}");
         let (e, _) = of("check-content-model-bin", Some(&names("\"models/a.gltf\"")), &apart);
         assert!(has(&e, &["asset.gltf models/a.gltf", "holds its buffers"]), "its buffer beside it: {e:#?}");
+        // (a campaign with a check module too: its own model is a content model still, and an inline submod's is that
+        // submod's to check, where its content module names it)
+        let named = names("\"models/a.gltf\"");
+        let look = "export const look = \"Tex_A\";\n";
+        let submod = "id = \"mooki/test-mod.look\"\nname = \"Look\"\nversion = \"1.0.0\"\nlicense = \"MIT\"\n\
+                      api = \"0.1\"\nruntime = \"js\"\ncontent = \"content.js\"\npermissions = [\"content.add\"]\nmultiplayer = \"all\"\n\
+                      [game]\nbuilds = [\"*\"]\n";
+        let s = test_mod(
+            "check-campaign-model",
+            json!({ "content": "content.js", "check": "check.js", "permissions": ["content.add"], "multiplayer": "all", "saves": "separate" }),
+            &[
+                ("models/a.gltf", &jpeg),
+                ("look.js", look),
+                ("content.js", &named),
+                ("check.js", "export default () => [];\n"),
+                ("mods/look/mod.toml", submod),
+                ("mods/look/models/a.gltf", &jpeg),
+                ("mods/look/look.js", look),
+                ("mods/look/content.js", &named),
+            ],
+        );
+        let mut toml = std::fs::read_to_string(s.path().join("mod.toml")).expect("its manifest");
+        toml.push_str("\n[campaign]\ntitle = \"A\"\n");
+        s.write("mod.toml", toml);
+        for dir in [s.path().to_path_buf(), s.path().join("mods/look")] {
+            assert!(ModDir::open(&dir).expect("a mod").manifest.is_ok(), "{}: its mod.toml reads", dir.display());
+            let (e, w) = (check_of(&dir), findings_of(&dir, Severity::Warning));
+            assert!(!has(&e, &["asset.gltf"]) && !has(&w, &["asset.gltf"]), "{}: {e:#?} {w:#?}", dir.display());
+        }
     }
 
     /// Only a `gltf: "..."` in the content module makes a file a content model. One it (or a module it imports) names in

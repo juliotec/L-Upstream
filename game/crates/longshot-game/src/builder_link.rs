@@ -106,7 +106,7 @@ pub extern "C" fn game_builder_started() -> core::ffi::c_int {
 }
 
 /// The ops the game may send (mod-ops.md, the "Game" column, and the builder's own `restart` and `cancel`).
-pub const GAME_OPS: [&str; 25] = [
+pub const GAME_OPS: [&str; 26] = [
     "set_mods",
     "sources",
     "search",
@@ -118,6 +118,7 @@ pub const GAME_OPS: [&str; 25] = [
     "remove",
     "request_trust",
     "resolve",
+    "packs",
     "restart",
     "cancel",
     "open",
@@ -1469,6 +1470,15 @@ mod message_box_tests {
         assert!(check("message_box", &json!({"text": "t"}), &none).is_ok());
         assert!(check("message_box", &json!({"title": "t"}), &none).is_err(), "no text");
         assert!(check("message_box", &json!({"text": "t", "url": "x"}), &none).is_err(), "nothing else");
+    }
+
+    /// The game lists the installed mod packs (`modsHost.packs()`, a campaign's story among them: docs/modding/campaigns.md) and restarts into
+    /// one; it was refused once by this list alone, so a story chooser showed no story in a real game.
+    #[test]
+    fn the_game_lists_the_mod_packs_and_restarts_into_one() {
+        let none = HashSet::new();
+        assert!(check("packs", &json!({}), &none).is_ok());
+        assert!(check("restart", &json!({"pack": "local.story"}), &none).is_ok());
     }
 
     #[test]

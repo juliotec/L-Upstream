@@ -55,6 +55,12 @@ pub const SAVE_FLAG_ID: usize = 64;
 pub const THEMES_PER_MOD: usize = 8;
 /// A theme file's ending (`game_ui::theme::SUFFIX`).
 pub const THEME_SUFFIX: &str = ".theme.toml";
+/// The longest campaign title, in bytes.
+pub const CAMPAIGN_TITLE_MAX: usize = 64;
+/// The longest campaign description, in bytes.
+pub const CAMPAIGN_DESCRIPTION_MAX: usize = 400;
+/// The most bytes of an `"anchor"` folder path.
+pub const ANCHOR_MAX: usize = 1024;
 
 /// Which reader reads a manifest: what ids it may have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +158,33 @@ pub struct SaveFlag {
     pub shared: bool,
 }
 
+/// A campaign: a story of its own the player picks (`"campaign"`,
+/// `docs/modding/campaigns.md`): the root mod of a mod pack, which keeps its saves and its mods.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Campaign {
+    /// Its name in the title screen's story entry: at most [`CAMPAIGN_TITLE_MAX`] bytes; `""` left out (its pack's
+    /// name is shown).
+    pub title: String,
+    /// A line or two under it (`""` when not given): at most [`CAMPAIGN_DESCRIPTION_MAX`] bytes.
+    pub description: String,
+    /// The installed mod packs it reuses (`"uses"`, docs/modding/campaigns.md): their mods load before its own pack's,
+    /// read-only. In the manifest's order; at most [`CAMPAIGN_USES_MAX`].
+    pub uses: Vec<PackUse>,
+}
+
+/// The most packs a campaign reuses (`[campaign] uses`).
+pub const CAMPAIGN_USES_MAX: usize = 8;
+
+/// A mod pack a campaign reuses (`{ pack = "<owner>.<name>", version = ">=1.2" }`): a released pack by its id and a
+/// version range of its, or a pack of this PC's by its folder (`local.<slug>`, no version).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackUse {
+    /// The pack's id (`<owner>.<name>`, its `modpack.json`'s `origin.id`), or its folder `local.<slug>`.
+    pub pack: String,
+    /// The versions it takes (a dependency's range: `>=1.2`, `^1`, ...); `None` any (a `local.` one has none).
+    pub version: Option<String>,
+}
+
 /// How a system mod starts (its manifest's `"system"`; the build's table has the same).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemBlock {
@@ -194,6 +227,9 @@ pub struct ModManifest {
     pub entry: Option<String>,
     /// Its content module (spec 6.2), a path inside the mod.
     pub content: Option<String>,
+    /// Its check module, a path inside the mod: run by the campaign check (`mod check <campaign>`, a campaign's
+    /// `mod test`) over the campaign's data, in the content module's context, never in play (`longshot/check`).
+    pub check: Option<String>,
     /// How many hook sites it declares (their contents are the hook reader's).
     pub sites: usize,
     /// The API version it was written for, `(major, minor)`.
@@ -236,6 +272,10 @@ pub struct ModManifest {
     pub save_flags_max: Option<usize>,
     /// Its declared save flags, in `mod.toml`'s order.
     pub save_flags: Vec<SaveFlag>,
+    /// The campaign it is (`"campaign"`), `None` for a mod that is none.
+    pub campaign: Option<Campaign>,
+    /// The folder of the campaign it is a submod of that its files are read from (`"anchor"`), `None` for its own.
+    pub anchor: Option<String>,
     /// The language its texts are in when it has no other (`"USen"`).
     pub default_language: Option<String>,
     /// The game languages it adds (`"gameLanguages"`): choices of the Game language row, its texts in
@@ -254,6 +294,9 @@ pub struct ModManifest {
     pub loads_last: bool,
     /// `[exefs.choice]`: the setting that chooses which of its ExeFS patches are applied, `None` when it has none.
     pub exefs_choice: Option<mod_manifest::Choice>,
+    /// The id it loads after when both load, though it doesn't depend on it: a campaign's frozen copy, after the shared
+    /// one (`Loader::split_frozen_copies`; never read from a file).
+    pub follows: Option<String>,
 }
 
 impl ModManifest {
@@ -267,6 +310,26 @@ impl ModManifest {
             v => usize::try_from(v.as_u64()?).ok()?,
         };
         c.folders.get(at).map(String::as_str)
+    }
+
+    /// Why two copies of the mod can't run at once, `code` whether it brings code of its own; `None` when they can. A
+    /// campaign's inline copy that can't stands for every other copy of its id (docs/modding/campaigns.md, "an inline
+    /// mod as a frozen copy"; `code_mods::CodeMod::replaces_every_copy` is the builder's reading).
+    #[must_use]
+    pub fn runs_once(&self, code: bool) -> Option<&'static str> {
+        if code {
+            Some("its own code")
+        } else if !self.claims.is_empty() {
+            Some("claims")
+        } else if self.settings.iter().any(|s| s.store == crate::settings::Store::Options) {
+            Some("a setting kept in the game's options")
+        } else if self.anchor.is_some() {
+            // (the pack's copy is anchored there too when another mod the campaign reaches names it: both would make
+            // what the campaign's data says, its maps twice)
+            Some("it reads the campaign's data folder")
+        } else {
+            None
+        }
     }
 
     /// The network its grant may hold (`net:*`, `net.lan`, `net:<origin>`, as texts, each once): its **required**
@@ -584,6 +647,24 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
             if !path_ok(s) || !module {
                 return bad(
                     "content",
+                    format!("\"{}\" is not a .js, .mjs, .ts, .tsx or .mts file inside the mod", short(s, 80)),
+                );
+            }
+            Some(s.to_owned())
+        }
+    };
+    // (the check module: run by the campaign check over the campaign's data, never in play; a module of the content
+    // module's kind)
+    let check = match opt_str(root, "check")? {
+        None => None,
+        Some(_) if runtime.is_none() => {
+            return bad("check", "a check module without a runtime (it is JavaScript: runtime = \"js\")");
+        }
+        Some(s) => {
+            let module = [".js", ".ts", ".mjs", ".tsx", ".mts"].iter().any(|x| s.len() > x.len() && s.ends_with(x));
+            if !path_ok(s) || !module {
+                return bad(
+                    "check",
                     format!("\"{}\" is not a .js, .mjs, .ts, .tsx or .mts file inside the mod", short(s, 80)),
                 );
             }
@@ -942,6 +1023,8 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         Some(v) => read_save_flags(v, asks(Permission::Storage), save_flags_max)?,
         None => Vec::new(),
     };
+    let campaign = read_campaign(root.get("campaign"), system)?;
+    let anchor = read_anchor(root.get("anchor"))?;
     let snapshot = match root.get("snapshot") {
         None => site_table::snapshot::Layout::default(),
         Some(J::Object(o)) => {
@@ -1002,6 +1085,7 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
     }
     Ok(ModManifest {
         loads_last,
+        follows: None,
         id: id.to_owned(),
         name: name.to_owned(),
         version,
@@ -1015,6 +1099,7 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         runtime,
         entry,
         content,
+        check,
         sites,
         api,
         games,
@@ -1035,6 +1120,8 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         settings,
         save_flags_max,
         save_flags,
+        campaign,
+        anchor,
         default_language,
         game_languages,
         themes,
@@ -1213,6 +1300,104 @@ fn read_system(v: Option<&J>) -> Result<Option<SystemBlock>, ManifestError> {
         },
     };
     Ok(Some(SystemBlock { always, required, title_skip }))
+}
+
+/// `"campaign"`: a story of its own, picked as a mod pack is: the root mod of a mod pack, which
+/// keeps its saves and its mods (docs/modding/mod-packs.md). `title` and `description` may be left out: the pack's name
+/// and summary are shown then (`""` here).
+fn read_campaign(v: Option<&J>, system: bool) -> Result<Option<Campaign>, ManifestError> {
+    let Some(v) = v else { return Ok(None) };
+    let Some(o) = v.as_object() else { return bad("campaign", "not an object") };
+    if system {
+        return bad("campaign", "a campaign is a player's mod, not one of Longshot's own");
+    }
+    let title = match o.get("title").map(J::as_str) {
+        None => String::new(),
+        Some(Some(t)) if !t.trim().is_empty() && t.len() <= CAMPAIGN_TITLE_MAX => t.to_owned(),
+        Some(Some(t)) if t.len() > CAMPAIGN_TITLE_MAX => {
+            return bad("campaign", format!("\"title\" is longer than {CAMPAIGN_TITLE_MAX} bytes"));
+        }
+        _ => return bad("campaign", "\"title\" is the campaign's name, as text"),
+    };
+    let description = match o.get("description") {
+        None => String::new(),
+        Some(J::String(d)) if d.len() <= CAMPAIGN_DESCRIPTION_MAX => d.clone(),
+        Some(J::String(_)) => {
+            return bad("campaign", format!("\"description\" is longer than {CAMPAIGN_DESCRIPTION_MAX} bytes"));
+        }
+        Some(_) => return bad("campaign", "\"description\" is text"),
+    };
+    let uses = read_campaign_uses(o.get("uses"))?;
+    Ok(Some(Campaign { title, description, uses }))
+}
+
+/// `"campaign"."uses"`: the packs a campaign reuses, each `{ pack, version? }`: a pack id `<owner>.<name>` (lower case
+/// letters, digits, `-` and `_` each side of one dot) with a version range, or `local.<slug>` with none; no pack twice.
+fn read_campaign_uses(v: Option<&J>) -> Result<Vec<PackUse>, ManifestError> {
+    let Some(v) = v else { return Ok(Vec::new()) };
+    let Some(a) = v.as_array() else { return bad("campaign", "\"uses\" is a list of packs ({ pack, version })") };
+    if a.len() > CAMPAIGN_USES_MAX {
+        return bad("campaign", format!("\"uses\" names more than {CAMPAIGN_USES_MAX} packs"));
+    }
+    let mut out: Vec<PackUse> = Vec::new();
+    for e in a {
+        let Some(o) = e.as_object() else { return bad("campaign", "each of \"uses\" is { pack, version }") };
+        if let Some(k) = o.keys().find(|k| *k != "pack" && *k != "version") {
+            return bad("campaign", format!("\"uses\": unknown field \"{k}\""));
+        }
+        let Some(pack) = o.get("pack").and_then(J::as_str) else {
+            return bad("campaign", "\"uses\": \"pack\" is the pack's id, as text");
+        };
+        if !pack_id_ok(pack) {
+            return bad("campaign", format!("\"uses\": \"{pack}\" is no pack id (<owner>.<name>, or local.<slug>)"));
+        }
+        let version = match o.get("version") {
+            None => None,
+            Some(J::String(r)) if pack.starts_with("local.") => {
+                return bad("campaign", format!("\"uses\": {pack} is a pack of this PC's: no version (\"{r}\")"));
+            }
+            Some(J::String(r)) if pack_range(r).is_some() => Some(r.clone()),
+            Some(_) => {
+                return bad("campaign", format!("\"uses\": {pack}'s \"version\" is a version range (\">=1.2\")"));
+            }
+        };
+        if out.iter().any(|u| u.pack == pack) {
+            return bad("campaign", format!("\"uses\" names {pack} twice"));
+        }
+        out.push(PackUse { pack: pack.to_owned(), version });
+    }
+    Ok(out)
+}
+
+/// A pack's version range (`>=1.2`, `^1`: a dependency's, as `modpack.toml`'s `longshot`), `None` when it is none.
+#[must_use]
+pub fn pack_range(text: &str) -> Option<Dep> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    Dep::parse(&format!("longshot {text}")).ok().filter(Dep::is_longshot)
+}
+
+/// A pack id: `<owner>.<name>`, each side 1 to 64 of `a-z`, `0-9`, `-`, `_`.
+fn pack_id_ok(id: &str) -> bool {
+    let side = |p: &str| {
+        !p.is_empty()
+            && p.len() <= 64
+            && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+    };
+    id.split_once('.').is_some_and(|(o, n)| side(o) && side(n))
+}
+
+/// `"anchor"`: a folder inside the campaign this mod is a submod of, read by `longshot/files` as if it were the
+/// mod's own. A library mod's data belongs to the campaign it is bundled in, not to the mod (docs/modding/campaigns.md).
+fn read_anchor(v: Option<&J>) -> Result<Option<String>, ManifestError> {
+    let Some(v) = v else { return Ok(None) };
+    let Some(folder) = v.as_str() else { return bad("anchor", "a folder path, as text") };
+    let folder = folder.trim_end_matches('/');
+    if folder.is_empty() || folder.len() > ANCHOR_MAX || !path_ok(folder) {
+        return bad("anchor", format!("\"{}\" is not a folder path inside the campaign", short(folder, 80)));
+    }
+    Ok(Some(folder.to_owned()))
 }
 
 fn whole32(v: &J) -> Option<i64> {
@@ -1605,10 +1790,52 @@ mod tests {
     }
 
     #[test]
+    fn an_anchor_is_a_folder_inside_the_campaign() {
+        assert_eq!(m(",\"anchor\":\"data/screens/\"").unwrap().anchor.as_deref(), Some("data/screens"));
+        assert!(m("").unwrap().anchor.is_none());
+        for bad in ["3", "[]", "\"/data\"", "\"\"", "\"a/../b\"", "\"a\\\\b\""] {
+            assert_eq!(m(&format!(",\"anchor\":{bad}")).unwrap_err().field, "anchor", "{bad}");
+        }
+        let long = format!("\"{}\"", "x".repeat(ANCHOR_MAX + 1));
+        assert_eq!(m(&format!(",\"anchor\":{long}")).unwrap_err().field, "anchor");
+    }
+
+    #[test]
     fn the_file_itself_and_its_limit() {
         assert_eq!(parse(b"[]", Reader::Player).unwrap_err().field, "");
         let big = vec![b' '; strict_json::MAX + 1];
         assert_eq!(parse(&big, Reader::Player).unwrap_err().field, "");
+    }
+
+    #[test]
+    fn a_campaign_is_its_pack_s_root_mod_with_any_saves() {
+        let c = ",\"campaign\":{\"title\":\"Hero's Journey\",\"description\":\"Another story.\"}";
+        let ok = m(&format!("{c},\"saves\":\"separate\"")).unwrap();
+        assert_eq!(
+            ok.campaign,
+            Some(Campaign { title: "Hero's Journey".into(), description: "Another story.".into(), uses: Vec::new() })
+        );
+        // (its pack keeps its saves: `saves` is the mod's own choice, any)
+        assert!(m(c).unwrap().campaign.is_some(), "the game's own saves");
+        assert!(m(&format!("{c},\"saves\":\"shared\"")).unwrap().campaign.is_some());
+        assert!(m("").unwrap().campaign.is_none());
+        // (no title: its pack's name is shown)
+        let plain = m(",\"campaign\":{}").unwrap().campaign.unwrap();
+        assert_eq!((plain.title.as_str(), plain.description.as_str()), ("", ""));
+        for bad in ["[]", "{\"title\":\" \"}", "{\"title\":3}", "{\"title\":\"A\",\"description\":1}"] {
+            assert_eq!(
+                m(&format!(",\"saves\":\"separate\",\"campaign\":{bad}")).unwrap_err().field,
+                "campaign",
+                "{bad}"
+            );
+        }
+        let long = "x".repeat(CAMPAIGN_TITLE_MAX + 1);
+        assert_eq!(
+            m(&format!(",\"saves\":\"separate\",\"campaign\":{{\"title\":\"{long}\"}}")).unwrap_err().field,
+            "campaign"
+        );
+        let t = "{\"id\":\"system/x\",\"name\":\"X\",\"version\":\"1.0.0\",\"saves\":\"separate\",\"campaign\":{\"title\":\"A\"}}";
+        assert_eq!(parse(t.as_bytes(), Reader::System).unwrap_err().field, "campaign");
     }
 
     #[test]

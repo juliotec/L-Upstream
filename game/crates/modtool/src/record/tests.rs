@@ -100,3 +100,36 @@ fn read(s: &Scratch, cache: &Path) -> Vec<(String, bool)> {
     let state = crate::mods_state::read_with(&cx, cx.profile_dir.clone(), &[]);
     state.loader.rows().iter().filter(|r| !r.system).map(|r| (r.id.clone(), r.enabled)).collect()
 }
+
+#[test]
+fn a_frozen_inline_copy_s_instance_key_is_never_written_down() {
+    // (docs/modding/campaigns.md, "An inline mod as a frozen copy": its row is keyed `<campaign>~<id>`, no mod's id)
+    let s = Scratch::new("record-frozen");
+    let m = |id: &str, v: &str, extra: &str| {
+        format!("id = \"{id}\"\nname = \"N\"\nversion = \"{v}\"\napi = \"0.1\"\n{extra}")
+    };
+    s.write("mods/tale/mod.toml", m("me/tale", "1.0.0", "dependencies = [\"tb/lib\"]\n[campaign]\n"));
+    s.write("mods/tale/mods/tblib/mod.toml", m("tb/lib", "0.1.0", ""));
+    s.write("mods/lib/mod.toml", m("tb/lib", "0.2.0", ""));
+    s.write(
+        "profile.json",
+        "{\"v\": 1, \"mods\": [{\"id\": \"me/tale\", \"path\": \"mods/tale\"}, {\"id\": \"tb/lib\", \"path\": \"mods/lib\"}]}",
+    );
+    record(&s);
+    let ids: Vec<String> = entries(&s).into_iter().map(|(id, _, _)| id).collect();
+    assert!(!ids.iter().any(|id| id.contains('~')), "{ids:?}");
+}
+
+#[test]
+fn a_campaigns_ordinary_inline_submod_is_never_written_down() {
+    // (an inline submod with no copy installed: its row's id is its own, but it is its campaign's files, no mod of
+    // the list; written down, the list would hold an entry with no path that the next export cannot pin)
+    let s = Scratch::new("record-inline");
+    let m = |id: &str, extra: &str| format!("id = \"{id}\"\nname = \"N\"\nversion = \"1.0.0\"\napi = \"0.1\"\n{extra}");
+    s.write("mods/tale/mod.toml", m("me/tale", "[campaign]\n"));
+    s.write("mods/tale/mods/screen/mod.toml", m("me/tale.screen", ""));
+    s.write("profile.json", "{\"v\": 1, \"mods\": [{\"id\": \"me/tale\", \"path\": \"mods/tale\"}]}");
+    record(&s);
+    let ids: Vec<String> = entries(&s).into_iter().map(|(id, _, _)| id).collect();
+    assert_eq!(ids, ["me/tale"], "the campaign only");
+}

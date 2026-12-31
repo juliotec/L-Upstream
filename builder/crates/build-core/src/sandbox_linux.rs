@@ -1537,6 +1537,17 @@ pub fn gather(
             notes.push(format!("sandbox: {name}: {} is not read", d.display()));
         }
     }
+    // (a campaign's reused packs (LONGSHOT_PACK_USES, the builder's): each one's list and manual mods, read alone: its
+    // saves, settings and trust are its own, never the game's to read or write)
+    for part in var(env, crate::env_own::PACK_USES).map(OsStr::as_bytes).unwrap_or_default().split(|&c| c == b':') {
+        let Some(d) = whole(Some(OsStr::from_bytes(part)), cwd).filter(|d| is_dir(d)) else { continue };
+        for leaf in ["profile.json", "mods"] {
+            let p = d.join(leaf);
+            if p.exists() && narrow(&p, i.home.as_deref()) {
+                i.read_only.push(p);
+            }
+        }
+    }
     if let Some(sys) = whole(var(env, "HOS_SYSTEM_MODS_DIR"), cwd)
         && is_dir(&sys)
         && narrow(&sys, i.home.as_deref())

@@ -110,6 +110,19 @@ fn slot_file_of(g: &Game, id: &str, slot: i64) -> Option<J> {
     serde_json::from_slice(&b).ok()
 }
 
+/// The mod a storage call is about: the tested one, or (`mod`) a mod `addMod` runs beside it, with its version.
+fn storage_mod(g: &Game, a: &J) -> Result<(String, String), String> {
+    match a["mod"].as_str() {
+        None => Ok((g.id.clone(), g.manifest.version.to_string())),
+        Some(id) => g
+            .added
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| (m.id.clone(), m.manifest.version.to_string()))
+            .ok_or_else(|| format!("no added mod {id:?}")),
+    }
+}
+
 /// `seedStorage(scope, data, { dataVersion, modVersion, slot })`: a store's file on the disk, as an earlier run (or
 /// another version of the mod) left it.
 fn seed_storage(g: &Game, a: &J) -> Result<J, String> {
@@ -117,22 +130,23 @@ fn seed_storage(g: &Game, a: &J) -> Result<J, String> {
     let scope = a["scope"].as_str().unwrap_or("");
     let o = &a["options"];
     let slot = o["slot"].as_i64();
+    let (id, mod_version) = storage_mod(g, a)?;
     let root = super::disk::TestDisk::user().join("modstore");
-    let file = api::storage::file_name(&g.id);
+    let file = api::storage::file_name(&id);
     let path = match scope {
         "global" => root.join("global").join(file),
         "profile" => root.join("profile").join("default").join(file),
-        "save" => slot_path(
-            g,
+        "save" => slot_path_of(
+            &id,
             slot.ok_or("seedStorage(\"save\", ...): name the slot ({ slot: 0 }); loadSlot(0) then reads it")?,
         ),
         _ => return Err(format!("seedStorage: no scope {scope:?} (global, profile, save)")),
     };
-    let version = o["modVersion"].as_str().map_or_else(|| g.manifest.version.to_string(), str::to_owned);
+    let version = o["modVersion"].as_str().map_or(mod_version, str::to_owned);
     let data: serde_json::Map<String, J> = a["data"].as_object().cloned().unwrap_or_default();
     let mut text = format!(
         "{{\"format\":1,\"mod\":{},\"modVersion\":{},\"scope\":{},{}\"dataVersion\":{},\"data\":{{\n",
-        json!(g.id),
+        json!(id),
         json!(version),
         json!(scope),
         slot.filter(|_| scope == "save").map_or(String::new(), |n| format!("\"slot\":{n},")),
@@ -635,6 +649,32 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "granted" => Ok(json!(g.grants.iter().collect::<Vec<_>>())),
         "systemMod" => {
             let name = str_of(&a["name"], "systemMod(name): the system mod's name")?;
+            if a["absent"].as_bool() == Some(true) {
+                if started {
+                    return Err("systemMod(name, { absent: true }): before the game starts".into());
+                }
+                // (this build has no such system mod: it is taken out, and with it each system mod that requires
+                // one taken out, as the resolver holds a mod whose dependency is missing)
+                let id = format!("system/{name}");
+                let mut gone = vec![id.clone()];
+                loop {
+                    let next = g.systems.iter().find(|m| {
+                        !gone.contains(&m.id)
+                            && m.manifest.dependencies.iter().any(|d| d.kind.needs() && gone.contains(&d.id))
+                    });
+                    match next {
+                        Some(m) => gone.push(m.id.clone()),
+                        None => break,
+                    }
+                }
+                g.systems.retain(|m| !gone.contains(&m.id));
+                for x in gone {
+                    if !g.absent.contains(&x) {
+                        g.absent.push(x);
+                    }
+                }
+                return Ok(json!({ "id": id, "absent": true }));
+            }
             let m = g.systems.iter_mut().find(|m| m.name == name).ok_or_else(|| {
                 format!(
                     "systemMod(\"{name}\"): the mod names no system/{name} in its dependencies, or this build has none"
@@ -1751,13 +1791,18 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 return Ok(J::Null);
             }
             let reference = str_of(a, "expected a mod's item reference")?;
-            let name = services.and_then(|s| s.content_resolve(&api::ModId::new(g.id.as_str()), reference));
+            // (the tested mod's own `:Name`, or another running mod's `owner/name:Name`: a campaign's submod's item)
+            let (owner, reference) = match reference.rfind(':') {
+                Some(k) if k > 0 => (reference[..k].to_string(), &reference[k..]),
+                _ => (g.id.as_str().to_string(), reference),
+            };
+            let name = services.and_then(|s| s.content_resolve(&api::ModId::new(owner.as_str()), reference));
             if op == "usableDisplay" {
                 return Ok(name
-                    .and_then(|n| game_core::equipment::display_for_test(&g.id, &n))
+                    .and_then(|n| game_core::equipment::display_for_test(&owner, &n))
                     .map_or(J::Null, |(count, selected)| json!({ "count": count, "selected": selected })));
             }
-            if !name.is_some_and(|n| game_core::equipment::select_for_test(&g.id, Some(&n))) {
+            if !name.is_some_and(|n| game_core::equipment::select_for_test(&owner, Some(&n))) {
                 return Err("selectUsable: item was not registered".into());
             }
             Ok(J::Null)
@@ -1979,18 +2024,19 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 Some("save") => api::storage::Scope::Save,
                 _ => return Err("storedData(scope): \"global\", \"profile\" or \"save\"".into()),
             };
+            let (id, _) = storage_mod(g, a)?;
             if let Some(slot) = a["slot"].as_i64() {
                 if let Some(s) = services {
                     s.storage.borrow().wait_written(5_000_000_000);
                 }
-                return Ok(slot_file_of(g, &g.id, slot).and_then(|f| f.get("data").cloned()).unwrap_or(J::Null));
+                return Ok(slot_file_of(g, &id, slot).and_then(|f| f.get("data").cloned()).unwrap_or(J::Null));
             }
             let (Some(s), Some(main)) = (services, main) else { return Ok(J::Null) };
             let st = s.storage.borrow();
-            let Ok(keys) = st.keys(main, &g.id, scope) else { return Ok(J::Null) };
+            let Ok(keys) = st.keys(main, &id, scope) else { return Ok(J::Null) };
             let mut out = serde_json::Map::new();
             for k in keys {
-                if let Ok(Some(v)) = st.get(main, &g.id, scope, &k) {
+                if let Ok(Some(v)) = st.get(main, &id, scope, &k) {
                     out.insert(k, serde_json::from_str(&v).unwrap_or(J::Null));
                 }
             }

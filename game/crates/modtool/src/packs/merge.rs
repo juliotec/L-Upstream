@@ -173,6 +173,34 @@ fn has_code(files: &profile::Files, man: &ModManifest) -> bool {
             .any(|file| api::loader::is_code_file(&file.path, exefs, man.exefs_choice.as_ref()))
 }
 
+/// A pack's member as its files say it, however they were had (bundled, from its source, from GameBanana, installed
+/// already).
+pub(super) struct Obtained {
+    man: ModManifest,
+    /// Whether it brings code.
+    code: bool,
+    /// A campaign's inline submods' manifests, which meet its needs (none for another mod).
+    inline: Vec<profile::Inline>,
+}
+
+impl Obtained {
+    pub(super) fn of(files: &profile::Files, man: ModManifest) -> Self {
+        let inline = if man.campaign.is_some() { profile::inline_manifests(files) } else { Vec::new() };
+        Self { code: has_code(files, &man), inline, man }
+    }
+
+    /// What it needs of other mods: a campaign's own inline submods meet its needs of them, at a version it takes, or
+    /// any version of an id the pack has too (`has`) when both copies run, as [`format::Package::validate_member`]
+    /// counts it.
+    pub(super) fn needs(&self, has: impl Fn(&str) -> bool) -> Vec<Dep> {
+        let met = |d: &Dep| {
+            let own = self.inline.iter().find(|s| s.m.id == d.id);
+            own.is_some_and(|s| d.takes(s.m.version) || (!s.replaces && has(&d.id)))
+        };
+        self.man.dependencies.iter().filter(|d| !met(d)).cloned().collect()
+    }
+}
+
 /// A mod pinned from GameBanana: its files in a folder of this op's own, fetched and checked by the pin's content hash
 /// (`service::gamebanana::pinned_files`). Why not, when they can't be had (GameBanana off, the file gone, other files):
 /// the mod is then missing from the pack, as one its source no longer has.
@@ -191,15 +219,14 @@ fn fetch_gamebanana(
 fn inspect_gamebanana(
     m: &Member,
     pinned: service::gamebanana::Pinned,
-) -> std::result::Result<(service::gamebanana::Pinned, ModManifest, bool), String> {
+) -> std::result::Result<(service::gamebanana::Pinned, Obtained), String> {
     let files = mod_store::FolderFiles::open_with(&pinned.dir, crate::files::ships).map_err(|e| e.to_string())?;
     let files = profile::Files::Folder(files);
     let man = profile::manifest_of(&files).map_err(|e| e.to_string())?;
     if man.id != m.id || man.version.to_string() != m.version {
         return Err(format!("{}: GameBanana's file holds {} {}", m.id, man.id, man.version));
     }
-    let code = has_code(&files, &man);
-    Ok((pinned, man, code))
+    Ok((pinned, Obtained::of(&files, man)))
 }
 
 /// The GameBanana pins' files [`prefetch`] got for an op before its locks were taken (or why not), by the whole pin
@@ -250,7 +277,7 @@ fn installed_as_pinned(
     base: Option<&Member>,
     prior: Option<&Entry>,
     files: Option<&profile::Files>,
-) -> Option<(ModManifest, bool)> {
+) -> Option<Obtained> {
     if !base.is_some_and(|b| b.gamebanana.is_some() && b.gamebanana == pin.gamebanana && b.sha256 == pin.sha256) {
         return None;
     }
@@ -259,17 +286,13 @@ fn installed_as_pinned(
         return None;
     }
     let man = profile::manifest_of(files).ok()?;
-    (man.id == pin.id && man.version.to_string() == pin.version).then(|| {
-        let code = has_code(files, &man);
-        (man, code)
-    })
+    (man.id == pin.id && man.version.to_string() == pin.version).then(|| Obtained::of(files, man))
 }
 
-fn obtain_member(cx: &BuilderCx<'_>, m: &Member, plan: bool) -> Result<Option<(ModManifest, bool)>> {
+fn obtain_member(cx: &BuilderCx<'_>, m: &Member, plan: bool) -> Result<Option<Obtained>> {
     let inspect = |files: profile::Files| -> Result<_> {
         let man = profile::manifest_of(&files)?;
-        let code = has_code(&files, &man);
-        Ok(Some((man, code)))
+        Ok(Some(Obtained::of(&files, man)))
     };
     let entry = Entry::new(&m.id, &m.pin(), m.on);
     let files = || profile::files_of(cx, Path::new(""), &entry);
@@ -351,6 +374,8 @@ fn run(cx: &BuilderCx<'_>, dir: &Path, folder: &Path, p: &Package, a: &Args, op:
         _ => m.mods.iter().map(|r| Entry::new(&r.id, &r.pin(), r.on)).collect(),
     };
     let mut manifests = BTreeMap::new();
+    // (each campaign's inline submods' manifests, by its id: its bundle's, or its files' in the store)
+    let mut inline: BTreeMap<String, Vec<profile::Inline>> = BTreeMap::new();
     let mut withdrawn = Vec::new();
     let mut missing = Vec::new();
     let mut review = Vec::new();
@@ -395,7 +420,8 @@ fn run(cx: &BuilderCx<'_>, dir: &Path, folder: &Path, p: &Package, a: &Args, op:
         let kept = selected.is_some_and(|e| e.pin() != Some(pin.pin()))
             || pin.manual().is_some_and(|path| kept_paths.contains(&path));
         let found = if let Some(b) = p.bundled.get(&pin.id) {
-            Some((b.clone(), p.code.contains(&pin.id)))
+            let inline = p.inline_of(&pin.id).to_vec();
+            Some(Obtained { man: b.clone(), code: p.code.contains(&pin.id), inline })
         } else if let (Some(_), false, Some(found)) =
             (&pin.gamebanana, kept, installed_as_pinned(pin, base, prior, previous_files.as_ref()))
         {
@@ -414,9 +440,9 @@ fn run(cx: &BuilderCx<'_>, dir: &Path, folder: &Path, p: &Package, a: &Args, op:
                 continue;
             }
             match got.and_then(|pinned| inspect_gamebanana(pin, pinned)) {
-                Ok((dir, man, code)) => {
+                Ok((dir, got)) => {
                     fetched.insert(pin.id.clone(), dir);
-                    Some((man, code))
+                    Some(got)
                 }
                 Err(why) => {
                     v["unavailable"] = json!(why);
@@ -463,13 +489,15 @@ fn run(cx: &BuilderCx<'_>, dir: &Path, folder: &Path, p: &Package, a: &Args, op:
             withdrawn.push(pin.id.clone());
         }
         let available = found.is_some();
-        if let Some((man, files_have_code)) = found {
-            p.validate_member(&man)?;
+        if let Some(got) = found {
+            dependencies.insert(pin.id.clone(), got.needs(|id| m.mods.iter().any(|p| p.id == id)));
+            let Obtained { man, code: files_have_code, inline: theirs } = got;
+            p.validate_member(&man, &theirs)?;
+            inline.insert(pin.id.clone(), theirs);
             v["optional_permissions"] =
                 json!(man.optional_permissions.iter().map(ToString::to_string).collect::<Vec<_>>());
             permissions = man.all_permissions().map(|(p, _)| p.to_string()).collect();
             code = man.sites > 0 || files_have_code;
-            dependencies.insert(pin.id.clone(), man.dependencies.clone());
             manifests.insert(pin.id.clone(), man);
         } else if let Some(r) = release {
             dependencies.insert(
@@ -554,7 +582,8 @@ fn run(cx: &BuilderCx<'_>, dir: &Path, folder: &Path, p: &Package, a: &Args, op:
             && let Ok(man) = profile::manifest_of(&files)
         {
             versions.insert(e.id(), man.version);
-            dependencies.insert(e.id(), man.dependencies);
+            let needs = Obtained::of(&files, man).needs(|id| rows.iter().any(|o| o.id() == id));
+            dependencies.insert(e.id(), needs);
         }
     }
     reconcile(&mut rows, &m.mods, &dependencies, &versions, &missing, &keep, &mut conflicts);
@@ -583,7 +612,7 @@ fn run(cx: &BuilderCx<'_>, dir: &Path, folder: &Path, p: &Package, a: &Args, op:
         }
     }
     if manifests.len() == m.mods.len() {
-        versions::validate(cx, m, &manifests.into_values().collect::<Vec<_>>(), a)?;
+        versions::validate(cx, m, &manifests.into_values().collect::<Vec<_>>(), &inline, a)?;
     }
     if plan {
         let mut v = p.summary();
@@ -769,6 +798,9 @@ fn run(cx: &BuilderCx<'_>, dir: &Path, folder: &Path, p: &Package, a: &Args, op:
             }
             *list.entry_mut(&id).unwrap() = e.clone();
         }
+        if !reset {
+            list.keep_brought(&local);
+        }
         list.write()?;
         write_json(stage, &data)
     })?;
@@ -813,6 +845,27 @@ mod tests {
             assert!(!rows[1].on());
             assert_eq!(conflicts, ["me/b"]);
         }
+    }
+    /// A campaign's own submod meets its need at a version the campaign takes, or at any when the pack has the id too
+    /// (the campaign's is its frozen copy then).
+    #[test]
+    fn a_campaigns_own_submod_meets_a_need_it_takes() {
+        let read = |t: &str| api::manifest::parse_toml(t.as_bytes(), api::manifest::Reader::Player).unwrap();
+        let m =
+            |id: &str, v: &str, more: &str| read(&format!("id = \"{id}\"\nname = \"N\"\nversion = \"{v}\"\n{more}"));
+        let tale = m("me/tale", "1.0.0", "dependencies = [\"me/x >= 1.0.0\", \"me/y\"]\n[campaign]\n");
+        let needs = |v: &str, in_pack: bool, replaces: bool| {
+            let got = Obtained {
+                man: tale.clone(),
+                code: false,
+                inline: vec![profile::Inline { m: m("me/x", v, ""), replaces }],
+            };
+            got.needs(|_| in_pack).into_iter().map(|d| d.id).collect::<Vec<_>>()
+        };
+        assert_eq!(needs("1.0.0", false, true), ["me/y"]);
+        assert_eq!(needs("0.1.0", false, false), ["me/x", "me/y"]);
+        assert_eq!(needs("0.1.0", true, false), ["me/y"]);
+        assert_eq!(needs("0.1.0", true, true), ["me/x", "me/y"]);
     }
     #[test]
     fn missing_chain_and_incompatible_extra_are_choices() {

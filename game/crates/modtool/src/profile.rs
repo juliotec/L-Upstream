@@ -38,7 +38,7 @@
 
 use std::path::{Path, PathBuf};
 
-use api::loader::list::{COPIED, ModsList, RECORDED};
+use api::loader::list::{BROUGHT, COPIED, ModsList, RECORDED};
 use api::loader::trust;
 use api::manifest::{self, ModManifest, Reader};
 use mod_store::{FolderFiles, ModFiles, PackageFiles, PinState, RecordFiles, Store};
@@ -443,6 +443,9 @@ pub struct Profile {
     dir: PathBuf,
     members: Vec<(String, Box<RawValue>)>,
     mods: Vec<Entry>,
+    /// The entries that are no mods of the profile: the player's answers of those a campaign or a reused pack brings
+    /// ([`BROUGHT`]). Kept, and written after the mods.
+    brought: Vec<Entry>,
 }
 
 impl Profile {
@@ -454,7 +457,7 @@ impl Profile {
     pub fn read(dir: &Path) -> Result<Self> {
         let path = dir.join(FILE);
         let Some(bytes) = read_file(&path, FILE_MAX)? else {
-            return Ok(Self { dir: dir.to_path_buf(), members: vec![("v".into(), raw("1".into()))], mods: vec![] });
+            return Self::parse(dir, r#"{"v":1}"#);
         };
         let text = String::from_utf8(bytes).map_err(|_| ProfileError::unreadable(&path, "it is not UTF-8"))?;
         Self::parse(dir, text.strip_prefix('\u{feff}').unwrap_or(&text))
@@ -472,7 +475,7 @@ impl Profile {
                 _ => return Err(bad("\"v\" is not 1".into())),
             }
         }
-        let mut mods: Vec<Entry> = Vec::new();
+        let (mut mods, mut brought): (Vec<Entry>, Vec<Entry>) = (Vec::new(), Vec::new());
         if let Some((_, v)) = top.iter().find(|(k, _)| k == "mods") {
             let list: Vec<Box<RawValue>> =
                 serde_json::from_str(v.get()).map_err(|_| bad("\"mods\" is not an array".into()))?;
@@ -483,13 +486,38 @@ impl Profile {
                     return Err(bad("an entry of \"mods\" has no \"id\" string".into()));
                 }
                 let id = e.id();
-                if mods.iter().any(|o| o.id() == id) {
+                if mods.iter().chain(&brought).any(|o| o.id() == id) {
                     return Err(bad(format!("\"mods\" lists {id} twice")));
                 }
-                mods.push(e);
+                if e.raw(BROUGHT).is_some() { brought.push(e) } else { mods.push(e) }
             }
         }
-        Ok(Self { dir: dir.to_path_buf(), members: top, mods })
+        Ok(Self { dir: dir.to_path_buf(), members: top, mods, brought })
+    }
+
+    /// The player's answers of the mods `other`'s campaigns and reused packs bring, taken over (an update of a pack
+    /// writes its list anew). Those of an id that is a mod of the list's own now are set apart from it.
+    pub(crate) fn keep_brought(&mut self, other: &Self) {
+        for e in &other.brought {
+            let id = e.id();
+            if !self.brought.iter().any(|o| o.id() == id) {
+                self.brought.push(e.clone());
+                if self.entry(&id).is_some() {
+                    self.set_apart(&id);
+                }
+            }
+        }
+    }
+
+    /// The player's answers of the mods the campaign or pack `by` brings taken out; their ids.
+    fn forget_brought(&mut self, by: &str) -> Vec<String> {
+        let of = |e: &Entry| e.string(BROUGHT).as_deref() == Some(by);
+        let mut ids: Vec<String> = self.brought.extract_if(.., |e| of(e)).map(|e| e.id()).collect();
+        // (one set apart from the player's own mod of its id: the trust file has the mod's id, theirs while they have one)
+        let plain = |id: &String| Some(id.strip_prefix(by)?.strip_prefix('~')?.to_owned());
+        let more: Vec<String> = ids.iter().filter_map(plain).filter(|id| self.entry(id).is_none()).collect();
+        ids.extend(more);
+        ids
     }
 
     /// Its folder.
@@ -550,6 +578,18 @@ impl Profile {
         self.members.iter().any(|(k, _)| k == RECORDED)
     }
 
+    /// The answers of a mod `id` a campaign or a reused pack brings under an id of their own, `<what brings it>~<id>`: a
+    /// mod of the player's own gets an entry of that id now, and theirs are not of it.
+    fn set_apart(&mut self, id: &str) {
+        let Some(at) = self.brought.iter().position(|e| e.id() == id) else { return };
+        let mut e = self.brought.remove(at);
+        let apart = format!("{}~{id}", e.string(BROUGHT).unwrap_or_default());
+        if self.entry(&apart).is_none() && !self.brought.iter().any(|o| o.id() == apart) {
+            put(&mut e.members, "id", raw(json_string(&apart)));
+            self.brought.insert(at, e);
+        }
+    }
+
     /// A mod found in `mods/` written down at the end of the list (one it has already is left as it is): `path` when
     /// it is `mods/<name>`; one written down off is marked [`COPIED`]. Not [`Profile::add`]:
     /// the id is the loader's (`local/<folder>`, whatever the folder is named).
@@ -557,6 +597,7 @@ impl Profile {
         if self.entry(id).is_some() {
             return;
         }
+        self.set_apart(id);
         let mut e = Entry { members: vec![("id".into(), raw(json_string(id)))] };
         if let Some(path) = path.filter(|p| check_manual_path(p).is_ok()) {
             put(&mut e.members, "path", raw(json_string(&path)));
@@ -603,6 +644,8 @@ impl Profile {
         if let Pin::Manual { path } = pin {
             check_manual_path(path)?;
         }
+        // (what was answered of a copy its campaign brings is no yes to this one)
+        self.set_apart(id);
         self.mods.push(Entry::new(id, pin, on));
         Ok(())
     }
@@ -641,13 +684,14 @@ impl Profile {
     pub fn to_text(&self) -> String {
         let mut members = self.members.clone();
         let had_mods = members.iter().any(|(k, _)| k == "mods");
-        if had_mods || !self.mods.is_empty() {
+        let mods: Vec<&Entry> = self.mods.iter().chain(&self.brought).collect();
+        if had_mods || !mods.is_empty() {
             let mut list = String::from("[");
-            for (i, e) in self.mods.iter().enumerate() {
+            for (i, e) in mods.iter().enumerate() {
                 list.push_str(if i == 0 { "\n    " } else { ",\n    " });
                 list.push_str(&object_text(&e.members, None));
             }
-            list.push_str(if self.mods.is_empty() { "]" } else { "\n  ]" });
+            list.push_str(if mods.is_empty() { "]" } else { "\n  ]" });
             put(&mut members, "mods", raw(list));
         }
         let mut t = object_text(&members, Some("  "));
@@ -755,6 +799,47 @@ pub fn store(cx: &BuilderCx<'_>) -> Store {
 /// link), a source mod's the store's release with the pinned content hash. A release the store does not hold whole
 /// (a cleared cache, another hash under the version) is [`ProfileError::NotFound`]: an install fetches it again.
 pub fn files_of(cx: &BuilderCx<'_>, profile: &Path, entry: &Entry) -> Result<Files> {
+    files_in(&store(cx), profile, entry)
+}
+
+/// The player's answers of the mods the campaign or reused pack `by` brought taken out of the profile at `dir`, those of
+/// its trust file too: `by` is removed, and one installed later under its name asks again. Nothing is written when
+/// there are none.
+///
+/// # Errors
+/// The profile or its trust file cannot be read, locked or written.
+pub(crate) fn forget_answers(dir: &Path, by: &str) -> Result<()> {
+    if Profile::read(dir)?.forget_brought(by).is_empty() {
+        return Ok(());
+    }
+    let _lock = edit_lock(dir)?;
+    let mut p = Profile::read(dir)?;
+    let mut t = Trust::read(dir)?;
+    for id in p.forget_brought(by) {
+        t.forget(&id)?;
+    }
+    p.write()?;
+    t.write()
+}
+
+/// The files of the copy of a list's entry the game runs, `found` being `code_mods::find`'s of this profile: of several
+/// in `mods/`, the version the list pins, else the newest, whichever the entry was added from ([`files_in`]'s).
+pub fn files_run(s: &Store, profile: &Path, found: &[code_mods::CodeMod], entry: &Entry) -> Result<Files> {
+    let id = entry.id();
+    let runs = found.iter().find(|m| m.id == id && m.campaign.is_none());
+    match runs.map(|m| (m.place, m.path.as_path())) {
+        Some((code_mods::Place::Package, at)) => {
+            Ok(Files::Package(Box::new(PackageFiles::open(at, None).map_err(ProfileError::Store)?)))
+        }
+        Some((code_mods::Place::Folder, at)) => {
+            Ok(Files::Folder(FolderFiles::open_with(at, crate::files::ships).map_err(ProfileError::Store)?))
+        }
+        _ => files_in(s, profile, entry),
+    }
+}
+
+/// [`files_of`] with the store given (a builder's run with no [`BuilderCx`]: `mod_store::Store::at` its folder).
+pub fn files_in(s: &Store, profile: &Path, entry: &Entry) -> Result<Files> {
     let id = entry.id();
     match entry.pin() {
         Some(Pin::Manual { path }) => {
@@ -771,7 +856,6 @@ pub fn files_of(cx: &BuilderCx<'_>, profile: &Path, entry: &Entry) -> Result<Fil
             }
         }
         Some(Pin::Source { version, hash }) => {
-            let s = store(cx);
             let missing = |why: String| ProfileError::NotFound(format!("{id} {version}: {why}: install it again"));
             match s.check_pin(&id, &version, &hash).map_err(ProfileError::Store)? {
                 PinState::Ready(record) => Ok(Files::Store(Box::new(
@@ -829,6 +913,45 @@ pub fn manifest_of(files: &Files) -> Result<ModManifest> {
     let text = files.read(name, MANIFEST_MAX)?;
     manifest::parse_toml(&text, Reader::Player)
         .map_err(|e| ProfileError::Unreadable { path: PathBuf::from(name), why: e.to_string() })
+}
+
+/// A campaign's inline submod, as a pack's checks count it.
+#[derive(Debug, Clone)]
+pub struct Inline {
+    /// Its manifest.
+    pub m: ModManifest,
+    /// Whether its copy stands for every other copy of its id while the campaign is played
+    /// ([`ModManifest::runs_once`]).
+    pub replaces: bool,
+}
+
+/// A campaign's inline submods (`mods/<name>/mod.toml` among its files, one level; not a dot or `-`/`_`
+/// folder, as the game skips them), in the order of their paths. One that does not read is left out: the game says
+/// it at the start.
+#[must_use]
+pub fn inline_manifests(files: &Files) -> Vec<Inline> {
+    let mut out = Vec::new();
+    for f in files.files().files() {
+        let Some(name) =
+            f.path.strip_prefix("mods/").and_then(|r| r.strip_suffix(&format!("/{}", manifest::file::NAME)))
+        else {
+            continue;
+        };
+        if name.is_empty() || name.contains('/') || name.starts_with(['.', '-', '_']) {
+            continue;
+        }
+        let Ok(text) = files.read(&f.path, MANIFEST_MAX) else { continue };
+        if let Ok(m) = manifest::parse_toml(&text, Reader::Player) {
+            let exefs = !matches!(files, Files::Package(_)) && m.lists(api::bindings::Permission::Exefs);
+            let dir = f.path.strip_suffix(manifest::file::NAME).unwrap_or_default();
+            let code = |p: &str| {
+                p.strip_prefix(dir).is_some_and(|rel| api::loader::is_code_file(rel, exefs, m.exefs_choice.as_ref()))
+            };
+            let replaces = m.runs_once(files.files().files().iter().any(|f| code(&f.path))).is_some();
+            out.push(Inline { m, replaces });
+        }
+    }
+    out
 }
 
 /// A mod's code files, by the loader's and the builder's rule (`code_mods`), in the order of their paths' bytes: its
@@ -1125,86 +1248,6 @@ pub(crate) fn exefs_option_in(
         .unwrap_or_default()
 }
 
-/// The profile's source mods that bring ExeFS code, for the build (`build_driver::read::manifest_mods`, beside the
-/// manual mods `game_files::code_mods` finds in the profile's `mods/`): each `(id, its folder, taken)`. A store
-/// release is read through its record, so its code files (`mod.toml`, `sites.toml`, `exefs/`) are put in a folder of
-/// their own under `<cache>/mods/code/<content hash>/` for the patch reader, once. Taken when it is on and its code is
-/// accepted in the profile's trust file as it is now; a mod without the permission `exefs`, or not in the store whole
-/// (a cleared cache: `mod install` fetches it again), is left out, said to `log`.
-pub fn store_code_mods(cache: &Path, profile: &Path, log: &mut dyn FnMut(String)) -> Vec<(String, PathBuf, bool)> {
-    let Ok(p) = Profile::read(profile) else { return Vec::new() };
-    let trust = Trust::read(profile).ok();
-    let store = Store::in_cache(cache);
-    let mut out = Vec::new();
-    for e in p.mods() {
-        let Some(Pin::Source { version, hash }) = e.pin() else { continue };
-        let id = e.id();
-        let files = match store.check_pin(&id, &version, &hash) {
-            Ok(PinState::Ready(record)) => match RecordFiles::new(record, store.blobs().clone()) {
-                Ok(r) => Files::Store(Box::new(r)),
-                Err(err) => {
-                    log(format!("exefs: {id} {version}: not read from the mod store ({err})"));
-                    continue;
-                }
-            },
-            _ => {
-                log(format!("exefs: {id} {version}: not in the mod store whole (mod install fetches it again)"));
-                continue;
-            }
-        };
-        let info = match inspect(&files) {
-            Ok(info) => info,
-            Err(err) => {
-                log(format!("exefs: {id} {version}: its exefs patches are not applied: {err}"));
-                continue;
-            }
-        };
-        if !info.code.iter().any(|(p, _)| p.starts_with("exefs/")) {
-            continue;
-        }
-        if !info.manifest.lists(api::bindings::Permission::Exefs) {
-            log(format!(
-                "exefs: {id}: its exefs patches are not applied: its mod.toml does not ask for the permission exefs"
-            ));
-            continue;
-        }
-        let code_hash = info.code_hash();
-        let from = files.trust_from(&id);
-        let taken = code_hash.is_some() && trust.as_ref().and_then(|t| t.accepted(&id, &from)) == code_hash;
-        if !taken {
-            log(format!(
-                "exefs: {id}: its exefs patches are not applied: the player has not accepted its code as it is now"
-            ));
-        }
-        let dir = cache.join("mods").join("code").join(&info.content_hash);
-        if !manifest::file::has(&dir) {
-            let manifest = files.manifest_name().and_then(|n| Ok((n, files.read(n, MANIFEST_MAX)?)));
-            let written = manifest.and_then(|(name, m)| {
-                let tmp = build_base::fsx::temporary(&dir);
-                let put = |rel: &str, bytes: &[u8]| -> Result<()> {
-                    let path = tmp.join(rel);
-                    if let Some(parent) = path.parent() {
-                        std::fs::create_dir_all(parent).map_err(|e| ProfileError::io(parent, e))?;
-                    }
-                    std::fs::write(&path, bytes).map_err(|e| ProfileError::io(&path, e))
-                };
-                put(name, &m)?;
-                // (the manifest's own table is among its code, and no file)
-                for (rel, bytes) in info.code.iter().filter(|(rel, _)| rel != code_mods::choice::ENTRY) {
-                    put(rel, bytes)?;
-                }
-                build_base::fsx::rename(&tmp, &dir).map_err(|e| ProfileError::io(&dir, e))
-            });
-            if let Err(err) = written {
-                log(format!("exefs: {id}: its code files could not be put for the build ({err})"));
-                continue;
-            }
-        }
-        out.push((id, dir, e.on() && taken));
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1264,6 +1307,37 @@ mod tests {
         let back = Profile::parse(s.path(), &t).unwrap();
         assert_eq!(back.to_text(), t, "written again: the same");
         assert_eq!(back.mods(), p.mods());
+    }
+
+    /// The player's answers of a mod a campaign brings are kept, and are no mod of the profile's: one added later under
+    /// that id starts with none of them, and the campaign's keeps them under an id of its own.
+    #[test]
+    fn a_brought_mods_answers_are_kept_and_are_no_mod() {
+        let s = Scratch::new("profile-brought");
+        let text = r#"{"v":1,"mods":[{"id":"c/tale","brought":"c/story","on":true,"granted":["input.write"]},
+                       {"id":"a/one","path":"mods/one","on":true}]}"#;
+        let mut p = Profile::parse(s.path(), text).unwrap();
+        assert_eq!(p.mods().iter().map(Entry::id).collect::<Vec<_>>(), ["a/one"]);
+        assert!(p.entry("c/tale").is_none() && p.reorder(&[("a/one".into(), false)]).is_ok());
+        let kept = Profile::parse(s.path(), &p.to_text()).unwrap();
+        assert!(kept.to_text().contains(r#""granted": ["input.write"]"#), "{}", kept.to_text());
+        let mut updated = Profile::parse(s.path(), r#"{"v":1,"mods":[]}"#).unwrap();
+        updated.keep_brought(&kept);
+        assert!(updated.to_text().contains("c/tale"), "{}", updated.to_text());
+        // (an update that adds a mod of that id to the list: theirs, with none of them either)
+        let mut added =
+            Profile::parse(s.path(), r#"{"v":1,"mods":[{"id":"c/tale","path":"mods/t","on":true}]}"#).unwrap();
+        added.keep_brought(&kept);
+        assert!(added.entry("c/tale").unwrap().granted().is_empty(), "{}", added.to_text());
+        assert_eq!(added.brought.iter().map(Entry::id).collect::<Vec<_>>(), ["c/story~c/tale"]);
+        p.add("c/tale", &Pin::Manual { path: "mods/tale".into() }, true).unwrap();
+        assert!(p.entry("c/tale").unwrap().granted().is_empty(), "{}", p.to_text());
+        let mut apart = Profile::parse(s.path(), &p.to_text()).unwrap();
+        assert_eq!((apart.mods().len(), apart.brought.len()), (2, 1), "{}", p.to_text());
+        assert_eq!(apart.brought[0].id(), "c/story~c/tale");
+        assert_eq!(apart.brought[0].granted(), ["input.write"]);
+        assert_eq!(apart.forget_brought("c/story"), ["c/story~c/tale"], "the trust file's c/tale is theirs");
+        assert!(apart.entry("c/tale").is_some());
     }
 
     #[test]

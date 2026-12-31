@@ -133,6 +133,7 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 | `runtime` | string | no | none: a content-only mod | `"js"` is the only runtime. Leave it out for a mod that runs no code |
 | `entry` | string | with `runtime`, unless `content` | | The script that starts the mod, a path inside the mod: a TypeScript module (`"src/main.ts"`, `.tsx`, `.mts`), which the game compiles as it loads it, or a JavaScript one (`"main.js"`) |
 | `content` | string | no | none | The mod's content module, a `.ts`, `.tsx`, `.mts`, `.js` or `.mjs` file inside the mod, run once while the game starts to declare what the mod adds ([Content](content.md)). Only with `runtime`, and with `content.add` in `permissions` (or `content.patch`, for a module of [typed patches](content.md#typed-patches) alone). A mod with `content` and no `entry` adds its content and runs no script |
+| `check` | string | no | none | The mod's check module, a `.ts`, `.tsx`, `.mts`, `.js` or `.mjs` file inside the mod: run by the campaign check (`mod check` on a campaign that brings the mod, and the campaign's `mod test`) over the campaign's data, in the content module's context, never in play. It throws on a fault of the data and names the campaign flags its data needs kept (`longshot/check`: [Campaigns](campaigns.md#checking-a-campaigns-data)). Only with `runtime` |
 | `game` | object | no | `{"builds": ["*"]}` | `ids`: [the games the mod is for](#the-games-a-mod-is-for). `builds`: `["*"]` for every game build (the stable API), or a list of game build ids (8 to 64 lower-case hex digits, matched by their start: `e0f3ccfa` is the build whose id starts with it) for an unsafe mod tied to them. `"*"` cannot be mixed with ids |
 | `permissions` | array of strings | no | `[]` | What the mod must be granted to be enabled ([Permissions](#permissions)) |
 | `optionalPermissions` | array of strings | no | `[]` | What it may ask for while running. None may also be in `permissions` |
@@ -147,6 +148,8 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 | `multiplayer` | string | no | `"local"` | Who in a room needs the mod: `"local"` (each player's choice), `"all"` (everyone, the same version), `"host"` (only the host). A mod with `state.write`, `items.grant`, `content.add`, `actors.spawn` or `actors.remove`, in either permission list, cannot be `"local"` |
 | `order` | string | no | `"normal"` | `"last"` keeps the mod at the bottom of the mod list ([loading last](#loading-last-order)) |
 | `saves` | string | no | `"shared"` | `"shared"` or `"separate"`: whether the mod's saves are the game's own slots or a set of their own |
+| `campaign` | object | no | none | The mod is a campaign, a story of its own the player picks: `title` (1 to 64 bytes, not only spaces), `description` (at most 400 bytes), and `uses` (the installed mod packs it reuses: [reusing a mod pack](campaigns.md#reusing-a-mod-pack)), each optional (`title` left out: its pack's name). The root mod of a [mod pack](mod-packs.md), which keeps its mods and saves; not for Longshot's own system mods. One campaign loads a run ([campaigns.md](campaigns.md)). One that breaks a rule refuses the manifest (field `campaign`) |
+| `anchor` | string | no | none | A folder inside the campaign this mod is a submod of, where the mod's data and assets are read instead of its own folder (usually `"data"`): `longshot/files`, `gfx.model`, `audio.load`, billboards' and UI images, and the files its content declarations name. Its code, strings, shaders and hook sites stay in its own folder. A mod without a campaign loading it has no files to read. A relative path, no `..`, at most 1024 bytes ([campaigns.md](campaigns.md#data-in-the-campaigns-folder)) |
 | `settings` | array of objects | no | `[]` | Declared settings, at most 512: each an object with an `id`, a `type` (`toggle`, `choice`, `slider`, `number`, `text`, `keybind`, `color`, `button`), a `label` and its type's fields, checked as [the settings guide](settings.md#declaring-them) says. One that breaks a rule refuses the manifest, naming the setting. The Mods tab shows a label, help and choices in the player's language from the mod's `strings/` ([In the player's language](settings.md#in-the-players-language)) |
 | `saveFlags` | array of objects | no | `[]` | The mod's own save flags, at most 256 (`saveFlagsMax` raises it): each an `id` (1 to 64 of letters, digits, `.`, `_`, `-`), a `kind` (`switch` or `counter`), and for a counter `min` and `max` (whole numbers of 32 bits; 0 and 2147483647 when not given); `default` within them. Needs `storage`. Kept with the save slot in `storage.save` and read with `save.flags` ([storage.md](storage.md#save-flags)). One that breaks a rule refuses the manifest (field `saveFlags`) |
 | `saveFlagsMax` | integer | no | 256 | How many save flags the mod may declare, raised past 256, up to 1024 (all of them are one stored value, 256 KB at most: [storage.md](storage.md#more-than-256-save-flags)). One outside 256 to 1024 refuses the manifest (field `saveFlagsMax`) |
@@ -480,6 +483,11 @@ depends on the order the resolver happens to look at mods in, and the launcher's
    A `longshot` dependency this release does not meet, or a nightly before `minNightly`: `longshot`. `game.ids` without this
    game: `game`. `game.builds` without this game's build:
    `game-build`. A `requires` feature this game lacks: `feature`.
+   - **One campaign a run.** The first mod with `campaign` that is on in the list is the run's, whether it loads or not.
+     The version step 1 picked says whether it is one (any version, when the pinned one is not installed).
+     Every other campaign that is on goes off (`campaign`, naming the first) and stays switched on in the list. The
+     other mods are not touched: a campaign's mods are its [mod pack](mod-packs.md)'s.
+   - **When the first campaign goes off itself** (here or in steps 3 to 5), none is played: no other takes its place.
 3. **Dependencies, in rounds.** In each round, every loading mod is checked against the mods loading at the start of
    the round, and all that fail go off together; rounds repeat until one takes no mod off. A mod fails when:
    - a required (or `~`) dependency is not installed: `dependency-missing`;
@@ -564,6 +572,7 @@ numbers). Pinned to `1.0.0`: `1.0.0` loads. Pinned to `3.0.0`: off, `version-not
 | `incompatible` | It names a loading mod incompatible (`!`) | that mod |
 | `claim` | Another loading mod claims something it claims | that mod |
 | `cycle` | Its dependencies order it after itself | the next mod in the cycle |
+| `campaign` | It is a campaign, and another campaign is on before it in the list (one a run) | the first campaign on |
 
 The mod's page in the Mods tab shows the reason. A player with such a mod on at the game's start, or one whose script
 fails at its start, is also told as they start playing, in one short notice that says how many

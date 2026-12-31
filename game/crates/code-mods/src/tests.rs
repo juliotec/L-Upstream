@@ -144,6 +144,71 @@ fn find_reads_a_profiles_folders_packages_and_store_pins() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// BeanBot 8387 F2, F12, F13: a campaign's inline submods come with it from the store; an id a campaign holds inline
+/// and the pack holds too is built from the campaign's copy while the campaign is the one played (the game's choice),
+/// the pack's otherwise; a campaign package's submods read no ExeFS patches, as the game reads them.
+#[test]
+fn a_campaigns_inline_copies_are_found_and_chosen_as_the_game_loads_them() {
+    let d = scratch("inline");
+    let profile = d.join("profile");
+    let exefs = b"id = \"a/shared\"\npermissions = [\"exefs\"]\n";
+    // (the pack's own a/shared, and the campaign's inline frozen copy of it with other code)
+    put(&profile, "mods/a/shared/mod.toml", exefs);
+    put(&profile, "mods/a/shared/sites.toml", b"format = 1\n# the pack's\n");
+    put(&profile, "mods/a/tale/mod.toml", b"id = \"a/tale\"\n[campaign]\n");
+    put(&profile, "mods/a/tale/mods/shared/mod.toml", exefs);
+    put(&profile, "mods/a/tale/mods/shared/sites.toml", b"format = 1\n# the campaign's\n");
+    let sites = |found: &[CodeMod]| {
+        let m = found.iter().find(|m| m.id == "a/shared").unwrap();
+        String::from_utf8(m.files.iter().find(|(n, _)| n == SITES).unwrap().1.clone()).unwrap()
+    };
+    assert!(sites(&find(&profile, None)).contains("the pack's"), "a campaign no list names is off");
+    put(&profile, "profile.json", br#"{"v":1,"mods":[{"id":"a/tale","on":true}]}"#);
+    assert!(sites(&find(&profile, None)).contains("the campaign's"), "the campaign played: its copy");
+    put(&profile, "profile.json", br#"{"v":1,"mods":[{"id":"a/tale","on":false}]}"#);
+    assert!(sites(&find(&profile, None)).contains("the pack's"), "the campaign off: the pack's");
+    // (a campaign's package: its submods' ExeFS patches are not its code)
+    let zip = testkit::zip_stored(&[
+        ("mod.toml", b"id = \"b/tale\"\n[campaign]\n"),
+        ("mods/x/mod.toml", b"id = \"b/x\"\npermissions = [\"exefs\"]\n"),
+        ("mods/x/exefs/a.ips", b"PATCHEOF"),
+    ]);
+    put(&profile, "mods/b.lsmod", &zip);
+    let found = find(&profile, None);
+    let x = found.iter().find(|m| m.id == "b/x").expect("the package's submod");
+    assert_eq!((x.place, x.files.len()), (Place::Package, 0), "{:?}", x.names());
+    // (a campaign from the store: its submods with it)
+    let store_dir = d.join("store");
+    let store = mod_store::Store::at(&store_dir);
+    let meta = mod_store::Meta {
+        id: "c/tale".into(),
+        version: "1.0.0".into(),
+        source: mod_store::Source::default(),
+        expected: None,
+    };
+    let input = |p: &str, b: &[u8]| mod_store::Input { path: p.into(), data: mod_store::Data::Bytes(b.to_vec()) };
+    let rec = store
+        .put(
+            &meta,
+            vec![
+                input("mod.toml", b"id = \"c/tale\"\n[campaign]\n"),
+                input("mods/look/mod.toml", b"id = \"c/look\"\n"),
+                input("mods/look/sites.toml", b"format = 1\n"),
+            ],
+            std::time::SystemTime::UNIX_EPOCH,
+        )
+        .unwrap();
+    put(
+        &profile,
+        "profile.json",
+        format!(r#"{{"v":1,"mods":[{{"id":"c/tale","version":"1.0.0","hash":"{}","on":true}}]}}"#, rec.hash).as_bytes(),
+    );
+    let found = find(&profile, Some(&store_dir));
+    let look = found.iter().find(|m| m.id == "c/look").expect("the stored campaign's submod");
+    assert_eq!((look.campaign.as_deref(), look.names()), (Some("c/tale"), vec![SITES.to_owned()]));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 #[test]
 fn a_pins_folder_names_its_pin() {
     let s = Path::new("/s");
@@ -234,4 +299,78 @@ fn an_options_folder_is_the_one_listed_by_its_very_name() {
     assert_eq!(option_folders(&m, &choice_of(&m).unwrap()), ["z"]);
     let names: Vec<String> = code_files(&m, true).into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, ["exefs/z/fly.ips", choice::ENTRY]);
+}
+
+/// #3893 review 8775 F12: which copy of an id is built is the game's choice between every copy: of two campaigns' inline
+/// ones the one played's, code or none; of two versions of a campaign's package the chosen version's; and the player's
+/// own pin of the id is found beside a campaign's inline copy, whose campaign may be off.
+#[test]
+fn an_inline_copy_is_the_played_campaigns_among_campaigns_versions_and_pins() {
+    let d = scratch("inline-choice");
+    let sites = |profile: &Path, store: Option<&Path>, id: &str| {
+        let m = find(profile, store).into_iter().find(|m| m.id == id).expect("found");
+        let text = m.files.iter().find(|(n, _)| n == SITES).map(|(_, b)| String::from_utf8(b.clone()).unwrap());
+        (m.campaign, text.unwrap_or_default())
+    };
+    // (two campaigns, each with its own copy of a/shared; b's has no code)
+    let two = d.join("two");
+    for (c, id) in [("a/one", "a/shared"), ("b/two", "a/shared")] {
+        put(&two, &format!("mods/{c}/mod.toml"), format!("id = \"{c}\"\n[campaign]\n").as_bytes());
+        put(&two, &format!("mods/{c}/mods/shared/mod.toml"), format!("id = \"{id}\"\n").as_bytes());
+    }
+    put(&two, "mods/a/one/mods/shared/sites.toml", b"# one's");
+    let shared = || sites(&two, None, "a/shared");
+    assert_eq!(shared(), (Some("a/one".into()), "# one's".into()));
+    put(&two, "profile.json", br#"{"v":1,"mods":[{"id":"a/one","on":false},{"id":"b/two","on":true}]}"#);
+    assert_eq!(shared(), (Some("b/two".into()), String::new()), "b/two played: its copy, with no code to build");
+    // (the player's own copy with code, and the campaign's without any that claims what one mod may hold: it can't run
+    // beside the player's, so it stands for it)
+    let one = d.join("one");
+    put(&one, "mods/a/shared/mod.toml", b"id = \"a/shared\"\n");
+    put(&one, "mods/a/shared/sites.toml", b"# the player's");
+    put(&one, "mods/a/one/mod.toml", b"id = \"a/one\"\n[campaign]\n");
+    put(&one, "profile.json", br#"{"v":1,"mods":[{"id":"a/one","on":true}]}"#);
+    for (more, want) in [("", None), ("claims = [\"camera\"]\n", Some("a/one")), ("anchor = \"data\"\n", Some("a/one"))]
+    {
+        put(&one, "mods/a/one/mods/shared/mod.toml", format!("id = \"a/shared\"\n{more}").as_bytes());
+        assert_eq!(sites(&one, None, "a/shared").0.as_deref(), want, "{more:?}");
+    }
+    // (two versions of a campaign's package: the newest's submods, or the version the list names)
+    let packs = d.join("packs");
+    for v in ["1.0.0", "1.1.0"] {
+        let zip = testkit::zip_stored(&[
+            ("mod.toml", format!("id = \"c/tale\"\nversion = \"{v}\"\n[campaign]\n").as_bytes()),
+            ("mods/x/mod.toml", b"id = \"c/x\"\n"),
+            ("mods/x/sites.toml", v.as_bytes()),
+        ]);
+        put(&packs, &format!("mods/tale-{v}.lsmod"), &zip);
+    }
+    put(&packs, "profile.json", br#"{"v":1,"mods":[{"id":"c/tale","on":true}]}"#);
+    assert_eq!(sites(&packs, None, "c/x").1, "1.1.0", "the newest");
+    put(&packs, "profile.json", br#"{"v":1,"mods":[{"id":"c/tale","version":"1.0.0","on":true}]}"#);
+    assert_eq!(sites(&packs, None, "c/x").1, "1.0.0", "the one the list names");
+    // (the player's own a/shared from the store, beside a/one's inline copy)
+    let (own, store_dir) = (d.join("own"), d.join("store"));
+    put(&own, "mods/a/one/mod.toml", b"id = \"a/one\"\n[campaign]\n");
+    put(&own, "mods/a/one/mods/shared/mod.toml", b"id = \"a/shared\"\n");
+    put(&own, "mods/a/one/mods/shared/sites.toml", b"# one's");
+    let meta = mod_store::Meta {
+        id: "a/shared".into(),
+        version: "1.0.0".into(),
+        source: mod_store::Source::default(),
+        expected: None,
+    };
+    let input = |p: &str, b: &[u8]| mod_store::Input { path: p.into(), data: mod_store::Data::Bytes(b.to_vec()) };
+    let files = vec![input("mod.toml", b"id = \"a/shared\"\n"), input(SITES, b"# the player's")];
+    let rec = mod_store::Store::at(&store_dir).put(&meta, files, std::time::SystemTime::UNIX_EPOCH).unwrap();
+    for (on, want) in [(false, (None, "# the player's")), (true, (Some("a/one"), "# one's"))] {
+        let list = format!(
+            r#"{{"v":1,"mods":[{{"id":"a/one","on":{on}}},{{"id":"a/shared","version":"1.0.0","hash":"{}","on":true}}]}}"#,
+            rec.hash
+        );
+        put(&own, "profile.json", list.as_bytes());
+        let (campaign, text) = sites(&own, Some(&store_dir), "a/shared");
+        assert_eq!((campaign.as_deref(), text.as_str()), want, "the campaign on: {on}");
+    }
+    std::fs::remove_dir_all(&d).unwrap();
 }

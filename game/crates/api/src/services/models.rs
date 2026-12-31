@@ -232,7 +232,7 @@ impl Services {
         if !is_model(&rel) {
             return Err(ApiError::argument(format!("{rel:.200}: a model is a glTF file, .glb or .gltf")));
         }
-        let root = self.mod_root(cx.mod_id).ok_or_else(|| ApiError::context("the mod has no folder"))?;
+        let root = self.data_root(cx.mod_id).map_err(ApiError::context)?;
         let id = cx.mod_id.clone();
         let read = Outcome::default();
         let live = self.live_key();

@@ -47,6 +47,7 @@ finite: NaN and the infinities are refused as arguments and never returned (and 
 - [longshot/content](#longshotcontent)
 - [longshot/audio](#longshotaudio)
 - [longshot/files](#longshotfiles)
+- [longshot/check](#longshotcheck)
 - [longshot/mods](#longshotmods)
 - [longshot/net](#longshotnet)
 - [longshot/ipc](#longshotipc)
@@ -82,7 +83,7 @@ import * as longshot from "longshot";
 
 The API itself: which version runs, whether a feature exists, the error classes, the types the other modules share, and the mod's own life in the game: a script mod is switched on and off in the Mods tab while the game runs, off stops it at once (`stopping` first), on starts its entry module afresh. Storage and settings outlive every stop. See [what happens when a player turns your mod off](scripting.md#when-the-player-turns-your-mod-off). Since 0.1.
 
-Exports: `LongshotError`, `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError`, `ClaimError`, `StaleHandleError`, `ModCallError`, `NetError`, `MemoryError`, `NewerDataError`, `QuotaError`, `WriteRefusedError`, `LimitError`, `NotFoundError`, `HostError`, `SettingsHostError`, `ModsHostError`, `version`, `has`, `stopping`, and `default`.
+Exports: `LongshotError`, `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError`, `ClaimError`, `StaleHandleError`, `ModCallError`, `NetError`, `MemoryError`, `NewerDataError`, `QuotaError`, `WriteRefusedError`, `LimitError`, `NotFoundError`, `HostError`, `SettingsHostError`, `ModsHostError`, `version`, `has`, `hasMod`, `ownId`, `stopping`, and `default`.
 
 ### version
 
@@ -103,6 +104,39 @@ Whether a feature exists in this game build: a namespace (`game.flags`), a funct
 | Since | 0.1 |
 | `feature` | [`feature`](#features): The feature's name (any text at run time; the types name this version's). |
 | Returns | `bool`: True when the feature exists here. |
+| Throws | `ArgumentError`, `ContextError` |
+
+### hasMod()
+
+```
+hasMod(id: string) -> bool
+```
+
+Whether a mod is part of this run: it is installed (or one of this Longshot's system mods), switched on, and the resolver chose it to load. It answers before that mod has started, so a content module can ask at the content stage and an entry at its first line; `running(id)` of `longshot/mods` says whether it runs now. A mod names another as an optional dependency (`"? owner/name"`) and asks this to switch off what needs it: a mod that is missing, off, held (a permission it waits for) or refused is false, and so is an id that is no mod's.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Context | `mod`, `content` |
+| Since | 0.1 |
+| `id` | `string`: The mod's id (`owner/name`, `system/<name>`). |
+| Returns | `bool`: True when that mod loads in this run. |
+| Throws | `ArgumentError`, `ContextError` |
+
+### ownId()
+
+```
+ownId() -> string
+```
+
+This mod's own id, as its manifest gives it (`owner/name`, `system/<name>`), in its tests too; in a campaign's frozen copy, the key it runs under (`<campaign>~<id>`, docs/modding/campaigns.md#an-inline-mod-as-a-frozen-copy). A content module and a worker have no `longshot/mods` (whose `self` is the same id), so this is how they know it: a library shared by a family of mods names a sibling by the mod's own id (an inline submod's in its campaign, a system mod's alone) instead of a hard-coded one, and so runs unchanged in both.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Context | `mod`, `worker`, `content` |
+| Since | 0.1 |
+| Returns | `string`: The mod's id. |
 | Throws | `ArgumentError`, `ContextError` |
 
 ### stopping
@@ -5883,7 +5917,7 @@ import files from "longshot/files";
 
 The mod's own files, read-only: its data (JSON, text, binary tables) beside its scripts, as it is installed (a packaged mod's from its package). A path is relative to the mod's folder, with `/` between folders, as `audio.load` takes it: it may not leave the folder (`..`), go through a link, or name a `.` file or `node_modules`. No permission: the files are the mod's own. A file is read whole, at most 4 MB; the mod's reads waiting at once hold at most 16 MB. In the mod's script a read answers with a Promise (it is made on a thread of the host's, never the game's); in a worker and the content module, which are off the game's thread already, `textSync` and `bytesSync` read at the call. Nothing is kept: a file changed on disk is read as it is now. Since 0.1.
 
-Exports: `text`, `bytes`, `json`, `textSync`, `bytesSync`, `list`, `exists`, `size`, and `default`.
+Exports: `text`, `bytes`, `json`, `textSync`, `bytesSync`, `list`, `exists`, `size`, `campaign`, and `default`.
 
 ### text()
 
@@ -6031,6 +6065,68 @@ A file's size in bytes, or null when the mod has no file of that path.
 | `path` | `string`: The file, as `text` takes it. |
 | Returns | `int`?: Its size; null when there is no such file. |
 | Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
+
+### campaign()
+
+```
+campaign() -> string?
+```
+
+The campaign this mod serves in this run: the id of the campaign played when it is this mod or brings it, through its dependencies (its own pack's mods, a reused pack's, its inline submods, a frozen copy: the campaign's id, never its copy's key); null when no campaign is played or this mod is not one of its. The same rule as an `anchor = "data"` folder's: an anchored mod reads that campaign's folder. A system mod installed alone finds the campaign it serves here (docs/modding/data-files.md, "Which campaign").
+
+| | |
+|---|---|
+| Permission | `none` |
+| Context | `mod`, `worker`, `content` |
+| Since | 0.1 |
+| Feature | `files.campaign` |
+| Returns | `string`?: The campaign's id, or null. |
+| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
+
+## longshot/check
+
+```js
+import check from "longshot/check";
+```
+
+A check module's calls (the manifest's `check`). The campaign check (`Longshot.exe mod check <campaign>`, and a campaign's `mod test` as its first test) runs the check module of each mod the campaign brings, in the content module's context, anchored as the mod is (`longshot/files` reads the campaign's data), never in play. A check throws on a fault of the data (the check names the mod and the error), may read the data of the other mods the campaign brings (`brought`), and names the campaign flags its data needs kept (`named`): the campaign check compares them all with the campaign's `[[saveFlags]]`. Called outside a check (a content module's start, in play): ContextError. Since 0.1.
+
+Exports: `brought`, `named`, and `default`.
+
+### brought()
+
+```
+brought(id: string) -> bool
+```
+
+Whether the campaign checked brings a mod: one of its inline submods or a mod its dependencies name, found as the game's loader finds it. A check reads another mod's data, or checks its own against it, only when that mod is brought.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `check.brought` |
+| `id` | `string`: The mod's id: `system/campaign-npcs`, `me/my-campaign.npcs`. |
+| Returns | `bool`: The campaign brings it. |
+| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
+
+### named()
+
+```
+named(ids: value) -> void
+```
+
+Names campaign flags the mod's data needs kept: each the id of one of the campaign's save flags (its `[[saveFlags]]`' `id`, a flag `:Name` of the data without its `:`). May be called more than once; the names are added up. A flag named and not declared by the campaign fails the check (the game would not keep it); a flag declared and named by no mod is a warning.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `check.named` |
+| `ids` | [`value`](#values): The flags' ids (a list of texts), 1 to 64 characters each, at most 4096 in a run. |
+| Throws | `ArgumentError`, `ContextError`, `NotAvailableError`, `LimitError` |
 
 ## longshot/mods
 
@@ -6465,7 +6561,7 @@ import modsHost from "longshot/mods-host";
 
 The Mods tab's data and edits: the list of mods with each one's page (its switch, state, settings, permissions, code's warning, About), the list's own lines (what may need a restart to show, the restart to apply), the lines across mods (keybinds, commands, HUD roots), the cheats folders bring and the permission prompt waiting (`tab`), and the player's changes, each made by the loader at the next acquire phase. For Longshot's own Mods tab (the system mod `system/mods-tab`), which draws all of it with `longshot/ui`. Needs `mods.host`, which only Longshot's own system mods may hold; its events reach only those. Each asynchronous call's Promise carries its `call` number and settles at the next acquire phase; an edit while `state().channel` is false rejects with ModsHostError `read_only`. Since 0.1.
 
-Exports: `state`, `tab`, `settings`, `find`, `options`, `startupFailed`, `setMods`, `edit`, `restartToApply`, `profileChanged`, `stateChanged`, and `default`.
+Exports: `state`, `tab`, `settings`, `find`, `options`, `startupFailed`, `campaignWaits`, `setMods`, `edit`, `restartToApply`, `packs`, `switchPack`, `profileChanged`, `stateChanged`, and `default`.
 
 ### state()
 
@@ -6567,7 +6663,7 @@ A choice setting's options, by its mod's row id and the setting's id: what `tab(
 startupFailed() -> int?
 ```
 
-How many of the player's mods, on at this start, did not load or start, or could not add its content: those with a manifest, and those made for the emulators that the build left out whole; null until every mod of the start has had its start. Taken once, then the same for the session: a mod switched or added later changes nothing. Not counted: one that waits for the player (permissions, its code's warning, a build), and Longshot's own.
+How many of the player's mods, on at this start, did not load or start, or could not add its content: those with a manifest, and those made for the emulators that the build left out whole; null until every mod of the start has had its start. Taken once, then the same for the session: a mod switched or added later changes nothing. Not counted: one that waits for the player (permissions, its code's warning, a build), a campaign off for the one played (the reason `campaign`: one a run), and Longshot's own.
 
 | | |
 |---|---|
@@ -6576,6 +6672,23 @@ How many of the player's mods, on at this start, did not load or start, or could
 | Since | 0.1 |
 | Feature | `modsHost.startupFailed` |
 | Returns | `int`?: The number; null while mods are still starting. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### campaignWaits()
+
+```
+campaignWaits() -> value
+```
+
+The campaign that is not loaded because one of its inline mods waits for the player's permission, or null. Of several such mods, one that cannot be allowed while the game's sandbox is on, else the first the game asks about.
+
+| | |
+|---|---|
+| Permission | `mods.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `modsHost.campaignWaits` |
+| Returns | [`value`](#values): `{ campaign, mod, canAllow, ownSaves }` (`ModsHostCampaignWaits`), or null. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### setMods()
@@ -6631,6 +6744,43 @@ The list's Restart now: everything saved, the game started again now (through Lo
 | Context | `mod` |
 | Since | 0.1 |
 | Feature | `modsHost.restartToApply` |
+| Returns | a Promise of `bool`: True once asked. |
+| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### packs()
+
+```
+packs() -> Promise<value>
+```
+
+The installed mod packs of the player's profile, and the one this start plays, as Longshot Builder lists them (read again at each call). Rejects with ModsHostError `closed` when the game holds no channel to it.
+
+| | |
+|---|---|
+| Permission | `mods.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `modsHost.packs` |
+| Returns | a Promise of [`value`](#values): The packs (`ModsHostPacks`). |
+| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### switchPack()
+
+```
+switchPack(pack: string) -> Promise<bool>
+```
+
+Restart now into another mod pack, by its folder (`ModsHostPack.folder`), or into the player's own profile (`""`): everything saved, the game started again in it (through Longshot Builder, which builds first when its mods' code needs another build). A pack Longshot Builder can't start (removed since, or not fitting this version) is said in the log and the game starts again as it was. The one already played: nothing happens.
+
+| | |
+|---|---|
+| Permission | `mods.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `modsHost.switchPack` |
+| `pack` | `string`: The pack's folder, or `""`. |
 | Returns | a Promise of `bool`: True once asked. |
 | Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
@@ -12638,6 +12788,9 @@ A field's feature is the path of the function returning its record (or a list of
 | `camera.state` | function |
 | `camera.state.fov` | field |
 | `camera.stopShake` | function |
+| `check` | namespace |
+| `check.brought` | function |
+| `check.named` | function |
 | `content` | namespace |
 | `content.actor` | function |
 | `content.actor.character` | option |
@@ -12707,6 +12860,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `files` | namespace |
 | `files.bytes` | function |
 | `files.bytesSync` | function |
+| `files.campaign` | function |
 | `files.exists` | function |
 | `files.json` | function |
 | `files.list` | function |
@@ -12897,9 +13051,11 @@ A field's feature is the path of the function returning its record (or a list of
 | `memory.write` | function |
 | `mods` | module |
 | `modsHost` | namespace |
+| `modsHost.campaignWaits` | function |
 | `modsHost.edit` | function |
 | `modsHost.find` | function |
 | `modsHost.options` | function |
+| `modsHost.packs` | function |
 | `modsHost.profileChanged` | event |
 | `modsHost.restartToApply` | function |
 | `modsHost.setMods` | function |
@@ -12907,6 +13063,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `modsHost.startupFailed` | function |
 | `modsHost.state` | function |
 | `modsHost.stateChanged` | event |
+| `modsHost.switchPack` | function |
 | `modsHost.tab` | function |
 | `nav` | namespace |
 | `nav.closest` | function |

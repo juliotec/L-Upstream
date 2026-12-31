@@ -4184,7 +4184,8 @@ export default {
       { page: "graphics", kind: "slider", key: "scale", label: "Scale", opens: "", lo: 0, hi: 4, step: 1 },
       { page: "graphics", kind: "slider", key: "sharp", label: "Sharpness", opens: "", lo: 0, hi: 4, step: 1 },
     ]).open(false);
-    await game.frames(10);
+    // (the tabs warmed one at a time, a frame for each one's read and the next for its layout)
+    await game.frames(20);
     const closed = game.menu.reads;
     await game.frames(10);
     assert.deepEqual(game.menu.reads, closed, "closed: no read a frame");

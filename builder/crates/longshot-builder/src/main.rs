@@ -1340,6 +1340,8 @@ fn game_cmd(args: &[String]) -> ExitCode {
     build_driver::use_switches_file(&|k| std::env::var_os(k), &cwd, Path::new(program).parent());
     let mut pack_saves = None;
     let mut foreground = false;
+    // (the profile folder a restart asked the next start to play: `restart`'s `pack`, a pack's or the player's own)
+    let mut switched: Option<PathBuf> = None;
     loop {
         let mut cmd = std::process::Command::new(program);
         cmd.args(rest);
@@ -1349,7 +1351,7 @@ fn game_cmd(args: &[String]) -> ExitCode {
         // (its stderr redacted as every start's, from before the channel: the environment's notes, game_env::apply_said,
         // can name paths, and the game logs raw; no log file, a developer's terminal has it)
         let _stderr_tee = crate::play::redacting_tee(None, Path::new(""), build_core::game_log::nowhere());
-        let mut channel = match game_channel(&mut cmd, &mut pack_saves) {
+        let mut channel = match game_channel(&mut cmd, &mut pack_saves, switched.as_deref()) {
             Ok(c) => c,
             Err(why) => {
                 eprintln!("longshot-builder: {why}");
@@ -1382,6 +1384,10 @@ fn game_cmd(args: &[String]) -> ExitCode {
             return code;
         }
         foreground = restart.foreground;
+        if let Some(dir) = restart.pack {
+            eprintln!("longshot-builder: the game switches to {}", dir.display());
+            switched = Some(dir);
+        }
     }
 }
 
@@ -1486,20 +1492,33 @@ fn game_record(
 
 /// `game`'s channel for the game `cmd` starts: a play's ([`play::open_channel`], every op), for the profile its
 /// `LONGSHOT_PROFILE` names (its environment's, else this process's), this program's folder its version folder, any
-/// builder's game taken. Why not, when there is no profile or no channel.
+/// builder's game taken. `switched`: the profile folder an earlier start's `restart` asked for (`pack`: a pack of that
+/// profile, its saves then held in place of the pack's before, or the profile itself, no pack), in place of
+/// `LONGSHOT_MODPACK`'s. Why not, when there is no profile or no channel.
 fn game_channel(
     cmd: &mut std::process::Command,
-    pack_saves: &mut Option<build_base::lock::SaveLock>,
+    pack_saves: &mut Option<(PathBuf, build_base::lock::SaveLock)>,
+    switched: Option<&Path>,
 ) -> Result<play::GameChannel, String> {
     let profile = game_profile(cmd)
         .ok_or("game: LONGSHOT_PROFILE must name the profile the game plays (its channel serves that profile)")?;
     let exe = std::env::current_exe().unwrap_or_default();
     let version = exe.parent().map(Path::to_path_buf).unwrap_or_default();
     let builder = builder_stamp(&exe, build_driver::sources::embedded());
-    let pack = match cmd.get_envs().find(|(k, _)| *k == "LONGSHOT_MODPACK") {
-        Some((_, v)) => v.map(std::ffi::OsStr::to_os_string),
-        None => std::env::var_os("LONGSHOT_MODPACK"),
+    let pack = match switched {
+        Some(dir) if build_driver::modhook::packs::parent(dir).is_some() => Some(dir.as_os_str().to_os_string()),
+        Some(_) => {
+            *pack_saves = None;
+            cmd.env_remove("LONGSHOT_MODPACK");
+            None
+        }
+        None => match cmd.get_envs().find(|(k, _)| *k == "LONGSHOT_MODPACK") {
+            Some((_, v)) => v.map(std::ffi::OsStr::to_os_string),
+            None => std::env::var_os("LONGSHOT_MODPACK"),
+        },
     };
+    // (never a shell's own value: only a played pack's campaign names them, below)
+    cmd.env_remove(build_core::env_own::PACK_USES);
     let mut active = profile.clone();
     if let Some(pack) = pack.filter(|p| !p.is_empty()).map(PathBuf::from) {
         let name = pack.file_name().and_then(|s| s.to_str()).ok_or("invalid pack folder")?;
@@ -1507,15 +1526,26 @@ fn game_channel(
         if active != pack {
             return Err("LONGSHOT_MODPACK must be a pack of LONGSHOT_PROFILE".into());
         }
-        if pack_saves.is_none() {
-            *pack_saves = Some(
+        // (held for the run, a switch's pack's in place of the one before)
+        if pack_saves.as_ref().is_none_or(|(held, _)| *held != active) {
+            *pack_saves = None;
+            *pack_saves = Some((
+                active.clone(),
                 build_base::lock::SaveLock::take_existing(&active)
                     .map_err(|e| e.to_string())?
                     .ok_or("pack saves in use")?,
-            );
+            ));
             build_driver::modhook::packs::resolve(&profile, name).map_err(|e| e.to_string())?;
         }
         cmd.env("LONGSHOT_MODPACK", &active);
+        // (its campaign's reused packs, read-only: play::game_profile's)
+        let uses =
+            build_driver::modhook::packs::pack_uses(&active, &build_driver::play::mod_store()).unwrap_or_default();
+        if !uses.is_empty() {
+            let joined = std::env::join_paths(&uses)
+                .map_err(|e| format!("the campaign's reused packs can't be given to the game: {e}"))?;
+            cmd.env(build_core::env_own::PACK_USES, joined);
+        }
     }
     play::open_channel(cmd, &active, &version, &builder, true).ok_or_else(|| "no channel for the game".to_owned())
 }
@@ -1811,11 +1841,25 @@ mod tests {
         game.env("LONGSHOT_PROFILE", &dir).env("LONGSHOT_MODPACK", &pack).env_remove("HOS_CONTROL");
         let mut lock = None;
         for _ in 0..2 {
-            let channel = game_channel(&mut game, &mut lock).unwrap();
-            assert!(matches!(game_channel(&mut game,&mut None),Err(e) if e.contains("saves in use")));
+            let channel = game_channel(&mut game, &mut lock, None).unwrap();
+            assert!(matches!(game_channel(&mut game, &mut None, None),Err(e) if e.contains("saves in use")));
             let _ = channel.end();
             assert!(build_base::lock::SaveLock::take(&pack).unwrap().is_none());
         }
+        // (a restart into the player's own profile: no pack, its saves let go; into another pack: that one's held)
+        let channel = game_channel(&mut game, &mut lock, Some(&dir)).unwrap();
+        assert!(lock.is_none() && !game.get_envs().any(|(k, v)| k == "LONGSHOT_MODPACK" && v.is_some()));
+        let _ = channel.end();
+        let other = dir.join("modpacks/local.other");
+        std::fs::create_dir_all(&other).unwrap();
+        for file in ["profile.json", "modpack.json"] {
+            std::fs::write(other.join(file), r#"{"v":1,"name":"Other","mods":[]}"#).unwrap();
+        }
+        let channel = game_channel(&mut game, &mut lock, Some(&other)).unwrap();
+        assert_eq!(lock.as_ref().map(|(at, _)| at.clone()), Some(other.clone()));
+        assert!(build_base::lock::SaveLock::take(&other).unwrap().is_none(), "the switched-to pack's saves held");
+        assert!(build_base::lock::SaveLock::take(&pack).unwrap().is_some(), "the one before let go");
+        let _ = channel.end();
         drop(lock);
         assert!(build_base::lock::SaveLock::take(&pack).unwrap().is_some());
         std::fs::remove_dir_all(dir).unwrap();
@@ -1830,7 +1874,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut game = std::process::Command::new("true");
         game.env("LONGSHOT_PROFILE", &dir).env_remove("HOS_CONTROL");
-        let mut g = game_channel(&mut game, &mut None).unwrap();
+        let mut g = game_channel(&mut game, &mut None, None).unwrap();
         let game_ops = hello_ops(&mut g, "another builder's game").unwrap();
         let mut player = std::process::Command::new("true");
         player.env_remove("HOS_CONTROL");
@@ -1847,7 +1891,7 @@ mod tests {
         // (and `game` needs the profile it serves)
         let mut none = std::process::Command::new("true");
         none.env("LONGSHOT_PROFILE", "");
-        assert!(game_channel(&mut none, &mut None).is_err());
+        assert!(game_channel(&mut none, &mut None, None).is_err());
         for ch in [g, p, q] {
             let _ = ch.end();
         }

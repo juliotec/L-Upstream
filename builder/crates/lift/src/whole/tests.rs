@@ -640,8 +640,12 @@ fn a_mods_own_sites_are_placed_keyed_and_listed() {
              thread = \"worker\"\nsignature = \"{sig}\"\nargs = [\"x0:ptr:obj\"]\n"
         )
     };
-    let m =
-        |id: &str, sig: &str| sites::modsites::ModTable { id: id.into(), hash: "sha256:00".into(), text: table(sig) };
+    let m = |id: &str, sig: &str| sites::modsites::ModTable {
+        id: id.into(),
+        hash: "sha256:00".into(),
+        text: table(sig),
+        own: None,
+    };
     // (one found once in f1, one found nowhere: the second is listed with why, and changes nothing)
     o.mod_sites = vec![m("a/b", "91000400 94000003"), m("c/d", "91000800")];
     let placed = run(&o, &quiet()).unwrap();

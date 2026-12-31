@@ -9,7 +9,9 @@ reads them in two ways:
   has.
 
 Both read only the mod's own folder (a packaged mod's from its package), read-only, and need no permission: the files
-are the mod's. [`map-journal`](examples/map-journal) imports its table of flags from
+are the mod's. A mod that declares [`anchor`](manifest.md#every-field) in its manifest instead reads `longshot/files` calls
+from a folder of the campaign it is a submod of ([campaigns.md](campaigns.md#data-in-the-campaigns-folder)); JSON
+modules are always its own. [`map-journal`](examples/map-journal) imports its table of flags from
 [`data/watch.json`](examples/map-journal/data/watch.json). [The reference](reference.md#longshotfiles) has
 every member; files in a mod's `romfs` are another thing, the game's files a mod replaces
 ([Files in a mod](files.md)).
@@ -56,6 +58,7 @@ const size = files.size("data/heights.dat");                // bytes, or null wh
 | `list(folder)` | `string[]`: the files under the folder and the folders below it, [12 deep](#limits-and-errors) (`""` for the whole mod) | everywhere |
 | `exists(path)` | `boolean`: whether the mod has that file (a folder is not one) | everywhere |
 | `size(path)` | `number \| null`: its size in bytes | everywhere |
+| `campaign()` | `string \| null`: the id of the campaign this mod serves in this run ([Which campaign](#which-campaign)) | everywhere |
 
 **In the mod's script a read is a Promise.** The file is read on a thread of the host's, never the game's, so a read
 costs the game's frame nothing; the Promise settles at a later frame (the next, for a small file), and the code after
@@ -75,6 +78,18 @@ with `JSON.parse`.
 **Nothing is kept.** Each read is the file as it is on disk at that moment: edit a file while the game runs and the
 next read has the change. A changed file of a script mod's folder also [reloads the mod](dev.md) (its JSON modules are
 read again then).
+
+### Which campaign
+
+`files.campaign()` is the id of the campaign this mod serves in this run, or `null`. It exists for a mod written once
+and used by several campaigns, above all a system mod installed alone: it learns which story it plays for (and can
+name that campaign's save flags, its log lines, its own data) without a campaign's id in its code. The campaign is the
+one played when it is this mod or brings it, through its dependencies, any of [a campaign's three
+ways](campaigns.md#a-campaigns-mods-its-packs-a-reused-packs-its-own): its pack's mods, a reused pack's, its inline
+submods, and a frozen copy (which answers the campaign's id, never its copy's key). A mod the played campaign does not
+reach answers `null`, as every mod does when no campaign is played. It is the rule an [`anchor`](campaigns.md)
+folder follows: an anchored mod reads the folder of that same campaign. No permission. In `mod test` the fake game's
+campaign answers it: the tested mod when it is one, else one added beside it (`game.addMod`).
 
 ## Paths
 

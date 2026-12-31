@@ -990,7 +990,7 @@ impl Services {
             if idle {
                 continue;
             }
-            let root = self.mod_root(id);
+            let root = self.data_root(id).ok();
             let from = images::Sources { root: root.as_ref(), disk: &disk, icons: icons.as_ref() };
             let mut ready = Vec::new();
             {

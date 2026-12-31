@@ -236,11 +236,18 @@ impl Planner<'_> {
     }
 
     /// `target` refused when it is one of the mod's own files outside `node_modules/` (a bare import of the mod's
-    /// own package): those are imported by relative path.
-    fn own_target(&self, target: &Path) -> Result<PathBuf, String> {
+    /// own package): those are imported by relative path. A package of its own below the mod's folder (a folder with a
+    /// named package.json, an npm workspace's, linked into node_modules/) is not the mod's: it is vendored as any.
+    fn own_target(&mut self, target: &Path) -> Result<PathBuf, String> {
         match target.strip_prefix(self.mod_dir) {
             Ok(inside) if !inside.components().any(|c| c.as_os_str() == "node_modules") => {
-                Err(format!("it is the mod's own file {}: import it by its relative path", inside.display()))
+                let mod_dir = lexical(self.mod_dir);
+                match self.package_of(target) {
+                    Ok(pkg) if lexical(&pkg.root) != mod_dir && lexical(&pkg.root).starts_with(&mod_dir) => {
+                        Ok(target.to_path_buf())
+                    }
+                    _ => Err(format!("it is the mod's own file {}: import it by its relative path", inside.display())),
+                }
             }
             _ => Ok(target.to_path_buf()),
         }
@@ -407,6 +414,10 @@ impl Planner<'_> {
                 let dir = path.parent().unwrap_or(&pkg.root).to_path_buf();
                 let mut edits = Vec::new();
                 for imp in &scanned.imports {
+                    // (a package written for Longshot mods imports the game's API as the mod does: the game's)
+                    if is_api(&imp.spec) {
+                        continue;
+                    }
                     let to = self
                         .resolve(&dir, &imp.spec)
                         .and_then(|t| self.same_package(&pkg, &imp.spec, t))
@@ -513,7 +524,8 @@ impl Planner<'_> {
     }
 }
 
-/// Whether a specifier is the game's own: the API's modules, another mod's exports, the compiler's helpers.
+/// Whether a specifier is the game's own: the API's modules, another mod's exports, the compiler's helpers. Left as
+/// written in the mod's files and in a package's alike (a package made for Longshot mods uses the API too).
 fn is_api(spec: &str) -> bool {
     spec == "longshot"
         || spec.starts_with("longshot/")

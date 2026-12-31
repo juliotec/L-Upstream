@@ -55,6 +55,22 @@ install its exact version from Longshot Mods into your pack instead.
   check alone cannot establish ownership, availability, withdrawal or compatibility with all published releases.
   The index checks those separately.
 
+### A pack's mods share their hook sites
+
+A mod of the pack with a `sites.toml` ([Unsafe mods](unsafe.md#your-own-hook-sites-sitestoml-and-longshothooks)) is
+given its siblings' sites as well, those whose permissions it holds, so it hooks a sibling's site by its name as its
+own. The sharing is optional, so it never costs a mod what it has alone:
+
+- **A name two mods of the pack give** (both name a site `pouch`): the later mod keeps its own table alone, shares none
+  and is given none. Both run as they do in your own profile; the build log says `its own sites only, none shared`.
+- **A shared site this game version lacks** (a sibling's row not found): the mod is placed with its own table alone,
+  and only that sibling's rows are missing from it. The build log says `its own sites only: the ones shared with it`.
+- **More than 32 sites, a table's limit**: a sibling whose sites no longer fit beside the others is left out of the
+  sharing, and the build log says `not given the sites of`.
+
+Your own profile shares nothing: each mod has its own table. A campaign's inline submods share theirs by the stricter
+rule of [A submod's own hooks](campaigns.md#a-submods-own-hooks).
+
 ## Set up the listing
 
 Choose a name and square icon that will identify the pack across releases. To use a different public
@@ -99,3 +115,9 @@ The [merge rules](../dev/reference/mod-packs.md#updates-and-recovery) explain wh
 For a public release, host the file yourself. The [Longshot Mods submission guide](https://git.magicbean.dev/MagicBeanDev/LongshotMods/src/branch/main/docs/mod-packs.md)
 describes the index entry. Give each release a stable address and keep earlier files available. A pack's
 `sha256` is the **content hash** in the builder's check result. Recompressing the same files leaves it unchanged.
+
+## A pack that tells a story: a campaign
+
+A pack whose root mod has `[campaign]` in its `mod.toml` is a campaign: a story of its own beside the original one.
+Choosing it (the launcher's choice, or `modsHost.switchPack`) starts the game again in the pack. Its mods, saves, settings and approvals are the pack's; it may reuse another installed pack's
+mods, read only (`[campaign] uses`: a pack missing one does not fit). See [campaigns.md](campaigns.md).

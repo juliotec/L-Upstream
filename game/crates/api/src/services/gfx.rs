@@ -800,7 +800,7 @@ impl Services {
             return Ok((img, ImageKeys { name: None, file: None }));
         }
         let bytes =
-            self.mod_file(id, path, 16 << 20).map_err(|why| ApiError::argument(format!("options.image: {why}")))?;
+            self.data_file(id, path, 16 << 20).map_err(|why| ApiError::argument(format!("options.image: {why}")))?;
         let file = content::binpatch::sha256(&bytes);
         let same = shown(&self.gfx.borrow(), self.gfx.borrow().world_image_files.get(&(id.clone(), file)));
         if let Some(img) = same {
@@ -2244,6 +2244,26 @@ mod tests {
 
     fn one_pixel(c: u8) -> Vec<u8> {
         content::assets::png::encode_rgba(1, 1, &[c, c, c, 255]).unwrap()
+    }
+
+    /// An anchored mod's billboard image is read from its data folder (the campaign's), as its sounds and models are:
+    /// a library mod serving a campaign shows the campaign's picture, not one of its own code folder.
+    #[test]
+    fn an_anchored_mod_s_billboard_image_is_read_from_its_data_folder() {
+        let main = MainThread::for_tests();
+        let disk = Arc::new(crate::disk::MemDisk::new());
+        disk.put("mods/lib/icons/marker.png", one_pixel(10));
+        disk.put("mods/lib/icons/own.png", one_pixel(10));
+        disk.put("mods/story/data/icons/marker.png", one_pixel(200));
+        let mut s = Services::for_tests(Arc::clone(&disk) as Arc<dyn crate::disk::Disk>);
+        let id = world_mod(&mut s, &main, "lib");
+        s.set_files_root(&id, Some("mods/story/data".into()));
+        let (b, _) = image_billboard(&s, &main, &id, "icons/marker.png").expect("the campaign's picture is there");
+        let rgba = s.gfx.borrow().shapes.get(&id, b).and_then(|sh| sh.image.as_ref()).map(|i| i.rgba[0]);
+        assert_eq!(rgba, Some(200), "the campaign's picture, not the library's own");
+        // (its campaign not running: nothing, rather than its own folder's)
+        s.set_files_root(&id, None);
+        assert!(image_billboard(&s, &main, &id, "icons/own.png").is_err());
     }
 
     #[test]

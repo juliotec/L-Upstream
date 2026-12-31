@@ -384,7 +384,7 @@ The API is a few modules, each imported by name. *From the schema:*
 <!-- generated:modules -->
 | Module | What it is | Exports | Permission | Reference |
 |---|---|---|---|---|
-| `longshot` | The API itself: its version, `has()`, the error classes, the types the other modules share, and `stopping`, before the player's switch in the Mods tab stops the mod. | `LongshotError`, `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError`, `ClaimError`, `StaleHandleError`, `ModCallError`, `NetError`, `MemoryError`, `NewerDataError`, `QuotaError`, `WriteRefusedError`, `LimitError`, `NotFoundError`, `HostError`, `SettingsHostError`, `ModsHostError`, `version`, `has`, `stopping` | `none` | [longshot](reference.md#longshot) |
+| `longshot` | The API itself: its version, `has()`, the error classes, the types the other modules share, and `stopping`, before the player's switch in the Mods tab stops the mod. | `LongshotError`, `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError`, `ClaimError`, `StaleHandleError`, `ModCallError`, `NetError`, `MemoryError`, `NewerDataError`, `QuotaError`, `WriteRefusedError`, `LimitError`, `NotFoundError`, `HostError`, `SettingsHostError`, `ModsHostError`, `version`, `has`, `hasMod`, `ownId`, `stopping` | `none` | [longshot](reference.md#longshot) |
 | `longshot/game` | The game as a whole: its state, its flags, and the events of its frame. | `state`, `skipsCutscenes`, `after`, `fadeOut`, `fadeIn`, `fadeState`, `closeMessage`, `messageShown`, `pause`, `holdMap`, `playEvent`, `skipPrompt`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `eventStarted`, `eventEnded`, `flowStep`, `textShown`, `flags`, `pauseMenu`, `titleMenu` | `camera.write`, `none`, `state.read`, `state.write`, `ui.pausemenu`, `ui.titlemenu` | [longshot/game](reference.md#longshotgame) |
 | `longshot/player` | Link. | `state`, `actor`, `target`, `attention`, `blockLockOn`, `preferTarget`, `clearPreferredTarget`, `magic`, `refillMagic`, `setFullMagicHighlight`, `set`, `setPosition`, `kill`, `resetAirPeak`, `speeds`, `setSpeedRate`, `clearSpeedRate`, `roll`, `setRollRate`, `clearRollRate`, `setAge`, `provideStat` | `actors.read`, `state.read`, `state.write` | [longshot/player](reference.md#longshotplayer) |
 | `longshot/log` | The mod's log. | `debug`, `info`, `warn`, `error` | `none` | [longshot/log](reference.md#longshotlog) |
@@ -409,7 +409,8 @@ The API is a few modules, each imported by name. *From the schema:*
 | `longshot/hooks` | The unsafe tier's hooks (spec 8.3): the mod's own sites, declared in its `sites.toml` and built into the game by Restart to apply, heard here. | `listen`, `sites`, `publish`, `setRules`, `captures`, `call`, `setValue` | `hooks.call`, `hooks.observe`, `hooks.unsafe` | [longshot/hooks](reference.md#longshothooks) |
 | `longshot/content` | The content stage (spec 6.2): what a mod adds to the game (items, actors, models, placements, texts, flags, behaviour trees), declared once by its `content` module while the game starts; and, from a mod's entry, facts read from the game's data after the mods' changes (`read`). | `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `light`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `serve`, `animationFile`, `path`, `patrol`, `schedule`, `patch`, `particleLimit`, `read` | `content.add`, `content.patch`, `content.read` | [longshot/content](reference.md#longshotcontent) |
 | `longshot/audio` | The mod's own sounds: WAV and Ogg Vorbis files of its folder, played over the game's sound, as they are or placed in the world (at a point, or on an actor) and heard from the camera. | `load`, `setGroupVolume`, `duck`, `stopMusic`, `musicStopped`, `play`, `playAt`, `playOn`, `routeToPad` | `audio`, `audio.game`, `audio.pad`, `state.read` | [longshot/audio](reference.md#longshotaudio) |
-| `longshot/files` | The mod's own files, read-only and with no permission: its data beside its scripts (JSON, text, bytes), read off the game's thread, and the files it has (`list`, `exists`, `size`). | `text`, `bytes`, `json`, `textSync`, `bytesSync`, `list`, `exists`, `size` | `none` | [longshot/files](reference.md#longshotfiles) |
+| `longshot/files` | The mod's own files, read-only and with no permission: its data beside its scripts (JSON, text, bytes), read off the game's thread, and the files it has (`list`, `exists`, `size`). | `text`, `bytes`, `json`, `textSync`, `bytesSync`, `list`, `exists`, `size`, `campaign` | `none` | [longshot/files](reference.md#longshotfiles) |
+| `longshot/check` | A check module's calls (the manifest's `check`): the mods the campaign checked brings, and the campaign flags the mod's data needs kept. | `brought`, `named` | `none` | [longshot/check](reference.md#longshotcheck) |
 | `longshot/mods` | Other mods (spec 9.8): their exports (`import ... from "mod:owner/name"`, or `load()` for an optional one), their events, registries several mods add to, and claims. | [mods-together.md](mods-together.md) | `mods.inspect`, `mods.control` | [longshot/mods](reference.md#longshotmods) |
 | `longshot/net` | The network (spec 9.4): WebSockets and HTTPS to the origins the manifest's `net` declares and the player granted, made by Longshot's network engine (Longshot's builder when the game is confined); what arrives is heard at a serial phase. | [net.md](net.md) | `net:<origin>`, `net:*`, `net.lan` | [longshot/net](reference.md#longshotnet) |
 | `longshot/ipc` | Local IPC (spec 9.4.1): a Unix socket or a Windows named pipe of another program on this PC, one the manifest's `ipc` declares, opened by Longshot's network engine (Longshot's builder when the game is confined); its bytes are heard at a serial phase. | [ipc.md](ipc.md) | `ipc` | [longshot/ipc](reference.md#longshotipc) |
@@ -419,7 +420,7 @@ The API is a few modules, each imported by name. *From the schema:*
 | `longshot/cinematics/content` | What a mod's scenes declare from its content module (`declareEnds`: the game's cutscenes they end early), and the readers of their files. | [cinematics.md](cinematics.md) | `content.add`, `content.patch` | [longshot/cinematics/content](reference.md#longshotcinematicscontent) |
 | `longshot/settings-host` | The Insert menu's settings as the renderer declares them, and the player's changes to them: for Longshot's own menu, a system mod (`settings.host`, which a player's mod cannot hold). | `state`, `decls`, `rows`, `texts`, `set`, `press`, `putText`, `putPad`, `putKeybind`, `status`, `open`, `answer`, `binding`, `bindQuestion`, `bind`, `reset`, `changed`, `rowsChanged` | `settings.host` | [longshot/settings-host](reference.md#longshotsettings-host) |
 | `longshot/settings-host/store` | The settings host's rows, declarations and status kept for the mod, pushed by the game (`rowsChanged`, `changed`), and hooks over them: useRow, useDecls, useRows, useStatus, useMenu. | [ui.md](ui.md) | (none) | [longshot/settings-host/store](reference.md#longshotsettings-hoststore) |
-| `longshot/mods-host` | The Mods tab's data and edits: for Longshot's own Mods tab, a system mod (`mods.host`, which a player's mod cannot hold). | `state`, `tab`, `settings`, `find`, `options`, `startupFailed`, `setMods`, `edit`, `restartToApply`, `profileChanged`, `stateChanged` | `mods.host` | [longshot/mods-host](reference.md#longshotmods-host) |
+| `longshot/mods-host` | The Mods tab's data and edits: for Longshot's own Mods tab, a system mod (`mods.host`, which a player's mod cannot hold). | `state`, `tab`, `settings`, `find`, `options`, `startupFailed`, `campaignWaits`, `setMods`, `edit`, `restartToApply`, `packs`, `switchPack`, `profileChanged`, `stateChanged` | `mods.host` | [longshot/mods-host](reference.md#longshotmods-host) |
 | `longshot/benchmark` | The built-in benchmark's run: for Longshot's own benchmark, a system mod (`benchmark`, which a player's mod cannot hold). | `run`, `request`, `noon`, `finish`, `stop`, `copy`, `openLogs`, `play`, `playback` | `benchmark` | [longshot/benchmark](reference.md#longshotbenchmark) |
 | `longshot/players-host` | Which controller is whose, in a game several can play on one screen: for Longshot's own Players page, a system mod (`settings.host`, which a player's mod cannot hold). | `state`, `divide`, `give`, `settle`, `changed` | `settings.host` | [longshot/players-host](reference.md#longshotplayers-host) |
 | `longshot/keyboard-host` | The console's software keyboard, as the game asks for it: for Longshot's own on-screen keyboard, a system mod (`settings.host`, which a player's mod cannot hold). | `state`, `problem`, `accept`, `cancel`, `goOn`, `ownKeys`, `changed` | `settings.host` | [longshot/keyboard-host](reference.md#longshotkeyboard-host) |
@@ -1014,6 +1015,9 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `camera.state`,
 `camera.state.fov`,
 `camera.stopShake`,
+`check`,
+`check.brought`,
+`check.named`,
 `content`,
 `content.actor`,
 `content.actor.character`,
@@ -1083,6 +1087,7 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `files`,
 `files.bytes`,
 `files.bytesSync`,
+`files.campaign`,
 `files.exists`,
 `files.json`,
 `files.list`,
@@ -1273,9 +1278,11 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `memory.write`,
 `mods`,
 `modsHost`,
+`modsHost.campaignWaits`,
 `modsHost.edit`,
 `modsHost.find`,
 `modsHost.options`,
+`modsHost.packs`,
 `modsHost.profileChanged`,
 `modsHost.restartToApply`,
 `modsHost.setMods`,
@@ -1283,6 +1290,7 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `modsHost.startupFailed`,
 `modsHost.state`,
 `modsHost.stateChanged`,
+`modsHost.switchPack`,
 `modsHost.tab`,
 `nav`,
 `nav.closest`,
@@ -1680,6 +1688,8 @@ These still take effect at the **next start**, and the Mods tab says "Takes effe
   switch are chosen once, before any of the game's code runs, and what they wrote into the game's data cannot be taken
   back while it runs;
 - a **texture pack** (`gfx.textures`): the renderer chooses its replacements, and makes their textures, at the start;
+- a [**campaign**](campaigns.md) (`[campaign]`), whatever it has: its saves, the mods it holds inline and the folder
+  its mods read their data from are chosen at the start;
 - a mod that a mod of those needs (a required dependency): the one that needs it cannot stop while the game runs, so
   neither can it. Between mods that switch, turning one off stops the mods that need it first, as below;
 - a **move** of a mod with code, a texture pack or a script, past another such: code's bytes go in in the build's
@@ -1691,7 +1701,7 @@ These still take effect at the **next start**, and the Mods tab says "Takes effe
   while the rest of the mod switches;
 - any switch with `HOS_MODS_WATCH=0` (nothing is rebuilt), and in the game's test mode.
 
-Nothing in `mod.toml` asks for one or the other: it follows from what the mod has.
+Nothing else in `mod.toml` asks for one or the other: it follows from what the mod has.
 
 The [sandbox](../dev/reference/sandbox.md) is off by default. With `HOS_SANDBOX=1` the game is confined at its start, and
 a player's script mod starts only in a confined game. One that the system could not confine (a kernel without Landlock, a Windows drive with no

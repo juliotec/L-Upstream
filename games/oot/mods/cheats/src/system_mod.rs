@@ -1582,6 +1582,7 @@ mod tests {
             game_dir: root.0.join("game"),
             profile: Some(root.0.clone()),
             dev_mods: Vec::new(),
+            pack_uses: Vec::new(),
             cache_dir: root.0.join("cache"),
             longshot: None,
             nightly: None,

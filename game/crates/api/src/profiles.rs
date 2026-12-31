@@ -16,9 +16,11 @@
 //! ```
 //!
 //! `<profile>` is the mods' ids sorted, `/` as `~`, each with `@` and its chosen name, joined by `+`
-//! (`mooki~rando@seed-12`); past [`FOLDER_MAX`] bytes, `p-` and the FNV-1a hash of that. A dotted folder inside the
-//! save folder: the sandbox already lets the game write there, and the save tools and the newest-save lookup pass
-//! over dotted folders, so the profiles are never taken for a user's saves.
+//! (`mooki~rando@seed-12`); past [`FOLDER_MAX`] bytes, `p-` and the FNV-1a hash of that. A campaign's inline mods
+//! count under the campaign, by its id and its name: an update that gives one of them `save.flags` leaves the player's
+//! playthrough where it is. A dotted folder inside the save folder: the sandbox already lets the game write there, and
+//! the save tools and the newest-save lookup pass over dotted folders, so the profiles are never taken for a user's
+//! saves.
 //!
 //! The mods' own per-save data (`storage.save`) is never kept in that tree: there is one per-save store,
 //! `<saves>/modstore/save/<uid>/slot_NN/`, and a profile's slot NN is its `slot_NN/.profiles/<profile>/` there
@@ -68,6 +70,8 @@ pub struct ProfileMod {
     pub separate: bool,
     /// It asks for `save.flags`.
     pub save_flags: bool,
+    /// The campaign whose inline mod it is: the profile's folder is named by that one's id, never by this one's.
+    pub campaign: Option<String>,
 }
 
 impl ProfileMod {
@@ -80,7 +84,13 @@ impl ProfileMod {
             version: m.version,
             separate: m.saves == Saves::Separate,
             save_flags: asks(Permission::SaveFlags),
+            campaign: None,
         }
+    }
+
+    /// The id it counts under in the profile's name: its campaign's for an inline mod, else its own.
+    fn counts_as(&self) -> &str {
+        self.campaign.as_deref().unwrap_or(&self.id)
     }
 
     /// Whether it plays in a profile of its own.
@@ -97,6 +107,8 @@ pub struct Profile {
     pub folder: Option<String>,
     /// The mods that make it its own, by id, each with the name it chose (`None`: its base profile).
     pub owners: BTreeMap<String, Option<String>>,
+    /// The inline mods among them, each with its campaign: the name they choose is the campaign's.
+    pub inline: BTreeMap<String, String>,
     /// No mod of it adds flags to the game's own save.
     pub vanilla_compatible: bool,
 }
@@ -105,7 +117,7 @@ impl Profile {
     /// The player's own saves.
     #[must_use]
     pub fn default_profile() -> Self {
-        Self { folder: None, owners: BTreeMap::new(), vanilla_compatible: true }
+        Self { vanilla_compatible: true, ..Self::default() }
     }
 
     /// Its id as the API says it: `default`, or its folder's name.
@@ -168,16 +180,16 @@ fn fnv64(s: &str) -> u64 {
 /// not one [`check_name`] takes is no name): the default when none plays in a profile of its own.
 #[must_use]
 pub fn choose(mods: &[ProfileMod], names: &BTreeMap<String, String>) -> Profile {
-    let owners: BTreeMap<String, Option<String>> = mods
-        .iter()
-        .filter(|m| m.own_profile())
-        .map(|m| (m.id.clone(), names.get(&m.id).filter(|n| check_name(n).is_ok()).cloned()))
-        .collect();
+    let own = || mods.iter().filter(|m| m.own_profile());
+    let name = |m: &ProfileMod| names.get(m.counts_as()).filter(|n| check_name(n).is_ok()).cloned();
+    let owners: BTreeMap<String, Option<String>> = own().map(|m| (m.id.clone(), name(m))).collect();
     if owners.is_empty() {
         return Profile::default_profile();
     }
+    let inline = own().filter_map(|m| Some((m.id.clone(), m.campaign.clone()?))).collect();
+    let named: BTreeMap<&str, Option<String>> = own().map(|m| (m.counts_as(), name(m))).collect();
     let mut folder = String::new();
-    for (i, (id, name)) in owners.iter().enumerate() {
+    for (i, (id, name)) in named.iter().enumerate() {
         if i > 0 {
             folder.push('+');
         }
@@ -192,7 +204,7 @@ pub fn choose(mods: &[ProfileMod], names: &BTreeMap<String, String>) -> Profile 
         folder = format!("p-{:016x}", fnv64(&folder));
     }
     let vanilla_compatible = !mods.iter().any(|m| m.save_flags);
-    Profile { folder: Some(folder), owners, vanilla_compatible }
+    Profile { folder: Some(folder), owners, inline, vanilla_compatible }
 }
 
 /// The names in `names.json`'s text (format 1: `{"format":1,"names":{"owner/name":"seed-12"}}`), by mod id. A file
@@ -361,7 +373,7 @@ mod tests {
     }
 
     fn m(id: &str, separate: bool, save_flags: bool) -> ProfileMod {
-        ProfileMod { id: id.into(), version: Version::new(1, 2, 3), separate, save_flags }
+        ProfileMod { id: id.into(), version: Version::new(1, 2, 3), separate, save_flags, campaign: None }
     }
 
     #[test]

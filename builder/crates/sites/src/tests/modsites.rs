@@ -19,7 +19,7 @@ fn own(name: &str, extra: &str) -> String {
 }
 
 fn module(id: &str, rows: &str) -> ModTable {
-    ModTable { id: id.into(), hash: format!("sha256:{}", id.len()), text: table_of(rows) }
+    ModTable { id: id.into(), hash: format!("sha256:{}", id.len()), text: table_of(rows), own: None }
 }
 
 /// F: the mods' function (its signature once in the code); G: a second copy of its first word; H: the game's site.
@@ -138,4 +138,63 @@ fn an_entry_settles_a_signature_found_twice_and_a_branch_is_one_sites() {
     let list = out.list();
     assert!(list.contains("found 2 times in this game's code, and no builds entry names this build's"), "{list}");
     assert!(list.contains("has a branch or allow site of the game's or another mod's"), "{list}");
+}
+
+/// A campaign's inline submods share their sites (docs/modding/campaigns.md, "A submod's own hooks"): one site per
+/// name, a clash an error that leaves the later table out naming the other submod; no function to call; and a
+/// submod's table gathered with its siblings' rows hooks them by their names as its own.
+#[test]
+fn a_campaigns_submods_share_their_sites_one_site_per_name() {
+    use crate::modsites::{campaign_clashes, gathered, parse_mod_table};
+    let talk = table_of("[[site]]\nsite = \"items.pouchAdd\"\nname = \"talked\"\ndoc = \"d\"\n");
+    let pick = table_of("[[site]]\nsite = \"items.pouchAdd\"\nname = \"picked\"\ndoc = \"d\"\n");
+    let again = table_of("[[site]]\nsite = \"items.pouchAdd\"\nname = \"talked\"\ndoc = \"d\"\n");
+    let call = format!(
+        "{talk}[[function]]\nname = \"count\"\ndoc = \"d\"\nsignature = \"d503201f\"\nargs = [\"x0:ptr:it\"]\n\
+         returns = [\"w0:i32:n\"]\n"
+    );
+    let out = campaign_clashes(&[("c/npcs", &talk), ("c/pickups", &pick), ("c/dialogs", &again), ("c/items", &call)]);
+    assert_eq!(out[..2], [None, None], "two names, two submods: no clash");
+    let clash = out[2].as_deref().unwrap_or_default();
+    assert!(clash.contains("\"talked\" is also c/npcs's") && clash.contains("one site per name"), "{clash}");
+    let function = out[3].as_deref().unwrap_or_default();
+    assert!(function.contains("calls no game function") && function.contains("Mod API service"), "{function}");
+
+    let both = gathered(&pick, &[&talk]).unwrap();
+    let rows = parse_mod_table(&both, "sites.toml").unwrap();
+    let names: Vec<&str> = rows.iter().map(|r| r.name()).collect();
+    assert_eq!(names, ["picked", "talked"], "its own first, then its sibling's: {both}");
+    let many: String =
+        (0..32).map(|k| format!("[[site]]\nsite = \"items.pouchAdd\"\nname = \"s{k}\"\ndoc = \"d\"\n")).collect();
+    let err = gathered(&pick, &[&table_of(&many)]).unwrap_err();
+    assert!(err.contains("at most 32"), "more than a mod's sites in all: {err}");
+}
+
+/// #3893 review 8598 B2: the rows a pack's sibling shares are optional. A shared row this game version lacks costs
+/// only the sharing: the mod is placed with its own table, and a mod with no table alone is still left out whole.
+#[test]
+fn a_shared_row_not_found_costs_only_the_sharing() {
+    use crate::modsites::gathered;
+    let fx = fx();
+    let image = fx.image();
+    let (game, placed) = game_site();
+    let wrapped = BTreeSet::new();
+    let around = Around { placed: Some(&placed), sites: &game, wrapped: &wrapped };
+    let mine = table_of("[[site]]\nsite = \"items.pouchAdd\"\nname = \"pouch\"\ndoc = \"d\"\n");
+    let lost = table_of("[[site]]\nsite = \"no.suchSite\"\nname = \"gone\"\ndoc = \"d\"\n");
+    let whole = gathered(&mine, &[&lost]).unwrap();
+    let shared = ModTable { own: Some(mine.clone()), ..module("a/mine", "") };
+    let shared = ModTable { text: whole.clone(), ..shared };
+    let alone = ModTable { text: whole, ..module("b/alone", "") };
+    let out = place_mods(&[shared, alone], &image, &fx.plan, &around);
+    let list = out.list();
+    let lines: Vec<&str> = list.lines().collect();
+    assert_eq!(lines[1], "a/mine\tsha256:6\tpouch\t-\tworker\tevent\tentry\t0\t-\tx0:ptr:item\titems.pouchAdd\t");
+    assert_eq!(lines.iter().filter(|l| l.starts_with("a/mine\t")).count(), 1, "its own row only: {list}");
+    assert!(
+        out.log.iter().any(|l| l.contains("a/mine: its own sites only") && l.contains("no.suchSite")),
+        "{:#?}",
+        out.log
+    );
+    assert!(lines.iter().any(|l| l.starts_with("b/alone\t") && l.contains("not in this game build")), "{list}");
 }

@@ -754,6 +754,8 @@ struct Tab {
     safe_start: u8,
     edits: Vec<String>,
     cheats: Vec<CheatLine>,
+    /// What the builder's `packs` answers (`put`'s `packs`); none: the game has no builder that lists them.
+    packs: Option<J>,
 }
 
 static TAB: Mutex<Option<Tab>> = Mutex::new(None);
@@ -831,6 +833,14 @@ impl ModsTabHost for FakeModsTab {
         with(|t| t.edits.push("restartToApply".to_owned()));
     }
 
+    fn packs(&self, _ask: bool) -> Option<Result<J, String>> {
+        Some(with(|t| t.packs.clone()).ok_or_else(|| "the game has no channel to its builder".to_owned()))
+    }
+
+    fn switch_pack(&self, pack: &str) {
+        with(|t| t.edits.push(format!("switchPack {pack:?}")));
+    }
+
     fn cheats(&self) -> Vec<CheatLine> {
         with(|t| t.cheats.clone())
     }
@@ -863,14 +873,15 @@ fn status_of(name: &str) -> PageStatus {
 /// `game.modsTab.put(tab)`: the tab from now on. Each mod `{ id, name?, enabled?, system?, required?, live?, detail?,
 /// note?, listNoted?, loadsLast?, folder? (the id's last part by default), warning?, asks?, build?, held?, dependents?, cheatsFolder?, page?: { state?, status?, version?, author?, canRestart?,
 /// changes?, debugKey? (its Open debug page key, last of its settings while debugPage), debugPage? (it has a debug page
-/// mounted), settingsPage? ("headed" or "bare": its own settings page, mounted) } }` (a mod with a page by default); and `changed`, `rebuild`, `listBad`, `builder`, `safeStart`, `reload: { later
+/// mounted), settingsPage? ("headed" or "bare": its own settings page, mounted), campaign?: { title, description? } } }` (a mod with a page by default); and `changed`, `rebuild`, `listBad`, `builder`, `safeStart`, `reload: { later
 /// }`, `cheats: [{ name, folder, note?, kind, on }]`, `keybinds: [{ modId, action, label, key?, pad?, setting?, clashes? }]`,
 /// `commands: [{ modId, id, label, help? }]` (no arguments), `hud: [{ modId, key, label }]` (at its mod's own place),
-/// `prompt: { serial?, modId, modName, version, asked: [<permission>] }` (a permission prompt waiting, as turning a mod on
-/// asks) and `startupFailed` (what `startupFailed()` says; left out: null, the start still under way). A
-/// page's `settings` are declarations as `game.menu.declare`'s (no `page`), each at its default, `editable` unless
-/// false, its words as declared unless `translated: { label?, options? }` gives them as the mod's strings translate
-/// them.
+/// `prompt: { serial?, modId, modName, version, asked: [<permission>] }` (a permission prompt waiting, as turning a mod
+/// on asks), `startupFailed` (what `startupFailed()` says; left out: null, the start still under way), `campaignWaits:
+/// { campaign, mod, canAllow?, ownSaves? }` (what `campaignWaits()` says; left out: null) and `packs` (what
+/// `packs()` answers, the builder's `{ active, packs }`; left out: it rejects, no builder). A page's `settings` are
+/// declarations as `game.menu.declare`'s (no `page`), each at its default, `editable` unless false, its words as
+/// declared unless `translated: { label?, options? }` gives them as the mod's strings translate them.
 pub fn put(a: &J) -> Result<J, String> {
     bump();
     let b = |v: &J, k: &str| v.get(k).and_then(J::as_bool);
@@ -942,6 +953,14 @@ pub fn put(a: &J) -> Result<J, String> {
                         })
                         .collect(),
                     changes: text(&p, "changes"),
+                    // (`{ title, description? }`: the campaign its manifest declares)
+                    campaign: p.get("campaign").and_then(|c| {
+                        Some(api::manifest::Campaign {
+                            title: c.get("title")?.as_str()?.to_owned(),
+                            description: text(c, "description"),
+                            uses: Vec::new(),
+                        })
+                    }),
                 })
             }
         };
@@ -959,6 +978,17 @@ pub fn put(a: &J) -> Result<J, String> {
             system: b(m, "system").unwrap_or(false),
             loads_last: b(m, "loadsLast").unwrap_or(false),
             required: b(m, "required").unwrap_or(false),
+            // (`partOf`: the fake tab's campaign rows, given as the tab would show them)
+            part_of: m.get("partOf").and_then(J::as_str).unwrap_or_default().to_owned(),
+            part_title: m
+                .get("partOf")
+                .and_then(J::as_str)
+                .unwrap_or_default()
+                .split(", from ")
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches("'s own")
+                .to_owned(),
             asks: b(m, "asks").unwrap_or(false),
             warning: text(m, "warning"),
             build: b(m, "build").unwrap_or(false),
@@ -977,6 +1007,12 @@ pub fn put(a: &J) -> Result<J, String> {
         list_bad: b(a, "listBad").unwrap_or(false),
         restart_later: b(&reload, "later").unwrap_or(false),
         startup_failed: a.get("startupFailed").and_then(J::as_u64).and_then(|n| u32::try_from(n).ok()),
+        campaign_waits: a.get("campaignWaits").filter(|w| w.is_object()).map(|w| api::loader::CampaignWaits {
+            campaign: text(w, "campaign"),
+            mod_name: text(w, "mod"),
+            can_allow: b(w, "canAllow").unwrap_or(true),
+            own_saves: b(w, "ownSaves").unwrap_or(false),
+        }),
         shared: api::services::shared::SharedView {
             keybinds: a
                 .get("keybinds")
@@ -1032,6 +1068,7 @@ pub fn put(a: &J) -> Result<J, String> {
             serial: p.get("serial").and_then(J::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(1),
             next_start: p.get("nextStart").and_then(serde_json::Value::as_bool).unwrap_or(false),
             own_saves: p.get("ownSaves").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            campaign: text(p, "campaign"),
             kind: api::perms::PromptKind::Enable,
             mod_id: text(p, "modId"),
             mod_name: text(p, "modName"),
@@ -1080,6 +1117,7 @@ pub fn put(a: &J) -> Result<J, String> {
     with(|t| {
         t.snap = Arc::new(snap);
         t.builder = b(a, "builder").unwrap_or(false);
+        t.packs = a.get("packs").filter(|p| !p.is_null()).cloned();
         t.safe_start = a.get("safeStart").and_then(J::as_u64).and_then(|n| u8::try_from(n).ok()).unwrap_or(0);
         t.cheats = cheats;
     });

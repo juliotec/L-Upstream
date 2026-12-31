@@ -46,7 +46,7 @@ pub mod ops;
 pub mod out;
 pub mod profile;
 mod record;
-pub use record::record_mods;
+pub use record::{Brought, brought, record_mods};
 pub mod repo;
 mod report;
 mod scan;

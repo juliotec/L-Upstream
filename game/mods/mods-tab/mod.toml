@@ -8,7 +8,7 @@ api = "0.1"
 runtime = "js"
 entry = "src/main.tsx"
 # state.read and ui.hud: the one notice, as play begins, that mods of the player's did not load (src/main.tsx).
-permissions = ["mods.host", "ui.settings", "state.read", "ui.hud"]
+permissions = ["mods.host", "settings.host", "ui.settings", "state.read", "ui.hud"]
 system = { enabled = "always", required = true }
 
 [game]

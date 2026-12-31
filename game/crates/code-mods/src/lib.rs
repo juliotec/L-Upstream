@@ -639,11 +639,92 @@ pub fn manifest_of(text: &[u8]) -> Option<(String, Vec<String>)> {
 /// reads.
 #[must_use]
 pub fn loads_last(dir: &Path) -> bool {
-    mod_manifest::read(dir, MANIFEST_MAX as usize - 1)
-        .ok()
-        .flatten()
-        .and_then(|f| f.value().ok())
-        .is_some_and(|m| m.get("order").and_then(serde_json::Value::as_str) == Some("last"))
+    let read = mod_manifest::read(dir, MANIFEST_MAX as usize - 1).ok().flatten();
+    read.and_then(|f| f.value().ok()).is_some_and(|m| asks_last(&m))
+}
+
+/// [`loads_last`] of a manifest's text.
+#[must_use]
+pub fn text_loads_last(text: &[u8]) -> bool {
+    mod_manifest::to_value(text).is_ok_and(|m| asks_last(&m))
+}
+
+/// Whether the manifest `m` asks to load last.
+fn asks_last(m: &serde_json::Value) -> bool {
+    m.get("order").and_then(serde_json::Value::as_str) == Some("last")
+}
+
+/// Whether a manifest's text is a campaign's (its `[campaign]` table: docs/modding/campaigns.md).
+#[must_use]
+pub fn is_campaign(text: &[u8]) -> bool {
+    mod_manifest::to_value(text).ok().is_some_and(|d| d.get("campaign").is_some())
+}
+
+/// A mod read below a folder of another: an inline submod's files in its campaign's (`mods/<name>/...`).
+struct Below<'a> {
+    of: &'a dyn ModRead,
+    dir: String,
+}
+
+impl ModRead for Below<'_> {
+    fn kind(&self, rel: &str) -> Option<Kind> {
+        self.of.kind(&format!("{}/{rel}", self.dir))
+    }
+
+    fn list(&self, rel: &str) -> Vec<(String, Kind)> {
+        self.of.list(&format!("{}/{rel}", self.dir))
+    }
+
+    fn read(&self, rel: &str, max: u64) -> Option<Vec<u8>> {
+        self.of.read(&format!("{}/{rel}", self.dir), max)
+    }
+}
+
+/// A campaign's inline submods, as the game's loader finds them (`api::loader`'s `find_inline`): each folder of its
+/// `mods/` with a `mod.toml` (none whose name starts with `.`, `-` or `_`), any id, each with its own code files (its
+/// `sites.toml`: a submod's own hooks, docs/modding/campaigns.md) and the campaign's id. `path` gives a submod's place
+/// on disk from its folder's name in the campaign (a package's: the package). `place`: the campaign's, and its submods'
+/// (a package's: their ExeFS patches never read, `exefs_read`, as the game's loader reads them from the package
+/// unpacked, `Loader::code_files`). `source`: a pin's record's source, whose submods' trust names it as the campaign's
+/// own does (`Loader::copy_from`).
+fn inline_submods(
+    campaign: &dyn ModRead,
+    id: &str,
+    rel: &str,
+    place: Place,
+    source: Option<&str>,
+    path: &dyn Fn(&str) -> PathBuf,
+) -> Vec<CodeMod> {
+    let mut names: Vec<String> =
+        campaign.list("mods").into_iter().filter(|(_, k)| *k == Kind::Dir).map(|(n, _)| n).collect();
+    names.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    let mut out = Vec::new();
+    for name in names {
+        if name.starts_with(['.', '-', '_']) {
+            continue;
+        }
+        let sub = Below { of: campaign, dir: format!("mods/{name}") };
+        let Some(manifest) = sub.read(mod_manifest::NAME, MANIFEST_MAX - 1) else { continue };
+        let Some((sub_id, permissions)) = manifest_of(&manifest) else { continue };
+        let at = Path::new("mods").join(&name);
+        let exefs = exefs_read(place) && permissions.iter().any(|p| p == EXEFS);
+        let from = source.map_or_else(|| from_content(&sub), |s| from_source(&sub_id, s));
+        out.push(CodeMod {
+            id: sub_id,
+            rel: format!("{rel}/mods/{name}"),
+            place,
+            path: path(&at.to_string_lossy()),
+            files: code_files(&sub, exefs),
+            from,
+            permissions,
+            manifest,
+            campaign: Some(id.to_owned()),
+            campaign_root: false,
+            unplayed: false,
+            with_story: false,
+        });
+    }
+    out
 }
 
 /// A manifest mod with code or not, as [`find`] found it.
@@ -659,11 +740,33 @@ pub struct CodeMod {
     pub path: PathBuf,
     /// Its `permissions`.
     pub permissions: Vec<String>,
+    /// Its `mod.toml` (empty for a mod of the emulators' layout).
+    pub manifest: Vec<u8>,
     /// Its code files ([`code_files`]), empty for none.
     pub files: Vec<(String, Vec<u8>)>,
     /// What the trust file's entry of it must say in its `"from"` ([`from_source`] of a pin, [`from_content`] of a
     /// folder or a package).
     pub from: String,
+    /// The campaign whose folder (or package) holds it, for an inline submod (its `mods/<name>/`, as the game's loader
+    /// finds them); `None` for any other mod.
+    pub campaign: Option<String>,
+    /// Whether it is a campaign's root mod (its manifest's `[campaign]`): a reused pack's is left out of a run that
+    /// reuses it (docs/modding/campaigns.md#reusing-a-mod-pack: one campaign a run).
+    pub campaign_root: bool,
+    /// An inline submod whose campaign (or that copy of it) is not the one played: off for the build, whatever the list
+    /// says of its id, as the game never loads it then (`Loader::unplayed`).
+    pub unplayed: bool,
+    /// An inline submod of the campaign played, in a mod pack: on with its story, whatever the list says of its id (that
+    /// entry is another copy's), as the game loads it (`Loader::on_with_story`).
+    pub with_story: bool,
+}
+
+/// Whether `profile` is a mod pack's (`<profile>/modpacks/<name>/` with its `modpack.json`, as `modtool::packs::parent`
+/// tells one).
+#[must_use]
+pub fn is_pack(profile: &Path) -> bool {
+    profile.parent().and_then(Path::file_name).is_some_and(|n| n == "modpacks")
+        && profile.join("modpack.json").is_file()
 }
 
 impl CodeMod {
@@ -671,6 +774,21 @@ impl CodeMod {
     #[must_use]
     pub fn names(&self) -> Vec<String> {
         self.files.iter().map(|(n, _)| n.clone()).collect()
+    }
+
+    /// Whether it, a campaign's inline copy, stands for every other copy of its id while that campaign is played: it
+    /// can't run twice (code of its own, `claims`, a setting kept in the game's options, an `anchor`), as the game's
+    /// loader tells one (`Loader::split_frozen_copies`). Any other runs beside them under its own key.
+    #[must_use]
+    pub fn replaces_every_copy(&self) -> bool {
+        if !self.files.is_empty() {
+            return true;
+        }
+        let Ok(m) = mod_manifest::to_value(&self.manifest) else { return false };
+        let list = |k: &str| m.get(k).and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+        m.get("anchor").is_some()
+            || !list("claims").is_empty()
+            || list("settings").iter().any(|s| s.get("store").and_then(serde_json::Value::as_str) == Some("options"))
     }
 }
 
@@ -711,14 +829,43 @@ pub fn plain_id(rel: &str) -> String {
 /// it).
 #[must_use]
 pub fn find(profile: &Path, store: Option<&Path>) -> Vec<CodeMod> {
+    find_playing(profile, store, true)
+}
+
+/// [`find`] of a pack a campaign reuses: its own mods, no campaign of its played, so none of its mods is replaced by one
+/// its campaign holds inline; its campaigns and their inline mods left out (`Loader::find_reused`).
+#[must_use]
+pub fn find_reused(profile: &Path, store: Option<&Path>) -> Vec<CodeMod> {
+    let mut mods = find_playing(profile, store, false);
+    mods.retain(|m| !m.campaign_root && m.campaign.is_none());
+    mods
+}
+
+fn find_playing(profile: &Path, store: Option<&Path>, story: bool) -> Vec<CodeMod> {
     let layout = profile_mods::Layout::new(profile);
     let root = profile_mods::mods(&layout);
     let mut out: Vec<CodeMod> = Vec::new();
     let mut plain: Vec<CodeMod> = Vec::new();
-    let add = |m: CodeMod, out: &mut Vec<CodeMod>| match out.iter().position(|o| o.id == m.id) {
-        None => out.push(m),
-        Some(k) if replaces(out[k].place, m.place) => out[k] = m,
-        Some(_) => {}
+    // (a campaign's inline copy of an id another copy has, another campaign's inline one too: chosen after, as the
+    // game chooses, by the campaign played. Until then the player's own copy stands, else the first found:
+    // `Loader::merge_ids`)
+    let mut frozen: Vec<CodeMod> = Vec::new();
+    // (each copy found that is no campaign's inline one, and the packages of an id a package came before: which version
+    // plays is the list's to say, `plays`)
+    let mut copies: Vec<OwnCopy> = Vec::new();
+    let mut packages: Vec<CodeMod> = Vec::new();
+    let mut add = |m: CodeMod, out: &mut Vec<CodeMod>| {
+        if m.campaign.is_none() {
+            copies.push(OwnCopy::of(&m));
+        }
+        match out.iter().position(|o| o.id == m.id) {
+            None => out.push(m),
+            Some(_) if m.campaign.is_some() => frozen.push(m),
+            Some(k) if out[k].campaign.is_some() => frozen.push(std::mem::replace(&mut out[k], m)),
+            Some(k) if replaces(out[k].place, m.place) => out[k] = m,
+            Some(_) if m.place == Place::Package => packages.push(m),
+            Some(_) => {}
+        }
     };
     if Fs.kind(&root) == Some(Kind::Dir) {
         for s in walk(&Fs, &root, "", 0) {
@@ -733,23 +880,60 @@ pub fn find(profile: &Path, store: Option<&Path>) -> Vec<CodeMod> {
                     let files = code_files(&InTree { tree: &Fs, dir: &s.path }, exefs);
                     let from = from_content(&InTree { tree: &Fs, dir: &s.path });
                     add(
-                        CodeMod { id, rel: s.rel, place: Place::Folder, path: s.path, permissions, files, from },
+                        CodeMod {
+                            id: id.clone(),
+                            rel: s.rel.clone(),
+                            place: Place::Folder,
+                            path: s.path.clone(),
+                            permissions,
+                            manifest: text.clone(),
+                            files,
+                            from,
+                            campaign: None,
+                            campaign_root: is_campaign(&text),
+                            unplayed: false,
+                            with_story: false,
+                        },
                         &mut out,
                     );
+                    if is_campaign(&text) {
+                        let dir = s.path.clone();
+                        let tree = InTree { tree: &Fs, dir: &dir };
+                        for m in inline_submods(&tree, &id, &s.rel, Place::Folder, None, &|n| dir.join(n)) {
+                            add(m, &mut out);
+                        }
+                    }
                 }
                 What::Package => {
                     let Ok(p) = mod_store::PackageFiles::open(&s.path, None) else { continue };
-                    let Some((id, permissions)) =
-                        p.read(mod_manifest::NAME, MANIFEST_MAX - 1).ok().and_then(|t| manifest_of(&t))
-                    else {
-                        continue;
-                    };
+                    let Some(text) = p.read(mod_manifest::NAME, MANIFEST_MAX - 1).ok() else { continue };
+                    let Some((id, permissions)) = manifest_of(&text) else { continue };
                     let files = code_files(&InFiles(&p), false);
                     let from = from_content(&InFiles(&p));
                     add(
-                        CodeMod { id, rel: s.rel, place: Place::Package, path: s.path, permissions, files, from },
+                        CodeMod {
+                            id: id.clone(),
+                            rel: s.rel.clone(),
+                            place: Place::Package,
+                            path: s.path.clone(),
+                            permissions,
+                            manifest: text.clone(),
+                            files,
+                            from,
+                            campaign: None,
+                            campaign_root: is_campaign(&text),
+                            unplayed: false,
+                            with_story: false,
+                        },
                         &mut out,
                     );
+                    // (a campaign's package: its inline submods as the game reads them, from the package unpacked;
+                    // here from the package itself, the same files)
+                    if is_campaign(&text) {
+                        for m in inline_submods(&InFiles(&p), &id, &s.rel, Place::Package, None, &|_| s.path.clone()) {
+                            add(m, &mut out);
+                        }
+                    }
                 }
                 What::Folder { exefs: true, .. } => {
                     let m = InTree { tree: &Fs, dir: &s.path };
@@ -764,18 +948,51 @@ pub fn find(profile: &Path, store: Option<&Path>) -> Vec<CodeMod> {
                         place: Place::Folder,
                         path: s.path,
                         permissions: vec![EXEFS.to_owned()],
+                        manifest: Vec::new(),
                         files,
                         from,
+                        campaign: None,
+                        campaign_root: false,
+                        unplayed: false,
+                        with_story: false,
                     });
                 }
                 What::Folder { .. } | What::Off => {}
             }
         }
     }
-    if let Some(store_dir) = store
-        && let Ok(list) = profile_mods::read(&layout.file())
-    {
-        add_pins(&mut out, store_dir, &list);
+    let list = profile_mods::read(&layout.file()).ok();
+    if let (Some(store_dir), Some(list)) = (store, &list) {
+        for m in add_pins(&out, store_dir, list) {
+            add(m, &mut out);
+        }
+    }
+    for m in packages {
+        let chosen = plays(&m.id, &out, &copies, list.as_ref()).is_some_and(|c| c.path == m.path);
+        if chosen && let Some(k) = out.iter().position(|o| o.id == m.id && o.place == Place::Package) {
+            out[k] = m;
+        }
+    }
+    // (an id both a campaign holds inline and another copy has: the inline copy with code of its own while its
+    // campaign is the one played, the first campaign on in the list's order, as the game's loader chooses
+    // (split_frozen_copies, copy_left_out); else the other, whose code the build needs: a code-less inline copy runs
+    // beside it under its own key, with nothing to build. A copy only another campaign, or another version of the one
+    // played, holds inline is no such other: the played one's stands in its place, code or none)
+    let playing = if story { playing_campaign(&out, &copies, list.as_ref()) } else { None };
+    let played =
+        |m: &CodeMod| playing.as_ref().is_some_and(|(c, at)| m.campaign.as_ref() == Some(c) && m.path.starts_with(at));
+    for m in frozen {
+        if played(&m)
+            && let Some(k) = out.iter().position(|o| o.id == m.id && !played(o))
+            && (out[k].campaign.is_some() || m.replaces_every_copy())
+        {
+            out[k] = m;
+        }
+    }
+    let pack = is_pack(profile);
+    for m in &mut out {
+        m.unplayed = m.campaign.is_some() && !played(m);
+        m.with_story = pack && played(m);
     }
     // (one id, one mod: `mods/foo` beside its converted copy `mods/local~foo`. A copy under another id holding the
     // same patches is the builder's and the game's to choose between: it depends on their switches and acceptances)
@@ -784,29 +1001,99 @@ pub fn find(profile: &Path, store: Option<&Path>) -> Vec<CodeMod> {
     out
 }
 
-/// The pins of the profile's list for ids no mod in `out` has, read from the store at `store_dir`.
-fn add_pins(out: &mut Vec<CodeMod>, store_dir: &Path, list: &profile_mods::Profile) {
+/// A copy of a mod found that is no campaign's inline one.
+struct OwnCopy {
+    id: String,
+    version: Option<[u32; 3]>,
+    path: PathBuf,
+    campaign: bool,
+}
+
+impl OwnCopy {
+    fn of(m: &CodeMod) -> Self {
+        Self { id: m.id.clone(), version: version_of(&m.manifest), path: m.path.clone(), campaign: m.campaign_root }
+    }
+}
+
+/// The campaign the game plays of the mods in `out` with the profile's list `list`, and where the copy of it that plays
+/// is: the first campaign root on in the list's order, those that ask to load last behind the others (the game's own
+/// order), whether it can load or not (no other then takes its place: `api::loader::resolve`). The version that plays
+/// says whether it is a campaign and asks to load last; with none that can (the one the list names is not there), any
+/// version makes it one, and `None` plays. One the list does not name is off, as every manifest mod.
+fn playing_campaign<'a>(
+    out: &[CodeMod],
+    copies: &'a [OwnCopy],
+    list: Option<&profile_mods::Profile>,
+) -> Option<(String, &'a Path)> {
+    let entries = list.map(profile_mods::ProfileMods::mods).unwrap_or_default();
+    let on: Vec<(&CodeMod, Option<&OwnCopy>)> = entries
+        .iter()
+        .filter(|e| e.on)
+        .filter_map(|e| out.iter().find(|m| m.id == e.id && m.campaign.is_none()))
+        .map(|m| (m, plays(&m.id, out, copies, list)))
+        .filter(|(m, c)| c.map_or_else(|| copies.iter().any(|o| o.id == m.id && o.campaign), |c| c.campaign))
+        .collect();
+    let (m, copy) = on.iter().find(|(m, c)| c.is_none() || !text_loads_last(&m.manifest)).or(on.first())?;
+    copy.map(|c| (m.id.clone(), c.path.as_path()))
+}
+
+/// The `version` of a manifest's text, `None` when it is not three whole numbers.
+fn version_of(text: &[u8]) -> Option<[u32; 3]> {
+    version_parts(mod_manifest::to_value(text).ok()?.get("version")?.as_str()?)
+}
+
+/// `"1.2.0"` as its three numbers.
+fn version_parts(s: &str) -> Option<[u32; 3]> {
+    let parts: Vec<u32> = s.split('.').map(str::parse).collect::<Result<_, _>>().ok()?;
+    parts.try_into().ok()
+}
+
+/// The copy of `id` that plays, of the `copies` found (`Loader::own_copy`): its folder or pin, when `out` has one, else
+/// of its packages; the version the list names, else the newest, the first of equal ones. `None` with none of that
+/// version.
+fn plays<'a>(
+    id: &str,
+    out: &[CodeMod],
+    copies: &'a [OwnCopy],
+    list: Option<&profile_mods::Profile>,
+) -> Option<&'a OwnCopy> {
+    let kept = out.iter().find(|m| m.id == id && m.campaign.is_none())?;
+    let copies = || copies.iter().filter(|c| c.id == id && (kept.place == Place::Package || c.path == kept.path));
+    let named = list
+        .map(profile_mods::ProfileMods::mods)
+        .unwrap_or_default()
+        .iter()
+        .find(|e| e.id == id)
+        .and_then(|e| version_parts(&entry_string(e, "version")?));
+    let version = named.or_else(|| copies().filter_map(|c| c.version).max());
+    copies().find(|c| c.version == version)
+}
+
+/// The text of the key `k` of a list's entry, `None` when it has none.
+fn entry_string(e: &profile_mods::ModEntry, k: &str) -> Option<String> {
+    e.extra.iter().find(|(n, _)| n == k).and_then(|(_, v)| serde_json::from_str::<String>(v).ok())
+}
+
+/// The pins of the profile's list for ids no mod in `out` has, read from the store at `store_dir`, a campaign's inline
+/// submods with it (read from the store's files, as the game's loader reads them). A campaign's inline copy of an id is
+/// not the player's mod of that id, whose pin is read beside it.
+fn add_pins(out: &[CodeMod], store_dir: &Path, list: &profile_mods::Profile) -> Vec<CodeMod> {
+    let mut pins = Vec::new();
     let store = mod_store::Store::at(store_dir);
-    let string = |e: &profile_mods::ModEntry, k: &str| {
-        e.extra.iter().find(|(n, _)| n == k).and_then(|(_, v)| serde_json::from_str::<String>(v).ok())
-    };
     for e in profile_mods::ProfileMods::mods(list) {
         let has_path = e.extra.iter().any(|(n, _)| n == "path");
         let Some((version, hash)) =
-            pin_wanted(has_path, string(&e, "version").as_deref(), string(&e, "hash").as_deref())
+            pin_wanted(has_path, entry_string(&e, "version").as_deref(), entry_string(&e, "hash").as_deref())
         else {
             continue;
         };
-        if out.iter().any(|m| m.id == e.id) {
+        if out.iter().chain(&pins).any(|m| m.id == e.id && m.campaign.is_none()) {
             continue;
         }
         let Ok(mod_store::PinState::Ready(_)) = store.check_pin(&e.id, &version, &hash) else { continue };
         let Some(files) = store.open(&e.id, &version).ok().filter(|f| f.hash() == hash) else { continue };
-        let Some((id, permissions)) =
-            files.read(mod_manifest::NAME, MANIFEST_MAX - 1).ok().and_then(|t| manifest_of(&t))
-        else {
-            continue;
-        };
+        let Some(text) = files.read(mod_manifest::NAME, MANIFEST_MAX - 1).ok() else { continue };
+        let Some((id, permissions)) = manifest_of(&text) else { continue };
         if id != e.id {
             continue;
         }
@@ -814,8 +1101,29 @@ fn add_pins(out: &mut Vec<CodeMod>, store_dir: &Path, list: &profile_mods::Profi
         let code = code_files(&InFiles(&files), exefs);
         let path = pin_dir(store_dir, &id, &version, &hash);
         let from = from_source(&id, &files.record().source.url);
-        out.push(CodeMod { rel: id.clone(), id, place: Place::Pin, path, permissions, files: code, from });
+        let inline = if is_campaign(&text) {
+            let source = Some(files.record().source.url.as_str());
+            inline_submods(&InFiles(&files), &id, &id, Place::Pin, source, &|n| path.join(n))
+        } else {
+            Vec::new()
+        };
+        pins.push(CodeMod {
+            rel: id.clone(),
+            id,
+            place: Place::Pin,
+            path,
+            permissions,
+            files: code,
+            from,
+            campaign: None,
+            campaign_root: is_campaign(&text),
+            unplayed: false,
+            with_story: false,
+            manifest: text,
+        });
+        pins.extend(inline);
     }
+    pins
 }
 
 #[cfg(test)]

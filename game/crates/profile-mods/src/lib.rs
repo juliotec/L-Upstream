@@ -29,6 +29,10 @@ use std::path::{Path, PathBuf};
 pub const TRUST: &str = "trust.json";
 /// The mods' folder.
 pub const MODS: &str = "mods";
+/// The key of an entry that is no mod of the list's: the player's answers (its switch, its permissions) of one its
+/// campaign holds inline or a reused pack brings. Its value names which: that campaign's id, or that pack's folder. The
+/// answers are of the mod from there alone, never of another's with the same id.
+pub const BROUGHT: &str = "brought";
 
 /// The profile's `trust.json`.
 #[must_use]

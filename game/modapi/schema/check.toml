@@ -1,0 +1,39 @@
+# The module "longshot/check": a check module's two calls (a mod's manifest's `check`). Game side: none (a check never
+# runs in play); api::services::check (the run's brought mods and the flags named), run by the builder's campaign check
+# (game/crates/modtool/src/testing_game/campaign_check.rs: `mod check <campaign>`, and a campaign's `mod test`).
+# docs/modding/campaigns.md, "Checking a campaign's data".
+
+[namespace]
+name = "check"
+since = "0.1"
+doc = """A check module's calls (the manifest's `check`). The campaign check (`Longshot.exe mod check <campaign>`, and \
+a campaign's `mod test` as its first test) runs the check module of each mod the campaign brings, in the content \
+module's context, anchored as the mod is (`longshot/files` reads the campaign's data), never in play. A check throws \
+on a fault of the data (the check names the mod and the error), may read the data of the other mods the campaign \
+brings (`brought`), and names the campaign flags its data needs kept (`named`): the campaign check compares them all \
+with the campaign's `[[saveFlags]]`. Called outside a check (a content module's start, in play): ContextError."""
+
+[[function]]
+name = "brought"
+since = "0.1"
+permission = "none"
+contexts = ["content"]
+doc = """Whether the campaign checked brings a mod: one of its inline submods or a mod its dependencies name, found \
+as the game's loader finds it. A check reads another mod's data, or checks its own against it, only when that mod \
+is brought."""
+params = [{ name = "id", type = "string", doc = "The mod's id: `system/campaign-npcs`, `me/my-campaign.npcs`." }]
+returns = { type = "bool", doc = "The campaign brings it." }
+throws = ["ContextError"]
+
+[[function]]
+name = "named"
+since = "0.1"
+permission = "none"
+contexts = ["content"]
+doc = """Names campaign flags the mod's data needs kept: each the id of one of the campaign's save flags (its \
+`[[saveFlags]]`' `id`, a flag `:Name` of the data without its `:`). May be called more than once; the names are \
+added up. A flag named and not declared by the campaign fails the check (the game would not keep it); a flag \
+declared and named by no mod is a warning."""
+ts = "named(ids: readonly string[]): void"
+params = [{ name = "ids", type = "value", doc = "The flags' ids (a list of texts), 1 to 64 characters each, at most 4096 in a run." }]
+throws = ["ContextError", "ArgumentError", "LimitError"]

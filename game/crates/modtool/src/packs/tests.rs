@@ -643,6 +643,37 @@ fn pack_preparation_holds_a_build_without_switching_the_selected_version() {
     assert_eq!(metadata(&pack).unwrap()["version"], "new");
 }
 
+/// A pack removed: the player's answers of its mods, kept by a pack whose campaign reuses it, go with it, the trust
+/// file's too: a pack put in the same folder later is asked about again. Another pack's answers stay, and a pack that
+/// kept none is not written.
+#[test]
+fn a_removed_packs_answers_leave_the_packs_that_reused_it() {
+    let (s, b) = setup("pack-remove-answers");
+    let dir = s.path().join("profile");
+    for name in ["Tools", "Story", "Plain"] {
+        run(&b, &["modpack", "new", "--name", name]);
+    }
+    let at = |pack: &str| resolve(&dir, pack).unwrap();
+    let e = |id: &str, by: &str| json!({"id": id, "brought": by, "on": true, "granted": ["input.write"]});
+    let list = at("local.story").join("profile.json");
+    let mut story: Value = serde_json::from_slice(&read(&list).unwrap()).unwrap();
+    story["mods"] = json!([e("tb/lib", "local.tools"), e("tb/other", "local.others")]);
+    fs::write(&list, story.to_string()).unwrap();
+    let from = format!("source:sha256:{}", "b".repeat(64));
+    let mut t = profile::Trust::read(&at("local.story")).unwrap();
+    t.set("tb/lib", &from, "granted", r#"["memory.write"]"#).unwrap();
+    t.set("tb/other", &from, "granted", r#"["memory.write"]"#).unwrap();
+    t.write().unwrap();
+    let plain = fs::read(at("local.plain").join("profile.json")).unwrap();
+    run(&b, &["modpack", "remove", "local.tools", "--yes"]);
+    let after: Value = serde_json::from_slice(&read(&list).unwrap()).unwrap();
+    assert_eq!(after["mods"], json!([e("tb/other", "local.others")]), "{after}");
+    let t = profile::Trust::read(&at("local.story")).unwrap();
+    assert!(t.granted("tb/lib", &from).is_empty(), "the unsafe ones too");
+    assert_eq!(t.granted("tb/other", &from), ["memory.write"]);
+    assert_eq!(fs::read(at("local.plain").join("profile.json")).unwrap(), plain, "not written");
+}
+
 #[test]
 fn removed_packs_cannot_be_recreated_by_stale_edits() {
     let (s, b) = setup("pack-edit-lock");
@@ -1126,4 +1157,469 @@ fn a_pack_summary_may_be_222_bytes() {
     };
     assert!(Manifest::parse(manifest(&"a".repeat(222)).as_bytes(), false).is_ok());
     assert!(Manifest::parse(manifest(&"a".repeat(223)).as_bytes(), false).is_err());
+}
+
+/// The game's list of packs (`packs`, a story chooser's): each installed pack, the one played (`active`), whether it
+/// fits, and its campaign: the mod of its list with `[campaign]`, its title its pack's name when it gives none. From a
+/// pack, the player's own profile's packs.
+#[test]
+fn the_game_lists_the_packs_and_each_one_s_campaign() {
+    let (s, mut b) = setup("pack-campaign-listing");
+    let dir = s.path().join("profile");
+    assert_eq!(b.with(listing).unwrap(), json!({"active": null, "packs": []}));
+    run(&b, &["modpack", "new", "--name", "Plain Pack"]);
+    run(&b, &["modpack", "new", "--name", "Story Pack"]);
+    let story = resolve(&dir, "local.story-pack").unwrap();
+    let mut author = FakeBuilder::new("pack-listing-author");
+    author.profile_dir = Some(story.clone());
+    author.output = OutputMode::Json;
+    s.write("tale/mod.toml", toml_of(r#"{"id":"me/tale","name":"Tale","version":"1.0.0","campaign":{}}"#));
+    run(&author, &["add", s.path().join("tale").to_str().unwrap()]);
+    let l = b.with(listing).unwrap();
+    assert_eq!(l["active"], Value::Null);
+    let folders: Vec<_> = l["packs"].as_array().unwrap().iter().map(|p| p["folder"].clone()).collect();
+    assert_eq!(folders, [json!("local.plain-pack"), json!("local.story-pack")]);
+    assert_eq!(l["packs"][0]["campaign"], Value::Null, "no [campaign]: no campaign");
+    assert_eq!(l["packs"][0]["fits"], true);
+    assert_eq!(l["packs"][1]["campaign"], json!({"id":"me/tale","title":"Story Pack","description":""}));
+    // (from inside the pack: the same list, it the active one)
+    b.profile_dir = Some(story);
+    let from_pack = b.with(listing).unwrap();
+    assert_eq!(from_pack["active"], "local.story-pack");
+    assert_eq!(from_pack["packs"], l["packs"]);
+}
+
+/// A campaign's inline submods count as its pack's when the pack is checked (the game's list of packs, a switch's
+/// check), as the game loads them: a dependency on one is met, and one whose id the pack holds already is the
+/// campaign's frozen copy, the campaign's dependency on it met by it at any version. Without them the pack would not
+/// fit: the title list would leave its campaign out.
+#[test]
+fn a_campaign_s_inline_submods_and_frozen_copies_count_for_its_pack_s_fit() {
+    let (s, b) = setup("pack-inline-fit");
+    let dir = s.path().join("profile");
+    run(&b, &["modpack", "new", "--name", "Story"]);
+    let story = resolve(&dir, "local.story").unwrap();
+    let mut author = FakeBuilder::new("pack-inline-fit-author");
+    author.profile_dir = Some(story);
+    author.output = OutputMode::Json;
+    let m = |id: &str, v: &str, extra: &str| toml_of(&format!(r#"{{"id":"{id}","name":"N","version":"{v}"{extra}}}"#));
+    s.write("lib/mod.toml", m("tb/lib", "0.2.0", ""));
+    s.write(
+        "tale/mod.toml",
+        m("me/tale", "1.0.0", r#","dependencies":["me/tale.maps", "tb/lib < 0.2.0"],"campaign":{}"#),
+    );
+    s.write("tale/mods/maps/mod.toml", m("me/tale.maps", "1.0.0", r#","dependencies":["tb/lib < 0.2.0"]"#));
+    s.write("tale/mods/lib/mod.toml", m("tb/lib", "0.1.0", ""));
+    run(&author, &["add", s.path().join("lib").to_str().unwrap()]);
+    run(&author, &["add", s.path().join("tale").to_str().unwrap()]);
+    let rows = b.with(listing).unwrap()["packs"].clone();
+    assert_eq!(rows[0]["fits"], true, "{rows}");
+    assert_eq!(rows[0]["campaign"]["id"], "me/tale");
+    // (its inline submod gone: the dependency on it is not met)
+    let tale = resolve(&dir, "local.story").unwrap().join("mods");
+    let folder = fs::read_dir(&tale).unwrap().flatten().find(|e| e.path().join("mods/maps").is_dir()).unwrap().path();
+    fs::remove_dir_all(folder.join("mods/maps")).unwrap();
+    let rows = b.with(listing).unwrap()["packs"].clone();
+    assert_eq!(rows[0]["fits"], false, "{rows}");
+}
+
+/// A campaign's own copy of an id the pack has too is judged as the game loads it: one that runs beside the pack's meets
+/// the campaign's need at any version; one that stands for it (a claim, its own code) only at a version the need takes,
+/// whatever the pack's is, for the pack's other mods too.
+#[test]
+fn a_campaign_s_copy_that_stands_for_the_pack_s_must_be_a_version_its_needs_take() {
+    let (s, b) = setup("pack-inline-replaces");
+    let dir = s.path().join("profile");
+    run(&b, &["modpack", "new", "--name", "Story"]);
+    let story = resolve(&dir, "local.story").unwrap();
+    let mut author = FakeBuilder::new("pack-inline-replaces-author");
+    author.profile_dir = Some(story.clone());
+    author.output = OutputMode::Json;
+    let m = |id: &str, v: &str, extra: &str| {
+        toml_of(&format!(r#"{{"id":"{id}","name":"N","version":"{v}","api":"0.1"{extra}}}"#))
+    };
+    s.write("lib/mod.toml", m("tb/lib", "0.2.0", ""));
+    s.write("hud/mod.toml", m("tb/hud", "1.0.0", ""));
+    s.write("tale/mod.toml", m("me/tale", "1.0.0", r#","campaign":{}"#));
+    s.write("tale/mods/lib/mod.toml", m("tb/lib", "0.1.0", ""));
+    for name in ["lib", "hud", "tale"] {
+        run(&author, &["add", s.path().join(name).to_str().unwrap()]);
+    }
+    let folder = |id: &str| {
+        let at = |e: &fs::DirEntry| fs::read_to_string(e.path().join("mod.toml")).is_ok_and(|t| t.contains(id));
+        fs::read_dir(story.join("mods")).unwrap().flatten().find(at).unwrap().path()
+    };
+    let (tale, hud) = (folder("me/tale"), folder("tb/hud"));
+    let (newer, older) = (r#","dependencies":["tb/lib >= 0.2.0"]"#, r#","dependencies":["tb/lib < 0.2.0"]"#);
+    for (what, claims, sites) in
+        [("beside", "", false), ("claims", r#","claims":["camera"]"#, false), ("code", "", true)]
+    {
+        fs::write(tale.join("mods/lib/mod.toml"), m("tb/lib", "0.1.0", claims)).unwrap();
+        if sites {
+            fs::write(tale.join("mods/lib/sites.toml"), "format = 1\n[[site]]\nsite = \"player.lifeHit\"\n").unwrap();
+        }
+        let beside = what == "beside";
+        for (tale_needs, hud_needs, fits) in [(older, "", true), (newer, "", beside), ("", newer, beside)] {
+            fs::write(tale.join("mod.toml"), m("me/tale", "1.0.0", &format!("{tale_needs},\"campaign\":{{}}")))
+                .unwrap();
+            fs::write(hud.join("mod.toml"), m("tb/hud", "1.0.0", hud_needs)).unwrap();
+            let rows = b.with(listing).unwrap()["packs"].clone();
+            let case = format!("{what}, the tale{tale_needs}, the hud{hud_needs}");
+            assert_eq!(rows[0]["fits"], fits, "{case}: {rows}");
+            let out = s.path().join("story.lsmodpack");
+            let out = out.to_str().unwrap();
+            let args = ["modpack", "export", "local.story", "--id", "me/story", "--version", "1.0.0", "--out", out];
+            let (exported, text) = b.run(&args);
+            assert_eq!(exported.is_ok(), fits, "{case}: the export: {text}");
+            let _ = fs::remove_file(out);
+        }
+    }
+}
+
+/// Two campaigns on in one pack: the pack plays the first and is not refused for the other, which is off, nor for what
+/// only the other needs (a mod, a reused pack, its add-on). One that asks to load last comes after the other, whatever
+/// the list's order. What the one played lacks still refuses the pack.
+#[test]
+fn a_pack_with_two_campaigns_fits_for_the_one_played() {
+    let (s, b) = setup("pack-two-campaigns");
+    run(&b, &["modpack", "new", "--name", "Story"]);
+    let story = resolve(&s.path().join("profile"), "local.story").unwrap();
+    let mut author = FakeBuilder::new("pack-two-campaigns-author");
+    author.profile_dir = Some(story.clone());
+    author.output = OutputMode::Json;
+    let m = |id: &str, extra: &str| toml_of(&format!(r#"{{"id":"{id}","name":"N","version":"1.0.0"{extra}}}"#));
+    let plain = r#","campaign":{}"#;
+    for (name, id, extra) in [
+        ("one", "me/one", plain),
+        ("two", "me/two", plain),
+        ("addon", "me/addon", r#","dependencies":["me/two"]"#),
+        ("lib", "me/lib", ""),
+    ] {
+        s.write(&format!("{name}/mod.toml"), m(id, extra));
+        run(&author, &["add", s.path().join(name).to_str().unwrap()]);
+    }
+    let folder = |id: &str| {
+        let at = |e: &fs::DirEntry| {
+            fs::read_to_string(e.path().join("mod.toml")).is_ok_and(|t| t.contains(&format!("id = \"{id}\"")))
+        };
+        fs::read_dir(story.join("mods")).unwrap().flatten().find(at).unwrap().path()
+    };
+    let (one, two) = (folder("me/one"), folder("me/two"));
+    let missing = r#","dependencies":["me/not-there"],"campaign":{}"#;
+    let reuses = r#","campaign":{"uses":[{"pack":"local.not-there"}]}"#;
+    let last = r#","order":"last","campaign":{}"#;
+    let last_missing = r#","order":"last","dependencies":["me/not-there"],"campaign":{}"#;
+    let last_reuses = r#","order":"last","campaign":{"uses":[{"pack":"local.not-there"}]}"#;
+    for (first, second, played, fits) in [
+        (plain, plain, "me/one", true),
+        (plain, missing, "me/one", true),
+        (plain, reuses, "me/one", true),
+        (missing, plain, "me/one", false),
+        (reuses, plain, "me/one", false),
+        (last, plain, "me/two", true),
+        (last_missing, plain, "me/two", true),
+        (last_reuses, plain, "me/two", true),
+        (last, missing, "me/two", false),
+        (last, last, "me/one", true),
+    ] {
+        fs::write(one.join("mod.toml"), m("me/one", first)).unwrap();
+        fs::write(two.join("mod.toml"), m("me/two", second)).unwrap();
+        let row = b.with(listing).unwrap()["packs"][0].clone();
+        assert_eq!((&row["fits"], &row["campaign"]["id"]), (&json!(fits), &json!(played)), "{first} / {second}: {row}");
+        let uses = pack_uses(&story, &s.path().join("store"));
+        assert_eq!(uses.is_ok(), fits || first == missing || second == missing, "{first} / {second}: {uses:?}");
+        // (the one not played is off for the other, whatever it lacks itself: the game's list says so, and the builder's)
+        let other = if played == "me/one" { "me/two" } else { "me/one" };
+        let game = run(&author, &["resolve"]);
+        let row = game["off"].as_array().unwrap().iter().find(|o| o["id"] == other).unwrap_or_else(|| panic!("{game}"));
+        assert_eq!((&row["reason"], &row["other"]), (&json!("campaign"), &json!(played)), "{first} / {second}: {game}");
+        let list = json!({"mods": [{"id": "me/one"}, {"id": "me/two"}, {"id": "me/addon"}, {"id": "me/lib"}]});
+        let asked = crate::modhook::Request::new(1, "resolve", list);
+        let builder = author.with(|cx| crate::modhook::serve(&asked, cx, &|_| ())).unwrap();
+        let row = builder["conflicts"].as_array().unwrap().iter().find(|o| o["a"] == other);
+        let row = row.unwrap_or_else(|| panic!("{first} / {second}: {builder}"));
+        assert_eq!((&row["code"], &row["b"]), (&json!("campaign"), &json!(played)), "{first} / {second}: {builder}");
+    }
+}
+
+/// Two package versions of the pack's campaign, their `uses` and titles not the same: the reused packs, the pack list's
+/// title and whether the pack fits are the version's that runs, as the build takes it (`code_mods::find`): the newest,
+/// or the one the list pins, whichever file the entry was added from.
+#[test]
+fn a_pack_reuses_what_the_version_of_its_campaign_that_runs_says() {
+    let (s, b) = setup("pack-uses-version");
+    for name in ["Old", "New", "Story"] {
+        run(&b, &["modpack", "new", "--name", name]);
+    }
+    let pack = |f: &str| resolve(&s.path().join("profile"), f).unwrap();
+    let story = pack("local.story");
+    fs::create_dir_all(story.join("mods")).unwrap();
+    let store = s.path().join("store");
+    let package = |file: &str, version: &str, uses: &str| {
+        let text = format!(
+            "id = \"me/tale\"\nname = \"Tale\"\nversion = \"{version}\"\n[campaign]\ntitle = \"Tale {version}\"\n\
+             uses = [{{ pack = \"{uses}\" }}]\n"
+        );
+        fs::write(story.join("mods").join(file), code_mods::testkit::zip_stored(&[("mod.toml", text.as_bytes())]))
+            .unwrap();
+    };
+    let list = |file: &str, pin: Option<&str>| {
+        let mut row = json!({"id": "me/tale", "path": format!("mods/{file}"), "on": true});
+        if let Some(v) = pin {
+            row["version"] = json!(v);
+        }
+        fs::write(story.join("profile.json"), json!({"v": 1, "mods": [row]}).to_string()).unwrap();
+    };
+    let check = |version: &str, uses: &str, case: &str| {
+        let found = code_mods::find(&story, None);
+        let built = found.iter().find(|m| m.id == "me/tale").unwrap();
+        assert!(String::from_utf8_lossy(&built.manifest).contains(&format!("Tale {version}")), "{case}: the build's");
+        let rows = b.with(listing).unwrap()["packs"].clone();
+        let row = rows.as_array().unwrap().iter().find(|r| r["folder"] == "local.story").unwrap().clone();
+        assert_eq!(row["campaign"]["title"], json!(format!("Tale {version}")), "{case}");
+        let there = uses != "local.gone";
+        assert_eq!(row["fits"], json!(there), "{case}: {row}");
+        assert_eq!(pack_uses(&story, &store).ok(), there.then(|| vec![pack(uses)]), "{case}");
+    };
+    for (old, new) in [("local.old", "local.new"), ("local.gone", "local.new"), ("local.old", "local.gone")] {
+        package("a-old.lsmod", "1.0.0", old);
+        let _ = fs::remove_file(story.join("mods/b-new.lsmod"));
+        list("a-old.lsmod", None);
+        check("1.0.0", old, "one version");
+        package("b-new.lsmod", "1.1.0", new);
+        for file in ["a-old.lsmod", "b-new.lsmod"] {
+            list(file, None);
+            check("1.1.0", new, &format!("the newest runs, added from {file}"));
+            list(file, Some("1.0.0"));
+            check("1.0.0", old, &format!("1.0.0 pinned, added from {file}"));
+        }
+    }
+}
+
+/// `[campaign] uses` (docs/modding/campaigns.md#reusing-a-mod-pack): a released pack by `origin.id` and range, the
+/// newest that fits taken; `local.<slug>` by folder; one missing makes the pack not fit, said for the player; one level
+/// only; the reused pack's mods count for the campaign's dependencies, its own campaign left out.
+#[test]
+fn a_campaign_reuses_installed_packs_by_id_and_range_or_by_folder() {
+    let (s, b) = setup("pack-uses");
+    let dir = s.path().join("profile");
+    for name in ["Toolbox", "Toolbox Old", "Toolbox New", "Story"] {
+        run(&b, &["modpack", "new", "--name", name]);
+    }
+    let pack = |f: &str| resolve(&dir, f).unwrap();
+    let origin = |f: &str, id: &str, v: &str| {
+        let p = pack(f);
+        let mut data = metadata(&p).unwrap();
+        data["origin"] = json!({"id": id, "version": v, "source": "file", "sha256": "0"});
+        write_json(&p, &data).unwrap();
+    };
+    origin("local.toolbox-old", "mooki.toolbox", "1.1.0");
+    origin("local.toolbox-new", "mooki.toolbox", "1.4.0");
+    let uses = |pack: &str, version: Option<&str>| {
+        vec![api::manifest::PackUse { pack: pack.into(), version: version.map(str::to_owned) }]
+    };
+    let story = pack("local.story");
+    assert_eq!(uses_of(&story, &uses("mooki.toolbox", Some(">=1.2"))).unwrap(), [pack("local.toolbox-new")]);
+    assert_eq!(uses_of(&story, &uses("mooki.toolbox", Some("<1.2"))).unwrap(), [pack("local.toolbox-old")]);
+    assert_eq!(uses_of(&story, &uses("mooki.toolbox", None)).unwrap(), [pack("local.toolbox-new")], "the newest");
+    assert_eq!(uses_of(&story, &uses("local.toolbox", None)).unwrap(), [pack("local.toolbox")]);
+    assert_eq!(
+        uses_of(&story, &uses("mooki.toolbox", Some(">=2"))).unwrap_err(),
+        "Needs the mod pack mooki.toolbox >=2: install or update it"
+    );
+    assert!(uses_of(&story, &uses("local.story", None)).is_err(), "not itself");
+
+    // (the toolbox: a library and a campaign of its own; the story: a campaign needing the library)
+    let put_mod = |at: &Path, id: &str, extra: &str| {
+        let folder = s.path().join(id.replace('/', "-"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("mod.toml"), toml_of(&format!(r#"{{"id":"{id}","name":"N","version":"1.0.0"{extra}}}"#)))
+            .unwrap();
+        let mut author = FakeBuilder::new("pack-uses-author");
+        author.profile_dir = Some(at.to_path_buf());
+        author.output = OutputMode::Json;
+        run(&author, &["add", folder.to_str().unwrap()]);
+    };
+    put_mod(&pack("local.toolbox"), "me/lib", "");
+    put_mod(&pack("local.toolbox"), "me/tools-story", r#","campaign":{"uses":[{"pack":"local.story"}]}"#);
+    put_mod(&story, "me/tale", r#","dependencies":["me/lib"],"campaign":{"uses":[{"pack":"local.toolbox"}]}"#);
+    let fits = |b: &FakeBuilder| b.with(listing).unwrap()["packs"].as_array().unwrap().clone();
+    let row = |rows: &[Value], f: &str| rows.iter().find(|r| r["folder"] == f).unwrap().clone();
+    let rows = fits(&b);
+    assert_eq!(row(&rows, "local.story")["fits"], true, "{:?}", row(&rows, "local.story"));
+    assert_eq!(pack_uses(&story, &s.path().join("store")).unwrap(), [pack("local.toolbox")]);
+    // (the toolbox's own campaign reuses the story: not followed from the story, one level only; the toolbox alone
+    // fits too, its own uses met)
+    assert_eq!(row(&rows, "local.toolbox")["fits"], true);
+    // (the story's own copy of the library stands for the toolbox's, on or off: off, the need is not met)
+    put_mod(&story, "me/lib", "");
+    let list = fs::read_to_string(story.join("profile.json")).unwrap();
+    assert_eq!(row(&fits(&b), "local.story")["fits"], true);
+    let mut off: Value = serde_json::from_str(&list).unwrap();
+    let lib = off["mods"].as_array_mut().unwrap().iter_mut().find(|m| m["id"] == "me/lib").unwrap();
+    lib["on"] = json!(false);
+    let own = story.join(lib["path"].as_str().unwrap());
+    fs::write(story.join("profile.json"), off.to_string()).unwrap();
+    assert_eq!(row(&fits(&b), "local.story")["fits"], false, "the game takes the story's copy, which is off");
+    // (its files gone, the entry left: the toolbox's again)
+    if own.is_dir() {
+        fs::remove_dir_all(own).unwrap()
+    } else {
+        fs::remove_file(own).unwrap()
+    }
+    assert_eq!(row(&fits(&b), "local.story")["fits"], true);
+    // (a copy just put into the story's mods/, which its list does not name yet: the start writes it down, off)
+    off["mods"].as_array_mut().unwrap().retain(|m| m["id"] != "me/lib");
+    fs::write(story.join("profile.json"), off.to_string()).unwrap();
+    assert_eq!(row(&fits(&b), "local.story")["fits"], true);
+    let dropped = story.join("mods/lib");
+    fs::create_dir_all(&dropped).unwrap();
+    fs::write(dropped.join("mod.toml"), toml_of(r#"{"id":"me/lib","name":"N","version":"1.1.0"}"#)).unwrap();
+    assert_eq!(row(&fits(&b), "local.story")["fits"], false, "the game takes the copy, off at its start");
+    fs::remove_dir_all(dropped).unwrap();
+    assert_eq!(row(&fits(&b), "local.story")["fits"], true);
+    // (the toolbox gone: the story does not fit, and says why)
+    fs::rename(pack("local.toolbox"), s.path().join("toolbox-away")).unwrap();
+    let rows = fits(&b);
+    assert_eq!(row(&rows, "local.story")["fits"], false);
+    assert_eq!(row(&rows, "local.story")["why"], "Needs the mod pack local.toolbox: install or update it");
+}
+
+/// A campaign whose root requires its own inline submod is exported, checked and installed as the game resolves it:
+/// the submod is the campaign's, not a member the pack lacks (BeanBot 8387 F29).
+#[test]
+fn a_campaign_requiring_its_inline_submod_exports_checks_and_installs() {
+    let (s, b) = setup("pack-campaign-inline");
+    let dir = s.path().join("profile");
+    run(&b, &["modpack", "new", "--name", "Tale"]);
+    let source = resolve(&dir, "local.tale").unwrap();
+    let mut author = FakeBuilder::new("pack-campaign-author");
+    author.profile_dir = Some(source);
+    author.output = OutputMode::Json;
+    s.write(
+        "tale/mod.toml",
+        "id = \"me/tale\"\nname = \"Tale\"\nversion = \"1.0.0\"\napi = \"0.1\"\ndependencies = [\"me/tale.screen\"]\n\
+         [campaign]\ntitle = \"Tale\"\n",
+    );
+    s.write(
+        "tale/mods/screen/mod.toml",
+        "id = \"me/tale.screen\"\nname = \"Screen\"\nversion = \"0.1.0\"\napi = \"0.1\"\n",
+    );
+    run(&author, &["add", s.path().join("tale").to_str().unwrap()]);
+    // (the author played it and allowed its inline mod a permission: their answer is no mod of the pack)
+    let list = resolve(&dir, "local.tale").unwrap().join("profile.json");
+    let mut played: Value = serde_json::from_str(&fs::read_to_string(&list).unwrap()).unwrap();
+    let answer = json!({"id": "me/tale.screen", "brought": "me/tale", "on": true, "granted": ["input.write"]});
+    played["mods"].as_array_mut().unwrap().push(answer);
+    fs::write(&list, played.to_string()).unwrap();
+    let path = s.path().join("tale.lsmodpack");
+    let file = path.to_str().unwrap();
+    run(&b, &["modpack", "export", "local.tale", "--id", "me/tale-pack", "--version", "1.0.0", "--out", file]);
+    run(&b, &["modpack", "check", file]);
+    run(&b, &["modpack", "install", file]);
+    assert!(dir.join("modpacks/me.tale-pack").is_dir());
+}
+
+/// #3893 review 8775 F29: a campaign the pack pins rather than bundles brings its inline submods too: `modpack check`
+/// reads them where it reads the campaign (`--mod-dir`), and one that lacks them is refused.
+#[test]
+fn a_pinned_campaign_is_checked_with_its_own_inline_submods() {
+    let (s, b) = setup("pack-campaign-pinned");
+    s.write(
+        "tree/me/tale/1.0.0/mod.toml",
+        "id = \"me/tale\"\nname = \"Tale\"\nversion = \"1.0.0\"\ndependencies = [\"me/tale.screen\"]\n[campaign]\n\
+         title = \"Tale\"\n",
+    );
+    let screen = "tree/me/tale/1.0.0/mods/screen/mod.toml";
+    s.write(screen, "id = \"me/tale.screen\"\nname = \"Screen\"\nversion = \"0.1.0\"\n");
+    let pack = format!(
+        "v=1\nid='me/tale-pack'\nname='Tale'\nversion='1.0.0'\nsummary=''\ndescription=''\nlongshot='>= 1'\n[[mods]]\n\
+         id='me/tale'\nversion='1.0.0'\nsha256='{}'\n",
+        "a".repeat(64)
+    );
+    let path = s.path().join("tale.lsmodpack");
+    std::fs::write(&path, crate::zip::make([("modpack.toml", pack.as_bytes())].into_iter()).unwrap()).unwrap();
+    let tree = s.path().join("tree");
+    let args = ["modpack", "check", path.to_str().unwrap(), "--mod-dir", tree.to_str().unwrap()];
+    run(&b, &args);
+    std::fs::remove_file(s.path().join(screen)).unwrap();
+    let (r, text) = b.run(&args);
+    assert!(r.is_err() && text.contains("me/tale.screen"), "nothing brings it: {text}");
+}
+
+/// A campaign's needs of its own inline submods are met by it, however its files were had: a campaign the player added
+/// to a pack is not switched off for them at the pack's update.
+#[test]
+fn a_campaign_needs_no_other_mod_for_its_own_inline_submods() {
+    let s = Scratch::new("pack-campaign-needs");
+    s.write(
+        "tale/mod.toml",
+        "id = \"me/tale\"\nname = \"Tale\"\nversion = \"1.0.0\"\ndependencies = [\"me/tale.screen\", \"tb/lib\"]\n\
+         [campaign]\ntitle = \"Tale\"\n",
+    );
+    s.write("tale/mods/screen/mod.toml", "id = \"me/tale.screen\"\nname = \"Screen\"\nversion = \"0.1.0\"\n");
+    let files = mod_store::FolderFiles::open_with(&s.path().join("tale"), crate::files::ships).unwrap();
+    let files = profile::Files::Folder(files);
+    let got = merge::Obtained::of(&files, profile::manifest_of(&files).unwrap());
+    assert_eq!(got.needs(|_| false).iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["tb/lib"]);
+}
+
+/// The stored mods of a pack the campaign reuses bring their ExeFS patches to the build as the pack's own do, once the
+/// player accepted them in the pack played.
+#[test]
+fn a_reused_packs_stored_exefs_mod_reaches_the_build() {
+    let (s, b) = setup("pack-uses-stored");
+    for name in ["Toolbox", "Story"] {
+        run(&b, &["modpack", "new", "--name", name]);
+    }
+    let pack = |f: &str| resolve(&s.path().join("profile"), f).unwrap();
+    let (story, toolbox) = (pack("local.story"), pack("local.toolbox"));
+    let store = s.path().join("store");
+    let input = |p: &str, b: &[u8]| mod_store::Input { path: p.into(), data: mod_store::Data::Bytes(b.to_vec()) };
+    let meta = mod_store::Meta {
+        id: "me/fps".into(),
+        version: "1.0.0".into(),
+        source: mod_store::Source { url: "https://example.invalid/r.json".into(), ..Default::default() },
+        expected: None,
+    };
+    let text = "id = \"me/fps\"\nname = \"Fps\"\nversion = \"1.0.0\"\npermissions = [\"exefs\"]\n";
+    let files = vec![input("mod.toml", text.as_bytes()), input("exefs/S0.ips", b"PATCHEOF")];
+    let hash = mod_store::Store::at(&store).put(&meta, files, std::time::SystemTime::UNIX_EPOCH).unwrap().hash;
+    let list = |pack: &Path, mods: Value| {
+        fs::write(pack.join("profile.json"), json!({"v": 1, "mods": mods}).to_string()).unwrap();
+    };
+    list(&toolbox, json!([{"id": "me/fps", "version": "1.0.0", "hash": hash, "on": true}]));
+    list(&story, json!([{"id": "me/tale", "path": "mods/tale", "on": true}]));
+    let tale =
+        "id = \"me/tale\"\nname = \"Tale\"\nversion = \"1.0.0\"\n[campaign]\nuses = [{ pack = \"local.toolbox\" }]\n";
+    s.write("profile/modpacks/local.story/mods/tale/mod.toml", tale);
+    game_files::code_mods::set_pack_uses(|dir, store| crate::packs::pack_uses(dir, store).unwrap_or_default());
+    let built = || game_files::code_mods::exefs_mods(Some(&story), Some(&store), &mut |_| {});
+    let got = built();
+    assert!(matches!(got.as_slice(), [(id, _, false)] if id == "me/fps"), "found, not accepted yet: {got:?}");
+    let code = code_mods::code_hash(&[("exefs/S0.ips".to_owned(), b"PATCHEOF".to_vec())]);
+    let from = code_mods::from_source("me/fps", "https://example.invalid/r.json");
+    let trust = json!({"mods": [{"id": "me/fps", "from": from, "accepted": code}]});
+    fs::write(story.join("trust.json"), trust.to_string()).unwrap();
+    let got = built();
+    let taken = |got: &[game_files::patches::Mod], case: &str| {
+        let [(_, dir, true)] = got else { panic!("{case}: {got:?}") };
+        assert_eq!(fs::read(dir.join("exefs/S0.ips")).unwrap(), b"PATCHEOF", "{case}");
+    };
+    taken(&got, "taken once accepted");
+    // (the story's list still says off of a copy it no longer has: the toolbox's switch is the mod's)
+    let tale_row = json!({"id": "me/tale", "path": "mods/tale", "on": true});
+    list(&story, json!([tale_row, {"id": "me/fps", "path": "mods/fps", "on": false}]));
+    taken(&built(), "an entry with no copy");
+    // (the toolbox's own campaign, never played here, holds a copy of its own: the toolbox's stands)
+    let tool = "profile/modpacks/local.toolbox/mods/tool";
+    s.write(&format!("{tool}/mod.toml"), "id = \"me/tool\"\nname = \"T\"\nversion = \"1.0.0\"\n[campaign]\n");
+    s.write(&format!("{tool}/mods/fps/mod.toml"), text);
+    s.write(&format!("{tool}/mods/fps/exefs/S0.ips"), "PATCHtool");
+    list(
+        &toolbox,
+        json!([{"id": "me/tool", "path": "mods/tool", "on": true},
+               {"id": "me/fps", "version": "1.0.0", "hash": hash, "on": true}]),
+    );
+    taken(&built(), "the reused pack's campaign holds one too");
 }

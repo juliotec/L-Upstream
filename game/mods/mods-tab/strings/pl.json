@@ -191,5 +191,11 @@
  "Can change your save's story progress, chests and collectibles": "Może zmieniać postęp fabuły, skrzynie i znajdźki w twoim zapisie",
  "{option} (changed)": "{option} (zmieniono)",
  "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "Nic z tego moda nie trafia do gry, dopóki na to nie zezwolisz. Po zezwoleniu wczyta się przy następnym uruchomieniu.",
- "This mod keeps its own saves. Until it loads, the game uses yours.": "Ten mod ma własne zapisy. Dopóki się nie wczyta, gra używa twoich."
+ "This mod keeps its own saves. Until it loads, the game uses yours.": "Ten mod ma własne zapisy. Dopóki się nie wczyta, gra używa twoich.",
+ "Part of the campaign {what}: choose the story to turn it on or off.": "Część kampanii {what}: wybierz historię, aby ją włączyć lub wyłączyć.",
+ "With the story": "Razem z historią",
+ "Part of the campaign {what}, which is not loaded until you allow this mod.": "Część kampanii {what}, która nie wczyta się, dopóki nie zezwolisz na ten mod.",
+ "{campaign} is not loaded: {mod}, a mod inside it, waits for your permission. See the Mods tab.": "Nie wczytano {campaign}: zawarty w niej mod {mod} czeka na twoją zgodę. Zobacz kartę Mody.",
+ "{campaign} is not loaded: {mod}, a mod inside it, needs a permission that cannot be given while the sandbox is on.": "Nie wczytano {campaign}: zawarty w niej mod {mod} wymaga uprawnienia, którego nie można nadać przy włączonej piaskownicy.",
+ "The game uses your own saves in this run.": "W tej sesji gra używa twoich zapisów."
 }

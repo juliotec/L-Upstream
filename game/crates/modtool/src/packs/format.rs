@@ -1,5 +1,6 @@
 //! The portable part of a pack. Nothing from an archive is used as a path before validation.
 use super::*;
+use crate::profile::Inline;
 use api::manifest::{self, Dep, ModManifest, listing};
 use content::archive::Archive;
 use serde::{Deserialize, Serialize};
@@ -179,6 +180,8 @@ pub(super) struct Package {
     pub manifest: Manifest,
     pub files: Files,
     pub bundled: BTreeMap<String, ModManifest>,
+    /// Each bundled campaign's inline submods, by the campaign's id.
+    pub inline: BTreeMap<String, Vec<Inline>>,
     pub code: BTreeSet<String>,
     pub presets: toml::Table,
     pub hash: String,
@@ -203,17 +206,41 @@ fn read_zip(a: &Archive, limit: u64, manual: bool) -> Result<Files> {
     Ok(files)
 }
 
-fn check_bundle(pin: &Member, bytes: &[u8]) -> Result<(ModManifest, bool)> {
+/// A bundled mod checked against its pin: its manifest, whether it has code, and, for a campaign, its inline submods
+/// (`mods/<name>/mod.toml`, as [`crate::profile::inline_manifests`] reads them).
+fn check_bundle(pin: &Member, bytes: &[u8]) -> Result<(ModManifest, bool, Vec<Inline>)> {
     let a = Archive::open_memory(bytes.to_vec(), None).map_err(failed)?;
     let files = read_zip(&a, MANUAL_LIMIT, false)?;
+    // (a campaign's inline submods (`mods/<name>/...`) are mods of their own: each file checked from its submod's root
+    // too, so a submod bundled in its campaign ships nothing it could not bundled alone)
+    let campaign = files.get("mod.toml").is_some_and(|t| code_mods::is_campaign(t));
     for name in files.keys() {
         let lower = name.to_ascii_lowercase();
-        if !crate::files::ships(name)
-            || crate::tier::replaces_game_file(&lower)
-            || lower.starts_with("exefs/")
-            || ["exe", "dll", "so", "dylib", "nup", "keys", "nca", "nsp", "xci", "nso", "sav", "o", "a", "lsmodpack"]
-                .contains(&lower.rsplit('.').next().unwrap_or_default())
-        {
+        let in_submod = campaign
+            .then(|| lower.strip_prefix("mods/").and_then(|r| r.split_once('/')).map(|(_, rest)| rest))
+            .flatten();
+        let refused = |rel: &str| {
+            crate::tier::replaces_game_file(rel)
+                || rel.starts_with("exefs/")
+                || [
+                    "exe",
+                    "dll",
+                    "so",
+                    "dylib",
+                    "nup",
+                    "keys",
+                    "nca",
+                    "nsp",
+                    "xci",
+                    "nso",
+                    "sav",
+                    "o",
+                    "a",
+                    "lsmodpack",
+                ]
+                .contains(&rel.rsplit('.').next().unwrap_or_default())
+        };
+        if !crate::files::ships(name) || refused(&lower) || in_submod.is_some_and(refused) {
             return Err(failed(format!("{} cannot bundle {name}", pin.id)));
         }
     }
@@ -225,7 +252,23 @@ fn check_bundle(pin: &Member, bytes: &[u8]) -> Result<(ModManifest, bool)> {
     if m.id != pin.id || m.version.to_string() != pin.version || digest(&files) != pin.sha256 {
         return Err(failed(format!("{}: bundled mod does not match pin", pin.id)));
     }
-    Ok((m, files.keys().any(|name| api::loader::is_code_file(name, false, None))))
+    let inline = if campaign {
+        files
+            .iter()
+            .filter_map(|(name, text)| {
+                let sub = name.strip_prefix("mods/")?.strip_suffix("/mod.toml")?;
+                (!sub.is_empty() && !sub.contains('/') && !sub.starts_with(['.', '-', '_'])).then_some((sub, text))
+            })
+            .filter_map(|(sub, t)| {
+                let m = manifest::parse_toml(t, manifest::Reader::Player).ok()?;
+                let replaces = m.runs_once(files.contains_key(&format!("mods/{sub}/sites.toml"))).is_some();
+                Some(Inline { m, replaces })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok((m, files.keys().any(|name| api::loader::is_code_file(name, false, None)), inline))
 }
 
 pub(super) fn digest(files: &Files) -> String {
@@ -241,15 +284,17 @@ impl Package {
         let manifest =
             Manifest::parse(files.get("modpack.toml").ok_or_else(|| failed("missing modpack.toml"))?, index)?;
         let mut bundled = BTreeMap::new();
+        let mut inline = BTreeMap::new();
         let mut code = BTreeSet::new();
         for m in &manifest.mods {
             if let Some(p) = &m.bundled {
                 let bytes = files.get(p).ok_or_else(|| failed(format!("missing {p}")))?;
-                let (member, has_code) = check_bundle(m, bytes)?;
+                let (member, has_code, theirs) = check_bundle(m, bytes)?;
                 if has_code {
                     code.insert(m.id.clone());
                 }
                 bundled.insert(m.id.clone(), member);
+                inline.insert(m.id.clone(), theirs);
             }
         }
         let mut presets = toml::Table::new();
@@ -289,25 +334,43 @@ impl Package {
             return Err(failed("invalid or missing icon or screenshot"));
         }
         let hash = digest(&files);
-        let package = Self { manifest, files, bundled, code, presets, hash };
+        let package = Self { manifest, files, bundled, inline, code, presets, hash };
         for m in package.bundled.values() {
-            package.validate_member(m)?;
+            package.validate_member(m, package.inline_of(&m.id))?;
         }
         Ok(package)
     }
 
-    pub fn validate_member(&self, m: &ModManifest) -> Result<()> {
-        for d in &m.dependencies {
-            if d.kind.needs()
-                && !d.is_longshot()
-                && !d.id.starts_with("system/")
-                && !self
-                    .manifest
-                    .mods
-                    .iter()
-                    .any(|p| p.id == d.id && Version::parse(&p.version, false).is_some_and(|v| d.takes(v)))
-            {
-                return Err(failed(format!("{} requires {}", m.id, d.id)));
+    /// A bundled campaign's inline submods' manifests (none for another mod, or one not bundled).
+    #[must_use]
+    pub fn inline_of(&self, id: &str) -> &[Inline] {
+        self.inline.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    /// A member's needs met in the pack, as the game resolves a campaign's (docs/modding/campaigns.md): by the pack's
+    /// members; for a campaign (`inline`: its inline submods) and its submods, by those submods and the campaign too
+    /// (any version of a frozen copy's id, but the range's of one that stands for the pack's copy); and an id none of
+    /// them has, by a pack the campaign reuses (`[campaign] uses`), which the builder finds at play and `modpack fits` checks ("Needs the mod pack ...").
+    pub fn validate_member(&self, m: &ModManifest, inline: &[Inline]) -> Result<()> {
+        let reuses = m.campaign.as_ref().is_some_and(|c| !c.uses.is_empty());
+        let member = |d: &Dep| {
+            self.manifest
+                .mods
+                .iter()
+                .any(|p| p.id == d.id && Version::parse(&p.version, false).is_some_and(|v| d.takes(v)))
+        };
+        let met = |d: &Dep| {
+            let own = inline.iter().find(|s| s.m.id == d.id);
+            let in_pack = || self.manifest.mods.iter().any(|p| p.id == d.id);
+            d.id == m.id || own.map_or_else(|| member(d), |s| d.takes(s.m.version) || (!s.replaces && in_pack()))
+        };
+        for (who, deps) in
+            std::iter::once((&m.id, &m.dependencies)).chain(inline.iter().map(|s| (&s.m.id, &s.m.dependencies)))
+        {
+            for d in deps {
+                if d.kind.needs() && !d.is_longshot() && !d.id.starts_with("system/") && !met(d) && !reuses {
+                    return Err(failed(format!("{who} requires {}", d.id)));
+                }
             }
         }
         if let Some(table) = self.presets.get(&m.id).and_then(toml::Value::as_table) {
@@ -349,5 +412,43 @@ impl Package {
             v["long_description"] = json!(String::from_utf8_lossy(markdown));
         }
         v
+    }
+}
+
+#[cfg(test)]
+mod bundle_tests {
+    use super::*;
+
+    fn bundle(files: &[(&str, &str)]) -> Vec<u8> {
+        crate::zip::make(files.iter().map(|(n, d)| (*n, d.as_bytes()))).unwrap()
+    }
+
+    fn pin(files: &[(&str, &str)]) -> Member {
+        let f: Files = files.iter().map(|(n, d)| ((*n).to_owned(), d.as_bytes().to_vec())).collect();
+        Member {
+            id: "a/story".into(),
+            version: "1.0.0".into(),
+            sha256: digest(&f),
+            on: true,
+            repo: None,
+            key: None,
+            bundled: Some("mods/a.story_1.0.0.lsmod".into()),
+            gamebanana: None,
+        }
+    }
+
+    /// A campaign's inline submod bundled in it is checked from its own root: a game file or ExeFS code it could not
+    /// bundle alone is refused there too; the same path in a mod that is no campaign is only a folder of its data.
+    #[test]
+    fn a_campaigns_inline_submod_bundles_nothing_it_could_not_bundle_alone() {
+        let campaign = "id = \"a/story\"\nname = \"Story\"\nversion = \"1.0.0\"\napi = \"0.1\"\n[campaign]\n";
+        for refused in ["mods/screen/romfs/Pack/Actor/A.pack.zs", "mods/screen/exefs/main.npdm"] {
+            let files = [("mod.toml", campaign), ("mods/screen/mod.toml", "id = \"a/screen\""), (refused, "x")];
+            let e = check_bundle(&pin(&files), &bundle(&files)).unwrap_err();
+            assert!(format!("{e}").contains("cannot bundle"), "{refused}: {e}");
+        }
+        let plain = "id = \"a/story\"\nname = \"Story\"\nversion = \"1.0.0\"\napi = \"0.1\"\n";
+        let files = [("mod.toml", plain), ("mods/screen/romfs/notes.txt", "x")];
+        assert!(check_bundle(&pin(&files), &bundle(&files)).is_ok(), "no campaign: its own folder");
     }
 }

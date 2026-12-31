@@ -191,5 +191,11 @@
  "Can change your save's story progress, chests and collectibles": "Может изменять сюжетный прогресс, сундуки и коллекционные предметы вашего сохранения",
  "{option} (changed)": "{option} (изменено)",
  "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "Ничего из этого мода нет в игре, пока вы не разрешите. После разрешения он загрузится при следующем запуске.",
- "This mod keeps its own saves. Until it loads, the game uses yours.": "У этого мода свои сохранения. Пока он не загружен, игра использует ваши."
+ "This mod keeps its own saves. Until it loads, the game uses yours.": "У этого мода свои сохранения. Пока он не загружен, игра использует ваши.",
+ "Part of the campaign {what}: choose the story to turn it on or off.": "Часть кампании {what}: выберите историю, чтобы включить или выключить его.",
+ "With the story": "Вместе с историей",
+ "Part of the campaign {what}, which is not loaded until you allow this mod.": "Часть кампании {what}: она не загрузится, пока вы не разрешите этот мод.",
+ "{campaign} is not loaded: {mod}, a mod inside it, waits for your permission. See the Mods tab.": "Не загружено: {campaign}. Мод {mod} внутри ждёт вашего разрешения. Смотрите вкладку «Моды».",
+ "{campaign} is not loaded: {mod}, a mod inside it, needs a permission that cannot be given while the sandbox is on.": "Не загружено: {campaign}. Моду {mod} внутри нужно разрешение, которое нельзя дать при включённой песочнице.",
+ "The game uses your own saves in this run.": "В этом сеансе игра использует ваши сохранения."
 }

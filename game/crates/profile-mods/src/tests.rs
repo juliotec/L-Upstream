@@ -76,6 +76,8 @@ fn manifest(id: &str, hash: &str) -> mods_stamp::Found {
         accepted: Some(hash.into()),
         observe_only: false,
         option: None,
+        scope: String::new(),
+        switch: None,
     }
 }
 

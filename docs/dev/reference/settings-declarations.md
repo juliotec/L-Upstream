@@ -241,10 +241,13 @@ to start, those the player has not switched off meanwhile are counted, with thos
 not), and the count is the session's (`longshot/mods-host`'s `startupFailed()`; null before). A switch is not a failure,
 whether it stops a mod that had started or one still to start, and a mod added or stopped later does not change the
 count. At the first frame of play (`game.state().mode` is `play`) with a count, the mod posts one
-[notice](../../modding/ui.md#notices) for 10 seconds when it is above zero, and keeps that it has looked (`dev.keep`, so a
+[notice](../../modding/ui.md#notices) for 10 seconds when it is above zero, another when a campaign is not loaded because
+a mod inside it waits for a permission (`campaignWaits()`), and keeps that it has looked (`dev.keep`, so a
 hot reload does not say it again). Not counted: a mod that is off, one the player has something to do for first
-(permissions, which the game asks for by itself; its code's warning; a build) unless its content could not be added, Longshot's own mods, a `mod.toml` that
-cannot be read and any other mod of the emulators' layout. It needs `state.read` and `ui.hud`. It is not a setting.
+(permissions, which the game asks for by itself; its code's warning; a build) unless its content could not be added, a
+mod the campaign played holds off (the resolver's reason `campaign`: off on purpose while that story is played, as its
+row says), a campaign's inline submod while its campaign is not the one played (off with it), Longshot's own mods, a
+`mod.toml` that cannot be read and any other mod of the emulators' layout. It needs `state.read` and `ui.hud`. It is not a setting.
 
 ## The menu's search
 

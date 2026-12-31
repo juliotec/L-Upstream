@@ -305,12 +305,15 @@ pub enum Restart {
 }
 
 /// The accepted request for the next game process.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct RestartRequest {
     /// Whether to start the game again, and whether to build it first.
     pub action: Restart,
     /// Whether the game intends to pass Windows foreground permission to the builder.
     pub foreground: bool,
+    /// The profile folder the next start plays when the game asked for another (`restart`'s `pack`): an installed
+    /// pack's folder, or the player's own profile (`pack: ""`). `None`: the same as this start.
+    pub pack: Option<PathBuf>,
 }
 
 /// The game's `restart`, shared by the serving thread and the caller that waits for the game.
@@ -325,7 +328,7 @@ impl RestartAsk {
     /// What the game asked last.
     #[must_use]
     pub fn get(&self) -> RestartRequest {
-        *self.0.lock().unwrap_or_else(|p| p.into_inner())
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 }
 
@@ -556,6 +559,51 @@ impl Shared {
 /// Whether `op` is a name an op can have.
 fn is_op_name(op: &str) -> bool {
     !op.is_empty() && op.len() <= 32 && op.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// The player's own profile of the profile `cfg` serves: a pack's parent, or that profile itself.
+fn own_profile(cfg: &Config) -> &Path {
+    modtool::packs::parent(&cfg.profile).unwrap_or(&cfg.profile)
+}
+
+/// `restart`'s `pack` as a reply says it: the pack's folder name, `""` for the player's own profile.
+fn pack_name(cfg: &Config, dir: &Path) -> String {
+    if dir == own_profile(cfg) {
+        String::new()
+    } else {
+        dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+}
+
+/// `restart`'s `pack` (`name`: an installed pack's folder, `""` the player's own profile) checked for the profile `cfg`
+/// serves: the profile folder the next start plays, `None` when it is the one played now. Refused: a pack that is not
+/// installed, or that does not fit this version (the launcher's check, [`modtool::packs::require_fit`]); under
+/// `longshot-builder game` ([`Config::any_stamp`], which builds nothing), a pack whose mods with code need another game
+/// folder than this start's ("start it with play").
+fn pack_switch(cfg: &Config, name: &str) -> Result<Option<PathBuf>, Reply> {
+    let own = own_profile(cfg).to_path_buf();
+    let dir = if name.is_empty() {
+        own
+    } else {
+        let dir = modtool::packs::resolve(&own, name).map_err(|e| Reply::err("not_found", e.to_string()))?;
+        let nop = |_: crate::modhook::PlayRequest| ExitCode::FAILURE;
+        let no = |_: &Confirmation| false;
+        let cx = BuilderCx::resolve(&cfg.version, Some(&dir), cfg.cache.clone(), cfg.output, &nop, &no);
+        crate::modhook::with_modtool(&cx, modtool::packs::require_fit)
+            .map_err(|e| Reply::err("refused", format!("{name} can't be played with this version: {e}")))?;
+        dir
+    };
+    if dir == cfg.profile {
+        return Ok(None);
+    }
+    if cfg.any_stamp && crate::play::mods_stamp(&dir) != crate::play::mods_stamp(&cfg.profile) {
+        return Err(Reply::err(
+            "refused",
+            "that pack's mods with code need another build, and `longshot-builder game` builds nothing: start it with \
+             play",
+        ));
+    }
+    Ok(Some(dir))
 }
 
 /// Serves the game on `reader` and `writer` until the stream ends, `stop` is set (the game ended), a message is too
@@ -818,9 +866,31 @@ pub fn serve_with(
                          is (start it with play to apply the change)"
                     );
                 }
+                // (`pack`: the next start plays another pack, or the player's own profile (""), checked now so the game
+                // hears a refusal while it still runs: modpack_switch)
+                let pack = match args.get("pack") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(name)) => match pack_switch(&shared.cfg, name) {
+                        Ok(dir) => dir,
+                        Err(r) => {
+                            shared.send(&r.line(Some(id)));
+                            continue;
+                        }
+                    },
+                    Some(_) => {
+                        shared.send(
+                            &Reply::err("bad_args", "restart's pack is a pack's folder name, or \"\"").line(Some(id)),
+                        );
+                        continue;
+                    }
+                };
+                let said = pack.as_deref().map(|dir| pack_name(&shared.cfg, dir));
                 let action = if build { Restart::Build } else { Restart::Start };
-                shared.restart.set(RestartRequest { action, foreground });
+                shared.restart.set(RestartRequest { action, foreground, pack });
                 let mut result = json!({ "build": build });
+                if let Some(name) = said {
+                    result["pack"] = json!(name);
+                }
                 if foreground {
                     result["builder_pid"] = json!(std::process::id());
                 }
@@ -1114,6 +1184,80 @@ fn profile_reply(cfg: &Config) -> Reply {
     }))
 }
 
+/// What `asked`, a request's mod, adds to `entry`, the player's answers of it the profile keeps: the permissions named
+/// that the same list of the entry has not. `None`: it changes nothing, or only takes answers away.
+fn new_answers(entry: &profile_mods::ModEntry, asked: &Value) -> Option<Vec<String>> {
+    let mut new = Vec::new();
+    for key in ["granted", "unasked", "takenBack"] {
+        let had = entry.extra.iter().find(|(k, _)| k == key);
+        let had: Vec<String> = had.and_then(|(_, v)| serde_json::from_str(v).ok()).unwrap_or_default();
+        let names = asked[key].as_array().into_iter().flatten().filter_map(Value::as_str);
+        new.extend(names.filter(|n| !had.iter().any(|h| h == n)).map(str::to_owned));
+    }
+    (asked["on"] != json!(entry.on) || !new.is_empty()).then_some(new)
+}
+
+/// The player's answers in a `set_mods` request of the mods that are no mods of the profile's list (the request says
+/// what brings each, `"brought"`), checked against the files on disk, the game being untrusted: one is taken only of a
+/// mod that campaign of the profile holds inline or that reused pack brings (`not_found`), and only for a permission
+/// its own `mod.toml` asks for (`refused`). Each one taken has its entry in `p` then, empty when it had none or one of
+/// another campaign's mod of that id. The files are read only when something changes. The request comes back with the
+/// ones whose id is a mod of the list's own by now, one the player copied or installed since the game read the list,
+/// under an id of their own, `<what brings it>~<id>`: what the player answered is not of theirs.
+fn brought_answers(shared: &Shared, p: &mut launcher_profile::Profile, mods: &Value) -> Result<Value, Reply> {
+    use profile_mods::{BROUGHT, ModEntry, ProfileMods};
+    let mut listed = ProfileMods::mods(p);
+    let mut brought = None;
+    let mut added = false;
+    let mut taken = mods.clone();
+    for asked in taken.as_array_mut().into_iter().flatten() {
+        let Some(mut id) = asked["id"].as_str().map(str::to_owned) else { continue };
+        let mark = |i: usize| listed[i].extra.iter().find(|(k, _)| k == BROUGHT).map(|(_, v)| v.clone());
+        let place = |id: &str| listed.iter().position(|e| e.id == id);
+        let mut at = place(&id);
+        if at.is_some_and(|i| mark(i).is_none()) {
+            // (a mod of the list's own: its entry is switched as any other, by a request of that one)
+            let Some(by) = asked["brought"].as_str() else { continue };
+            id = format!("{by}~{id}");
+            at = place(&id);
+            asked["id"] = json!(id);
+        }
+        let id = id.as_str();
+        // (whose answers its entry holds)
+        let kept: Option<String> = at.map(|i| mark(i).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default());
+        let Some(by) = asked["brought"].as_str().or(kept.as_deref()) else { continue };
+        let same = at.filter(|_| kept.as_deref() == Some(by));
+        let new = match same {
+            Some(i) => match new_answers(&listed[i], asked) {
+                Some(new) => new,
+                None => continue,
+            },
+            None => new_answers(&ModEntry::new(id, true), asked).unwrap_or_default(),
+        };
+        let found = brought.get_or_insert_with(|| modtool::brought(&shared.cfg.profile, &shared.cfg.cache));
+        let Some(b) = found.iter().find(|b| b.id == id && b.by == by) else {
+            return Err(Reply::err("not_found", format!("{id} is not a mod of this profile, nor one {by} brings")));
+        };
+        if let Some(n) = new.iter().find(|n| !b.asks.contains(n)) {
+            return Err(Reply::err("refused", format!("{id}: its mod.toml does not ask for {n}")));
+        }
+        if same.is_none() {
+            let entry =
+                ModEntry { extra: vec![(BROUGHT.to_owned(), json!(by).to_string())], ..ModEntry::new(id, true) };
+            match at {
+                Some(i) => listed[i] = entry,
+                None => listed.push(entry),
+            }
+            added = true;
+        }
+    }
+    // (a list that is not one is left for `set_mods` to refuse)
+    if added && p.check_mods().is_ok() {
+        ProfileMods::set_mods(p, &listed);
+    }
+    Ok(taken)
+}
+
 fn set_mods_reply(shared: &Shared, args: &Value) -> Reply {
     let Some(mods) = args.get("mods") else {
         return Reply::err("bad_args", "set_mods takes args.mods");
@@ -1135,6 +1279,10 @@ fn set_mods_reply(shared: &Shared, args: &Value) -> Reply {
         Ok(p) => p,
         Err(e) => return Reply::err("refused", e.to_string()),
     };
+    let mods = match brought_answers(shared, &mut p, mods) {
+        Ok(mods) => mods,
+        Err(r) => return r,
+    };
     // (a built-in mod's switch that changes, by the same rules as `mod disable`'s: a required one stays on, its entry
     // there or not; one with no entry gets it at its first switch, the player's in the game's Mods tab, when it is a built-in mod of
     // this build; an entry this build does not know is switched as any entry is. Any other mod the profile does not
@@ -1152,7 +1300,7 @@ fn set_mods_reply(shared: &Shared, args: &Value) -> Reply {
             }),
         }
     };
-    if let Err(e) = launcher_profile::set_mods_adding(&mut p, mods, &built_in) {
+    if let Err(e) = launcher_profile::set_mods_adding(&mut p, &mods, &built_in) {
         return Reply::err(e.code, e.text);
     }
     if let Err(e) = p.write(&layout.file()) {

@@ -324,6 +324,8 @@ pub struct PromptView {
     pub next_start: bool,
     /// The mod has saves of its own, and this run, without it, uses the player's (the loader's to say).
     pub own_saves: bool,
+    /// The campaign it is an inline mod of, by its name, held until it is allowed (the loader's to say; empty: none).
+    pub campaign: String,
 }
 
 /// One permission of a mod's page.
@@ -969,6 +971,7 @@ impl Perms {
             asked,
             next_start: false,
             own_saves: false,
+            campaign: String::new(),
         })
     }
 

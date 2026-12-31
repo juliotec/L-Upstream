@@ -37,13 +37,15 @@ const everyone = new Set<Listener>();
 let menu: MenuState | null = null;
 let status: SettingsHostStatus | null = null;
 
-/** A page's declarations, for one generation: read (`laid` set), then its rows read (`ready`), a frame each; `before`
- *  those of the generation before (what did not change keeps its objects, so its lines are not drawn again). */
+/** A page's declarations, for one generation: read (`laid` set; a page warmed: read, `got`, then laid out, a frame
+ *  each), then its rows read (`ready`), a frame each; `before` those of the generation before (what did not change
+ *  keeps its objects, so its lines are not drawn again). */
 interface Page {
   readonly page: string;
   readonly lay: Lay | null;
   readonly keysOf: KeysOf;
   before: SettingsHostDecl[] | null;
+  got: SettingsHostDecl[] | null;
   laid: SettingsHostDecl[] | null;
   ready: boolean;
 }
@@ -52,8 +54,9 @@ const pages = new Map<string, Map<Lay | null, Page>>();
 /** The pages wanted and not ready yet, the one shown first: one step a frame (the first's declarations, then its
  *  rows), so no frame holds both reads and a drawing. */
 const loading: Page[] = [];
-/** The pages `warm` asked to have laid out before they are wanted: one a frame while the menu is closed and nothing is
- *  loading (their declarations only: a page's rows are read as it is shown), again after a new generation. */
+/** The pages `warm` asked to have laid out before they are wanted: one at a time (a frame its read, the next its
+ *  layout) while the menu is closed and nothing is loading (their declarations only: a page's rows are read as it is
+ *  shown), again after a new generation. */
 const warming: Page[] = [];
 let ticking: { off(): void } | null = null;
 
@@ -94,7 +97,7 @@ host.changed.on((e) => {
     fresh.clear();
     for (const byLay of pages.values())
       for (const p of byLay.values())
-        Object.assign(p, { before: p.laid ?? p.before, laid: null, ready: false });
+        Object.assign(p, { before: p.laid ?? p.before, got: null, laid: null, ready: false });
     loading.length = 0;
   }
   if (e.generation !== was.generation || e.menuOpen !== was.menuOpen)
@@ -128,9 +131,18 @@ host.rowsChanged.on((e) => {
 const rowKeys: KeysOf = (laid, page) => laid.filter((d) => d.page === page && d.kind !== "tab" && d.kind !== "page"
   && d.kind !== "heading" && d.kind !== "question").map((d) => d.key);
 
-/** A page's declarations read and laid out (its rows not read). */
-function layOut(p: Page) {
-  const got = host.decls([], [p.page]).decls;
+/** A page's declarations read and laid out (its rows not read). `apart`: the read (one native call) at this step, the
+ *  layout at the next: a page warmed while the menu is closed, at the game's start among the other mods' work, where
+ *  the two together on a long tab ran past a built-in mod's 5 ms of a frame. A page wanted is read and laid out at
+ *  once (the menu waits for it). */
+function layOut(p: Page, apart = false) {
+  if (!p.got) {
+    p.got = host.decls([], [p.page]).decls;
+    if (apart)
+      return;
+  }
+  const got = p.got;
+  p.got = null;
   const laid = p.lay ? p.lay(got, p.page) : got;
   p.laid = p.before ? share<SettingsHostDecl[] | null>(p.before, laid) : laid;
 }
@@ -151,7 +163,7 @@ function step() {
   if (!p) {
     const w = cold();
     if (w)
-      layOut(w);
+      layOut(w, true);
   } else {
     if (!p.laid) {
       layOut(p);
@@ -254,15 +266,15 @@ function pageOf(page: string, lay?: Lay, keysOf?: KeysOf): Page {
     pages.set(page, byLay = new Map());
   let p = byLay.get(lay ?? null);
   if (!p) {
-    p = { page, lay: lay ?? null, keysOf: keysOf ?? rowKeys, before: null, laid: null, ready: false };
+    p = { page, lay: lay ?? null, keysOf: keysOf ?? rowKeys, before: null, got: null, laid: null, ready: false };
     byLay.set(lay ?? null, p);
   }
   return p;
 }
 
-/** Pages to have laid out by `lay` before they are wanted (the menu's tabs, at its start): one a frame while the menu
- *  is closed, again after each new generation, so a page opened shows at once, its rows read the frame after, not two
- *  frames of reads after the menu is drawn. The same `lay` and `keysOf` as `decls` and `useDecls` are given. */
+/** Pages to have laid out by `lay` before they are wanted (the menu's tabs, at its start): one at a time, its read and
+ *  its layout a frame each, while the menu is closed, again after each new generation, so a page opened shows at once,
+ *  its rows read the frame after, not two frames of reads after the menu is drawn. The same `lay` and `keysOf` as `decls` and `useDecls` are given. */
 export function warm(list: readonly string[], lay?: Lay, keysOf?: KeysOf) {
   for (const page of list) {
     const p = pageOf(page, lay, keysOf);

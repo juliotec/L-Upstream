@@ -170,6 +170,59 @@ fn packages_reached_are_copied_and_the_imports_rewritten() {
 }
 
 #[test]
+fn a_package_made_for_mods_keeps_its_imports_of_the_game() {
+    let s = a_mod("vendor-api", &[("src/main.ts", "import { held } from \"lib/held\";\nheld();\n")]);
+    package(
+        &s,
+        "lib",
+        r#"{"name": "lib", "version": "0.1.0", "license": "MIT", "type": "module", "exports": {"./*": "./dist/*.js"}}"#,
+        &[(
+            "dist/held.js",
+            "import items from \"longshot/items\";\nimport { flags } from \"mod:other.mod\";\n\
+             export const held = () => items.held(\"x\") ?? flags;\n",
+        )],
+    );
+    let (r, text) = vendor(&s, &[]);
+    assert!(r.is_ok(), "{text}");
+    let t = tree(s.path());
+    assert_eq!(t["src/main.ts"], "import { held } from \"../vendor/lib@0.1.0/dist/held.js\";\nheld();\n");
+    assert!(
+        t["vendor/lib@0.1.0/dist/held.js"]
+            .starts_with("import items from \"longshot/items\";\nimport { flags } from \"mod:other.mod\";")
+    );
+}
+
+#[test]
+fn a_package_of_its_own_in_the_mod_s_folder_is_vendored_but_the_mod_s_own_name_is_not() {
+    let s = a_mod("vendor-workspace", &[("src/main.ts", "import { one } from \"@me/lib/one\";\none();\n")]);
+    s.write(
+        "packages/lib/package.json",
+        r#"{"name": "@me/lib", "version": "0.2.0", "license": "MIT", "type": "module", "exports": {"./*": "./dist/*.js"}}"#,
+    );
+    s.write("packages/lib/dist/one.js", "export const one = () => 1;\n");
+    // (npm's link of a workspace package: node_modules/@me/lib -> ../../packages/lib)
+    std::fs::create_dir_all(s.path().join("node_modules/@me")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("../../packages/lib", s.path().join("node_modules/@me/lib")).unwrap();
+    #[cfg(not(unix))]
+    return;
+    let (r, text) = vendor(&s, &[]);
+    assert!(r.is_ok(), "{text}");
+    let t = tree(s.path());
+    assert_eq!(t["src/main.ts"], "import { one } from \"../vendor/@me/lib@0.2.0/dist/one.js\";\none();\n");
+    assert_eq!(t["vendor/@me/lib@0.2.0/dist/one.js"], "export const one = () => 1;\n");
+    // (the mod's own package.json, imported by its own name: refused, as before)
+    s.write(
+        "package.json",
+        r#"{"name": "me-mod", "version": "1.0.0", "type": "module", "exports": {"./*": "./src/*.js"}}"#,
+    );
+    s.write("src/two.js", "export const two = 2;\n");
+    s.write("src/main.ts", "import { two } from \"me-mod/two\";\ntwo;\n");
+    let (r, text) = vendor(&s, &[]);
+    assert!(r.is_err() && text.contains("import it by its relative path"), "{text}");
+}
+
+#[test]
 fn a_second_run_is_the_same_tree_and_an_unused_package_goes() {
     let s = esm_mod("vendor-again");
     assert!(vendor(&s, &[]).0.is_ok());

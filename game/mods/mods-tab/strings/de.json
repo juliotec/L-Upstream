@@ -191,5 +191,11 @@
  "Can change your save's story progress, chests and collectibles": "Kann den Story-Fortschritt, die Truhen und Sammelobjekte deines Spielstands ändern",
  "{option} (changed)": "{option} (geändert)",
  "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "Nichts von diesem Mod ist im Spiel, bis du ihn erlaubst. Danach lädt er beim nächsten Start.",
- "This mod keeps its own saves. Until it loads, the game uses yours.": "Dieser Mod hat eigene Spielstände. Bis er lädt, nutzt das Spiel deine."
+ "This mod keeps its own saves. Until it loads, the game uses yours.": "Dieser Mod hat eigene Spielstände. Bis er lädt, nutzt das Spiel deine.",
+ "Part of the campaign {what}: choose the story to turn it on or off.": "Teil der Kampagne {what}: Wähle die Geschichte, um ihn ein- oder auszuschalten.",
+ "With the story": "Mit der Geschichte",
+ "Part of the campaign {what}, which is not loaded until you allow this mod.": "Teil der Kampagne {what}, die erst geladen wird, wenn du diesen Mod erlaubst.",
+ "{campaign} is not loaded: {mod}, a mod inside it, waits for your permission. See the Mods tab.": "{campaign} ist nicht geladen: {mod}, ein Mod darin, wartet auf deine Erlaubnis. Siehe Tab „Mods“.",
+ "{campaign} is not loaded: {mod}, a mod inside it, needs a permission that cannot be given while the sandbox is on.": "{campaign} ist nicht geladen: {mod}, ein Mod darin, braucht eine Berechtigung, die bei aktiver Sandbox nicht erteilt werden kann.",
+ "The game uses your own saves in this run.": "Das Spiel nutzt in dieser Sitzung deine eigenen Spielstände."
 }

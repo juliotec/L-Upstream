@@ -103,6 +103,15 @@ Longshot.exe mod vendor         # vendor/left-pad@1.3.0/..., the mod's imports r
   rewritten import was: run `mod vendor` again after an update in `node_modules/` and it updates `vendor/`, and removes a
   package no longer imported.
 
+**Your own package.** Code several of your mods use (a campaign's readers, a set of helpers) can be an npm package of
+your own: a folder with a named `package.json` (in the mod's folder, a campaign's `packages/<name>/`, or anywhere),
+built to JavaScript and linked into `node_modules/` (`npm install ./packages/<name>`, or a workspace). Each mod vendors
+the files it uses, as from any package, and runs them as its own code, with its own permissions. Such a package may
+import the API (`longshot/*`) and other mods' exports (`mod:<id>`): those stay as written, as in the mod's own files. A
+folder with a named `package.json` below a mod's root is not the mod's: it ships only as its copy in `vendor/`. What a
+mod holds while it runs (its state, its flags) is still reached through its [exports](mods-together.md), never through
+a copy.
+
 What can't be vendored is refused, with nothing written: Node's built-in modules (`node:fs`, `path`), native addons, a
 package that offers only `require`, files the game cannot load, and CommonJS that calls `require()`. A package's code is
 never run, and npm is never contacted. `vendor/` ships with the mod (`node_modules/` never does), and a mod's

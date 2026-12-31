@@ -344,11 +344,16 @@ impl build_driver::play::Host for Synthetic<'_> {
         self.results.push(result.and_then(|h| u64::from_str_radix(h.trim(), 16).ok()).expect("a result line"));
         if self.asks > 0 {
             self.asks -= 1;
-            return Ok(build_driver::play::Started { status: 0, restart: build_driver::channel::Restart::Build });
+            return Ok(build_driver::play::Started {
+                status: 0,
+                restart: build_driver::channel::Restart::Build,
+                pack: None,
+            });
         }
         Ok(build_driver::play::Started {
             status: out.status.code().unwrap_or(-1),
             restart: build_driver::channel::Restart::No,
+            pack: None,
         })
     }
     fn too_many_restarts(&mut self) {

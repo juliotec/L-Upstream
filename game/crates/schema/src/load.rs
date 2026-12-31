@@ -296,7 +296,10 @@ impl Ctx<'_> {
         let read_in_worker = ns == Some("content.read") && contexts == ["mod", "worker"];
         // (content.read's sync forms: the content module's ordered reads, docs/modding/content.md)
         let read_sync = ns == Some("content.read") && only("content");
+        // (check's: a check module's, which runs in the content module's context: the campaign check, never in play)
+        let check = ns == Some("check") && only("content");
         if !settings_get
+            && !check
             && !read_in_worker
             && !read_sync
             && ns != Some("files")
@@ -305,8 +308,8 @@ impl Ctx<'_> {
         {
             return fail(
                 at,
-                "only longshot, log, files and content.read are callable from a worker, and only longshot, log, files \
-                 and settings.get from the content module (spec 7.4, 6.2)",
+                "only longshot, log, files and content.read are callable from a worker, and only longshot, log, files, \
+                 settings.get and check from the content module (spec 7.4, 6.2)",
             );
         }
         let raw_params = list(at, f, "params")?;

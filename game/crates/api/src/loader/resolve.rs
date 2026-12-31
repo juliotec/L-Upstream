@@ -212,6 +212,8 @@ pub enum OffReason {
     Claim,
     /// Its dependencies order it after itself.
     Cycle,
+    /// It is a campaign (`[campaign]`) and another one is on before it: one campaign per run.
+    Campaign,
 }
 
 impl OffReason {
@@ -233,6 +235,7 @@ impl OffReason {
             OffReason::Incompatible => "incompatible",
             OffReason::Claim => "claim",
             OffReason::Cycle => "cycle",
+            OffReason::Campaign => "campaign",
         }
     }
 
@@ -254,6 +257,7 @@ impl OffReason {
             OffReason::Incompatible => "it is incompatible with a mod that loads",
             OffReason::Claim => "another mod that loads claims what it claims",
             OffReason::Cycle => "its dependencies order it after itself",
+            OffReason::Campaign => "another campaign is first in the list, and a run plays one campaign",
         }
     }
 }
@@ -292,6 +296,7 @@ impl Resolution {
     }
 }
 
+#[derive(Clone)]
 struct Cand<'a> {
     entry: ListEntry<'a>,
     m: Option<usize>,
@@ -381,6 +386,25 @@ impl<'a> R<'a, '_> {
             }
             if let Some((reason, other)) = own_check(&Needs::of(self.man(i)), &here) {
                 self.off(i, reason, other);
+            }
+        }
+    }
+
+    /// Step 2b: one campaign per run. The first campaign on, in the list's order, is the run's, whether it loads or
+    /// not (the builder builds the game for it: `code_mods::find`); every other campaign is off. The player's other
+    /// mods load beside it, as any mod: what a campaign brings and keeps to itself is its mod pack's
+    /// (docs/modding/mod-packs.md).
+    fn campaign(&mut self) {
+        // (the version chosen says whether it is one; with the pinned version not there, any version: it keeps its place)
+        let is_campaign = |r: &Self, i: usize| match r.c[i].m {
+            Some(m) => r.input.installed[m].campaign.is_some(),
+            None => r.input.installed.iter().any(|m| m.id == r.c[i].entry.id && m.campaign.is_some()),
+        };
+        let Some(k) = (0..self.c.len()).find(|&i| is_campaign(self, i)) else { return };
+        let first = self.c[k].entry.id.to_owned();
+        for i in (k + 1)..self.c.len() {
+            if self.c[i].alive && is_campaign(self, i) {
+                self.off(i, OffReason::Campaign, Some(first.clone()));
             }
         }
     }
@@ -558,15 +582,19 @@ impl<'a> R<'a, '_> {
     }
 
     /// Step 6: the order: a mod whose ordering dependencies have all been placed, the first in the list first; a mod
-    /// that asks to load last (`"order": "last"`) only when no other is ready.
+    /// that asks to load last (`"order": "last"`) only when no other is ready. One that follows another
+    /// ([`ModManifest::follows`]) waits for it, unless that one waits for it in turn.
     fn order(&self) -> Vec<usize> {
         let n = self.c.len();
         let edges: Vec<Vec<usize>> = (0..n).map(|i| if self.c[i].alive { self.edges(i) } else { Vec::new() }).collect();
         let mut placed = vec![false; n];
         let mut out = Vec::new();
         let ready = |i: usize, placed: &[bool]| self.c[i].alive && !placed[i] && edges[i].iter().all(|&t| placed[t]);
+        let follows: Vec<Option<usize>> =
+            (0..n).map(|i| self.c[i].alive.then(|| self.alive_of(self.man(i).follows.as_deref()?)).flatten()).collect();
         while let Some(pick) = (0..n)
-            .find(|&i| ready(i, &placed) && !self.man(i).loads_last)
+            .find(|&i| ready(i, &placed) && follows[i].is_none_or(|t| placed[t]) && !self.man(i).loads_last)
+            .or_else(|| (0..n).find(|&i| ready(i, &placed) && follows[i].is_none_or(|t| placed[t])))
             .or_else(|| (0..n).find(|&i| ready(i, &placed)))
         {
             placed[pick] = true;
@@ -614,6 +642,7 @@ fn resolve_for(input: &Input<'_>, check_game: bool) -> Resolution {
     if check_game {
         r.own_checks();
     }
+    r.campaign();
     r.dependencies();
     r.conflicts();
     r.dependencies();

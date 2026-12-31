@@ -63,6 +63,9 @@ pub struct Input {
     pub mods_dir: Option<String>,
     /// The development mods' folders (`LONGSHOT_DEV_MODS`), read: four at most.
     pub dev_mods: Vec<String>,
+    /// A campaign's reused packs' lists and manual mods (`LONGSHOT_PACK_USES`: each one's `profile.json` and `mods\`),
+    /// read: sixteen at most.
+    pub pack_uses: Vec<String>,
     /// The builder's mod store's `blobs\` and `versions\` (`LONGSHOT_MOD_STORE`), read: two at most.
     pub mod_store: Vec<String>,
     /// `--romfs`, else the dump's folder [`Input::romfs_note`] names, else the game folder's `romfs\`.
@@ -475,6 +478,10 @@ pub fn plan(input: &Input) -> (bool, Grants) {
     for d in i.dev_mods.iter().take(4) {
         p.add(i, Some(d), Access::Read, false, "a development mod");
     }
+    for d in i.pack_uses.iter().take(16) {
+        let access = if d.ends_with("profile.json") { Access::FileRead } else { Access::Read };
+        p.add(i, Some(d), access, false, "a reused mod pack's list or mods");
+    }
     for d in i.mod_store.iter().take(2) {
         p.add(i, Some(d), Access::Read, false, "the mod store, read");
     }
@@ -842,6 +849,36 @@ mod tests {
         // (the builder's own state, the log's tail halves: no grant on it, nor on the profile or a folder above it)
         let builder = format!(r"{P}uilder");
         assert!(!p.live().any(|g| under(&builder, &g.path) || under(&g.path, &builder)), "a grant reaches builder\\");
+    }
+
+    /// A campaign's reused pack, beside the pack played: its list and its mods are read, neither written, and nothing
+    /// else of it is granted (its saves, settings and trust stay its own), nor the folder that holds the packs.
+    #[test]
+    fn a_reused_pack_s_list_and_mods_are_read_and_nothing_else_of_it() {
+        const PACKS: &str = r"C:\Users\p\AppData\Roaming\LongshotLauncher\profiles\ana\modpacks";
+        let s = |rest: &str| Some(format!("{PACKS}{rest}"));
+        let mut i = layout();
+        i.modpack = s(r"\local.story");
+        i.settings_dir = s(r"\local.story\settings");
+        i.mods_list = s(r"\local.story\profile.json");
+        i.mods_trust = s(r"\local.story\trust.json");
+        i.mods_dir = s(r"\local.story\mods");
+        i.save_dir = s(r"\local.story\saves");
+        i.pack_uses = [r"\local.toolbox\profile.json", r"\local.toolbox\mods"].into_iter().filter_map(s).collect();
+        let p = made(&i);
+        assert!(p.dropped.is_empty(), "a grant dropped: {:?}", p.dropped);
+        let reused = format!(r"{PACKS}\local.toolbox");
+        let mut its: Vec<(String, &str)> = p
+            .live()
+            .filter(|g| under(&g.path, &reused))
+            .map(|g| (g.path[reused.len()..].to_owned(), g.access.name()))
+            .collect();
+        its.sort();
+        assert_eq!(its, [(r"\mods".to_owned(), "read"), (r"\profile.json".to_owned(), "file-read")]);
+        assert!(!p.live().any(|g| under(&reused, &g.path)), "nor a folder it is in");
+        // (the pack played keeps its own rights beside it)
+        assert!(has(&p, &format!(r"{PACKS}\local.story\saves\save"), Access::Write));
+        assert!(has(&p, &format!(r"{PACKS}\local.story\mods"), Access::Read));
     }
 
     #[test]

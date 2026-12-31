@@ -59,6 +59,23 @@ pub fn program_data_value(folder: Option<&str>) -> Option<String> {
 /// `SBXW_NOTE_MAX`).
 const NOTE_MAX: usize = 6144;
 
+/// A list of paths as Windows' `std::env::join_paths` writes it (the builder's, and the game loader's
+/// `split_paths`): `;` between paths, a path holding `;` in double quotes (the quotes not part of it). Here, not in
+/// the Windows-only gather, so its test runs everywhere.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn split_windows_paths(list: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut quoted = false;
+    for c in list.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            ';' if !quoted => out.push(String::new()),
+            c => out.last_mut().expect("one at least").push(c),
+        }
+    }
+    out
+}
+
 /// The builder's lines as the game's hello carries them: as said when they all fit in [`NOTE_MAX`]. When they do not, the
 /// warnings and what was not granted or served go first, the others after them, each that fits, with a last line saying
 /// how many were left out (a grant missing from a cut log is not one the builder did not make).
@@ -2268,6 +2285,12 @@ mod os {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quoted_path_holding_a_semicolon_is_one_path() {
+        // (BeanBot 8403 F7: join_paths quotes such a path)
+        assert_eq!(split_windows_paths(r#"C:\a;"D:\b;c";E:\d"#), [r"C:\a", r"D:\b;c", r"E:\d"].map(str::to_owned));
+    }
 
     /// The builder's lines as the game logs them: all when they fit; when they do not, a last line says how many were
     /// left out, so a grant missing from a player's log is not taken for one the builder did not make.

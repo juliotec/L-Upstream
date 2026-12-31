@@ -303,6 +303,9 @@ permission of the caller's (`guard`), keys what it keeps by `caller()`, and limi
   path. A change of its exports is a `Longshot.exe mod types --lib`; the next build of the game's Rust takes it.
 - The fake game runs this checkout's system mod beside a mod that depends on it (`game.systemMod(name)`; `{ off: true }`
   switched off), as the game runs its build's ([tools.md](tools.md)).
+- `game.systemMod(name, { absent: true })`: this build has no such system mod (not switched off: not there). A mod
+  that names it optional (`"? system/<name>"`) runs: `hasMod` and `running` say false, `load` answers null. A mod that
+  requires it is refused at its start, and so is a system mod that requires it. A mod is tested truly alone so.
 
 ## The mod inspector
 

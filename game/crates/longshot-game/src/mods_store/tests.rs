@@ -86,10 +86,22 @@ fn without_a_channel_the_page_is_read_only() {
     p.remove(None, "owner.grass");
     assert!(p.failed);
     assert!(
-        !set_mods(&[("owner.grass".into(), false, None, api::perms::GrantExtras::default())]),
+        !set_mods(&[("owner.grass".into(), false, None, api::perms::GrantExtras::default(), None)]),
         "the loader writes the profile itself"
     );
     assert!(p.asked.is_empty(), "nothing was sent");
+}
+
+/// The builder is told what brings a mod that is not the list's own (it refuses one it is not told of), and of no other.
+#[test]
+fn a_set_mods_names_what_brings_a_mod() {
+    let e = |id: &str, by: Option<&str>| {
+        let yes = Some(r#"["input.write"]"#.to_owned());
+        (id.to_owned(), true, yes, api::perms::GrantExtras::default(), by.map(str::to_owned))
+    };
+    let sent = as_sent(&[e("me/tale", None), e("tb/look", Some("me/tale"))]);
+    assert!(sent[0].get("brought").is_none(), "{sent:?}");
+    assert_eq!((&sent[1]["brought"], &sent[1]["granted"]), (&json!("me/tale"), &json!(["input.write"])));
 }
 
 #[test]

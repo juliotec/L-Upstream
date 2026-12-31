@@ -18,7 +18,8 @@ fn worker_module(name: &str) -> bool {
     matches!(name, "longshot" | "longshot/log" | "longshot/worker" | "longshot/files" | "longshot/content")
 }
 
-/// Whether the content module may import that API module (spec 6.2).
+/// Whether the content module may import that API module (spec 6.2); a check module (the manifest's `check`, run in
+/// the content module's context by the campaign check) the same, and `longshot/check`.
 pub fn content_module(name: &str) -> bool {
     matches!(
         name,
@@ -27,6 +28,7 @@ pub fn content_module(name: &str) -> bool {
             | "longshot/content"
             | "longshot/settings"
             | "longshot/files"
+            | "longshot/check"
             | "longshot/cinematics/content"
     )
 }

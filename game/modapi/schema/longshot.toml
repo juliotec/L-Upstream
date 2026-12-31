@@ -30,6 +30,32 @@ params = [
 ]
 returns = { type = "bool", doc = "True when the feature exists here." }
 
+# (the loader's view, handed to the services before the content stage and at each change: api::loader stage.rs,
+# longshot-game runtime.rs `resolved`; the fake game: game/crates/modtool/src/testing_game/session.rs.)
+[[function]]
+name = "hasMod"
+since = "0.1"
+permission = "none"
+contexts = ["mod", "content"]
+doc = """Whether a mod is part of this run: it is installed (or one of this Longshot's system mods), switched on, and the resolver chose it to load. It answers before that mod has started, so a content module can ask at the content stage and an entry at its first line; `running(id)` of `longshot/mods` says whether it runs now. A mod names another as an optional dependency (`"? owner/name"`) and asks this to switch off what needs it: a mod that is missing, off, held (a permission it waits for) or refused is false, and so is an id that is no mod's."""
+params = [
+  { name = "id", type = "string", doc = "The mod's id (`owner/name`, `system/<name>`)." },
+]
+returns = { type = "bool", doc = "True when that mod loads in this run." }
+
+# (the call's own mod: api::call CallCx's mod_id, the same in the fake game.)
+[[function]]
+name = "ownId"
+since = "0.1"
+permission = "none"
+contexts = ["mod", "worker", "content"]
+doc = """This mod's own id, as its manifest gives it (`owner/name`, `system/<name>`), in its tests too; in a campaign's frozen \
+copy, the key it runs under (`<campaign>~<id>`, docs/modding/campaigns.md#an-inline-mod-as-a-frozen-copy). A content module and a worker \
+have no `longshot/mods` (whose `self` is the same id), so this is how they know it: a library shared by a family of \
+mods names a sibling by the mod's own id (an inline submod's in its campaign, a system mod's alone) instead of a \
+hard-coded one, and so runs unchanged in both."""
+returns = { type = "string", doc = "The mod's id." }
+
 # (spec 7.6.) The mod's own life in the game: api::loader (the Mods tab's switches applied while the game runs, in
 # Loader::frame); the fake game: game/crates/modtool/src/testing_game/. docs/modding/scripting.md#when-the-player-turns-your-mod-off.
 [[event]]

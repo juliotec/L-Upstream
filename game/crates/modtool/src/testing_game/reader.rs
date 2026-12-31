@@ -144,7 +144,8 @@ impl FakeReader {
     /// The content stage's outputs (`game.content.outputs`): its text archives served over the game's, and its rows,
     /// changed placements and packs (`layered`).
     pub fn staged(&self, outputs: &J) {
-        let mut staged: BTreeMap<String, Archive> = BTreeMap::new();
+        // (each mod's content stage adds its texts to the ones staged before: the mods beside the tested one first)
+        let mut staged: BTreeMap<String, Archive> = std::mem::take(&mut self.lock().staged);
         for (path, v) in outputs.as_object().into_iter().flatten() {
             let Some(rest) = path.strip_prefix("patches/texts-") else { continue };
             let Some(code) = rest.split('-').next() else { continue };

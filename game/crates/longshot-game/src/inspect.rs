@@ -105,7 +105,7 @@ pub fn apply(main: &MainThread, ask: ControlAsk, loader: &mut Loader, services: 
             }
         }
         ControlAsk::SetEnabled(id, on) => {
-            loader.control_set(main, services, &id, on);
+            loader.control_switch(main, services, &id, on);
         }
         ControlAsk::Reload(id) => reload(loader, &id),
     }

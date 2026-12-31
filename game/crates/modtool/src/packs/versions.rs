@@ -1,7 +1,7 @@
 //! Resolve with the same versions, API and features as a game, including a release not yet installed.
 use super::*;
 use crate::handle::resolve::longshot_name;
-use api::loader::resolve::{self, Input, ListEntry};
+use api::loader::resolve::{self, Input, ListEntry, OffReason};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -135,10 +135,21 @@ fn resolve_list(info: &Info, list: &[ListEntry<'_>], mods: &[ModManifest]) -> Re
         game: None,
         game_build: info.game_build.as_deref(),
         features: Some(&features),
+        // (a pack's versions checked for a game: no development mods of a run)
     };
-    Ok(resolve::resolve(&input)
-        .off
+    let off = resolve::resolve(&input).off;
+    // (a campaign beside the one played is off, not a failure, and so is a mod that needs it: the rest plays)
+    let mut aside: Vec<String> = Vec::new();
+    while let Some(o) = off.iter().find(|o| {
+        let waits = matches!(o.reason, OffReason::DependencyDisabled | OffReason::DependencyFailed)
+            && o.other.as_ref().is_some_and(|d| aside.contains(d));
+        (o.reason == OffReason::Campaign || waits) && !aside.contains(&o.id)
+    }) {
+        aside.push(o.id.clone());
+    }
+    Ok(off
         .into_iter()
+        .filter(|o| !aside.contains(&o.id))
         .map(|o| {
             (
                 o.id.clone(),
@@ -148,7 +159,67 @@ fn resolve_list(info: &Info, list: &[ListEntry<'_>], mods: &[ModManifest]) -> Re
         .collect())
 }
 
-pub(super) fn validate(cx: &BuilderCx<'_>, m: &Manifest, mods: &[ModManifest], a: &Args) -> Result<()> {
+/// A pack's members with its campaigns' inline submods added as the game loads them (`inline`: each campaign's, by
+/// its id; one whose id a member has is its frozen copy, keyed `<campaign>~<id>`, the campaign's and its submods'
+/// needs of the id that copy's, any version, unless it stands for the member's: then the first campaign's takes its
+/// place), and a campaign's and its submods' needs of an id none of them has left
+/// out when the campaign reuses packs and those packs' mods are not in `mods` (`reused_in` false: such a pack gives
+/// it, `modpack fits` and the builder check that one). The mods, and the ids added (each on in the list, as `fits`
+/// counts them). `fits`, `modpack check`, export and install all resolve a campaign's pack by it.
+fn campaign_set(
+    mods: &[ModManifest],
+    inline: &std::collections::BTreeMap<String, Vec<profile::Inline>>,
+    reused_in: bool,
+) -> (Vec<ModManifest>, Vec<String>) {
+    let mut out = mods.to_vec();
+    let mut owned = Vec::new();
+    for c in mods.iter().filter(|m| m.campaign.is_some()) {
+        let mut ours = vec![c.id.clone()];
+        let mut frozen = Vec::new();
+        for s in inline.get(&c.id).into_iter().flatten() {
+            let (mut s, replaces) = (s.m.clone(), s.replaces);
+            // (one campaign a run)
+            let first = super::playing(mods).is_some_and(|m| m.id == c.id);
+            if replaces
+                && first
+                && let Some(k) = out.iter().position(|o| o.id == s.id)
+            {
+                ours.push(s.id.clone());
+                out[k] = s;
+                continue;
+            }
+            if out.iter().any(|o| o.id == s.id) {
+                frozen.push(s.id.clone());
+                s.id = format!("{}~{}", c.id, s.id);
+            }
+            ours.push(s.id.clone());
+            owned.push(s.id.clone());
+            out.push(s);
+        }
+        let reuses = !reused_in && c.campaign.as_ref().is_some_and(|k| !k.uses.is_empty());
+        let ids: Vec<String> = out.iter().map(|m| m.id.clone()).collect();
+        for m in out.iter_mut().filter(|m| ours.contains(&m.id)) {
+            for d in m.dependencies.iter_mut().filter(|d| frozen.contains(&d.id)) {
+                d.id = format!("{}~{}", c.id, d.id);
+                d.op = api::manifest::DepOp::Any;
+            }
+            if reuses {
+                m.dependencies.retain(|d| d.is_longshot() || d.id.starts_with("system/") || ids.contains(&d.id));
+            }
+        }
+    }
+    (out, owned)
+}
+
+pub(super) fn validate(
+    cx: &BuilderCx<'_>,
+    m: &Manifest,
+    mods: &[ModManifest],
+    inline: &std::collections::BTreeMap<String, Vec<profile::Inline>>,
+    a: &Args,
+) -> Result<()> {
+    let (mods, owned) = campaign_set(mods, inline, false);
+    let mods = mods.as_slice();
     let mut infos = reports(a)?;
     let range = format::range(&m.longshot)?;
     infos.retain(|i| number(&i.version).is_none_or(|v| range.takes(v)));
@@ -157,8 +228,16 @@ pub(super) fn validate(cx: &BuilderCx<'_>, m: &Manifest, mods: &[ModManifest], a
     if infos.is_empty() && a.value("--mod-dir").is_some() && a.value("--version-info").is_none() {
         infos.push(serde_json::from_value(current(cx, None)).map_err(failed)?);
     }
-    let rows: Vec<_> =
-        m.mods.iter().map(|p| ListEntry { id: &p.id, version: Some(&p.version), enabled: p.on }).collect();
+    let rows: Vec<_> = m
+        .mods
+        .iter()
+        // (a member the campaign's own copy stands for: that copy's version, not the pin's)
+        .map(|p| {
+            let pinned = mods.iter().any(|m| m.id == p.id && m.version.to_string() == p.version);
+            ListEntry { id: &p.id, version: pinned.then_some(p.version.as_str()), enabled: p.on }
+        })
+        .chain(owned.iter().map(|id| ListEntry { id, version: None, enabled: true }))
+        .collect();
     let portable = portable(mods);
     let installed: Vec<_> = portable.iter().collect();
     if let Some(off) = resolve::resolve_set(&installed, &rows).off.first() {
@@ -179,6 +258,8 @@ pub(super) fn validate(cx: &BuilderCx<'_>, m: &Manifest, mods: &[ModManifest], a
 pub(super) fn check(cx: &BuilderCx<'_>, p: &Package, a: &Args) -> Result<Vec<String>> {
     let mut mods = Vec::new();
     let mut unchecked = Vec::new();
+    // (each campaign's inline submods, wherever its files are read from)
+    let mut inline = p.inline.clone();
     for pin in &p.manifest.mods {
         let m = if let Some(m) = p.bundled.get(&pin.id) {
             m.clone()
@@ -193,38 +274,110 @@ pub(super) fn check(cx: &BuilderCx<'_>, p: &Package, a: &Args) -> Result<Vec<Str
                 );
                 continue;
             }
-            api::manifest::parse_toml(&read(&path)?, api::manifest::Reader::Player).map_err(failed)?
+            let m = api::manifest::parse_toml(&read(&path)?, api::manifest::Reader::Player).map_err(failed)?;
+            if m.campaign.is_some()
+                && let Some(folder) = path.parent()
+            {
+                let files = mod_store::FolderFiles::open_with(folder, crate::files::ships).map_err(failed)?;
+                inline.insert(m.id.clone(), profile::inline_manifests(&profile::Files::Folder(files)));
+            }
+            m
         } else {
             let e = Entry::new(&pin.id, &pin.pin(), pin.on);
             let Ok(files) = profile::files_of(cx, Path::new(""), &e) else { continue };
-            profile::manifest_of(&files)?
+            let m = profile::manifest_of(&files)?;
+            if m.campaign.is_some() {
+                inline.insert(m.id.clone(), profile::inline_manifests(&files));
+            }
+            m
         };
         if m.id != pin.id || m.version.to_string() != pin.version {
             return Err(failed(format!("{} does not match its pin", pin.id)));
         }
-        p.validate_member(&m)?;
+        p.validate_member(&m, inline.get(&pin.id).map_or(&[], Vec::as_slice))?;
         mods.push(m);
     }
     if mods.len() == p.manifest.mods.len() {
-        validate(cx, &p.manifest, &mods, a)?;
+        validate(cx, &p.manifest, &mods, &inline, a)?;
     }
     Ok(unchecked)
 }
 
 pub(super) fn fits(cx: &BuilderCx<'_>, dir: &Path, a: &Args, words: &[String]) -> Result<Value> {
     let profile = Profile::read(dir)?;
+    // (each mod's copy the game runs, as the build takes it)
+    let (s, found) = (profile::store(cx), code_mods::find(dir, None));
     let mut mods = Vec::new();
     let mut names = Vec::new();
+    let mut owned: Vec<String> = Vec::new();
     for e in profile.mods().iter().filter(|e| e.on()) {
         if e.id().starts_with("system/") {
             continue;
         }
         names.push(e.id());
-        if let Ok(m) = profile::files_of(cx, dir, e).and_then(|f| profile::manifest_of(&f)) {
+        if let Ok(m) = profile::files_run(&s, dir, &found, e).and_then(|f| profile::manifest_of(&f)) {
             mods.push(m)
         }
     }
-    let list: Vec<_> = names.iter().map(|n| ListEntry { id: n, enabled: true, version: None }).collect();
+    // (in the order the game reads the list: a mod that asks to load last after the others, a campaign too; the
+    // campaign played is then the first, and alone brings its reused packs and its inline submods)
+    names.sort_by_key(|n| mods.iter().any(|m| m.id == *n && m.loads_last));
+    mods.sort_by_key(|m| m.loads_last);
+    let played = super::playing(&mods).map(|m| m.id.clone());
+    // (a campaign's reused packs, [campaign] uses: their mods count as the pack's, its own id winning, their campaign
+    // left out; one missing and the pack does not fit)
+    let mut missing = None;
+    let uses = super::playing(&mods).and_then(|m| m.campaign.as_ref()).map(|c| c.uses.clone()).unwrap_or_default();
+    if parent(dir).is_some() && !uses.is_empty() {
+        match super::uses_of(dir, &uses) {
+            Err(why) => missing = Some(why),
+            Ok(dirs) => {
+                let mut theirs = Vec::new();
+                for d in dirs {
+                    let Ok(p) = Profile::read(&d) else { continue };
+                    let there = code_mods::find_reused(&d, None);
+                    for e in p.mods().iter().filter(|e| e.on() && !e.id().starts_with("system/")) {
+                        // (an id the pack has a copy of is its own, on or off: Loader::find_reused. One its list does
+                        // not name yet too, copied into mods/ since: the start writes it down, off)
+                        let own = found.iter().any(|m| m.id == e.id() && m.campaign.is_none())
+                            || profile.entry(&e.id()).is_some_and(|o| profile::files_run(&s, dir, &found, o).is_ok());
+                        if own || theirs.iter().any(|(n, _)| *n == e.id()) {
+                            continue;
+                        }
+                        let Ok(m) = profile::files_run(&s, &d, &there, e).and_then(|f| profile::manifest_of(&f)) else {
+                            continue;
+                        };
+                        if m.campaign.is_none() {
+                            theirs.push((e.id().to_owned(), m));
+                        }
+                    }
+                }
+                owned.extend(theirs.iter().map(|(n, _)| n.clone()).filter(|n| !names.contains(n)));
+                mods.extend(theirs.into_iter().map(|(_, m)| m));
+            }
+        }
+    }
+    // (a campaign's inline submods count as its pack's, as the game loads them: campaign_set, with the reused packs'
+    // mods in the set already)
+    let inline: std::collections::BTreeMap<String, Vec<profile::Inline>> = profile
+        .mods()
+        .iter()
+        .filter(|e| e.on() && !e.id().starts_with("system/"))
+        .filter_map(|e| profile::files_run(&s, dir, &found, e).ok())
+        .filter_map(|f| {
+            let m = profile::manifest_of(&f).ok().filter(|m| m.campaign.is_some() && played.as_ref() == Some(&m.id))?;
+            Some((m.id, profile::inline_manifests(&f)))
+        })
+        .collect();
+    let (all, theirs) = campaign_set(&mods, &inline, true);
+    mods = all;
+    owned.extend(theirs);
+    let list: Vec<_> = names
+        .iter()
+        .map(String::as_str)
+        .chain(owned.iter().map(String::as_str))
+        .map(|n| ListEntry { id: n, enabled: true, version: None })
+        .collect();
     let path = dir.join("release/modpack.toml");
     let range = if parent(dir).is_some() && path.is_file() {
         Some(Manifest::parse(&read(&path)?, false)?.longshot)
@@ -263,6 +416,9 @@ pub(super) fn fits(cx: &BuilderCx<'_>, dir: &Path, a: &Args, words: &[String]) -
         {
             fits = Some(false);
             reason = format!("Needs Longshot {s}");
+        } else if let Some(why) = &missing {
+            fits = Some(false);
+            reason = why.clone();
         } else if info.is_some_and(|i| i.system_mods.is_none())
             && mods.iter().any(|m| m.dependencies.iter().any(|d| d.id.starts_with("system/")))
         {

@@ -840,9 +840,12 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
             clock.done("read");
 
             // (the mods' own hook sites: the accepted ones, placed by the lift)
-            let mut mod_sites =
-                crate::modsites::collect(o.profile.as_deref(), Some(&crate::play::mod_store()), &mut |l| r.log(l));
-            crate::modsites::leave_out(&mut mod_sites, &patches.modules);
+            let mod_sites = crate::modsites::collect(
+                o.profile.as_deref(),
+                Some(&crate::play::mod_store()),
+                &patches.modules,
+                &mut |l| r.log(l),
+            );
 
             // ---- lift
             let mut ask = LiftAsk {

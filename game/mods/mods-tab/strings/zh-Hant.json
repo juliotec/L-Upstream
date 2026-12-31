@@ -191,5 +191,11 @@
  "Can change your save's story progress, chests and collectibles": "可以變更你存檔的劇情進度、寶箱和收集品",
  "{option} (changed)": "{option} (已變更)",
  "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "在你允許之前，此模組的任何內容都不會進入遊戲。允許後，它會在下次啟動時載入。",
- "This mod keeps its own saves. Until it loads, the game uses yours.": "此模組使用自己的存檔。在它載入之前，遊戲使用你的存檔。"
+ "This mod keeps its own saves. Until it loads, the game uses yours.": "此模組使用自己的存檔。在它載入之前，遊戲使用你的存檔。",
+ "Part of the campaign {what}: choose the story to turn it on or off.": "屬於戰役 {what}：選擇該故事即可開啟或關閉。",
+ "With the story": "隨故事",
+ "Part of the campaign {what}, which is not loaded until you allow this mod.": "屬於戰役 {what}：在你允許此模組之前，該戰役不會載入。",
+ "{campaign} is not loaded: {mod}, a mod inside it, waits for your permission. See the Mods tab.": "{campaign} 未載入：其中的模組 {mod} 正在等待你的許可。請見「模組」分頁。",
+ "{campaign} is not loaded: {mod}, a mod inside it, needs a permission that cannot be given while the sandbox is on.": "{campaign} 未載入：其中的模組 {mod} 需要的權限在沙盒開啟時無法授予。",
+ "The game uses your own saves in this run.": "本次遊戲使用你自己的存檔。"
 }

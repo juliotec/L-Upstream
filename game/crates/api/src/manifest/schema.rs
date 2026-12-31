@@ -16,7 +16,10 @@ use super::permission::{IPC_ENDPOINT_MAX, NATIVE_GONE};
 use super::setting::{
     HELP_MAX, ID_MAX, KEY_MAX, LABEL_MAX, OPTIONS_MAX, SETTINGS_MAX, TEXT_DEFAULT, TEXT_MAX, UNIT_MAX, key_names,
 };
-use super::{EXPORTS_MAX, IPC_MAX, NET_MAX, READS_MAX, SAVE_FLAG_ID, SAVE_FLAGS_MAX};
+use super::{
+    ANCHOR_MAX, CAMPAIGN_DESCRIPTION_MAX, CAMPAIGN_TITLE_MAX, EXPORTS_MAX, IPC_MAX, NET_MAX, READS_MAX, SAVE_FLAG_ID,
+    SAVE_FLAGS_MAX,
+};
 use crate::bindings::Permission;
 
 /// Where the schema is served, what a `mod.toml`'s first line names: the website's copy of [`text`],
@@ -483,8 +486,9 @@ fn setting() -> J {
         ),
         (
             "hidden",
-            json!({"type": "boolean", "description": "(Longshot's own area mods only) no row anywhere: kept, listed \
-                   and set for a run, never shown"}),
+            json!({"type": "boolean", "description": "No row anywhere: kept, listed and set for a run, never shown \
+                   (a player's mod's with \"store\": \"run\" alone: a developer's or a test's switch, set by \
+                   LONGSHOT_SET)"}),
         ),
         (
             "switch",
@@ -581,6 +585,38 @@ fn game_language() -> J {
     })
 }
 
+/// `"campaign"`: a story of its own, picked as a mod pack is.
+fn campaign() -> J {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The mod is a campaign: the root mod of a mod pack, a story of its own the player picks at the \
+                        title screen (docs/modding/campaigns.md). Not for Longshot's own system mods",
+        "properties": {
+            "title": {"type": "string", "minLength": 1, "maxLength": CAMPAIGN_TITLE_MAX, "pattern": "\\S",
+                      "description": "Its name in the title screen's story entry, up to 64 bytes (left out: its pack's name)"},
+            "description": {"type": "string", "maxLength": CAMPAIGN_DESCRIPTION_MAX,
+                            "description": "A line or two under its name, up to 400 bytes (left out: its pack's summary)"},
+            "uses": {
+                "type": "array", "maxItems": 8,
+                "description": "Installed mod packs it reuses: their mods load before its own pack's, read-only, and the \
+                                pack does not fit while one is missing (docs/modding/campaigns.md#reusing-a-mod-pack)",
+                "items": {
+                    "type": "object", "additionalProperties": false, "required": ["pack"],
+                    "if": {"properties": {"pack": {"pattern": "^local\\."}}},
+                    "then": {"not": {"required": ["version"]}},
+                    "properties": {
+                        "pack": {"type": "string", "pattern": "^[a-z0-9_-]{1,64}\\.[a-z0-9_-]{1,64}$",
+                                 "description": "The pack's id (<owner>.<name>), or a pack of this PC's by its folder (local.<slug>)"},
+                        "version": {"type": "string", "minLength": 1,
+                                    "description": "The versions it takes (>=1.2, ^1); none for a local. pack"}
+                    }
+                }
+            }
+        }
+    })
+}
+
 /// `"system"`: how a system mod starts.
 fn system() -> J {
     json!({
@@ -613,7 +649,7 @@ pub fn schema() -> J {
                         for (docs/modding/manifest.md). Fields Longshot does not know are ignored",
         "type": "object",
         "required": ["id", "name", "version"],
-        "dependentRequired": {"entry": ["runtime"], "content": ["runtime"], "ipc": ["runtime"]},
+        "dependentRequired": {"entry": ["runtime"], "content": ["runtime"], "check": ["runtime"], "ipc": ["runtime"]},
         "dependentSchemas": {
             "runtime": {"required": ["api"], "anyOf": [{"required": ["entry"]}, {"required": ["content"]}]},
             "content": holds("permissions", &["content.add", "content.patch"]),
@@ -767,6 +803,16 @@ fn properties() -> J {
                                    once while the game starts to declare what the mod adds. Only with runtime, and \
                                    with content.add in permissions (or content.patch, for a module of typed patches \
                                    alone)"}),
+        ),
+        (
+            "check",
+            json!({"type": "string", "maxLength": 1024,
+                   "allOf": [{"pattern": path}, {"pattern": ".\\.(?:js|ts|mjs|tsx|mts)$"}],
+                   "description": "The mod's check module, a .ts, .tsx, .mts, .js or .mjs file inside the mod: run by \
+                                   the campaign check (mod check on a campaign that brings the mod, and the \
+                                   campaign's mod test) over the campaign's data, in the content module's context, \
+                                   never in play. It throws on a fault of the data and names the campaign flags its \
+                                   data needs kept (longshot/check). Only with runtime"}),
         ),
         (
             "game",
@@ -954,6 +1000,13 @@ fn properties() -> J {
                 {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": id_pattern()}}
             ], "description": "Ids this mod used to have (after a rename or a transfer), so settings and saves carry \
                                over. Not its own id"}),
+        ),
+        ("campaign", campaign()),
+        (
+            "anchor",
+            json!({"type": "string", "maxLength": ANCHOR_MAX, "pattern": path_pattern(), "description":
+                "A folder inside the campaign this mod is a submod of: longshot/files reads from it instead of the \
+                 mod's own folder (docs/modding/campaigns.md)"}),
         ),
         ("system", system()),
         ("native", json!({"not": {}, "description": NATIVE_GONE})),

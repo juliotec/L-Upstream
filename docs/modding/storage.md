@@ -277,7 +277,10 @@ if (!saves.profile(`seed-${seed}`)) ui.toast("Restart the game to play this seed
   mods are in its `id`.
 - **Which folder.** The mods that load with `saves = "separate"` or `save.flags` together make it, each with the name
   it chose: a randomizer alone plays in `mooki~rando@seed-12`, with a second such mod in `a~b+mooki~rando@seed-12`.
-  Turning one of them off plays in another folder; the one with its flags is never loaded without it. It is
+  Turning one of them off plays in another folder; the one with its flags is never loaded without it. A
+  [campaign's](campaigns.md) inline mods count under the campaign, by its id and the name chosen for it: with
+  `saves = "separate"` it plays in `mooki~story`, also after an update that gives one of them `save.flags`. Longshot's
+  own [system mods](system-mods.md) are not counted. It is
   `save/.profiles/<name>/` in the saves' folder: a launcher profile's `saves/` when the game plays one, so each
   launcher profile has its mods' own save folders apart.
 - `storage.profile` (above) is the launcher profile's (its mod list's), not the mod's own save folder's.

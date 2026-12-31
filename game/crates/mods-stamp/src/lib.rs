@@ -97,6 +97,23 @@ pub struct Found {
     /// The folder of the option its setting chooses now, for a mod with an `[exefs.choice]` (empty: an option with no
     /// patch), `None` for any other mod.
     pub option: Option<String>,
+    /// Whose hook tables its sites' table shares ([`scope`]): empty for a profile's own mod.
+    pub scope: String,
+    /// Its switch, whatever the list says of its id: a campaign's inline submod is off while that campaign is not the
+    /// one played, and on with it in a mod pack. `None`: the list's.
+    pub switch: Option<bool>,
+}
+
+/// The scope a mod's hook sites share tables in (the builder's `modsites` gather): a campaign's inline submod its
+/// campaign's (`campaign <id>`), a mod pack's other mods the pack's (`pack`), a profile's own none (empty). The same
+/// two mods share differently by scope, so a build made for one is not current for another.
+#[must_use]
+pub fn scope(in_pack: bool, campaign: Option<&str>) -> String {
+    match (campaign, in_pack) {
+        (Some(c), _) => format!("campaign {c}"),
+        (None, true) => "pack".to_owned(),
+        (None, false) => String::new(),
+    }
 }
 
 /// The hooks permission an observe-only mod holds, and the ones that make a mod's code need acceptance.
@@ -144,6 +161,9 @@ pub struct Entry {
     /// ([`Found::option`]); with switches the build is the same whatever the option is, and says none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub option: Option<String>,
+    /// Its sites' sharing scope ([`Found::scope`]), empty for none (and left out of the record then).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub scope: String,
 }
 
 impl Entry {
@@ -169,14 +189,23 @@ pub struct Stamp {
 }
 
 /// The canonical text of a list: [`LIST_HEAD`], then a line a mod, `<id>\t<code hash>\t<parts, comma between>`, and
-/// `\t<option>` for one with an [`Entry::option`].
+/// `\t<option>` for one with an [`Entry::option`]. A nonempty [`Entry::scope`] follows in a fifth column, with an empty
+/// fourth if needed.
 #[must_use]
 pub fn list_text(mods: &[Entry]) -> String {
     let mut t = String::from(LIST_HEAD);
     for e in mods {
         let parts: Vec<&str> = e.parts.iter().map(|p| p.name()).collect();
-        let option = e.option.as_ref().map(|o| format!("\t{o}")).unwrap_or_default();
-        t.push_str(&format!("{}\t{}\t{}{option}\n", e.id, e.code_hash, parts.join(",")));
+        t.push_str(&format!("{}\t{}\t{}", e.id, e.code_hash, parts.join(",")));
+        if e.option.is_some() || !e.scope.is_empty() {
+            t.push('\t');
+            t.push_str(e.option.as_deref().unwrap_or_default());
+        }
+        if !e.scope.is_empty() {
+            t.push('\t');
+            t.push_str(&e.scope);
+        }
+        t.push('\n');
     }
     t
 }
@@ -210,7 +239,8 @@ pub fn stamp(found: &[Found], choices: Choices<'_>) -> Stamp {
         if f.manifest && (choices.broken || (!f.observe_only && f.accepted.as_ref() != Some(hash))) {
             continue;
         }
-        let on = choices.list.iter().find(|(i, _)| *i == f.id).is_none_or(|(_, on)| *on);
+        let listed = || choices.list.iter().find(|(i, _)| *i == f.id).is_none_or(|(_, on)| *on);
+        let on = f.switch.unwrap_or_else(listed);
         let name = if f.manifest { f.id.as_str() } else { f.id.strip_prefix("local/").unwrap_or(&f.id) };
         let switch = choices.switches.iter().any(|s| s == name);
         let mut parts: Vec<Part> = f
@@ -232,7 +262,9 @@ pub fn stamp(found: &[Found], choices: Choices<'_>) -> Stamp {
             accepted.push((f.id.clone(), hash.clone()));
         }
         let option = f.option.clone().filter(|_| !switch && parts.contains(&Part::Patches));
-        mods.push(Entry { id: f.id.clone(), code_hash: hash.clone(), parts, option });
+        // (the scope matters to sites alone: a mod without them shares nothing)
+        let scope = if parts.contains(&Part::Sites) { f.scope.clone() } else { String::new() };
+        mods.push(Entry { id: f.id.clone(), code_hash: hash.clone(), parts, option, scope });
     }
     Stamp {
         v: VERSION,

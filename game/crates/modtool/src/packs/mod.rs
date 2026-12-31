@@ -54,6 +54,68 @@ pub fn resolve(profile: &Path, name: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// The installed packs a campaign reuses (`[campaign] uses`, docs/modding/campaigns.md#reusing-a-mod-pack), their
+/// folders in `uses`' order, beside the pack `dir` (its parent profile's `modpacks/`): a `local.<slug>` by its folder,
+/// a released one by its `modpack.json`'s `origin.id`, the newest `origin.version` the range takes. One level only: a
+/// reused pack's own `uses` is not followed. `Err`: the first one missing, said for the player ("Needs the mod pack
+/// <id> <range>: install or update it").
+pub fn uses_of(dir: &Path, uses: &[api::manifest::PackUse]) -> std::result::Result<Vec<PathBuf>, String> {
+    let own = parent(dir).unwrap_or(dir);
+    let folders = disk::folders(own).unwrap_or_default();
+    let mut out = Vec::new();
+    for u in uses {
+        let need = || {
+            let range = u.version.as_deref().map(|r| format!(" {r}")).unwrap_or_default();
+            format!("Needs the mod pack {}{range}: install or update it", u.pack)
+        };
+        let found = if u.pack.starts_with("local.") {
+            folders.iter().find(|f| f.file_name().is_some_and(|n| n == u.pack.as_str()) && f.as_path() != dir).cloned()
+        } else {
+            let range = u.version.as_deref().and_then(api::manifest::pack_range);
+            folders
+                .iter()
+                .filter(|f| f.as_path() != dir)
+                .filter_map(|f| {
+                    let data = metadata(f).ok()?;
+                    (data["origin"]["id"] == u.pack.as_str()).then_some(())?;
+                    let v = data["origin"]["version"].as_str().and_then(versions::number)?;
+                    range.as_ref().is_none_or(|r| r.takes(v)).then(|| (v, f.clone()))
+                })
+                .max_by(|a, b| a.0.cmp(&b.0))
+                .map(|(_, f)| f)
+        };
+        out.push(found.ok_or_else(need)?);
+    }
+    Ok(out)
+}
+
+/// The packs the campaign of the pack `dir` reuses ([`uses_of`]), its mods' files read with the store at `store`
+/// (the builder's `<cache>/mods`): empty for no pack, no campaign or no `uses`. `Err` as [`uses_of`]'s.
+pub fn pack_uses(dir: &Path, store: &Path) -> std::result::Result<Vec<PathBuf>, String> {
+    if parent(dir).is_none() {
+        return Ok(Vec::new());
+    }
+    let Ok(list) = Profile::read(dir) else { return Ok(Vec::new()) };
+    let s = mod_store::Store::at(store.to_path_buf());
+    let mods = running(&s, dir, &list);
+    playing(&mods).and_then(|m| m.campaign.as_ref()).map_or_else(|| Ok(Vec::new()), |c| uses_of(dir, &c.uses))
+}
+
+/// The manifests of the mods on in the list of the pack `dir`, in its order, each of the copy the game runs
+/// ([`profile::files_run`]).
+fn running(s: &mod_store::Store, dir: &Path, list: &Profile) -> Vec<ModManifest> {
+    let found = code_mods::find(dir, None);
+    let of = |e: &Entry| profile::files_run(s, dir, &found, e).and_then(|f| profile::manifest_of(&f)).ok();
+    list.mods().iter().filter(|e| e.on()).filter_map(of).collect()
+}
+
+/// The campaign played of `mods`, a list's mods on in its order: the first one, those that ask to load last (`order`)
+/// after the others, as the game sorts its list and the build takes one (`code_mods::find`).
+fn playing(mods: &[ModManifest]) -> Option<&ModManifest> {
+    let on = || mods.iter().filter(|m| m.campaign.is_some());
+    on().find(|m| !m.loads_last).or_else(|| on().next())
+}
+
 /// Check the actual installed builder before preparing a pack or starting it from the command line.
 pub fn require_fit(cx: &BuilderCx<'_>) -> Result<()> {
     let report = versions::fits(cx, &profile::dir_of(cx)?, &Args::default(), &[])?;
@@ -82,6 +144,67 @@ pub fn remember(dir: &Path, version: &Path, stamp: &str, played: bool) -> Result
         data["played"] = json!(sources::now());
     }
     write_json(dir, &data)
+}
+
+/// The installed packs of the player's profile, as the game lists them (the channel's `packs`: a story chooser's
+/// choices). `active`: the pack this start plays (its folder), `null` for the player's own profile. Each pack: `folder`,
+/// `name`, `summary` (its release's; a local pack's none), whether it `fits` this version (and `why` not), and its
+/// `campaign` (`id`, `title`, `description`) when one of its mods carries `[campaign]` (of several, the one played): a
+/// mod of the pack's list, read from its files (a pack's mods from a dev run's folders are not in its list, so not
+/// read). A pack that does not read is left out. Reads only: the game names no folder here.
+pub fn listing(cx: &BuilderCx<'_>) -> Result<Value> {
+    let dir = profile::dir_of(cx)?;
+    let own = parent(&dir).unwrap_or(&dir).to_path_buf();
+    let active = parent(&dir).and_then(|_| dir.file_name()?.to_str().map(str::to_owned));
+    let mut rows = Vec::new();
+    for folder in disk::folders(&own)? {
+        let Ok(data) = metadata(&folder) else { continue };
+        let Some(name) = folder.file_name().and_then(|s| s.to_str()) else { continue };
+        let release = fs::read(folder.join("release/modpack.toml")).ok().and_then(|b| Manifest::parse(&b, false).ok());
+        let mut row = json!({
+            "folder": name,
+            "name": data["name"],
+            "summary": release.as_ref().map(|m| m.summary.clone()),
+        });
+        let cx_pack = BuilderCx {
+            profile_dir: Some(folder.clone()),
+            game_input: cx.game_input.clone(),
+            version_dir: cx.version_dir.clone(),
+            builds_dir: cx.builds_dir.clone(),
+            release: cx.release.clone(),
+            cache_dir: cx.cache_dir.clone(),
+            output: cx.output,
+            play: cx.play,
+            confirm: cx.confirm,
+        };
+        match versions::fits(&cx_pack, &folder, &Args::default(), &[]) {
+            Ok(report) if report["versions"][0]["fits"] == true => row["fits"] = json!(true),
+            Ok(report) => {
+                row["fits"] = json!(false);
+                row["why"] = report["versions"][0]["reason"].clone();
+            }
+            Err(e) => {
+                row["fits"] = json!(false);
+                row["why"] = json!(e.to_string());
+            }
+        }
+        row["campaign"] = Value::Null;
+        if let Ok(list) = Profile::read(&folder) {
+            let mods = running(&profile::store(&cx_pack), &folder, &list);
+            if let Some(m) = playing(&mods)
+                && let Some(c) = &m.campaign
+            {
+                let summary = release.as_ref().map(|r| r.summary.clone()).unwrap_or_default();
+                row["campaign"] = json!({
+                    "id": m.id,
+                    "title": if c.title.is_empty() { data["name"].clone() } else { json!(c.title) },
+                    "description": if c.description.is_empty() { summary } else { c.description.clone() },
+                });
+            }
+        }
+        rows.push(row);
+    }
+    Ok(json!({ "active": active, "packs": rows }))
 }
 
 /// Options taking a value. The outer CLI skips their values while extracting profile and output flags.

@@ -100,17 +100,8 @@ pub fn choose_saves(loader: &Loader) -> profiles::Run {
             _ => true,
         }
     };
-    let mods: Vec<profiles::ProfileMod> = if benchmark {
-        vec![benchmark_profile_mod(loader)]
-    } else {
-        loader
-            .rows()
-            .iter()
-            .filter(|r| !r.system && loader.loads(&r.id))
-            .filter_map(|r| loader.manifest(&r.id))
-            .map(|m| profiles::ProfileMod::of(&m))
-            .collect()
-    };
+    let mods: Vec<profiles::ProfileMod> =
+        if benchmark { vec![benchmark_profile_mod(loader)] } else { loader.profile_mods() };
     let run = saves_in(&mods, base, &api::disk::OsDisk);
     if !benchmark && paths::modpack().is_some() {
         remember_pack_saves(&run, &api::disk::OsDisk);
@@ -206,6 +197,7 @@ fn benchmark_profile_mod(loader: &Loader) -> profiles::ProfileMod {
         version: loader.manifest(ID).map(|m| m.version).unwrap_or_default(),
         separate: true,
         save_flags: false,
+        campaign: None,
     }
 }
 
@@ -401,6 +393,7 @@ pub fn loader_config(game_dir: &Path, hosts: &Hosts) -> LoaderConfig {
         game_dir: game_dir.to_path_buf(),
         profile: paths::mod_profile(),
         dev_mods: api::loader::dev_mods(paths::switch(api::loader::DEV_MODS_SWITCH).as_deref()),
+        pack_uses: api::loader::dev_mods(paths::switch(api::loader::PACK_USES_SWITCH).as_deref()),
         cache_dir: game_dir.join("modcache"),
         longshot: release_of(&release),
         nightly: api::loader::resolve::nightly_of(&release),
@@ -675,6 +668,8 @@ fn resolved(loader: &Loader, services: &Services) {
             .filter(|r| r.system || loader.row_loads(r))
             .filter_map(|r| loader.row_manifest(r).map(|m| (r.id.as_str(), m)))
     };
+    // (and the mods that load now, for `hasMod`: the same ids make no list)
+    loader.tell_loading(services);
     if services.resolved_is(mods()) {
         return;
     }
@@ -947,16 +942,26 @@ mod tests {
         let user = user.as_path();
         host_sys::fake::set_dir(Dir::User, user);
         let disk = MemDisk::new();
-        let shared =
-            ProfileMod { id: "b/shared".into(), version: Version::new(1, 0, 0), separate: false, save_flags: false };
+        let shared = ProfileMod {
+            id: "b/shared".into(),
+            version: Version::new(1, 0, 0),
+            separate: false,
+            save_flags: false,
+            campaign: None,
+        };
         // (no mod of its own: the player's own saves, nothing written)
         let run = saves_in(std::slice::from_ref(&shared), Some(user.into()), &disk);
         assert_eq!(run.profile.id(), "default");
         assert_eq!(paths::dir(Dir::Saves).as_deref(), Some(user), "the saves where they were");
         assert!(disk.list(&user.join("save")).is_none());
         // (a separate mod with a seed's name: the saves and the mods' per-save data in its profile, its record there)
-        let rando =
-            ProfileMod { id: "a/rando".into(), version: Version::new(2, 1, 0), separate: true, save_flags: false };
+        let rando = ProfileMod {
+            id: "a/rando".into(),
+            version: Version::new(2, 1, 0),
+            separate: true,
+            save_flags: false,
+            campaign: None,
+        };
         let names = std::collections::BTreeMap::from([("a/rando".to_owned(), "seed-3".to_owned())]);
         assert!(disk.make_dirs(&user.join("save/.profiles")));
         assert!(disk.write_atomic(&user.join("save/.profiles/names.json"), profiles::names_text(&names).as_bytes()));
@@ -984,6 +989,44 @@ mod tests {
         assert_eq!(mods.get("b/shared").map(String::as_str), Some("1.0.0"));
     }
 
+    /// A campaign's update that gives one of its inline mods `save.flags`: the start plays in the folder the player's
+    /// playthrough is in, its files as they were.
+    #[test]
+    fn a_campaigns_playthrough_is_found_again_when_an_inline_mod_gains_save_flags() {
+        use api::disk::{Disk, MemDisk};
+        use profiles::ProfileMod;
+        host_sys::fake::reset();
+        let user = whole("/u");
+        host_sys::fake::set_dir(Dir::User, &user);
+        let disk = MemDisk::new();
+        let story = ProfileMod {
+            id: "mooki/story".into(),
+            version: Version::new(1, 0, 0),
+            separate: true,
+            save_flags: false,
+            campaign: None,
+        };
+        let look = |save_flags| ProfileMod {
+            id: "mooki/story.look".into(),
+            version: Version::new(1, 0, 0),
+            separate: false,
+            save_flags,
+            campaign: Some("mooki/story".into()),
+        };
+        saves_in(&[story.clone(), look(false)], Some(user.clone()), &disk);
+        let dir = user.join("save/.profiles/mooki~story");
+        assert_eq!(paths::dir(Dir::Saves), Some(dir.clone()));
+        let slot = dir.join("save/0001/slot_00/progress.sav");
+        assert!(disk.make_dirs(slot.parent().unwrap()) && disk.write_atomic(&slot, b"played"));
+        host_sys::fake::set_dir(Dir::Saves, &user);
+        let run = saves_in(&[story, look(true)], Some(user.clone()), &disk);
+        assert_eq!(paths::dir(Dir::Saves), Some(dir.clone()), "the same folder");
+        assert_eq!(disk.read(&slot, 64).unwrap(), b"played");
+        assert!(!run.profile.vanilla_compatible);
+        let record = disk.read(&dir.join("profile.json"), 1 << 16).expect("its record");
+        assert!(String::from_utf8_lossy(&record).contains("\"vanillaCompatible\":false"), "said in its record");
+    }
+
     /// A launcher's profile (its `saves/`: the run's saves folder) and a mod's own profile compose: the mod's is a
     /// folder inside the launcher's `save/`, the subtree the sandbox grants for the profile's saves
     /// (`host/sandbox_plan.h`: its `save`, `save-work` and `modstore`), never the user folder's.
@@ -997,8 +1040,13 @@ mod tests {
         let launcher = launcher.as_path();
         host_sys::fake::set_dir(Dir::Saves, launcher);
         let disk = MemDisk::new();
-        let rando =
-            ProfileMod { id: "a/rando".into(), version: Version::new(1, 0, 0), separate: true, save_flags: true };
+        let rando = ProfileMod {
+            id: "a/rando".into(),
+            version: Version::new(1, 0, 0),
+            separate: true,
+            save_flags: true,
+            campaign: None,
+        };
         let run = saves_in(&[rando], paths::dir(Dir::Saves), &disk);
         let dir = launcher.join("save/.profiles/a~rando");
         assert_eq!(run.base.as_deref(), Some(launcher), "the launcher's folder is the base");

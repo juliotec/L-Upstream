@@ -32,6 +32,9 @@ pub const RECORDED: &str = "mods_recorded";
 /// key out.
 pub const COPIED: &str = "copied";
 
+#[cfg(feature = "runtime")]
+pub use profile_mods::BROUGHT;
+
 /// A file of this many bytes or more is not a list (a thousand mods are about 60 KB).
 pub const LIST_MAX: usize = 1 << 20;
 

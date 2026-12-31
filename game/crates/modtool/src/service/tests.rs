@@ -825,7 +825,8 @@ fn the_build_reads_code_mods_from_a_cache_and_profile_of_its_own() {
     w.cli(Op::Install(Pick { id: "a/code".into(), source: None, version: None, sha256: None, plan: false }));
     let profile = w.b.profile_dir.clone().unwrap();
     let mut log = Vec::new();
-    let got = crate::profile::store_code_mods(w.b.cache.path(), &profile, &mut |l| log.push(l));
+    let store = w.store().root().to_path_buf();
+    let got = game_files::code_mods::exefs_mods(Some(&profile), Some(&store), &mut |l| log.push(l));
     assert_eq!(got.len(), 1, "{log:?}");
     assert_eq!(got[0].0, "a/code");
     assert!(got[0].1.starts_with(w.b.cache.path()), "under the cache given");
@@ -2394,6 +2395,34 @@ fn a_removed_mods_grants_go_with_it_and_a_new_one_of_its_id_asks_again() {
     assert!(crate::profile::Trust::read(&dir).unwrap().granted("me/held", &now).is_empty(), "a new mod of that id");
 }
 
+/// A campaign removed: the player's answers of the mods it held inline go with it, as its own do, its frozen copy's and
+/// the unsafe ones of the trust file too. Another campaign's stay.
+#[test]
+fn a_removed_campaigns_answers_of_its_inline_mods_go_with_it() {
+    let w = World::new("remove-brought");
+    let dir = w.b.profile_dir.clone().unwrap();
+    std::fs::create_dir_all(dir.join("mods/tale/mods/look")).unwrap();
+    let m = |id: &str, more: &str| format!("id = \"{id}\"\nname = \"N\"\nversion = \"1.0.0\"\napi = \"0.3\"\n{more}");
+    std::fs::write(dir.join("mods/tale/mod.toml"), m("me/tale", "[campaign]\ntitle = \"T\"\n")).unwrap();
+    std::fs::write(dir.join("mods/tale/mods/look/mod.toml"), m("tb/look", "")).unwrap();
+    let e = |id: &str, by: &str| json!({"id": id, "brought": by, "on": true, "granted": ["input.write"]});
+    let list = json!({"v": 1, "mods": [
+        {"id": "me/tale", "path": "mods/tale", "on": true},
+        e("tb/look", "me/tale"), e("me/tale~tb/lib", "me/tale"), e("tb/other", "you/story"),
+    ]});
+    std::fs::write(dir.join("profile.json"), list.to_string()).unwrap();
+    let from = format!("source:sha256:{}", "b".repeat(64));
+    let mut t = crate::profile::Trust::read(&dir).unwrap();
+    t.set("tb/look", &from, "granted", r#"["memory.write"]"#).unwrap();
+    t.set("tb/lib", &from, "granted", r#"["memory.write"]"#).unwrap();
+    t.write().unwrap();
+    w.cli(Op::Remove(RemoveArgs { id: "me/tale".into(), all_profiles: false, keep_files: false }));
+    let after: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("profile.json")).unwrap()).unwrap();
+    assert_eq!(after["mods"], json!([e("tb/other", "you/story")]), "{after}");
+    let t = crate::profile::Trust::read(&dir).unwrap();
+    assert!(t.granted("tb/look", &from).is_empty() && t.granted("tb/lib", &from).is_empty(), "the unsafe ones too");
+}
+
 #[test]
 fn remove_never_resolves_a_network_or_device_path() {
     assert!(super::local_path(std::path::Path::new("/home/p/mods/x")));
@@ -2832,6 +2861,49 @@ fn enable_and_disable_switch_a_mod_in_place() {
     assert_eq!(w.op(Caller::Game, Op::Enable(id())).unwrap_err().code, "refused");
     let e = w.op(Caller::Cli, Op::Enable(crate::ops::IdArgs { id: "a/none".into() }));
     assert_eq!(e.unwrap_err().code, "not_found");
+}
+
+#[test]
+fn a_campaign_s_mods_are_neither_switched_nor_moved_and_a_mod_it_does_not_reach_is() {
+    // (docs/modding/campaigns.md, "A campaign's mods": all on or all off, from the command line as in the Mods tab)
+    // In a mod pack: a campaign in the player's own profile keeps every switch, no choice of story would turn it off.
+    let mut w = World::new("campaign-part");
+    let own = w.b.profile_dir.clone().unwrap();
+    let dir = own.join("modpacks").join("local.tale");
+    let manifest =
+        |id: &str, extra: &str| format!("id = \"{id}\"\nname = \"N\"\nversion = \"1.0.0\"\napi = \"0.1\"\n{extra}");
+    for (id, extra) in
+        [("me/tale", "dependencies = [\"tb/lib\"]\n[campaign]\ntitle = \"Tale\"\n"), ("tb/lib", ""), ("x/free", "")]
+    {
+        for at in [&own, &dir] {
+            std::fs::create_dir_all(at.join("mods").join(id)).unwrap();
+            std::fs::write(at.join("mods").join(id).join("mod.toml"), manifest(id, extra)).unwrap();
+        }
+    }
+    for at in [&own, &dir] {
+        std::fs::write(at.join("profile.json"), r#"{"v":1,"mods":[{"id":"me/tale"},{"id":"tb/lib"},{"id":"x/free"}]}"#)
+            .unwrap();
+    }
+    std::fs::write(dir.join("modpack.json"), r#"{"v":1,"name":"Tale"}"#).unwrap();
+    assert_eq!(
+        w.cli(Op::Disable(crate::ops::IdArgs { id: "tb/lib".into() }))["changed"],
+        true,
+        "the player's own profile"
+    );
+    w.b.profile_dir = Some(dir.clone());
+    let mods = || -> Value {
+        serde_json::from_slice::<Value>(&std::fs::read(dir.join("profile.json")).unwrap()).unwrap()["mods"].clone()
+    };
+    let before = mods();
+    let id = |id: &str| crate::ops::IdArgs { id: id.into() };
+    let e = w.op(Caller::Cli, Op::Disable(id("tb/lib"))).unwrap_err();
+    assert_eq!(e.code, "campaign_part", "{e:?}");
+    assert!(e.text.contains("tb/lib is part of the campaign Tale"), "{}", e.text);
+    let mv =
+        w.op(Caller::Cli, Op::Order(crate::ops::OrderArgs { id: "me/tale".into(), down: true, ..Default::default() }));
+    assert_eq!(mv.unwrap_err().code, "campaign_part");
+    assert_eq!(mods(), before, "no switch and no move written");
+    assert_eq!(w.cli(Op::Disable(id("x/free")))["changed"], true, "a mod the campaign does not reach keeps its switch");
 }
 
 #[test]
@@ -3641,4 +3713,55 @@ fn a_listing_that_cant_be_written_is_its_sources_error_and_search_goes_on() {
     let bad_now = place.read().unwrap().sources.into_iter().find(|s| s.url == bad).unwrap();
     assert!(bad_now.error.is_some_and(|e| e.contains("listing-2.json")), "tried again, its failure kept");
     assert!(good_dir.join("listing-2.json").is_file());
+}
+
+/// #3893 review 8775 F29: a published campaign's listing names its own inline submods among what it needs, as its
+/// `mod.toml` does; no source has them, the campaign brings them. What nothing brings is still refused, and what it
+/// brings at a version it doesn't take (review 8833 F51).
+#[test]
+fn a_published_campaign_installs_with_its_own_inline_submods() {
+    let w = World::new("deps-inline");
+    let need = |id: &str| if id == "me/old" { "me/tale.screen >= 1.0.0" } else { "me/tale.screen" };
+    let campaign = |id: &str| {
+        let mut files = mod_files(id, "1.0.0", "");
+        files[1].1 = format!(
+            "id = \"{id}\"\nname = \"Tale\"\nversion = \"1.0.0\"\napi = \"{}.{}\"\ndependencies = \
+             [\"{}\"]\n[campaign]\ntitle = \"Tale\"\n",
+            API.0,
+            API.1,
+            need(id)
+        )
+        .into_bytes();
+        files
+    };
+    let (mut tale, mut old) = (campaign("me/tale"), campaign("me/old"));
+    for files in [&mut tale, &mut old] {
+        files.push((
+            "mods/screen/mod.toml".to_owned(),
+            b"id = \"me/tale.screen\"\nname = \"Screen\"\nversion = \"0.1.0\"\n".to_vec(),
+        ));
+        files.sort();
+    }
+    let bare = campaign("me/bare");
+    w.net.serve("https://cdn.example/tale.lsmod", lsmod(&borrowed(&tale)));
+    w.net.serve("https://cdn.example/bare.lsmod", lsmod(&borrowed(&bare)));
+    w.net.serve("https://cdn.example/old.lsmod", lsmod(&borrowed(&old)));
+    let listed = |id: &str, files: &[(String, Vec<u8>)], url: &str| {
+        json!([{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": hash(files), "size": 1,
+                "dependencies": [need(id)], "files": [{"url": url}]}])
+    };
+    let src = "https://site.example/longshot-repo.json";
+    let mods = json!([{"id": "me/tale", "releases": listed("me/tale", &tale, "https://cdn.example/tale.lsmod")},
+                      {"id": "me/bare", "releases": listed("me/bare", &bare, "https://cdn.example/bare.lsmod")},
+                      {"id": "me/old", "releases": listed("me/old", &old, "https://cdn.example/old.lsmod")}]);
+    w.serve_repo(src, 1, &mods);
+    w.add(src);
+    let pick = |id: &str| Op::Install(Pick { id: id.into(), source: None, version: None, sha256: None, plan: false });
+    assert_eq!(w.op(Caller::Cli, pick("me/bare")).unwrap_err().code, "not_found", "a need nothing brings");
+    let refused = w.op(Caller::Cli, pick("me/old")).unwrap_err();
+    assert_eq!(refused.code, "not_found", "a need it brings at a version it doesn't take");
+    assert!(refused.text.contains("me/tale.screen >= 1.0.0"), "{}", refused.text);
+    assert_eq!(w.pin("me/old"), None);
+    w.cli(pick("me/tale"));
+    assert_eq!(w.pin("me/tale"), Some(Pin::Source { version: "1.0.0".into(), hash: hash(&tale) }));
 }

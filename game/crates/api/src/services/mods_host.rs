@@ -44,6 +44,8 @@ pub(crate) struct ModsHostService {
     changed: u64,
     rebuild: Vec<String>,
     channel: Option<bool>,
+    /// `packs()` calls waiting for the builder's answer, settled at the acquire phase once it is in.
+    packs_waiting: Vec<Promise>,
     /// The last `tab()` answer and what it was made from: asked again with nothing changed, it is given again (the
     /// Mods tab reads it on every change of the list, and making it is the most a frame of the tab's script costs).
     tab: Option<TabMemo>,
@@ -362,11 +364,15 @@ pub fn row_json(r: &TabRow) -> J {
             "settingsPage": p.settings_page.map(crate::services::ui::SettingsPage::name),
             "permissions": p.permissions.iter().map(permission_json).collect::<Vec<_>>(),
             "changes": p.changes,
+            "campaign": p.campaign.as_ref().map(|c| json!({
+                "title": c.title,
+                "description": c.description,
+            })),
         })
     });
     json!({
         "id": r.id, "detail": r.detail, "note": r.note, "listNoted": r.list_noted, "folder": r.folder, "enabled": r.enabled, "live": r.live, "system": r.system,
-        "loadsLast": r.loads_last, "required": r.required, "asks": r.asks, "warning": r.warning,
+        "loadsLast": r.loads_last, "required": r.required, "partOf": r.part_of, "asks": r.asks, "warning": r.warning,
         "acceptElsewhere": r.warning.ends_with(ACCEPT_ELSEWHERE), "build": r.build, "held": r.held, "dependents": r.dependents,
         "modules": r.modules, "cheatsFolder": r.cheats_folder, "page": page,
     })
@@ -460,7 +466,8 @@ pub fn tab_json(s: &TabSnapshot, builder: bool, safe_start: u8, sandbox: &str, c
             .map(|a| json!({ "name": a.name, "told": a.told, "risk": a.risk, "names": a.names }))
             .collect();
         json!({ "serial": p.serial, "kind": kind, "modId": p.mod_id, "modName": p.mod_name, "version": p.version,
-            "asked": asked, "nextStart": p.next_start, "ownSaves": p.own_saves })
+            "asked": asked, "nextStart": p.next_start, "ownSaves": p.own_saves,
+            "campaign": Some(&p.campaign).filter(|c| !c.is_empty()) })
     });
     json!({
         "mods": s.rows.iter().map(row_json).collect::<Vec<_>>(),
@@ -508,7 +515,8 @@ fn effects_in(list: &[host_sys::settings_link::LsEffectStatus]) -> Vec<J> {
 }
 
 /// The ops an open channel takes.
-pub const OPS: [&str; 7] = ["tab", "settings", "options", "find", "setMods", "edit", "restartToApply"];
+pub const OPS: [&str; 9] =
+    ["tab", "settings", "options", "find", "setMods", "edit", "restartToApply", "packs", "switchPack"];
 
 /// Why the tab is read-only now (`None`: it is not): a Safe start, or no host.
 fn read_only_why(host: Option<&Arc<dyn ModsTabHost>>) -> Option<&'static str> {
@@ -552,6 +560,17 @@ fn command_args(v: Option<&J>) -> ApiResult<J> {
     if v.is_object() || v.is_null() { Ok(v) } else { Err(bad("are an object of its arguments, or null".into())) }
 }
 
+/// The refusal of a switch or a move of `r`, when it is part of the campaign played (`loader::Loader::part_refused`'s
+/// words): ModsHostError `refused`, its text the sentence the tab shows.
+fn part_refused(r: &TabRow) -> Option<ApiError> {
+    (!r.part_title.is_empty()).then(|| {
+        ApiError::mods_host(
+            "refused",
+            format!("{} is part of the campaign {}: choose the story to turn it on or off", r.id, r.part_title),
+        )
+    })
+}
+
 /// An edit of `op` with its arguments, checked against the snapshot: the loader's [`Edit`] (`None` for the tab's
 /// own: a cheat's switch, which the caller makes).
 fn edit_of(snap: &TabSnapshot, op: &str, a: &J) -> ApiResult<Option<Edit>> {
@@ -562,9 +581,16 @@ fn edit_of(snap: &TabSnapshot, op: &str, a: &J) -> ApiResult<Option<Edit>> {
             Err(ApiError::mods_host("unknown_mod", format!("No mod \"{id}\" is in the list.")))
         }
     };
+    // (a campaign's row has no place of its own to move to: on and off, and in order, with the story)
+    let movable = |id: String| match snap.rows.iter().find(|r| r.id == id).and_then(part_refused) {
+        Some(e) => Err(e),
+        None => Ok(id),
+    };
     Ok(Some(match op {
-        "move" => Edit::Move { id: known(&text_field(a, "id", op)?)?, up: bool_field(a, "up", op)? },
-        "moveTo" => Edit::MoveTo { id: known(&text_field(a, "id", op)?)?, to: known(&text_field(a, "to", op)?)? },
+        "move" => Edit::Move { id: movable(known(&text_field(a, "id", op)?)?)?, up: bool_field(a, "up", op)? },
+        "moveTo" => {
+            Edit::MoveTo { id: movable(known(&text_field(a, "id", op)?)?)?, to: known(&text_field(a, "to", op)?)? }
+        }
         "accept" => Edit::Accept { id: known(&text_field(a, "id", op)?)? },
         "restart" => Edit::Restart { id: known(&text_field(a, "id", op)?)? },
         "setting" => {
@@ -658,11 +684,14 @@ impl Services {
                 && m.cheats == cheats
         });
         let (base, pages) = match memo {
-            Some(m) => {
+            Some(mut m) => {
                 // (each page's screen effects: the renderer's, by the mod's manifest id; they change as it runs)
                 let effects = effects_all(&m.pages);
                 if effects == m.effects {
                     let out = m.out.clone();
+                    // (kept with the newest snapshot, equal: else `mods_tab_warm`'s pointer test never matches again,
+                    // and every frame after the menu has been open once compares the whole tab)
+                    m.snap = snap;
                     sv.tab = Some(m);
                     return Ok(out);
                 }
@@ -694,6 +723,21 @@ impl Services {
         Ok(out)
     }
 
+    /// The tab's JSON made in the engine's own time, before the frame's events, once the list it is of has moved:
+    /// building it is 2.5 to 4 ms with some fifty mods, which a holder's first `tab()` after a change paid inside its
+    /// own 5 ms (the campaigns' title screen at the start, faulted). A holder's `tab()` then finds it made. Nothing
+    /// while no mod holds `mods.host`, nor while the Mods tab is read (its step builds it then).
+    pub(crate) fn mods_tab_warm(&mut self) {
+        if !self.held_by_any_p(Permission::ModsHost) || host_sys::settings_link::menu_open() {
+            return;
+        }
+        let Some(host) = self.mods_tab_host() else { return };
+        let snap = host.snapshot(false);
+        if self.mods_host.get_mut().tab.as_ref().is_none_or(|m| !Arc::ptr_eq(&m.snap, &snap)) {
+            let _ = self.mods_tab_json();
+        }
+    }
+
     /// `modsHost.profileChanged` and `stateChanged` (the acquire phase, after the game's moments), when a mod holds
     /// `mods.host`: the snapshot moved on, its channel, the start's order or switches, the code waiting for a build.
     pub(crate) fn mods_host_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
@@ -701,6 +745,20 @@ impl Services {
             return;
         }
         let Some(host) = self.mods_tab_host() else { return };
+        // (`packs()` settled once the builder's answer is in)
+        if !self.mods_host.get_mut().packs_waiting.is_empty()
+            && let Some(answer) = host.packs(false)
+        {
+            for p in std::mem::take(&mut self.mods_host.get_mut().packs_waiting) {
+                match &answer {
+                    Ok(v) => match Json::tree(v.clone()) {
+                        Ok(j) => p.resolve(Value::Json(j)),
+                        Err(e) => p.reject(e),
+                    },
+                    Err(why) => p.reject(ApiError::mods_host("closed", why.clone())),
+                }
+            }
+        }
         // (the tab is read while it is shown: the Insert menu open, a holder's root in the menu's slot for it not left
         // out of the drawing, as the old drawing read it while its tab was drawn. Else nothing is built a frame and nothing fires but a
         // channel's change: the Mods tab's data is built when it is first shown, not when the menu opens on another
@@ -744,7 +802,7 @@ impl ModsHostApi for Services {
         let why = read_only_why(host.as_ref());
         let ops: &[&str] = match (&host, why) {
             (None, _) => &[],
-            (Some(_), Some(_)) => &["tab", "settings", "options", "find", "restartToApply"],
+            (Some(_), Some(_)) => &["tab", "settings", "options", "find", "restartToApply", "packs", "switchPack"],
             (Some(_), None) => &OPS,
         };
         Json::from_value(&json!({ "channel": why.is_none(), "why": why, "ops": ops }))
@@ -794,6 +852,14 @@ impl ModsHostApi for Services {
         Ok(self.mods_tab_host().and_then(|h| h.snapshot(false).startup_failed).map(i64::from))
     }
 
+    fn campaign_waits(&self, _cx: &mut CallCx<'_>) -> ApiResult<Json> {
+        let waits = self.mods_tab_host().and_then(|h| h.snapshot(false).campaign_waits.clone());
+        Json::from_value(&waits.map_or(
+            J::Null,
+            |w| json!({ "campaign": w.campaign, "mod": w.mod_name, "canAllow": w.can_allow, "ownSaves": w.own_saves }),
+        ))
+    }
+
     fn set_mods(&self, _cx: &mut CallCx<'_>, mods: &Json, promise: Promise) -> ApiResult<()> {
         let list = match mods.to_value()? {
             J::Array(a) if a.len() <= SET_MODS_MAX => a,
@@ -819,6 +885,10 @@ impl ModsHostApi for Services {
                 promise.reject(ApiError::mods_host("unknown_mod", format!("No mod \"{id}\" is in the list.")));
                 return Ok(());
             };
+            if let Some(e) = part_refused(r) {
+                promise.reject(e);
+                return Ok(());
+            }
             if !on && r.required {
                 promise.reject(ApiError::mods_host("refused", format!("{id} cannot be turned off.")));
                 return Ok(());
@@ -897,6 +967,31 @@ impl ModsHostApi for Services {
         Ok(())
     }
 
+    fn packs(&self, _cx: &mut CallCx<'_>, promise: Promise) -> ApiResult<()> {
+        match self.mods_tab_host() {
+            Some(h) => {
+                let _ = h.packs(true);
+                self.mods_host.borrow_mut().packs_waiting.push(promise);
+            }
+            None => promise.reject(ApiError::mods_host("closed", CLOSED_WHY)),
+        }
+        Ok(())
+    }
+
+    fn switch_pack(&self, _cx: &mut CallCx<'_>, pack: &str, promise: Promise) -> ApiResult<()> {
+        if pack.starts_with('.') || pack.contains(['/', '\\']) || pack.len() > 255 {
+            return Err(ApiError::argument("pack: a pack's folder name, or \"\""));
+        }
+        match self.mods_tab_host() {
+            Some(h) => {
+                h.switch_pack(pack);
+                promise.resolve(Value::Bool(true));
+            }
+            None => promise.reject(ApiError::mods_host("closed", CLOSED_WHY)),
+        }
+        Ok(())
+    }
+
     fn restart_to_apply(&self, _cx: &mut CallCx<'_>, promise: Promise) -> ApiResult<()> {
         // (always posted: a Safe start's tab restarts too, to have the mods again)
         match self.mods_tab_host() {
@@ -942,6 +1037,63 @@ mod tests {
         assert_eq!(got[3][1]["why"], "faulted");
         assert!(effects_all(&[None, None]).iter().all(Vec::is_empty), "no read with no page");
         fake_set_effects(Vec::new());
+    }
+
+    /// #3893 review 8598 B1: an equal snapshot under a new `Arc` (the loader publishes one each frame while the menu
+    /// is open) is compared once, then kept, so the next warm finds it by pointer and builds nothing.
+    #[test]
+    fn a_warm_after_an_equal_snapshot_does_nothing() {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Tab {
+            snap: Mutex<Arc<TabSnapshot>>,
+            built: AtomicUsize,
+        }
+        impl crate::services::host::ModsTabHost for Tab {
+            fn snapshot(&self, _reading: bool) -> Arc<TabSnapshot> {
+                self.snap.lock().unwrap().clone()
+            }
+            fn builder(&self) -> bool {
+                // (asked only by `mods_tab_json`: one a compare or build)
+                self.built.fetch_add(1, Ordering::Relaxed);
+                false
+            }
+            fn safe_start(&self) -> u8 {
+                0
+            }
+            fn edit(&self, _e: crate::loader::Edit) {}
+            fn restart(&self) {}
+            fn packs(&self, _ask: bool) -> Option<Result<serde_json::Value, String>> {
+                None
+            }
+            fn switch_pack(&self, _pack: &str) {}
+            fn cheats(&self) -> Vec<CheatLine> {
+                Vec::new()
+            }
+            fn cheat_set(&self, _index: usize, _on: bool) {}
+        }
+        host_sys::fake::reset();
+        let mut services = Services::for_tests(Arc::new(crate::disk::MemDisk::new()));
+        let holder = crate::call::ModId::new("system/mods-tab");
+        services.perms.borrow_mut().started(holder.as_str(), crate::perms::Grants::from_names(["mods.host"]));
+        services.running.borrow_mut().insert(holder, true);
+        let tab = Arc::new(Tab { snap: Mutex::new(Arc::new(TabSnapshot::default())), built: AtomicUsize::new(0) });
+        services.set_hosts(crate::services::host::Hosts {
+            mods_tab: Some(tab.clone() as Arc<dyn crate::services::host::ModsTabHost>),
+            ..Default::default()
+        });
+        let built = || tab.built.load(Ordering::Relaxed);
+        services.mods_tab_warm();
+        assert_eq!(built(), 1, "the first warm builds the tab");
+        services.mods_tab_warm();
+        assert_eq!(built(), 1, "the same snapshot: nothing");
+        // (the menu opened and closed: the same tab, published again)
+        *tab.snap.lock().unwrap() = Arc::new(TabSnapshot::default());
+        services.mods_tab_warm();
+        assert_eq!(built(), 2, "a new snapshot is compared once");
+        services.mods_tab_warm();
+        services.mods_tab_warm();
+        assert_eq!(built(), 2, "and kept: the warms after it compare nothing");
     }
 
     fn row(v: serde_json::Value) -> SettingRow {
@@ -999,6 +1151,7 @@ mod tests {
                 settings_page: None,
                 permissions: Vec::new(),
                 changes: String::new(),
+                campaign: None,
             };
             let row = TabRow { system, page: Some(page), ..a_row() };
             TabSnapshot { rows: vec![row], ..TabSnapshot::default() }
@@ -1109,6 +1262,8 @@ mod tests {
             system: false,
             loads_last: false,
             required: false,
+            part_of: String::new(),
+            part_title: String::new(),
             asks: false,
             warning: String::new(),
             build: false,
@@ -1145,6 +1300,47 @@ mod tests {
         let e = edit_of(&snap, "setting", &json!({ "id": "local/a", "key": "k", "value": null })).expect("ok");
         assert_eq!(e, Some(Edit::Setting { id: "local/a".into(), key: "k".into(), json: None }));
         assert!(edit_of(&snap, "reloadMap", &json!({})).is_err(), "no edit any more");
+    }
+
+    #[test]
+    fn a_campaign_s_row_is_not_moved_and_the_refusal_says_why() {
+        let row = |id: &str, part: &str| TabRow {
+            id: id.into(),
+            detail: String::new(),
+            note: String::new(),
+            list_noted: false,
+            folder: id.into(),
+            enabled: true,
+            live: true,
+            system: false,
+            loads_last: false,
+            required: !part.is_empty(),
+            part_of: part.into(),
+            part_title: part.into(),
+            asks: false,
+            warning: String::new(),
+            build: false,
+            held: false,
+            dependents: Vec::new(),
+            page: None,
+            modules: String::new(),
+            cheats_folder: String::new(),
+        };
+        let snap = TabSnapshot { rows: vec![row("me/tale", "The Story"), row("x/free", "")], ..TabSnapshot::default() };
+        for (op, args) in
+            [("move", json!({ "id": "me/tale", "up": false })), ("moveTo", json!({ "id": "me/tale", "to": "x/free" }))]
+        {
+            let e = edit_of(&snap, op, &args).expect_err("refused");
+            assert_eq!(e.fields[0].as_deref(), Some("refused"), "{op}");
+            assert_eq!(
+                e.fields[1].as_deref(),
+                Some("me/tale is part of the campaign The Story: choose the story to turn it on or off"),
+                "{op}: the sentence the tab shows"
+            );
+        }
+        // (a mod the campaign does not reach moves, past a campaign's row too)
+        let e = edit_of(&snap, "moveTo", &json!({ "id": "x/free", "to": "me/tale" })).expect("ok");
+        assert_eq!(e, Some(Edit::MoveTo { id: "x/free".into(), to: "me/tale".into() }));
     }
 
     #[test]

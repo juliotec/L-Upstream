@@ -138,6 +138,9 @@ pub struct Game {
     pub notes_waiting: Vec<api::storage::Note>,
     /// The system mods the mod depends on, run beside it as the game runs the ones its build ships.
     pub systems: Vec<SystemMod>,
+    /// The system mods the test said this build has not (`game.systemMod(name, { absent: true })`), by id, and the
+    /// system mods that required one of them (held with it): none is run, linked or answered true by `hasMod`.
+    pub absent: Vec<String>,
     /// The mod is one of Longshot's system mods (`system/...`, from this checkout's folder): it runs as the game runs
     /// its own, with every permission it lists and `longshot/mods`' inspect and control.
     pub system: bool,
@@ -447,6 +450,7 @@ impl Session {
             log_from: 0,
             notes_waiting: Vec::new(),
             systems: systems_of(&manifest_for_systems),
+            absent: Vec::new(),
             system: manifest_for_systems.id.starts_with("system/"),
             added: Vec::new(),
             stand_ins: Vec::new(),
@@ -454,6 +458,9 @@ impl Session {
             controls: Vec::new(),
             answers: Vec::new(),
         };
+        // (the mod's manifest, before its test files load)
+        let id = ModId::new(manifest_for_systems.id.as_str());
+        services.set_manifest(&id, Some(Arc::clone(&manifest_for_systems)));
         Self { main, services, scripts, game: Rc::new(RefCell::new(game)), rings, echoed: 0, echoed_tests: 0 }
     }
 
@@ -616,6 +623,15 @@ impl Session {
         if let Some(dep) = off {
             return Err(format!("a mod it needs is off ({dep})"));
         }
+        // (a system mod the test said this build has not, `systemMod(name, { absent: true })`: a mod that requires it
+        // is held, as the resolver holds one whose dependency is missing; one that names it `? id` runs without it)
+        let missing = {
+            let g = self.game.borrow();
+            manifest.dependencies.iter().find(|d| d.kind.needs() && g.absent.contains(&d.id)).map(|d| d.id.clone())
+        };
+        if let Some(dep) = missing {
+            return Err(format!("a mod it needs is missing ({dep}): this build has no such system mod"));
+        }
         let names: Vec<&str> = grants.iter().map(String::as_str).collect();
         let list = serde_json::to_string(&names).unwrap_or_else(|_| "[]".into());
         let grants = Grants::from_names(names.iter().copied());
@@ -658,6 +674,18 @@ impl Session {
                 g.world.set_flag(content::ainb::hold::FLAG, &super::world::FlagValue::Bool(false));
             }
         }
+        // (the mods that load in this game, for `hasMod`: the tested one, and beside it the system mods not switched
+        // off, the stand-ins and the added mods not switched off; a system mod the test said this build has not is
+        // none of them)
+        {
+            let g = self.game.borrow();
+            let loading: Vec<&str> = std::iter::once(id.as_str())
+                .chain(g.systems.iter().filter(|m| !m.off).map(|m| m.id.as_str()))
+                .chain(g.stand_ins.iter().map(|m| m.id.as_str()))
+                .chain(g.added.iter().filter(|a| a.side != Side::Off).map(|a| a.id.as_str()))
+                .collect();
+            self.services.set_loading(loading.iter().copied());
+        }
         self.services.set_resolved(resolved);
         let new_game = !std::mem::replace(&mut self.game.borrow_mut().new_game_begun, true);
         if new_game {
@@ -699,6 +727,15 @@ impl Session {
         }
         self.services.perms.get_mut().listed(id.as_str(), Some(list.as_str()), system);
         self.services.set_mod_root(&id, Some(root.clone()));
+        self.services.set_files_campaign(&id, self.campaign_played().map(|(_, c)| c));
+        if let Some(folder) = &manifest.anchor {
+            // The fake game's campaigns are the mods added from their folders (`game.addMod`).
+            let anchored = self.campaign_root().map(|c| c.join(folder));
+            if anchored.is_none() {
+                host_sys::log::warn(&format!("mods: {id}: no campaign for its anchored folder \"{folder}\""));
+            }
+            self.services.set_files_root(&id, anchored);
+        }
         // (the content stage: before the entry, as the loader runs it at the game's start; its module runs with the
         // mod's grants, every permission it requires among them, and its manifest known, so its settings.get reads the
         // mod's settings as in the game. Once a game: a later game's start (game.fresh()) keeps what it made while the
@@ -890,10 +927,29 @@ impl Session {
             } else {
                 Side::Failed(format!("a mod it needs did not start ({tested})"))
             };
+            // (as the game's log says it of a mod that did not start)
+            if let Side::Failed(why) = &side {
+                host_sys::log::warn(&format!("mods: {id}: did not start: {why}"));
+            }
             if let Some(a) = self.game.borrow_mut().added.iter_mut().find(|a| a.id == id.as_str()) {
                 a.side = side;
             }
         }
+    }
+
+    /// The campaign the fake game plays: the tested mod when it is one, else a campaign added beside it (`game.addMod`).
+    fn campaign_root(&self) -> Option<PathBuf> {
+        self.campaign_played().map(|(root, _)| root)
+    }
+
+    /// The campaign the fake game plays ([`Self::campaign_root`]): its folder and its id. Every mod serves it
+    /// (`files.campaign`), as an anchored mod reads its folder: the fake game has no dependencies to follow.
+    fn campaign_played(&self) -> Option<(PathBuf, String)> {
+        let g = self.game.borrow();
+        if g.manifest.campaign.is_some() {
+            return Some((g.root.clone(), g.manifest.id.clone()));
+        }
+        g.added.iter().find(|a| a.manifest.campaign.is_some()).map(|a| (a.root.clone(), a.manifest.id.clone()))
     }
 
     /// A player's mod beside the tested one started: where it is after.
@@ -913,7 +969,30 @@ impl Session {
         self.services.set_mod_root(id, Some(root.clone()));
         // (its manifest before its content stage, as the loader has it)
         self.services.set_manifest(id, Some(Arc::clone(m)));
-        // (one with no code: loaded, as the loader's, not running)
+        self.services.set_files_campaign(id, self.campaign_played().map(|(_, c)| c));
+        if let Some(folder) = &m.anchor {
+            // (a campaign's submod beside it: anchored at the campaign, the tested mod or one added)
+            let anchored = self.campaign_root().map(|c| c.join(folder));
+            if anchored.is_none() {
+                host_sys::log::warn(&format!("mods: {id}: no campaign for its anchored folder \"{folder}\""));
+            }
+            self.services.set_files_root(id, anchored);
+        }
+        // (its content stage, as the loader runs every mod's at the game's start: what it declares is in the game)
+        if let Some(module) = m.content.clone() {
+            self.services.perms.get_mut().started(id.as_str(), Grants::from_names(names.iter().copied()));
+            let lang = m.default_language.clone().unwrap_or_default();
+            let saved = grants.contains("save.flags");
+            let actors = self.game.borrow().romfs_actors.clone();
+            let reader = Arc::clone(&self.game.borrow().reader) as Arc<dyn api::services::host::ContentReader>;
+            let r = super::content::stage(&self.services, reader, id, &root, &module, &lang, saved, actors.as_deref());
+            self.services.perms.get_mut().gone(id.as_str());
+            self.game.borrow().reader.staged(&r["outputs"]);
+            if let Some(a) = self.game.borrow_mut().added.iter_mut().find(|a| a.id == id.as_str()) {
+                a.content = Some(r);
+            }
+        }
+        // (one with no code: loaded, as the loader's, not running; its content stage run above)
         if loads_without_code(id, m) {
             self.services.loaded_without_code_one(&self.main, id, true);
             return Side::Running;

@@ -69,6 +69,8 @@ pub struct Page {
     /// What its last stop undid of its writes to the game's state, while it is off or stopped (`""` none):
     /// [`changes_text`].
     pub changes: String,
+    /// The campaign it is (its manifest's `"campaign"`), on or off: what a story chooser lists.
+    pub campaign: Option<crate::manifest::Campaign>,
 }
 
 impl Page {
@@ -146,6 +148,13 @@ pub struct TabRow {
     /// The name of its folder when it brings cheats (what the cheats system mod names it by: its page lists them), `""`
     /// for a mod without.
     pub cheats_folder: String,
+    /// Part of the campaign played (no switch, no move: on and off with the story), what it is of it: `"<title>"` for
+    /// a mod the campaign brings, `"<title>, from <pack>"` for a reused pack's, `"<title> (one of its own mods)"`
+    /// for an inline submod (with ": its copy is used, yours is set aside while the story plays" when the player has a
+    /// copy of that id of their own, left out for it); `""` for any other.
+    pub part_of: String,
+    /// The title of the campaign it is part of ([`TabRow::part_of`]), `""` for none: what a refusal names.
+    pub part_title: String,
 }
 
 /// The Mods tab, whole.
@@ -176,8 +185,26 @@ pub struct TabSnapshot {
     /// How many of the player's mods, on at this start, did not load or start: `None` until every mod of the start has
     /// had its start, then the same for the whole session. One whose content could not be added counts.
     /// A switch is not a failure, made while mods are still starting or later (one that failed and is switched off
-    /// before the count is given is left out), and a mod added since the start is not counted.
+    /// before the count is given is left out), and a mod added since the start is not counted. Nor is a campaign off
+    /// for the one played (the reason `campaign`: one a run), nor a campaign's inline submod while its campaign is not
+    /// the one played.
     pub startup_failed: Option<u32>,
+    /// The campaign held for one of its inline mods, while it is.
+    pub campaign_waits: Option<CampaignWaits>,
+}
+
+/// The campaign this start holds for one of its inline mods, which waits for the player's permission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CampaignWaits {
+    /// The campaign's name.
+    pub campaign: String,
+    /// The inline mod's name.
+    pub mod_name: String,
+    /// The permission can be given: the game asks. Not one of the unsafe tier in a confined game, which keeps no yes to
+    /// it, for a mod the launcher has no entry of.
+    pub can_allow: bool,
+    /// The campaign has saves of its own, and this run, without it, uses the player's.
+    pub own_saves: bool,
 }
 
 /// One edit from the menu, by its row's id (and a setting by its id, a permission by its name).
@@ -432,6 +459,7 @@ pub(super) fn row_of(l: &Loader, i: usize, services: Option<&Services>) -> TabRo
                 .filter(|_| stopped)
                 .map(|s| changes_text(&s.journal.borrow().count(&crate::call::ModId::new(r.id.as_str()))))
                 .unwrap_or_default(),
+            campaign: m.campaign.clone(),
         }
     });
     let warning = if r.asks {
@@ -469,10 +497,21 @@ pub(super) fn row_of(l: &Loader, i: usize, services: Option<&Services>) -> TabRo
         live: r.live,
         system: r.system,
         loads_last: r.loads_last,
-        required: r.required,
+        required: r.required || r.part_of.is_some(),
+        part_of: match (&r.part_of, &r.reused, &r.inline_of) {
+            (None, ..) => String::new(),
+            (Some(t), Some(p), _) => format!("{t}, from {p}"),
+            // (the player's own copy of the id, installed elsewhere, set aside for the campaign's while it plays)
+            (Some(t), None, Some(_)) if l.found.iter().any(|g| g.ok() && g.id == r.id && g.inline_of.is_none()) => {
+                format!("{t} (one of its own mods: its copy is used, yours is set aside while the story plays)")
+            }
+            (Some(t), None, Some(_)) => format!("{t} (one of its own mods)"),
+            (Some(t), None, None) => t.clone(),
+        },
+        part_title: r.part_of.clone().unwrap_or_default(),
         asks: r.asks,
         warning,
-        build: r.waits_build || exefs_waits,
+        build: (r.waits_build || exefs_waits) && !l.unplayed(r),
         held: r.held.is_some(),
         dependents: l.dependents(&r.id),
         page,

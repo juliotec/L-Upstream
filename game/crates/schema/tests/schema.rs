@@ -338,7 +338,7 @@ fn refusals_name_the_place_and_the_reason() {
     repo.edit("game.toml", "contexts = [\"mod\"]", "contexts = [\"mod\", \"worker\"]");
     assert_eq!(
         repo.refused(),
-        "game.toml [[function]] #1: only longshot, log, files and content.read are callable from a worker, and only longshot, log, files and settings.get from the content module (spec 7.4, 6.2)"
+        "game.toml [[function]] #1: only longshot, log, files and content.read are callable from a worker, and only longshot, log, files, settings.get and check from the content module (spec 7.4, 6.2)"
     );
 
     let repo = Repo::new("refusals-unknown-name");
@@ -351,6 +351,15 @@ fn refusals_name_the_place_and_the_reason() {
     let repo = Repo::new("refusals-field");
     repo.edit("types.toml", "{ name = \"z\", type = \"number\"", "{ name = \"z\", type = \"list<bytes>\"");
     assert_eq!(repo.refused(), "record Vec3 field z: a record field cannot be list<bytes> yet");
+
+    let repo = Repo::new("refusals-options-list");
+    // (an options record's list is of strings: a list of numbers is a result record's alone, as a path's points)
+    repo.edit(
+        "types.toml",
+        "doc = \"What on() takes.\"\nfields = []",
+        "doc = \"What on() takes.\"\nfields = [{ name = \"z\", type = \"list<number>\", doc = \"Z.\" }]",
+    );
+    assert_eq!(repo.refused(), "record SubscribeOptions field z: a record field cannot be list<number> yet");
 
     let repo = Repo::new("refusals-order");
     repo.edit("game.toml", "[[event]]", "[[event]]\nname = \"tick\"\nsince = \"0.1\"\npermission = \"none\"\nphase = \"acquire\"\norder = 0\npayload = \"Frame\"\ndoc = \"Again.\"\n\n[[event]]");

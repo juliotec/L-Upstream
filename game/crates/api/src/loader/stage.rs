@@ -825,6 +825,8 @@ impl Loader {
         rom: Arc<dyn Rom>,
     ) -> usize {
         self.scan();
+        // (what `hasMod` answers from the stage on: the mods that load, as the resolver left them)
+        self.tell_loading(services);
         let mut added = 0;
         // (one pass: each module's view reads the patch folders the views above it read from the pass)
         self.view_pass = Some(Arc::default());
@@ -847,6 +849,21 @@ impl Loader {
         added
     }
 
+    /// The services told which mods load now (`hasMod`): at the content stage, and by the game's frame.
+    pub fn tell_loading(&self, services: &Services) {
+        services.set_loading(self.rows.iter().filter(|r| self.row_loads(r)).map(|r| r.id.as_str()));
+    }
+
+    /// A content plan's key `h` with the mods that load mixed in: a module that asks `hasMod` of a mod declares another
+    /// content with it than without, and it may ask any id, one it names or not (the campaign systems ask for their
+    /// siblings), so the plan kept for one set of mods is not another's.
+    pub(super) fn loads_key(&self, mut h: u64) -> u64 {
+        for r in self.rows.iter().filter(|r| self.row_loads(r)) {
+            h = mix_str(mix_str(h, "loads"), &r.id);
+        }
+        h
+    }
+
     /// The content stage of the loading mod `id` alone (hot reload's, when its folder changed while the game runs:
     /// [`Loader::hot_layers`]): its plan taken from the cache when its scripts are the same, else its module run again,
     /// and its outputs found made or made now. `services` and `runner` are the stage's own, as at the start. Whether
@@ -865,6 +882,8 @@ impl Loader {
         }
         let Some(m) = self.manifest(id) else { return false };
         let Some(module) = m.content.clone() else { return false };
+        // (told here too: a reload's services are new, and an unanswered `hasMod` would be in the plan it keeps)
+        self.tell_loading(services);
         self.stage_one(services, runner, &rom, i, &m, &module)
     }
 
@@ -889,13 +908,25 @@ impl Loader {
     }
 
     /// The plan's key: the mod's script files and mod.toml by content, its other files by path, size and last write,
-    /// and by value its settings marked `restart` and the other mods' settings its `reads` lists.
-    fn plan_key(&self, services: &Services, id: &ModId, root: &Path, m: &ModManifest, grants: &[bool]) -> u64 {
+    /// and by value its settings marked `restart`, the other mods' settings its `reads` lists, and a library mod's
+    /// anchored folder (the campaign's data it reads) as the mod's own files: a campaign whose data changed runs the
+    /// module again.
+    fn plan_key(
+        &self,
+        services: &Services,
+        id: &ModId,
+        root: &Path,
+        anchored: Option<&Path>,
+        m: &ModManifest,
+        grants: &[bool],
+    ) -> u64 {
         let mut h = mix_str(SEED, "longshot content plan 1");
         // (the grants the module's run depends on: a plan made with one is not kept once it is taken back, nor one made
         // without it once it is granted: an optional `content.read` gives a module its reads, a fallback without them)
         h = mix(h, &grants.iter().map(|g| u8::from(*g)).collect::<Vec<u8>>());
         h = mix_str(mix_str(h, crate::bindings::API_VERSION), "content 1");
+        // (and the mods that load, what `hasMod` answers)
+        h = self.loads_key(h);
         for s in m.settings.iter().filter(|s| s.restart) {
             h = mix_str(h, &s.id);
             let v = services.settings.borrow().value(&services.storage.borrow(), id.as_str(), m, &s.id);
@@ -920,6 +951,20 @@ impl Loader {
                 Ok(b) => mix(h, &b),
                 Err(_) => mix_str(h, "(unreadable)"),
             };
+        }
+        if let Some(data) = anchored {
+            h = mix_str(h, "anchored");
+            let (mut names, mut others) = (Vec::new(), 0u64);
+            self.key_walk(data, "", 0, &mut names, &mut others);
+            h = mix(h, &others.to_le_bytes());
+            names.sort();
+            for n in names {
+                h = mix_str(h, &n);
+                h = match self.cfg.disk.read_inside(data, &n, SCRIPT_MAX) {
+                    Ok(b) => mix(h, &b),
+                    Err(_) => mix_str(h, "(unreadable)"),
+                };
+            }
         }
         h
     }
@@ -994,6 +1039,13 @@ impl Loader {
             }
         }
         services.set_mod_root(&id, Some(root.clone()));
+        // (a library mod's content module reads the campaign's data, as its entry does, and the plan follows that data)
+        services.set_files_campaign(&id, self.campaign_served(i));
+        let anchored = self.anchored_root(i, m);
+        if let Some(a) = &anchored {
+            services.set_files_root(&id, a.clone());
+        }
+        let anchored = anchored.flatten();
         // (granted, and the run plays in the mod's own profile that is not vanilla-compatible: the player's saves never
         // get a mod's flags)
         let allow_saved = grants.holds(Permission::SaveFlags) && services.plays_in_flags_profile(id.as_str());
@@ -1005,6 +1057,7 @@ impl Loader {
                 services,
                 &id,
                 &root,
+                anchored.as_deref(),
                 m,
                 &[
                     grants.holds(Permission::ContentAdd),
@@ -1104,7 +1157,10 @@ impl Loader {
             content::merge::ainb_schema(rom.as_ref(), &self.cfg.cache_dir);
         }
         let decoder = services.hosts().decode.clone();
-        let Some((dir, made)) = self.stage_outputs(&id, &root, &c, rom.as_ref(), decoder.as_deref()) else {
+        // (the files its declarations name are its data's: an anchored mod's in the campaign's folder, as longshot/files
+        // reads them)
+        let data = anchored.clone().unwrap_or_else(|| root.clone());
+        let Some((dir, made)) = self.stage_outputs(&id, &data, &c, rom.as_ref(), decoder.as_deref()) else {
             services.content_forget(&id);
             self.rows[i].content_note = "Its content was not added: it could not be made (the log says why).".into();
             return false;

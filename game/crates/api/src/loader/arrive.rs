@@ -41,6 +41,8 @@ impl Loader {
             || ["exefs", "native", "cheats"].into_iter().any(has)
         {
             Some("it brings code for the game")
+        } else if self.is_campaign(r) {
+            Some("it is a campaign, whose story is chosen as the game starts")
         } else if crate::profiles::ProfileMod::of(&m).own_profile() || !m.save_flags.is_empty() {
             Some("it changes how the game saves")
         } else if !m.game_languages.is_empty() {
@@ -68,8 +70,10 @@ impl Loader {
         let saved = self.saved_unsafe(&id);
         let mut granted = trust::granted(entry.and_then(|e| e.raw("granted")), saved.as_deref());
         let r = &mut self.rows[i];
-        // (the profile's pin is its own copy's: a development mod in its place is another version of it)
-        r.version = entry.filter(|_| !r.dev).and_then(|e| e.string("version")).flatten();
+        // (the profile's pin is its own copy's: a development mod in its place is another version of it, and a
+        // campaign's inline one is never it)
+        let pinned = entry.filter(|_| !r.dev && r.inline_of.is_none());
+        r.version = pinned.and_then(|e| e.string("version")).flatten();
         if r.system {
             // (a system mod: granted what its manifest lists, whatever profile.json says, never pinned)
             r.version = None;
@@ -78,9 +82,11 @@ impl Loader {
                 format!("[{}]", names.join(","))
             });
         }
-        if self.tests_on() && !self.rows[i].system {
-            // (a mod tested is granted what its manifest lists, as the run asks; of the unsafe tier only what the
-            // player's trust file grants it)
+        if (self.tests_on() || self.rows[i].dev) && !self.rows[i].system {
+            // (a mod tested, or a development mod (LONGSHOT_DEV_MODS: the developer's launch confirms it, as it
+            // does its network grants), is granted what its manifest lists; of the unsafe tier only what the
+            // player's trust file grants it. A development mod's grant asked in the game was never kept: it is
+            // never written into the profile's list)
             let trusted = trust::names(&trust::granted(None, saved.as_deref()).unwrap_or_default());
             granted = self.manifest(&id).map(|m| {
                 let names: Vec<String> = m
@@ -220,6 +226,21 @@ impl Loader {
         }
     }
 
+    /// Whether the reused pack in the folder `name` is still installed.
+    fn reused_pack_there(&self, name: &str) -> bool {
+        let named = |d: &&std::path::PathBuf| d.file_name().is_some_and(|n| n.to_string_lossy() == name);
+        self.cfg.pack_uses.iter().find(named).is_some_and(|d| self.cfg.disk.kind(&d.join(profile_mods::FILE)).is_some())
+    }
+
+    /// Whether the mod of row `r`, one of the mod store's, is still the profile's by `list`: itself, or what brings it (a
+    /// mod another brings is in no list of this profile: there while its campaign is, or its pack).
+    pub(super) fn still_listed(&self, r: &Row, list: &ModsList) -> bool {
+        match &r.reused {
+            Some(pack) => self.reused_pack_there(pack),
+            None => list.entry(r.inline_of.as_deref().unwrap_or(&r.id)).is_some(),
+        }
+    }
+
     /// The rows whose mod is gone from the profile (or, added late and not loading, reads otherwise now): marked to be
     /// dropped when it can leave the running game, else noted for the next start.
     fn leave(&mut self, list: Option<&ModsList>) {
@@ -229,7 +250,10 @@ impl Loader {
                 continue;
             }
             let present = if self.pinned(&r.path) {
-                list.is_none_or(|l| l.entry(&r.id).is_some())
+                match list {
+                    Some(l) => self.still_listed(r, l),
+                    None => r.reused.as_deref().is_none_or(|pack| self.reused_pack_there(pack)),
+                }
             } else {
                 self.cfg.disk.kind(&r.path).is_some()
             };
@@ -315,7 +339,9 @@ impl Loader {
     pub(super) fn join(&mut self, services: &mut Services, candidates: Vec<Row>, copies: Vec<Found>, list: &ModsList) {
         let first = self.rows.len();
         for mut row in candidates {
-            if self.row(&row.id).is_some() {
+            // (nor an inline mod of an installed campaign a development one stands in for)
+            let campaign = row.inline_of.as_deref().and_then(|c| self.row(c));
+            if self.row(&row.id).is_some() || campaign.is_some_and(|c| self.rows[c].dev) {
                 continue;
             }
             row.late = true;
@@ -335,7 +361,7 @@ impl Loader {
             self.rows[i].from = self.copy_from(i);
             // (bound now, with the trust file as the loader holds it: what a change of its entry may take over)
             self.rows[i].bound_from = self.entry_from(i);
-            let entry = list.entry(&self.rows[i].id).cloned();
+            let entry = Self::entry_of(list, &self.rows[i]).cloned();
             if let Some(e) = &entry {
                 self.rows[i].enabled = e.enabled;
             } else if list.recorded() && !self.rows[i].is_manifest() {
@@ -349,11 +375,13 @@ impl Loader {
                 self.rows[i].loads_last = self.asks_last(&id, pin.as_deref());
                 // (a yes given earlier in this run, to a copy of it that was removed since, in place of the entry's:
                 // the trust file's unsafe grants are merged with it as with the entry's)
-                let mut granting = entry;
-                if let Some((id, g)) = self.granted_now.iter().find(|(id, _)| *id == self.rows[i].id) {
+                // (never one given to a mod of its id that something else brought)
+                let mut granting = self.grants_entry(list, &self.rows[i]);
+                let same = self.answers_for(&id, Self::brought_by(&self.rows[i]));
+                if let Some((id, g)) = self.granted_now.iter().find(|(g, _)| same && *g == id) {
                     granting.get_or_insert_with(|| ListMod::new(id.clone(), false)).set_raw("granted", g.clone());
                 }
-                if let Some((id, e)) = self.extras_now.iter().find(|(id, _)| *id == self.rows[i].id) {
+                if let Some((id, e)) = self.extras_now.iter().find(|(g, _)| same && *g == id) {
                     super::put_extras(granting.get_or_insert_with(|| ListMod::new(id.clone(), false)), e);
                 }
                 self.listed_state(i, granting.as_ref());

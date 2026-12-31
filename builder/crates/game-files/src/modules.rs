@@ -64,11 +64,22 @@ pub const HOST_SVCS: [u32; 31] = [
     0x21, 0x24, 0x25, 0x26, 0x27, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x34, 0x35,
 ];
 
+/// What brings a mod the player's list doesn't name: it has no switch and no place of its own there.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Brought {
+    /// The campaign played (its id), whose inline submod it is.
+    Campaign(String),
+    /// A mod pack the campaign reuses (its folder's name).
+    Pack(String),
+}
+
 /// One code module file of a mod, as the build found it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleFile {
     /// Its mod's name (an emulator mod's folder, a manifest mod's id), as `exefs_patches.txt` names it.
     pub mod_name: String,
+    /// What brings the mod, when it is not the list's own (`code_mods::brought`; [`collect`] leaves it to its caller).
+    pub brought: Option<Brought>,
     /// The file's name in the mod's `exefs` folder.
     pub file: String,
     /// FNV-1a of its bytes, 8 hex digits.
@@ -290,6 +301,7 @@ pub fn collect(mods: &[patches::Mod], log: &mut dyn FnMut(String)) -> Vec<Module
             ));
             out.push(ModuleFile {
                 mod_name: name.clone(),
+                brought: None,
                 file: (*file).to_string(),
                 hash: format!("{:08x}", fnv32(&raw)),
                 built,
@@ -312,6 +324,7 @@ pub fn collect(mods: &[patches::Mod], log: &mut dyn FnMut(String)) -> Vec<Module
                 let raw = if small { std::fs::read(&p).unwrap_or_default() } else { Vec::new() };
                 out.push(ModuleFile {
                     mod_name: name.clone(),
+                    brought: None,
                     file: format!("{folder}/{file}"),
                     hash: format!("{:08x}", fnv32(&raw)),
                     built: false,

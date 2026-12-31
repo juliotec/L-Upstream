@@ -454,7 +454,7 @@ impl AudioApi for Services {
         let limit = if stream { audio_mix::STREAM_FILE_MAX } else { audio_mix::FILE_MAX };
         // (a file too big, or not there, makes a sound that failed, as the C's read on its decoding thread did: the
         // handle is given and its state tells why)
-        let read = self.mod_file(&id, path, limit);
+        let read = self.data_file(&id, path, limit);
         let volume = self
             .manifest(id.as_str())
             .map_or(1.0, |m| self.settings.borrow().sound_volume(&self.storage.borrow(), id.as_str(), m.version));

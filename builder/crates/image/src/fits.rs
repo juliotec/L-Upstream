@@ -43,7 +43,7 @@
 
 use crate::build::{CODE_39BIT, Options, eden_size, load_slot, take_modules};
 use build_base::{IoContext, Result};
-use game_files::modules::ModuleFile;
+use game_files::modules::{Brought, ModuleFile};
 use game_files::nso::Nso;
 use game_files::patches::{Kind, PatchFile, Written};
 use game_files::refs::{self, Ref, Way};
@@ -453,45 +453,43 @@ pub fn keep(
         let note = if let Some(k) = &same {
             format!("{k}, lower in the list, brings the same code: built with that one")
         } else {
-            let (names, are, them) = match others.as_slice() {
-                [one] => (one.clone(), "is", "it"),
-                more => (more.join(" and "), "are", "them"),
-            };
+            let brings = |n: &str| files.iter().find(|f| f.mod_name == n).and_then(|f| f.brought.as_ref());
+            let brought = others.iter().any(|o| brings(o).is_some()) || brings(&name).is_some();
+            let all: Vec<(&str, Option<&Brought>)> = others.iter().map(|o| (o.as_str(), brings(o))).collect();
+            let way = |this: &str, it: &str| instead(&name, brings(&name), &all, this, it);
             if named.is_empty() {
-                let needs =
-                    format!("needs the same place in the game's memory as {names}, which {are} lower in the list");
+                let needs = needs(&others, brought);
                 out.push((
                     name.clone(),
-                    format!(
-                        "{name} is left out of the game: its code {needs}. To use {name} instead, turn {names} off or \
-                         move {name} below {them}, then build the game again."
-                    ),
+                    format!("{name} is left out of the game: its code {needs}. {}.", way(&name, &name)),
                 ));
-                format!(
-                    "its code {needs}. To use this mod instead, turn {names} off or move this one below {them}, then \
-                     build the game again"
-                )
+                format!("its code {needs}. {}", way("this mod", "this one"))
             } else {
                 let has = if named.len() == 1 { "has" } else { "have" };
-                let mut taken =
-                    format!("{}, lower in the list, {has} a code module of the same file name", named.join(" and "));
+                let how = if brought { "used instead" } else { "lower in the list" };
+                let mut taken = format!("{}, {how}, {has} a code module of the same file name", named.join(" and "));
                 let rest: Vec<_> = others.iter().filter(|o| !named.contains(*o)).cloned().collect();
                 if !rest.is_empty() {
                     let need = if rest.len() == 1 { "needs" } else { "need" };
                     taken += &format!(", and {} {need} the same place in the game's memory", rest.join(" and "));
                 }
+                let whole = |this: &str, it: &str| {
+                    way(this, it).replacen(&format!("To use {this} instead"), "To use all of it", 1)
+                };
+                // (a campaign's own mod has no switch: it goes with its campaign)
+                let without = format!("To go without it, turn {} off and build again", switch(&name, brings(&name)));
                 out.push((
                     name.clone(),
                     format!(
                         "{name}'s code is left out of the game: {taken}. The rest of {name} stays on, so it may only \
-                         half work. To use all of it, turn {names} off or move {name} below {them}. To go without it, \
-                         turn {name} off. Then build the game again."
+                         half work. {}. {without}.",
+                        whole(&name, &name)
                     ),
                 ));
                 format!(
                     "this mod's code (its modules and code patches) is left out: {taken}. The rest of it stays on, so \
-                     it may only half work. To use all of it, turn {names} off or move this one below {them}, then \
-                     build the game again"
+                     it may only half work. {}",
+                    whole("this mod", "this one")
                 )
             }
         };
@@ -513,15 +511,57 @@ pub fn keep(
         }
     }
     let unsure = unsure.into_iter().map(|(name, others)| {
+        let brings = |n: &str| files.iter().find(|f| f.mod_name == n).and_then(|f| f.brought.as_ref());
+        let mine = switch(&name, brings(&name));
+        let mut theirs: Vec<String> = others.iter().map(|o| switch(o, brings(o))).filter(|o| *o != mine).collect();
+        theirs.dedup();
         let others = others.join(" and ");
+        let off = if theirs.is_empty() { mine } else { format!("{mine} or {}", theirs.join(" and ")) };
         let text = format!(
             "{name} is in the game with {others}, but its code does not show whether it works beside them. If the game \
-             stops or misbehaves, turn {name} or {others} off, then build the game again."
+             stops or misbehaves, turn {off} off, then build the game again."
         );
         log(format!("exefs: not sure  {name} (its code does not show whether its place beside {others} is right)"));
         (name, text)
     });
     Ok(Said { unsure: unsure.collect(), left: out, code_only })
+}
+
+/// What a mod left out needs of `others`, the mods that stay. `brought`: one of them all is not the list's own, so their
+/// order in the list says nothing to the player.
+fn needs(others: &[String], brought: bool) -> String {
+    let (are, names) = (if others.len() == 1 { "is" } else { "are" }, others.join(" and "));
+    let how = if brought { "used instead" } else { "lower in the list" };
+    format!("needs the same place in the game's memory as {names}, which {are} {how}")
+}
+
+/// What the player turns off for the mod `name` to go: the campaign that brings it, or the mod itself, in the pack that
+/// has its switch.
+fn switch(name: &str, brought: Option<&Brought>) -> String {
+    match brought {
+        None => name.to_owned(),
+        Some(Brought::Campaign(c)) => format!("the campaign {c}"),
+        Some(Brought::Pack(p)) => format!("{name} (in the mod pack {p})"),
+    }
+}
+
+/// How the player gets the mod `name` (what `brought` it) in place of `others`: `this` and `it` are its names in the
+/// text. A mod of a campaign or of a reused pack has no place in the list to move to, nor to move another below.
+fn instead(name: &str, brought: Option<&Brought>, others: &[(&str, Option<&Brought>)], this: &str, it: &str) -> String {
+    let mut off: Vec<String> = others.iter().map(|(o, b)| switch(o, *b)).collect();
+    off.dedup();
+    if let Some(Brought::Campaign(c)) = brought
+        && off.contains(&switch(name, brought))
+    {
+        return format!("The campaign {c} brings both: only its author can change that");
+    }
+    let off = off.join(" and ");
+    let below = if brought.is_none() && others.iter().all(|(_, b)| b.is_none()) {
+        format!(" or move {it} below {}", if others.len() == 1 { "it" } else { "them" })
+    } else {
+        String::new()
+    };
+    format!("To use {this} instead, turn {off} off{below}, then build the game again")
 }
 
 /// What [`keep`] does.
@@ -1131,6 +1171,30 @@ mod tests {
         assert!(files[4].note.starts_with("this mod's code (its modules and code patches) is left out: second"));
         assert!(!left[0].1.contains("other"), "{}", left[0].1);
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// The player is told what they can do: a campaign's own mod and a reused pack's have no switch and no place in the
+    /// list.
+    #[test]
+    fn the_way_to_the_other_mod_is_one_the_player_has() {
+        let (tale, pack) = (Brought::Campaign("a/tale".into()), Brought::Pack("local.box".into()));
+        let way = |b: Option<&Brought>, others: &[(&str, Option<&Brought>)]| instead("x", b, others, "x", "x");
+        let end = ", then build the game again";
+        assert_eq!(way(None, &[("y", None)]), format!("To use x instead, turn y off or move x below it{end}"));
+        assert_eq!(
+            way(None, &[("y", None), ("z", None)]),
+            format!("To use x instead, turn y and z off or move x below them{end}")
+        );
+        assert_eq!(way(None, &[("y", Some(&tale))]), format!("To use x instead, turn the campaign a/tale off{end}"));
+        assert_eq!(way(Some(&pack), &[("y", None)]), format!("To use x instead, turn y off{end}"));
+        assert_eq!(
+            way(Some(&pack), &[("y", Some(&pack))]),
+            format!("To use x instead, turn y (in the mod pack local.box) off{end}")
+        );
+        assert_eq!(
+            way(Some(&tale), &[("y", Some(&tale))]),
+            "The campaign a/tale brings both: only its author can change that"
+        );
     }
 
     /// A mod that loses its code only puts no byte of the game's own back over another mod's code: the file with it

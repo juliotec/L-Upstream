@@ -23,12 +23,13 @@ import { ActionRow, BindingRow, BuiltinTheme, Button, Checkbox, Choice, Column, 
 import * as host from "longshot/mods-host";
 import type { ModsHostArg, ModsHostMod, ModsHostPage, ModsHostPermission, ModsHostSetting, ModsHostTab } from "longshot/mods-host";
 import { has } from "longshot";
+import { useMenu } from "longshot/settings-host/store";
 import dev from "longshot/dev";
 import game, { update } from "longshot/game";
 import log from "longshot/log";
 import { event } from "longshot/mods";
 import { lang as langNow, t } from "longshot/i18n";
-import { LIST, about, failedLine, fitKey, fitLabel, groupsOf, hostWords, hudLabel, join, labelIn,
+import { LIST, about, campaignLine, failedLine, fitKey, fitLabel, groupsOf, hostWords, hudLabel, join, labelIn,
   listStatus, modHelp, modName, nameOf,
   placeLabel, restartLine, riskMark, rowIdOf, safeLine, settingHelp, settingOfFocus, statusText, up } from "./view.ts";
 import type { Page } from "./view.ts";
@@ -65,9 +66,13 @@ const look = styles({
 const EFFECT_POINT = { beforeUpscale: "before upscaling", afterUpscale: "after upscaling", beforeHud: "before the HUD" } as const;
 
 const told = new Set<string>();
-function settle(what: string, p: Promise<boolean>) {
+/** `p` let run, a rejection logged once by `what`; one the game refused (ModsHostError `refused`) handed to `refused`
+ *  too, each time, for the player to see why. */
+function settle(what: string, p: Promise<boolean>, refused?: () => void) {
   p.catch((e: unknown) => {
     const why = e instanceof Error ? e.message : String(e);
+    if (refused && (e as { readonly code?: unknown } | null)?.code === "refused")
+      refused();
     if (!told.has(what)) {
       told.add(what);
       log.warn(`${what}: ${why}`);
@@ -75,8 +80,12 @@ function settle(what: string, p: Promise<boolean>) {
   });
 }
 
-const edit = (op: string, args: Record<string, unknown>) =>
-  settle(`edit ${op}`, host.edit(op, args as Parameters<typeof host.edit>[1]));
+const edit = (op: string, args: Record<string, unknown>, refused?: () => void) =>
+  settle(`edit ${op}`, host.edit(op, args as Parameters<typeof host.edit>[1]), refused);
+
+/** Why a campaign's mod is not switched or moved on its own: its page's note, its line's help first. */
+const partLine = (r: ModsHostMod) =>
+  t("Part of the campaign {what}: choose the story to turn it on or off.", { what: r.partOf });
 
 /** What the tab keeps between frames. */
 interface State {
@@ -211,15 +220,19 @@ interface ModLineProps {
   readonly movable: boolean;
   /** The menu's language: its words drawn again in another. */
   readonly lang: string;
+  /** It asks for the focus (a search led to it, or its move was just refused: the help says why). */
+  readonly asked: boolean;
 }
 
 /** One mod's line: a link to its page (off, it says so). */
-function ModLineOf({ r, listBad, movable }: ModLineProps) {
+function ModLineOf({ r, listBad, movable, asked }: ModLineProps) {
   const state = listStatus(r);
-  // (its place's lines after the mod's own, kept whole with them: only the description is cut, Longshot #3149)
-  const help = modHelp(listBad, r, null, false, movable ? [moveHelp()] : []);
+  // (its place's lines after the mod's own, kept whole with them: only the description is cut, Longshot #3149; a
+  //  campaign's mod keeps its place, and its help says why first, in place of how to move it)
+  const help = r.partOf ? join(partLine(r), modHelp(listBad, r, null, false))
+    : modHelp(listBad, r, null, false, movable ? [moveHelp()] : []);
   return (
-    <Link focusKey={fitKey(r.id)} help={help} label={fitLabel(modName(r))}
+    <Link focusKey={fitKey(r.id)} help={help} label={fitLabel(modName(r))} autoFocus={asked || undefined}
       onPress={() => open(null, { kind: "mod", id: r.id })}>
       {r.loadsLast ? <Text style={look.tag}>{t("Loads last")}</Text> : null}
       <Text style={state.act ? look.attention : look.muted}>{state.text}</Text>
@@ -245,14 +258,17 @@ function List({ cx }: { cx: Cx }) {
   const mine = tab.mods.filter((r) => !r.system), builtIn = tab.mods.filter((r) => r.system);
   const movable = cx.writable && mine.length > 1;
   const line = (r: ModsHostMod) => (
-    <ModLine key={r.id} r={r} listBad={tab.listBad} movable={movable && !r.system} lang={cx.lang} />
+    <ModLine key={r.id} r={r} listBad={tab.listBad} movable={movable && !r.system} lang={cx.lang}
+      asked={cx.st.target === r.id} />
   );
   // (a mod dropped at a place of the player's own takes the mod's there; Longshot's own, in a list of their own below,
   //  are never moved, nor passed)
+  // (a campaign's mod keeps its place, the game refusing: the list drawn again as it was, the focus back on its line,
+  //  whose help says why)
   const move = (from: number, to: number) => {
-    const id = mine[from]?.id, onto = mine[to]?.id;
-    if (id !== undefined && onto !== undefined)
-      edit("moveTo", { id, to: onto });
+    const r = mine[from], onto = mine[to]?.id;
+    if (r !== undefined && onto !== undefined)
+      edit("moveTo", { id: r.id, to: onto }, () => cur.set({ ...cur.st, target: r.id }));
   };
   return (
     <Column>
@@ -468,7 +484,9 @@ function ModView({ cx, r }: { cx: Cx; r: ModsHostMod }) {
   const got = read ?? (last.current?.id === r.id ? last.current.got : undefined);
   const settings = got?.settings ?? [];
   // (a search led to the switch of a mod whose switch cannot be pressed: the focus on the next thing that can)
-  if (cx.st.target === "@switch" && ((r.required && r.enabled) || !cx.writable)) {
+  // (a campaign's row: on and off with the story, never by its own switch)
+  const fixed = (r.required && r.enabled) || r.partOf !== "";
+  if (cx.st.target === "@switch" && (fixed || !cx.writable)) {
     const first = settings.find((s) => s.editable && cx.writable);
     cx = { ...cx, st: { ...cx.st, target: p?.permissions.length ? "@permissions"
       : first ? `@setting:${first.id}` : undefined } };
@@ -476,8 +494,18 @@ function ModView({ cx, r }: { cx: Cx; r: ModsHostMod }) {
   return (
     <Column>
       <Head cx={cx} title={modName(r)}>
-        <Checkbox label={statusText(r)} {...focusOf(cx, "@switch", help)} value={r.enabled}
-          disabled={(r.required && r.enabled) || !cx.writable} onChange={(on) => switchMod(r, on)} />
+        {r.partOf ? (
+          // (a campaign's row: no switch to press, its state a line as the list's own lines show a value with nothing
+          //  to press; the note under it says why)
+          <ActionLine cx={cx} focus="@switch" name={statusText(r)} value={t("With the story")} help={help}
+            onPress={null} />
+        ) : (
+          <Checkbox label={statusText(r)} {...focusOf(cx, "@switch", help)} value={r.enabled}
+            disabled={fixed || !cx.writable} onChange={(on) => switchMod(r, on)} />
+        )}
+        {r.partOf ? (
+          <Note>{t("Part of the campaign {what}: choose the story to turn it on or off.", { what: r.partOf })}</Note>
+        ) : null}
         {/* (a warning and its yes: in the built-in theme, so no mod's theme hides them) */}
         {r.asks && r.warning ? (
           <BuiltinTheme>
@@ -681,6 +709,9 @@ function Prompt({ tab }: { tab: ModsHostTab }) {
       {/* (its id beside its name: a name is the mod's own to choose, and may be another's, "Longshot" even) */}
       <Section id={fitKey(title, "@section:")} title={title}>
         <Note>{t(says, { name: `${p.modName} (${p.modId})` })}</Note>
+        {p.campaign !== null
+          ? <Note>{t("Part of the campaign {what}, which is not loaded until you allow this mod.", { what: p.campaign })}</Note>
+          : null}
         {p.nextStart ? <Note>{t("Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.")}</Note> : null}
         {p.ownSaves ? <Note>{t("This mod keeps its own saves. Until it loads, the game uses yours.")}</Note> : null}
         {p.asked.map((a) => (
@@ -745,10 +776,10 @@ function ModsTab() {
       setAgain((n) => n + 1);
     }
   });
-  const read = useHost(host.tab, [host.stateChanged, host.profileChanged], [again]);
+  const read = useHost(readTab, [host.stateChanged, host.profileChanged], [again]);
   // (undefined in the render whose `again` moved on: the tab drawn last stays until the next frame's read)
   const kept = useRef<ModsHostTab | null>(null);
-  const tab = read ?? kept.current ?? host.tab();
+  const tab = read ?? kept.current ?? readTab();
   kept.current = tab;
   const state = useHost(host.state, [host.stateChanged, host.profileChanged]);
   cur.st = st;
@@ -794,6 +825,14 @@ if (!start.said) {
       log.info(`told the player that ${n} of their mods did not load`);
       notify(failedLine(n), { seconds: 10 });
     }
+    // (a campaign held for a mod inside it: the game plays without it, in the player's saves, and may ask nothing)
+    const waits = host.campaignWaits();
+    if (waits) {
+      log.info(`told the player that ${waits.campaign} is not loaded: ${waits.mod} waits for a permission`);
+      if (waits.ownSaves)
+        notify(t("The game uses your own saves in this run."), { seconds: 10 });
+      notify(campaignLine(waits), { seconds: 10 });
+    }
   });
 }
 
@@ -809,4 +848,28 @@ event<{ readonly page: Page; readonly focus: string }>("system/menu:goto").on((t
 
 // (the strings files read at the start, under its longer budget, not in the menu's first open)
 t("Commands");
-mount(<ModsTab />, { surface: "slot", mod: SLOT.mod, name: SLOT.name });
+/** The tab read ahead (`Opened`), taken by the next read in its place. */
+let ahead: ModsHostTab | null = null;
+const readTab = (): ModsHostTab => {
+  const got = ahead ?? host.tab();
+  ahead = null;
+  return got;
+};
+
+/** The tab, from the Insert menu's first open on (then kept, so the next opens show it at once): read in a frame of its
+ *  own, then drawn from the next. Before it nobody sees it, and at the game's start the loader fills it in: each change
+ *  a read of the whole tab and the list drawn again, milliseconds of a frame each, past the 5 ms a built-in mod's
+ *  callback may take; and a long tab's read and its drawing are milliseconds each. */
+function Opened() {
+  const { menuOpen } = useMenu();
+  const [drawn, setDrawn] = useState(false);
+  useFrame(() => {
+    if (menuOpen && !drawn) {
+      ahead = host.tab();
+      setDrawn(true);
+    }
+  });
+  return drawn ? <ModsTab /> : null;
+}
+
+mount(<Opened />, { surface: "slot", mod: SLOT.mod, name: SLOT.name });

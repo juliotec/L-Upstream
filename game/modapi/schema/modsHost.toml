@@ -94,6 +94,12 @@ export interface ModsHostPage {
   readonly effects: readonly { readonly index: number; readonly point: "beforeUpscale" | "afterUpscale" | "beforeHud";
     readonly on: boolean; readonly playerOn: boolean; readonly state: "waiting" | "running" | "stopped" | "unsupported";
     readonly gpuMs: number; readonly why: string }[];
+  /** The campaign it is (its mod.toml's `[campaign]`), on or off: what a story chooser offers;
+   * null for a mod that is none. */
+  readonly campaign: {
+    readonly title: string;
+    readonly description: string;
+  } | null;
 }
 /** One mod of the list. */
 export interface ModsHostMod {
@@ -110,6 +116,9 @@ export interface ModsHostMod {
   /** It asks to load last (mod.toml's \"order\"): below the mods that don't, and not moved past them. */
   readonly loadsLast: boolean;
   readonly required: boolean;
+  /** Part of the campaign played (no switch, no move: on and off with the story): \"<title>\", \"<title>, from <pack>\" \
+(a reused pack's), \"<title> (one of its own mods)\" (an inline submod); \"\" for any other mod. */
+  readonly partOf: string;
   /** Its code waits for the player's acceptance of `warning`. */
   readonly asks: boolean;
   readonly warning: string;
@@ -158,6 +167,19 @@ export interface ModsHostPrompt {
   readonly nextStart: boolean;
   /** The mod has saves of its own; until it loads, the game uses the player's. */
   readonly ownSaves: boolean;
+  /** The campaign it is an inline mod of, by its name, which is not loaded until it is allowed; null for any other. */
+  readonly campaign: string | null;
+}
+/** A campaign the start holds for one of its inline mods (`campaignWaits()`). */
+export interface ModsHostCampaignWaits {
+  /** Its name. */
+  readonly campaign: string;
+  /** The inline mod's name. */
+  readonly mod: string;
+  /** The game asks for it; false: nothing can keep the player's yes while the game's sandbox is on. */
+  readonly canAllow: boolean;
+  /** The campaign has saves of its own; until it loads, the game uses the player's. */
+  readonly ownSaves: boolean;
 }
 /** The Mods tab, whole. */
 export interface ModsHostTab {
@@ -189,6 +211,26 @@ export interface ModsHostTab {
   readonly hudPlaces: readonly string[];
   readonly cheats: readonly ModsHostCheat[];
   readonly prompt: ModsHostPrompt | null;
+}
+/** An installed mod pack of the player's profile (`packs()`). */
+export interface ModsHostPack {
+  /** Its folder's name: what `switchPack` takes. */
+  readonly folder: string;
+  readonly name: string;
+  /** Its release's summary; null for a pack made on this PC. */
+  readonly summary: string | null;
+  /** It can be played with this version of Longshot (the launcher's check); `why` says why not. */
+  readonly fits: boolean;
+  readonly why?: string;
+  /** The campaign it plays: its mod with `[campaign]` (title and description, the pack's name and summary when it
+   * gives none); null for a pack that is no campaign. */
+  readonly campaign: { readonly id: string; readonly title: string; readonly description: string } | null;
+}
+/** The installed packs, and the one this start plays. */
+export interface ModsHostPacks {
+  /** The folder of the pack this start plays; null: the player's own profile. */
+  readonly active: string | null;
+  readonly packs: readonly ModsHostPack[];
 }
 """
 
@@ -274,9 +316,20 @@ contexts = ["mod"]
 doc = """How many of the player's mods, on at this start, did not load or start, or could not add its content: those with a \
 manifest, and those made for the emulators that the build left out whole; null until every mod of the start has had its start. Taken once, then the same for the \
 session: a mod switched or added later changes nothing. \
-Not counted: one that waits for the player (permissions, its code's warning, a build), and Longshot's own."""
+Not counted: one that waits for the player (permissions, its code's warning, a build), a campaign off for the one \
+played (the reason `campaign`: one a run), and Longshot's own."""
 returns = { type = "int?", doc = "The number; null while mods are still starting." }
 ts = "startupFailed(): number | null"
+
+[[function]]
+name = "campaignWaits"
+since = "0.1"
+permission = "mods.host"
+contexts = ["mod"]
+doc = """The campaign that is not loaded because one of its inline mods waits for the player's permission, or null. Of \
+several such mods, one that cannot be allowed while the game's sandbox is on, else the first the game asks about."""
+returns = { type = "value", doc = "`{ campaign, mod, canAllow, ownSaves }` (`ModsHostCampaignWaits`), or null." }
+ts = "campaignWaits(): ModsHostCampaignWaits | null"
 
 [[function]]
 name = "setMods"
@@ -320,6 +373,25 @@ doc = """The list's Restart now: everything saved, the game started again now (t
 first, when code waits for a build and the game holds a channel to it). Always posted, whatever the tab says."""
 returns = { type = "bool", async = true, doc = "True once asked." }
 ts = "restartToApply(): Promise<boolean> & { readonly call: number }"
+
+[[function]]
+name = "packs"
+since = "0.1"
+permission = "mods.host"
+contexts = ["mod"]
+doc = """The installed mod packs of the player's profile, and the one this start plays, as Longshot Builder lists them (read again at each call). Rejects with ModsHostError `closed` when the game holds no channel to it."""
+returns = { type = "value", async = true, doc = "The packs (`ModsHostPacks`)." }
+ts = "packs(): Promise<ModsHostPacks> & { readonly call: number }"
+
+[[function]]
+name = "switchPack"
+since = "0.1"
+permission = "mods.host"
+contexts = ["mod"]
+doc = """Restart now into another mod pack, by its folder (`ModsHostPack.folder`), or into the player's own profile (`""`): everything saved, the game started again in it (through Longshot Builder, which builds first when its mods' code needs another build). A pack Longshot Builder can't start (removed since, or not fitting this version) is said in the log and the game starts again as it was. The one already played: nothing happens."""
+params = [{ name = "pack", type = "string", doc = "The pack's folder, or `\"\"`." }]
+returns = { type = "bool", async = true, doc = "True once asked." }
+ts = "switchPack(pack: string): Promise<boolean> & { readonly call: number }"
 
 [[event]]
 name = "profileChanged"

@@ -102,7 +102,9 @@ mod's author what it says there.
 
 Of the [mods made for emulators](#mods-made-for-emulators), the message covers only one that was left out of the game
 because its code needs the same place as another mod's. It doesn't cover a mod whose `mod.toml` can't be read,
-a mod that waits for your approval, or one that stops later while you play. If a mod seems to do nothing and there was
+a mod that waits for your approval, a mod left out because you are playing a campaign (another campaign, or your own copy of one of the
+campaign's own mods, which uses its copy; the other mods of your list load beside it, and the **Mods** tab says so on
+each one left out), or one that stops later while you play. If a mod seems to do nothing and there was
 no message, look at the **Mods** tab.
 
 ## Kinds of mods
@@ -141,6 +143,8 @@ so only one of them can be on at a time. Longshot keeps the one lower in your li
 which when it builds the game. To use the other one, turn the first off or move the other below it, then build again.
 If the two files have the same name, only the other mod's code is left out: the rest of it stays on and may only half
 work.
+A campaign's own mods come last, so the campaign's is the one kept: turn the campaign off to use yours. If a campaign
+needs the mod that was left out, the campaign doesn't start, and the **Mods** tab says why.
 Sometimes the build can't tell whether two of them work together. Then it keeps both and says so: if the game stops or
 misbehaves, turn one of them off and build again.
 

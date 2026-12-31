@@ -795,6 +795,11 @@
       /** The last one's changes: [op, id] each (["text", id, text] a Text's). */
       get lastBatch() { return call("ui.batches", info.id).last; },
     });
+    // (Campaigns: debugPage(mod), a mod's own debug page by its id, as a campaign's tests read their submods'; with
+    //  none, debugPage() as above. The rest is ui's own, its getters live.)
+    const uiOfMods = Object.freeze(Object.create(ui, {
+      debugPage: { value: (mod) => uiDebug(mod), enumerable: true },
+    }));
     let stoppedByTest = false;
     const status = () => call("status");
     // (the mod's log from its start, as the runner reads it in the game; its faults apart)
@@ -851,9 +856,9 @@
     }
     function addMod(dir, options = {}) {
       for (const k of Object.keys(options))
-        if (k !== "grant" && k !== "off")
-          throw new Error(`addMod("${dir}", { ${k} }): not in the fake game yet (grant and off are)`);
-      const r = call("addMod", { dir, options: { grant: options.grant, off: options.off } });
+        if (!["grant", "off", "id", "dependencies"].includes(k))
+          throw new Error(`addMod("${dir}", { ${k} }): not in the fake game yet (grant, off, id and dependencies are)`);
+      const r = call("addMod", { dir, options: { grant: options.grant, off: options.off, id: options.id, dependencies: options.dependencies } });
       const ask = (a) => call("added", { id: r.id, ask: a });
       const lines = () => call("logs", { mod: r.id });
       const m = {
@@ -867,7 +872,15 @@
         get stopped() { return ["stopped", "failed"].includes(ask("state")); },
         /** Why the game did not load it ("dependency-disabled: <id>"), or null */
         get notLoaded() { return ask("notLoaded"); },
+        /** Why it failed to start (its entry threw, an import it could not make...), or null */
+        get failed() { return ask("failed"); },
+        /** Its content stage's report, as the tested mod's game.content (null: it has no content module) */
+        get content() { return ask("content"); },
         stop() { ask("stop"); return m; },
+        /** Its own store's data, as the tested mod's storedData */
+        storedData(scope, slot) { return call("storedData", { scope, slot: slot ?? null, mod: r.id }); },
+        /** Its own store's file, as an earlier run left it, as the tested mod's seedStorage */
+        seedStorage(scope, data, options = {}) { call("seedStorage", { scope, data, options, mod: r.id }); return m; },
       };
       added.set(r.id, m);
       return m;
@@ -1056,7 +1069,7 @@
       get started() { return status().started; },
       get stopped() { return stoppedByTest || status().stopped !== null; },
       /** UI (longshot/ui), laid out and drawn headless as the game does (game/crates/modtool/src/testing_game/ui.rs). */
-      get ui() { return ui; },
+      get ui() { return uiOfMods; },
       /** The Insert menu as the renderer declares it (longshot/settings-host): declarations, rows, texts, whether it is
        *  open, and what the mod asked ("set <key> <value>", "press <key>", "text <key> <text>") */
       get menu() { return menu; },
@@ -1508,8 +1521,12 @@
           stop() { call("discordStop", { endpoint }); },
         };
       },
-      systemMod(name, { off = false } = {}) {
-        const { id } = call("systemMod", { name, off });
+      systemMod(name, { off = false, absent = false } = {}) {
+        name = name.replace(/^system\//, "");
+        const { id } = call("systemMod", { name, off, absent });
+        // (this build has no such system mod: nothing of it to reach)
+        if (absent)
+          return { id, absent: true };
         return {
           id,
           setSetting(key, value) {

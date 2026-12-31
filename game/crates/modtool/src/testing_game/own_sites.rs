@@ -117,6 +117,7 @@ impl Function {
 /// find, and why: the mod is then left out whole, each row with that why, as the builder leaves it.
 pub fn build(root: &Path, id: &str, not_built: Option<&(String, String)>) -> Option<(String, Sites)> {
     let text = std::fs::read_to_string(root.join("sites.toml")).ok()?;
+    let text = gathered(root, id, text)?;
     let rows = match modsites::parse_mod_table(&text, "sites.toml") {
         Ok(r) => r,
         Err(e) => {
@@ -271,6 +272,64 @@ impl Sites {
     }
 }
 
+/// The tested mod's table as the build gives it (build-driver's `gather_campaigns`): an inline submod of a campaign
+/// (its folder `<campaign>/mods/<name>/`, the campaign's `mod.toml` a `[campaign]`) with its siblings' rows, one site
+/// per name across them (a clash leaves the later submod's table out, said), no function to call; any other mod's,
+/// its own. The siblings in their ids' order (the profile's list has them so in a test).
+fn gathered(root: &Path, id: &str, own: String) -> Option<String> {
+    let Some(mods) = root.parent().filter(|p| p.file_name().is_some_and(|n| n == "mods")) else { return Some(own) };
+    let campaign = mods.parent().and_then(|c| std::fs::read(c.join("mod.toml")).ok());
+    if !campaign.as_deref().is_some_and(code_mods::is_campaign) {
+        return Some(own);
+    }
+    let manifest = |dir: &Path| std::fs::read(dir.join("mod.toml")).ok().and_then(|t| code_mods::manifest_of(&t));
+    let permissions = manifest(root).map(|(_, p)| p).unwrap_or_default();
+    let mut subs: Vec<(String, String, Vec<String>)> = std::fs::read_dir(mods)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| !e.file_name().to_string_lossy().starts_with(['.', '-', '_']))
+        .filter_map(|e| {
+            let (sub, perms) = manifest(&e.path())?;
+            let text =
+                if sub == id { own.clone() } else { std::fs::read_to_string(e.path().join("sites.toml")).ok()? };
+            Some((sub, text, perms))
+        })
+        .collect();
+    subs.sort_by(|a, b| a.0.cmp(&b.0));
+    let tables: Vec<(&str, &str)> = subs.iter().map(|(i, t, _)| (i.as_str(), t.as_str())).collect();
+    let clashes = modsites::campaign_clashes(&tables);
+    let mut theirs = Vec::new();
+    for ((sub, text, _), why) in subs.iter().zip(&clashes) {
+        if sub == id {
+            if let Some(why) = why {
+                host_sys::log::warn(&format!("mods: {id}: sites.toml left out: {why}"));
+                return None;
+            }
+            continue;
+        }
+        let held = modsites::parse_mod_table(text, modsites::TABLE).is_ok_and(|rows| {
+            modsites::table_permissions(&rows).iter().all(|p| game_files::code_mods::holds(&permissions, p))
+        });
+        if why.is_none() && held {
+            theirs.push((sub.as_str(), text.as_str()));
+        }
+    }
+    // (one at a time, as the build: a table that no longer fits costs its own rows alone)
+    let (mut given, mut all) = (Vec::new(), None);
+    for (sub, text) in theirs {
+        given.push(text);
+        match modsites::gathered(&own, &given) {
+            Ok(whole) => all = Some(whole),
+            Err(why) => {
+                given.pop();
+                host_sys::log::warn(&format!("mods: {id}: not given the sites of {sub}: {why}"));
+            }
+        }
+    }
+    Some(all.unwrap_or(own))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -370,5 +429,64 @@ export default {
         );
         let (r, text) = FakeBuilder::new("own-sites-rules").run(&["test", &s.path().to_string_lossy()]);
         assert!(r.is_ok() && text.contains("1 passed, 0 failed"), "{text}");
+    }
+
+    /// A campaign's inline submod hooks its sibling's site by its name, as the build gathers their tables
+    /// (docs/modding/campaigns.md, "A submod's own hooks"); a sibling's clashing name leaves the later table out.
+    #[test]
+    fn a_campaigns_submod_hooks_its_siblings_site_by_its_name() {
+        let d = crate::testing::Scratch::new("own-sites-campaign");
+        let put = |rel: &str, text: &str| {
+            let p = d.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        let site = |name: &str| {
+            format!(
+                "format = 1\n[[site]]\nname = \"{name}\"\ndoc = \"d\"\nat = \"entry\"\nsignature = \"d503201f\"\n\
+                 shape = \"event\"\nthread = \"worker\"\nargs = [\"w1:u32:who\"]\n"
+            )
+        };
+        let manifest = |id: &str| {
+            format!(
+                "id = \"{id}\"\nname = \"{id}\"\nversion = \"1.0.0\"\napi = \"0.3\"\nruntime = \"js\"\n\
+                 entry = \"main.js\"\npermissions = [\"hooks.unsafe\"]\n"
+            )
+        };
+        put(
+            "story/mod.toml",
+            "id = \"t/story\"\nname = \"Story\"\nversion = \"1.0.0\"\napi = \"0.3\"\n[campaign]\ntitle = \"S\"\n",
+        );
+        put("story/mods/npcs/mod.toml", &manifest("t/npcs"));
+        put("story/mods/npcs/sites.toml", &site("talked"));
+        put("story/mods/pickups/mod.toml", &manifest("t/pickups"));
+        put("story/mods/pickups/sites.toml", &site("picked"));
+        put(
+            "story/mods/pickups/main.js",
+            "import { listen } from \"longshot/hooks\";\nimport log from \"longshot/log\";\n\
+             listen(\"talked\", ({ who }) => log.info(`talked ${who}`));\n",
+        );
+        put(
+            "story/mods/pickups/test/main.test.js",
+            r#"
+export default {
+  "a sibling's site is heard by its name": async (game, assert) => {
+    await game.frames(1);
+    game.sites.reach("talked", { who: 7 });
+    await game.frames(2);
+    assert.ok(game.logs.some((l) => l.text === "talked 7"), JSON.stringify(game.logs));
+  },
+};
+"#,
+        );
+        let sub = d.path().join("story/mods/pickups");
+        let (r, text) = FakeBuilder::new("own-sites-campaign").run(&["test", &sub.to_string_lossy()]);
+        assert!(r.is_ok() && text.contains("1 passed, 0 failed"), "{text}");
+        // (a sibling earlier by id that names "picked" too: the tested submod's table is left out, none of its sites
+        // nor its siblings' built)
+        put("story/mods/aaa/mod.toml", &manifest("t/aaa"));
+        put("story/mods/aaa/sites.toml", &site("picked"));
+        let (_, text) = FakeBuilder::new("own-sites-campaign2").run(&["test", &sub.to_string_lossy()]);
+        assert!(text.contains("no site \"talked\" in this game's build"), "{text}");
     }
 }

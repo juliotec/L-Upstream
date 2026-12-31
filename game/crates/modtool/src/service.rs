@@ -177,6 +177,7 @@ pub fn perform(caller: Caller, op: Op, env: &Env<'_, '_>) -> Result<Value, OpErr
             not_game("collect the store")?;
             store_gc(&a, env)
         }
+        Op::Packs(_) => crate::packs::listing(env.cx).map_err(|e| OpError::new("failed", e.to_string())),
         Op::SaveProgress(a) => {
             not_game("read a save slot's progress (its own window reads the game)")?;
             crate::progress_ops::save_progress(&env.profile_dir()?, &crate::progress_ops::catalogue(env.cx)?, &a)
@@ -1009,6 +1010,7 @@ fn order(a: &OrderArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
         return Err(OpError::new("system_mod", format!("{}: a system mod stays in its place", a.id)));
     }
     let dir = env.profile_dir()?;
+    campaign_part(env.cx, &dir, &a.id)?;
     let last: Vec<String> = profile::Profile::read(&dir)
         .map(|p| p.mods().iter().filter(|e| loads_last(env, &dir, e)).map(profile::Entry::id).collect())
         .unwrap_or_default();
@@ -1113,6 +1115,7 @@ pub(crate) fn switch_allowed(
     let Some(e) = entry else {
         return Err(OpError::new("not_found", format!("{id}: not installed")));
     };
+    campaign_part(cx, dir, id)?;
     if on && !id.starts_with("system/") && !emulator_folder(dir, e) {
         let info = profile::files_of(cx, dir, e)
             .and_then(|f| profile::inspect(&f))
@@ -1142,6 +1145,17 @@ pub(crate) fn switch_allowed(
         }
     }
     Ok(())
+}
+
+/// `campaign_part`: a mod of the campaign the pack at `dir` plays (its root, what the root reaches, a reused pack's, an
+/// inline submod) has no switch and no place of its own: it is on and off with the story
+/// (docs/modding/campaigns.md, "A campaign's mods"; the loader's `part_refused`, which the Mods tab asks too).
+fn campaign_part(cx: &BuilderCx<'_>, dir: &Path, id: &str) -> Result<(), OpError> {
+    let st = crate::mods_state::read_with(cx, Some(dir.to_path_buf()), &[]);
+    match st.loader.part_refused(id) {
+        Some(why) => Err(OpError::new("campaign_part", why)),
+        None => Ok(()),
+    }
 }
 
 /// Whether `e` is a mod of the profile's own `mods/` in an emulator's layout (no `mod.toml`): the game builds none of
@@ -1540,6 +1554,40 @@ fn plan(env: &Env<'_, '_>, first: Step) -> (Vec<Step>, Vec<Value>) {
     (order, missing)
 }
 
+/// The needs of `missing` a campaign's own inline submods meet taken out: its listing names them among its
+/// `dependencies`, as its `mod.toml` does, and no source has them. The campaign's files say which they are: the
+/// store's, fetched there first when `fetch` (a plan fetches nothing, and names them until the store has the campaign).
+fn own_needs(env: &Env<'_, '_>, steps: &[Step], missing: &mut Vec<Value>, fetch: bool) -> Result<(), OpError> {
+    for s in steps {
+        if !missing.iter().any(|m| m["needs"] == s.id) {
+            continue;
+        }
+        if fetch && let Err(e) = into_store(env, &s.id, &s.source, &s.release) {
+            // (a need named as a submod of its own: the files that would say so are what is missing. Another need stays
+            // missing, whatever became of these files)
+            let own = format!("{}.", s.id);
+            if missing.iter().any(|m| m["needs"] == s.id && m["id"].as_str().is_some_and(|i| i.starts_with(&own))) {
+                return Err(e);
+            }
+            continue;
+        }
+        let pin = Pin::Source { version: s.release.version.clone(), hash: s.release.sha256.clone() };
+        let Ok(files) = profile::files_in(&env.store(), Path::new(""), &profile::Entry::new(&s.id, &pin, true)) else {
+            continue;
+        };
+        if profile::manifest_of(&files).is_ok_and(|m| m.campaign.is_some()) {
+            let inline = profile::inline_manifests(&files);
+            // (at a version the campaign takes: the game leaves the campaign off for another)
+            let meets = |m: &Value| {
+                let need = m["range"].as_str().and_then(|r| api::manifest::Dep::parse(r).ok());
+                need.is_some_and(|d| inline.iter().any(|i| i.m.id == d.id && d.takes(i.m.version)))
+            };
+            missing.retain(|m| m["needs"] != s.id || !meets(m));
+        }
+    }
+    Ok(())
+}
+
 fn step_json(s: &Step) -> Value {
     json!({"id": s.id, "version": s.release.version, "sha256": s.release.sha256, "source": s.source.spec(),
            "needed_by": s.needed_by})
@@ -1633,7 +1681,8 @@ fn install(caller: Caller, p: &Pick, env: &Env<'_, '_>, update: bool) -> Result<
     // (an install brings what it needs: the plan, the dependencies first; an update moves one pin)
     if !update {
         let first = Step { id: p.id.clone(), source: o.source.clone(), release: release.clone(), needed_by: None };
-        let (steps, missing) = plan(env, first);
+        let (steps, mut missing) = plan(env, first);
+        own_needs(env, &steps, &mut missing, !p.plan)?;
         if p.plan {
             return Ok(json!({"plan": steps.iter().map(step_json).collect::<Vec<_>>(), "missing": missing}));
         }
@@ -1762,6 +1811,8 @@ fn remove(a: &RemoveArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
         profile::edit(&d, |p| p.remove(&a.id).map(|_| ()))?;
         // (what the player granted it goes with it: a mod installed later under the same id asks again)
         forget_trust(&d, &a.id)?;
+        // (so do their answers of the mods it brought, for a campaign)
+        profile::forget_answers(&d, &a.id)?;
         if let Some(rel) = manual.filter(|rel| !a.keep_files && !another_mod(&d, &a.id, rel)) {
             delete_own(&d, &rel)?;
             deleted.push(d.join(&rel).to_string_lossy().into_owned());

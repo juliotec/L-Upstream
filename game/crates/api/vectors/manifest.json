@@ -11489,6 +11489,201 @@
     "version": "1.0.0",
     "order": "first"
    }
+  },
+ {
+  "name": "campaign: a title and a description, in saves of its own",
+  "valid": true,
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "api": "0.1",
+   "runtime": "js",
+   "entry": "main.js",
+   "saves": "separate",
+   "campaign": {
+    "title": "Hero's Journey",
+    "description": "Another story."
+   }
   }
+ },
+ {
+  "name": "campaign: any saves (its mod pack keeps them)",
+  "valid": true,
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "api": "0.1",
+   "runtime": "js",
+   "entry": "main.js",
+   "campaign": {
+    "title": "Hero's Journey"
+   }
+  }
+ },
+ {
+  "name": "campaign: no title (its mod pack's name is shown)",
+  "valid": true,
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "api": "0.1",
+   "runtime": "js",
+   "entry": "main.js",
+   "saves": "separate",
+   "campaign": {
+    "description": "Another story."
+   }
+  }
+ },
+ {
+  "name": "campaign: a title of spaces",
+  "valid": false,
+  "field": "campaign",
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "api": "0.1",
+   "runtime": "js",
+   "entry": "main.js",
+   "saves": "separate",
+   "campaign": {
+    "title": "   "
+   }
+  }
+ },
+ {
+  "name": "campaign: uses a released pack by id and range, and one of this PC's by folder",
+  "valid": true,
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "campaign": {
+    "uses": [{"pack": "mooki.toolbox", "version": ">=1.2"}, {"pack": "local.toolbox"}]
+   }
+  }
+ },
+ {
+  "name": "campaign: uses a pack with no version (any)",
+  "valid": true,
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "campaign": {
+    "uses": [{"pack": "mooki.toolbox"}]
+   }
+  }
+ },
+ {
+  "name": "campaign: uses a pack twice",
+  "valid": false,
+  "field": "campaign",
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "campaign": {
+    "uses": [{"pack": "mooki.toolbox"}, {"pack": "mooki.toolbox", "version": "^1"}]
+   }
+  }
+ },
+ {
+  "name": "campaign: uses no pack id",
+  "valid": false,
+  "field": "campaign",
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "campaign": {
+    "uses": [{"pack": "Toolbox"}]
+   }
+  }
+ },
+ {
+  "name": "campaign: uses a pack of this PC's with a version",
+  "valid": false,
+  "field": "campaign",
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "campaign": {
+    "uses": [{"pack": "local.toolbox", "version": ">=1"}]
+   }
+  }
+ },
+ {
+  "name": "campaign: uses a pack with no range",
+  "valid": false,
+  "field": "campaign",
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "campaign": {
+    "uses": [{"pack": "mooki.toolbox", "version": "newest"}]
+   }
+  }
+ },
+ {
+  "name": "campaign: uses with an unknown field",
+  "valid": false,
+  "field": "campaign",
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "campaign": {
+    "uses": [{"pack": "mooki.toolbox", "folder": "x"}]
+   }
+  }
+ },
+ {
+  "name": "anchor: a folder in the campaign",
+  "valid": true,
+  "manifest": {
+   "id": "mooki/screen",
+   "name": "Screen",
+   "version": "1.0.0",
+   "api": "0.1",
+   "runtime": "js",
+   "entry": "main.js",
+   "anchor": "data/screens"
+  }
+ },
+ {
+  "name": "anchor: a path outside the campaign",
+  "valid": false,
+  "field": "anchor",
+  "manifest": {
+   "id": "mooki/screen",
+   "name": "Screen",
+   "version": "1.0.0",
+   "api": "0.1",
+   "runtime": "js",
+   "entry": "main.js",
+   "anchor": "../data"
+  }
+ },
+ {
+  "name": "anchor: not a folder path",
+  "valid": false,
+  "field": "anchor",
+  "manifest": {
+   "id": "mooki/screen",
+   "name": "Screen",
+   "version": "1.0.0",
+   "api": "0.1",
+   "runtime": "js",
+   "entry": "main.js",
+   "anchor": 3
+  }
+ }
  ]
 }

@@ -103,6 +103,30 @@ async function press(game: Game, k: string) {
 }
 
 export default {
+  "the tab costs nothing before the menu's first open, as the loader fills it at the start; then it is drawn": async (
+    game: Game, assert: Assert) => {
+    // (a campaign's many submods and Longshot's own mods, each with a page of settings)
+    const settings = (n: number) => Array.from({ length: n }, (_, k) => ({ key: `k${k}`, label: `Setting ${k}`,
+      help: "What it does.", kind: "toggle" }));
+    const mods = [
+      ...Array.from({ length: 35 }, (_, i) => ({ id: `system/s${i}`, name: `Built-in ${i}`, system: true,
+        page: { settings: settings(4) } })),
+      ...Array.from({ length: 17 }, (_, i) => ({ id: `local/part-${i}`, name: `Part ${i}`, detail: "A submod.",
+        page: { author: "x", state: "Running.", settings: settings(3) } })),
+    ];
+    const from = game.scriptTime.frames.length;
+    for (const n of [10, 30, mods.length]) {
+      game.modsTab.put({ mods: mods.slice(0, n) });
+      await game.frames(3);
+    }
+    const most = Math.max(0, ...(game.scriptTime.frames as number[]).slice(from));
+    assert.ok(most < 0.5 * game.cpuScale, `the menu closed, every frame's script under ${(0.5 * game.cpuScale).toFixed(2)} ms: ${most.toFixed(2)}`);
+    assert.equal(game.ui.nodes("slot").length, 0, "nothing drawn");
+    game.menu.open(true);
+    await drawn(game);
+    assert.ok(keys(game).includes("local/part-16"), `the list drawn once the menu opened: ${keys(game).join(", ")}`);
+  },
+
   "a bad list is said once: the loader's note says it, else the tab": async (game: Game, assert: Assert) => {
     const bad = "The profile's profile.json is not a list of mods, so your switches are not read (the log says why).";
     await start(game, { listBad: true, mods: [
@@ -181,6 +205,45 @@ export default {
     assert.ok(help.includes("\n\nOpens its page: its switch, permissions and settings.\n\n"),
       `the line about its page whole: ${help}`);
     assert.ok(help.endsWith("The new order applies at the next start."), `its place's lines whole, last: ${help}`);
+  },
+
+  "a campaign's row has no switch: its state a line, the note says why; a mod it does not reach keeps its switch":
+    async (game: Game, assert: Assert) => {
+    const tale = (id: string, name: string, partOf: string) => ({ id, name, required: true, partOf, partTitle: "The Story" });
+    await start(game, { mods: [...MODS, tale("me/tale", "The Story", "The Story"),
+      tale("me/tale.look", "Look", "The Story (one of its own mods)"),
+      tale("tb/lib", "Toolbox lib", "The Story, from local.toolbox"), { id: "x/free", name: "Free" }] });
+    for (const [id, part] of [["me/tale", "The Story"], ["me/tale.look", "The Story (one of its own mods)"],
+      ["tb/lib", "The Story, from local.toolbox"]]) {
+      await press(game, id);
+      assert.equal(all(game, { focusKey: "@switch" }).length, 0, `${id}: nothing to press`);
+      const text = game.ui.text(root(game));
+      assert.ok(text.includes("On With the story"), `${id}: its state a line: ${text}`);
+      assert.ok(text.includes(`Part of the campaign ${part}: choose the story to turn it on or off.`), `${id}: ${text}`);
+      await press(game, "@back");
+    }
+    // (a campaign's mod keeps its place: its line's help says why first, not how to move it; dragged, the game refuses,
+    //  and the focus comes back on its line, the help on screen saying why, each time)
+    const why = "Part of the campaign The Story (one of its own mods): choose the story to turn it on or off.";
+    assert.ok(key(game, "me/tale.look").props.help.startsWith(why), key(game, "me/tale.look").props.help);
+    assert.doesNotMatch(key(game, "me/tale.look").props.help, /Drag its handle/);
+    for (let i = 0; i < 2; i++) {
+      game.ui.reorder(key(game, "me/tale.look"), 0);
+      await drawn(game);
+      await game.frames(2);
+      assert.deepEqual(game.modsTab.edits(), [], "no move reaches the loader");
+      assert.equal(key(game, "me/tale.look").props.autoFocus, true, `${i}: the focus back on its line`);
+      await game.frames(40);
+      assert.equal(key(game, "me/tale.look").props.autoFocus, undefined, `${i}: asked for a moment only`);
+    }
+    assert.deepEqual(notices(game), [], "no notice under the menu's bar");
+    // (Free moves, past a campaign's row too, and switches)
+    game.ui.reorder(key(game, "x/free"), 0);
+    await drawn(game);
+    assert.deepEqual(game.modsTab.edits(), ["move x/free to local/heart-log"]);
+    await press(game, "x/free");
+    await press(game, "@switch");
+    assert.deepEqual(game.modsTab.edits(), ["switch x/free off"]);
   },
 
   "a switch goes to the loader, and Off of a mod others need asks once": async (game: Game, assert: Assert) => {
@@ -574,6 +637,16 @@ export default {
     assert.equal(all(game, /keeps its own saves/).length, 1, "whose saves");
   },
 
+  "a prompt of a mod inside a campaign names the campaign that is not loaded": async (game: Game, assert: Assert) => {
+    const at = (more: object) => ({ mods: MODS.slice(0, 1),
+      prompt: { modId: "local/story.look", modName: "Look", version: "1.0.0", asked: ["storage"], ...more } });
+    await start(game, at({}));
+    assert.equal(all(game, /campaign/).length, 0, "a mod of no campaign");
+    game.modsTab.put(at({ campaign: "Story" }));
+    await drawn(game);
+    assert.equal(all(game, /campaign Story, which is not loaded until you allow this mod/).length, 1);
+  },
+
   "the next question has buttons of its own: the focus starts on its Deny": async (game: Game, assert: Assert) => {
     // (the buttons kept, the focus would stay on the Allow just pressed: a second press allows what nobody has read)
     const ask = (n: number, more: object = {}) => ({ mods: MODS.slice(0, 1), prompt: { serial: n,
@@ -832,6 +905,28 @@ export default {
     await game.hotReload();
     await game.frames(5);
     assert.deepEqual(notices(game), [], "not again after a reload of the mod");
+  },
+
+  "a campaign held for a mod inside it is told as play begins, and whose saves play": async (game: Game,
+    assert: Assert) => {
+    const waits = { campaign: "Story", mod: "Look", ownSaves: true };
+    game.modsTab.put({ startupFailed: 0, campaignWaits: waits });
+    await game.frames(5);
+    assert.deepEqual(notices(game), [], "not on the title screen");
+    game.enterMap("test-field");
+    await game.frames(5);
+    assert.deepEqual([...notices(game)].sort(), ["Story is not loaded: Look, a mod inside it, waits for your permission. "
+      + "See the Mods tab.", "The game uses your own saves in this run."]);
+  },
+
+  "one whose mod cannot be allowed says so, its long names cut": async (game: Game, assert: Assert) => {
+    game.modsTab.put({ startupFailed: 0, campaignWaits: { campaign: "S".repeat(128), mod: "Look", canAllow: false } });
+    game.enterMap("test-field");
+    await game.frames(5);
+    const said = notices(game);
+    assert.equal(said.length, 1, "no saves of its own: nothing said of them");
+    assert.match(said[0]!, /^S+… is not loaded: Look, .* cannot be given while the sandbox is on\.$/);
+    assert.ok(said[0]!.length <= 200, "whole in a notice");
   },
 
   "nothing is said on the title screen; one mod that did not load is said as one": async (game: Game, assert: Assert) => {

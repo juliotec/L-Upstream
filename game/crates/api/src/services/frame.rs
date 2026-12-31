@@ -65,6 +65,7 @@ impl Services {
         game_sites::cost_step!("services.settle", scripts.settle(main, self));
         // (each mod's UI events of the last frame to its onEvents, before the frame event)
         game_sites::cost_step!("services.ui_frame_begin", self.ui_frame_begin(main, scripts));
+        game_sites::cost_step!("services.mods_tab_warm", self.mods_tab_warm());
         game_sites::cost_step!("services.event_frame", self.fire_frame(main, scripts, EventId::GameFrame, dt));
         game_sites::cost_step!("services.text_shown", self.text_shown_step(main, scripts));
         let t = game_sites::cost::begin();

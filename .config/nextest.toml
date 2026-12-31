@@ -20,7 +20,7 @@ priority = 100
 # (the longest tests first, so none of them starts last: the timed ones, and the shards of the menu's tests that walk
 # every page)
 [[profile.default.overrides]]
-filter = 'package(modtool) & test(/^testing_game::tests::(the_[a-z_]+|every_example)_passes_its_timed_tests$|^testing_game::tests::the_(menu|fps_counter|mod_inspector)_passes_its_tests_[0-9]+$|^testing_game::tests::every_(example|system_mod)_passes_its_tests_[0-9]+$/)'
+filter = 'package(modtool) & test(/^testing_game::tests::(the_[a-z_]+|every_example)_passes_its_timed_tests$|^testing_game::tests::the_(menu|fps_counter|mod_inspector|mods_tab)_passes_its_tests_[0-9]+$|^testing_game::tests::every_(example|system_mod)_passes_its_tests_[0-9]+$/)'
 priority = 50
 
 # (a wall-clock bound in a debug build: beside the other tests on a loaded runner it took 5.5 s of its 5; alone it is

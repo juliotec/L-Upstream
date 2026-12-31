@@ -21,15 +21,15 @@ pub struct ReadStage;
 /// `log`, with why. None without a profile.
 pub fn manifest_mods(profile: Option<&Path>, log: &mut dyn FnMut(String)) -> Result<Vec<patches::Mod>> {
     let cache = crate::layout::cache_root(crate::env_os);
-    let store = mod_store::Store::in_cache(&cache);
-    let mut mods = game_files::code_mods::exefs_mods(profile, Some(store.root()), log);
-    // (the profile's source mods, read through the mod store's records in the builder's cache: `--cache`'s)
+    // (with the rule that finds a pack's reused packs set: play::mod_store)
+    let store = crate::play::mod_store();
+    // (the profile's source mods whole first: read through the mod store's records in the builder's cache, `--cache`'s)
     if let Some(p) = profile {
         crate::modhook::note_profile(p);
         source_mods_whole(&cache, p, log)?;
-        mods.extend(modtool::profile::store_code_mods(&cache, p, log));
     }
-    game_files::code_mods::in_load_order(&mut mods, profile);
+    let mut mods = game_files::code_mods::exefs_mods(profile, Some(&store), log);
+    game_files::code_mods::in_load_order(&mut mods, profile, Some(&store));
     Ok(mods)
 }
 
@@ -122,6 +122,11 @@ impl GameFiles for ReadStage {
                 // follows)
                 let mut said = image::fits::Said::default();
                 if image::fits::needed(&modules) {
+                    // (for the player's text: such a mod has no switch and no place in the list)
+                    let store = crate::play::mod_store();
+                    for m in &mut modules {
+                        m.brought = game_files::code_mods::brought(profile, Some(&store), &m.mod_name);
+                    }
                     let game = nso::load_exefs(exefs)?;
                     said = image::fits::keep(&game, &mut modules, files, written, hle, &mut |l| r.log(l))?;
                     for (_, text) in &said.left {

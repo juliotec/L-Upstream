@@ -64,6 +64,8 @@ pub struct AddedMod {
     pub side: Side,
     /// The test asked for its stop.
     pub stop_wanted: bool,
+    /// Its content stage's report (as the tested mod's `game.content`), once it ran.
+    pub content: Option<J>,
 }
 
 /// What a test asked of a stand-in, done at the game's next step.
@@ -116,8 +118,10 @@ pub fn stand_in_manifest(id: &str, spec: &J) -> Result<(ModManifest, J), String>
         "exports": exports,
     });
     let text = manifest.to_string();
-    let m = api::manifest::parse(text.as_bytes(), api::manifest::Reader::Player)
-        .map_err(|e| format!("fakeMod(\"{id}\"): its manifest: {e}"))?;
+    // (a stand-in for one of Longshot's system mods has its id: read as the build's own are)
+    let reader = if id.starts_with("system/") { api::manifest::Reader::System } else { api::manifest::Reader::Player };
+    let m =
+        api::manifest::parse(text.as_bytes(), reader).map_err(|e| format!("fakeMod(\"{id}\"): its manifest: {e}"))?;
     Ok((m, manifest))
 }
 
@@ -693,9 +697,14 @@ pub fn call(g: &mut Game, op: &str, a: &J) -> Option<Result<J, String>> {
                     Ok(J::Null)
                 }
                 Some("granted") => Ok(json!(m.grants.iter().collect::<Vec<_>>())),
+                Some("content") => Ok(m.content.clone().unwrap_or(J::Null)),
                 Some("state") => Ok(json!(state_of(&m.side).0)),
                 Some("notLoaded") => Ok(match &m.side {
                     Side::NotLoaded(why) => json!(why),
+                    _ => J::Null,
+                }),
+                Some("failed") => Ok(match &m.side {
+                    Side::Failed(why) => json!(why),
                     _ => J::Null,
                 }),
                 _ => Err("added: no such ask".into()),
@@ -745,10 +754,15 @@ fn fake_mod(g: &mut Game, a: &J, before: bool) -> Result<J, String> {
     if !before {
         return Err(format!("fakeMod(\"{id}\"): before the game starts (its first frames())"));
     }
-    if is_mod(g, &id) {
+    // (a system mod the tested mod depends on is the one id the game has that a stand-in may take)
+    if g.id == id || g.added.iter().any(|m| m.id == id) || g.stand_ins.iter().any(|m| m.id == id) {
         return Err(format!("fakeMod(\"{id}\"): the game has a mod of that id already"));
     }
     let (m, json) = stand_in_manifest(&id, &a["spec"])?;
+    // (that system mod, which the game would run beside the tested one: the stand-in takes its place, so a test of
+    // one system mod can stand in for another it needs, as it stands in for any mod. Only once the stand-in is made:
+    // a spec refused leaves the game as it was)
+    g.systems.retain(|m| m.id != id);
     g.stand_ins.push(StandIn {
         id,
         manifest: Arc::new(m),
@@ -798,10 +812,33 @@ fn add_mod(g: &mut Game, a: &J, before: bool) -> Result<J, String> {
         .map_err(|e| format!("addMod(\"{dir}\"): {e}"))?
         .ok_or_else(|| format!("addMod(\"{dir}\"): {}: no mod.toml", root.display()))?;
     let path = file.path.clone();
-    let text = file.json().map_err(|e| format!("addMod(\"{dir}\"): {e}"))?;
-    // (one of Longshot's own system mods may run another, read as the game reads its own)
-    let beside = g.root.parent().is_some_and(|mods| root.parent() == Some(mods));
-    let reader = if g.system && (beside || crate::moddir::is_built_in(&root)) {
+    let mut text = file.json().map_err(|e| format!("addMod(\"{dir}\"): {e}"))?;
+    let o = &a["options"];
+    // (a test's helper mod named by the test, from the tested mod's id: its `id` and `dependencies` the options',
+    // so one test folder runs whatever id the tested mod has; a campaign's submod and the same mod shipped as a
+    // system mod)
+    let named = o["id"].is_string() || o["dependencies"].is_array();
+    // (a named helper is one of the build's own only by a `system/` id: a test's campaign named by its dependencies
+    // alone stays a player's mod)
+    let mut system_named = false;
+    if named {
+        let mut j: J = serde_json::from_slice(&text).map_err(|e| format!("addMod(\"{dir}\"): {e}"))?;
+        for k in ["id", "dependencies"] {
+            if !o[k].is_null() {
+                j[k] = o[k].clone();
+            }
+        }
+        system_named = j["id"].as_str().is_some_and(|id| id.starts_with("system/"));
+        text = serde_json::to_vec(&j).map_err(|e| format!("addMod(\"{dir}\"): {e}"))?;
+    }
+    // (one of Longshot's own system mods may run another beside it, read as the game reads its own; and a test's
+    // helper mod named by the test with a `system/` id, in a system mod's folder: its own tests' or a sibling's)
+    let reader = if g.system
+        && (crate::moddir::is_built_in(&root)
+            || g.root
+                .parent()
+                .is_some_and(|mods| root.parent() == Some(mods) || (system_named && root.starts_with(mods))))
+    {
         api::manifest::Reader::System
     } else {
         api::manifest::Reader::Player
@@ -810,7 +847,6 @@ fn add_mod(g: &mut Game, a: &J, before: bool) -> Result<J, String> {
     if is_mod(g, &m.id) {
         return Err(format!("addMod(\"{dir}\"): the game has a mod {} already", m.id));
     }
-    let o = &a["options"];
     let grants = match o["grant"].as_array() {
         Some(list) => list.iter().filter_map(|p| p.as_str().map(str::to_owned)).collect(),
         None => super::session::default_grants(&m),
@@ -826,6 +862,7 @@ fn add_mod(g: &mut Game, a: &J, before: bool) -> Result<J, String> {
         settings_waiting: Vec::new(),
         side: if off { Side::Off } else { Side::Waiting },
         stop_wanted: false,
+        content: None,
     });
     Ok(out)
 }

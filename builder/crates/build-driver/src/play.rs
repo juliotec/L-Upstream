@@ -47,6 +47,9 @@ pub use game_files::code_mods::{BUILDS, DEFAULT_BUILD};
 /// cache ([`crate::layout::cache_root`]).
 #[must_use]
 pub fn mod_store() -> PathBuf {
+    // (every scan of a profile's code mods is given this store: the rule that finds a pack's reused packs goes with
+    // it, set once, game_files being below modtool)
+    game_files::code_mods::set_pack_uses(|dir, store| modtool::packs::pack_uses(dir, store).unwrap_or_default());
     crate::layout::cache_root(crate::env_os).join("mods")
 }
 
@@ -82,10 +85,23 @@ pub const MODS: &str = launcher_profile::MODS;
 pub const PROFILE_VAR: &str = launcher_profile::SWITCH;
 
 /// The player profile owns the game and system settings, the active pack owns the list and saves.
+/// A pack whose campaign reuses packs (`[campaign] uses`) has them named in `LONGSHOT_PACK_USES`, read-only; one
+/// missing names none (the start was refused before: `modtool::packs::require_fit`).
 pub fn game_profile(cmd: &mut std::process::Command, dir: &Path) {
-    cmd.env_remove("LONGSHOT_MODPACK");
+    cmd.env_remove("LONGSHOT_MODPACK").env_remove(build_core::env_own::PACK_USES);
     if let Some(parent) = modtool::packs::parent(dir) {
         cmd.env(PROFILE_VAR, parent).env("LONGSHOT_MODPACK", dir);
+        let uses = modtool::packs::pack_uses(dir, &mod_store()).unwrap_or_default();
+        if !uses.is_empty() {
+            match std::env::join_paths(&uses) {
+                Ok(joined) => {
+                    cmd.env(build_core::env_own::PACK_USES, joined);
+                }
+                // (a folder whose name holds the list's separator (`:` here): its reused packs can't be named to
+                // the game, said)
+                Err(e) => eprintln!("longshot: the campaign's reused packs are not given to the game: {e}"),
+            }
+        }
     } else {
         cmd.env(PROFILE_VAR, dir);
     }
@@ -1145,6 +1161,30 @@ fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf, shade
 
 // ---- play
 
+/// The profile folder at `dir` made ready for a switch to it (a pack's `modstore/`, a profile's folders; the player's
+/// own profile with their earlier saves brought in first, as a play of it does: [`carry_saves`] of the version folder
+/// `version`'s [`earlier_saves`], `get` the environment) and checked ([`Host::check_switch`]): why not.
+fn switch_to(
+    dir: &Path,
+    version: &Path,
+    get: &dyn Fn(&str) -> Option<String>,
+    host: &mut dyn Host,
+) -> std::result::Result<(), String> {
+    if modtool::packs::parent(dir).is_some() {
+        std::fs::create_dir_all(dir.join("modstore")).map_err(|e| e.to_string())?;
+    } else {
+        match carry_saves(dir, &earlier_saves(version, get)) {
+            Ok(Some(from)) => {
+                host.log(&format!("your saves in {} copied into the profile (kept there too)", from.display()));
+            }
+            Ok(None) => {}
+            Err(e) => return Err(format!("your earlier saves could not be brought in: {e}")),
+        }
+    }
+    prepare_profile(dir)?;
+    host.check_switch(dir)
+}
+
 /// What [`play`] asks of the program around it: the update and the game's start (longshot-builder's play.rs, a
 /// test's).
 pub trait Host {
@@ -1165,6 +1205,13 @@ pub trait Host {
     /// Said to the player: the game asked for a build more than [`MAX_RESTARTS`] times in a row, and is not started
     /// again.
     fn too_many_restarts(&mut self);
+    /// A switch to the pack (or the player's own profile) at `dir` the game asked for (`restart`'s `pack`), checked as
+    /// the launcher checks a pack it starts (longshot-builder's `check_pack`: its source mods whole, its fit): why not.
+    /// The play then starts the profile it played again.
+    fn check_switch(&mut self, dir: &Path) -> std::result::Result<(), String> {
+        let _ = dir;
+        Ok(())
+    }
     /// How long a start waits for the profile's saves (the launcher's save lock) before [`Played::SavesBusy`]:
     /// [`build_base::lock::SAVE_WAIT`] (a test's host waits less).
     fn save_wait(&self) -> std::time::Duration {
@@ -1201,12 +1248,15 @@ pub fn prepare_profile(profile: &Path) -> std::result::Result<(), String> {
 }
 
 /// How a game ended ([`Host::start`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Started {
     /// Its exit status.
     pub status: i32,
     /// What it asked of its next start over its channel (`restart`).
     pub restart: crate::channel::Restart,
+    /// The profile folder it asked its next start to play (`restart`'s `pack`: a pack's, or the player's own), `None`
+    /// the same.
+    pub pack: Option<PathBuf>,
 }
 
 /// How a [`play`] ended.
@@ -1234,6 +1284,16 @@ fn saves_busy(profile: &Path) -> String {
     )
 }
 
+/// What a play that ended before its game ran says (a switch's way back logs it).
+fn played_text(p: &Played) -> String {
+    match p {
+        Played::SavesBusy(t) | Played::ProfileUnusable(t) | Played::StartFailed(t) | Played::UpdateFailed(t) => {
+            t.clone()
+        }
+        other => format!("{other:?}"),
+    }
+}
+
 /// Plays profile `p` (at `profile`) in the version folder at `version` for builder `builder` with the game's arguments
 /// `args`: the fast check, the update only when it says so, the game (given the profile in [`PROFILE_VAR`] alone: the
 /// game keeps its saves in `<profile>/saves` and its settings in `<profile>/settings/settings.toml`; the player's earlier saves
@@ -1256,7 +1316,10 @@ pub fn play(
     checked: &mut dyn FnMut(Option<RebuildReason>, std::time::Duration),
 ) -> Played {
     let (mut asked, mut builds, mut restarts_asked) = (false, 0, 0u32);
-    let profile = std::path::absolute(profile).unwrap_or_else(|_| profile.to_path_buf());
+    let mut profile = std::path::absolute(profile).unwrap_or_else(|_| profile.to_path_buf());
+    // (the profile played before a switch the game asked for (`restart`'s `pack`): started again, without a build, when
+    // the switched-to pack's update fails)
+    let mut before_switch: Option<PathBuf> = None;
     // (the profile's saves (host/longshot_profile.h, longshot_profile_saves): made, as the game makes only its last
     // folder; a player's earlier saves copied in, once)
     if modtool::packs::parent(&profile).is_some() {
@@ -1295,6 +1358,16 @@ pub fn play(
         let force = asked.then_some(RebuildReason::GameRequested);
         let done = ensure_built(version, &profile, p, builder, force, get, checked, &mut |o, why| host.update(o, why));
         if let Err(text) = done {
+            // (a switch whose update failed: the profile played before, as it was)
+            if let Some(back) = before_switch.take() {
+                host.log(&format!(
+                    "the switch to {} stopped ({text}): the game starts again as it was",
+                    profile.display()
+                ));
+                profile = back;
+                asked = false;
+                continue;
+            }
             // (an update that failed leaves the folder's game as it was, whole (the swap puts in all or nothing):
             // played, when there is one and the host says so)
             let built = Record::read(&folder).is_ok() && game_program(&folder).is_file();
@@ -1310,22 +1383,57 @@ pub fn play(
         // save under it, even a game started without the launcher. Taken after the update, not across it, so a build
         // keeps no edit out; waited for, as the launcher lets its own go once this builder runs)
         let held = match SaveLock::take_within(&profile, host.save_wait()) {
-            Ok(Some(held)) => held,
-            Ok(None) => return Played::SavesBusy(saves_busy(&profile)),
-            Err(e) => return Played::ProfileUnusable(e.to_string()),
+            Ok(Some(held)) => Ok(held),
+            Ok(None) => Err(Played::SavesBusy(saves_busy(&profile))),
+            Err(e) => Err(Played::ProfileUnusable(e.to_string())),
         };
-        let started = host.start(&program, &game_args, &profile, again);
-        drop(held);
-        let Started { status, restart } = match started {
+        let started = match held {
+            Ok(held) => {
+                let started = host.start(&program, &game_args, &profile, again);
+                drop(held);
+                started.map_err(|e| Played::StartFailed(format!("{}: {e}", program.display())))
+            }
+            Err(why) => Err(why),
+        };
+        // (a switched-to profile whose saves stay held, or whose game did not start: the profile played before, as
+        // it was, through the same way back as a switch whose update stopped)
+        let Started { status, restart, pack } = match started {
             Ok(s) => s,
-            Err(e) => return Played::StartFailed(format!("{}: {e}", program.display())),
+            Err(why) => {
+                if let Some(back) = before_switch.take() {
+                    host.log(&format!(
+                        "the switch to {} stopped ({}): the game starts again as it was",
+                        profile.display(),
+                        played_text(&why)
+                    ));
+                    profile = back;
+                    asked = false;
+                    continue;
+                }
+                return why;
+            }
         };
+        before_switch = None;
         // (a game that asked and then crashed is not started again)
         if restart == crate::channel::Restart::No || status != 0 {
             return Played::Exited(status);
         }
         restarts_asked += 1;
         asked = restart == crate::channel::Restart::Build;
+        // (another pack, or the player's own profile, asked for: checked as a start of it is, its folders made; one that
+        // can't be played is said, and the profile played starts again)
+        if let Some(dir) = pack.filter(|d| *d != profile) {
+            match switch_to(&dir, version, get, host) {
+                Ok(()) => {
+                    host.log(&format!("the game switches to {}", dir.display()));
+                    before_switch = Some(std::mem::replace(&mut profile, dir));
+                    // (a build asked is the profile left's (its code mod waiting): the pack chosen is built only when
+                    // it is not current, as `ensure_built` finds it, so a current one is never rebuilt and undone)
+                    asked = false;
+                }
+                Err(text) => host.log(&format!("the game can't switch to {}: {text}", dir.display())),
+            }
+        }
         if asked {
             if builds == MAX_RESTARTS {
                 host.too_many_restarts();
@@ -1545,6 +1653,39 @@ mod tests {
         std::fs::remove_dir_all(profile).unwrap();
     }
 
+    /// A pack whose campaign reuses another (`[campaign] uses`) names it in `LONGSHOT_PACK_USES`; a start of the
+    /// player's own profile after names none.
+    #[test]
+    fn a_campaign_pack_names_the_packs_it_reuses_for_the_game() {
+        let profile = scratch("pack-uses-environment");
+        let put = |rel: &str, text: &str| {
+            let p = profile.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        put("modpacks/local.toolbox/modpack.json", r#"{"v":1,"name":"Toolbox"}"#);
+        put("modpacks/local.toolbox/profile.json", r#"{"v":1,"name":"Toolbox","mods":[]}"#);
+        put("modpacks/local.story/modpack.json", r#"{"v":1,"name":"Story"}"#);
+        put(
+            "modpacks/local.story/profile.json",
+            r#"{"v":1,"name":"Story","mods":[{"id":"me/tale","path":"mods/tale"}]}"#,
+        );
+        put(
+            "modpacks/local.story/mods/tale/mod.toml",
+            "id = \"me/tale\"\nname = \"Tale\"\nversion = \"1.0.0\"\n[campaign]\nuses = [{ pack = \"local.toolbox\" }]\n",
+        );
+        let story = profile.join("modpacks/local.story");
+        let mut cmd = std::process::Command::new("game");
+        game_profile(&mut cmd, &story);
+        let var = |cmd: &std::process::Command| {
+            cmd.get_envs().find(|(k, _)| *k == build_core::env_own::PACK_USES).map(|(_, v)| v.map(PathBuf::from))
+        };
+        assert_eq!(var(&cmd), Some(Some(profile.join("modpacks/local.toolbox"))));
+        game_profile(&mut cmd, &profile);
+        assert_eq!(var(&cmd), Some(None), "the player's own profile: none");
+        std::fs::remove_dir_all(profile).unwrap();
+    }
+
     #[test]
     fn the_game_folder_is_the_builds_one_of_the_mods_stamp() {
         let v = Path::new("/v");
@@ -1579,26 +1720,28 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// The mod pack at `dir` with a code mod the player accepted, its patch `filename`: a build of its own.
+    fn pack_with_code(dir: &Path, filename: &str) {
+        let m = dir.join("mods/code");
+        std::fs::create_dir_all(m.join("exefs")).unwrap();
+        std::fs::write(m.join("mod.toml"), b"id = \"x/code\"\npermissions = [\"exefs\"]\n").unwrap();
+        std::fs::write(dir.join(PROFILE_FILE), r#"{"v":1,"mods":[{"id":"x/code","on":true}]}"#).unwrap();
+        std::fs::write(dir.join("modpack.json"), r#"{"v":1,"name":"Test"}"#).unwrap();
+        std::fs::write(m.join(filename), b"PATCHEOF").unwrap();
+        let hash = game_files::code_mods::code_hash(&[(filename.to_owned(), b"PATCHEOF".to_vec())]);
+        let from = ::code_mods::from_content(&::code_mods::InTree { tree: &::code_mods::Fs, dir: &m });
+        let trust = format!(r#"{{"mods":[{{"id":"x/code","from":"{from}","accepted":"{hash}"}}]}}"#);
+        std::fs::write(dir.join("trust.json"), trust).unwrap();
+    }
+
     #[test]
     fn switching_packs_reuses_the_build_until_the_accepted_code_changes() {
         let d = scratch("play-pack-reuse");
         let (profile, p) = built(&d, "b1");
         let first = profile.join("modpacks/local.first");
         let second = profile.join("modpacks/local.second");
-        let accept = |dir: &Path, filename: &str| {
-            let m = dir.join("mods/code");
-            std::fs::create_dir_all(m.join("exefs")).unwrap();
-            std::fs::write(m.join("mod.toml"), b"id = \"x/code\"\npermissions = [\"exefs\"]\n").unwrap();
-            std::fs::write(dir.join(PROFILE_FILE), r#"{"v":1,"mods":[{"id":"x/code","on":true}]}"#).unwrap();
-            std::fs::write(dir.join("modpack.json"), r#"{"v":1,"name":"Test"}"#).unwrap();
-            std::fs::write(m.join(filename), b"PATCHEOF").unwrap();
-            let hash = game_files::code_mods::code_hash(&[(filename.to_owned(), b"PATCHEOF".to_vec())]);
-            let from = ::code_mods::from_content(&::code_mods::InTree { tree: &::code_mods::Fs, dir: &m });
-            let trust = format!(r#"{{"mods":[{{"id":"x/code","from":"{from}","accepted":"{hash}"}}]}}"#);
-            std::fs::write(dir.join("trust.json"), trust).unwrap();
-        };
         for dir in [&first, &second] {
-            accept(dir, "exefs/E0.ips");
+            pack_with_code(dir, "exefs/E0.ips");
         }
         let key = mods_stamp(&first).unwrap();
         let folder = game_folder(&d, Some(&key));
@@ -1613,7 +1756,7 @@ mod tests {
             assert_eq!(check(&d, dir, &p, "b1", no_prepare), None);
         }
         std::fs::remove_file(second.join("mods/code/exefs/E0.ips")).unwrap();
-        accept(&second, "exefs/E1.ips");
+        pack_with_code(&second, "exefs/E1.ips");
         assert_ne!(mods_stamp(&second).unwrap(), key);
         assert!(check(&d, &second, &p, "b1", no_prepare).is_some());
         assert_eq!(check(&d, &first, &p, "b1", no_prepare), None);
@@ -2409,6 +2552,11 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         statuses: Vec<(i32, Restart)>,
+        /// The pack each start asks its next start to play (`restart`'s `pack`), given in turn with the statuses.
+        packs: Vec<Option<PathBuf>>,
+        /// Switches refused by [`Host::check_switch`].
+        refuse_switch: bool,
+        logs: Vec<String>,
         updates: Vec<RebuildReason>,
         starts: Vec<(Vec<String>, PathBuf)>,
         again: Vec<bool>,
@@ -2421,6 +2569,9 @@ mod tests {
     }
 
     impl Host for Fake {
+        fn log(&mut self, text: &str) {
+            self.logs.push(text.to_string());
+        }
         fn update(&mut self, o: &BuildOptions, why: RebuildReason) -> std::result::Result<(), String> {
             self.updates.push(why);
             if self.fail_update {
@@ -2442,7 +2593,11 @@ mod tests {
             self.again.push(again);
             self.saves_held.push(SaveLock::take(profile).unwrap().is_none());
             let (status, restart) = if self.statuses.is_empty() { (0, Restart::No) } else { self.statuses.remove(0) };
-            Ok(Started { status, restart })
+            let pack = if self.packs.is_empty() { None } else { self.packs.remove(0) };
+            Ok(Started { status, restart, pack })
+        }
+        fn check_switch(&mut self, _: &Path) -> std::result::Result<(), String> {
+            if self.refuse_switch { Err("does not fit".into()) } else { Ok(()) }
         }
         fn too_many_restarts(&mut self) {
             self.too_many = true;
@@ -2454,6 +2609,87 @@ mod tests {
 
     fn fake(statuses: &[(i32, Restart)]) -> Fake {
         Fake { statuses: statuses.to_vec(), ..Fake::default() }
+    }
+
+    /// A version folder with a profile and one installed pack of it (`local.story`): the version, the profile, the
+    /// pack's folder and the profile's settings.
+    fn with_pack(name: &str) -> (PathBuf, PathBuf, PathBuf, Profile) {
+        let d = scratch(name);
+        let prof = d.join(PROFILE);
+        std::fs::create_dir_all(&prof).unwrap();
+        std::fs::write(d.join("g.nup"), b"nup").unwrap();
+        let p = Profile::new(d.join("g.nup"));
+        p.write(&prof).unwrap();
+        let pack = prof.join("modpacks").join("local.story");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(pack.join("modpack.json"), br#"{"v":1,"name":"Story"}"#).unwrap();
+        (d, prof, pack, p)
+    }
+
+    #[test]
+    fn a_restart_into_a_pack_plays_it_and_one_into_the_profile_comes_back() {
+        let (d, prof, pack, p) = with_pack("play-pack-switch");
+        let mut h = fake(&[(0, Restart::Start), (0, Restart::Start), (0, Restart::No)]);
+        h.packs = vec![Some(pack.clone()), Some(prof.clone()), None];
+        let r = play(&d, &prof, &p, "b1", &[], &no_prepare, &mut h, &mut |_, _| {});
+        assert_eq!(r, Played::Exited(0));
+        let played: Vec<_> = h.starts.iter().map(|(_, at)| at.clone()).collect();
+        assert_eq!(played, [prof.clone(), pack.clone(), prof.clone()]);
+        assert_eq!(h.saves_held, [true, true, true], "each start's own saves held");
+        assert!(pack.join("modstore").is_dir() && saves(&pack).join("save").is_dir(), "the pack's folders made");
+        assert!(h.logs.iter().any(|l| l.contains("switches to")), "{:?}", h.logs);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_switch_into_the_players_own_profile_brings_their_earlier_saves_in_first() {
+        // (BeanBot 8387 F41: a play started in a pack, its saves never brought into the player's own profile, switches
+        // to that profile: the earlier saves are copied in before it starts, as a play of it does)
+        let (d, prof, pack, p) = with_pack("play-switch-saves");
+        std::fs::create_dir_all(d.join("game/user/save/0000")).unwrap();
+        std::fs::write(d.join("game/user/save/0000/file"), b"slot").unwrap();
+        let mut h = fake(&[(0, Restart::Start), (0, Restart::No)]);
+        h.packs = vec![Some(prof.clone()), None];
+        assert_eq!(play(&d, &pack, &p, "b1", &[], &no_prepare, &mut h, &mut |_, _| {}), Played::Exited(0));
+        assert_eq!(h.starts.iter().map(|(_, at)| at.clone()).collect::<Vec<_>>(), [pack.clone(), prof.clone()]);
+        assert_eq!(std::fs::read(saves(&prof).join("save/0000/file")).unwrap(), b"slot");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_switch_that_is_refused_or_whose_build_stops_starts_the_profile_played_again() {
+        // (refused by the check: the same profile again, said)
+        let (d, prof, pack, p) = with_pack("play-pack-refused");
+        let mut h = fake(&[(0, Restart::Start), (0, Restart::No)]);
+        h.packs = vec![Some(pack.clone()), None];
+        h.refuse_switch = true;
+        assert_eq!(play(&d, &prof, &p, "b1", &[], &no_prepare, &mut h, &mut |_, _| {}), Played::Exited(0));
+        assert_eq!(h.starts.iter().map(|(_, at)| at.clone()).collect::<Vec<_>>(), [prof.clone(), prof.clone()]);
+        assert!(h.logs.iter().any(|l| l.contains("can't switch") && l.contains("does not fit")), "{:?}", h.logs);
+        // (its build stopped: the profile played before, started again without a build)
+        let mut h = fake(&[(0, Restart::Build), (0, Restart::No)]);
+        h.packs = vec![Some(pack.clone()), None];
+        // (the profile's game built by the start above; the pack's, with code of its own, never: its first build, stopped)
+        pack_with_code(&pack, "exefs/E0.ips");
+        h.fail_update = true;
+        assert_eq!(play(&d, &prof, &p, "b1", &[], &no_prepare, &mut h, &mut |_, _| {}), Played::Exited(0));
+        assert_eq!(h.starts.iter().map(|(_, at)| at.clone()).collect::<Vec<_>>(), [prof.clone(), prof.clone()]);
+        assert!(!h.updates.is_empty(), "the switch's build, stopped");
+        assert!(h.logs.iter().any(|l| l.contains("starts again as it was")), "{:?}", h.logs);
+        // (#3893 review 8598: the build the profile left asked for is not the pack's: a switch never forces one)
+        assert!(!h.updates.contains(&RebuildReason::GameRequested), "{:?}", h.updates);
+        // (its saves held by another program: the profile played before, started again)
+        let busy = SaveLock::take(&pack).unwrap().expect("free");
+        let mut h = Fake {
+            save_wait: Some(std::time::Duration::from_millis(200)),
+            ..fake(&[(0, Restart::Start), (0, Restart::No)])
+        };
+        h.packs = vec![Some(pack.clone()), None];
+        assert_eq!(play(&d, &prof, &p, "b1", &[], &no_prepare, &mut h, &mut |_, _| {}), Played::Exited(0));
+        assert_eq!(h.starts.iter().map(|(_, at)| at.clone()).collect::<Vec<_>>(), [prof.clone(), prof.clone()]);
+        assert!(h.logs.iter().any(|l| l.contains("starts again as it was")), "{:?}", h.logs);
+        drop(busy);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

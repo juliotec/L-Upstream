@@ -93,6 +93,27 @@ if (minimap) await minimap.addPin({ x: 1, y: 2 });
 serial phase with an object of its exports, each an async function, or `null` when that mod is not running. A mod that is
 not a dependency is refused with `ArgumentError`. `running(id)` says whether a mod is running now.
 
+**Before it runs: `hasMod(id)`.** `running` is false for every mod until it has started, and a content module runs
+before any mod does. `hasMod(id)` (from `longshot`, in a content module too) says whether a mod is part of this run:
+installed (or one of Longshot's system mods), switched on, and chosen by the resolver to load. A mod names another as
+an optional dependency and asks it to switch off what needs the other:
+
+```ts
+import { hasMod } from "longshot";
+// mod.toml: dependencies = ["? ana/minimap >= 1.1.0"]
+const pins = hasMod("ana/minimap");          // false: missing, off, held or refused; an id that is no mod's
+if (!pins) log.info("no minimap: the pins are left out");
+```
+
+A content module's kept plan follows it: the plan made while one set of mods loaded is not taken once another set
+does (`hasMod` may ask any id, one the manifest names or not).
+
+**Its own id: `ownId()`** (from `longshot`, in a content module and a worker too, which have no `longshot/mods`'
+`self`). A family of mods that ships two ways (a campaign's inline submods, the same mods as Longshot's system mods)
+names its siblings from it, never by a written id. In its tests, a helper mod is named from the tested mod's id,
+``game.addMod(folder, { id: `${game.manifest.id}.teller`, dependencies: [`? ${game.manifest.id}`] })``, so one test
+folder runs under either id.
+
 ### System mods as libraries
 
 Longshot's own [system mods](system-mods.md) are libraries like any other: a system mod lists `exports`, and any mod names
@@ -129,7 +150,8 @@ if (!r.shown) log.info(`not in the status: ${r.reason}`);
   part of the API's `longshot.d.ts` (made from the schema when Longshot is built: `api`'s build.rs), which
   `Longshot.exe mod types` writes into a mod's `types/`, so a dependent needs nothing more, with no portal and no path
   to a checkout or a game folder. Add the `mod.toml` entry (`"dependencies"`) by hand: the old tools' `add` is not in the builder's.
-- **Testing it.** The fake game runs this checkout's system mod (`game/mods/<name>`) beside a mod that depends on it,
+- **Testing it.** The fake game runs this checkout's system mod (`game/mods/<name>` or `games/<id>/mods/<name>`)
+  beside a mod that depends on it,
   as the game runs the one its build ships: `game.systemMod("discord")` is its game (its log, its settings), and
   `game.systemMod("discord", { off: true })` the player having switched it off. See the
   [discord-status example](examples/discord-status).
@@ -323,6 +345,8 @@ An ordinary mod can [register and test pages](pause-menu.md#feature-index) with 
 
 The fake game runs several mods together: see the [lib-and-dependent example](examples/lib-and-dependent)
 and its tests (`game.addMod(folder)`, and `game.fakeMod(id, { exports })` to stand in for a mod a test does not have).
+A mod added beside the tested one has its own storage: `seedStorage` and `storedData` on what `addMod` returns
+seed and read its store, as the tested mod's do.
 
 ## For contributors
 

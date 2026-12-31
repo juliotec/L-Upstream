@@ -5,7 +5,7 @@
 // (longshot/i18n: strings/<lang>.json, keyed by the English, `{name}` a part filled in); the loader's are as it says them.
 
 import { t } from "longshot/i18n";
-import type { ModsHostMod, ModsHostSetting, ModsHostTab } from "longshot/mods-host";
+import type { ModsHostCampaignWaits, ModsHostMod, ModsHostSetting, ModsHostTab } from "longshot/mods-host";
 
 /** A page of the tab. */
 export type Page =
@@ -52,6 +52,16 @@ export function statusText(r: ModsHostMod): string {
 export function failedLine(n: number): string {
   return n === 1 ? t("1 mod did not load. See why in the Mods tab.")
     : t("{n} mods did not load. See why in the Mods tab.", { n });
+}
+
+/** The most bytes of a name in {@link campaignLine}: a notice shows 200 characters. */
+const NOTICE_NAME = 48;
+
+/** The notice's words, as play begins, for a campaign that is not loaded because of a mod inside it. */
+export function campaignLine(w: ModsHostCampaignWaits): string {
+  const names = { campaign: cutTo(w.campaign, NOTICE_NAME), mod: cutTo(w.mod, NOTICE_NAME) };
+  return w.canAllow ? t("{campaign} is not loaded: {mod}, a mod inside it, waits for your permission. See the Mods tab.", names)
+    : t("{campaign} is not loaded: {mod}, a mod inside it, needs a permission that cannot be given while the sandbox is on.", names);
 }
 
 /** The most bytes of UTF-8 an input's `help` takes (the UI refuses more: `longshot/ui`'s create faults). */

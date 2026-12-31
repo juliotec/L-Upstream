@@ -4,11 +4,14 @@
 //! mods are resolved, before anything of them is read; [`Loader::held_now`] says what one waits for, asks, and after
 //! Allow has it join the running game when it can ([`Row::hot`]), else load at the next start, which is offered.
 //!
+//! A campaign is all on or all off (docs/modding/campaigns.md): while it, one of its inline mods or a mod it needs waits,
+//! all of the story does ([`Loader::of_held_story`]). It joins no running game: it loads at the next start.
+//!
 //! The check before every script's start ([`Loader::can_start`]) and content module's run stays: this one only comes
 //! before it.
 
-use super::resolve::{ListEntry, OffReason, Resolution};
-use super::{KeptOut, Loader, NoStart, State, log, off_why, start_grants, trust, warn};
+use super::resolve::{Off, OffReason, Resolution};
+use super::{CampaignWaits, KeptOut, Loader, NoStart, State, log, off_why, start_grants, trust, warn};
 use crate::manifest::{ManifestPermission, ModManifest};
 use crate::perms::{Grants, Perms};
 use crate::profiles::ProfileMod;
@@ -24,6 +27,11 @@ const LATER: &str = "it loads at the next start";
 pub(super) const ELSEWHERE: &str =
     "it waits for the player to grant an unsafe permission, which this game cannot keep: allow it in the launcher";
 
+/// What an inline mod needs that no yes can give it here: its campaign carries it, so the launcher has no entry of it to
+/// allow ([`Loader::never_allowed`]).
+const NOT_INLINE: &str = "an unsafe permission, which this game cannot keep with its sandbox on, and which the launcher \
+    cannot allow for a mod inside a campaign";
+
 /// What a held mod with its own saves says beside: whose saves this run plays.
 pub(super) const OWN_SAVES: &str = "This run uses your own saves; the mod's saves are kept as they are.";
 
@@ -31,8 +39,14 @@ impl Loader {
     /// The mods of the resolved start (`idx`, `out`: [`Loader::resolve_with`]'s of the rows `list`) that lack a grant
     /// marked as kept out, and what is left of it without them: the mods that needed one marked too, and one that a
     /// marked mod keeps out still out, so the answers bring what the next start would. With nothing to ask for, `out`
-    /// as it came.
-    pub(super) fn keep_out(&mut self, list: &[usize], idx: Vec<usize>, out: Resolution) -> (Vec<usize>, Resolution) {
+    /// as it came. `playing`: the campaign played, held with all its inline mods or not at all.
+    pub(super) fn keep_out(
+        &mut self,
+        list: &[usize],
+        idx: Vec<usize>,
+        out: Resolution,
+        playing: Option<&str>,
+    ) -> (Vec<usize>, Resolution) {
         // (a tool reads what the start loads once its questions are answered; the test mode's mods are granted)
         if self.offline || self.tests_on() {
             return (idx, out);
@@ -53,11 +67,14 @@ impl Loader {
         if !lacking {
             return (idx, out);
         }
-        let entries: Vec<ListEntry<'_>> = (list.iter().map(|&i| &self.rows[i]))
-            .filter(|r| r.kept_out.is_none() && out.off_of(&r.id).is_none())
-            .map(|r| ListEntry { id: &r.id, enabled: true, version: r.version.as_deref() })
-            .collect();
-        let (idx, mut left) = self.resolve_with(&entries, false);
+        let (mut idx, mut left) = self.resolve_left(list, &out, &[], playing);
+        if let Some(c) = playing
+            && let Some(gone) = self.story_waits(c, &out, &left)
+        {
+            (idx, left) = self.resolve_left(list, &out, &gone, playing);
+            left.off.extend(gone);
+            self.story_held = Some(c.to_owned());
+        }
         for o in &left.off {
             if self.kept_root(&left, &o.id).is_some()
                 && let Some(i) = self.row(&o.id)
@@ -67,6 +84,52 @@ impl Loader {
         }
         left.off.extend(out.off);
         (idx, left)
+    }
+
+    /// The start's list (`list`, resolved as `out`) resolved again without the kept out mods and those of `gone`.
+    fn resolve_left(
+        &self,
+        list: &[usize],
+        out: &Resolution,
+        gone: &[Off],
+        playing: Option<&str>,
+    ) -> (Vec<usize>, Resolution) {
+        let stays =
+            |r: &super::Row| r.kept_out.is_none() && out.off_of(&r.id).is_none() && !gone.iter().any(|o| o.id == r.id);
+        let on: Vec<usize> = list.iter().copied().filter(|&i| stays(&self.rows[i])).collect();
+        self.resolve_with(&self.entries_for(&on, playing), false, playing)
+    }
+
+    /// What goes with the campaign `c` when it can't load for a mod kept out (`left`: the mods resolved without those),
+    /// or one of its inline mods is: the campaign and its inline mods that were to load (`out`), each with what it waits
+    /// for. `None`: nothing of the story waits.
+    fn story_waits(&self, c: &str, out: &Resolution, left: &Resolution) -> Option<Vec<Off>> {
+        let by = |id: &str, other: &str| Off {
+            id: id.to_owned(),
+            reason: OffReason::DependencyFailed,
+            other: Some(other.to_owned()),
+        };
+        let inline = |r: &&super::Row| r.inline_of.as_deref() == Some(c);
+        let own = self.rows[self.row(c)?].kept_out.is_some();
+        let root = left.off_of(c).cloned().or_else(|| {
+            let waits = self.rows.iter().filter(inline).find(|r| r.kept_out.is_some())?;
+            Some(by(c, &waits.id))
+        });
+        if !own && root.is_none() {
+            return None;
+        }
+        let with = self.rows.iter().filter(inline).filter(|r| r.kept_out.is_none() && out.off_of(&r.id).is_none());
+        Some(with.map(|r| by(&r.id, c)).chain(root.filter(|_| !own)).collect())
+    }
+
+    /// The campaign played, or the one the start holds for a permission.
+    pub(super) fn story(&self) -> Option<&str> {
+        self.campaign.as_deref().or(self.story_held.as_deref())
+    }
+
+    /// Whether the row is the campaign the start holds for a permission, or one of its inline mods.
+    pub(super) fn of_held_story(&self, r: &super::Row) -> bool {
+        self.story_held.as_ref().is_some_and(|c| r.id == *c || r.inline_of.as_ref() == Some(c))
     }
 
     /// The mods a switch's pass resolves beside those it keeps (`keep`) while any is held: each held one that is on,
@@ -174,7 +237,10 @@ impl Loader {
                 services.perms.get_mut().prompt_start(&m, missing, self.rows[i].had_granted);
             }
             Err(no @ NoStart::SystemOnly(_)) => self.refuse(services, i, no),
-            _ => self.rows[i].set(State::Waits, ELSEWHERE),
+            _ => {
+                let why = elsewhere_why(&self.rows[i]);
+                self.rows[i].set(State::Waits, why);
+            }
         }
     }
 
@@ -200,30 +266,35 @@ impl Loader {
                 .is_some_and(|m| self.asked_elsewhere(r, &m) && lacks_unsafe(&m, self.saved_unsafe(&r.id).as_deref()))
         };
         if elsewhere(r) {
-            return Some(ELSEWHERE.to_owned());
+            return Some(elsewhere_why(r));
         }
         for o in self.needed(r).into_iter().map(|i| &self.rows[i]).filter(|o| o.enabled) {
             match (&o.kept_out, o.state) {
                 (Some(KeptOut::Grants), State::Cannot) => {
                     return Some(off_why(OffReason::DependencyFailed, Some(&o.id)));
                 }
-                (Some(KeptOut::Grants), State::Waits) => return Some(needs_answer(&o.id)),
-                _ if elsewhere(o) => return Some(needs_answer(&o.id)),
+                (Some(KeptOut::Grants), State::Waits) => return Some(self.needs_answer(&o.id)),
+                _ if elsewhere(o) => return Some(self.needs_answer(&o.id)),
                 _ => {}
             }
         }
         None
     }
 
-    /// The rows of the mods the row's needs, itself or through them, each once.
+    /// The rows of the mods the row's needs, itself or through them, each once: a held campaign and its inline mods
+    /// need each other.
     fn needed(&self, r: &super::Row) -> Vec<usize> {
         let mut all: Vec<usize> = Vec::new();
-        let mut look: Vec<_> = self.row_manifest(r).into_iter().collect();
-        while let Some(m) = look.pop() {
-            for d in m.dependencies.iter().filter(|d| d.kind.needs()) {
-                if let Some(i) = self.row(&d.id).filter(|i| !all.contains(i)) {
+        let mut look = vec![r];
+        while let Some(at) = look.pop() {
+            let m = self.row_manifest(at);
+            let named = m.iter().flat_map(|m| &m.dependencies).filter(|d| d.kind.needs());
+            let story = self.of_held_story(at);
+            let with = |i: &usize| story && self.rows[*i].enabled && self.of_held_story(&self.rows[*i]);
+            for i in named.filter_map(|d| self.row(&d.id)).chain((0..self.rows.len()).filter(with)) {
+                if self.rows[i].id != r.id && !all.contains(&i) {
                     all.push(i);
-                    look.extend(self.row_manifest(&self.rows[i]));
+                    look.push(&self.rows[i]);
                 }
             }
         }
@@ -266,7 +337,7 @@ impl Loader {
                 Comes::Now => continue,
                 Comes::Later if r.kept_out == Some(KeptOut::Grants) => NEXT_START.to_owned(),
                 Comes::Later => LATER.to_owned(),
-                Comes::After(id) => needs_answer(&id),
+                Comes::After(id) => self.needs_answer(&id),
                 Comes::Not(why) => why,
             };
             if why != r.why {
@@ -279,6 +350,15 @@ impl Loader {
     fn comes(&self, r: &super::Row) -> Comes {
         if let Some(off) = self.next.as_ref().and_then(|(_, next)| next.off_of(&r.id)) {
             return Comes::Not(off_why(off.reason, off.other.as_deref()));
+        }
+        // (an inline mod without its campaign: turned off since, or not to load at the next start)
+        if let Some(c) = self.story_held.as_deref().filter(|_| self.of_held_story(r)) {
+            if self.row(c).is_some_and(|i| !self.rows[i].enabled) {
+                return Comes::Not(off_why(OffReason::DependencyDisabled, Some(c)));
+            }
+            if self.next.as_ref().is_some_and(|(_, next)| next.off_of(c).is_some()) {
+                return Comes::Not(off_why(OffReason::DependencyFailed, Some(c)));
+            }
         }
         let mut now = r.hot;
         // (each is on)
@@ -300,7 +380,7 @@ impl Loader {
         match self.comes(r) {
             Comes::Now => None,
             Comes::Later => Some(LATER.to_owned()),
-            Comes::After(id) => Some(needs_answer(&id)),
+            Comes::After(id) => Some(self.needs_answer(&id)),
             Comes::Not(why) => Some(why),
         }
     }
@@ -326,9 +406,55 @@ impl Loader {
             || r.kept_out.is_some() && matches!(self.comes(r), Comes::After(_))
     }
 
-    /// Whether the kept out row's mod plays in a save folder of its own, which a run without it does not.
+    /// Whether the kept out row's mod plays in a save folder of its own, or in its campaign's, which a run without it
+    /// does not.
     pub(super) fn own_saves_kept(&self, r: &super::Row) -> bool {
-        r.kept_out.is_some() && r.enabled && self.row_manifest(r).is_some_and(|m| ProfileMod::of(&m).own_profile())
+        let own = |r: &super::Row| self.row_manifest(r).is_some_and(|m| ProfileMod::of(&m).own_profile());
+        r.kept_out.is_some()
+            && r.enabled
+            && (own(r) || self.of_held_story(r) && self.rows.iter().any(|o| self.of_held_story(o) && own(o)))
+    }
+
+    /// What a mod says that needs the mod `id`, which waits for the player.
+    pub(super) fn needs_answer(&self, id: &str) -> String {
+        if self.row(id).is_some_and(|i| self.never_allowed(&self.rows[i])) {
+            return format!("{id} needs {NOT_INLINE}");
+        }
+        format!("it needs {id}, which waits for your permission")
+    }
+
+    /// Whether the row is an inline mod whose yes neither this game nor the launcher can keep.
+    fn never_allowed(&self, r: &super::Row) -> bool {
+        r.inline_of.is_some() && self.row_manifest(r).is_some_and(|m| self.asked_elsewhere(r, &m))
+    }
+
+    /// The campaign the start holds for an inline mod of its that waits for the player: of several, one no yes can be
+    /// given to, else the first asked about.
+    pub(super) fn campaign_waits(&self) -> Option<CampaignWaits> {
+        let c = &self.rows[self.row(self.story_held.as_deref()?)?];
+        let waits = |r: &&super::Row| {
+            r.inline_of.as_ref() == Some(&c.id) && r.kept_out == Some(KeptOut::Grants) && r.state == State::Waits
+        };
+        let never = |r: &super::Row| self.never_allowed(r);
+        let r = self.rows.iter().filter(waits).min_by_key(|r| (!never(r), r.load_order)).filter(|_| c.enabled)?;
+        Some(CampaignWaits {
+            campaign: self.shown_name(c),
+            mod_name: self.shown_name(r),
+            can_allow: !never(r),
+            own_saves: self.own_saves_kept(c),
+        })
+    }
+
+    /// The name of the held campaign the row is an inline mod of (empty: it is none).
+    pub(super) fn held_campaign_of(&self, r: &super::Row) -> String {
+        let c = self.story_held.as_deref().filter(|c| r.inline_of.as_deref() == Some(*c));
+        c.and_then(|c| self.row(c)).map_or_else(String::new, |i| self.shown_name(&self.rows[i]))
+    }
+
+    /// The row's mod as the player knows it: a campaign's title, else its manifest's name, else its id.
+    fn shown_name(&self, r: &super::Row) -> String {
+        let Some(m) = self.row_manifest(r) else { return r.id.clone() };
+        m.campaign.as_ref().map(|c| &c.title).filter(|t| !t.is_empty()).unwrap_or(&m.name).clone()
     }
 
     /// Whether only a start loads the row's mod, which is not in this run, for itself or for a mod it needs: one kept
@@ -348,9 +474,9 @@ fn lacks_unsafe(m: &ModManifest, granted: Option<&str>) -> bool {
     m.permissions.iter().map(ToString::to_string).any(|p| trust::is_unsafe(&p) && !has.contains(&p))
 }
 
-/// What a mod says that needs the mod `id`, which waits for the player.
-pub(super) fn needs_answer(id: &str) -> String {
-    format!("it needs {id}, which waits for your permission")
+/// Why the held row waits when its yes is not given here ([`Loader::asked_elsewhere`]).
+fn elsewhere_why(r: &super::Row) -> String {
+    if r.inline_of.is_some() { format!("it needs {NOT_INLINE}") } else { ELSEWHERE.to_owned() }
 }
 
 /// When a held mod loads, as [`Loader::comes`] finds it.

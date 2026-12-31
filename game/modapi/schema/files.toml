@@ -107,3 +107,16 @@ contexts = ["mod", "worker", "content"]
 doc = "A file's size in bytes, or null when the mod has no file of that path."
 params = [{ name = "path", type = "string", doc = "The file, as `text` takes it." }]
 returns = { type = "int?", doc = "Its size; null when there is no such file." }
+
+[[function]]
+name = "campaign"
+since = "0.1"
+permission = "none"
+contexts = ["mod", "worker", "content"]
+doc = """The campaign this mod serves in this run: the id of the campaign played when it is this mod or brings it, \
+through its dependencies (its own pack's mods, a reused pack's, its inline submods, a frozen copy: the campaign's id, \
+never its copy's key); null when no campaign is played or this mod is not one of its. The same rule as an \
+`anchor = "data"` folder's: an anchored mod reads that campaign's folder. A system mod installed alone finds the \
+campaign it serves here (docs/modding/data-files.md, "Which campaign")."""
+params = []
+returns = { type = "string?", doc = "The campaign's id, or null." }

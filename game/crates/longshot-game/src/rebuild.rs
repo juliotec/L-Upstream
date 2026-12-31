@@ -55,6 +55,46 @@ pub extern "C" fn game_restart_window(foreground: c_int) -> i64 {
     restart(foreground != 0).map_or(-1, i64::from)
 }
 
+/// The pack the next restart switches to (`modsHost.switchPack`), taken by it.
+static PACK: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The next restart into the pack whose folder is `pack` (`""`: the player's own profile). `false`, nothing noted, when
+/// that is what this start plays (`played`: its pack's folder).
+#[must_use]
+pub fn set_pack(pack: &str, played: Option<&std::path::Path>) -> bool {
+    let now = played.and_then(std::path::Path::file_name).map(|n| n.to_string_lossy()).unwrap_or_default();
+    if now == pack {
+        return false;
+    }
+    *PACK.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(pack.to_owned());
+    true
+}
+
+/// The builder's `packs` (`modsHost.packs`): whether one is being asked, and the newest answer.
+static PACKS: std::sync::Mutex<(bool, Option<Result<Value, String>>)> = std::sync::Mutex::new((false, None));
+
+/// The installed packs as the builder lists them: a fresh answer asked for on a thread when `ask` and none is being
+/// asked (the last one let go), the newest answer once it is in.
+pub fn packs(ask: bool) -> Option<Result<Value, String>> {
+    let mut st = PACKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if ask && !st.0 {
+        st.0 = true;
+        st.1 = None;
+        let asked = std::thread::Builder::new().name("packs".into()).spawn(|| {
+            let answer = match crate::builder_link::link() {
+                None => Err("the game has no channel to its builder".to_owned()),
+                Some(l) if !l.serves("packs") => Err("this builder lists no packs".to_owned()),
+                Some(l) => l.call("packs", json!({})).map_err(|e| e.to_string()),
+            };
+            *PACKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (false, Some(answer));
+        });
+        if let Err(e) = asked {
+            *st = (false, Some(Err(e.to_string())));
+        }
+    }
+    st.1.clone()
+}
+
 fn restart(foreground: bool) -> Option<u32> {
     let mut rebuild = crate::mods_host::latest(false).rebuild.clone();
     // (a code mod installed, removed or trusted on the Get mods page: the builder builds it in)
@@ -65,7 +105,29 @@ fn restart(foreground: bool) -> Option<u32> {
     if foreground {
         args["foreground"] = json!(true);
     }
-    let (build, pid) = match ask_builder(&args) {
+    // (`modsHost.switchPack`: into another pack, or the player's own profile; a switch the builder refuses (the pack
+    // removed since, or not fitting) said, and the game started again as it is)
+    let pack = PACK.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    let asked = match pack {
+        Some(pack) => {
+            let mut into = args.clone();
+            into["pack"] = json!(pack);
+            match ask_builder(&into) {
+                Ok(taken) => {
+                    host_sys::log::info(&format!("restart: into the pack {pack:?} (\"\": the player's own profile)"));
+                    Ok(taken)
+                }
+                Err(e) => {
+                    host_sys::log::warn(&format!(
+                        "restart: the switch to the pack {pack:?} was refused ({e}): as it is"
+                    ));
+                    ask_builder(&args)
+                }
+            }
+        }
+        None => ask_builder(&args),
+    };
+    let (build, pid) = match asked {
         Ok(taken) => taken,
         Err(e) => {
             host_sys::log::info(&format!("restart: not taken: {e}"));
@@ -95,6 +157,21 @@ mod tests {
     fn a_restart_asks_a_build_only_when_something_waits_for_one() {
         assert_eq!(restart_args(&[]), json!({"build": false}));
         assert_eq!(restart_args(&["a/code".to_owned()]), json!({"build": true}));
+    }
+
+    /// `modsHost.switchPack` into what is played already asks for nothing; into another, the restart takes it.
+    #[test]
+    fn a_switch_to_the_pack_played_notes_nothing() {
+        let taken = || PACK.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let story = std::path::Path::new("/p/modpacks/local.story");
+        for (pack, played) in [("local.story", Some(story)), ("", None)] {
+            assert!(!set_pack(pack, played), "{pack:?} is played");
+            assert_eq!(taken(), None);
+        }
+        for (pack, played) in [("", Some(story)), ("local.story", None), ("local.other", Some(story))] {
+            assert!(set_pack(pack, played));
+            assert_eq!(taken().as_deref(), Some(pack));
+        }
     }
 
     #[test]

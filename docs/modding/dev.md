@@ -146,7 +146,7 @@ built after it. A content module's scripts still run on the game's thread first.
 so only what the change touches is made: the patched file of that path, the pack a member goes into, the content
 module's outputs when its scripts changed (it runs again), and those of a content module below the changed mod that
 read a file the change touched ([ordered reads](content.md#in-the-content-module-ordered-reads): it runs again too).
-The log says each path served anew:
+A campaign's submod anchored in its data folder (`anchor` in its `mod.toml`) is rebuilt with the campaign, so a `.glb` or an image of the data changed in Blender is made again (a [glTF model](assets.md#models-from-gltf), a skin). The log says each path served anew:
 
 ```text
 mods: hot reload: Life/LifeParameters/Enemy_Octorok.game__life__LifeParameters.bgyml changed: served anew from its next load

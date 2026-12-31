@@ -35,10 +35,15 @@ pub(crate) fn run(task: &Task<'_>, cx: &BuilderCx<'_>, args: &ResolveArgs) -> Re
     let mut installed = profile::store_manifests(cx);
     if let Some(dir) = &cx.profile_dir {
         let p = Profile::read(dir)?;
+        let (s, found) = (profile::store(cx), code_mods::find(dir, None));
         for e in p.mods() {
             task.check()?;
             // (a mod whose files cannot be read is not there, as for the loader)
             if let Ok(m) = profile::files_of(cx, dir, e).and_then(|f| profile::manifest_of(&f)) {
+                installed.push(m);
+            }
+            // (and the copy the game runs, when a newer package lies beside the entry's)
+            if let Ok(m) = profile::files_run(&s, dir, &found, e).and_then(|f| profile::manifest_of(&f)) {
                 installed.push(m);
             }
         }
@@ -50,8 +55,13 @@ pub(crate) fn run(task: &Task<'_>, cx: &BuilderCx<'_>, args: &ResolveArgs) -> Re
             unique.push(m);
         }
     }
-    let list: Vec<ListEntry<'_>> =
+    let mut list: Vec<ListEntry<'_>> =
         args.mods.iter().map(|m| ListEntry { id: &m.id, enabled: true, version: m.version.as_deref() }).collect();
+    // (in the order the game reads it: a mod that asks to load last after the others, a campaign too)
+    list.sort_by_key(|e| {
+        let takes = |m: &&&ModManifest| m.id == e.id && e.version.is_none_or(|v| m.version.to_string() == v);
+        unique.iter().filter(takes).max_by_key(|m| m.version).is_some_and(|m| m.loads_last)
+    });
     let places = Places::of(cx, cx.profile_dir.clone());
     let (release, nightly) = (longshot_release(&places), longshot_nightly(&places));
     let input = Input {
@@ -64,6 +74,7 @@ pub(crate) fn run(task: &Task<'_>, cx: &BuilderCx<'_>, args: &ResolveArgs) -> Re
         game: None,
         game_build: None,
         features: None,
+        // (the builder's resolve of a profile: no development mods)
     };
     let r = resolve::resolve(&input);
     let order: Vec<&str> = r.order.iter().map(|&i| unique[i].id.as_str()).collect();
@@ -94,6 +105,7 @@ pub(crate) fn run(task: &Task<'_>, cx: &BuilderCx<'_>, args: &ResolveArgs) -> Re
             | OffReason::Claim
             | OffReason::Cycle
             | OffReason::Game
+            | OffReason::Campaign
             | OffReason::GameBuild
             | OffReason::Feature => {
                 conflicts.push(base(json!({"a": off.id, "b": other, "why": off.reason.code()})));

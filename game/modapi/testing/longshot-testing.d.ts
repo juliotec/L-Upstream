@@ -124,11 +124,17 @@ declare module "longshot/testing" {
 
   /** A mod `game.addMod` runs beside the tested one: its own part of the game. */
   export interface AddedFakeMod extends Pick<FakeGame, "modDir" | "manifest" | "logs" | "faults" | "granted" | "started"
-    | "stopped" | "stop"> {
+    | "stopped" | "stop" | "storedData" | "seedStorage"> {
     readonly id: string;
     /** Why the game did not load it, as the resolver says ("dependency-disabled: <id>": a mod it needs is switched off,
      *  game.switches); null when it loaded. */
     readonly notLoaded: string | null;
+    /** Why it failed to start (its entry or content threw, an import it could not make), as the game's log says; null when it did not. */
+    readonly failed: string | null;
+    /** Its content stage's report, as the tested mod's `game.content` (it runs at the start, before the entries, as
+     *  the game runs every mod's); null when it has no content module. A campaign's submod with an `anchor` reads
+     *  the campaign's folder: the tested mod when it is the campaign, else a campaign added beside it. */
+    readonly content: FakeGame["content"] | null;
   }
 
   export interface FakeModSpec {
@@ -851,6 +857,9 @@ declare module "longshot/testing" {
      *  focus key "@back" or "@no" is pressed in its place. */
     openDebug(mod?: string): void;
     closeDebug(): void;
+    /** (Campaigns) A mod's own debug page, by its id, as a campaign's tests read their submods': that mod's open one,
+     *  else its first mounted; null with none. */
+    debugPage(mod: string): { mod: number; root: UiTreeNode; title: string; open: boolean } | null;
     /** The batches the mod's UI committed so far, and the last one's changes ([op, id], ["text", id, text]). */
     readonly commits: number;
     /** Whether the mod's UI has components left to render (a flush renders a slice of them; under the fake game a fixed
@@ -883,6 +892,16 @@ declare module "longshot/testing" {
     /** The menus' languages and the pause menu's buttons; for the system mods that draw it, the Insert menu as the
      *  renderer hosts it. */
     readonly menu: FakeMenu;
+    /** (a system mod's longshot/mods-host) The menu's Mods tab as the loader gives it: `put` sets the tab from now on
+     *  (its `mods`, each `{ id, name?, enabled?, system?, required?, page?: { campaign?: { title }, ... } }`, and the
+     *  tab's other fields: modtool's testing_game/menu.rs `put` lists them), which tab() reads and stateChanged tells
+     *  while the Insert menu shows the tab (`menu.open`); `edits` is what the mod asked of the loader since the last look
+     *  ("switch <id> on", "restartToApply", `switchPack "<folder>"`, ...). `packs` is what `packs()` answers (the
+     *  builder's `{ active, packs }`; left out, it rejects: no builder). */
+    readonly modsTab: {
+      put(tab: { readonly mods?: readonly object[]; readonly [field: string]: unknown }): FakeGame["modsTab"];
+      edits(): string[];
+    };
     /** The map screens (longshot/map): the pages a test opens, the mods' markers as the game draws them, the cursor,
      *  Navi's lines. */
     readonly map: FakeMap;
@@ -985,9 +1004,10 @@ declare module "longshot/testing" {
     readonly grants: readonly GrantRecord[];
     /** The game's pickup windows shown (a grant's `show`), oldest first; `frame` is the fake game's frame. */
     readonly pickUpWindows: readonly { item: string; frame: number }[];
-    /** Confirm a Quick Select Items choice. Null selects native equipment. */
+    /** Confirm a Quick Select Items choice: the tested mod's item (`:Name`) or another running mod's
+     *  (`owner/name:Name`, a campaign's submod's). Null selects native equipment. */
     selectUsable(item: string | null, options?: { cancel?: boolean }): this;
-    /** Count and selection supplied by the item, or null if it is unregistered. */
+    /** Count and selection supplied by the item (as selectUsable names it), or null if it is unregistered. */
     usableDisplay(item: string): {count: number; selected: boolean} | null;
     /** An actor in the game's tree (a key of the test's): spawned at the next frame's poll, changed fields after. */
     setActor(key: string, actor?: FakeActorSpec): this;
@@ -1418,16 +1438,24 @@ declare module "longshot/testing" {
      * Runs another mod in this game, from its folder (relative to this mod's), before the first frame: mods run in load
      * order, each after the mods it depends on, sharing the game (map, Link, flags). Returns that mod's own game: its
      * id, modDir, manifest, logs, faults, granted, started, stopped and stop() (the rest of FakeGame is the test's game's
-     * alone); options: grant and off. Only the game the test made steps frames.
+     * alone); options: grant and off. Only the game the test made steps frames. A campaign added so (or the tested mod
+     * when it is one) is the one the fake game plays: an `anchor` folder is in it, and every mod's `files.campaign()`
+     * answers its id (with none, null). `id` and `dependencies` take the place of its manifest's: a test's helper mod
+     * named from the tested mod's id (`${game.manifest.id}.teller`, `"? " + game.manifest.id`), so one test folder runs
+     * whatever id the tested mod has (a campaign's submod, the same mod shipped as a system mod, whose own helpers are
+     * then read as system mods too).
      */
-    addMod(dir: string, options?: Pick<FakeGameOptions, "grant" | "off">): AddedFakeMod;
+    addMod(dir: string, options?: Pick<FakeGameOptions, "grant" | "off"> & { id?: string; dependencies?: string[] }): AddedFakeMod;
     /**
      * One of Longshot's system mods in this game, from this checkout (game/mods/<name>), as the game runs the one its
      * build ships: "discord" or "system/discord". A mod naming one in its dependencies, or one of its settings in
      * "reads", gets it at start() anyway; this reaches its game (its log, its settings: `setSetting` there is what the
      * mod's `settings.get("<mod>:<id>")` reads, and its settings.changed tells; `setting` reads one). `{ off: true }`: the player switched it off. Before the first frame.
+     * `{ absent: true }`: this build has no such system mod (not switched off: not there): it is not run, `hasMod` and
+     * `running` say false of it, `load` answers null, and a system mod that requires it is held with it; the tested mod
+     * runs when it names it optional (`"? system/<name>"`) and is refused at its start when it requires it.
      */
-    systemMod(name: string, options?: Omit<FakeGameOptions, "modDir">): FakeGame;
+    systemMod(name: string, options?: Omit<FakeGameOptions, "modDir"> & { absent?: boolean }): FakeGame;
     /** (`Longshot.exe mod test`) A fake Discord app on the PC at `endpoint` (Discord's first on Linux by default), as the
      *  Discord app speaks its IPC: the handshake answered by READY (unless `ready: false`), each command answered, a
      *  ping ponged. last(): the activity it shows now (null none); stop(): Discord quits. */

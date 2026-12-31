@@ -22,13 +22,15 @@ fn why(validator: &jsonschema::Validator, v: &J) -> String {
 /// The refused vectors a schema cannot say: a value twice across lists or objects, a mod naming itself, a default
 /// against its own bounds (a preset's value too), a preset's setting, options and store, a pad's
 /// button names (case-insensitive), the reserved owners, all the origins together.
-const NOT_FOR_A_SCHEMA: [&str; 45] = [
+const NOT_FOR_A_SCHEMA: [&str; 47] = [
     "a choice of patches naming no setting of the mod",
     "a choice of patches not one folder an option",
     "a choice of patches with a folder twice",
     "a choice of patches by a setting without restart",
     "a choice of patches by a save's setting",
     "a choice of patches by a slider",
+    "campaign: uses a pack twice",
+    "campaign: uses a pack with no range",
     "an id under longshot/",
     "an id under system/ (Longshot's own system mods: never one a player installs)",
     "an optional permission that is required too",

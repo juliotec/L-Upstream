@@ -210,9 +210,11 @@ starts the game whether the mods still match the build (the game makes the same 
   by the same rule). `parts`, sorted: `sites` (its `sites.toml`, on or off), `patches` (when it is on, or the build made
   it a switch: `exefs_switch.txt`), `subsdk` (when it is on). A mod with no part taken is left out. `option`: the folder of
   the option built in, for a mod with an `[exefs.choice]` that is no switch (`""`: one with no patch); behind switches the
-  build is the same whatever the option is, and the stamp has none.
+  build is the same whatever the option is, and the stamp has none. A mod that brings sites also records `scope` when it
+  shares hook tables: `pack` for a mod pack's mods, `campaign <id>` for a campaign's inline submods.
 - `hash`: SHA-256 (hex) of `longshot mods stamp 1\n` and a line a mod, `<id>\t<code_hash>\t<parts, comma between>\n`
-  (`\t<option>` before the line feed for a mod with one).
+  with the option in a fourth column when present and the sharing scope in a fifth when present. A scope without an
+  option leaves the fourth column empty (`...\tsites\t\tpack\n`).
 - `trust`: SHA-256 (hex) of a line a manifest mod in the list, `<id>\t<accepted hash>\n`, sorted by id.
 
 `game_files::code_mods::current_stamp(game, user, env)` is the stamp now; `mods_stamp::compare(built, now)` says what

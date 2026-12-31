@@ -2,19 +2,26 @@
 
 use game_sites::MainThread;
 
-use super::resolve::{ListEntry, Resolution};
-use super::{KeptOut, Loader, RowKind, State, log, off_why, warn};
+use super::resolve::{ListEntry, OffReason, Resolution};
+use super::{KeptOut, Loader, RowKind, State, inline_private_why, log, off_why, warn};
 use crate::call::ModId;
 use crate::script::ScriptHost;
 use crate::services::Services;
 
 impl Loader {
+    /// The rows `on` resolved as the start resolves them: a campaign's inline submods kept private
+    /// ([`Loader::keep_inline_private`]), so a mod held off for needing one stays off at a live switch too.
     pub(super) fn resolve_rows(&self, on: &[bool]) -> (Vec<usize>, Resolution) {
-        let entries: Vec<ListEntry<'_>> = (0..self.rows.len())
-            .filter(|&i| on[i] && self.rows[i].is_manifest())
-            .map(|i| ListEntry { id: &self.rows[i].id, enabled: true, version: self.rows[i].version.as_deref() })
+        let mut list: Vec<usize> = (0..self.rows.len()).filter(|&i| on[i] && self.rows[i].is_manifest()).collect();
+        if let Some(c) = self.story() {
+            let off = self.inline_private_off(&list, c);
+            list.retain(|i| !off.iter().any(|(b, _)| b == i));
+        }
+        let entries: Vec<ListEntry<'_>> = list
+            .iter()
+            .map(|&i| ListEntry { id: &self.rows[i].id, enabled: true, version: self.rows[i].version.as_deref() })
             .collect();
-        self.resolve_with(&entries, false)
+        self.resolve_with(&entries, false, self.story())
     }
 
     pub(super) fn order_has(&self, idx: &[usize], out: &Resolution, id: &str) -> bool {
@@ -26,7 +33,20 @@ impl Loader {
         if let Some(why) = self.needs_one(&self.rows[i]) {
             return why;
         }
+        // (a campaign held for a permission has none of its rows in `was`: its inline mods stay its own all the same)
+        if let Some(c) = self.story().map(str::to_owned) {
+            let here = |j: usize| j == i || was[j] || self.of_held_story(&self.rows[j]);
+            let list: Vec<usize> = (0..self.rows.len()).filter(|&j| here(j) && self.rows[j].is_manifest()).collect();
+            if let Some((_, dep)) = self.inline_private_off(&list, &c).into_iter().find(|(b, _)| *b == i) {
+                self.rows[i].reason = Some(OffReason::DependencyMissing);
+                return inline_private_why(&dep, &c);
+            }
+        }
         if let Some(off) = out.off_of(&self.rows[i].id) {
+            if let Some(why) = self.needs_unplayed(off) {
+                self.rows[i].reason = Some(OffReason::Campaign);
+                return why;
+            }
             self.rows[i].reason = Some(off.reason);
             return off_why(off.reason, off.other.as_deref());
         }

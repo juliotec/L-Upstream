@@ -159,6 +159,13 @@ pub(super) fn installed(dir: &Path) -> Result<Value> {
 pub(super) fn remove(dir: &Path) -> Result<()> {
     let held = SaveLock::take_for_removal(dir).map_err(failed)?.ok_or_else(|| failed("saves in use"))?;
     let edit = profile::edit_lock(dir)?;
+    // (the player's answers of its mods, kept by the packs whose campaign reuses it, go with it: a pack installed later
+    // in the same folder is asked about again. One whose list cannot be read is left as it is)
+    if let (Some(own), Some(name)) = (super::parent(dir), dir.file_name().and_then(|n| n.to_str())) {
+        for other in folders(own)?.iter().filter(|o| o.as_path() != dir && Profile::read(o).is_ok()) {
+            profile::forget_answers(other, name)?;
+        }
+    }
     // Windows moves no folder with a file open in it, whatever that file's sharing (ERROR_ACCESS_DENIED), and both
     // held locks are files in this one: their names go first, their handles (both opened sharing delete) staying open
     // and locked. A pack editor already waiting on the edit lock finds no lock at the old path once it wins
@@ -363,12 +370,17 @@ pub(super) fn export(cx: &BuilderCx<'_>, dir: &Path, a: &Args, out: &mut Out) ->
     let mut files = BTreeMap::new();
     let mut mods = Vec::new();
     let mut manifests = Vec::new();
+    // (each campaign's inline submods' manifests, by its id)
+    let mut inline = BTreeMap::new();
     let sources = sources::Place::new(&cx.cache_dir).read()?;
     for e in profile.mods().iter().filter(|e| !e.id().starts_with("system/")) {
         let f = profile::files_of(cx, dir, e)?;
         let m = profile::manifest_of(&f)?;
         if m.id != e.id() {
             return Err(failed(format!("{}: manifest id changed", e.id())));
+        }
+        if m.campaign.is_some() {
+            inline.insert(m.id.clone(), profile::inline_manifests(&f));
         }
         let mut row = Member {
             id: m.id.clone(),
@@ -474,9 +486,9 @@ pub(super) fn export(cx: &BuilderCx<'_>, dir: &Path, a: &Args, out: &mut Out) ->
         a.has("--check-index"),
     )?;
     for m in &manifests {
-        p.validate_member(m)?;
+        p.validate_member(m, inline.get(&m.id).map_or(&[], Vec::as_slice))?;
     }
-    versions::validate(cx, &p.manifest, &manifests, a)?;
+    versions::validate(cx, &p.manifest, &manifests, &inline, a)?;
     let target = Path::new(required(a, "--out")?);
     fsx::write_atomic(target, &zip).map_err(failed)?;
     let mut result = p.summary();

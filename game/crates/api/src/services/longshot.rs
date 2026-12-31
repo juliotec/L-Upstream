@@ -199,6 +199,16 @@ impl LongshotApi for Services {
         // (None: a name this API version does not have, from a mod for a newer one: false, not an error)
         Ok(feature.is_some_and(|f| self.feature(f)))
     }
+
+    fn has_mod(&self, _cx: &mut CallCx<'_>, id: &str) -> ApiResult<bool> {
+        Ok(self.loads_mod(id))
+    }
+
+    fn own_id(&self, cx: &mut CallCx<'_>) -> ApiResult<String> {
+        // (a mod's tests run as "tests:<id>", for that mod: their own id is the mod's, as `script::testing` names it)
+        let id = cx.mod_id.as_str();
+        Ok(id.strip_prefix("tests:").unwrap_or(id).to_owned())
+    }
 }
 
 impl LogApi for Services {
@@ -243,5 +253,25 @@ mod tests {
         let l = line_of(&[Value::String("a\nb\u{202e}c".into()), Value::Int(3), Value::Bool(true), Value::Null]);
         assert_eq!(l, "a b c 3 true null");
         assert_eq!(release_of("1.2.3 (source abc)"), "1.2.3");
+    }
+
+    /// `ownId`: the calling mod's id, from a content module and a worker too (which have no `longshot/mods`' `self`), and
+    /// from its tests.
+    #[test]
+    fn own_id_is_the_calling_mods_id_in_every_context() {
+        let s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        for (id, context) in
+            [("system/campaign-hud", crate::call::Context::Content), ("a/b.hud", crate::call::Context::Worker)]
+        {
+            let id = ModId::new(id);
+            let mut h = crate::call::TestHost::default();
+            let mut cx = CallCx::elsewhere(context, &id, &mut h);
+            assert_eq!(LongshotApi::own_id(&s, &mut cx).unwrap(), id.to_string());
+        }
+        // (a mod's tests, "tests:<id>": the mod's)
+        let tests = ModId::new("tests:system/campaign-hud");
+        let mut h = crate::call::TestHost::default();
+        let mut cx = CallCx::elsewhere(crate::call::Context::Mod, &tests, &mut h);
+        assert_eq!(LongshotApi::own_id(&s, &mut cx).unwrap(), "system/campaign-hud");
     }
 }

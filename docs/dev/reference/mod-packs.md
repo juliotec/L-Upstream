@@ -25,7 +25,7 @@ success, 1 for a failed operation and 2 for usage errors. Play, build and info k
 | `modpack reset FOLDER` | Put back the installed release's list and presets. Keeps saves. |
 | `modpack duplicate FOLDER --name NAME` | A separate editable copy. Include saves only with `--with-saves`. |
 | `modpack set FOLDER` | `--version TAG` selects the build, `--start-slot slot_01` selects a save, an empty string clears it. |
-| `modpack remove FOLDER --yes` | Delete the pack including its saves. Confirm with the player first. |
+| `modpack remove FOLDER --yes` | Delete the pack including its saves, and what the player answered of its mods in the packs that reuse it. Confirm with the player first. |
 | `modpack export FOLDER --id ID --version X.Y.Z --out FILE` | Takes `--name`, `--icon PNG`, `--summary`, `--description`, `--long-description FILE`, `--license`, `--source-code`, `--longshot`, repeated `--author`, `--tag`, `--screenshot`, and switches `--presets`, `--check-index`. |
 | `mod --modpack FOLDER COMMAND` | Use the pack's profile with all the ordinary mod operations. The cache and sources are shared. |
 | `fits [--modpack FOLDER] --versions TAG,TAG` | Returns `versions`, each with `version`, `fits` and `reason`. Accepts repeated `--version-info FILE`. |
