@@ -429,6 +429,11 @@ enum class Sw : unsigned {
     present_gate,
     vsync_auto_fifo,
     kinds_ahead,
+    spirv_page_coalesce,
+    spirv_fma_relax,
+    fog_temporal_period,
+    froxel_gi_opt,
+    shadow_pcf_opt,
     count
 };
 
@@ -853,6 +858,33 @@ struct DevicePolicy {
     // RX_VK_BC_LEVELS mip grouping. Unchecked drivers (AMDVLK, Intel's, NVK and the rest) stay at one layer a run.
     // RX_VK_BC_SMALL_LAYERS (1-8, read at the site; set, it replaces this). Read (vk_texture.cpp bc_small_layers)
     bool bc_small_runs = false;
+    // Load-time lossless SPIR-V passes before vkCreateShaderModule (spirv_subg_elim, spirv_lds_scalar,
+    // spirv_fog_raymarch/sentinel, spirv_misc_gpu_opt): default on for Linux Mesa RADV (measured +3.0% to +6.3% on
+    // Steam Deck LCD and +1.6% to +2.4% on RX 580), off on NVIDIA (no gain on RTX 3090) and unmeasured drivers so
+    // non-RADV pipeline caches stay untouched unless explicitly opted in via RX_VK_* switches. Read (vk_draw.cpp)
+    bool spirv_load_passes = false;
+    // Load-time 64-bit guest page-table walk coalescing minimum eliminated walks (spirv_page_coalesce.h): 0 off,
+    // 1 all, 4 default on Linux Mesa RADV. Off on NVIDIA (regressed -17% to -20% on RTX 3090 4K with DontInline
+    // vertex/fragment helpers) and unmeasured drivers. RX_VK_SPIRV_PAGE_COALESCE over it. Read (vk_draw.cpp)
+    uint32_t spirv_page_coalesce = 0u;
+    // Load-time SPIR-V NoContraction relaxation mode before vkCreateShaderModule (spirv_fma_relax.h): 0 off, 1 heavy,
+    // 2 hot, 3 all. Default hot (2) on RADV (compute >= 50 NC and fullscreen fragment >= 150 NC; measured on Steam Deck),
+    // off elsewhere; preserves SignedZeroInfNanPreserve and excludes vertex, world 3D fragment (> 2 Location inputs),
+    // mesh-fallback, cooperative-matrix, software-MMA, and DepthReplacing stages.
+    // RX_VK_SPIRV_FMA_RELAX over it. Read (vk_draw.cpp)
+    int spirv_fma_relax = 0;
+    // Coherent temporal checkerboard reprojection period for volumetric fog light injection (spirv_fog_temporal.h):
+    // 0 off, 2 or 4. Default 4 on Steam Deck (Linux, deck_apu), 0 (lossless) elsewhere. RX_VK_FOG_TEMPORAL over it.
+    // Read (vk_draw.cpp)
+    uint32_t fog_temporal_period = 0;
+    // Froxel GI probe SPIR-V optimization mode (spirv_froxel_gi_opt.h): 0 off, 1 bit-exact 4 KB page cache, 2 page cache +
+    // Half-Z odd-slice SH GI reuse. Default 2 on Steam Deck (Linux, deck_apu), 1 (bit-exact) on other RADV, 0 (off)
+    // elsewhere. RX_VK_FROXEL_GI_OPT over it. Read (vk_draw.cpp)
+    int froxel_gi_opt = 0;
+    // Shadow PCF SPIR-V optimization mode (spirv_shadow_pcf_opt.h): 0 off, 1 approximate early-out on smooth shadow passes
+    // (Stage-1 lossless + Stage-2 cross + 4-corner box PCF), 2 aggressive Stage-1. Default 1 on Steam Deck (Linux, deck_apu),
+    // 0 (off) elsewhere. RX_VK_SHADOW_PCF_OPT over it. Read (vk_draw.cpp)
+    int shadow_pcf_opt = 0;
 
     // ---- sizes ----
     // The hardware half of the smaller top levels (policy_rule::small_vram_textures); the site adds Minimum's settings.
@@ -1051,6 +1083,12 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.pcache_small_pc = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
                         pcache_load::no_room((uint32_t)(f.ram >> 20), pcache_load::kFileMb);
     p.bc_small_runs = f.radv() || f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY || f.amd_win();
+    p.spirv_load_passes = f.radv();
+    p.spirv_page_coalesce = f.radv() ? 4u : 0u;
+    p.spirv_fma_relax = 0;
+    p.fog_temporal_period = 0u;
+    p.froxel_gi_opt = f.radv() ? 1 : 0;
+    p.shadow_pcf_opt = 0;
 
     // sizes
     p.small_vram_textures = small_vram_textures(allowed, integrated, f.ram);
@@ -1195,6 +1233,69 @@ template <class Get> void device_policy_env(DevicePolicy& p, const DeviceFacts& 
             p.replay_queue_priority = level, mark(Sw::replay_queue_priority, "RX_VK_QUEUE_PRIORITY", e);
         else
             note("RX_VK_QUEUE_PRIORITY", e, " ignored (not low, medium, high, realtime or off)");
+    }
+    if (const char* e = get("RX_VK_SPIRV_PAGE_COALESCE"); e && *e) {
+        const auto eq_ci = [](const char* a, const char* b) {
+            size_t k = 0;
+            while (a[k] && b[k] && (char)(a[k] | 0x20) == b[k]) k++;
+            return !a[k] && !b[k];
+        };
+        if (env_value_off(e))
+            p.spirv_page_coalesce = 0u, mark(Sw::spirv_page_coalesce, "RX_VK_SPIRV_PAGE_COALESCE", e);
+        else if (eq_ci(e, "all"))
+            p.spirv_page_coalesce = 1u, mark(Sw::spirv_page_coalesce, "RX_VK_SPIRV_PAGE_COALESCE", e);
+        else if (std::strcmp(e, "1") == 0 || eq_ci(e, "on") || eq_ci(e, "true"))
+            p.spirv_page_coalesce = 4u, mark(Sw::spirv_page_coalesce, "RX_VK_SPIRV_PAGE_COALESCE", e);
+        else {
+            char* end = nullptr;
+            const long v = std::strtol(e, &end, 10);
+            if (end && *end == '\0' && v >= 2 && v <= 1024)
+                p.spirv_page_coalesce = (uint32_t)v, mark(Sw::spirv_page_coalesce, "RX_VK_SPIRV_PAGE_COALESCE", e);
+            else
+                note("RX_VK_SPIRV_PAGE_COALESCE", e, " ignored (not 0, 1, all or 2..1024)");
+        }
+    }
+    if (const char* e = get("RX_VK_SPIRV_FMA_RELAX"); e && *e) {
+        if (env_value_off(e))
+            p.spirv_fma_relax = 0, mark(Sw::spirv_fma_relax, "RX_VK_SPIRV_FMA_RELAX", e);
+        else if (std::strcmp(e, "heavy") == 0 || std::strcmp(e, "fog") == 0)
+            p.spirv_fma_relax = 1, mark(Sw::spirv_fma_relax, "RX_VK_SPIRV_FMA_RELAX", e);
+        else if (std::strcmp(e, "hot") == 0)
+            p.spirv_fma_relax = 2, mark(Sw::spirv_fma_relax, "RX_VK_SPIRV_FMA_RELAX", e);
+        else if (std::strcmp(e, "all") == 0 || std::strcmp(e, "1") == 0 || std::strcmp(e, "on") == 0 || std::strcmp(e, "true") == 0)
+            p.spirv_fma_relax = 3, mark(Sw::spirv_fma_relax, "RX_VK_SPIRV_FMA_RELAX", e);
+        else
+            note("RX_VK_SPIRV_FMA_RELAX", e, " ignored (not off, heavy, hot or all)");
+    }
+    if (const char* e = get("RX_VK_FOG_TEMPORAL"); e && *e) {
+        if (env_value_off(e))
+            p.fog_temporal_period = 0u, mark(Sw::fog_temporal_period, "RX_VK_FOG_TEMPORAL", e);
+        else if (std::strcmp(e, "2") == 0)
+            p.fog_temporal_period = 2u, mark(Sw::fog_temporal_period, "RX_VK_FOG_TEMPORAL", e);
+        else if (std::strcmp(e, "4") == 0)
+            p.fog_temporal_period = 4u, mark(Sw::fog_temporal_period, "RX_VK_FOG_TEMPORAL", e);
+        else
+            note("RX_VK_FOG_TEMPORAL", e, " ignored (not 0, 2 or 4)");
+    }
+    if (const char* e = get("RX_VK_FROXEL_GI_OPT"); e && *e) {
+        if (env_value_off(e))
+            p.froxel_gi_opt = 0, mark(Sw::froxel_gi_opt, "RX_VK_FROXEL_GI_OPT", e);
+        else if (std::strcmp(e, "1") == 0 || std::strcmp(e, "on") == 0 || std::strcmp(e, "true") == 0)
+            p.froxel_gi_opt = 1, mark(Sw::froxel_gi_opt, "RX_VK_FROXEL_GI_OPT", e);
+        else if (std::strcmp(e, "2") == 0)
+            p.froxel_gi_opt = 2, mark(Sw::froxel_gi_opt, "RX_VK_FROXEL_GI_OPT", e);
+        else
+            note("RX_VK_FROXEL_GI_OPT", e, " ignored (not 0, 1 or 2)");
+    }
+    if (const char* e = get("RX_VK_SHADOW_PCF_OPT"); e && *e) {
+        if (env_value_off(e))
+            p.shadow_pcf_opt = 0, mark(Sw::shadow_pcf_opt, "RX_VK_SHADOW_PCF_OPT", e);
+        else if (std::strcmp(e, "1") == 0 || std::strcmp(e, "on") == 0 || std::strcmp(e, "true") == 0)
+            p.shadow_pcf_opt = 1, mark(Sw::shadow_pcf_opt, "RX_VK_SHADOW_PCF_OPT", e);
+        else if (std::strcmp(e, "2") == 0)
+            p.shadow_pcf_opt = 2, mark(Sw::shadow_pcf_opt, "RX_VK_SHADOW_PCF_OPT", e);
+        else
+            note("RX_VK_SHADOW_PCF_OPT", e, " ignored (not 0, 1 or 2)");
     }
 }
 
@@ -1367,6 +1468,12 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
               p.set(Sw::replay_queue_priority) ? "*" : "");
         l.flag("pcache_small_pc", p.pcache_small_pc);
         l.flag("bc_small_runs", p.bc_small_runs);
+        l.flag("spirv_load_passes", p.spirv_load_passes);
+        l.add(" spirv_page_coalesce=%u%s spirv_fma=%d%s fog_temporal=%u%s froxel_gi=%d%s shadow_pcf=%d%s",
+              (unsigned)p.spirv_page_coalesce, p.set(Sw::spirv_page_coalesce) ? "*" : "", p.spirv_fma_relax,
+              p.set(Sw::spirv_fma_relax) ? "*" : "", (unsigned)p.fog_temporal_period,
+              p.set(Sw::fog_temporal_period) ? "*" : "", p.froxel_gi_opt, p.set(Sw::froxel_gi_opt) ? "*" : "",
+              p.shadow_pcf_opt, p.set(Sw::shadow_pcf_opt) ? "*" : "");
         line(l.text);
     }
     {

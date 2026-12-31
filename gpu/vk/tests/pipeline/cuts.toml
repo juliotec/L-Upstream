@@ -330,7 +330,7 @@ parts = [{block = "bool pcache_drop_stale()"}, {block = "void notes_open_locked(
 
 [[outlive_open.mutant]]
 name = "the files judged by the program cache's stamp alone"
-replace = [["pcache_stamp::check(dir, program_cache_stamp(), pipelines_stamp_ok)", "pcache_stamp::check(dir, program_cache_stamp())"]]
+replace = [["pcache_stamp::check(dir, pipeline_cache_stamp(), pipeline_cache_stamp_ok)", "pcache_stamp::check(dir, pipeline_cache_stamp())"]]
 
 [outlive_note_key]
 source = "gpu/vk/vk_draw.cpp"
@@ -595,6 +595,10 @@ replace = [["!pcache_files_unused()", "true"]]
 name = "the marker does not say the fallback's stages were built"
 replace = [["^ (warm_takes_fallback() ? kFallbackWarmed : 0)", "^ 0"]]
 
+[[warm_coverage.mutant]]
+name = "start mode with active SPIR-V passes skips mesh fallback stages in warm"
+replace = [["(!programs_load_at_create() && spirv_module_ids_tag() != 0)", "false"]]
+
 [warm_fallback_keys]
 source = "gpu/vk/vk_progcache.cpp"
 block = "void program_cache_add_fallback_keys("
@@ -625,11 +629,12 @@ replace = [[" || fallback_retry", ""]]
 
 [warm_built]
 source = "gpu/vk/vk_draw.cpp"
-parts = [{block = "void precompile_built_write("}, {block = "bool precompile_covers_notes() {"}]
+parts = [{block = "uint64_t pipeline_cache_stamp() {"}, {block = "bool pipeline_cache_stamp_ok("},
+         {block = "void precompile_built_write("}, {block = "bool precompile_covers_notes() {"}]
 
 [[warm_built.mutant]]
 name = "a play warm of every compute program covers a Builder that builds the fallback's stages"
-replace = [["(rec[2] == ComputePlan::every && !warm_takes_fallback())", "rec[2] == ComputePlan::every"]]
+replace = [["!(env_on(\"LONGSHOT_PREPARE_ONLY\") && warm_takes_fallback())", "true"]]
 
 [[warm_built.mutant]]
 name = "every writer leaves the marker in a --prepare-shaders run"
@@ -642,6 +647,42 @@ replace = [["pcache_stamp::kBuiltWhole, warm_bounded::kByPreparation};", "pcache
 [[warm_built.mutant]]
 name = "the preparation's warm leaves no marker"
 replace = [["if (env_on(\"LONGSHOT_PREPARE_ONLY\") && !prepared) return;", "if (env_on(\"LONGSHOT_PREPARE_ONLY\") && (prepared || !prepared)) return;"]]
+
+[[warm_built.mutant]]
+name = "pipeline_cache_stamp ignores spirv_module_ids_tag"
+replace = [["return program_cache_stamp() ^ spirv_module_ids_tag();", "return program_cache_stamp();"]]
+
+[[warm_built.mutant]]
+name = "pipeline_cache_stamp_ok ignores spirv_module_ids_tag"
+replace = [["return pipelines_stamp_ok(stamp ^ spirv_module_ids_tag());", "return pipelines_stamp_ok(stamp);"]]
+
+[start_spirv_warm]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "static bool start_needs_spirv_warm() {"}, {block = "static bool precompile_warm_for_start("}]
+
+[[start_spirv_warm.mutant]]
+name = "start mode skips bounded SPIR-V warm before resident preload"
+replace = [["if (!start_needs_spirv_warm()) return false;", "return false;"]]
+
+[[start_spirv_warm.mutant]]
+name = "start mode does not reset start memory baseline after bounded SPIR-V warm"
+replace = [["programs_start_measure(true);", ""]]
+
+[[start_spirv_warm.mutant]]
+name = "start mode runs bounded SPIR-V warm when pcache files are unused"
+replace = [["&&\n           !pcache_files_unused();", ";"]]
+
+[[start_spirv_warm.mutant]]
+name = "start mode runs bounded SPIR-V warm when all SPIR-V passes are off"
+replace = [["&& spirv_module_ids_tag() != 0", ""]]
+
+[[start_spirv_warm.mutant]]
+name = "start mode keeps stale marker after rejected pipeline cache"
+replace = [["if (pcache_drop_stale() || pcache_file_rejected) remove(precompile_built_path().c_str());", ""]]
+
+[[start_spirv_warm.mutant]]
+name = "start mode resets memory baseline even when stopped during bounded SPIR-V warm"
+replace = [["if (prepare_stopped()) return false;", ""]]
 
 # (predict_types: a module's locations and types, the signature fallback's pick)
 [predict_locations]

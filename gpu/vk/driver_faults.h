@@ -26,15 +26,24 @@
 
 namespace driver_faults {
 
-/// A line of longshot_driver_faults.txt: "<vendor> <driver version> <program key>", in hex
-inline std::string line(uint32_t vendor, uint32_t driver, uint64_t key) {
-    char b[64];
-    snprintf(b, sizeof b, "%04x %08x %016llx\n", vendor, driver, (unsigned long long)key);
+/// A line of longshot_driver_faults.txt: "<vendor> <driver version> <program key>[ pass=<tag>]", in hex.
+/// When pass_tag != 0, the fault is scoped to that active load-time SPIR-V pass configuration so turning passes off or
+/// bumping a pass tag tries the program again instead of keeping it quarantined permanently.
+inline std::string line(uint32_t vendor, uint32_t driver, uint64_t key, uint64_t pass_tag = 0) {
+    char b[96];
+    if (pass_tag != 0)
+        snprintf(b, sizeof b, "%04x %08x %016llx pass=%016llx\n", vendor, driver, (unsigned long long)key,
+                 (unsigned long long)pass_tag);
+    else
+        snprintf(b, sizeof b, "%04x %08x %016llx\n", vendor, driver, (unsigned long long)key);
     return b;
 }
 
-/// The keys the file holds for this vendor and driver version; the others' lines, comments and malformed lines are skipped
-inline std::unordered_set<uint64_t> parse(const std::string& text, uint32_t vendor, uint32_t driver) {
+/// The keys the file holds for this vendor, driver version, and active pass tag (if any); native 3-field fault lines
+/// apply regardless of pass_tag, while 4-field "pass=<hex>" lines apply only when pass_tag matches. Other lines,
+/// comments and malformed lines are skipped.
+inline std::unordered_set<uint64_t> parse(const std::string& text, uint32_t vendor, uint32_t driver,
+                                          uint64_t pass_tag = 0) {
     std::unordered_set<uint64_t> keys;
     size_t at = 0;
     while (at < text.size()) {
@@ -43,11 +52,17 @@ inline std::unordered_set<uint64_t> parse(const std::string& text, uint32_t vend
         const std::string l = text.substr(at, end - at);
         at = end + 1;
         unsigned v = 0, d = 0;
-        unsigned long long k = 0;
+        unsigned long long k = 0, pt = 0;
         char extra = 0;
         if (l.empty() || l[0] == '#') continue;
-        if (sscanf(l.c_str(), "%x %x %llx %c", &v, &d, &k, &extra) != 3) continue;
-        if (v == vendor && d == driver && k) keys.insert(k);
+        const int n3 = sscanf(l.c_str(), "%x %x %llx %c", &v, &d, &k, &extra);
+        if (n3 == 3) {
+            if (v == vendor && d == driver && k) keys.insert(k);
+            continue;
+        }
+        if (n3 == 4 && sscanf(l.c_str(), "%x %x %llx pass=%llx %c", &v, &d, &k, &pt, &extra) == 4) {
+            if (pass_tag != 0 && pt == pass_tag && v == vendor && d == driver && k) keys.insert(k);
+        }
     }
     return keys;
 }

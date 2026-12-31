@@ -202,12 +202,14 @@ TEST_CASE("pipeline_note confirms a saved or duplicate key, never an unavailable
 
 TEST_CASE("the pipeline side's readers judge their heads by pipelines_stamp_ok") {
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
+    const std::string ok_fn = src_block(draw, "bool pipeline_cache_stamp_ok(");
+    CHECK(src_has(ok_fn, "pipelines_stamp_ok(stamp ^ spirv_module_ids_tag())"));
     const std::pair<const char*, const char*> readers[] = {
         {"std::vector<std::unique_ptr<PipeNote>> pipe_notes_read()", "notes_stamp_ok(head[0])"},
         {"std::vector<NoteRef> pipe_notes_refs(bool* whole)", "notes_stamp_ok(head[0])"},
-        {"bool precompile_covers_notes()", "pipelines_stamp_ok(rec[0])"},
-        {"bool predicted_keys_read(std::vector<uint64_t>& keys)", "pipelines_stamp_ok(head[0])"},
-        {"void predicted_check()", "pipelines_stamp_ok(head[0])"}};
+        {"bool precompile_covers_notes()", "pipeline_cache_stamp_ok(rec[0])"},
+        {"bool predicted_keys_read(std::vector<uint64_t>& keys)", "pipeline_cache_stamp_ok(head[0])"},
+        {"void predicted_check()", "pipeline_cache_stamp_ok(head[0])"}};
     for (const auto& [fn, need] : readers) {
         const std::string body = src_block(draw, fn);
         CHECK_MESSAGE((src_has(body, need) && !src_has(body, "== program_cache_stamp()") && !src_has(body, "!= program_cache_stamp()")), fn);

@@ -42,7 +42,8 @@ namespace lsvk::game_shaders {
     R(Unoptimized, "unoptimized", "", false)                                                                        \
     R(InlineLoads, "inline-loads", "", true)                                                                        \
     R(MeshNoCull, "mesh-no-cull", "", true)                                                                         \
-    R(Own, "own", "", true)
+    R(Own, "own", "", true)                                                                                           \
+    R(FogTemporal, "fog-temporal", "", false)
 
 enum class Role : uint8_t {
 #define R(id, word, values, translated) id,

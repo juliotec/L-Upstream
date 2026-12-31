@@ -17,6 +17,7 @@ std::string keys_path;
 std::string predicted_keys_path() { return keys_path; }
 uint64_t program_cache_stamp() { return 42; }
 bool pipelines_stamp_ok(uint64_t stamp) { return stamp == program_cache_stamp(); }
+bool pipeline_cache_stamp_ok(uint64_t stamp) { return pipelines_stamp_ok(stamp); }
 #include "cut/predicted_readers.inc"
 std::vector<int> calls;   // (7 fsr4, 1 prepare, 6 state list, 5 predict, 2 precompile, 3 save, 8 publish, 4 remove)
 bool empty_states = false, fresh_seed = true, pending = false, all_mode = true;

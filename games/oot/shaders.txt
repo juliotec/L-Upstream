@@ -81,3 +81,6 @@ mesh-no-cull 2c56dc1006942f74
 
 # The fragment code of the picture's last pass, which applies the exposure
 final-pass 73320e720a317817
+
+# Volumetric fog light injection receiving c0[3] frame_id (RX_VK_FOG_TEMPORAL)
+fog-temporal 27ee9883e2a20323

@@ -33,10 +33,10 @@ TEST_CASE("the next start asks the driver for a sample of the predicted pipeline
     const std::string before = predict.substr(at - 80, 80);
     CHECK((src_has(before, "!prepare_stopped()") && src_has(before, "!gone_on")));
     const std::string write = src_block(draw(), "void predicted_sample_write(const std::vector<std::unique_ptr<PipeNote>>& predicted) {");
-    CHECK((src_has(write, "predicted_this_run = true") && src_has(write, "program_cache_stamp()")));
+    CHECK((src_has(write, "predicted_this_run = true") && src_has(write, "pipeline_cache_stamp()")));
     const std::string check = src_block(draw(), "void predicted_check() {");
     for (const char* need : {"predicted_this_run", "if (!dev.vk13.pipelineCreationCacheControl) return;", "if (env_on(\"LONGSHOT_PREPARE_ONLY\")) return;",
-                             "pipelines_stamp_ok(head[0])", "thread_stack::thread(", "THREAD_PRIORITY_IDLE", "vkCreatePipelineCache",
+                             "pipeline_cache_stamp_ok(head[0])", "thread_stack::thread(", "THREAD_PRIORITY_IDLE", "vkCreatePipelineCache",
                              "driver_cache_only = true", "&cold)", "program_cache_borrow("})
         CHECK_MESSAGE(src_has(check, need), need);
     CHECK(src_has(src_block(draw(), "VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, int part, bool* cold) {"),

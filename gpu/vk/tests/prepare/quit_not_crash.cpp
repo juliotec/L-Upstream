@@ -87,7 +87,11 @@ void work() {
   while (fate != "quit-screen" || !prepare_stopped()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
+namespace start_steps {
+inline void end() {}
+}   // namespace start_steps
 void precompile() {
+  constexpr bool warmed_for_start = false;
 #include "cut/qnc_precompile.inc"
  done_marker{running};
   work();

@@ -11,11 +11,12 @@
 // stamp does not cover); the static_asserts beside kProgramCacheFormat stop a build whose layout of those changed, so that it is
 // raised. (Shader::Info, also written as it lies, is the recompiler's: its folders are in the translator stamp.) longshot_prepared.bin
 // is stamped with program_cache_stamp too, so it goes with it. The pipeline side is judged apart: the driver's pipeline cache, the
-// .built record, the module identifiers and the prediction's keys and sample by pipelines_stamp_ok (this translator under any
-// format up to this one: a format change leaves the SPIR-V, the program keys and their variants as they were), and the driver's
-// pipeline cache, across a translator change too, within its bound (pcache_stamp.h). The pipeline notes have a stamp of their own
-// (vk_draw.cpp notes_stamp): they hold what the game asked, and a note whose key this translator makes otherwise is passed over
-// (note_key_holds). So no format bump drops the pipeline side
+// .built record, the module identifiers and the prediction's keys and sample by pipeline_cache_stamp() / pipeline_cache_stamp_ok()
+// (which XORs pipelines_stamp_ok — this translator under any program cache format up to this one — with spirv_module_ids_tag()
+// from active load-time SPIR-V passes before vkCreateShaderModule, so changing a pass or its mode re-warms pipelines once while
+// leaving longshot_programs.bin untouched), and the driver's pipeline cache, across a translator or pass-tag change too, within its
+// bound (pcache_stamp.h). The pipeline notes have a stamp of their own (vk_draw.cpp notes_stamp): they hold what the game asked,
+// and a note whose key this translator makes otherwise is passed over (note_key_holds). So no format bump drops the pipeline side
 #ifndef _WIN32
 #include <fcntl.h>
 #include <sys/file.h>

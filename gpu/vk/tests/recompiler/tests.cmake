@@ -78,6 +78,9 @@ ls_test(f2i_immediate SOURCES f2i_immediate.cpp LIBS ls_recompiler_maxwell DEFIN
 ls_test(global_load_16 SOURCES global_load_16.cpp LIBS ls_recompiler DEFINES NDEBUG NEEDS spirv_headers spirv_val linux)
 ls_test(global_load_16_cas SOURCES global_load_16.cpp LIBS ls_recompiler DEFINES NDEBUG LS_CAS_LOOPS ENV RX_VK_FOLLOW_STORES=1
         NEEDS spirv_headers spirv_val linux)
+# Real translator global-load helpers fed straight to spirv_page_coalesce + spirv-val (Compute Inline & Fragment DontInline)
+ls_test(page_coalesce_translator SOURCES page_coalesce_translator.cpp LIBS ls_recompiler INCLUDES "${REPO}/gpu/vk"
+        DEFINES NDEBUG NEEDS spirv_headers spirv_val linux)
 # The mesh fallback's attribute pool in the records buffer, and the global loads through the guest page table
 ls_test(mesh_fallback_global_attrs SOURCES mesh_fallback_global_attrs.cpp CUTS mesh_pages_wanted)
 ls_test(mesh_fallback_pages SOURCES mesh_fallback_pages.cpp CUTS mesh_pages_wanted table_loads_wanted define_load_inline)

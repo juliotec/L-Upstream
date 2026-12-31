@@ -30,6 +30,9 @@ bool enabled = true;
 bool driver_faults_on() { return enabled; }
 auto& fault_quarantine() { return *quarantine; }
 uint64_t module_program = 0, journal_module_program = 0;
+thread_local bool pending_module_is_game = false;
+thread_local uint64_t pending_module_program = 0;
+uint64_t spirv_module_ids_tag() { return 0; }
 bool journal_wanted() { return true; }
 #include "cut/material_fault_records.inc"
 

@@ -189,6 +189,37 @@ renderers or a writer started without this record create an empty marker for eac
 The supervisor accepts an absent marker or the exact five bytes `LSJ1+`. Any other marker, an incomplete line or
 exit status 7 (a journal or marker error) prevents it from blaming a program for the failure.
 
+## Load-time SPIR-V passes and cache stamps
+
+Game shader modules pass through a fixed chain of plain-C++ SPIR-V rewrite passes inside
+`gpu/vk/vk_draw.cpp` (`extern_guarded_shader_module`) immediately before `vkCreateShaderModule` (default-on passes are
+scoped to Linux Mesa RADV in `device_policy.h`, and approximate modes to Linux `deck_apu()`; non-RADV drivers keep
+`spirv_module_ids_tag() == 0` and unchanged pipeline caches unless a pass is explicitly enabled via `RX_VK_*`):
+
+1. `spirv_subg_elim.h` (`RX_VK_SPIRV_SUBG_ELIM`) — vacuous uniform-subgroup op elimination in compute entry blocks.
+2. `spirv_lds_scalar.h` (`RX_VK_SPIRV_LDS_SCALAR`) — promotion of provably thread-private Workgroup arrays to Function variables.
+3. `spirv_page_coalesce.h` (`RX_VK_SPIRV_PAGE_COALESCE`) — 64-bit guest page-table walk coalescing across all stages.
+4. `spirv_fog_raymarch.h` (`RX_VK_FOG_RAYMARCH`, `RX_VK_FOG_SENTINEL`) — volumetric fog raymarch LDS hoisting, achromatic fast path, and depth-sentinel fill-and-break.
+5. `spirv_froxel_gi_opt.h` (`RX_VK_FROXEL_GI_OPT`) — 4 KB page-translation cache (and Half-Z SH GI reuse on Steam Deck Linux).
+6. `spirv_fog_temporal.h` (`RX_VK_FOG_TEMPORAL`, `RX_VK_FOG_SENTINEL`) — depth sentinel and temporal checkerboard fog reprojection (Steam Deck Linux).
+7. `spirv_shadow_pcf_opt.h` (`RX_VK_SHADOW_PCF_OPT`) — approximate shadow PCF early-outs (Steam Deck Linux).
+8. `spirv_misc_gpu_opt.h` (`RX_VK_MISC_GPU_OPT`) — cubemap SH LDS reduction, fog composite, SMAA Pass 1, fluid PDE, and wind tile AABB culling.
+9. `spirv_fma_relax.h` (`RX_VK_SPIRV_FMA_RELAX`) — `NoContraction` relaxation (`hot` default on RADV for hot compute programs and fullscreen fragment shaders with >= 150 `NoContraction` marks, off elsewhere).
+
+Because these passes run at module creation rather than translation time, `longshot_programs.bin` and
+`LONGSHOT_SHADER_STAMP` stay unchanged. Every active pass mixes its `kModuleIdsTag` and mode (along with the shared
+`spirv_pass_common::kModuleIdsTag`) into `spirv_module_ids_tag()`, which `pipeline_cache_stamp()` XORs onto
+`program_cache_stamp()`. Changing a pass, its mode, or its tag therefore invalidates `longshot_module_ids.bin`,
+`longshot_pipelines.bin.built`, and the pipeline cache stamp (keeping `longshot_pipelines.bin` carried within
+`pcache_stamp.h`'s size bound) and triggers a one-time bounded warm (`precompile_warm_for_start` in `start` mode, or
+`precompile_warm` in `create` / `--prepare-shaders` mode) without re-translating `longshot_programs.bin`. If the driver
+fails or faults during `vkCreateShaderModule` on a rewritten shader module, `extern_guarded_shader_module` retries once
+with the original unrewritten SPIR-V words (opening a second journal entry when running under `--prepare-shaders`).
+In-process faults caught by the renderer (including pipeline-creation faults, which do not retry at module creation)
+record `pass=<tag>` in `longshot_driver_faults.txt` so disabling the pass or bumping its tag retries the program
+cleanly; lines written by the `--prepare-shaders` supervisor after a hard process crash or hang come from
+`prepare_journal::identity()` and carry no `pass=<tag>`.
+
 ## The run's arguments and exit statuses
 
 The supervisor's arguments reach the renderer as switches (`host/prepare_args.h`), as `--compile-shaders` does:

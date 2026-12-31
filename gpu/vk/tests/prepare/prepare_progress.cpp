@@ -69,7 +69,7 @@ TEST_CASE("prepare_run and the starts report through them") {
     CHECK(src_count(run, "steps.step(i);") == 2);   // (the compute programs' step and the graphics programs')
     CHECK((!src_has(run, "done.load() / 3") && !src_has(run, "progress(done.load() / 3, programs)")));
     CHECK(src_has(src_block(draw, "void precompile_run(void (*progress)(size_t done, size_t total)) {"),
-                  "if (progress && !prepare_stopped()) progress(pre->done.load(), total);"));
+                  "if (progress && !prepare_stopped()) (warmed_for_start ? start_steps::create : progress)(pre->done.load(), total);"));
     const std::string started = src_block(main, "bool started_up() {");
     const size_t from = src_at(started, "if (prepare_only()) {");
     const std::string only = started.substr(from, src_at(started, "if (FILE* f = fopen(skipped_path()", from) - from);

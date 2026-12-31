@@ -68,6 +68,7 @@ An upscaler and frame generation need each pixel's motion, which these surfaces'
 | `mesh-no-cull` | A task shader whose culling hides models in view on Metal | Draws all its meshlets there (`RX_VK_MESH_NOCULL` elsewhere) |
 | `new-pass` | One whose draw hangs a Quadro M2000M inside a pass that is open | Ends the pass before it there |
 | `skip-without-view` | One that renders into a view the device may not make | Leaves its draws out when they have no target |
+| `fog-temporal` | Volumetric fog light-injection compute program whose `c0[3]` holds the frame counter | Enables opt-in temporal reprojection and depth-sentinel skipping (`RX_VK_FOG_TEMPORAL`) |
 
 ### The package's own
 

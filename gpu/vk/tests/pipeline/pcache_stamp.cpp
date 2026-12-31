@@ -182,7 +182,7 @@ TEST_CASE("the cache files a folder keeps, carries and drops") {
 TEST_CASE("vk_draw.cpp drops the stale files before it reads any, whether or not it reads the file") {
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
     const std::string drop = src_block(draw, "bool pcache_drop_stale()");
-    CHECK(src_has(drop, "pcache_stamp::check(dir, program_cache_stamp(), pipelines_stamp_ok)"));
+    CHECK(src_has(drop, "pcache_stamp::check(dir, pipeline_cache_stamp(), pipeline_cache_stamp_ok)"));
     CHECK(src_has(drop, "return gone.files > 0;"));
     CHECK(!src_has(drop, "pcache_load_off()"));   // (issue 388: kept unread they were 1.2 GB after every update)
     const std::string init = src_block(draw, "void pcache_init()");

@@ -61,8 +61,9 @@ why = "pcache_drop_stale judges the cache's files by pcache_stamp.h"
 
 [[rule]]
 file = "gpu/vk/vk_programs.cpp"
-has = ["ip.shaderModuleIdentifierAlgorithmUUID, pipelines_stamp_ok);"]
-why = "the module identifiers (longshot_module_ids.bin) are kept across a program cache format change, as the rest of the pipeline side"
+has = ["pipeline_cache_stamp(),",
+       "ip.shaderModuleIdentifierAlgorithmUUID, pipeline_cache_stamp_ok);"]
+why = "the module identifiers (longshot_module_ids.bin) are kept across a program cache format change (with or without active pre-vkCreateShaderModule SPIR-V rewrite passes), as the rest of the pipeline side"
 
 # (precompile_save: the header and the switch)
 [[rule]]
@@ -85,3 +86,14 @@ why = "RX_VK_STATE_GIVE_BACK has its row"
 file = "gpu/vk/vk_draw.cpp"
 has = ["if (budget_ms <= 0 || program_modules_dropped(p)) return false;"]
 why = "quick_pipeline makes only what is required, never with its program's modules let go (saveload_warm_cache's guard)"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["if (spirv_fog_temporal::program_eligible(rewrite_prog)) {",
+       "if (spirv_fog_temporal_period() != 0u && spirv_fog_temporal::program_eligible(p.key)) {"]
+why = "spirv_fog_temporal only rewrites programs whose dispatches populate the c0[3] frame counter"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["const bool warmed_for_start = precompile_warm_for_start(progress);"]
+why = "start mode warms SPIR-V-rewritten pipelines with bounded memory before braked preload"

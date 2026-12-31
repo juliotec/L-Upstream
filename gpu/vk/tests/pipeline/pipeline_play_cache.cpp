@@ -260,6 +260,8 @@ void helper_thread_start() {}   // (the background save's thread: no priority or
 std::string cache_path(const char*) { return pcache_dir; }
 uint64_t program_cache_stamp() { return 17; }
 bool pipelines_stamp_ok(uint64_t stamp) { return stamp == 17; }
+uint64_t pipeline_cache_stamp() { return program_cache_stamp(); }
+bool pipeline_cache_stamp_ok(uint64_t stamp) { return pipelines_stamp_ok(stamp); }
 namespace pcache_stamp {
 struct Dropped { size_t files = 0; uint64_t bytes = 0; bool carried = false; uint64_t main = 0, all = 0, base = 0; };
 Dropped check(const std::string&, uint64_t, bool (*)(uint64_t) = nullptr) { return {}; }

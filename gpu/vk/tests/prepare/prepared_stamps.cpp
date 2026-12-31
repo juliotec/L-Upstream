@@ -213,7 +213,7 @@ TEST_CASE("the driver's part is made from the program cache, alone when it alone
     const size_t cleared = src_at(prepare, "prepared_for.warmed = 0;\n");
     CHECK(src_at(prepare, "prepared_write(path, prepared_for);", cleared) < src_at(prepare, "if (!warm_libraries(progress)) {", cleared));
     const std::string stamp = src_block(draw, "uint64_t warmed_stamp(");
-    for (const char* part : {"program_cache_stamp()", "pipelineCacheUUID", "driverVersion", "libraries", "kWarmRecipe"}) CHECK_MESSAGE(src_has(stamp, part), part);
+    for (const char* part : {"program_cache_stamp()", "pipelineCacheUUID", "driverVersion", "libraries", "kWarmRecipe", "spirv_module_ids_tag()"}) CHECK_MESSAGE(src_has(stamp, part), part);
     const std::string warm = src_block(draw, "bool warm_libraries(");
     for (const char* call : {"program_cache_keys(", "program_cache_borrow(", "pipe_notes_read()", "ub_thread_off();", "prepare_stopped()"})
         CHECK_MESSAGE(src_has(warm, call), call);

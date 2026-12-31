@@ -117,6 +117,15 @@
 #include "vk_gprof.h"
 #include "vk_jobs.h"
 #include "vk_shader.h"
+#include "spirv_subg_elim.h"
+#include "spirv_lds_scalar.h"
+#include "spirv_page_coalesce.h"
+#include "spirv_fog_raymarch.h"
+#include "spirv_fog_temporal.h"
+#include "spirv_froxel_gi_opt.h"
+#include "spirv_shadow_pcf_opt.h"
+#include "spirv_misc_gpu_opt.h"
+#include "spirv_fma_relax.h"
 #include "vk_texture.h"
 #include "null_dummies.h"   // (TexelDesc: the null descriptors' stand-ins and the texel zero views' formats)
 #include "movie_upscale_policy.h"
@@ -2275,17 +2284,18 @@ bool pcache_load_off() {
 /// RX_VK_PCACHE_LOAD=1 makes and saves its own, and its stamp, as on every other driver. Elsewhere RX_VK_PCACHE_LOAD=0 keeps its
 /// meaning: the driver's own cache answers there, nothing is read or saved and play makes no generation (play_cache_begin)
 bool pcache_files_unused() { return pcache_load_off() && dev.policy.pcache_no_load; }
-/// (longshot) The pipeline cache's files judged against this translator (pcache_stamp.h check, program_cache_stamp): kept when
-/// they were made for it (or for it under an earlier program cache format, pipelines_stamp_ok, as their stamp file says, so a
-/// build of that format keeps them too); another translator's carried within their bound, as most of their pipelines are this
-/// one's too; dropped past it, or for a folder from before the stamp file: a file that only grew, read whole at every start and
-/// held by the driver (issue 388). Once a run, before the first of pcache_init and prepare_run: whether files went, so that
-/// prepare_run makes the stage libraries the warm pass kept in them again (prepared_for.warmed), whatever its record says. With
-/// the file not read (pcache_load_off) they are judged too: a start that reads it would judge them the same
+/// (longshot) The pipeline cache's files judged against this translator and active load-time SPIR-V passes
+/// (pcache_stamp.h check, pipeline_cache_stamp): kept when they were made for it (or for it under an earlier program cache
+/// format, pipeline_cache_stamp_ok, as their stamp file says, so a build of that format keeps them too); another translator's
+/// or pass configuration's carried within their bound, as most of their pipelines are this one's too; dropped past it, or for
+/// a folder from before the stamp file: a file that only grew, read whole at every start and held by the driver (issue 388).
+/// Once a run, before the first of pcache_init and prepare_run: whether files went, so that prepare_run makes the stage
+/// libraries the warm pass kept in them again (prepared_for.warmed), whatever its record says. With the file not read
+/// (pcache_load_off) they are judged too: a start that reads it would judge them the same
 bool pcache_drop_stale() {
     static const bool dropped = [] {
         const std::string dir = cache_path("");   // (where pcache_init keeps them: the shader cache folder, vk_paths.h)
-        const pcache_stamp::Dropped gone = pcache_stamp::check(dir, program_cache_stamp(), pipelines_stamp_ok);
+        const pcache_stamp::Dropped gone = pcache_stamp::check(dir, pipeline_cache_stamp(), pipeline_cache_stamp_ok);
         if (gone.carried && gone.base)
             logf("vk: pipeline cache: another translator's (%llu MB, %llu MB when a precompile last finished alone) carried: most of "
                  "its pipelines are this one's too", (unsigned long long)(gone.all >> 20), (unsigned long long)(gone.base >> 20));
@@ -2632,7 +2642,7 @@ std::string driver_faults_path() { return cache_path("longshot_driver_faults.txt
 driver_faults::Quarantine& fault_quarantine() {
     static driver_faults::Quarantine q;
     static std::once_flag once;
-    std::call_once(once, [] {   // (the earlier runs' faults, this device's driver only)
+    std::call_once(once, [] {   // (the earlier runs' faults, this device's driver and active SPIR-V pass tag only)
         std::string text;
         if (FILE* f = fopen(driver_faults_path().c_str(), "rb")) {
             char b[4096];
@@ -2640,7 +2650,7 @@ driver_faults::Quarantine& fault_quarantine() {
             while ((n = fread(b, 1, sizeof b, f)) > 0) text.append(b, n);
             fclose(f);
         }
-        const auto keys = driver_faults::parse(text, dev.props.vendorID, dev.props.driverVersion);
+        const auto keys = driver_faults::parse(text, dev.props.vendorID, dev.props.driverVersion, spirv_module_ids_tag());
         q.load(keys);
         // (device_policy.h fault_gate_serial: AMD's Windows driver, whose hang this is; not RADV)
         q.set_serial(driver_faults_mode() == 2 || dev.policy.fault_gate_serial);
@@ -2666,8 +2676,8 @@ void driver_fault_note(uint64_t key) {
     fseek(f, 0, SEEK_END);   // (in append mode ftell says 0 until the first write, on Windows: the file's own end)
     if (ftell(f) == 0)
         fputs("# Longshot: programs the graphics driver's compiler faulted on, not asked of it again on that driver\n"
-              "# (gpu/vk/driver_faults.h). <vendor> <driver version> <program key>. Delete this file to try them again.\n", f);
-    fputs(driver_faults::line(dev.props.vendorID, dev.props.driverVersion, key).c_str(), f);
+              "# (gpu/vk/driver_faults.h). <vendor> <driver version> <program key>[ pass=<tag>]. Delete this file to try them again.\n", f);
+    fputs(driver_faults::line(dev.props.vendorID, dev.props.driverVersion, key, spirv_module_ids_tag()).c_str(), f);
     fclose(f);
 }
 
@@ -2913,6 +2923,8 @@ void journal_test_fault(const PrepareJournal& j, uint64_t seq, uint64_t program)
     *nowhere = 1;   // (an access violation outside the guards' armed window: the process dies of it, as of a driver's)
 }
 thread_local uint64_t journal_module_program = 0;   // (driver_faulted_program's: the program whose module comes next)
+thread_local uint64_t pending_module_program = 0;   // (driver_faulted_program's: program key for module rewrite logs)
+thread_local bool pending_module_is_game = false;   // (driver_faulted_program's + IntelDriverGate(prepare_ok): game modules only)
 void journal_module_note(VkShaderModule m, uint64_t program) {
     PrepareJournal& j = journal();
     std::lock_guard lk(j.modules_mu);
@@ -3405,7 +3417,7 @@ void precompile_built_write(size_t notes, uint64_t compute_coverage, bool prepar
     if (env_on("LONGSHOT_PREPARE_ONLY") && !prepared) return;
     if (prepared) {
         const std::string path = precompile_built_path(), part = path + ".part";
-        const uint64_t rec[warm_bounded::kPreparedWords] = {program_cache_stamp(), (uint64_t)notes, compute_coverage,
+        const uint64_t rec[warm_bounded::kPreparedWords] = {pipeline_cache_stamp(), (uint64_t)notes, compute_coverage,
                                                             pcache_stamp::kBuiltWhole, warm_bounded::kByPreparation};
         bool ok = false;
         if (FILE* f = fopen(part.c_str(), "wb")) {
@@ -3418,7 +3430,7 @@ void precompile_built_write(size_t notes, uint64_t compute_coverage, bool prepar
         return;
     }
     if (FILE* f = fopen(precompile_built_path().c_str(), "wb")) {
-        const uint64_t rec[] = {program_cache_stamp(), (uint64_t)notes, compute_coverage};
+        const uint64_t rec[] = {pipeline_cache_stamp(), (uint64_t)notes, compute_coverage};
         fwrite(rec, sizeof rec, 1, f);
         fclose(f);
     }
@@ -4115,13 +4127,14 @@ const ComputePlan& compute_warm_plan() {
     }();
     return plan;
 }
-/// (longshot) Whether the warm builds the mesh fallback's compute stages too: a --prepare-shaders run on every driver that runs
-/// the fallback (RADV and the Steam Deck's Automatic compiled them at their first start instead), and not where the cache's
-/// files are not used (MoltenVK's pcache_files_unused: what they compiled would be let go unsaved)
+/// (longshot) Whether the warm builds the mesh fallback's compute stages too: a --prepare-shaders run or a start-mode
+/// SPIR-V upgrade warm on every driver that runs the fallback (RADV and the Steam Deck's Automatic compiled them at their
+/// first start instead, and a braked start-mode launch can stop before reaching fallback programs whose SPIR-V changed),
+/// and not where the cache's files are not used (MoltenVK's pcache_files_unused: what they compiled would be let go unsaved)
 static bool warm_takes_fallback() {
     const ComputePlan& plan = compute_warm_plan();
-    return env_on("LONGSHOT_PREPARE_ONLY") && dev.uses_mesh_fallback(true) && !plan.none && !plan.learned_only &&
-           !pcache_files_unused();
+    return (env_on("LONGSHOT_PREPARE_ONLY") || (!programs_load_at_create() && spirv_module_ids_tag() != 0)) &&
+           dev.uses_mesh_fallback(true) && !plan.none && !plan.learned_only && !pcache_files_unused();
 }
 /// The marker's compute coverage word: the plan's (ComputePlan::coverage), xored with kFallbackWarmed where the warm built the
 /// fallback's stages too (every bit of a plan's word is its hash's: no bit is free for a flag). A marker from a warm that did
@@ -6083,6 +6096,8 @@ TLS_OBJECT(bank_cache, std::array<std::array<BankCache, kNvnStages>, 2>)   // [c
 // upload of its own, grid_patch_at, into which dispatch() copies the 12 bytes of arguments on the GPU just before the dispatch,
 // as the console's hardware sees them
 thread_local bool grid_patch_want = false;
+thread_local bool tl_fog_temporal_active = false;
+thread_local uint32_t tl_fog_temporal_frame = 0;
 thread_local uint64_t grid_patch_at = UINT64_MAX;
 thread_local VkBuffer grid_patch_buf = VK_NULL_HANDLE;   // (the stream c0 went to: the streams can move on)
 
@@ -6422,7 +6437,18 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
         FINE_N(FC_BANK_CALLS, 1);
         const uint32_t n = std::clamp<uint32_t>((used + 15) & ~15u, 16, 0xA00);
         BankCache& c = bank_cache()[index == 2][std::clamp(st.nvn_stage, 0, kNvnStages - 1)];
-        if (index == 0 && st.nvn_stage == 5 && grid_patch_want) {   // an upload of its own, patched on the GPU
+#ifdef LSVK_IN_VK_DRAW
+        if (index == 0 && st.nvn_stage == 5 && (grid_patch_want || tl_fog_temporal_active)) {   // an upload of its own
+            const uint64_t at = stream_alloc(n, align);
+            if (at == UINT64_MAX) return bi;
+            driver_bank_fill(s, 0, 5, cur->mapped + at, n);
+            if (tl_fog_temporal_active && n >= 16u) std::memcpy(cur->mapped + at + 0x0C, &tl_fog_temporal_frame, 4);
+            if (grid_patch_want) grid_patch_at = at, grid_patch_buf = cur->stream;
+            c.at = UINT64_MAX;   // (not shared: its first words change per frame / on the GPU)
+            return {cur->stream, at, n};
+        }
+#else
+        if (index == 0 && st.nvn_stage == 5 && grid_patch_want) {   // an upload of its own
             const uint64_t at = stream_alloc(n, align);
             if (at == UINT64_MAX) return bi;
             driver_bank_fill(s, 0, 5, cur->mapped + at, n);
@@ -6430,6 +6456,7 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
             c.at = UINT64_MAX;   // (not shared: its first words change on the GPU)
             return {cur->stream, at, n};
         }
+#endif
         const bool grid_same = st.nvn_stage != 5 || !std::memcmp(c.grid, s.grid, sizeof c.grid);
         static const bool no_bank_cache = desc_reuse_level() == 0;   // (RX_VK_DESC_REUSE=never: filled every time)
         // (longshot) a graphics stage's c2 is made from its textures, samplers and images, its c0 from its storage buffers: it stands while
@@ -8090,14 +8117,285 @@ VkResult extern_guarded_compute(VkPipelineCache cache, const VkComputePipelineCr
              made ? "made without it" : "nor without it");
     return made ? VK_SUCCESS : p == VK_SUCCESS ? r : p;
 }
+bool spirv_subg_elim_on() {
+    static const int env = [] {
+        const char* e = getenv("RX_VK_SPIRV_SUBG_ELIM");
+        return (e && *e) ? (env_value_off(e) ? 0 : 1) : -1;
+    }();
+    return env >= 0 ? env != 0 : dev.policy.spirv_load_passes;
+}
+bool spirv_lds_scalar_on() {
+    static const int env = [] {
+        const char* e = getenv("RX_VK_SPIRV_LDS_SCALAR");
+        return (e && *e) ? (env_value_off(e) ? 0 : 1) : -1;
+    }();
+    return env >= 0 ? env != 0 : dev.policy.spirv_load_passes;
+}
+size_t spirv_page_coalesce_min_walks() { return dev.policy.spirv_page_coalesce; }
+spirv_fma_relax::Mode spirv_fma_relax_mode() {
+    switch (dev.policy.spirv_fma_relax) {
+    case 1: return spirv_fma_relax::Mode::Heavy;
+    case 2: return spirv_fma_relax::Mode::Hot;
+    case 3: return spirv_fma_relax::Mode::All;
+    default: return spirv_fma_relax::Mode::Off;
+    }
+}
+bool spirv_fog_raymarch_on() {
+    static const int env = [] {
+        const char* e = getenv("RX_VK_FOG_RAYMARCH");
+        return (e && *e) ? (env_value_off(e) ? 0 : 1) : -1;
+    }();
+    return env >= 0 ? env != 0 : dev.policy.spirv_load_passes;
+}
+bool spirv_fog_sentinel_on() {
+    static const int env = [] {
+        const char* e = getenv("RX_VK_FOG_SENTINEL");
+        return (e && *e) ? (env_value_off(e) ? 0 : 1) : -1;
+    }();
+    return env >= 0 ? env != 0 : spirv_fog_raymarch_on();
+}
+uint32_t spirv_fog_temporal_period() { return dev.policy.fog_temporal_period; }
+int spirv_froxel_gi_opt_mode() { return dev.policy.froxel_gi_opt; }
+int spirv_shadow_pcf_opt_mode() { return dev.policy.shadow_pcf_opt; }
+bool spirv_misc_gpu_opt_on() {
+    static const int env = [] {
+        const char* e = getenv("RX_VK_MISC_GPU_OPT");
+        return (e && *e) ? (env_value_off(e) ? 0 : 1) : -1;
+    }();
+    return env >= 0 ? env != 0 : dev.policy.spirv_load_passes;
+}
+spirv_misc_gpu_opt::Options spirv_misc_gpu_opt_options() {
+    spirv_misc_gpu_opt::Options o{};
+    const bool comp_sg = (dev.subgroup_stages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+    const bool fixed32 = (dev.subgroup_min ? dev.subgroup_min == 32u : dev.subgroup_size == 32u) && dev.subgroup_max == 32u;
+    o.max_32lane_invocations = !comp_sg ? 0ull
+        : fixed32 ? UINT64_MAX
+        : ((dev.sg32_stages & VK_SHADER_STAGE_COMPUTE_BIT) ? 32ull * dev.max_workgroup_subgroups : 0ull);
+    o.allow_32lane_subg =
+        comp_sg && (dev.subgroup_ops & VK_SUBGROUP_FEATURE_BASIC_BIT) != 0 && o.max_32lane_invocations > 0ull;
+    o.allow_subg_vote_arith = comp_sg &&
+        ((dev.subgroup_ops & (VK_SUBGROUP_FEATURE_VOTE_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT)) ==
+         (VK_SUBGROUP_FEATURE_VOTE_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT));
+    o.allow_ftz_f32 = dev.float_controls.denormBehaviorIndependence != VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE &&
+        dev.float_controls.shaderDenormFlushToZeroFloat32 != 0;
+    return o;
+}
+uint64_t spirv_module_ids_tag() {
+    uint64_t h = 0xcbf29ce484222325ull;
+    bool any = false;
+    const auto mix = [&](uint64_t v) {
+        any = true;
+        for (int b = 0; b < 8; b++) h = (h ^ ((v >> (b * 8)) & 0xFFu)) * 0x100000001b3ull;
+    };
+    if (spirv_subg_elim_on()) mix(spirv_subg_elim::kModuleIdsTag);
+    if (spirv_lds_scalar_on()) mix(spirv_lds_scalar::kModuleIdsTag);
+    if (const size_t min_walks = spirv_page_coalesce_min_walks(); min_walks > 0u) {
+        mix(spirv_page_coalesce::kModuleIdsTag);
+        mix((uint64_t)min_walks);
+    }
+    if (spirv_fog_raymarch_on()) mix(spirv_fog_raymarch::kModuleIdsTag);
+    const bool sent = spirv_fog_sentinel_on();
+    const uint32_t tp = spirv_fog_temporal_period();
+    if (tp > 0u || sent) {
+        mix(spirv_fog_temporal::kModuleIdsTag);
+        mix(((uint64_t)tp << 1) | (sent ? 1ull : 0ull));
+    }
+    if (const int gi_mode = spirv_froxel_gi_opt_mode(); gi_mode > 0) {
+        mix(spirv_froxel_gi_opt::kModuleIdsTag);
+        mix((uint64_t)gi_mode);
+    }
+    if (const int pcf_mode = spirv_shadow_pcf_opt_mode(); pcf_mode > 0) {
+        mix(spirv_shadow_pcf_opt::kModuleIdsTag);
+        mix((uint64_t)pcf_mode);
+    }
+    if (spirv_misc_gpu_opt_on()) {
+        const spirv_misc_gpu_opt::Options mo = spirv_misc_gpu_opt_options();
+        const uint64_t mbits = (mo.allow_32lane_subg ? 1ull : 0ull) | (mo.allow_subg_vote_arith ? 2ull : 0ull) |
+                               (mo.allow_ftz_f32 ? 4ull : 0ull);
+        mix(spirv_misc_gpu_opt::kModuleIdsTag);
+        mix(mbits);
+        mix(mo.max_32lane_invocations);
+    }
+    if (const spirv_fma_relax::Mode fma_mode = spirv_fma_relax_mode(); fma_mode != spirv_fma_relax::Mode::Off) {
+        mix(spirv_fma_relax::kModuleIdsTag);
+        mix((uint64_t)fma_mode);
+    }
+    if (any) mix(spirv_pass_common::kModuleIdsTag);
+    return any ? (h ? h : 1ull) : 0ull;
+}
+uint64_t pipeline_cache_stamp() { return program_cache_stamp() ^ spirv_module_ids_tag(); }
+bool pipeline_cache_stamp_ok(uint64_t stamp) { return pipelines_stamp_ok(stamp ^ spirv_module_ids_tag()); }
 VkResult extern_guarded_shader_module(const VkShaderModuleCreateInfo* ci, VkShaderModule* m) {
-    if (!journal_wanted()) return guarded_shader_module(ci, m);
+    const bool is_game = std::exchange(pending_module_is_game, false) && tl_module_gate_prepare_ok;
+    const uint64_t rewrite_prog = std::exchange(pending_module_program, 0);
+    const VkShaderModuleCreateInfo* const orig_ci = ci;
+    std::vector<uint32_t> buf, tmp;
+    VkShaderModuleCreateInfo rewritten{};
+    bool modified = false;
+    const auto apply_spirv_passes = [&] {
+        if (!is_game || !ci || !ci->pCode || (ci->codeSize & 3u) != 0 || ci->codeSize < 24u) return;
+        const uint32_t* cur_ptr = ci->pCode;
+        size_t cur_words = ci->codeSize / 4u;
+        if (spirv_subg_elim_on()) {
+            spirv_subg_elim::Report rep{};
+            if (spirv_subg_elim::eliminate(cur_ptr, cur_words, tmp, &rep)) {
+                buf.swap(tmp);
+                cur_ptr = buf.data(), cur_words = buf.size(), modified = true;
+                static std::atomic<int> logged{0};
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+                    logf("vk: spirv subg elim: program %016llx eliminated %u any + %u shuffle, %u dead insn(s) (%zu words)",
+                         (unsigned long long)rewrite_prog, rep.any_eliminated, rep.shuffles_eliminated,
+                         rep.dead_insns_removed, cur_words);
+            }
+        }
+        if (spirv_lds_scalar_on()) {
+            spirv_lds_scalar::Report rep{};
+            if (spirv_lds_scalar::scalarize(cur_ptr, cur_words, tmp, &rep)) {
+                buf.swap(tmp);
+                cur_ptr = buf.data(), cur_words = buf.size(), modified = true;
+                static std::atomic<int> logged{0};
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+                    logf("vk: spirv lds scalar: program %016llx promoted %u thread-private workgroup slot(s) to function "
+                         "variables, removed %u subgroup barrier(s) and %u dead helper(s) (%zu words)",
+                         (unsigned long long)rewrite_prog, rep.slots, rep.barriers_removed, rep.dead_helpers,
+                         cur_words);
+            }
+        }
+        if (const size_t min_walks = spirv_page_coalesce_min_walks(); min_walks > 0u) {
+            spirv_page_coalesce::Report rep{};
+            if (spirv_page_coalesce::coalesce(cur_ptr, cur_words, tmp, min_walks, &rep)) {
+                buf.swap(tmp);
+                cur_ptr = buf.data(), cur_words = buf.size(), modified = true;
+                static std::atomic<int> logged{0};
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 12)
+                    logf("vk: spirv page coalesce: program %016llx coalesced %u page-table walk(s) across %u group(s) "
+                         "(%u probe6, %u probe5, %u -> %u walks, %zu words)",
+                         (unsigned long long)rewrite_prog, rep.walks_eliminated, rep.groups, rep.probe6_groups,
+                         rep.probe5_groups, rep.total_walks, rep.total_walks - rep.walks_eliminated, cur_words);
+            }
+        }
+        if (spirv_fog_raymarch_on()) {
+            const uint32_t sthresh = spirv_fog_sentinel_on() ? spirv_fog_raymarch::kDefaultSentinelThreshBits : 0u;
+            spirv_fog_raymarch::Report rep{};
+            if (spirv_fog_raymarch::optimize(cur_ptr, cur_words, tmp, sthresh, &rep)) {
+                buf.swap(tmp);
+                cur_ptr = buf.data(), cur_words = buf.size(), modified = true;
+                static std::atomic<int> logged{0};
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+                    logf("vk: spirv fog raymarch: program %016llx hoisted dz[96] to LDS, guard=%u sent=%u achrom=%u (%zu words)",
+                         (unsigned long long)rewrite_prog, rep.guard_stripped ? 1u : 0u,
+                         rep.sentinel_added ? 1u : 0u, rep.achromatic_exp2 ? 1u : 0u, cur_words);
+            }
+        }
+        if (const int gi_mode = spirv_froxel_gi_opt_mode(); gi_mode > 0) {
+            spirv_froxel_gi_opt::Report rep{};
+            if (spirv_froxel_gi_opt::optimize(cur_ptr, cur_words, tmp, gi_mode >= 2, &rep)) {
+                buf.swap(tmp);
+                cur_ptr = buf.data(), cur_words = buf.size(), modified = true;
+                static std::atomic<int> logged{0};
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+                    logf("vk: spirv froxel gi opt: program %016llx pt_helpers=%u half_z=%u dead_blk=%u dead_insn=%u (%zu words)",
+                         (unsigned long long)rewrite_prog, rep.pt_helpers_cached, rep.half_z_gi_applied ? 1u : 0u,
+                         rep.dead_blocks_removed, rep.dead_insns_removed, cur_words);
+            }
+        }
+        if (spirv_fog_temporal::program_eligible(rewrite_prog)) {
+            const uint32_t tp = spirv_fog_temporal_period();
+            const bool sent = spirv_fog_sentinel_on();
+            if (tp > 0u || sent) {
+                spirv_fog_temporal::Report rep{};
+                if (spirv_fog_temporal::rewrite(cur_ptr, cur_words, tp, tmp, &rep, sent)) {
+                    buf.swap(tmp);
+                    cur_ptr = buf.data(), cur_words = buf.size(), modified = true;
+                    static std::atomic<int> logged{0};
+                    if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+                        logf("vk: spirv fog temporal: program %016llx period=%u sent=%u cloned=%u rescaled=%u (%zu words)",
+                             (unsigned long long)rewrite_prog, rep.period, rep.depth_sentinel_emitted ? 1u : 0u,
+                             rep.reproj_insns_cloned, rep.weights_rescaled, cur_words);
+                }
+            }
+        }
+        if (const int pcf_mode = spirv_shadow_pcf_opt_mode(); pcf_mode > 0) {
+            spirv_shadow_pcf_opt::Report rep{};
+            if (spirv_shadow_pcf_opt::optimize(cur_ptr, cur_words, tmp, &rep, pcf_mode >= 2)) {
+                buf.swap(tmp);
+                cur_ptr = buf.data(), cur_words = buf.size(), modified = true;
+                static std::atomic<int> logged{0};
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+                    logf("vk: spirv shadow pcf opt: program %016llx csm=%u(eo=%u,agg=%u,qs=%u,sink=%u) box=%u(fade=%u,4c=%u) (%zu words)",
+                         (unsigned long long)rewrite_prog, rep.csm_pcf_matched ? 1u : 0u,
+                         rep.csm_shadow_early_out ? 1u : 0u, rep.csm_aggressive_s1 ? 1u : 0u,
+                         rep.csm_qsize_hoisted, rep.csm_sky_gather_sunk ? 1u : 0u,
+                         rep.box_pcf_matched ? 1u : 0u, rep.box_fade_early_out ? 1u : 0u,
+                         rep.box_4corner_pcf ? 1u : 0u, cur_words);
+            }
+        }
+        if (spirv_misc_gpu_opt_on()) {
+            spirv_misc_gpu_opt::Report rep{};
+            if (spirv_misc_gpu_opt::optimize(cur_ptr, cur_words, tmp, &rep, spirv_misc_gpu_opt_options())) {
+                buf.swap(tmp);
+                cur_ptr = buf.data(), cur_words = buf.size(), modified = true;
+                static std::atomic<int> logged{0};
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+                    logf("vk: spirv misc gpu opt: program %016llx sh_lds=%u(atom=%u) fog_comp=%u(w=%u,achr=%u,sqrt=%u) "
+                         "smaa=%u(bs=%u,ftz=%u,di=%u,q=%u) fluid=%u(ins=%u,q=%u) wind=%u(t=%u,sq=%u,q=%u) (%zu words)",
+                         (unsigned long long)rewrite_prog, rep.sh_lds_reduced ? 1u : 0u, rep.sh_atomics_reduced,
+                         rep.fog_comp_matched ? 1u : 0u, rep.fog_w_reused ? 1u : 0u,
+                         rep.fog_achrom_blocks, rep.fog_sqrt_folded,
+                         rep.smaa_matched ? 1u : 0u, rep.smaa_ballot_sum_replaced ? 1u : 0u,
+                         rep.smaa_ftz_flipped ? 1u : 0u, rep.smaa_dontinline_cleared, rep.smaa_image_queries_cse,
+                         rep.fluid_pde_matched ? 1u : 0u, rep.fluid_ripple_insns_guarded, rep.fluid_image_queries_cse,
+                         rep.wind_matched ? 1u : 0u, rep.wind_loops_tiled, rep.wind_sqrt_rsqrt_folded,
+                         rep.wind_image_queries_cse, cur_words);
+            }
+        }
+        if (const spirv_fma_relax::Mode fma_mode = spirv_fma_relax_mode(); fma_mode != spirv_fma_relax::Mode::Off) {
+            spirv_fma_relax::Report rep{};
+            if (spirv_fma_relax::relax(cur_ptr, cur_words, fma_mode, tmp, &rep)) {
+                buf.swap(tmp);
+                cur_ptr = buf.data(), cur_words = buf.size(), modified = true;
+                static std::atomic<int> logged{0};
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 12)
+                    logf("vk: spirv fma relax: program %016llx (%s) stripped %u NoContraction decoration(s)",
+                         (unsigned long long)rewrite_prog, rep.is_compute ? "compute" : "fragment", rep.stripped_nc);
+            }
+        }
+        if (modified) {
+            rewritten = *ci;
+            rewritten.codeSize = cur_words * sizeof(uint32_t);
+            rewritten.pCode = cur_ptr;
+            ci = &rewritten;
+        }
+    };
+    const auto create_with_fallback = [&] {
+        VkResult r = guarded_shader_module(ci, m);
+        if (modified && r != VK_SUCCESS) {
+            logf("vk: spirv passes: rewritten module for %016llx failed (%d); retrying original SPIR-V",
+                 (unsigned long long)rewrite_prog, (int)r);
+            *m = VK_NULL_HANDLE;
+            r = guarded_shader_module(orig_ci, m);
+        }
+        return r;
+    };
+    if (!journal_wanted()) {
+        apply_spirv_passes();
+        return create_with_fallback();
+    }
     // (a --prepare-shaders run with a journal: the module's program is the one make_module has just asked
     // driver_faulted_program about on this thread; 0 for a shader of the renderer's own)
     const uint64_t program = std::exchange(journal_module_program, 0);
     JournalEntry entry(prepare_journal::kModule, program, ci->codeSize);
     if (entry.skip) return *m = VK_NULL_HANDLE, kPrepareSkip;
-    const VkResult r = entry.end(guarded_shader_module(ci, m));
+    apply_spirv_passes();
+    VkResult r = entry.end(guarded_shader_module(ci, m));
+    if (modified && r != VK_SUCCESS) {
+        logf("vk: spirv passes: rewritten module for %016llx failed (%d); retrying original SPIR-V",
+             (unsigned long long)rewrite_prog, (int)r);
+        *m = VK_NULL_HANDLE;
+        JournalEntry retry_entry(prepare_journal::kModule, program, orig_ci->codeSize);
+        if (retry_entry.skip) return *m = VK_NULL_HANDLE, kPrepareSkip;
+        r = retry_entry.end(guarded_shader_module(orig_ci, m));
+    }
     if (r == VK_SUCCESS && *m) journal_module_note(*m, program);
     return r;
 }
@@ -8121,6 +8419,8 @@ bool prepare_journal_overdue() {
 /// it faulted on: not asked of it again in this run, nor in later runs on the same driver (driver_faults.h)
 bool driver_faulted_program(uint64_t key) {
     const bool faulted = key && driver_faults_on() && fault_quarantine().contains(key);
+    pending_module_is_game = !faulted;
+    pending_module_program = faulted ? 0 : key;
     if (journal_wanted()) journal_module_program = faulted ? 0 : key;   // (the journal's: whose module is made next)
     return faulted;
 }
@@ -21822,6 +22122,7 @@ uint64_t warmed_stamp(bool libraries) {
     const uint32_t v[] = {dev.props.vendorID, dev.props.deviceID, dev.props.driverVersion,
                           libraries ? (gpl_libs_cached() ? 1u : 3u) : 0u, kWarmRecipe};
     add(v, sizeof v);
+    if (const uint64_t mod_tag = spirv_module_ids_tag()) add(&mod_tag, sizeof mod_tag);
     return h;
 }
 /// (longshot) An update: every shader was prepared once here, for another translator. Each release changes the translator, and every
@@ -22993,6 +23294,31 @@ static bool pcache_in_file() {
     return precompile_save::unchanged(sized, n, pcache_saved_size.load());
 }
 
+/// (longshot) Start mode with active load-time SPIR-V passes (longshot_load_start.txt or RX_VK_LOAD=start):
+/// a braked start (e.g. 538 MB room on 16 GB Linux, or low free RAM on 32 GB) can stop before compiling the shaders whose
+/// SPIR-V changed from main's caches, leaving hundreds of draws/frame to compile in play. Warm the noted pipelines into
+/// pcache with bounded memory first (writing longshot_pipelines.bin.built), then reset start's memory baseline before
+/// loading resident programs.
+static bool start_needs_spirv_warm() {
+    return !programs_load_at_create() && !env_on("LONGSHOT_PREPARE_ONLY") && spirv_module_ids_tag() != 0 &&
+           !pcache_files_unused();
+}
+static bool precompile_warm_for_start(void (*progress)(size_t done, size_t total)) {
+    if (!start_needs_spirv_warm()) return false;
+    pcache_init();
+    if (pcache_drop_stale() || pcache_file_rejected) remove(precompile_built_path().c_str());
+    if (precompile_covers_notes()) return false;
+    start_steps::begin(progress, true, 1);
+    precompile_warm(progress ? start_steps::warm : nullptr);
+    start_note_refs_kept = StartNoteRefs{};
+    if (prepare_stopped()) return false;
+#if defined(__GLIBC__)
+    malloc_trim(0);
+#endif
+    programs_start_measure(true);
+    return true;
+}
+
 void precompile_run(void (*progress)(size_t done, size_t total)) {
     // (the texture pipelines first, into the start's pipeline cache: not compiled inside a frame of play, vk_texture.cpp)
     { pcache_init(); }
@@ -23034,6 +23360,8 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
         // none left (RX_VK_PREPARE_LEAVES_MARKER=0, the cache not saved, programs left out) that start warms again)
         if (prepare_stopped() || env_on("LONGSHOT_PREPARE_ONLY")) return;
     }
+    const bool warmed_for_start = precompile_warm_for_start(progress);
+    if (prepare_stopped()) return;
     const auto t0 = std::chrono::steady_clock::now();
     // (a start that dies in here would die in here every time, the notes being what it builds from: a player saw the console reach
     // 542 of 543 and the game close. The file says this step began and did not end: the next start lets the notes go and plays)
@@ -23050,6 +23378,7 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
             remove(running.c_str());
             remove(pipe_notes_path().c_str());
             logf("vk: the last two starts did not get through the precompile: its notes are dropped");
+            if (warmed_for_start) start_steps::end();
             return;
         }
         logf("vk: the last start did not get through the precompile (it crashed there, or was killed): trying it once more");
@@ -23712,7 +24041,7 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
     const bool gone_on = precompile_handoff::wait(
         done, next, total, threads.size(), wait_stall_s, slow_compile_s(), rule,
         [&] {
-            if (progress) progress(done.load(), total);
+            if (progress) (warmed_for_start ? start_steps::create : progress)(done.load(), total);
             prepare_progress_log("noted pipelines", done.load(), total, built0, log_at);
             warm_save_tick(save_at);
             if (!braked && programs_start_over()) braked = true, brake();
@@ -23774,7 +24103,7 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
         compute_counts();
         if (pre->caches) worker_caches_merge(*pre->caches, "the precompile");
         // (the last count: the workers can finish between two polls of the loop above, and the next line the builder gets is the cache's save)
-        if (progress && !prepare_stopped()) progress(pre->done.load(), total);
+        if (progress && !prepare_stopped()) (warmed_for_start ? start_steps::create : progress)(pre->done.load(), total);
         pre->joined = true;
     }
     logf("vk: precompile: %zu programs, %zu graphics and %zu compute pipelines, %zu mesh fallback programs in %.0f ms (%.0f ms "
@@ -23791,7 +24120,7 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
     if (braked) programs_start_brake();
     if (!gone_on && !braked && !prepare_stopped()) driver_env_note();   // (the environment the notes were built in, for later starts)
     // (every note built, by a run that got to its end: RX_VK_LOAD=create may load them from the caches from the next start on)
-    if (!gone_on && !braked && !prepare_stopped()) precompile_built_write(graphics_n, plan.coverage());
+    if (!gone_on && !braked && !prepare_stopped()) precompile_built_write(graphics_n, warmed_for_start ? warm_coverage() : plan.coverage());
     // (pipelines that took this long were compiled, not found: written before the title, the start-up screen saying so, as
     // precompile_warm does under RX_VK_LOAD=create; in play it would wait for 64 MB of growth: precompile_save.h)
     static const int save_s = precompile_save::after_s(getenv("RX_VK_PRECOMPILE_SAVE_S"));
@@ -23809,6 +24138,7 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
     }
     // (not judged by how long it took: a quick pass can have compiled some, and its save can have failed)
     if (!gone_on && !braked && !prepare_stopped() && (saved || pcache_in_file())) precompile_built_whole();
+    if (warmed_for_start && !prepare_stopped()) start_steps::end();
     predicted_check();
 }
 
@@ -24149,7 +24479,7 @@ void predicted_sample_write(const std::vector<std::unique_ptr<PipeNote>>& predic
         pick.push_back(*predicted[i]);
     const std::string path = predicted_sample_path();
     if (FILE* f = fopen(path.c_str(), "wb")) {
-        const uint64_t head[3] = {program_cache_stamp(), sizeof(PipeNote), pick.size()};
+        const uint64_t head[3] = {pipeline_cache_stamp(), sizeof(PipeNote), pick.size()};
         const bool ok = fwrite(head, 8, 3, f) == 3 && fwrite(pick.data(), sizeof(PipeNote), pick.size(), f) == pick.size();
         if (fclose(f) != 0 || !ok) remove(path.c_str());
     }
@@ -24168,7 +24498,7 @@ void predicted_keys_write(std::vector<uint64_t> keys) {
     keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
     const std::string path = predicted_keys_path();
     if (FILE* f = fopen(path.c_str(), "wb")) {
-        const uint64_t head[2] = {program_cache_stamp(), keys.size()};
+        const uint64_t head[2] = {pipeline_cache_stamp(), keys.size()};
         const bool ok = fwrite(head, 8, 2, f) == 2 && fwrite(keys.data(), 8, keys.size(), f) == keys.size();
         if (fclose(f) != 0 || !ok) remove(path.c_str());
     }
@@ -24178,7 +24508,7 @@ bool predicted_keys_read(std::vector<uint64_t>& keys) {
     bool ok = false;
     if (FILE* f = fopen(predicted_keys_path().c_str(), "rb")) {
         uint64_t head[2]{};
-        if (fread(head, 8, 2, f) == 2 && pipelines_stamp_ok(head[0]) && head[1] <= (64u << 20) &&
+        if (fread(head, 8, 2, f) == 2 && pipeline_cache_stamp_ok(head[0]) && head[1] <= (64u << 20) &&
             fseek(f, 0, SEEK_END) == 0 && ftell(f) == 16 + (long)head[1] * 8 && fseek(f, 16, SEEK_SET) == 0) {
             keys.resize((size_t)head[1]);
             ok = fread(keys.data(), 8, keys.size(), f) == keys.size();
@@ -24369,7 +24699,7 @@ void predicted_check() {
     std::vector<PipeNote> sample;
     if (FILE* f = fopen(predicted_sample_path().c_str(), "rb")) {
         uint64_t head[3]{};
-        if (fread(head, 8, 3, f) == 3 && pipelines_stamp_ok(head[0]) && head[1] == sizeof(PipeNote) && head[2] <= 64) {
+        if (fread(head, 8, 3, f) == 3 && pipeline_cache_stamp_ok(head[0]) && head[1] == sizeof(PipeNote) && head[2] <= 64) {
             sample.resize((size_t)head[2]);
             if (fread(sample.data(), sizeof(PipeNote), sample.size(), f) != sample.size()) sample.clear();
         }
@@ -24930,12 +25260,19 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     }
     Program& p = seg ? *seg : plain;
     end_pass(cmd);
+    if (spirv_fog_temporal_period() != 0u && spirv_fog_temporal::program_eligible(p.key)) {
+        tl_fog_temporal_active = true;
+        tl_fog_temporal_frame = static_cast<uint32_t>(texture_frame_no()) + 1u;
+    } else {
+        tl_fog_temporal_active = false;
+    }
     grid_patch_want = indirect, grid_patch_at = UINT64_MAX;
     program_hooks_drawn(p.key);   // (longshot: a watched program's last dispatch, gfx.programs.seen)
     ub_prog_key = p.key;   // (the mods' constant hooks: uniform_range)
     build_descriptors(s, p);
     eyes::dispatch_chosen(s, p);
     ub_prog_key = 0;
+    tl_fog_temporal_active = false;
     for (const auto& ds : dw().depth_samples)
         texture_transition_layout(cmd, ds.tex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     grid_patch_want = false;
@@ -25342,9 +25679,10 @@ bool precompile_covers_notes() {
     if (!f) return false;
     const size_t n = fread(rec, sizeof(*rec), 3, f);
     fclose(f);
-    if (n < 2 || !pipelines_stamp_ok(rec[0])) return false;
+    if (n < 2 || !pipeline_cache_stamp_ok(rec[0])) return false;
     // (a warm of every compute program covers any; for a Builder's that builds the fallback's stages, only one that built them)
-    if (n == 3 && (rec[2] == (ComputePlan::every ^ kFallbackWarmed) || (rec[2] == ComputePlan::every && !warm_takes_fallback())))
+    if (n == 3 && (rec[2] == (ComputePlan::every ^ kFallbackWarmed) ||
+                   (rec[2] == ComputePlan::every && !(env_on("LONGSHOT_PREPARE_ONLY") && warm_takes_fallback()))))
         return true;
     // Play learns more keys as it dispatches them. Its usual start needn't repeat the warm
     // each time that happens. A Builder must cover its current list, including a Most -> All upgrade.

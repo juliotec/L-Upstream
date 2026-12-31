@@ -1,6 +1,9 @@
 // (pipelines_outlive_cache_format: one build's cuts and start, included in a namespace that gives its kProgramCacheFormat and
 // translator_stamp. No include guard: once a variant)
 #include "cut/outlive_progcache.inc"
+static uint64_t spirv_module_ids_tag() { return 0; }
+static uint64_t pipeline_cache_stamp() { return program_cache_stamp() ^ spirv_module_ids_tag(); }
+static bool pipeline_cache_stamp_ok(uint64_t stamp) { return pipelines_stamp_ok(stamp ^ spirv_module_ids_tag()); }
 #include "cut/outlive_notes.inc"
 #include "cut/outlive_open.inc"
 

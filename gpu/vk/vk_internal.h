@@ -294,12 +294,15 @@ inline bool intel_prepare_open() {
     }();
     return open;
 }
+inline thread_local bool tl_module_gate_prepare_ok = false;
 struct IntelDriverGate {
     std::unique_lock<std::mutex> hold;
     bool busy = false;
+    bool prev_prepare_ok = false;
     /// prepare_ok: a graphics pipeline or a shader module, which a preparation thread builds side by side where
     /// intel_prepare_open (never a compute pipeline)
-    explicit IntelDriverGate(bool ask = false, bool prepare_ok = false) {
+    explicit IntelDriverGate(bool ask = false, bool prepare_ok = false) : prev_prepare_ok(tl_module_gate_prepare_ok) {
+        tl_module_gate_prepare_ok = prepare_ok;
         if (!intel_gate_on()) return;
         if (prepare_ok && intel_prepare_lane_on && intel_prepare_open()) return;
         static std::mutex mu;
@@ -314,6 +317,7 @@ struct IntelDriverGate {
             hold = std::unique_lock<std::mutex>(mu);
         }
     }
+    ~IntelDriverGate() { tl_module_gate_prepare_ok = prev_prepare_ok; }
 };
 
 /// (longshot) Whether a stage of this many invocations runs at 32 lanes (pin_subgroup, profile_pinned, profile_graphics): one

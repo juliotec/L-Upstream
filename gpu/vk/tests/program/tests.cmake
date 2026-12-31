@@ -33,6 +33,29 @@ ls_test(spirv_pack SOURCES spirv_pack.cpp "${REPO}/third_party/zbic/zstd.c" INCL
 ls_test(translator_stamp_inputs SOURCES translator_stamp_inputs.cpp)
 # (batch 37: RX_VK_SKIP_CODE's key match)
 ls_test(skip_code SOURCES skip_code.cpp WARN)
+# (vacuous uniform-subgroup elimination in compute SPIR-V: spirv_subg_elim.h)
+ls_test(spirv_subg_elim SOURCES spirv_subg_elim.cpp CUTS spirv_subg_elim_pass INCLUDES "${REPO}/gpu/vk" WARN)
+ls_test(spirv_subg_elim_val SOURCES spirv_subg_elim.cpp CUTS spirv_subg_elim_pass INCLUDES "${REPO}/gpu/vk"
+        DEFINES CHECK_SPIRV_VAL NEEDS spirv_val WARN)
+# (thread-private Workgroup scalar array promotion in compute SPIR-V: spirv_lds_scalar.h)
+ls_test(spirv_lds_scalar SOURCES spirv_lds_scalar.cpp CUTS spirv_lds_scalar_pass INCLUDES "${REPO}/gpu/vk" WARN)
+ls_test(spirv_lds_scalar_val SOURCES spirv_lds_scalar.cpp CUTS spirv_lds_scalar_pass INCLUDES "${REPO}/gpu/vk"
+        DEFINES CHECK_SPIRV_VAL NEEDS spirv_val WARN)
+# (all-stage 64-bit guest page-table walk coalescer: spirv_page_coalesce.h)
+ls_test(spirv_page_coalesce SOURCES spirv_page_coalesce.cpp CUTS spirv_page_coalesce_pass INCLUDES "${REPO}/gpu/vk" WARN)
+ls_test(spirv_page_coalesce_val SOURCES spirv_page_coalesce.cpp CUTS spirv_page_coalesce_pass INCLUDES "${REPO}/gpu/vk"
+        DEFINES CHECK_SPIRV_VAL NEEDS spirv_val WARN)
+# (structural compute/fullscreen-fragment NoContraction FMA relaxation: spirv_fma_relax.h)
+ls_test(spirv_fma_relax SOURCES spirv_fma_relax.cpp CUTS spirv_fma_relax_pass INCLUDES "${REPO}/gpu/vk" WARN)
+ls_test(spirv_fma_relax_val SOURCES spirv_fma_relax.cpp CUTS spirv_fma_relax_pass INCLUDES "${REPO}/gpu/vk"
+        DEFINES CHECK_SPIRV_VAL NEEDS spirv_val WARN)
+# (load-time GPU SPIR-V optimization passes: shared walker, fog raymarch, fog temporal, froxel GI, shadow PCF, misc GPU)
+ls_test(spirv_gpu_passes SOURCES spirv_gpu_passes.cpp
+        CUTS spirv_pass_common_pass spirv_fog_raymarch_pass spirv_fog_temporal_pass spirv_froxel_gi_opt_pass spirv_misc_gpu_opt_pass spirv_shadow_pcf_opt_pass
+        INCLUDES "${REPO}/gpu/vk" WARN)
+ls_test(spirv_gpu_passes_val SOURCES spirv_gpu_passes.cpp
+        CUTS spirv_pass_common_pass spirv_fog_raymarch_pass spirv_fog_temporal_pass spirv_froxel_gi_opt_pass spirv_misc_gpu_opt_pass spirv_shadow_pcf_opt_pass
+        INCLUDES "${REPO}/gpu/vk" DEFINES CHECK_SPIRV_VAL NEEDS spirv_val WARN)
 # (left-3: the program cache's start with the record of its shader store, disk_init a process)
 ls_test(program_cache_store_record SOURCES store_record.cpp NO_DOCTEST CUTS progcache_store_record
         INCLUDES "${REPO}/gpu/vk" "${REPO}/host/posix" DEFINES _CRT_SECURE_NO_WARNINGS

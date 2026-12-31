@@ -29,6 +29,20 @@ static void file_lines() {
     CHECK_UNARY(keys.count(0x6eaa646d07ea4e43ull) && keys.count(0x5fa56485a6b07619ull) && keys.count(0x3333333333333333ull));
     CHECK_UNARY(driver_faults::line(amd, drv, 0x6eaa646d07ea4e43ull) == "1002 00800161 6eaa646d07ea4e43\n");
     CHECK_UNARY(driver_faults::parse("", amd, drv).empty());
+
+    // Pass-tagged fault lines isolate faults under active load-time SPIR-V passes so turning passes off or bumping a
+    // pass tag tries the program again while native 3-field faults still apply regardless of pass tag.
+    const uint64_t tag_a = 0x123456789abcdef0ull, tag_b = 0xfedcba9876543210ull;
+    const std::string pass_line = driver_faults::line(amd, drv, 0x7777777777777777ull, tag_a);
+    CHECK_UNARY(pass_line == "1002 00800161 7777777777777777 pass=123456789abcdef0\n");
+    const std::string mixed = text + "\n" + pass_line +
+                              driver_faults::line(amd, drv, 0x8888888888888888ull, tag_b) +
+                              "1002 00800161 9999999999999999 pass=123456789abcdef0 extra\n";
+    const auto with_a = driver_faults::parse(mixed, amd, drv, tag_a);
+    CHECK_UNARY(with_a.count(0x6eaa646d07ea4e43ull) == 1 && with_a.count(0x7777777777777777ull) == 1);
+    CHECK_UNARY(with_a.count(0x8888888888888888ull) == 0 && with_a.count(0x9999999999999999ull) == 0);
+    const auto with_off = driver_faults::parse(mixed, amd, drv, 0);
+    CHECK_UNARY(with_off.count(0x6eaa646d07ea4e43ull) == 1 && with_off.count(0x7777777777777777ull) == 0);
 }
 
 static void refused_after_fault() {
@@ -158,4 +172,9 @@ TEST_CASE("the guards answer a fault with kDriverFault; build_graphics gates the
     CHECK_MESSAGE(src_at(note, "fseek(f, 0, SEEK_END);") < src_at(note, "if (ftell(f) == 0)"), "the comment is written with every fault");
     // (a folder the game cannot write to is said once in the log)
     CHECK_MESSAGE(std::regex_search(note, std::regex(R"(if \(!f\) \{[^}]*logf\()")), "a file that cannot be written is not logged");
+    // (rewritten SPIR-V shader module failure retries once with the original unrewritten words)
+    const std::string ext = draw.substr(src_at(draw, "VkResult extern_guarded_shader_module("));
+    const std::string ext_body = ext.substr(0, ext.find("\n}\n"));
+    CHECK(src_has(ext_body, "const VkShaderModuleCreateInfo* const orig_ci = ci;"));
+    CHECK(src_has(ext_body, "guarded_shader_module(orig_ci, m)"));
 }
