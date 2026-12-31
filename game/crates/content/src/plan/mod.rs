@@ -27,7 +27,8 @@
 //!   `patches/change-<n>.json`, `patches/rails-<n>.json` (each map file's new rails) (these four
 //!   `<name>-<part>.json` when a file's ops need several patches),
 //!   `patches/flags.json`, `patches/patch-<n>.json` (each content.patch's text as given),
-//!   `patches/pouch.json` (the pause menu's slots),
+//!   `patches/pouch.json` (the pause menu's slots), `patches/light-<n>-scene.json` (with `-0001` and on for more than one
+//!   patch holds) and `patches/light-<n>-map.json` (each lit map's scene, and its name in the map),
 //!   `patches/anchors-<n>.json` (the places schedules go to), `patches/walk-<n>.json` (the placements that follow
 //!   the rails and are linked to the anchors: named so it applies after theirs and the placements' own) and
 //!   `patches/schedule-<n>.json` (each of the game's actors' schedule; a mod's own actor's is a component of its
@@ -49,6 +50,8 @@ pub mod prop;
 mod raw;
 #[cfg(test)]
 mod vectors;
+
+mod lights;
 
 pub(crate) use declare::romfs_path_ok;
 pub use declare::{is_zs, new_path_ok};
@@ -123,6 +126,8 @@ pub enum Kind {
     Model,
     /// `content.place`: a new placement in a map.
     Place,
+    /// `content.light`: a point light in a map.
+    Light,
     /// `content.text`: a label of a message file.
     Text,
     /// `content.flag`: a new flag in the game's list.
@@ -156,11 +161,12 @@ pub enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 19] = [
+    const ALL: &'static [Kind] = &[
         Kind::Item,
         Kind::Actor,
         Kind::Model,
         Kind::Place,
+        Kind::Light,
         Kind::Text,
         Kind::Flag,
         Kind::Tree,
@@ -186,6 +192,7 @@ impl Kind {
             Kind::Actor => "actor",
             Kind::Model => "model",
             Kind::Place => "place",
+            Kind::Light => "light",
             Kind::Text => "text",
             Kind::Flag => "flag",
             Kind::Tree => "tree",
@@ -207,7 +214,7 @@ impl Kind {
     /// The kind of a name, `None` for a name that is no kind.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Kind> {
-        Kind::ALL.into_iter().find(|k| k.name() == name)
+        Kind::ALL.iter().copied().find(|k| k.name() == name)
     }
 
     /// An item or an actor: they share their ids, and their names are game actors' names.

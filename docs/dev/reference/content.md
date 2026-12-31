@@ -44,7 +44,7 @@ placement's SRTHash is not known: the FNV-1a 32 of its scale, rotation and posit
 **The outputs**, in the stage's folder (`modcache/content/<key>/`): typed patches (`patches/rows-<table>.json`,
 `texts-<code>-<n>.json`, `place-<n>.json`, `change-<n>.json`, `rails-<n>.json` (these four
 `<name>-<part>.json`, the part four digits, when one patch cannot hold a file's ops: `Parts`, `plan/outputs.rs`), `anchors-<n>.json`, `walk-<n>.json`,
-`schedule-<n>.json`,
+`schedule-<n>.json`, `light-<n>-scene.json` and `light-<n>-map.json` (each lit map's scene and its name in the map),
 `flags.json`, `patch-<n>.json`, `pouch.json`, `sounds-links.json`, `sounds-lists.json`), each new or changed actor's pack spec (`packs/`), behaviour-tree changes (`trees/`), the mod's files copied or made on the player's
 PC by a recipe (`skins/`, `romfs/`: `bntx:`, `bwav:`, `zs:`), the player's own game files an alias copies
 (`romfs/<to>` from `game:<from>`, read whole and written again, a zstd frame for a `.zs`), the animation files of the
@@ -160,6 +160,20 @@ adult Hyrule Field, `HOS_FS_TRACE=1`): `Player_Adult` given `Enemy_MiddleBoss_Da
 streams (`SE_Player_Adult_*` swimming and water, `Vo_PlAdult_*` voice) open as he swims, rolls and is hit. The same run
 with the `UserName` swapped instead never loads `Player_Adult.bars` and opens none of them. The short sounds inside
 the archives play from memory, so no file trace shows which set's sound played: that is for a listening run.
+
+## Lights
+
+Read from the game's files (80 maps, 2026-12-31): a map's parameters name its scene of lights
+(`LocationalLightScenePlacement`, a `System/GameGraphics` file), often through `$parent`: 42 maps have one of their own
+name, 35 use another map's (most adult maps their child's, the bosses' stages their temple's) and 3 have none. A scene is
+groups of placements, each a `Position`, a `RandomHash` and a `PointLightSetting` (or a `SpotLightSetting` and its
+angles, `LightType` 1420666488), the look in a file of its own.
+
+`plan/lights.rs` gives a lit map its own scene, `Longshot_<map>`, a patch's `from` of the one it had (an empty one of the
+game's when it had none), and sets the map's parameter to it. The name is the same for every mod, so their patches of it
+combine. The looks the game's 16 point settings of its maps have: 11 by `ColorTemperature`, 2000 to 8900 K (three
+quarters up to 4000); `Intensity` mostly 2.5 to 10; `SourceRadius` mostly 0.2 to 0.8; a fire's `FlickeringIntensityRate`
+about 0.2, `FlickeringSpeed` about 0.25.
 
 ## Paths and patrols
 

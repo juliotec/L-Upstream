@@ -38,6 +38,7 @@ pub(super) fn check(c: &Content, k: Kind, src: Src<'_>) -> Result<Checked, Decla
         Kind::Actor => actor_ok(c, d, false),
         Kind::Model => model_ok(c, d),
         Kind::Place => place_ok(c, d),
+        Kind::Light => super::lights::light_ok(c, d),
         Kind::Flag => return flag_ok(c, src).map(|name| Checked { name, own_id }),
         Kind::Tree => tree_ok(c, d),
         Kind::Change => change_ok(d),
@@ -1221,7 +1222,7 @@ fn sounds_ok(d: &Json, actor: &str) -> R {
     Ok(())
 }
 
-fn number_list(v: Option<&Json>, n: usize) -> bool {
+pub(super) fn number_list(v: Option<&Json>, n: usize) -> bool {
     v.and_then(Json::as_array)
         .is_some_and(|a| a.len() == n && a.iter().all(|m| m.as_f64().is_some_and(|x| (-1e7..=1e7).contains(&x))))
 }

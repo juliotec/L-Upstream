@@ -255,7 +255,8 @@ them as left out.)
     make it: an object is a dictionary and an array an array, whatever was there (a hash map set to an object becomes a
     dictionary), unless `type` names another.
   - `add` puts a new value in: a new key of a dictionary or hash map, or into an array before the index (`-`: at its
-    end). Without `type`, a whole number is an int, another number a float, an object a dictionary, an array an array.
+    end). Without `type`, a whole number is an int, another number a float, an object a dictionary, an array an array. A dictionary's key that
+    is there already does not add, unless it holds the same value then (two mods that ask for one thing); a copy (below) never does.
   - An `add` may copy instead: `"from"` is the path, in the same file, of a value copied to the new place, in place of
     `value` and `type` (not with either): it is read as the file is when the op runs (after the ops before it), its
     BYML type kept. A path that is not in the file, or a copy that would make the file's containers deeper than 64 or

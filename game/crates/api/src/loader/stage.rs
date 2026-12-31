@@ -246,6 +246,10 @@ impl GameFiles for GameRom<'_> {
         self.0.game(path)
     }
 
+    fn list(&self, dir: &str) -> Option<Vec<String>> {
+        Some(self.0.game_list(dir)?.into_iter().filter(|(_, folder)| !folder).map(|(name, _)| name).collect())
+    }
+
     fn spelled(&self, path: &str) -> Option<String> {
         self.0.game_case(path)
     }

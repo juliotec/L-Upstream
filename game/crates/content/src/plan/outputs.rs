@@ -65,6 +65,11 @@ pub trait GameFiles {
     fn has(&self, path: &str) -> bool {
         self.file(path).is_some()
     }
+    /// The names of the files in a folder of the game's, `None` when they cannot be told.
+    fn list(&self, dir: &str) -> Option<Vec<String>> {
+        let _ = dir;
+        None
+    }
     /// A game file's path as the game spells it, `path`'s letters in any case; `None` when the game has none. What the
     /// outputs name is spelled so: the game finds no other spelling, and the actor is not there.
     fn spelled(&self, path: &str) -> Option<String> {
@@ -360,6 +365,14 @@ pub enum OutputError {
         /// Why (no such actor, an actor with no sound set, no sound links).
         why: String,
     },
+    /// A light's map cannot be read.
+    #[error("content.light of {light}: {why}")]
+    Light {
+        /// The light's id, or its map.
+        light: String,
+        /// Why.
+        why: String,
+    },
     /// A patrol or a schedule names a placement or an actor the game does not have so.
     #[error("content.{kind} of the placement {placement}: {why}")]
     Patrol {
@@ -620,6 +633,9 @@ impl Content {
             });
         }
         self.place_patches(&mut o);
+        for (path, bytes) in super::lights::files(self, g)? {
+            o.emit(path, Buf(bytes));
+        }
         self.change_patches(&mut o);
         self.rails_patches(&mut o);
         self.anchor_patches(&mut o, &routines);
@@ -2886,7 +2902,7 @@ fn srt_hash(v: &[f64; 9]) -> u32 {
 }
 
 /// Three numbers of a list (scaled), the missing ones `dflt`.
-fn numbers(v: Option<&Json>, scale: f64, dflt: f64) -> [f64; 3] {
+pub(super) fn numbers(v: Option<&Json>, scale: f64, dflt: f64) -> [f64; 3] {
     let mut out = [dflt; 3];
     for (o, m) in out.iter_mut().zip(v.and_then(Json::as_array).unwrap_or_default()) {
         *o = m.as_f64().unwrap_or(0.0) * scale;

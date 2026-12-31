@@ -4955,7 +4955,7 @@ import content from "longshot/content";
 
 What a mod adds to the game: new items, actors, models, placements in maps, paths and patrols, texts and flags, declared once by the mod's `content` module while the game starts (before its first file is read) and made into the game's own kinds of files on this PC. Every new thing has a mod-owned id (`owner/name:local`) and a game name made of it that no other mod and no game file has, the same at every start. The declarations are callable only from the content module, which has no game and no frames; a mod's entry imports this module for `read` (the game's data, `content.read`). Since 0.1.
 
-Exports: `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `serve`, `animationFile`, `path`, `patrol`, `schedule`, `patch`, `particleLimit`, `read`, and `default`.
+Exports: `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `light`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `serve`, `animationFile`, `path`, `patrol`, `schedule`, `patch`, `particleLimit`, `read`, and `default`.
 
 ### item()
 
@@ -5063,6 +5063,24 @@ An actor placed in a map: the game's own or the mod's, at a position, with a rot
 | Feature | `content.place` |
 | `def` | [`value`](#values): The placement: `{ id, map, actor, position, rotation?, scale?, params?, age?, layer?, createRange?, bakeable? }` (docs/modding/content.md#placements) |
 | Returns | `string`: The placement id, `0x` and 16 hex digits (the child's, when it is placed for both ages). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### light()
+
+```
+light(def: value) -> string
+```
+
+A point light in a map, one of the game's own kind: what makes a torch glow or a door stand out. It lights every model the game draws there, Link among them (docs/modding/content.md#lights). **Preview**: seen in the game in both Kakarikos, at Zora's Fountain and in the Deku Tree, with `color`, `temperature` and `flicker`, on one PC (Linux, NVIDIA).
+
+| | |
+|---|---|
+| Permission | `content.add` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `content.light` |
+| `def` | [`value`](#values): The light: `{ id, map, position, age?, intensity?, color?, temperature?, radius?, flicker? }` (docs/modding/content.md#lights) |
+| Returns | `string`: The light's name: the mod's word and its id. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### change()
@@ -12308,6 +12326,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `content.item.gameParams` | option |
 | `content.item.independentSlot` | option |
 | `content.item.lateName` | option |
+| `content.light` | function |
 | `content.messages` | function |
 | `content.model` | function |
 | `content.modelOf` | function |

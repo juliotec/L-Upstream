@@ -630,8 +630,12 @@ fn apply_at(root: &mut Node, op: OpKind, parts: &[String], value: Option<&Value>
             }
             let place = match parent {
                 Node::Dict(_) => {
-                    if at.is_some() {
-                        return Err("its key is in the document already (set changes it)");
+                    if let Some(there) = at.and_then(|i| parent.child(i)) {
+                        // (the same value there already, another mod's patch having put it: as it asks)
+                        // (never a null: a copy puts one there first, and is no more an add of what is there)
+                        let same = !matches!(value, Value::Null)
+                            && convert(value, ty.unwrap_or_else(|| infer(value))).is_ok_and(|v| v == *there);
+                        return if same { Ok(()) } else { Err("its key is in the document already (set changes it)") };
                     }
                     Place::Key
                 }
@@ -1989,6 +1993,28 @@ mod tests {
         assert_eq!(list(&d, 1), [Node::Int(7), Node::Int(2), Node::Int(9)]);
         assert_eq!(list(&d, 2), [Node::Int(7), Node::Int(8), Node::Int(2), Node::Int(9)]);
         assert_eq!(d.root.as_ref().and_then(Node::as_array).unwrap()[2].get("Life"), Some(&Node::Int(3)));
+    }
+
+    /// Two mods that add the same key: the same value is as both ask, another is refused.
+    #[test]
+    fn a_key_added_again_with_its_value_is_no_failure() {
+        let mut d = doc(dict(vec![("Life", Node::Int(3))]));
+        let two =
+            |v: &str| format!(r#"{{"target": "t.bgyml", "ops": [{{"op": "add", "path": "Scene", "value": "{v}"}}]}}"#);
+        assert!(run(&mut d, &two("Mine")).failures.is_empty());
+        assert!(run(&mut d, &two("Mine")).failures.is_empty(), "there as asked");
+        assert_eq!(whys(&run(&mut d, &two("Other"))), ["its key is in the document already (set changes it)"]);
+        assert_eq!(d.root.as_ref().unwrap().get("Scene").and_then(Node::text), Some("Mine"));
+        let life = r#"{"target": "t.bgyml", "ops": [{"op": "add", "path": "Life", "value": 3, "type": "uint"}]}"#;
+        assert_eq!(run(&mut d, life).failures.len(), 1, "3 of another type is not the value there");
+        // (a copy to a key that is there, null or not, is refused as before)
+        let mut d = doc(dict(vec![("From", Node::Int(3)), ("Empty", Node::Null)]));
+        for op in [r#""from": "From""#, r#""value": null"#] {
+            let a =
+                run(&mut d, &format!(r#"{{"target": "t.bgyml", "ops": [{{"op": "add", "path": "Empty", {op}}}]}}"#));
+            assert_eq!(whys(&a), ["its key is in the document already (set changes it)"], "{op}");
+        }
+        assert_eq!(d.root.as_ref().unwrap().get("Empty"), Some(&Node::Null));
     }
 
     #[test]

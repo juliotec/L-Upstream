@@ -563,6 +563,9 @@ impl ContentApi for Services {
     fn place(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
         self.declare("place", def.as_str())
     }
+    fn light(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
+        self.declare("light", def.as_str())
+    }
     fn change(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
         self.declare("change", def.as_str())
     }

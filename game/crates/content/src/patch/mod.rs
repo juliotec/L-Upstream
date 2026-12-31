@@ -19,7 +19,7 @@
 //!   value that is an object or an array, is replaced by the value's own type (an object a dictionary, even over a hash
 //!   map).
 //! - `add`: the value is put in at the path: under a new key of a dictionary or hash map, or into an array before the
-//!   index (`-`: at its end). With `"from"` in place of the value, a copy of the node at that path of the file is put
+//!   index (`-`: at its end). A key that is there already is refused, unless it holds the same value (never a null). With `"from"` in place of the value, a copy of the node at that path of the file is put
 //!   in, and `"set"` (an object of paths inside the copy and their values) sets each path in the copy where it has it
 //!   and adds it where not, as a rows add that copies does; a set there that fails fails the op.
 //! - `remove`: the node at the path is taken out.
@@ -640,7 +640,7 @@ pub fn conflicts(uses: &[PatchUse<'_>]) -> Vec<Conflict> {
 
 /// [`conflicts`], with the document the uses apply to when there is one: two adds at one path then go by the place's
 /// kind there (a keys or rows patch's). Into a list (at its end or at an index, or a list a row lacks, which the add
-/// makes) both apply and are no conflict; into a map the first is kept and the second refused, so the first is used.
+/// makes) both apply and are no conflict; into a map the first is kept and the second refused (one of the same value is as asked), so the first is used.
 /// `mod_id` gives a layer's mod's id, the owner of a flag a flow patch names `":id"`.
 #[must_use]
 pub fn conflicts_in(

@@ -104,6 +104,7 @@ made of it, which is what the game sees:
 | `animationFile({ id: "Moves", ... })` | `M37444242_Moves`, and its clip `Go`: `M37444242_Moves_Go` |
 | `place({ id: "LuckyPot1", ... })` | `0x` and 16 hex digits: the placement's id |
 | `flag({ id: "ChestOpened", kind: "bool" })` | `M37444242.ChestOpened` |
+| `light({ id: "Lamp", ... })` | `M37444242_Lamp` |
 
 `M37444242` is your mod's **word**: `M` and the FNV-1a 32 of its id (`local/seven-rupee` here). The first part of an
 actor's name is the one of the actor it copies (`Obj`, `Enemy`, `Npc`...), as the game names its own. A game name is at
@@ -777,6 +778,40 @@ next start. For an entrance randomizer (an exit's `NextBancParamNameChild`, `Nex
 and `NextEventName`), a randomizer's freestanding items (the actor placed) and business scrubs (their
 `ScrubBusiness_ShopItemActorName0..2`). A placement the file does not have, or a key it lacks, is an error of the stage at
 the start (the patch says which): the mod's content is not added.
+
+## Lights
+
+```ts
+import { light } from "longshot/content";
+
+light({ id: "Lamp", map: "KakarikoVillage", age: "child", position: [12, 42, -8], temperature: 2000, intensity: 10, flicker: true });
+```
+
+A **light** is a point light of the game's own kind, as a torch's glow or a door's highlight: it lights every model the
+game draws around it. It is the light alone; what seems to shine (a lamp, a fire) is a [placement](#placements).
+
+| Key | What it is | When left out |
+|---|---|---|
+| `id` | your name for it, in other letters than your other lights' (`Lamp` and `lamp` are one name) | needed |
+| `position` | where it shines from | needed |
+| `age` | `"child"`, `"adult"`, `"both"`, or `"none"` for a map of no age | both |
+| `intensity` | how strong: the game's door highlights are 3, its torches 1 to 10, its lava 500 | 3 |
+| `temperature` | its colour in kelvins, as most of the game's: a fire 2000, a lamp 2800, daylight 6500 | 2800 |
+| `color` | its colour as `"#rrggbb"`, in place of `temperature` | |
+| `radius` | the size of what shines, in metres | 0.2 |
+| `flicker` | it flickers as a fire does | false |
+
+Many of the game's maps share one scene of lights: a child's version and the adult's, a temple and its bosses' stages. A map
+with a mod's light has a scene of its own, a copy of the one it had, and so has each map that had its lights through it: a
+light for the child is not there for the adult, nor a temple's at its boss's. The lights of every mod's `light()` add up in
+it. A map of the game's that has no such age is refused by name (a temple is `age: "none"`). A mod that gives the map
+another scene, or other parameters, by a patch or a file of its own is not seen by this: one of the two is then kept, and
+the log says which.
+The game lights each part of the picture with so many lights and no more: sixteen that overlap look right, forty leave
+squares on the ground where some are missing. Forty in one place took 1.2 ms of the graphics card's time a frame (an RTX
+laptop, 60 fps held).
+**Preview**: seen in the game in both Kakarikos, at Zora's Fountain and in the Deku Tree, with `color`, `temperature` and
+`flicker`, on one PC (Linux, NVIDIA).
 
 ## Paths and patrols
 

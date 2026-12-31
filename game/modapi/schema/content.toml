@@ -279,6 +279,26 @@ export type ContentPlace = {
   /** How much farther from the player than others of its actor it is made, in the map's units (0 to 2000). */
   readonly createRange?: number;
 };
+export type ContentLight = {
+  /** The mod's own name for it: a letter, then letters and digits, at most 24. */
+  readonly id: string;
+  /** The map it is in: `KakarikoVillage` (Banc/<map>/). */
+  readonly map: string;
+  /** Which of the map's versions: "child", "adult" or "both" (when left out), or "none" (a map of no age). */
+  readonly age?: "child" | "adult" | "both" | "none";
+  /** Where it shines from. */
+  readonly position: readonly [number, number, number];
+  /** How strong it is, 0 to 10000 (3 when left out, a door's highlight; a torch is 10, a lava pool 500). */
+  readonly intensity?: number;
+  /** Its colour, `"#rrggbb"`: this or `temperature`. */
+  readonly color?: string;
+  /** Its colour in kelvins, 1000 to 20000, as most of the game's lamps have it (2800 when neither is given; a fire 2000). */
+  readonly temperature?: number;
+  /** The size of what shines, in metres (0.2 when left out): a larger one's shadows are softer. */
+  readonly radius?: number;
+  /** It flickers as a fire does. */
+  readonly flicker?: boolean;
+};
 export type ContentChange = {
   /** The placement's map file, as `read.placements` gives it: `Banc/KokiriForest/KokiriForest_Child_Dynamic.bcett.byml.zs`. */
   readonly file: string;
@@ -796,6 +816,21 @@ layer?, createRange?, bakeable? }` (docs/modding/content.md#placements)""" },
 ]
 ts = "place(def: ContentPlace): string"
 returns = { type = "string", doc = "The placement id, `0x` and 16 hex digits (the child's, when it is placed for both ages)." }
+
+[[function]]
+name = "light"
+since = "0.1"
+permission = "content.add"
+contexts = ["content"]
+doc = """A point light in a map, one of the game's own kind: what makes a torch glow or a door stand out. It lights every model \
+the game draws there, Link among them (docs/modding/content.md#lights). **Preview**: seen in the game \
+in both Kakarikos, at Zora's Fountain and in the Deku Tree, with `color`, `temperature` and `flicker`, on one PC (Linux, \
+NVIDIA)."""
+params = [
+  { name = "def", type = "value", doc = "The light: `{ id, map, position, age?, intensity?, color?, temperature?, radius?, flicker? }` (docs/modding/content.md#lights)" },
+]
+ts = "light(def: ContentLight): string"
+returns = { type = "string", doc = "The light's name: the mod's word and its id." }
 
 [[function]]
 name = "change"
