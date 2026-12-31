@@ -206,7 +206,7 @@ block = "size_t seed_compute_warm_count("
 
 [[seed_compute_warm_count.mutant]]
 name = "count an alternate for a non-producer"
-replace = [["Shader::Optimization::IsSimTurfPoolProducer(cs->key) && ", ""]]
+replace = [["game_lists::variant_of(cs->key) && ", ""]]
 
 [seed_compute_selection]
 source = "gpu/vk/vk_shader.cpp"
@@ -218,7 +218,7 @@ block = "if (i % 3 == 0) {"
 
 [[seed_fresh_worker.mutant]]
 name = "omit the listed alternate during fresh preparation"
-replace = [["turf = seed_compute(k, 64, warm_compute, want_turf);", "turf = {};"]]
+replace = [["own = seed_compute(k, 64, warm_compute, want_variant);", "own = {};"]]
 
 [[seed_fresh_worker.mutant]]
 name = "share progress credit between stock and alternate"

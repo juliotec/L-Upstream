@@ -33,7 +33,7 @@ fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
     let game = std::env::var("LONGSHOT_REQUIRE_SHADERS").is_ok_and(|v| v == "1")
         || schema::system_mods::game_profile(&out.to_string_lossy());
-    let compiled = compile_shaders(&root);
+    let compiled = gen_shaders::current_for_build(&root);
     let schema = match schema::Schema::load(&root) {
         Ok(s) => s,
         Err(e) => panic!("the mod API's schema: {e}"),
@@ -159,23 +159,4 @@ fn precompile_system_mods(schema: &schema::Schema, leave_uncompiled: bool, out: 
     }
     o.push_str("];\n");
     Ok(o)
-}
-
-/// Longshot's compiled shaders made current: `true` when they were (or already were), `false` when there is no pinned
-/// glslang. A shader that does not compile stops the build, and so does a checkout that will not hold its shaders: said
-/// apart, because the reader has to make them where a write is taken. Two profiles' build scripts may both be here: one
-/// compiles at a time (`gen_shaders::make`).
-fn compile_shaders(root: &Path) -> bool {
-    let Some(glslang) = gen_shaders::pinned(root) else { return false };
-    if let Err(e) = gen_shaders::make(root, &glslang, &gen_shaders::Set::ALL) {
-        match e.refused() {
-            Some(_) => panic!(
-                "Longshot's shaders cannot be written into this checkout: {e}. Its `gen/shaders` is missing or out of \
-                 date, and this tree cannot hold them: run `mise run shaders` while the tree is writable, or build from \
-                 a writable copy."
-            ),
-            None => panic!("Longshot's shaders do not compile: {e}"),
-        }
-    }
-    true
 }

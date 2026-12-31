@@ -42,6 +42,7 @@ Beside `game.toml` a package may have, each found by its folder:
 | `src/lib.rs` | The game's own code: a module of [`game-code`](../game/crates/game-code/README.md), its `CODE` naming what runs at its sites, at the start, at each present and at each read of the controller, the parts of the mod API it implements ([`game-api`](../game/crates/game-api/README.md)), and the services of its own part |
 | `crates/<name>/` | Crates of its own, for a game whose code is more than `src/` holds: members of the workspace |
 | `prompts/` | Its [button prompts](../builder/crates/game-prompts/README.md) for other controllers: `src/lib.rs`, a module of `game-prompts`, its `PROMPTS` naming the game's icon font and what else of its files shows buttons; `faces/`, the pictures of controllers drawn by hand. None: the game keeps its own icons |
+| `renderer/` | The game's [own rendering](../docs/dev/reference/game-renderer.md): Rust and shaders that stand in for some of its passes, or add to them |
 
 The developer tools name no game: `scripts/devtools/games.py` finds the package of the game folder a tool runs, by its
 build, and the default one when no folder says. `tools/play.toml` has what they need of a game, each key when a tool

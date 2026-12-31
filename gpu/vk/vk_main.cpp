@@ -26,6 +26,7 @@
 #include "vk_api.h"
 #include "../../host/launcher_startup.h"
 #include "vk_draw.h"
+#include "vk_game_renderer.h"
 #include "vk_pipelines.h"
 #include "vk_texture.h"
 #include "vk_framegen.h"
@@ -3204,6 +3205,7 @@ static const LsVkRenderer* init_body(const LsVkHost* h) {
         logf("vk: create_device failed");
         return nullptr;
     }
+    game_renderer::begin();   // (before the first settings and submissions it is told of)
 #if defined(__APPLE__)
     host->metal_cache_check();   // (RX_VK_METAL_CACHE_DIR, asked at the host's start: Metal has fixed its folder by now; did it take ours?)
     // (before any pipeline: MoltenVK's are kept in binary archives, for the precompile's: they serve the compiles before the first

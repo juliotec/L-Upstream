@@ -38,10 +38,8 @@ const AbHost* host = nullptr;   // (no HOS_AB here: the switches' own values)
 uint64_t rec_end_pos[64];   // (vk_replay.cpp: each slot's end in the recorder's ring)
 uint64_t rec_ticket[64];    // (vk_replay.cpp, RX_VK_RECORDER_PARTS: each slot's last part handed to the recorder: none here)
 void logf(const char*,...) {}
-// (vk_draw.cpp, adaptive simulated turf: a recording's demand samples read back at the slot's next begin; none taken here)
 void invalidate_mapped(VmaAllocation,uint64_t) {}
 struct RecordingRes;
-void sim_turf_begin_recording(RecordingRes&) {}
 struct EyeCopies {};
 namespace eyes { void recording_begins(RecordingRes&) {} }
 bool create_buffer(uint64_t size,VkBufferUsageFlags,bool,VkBuffer& buffer,VmaAllocation& allocation,void** mapped,bool=false) {
@@ -59,8 +57,6 @@ void flush_mapped_range(VmaAllocation allocation,uint64_t offset,uint64_t size) 
 }
 template <class... A> [[maybe_unused]] void skip_flush(A...) {}
 [[maybe_unused]] void flush_mapped(VmaAllocation allocation,uint64_t size) { flush_mapped_range(allocation,0,size); }
-#include "cut/dsv_sim_turf_sample.inc"
-;
 #include "cut/dsv_recording_res.inc"
 ;
 std::deque<RecordingRes> res;

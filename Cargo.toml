@@ -41,6 +41,8 @@ members = [
     "game/crates/host-sys",
     "game/crates/game-api",
     "game/crates/game-code",
+    "game/crates/game-renderer",
+    "game/crates/game-renderers",
     "games/oot/crates/game-core",
     "games/oot/crates/cloth",
     "games/oot/crates/occ-raster",
@@ -126,6 +128,8 @@ games = { path = "games" }
 # (what the mod API asks of a game: the traits its code implements)
 game-api = { path = "game/crates/game-api" }
 game-code = { path = "game/crates/game-code" }
+game-renderer = { path = "game/crates/game-renderer" }
+game-renderers = { path = "game/crates/game-renderers" }
 site-table = { path = "game/crates/site-table" }
 sites = { path = "builder/crates/sites" }
 re-index = { path = "builder/crates/re-index" }

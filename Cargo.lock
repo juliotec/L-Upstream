@@ -2119,6 +2119,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "game-renderer"
+version = "0.1.0"
+dependencies = [
+ "game-renderer",
+]
+
+[[package]]
+name = "game-renderers"
+version = "0.1.0"
+dependencies = [
+ "game-renderer",
+ "gen-shaders",
+ "schema",
+]
+
+[[package]]
 name = "game-sites"
 version = "0.1.0"
 dependencies = [
@@ -3426,6 +3442,7 @@ dependencies = [
  "game-api",
  "game-code",
  "game-core",
+ "game-renderers",
  "game-sites",
  "game-ui",
  "games",

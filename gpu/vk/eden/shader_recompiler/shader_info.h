@@ -179,19 +179,21 @@ struct StorageBufferDescriptor {
     auto operator<=>(const StorageBufferDescriptor&) const = default;
 };
 
-/// (longshot) A simulated-turf private storage buffer (ir_opt/sim_turf_pool_pass.h): a buffer of the back end's own, found by the guest address
-/// at c0+(cbuf_offset & 0xffff), standing in for that address's records (bit 31; c0 holds 64 KiB, so no real offset has it).
-/// Bit 30: the 48-byte pool (else the 8-byte list); bit 29: the program that makes it (else one that reads it, from the game's
-/// own buffer when nothing made one)
-inline constexpr u32 kSimTurfStorageBit = 0x80000000u, kSimTurfStoragePool = 0x40000000u, kSimTurfStorageCreator = 0x20000000u;
-[[nodiscard]] constexpr u32 SimTurfStorageOffset(u32 orig, bool pool, bool creator) noexcept {
-    return kSimTurfStorageBit | (pool ? kSimTurfStoragePool : 0u) | (creator ? kSimTurfStorageCreator : 0u) | (orig & 0xffffu);
+/// (longshot) A storage buffer of the renderer's own for a list of the game's (ir_opt/list_pass.h, gpu/vk/game_lists.h), standing in
+/// for the records at the address in c0+(cbuf_offset & 0xffff): bit 31 (c0 holds 64 KiB, so no real offset has it). Bit 30: it is
+/// made for this program, which fills it or is given it filled (else it is read, from the game's own when there is none); bits
+/// 16 to 23: which list
+inline constexpr u32 kListStorage = 1u << 31, kListStorageMade = 1u << 30;
+[[nodiscard]] constexpr u32 ListStorageOffset(u32 orig, u32 list, bool made) noexcept {
+    return kListStorage | (made ? kListStorageMade : 0u) | (list & 0xffu) << 16 | (orig & 0xffffu);
 }
-[[nodiscard]] constexpr bool IsSimTurfStorage(const StorageBufferDescriptor& d) noexcept {
-    return d.cbuf_index == 0 && d.count == 1 && (d.cbuf_offset & kSimTurfStorageBit) != 0;
+[[nodiscard]] constexpr bool IsListStorage(const StorageBufferDescriptor& d) noexcept {
+    return d.cbuf_index == 0 && d.count == 1 && (d.cbuf_offset & kListStorage) != 0;
 }
-[[nodiscard]] constexpr u32 SimTurfStorageOrig(const StorageBufferDescriptor& d) noexcept {
-    return IsSimTurfStorage(d) ? d.cbuf_offset & 0xffffu : d.cbuf_offset;
+[[nodiscard]] constexpr u32 ListStorageList(u32 cbuf_offset) noexcept { return cbuf_offset >> 16 & 0xffu; }
+/// Where the bank has the address a descriptor stands for
+[[nodiscard]] constexpr u32 StorageOffset(const StorageBufferDescriptor& d) noexcept {
+    return IsListStorage(d) ? d.cbuf_offset & 0xffffu : d.cbuf_offset;
 }
 
 struct TextureBufferDescriptor {

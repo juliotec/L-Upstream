@@ -94,6 +94,13 @@ foreach(entry ${LS_AREAS})
   endforeach()
 endforeach()
 
+# (and the checks of the games' own rendering, beside it: a package is found by its folder)
+file(GLOB package_checks CONFIGURE_DEPENDS "${REPO}/games/*/renderer/tests/tests.cmake")
+foreach(d ${package_checks})
+  get_filename_component(d "${d}" DIRECTORY)
+  list(APPEND LS_TEST_DIRS "renderer=${d}")
+endforeach()
+
 # ---- cuts: each folder's cuts.toml, written into ${LS_GEN}/cut/<name>.inc as their sources change ----
 set(cut_dirs "")
 foreach(entry ${LS_TEST_DIRS})

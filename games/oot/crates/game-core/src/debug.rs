@@ -708,7 +708,7 @@ impl Tools {
     /// The Debug tab's tools at Link's update (`game_update_player_cheats`).
     fn update(&mut self, g: &mut GuestCtx<'_>, actor: u64, components: u64) {
         self.travel.perf_pose(actor);
-        crate::travel::Traveller::turf_actor(actor);
+        crate::travel::Traveller::player_at(actor);
         // An event that takes Link (a map change he flew into, the age switch's, a cutscene) waits for him to stand,
         // and the flight holds him in the air: the screen the event had faded stayed black until the flight was
         // switched off. While an event plays he is let go and lands; the flight takes him again, from where he then

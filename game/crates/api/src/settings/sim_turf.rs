@@ -1,4 +1,4 @@
-//! The simulated turf around Link's preset (#2772; main's `gpu/vk/settings/sim_turf.cpp` and `gpu/vk/sim_turf_population.h`,
+//! The simulated turf around Link's preset (#2772; `games/oot/renderer/`,
 //! the game's since #2434): the rows the Turf preset sets (`game/mods/graphics/mod.toml`, on the Simulated turf page),
 //! each preset's values, and the rules (`longshot-game` `settings_now` `rules_after`, [`after`]): choosing a preset puts
 //! its values in (Off only Density, to zero), a row moved by hand makes the preset the one the rows now match, else
@@ -128,7 +128,7 @@ mod tests {
             .collect();
         assert_eq!(options, names);
         assert_eq!(get(PRESET)["default"].as_i64(), Some(AUTO));
-        // (the ends sim_turf_population.h holds the rows to: max_blades_per_patch, max_reach, max_fade_start)
+        // (the ends of the rows)
         let ends = |key: &str| (get(key)["min"].as_i64().unwrap(), get(key)["max"].as_i64().unwrap());
         assert_eq!([ends(ROWS[0]), ends(ROWS[1]), ends(ROWS[2])], [(0, 150), (1, 100), (0, 43)]);
     }

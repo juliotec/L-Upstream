@@ -214,11 +214,11 @@ enum class ProgramKind { Graphics, Compute, Mesh };
 /// The program variant for the bound state (translated at first use; null when it does not translate).
 /// color_types: the attachments' Shader::AttributeType (Float / SignedInt / UnsignedInt), for the fragment outputs.
 /// Graphics programs may come back not ready yet (translation queued): the draw leaves itself out or program_wait()s.
-const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t color_types[8], bool actor_turf = false);
+const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t color_types[8], bool own_lists = false);
 uint64_t compute_code_key(const NvnState& s);   // (longshot) the bound compute program's code key, 0: none
 std::string program_textures(const NvnState& s, const Program& p);   // (longshot, for logs)
 std::string program_code_keys(const NvnState& s);   // (longshot) " stage:key" for each of the bound program's codes
-const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t color_types[8], bool actor_turf = false);
+const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t color_types[8], bool own_lists = false);
 void program_wait(const Program* p);
 /// (longshot) The variant of plain (a ready program program_for gave for this state) whose descriptors seg names are bound as
 /// pieces: found, or translated now on this thread, with plain's texture questions and answers, so that its stages' descriptors
@@ -248,10 +248,10 @@ struct SeedVariants {
     size_t variants = 0, questions = 0;
     bool kept = false, failed = false, capped = false;
 };
-/// With want_actor, only a selected actor variant of a turf pool producer, under its own program key.
+/// With want_variant, only the variant over the package's lists of a program that has one (vk_game_lists.h), if its key is wanted.
 /// On a refresh with a complete cache, require the driver's pipeline before keeping a new variant.
 SeedVariants seed_compute(size_t i, size_t cap, const std::function<void(Program&)>& made,
-                          const std::function<bool(uint64_t)>& want_actor = {},
+                          const std::function<bool(uint64_t)>& want_variant = {},
                           const std::function<bool(Program&)>& before_save = {});
 /// (longshot, the prediction: vk_predict.cpp) a kept graphics program variant as longshot_programs.bin has it: each stage's SPIR-V
 struct KeptProgram {
@@ -327,10 +327,9 @@ const Program* seed_variant_of(const uint64_t code[3], bool mesh, const uint32_t
 /// (longshot) The variant nothing bound makes (each texture as its instruction declares it), kept the same way: what a state list
 /// record with variant 0 and no answers or questions stands for (one converted from records that hold no texture answers)
 const Program* seed_plain_of(const uint64_t code[3], bool mesh, const uint32_t attributes[16], const uint8_t color_types[8]);
-/// A second program for a portable state when the draw reads an actor grass pool or matches a curve patch.
+/// A second program for a portable state when the draw reads one of the package's lists or matches a curve patch.
 const Program* seed_draw_variant(const Program& stock, const uint64_t code[3], bool mesh, const uint32_t attributes[16],
                                  const uint8_t color_types[8], const program_hooks::Table* hooks);
-uint64_t turf_program_key(uint64_t stock_key, bool actor_turf);
 /// (longshot) That variant if it is loaded and ready: every slot answering the type its instruction declares. Its own variant is
 /// the hash of those answers, not 0, so program_find_portable(key, 0) does not find it (state_list_prepare looks here first)
 const Program* program_find_plain(uint64_t key);

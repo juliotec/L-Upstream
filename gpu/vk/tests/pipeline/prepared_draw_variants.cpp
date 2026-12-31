@@ -8,9 +8,14 @@ struct Program { uint64_t key; bool layout = true; };
 struct State { int topo = 3; };
 struct Signature { int vattr = 0, color_types = 0; };
 uint64_t program_created_key(uint64_t serial, int, int) { return serial; }
-[[maybe_unused]] uint64_t turf_program_key(uint64_t key, bool actor) { return actor ? key + 1 : key; }
+namespace game_lists {
+const int* given = nullptr;
+[[maybe_unused]] uint64_t variant_key(uint64_t key) { return key + 1; }
+}
 
-std::vector<uint64_t> at_create(bool mesh, bool kept) {
+std::vector<uint64_t> at_create(bool mesh, bool kept, bool lists = true) {
+    static const int some = 0;
+    game_lists::given = lists ? &some : nullptr;
     const struct { bool mesh; } made{mesh};
     const struct { uint64_t serial; } prog{17};
     const Signature index_signatures[2]{};
@@ -22,10 +27,11 @@ std::vector<uint64_t> at_create(bool mesh, bool kept) {
     return keys;
 }
 
-TEST_CASE("Create queues each kept turf layout once, only for mesh programs") {
+TEST_CASE("Create queues each kept variant over the package's lists once, only for mesh programs") {
     CHECK(at_create(true, true) == std::vector<uint64_t>({17, 18}));
     CHECK(at_create(true, false) == std::vector<uint64_t>({17}));
     CHECK(at_create(false, true) == std::vector<uint64_t>({17}));
+    CHECK(at_create(true, true, false) == std::vector<uint64_t>({17}));
 }
 
 TEST_CASE("the original and specialized programs get distinct notes for the same resolved state") {

@@ -20,9 +20,9 @@ bool pipelines_stamp_ok(uint64_t stamp) { return stamp == program_cache_stamp();
 #include "cut/predicted_readers.inc"
 std::vector<int> calls;   // (7 fsr4, 1 prepare, 6 state list, 5 predict, 2 precompile, 3 save, 8 publish, 4 remove)
 bool empty_states = false, fresh_seed = true, pending = false, all_mode = true;
-bool actor = false;
-bool turf_listed() { return actor; }
-bool want_turf(uint64_t key) { return key == 11; }
+bool lists = false;
+bool lists_planned() { return lists; }
+bool want_variant(uint64_t key) { return key == 11; }
 bool seed_is_compute(size_t k) { return k == 1; }
 bool stop_on_save = false, stopped = false;
 bool prepare_stopped() { return stopped; }
@@ -68,11 +68,11 @@ void seed_compute(size_t k, size_t cap, const std::function<void(Program&)>& mad
 }
 void seed_close() { calls.push_back(10); }
 void state_list_prepare(void (*progress)(size_t, size_t), bool open_seed = false) {
-    if (open_seed == actor || !progress) std::exit(7);
+    if (open_seed == lists || !progress) std::exit(7);
     calls.push_back(6);
     if (!empty_states) progress(1, 4), progress(4, 4);
 }
-int seed_open() { if (!actor) std::exit(8); return 3; }
+int seed_open() { if (!lists) std::exit(8); return 3; }
 void logf(const char*, ...) { if (!fail_warm && !fail_save) std::exit(9); }
 bool warm_libraries(void (*)(size_t, size_t)) { std::exit(10); }
 struct PreparedFor { int warmed = 1; };
@@ -98,7 +98,7 @@ bool compile_all() { return all_mode; }
 void precompile_run(void (*progress)(size_t, size_t)) { calls.push_back(2), progress(1, 2); }
 void pipeline_cache_save(bool force) {
     if (!force) std::exit(2);
-    if (actor && precompile_covers_notes()) std::exit(31);
+    if (lists && precompile_covers_notes()) std::exit(31);
     stopped = stop_on_save;
     using Outcome = precompile_save::Outcome;
     // The driver replaced bytes without growing the cache.
@@ -155,7 +155,7 @@ static int run_case(const std::string& c) {   // ("mode level predicts complete"
     if (!run() || calls != want) return 2;
     calls.clear();
     if (reuse_seed(nullptr, false, false) || !calls.empty()) return 3;
-    actor = true;
+    lists = true;
     if (reuse_seed(nullptr, false, false) || !calls.empty()) return 4;
     // A previous play warmed All. No graphics notes change. Only new alternates need a driver call.
     const uint64_t built[] = {42, 3, 1, 0x454c4f4857544c42ULL};

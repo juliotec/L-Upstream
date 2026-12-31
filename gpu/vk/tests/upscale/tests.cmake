@@ -15,7 +15,7 @@ ls_test(fsr3_image_retirement SOURCES fsr_image_retirement.cpp NO_DOCTEST
 ls_test(fsr3fi_image_retirement SOURCES fsr_image_retirement.cpp NO_DOCTEST DEFINES FI
         CUTS fsr_ret_replay dsv_submit fsr_ret_finish fsr3fi_drs_image fsr3fi_ret_backend
         INCLUDES "${REPO}/gpu/vk" NEEDS vulkan_headers unix FLAGS -Wno-missing-field-initializers WARN)
-set(fsr_uo_cuts dsv_sim_turf_sample dsv_recording_res dw_buffer_ref fsr_uo_uniform_upload fsr_uo_stream dsv_begin fsr_uo_recording_wait
+set(fsr_uo_cuts dsv_recording_res dw_buffer_ref fsr_uo_uniform_upload fsr_uo_stream dsv_begin fsr_uo_recording_wait
     fsr_uo_slot_begin fsr_uo_begin_recording)
 set(fsr_uo_flags FLAGS "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" "SHELL:-include \"${REPO}/gpu/vk/flat_map.h\""
     -Wno-missing-field-initializers -Wno-unused-variable)

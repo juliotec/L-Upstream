@@ -31,15 +31,27 @@ TEST_CASE("a line that is none is left out and said") {
 }
 
 TEST_CASE("a role's values are read in its order, all of them, decimal or hex") {
-    const Table t = parse("uv-scroll 00000000000000aa time=10:80 speed-a=12:74 speed-b=12:75;turf-list 00000000000000bb header=0x40 cap=143360;"
+    const Table t = parse("uv-scroll 00000000000000aa time=10:80 speed-a=12:74 speed-b=12:75;light-mask 00000000000000bb light=0x40 rays=143360;"
                           "terrain-layer 00000000000000cc height=-0.05");
     CHECK(t.wrong.empty());
-    REQUIRE((t.find(Role::UvScroll, 0xaa) && t.find(Role::TurfList, 0xbb) && t.find(Role::TerrainLayer, 0xcc)));
+    REQUIRE((t.find(Role::UvScroll, 0xaa) && t.find(Role::LightMask, 0xbb) && t.find(Role::TerrainLayer, 0xcc)));
     CHECK(t.find(Role::UvScroll, 0xaa)->values == std::vector<float>{10, 80, 12, 74, 12, 75});
-    CHECK(t.find(Role::TurfList, 0xbb)->values == std::vector<float>{64, 143360});
+    CHECK(t.find(Role::LightMask, 0xbb)->values == std::vector<float>{64, 143360});
     CHECK(t.find(Role::TerrainLayer, 0xcc)->values == std::vector<float>{-0.05f});
-    for (const char* values : {"", " header=0x40", " cap=1 header=2", " header=1 cap=", " header=1:2 cap=3", " header=1 cap=2x", " header=1 cap=2 cap=2"})
-        CHECK_MESSAGE(parse("turf-list 00000000000000bb" + std::string(values)).wrong.size() == 1, values);
+    for (const char* values : {"", " light=0x40", " rays=1 light=2", " light=1 rays=", " light=1:2 rays=3", " light=1 rays=2x", " light=1 rays=2 rays=2"})
+        CHECK_MESSAGE(parse("light-mask 00000000000000bb" + std::string(values)).wrong.size() == 1, values);
+}
+
+TEST_CASE("a package's own line keeps its tag and all its numbers, whatever their names") {
+    const Table t = parse("own:mist 00000000000000aa at=0x40 far=2.5;own: 00000000000000bb;own 00000000000000bb;own:mist 00000000000000bb at;own:mist 00000000000000bb =1");
+    CHECK(t.wrong.size() == 4);
+    REQUIRE(t.size() == 1);
+    const Entry* e = t.own({0, 0xaa});
+    REQUIRE(e);
+    CHECK(e->tag == "mist");
+    CHECK(e->values == std::vector<float>{64, 2.5f});
+    CHECK(t.own({0xbb, 0}) == nullptr);
+    CHECK(t.translation() != parse("own:rain 00000000000000aa at=0x40 far=2.5").translation());
 }
 
 TEST_CASE("the translation's stamp is of the roles that change one alone") {
@@ -50,7 +62,7 @@ TEST_CASE("the translation's stamp is of the roles that change one alone") {
     CHECK(parse("aa-weights 00000000000000bb;upscaler 00000000000000aa").translation() == one);
     CHECK(parse("upscaler 00000000000000ab").translation() != one);
     CHECK(parse("upscaler-full 00000000000000aa").translation() != one);
-    CHECK(parse("turf-pools 00000000000000aa cap=1").translation() != parse("turf-pools 00000000000000aa cap=2").translation());
+    CHECK(parse("own:x 00000000000000aa a=1").translation() != parse("own:x 00000000000000aa a=2").translation());
 }
 
 TEST_CASE("every package's list is one, and names a program once for a role") {

@@ -32,8 +32,12 @@ const FFX_GPU: &str = "third_party/fidelityfx-sdk/include/FidelityFX/gpu";
 /// The upscaler's option that is 0 in each variant that does not set it.
 const SHARPENS: &str = "FFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING";
 /// The folders whose generated files a full run owns, and how their names end: one no set makes any more is removed.
-const OWNED: [(&str, &str); 3] =
-    [("gpu/vk/shaders", "_spv.h"), ("gpu/vk/host_shaders", "_spv.h"), ("gen/shaders/mods", "")];
+const OWNED: [(&str, &str); 4] = [
+    ("gpu/vk/shaders", "_spv.h"),
+    ("gpu/vk/host_shaders", "_spv.h"),
+    ("gen/shaders/mods", ""),
+    ("gen/shaders/games", ""),
+];
 /// glslang's program, by either of its names.
 const GLSLANG: [&str; 2] = ["glslangValidator", "glslang"];
 
@@ -53,11 +57,14 @@ pub enum Set {
     /// `mod shaders` compiles a mod's (a fragment shader for Vulkan 1.0 keeping its source, -g): the files the system
     /// mods' trust hash covers (`schema::system_mods::shipped`).
     Mods,
+    /// The games' own rendering: every stage in `games/<id>/renderer/shaders/`, into `gen/shaders/games/<id>/<file>.spv`,
+    /// which the `game-renderers` crate builds in. Their `.glsl` files are what they include.
+    Games,
 }
 
 impl Set {
     /// Every set.
-    pub const ALL: [Set; 4] = [Set::Fsr3, Set::Host, Set::Builtin, Set::Mods];
+    pub const ALL: [Set; 5] = [Set::Fsr3, Set::Host, Set::Builtin, Set::Mods, Set::Games];
 
     /// Its name.
     pub fn name(self) -> &'static str {
@@ -66,6 +73,7 @@ impl Set {
             Set::Host => "host",
             Set::Builtin => "builtin",
             Set::Mods => "mods",
+            Set::Games => "games",
         }
     }
 }
@@ -237,6 +245,38 @@ pub fn make(root: &Path, glslang: &Path, sets: &[Set]) -> Result<usize, Error> {
     Ok(c.outputs.len())
 }
 
+/// For a build script: Longshot's compiled shaders made current: `true` when they were (or already were), `false` when there is no pinned
+/// glslang. A shader that does not compile stops the build, and so does a checkout that will not hold its shaders: said
+/// apart, because the reader has to make them where a write is taken. Two profiles' build scripts may both be here: one
+/// compiles at a time ([`make`]).
+pub fn current_for_build(root: &Path) -> bool {
+    let Some(glslang) = pinned(root) else { return false };
+    if let Err(e) = make(root, &glslang, &Set::ALL) {
+        match e.refused() {
+            Some(_) => panic!(
+                "Longshot's shaders cannot be written into this checkout: {e}. Its `gen/shaders` is missing or out of \
+                 date, and this tree cannot hold them: run `mise run shaders` while the tree is writable, or build from \
+                 a writable copy."
+            ),
+            None => panic!("Longshot's shaders do not compile: {e}"),
+        }
+    }
+    true
+}
+
+/// For a build script: the SPIR-V of the shader `file` of the game's package `id`, as the tree has it. One that is not there
+/// is empty unless it is `needed`: a build of tools or tests with no glslang goes on without, which the renderer says it
+/// cannot run.
+pub fn game_shader(root: &Path, id: &str, file: &str, needed: bool) -> Result<Vec<u8>, String> {
+    let path = at(root, &format!("{OUT}/games/{id}/{file}.spv"));
+    match fs::read(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !needed => Ok(Vec::new()),
+        read => {
+            read.map_err(|e| format!("{}: {e}: `mise run tools` then `mise run shaders` compiles it", path.display()))
+        }
+    }
+}
+
 /// The shaders of `sets` compiled twice, to the same bytes, nothing written: how many. Each FSR 3.1 module passes
 /// `spirv_val` when it is given.
 pub fn check(root: &Path, glslang: &Path, sets: &[Set], spirv_val: Option<&Path>) -> Result<usize, String> {
@@ -291,12 +331,25 @@ fn host_includes(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(all.into_iter().filter(|f| f.extension().is_some_and(|e| e == "glsl")).collect())
 }
 
-/// The inputs a full run finds by listing folders, from the root: the mods' effects, the host includes and the FidelityFX
-/// GPU tree.
+/// The files of every game's `renderer/shaders/`, each with its game's folder name, and the docs' example's.
+fn game_shaders(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let games = fs::read_dir(at(root, "games")).into_iter().flatten().flatten();
+    let games = games.map(|g| (g.file_name().to_string_lossy().into_owned(), g.path().join("renderer/shaders")));
+    let example = ("example".to_owned(), at(root, "game/crates/game-renderers/example/shaders"));
+    let mut found = Vec::new();
+    for (id, shaders) in games.chain([example]).filter(|(_, s)| s.is_dir()) {
+        found.extend(files_under(&shaders, |_| true)?.into_iter().map(|f| (id.clone(), f)));
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// The inputs a full run finds by listing folders, from the root: the mods' effects, the games' shaders, the host includes
+/// and the FidelityFX GPU tree.
 fn globbed(root: &Path) -> Result<BTreeSet<String>, String> {
     let mut found = BTreeSet::new();
     let files = [mod_effects(root)?, host_includes(root)?, files_under(&at(root, FFX_GPU), |_| true)?];
-    for file in files.iter().flatten() {
+    for file in files.iter().flatten().chain(game_shaders(root)?.iter().map(|(_, f)| f)) {
         found.insert(rel_of(root, file)?);
     }
     Ok(found)
@@ -630,6 +683,23 @@ fn jobs(root: &Path, sets: &[Set], scratch: &Path) -> Result<(Vec<Job>, BTreeSet
                         out: format!("gen/shaders/mods/{in_mods}.spv"),
                     });
                     inputs.insert(rel_of(root, &file)?);
+                }
+            }
+            Set::Games => {
+                for (game, file) in game_shaders(root)? {
+                    inputs.insert(rel_of(root, &file)?);
+                    if file.extension().is_some_and(|e| e == "glsl") {
+                        continue;
+                    }
+                    let name = file.file_name().unwrap_or_default().to_string_lossy();
+                    jobs.push(Job {
+                        set: *set,
+                        args: vec!["--target-env".into(), "vulkan1.3".into(), file.clone().into()],
+                        array: None,
+                        head: String::new(),
+                        cwd: root.to_path_buf(),
+                        out: format!("gen/shaders/games/{game}/{name}.spv"),
+                    });
                 }
             }
         }

@@ -71,10 +71,6 @@ block = "struct StatsQuery {"
 source = "gpu/vk/vk_draw.cpp"
 block = "void stats_code_keys(FILE* f, uint32_t n)"
 
-[dsv_sim_turf_sample]
-source = "gpu/vk/vk_draw.cpp"
-block = "struct SimTurfSample {"
-
 [dsv_recording_res]
 source = "gpu/vk/vk_draw.cpp"
 block = "struct RecordingRes {"

@@ -28,6 +28,7 @@ How each part is implemented.
 | [Control bridge](reference/control-bridge.md) | driving a running game from tools and tests: the protocol, `Longshot.exe mod`'s commands and `longshot_ctl.py` |
 | [Pipeline state lists](reference/pipeline-states.md) | the shipped pipeline lists and the pipeline tour |
 | [A game's own shader programs](reference/game-shaders.md) | the programs a package gives the renderer a role for, and what each role does |
+| [A game's own rendering](reference/game-renderer.md) | drawing something of its own for one game: when a package's code is called, what it may use, an example |
 | [Releases](reference/releases.md) | versions, channels, the release workflow, making a release, signing, `tools.lock` |
 | [CI](reference/ci.md) | what Forgejo Actions runs, when, and on which runners |
 | [The C–Rust line](reference/ffi.md) | `game/game.h` and host-sys's `ffi.rs`, each generated from the other side (`cargo run -p ffi-gen`) |

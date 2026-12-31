@@ -4,7 +4,7 @@ use gen_shaders::Set;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: gen-shaders [all|fsr3|host|builtin|mods] [--check] [--pinned] [--glslang <exe>]
+const USAGE: &str = "usage: gen-shaders [all|fsr3|host|builtin|mods|games] [--check] [--pinned] [--glslang <exe>]
                    [--spirv-val <exe>] [--root <tree>]
 
   all (the default)  every set, then gen/shaders/STAMP; nothing is written when STAMP says the outputs are current

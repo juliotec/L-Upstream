@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "../render/rx_nvn.h"   /* (the NVN objects and command records: C) */
+#include "game_renderer.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -435,10 +436,12 @@ typedef struct LsVkHost {
     /* (version 77, #2434) the game's settings not at their defaults, a line each, into out (cap bytes, NUL-ended): the bug
        report's "Changes from the defaults" (game/game.h game_settings_changed) */
     void (*game_settings_changed)(char *out, size_t cap);
-    /* (version 81) Link's current world position, in game units (game/game.h game_turf_actor_position). Returns zero before
-       play, and from the title or the file select until his first update after it; else his last place, also while he
-       is not updated (a paused game, a load in play). Independent of the active camera (#2772) */
-    int (*turf_actor_position)(float position[3]);
+    /* (version 81) the player's current world position, in game units (game/game.h game_player_position). Returns zero before
+       play, and from the title or the file select until their first update after it; else their last place, also while they
+       are not updated (a paused game, a load in play). Independent of the active camera (#2772) */
+    int (*player_position)(float position[3]);
+    /* the running game's own rendering (its package's renderer/: game_renderer.h), NULL: none. Asked once, at the start */
+    const LsGameRenderer *(*game_renderer)(void);
     /* (version 83, #2434) the language the game plays in, as the host chose it at the start (host/nn_applet.c
        hos_game_language: HOS_LANGUAGE, the settings' Game language, a mod's game language's base, language.txt, else
        "en-US"), once the game chose it, NULL before: the renderer reads no settings line for it. Any thread */
@@ -544,14 +547,6 @@ typedef struct LsVkJitter {
 } LsVkJitter;
 
 /* what the back end gives the executable: the rx_* functions (gpu/render/rx_nvn.h, rx_core) */
-typedef struct LsVkTurfStats {
-    uint32_t blades, blade_budget;
-    uint32_t compute_groups, compute_limit;
-    uint32_t mesh_groups, mesh_limit;   /* busiest pool and hardware limit, native mesh or compute fallback */
-    uint32_t blade_demand, mesh_submitted, fade_power;
-    uint32_t mesh_trigger_groups;   /* workgroups that first activated automatic fade for these settings */
-} LsVkTurfStats;
-
 typedef struct LsVkRenderer {
     uint32_t version;
     int (*start)(void *hwnd);
@@ -652,9 +647,6 @@ typedef struct LsVkRenderer {
     /* (version 79) the frame statistics a mod reads (game/settings_caps.h LsFrameStats, longshot/stats): detail (LS_STATS_*)
        is what the reader needs, measured from now while one asks within a second; 1 filled. Any thread: the stats' lock */
     int (*frame_stats)(LsFrameStats *out, int detail);
-    /* (version 81) the simulated turf around Link's statistics (#2772, LsVkTurfStats): 1 filled. The control bridge's
-       turf_stats. Any thread */
-    int (*turf_stats)(LsVkTurfStats *out);
     /* (version 86) a PNG of the next present at the picture's own size (the game's output after the output effects,
        without Longshot's overlays), written to path on a thread of its own, which then calls done(ctx, the present, 1
        when the file was written): a mod's gfx.screenshot. 0: not taken (too many waiting). Any thread */

@@ -36,12 +36,8 @@
 #endif
 
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
-#include "shader_recompiler/ir_opt/sim_turf_pool_pass.h"   // adaptive simulated-turf lists: sim_turf_private_binding
 #include "note_pack.h"
 #include "fallback_overlap.h"
-#include "sim_turf_capacity.h"
-#include "sim_turf_population.h"
-#include "host_shaders/turf_population_comp_spv.h"
 
 #include "vk_paths.h"
 #include "vk_progress.h"   // (PrepareWork: prepare_run's count of the programs, each at its cost)
@@ -202,12 +198,12 @@ void texture_demand(uint32_t handle, DemandList& out) {
     if (handle && texture_of((int)(handle & 0xFFFFF), &t, &v, &has_view) && texture_unswizzle_source(&t, &gpu, &size))
         out.push_back({gpu, size, DemandClass::Storage, false});
 }
-/// A storage descriptor the resolver leaves to build_descriptors: the renderer's own (miss_binding), and a simulated-turf
-/// one (Longshot grass), whose buffer build_descriptors chooses at the draw: its private one, or the game's own only when
-/// there is none. Read here, the game's range would be planned for (segments, admission) on every draw that binds the
-/// private one
+/// A storage descriptor the resolver leaves to build_descriptors: the renderer's own (miss_binding), and one of a list
+/// with more room (vk_game_lists.h), whose buffer build_descriptors chooses at the draw: the renderer's, or the game's own only
+/// when there is none. Read here, the game's range would be planned for (segments, admission) on every draw that binds the
+/// renderer's
 static bool resolver_skips(const Shader::StorageBufferDescriptor& d) {
-    return (d.count == 1 && d.cbuf_index == 0 && d.cbuf_offset == 0xff0) || Shader::IsSimTurfStorage(d);
+    return (d.count == 1 && d.cbuf_index == 0 && d.cbuf_offset == 0xff0) || Shader::IsListStorage(d);
 }
 
 /// The descriptors' buffers of program p, as build_descriptors binds them

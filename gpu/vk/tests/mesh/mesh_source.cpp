@@ -23,7 +23,7 @@ TEST_CASE("RX_VK_MESH_CONV in vk_draw.cpp and vk_replay.cpp") {
     const std::string barrier = replay.substr(b, replay.find("        // ---- work ----", b) - b);
     CHECK(src_at(barrier, "full_barrier(cmd, \"barrier (the game's nvnCommandBufferBarrier)\");") <
           src_at(barrier, "mesh_conv_at_barrier(cmd, p + h.size, end);"));
-    const std::string loop = src_block(replay, "void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActorSnapshot& turf_actor");
+    const std::string loop = src_block(replay, "void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const SubmitSnapshot& snapshot");
     const size_t rescan = src_at(loop, "if (p == mesh_rescan_at) mesh_conv_at_barrier(cmd, p + h.size, end, true);");
     CHECK((rescan > src_at(loop, "switch (h.op) {") && rescan > src_at(loop, "early_split(cmd);")));
     const size_t m = src_at(replay, "        case NOP_DRAW_MESH: {");

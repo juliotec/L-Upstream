@@ -13,7 +13,7 @@ struct DispatchCall { uint32_t x, y, z; uint64_t indirect; };
 std::vector<DispatchCall> dispatches;
 int skip_tails = 0;
 void skip_tail_before_dispatch(VkCommandBuffer, NvnState&) { skip_tails++; }
-void dispatch(VkCommandBuffer, NvnState&, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect, const void*, const void*) {
+void dispatch(VkCommandBuffer, NvnState&, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect, const void*) {
     dispatches.push_back({x, y, z, indirect});
 }
 bool dlss_async_on() { return false; }
@@ -26,8 +26,7 @@ void run_replay(NvnState& s, uint32_t op, const P& payload_data) {
     VkCommandBuffer cmd = 1;
     const uint8_t* a = reinterpret_cast<const uint8_t*>(&payload_data);
     const uint32_t avail = sizeof payload_data;
-    const void* turf_actor = nullptr;
-    const void* focal_state = nullptr;
+    const void* snapshot = nullptr;
     const struct { uint32_t op; } h{op};
     switch (h.op) {
 #include "cut/render_enable_dispatch_ops.inc"

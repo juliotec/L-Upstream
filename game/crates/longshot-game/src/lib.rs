@@ -61,6 +61,7 @@ pub mod prompts;
 pub mod reader;
 pub mod rebuild;
 pub mod registry;
+pub mod renderer;
 pub mod reshade_presets;
 pub mod romfs;
 pub mod run_set;

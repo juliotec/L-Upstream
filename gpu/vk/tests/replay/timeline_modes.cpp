@@ -11,10 +11,9 @@ void signal(uint64_t v) {
   REQUIRE(v > last);
   last = v, pushed = v, allocations++;
 }
-struct TurfActorSnapshot {};
-struct FocalSnapshot {};
-bool run_submit(const uint64_t*, int, uint64_t value, uint64_t, bool, TurfActorSnapshot, FocalSnapshot) { return signal(value), true; }
-void submit_job(std::vector<uint64_t>&, uint64_t value, uint64_t, const TurfActorSnapshot&, const FocalSnapshot&) { signal(value); }
+struct SubmitSnapshot {};
+bool run_submit(const uint64_t*, int, uint64_t value, uint64_t, bool, SubmitSnapshot) { return signal(value), true; }
+void submit_job(std::vector<uint64_t>&, uint64_t value, uint64_t, const SubmitSnapshot&) { signal(value); }
 #include "cut/tm_do_submit.inc"
 void direct_present() {
 #include "cut/tm_direct_present.inc"
@@ -23,8 +22,7 @@ void direct_present() {
 void ordered_submit() {
   std::vector<uint64_t> h;
   uint64_t queue = 0;
-  TurfActorSnapshot turf_actor;
-  FocalSnapshot focal_state;
+  SubmitSnapshot snapshot;
 #include "cut/tm_ordered_submit.inc"
 }
 void ordered_present() {
@@ -50,13 +48,13 @@ void queued(Kind kind) {
 
 TEST_CASE("timeline values across ordered, dump/legacy and queued paths") {
   for (unsigned frame = 0; frame < 100; frame++) {   // (normal replay, a frame dump's legacy replay, normal again)
-    ordered_submit(), ordered_present(), do_submit(nullptr, 0, {}, {}), direct_present(), ordered_submit(), ordered_present();
+    ordered_submit(), ordered_present(), do_submit(nullptr, 0, {}), direct_present(), ordered_submit(), ordered_present();
   }
   CHECK((last == 600 && q_values == 600 && allocations == 600));
-  for (unsigned i = 0; i < 100; i++) do_submit(nullptr, 0, {}, {}), direct_present(), queued(JOB_SUBMIT), queued(JOB_PRESENT);
+  for (unsigned i = 0; i < 100; i++) do_submit(nullptr, 0, {}), direct_present(), queued(JOB_SUBMIT), queued(JOB_PRESENT);
   CHECK((last == 1000 && q_values == 1000 && allocations == 1000));
   q_values = 1100;   // (ordered work allocated ahead of the last submission)
-  do_submit(nullptr, 0, {}, {});
+  do_submit(nullptr, 0, {});
   CHECK((last == 1101 && q_values == 1101));
   const std::string s = read_repo_file("gpu/vk/vk_replay.cpp");
   for (const char* f : {"void submit_q(", "void present_tagged("}) {

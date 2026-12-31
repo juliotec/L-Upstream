@@ -32,6 +32,7 @@
 #include "compute_gate.h"   // (ram_total_mb: a cgroup's memory limit; the compiler's RAM reserve)
 #include "vk_draw.h"
 #include "vk_new.h"   // (NewNothrow)
+#include "vk_game_lists.h"
 #include "vk_shader.h"
 #include "vk_progcache.h"
 #include "vk_pipelines.h"
@@ -851,8 +852,8 @@ void load_at_create(const nvn_prog& prog, const CreatedProgram& made) {
                     keys.push_back(k);
             };
             include(key);
-            // The indirect pool that picks the layout is known only at draw time.
-            if (made.mesh && key) include(turf_program_key(key, true));
+            // (whether a draw's list is the renderer's is known only at the draw)
+            if (made.mesh && key && game_lists::given) include(game_lists::variant_key(key));
         }
     }
     bool queue;

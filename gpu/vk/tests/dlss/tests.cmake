@@ -18,9 +18,6 @@ ls_test(dlss_why SOURCES why.cpp CUTS dlss_why_enum dlss_ngx_init INCLUDES "${RE
 ls_test(dlss_capture_scroll SOURCES capture_scroll.cpp CUTS capture_scroll capture_scroll_step capture_scroll_push WARN)
 ls_test(dlss_capture_xfb_patch SOURCES capture_xfb_patch.cpp CUTS capture_xfb_patch WARN)
 ls_test(dlss_capture_flow SOURCES capture_flow.cpp CUTS capture_flow_phase_step capture_flow_push capture_flow_light_ready capture_taken_already capture_stale capture_corners capture_stages_unfit capture_device_fit WARN)
-# (#1449, the simulated turf's motion: where a blade's corners are, run from the shader's own text; its push constants;
-# which of a frame's draws are taken; the switch)
-ls_test(dlss_turf SOURCES turf.cpp INCLUDES "${REPO}/gpu/vk" WARN)
 # (#1449, the mesh capture: the arena's layout, the runs' parameters, the upscale's push constants)
 ls_test(dlss_meshcap SOURCES meshcap.cpp INCLUDES "${REPO}/gpu/vk" WARN)
 # The DLSS plugin (dlss_plugin.h): opened, refused, missing; and nothing of NVIDIA's in the renderer. Fake plugins, in C

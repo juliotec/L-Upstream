@@ -37,11 +37,10 @@ extern char** environ;   // (translator_stamp's _environ: Darwin's <unistd.h> de
 
 #include "vk_new.h"   // (NewNothrow)
 #include "game_upscale_policy.h"   // (key_kept, network_left_out)
-#include "settings/sim_turf.h"
 #include "shader_recompiler/backend/spirv/mma_layout.h"
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/ir_opt/fragment_output_guard.h"
-#include "shader_recompiler/ir_opt/sim_turf_pool_pass.h"
+#include "shader_recompiler/ir_opt/list_pass.h"
 #include "shader_recompiler/ir_opt/curve_pass.h"
 #include "shader_recompiler/ir_opt/lens_eye_pass.h"
 #include "shader_recompiler/ir_opt/water_volume_pass.h"
@@ -185,6 +184,7 @@ void ptr_diag_log(uint64_t key, const char* kind) {
          kind, (unsigned long long)key, d.tracked, d.mixed, d.split, d.fallback, d.fallback_table, d.fallback_split);
 }
 } // namespace
+#include "vk_game_lists.h"
 #include "vk_shader.h"
 #include "mesh_mode.h"
 #ifndef LONGSHOT_ENV_H   // (env_on: the switches' one rule)
@@ -1097,7 +1097,7 @@ namespace {
 uint64_t stage_storage_base(const NvnState& s, const Stage& st, uint32_t binding) {
     if (binding >= st.info.storage_buffers_descriptors.size()) return 0;
     const auto& d = st.info.storage_buffers_descriptors[binding];
-    const uint32_t off = Shader::SimTurfStorageOrig(d);   // (a private one: the address it stands for, sim_turf_pool_pass.h)
+    const uint32_t off = Shader::StorageOffset(d);   // (one with more room: the address it stands for, list_pass.h)
     return stage_cbuf_word(s, st, d.cbuf_index, off) | (uint64_t)stage_cbuf_word(s, st, d.cbuf_index, off + 4) << 32;
 }
 uint32_t stage_storage_word(uint64_t base, uint32_t offset) {
@@ -1204,7 +1204,7 @@ void stage_handles(const NvnState& s, const Stage& st, uint32_t program, uint32_
         const uint64_t base = storage_base(table);
         if (!base || (base & 15)) return count;   // (the offsets are from the address rounded down to 16)
         const auto& d = st.info.storage_buffers_descriptors[table];
-        const uint64_t size = read_cbuf(d.cbuf_index, Shader::SimTurfStorageOrig(d) + 8);
+        const uint64_t size = read_cbuf(d.cbuf_index, Shader::StorageOffset(d) + 8);
         // (words 0 to 2 in one read, and only from a read that succeeded: a failed one gives zeros, which would pass for an
         // empty table and leave every element unbound)
         uint32_t header[3]{};
@@ -1939,14 +1939,23 @@ void mesh_nocull(Shader::IR::Program& program, uint64_t code_key) {
              made ? "off, every meshlet drawn" : "pattern not found, left as it is");
 }
 
-// Simulated turf's renderer-owned lists and runtime caps (ir_opt/sim_turf_pool_pass.h; vk_draw.cpp sim_turf_private_binding).
-void sim_turf_pools(Shader::IR::Program& program, uint64_t code_key, bool actor_turf) {
-    if (!actor_turf) return;
-    const std::string what = Shader::Optimization::SimTurfPools(program, code_key);
-    if (what.empty()) return;
-    if (what.find("made larger") != std::string::npos) Shader::Optimization::DeadCodeEliminationPass(program);
+/// A compute program's variant over the package's lists, or a mesh program's when it reads one (ir_opt/list_pass.h). False: it
+/// does not use them as the package says, and is left as it is
+bool move_lists(Shader::IR::Program& program, uint64_t code, bool mesh) {
+    std::string why = "it is none of the package's";
+    bool moved = false;
+    if (const LsVariant* const v = mesh ? nullptr : game_lists::variant_of(code)) {
+        why = Shader::Optimization::MoveLists(program, *game_lists::given, *v), moved = why.empty();
+    } else if (mesh) {
+        for (uint32_t i = 0; i < game_lists::given->variants_n && !moved; i++)
+            if (!game_lists::given->variants[i].tag)
+                why = Shader::Optimization::MoveLists(program, *game_lists::given, game_lists::given->variants[i]), moved = why.empty();
+    }
+    if (moved) Shader::Optimization::DeadCodeEliminationPass(program);
     static std::atomic<int> told{0};
-    if (told++ < 32) logf("vk: simulated turf: program %016llx: %s", (unsigned long long)code_key, what.c_str());
+    if ((moved || !mesh) && told++ < 32)
+        logf("vk: game lists: program %016llx: %s", (unsigned long long)code, moved ? "has the renderer's room" : why.c_str());
+    return moved;
 }
 
 // (longshot) A fragment program runs after its depth and stencil tests (EarlyFragmentTests) when the game asks for it
@@ -1971,20 +1980,13 @@ bool fragment_tests_early(const Code& fs, bool stores_frag_depth) {
 // the stamp, with a version of their own (kProgramCacheFormat): a change to how the cache is read or scheduled no longer throws
 // every player's translated programs away
 } // namespace
-bool sim_turf_pools_available() {
-    static const bool enabled = env_on_or("RX_VK_SIM_TURF_POOLS", 1);
-    return enabled && dev.push_descriptor && vkCmdPushDescriptorSetKHR && dev.max_push_descriptors >= 4;
-}
-
-bool sim_turf_pools_on() {
-    return sim_turf_actor_selected() && sim_turf_pools_available();
-}
-
 uint64_t translator_stamp() {
     uint64_t h = 0xCBF29CE484222325ull;
     const auto add = [&h](const void* d, size_t n) {
         for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t*)d)[i]) * 1099511628211ull;
     };
+    // (the package's lists, which its programs' variants are made from: a game with none keeps its caches)
+    if (const uint64_t lists = game_lists::stamp()) add(&lists, sizeof lists);
     // (what translates shaders, builder/crates/build-compile: a rebuild of anything else keeps the cache. It was the DLL's bytes, and every build
     // lost it)
     const uint64_t translator = LONGSHOT_SHADER_STAMP;
@@ -2312,7 +2314,7 @@ void spv_profile_lines(const Program& p, const std::vector<std::vector<uint32_t>
 }
 
 void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* fsc, const Code* csc,
-                    const uint8_t color_types[8], bool actor_turf = false) {
+                    const uint8_t color_types[8], bool own_lists = false) {
     const auto t0 = std::chrono::steady_clock::now();
     QuestionsNoted noted{p};
     ptr_diag_reset();
@@ -2371,7 +2373,7 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
             } reset_table;
             auto t = translate(env, false);
             questions += env.texture_questions;
-            sim_turf_pools(t->program, csc->key, actor_turf);
+            if (own_lists && !move_lists(t->program, csc->key, false)) throw std::runtime_error("no variant over the package's lists");
             Shader::RuntimeInfo rt{};
             dump_ir(p, "compute", t->program);   // (before the SPIR-V: the programs it fails on are the ones to read)
             if (getenv("RX_VK_IR"))
@@ -2596,11 +2598,6 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
 
 } // namespace
 
-// The two layouts can coexist in the same cache, independently of the current menu selection.
-uint64_t turf_program_key(uint64_t stock_key, bool actor_turf) {
-    return actor_turf ? hash_bytes("sim-turf-actor", 14, stock_key) : stock_key;
-}
-
 namespace {
 
 /// The mesh registers of an NVN2 task / mesh pair as the Switch 2 driver sets them up (clc597.h SET_MESH_SHADER_A / B,
@@ -2641,7 +2638,7 @@ int bank_stage(const Code& c) {
 }
 
 void translate_mesh_into(Program& p, const NvnState& s, const Code* task, const Code& mesh, const Code* prim,
-                         const Code* fsc, const uint8_t color_types[8], bool actor_turf = false, bool require_pool = false) {
+                         const Code* fsc, const uint8_t color_types[8], bool own_lists = false, bool require_lists = false) {
     const auto t0 = std::chrono::steady_clock::now();
     QuestionsNoted noted{p};
     ptr_diag_reset();
@@ -2687,15 +2684,12 @@ void translate_mesh_into(Program& p, const NvnState& s, const Code* task, const 
         Env menv{s, mesh, Shader::Stage::Mesh};
         menv.set_mesh(mesh_regs, prim ? prim->sph : mesh.has_primitive_header ? mesh.primitive_header : nullptr);
         auto mesh_t = translate(menv, true, true);
-        sim_turf_pools(mesh_t->program, mesh.key, actor_turf);
-        // Only preparation probes before an indirect buffer identifies the layout. Leave unrelated meshes out
-        // before emission and cache_save. seed_variant_made releases any task module already made.
-        if (require_pool) {
-            const auto& buffers = mesh_t->program.info.storage_buffers_descriptors;
-            if (std::none_of(buffers.begin(), buffers.end(), [](const auto& d) { return Shader::IsSimTurfStorage(d); })) {
-                p.failed = true;
-                return;
-            }
+        const bool moved = own_lists && move_lists(mesh_t->program, mesh.key, true);
+        // Only preparation asks before a draw says that the list is the renderer's. Leave unrelated meshes out before
+        // emission and cache_save. seed_variant_made releases any task module already made.
+        if (require_lists && !moved) {
+            p.failed = true;
+            return;
         }
         dump_ir(p, "mesh", mesh_t->program, mesh.key);
         {
@@ -2859,7 +2853,7 @@ void translate_mesh_into(Program& p, const NvnState& s, const Code* task, const 
 
 /// An NVN2 mesh program: the stages that write the internal stage buffer are its task (attribute writes only, when
 /// there are two) and mesh programs; a header-only stage, its per-primitive outputs (shader_lock held)
-const Program* mesh_program_locked(const NvnState& s, const uint8_t color_types[8], bool actor_turf) {
+const Program* mesh_program_locked(const NvnState& s, const uint8_t color_types[8], bool own_lists) {
     if (!dev.mesh_shader && !dev.mesh_fallback) return nullptr;
     const auto& cs = codes_head_of(s.prog);
     SharedCode fsc, prim, task, mesh;
@@ -2873,7 +2867,7 @@ const Program* mesh_program_locked(const NvnState& s, const uint8_t color_types[
     if (logged < 6 && ++logged) log_program_stages(s, "mesh draw");
     if (!mesh) return nullptr;
     const bool fallback = dev.uses_mesh_fallback(task != nullptr);
-    const uint64_t key = turf_program_key(mesh_key(task.get(), *mesh, fsc.get(), prim.get(), color_types), actor_turf);
+    const uint64_t key = game_lists::variant_key(mesh_key(task.get(), *mesh, fsc.get(), prim.get(), color_types), own_lists);
     auto& variants = programs[key];
     program_cache_load(key, variants);
     const uint64_t codes[4] = {mesh->key, fsc ? fsc->key : 0, task ? task->key : 0, prim ? prim->key : 0};
@@ -2896,7 +2890,7 @@ const Program* mesh_program_locked(const NvnState& s, const uint8_t color_types[
     }
     if (!mesh.get()) return nullptr;
     const bool lowered_fallback = dev.uses_mesh_fallback(task != nullptr);
-    const uint64_t lowered_key = turf_program_key(mesh_key(task.get(), *mesh, fsc.get(), prim.get(), color_types), actor_turf);
+    const uint64_t lowered_key = game_lists::variant_key(mesh_key(task.get(), *mesh, fsc.get(), prim.get(), color_types), own_lists);
     const uint64_t lowered_codes[4] = {mesh->key, fsc ? fsc->key : 0, task ? task->key : 0, prim ? prim->key : 0};
     auto* target_variants = &variants;
     if (lowered_key != key || lowered_fallback != fallback) {
@@ -2932,9 +2926,9 @@ const Program* mesh_program_locked(const NvnState& s, const uint8_t color_types[
     job->prim = std::move(prim);
     job->fs = std::move(fsc);
     std::memcpy(job->ct, color_types, 8);
-    jobs_push([job, actor_turf] {
+    jobs_push([job, own_lists] {
         translate_mesh_into(*job->p, job->s, job->task.get(), *job->mesh,
-                            job->prim.get(), job->fs.get(), job->ct, actor_turf);
+                            job->prim.get(), job->fs.get(), job->ct, own_lists);
     }, false, &raw->ready, [job]() noexcept {
         job->p->failed = true;
         job->p->ready.store(true, std::memory_order_release);
@@ -2942,9 +2936,9 @@ const Program* mesh_program_locked(const NvnState& s, const uint8_t color_types[
     return raw;
 }
 
-const Program* mesh_program_for(const NvnState& s, const uint8_t color_types[8], bool actor_turf) {
+const Program* mesh_program_for(const NvnState& s, const uint8_t color_types[8], bool own_lists) {
     std::lock_guard lk(shader_mu);
-    return mesh_program_locked(s, color_types, actor_turf);
+    return mesh_program_locked(s, color_types, own_lists);
 }
 
 } // namespace
@@ -3066,7 +3060,7 @@ uint32_t answer_stage_mask(const Program& p) {
 }
 struct ProgFast {
     bool on = false;
-    bool actor_turf = false;
+    bool own_lists = false;
     int kind = 0;
     uint64_t serial = 0, stages = 0, bind = 0, reg = 0, ub = 0;
     int nvattr = 0;
@@ -3079,7 +3073,7 @@ struct ProgFast {
 constexpr int kProgFastSlots = 4;
 thread_local ProgFast prog_fast[kProgFastSlots];
 
-const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t color_types[8], bool actor_turf) {
+const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t color_types[8], bool own_lists) {
     if (!s.has_prog) return nullptr;
     {   // (the mods' CURVE hooks changed: the picks before it name the other variant of the programs they take)
         static thread_local uint64_t curves_seen = 0;
@@ -3106,7 +3100,7 @@ const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t co
     // draw: a draw of the same program with the same textures found its program through the full pick (the key, the answers' handles, a
     // compare). It stands now while the textures its answers are read from do (answer_stage_mask)
     for (const ProgFast& f : prog_fast) {
-        if (f.actor_turf != actor_turf) continue;
+        if (f.own_lists != own_lists) continue;
         if (!(f.on && f.p && f.p->ready.load(std::memory_order_acquire) && !f.p->failed)) continue;
         uint64_t fbind = f.bind;
         bool by_tex = false;
@@ -3130,7 +3124,7 @@ const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t co
     } else if (!compute) {
         input_hash = pick_inputs(s, color_types);
     }
-    const uint64_t key = turf_program_key(input_hash * 1099511628211ull ^ s.prog.serial, actor_turf);
+    const uint64_t key = game_lists::variant_key(input_hash * 1099511628211ull ^ s.prog.serial, own_lists);
     // (held across program_pick below and written through after it, though an insert into the FlatMap picks would move it
     // (flat_map.h): nothing in between inserts into this thread's picks. program_pick takes shader_mu, which is not recursive,
     // so it cannot reach program_for again; a callback from it into the draw path would have to look pk up anew)
@@ -3140,14 +3134,14 @@ const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t co
         int replace = kProgFastSlots - 1;
         for (int i = 0; i < kProgFastSlots; i++)
             if (prog_fast[i].on && prog_fast[i].p == p && prog_fast[i].kind == (int)kind &&
-                prog_fast[i].serial == s.prog.serial && prog_fast[i].actor_turf == actor_turf) {
+                prog_fast[i].serial == s.prog.serial && prog_fast[i].own_lists == own_lists) {
                 replace = i;
                 break;
             }
         for (int i = replace; i > 0; i--) prog_fast[i] = prog_fast[i - 1];
         ProgFast& f = prog_fast[0];
         f.on = true, f.kind = (int)kind, f.serial = s.prog.serial, f.stages = stages, f.bind = bind, f.reg = reg, f.ub = ub;
-        f.actor_turf = actor_turf;
+        f.own_lists = own_lists;
         f.nvattr = fast_nvattr, f.p = p;
         f.amask = compute ? ~0u : answer_stage_mask(*p);
         std::memcpy(f.tex_gen, s.tex_gen, sizeof f.tex_gen);
@@ -3168,8 +3162,8 @@ const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t co
     } else {
         st_none++;
     }
-    const Program* picked = mesh ? mesh_program_for(s, color_types, actor_turf)
-                                 : program_pick(s, kind, color_types, actor_turf);
+    const Program* picked = mesh ? mesh_program_for(s, color_types, own_lists)
+                                 : program_pick(s, kind, color_types, own_lists);
     if (picked && picked->ready.load(std::memory_order_acquire) && !picked->failed) {
         pk.p = picked;
         answer_handles(s, *picked, pk.handles);
@@ -3180,7 +3174,7 @@ const Program* program_for(const NvnState& s, ProgramKind kind, const uint8_t co
     return keep(picked);
 }
 
-const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t color_types[8], bool actor_turf) {
+const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t color_types[8], bool own_lists) {
     PROF_EXACT();   // (the picks' slow path: a translation, a cache read; PROF_PROGRAM samples the rest)
     const bool compute = kind == ProgramKind::Compute;
     std::lock_guard lk(shader_mu);
@@ -3195,8 +3189,8 @@ const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t c
     }
     // the variants of these stages, for these vertex input types and colour output types
     auto curve = compute ? nullptr : curve_for(stage_code[1].get());
-    actor_turf = actor_turf && compute && Shader::Optimization::IsSimTurfPoolProducer(stage_code[5]->key);
-    const uint64_t key = compute ? turf_program_key(stage_code[5]->key, actor_turf) :
+    own_lists = own_lists && compute && game_lists::variant_of(stage_code[5]->key);
+    const uint64_t key = compute ? game_lists::variant_key(stage_code[5]->key, own_lists) :
                                   graphics_key(*stage_code[0], stage_code[1].get(), s.vattr, color_types, curve.get());
     auto& variants = programs[key];
     program_cache_load(key, variants);
@@ -3215,8 +3209,8 @@ const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t c
         if (!c->header_only) stage_code[c->stage] = c;
     if (compute ? !stage_code[5] : !stage_code[0]) return nullptr;
     auto lowered_curve = compute ? nullptr : curve_for(stage_code[1].get());
-    const bool lowered_turf = actor_turf && compute && Shader::Optimization::IsSimTurfPoolProducer(stage_code[5]->key);
-    const uint64_t lowered_key = compute ? turf_program_key(stage_code[5]->key, lowered_turf)
+    const bool lowered_lists = own_lists && compute && game_lists::variant_of(stage_code[5]->key);
+    const uint64_t lowered_key = compute ? game_lists::variant_key(stage_code[5]->key, lowered_lists)
                                          : graphics_key(*stage_code[0], stage_code[1].get(), s.vattr, color_types, lowered_curve.get());
     const uint64_t lowered_codes[4] = {stage_code[compute ? 5 : 0]->key, !compute && stage_code[1] ? stage_code[1]->key : 0, 0, 0};
     auto* target_variants = &variants;
@@ -3244,7 +3238,7 @@ const Program* program_pick(const NvnState& s, ProgramKind kind, const uint8_t c
     if (compute || sync) {   // (compute: dispatches are never left out, so they are translated where they are)
         const auto t0 = std::chrono::steady_clock::now();
         translate_into(*raw, s, stage_code[0].get(), stage_code[1].get(), compute ? stage_code[5].get() : nullptr, color_types,
-                       lowered_turf);
+                       lowered_lists);
         st_translate_wait_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
         return raw->failed ? nullptr : raw;
     }
@@ -3581,7 +3575,7 @@ bool seed_is_compute(size_t i) {
 size_t seed_compute_warm_count(size_t i, bool (*stock)(uint64_t), bool (*selected)(uint64_t)) {
     const SeedStage* cs = seed_compute_stage(i);
     if (!cs || !cs->end) return 0;
-    const bool alternate = Shader::Optimization::IsSimTurfPoolProducer(cs->key) && selected(turf_program_key(cs->key, true));
+    const bool alternate = game_lists::variant_of(cs->key) && selected(game_lists::variant_key(cs->key, true));
     return size_t(stock(cs->key)) + size_t(alternate);
 }
 
@@ -3591,16 +3585,16 @@ size_t seed_compute_warm_count(size_t i, bool (*stock)(uint64_t), bool (*selecte
 // to cap: one of them is the variant play makes, which still_valid then finds kept. All go to longshot_programs.bin, as play keeps them,
 // and each new one is given to made (its modules live until it returns)
 SeedVariants seed_compute(size_t i, size_t cap, const std::function<void(Program&)>& made,
-                          const std::function<bool(uint64_t)>& want_actor,
+                          const std::function<bool(uint64_t)>& want_variant,
                           const std::function<bool(Program&)>& before_save) {
     static const uint8_t no_types[8]{};
     SeedVariants r;
     const SeedStage* cs = seed_compute_stage(i);
     if (!cs || !cs->end) return r;
-    const bool actor_turf = bool(want_actor);
-    if (actor_turf && !Shader::Optimization::IsSimTurfPoolProducer(cs->key)) return r;
-    const uint64_t key = turf_program_key(cs->key, actor_turf);
-    if (actor_turf && !want_actor(key)) return r;
+    const bool own_lists = bool(want_variant);
+    if (own_lists && !game_lists::variant_of(cs->key)) return r;
+    const uint64_t key = game_lists::variant_key(cs->key, own_lists);
+    if (own_lists && !want_variant(key)) return r;
     // (the variants kept already, by play or an earlier prepare: the others are
     // still asked for, as a kept base says nothing of them)
     std::unordered_set<uint64_t> variants;
@@ -3645,7 +3639,7 @@ SeedVariants seed_compute(size_t i, size_t cap, const std::function<void(Program
         t.p->key = key;
         t.p->compute = true;
         forced = &f, seed_capture = &t.spirv;
-        translate_into(*t.p, *blank, nullptr, nullptr, &code, no_types, actor_turf);
+        translate_into(*t.p, *blank, nullptr, nullptr, &code, no_types, own_lists);
         forced = nullptr, seed_capture = nullptr;
         t.asked = f.asked;
         return t;
@@ -3777,9 +3771,9 @@ static const Program* seed_variant_made(const uint64_t code[3], bool mesh, const
     if (!mesh) p->curve = curve ? curve : curve_for(fs);
     p->key = mesh ? mesh_key(by_stage[6] ? &code_of[6] : nullptr, code_of[7], fs, nullptr, color_types)
                   : graphics_key(code_of[0], fs, attributes, color_types, p->curve.get());
-    const bool actor_turf = mesh && stock;
+    const bool own_lists = mesh && stock;
     if (stock) {
-        if (actor_turf) p->key = turf_program_key(p->key, true);
+        if (own_lists) p->key = game_lists::variant_key(p->key, true);
         if (p->key == stock->key) return nullptr;
         if (const Program* kept = seed_draw_kept(p->key, *stock)) return kept;
     }
@@ -3790,7 +3784,7 @@ static const Program* seed_variant_made(const uint64_t code[3], bool mesh, const
     if (questions) questions_in = questions, questions_at = 0, answers_in = answers;
     struct Reset { ~Reset() { questions_in = nullptr, answers_in = nullptr; } } reset;
     if (mesh) translate_mesh_into(*p, *blank, by_stage[6] ? &code_of[6] : nullptr, code_of[7], nullptr, fs, color_types,
-                                  actor_turf, actor_turf);
+                                  own_lists, own_lists);
     else translate_into(*p, *blank, &code_of[0], fs, nullptr, color_types);
     if (p->failed) {
         for (Stage& st : p->stages)
@@ -3821,8 +3815,8 @@ const Program* seed_draw_variant(const Program& stock, const uint64_t code[3], b
                                  const uint8_t color_types[8], const program_hooks::Table* hooks) {
     std::shared_ptr<const program_hooks::Curve> curve;
     if (mesh) {
-        if (!sim_turf_pools_available()) return nullptr;
-        // Cheap necessary condition from PatchPoolReader. The IR pass itself decides before SPIR-V is made.
+        if (!game_lists::given) return nullptr;
+        // Cheap necessary condition of MoveLists. The IR pass itself decides before SPIR-V is made.
         bool candidate = false;
         for (const Stage& st : stock.stages)
             if (st.nvn_stage == 7)

@@ -1,0 +1,22 @@
+[package]
+name = "game-renderers"
+description = "The games' own rendering: each games/<id>/renderer/src/lib.rs, a module here, and the table the renderer takes of the running one's"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# (all a package's rendering may use: nothing of the game's side, so that it can be linked wherever the renderer runs)
+[dependencies]
+game-renderer.workspace = true
+
+[dev-dependencies]
+game-renderer = { workspace = true, features = ["fake"] }
+
+[build-dependencies]
+gen-shaders.workspace = true
+schema.workspace = true
+
+[lints]
+workspace = true

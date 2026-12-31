@@ -37,12 +37,8 @@
 #endif
 
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
-#include "shader_recompiler/ir_opt/sim_turf_pool_pass.h"   // adaptive simulated-turf lists: sim_turf_private_binding
 #include "note_pack.h"
 #include "fallback_overlap.h"
-#include "sim_turf_capacity.h"
-#include "sim_turf_population.h"
-#include "host_shaders/turf_population_comp_spv.h"
 
 #include "vk_paths.h"
 #include "vk_progress.h"   // (PrepareWork: prepare_run's count of the programs, each at its cost)

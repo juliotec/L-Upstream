@@ -35,7 +35,7 @@ enum {
     LS_CAP_DLSS5 = 1u << 18,
     /* (the DLSS 5 model has a choice: an RTX 50 with both files, NVIDIA's and the FP16 one) */
     LS_CAP_DLSS5_MODEL = 1u << 19,
-    /* (the renderer's simulated turf around Link can run: push descriptors and the turf's pools, gpu/vk/settings/sim_turf.cpp) */
+    /* (the game's package has rendering of its own and it runs here, gpu/vk/game_renderer.h) */
     LS_CAP_SIM_TURF = 1u << 20,
     /* (Snapdragon GSR 2 runs here: gpu/vk/vk_sgsr2.h) */
     LS_CAP_SGSR2 = 1u << 21,

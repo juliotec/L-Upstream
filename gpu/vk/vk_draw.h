@@ -113,11 +113,6 @@ void mesh_conv_written(uint64_t gpu, uint64_t bytes);
 void mesh_conv_carry_stats(int64_t* out);
 void mesh_conv_batch(VkCommandBuffer cmd, const mesh_conv::Item* items, size_t n);
 void mesh_conv_stats(int64_t out[7]);
-struct TurfActorSnapshot {
-    float position[3]{};
-    bool valid = false;
-    bool actor_turf = false;
-};
 // These game-side values travel with each submission, including a resumed one.
 // The draw thread must never consult the live pose of a later frame.
 inline thread_local const uint64_t* grapple_parts = nullptr;
@@ -127,13 +122,15 @@ struct FocalSnapshot {
     uint64_t cut_gen = 0;
     bool valid = false;
 };
+struct SubmitSnapshot {   // (what a submission's dispatches go by, as it was when the game submitted it)
+    LsState package{};    // (the game's own rendering's: game_renderer.h)
+    FocalSnapshot focal_state;
+};
 /// indirect: the workgroup counts' GPU address (x, y, z unused)
-void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,
-              const TurfActorSnapshot& turf_actor, const FocalSnapshot& focal_state);
+void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect, const SubmitSnapshot& snapshot);
 void draw_stats(int64_t* draws, int64_t* skipped, int64_t* dispatches, int64_t* pipelines);
 int64_t pipelines_built();   // (draw_stats' pipelines alone: any thread)
 int driver_builds();   // (the driver's pipeline builds under way, on any thread: any thread)
-int turf_stats(LsVkTurfStats* out);
 void draw_stats2(int64_t* passes, int64_t* mesh, double* pipeline_ms);
 void draw_stats3(int64_t* pending_skips, int64_t* waits, double* wait_ms);
 /// (longshot) pipelines linked from stage libraries in the draw, and the libraries asked of the driver for them: had, and cold;

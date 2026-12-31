@@ -1279,21 +1279,6 @@ static void cmd_option_get(int ci, const JDoc *d, int req, const char *id) {
     }
     reply_end(c, &b);
 }
-static void cmd_turf_stats(Conn *c, const char *id) {
-    LsVkTurfStats stats;
-    Buf b = {0};
-    reply_start(&b, id, 1);
-    if (G.game->turf_stats && G.game->turf_stats(&stats))
-        buf_printf(&b, ",\"turf\":{\"blades\":%u,\"budget\":%u,\"compute\":%u,\"compute_limit\":%u,"
-                       "\"mesh\":%u,\"mesh_limit\":%u,\"blade_demand\":%u,"
-                       "\"mesh_submitted\":%u,\"fade_power\":%u,\"mesh_trigger_groups\":%u}",
-                   stats.blades, stats.blade_budget, stats.compute_groups, stats.compute_limit,
-                   stats.mesh_groups, stats.mesh_limit, stats.blade_demand,
-                   stats.mesh_submitted, stats.fade_power, stats.mesh_trigger_groups);
-    else
-        buf_puts(&b, ",\"turf\":null");
-    reply_end(c, &b);
-}
 static void cmd_option_set(int ci, const JDoc *d, int req, const char *id) {
     Conn *c = &G.conns[ci];
     const char *name = str_arg(d, req, "name");
@@ -2223,7 +2208,6 @@ static void request(int ci, const char *line, size_t len) {
     else if (!strcmp(cmd, "shot")) cmd_shot(ci, &d, req, id);
     else if (!strcmp(cmd, "wait")) cmd_wait(ci, &d, req, id);
     else if (!strcmp(cmd, "option_get")) cmd_option_get(ci, &d, req, id);
-    else if (!strcmp(cmd, "turf_stats")) cmd_turf_stats(c, id);
     else if (!strcmp(cmd, "option_set")) cmd_option_set(ci, &d, req, id);
     else if (!strcmp(cmd, "subscribe")) cmd_subscribe(ci, &d, req, id);
     else if (!strcmp(cmd, "unsubscribe")) {
@@ -2672,7 +2656,6 @@ int rx_control_game_setting(int index, HosControlSetting *out);   /* (rx_backend
 int rx_control_game_setting_set(const char *key, int value, HosControlSetting *out);
 int rx_control_setting(int index, HosControlSetting *out);   /* (rx_backend.c: LsVkSetting's fields) */
 int rx_control_setting_set(const char *key, int value, HosControlSetting *out);
-int rx_control_turf_stats(LsVkTurfStats *out);
 int hos_mem_region(uint64_t addr, uint64_t size);           /* (hos_mem.c) */
 uint8_t *hos_guest_base(void);                              /* (rx_backend.c) */
 void hos_mark_written(const void *p, uint64_t n);          /* (hos_mem.c: the GPU mirror picks the pages up) */
@@ -2709,7 +2692,7 @@ static void game_relaunch(void) {   /* (as quit, for the restart the builder too
     rx_close_asked();
     hos_window_closed_exit();
 }
-static const char *game_renderer(void) { return rx_describe(); }
+static const char *game_gpu(void) { return rx_describe(); }
 #ifndef _WIN32
 int hos_display_push_key(int scancode);   /* (posix/display_sdl.c: the bridge's key command) */
 int hos_display_pointer(int action, int x, int y, uint32_t button);   /* (posix/display_sdl.c: the bridge's pointer command) */
@@ -2744,13 +2727,12 @@ static HosControlGame game = {
     .game_setting = rx_control_game_setting,
     .game_setting_set = rx_control_game_setting_set, .mem_region = game_mem_region, .mem_read = game_mem_read,
     .mem_write = game_mem_write, .save_root = game_save_root, .save_end = hos_fs_save_end, .log = game_log, .quit = game_quit,
-    .renderer = game_renderer, .map = game_current_map, .screen = game_screen, .destination = game_destination,
+    .renderer = game_gpu, .map = game_current_map, .screen = game_screen, .destination = game_destination,
     .teleport = game_teleport_ask, .teleport_result = game_teleport_result,
     .teleport_cancel = game_teleport_cancel, .age = game_age_ask, .game_state = game_state,
     .game_sample_ask = game_sample_ask, .game_sample_cancel = game_sample_cancel,
     .game_sample = game_sample, .game_watch = game_watch, .game_poll = game_poll,
     .restart_ask = hos_restart_now, .relaunch = game_relaunch, .picture = rx_control_picture, .overlays = rx_control_state,
-    .turf_stats = rx_control_turf_stats,
     .record_start = hos_input_record_start, .record_stop = hos_input_record_stop, .play_start = hos_input_play_start,
     .play_stop = hos_input_play_stop, .recorder = game_recorder, .mods = game_control_mods, .mods_free = game_free,
 #ifndef _WIN32

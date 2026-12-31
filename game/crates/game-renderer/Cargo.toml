@@ -1,0 +1,18 @@
+[package]
+name = "game-renderer"
+description = "What a game's own rendering (games/<id>/renderer/) is written with: the renderer's calls and services (gpu/vk/game_renderer.h), safe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# (a renderer that notes what it is asked for, for a package's tests: src/fake.rs)
+fake = []
+
+[dev-dependencies]
+game-renderer = { path = ".", features = ["fake"] }
+
+[lints]
+workspace = true

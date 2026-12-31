@@ -59,7 +59,6 @@ inline void guard_renderer(LsVkRenderer& t) {
     LSVK_GUARD(output_preview);
     LSVK_GUARD(startup_view);
     LSVK_GUARD(frame_stats);
-    LSVK_GUARD(turf_stats);
     LSVK_GUARD(shot_full);
     LSVK_GUARD(shot_pair);
     LSVK_GUARD(frame_samples);

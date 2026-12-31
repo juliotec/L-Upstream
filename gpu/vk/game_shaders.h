@@ -5,6 +5,8 @@
 //
 // A line: <role> <key, 16 hex digits> [<value>=<number>[:<number>...]]..., the values in the role's order, all of them; # begins a
 // comment. A number is decimal, or hex after 0x. A line that is none is left out and said (Table::wrong).
+// The role own:<tag> is for the package's own rendering (games/<id>/renderer/, game_renderer.h): the tag and the values are its own
+// words, and the renderer only tells it of the program.
 #pragma once
 
 #include <algorithm>
@@ -35,15 +37,12 @@ namespace lsvk::game_shaders {
     R(FallingLeaves, "falling-leaves", "", false)                                                                   \
     R(TerrainLayer, "terrain-layer", "height", false)                                                               \
     R(Gem, "gem", "", false)                                                                                        \
-    R(TurfList, "turf-list", "header cap", true)                                                                    \
-    R(TurfPools, "turf-pools", "cap", true)                                                                         \
-    R(TurfBlade, "turf-blade", "", false)                                                                           \
-    R(TurfRibbon, "turf-ribbon", "", false)                                                                         \
     R(SkipWithoutView, "skip-without-view", "", false)                                                              \
     R(NewPass, "new-pass", "", false)                                                                               \
     R(Unoptimized, "unoptimized", "", false)                                                                        \
     R(InlineLoads, "inline-loads", "", true)                                                                        \
-    R(MeshNoCull, "mesh-no-cull", "", true)
+    R(MeshNoCull, "mesh-no-cull", "", true)                                                                         \
+    R(Own, "own", "", true)
 
 enum class Role : uint8_t {
 #define R(id, word, values, translated) id,
@@ -68,6 +67,7 @@ inline constexpr uint32_t kGameplayUpscale = bit(Role::Upscaler) | bit(Role::Ups
 struct Entry {
     uint64_t key;
     std::vector<float> values;
+    std::string tag{};   // (Role::Own's: the package's word)
 };
 
 struct Table {
@@ -89,6 +89,12 @@ struct Table {
                 if (find((Role)i, k)) r |= bit((Role)i);
         return r;
     }
+    /// The package's own line of the program with these keys (null: it has none)
+    const Entry* own(std::initializer_list<uint64_t> keys) const {
+        for (const uint64_t k : keys)
+            if (const Entry* e = k ? find(Role::Own, k) : nullptr) return e;
+        return nullptr;
+    }
     size_t size() const {
         size_t n = 0;
         for (const auto& p : programs) n += p.size();
@@ -103,6 +109,7 @@ struct Table {
                 if (!h) h = 0xcbf29ce484222325ull;
                 for (const uint64_t v : {(uint64_t)i, e.key}) h = (h ^ v) * 1099511628211ull;
                 for (const float v : e.values) h = (h ^ std::bit_cast<uint32_t>(v)) * 1099511628211ull;
+                for (const char c : e.tag) h = (h ^ (uint8_t)c) * 1099511628211ull;
             }
         }
         return h;
@@ -117,14 +124,10 @@ inline std::string_view word(std::string_view& s) {
     s.remove_prefix(w.size());
     return w;
 }
-/// "<name>=<number>[:<number>...]" for a role's value `want`, its numbers into out
-inline bool value(std::string_view text, std::string_view want, std::vector<float>& out) {
-    const size_t colon = want.find(':');
-    const std::string_view name = want.substr(0, colon);
-    if (text.size() <= name.size() || !text.starts_with(name) || text[name.size()] != '=') return false;
-    const std::string numbers(text.substr(name.size() + 1));
-    const char* p = numbers.c_str();
-    for (int left = colon == want.npos ? 1 : want[colon + 1] - '0'; left; left--) {
+/// `left` numbers with : between them, into out
+inline bool numbers(const std::string& text, int left, std::vector<float>& out) {
+    const char* p = text.c_str();
+    for (; left; left--) {
         char* end = nullptr;
         out.push_back(std::strtof(p, &end));
         if (end == p || *end != (left > 1 ? ':' : '\0')) return false;
@@ -132,14 +135,28 @@ inline bool value(std::string_view text, std::string_view want, std::vector<floa
     }
     return true;
 }
+/// "<name>=<number>[:<number>...]" for a role's value `want`, its numbers into out
+inline bool value(std::string_view text, std::string_view want, std::vector<float>& out) {
+    const size_t colon = want.find(':');
+    const std::string_view name = want.substr(0, colon);
+    if (text.size() <= name.size() || !text.starts_with(name) || text[name.size()] != '=') return false;
+    return numbers(std::string(text.substr(name.size() + 1)), colon == want.npos ? 1 : want[colon + 1] - '0', out);
+}
 inline bool line(std::string_view s, Table& t) {
-    const std::string_view role = word(s), key = word(s);
+    std::string_view role = word(s);
+    const std::string_view key = word(s);
+    Entry e{};
+    if (role.starts_with("own:")) e.tag = role.substr(4), role = "own";
+    if (e.tag.empty() == (role == "own")) return false;   // (own with no tag)
     size_t at = 0;
     while (at < std::size(kRoles) && kRoles[at].word != role) at++;
     if (at == std::size(kRoles) || key.size() != 16 || key.find_first_not_of("0123456789abcdef") != key.npos) return false;
-    Entry e{std::strtoull(std::string(key).c_str(), nullptr, 16), {}};
+    e.key = std::strtoull(std::string(key).c_str(), nullptr, 16);
     for (std::string_view values = kRoles[at].values, want; !(want = word(values)).empty();)
         if (!value(word(s), want, e.values)) return false;
+    if (role == "own")
+        for (std::string_view v; !(v = word(s)).empty();)
+            if (const size_t at = v.find('='); at == v.npos || !at || !numbers(std::string(v.substr(at + 1)), 1, e.values)) return false;
     if (!e.key || !word(s).empty()) return false;
     t.programs[at].push_back(std::move(e));
     return true;

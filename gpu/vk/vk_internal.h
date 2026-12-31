@@ -176,7 +176,7 @@ struct Device {
     uint32_t subgroup_min = 0;            // (the fewest lanes a stage can be held to: fallback_lanes.h)
     uint32_t subgroup_size = 32, subgroup_max = 32;   // (the lanes a stage not pinned runs at, and the most it can have)
     uint32_t max_workgroup_subgroups = 0;   // (maxComputeWorkgroupSubgroups: a workgroup held to 32 lanes has at most 32 times this)
-    uint32_t max_mesh_groups = UINT32_MAX;   // (the workgroups {x, 1, 1} a native mesh draw may ask for: sim_turf_max_records)
+    uint32_t max_mesh_groups = UINT32_MAX;   // (the workgroups {x, 1, 1} a native mesh draw may ask for)
     VkDriverId driver_id{};
     bool radv_gcn = false;   // (longshot) RADV on a GCN 1-4 card (GFX6-8: RX 400/500, R9 2xx/3xx/Fury): fallback_size_policy.h
     // (longshot) what create_device learnt of this PC and the defaults it gets by it (device_policy.h); driver is what facts'
@@ -1059,7 +1059,6 @@ bool swapchain_dlssg();     // (vk_main.cpp: and DLSS-G makes its sets: V-Sync A
 void retire_swapchain();   // (dev.present_mu held)
 bool invalidate_lost_surface(VkResult result);   // (dev.present_mu held)
 bool replay_start();                          // vk_replay.cpp
-bool sim_turf_pools_on();                      // vk_shader.cpp
 bool precompile_wanted();                     // vk_draw.cpp
 uint64_t probe_load_ram_mb();                 // (vk_draw.cpp: load marker's RAM estimate in MB; UINT64_MAX: unknown)
 void precompile_run(void (*progress)(size_t done, size_t total));

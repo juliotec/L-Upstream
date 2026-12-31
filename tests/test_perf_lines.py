@@ -74,7 +74,7 @@ def check_source():
     # (main's replay has no dry pass to leave out: the hook is its one call, behind its switch)
     if replay.count("draw_perf_op(") != 1 or "if (perf_lines::lines()) [[unlikely]] draw_perf_op(s, h.op, a, avail);" not in replay:
         raise SystemExit("vk_replay.cpp: the op hook is not the replay's one, behind the switch")
-    rep = function(replay, "void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActorSnapshot& turf_actor,")
+    rep = function(replay, "void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const SubmitSnapshot& snapshot")
     before(rep, "perf_lines::OpScope perf_op_scope;", "for (;;) {", "replay: the op is not cleared when the replay returns")
     before(rep, "draw_perf_op(s, h.op, a, avail);", "switch (h.op) {", "replay: the op is not known before it is recorded")
     if "case NOP_DISCARD" in rep:

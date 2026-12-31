@@ -1301,8 +1301,8 @@ impl Traveller {
                 log::info(&format!("map: {line}"));
                 let mut p = lock(&PERF);
                 p.map.clone_from(&line);
-                // (the pose is of the map before: the next update of Link's gives this one's; the turf's place is this
-                // map's already, `turf_actor` earlier in this update)
+                // (the pose is of the map before: the next update of Link's gives this one's; the player's place is this
+                // map's already, `player_at` earlier in this update)
                 p.pose = None;
                 self.logged = line;
             }
@@ -1399,21 +1399,20 @@ impl Traveller {
         lock(&PERF).pose = pose.map(|p| (p, now));
     }
 
-    /// Link's position for the renderer's simulated turf (#2772, `game_turf_actor_position`): at each of his updates,
+    /// The player's position (`game_player_position`): at each of his updates,
     /// whatever the camera; none for a value no place has (a stray read).
-    pub fn turf_actor(actor: u64) {
-        lock(&PERF).turf = read_pos(actor).map(|pos| (pos, host_sys::time::now_ns()));
+    pub fn player_at(actor: u64) {
+        lock(&PERF).player = read_pos(actor).map(|pos| (pos, host_sys::time::now_ns()));
     }
 }
 
-/// Link's last position, for the simulated turf (#2772); `None` before the first map line, and once the title's screen
-/// or the file select has been seen since his last update (he never updates there). It holds while his updates stop in
-/// play (`game.pause()` under a photo mod's camera, #4375; a load): the turf is round him only while the camera is near
-/// it.
+/// The player's last position; `None` before the first map line, and once the title's screen
+/// or the file select has been seen since their last update (they never update there). It holds while the updates stop in
+/// play (`game.pause()` under a photo mod's camera, #4375; a load).
 #[must_use]
-pub fn turf_actor_position() -> Option<[f32; 3]> {
+pub fn player_position() -> Option<[f32; 3]> {
     let p = lock(&PERF);
-    let (pos, at) = p.turf.filter(|_| !p.map.is_empty())?;
+    let (pos, at) = p.player.filter(|_| !p.map.is_empty())?;
     crate::menus::title_seen_ns().is_none_or(|title| title <= at).then_some(pos)
 }
 
@@ -2314,11 +2313,11 @@ struct Perf {
     map: String,
     /// Link's position and the camera's yaw and pitch, and when.
     pose: Option<([f32; 5], i64)>,
-    /// Link's last position, for the simulated turf (#2772: [`turf_actor_position`]), and when.
-    turf: Option<([f32; 3], i64)>,
+    /// The player's last position ([`player_position`]), and when.
+    player: Option<([f32; 3], i64)>,
 }
 
-static PERF: Mutex<Perf> = Mutex::new(Perf { map: String::new(), pose: None, turf: None });
+static PERF: Mutex<Perf> = Mutex::new(Perf { map: String::new(), pose: None, player: None });
 static PERF_ON: AtomicBool = AtomicBool::new(false);
 
 /// The performance summary's place: the map line, and Link's pose when it is fresh and for that map.
@@ -2435,28 +2434,28 @@ pub(crate) mod tests {
             fake::write_u32(LINK + layout::ACTOR_POS + 4 * i as u64, v.to_bits());
         }
         lock(&PERF).map = "HyruleField_Child (child)".into();
-        Traveller::turf_actor(LINK);
-        assert_eq!(turf_actor_position(), Some([3.0, 4.0, -5.0]));
+        Traveller::player_at(LINK);
+        assert_eq!(player_position(), Some([3.0, 4.0, -5.0]));
         // (game.pause() under a photo mod's camera: his updates stop for as long as the mod holds it, #4375)
         fake::advance(60_000_000_000);
-        assert_eq!(turf_actor_position(), Some([3.0, 4.0, -5.0]), "a minute with no update");
+        assert_eq!(player_position(), Some([3.0, 4.0, -5.0]), "a minute with no update");
         // (its pause menu's screen, updating meanwhile, is not the title)
         crate::menus::note_screen(crate::layout::menus::PAUSE_SCREEN_VTABLE);
-        assert_eq!(turf_actor_position(), Some([3.0, 4.0, -5.0]), "the pause menu");
+        assert_eq!(player_position(), Some([3.0, 4.0, -5.0]), "the pause menu");
         // (back at the title or the file select: Link never updates there, so nothing clears the map; no place, also
         // once the title's movie has stopped its screen's updates; then a save loaded, his place again from his first
         // update, one at the very time of the title's last included)
         crate::menus::note_screen(crate::layout::menus::TITLE_SCREEN_VTABLE);
-        assert_eq!(turf_actor_position(), None, "the title");
+        assert_eq!(player_position(), None, "the title");
         fake::advance(60_000_000_000);
-        assert_eq!(turf_actor_position(), None, "the title's movie");
+        assert_eq!(player_position(), None, "the title's movie");
         crate::menus::note_screen(crate::layout::menus::TITLE_SCREEN_VTABLE);
-        Traveller::turf_actor(LINK);
-        assert_eq!(turf_actor_position(), Some([3.0, 4.0, -5.0]), "in play again");
+        Traveller::player_at(LINK);
+        assert_eq!(player_position(), Some([3.0, 4.0, -5.0]), "in play again");
         // (before the first map line: no place)
         lock(&PERF).map.clear();
-        assert_eq!(turf_actor_position(), None, "no map");
-        lock(&PERF).turf = None;
+        assert_eq!(player_position(), None, "no map");
+        lock(&PERF).player = None;
         crate::menus::forget_screens();
     }
 

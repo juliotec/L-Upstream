@@ -133,13 +133,13 @@ static std::unique_ptr<Recipe> recipe_make(const Program& p) {
             uint32_t used = d.index < Shader::Info::MAX_CBUFS ? info.constant_buffer_used_sizes[d.index] : 0;
             if (info.uses_global_memory)
                 for (const auto& b : info.storage_buffers_descriptors)
-                    if (b.cbuf_index == d.index) used = std::max(used, Shader::SimTurfStorageOrig(b) + b.count * 16u);
+                    if (b.cbuf_index == d.index) used = std::max(used, Shader::StorageOffset(b) + b.count * 16u);
             if (d.count != 1 || d.index >= 19) odd(4);
             r->ops.push_back({1, (uint8_t)ns, 0, 0, d.index, used, d.count, binding++, {}, &st, nullptr}), infos += d.count;
         }
         for (const auto& d : info.storage_buffers_descriptors) {
             if (d.is_written) odd(5);
-            if (Shader::IsSimTurfStorage(d) || (d.cbuf_index == 0 && d.cbuf_offset == 0xff0)) odd(6);
+            if (Shader::IsListStorage(d) || (d.cbuf_index == 0 && d.cbuf_offset == 0xff0)) odd(6);
             for (uint32_t k = 0; k < d.count; k++)
                 if (!tex_desc_memo::c0_ssbo_can_read(ns, d.cbuf_index, d.cbuf_offset + k * 16)) odd(7);
             r->ops.push_back({2, (uint8_t)ns, 0, 0, d.cbuf_offset, 0, d.count, binding++, {}, &st, nullptr}), infos += d.count;

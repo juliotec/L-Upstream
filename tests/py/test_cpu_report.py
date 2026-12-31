@@ -343,7 +343,7 @@ class Helpers(unittest.TestCase):
         text = re.findall(r"^SW\((\w+), \w+, string,", (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8"), re.M)
         self.assertEqual({k for k in text if k.startswith(rep.RENDERING) and not rep.PATH_SWITCH.search(k)},
                          {"LONGSHOT_SET", "RX_VK_DLSS_CAPTURE", "RX_VK_DLSS_FAIL_CREATE", "RX_VK_DLSS_MESHCAP",
-                          "RX_VK_DLSS_PRESET", "RX_VK_DLSS_TURF"})   # (CAPTURE, MESHCAP: program keys in hex; TURF: 0, a reach, "all" or "show")
+                          "RX_VK_DLSS_PRESET"})   # (CAPTURE, MESHCAP: program keys in hex)
 
     def test_names_and_rules(self):
         self.assertEqual(rep.calls_key("imp__ZN2nn2os9LockMutexEPNS0_9MutexTypeE"), "_ZN2nn2os9LockMutexEPNS0_9MutexTypeE")

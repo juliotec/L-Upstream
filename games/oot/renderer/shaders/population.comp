@@ -1,0 +1,250 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Fills the game's ordered blade list from its atlas of patches: a circle of grass round Link near the camera, round the
+// camera away from him, and between the two, both, each at its share (../src/population.rs player_share). Its passes
+// (Mode there): the blades of each ring counted, the rings' places in the list, the list, and once the game has sorted it
+// into pools, the limit on their draws and the short blades of the edge.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Terrain { uint terrain[]; };
+const uint ring_capacity = 8192;
+const uint dither_bins = 8;
+const uint footprint_bins = 16;
+layout(std430, binding = 1) buffer Rings {
+    uint counts[ring_capacity];
+    uint offsets[ring_capacity];
+    uint end_ring;
+    uint demand;
+};
+layout(std430, binding = 2) buffer Blades { uint blades[]; };   // (the list, or a pool of records of 12 words)
+layout(std430, binding = 3) buffer Dispatch { uint dispatch_words[]; };
+layout(push_constant) uniform Controls {
+    vec2 link;          // the two circles' places, x and z (../src/lib.rs fill): one place twice while there is
+    vec2 camera;        // only one circle, so the ring limit and the tile cull below are that circle's alone
+    float link_weight;  // Link's circle's share of the density; the camera's has the rest
+    float pitch;
+    float reach;
+    float fade_start_fraction;
+    float patch_radius_min;
+    float patch_radius_step;
+    float inverse_reference_radius;
+    uint tile_count;
+    uint terrain_base;
+    uint quota;
+    uint budget;
+    uint list_base;
+    uint dispatch_base;
+    uint mode;
+    float fade_power;
+    uint layout_word;
+} pc;
+
+float density_at(float distance_fraction) {
+    if (distance_fraction >= 1.0) return 0.0;
+    if (distance_fraction <= pc.fade_start_fraction) return float(pc.quota);
+    float coverage = (1.0 - distance_fraction) / (1.0 - pc.fade_start_fraction);
+    if (pc.fade_power > 1.0) coverage = pow(coverage, pc.fade_power);
+    return float(pc.quota) * coverage;
+}
+
+// A blade grows over the first unit nearer from where its patch has it (a sixth of the reach, if that is less). The part
+// of the whole density that comes in that much, where the fade is steepest
+float growing_part() {
+    return min(pc.fade_power * min(1.0 / pc.reach, 1.0 / 6.0) / (1.0 - pc.fade_start_fraction), 0.5);
+}
+
+// What density_at gains over it
+float density_gain(float distance_fraction) {
+    if (distance_fraction >= 1.0) return 0.0;
+    float coverage = min((1.0 - distance_fraction) / (1.0 - pc.fade_start_fraction), 1.0);
+    return float(pc.quota) * growing_part() * pow(coverage, pc.fade_power - 1.0);
+}
+
+uint blade_count(float density, uint dither) {
+    // Stable fractional rounding keeps isolated blades at low densities.
+    return uint(density + (float(dither) + 0.5) / float(dither_bins));
+}
+
+uint footprint_bin(uint encoded_radius) {
+    float radius = pc.patch_radius_min + float(encoded_radius) * pc.patch_radius_step;
+    float relative = clamp(radius * pc.inverse_reference_radius, 0.0, 1.0);
+    return uint(clamp(floor(relative * float(footprint_bins) + 0.5), 1.0, float(footprint_bins))) - 1;
+}
+
+float footprint_density(float density, uint footprint) {
+    if (pc.quota == 0) return 0.0;
+    // Keep the smallest footprints visible at full density. The distance fade
+    // also scales this minimum, so narrow strips thin toward the reach limit.
+    float radius = float(footprint + 1) / float(footprint_bins);
+    float minimum_fraction = clamp(5.0 / float(pc.quota), 0.125, 1.0);
+    return density * max(minimum_fraction, radius * radius);
+}
+
+void assign_ring_offsets(uint ring_limit) {
+    uint accepted = 0;
+    demand = 0;
+    end_ring = ring_limit;
+    for (uint ring = 0; ring < ring_limit; ++ring) {
+        demand += counts[ring];
+        if (ring >= end_ring) continue;
+        // Once a ring would be partial, stop the blade list at its inner edge.
+        if (counts[ring] > pc.budget - accepted) { end_ring = ring; continue; }
+        offsets[ring] = accepted;
+        accepted += counts[ring];
+    }
+    dispatch_words[pc.dispatch_base] = (accepted + 63) / 64;
+    dispatch_words[pc.dispatch_base + 1] = 1;
+    dispatch_words[pc.dispatch_base + 2] = 1;
+    dispatch_words[pc.dispatch_base + 3] = accepted;
+}
+
+// The rings are counted from the point between the two places that the weight picks: it never jumps as the camera
+// moves, so neither does the edge of a list cut by its budget. It is never farther from either place than they are
+// apart.
+uint rings_in_reach() {
+    return min(ring_capacity, uint(ceil((pc.reach + distance(pc.link, pc.camera)) / pc.pitch)) + 1);
+}
+
+bool tile_in_reach(vec2 origin, float size) {
+    vec2 from_link = pc.link - clamp(pc.link, origin, origin + size);
+    vec2 from_camera = pc.camera - clamp(pc.camera, origin, origin + size);
+    return min(dot(from_link, from_link), dot(from_camera, from_camera)) < pc.reach * pc.reach;
+}
+
+// How far a patch is from the middle of the camera's circle and of Link's, as parts of the reach
+vec2 patch_fractions(vec2 pos) {
+    return vec2(distance(pos, pc.camera) / pc.reach, distance(pos, pc.link) / pc.reach);
+}
+
+// The rounding bin of an atlas record, the same in each frame
+uint patch_dither(uint record) {
+    uint key = ((record >> 16) ^ record) * 0x45d9f3bu;
+    key = ((key >> 16) ^ key) * 0x45d9f3bu;
+    return ((key >> 16) ^ key) % dither_bins;
+}
+
+void populate_patch(vec2 pos, uint tile, uint patch_index, uint record, uint footprint, uint ring_limit) {
+    vec2 centre = mix(pc.camera, pc.link, pc.link_weight);
+    vec2 delta = abs(floor(pos / pc.pitch) - floor(centre / pc.pitch));
+    float ring_distance = max(delta.x, delta.y);
+    if (!(ring_distance < float(ring_limit))) return;
+    uint ring = uint(ring_distance);
+    vec2 away = patch_fractions(pos);
+    float density = mix(density_at(away.x), density_at(away.y), pc.link_weight);
+    if (!(density > 0.0)) return;
+    // (each blade comes so much earlier that all are whole where the density is)
+    density = min(density / (1.0 - growing_part()), float(pc.quota));
+    uint count = blade_count(footprint_density(density, footprint), patch_dither(record));
+    if (count == 0) return;
+    if (pc.mode == 0) {
+        atomicAdd(counts[ring], count);
+        return;
+    }
+
+    if (ring >= end_ring) return;
+    uint first = atomicAdd(offsets[ring], count);
+    for (uint blade = 0; blade < count; ++blade) {
+        uint at = pc.list_base + 2 * (first + blade);
+        blades[at] = tile;
+        // Fill the phase-1 placement sequence in progressively finer steps. A small
+        // quota samples the whole patch, and thinning keeps the earlier samples.
+        uint placement = (blade & ~31u) | (bitfieldReverse(blade & 31u) >> 27);
+        blades[at + 1] = (patch_index << 16) | placement;
+    }
+}
+
+// The part of its length a blade has by its place: it grows out of the ground over the last sixth of a circle's reach, and
+// with a circle that comes or goes over the first half of its share.
+float edge_growth(vec2 pos) {
+    float by_link = clamp((1.0 - distance(pos, pc.link) / pc.reach) * 6.0, 0.0, 1.0) * clamp(2.0 * pc.link_weight, 0.0, 1.0);
+    float by_camera = clamp((1.0 - distance(pos, pc.camera) / pc.reach) * 6.0, 0.0, 1.0) * clamp(2.0 - 2.0 * pc.link_weight, 0.0, 1.0);
+    return max(by_link, by_camera);
+}
+
+// The part it has by its number in its patch: a patch gets more blades as its density rises, each from nothing where
+// populate_patch first has it to whole over the next unit nearer.
+float blade_growth(vec2 pos, uint blade, uint footprint, uint dither) {
+    vec2 away = patch_fractions(pos);
+    float by_camera = density_at(away.x);
+    float by_link = density_at(away.y);
+    // (the camera going away changes the density too, by the shares: ../src/population.rs player_share's slope, a little over)
+    float shares = 0.35 * sqrt(pc.link_weight * (1.0 - pc.link_weight));
+    float early = 1.0 / (1.0 - growing_part());
+    float gain = mix(density_gain(away.x), density_gain(away.y), pc.link_weight) + max(by_camera, by_link) * shares * min(pc.reach / 6.0, 1.0);
+    float past = footprint_density(mix(by_camera, by_link, pc.link_weight) * early, footprint) +
+                 (float(dither) + 0.5) / float(dither_bins) - float(blade + 1);
+    return clamp(past / max(footprint_density(gain * early, footprint), 1e-6), 0.0, 1.0);
+}
+
+vec2 horizontal_bytes(uint word) {
+    return vec2(word & 255u, (word >> 16) & 255u);
+}
+
+// A pool's blade gets the shorter of the two. Of a record's words: 2 its patch's place in the atlas (24 bits) and its own
+// in the patch, 4 to 6 the root, 7 the length.
+void grow(uint at) {
+    if (at >= min(dispatch_words[pc.dispatch_base + 3], pc.budget)) return;
+    uint record = pc.list_base + 12 * at;
+    vec2 root = uintBitsToFloat(uvec2(blades[record + 4], blades[record + 6]));
+    float growth = edge_growth(root);
+    uint patch_number = blades[record + 2] >> 8;
+    uint patch_record = pc.terrain_base + 9 + 2 * pc.tile_count + 3 * patch_number;
+    if (patch_record + 1 < uint(terrain.length())) {
+        // (its place in its tile, and the tile that puts it nearest to the root: a blade is well within half a tile of it)
+        float tile_size = 32.0 * pc.pitch;
+        vec2 in_tile = horizontal_bytes(terrain[patch_record]) * (tile_size / 256.0);
+        vec2 pos = in_tile + floor((root - in_tile) / tile_size + 0.5) * tile_size;
+        uint placement = blades[record + 2] & 255u;
+        uint blade = (placement & ~31u) | (bitfieldReverse(placement & 31u) >> 27);
+        uint footprint = footprint_bin((terrain[patch_record + 1] >> 16) & 255u);
+        growth = min(growth, blade_growth(pos, blade, footprint, patch_dither(patch_number)));
+    }
+    // (not from nothing: the game's programs take directions along the blade)
+    if (growth < 1.0) blades[record + 7] = floatBitsToUint(uintBitsToFloat(blades[record + 7]) * max(growth, 0.1));
+}
+
+void main() {
+    if (pc.mode == 3) {
+        if (gl_LocalInvocationIndex == 0)
+            dispatch_words[pc.dispatch_base] = min(dispatch_words[pc.dispatch_base], pc.budget);
+        return;
+    }
+    if (pc.mode == 4) {
+        grow(gl_GlobalInvocationID.x);
+        return;
+    }
+    uint ring_limit = rings_in_reach();
+    if (pc.mode == 1) {
+        if (gl_LocalInvocationIndex == 0) assign_ring_offsets(ring_limit);
+        return;
+    }
+
+    uint tile = gl_WorkGroupID.x;
+    uint tile_table = pc.terrain_base + 8;
+    uint offsets_table = tile_table + pc.tile_count;
+    uint records = offsets_table + pc.tile_count + 1;
+    float tile_size = 32.0 * pc.pitch;
+    vec2 origin = (horizontal_bytes(terrain[tile_table + tile]) - 127.0) * tile_size;
+    if (!tile_in_reach(origin, tile_size)) return;
+
+    uint start = terrain[offsets_table + tile];
+    uint end = terrain[offsets_table + tile + 1];
+    uint record_count = (uint(terrain.length()) - records) / 3;
+    if (start >= end || end > record_count) return;
+    // Each tile has up to 256 authored records. Later batches still have distinct
+    // native patch indices even when the same invocation handles several records.
+    uint count = min(end - start, 256u);
+    for (uint index = gl_LocalInvocationIndex; index < count; index += gl_WorkGroupSize.x) {
+        uint patch_record = records + 3 * (start + index);
+        // A patch can have two layouts the game chooses between: its blade writer keeps a record with bit 30 of the
+        // third word only while c3+0x60 has 0x20000, one with bit 29 only while it hasn't. Both drawn overlap and
+        // flash (Lake Hylia by the entrance to Zora's Domain).
+        uint layouts = terrain[patch_record + 2] & 0x60000000u;
+        uint shown = (pc.layout_word & 0x20000u) != 0u ? 0x40000000u : 0x20000000u;
+        if ((layouts & ~shown) != 0u) continue;
+        uint position = terrain[patch_record];
+        uint footprint = footprint_bin((terrain[patch_record + 1] >> 16) & 255u);
+        vec2 pos = fma(horizontal_bytes(position), vec2(tile_size / 256.0), origin);
+        populate_patch(pos, tile, index, start + index, footprint, ring_limit);
+    }
+}

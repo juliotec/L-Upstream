@@ -53,7 +53,6 @@
 #include "settings/preset.h"   // (the Quality preset module's, still used here: Auto at the start, its tuning, set_row)
 #include "settings/output.h"   // (the output module's, still used here: the bug report)
 #include "settings/upscaler.h"   // (the upscaler module's, still used here: the bug report)
-#include "settings/sim_turf.h"
 #include "settings/dlss5.h"   // (the DLSS 5 module's: the renderer told what its rows hold, at the start)
 #include "settings/framegen.h"   // (the frame generation module's, still used here: set_row, row_fixed)
 #include "reshade/fx_runtime.h"   // (reshade::set_split: HOS_OPT_RESHADE_SPLIT)

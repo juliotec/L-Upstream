@@ -1,0 +1,86 @@
+# vk_game_renderer.h and .cpp, vk_game_lists.h and .cpp whole but for their includes, over a check's Vulkan (tests/README.md, "Cuts").
+[game_renderer_head]
+source = "gpu/vk/vk_game_renderer.h"
+parts = [{between = ["/// The call the package is in", "/// The motion image and what is drawn"]}, {between = ["/// The motion image and what is drawn", "} // namespace lsvk::game_renderer"]}]
+
+[game_renderer_unit]
+source = "gpu/vk/vk_game_renderer.cpp"
+between = ["namespace lsvk {\nuint32_t stage_cbuf_word", "} // namespace lsvk"]
+
+[[game_renderer_unit.mutant]]
+name = "a freed buffer is destroyed while the GPU may use it"
+replace = [["if (!g.after || g.after > completed) return false;", ""]]
+
+[[game_renderer_unit.mutant]]
+name = "words are taken before the GPU wrote them"
+replace = [["if (!r.words || !r.after || r.after > vk_timeline_completed()) return 0;", "if (!r.words) return 0;"]]
+
+[[game_renderer_unit.mutant]]
+name = "a barrier inside the motion pass"
+replace = [["    end_drawing(*w);\n    if ((before", "    if ((before"]]
+
+[[game_renderer_unit.mutant]]
+name = "without mesh shaders a draw's constants are the generated vertex stage's"
+replace = [[" && !(stage && stage->nvn_stage == kMeshStage)", ""]]
+
+[[game_renderer_unit.mutant]]
+name = "a dispatch's copies are not made there for the CPU"
+replace = [["    end(work_);\n", ""]]
+
+[game_lists_head]
+source = "gpu/vk/vk_game_lists.h"
+between = ["namespace lsvk::game_lists {", "} // namespace lsvk::game_lists"]
+
+[game_lists_unit]
+source = "gpu/vk/vk_game_lists.cpp"
+between = ["namespace lsvk {\nuint32_t stage_cbuf_word", "} // namespace lsvk"]
+
+[[game_lists_unit.mutant]]
+name = "a buffer that did not grow for want of memory is asked for again at once"
+replace = [["b.retry = frame + kRetryFrames;", ""]]
+
+[[game_lists_unit.mutant]]
+name = "a list is copied though every program that draws it has a variant"
+replace = [["if (Shader::IsListStorage(d)) return;", "(void)d;"]]
+
+[[game_lists_unit.mutant]]
+name = "the draws go on with a variant's records after the game's own wrote the list"
+replace = [["b->filled = by_variant;", "b->filled |= by_variant;"]]
+
+[[game_lists_unit.mutant]]
+name = "the first draw with no variant reads what the game's own list had before"
+replace = [["            if (b.filled) add_copy(b, copies);\n", ""]]
+
+[[game_lists_unit.mutant]]
+name = "that copy is made in the open pass"
+replace = [["    if (!copies.empty()) end_pass(cmd);   // (a copy cannot be made in a pass)\n", ""]]
+
+# (what follows a dispatch, in vk_draw.cpp)
+[dispatch_over]
+source = "gpu/vk/vk_draw.cpp"
+between = ["    if (lists) game_lists::dispatched(", "    route_network_drawn(s, p);"]
+
+[[dispatch_over.mutant]]
+name = "the list is copied before the package is done with it"
+replace = [["    package.after(cmd);\n    if (lists && own_lists) game_lists::copy_out(cmd, s, p);\n", "    if (lists && own_lists) game_lists::copy_out(cmd, s, p);\n    package.after(cmd);\n"]]
+
+# (what a submission's dispatches go by, and where it is taken)
+[submit_snapshot_struct]
+source = "gpu/vk/vk_draw.h"
+block = "struct SubmitSnapshot {"
+
+[submit_job_struct]
+source = "gpu/vk/vk_replay.cpp"
+block = "struct Job {"
+
+[submit_queue]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["SubmitSnapshot capture_snapshot()", "\n"]}, {block = "void submit_q("}]
+
+[[submit_queue.mutant]]
+name = "a queued submission has the state of its replay, not of its submission"
+replace = [["j.snapshot = capture_snapshot()", "j.snapshot = SubmitSnapshot{}"]]
+
+[[submit_queue.mutant]]
+name = "a submission's eyes not told to the replay"
+replace = [["stereo::submitted(value, stereo::eyes_now());", "(void)0;"]]

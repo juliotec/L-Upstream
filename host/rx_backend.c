@@ -803,6 +803,7 @@ static uintptr_t host_vulkan_loader_proc(void) {
 const char *hos_game_language_chosen(void);   /* (host/nn_applet.c, host/game_host.h) */
 _Static_assert(sizeof(LsVkFocalEllipse) == sizeof(GameFocalEllipse), "LsVkFocalEllipse must match GameFocalEllipse");
 _Static_assert(sizeof(LsVkFocalState) == sizeof(GameFocalState), "LsVkFocalState must match GameFocalState");
+static const LsGameRenderer *host_game_renderer(void) { return game_renderer(); }   /* (game/game.h has no renderer type) */
 static int host_focal_state(LsVkFocalState *out) {
     if (!out) return 0;
     GameFocalState g;
@@ -896,7 +897,8 @@ static const LsVkHost vk_host = {
     .game_programs_seen = game_programs_seen,   /* (version 72, longshot: the mods' program hooks, game/game.h) */
     .scene_rgba16f = host_scene_rgba16f,   /* (version 73, longshot: the scene buffer RGBA16F, host/nn_vi.c) */
     .game_settings_changed = game_settings_changed,   /* (version 77, #2434: the bug report's changed settings, game/game.h) */
-    .turf_actor_position = game_turf_actor_position,   /* (version 81, longshot: Link's place for the simulated turf, game/game.h, #2772) */
+    .player_position = game_player_position,   /* (version 81, longshot: game/game.h) */
+    .game_renderer = host_game_renderer,   /* (the game's own rendering: game/game.h) */
     .game_language = hos_game_language_chosen,   /* (version 83, #2434: the language the game plays in, host/nn_applet.c) */
     .builder_bug_report = game_builder_bug_report,   /* (version 85, longshot: the Bug report, the builder's, game/game.h) */
     .cursor = hos_display_cursor,   /* (version 88, longshot: UI's cursor shape, host/display.c, host/posix/display_sdl.c) */
@@ -1713,9 +1715,6 @@ int rx_control_game_setting_set(const char *key, int value, HosControlSetting *o
         return 1;
     }
     return 0;
-}
-int rx_control_turf_stats(LsVkTurfStats *out) {
-    return vk && vk->turf_stats && vk->turf_stats(out);
 }
 void rx_nvn_event_signal(uint64_t gpu, uint32_t value) {
     if (vk && vk->nvn_event_signal) vk->nvn_event_signal(gpu, value);

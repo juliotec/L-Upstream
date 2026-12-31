@@ -127,7 +127,6 @@ void destroy_buffer(VkBuffer b, VmaAllocation) { bufs.erase(b); }
 VkBufferUsageFlags stream_usage() { return 0; }
 bool stream_grow_off() { return grow_off; }
 std::atomic<uint64_t> stream_peak{0}, stream_extra{0}, stream_grown{0};
-struct SimTurfSample { uint64_t addr, frame; bool pool; };
 @RECORDING_RES@;
 std::deque<RecordingRes> res;
 thread_local RecordingRes* cur = nullptr;

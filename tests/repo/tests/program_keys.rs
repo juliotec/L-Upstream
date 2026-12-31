@@ -66,12 +66,17 @@ fn a_key_is_told_from_other_numbers() {
     }
 }
 
+/// The renderer's sources, its tests left out.
+fn renderer() -> impl Iterator<Item = String> {
+    let sources = [".cpp", ".h", ".def", ".toml", ".comp", ".frag", ".vert", ".glsl", ".mesh", ".task"];
+    tracked()
+        .into_iter()
+        .filter(move |f| f.starts_with("gpu/vk/") && !f.contains("/tests/") && sources.iter().any(|s| f.ends_with(s)))
+}
+
 #[test]
 fn the_renderer_names_no_game_s_program() {
-    let sources = [".cpp", ".h", ".def", ".toml", ".comp", ".frag", ".vert", ".glsl", ".mesh", ".task"];
-    let named: Vec<String> = tracked()
-        .into_iter()
-        .filter(|f| f.starts_with("gpu/vk/") && !f.contains("/tests/") && sources.iter().any(|s| f.ends_with(s)))
+    let named: Vec<String> = renderer()
         .flat_map(|f| {
             keys(&read_lossy(&f)).into_iter().map(|(line, key)| format!("{f}:{line}: {key}")).collect::<Vec<_>>()
         })
@@ -79,6 +84,31 @@ fn the_renderer_names_no_game_s_program() {
     assert!(
         named.is_empty(),
         "a program's key belongs in its game's package, under a role (docs/dev/reference/game-shaders.md):\n  {}",
+        named.join("\n  ")
+    );
+}
+
+/// The simulated grass was the renderer's once. A comment may say what a rule was seen with, a removed switch its name, and
+/// the capability's word is one mods use.
+#[test]
+fn the_renderer_knows_nothing_of_a_game_s_grass() {
+    let code = |line: &str| {
+        let code = line.split("//").next().unwrap_or("").replace("LS_CAP_SIM_TURF", "").to_lowercase();
+        !line.starts_with("GONE(") && code.contains("turf")
+    };
+    let named: Vec<String> = renderer()
+        .flat_map(|f| {
+            let text = read_lossy(&f);
+            text.lines()
+                .enumerate()
+                .filter(|(_, l)| code(l))
+                .map(|(n, l)| format!("{f}:{}: {}", n + 1, l.trim()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(
+        named.is_empty(),
+        "it is games/oot/renderer's (docs/dev/reference/game-renderer.md):\n  {}",
         named.join("\n  ")
     );
 }

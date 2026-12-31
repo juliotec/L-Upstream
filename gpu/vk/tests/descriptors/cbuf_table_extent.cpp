@@ -7,7 +7,7 @@ struct Descriptor { uint32_t cbuf_index,cbuf_offset,count; };
 struct Info { static constexpr uint32_t MAX_CBUFS=18;bool uses_global_memory=false;
     std::array<uint32_t,MAX_CBUFS> constant_buffer_used_sizes{};std::vector<Descriptor> storage_buffers_descriptors; };
 namespace Shader { using Info=::Info; using u32=uint32_t; using StorageBufferDescriptor=::Descriptor;
-#include "cut/sim_turf_storage.inc"
+#include "cut/list_storage.inc"
 }
 struct Stage { Info info; };
 uint32_t extent(const Stage& st,uint32_t index) {

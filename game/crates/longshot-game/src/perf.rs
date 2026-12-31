@@ -52,17 +52,17 @@ pub extern "C" fn game_longshot_chain() -> *const u64 {
     game_code::longshot_chain()
 }
 
-/// Link's world position, for the renderer's simulated turf (#2772: `game.h`'s `game_turf_actor_position`,
-/// `LsVkHost.turf_actor_position`): 1 with x, y, z of his last update in `position` (kept while he is not updated: a
-/// paused game, a load in play), 0 before play, and from the title or the file select until his first update after it.
+/// The player's world position, for the renderer (`game.h`'s `game_player_position`, `LsVkHost.player_position`): 1
+/// with x, y, z of their last update in `position` (kept while they are not updated: a paused game, a load in play), 0
+/// before play, and from the title or the file select until their first update after it.
 /// Whatever camera is active (#4375). The renderer's thread.
 ///
 /// # Safety
 ///
 /// `position` writable for three floats, or null.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn game_turf_actor_position(position: *mut f32) -> c_int {
-    let Some(p) = game_core::travel::turf_actor_position() else { return 0 };
+pub unsafe extern "C" fn game_player_position(position: *mut f32) -> c_int {
+    let Some(p) = game_core::travel::player_position() else { return 0 };
     if position.is_null() {
         return 0;
     }

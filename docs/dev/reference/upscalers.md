@@ -180,7 +180,7 @@ is this frame's scene). It checks the scene's camera, depth, formats and size, t
 |---|---|
 | `color` | RGBA16F at the render size. Tone-mapped and square-root encoded (LDR), or linear light past 1 when the engine's `hdr()` says it takes native HDR |
 | `depth` | R32F, 0..1. Reversed (`1 - d`) for an engine with `fsr_depth` (FSR 3.1) when the projection puts the near plane at 0; `depth_reversed` says so. Anything else reading this depth must check that flag |
-| `motion` | RG16F in render pixels, towards the previous frame, jitter removed. Camera reprojection, with skinned draws drawn again with their previous bones (actor motion), and the simulated turf's blades drawn again with the direction each had the frame before, a blade found again by its root, within 20 units of the camera (`gpu/vk/dlss_turf.h`; `RX_VK_DLSS_TURF=0` leaves them the camera's motion, `=all` takes every blade), and the decorative short blades' corners of a patched copy of their mesh program drawn with this frame's and the frame before's constants (`gpu/vk/dlss_meshcap.h`; `RX_VK_DLSS_MESHCAP=0`) |
+| `motion` | RG16F in render pixels, towards the previous frame, jitter removed. Camera reprojection, with skinned draws drawn again with their previous bones (actor motion), what the game's package draws itself (its [own rendering](game-renderer.md)'s `motion`: the grass the game simulates, each blade found again by its root), and the decorative short blades' corners of a patched copy of their mesh program drawn with this frame's and the frame before's constants (`gpu/vk/dlss_meshcap.h`; `RX_VK_DLSS_MESHCAP=0`) |
 | `output` | RGBA16F at the output size (at the render size for DLAA and the native AA modes, scaled afterwards) |
 | `jitter`, `jitter_phases` | This frame's sub-pixel offset in render pixels, and the sequence length (`dlss_jitter_phases`: 8 to 64 by scale) |
 | `projection`, `near_z`, `far_z`, `fov_y` | The scene's projection without the jitter |
@@ -867,7 +867,7 @@ All switches are in [`switches.def`](../../../gpu/vk/switches.def) and [switches
 | `RX_VK_DLSSG_LAYER=0`, `RX_VK_DLSSG_LAYER_CSV=<file>`, `RX_VK_DLSSG_RECT=0` | Without Longshot's layer under Streamline (so no toggle); what the layer sees, in a file; DLSS-G given the whole swapchain image, bars included (as even on the RTX 4090, 0.8 ms more latency) |
 | `RX_VK_DLSSG_HUDLESS=0` | DLSS-G given the swapchain image alone, without the picture from before the HUD (**The HUD**), as before #1075's for Streamline |
 | `RX_VK_FSR_FG_HUDLESS=0`, `RX_VK_FSR_FG_HUD_LAYER=0`, `RX_VK_FSR_FG_HUD=0` | A/B the HUD handling |
-| `RX_VK_TEMPORAL_FAST=0` | Disable generation-stamped turf tables, 1/600-frame turf/meshcap stats sampling (1-workgroup meshcap count pass), and narrowed `meshcap_clear` barriers; restore per-frame fills, per-frame stats, and `ALL_COMMANDS_BIT` barriers |
+| `RX_VK_TEMPORAL_FAST=0` | Disable 1/600-frame meshcap stats sampling (1-workgroup meshcap count pass) and narrowed `meshcap_clear` barriers; restore per-frame stats and `ALL_COMMANDS_BIT` barriers. The grass's own fast path is its package's ([`clear`](../../../games/oot/renderer/README.md#to-try-things)) |
 
 ## Tools and checks
 

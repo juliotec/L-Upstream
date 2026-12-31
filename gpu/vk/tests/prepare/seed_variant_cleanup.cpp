@@ -54,14 +54,16 @@ struct {
     std::vector<SeedStage> stages;
     std::vector<uint8_t> blob;
 } seed;
-bool sim_turf_pools_available() { return true; }
+namespace game_lists {
+const bool given = true;
+uint64_t variant_key(uint64_t key, bool own_lists = true) { return own_lists ? key + 1 : key; }
+}
 std::vector<Program::Answer> answers_portable(const Program& p) { return p.answers; }
 Code stage_of_seed(const SeedStage&) { return {}; }
 uint64_t mesh_key(const Code*, const Code&, const Code*, const Code*, const uint8_t*) { return 71; }
 uint64_t graphics_key(const Code&, const Code*, const uint32_t*, const uint8_t*, const program_hooks::Curve* curve) {
     return curve ? 32 : 31;
 }
-uint64_t turf_program_key(uint64_t key, bool actor) { return actor ? key + 1 : key; }
 const Program* seed_draw_kept(uint64_t, const Program&) { return nullptr; }
 std::shared_ptr<const program_hooks::Curve> curve_for(const Code*) { return nullptr; }
 thread_local const std::vector<uint8_t>* questions_in = nullptr;
@@ -93,8 +95,8 @@ void translate_into(Program& p, const NvnState& s, const Code*, const Code*, con
     synthetic_translation(p, s, 1);
 }
 void translate_mesh_into(Program& p, const NvnState& s, const Code*, const Code&, const Code*, const Code*, const uint8_t*,
-                         bool actor, bool require_pool) {
-    REQ(actor == require_pool && actor == (p.key == 72));
+                         bool lists, bool require_lists) {
+    REQ(lists == require_lists && lists == (p.key == 72));
     ++mesh_calls;
     synthetic_translation(p, s, 2);
 }
@@ -102,7 +104,7 @@ void translate_mesh_into(Program& p, const NvnState& s, const Code*, const Code&
 
 static int run_case(const char* case_name) {
     const std::string name = case_name;
-    const bool mesh = name == "mesh_failure" || name == "actor" || name == "other_mesh";
+    const bool mesh = name == "mesh_failure" || name == "lists" || name == "other_mesh";
     translation_fails = name == "graphics_failure" || name == "mesh_failure" || name == "null_failure";
     null_only = name == "null_failure";
     seed.index.emplace(42, 0);
@@ -120,7 +122,7 @@ static int run_case(const char* case_name) {
     const uint8_t color_types[8]{};
     const std::vector<uint8_t> questions{4};
     const std::vector<Program::Answer> answers{{0, 0, 2, false}};
-    if (name == "actor" || name == "other_mesh" || name == "curve" || name == "other_fragment") {
+    if (name == "lists" || name == "other_mesh" || name == "curve" || name == "other_fragment") {
         Program stock;
         stock.key = mesh ? 71 : 31;
         stock.questions = questions;
@@ -180,7 +182,7 @@ TEST_CASE("seed_variant_of releases a failed translation's modules and keeps a s
 }
 
 TEST_CASE("seed_draw_variant selects a grass reader and a matching fragment and skips unrelated stages") {
-    for (const char* c : {"actor", "other_mesh", "curve", "other_fragment"}) {
+    for (const char* c : {"lists", "other_mesh", "curve", "other_fragment"}) {
         CAPTURE(c);
         const SelfRun r = run_self(c);
         CHECK_MESSAGE(r.status == 0, r.out);

@@ -1,0 +1,110 @@
+# Cuts of ../shaders/population.comp for its checks (tests/README.md)
+
+[population_constants]
+source = "games/oot/renderer/shaders/population.comp"
+parts = [{between = ["const uint ring_capacity ", "\n"]}, {between = ["const uint dither_bins ", "\n"]},
+         {between = ["const uint footprint_bins ", "\n"]}]
+
+[population_fns]
+source = "games/oot/renderer/shaders/population.comp"
+parts = [{block = "float density_at("}, {block = "uint blade_count("}, {block = "uint footprint_bin("}, {block = "float footprint_density("},
+         {block = "void assign_ring_offsets("}]
+
+# (a patch's blades, from the two circles of grass)
+[population_patch]
+source = "games/oot/renderer/shaders/population.comp"
+parts = [{block = "float growing_part("}, {block = "float density_gain("}, {block = "vec2 patch_fractions("}, {block = "uint patch_dither("}, {block = "void populate_patch("}]
+
+[[population_patch.mutant]]
+name = "the two shares swapped"
+replace = [["density_at(away.x), density_at(away.y)", "density_at(away.y), density_at(away.x)"]]
+
+[[population_patch.mutant]]
+name = "one circle sliding between them: a short reach leaves both bare"
+replace = [["vec2 away = patch_fractions(pos);", "vec2 away = vec2(distance(pos, centre) / pc.reach, distance(pos, centre) / pc.reach);"]]
+
+[[population_patch.mutant]]
+name = "no blade comes earlier: the last ones of a patch are never whole"
+replace = [["density / (1.0 - growing_part())", "density"], ["pc.fade_power * min(1.0 / pc.reach, 1.0 / 6.0) / (1.0 - pc.fade_start_fraction), 0.5)", "0.5, 0.0)"]]
+
+[[population_patch.mutant]]
+name = "the rings counted from Link's circle: they jump where it goes"
+replace = [["mix(pc.camera, pc.link, pc.link_weight);", "pc.link;"]]
+
+[population_push_block]
+source = "games/oot/renderer/shaders/population.comp"
+between = ["    vec2 link;", "} pc;"]
+
+# (the ring limit and the cull of whole tiles, wide enough for both circles)
+[population_limits]
+source = "games/oot/renderer/shaders/population.comp"
+parts = [{block = "uint rings_in_reach("}, {block = "bool tile_in_reach("}]
+
+[[population_limits.mutant]]
+name = "the ring limit of one circle: the far ends of both cut off"
+replace = [["(pc.reach + distance(pc.link, pc.camera))", "pc.reach"]]
+
+[[population_limits.mutant]]
+name = "tiles culled by Link's circle alone"
+replace = [["min(dot(from_link, from_link), dot(from_camera, from_camera))", "dot(from_link, from_link)"]]
+
+[[population_limits.mutant]]
+name = "tiles culled by the camera's circle alone"
+replace = [["min(dot(from_link, from_link), dot(from_camera, from_camera))", "dot(from_camera, from_camera)"]]
+
+# (a tile's atlas records, and the one of a patch's two layouts the game keeps)
+[population_record_loop]
+source = "games/oot/renderer/shaders/population.comp"
+block = "    for (uint index = gl_LocalInvocationIndex;"
+
+[[population_record_loop.mutant]]
+name = "both of a patch's layouts populated"
+replace = [["if ((layouts & ~shown) != 0u) continue;", ""]]
+
+[[population_record_loop.mutant]]
+name = "the layout the game's flag picks swapped"
+replace = [["? 0x40000000u : 0x20000000u", "? 0x20000000u : 0x40000000u"]]
+
+# (how much of its length a blade has: by its place, and by its number in its patch)
+[population_growth]
+source = "games/oot/renderer/shaders/population.comp"
+parts = [{block = "float edge_growth("}, {block = "float blade_growth("},
+         {block = "vec2 horizontal_bytes("}, {block = "void grow("}]
+
+[[population_growth.mutant]]
+name = "with the camera away from Link, his grass is short by how far it is from the camera"
+replace = [["max(by_link, by_camera);", "by_camera;"]]
+
+[[population_growth.mutant]]
+name = "a circle that comes has whole blades at once"
+replace = [[" * clamp(2.0 - 2.0 * pc.link_weight, 0.0, 1.0)", ""]]
+
+[[population_growth.mutant]]
+name = "a circle that goes has whole blades to its end"
+replace = [[" * clamp(2.0 * pc.link_weight, 0.0, 1.0)", ""]]
+
+[[population_growth.mutant]]
+name = "a blade is only short at the edge: each one a patch gets on the way in appears whole"
+replace = [["growth = min(growth, blade_growth(pos, blade, footprint, patch_dither(patch_number)));", "(void)pos, (void)blade, (void)footprint;"]]
+
+[[population_growth.mutant]]
+name = "a blade's number taken as its place: the first ones are short and the last ones whole"
+replace = [["(placement & ~31u) | (bitfieldReverse(placement & 31u) >> 27)", "placement"]]
+
+[[population_growth.mutant]]
+name = "the camera going away brings blades at once"
+replace = [[" + max(by_camera, by_link) * shares * min(pc.reach / 6.0, 1.0)", " + 0.0 * shares"]]
+
+
+# (a blade's corners of this frame and of the one before)
+[motion_corners]
+source = "games/oot/renderer/shaders/motion.vert"
+between = ["    TurfCorner here, there;", "    const vec4 clip"]
+
+[[motion_corners.mutant]]
+name = "a blade that grew was as long the frame before"
+replace = [["there = turf_blade(vertex, root, len_then,", "there = turf_blade(vertex, root, len,"]]
+
+[[motion_corners.mutant]]
+name = "a ribbon that grew was as long the frame before"
+replace = [["there = turf_ribbon(c, root, len_then,", "there = turf_ribbon(c, root, len,"]]

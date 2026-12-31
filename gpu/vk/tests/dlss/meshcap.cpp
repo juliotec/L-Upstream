@@ -263,11 +263,11 @@ TEST_CASE("a program's runs: listed, native mesh shaders, one draw, into the sce
 TEST_CASE("the chain and the draw recording hang the mesh capture where the others are") {
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp"), chain = read_repo_file("gpu/vk/vk_temporal.cpp");
     CHECK(src_has(chain, "const int meshed = meshcap_motion(cmd, cam, previous, rw, rh, dview, motion, fg_last);"));
-    // (each path gives the frame its history is from, as to turf_motion)
-    // (in the engines' path, after the turf's: the first is frame generation's inputs' path)
-    const size_t turf = src_at(chain, "const int turfed = turf_motion(cmd, cam, previous, rw, rh, dview, motion, seen);");
-    CHECK(chain.find("const int meshed = meshcap_motion(cmd, cam, previous, rw, rh, dview, motion, seen);", turf) != std::string::npos);
-    CHECK(src_has(chain, "if (show_motion && (actors || captured || turfed || meshed)) {"));
+    // (each path gives the frame its history is from, as to package_motion)
+    // (in the engines' path, after the package's: the first is frame generation's inputs' path)
+    const size_t own = src_at(chain, "const bool own = package_motion(cmd, cam, previous, rw, rh, dview, motion ? seen : 0);");
+    CHECK(chain.find("const int meshed = meshcap_motion(cmd, cam, previous, rw, rh, dview, motion, seen);", own) != std::string::npos);
+    CHECK(src_has(chain, "if (show_motion && (actors || captured || own || meshed)) {"));
     // (both of the indirect mesh draws' calls are followed by the runs, by the game's own program and not its lit variant, which no
     // program cache has)
     CHECK(src_has(draw, "const Program& looked = lit_pipe && !seg ? *unlit : p;"));

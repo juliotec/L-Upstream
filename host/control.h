@@ -49,7 +49,6 @@ typedef struct HosControlGameWatch {
     int nflags, changes;
     char flags[HOS_CONTROL_GAME_FLAGS][48];
 } HosControlGameWatch;
-struct LsVkTurfStats;
 
 /* The game as the bridge sees it: control.c's own for the game, a fake one in tests/control_test.c */
 typedef struct HosControlGame {
@@ -153,7 +152,6 @@ typedef struct HosControlGame {
        straight to the renderer's key presses (host/rx_backend.c hos_vk_note_bridge_key_press): no window needed, so a
        headless run's menu is driven as RX_VK_MENU_SCRIPT drives it, but now. NULL: none here */
     void (*menu_key)(unsigned vk);
-    int (*turf_stats)(struct LsVkTurfStats *out);
     /* A development build's function-hit trace and write-watch (`trace`, `watch`: host/guest_profile.c's
        hos_re_trace, host/re_watch.c's hos_re_watch; docs/dev/reference/reverse-engineering.md): stop_path NULL starts
        a window (watch: of [addr, addr + size)), else ends it, its file written at stop_path. 1 done, the reply's

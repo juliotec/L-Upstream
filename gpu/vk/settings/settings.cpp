@@ -67,7 +67,6 @@ void settings_init() {
     // (#2434: the game's settings, its snapshot's, every option's value: the start pass over the appliers. The first
     // start's defaults below go on them)
     apply_first_snapshot();
-    sim_turf_init_options();   // (#2772: the turf around Link's renderer and values, settings/sim_turf.cpp)
     fsr4_set_model(opts.fsr4_model ? FSR4_MODEL_LITE : FSR4_MODEL_AUTO);
     drs_publish_snapshot();
     settings_inited.store(true, std::memory_order_release);

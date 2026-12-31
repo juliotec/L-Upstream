@@ -252,6 +252,9 @@ Upscalers work best when the renderer knows the game's own upscale, and a few su
 The renderer does the work under a *role*; the package's `games/<id>/shaders.txt` says which program has it. The roles and the
 file's lines are in [a game's own shader programs](reference/game-shaders.md). None is needed to run a game.
 
+To draw or compute something in place of the game's own, the package brings [rendering of its own](reference/game-renderer.md):
+a little Rust and its shaders, in `games/<id>/renderer/`.
+
 A program is known by its key, 16 hex digits, the same on every PC. To find the one behind something on the screen:
 
 1. **From a pass.** Dump the frame (`RX_VK_DUMP_DIR` and `RX_VK_DUMP_FILE`, as in [step 4](#4-fix-the-picture-and-the-sound-in-the-shared-layers)) with `RX_VK_DUMP_ARGS=1`: the log has the

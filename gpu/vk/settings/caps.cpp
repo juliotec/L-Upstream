@@ -5,6 +5,7 @@
 #include "framegen_route.h"   // (fg_max_made_frames: active maker's per-frame cap)
 #include "vk_rt.h"   // (rt::scene_supported: whether the Ray tracing rows are offered)
 #include "rt_offered.h"
+#include "vk_game_renderer.h"   // (running)
 #include "vk_reflex.h"   // (reflex_fg_holds_on: the NVIDIA Reflex row's hint)
 #include "vk_shader.h"   // (program_upscale_flags: cached left-out and software-multiply networks)
 #include "game_upscale_policy.h"   // (shared gameplay upscaling fallback decision)
@@ -87,7 +88,7 @@ int fill_capabilities(LsCapabilities* out) {
     if (fsr4_why() == FSR_OK && fsr4_lite_available()) bits |= LS_CAP_FSR4_LITE;   // (the FSR 4 model: ur::fsr4_model_shown)
     if (dlss5_offered()) bits |= LS_CAP_DLSS5;   // (DLSS 5 and its rows: settings/dlss5.cpp)
     if (dlss5_offered() && dlss5_model_offered()) bits |= LS_CAP_DLSS5_MODEL;   // (the DLSS 5 model's choice)
-    if (sim_turf_pools_available()) bits |= LS_CAP_SIM_TURF;   // (#2772: the simulated turf around Link, settings/sim_turf.cpp)
+    if (game_renderer::running()) bits |= LS_CAP_SIM_TURF;   // (the word mods know for a package that draws something itself)
     if (rt_rows_offered(rt::scene_supported(), dev.props.vendorID, dev.props.deviceName)) bits |= LS_CAP_RAY_TRACING;   // (the Ray tracing rows)
     if (dev.vrs_capable) bits |= LS_CAP_VRS;   // (Variable Rate Shading (VRS) rows: VK_KHR_fragment_shading_rate + R8_UINT storage)
     out->has = bits;

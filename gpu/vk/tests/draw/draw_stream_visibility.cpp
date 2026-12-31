@@ -34,10 +34,8 @@ inline bool parts_wanted() { return false; }   // (RX_VK_RECORDER_PARTS: no reco
 }   // namespace rec
 uint64_t rec_end_pos[64];   // (vk_replay.cpp: each slot's end in the recorder's ring)
 void logf(const char*,...) {}
-// (vk_draw.cpp, adaptive simulated turf: a recording's demand samples read back at the slot's next begin; none taken here)
 void invalidate_mapped(VmaAllocation,uint64_t) {}
 struct RecordingRes;
-void sim_turf_begin_recording(RecordingRes&) {}
 struct EyeCopies {};
 namespace eyes { void recording_begins(RecordingRes&) {} }
 bool create_buffer(uint64_t size,VkBufferUsageFlags,bool,VkBuffer& buffer,VmaAllocation& allocation,void** mapped,bool=false) {
@@ -51,8 +49,6 @@ void flush_mapped(VmaAllocation allocation,uint64_t size) {
     require(allocation && size<=allocation->cpu.size(),"valid stream flush range");
     std::copy_n(allocation->cpu.begin(),(size_t)size,allocation->visible.begin()); flushed++;
 }
-#include "cut/dsv_sim_turf_sample.inc"
-;
 #include "cut/dsv_recording_res.inc"
 ;
 std::deque<RecordingRes> res;

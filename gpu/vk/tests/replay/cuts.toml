@@ -639,7 +639,7 @@ replace = [["present_value ? present_value : ++q_values", "++q_values"]]
 
 [tm_ordered_submit]
 source = "gpu/vk/vk_replay.cpp"
-parts = [{between = ["const uint64_t value = ++q_values;", "\n"]}, {between = ["submit_job(h, value, queue, turf_actor, focal_state);", "\n"]}]
+parts = [{between = ["const uint64_t value = ++q_values;", "\n"]}, {between = ["submit_job(h, value, queue, snapshot);", "\n"]}]
 
 [tm_ordered_present]
 source = "gpu/vk/vk_replay.cpp"
@@ -803,11 +803,11 @@ parts = [{block = "case NOP_DISPATCH: {"}, {block = "case NOP_DISPATCH_INDIRECT:
 
 [[render_enable_dispatch_ops.mutant]]
 name = "direct dispatch gated on s.render_enabled"
-replace = [["            if (!s.render_enabled) st_dispatches_render_off++;\n            skip_tail_before_dispatch(cmd, s);\n            dispatch(cmd, s, (uint32_t)d.x, (uint32_t)d.y, (uint32_t)d.z, 0, turf_actor, focal_state);\n            if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);", "            if (s.render_enabled) {\n                skip_tail_before_dispatch(cmd, s);\n                dispatch(cmd, s, (uint32_t)d.x, (uint32_t)d.y, (uint32_t)d.z, 0, turf_actor, focal_state);\n                if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);\n            }"]]
+replace = [["            if (!s.render_enabled) st_dispatches_render_off++;\n            skip_tail_before_dispatch(cmd, s);\n            dispatch(cmd, s, (uint32_t)d.x, (uint32_t)d.y, (uint32_t)d.z, 0, snapshot);\n            if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);", "            if (s.render_enabled) {\n                skip_tail_before_dispatch(cmd, s);\n                dispatch(cmd, s, (uint32_t)d.x, (uint32_t)d.y, (uint32_t)d.z, 0, snapshot);\n                if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);\n            }"]]
 
 [[render_enable_dispatch_ops.mutant]]
 name = "indirect dispatch gated on s.render_enabled"
-replace = [["            if (!s.render_enabled) st_dispatches_render_off++;\n            skip_tail_before_dispatch(cmd, s);\n            dispatch(cmd, s, 1, 1, 1, d.addr, turf_actor, focal_state);\n            if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);", "            if (s.render_enabled) {\n                skip_tail_before_dispatch(cmd, s);\n                dispatch(cmd, s, 1, 1, 1, d.addr, turf_actor, focal_state);\n                if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);\n            }"]]
+replace = [["            if (!s.render_enabled) st_dispatches_render_off++;\n            skip_tail_before_dispatch(cmd, s);\n            dispatch(cmd, s, 1, 1, 1, d.addr, snapshot);\n            if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);", "            if (s.render_enabled) {\n                skip_tail_before_dispatch(cmd, s);\n                dispatch(cmd, s, 1, 1, 1, d.addr, snapshot);\n                if (dlss_async_on() && dlss_async_pending()) dlss_async_split(cmd);\n            }"]]
 
 [render_enable_walk_dispatch]
 source = "gpu/vk/vk_replay.cpp"

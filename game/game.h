@@ -1536,15 +1536,15 @@ const char *hos_perf_info(char *map, int cap, int64_t *movie, float *pose, int *
 // an empty catalog for an extension without a launcher fit. Any thread.
 const uint64_t *game_longshot_chain(void);
 
-// Link's world position, for the renderer's simulated turf (#2772: `game.h`'s `game_turf_actor_position`,
-// `LsVkHost.turf_actor_position`): 1 with x, y, z of his last update in `position` (kept while he is not updated: a
-// paused game, a load in play), 0 before play, and from the title or the file select until his first update after it.
+// The player's world position, for the renderer (`game.h`'s `game_player_position`, `LsVkHost.player_position`): 1
+// with x, y, z of their last update in `position` (kept while they are not updated: a paused game, a load in play), 0
+// before play, and from the title or the file select until their first update after it.
 // Whatever camera is active (#4375). The renderer's thread.
 //
 // # Safety
 //
 // `position` writable for three floats, or null.
-int game_turf_actor_position(float *position);
+int game_player_position(float *position);
 
 // Whether the opt-in performance sample tracks Link's pose; off clears it.
 void hos_perf_tracking(int enabled);
@@ -1801,6 +1801,10 @@ int game_restart_via_builder(void);
 // Windows window close: -1 when refused, 0 when accepted without a foreground handoff, else the builder's PID.
 int64_t game_restart_window(int foreground);
 #endif
+
+// The running game's own rendering (its package's `renderer/`: `gpu/vk/game_renderer.h`), null when it has none. Any
+// thread; what it points at is static.
+const void *game_renderer(void);
 
 // The ReShade presets installed now, the caller's own until [`game_reshade_release`]. Any thread, after the game's
 // start.

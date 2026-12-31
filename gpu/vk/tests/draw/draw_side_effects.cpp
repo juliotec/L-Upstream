@@ -25,7 +25,7 @@ struct Info {
 };
 struct Stage { Info info; int vk_stage = VK_SHADER_STAGE_FRAGMENT_BIT; };
 int scans, early_reads, translation_waits, bounded_waits, pipeline_waits, draws, output, st_waits, st_pending_skips;
-bool fast_translation, actor_turf;   // (whether the bounded wait sees translation finish; whether this draw is Longshot turf)
+bool fast_translation, own_lists;   // (whether the bounded wait sees translation finish; whether this draw is of a list of the package's)
 double st_wait_ms;
 void logf(const char*, ...) {}
 // Instrument only fixture iteration: reject inspecting ordinary stages before acquire-ready publication.
@@ -96,6 +96,9 @@ struct {
     bool can_use_scene_depth(const NvnState&, const Targets&, uint64_t) const { return false; }
 } glass_batch;
 const Hooks* program_hooks_now() { return glass_batch.draws.empty() && hooks.colours.empty() ? nullptr : &hooks; }
+namespace game_lists {
+template <class C, class P> void drawn(C, uint64_t, const P&) {}
+}
 bool program_is_world_composite(uint64_t) { return false; }
 bool program_world_composite_told() { return glass_batch.bloom; }
 bool captured_scene = false, checked_scene = false;
@@ -284,10 +287,10 @@ void scenario(int kind, bool translated, bool pipeline_hot, bool persistent, boo
     double wait_ms = -1;
     const char* w = std::getenv("RX_VK_TRANSLATE_WAIT_MS");
     if (!w || !translate_wait::parse(w, wait_ms)) wait_ms = -1;
-    const bool bounded = !actor_turf && wait_ms >= 0 && !force && !legacy && !translated && persistent;
+    const bool bounded = !own_lists && wait_ms >= 0 && !force && !legacy && !translated && persistent;
     const bool spent = wait_ms <= 0;   // (a bound of 0: no wait at all, and none counted)
-    const bool skip_unknown = (!actor_turf && legacy && !translated && persistent) || (bounded && (!fast || spent));
-    const bool should_draw = !skip_unknown && (actor_turf || pipeline_hot || force || !persistent || kind != 0);
+    const bool skip_unknown = (!own_lists && legacy && !translated && persistent) || (bounded && (!fast || spent));
+    const bool should_draw = !skip_unknown && (own_lists || pipeline_hot || force || !persistent || kind != 0);
     // (RX_VK_PIPE_SKIP=0 waits for every pipeline: a quick one on offer is not asked for, nor drawn with)
     const bool offered = quick_gives;
     if (force) quick_gives = true;
@@ -305,7 +308,7 @@ void scenario(int kind, bool translated, bool pipeline_hot, bool persistent, boo
     fx_check(translation_waits == int(!translated && !skip_unknown && !bounded), "translation wait mode");
     fx_check(bounded_waits == int(bounded && !spent), "bounded translation wait mode");
     fx_check(st_waits == int(bounded && !spent) + (translation_waits + pipeline_waits), "a wait counted only when it could wait");
-    if (actor_turf || pipeline_hot || force || !persistent || skip_unknown) fx_check(scans == 0, "unnecessary classification");
+    if (own_lists || pipeline_hot || force || !persistent || skip_unknown) fx_check(scans == 0, "unnecessary classification");
     fx_check(pipeline_waits == int(!pipeline_hot && should_draw), "pending pipeline must publish before draw");
     fx_check(admissions == draws, "the draw's buffers admitted once, after its pipeline is known, only when it is drawn");
     std::printf("%s %s draws%d skips%d scans%d twait%d pwait%d\n", failures == before ? "PASS" : "RED", label,
@@ -352,7 +355,7 @@ static int run_case(const char*) {
     // (a translation that does not finish within the frame's bound: left out on persistent targets by default)
     for (int kind = 0; kind <= 4; ++kind)
         for (bool hot : {false, true}) scenario(kind, false, hot, true, false);
-    actor_turf = true; scenario(0, false, false, true, false); actor_turf = false;
+    own_lists = true; scenario(0, false, false, true, false); own_lists = false;
     // The following draw is already on a hot pipeline, but its translation may
     // still be pending. Only a published draw can contribute a color write.
     glass_batch.draws.push_back(1);
@@ -436,7 +439,7 @@ static int run_case(const char*) {
 LS_SELF_MAIN(run_case)
 
 TEST_CASE("the draw readiness decision under each RX_VK_PIPE_SKIP and RX_VK_TRANSLATE_WAIT_MS") {
-    const int expected_cases = 34;   // (33, and the Longshot turf case: the block has actor_turf)
+    const int expected_cases = 34;   // (33, and the package's lists case: the block has own_lists)
     for (const char* mode : {(const char*)nullptr, "0", "1", "2"})
         for (const char* wait : {(const char*)nullptr, "8", "0", "8ms"}) {
             CAPTURE((mode ? mode : "unset"));

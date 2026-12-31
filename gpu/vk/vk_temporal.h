@@ -159,29 +159,10 @@ bool temporal_capture_take(uint64_t model, uint32_t corners, const Texture* dept
 /// The capture just taken did not run (no capturing vertex stage yet, its pipeline not made): its room is not used
 void temporal_capture_drop();
 
-/// (longshot, #1449) The simulated turf's motion (gpu/vk/dlss_turf.h): a draw of one of the game's turf programs
-/// (dlss_turf::program) into a scene-sized depth target, as vk_draw.cpp saw it. The pool's records where the draw read
-/// them (the Longshot renderer's own pool when the draw binds it, else the game's), its header in the game's buffer,
-/// and what the blades' corners go by: the camera's place, the turf block's origin, width, fade and flag, and the
-/// pre-pass's cut. At the upscale each pool's blades are paired with the frame before's by their roots and drawn into
-/// the motion over the camera's, the actors' and the captures' (vk_temporal.cpp turf_motion)
-struct TurfDraw {
-    uint64_t pool = 0;                    // (the pool's guest address: the mesh draw's indirect arguments)
-    uint32_t type = 0;                    // (dlss_turf::Type)
-    const Texture* depth = nullptr;
-    VkBuffer records = VK_NULL_HANDLE;    // (the binding the records are read through, and the first record's byte in it)
-    VkDeviceSize records_offset = 0, records_range = 0;
-    uint32_t records_at = 0, capacity = 0;
-    VkBuffer header = VK_NULL_HANDLE;     // (the same for the header, and the word in it that counts the records)
-    VkDeviceSize header_offset = 0, header_range = 0;
-    uint32_t count_at = 0;
-    float eye[3]{}, origin[3]{}, shape[3]{};   // (shape: the width a unit of distance, the fade's two terms)
-    uint32_t unfaded = 0;
-    float cut = 0;                        // (0: this draw's fragment stage cuts nothing)
-};
-/// Whether turf draws are noted at all (RX_VK_DLSS_TURF, a temporal upscaler or frame generation's inputs)
-bool temporal_turf_on();
-void temporal_turf_note(const TurfDraw& t);
+/// A pipeline of a motion redraw in the layout given: its vertex and fragment stages, triangles over the motion image (RG16F), no
+/// blending, no culling, the viewport and scissor dynamic. False: not made
+struct BuiltinSpv;
+bool temporal_motion_pipeline(const BuiltinSpv& vert, const BuiltinSpv& frag, VkPipelineLayout layout, VkPipeline* out);
 
 /// (longshot, #1449) The mesh capture (gpu/vk/dlss_meshcap.h, mesh_capture_spirv.h): a mesh program whose corners move
 /// by its own rule each frame (the decorative short blades) is drawn twice more after the game's draw by a patched copy,

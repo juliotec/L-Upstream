@@ -13,7 +13,7 @@
 //! Meadow and Zora's River). At Game's the site changes nothing.
 //!
 //! The simulated turf around Link (#2772: its renderer, preset, density, reach and fade) is the renderer's, its rows
-//! system/graphics' settings (`gpu/vk/settings/sim_turf.cpp`); the per-area turf profiles this mod tuned before are gone
+//! system/graphics' settings (`games/oot/renderer/`); the per-area turf profiles this mod tuned before are gone
 //! with the renderer's page that had them.
 
 use api::mods::{Mod, ModCx, ModError};

@@ -49,7 +49,6 @@ uint64_t rec_end_pos[64];
 void logf(const char*, ...) {}
 void invalidate_mapped(VmaAllocation, uint64_t) {}
 struct RecordingRes;
-void sim_turf_begin_recording(RecordingRes&) {}
 struct EyeCopies {};
 namespace eyes { void recording_begins(RecordingRes&) {} }
 bool create_buffer(uint64_t bytes, VkBufferUsageFlags, bool, VkBuffer& buffer, VmaAllocation& allocation, void** map, bool = false) {
@@ -101,8 +100,6 @@ VKAPI_ATTR void VKAPI_CALL vkCmdBindDescriptorSets(VkCommandBuffer, VkPipelineBi
     require(n == 1 && sets.count(bound[0]), "bind failed/destroyed set"), ++binds;
 }
 VKAPI_ATTR void VKAPI_CALL vkUpdateDescriptorSetWithTemplate(VkDevice, VkDescriptorSet, VkDescriptorUpdateTemplate, const void*) {}
-#include "cut/dsv_sim_turf_sample.inc"
-;
 #include "cut/ra_recording_res.inc"
 ;
 std::deque<RecordingRes> res;
@@ -199,7 +196,6 @@ static void cleanup() {
         for (auto& s : r.streams) destroy_buffer(s.buffer, s.alloc);
         for (auto p : r.extra) vkDestroyDescriptorPool(dev.device, p, nullptr);
         if (r.pool) vkDestroyDescriptorPool(dev.device, r.pool, nullptr);
-        if (r.sim_turf_readback) destroy_buffer(r.sim_turf_readback, r.sim_turf_readback_mem);
     }
     require(buffers.empty() && pools.empty() && sets.empty(), "owned resources leaked");
 }
@@ -219,9 +215,7 @@ static int run_case(const char* m) {
         fail_buffer = mode == "initial-buffer", fail_map = mode == "initial-map", fail_stream_commit = mode == "initial-commit";
         begin();
         require(res[0].streams.empty() && !cur->stream && !cur->mapped && cur->size == 0, "incomplete initial stream published");
-        // (the slot's simulated-turf readback is no stream: made before them, kept when only the stream fails)
-        require(stream_alloc(16, 256) == UINT64_MAX && buffers.size() == (res[0].sim_turf_readback ? 1u : 0u) &&
-                (!res[0].sim_turf_readback || buffers.count(res[0].sim_turf_readback)),
+        require(stream_alloc(16, 256) == UINT64_MAX && buffers.empty(),
                 "missing initial stream authorizes write/leaks");
         fail_buffer = fail_map = fail_stream_commit = false;
         begin(0, 2), copied(31, 17);

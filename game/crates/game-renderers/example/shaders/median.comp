@@ -1,0 +1,14 @@
+#version 460
+// The brightness half the picture is under, 0 to 1, of its histogram of 256 steps
+layout(local_size_x = 1) in;
+layout(std430, binding = 0) readonly buffer Counts { uint counts[]; };
+layout(std430, binding = 1) writeonly buffer Result { float result[]; };
+layout(push_constant) uniform Begins { uint counts_begin, result_begin; };
+
+void main() {
+    uint all = 0u;
+    for (uint i = 0u; i < 256u; i++) all += counts[counts_begin + i];
+    uint step = 0u;
+    for (uint under = counts[counts_begin]; under * 2u < all && step < 255u;) under += counts[counts_begin + ++step];
+    result[result_begin] = float(step) / 255.0;
+}

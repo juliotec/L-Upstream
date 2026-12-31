@@ -74,7 +74,7 @@
 #include "longshot_env.h"
 #include "dlss_checks.h"
 #include "dlss_math.h"
-#include "dlss_turf.h"   // (longshot, #1449: the simulated turf's motion)
+#include "vk_game_renderer.h"
 #include "dlss_meshcap.h"   // (longshot, #1449: the mesh capture)
 #include "mesh_capture_spirv.h"
 #include "hidden_mesh.h"
@@ -118,9 +118,6 @@
 #include "shaders/dlss_meshcap_count_comp_spv.h"
 #include "shaders/dlss_meshcap_frag_spv.h"
 #include "shaders/dlss_meshcap_vert_spv.h"
-#include "shaders/dlss_turf_frag_spv.h"
-#include "shaders/dlss_turf_keys_comp_spv.h"
-#include "shaders/dlss_turf_vert_spv.h"
 #include "shaders/dlss_out_comp_spv.h"
 #include "shaders/dlss_out_rgba_comp_spv.h"
 #include "shaders/dlss_prep_comp_spv.h"
@@ -458,44 +455,10 @@ struct State {
     uint64_t flow_drawn = 0, flow_slid = 0, flow_no_under = 0, flow_no_over = 0, flow_other = 0;
     uint64_t capture_taken = 0, capture_drawn = 0, capture_frames = 0;   // (counts for the log line every kCaptureTell frames)
     uint64_t capture_stale = 0;   // (... and the captures of frames with no upscale, dropped at the next frame's first)
-    // (longshot, #1449) the simulated turf's motion (temporal_turf_note, turf_motion): this frame's noted turf draws; what
-    // the frame before's blades went by, by kind of blade and the pool's order among that kind's (the game gives the pools
-    // another address each frame); the two tables, this frame's and the frame before's in turn, and the frame the kept
-    // one was made in; the work buffer (the counts and the draws' arguments) and where its counts are copied for the CPU
-    // to read, a ring
-    std::vector<TurfDraw> turf;
-    uint64_t turf_frame = 0;         // (the frame `turf` was noted in)
-    // (by dlss_turf::Type, then the pool's order among that kind's pools of its frame: the n-th pool of a kind is paired
-    // with the n-th of the frame before, so a second pool of a kind with another turf block keeps its own block; no
-    // pool: no draw of that kind and order in that frame)
-    std::array<std::array<TurfDraw, dlss_turf::kPoolsMost>, 2> turf_then{};   // (kept whole: turf_then = kept)
-    uint64_t turf_then_frame = 0;    // (the frame the kept table was made in; 0: none)
-    struct TurfBuffer {
-        VkBuffer buffer = VK_NULL_HANDLE;
-        VmaAllocation memory = nullptr;
-    } turf_tables[2], turf_work;
-    int turf_at = 0;                 // (this frame's table)
-    uint32_t turf_slots = 0;         // (the tables' slots, as a power of two: dlss_turf::slots_for; 0: no tables yet)
-    dlss_turf::GenState turf_gen{};  // (RX_VK_TEMPORAL_FAST: 1..255 generation counter and epoch-wrap clear flags)
-    bool turf_window_sampled = false;   // (RX_VK_TEMPORAL_FAST: one paired frame sampled per kCaptureTell window)
-    bool turf_tried = false;
-    Upload turf_counts[6];
-    bool turf_counts_valid[6]{};
-    int turf_counts_at = 0;
     // (RX_VK_VRS=adaptive) Latest frame's prep inputs (color, optional motion) for vrs_mask.comp.
     TemporalVrsInputs vrs_in{};
     uint32_t vrs_rw = 0, vrs_rh = 0;
     uint64_t vrs_frame = 0;
-    Upload turf_uploads[6];          // (the cameras' block, a ring as actor motion's)
-    int turf_upload_at = 0;
-    VkDescriptorSetLayout turf_keys_set = VK_NULL_HANDLE, turf_set = VK_NULL_HANDLE;
-    VkPipelineLayout turf_keys_layout = VK_NULL_HANDLE, turf_layout = VK_NULL_HANDLE;
-    VkPipeline turf_keys = VK_NULL_HANDLE, turf_draw = VK_NULL_HANDLE;
-    // (since the last status line: the frames the pass ran in, the pools it took and drew, the frames with no table of
-    // the frame before to pair with, and the sums of the frames' counts as dlss_turf_keys.comp counts them)
-    uint64_t turf_frames = 0, turf_pools = 0, turf_drawn = 0, turf_unpaired = 0, turf_off_scene = 0;
-    uint64_t turf_two_of_a_kind = 0;   // (frames with two pools or more of one kind, since the status line)
-    uint64_t turf_sum[7]{}, turf_read = 0;
     // (longshot, #1449) the mesh capture (dlss_meshcap.h; temporal_meshcap_runs, meshcap_motion): set 1 of the captured
     // programs' variants, two arenas (one a frame, by its parity: cleared at the upscale for their next frame), a ring of
     // dlss_meshcap::kRing frames' copies of c4 and c5 with the runs' parameters, two descriptor sets a ring slot (run A,
@@ -1575,96 +1538,18 @@ int capture_motion(VkCommandBuffer cmd, const Camera& cam, uint32_t rw, uint32_t
     return (int)(draws.size() + flows.size() + scrolls.size());
 }
 
-// ---- (longshot, #1449) the simulated turf's motion: the grass around Link, each blade paired by its root (dlss_turf.h) ----
-
-using TurfPush = dlss_turf::Push;
-
-/// RX_VK_DLSS_TURF (dlss_turf::parse_switch), read once; the first call says what it is
-const dlss_turf::Switch& turf_switch() {
-    static const dlss_turf::Switch sw = [] {
-        const char* env = getenv("RX_VK_DLSS_TURF");
-        const dlss_turf::Switch v = dlss_turf::parse_switch(env);
-        if (!v.on) logf("vk: upscaler: turf motion: off (RX_VK_DLSS_TURF=%s)", env);
-        else if (v.show) logf("vk: upscaler: turf motion: every pixel it draws gets one fixed motion (RX_VK_DLSS_TURF=show)");
-        else if (v.reach > 0)
-            logf("vk: upscaler: turf motion: blades within %.1f units of the camera (%s)", v.reach,
-                 v.reach == dlss_turf::kDefaultReach ? "the default; RX_VK_DLSS_TURF=all: every blade" : "RX_VK_DLSS_TURF");
-        else logf("vk: upscaler: turf motion: every blade (RX_VK_DLSS_TURF=all)");
-        return v;
-    }();
-    return sw;
+/// The game's own rendering draws into the motion image (game_renderer.h), over what is there. before: the frame before's
+/// camera without its jitter; last: the frame the engine's history is of, 0 none. With the chain's lock held
+bool package_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, uint32_t rw, uint32_t rh, VkImageView dview, uint64_t last) {
+    // (actor motion's gate: the depth's steps a redraw may be off by)
+    static const uint32_t tolerance =
+        settings_start().dlss_actor_tolerance > 0 ? (uint32_t)(settings_start().dlss_actor_tolerance - 1) : 64u;
+    const LsMotionTarget target{st().motion.view, dview, st().point, cam.current, before, cam.jitter, rw, rh};
+    return game_renderer::motion(cmd, target, {reinterpret_cast<uint64_t>(cam.depth), (uint64_t)texture_frame_no(), last, tolerance});
 }
 
-/// The turf pass's work buffer and its two pipelines, once (false: none, the turf keeps the motion under it)
-bool make_turf(State& s) {
-    if (s.turf_tried) return s.turf_draw != VK_NULL_HANDLE;
-    s.turf_tried = true;
-    const auto undo = [&](const char* why) {
-        if (s.turf_work.buffer) destroy_buffer(s.turf_work.buffer, s.turf_work.memory), s.turf_work = {};
-        s.turf_draw = VK_NULL_HANDLE;
-        logf("vk: upscaler: turf motion: %s: the turf keeps the camera's motion", why);
-        return false;
-    };
-    if (!create_device_buffer(dlss_turf::kWorkBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
-                                                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                              s.turf_work.buffer, s.turf_work.memory))
-        return undo("no memory for its work buffer");
-    const VkDescriptorType types[5] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                                       VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
-    if (!make_pipeline(BUILTIN_SPV_ARGS(DLSS_TURF_KEYS_COMP_SPV), types, 5, sizeof(TurfPush), s.turf_keys_set, s.turf_keys_layout,
-                       s.turf_keys))
-        return undo("its table pass was not made");
-    // (the draw's set: the cameras' block, the scene's depth, the pool's records, its header, the frame before's table)
-    VkDescriptorSetLayoutBinding b[5]{};
-    b[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-    b[1] = {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-    b[2] = {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
-    b[3] = {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
-    b[4] = {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
-    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-    li.bindingCount = 5, li.pBindings = b;
-    if (vkCreateDescriptorSetLayout(dev.device, &li, nullptr, &s.turf_set) != VK_SUCCESS) return undo("its draw's set was not made");
-    const VkPushConstantRange pr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(TurfPush)};
-    VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    pi.setLayoutCount = 1, pi.pSetLayouts = &s.turf_set, pi.pushConstantRangeCount = 1, pi.pPushConstantRanges = &pr;
-    if (vkCreatePipelineLayout(dev.device, &pi, nullptr, &s.turf_layout) != VK_SUCCESS) return undo("its draw's layout was not made");
-    if (!make_motion_redraw(BUILTIN_SPV(DLSS_TURF_VERT_SPV), BUILTIN_SPV(DLSS_TURF_FRAG_SPV), s.turf_layout, &s.turf_draw))
-        return undo("its draw's pipeline was not made");
-    return true;
-}
-
-/// The two tables with 2^want slots or more (dlss_turf::slots_for of the frame's pools; never made smaller). False:
-/// none. Tables made anew hold nothing of the frame before: the next frame pairs with none. When there is no memory
-/// for larger ones the smaller stay, and the blades that find no room in them keep the camera's motion
-bool turf_tables_fit(State& s, uint32_t want) {
-    if (s.turf_tables[0].buffer && s.turf_slots >= want) return true;
-    State::TurfBuffer made[2];
-    for (auto& t : made)
-        if (!create_device_buffer(dlss_turf::table_bytes(want), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                  t.buffer, t.memory)) {
-            for (auto& x : made)
-                if (x.buffer) destroy_buffer(x.buffer, x.memory);
-            static std::atomic<int> said{0};
-            if (said++ < 4)
-                logf("vk: upscaler: turf motion: no memory for 2 tables of %llu MB: %s", (unsigned long long)(dlss_turf::table_bytes(want) >> 20),
-                     s.turf_tables[0].buffer ? "the smaller ones stay" : "the turf keeps the camera's motion");
-            return s.turf_tables[0].buffer != VK_NULL_HANDLE;
-        }
-    for (int i = 0; i < 2; i++) {
-        const State::TurfBuffer gone = s.turf_tables[i];
-        if (gone.buffer) later([gone] { destroy_buffer(gone.buffer, gone.memory); });
-        s.turf_tables[i] = made[i];
-    }
-    s.turf_slots = want, s.turf_then_frame = 0;
-    s.turf_gen.reset();
-    s.turf_window_sampled = false;
-    logf("vk: upscaler: turf motion: 2 tables of %llu MB made (2^%u slots)", (unsigned long long)(dlss_turf::table_bytes(want) >> 20), want);
-    return true;
-}
-
-/// RX_VK_TEMPORAL_FAST (default on): generation-stamped turf tables, per-window stats sampling, and narrowed
-/// meshcap_clear barriers. Placed outside the top env_dlss() block so dlssg_shutdown's cut stays standalone.
+/// RX_VK_TEMPORAL_FAST (default on): the mesh capture's per-window stats sampling and narrowed meshcap_clear
+/// barriers. Placed outside the top env_dlss() block so dlssg_shutdown's cut stays standalone.
 static bool temporal_fast() {
     static const bool on = [] {
         const bool v = env_on_or("RX_VK_TEMPORAL_FAST", 1);
@@ -1672,209 +1557,6 @@ static bool temporal_fast() {
         return v;
     }();
     return on;
-}
-
-/// What a noted turf draw's blades go by (dlss_turf::Frame)
-static dlss_turf::Frame turf_frame_of(const TurfDraw& t) {
-    dlss_turf::Frame f;
-    std::memcpy(f.eye, t.eye, sizeof f.eye), std::memcpy(f.origin, t.origin, sizeof f.origin);
-    std::memcpy(f.shape, t.shape, sizeof f.shape);
-    f.unfaded = t.unfaded;
-    return f;
-}
-
-/// The frame's noted turf draws (temporal_turf_note), one a pool (dlss_turf::pick). Each pool's blades put their
-/// directions into this frame's table by their roots (shaders/dlss_turf_keys.comp), and are then drawn into the motion
-/// image over the camera's, the actors' and the captures' motion, each blade's corners made for this frame and, with
-/// the direction the frame before's table has for its root, for that frame (shaders/dlss_turf.vert): a pixel where a
-/// blade is what the scene shows (cam's depth) gets the move of its corners. This frame's table is kept for the next
-/// (made at the frame `last`: that is the one paired with; history: the engine has that frame). before: the frame
-/// before's camera without its jitter. With the chain's lock held, after capture_motion. Returns the pools drawn
-int turf_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, uint32_t rw, uint32_t rh, VkImageView dview, bool history,
-                uint64_t last) {
-    State& s = st();
-    const uint64_t frame = texture_frame_no();
-    // (draws noted in an earlier frame, whose upscale did not run: not this frame's)
-    if (s.turf_frame != frame) s.turf.clear();
-    if (s.turf.empty()) return 0;
-    std::vector<TurfDraw> noted = std::move(s.turf);
-    s.turf.clear();
-    // (the engine's second evaluation of one frame: its table is made, and stays what the next frame pairs with)
-    if (s.turf_then_frame == frame) return 0;
-    const dlss_turf::Switch& sw = turf_switch();
-    if (!sw.on || !make_turf(s)) return 0;
-    std::vector<uint64_t> pools;
-    std::vector<bool> scene;
-    for (const TurfDraw& t : noted) pools.push_back(t.pool), scene.push_back(t.depth == cam.depth);
-    const std::vector<size_t> picked = dlss_turf::pick(pools, scene);
-    uint64_t room = 0;   // (the records the frame's pools can hold: the tables are twice that or more)
-    for (const size_t i : picked) room += noted[i].capacity;
-    if (!turf_tables_fit(s, dlss_turf::slots_for(room))) return 0;
-    const uint64_t table_bytes = dlss_turf::table_bytes(s.turf_slots);
-    const bool pair = dlss_turf::paired(history, s.turf_then_frame, last);
-    // (the gate: actor motion's steps; the corners are made again here, not read as the game drew them)
-    static const uint32_t tolerance =
-        settings_start().dlss_actor_tolerance > 0 ? (uint32_t)(settings_start().dlss_actor_tolerance - 1) : 64u;
-    const State::TurfBuffer& table_now = s.turf_tables[s.turf_at];
-    const State::TurfBuffer& table_then = s.turf_tables[s.turf_at ^ 1];
-    const bool fast = temporal_fast();
-    const bool want_stats = !fast || (!s.turf_window_sampled && pair);
-    uint32_t gen_now = 0;
-    bool clear_table = true;
-    if (fast) {
-        clear_table = s.turf_gen.advance(s.turf_at);
-        gen_now = s.turf_gen.gen;
-    }
-    std::vector<TurfPush> pushes;
-    std::array<std::array<TurfDraw, dlss_turf::kPoolsMost>, 2> kept{};
-    uint32_t of_kind[2] = {0, 0};   // (each kind's pools so far this frame: the next one's order; kPoolsMost at most)
-    size_t to_draw = 0;
-    {
-        GprofSpan gp(cmd, "dlss_turf_keys");
-        if (clear_table) vkCmdFillBuffer(cmd, table_now.buffer, 0, table_bytes, 0);
-        vkCmdFillBuffer(cmd, s.turf_work.buffer, 0, dlss_turf::kWorkBytes, 0);
-        stage_barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.turf_keys);
-        for (size_t n = 0; n < picked.size(); n++) {
-            const TurfDraw& t = noted[picked[n]];
-            const uint32_t kind = t.type & 1, order = of_kind[kind]++;
-            const TurfDraw& was = s.turf_then[kind][order];
-            const dlss_turf::Frame goes = turf_frame_of(t), went = turf_frame_of(was);
-            TurfPush p = dlss_turf::push(goes, pair && was.pool ? &went : nullptr, (uint32_t)n, s.turf_slots, sw);
-            p.records_at = t.records_at, p.count_at = t.count_at, p.capacity = t.capacity, p.type = t.type;
-            p.cut = t.cut, p.tolerance = tolerance;
-            p.mode |= (want_stats ? dlss_turf::kWantStats : 0u) | ((gen_now & 0xffu) << 24);
-            to_draw += (p.mode & dlss_turf::kPaired) != 0;
-            if (!scene[picked[n]]) s.turf_off_scene++;
-            const VkDescriptorBufferInfo bi[5] = {{t.records, t.records_offset, t.records_range},
-                                                  {t.header, t.header_offset, t.header_range},
-                                                  {table_now.buffer, 0, table_bytes},
-                                                  {table_then.buffer, 0, table_bytes},
-                                                  {s.turf_work.buffer, 0, dlss_turf::kWorkBytes}};
-            VkWriteDescriptorSet w[5]{};
-            for (uint32_t i = 0; i < 5; i++) {
-                w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-                w[i].dstBinding = i, w[i].descriptorCount = 1, w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, w[i].pBufferInfo = &bi[i];
-            }
-            vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.turf_keys_layout, 0, 5, w);
-            vkCmdPushConstants(cmd, s.turf_keys_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof p, &p);
-            vkCmdDispatch(cmd, (t.capacity + 63) / 64, 1, 1);
-            kept[kind][order] = t;
-            pushes.push_back(p);
-        }
-        // (the table, the counts and the draws' arguments written: the draw reads them, and the counts are copied out)
-        stage_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
-                      VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
-        {   // (the counts, for the log: read back from the ring's oldest copy, six frames on, then this frame's copied into it)
-            const int idx = s.turf_counts_at;
-            State::Upload& c = s.turf_counts[idx];
-            s.turf_counts_at = (idx + 1) % (int)(sizeof s.turf_counts / sizeof s.turf_counts[0]);
-            if (c.buffer && s.turf_counts_valid[idx]) {
-                invalidate_mapped(c.memory, dlss_turf::kCountWords * 4);
-                const uint32_t* w = (const uint32_t*)c.map;
-                for (int k = 0; k < 7; k++) s.turf_sum[k] += w[k];
-                s.turf_read++;
-                s.turf_counts_valid[idx] = false;
-            }
-            if (want_stats) {
-                if (!c.buffer && !create_buffer_cached(dlss_turf::kCountWords * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, c.buffer, c.memory, &c.map))
-                    c = {};
-                if (c.buffer) {
-                    const VkBufferCopy region{0, 0, dlss_turf::kCountWords * 4};
-                    vkCmdCopyBuffer(cmd, s.turf_work.buffer, c.buffer, 1, &region);
-                    s.turf_counts_valid[idx] = true;
-                    s.turf_window_sampled = true;
-                }
-            }
-        }
-    }
-    s.turf_frames++, s.turf_pools += picked.size();
-    if (!to_draw) s.turf_unpaired++;
-    if (of_kind[0] > 1 || of_kind[1] > 1) s.turf_two_of_a_kind++;
-    if (s.turf_frames % kCaptureTell == 0) {
-        const double n = s.turf_read ? (double)s.turf_read : 1.0;
-        logf("vk: upscaler: turf motion: in the last %llu frames %llu pools taken, %llu drawn, %llu frames with no frame before to "
-             "pair with, %llu pools drawn into another depth target than the scene's, %llu frames with two pools of one kind (each "
-             "paired by its order among them); a frame's blades: %.0f in the pools, %.0f in "
-             "reach, %.0f kept (%.0f had no room in the table, %.0f shared a slot's tag with another and are not paired), %.0f "
-             "found in the frame before's table, %.0f of those leaning another way",
-             (unsigned long long)kCaptureTell, (unsigned long long)s.turf_pools, (unsigned long long)s.turf_drawn,
-             (unsigned long long)s.turf_unpaired, (unsigned long long)s.turf_off_scene, (unsigned long long)s.turf_two_of_a_kind,
-             s.turf_sum[0] / n, s.turf_sum[1] / n, s.turf_sum[2] / n, s.turf_sum[3] / n, s.turf_sum[6] / n, s.turf_sum[4] / n,
-             s.turf_sum[5] / n);
-        s.turf_pools = s.turf_drawn = s.turf_unpaired = s.turf_off_scene = s.turf_read = s.turf_two_of_a_kind = 0;
-        s.turf_window_sampled = false;
-        for (auto& v : s.turf_sum) v = 0;
-    }
-    // (this frame's table and what its blades went by are the next frame's "before")
-    s.turf_then = kept;
-    s.turf_then_frame = frame, s.turf_at ^= 1;
-    int drawn = 0;
-    State::Upload& u = s.turf_uploads[s.turf_upload_at];
-    if (to_draw) {
-        s.turf_upload_at = (s.turf_upload_at + 1) % (int)(sizeof s.turf_uploads / sizeof s.turf_uploads[0]);
-        if (!u.buffer && !create_buffer_cached(dlss_actor::kHeadWords * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, u.buffer, u.memory, &u.map))
-            u = {}, to_draw = 0;
-    }
-    if (to_draw) {
-        GprofSpan gp(cmd, "dlss_turf_fill");
-        // (the cameras' block, as actor motion's: this frame's camera with its jitter, the frame before's without)
-        float* head = (float*)u.map;
-        std::memcpy(head, cam.current, 64);
-        std::memcpy(head + 16, before, 64);
-        head[32] = cam.jitter[0], head[33] = cam.jitter[1], head[34] = (float)rw, head[35] = (float)rh;
-        flush_mapped(u.memory, dlss_actor::kHeadWords * 4);
-        // (the motion image: the passes before drew into it, and this one loads it and draws over it)
-        stage_barrier(cmd, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                      VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-        VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        ca.imageView = s.motion.view, ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-        ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
-        ri.renderArea = {{0, 0}, {rw, rh}}, ri.layerCount = 1, ri.colorAttachmentCount = 1, ri.pColorAttachments = &ca;
-        vkCmdBeginRendering(cmd, &ri);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.turf_draw);
-        const VkViewport viewport{0, 0, (float)rw, (float)rh, 0.0f, 1.0f};
-        const VkRect2D scissor{{0, 0}, {rw, rh}};
-        vkCmdSetViewport(cmd, 0, 1, &viewport);
-        vkCmdSetScissor(cmd, 0, 1, &scissor);
-        const VkDescriptorBufferInfo hi{u.buffer, 0, dlss_actor::kHeadWords * 4};
-        const VkDescriptorImageInfo ii{s.point, dview, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-        for (size_t n = 0; n < picked.size(); n++) {
-            if (!(pushes[n].mode & dlss_turf::kPaired)) continue;   // (no blade of its kind in the frame before: nothing to pair)
-            const TurfDraw& t = noted[picked[n]];
-            const VkDescriptorBufferInfo bi[3] = {{t.records, t.records_offset, t.records_range},
-                                                  {t.header, t.header_offset, t.header_range},
-                                                  {table_then.buffer, 0, table_bytes}};
-            VkWriteDescriptorSet w[5]{};
-            for (uint32_t i = 0; i < 5; i++) {
-                w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-                w[i].dstBinding = i, w[i].descriptorCount = 1, w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            }
-            w[0].pBufferInfo = &hi;
-            w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, w[1].pImageInfo = &ii;
-            w[2].pBufferInfo = &bi[0], w[3].pBufferInfo = &bi[1], w[4].pBufferInfo = &bi[2];
-            vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.turf_layout, 0, 5, w);
-            vkCmdPushConstants(cmd, s.turf_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pushes[n], &pushes[n]);
-            // (its vertices: the pool's count x the kind's, as dlss_turf_keys.comp wrote them for this pool)
-            vkCmdDrawIndirect(cmd, s.turf_work.buffer, (dlss_turf::kCountWords + (VkDeviceSize)n * 4) * 4, 1, sizeof(VkDrawIndirectCommand));
-            drawn++;
-        }
-        vkCmdEndRendering(cmd);
-        s.turf_drawn += (uint64_t)drawn;
-    }
-    // (the tables and the work buffer read/written here are filled/written again by the next frame's pass)
-    stage_barrier(cmd,
-                  VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT |
-                      (fast ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : 0),
-                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT |
-                      (fast ? VK_ACCESS_2_SHADER_WRITE_BIT : 0),
-                  VK_PIPELINE_STAGE_2_TRANSFER_BIT | (fast ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : 0),
-                  VK_ACCESS_2_TRANSFER_WRITE_BIT | (fast ? VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT : 0));
-    return drawn;
 }
 
 // ---- (longshot, #1449) the mesh capture: a mesh program's corners of two runs, paired by its mesh workgroups (dlss_meshcap.h) ----
@@ -2017,7 +1699,7 @@ static void meshcap_clear(VkCommandBuffer cmd, State& s, int i) {
 /// run B's of the same key, B's corners through the reprojection (cam: this frame's camera; before: the frame before's
 /// without its jitter). Then every arena used is cleared for its next frame. history: the engine has the frame before;
 /// last: the frame it is from (run B's constants are the frame just before's: dlss_meshcap::history_fits).
-/// With the chain's lock held, after turf_motion. Returns the arenas drawn
+/// With the chain's lock held, after package_motion. Returns the arenas drawn
 int meshcap_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, uint32_t rw, uint32_t rh, VkImageView dview, bool history,
                    uint64_t last) {
     State& s = st();
@@ -3013,17 +2695,8 @@ bool temporal_meshcap_runs(uint64_t key, const void* c4, uint32_t c4_bytes, cons
     return true;
 }
 
-// ---- (longshot, #1449) the simulated turf's motion: the draws vk_draw.cpp notes (turf_motion draws them) ----
-
-bool temporal_turf_on() { return turf_switch().on && (temporal_wanted() || temporal_fg_inputs()); }
-
-void temporal_turf_note(const TurfDraw& t) {
-    if (!t.pool || !t.records || !t.header || !t.depth || !t.capacity || t.type > 1) return;
-    State& s = st();
-    std::lock_guard lk(s.mu);
-    // (draws still here from an earlier frame: no upscale took them. A frame's draws are that frame's alone)
-    if (const uint64_t frame = texture_frame_no(); s.turf_frame != frame) s.turf.clear(), s.turf_frame = frame;
-    if (s.turf.size() < 64) s.turf.push_back(t);
+bool temporal_motion_pipeline(const BuiltinSpv& vert, const BuiltinSpv& frag, VkPipelineLayout layout, VkPipeline* out) {
+    return make_motion_redraw(vert, frag, layout, out);
 }
 
 namespace {
@@ -3206,9 +2879,9 @@ void fg_inputs(VkCommandBuffer cmd, bool known, Texture* in, VkImageView in_view
     full_barrier(cmd);
     const int actors = actor_motion(cmd, cam, previous, rw, rh, dview, motion, fg_last);
     const int captured = capture_motion(cmd, cam, rw, rh, dview, motion, fg_last);   // (longshot, #1449)
-    const int turfed = turf_motion(cmd, cam, previous, rw, rh, dview, motion, fg_last);   // (longshot, #1449: the turf's blades)
+    const bool own = package_motion(cmd, cam, previous, rw, rh, dview, motion ? fg_last : 0);
     const int meshed = meshcap_motion(cmd, cam, previous, rw, rh, dview, motion, fg_last);   // (longshot, #1449: the short blades)
-    if (actors || captured || turfed || meshed) full_barrier(cmd);
+    if (actors || captured || own || meshed) full_barrier(cmd);
     const bool taken = motion && fsr3_inputs::take_motion(cmd, s.motion.image, rw, rh);
     s.vrs_in = {s.color.view, motion ? s.motion.view : VK_NULL_HANDLE, s.color.width, s.color.height, true, !motion};
     s.vrs_rw = rw, s.vrs_rh = rh, s.vrs_frame = now;
@@ -3512,15 +3185,15 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     const int actors = actor_motion(cmd, cam, previous, rw, rh, dview, motion, seen);
     // (longshot, #1449: the captured draws over both, their motion from their own vertex stage's positions)
     const int captured = capture_motion(cmd, cam, rw, rh, dview, motion, seen);
-    // (longshot, #1449: the simulated turf's blades over all three, each paired with itself by its root)
-    const int turfed = turf_motion(cmd, cam, previous, rw, rh, dview, motion, seen);
+    // (and what the game's package draws over all three: game_renderer.h)
+    const bool own = package_motion(cmd, cam, previous, rw, rh, dview, motion ? seen : 0);
     // (longshot, #1449: the captured mesh programs' runs, the short blades' wind)
     const int meshed = meshcap_motion(cmd, cam, previous, rw, rh, dview, motion, seen);
-    if (actors || captured || turfed || meshed)
+    if (actors || captured || own || meshed)
         stage_barrier(cmd, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                       VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
-    if (show_motion && (actors || captured || turfed || meshed)) {   // (RX_VK_DLSS_DEBUG=motion: the motion as it is now, the actors' and the captures' in it)
+    if (show_motion && (actors || captured || own || meshed)) {   // (RX_VK_DLSS_DEBUG=motion: the motion as it is now, the actors' and the captures' in it)
         pc.flags = 4;
         prep();
         stage_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,

@@ -11,7 +11,7 @@ namespace Shader {
 using u32 = uint32_t;
 using Info = ::Info;
 struct StorageBufferDescriptor { u32 cbuf_index, cbuf_offset, count; bool is_written; };
-#include "cut/sim_turf_storage.inc"
+#include "cut/list_storage.inc"
 }
 struct StorageBinding {   // (vk_draw_resolver.h's)
     uint64_t addr = 0, size = 0, base = 0, n = 0, wide_n = 0;
@@ -35,16 +35,16 @@ bool env_on(const char*) { return false; }
 #include "cut/storage_binding.inc"
 #include "cut/resolver_skips.inc"
 
-TEST_CASE("a simulated-turf storage buffer is read at its original offset, the game's own buffer bound") {
+TEST_CASE("a list's storage buffer is read at its original offset, the game's own buffer bound") {
     words = {{{0, 0x120}, 0x1000}, {{0, 0x124}, 0x2}, {{0, 0x128}, 0x400}};
     NvnState s;
     Stage st;
-    for (bool pool : {false, true})
-        for (bool creator : {false, true}) {
-            CAPTURE(pool);
-            CAPTURE(creator);
-            const Shader::StorageBufferDescriptor d{0, Shader::SimTurfStorageOffset(0x120, pool, creator), 1, creator};
-            REQUIRE(Shader::IsSimTurfStorage(d));
+    for (uint32_t list : {0u, 3u})
+        for (bool made : {false, true}) {
+            CAPTURE(list);
+            CAPTURE(made);
+            const Shader::StorageBufferDescriptor d{0, Shader::ListStorageOffset(0x120, list, made), 1, made};
+            REQUIRE(Shader::IsListStorage(d));
             const StorageBinding b = storage_binding(s, st, d, 0, 256);
             CHECK_MESSAGE(b.addr == 0x200001000ull, "read past c0's 64 KiB at the flagged offset: nothing bound");
             CHECK(b.size == 0x400);
@@ -54,12 +54,12 @@ TEST_CASE("a simulated-turf storage buffer is read at its original offset, the g
     CHECK(storage_binding(s, st, plain, 0, 256).addr == 0x200001000ull);
 }
 
-TEST_CASE("the resolver leaves a simulated-turf storage buffer to build_descriptors, and reads an ordinary one") {
-    for (bool pool : {false, true})
-        for (bool creator : {false, true}) {
-            CAPTURE(pool);
-            CAPTURE(creator);
-            CHECK(resolver_skips({0, Shader::SimTurfStorageOffset(0x120, pool, creator), 1, creator}));
+TEST_CASE("the resolver leaves a list's storage buffer to build_descriptors, and reads an ordinary one") {
+    for (uint32_t list : {0u, 3u})
+        for (bool made : {false, true}) {
+            CAPTURE(list);
+            CAPTURE(made);
+            CHECK(resolver_skips({0, Shader::ListStorageOffset(0x120, list, made), 1, made}));
         }
     CHECK(resolver_skips({0, 0xff0, 1, false}));   // (miss_binding: the renderer's own)
     CHECK_FALSE(resolver_skips({0, 0x120, 1, false}));

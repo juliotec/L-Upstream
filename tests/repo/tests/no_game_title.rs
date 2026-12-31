@@ -68,6 +68,7 @@ fn allowed_spans() -> Regex {
             r#""games"(?:, | / )"o{2}t""#.to_owned(), // (that folder, as a script joins it)
             r#"\["o{2}t"\]"#.to_owned(),      // (that id, as a mod's manifest names its game)
             r"\(`o{2}t`\)".to_owned(),        // (that id, in the manifest's reference)
+            r#"spirv!\("o{2}t/"#.to_owned(),  // (a shader of the package's rendering, by its folder)
             r"EvilO{2}T".to_owned(),          // (a contributor's handle)
             format!(r"NV_USen_Custom_{Z}\w*"), // (the game's voice files' names)
             format!(r"Item_\w*{Z}\w*"),       // (the game's item keys)
@@ -272,6 +273,7 @@ fn pattern() {
         concat!("EvilO", "OT"),
         concat!("o", "ot-save-backups"),
         concat!("games/", "o", "ot/mods/x"),
+        concat!("spirv!(\"", "o", "ot/x.comp\")"),
     ] {
         assert!(t.hits("x", text).is_empty(), "{text}");
     }

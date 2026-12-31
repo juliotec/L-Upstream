@@ -59,17 +59,6 @@ An upscaler and frame generation need each pixel's motion, which these surfaces'
 | `terrain-layer` | The vertex code of a layer of the terrain. `height`: what it adds to the height, in metres | Traces the layer where it is drawn |
 | `gem` | A surface that multiplies its texture by a tint and adds a sphere map (`c5[32..34]`, `c5[106]`) | Gives its reflection that colour and light (`material_tint`, `tinted_sheen`) |
 
-### Simulated grass
-
-| Role | The program | What the renderer does |
-|---|---|---|
-| `turf-list` | The compute code that lists the blades in reach. `header`: where constant buffer 0 has the list's address; `cap`: the blades it holds | Leaves it out while the Longshot renderer makes the list |
-| `turf-pools` | The compute code that sorts the list into the pools the mesh programs draw. `cap`: the blades a pool holds | Moves the pools to larger buffers of its own (`sim_turf_pool_pass.h`) |
-| `turf-blade` | The mesh program that draws a pool's blades of one triangle in the depth pre-pass | Draws the blades' own motion for an upscaler (`dlss_turf.h`) |
-| `turf-ribbon` | The one that draws its blades of four | The same |
-
-They name one game's grass, but its *shape* is still the renderer's code: [below](#what-is-still-one-games).
-
 ### Programs a driver gets wrong
 
 | Role | The program | What the renderer does |
@@ -80,9 +69,16 @@ They name one game's grass, but its *shape* is still the renderer's code: [below
 | `new-pass` | One whose draw hangs a Quadro M2000M inside a pass that is open | Ends the pass before it there |
 | `skip-without-view` | One that renders into a view the device may not make | Leaves its draws out when they have no target |
 
+### The package's own
+
+| Role | The program | What the renderer does |
+|---|---|---|
+| `own` | One the package's own rendering is about. Written `own:<tag>`, the tag and the values' names the package's to choose | Calls the package's code at its dispatches or draws ([a game's own rendering](game-renderer.md)) |
+
 ## Add a role
 
-Only for something the renderer has to know and cannot tell from the draw itself. First look for that: a rule that goes by what a
+Only for something the renderer has to know and cannot tell from the draw itself, and that another game could have: what only one
+game draws is its package's [own rendering](game-renderer.md). First look for that: a rule that goes by what a
 program does (its targets' formats, what it samples) finds every game's.
 
 1. Its row in `LS_SHADER_ROLES` (`gpu/vk/game_shaders.h`): the values it needs and no more, and whether the translation depends on it.
@@ -92,17 +88,5 @@ program does (its targets' formats, what it samples) finds every game's.
 
 ## What is still one game's
 
-Some code is written around one game's data without naming a program, so another game has no use for it: the simulated grass, and
-parts of ray tracing that read the scene's constant buffers at fixed words. In a game without them their tests never match.
-
-The grass could move out as a whole. It is about 20 files: the record and list layouts (`sim_turf_pool_pass.h`, `dlss_turf.h`,
-`shaders/dlss_turf*.glsl`, `host_shaders/turf_population.comp`), the pass that makes the blades (`sim_turf_*.h` and its half in
-`vk_draw.cpp`), the pools' private descriptors in the shader recompiler (`shader_info.h`, `spirv_emit_context.cpp`), the motion
-(`turf_motion` in `vk_temporal.cpp`) and the settings (`settings/sim_turf.*`). A package can hold no renderer code today, so it
-takes, in this order:
-
-1. a way to build a package's C++ and shaders into the renderer (`build-compile`'s and `gen-shaders`' lists read from the package);
-2. calls the grass can hang on, which do nothing with no package there: a dispatch about to be recorded (take it over or leave it),
-   a storage descriptor bound to another buffer, a recording begun and finished, a pass over a program's IR before its SPIR-V, and
-   a draw into the motion image;
-3. the menu's rows, which are the package's already (`[own]` in its `game.toml`), read by that code and not by the renderer.
+Parts of ray tracing read the scene's constant buffers at fixed words, without naming a program. In a game without them their
+tests never match.

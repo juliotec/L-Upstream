@@ -573,7 +573,7 @@ pub fn state() -> FocalState {
         }
     }
     let lens = if camera::lens_on() { camera::lens_now() } else { None };
-    let player_pos = travel::turf_actor_position();
+    let player_pos = travel::player_position();
     let target_ref = if event_playing || event_active { None } else { player::target() };
     let target_pos = target_ref.and_then(actor_pos_copied);
     let (attention_kind, attention_pos) = if event_playing || event_active {

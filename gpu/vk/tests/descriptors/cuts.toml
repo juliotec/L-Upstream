@@ -149,14 +149,14 @@ replace = [
   ["if (st.info.uses_global_memory)", "if (false)"],
 ]
 
-[sim_turf_storage]
+[list_storage]
 source = "gpu/vk/eden/shader_recompiler/shader_info.h"
 parts = [
   { between = [
-    "inline constexpr u32 kSimTurfStorageBit",
-    "[[nodiscard]] constexpr u32 SimTurfStorageOrig(",
+    "inline constexpr u32 kListStorage ",
+    "[[nodiscard]] constexpr u32 StorageOffset(",
   ] },
-  { block = "[[nodiscard]] constexpr u32 SimTurfStorageOrig(" },
+  { block = "[[nodiscard]] constexpr u32 StorageOffset(" },
 ]
 
 [handle_shader_info]
@@ -164,10 +164,10 @@ source = "gpu/vk/eden/shader_recompiler/shader_info.h"
 parts = [
   { block = "template <typename ReadCbuf, typename ReadStorage>\nstd::optional<u32> EvaluateHandleProgram(" },
   { between = [
-    "inline constexpr u32 kSimTurfStorageBit",
-    "[[nodiscard]] constexpr u32 SimTurfStorageOrig(",
+    "inline constexpr u32 kListStorage ",
+    "[[nodiscard]] constexpr u32 StorageOffset(",
   ] },
-  { block = "[[nodiscard]] constexpr u32 SimTurfStorageOrig(" },
+  { block = "[[nodiscard]] constexpr u32 StorageOffset(" },
 ]
 
 [handle_texture_pass]
@@ -426,7 +426,7 @@ block = "StorageBinding storage_binding(const NvnState& s, const Stage& st, cons
 
 [[storage_binding.mutant]]
 name = "a simulated-turf descriptor read at its flagged offset"
-replace = [["const uint32_t off = Shader::SimTurfStorageOrig(d) + k * 16;", "const uint32_t off = d.cbuf_offset + k * 16;"]]
+replace = [["const uint32_t off = Shader::StorageOffset(d) + k * 16;", "const uint32_t off = d.cbuf_offset + k * 16;"]]
 
 [resolver_skips]
 source = "gpu/vk/vk_draw_resolver.cpp"
@@ -434,7 +434,7 @@ block = "static bool resolver_skips("
 
 [[resolver_skips.mutant]]
 name = "the resolver reads a simulated-turf descriptor's range"
-replace = [[" || Shader::IsSimTurfStorage(d);", ";"]]
+replace = [[" || Shader::IsListStorage(d);", ";"]]
 
 # (draw_ahead: the draw-ahead helper's packets, ahead_draw.h. The memo again under a name of its own: tdm_memo's variants are tex_desc_memo's to catch)
 [ah_memo]

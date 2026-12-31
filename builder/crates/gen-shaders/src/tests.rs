@@ -56,6 +56,17 @@ fn every_source_the_recipes_name_is_there() {
 }
 
 #[test]
+fn a_games_compiled_shader_is_used_with_no_glslang_and_missed_only_where_it_is_needed() {
+    let s = Scratch::new().unwrap();
+    write(&s.0, "gen/shaders/games/some/there.comp.spv", "code");
+    for needed in [false, true] {
+        assert_eq!(game_shader(&s.0, "some", "there.comp", needed).unwrap(), b"code");
+    }
+    assert_eq!(game_shader(&s.0, "some", "gone.comp", false).unwrap(), b"");
+    assert!(game_shader(&s.0, "some", "gone.comp", true).unwrap_err().contains("gone.comp.spv"));
+}
+
+#[test]
 fn a_patch_found_another_number_of_times_stops() {
     let s = Scratch::new().unwrap();
     write(&s.0, "sdk/a.h", "x = 0.5;\r\nx = 0.5;\n");

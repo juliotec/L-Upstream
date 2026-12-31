@@ -40,7 +40,7 @@ TEST_CASE("invalidate, its diagnostic and the recordings") {
 
 TEST_CASE("the replay ends a part after a writer that asked") {
   const std::string replay = read_repo_file("gpu/vk/vk_replay.cpp");
-  const std::string rep = src_block(replay, "void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActorSnapshot& turf_actor");
+  const std::string rep = src_block(replay, "void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const SubmitSnapshot& snapshot");
   CHECK(src_has(rep, "if (split_after || memory_split_wanted()) early_split_pending = true;"));
   CHECK(src_has(rep, "if (early && memory_rb_waited_range(host->gpu_guest(u.dst), u.size)) split_after = true;"));
   // (between the part's end and the next op only comments and RX_VK_MESH_CONV's rescan, which records into the new part)

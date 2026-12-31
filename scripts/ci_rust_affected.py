@@ -102,6 +102,10 @@ READS = (
     (r"docs/dev/game-template/", None, ("longshot-builder", "game-code")),
     # (game-prompts compiles each package's own button prompts)
     (r"games/[^/]+/prompts/", None, ("game-prompts",)),
+    # (game-renderers compiles each package's own rendering, gen-shaders its shaders; game-renderer's header test reads
+    # the renderer's side of the interface)
+    (r"(games/[^/]+/renderer|game/crates/game-renderers/example)/", None, ("game-renderers", "gen-shaders")),
+    (r"gpu/vk/game_(renderer|lists)\.h$", None, ("game-renderer",)),
     # (build-compile's generated/version.rs fingerprints every such file below host/ and gpu/ (a hash no test compares
     # with a fixed value, so the checks' folders are left out); its plan tests list the real tree's renderer and host
     # sources (plan.rs vk_sources, host_sources) and stamp gpu/vk's translator)

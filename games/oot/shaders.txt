@@ -34,18 +34,19 @@ uv-scroll 6826f8fcd217aed9 time=10:80 speed-a=12:74 speed-b=12:75
 # The decorative short blades' depth pre-pass
 mesh-capture 8a8304edb7bdf4bf
 
-# The simulated turf (Hyrule Field's and other wide grass). By their code's key: the two programs that list the blades in reach and
-# where c0 names the list (the first Hyrule Field's), and the four that sort the list into the two pools; each with the records
-# its list or pool holds
-turf-list d5a9475f2790532e header=0x40 cap=143360
-turf-list bdcc9ddf7ca7cabd header=0x30 cap=143360
-turf-pools 3de6d86ec7e6720e cap=138240
-turf-pools 64978274654e224c cap=138240
-turf-pools 9a6fe9d7a7ce2007 cap=138240
-turf-pools b0cc49ac253104cc cap=138240
-# The mesh programs that draw the pools in the depth pre-pass (their lit ones, d2836c686e8b1c3c and 3b072f1a3452b908, add nothing)
-turf-blade a6a688bae3c9b80c
-turf-ribbon 6afe3fda3f4b1752
+# The simulated grass (Hyrule Field's and other wide grass), for the package's own rendering (renderer/). By their code's key: the
+# two programs that list the blades in reach and where c0 names the list (the first Hyrule Field's), and the four that sort the
+# list into the two pools
+own:grass-list d5a9475f2790532e list=0x40
+own:grass-list bdcc9ddf7ca7cabd list=0x30
+own:grass-pools 3de6d86ec7e6720e
+own:grass-pools 64978274654e224c
+own:grass-pools 9a6fe9d7a7ce2007
+own:grass-pools b0cc49ac253104cc
+# The mesh programs that draw the pools in the depth pre-pass (their lit ones, d2836c686e8b1c3c and 3b072f1a3452b908, add nothing). By
+# their code's key too: the program's own is another once its pools are the package's
+own:grass-blade ac8b839aadfe397f
+own:grass-ribbon a8370ece30f3eb42
 
 # Ray tracing. The combine of the light mask: another program in each kind of place, not each map. The light a bounce adds, from
 # linear scene colour before the fog, on over off

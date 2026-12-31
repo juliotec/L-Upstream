@@ -544,7 +544,7 @@ TEST_CASE("ProgFastMru serves generation-guarded hits directly and invalidates o
     CHECK(program_for_fast(s, ProgramKind::Graphics, ct, false) == &p_a);
     CHECK(fx_program_for_calls == 4);
 
-    // actor_turf flag change invalidates ProgFastMru.
+    // own_lists flag change invalidates ProgFastMru.
     CHECK(program_for_fast(s, ProgramKind::Graphics, ct, true) == &p_a);
     CHECK(fx_program_for_calls == 5);
 

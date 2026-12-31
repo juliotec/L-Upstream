@@ -605,7 +605,7 @@ static std::string source_problem(const std::string& replay) {   // ("" when the
         if (m != "grid" && std::find(fields.begin(), fields.end(), m) == fields.end()) return "not compared: " + m;
     for (const auto& f : fields)
         if (f == "grid" || std::find(members.begin(), members.end(), f) == members.end()) return "kPlanFields has " + f;
-    const std::string loop = src_block(replay, "void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActorSnapshot& turf_actor");
+    const std::string loop = src_block(replay, "void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const SubmitSnapshot& snapshot");
     if (!src_has(loop, "apply_state<true>(s, h.op, a, avail,")) return "replay() does not apply the state ops with apply_state";
     const size_t from = replay.find("inline bool apply_state(");
     const std::string apply = replay.substr(from, replay.find("\n// ---- the part plan (RX_VK_PART_PLAN): a walk", from) - from);

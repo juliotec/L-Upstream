@@ -1,6 +1,6 @@
 # The descriptors' checks (tests/README.md): the counts kept with a program, a uniform's range, the indexed arrays' census.
 ls_test(descriptors_desc_counts SOURCES desc_counts.cpp NEEDS vulkan_headers WARN)
-ls_test(descriptors_cbuf_table_extent SOURCES cbuf_table_extent.cpp CUTS sim_turf_storage uniform_used uniform_rounded FLAGS -O2)
+ls_test(descriptors_cbuf_table_extent SOURCES cbuf_table_extent.cpp CUTS list_storage uniform_used uniform_rounded FLAGS -O2)
 ls_test(descriptors_array_census SOURCES descriptor_array_census.cpp WARN)
 ls_test(handle_tables SOURCES handle_tables.cpp NO_DOCTEST CUTS handle_op handle_shader_info handle_texture_pass handle_stage
         FLAGS -Wno-unused-function WARN)
@@ -21,7 +21,7 @@ ls_test(draw_ahead SOURCES draw_ahead.cpp CUTS ah_memo ah_types ah_learn ah_effe
         -Wno-unused-variable -Wno-unused-but-set-global -Wno-unknown-warning-option WARN)
 ls_test(descriptors_bank_range SOURCES bank_range.cpp CUTS bank_cache bank_cache_range bank_texture_fill WARN)
 # (a storage buffer's binding from the banks: a simulated-turf descriptor at its original offset)
-ls_test(descriptors_storage_binding SOURCES storage_binding.cpp CUTS sim_turf_storage storage_binding resolver_skips WARN)
+ls_test(descriptors_storage_binding SOURCES storage_binding.cpp CUTS list_storage storage_binding resolver_skips WARN)
 ls_test(descriptors_material_set SOURCES material_set.cpp CUTS material_set NEEDS vulkan_headers
         FLAGS -Wno-missing-field-initializers WARN)
 ls_test(descriptors_material_scene SOURCES material_scene.cpp CUTS material_scene NEEDS vulkan_headers

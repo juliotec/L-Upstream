@@ -139,8 +139,8 @@ void WriteStorageByCasLoop(EmitContext& ctx, const IR::Value& binding, const IR:
 }
 } // Anonymous namespace
 
-// The descriptor's range in bytes. Private simulated-turf buffers use it as their one source of truth: allocation, producer
-// guards and readers therefore cannot disagree when a buffer grows, shrinks or falls back to the game's own range.
+// The descriptor's range in bytes. A list with more room (ir_opt/list_pass.h) has its room from here alone: what fills it and what reads it
+// cannot disagree when its buffer grows or the game's own is bound.
 Id EmitStorageBufferLength(EmitContext& ctx, const IR::Value& binding) {
     if (!binding.IsImmediate()) throw NotImplementedException("Dynamic storage buffer length");
     const Id words{ctx.OpArrayLength(ctx.U32[1], ctx.SsboStruct(binding.U32(), &StorageDefinitions::U32), 0U)};

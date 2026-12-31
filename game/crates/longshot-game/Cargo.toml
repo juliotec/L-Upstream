@@ -12,6 +12,8 @@ games.workspace = true
 # (the games' own code, games/<id>/src)
 game-code.workspace = true
 game-api.workspace = true
+# (and their own rendering, games/<id>/renderer)
+game-renderers.workspace = true
 guest.workspace = true
 host-sys.workspace = true
 game-core.workspace = true
