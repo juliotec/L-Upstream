@@ -21,7 +21,7 @@
 //! starts (`type`: `OnPlayerTalk`, `OnNearPlayer`, `OnActorGathering`; `row`: the EventSetting row). A mod's tool reads
 //! them to write a starting file for one of the game's characters.
 //!
-//! The textures are decoded by the game's own renderer library (`longshot_vk`'s `mkwvk_texture_decode`, no Vulkan
+//! The textures are decoded by the game's own renderer library (`longshot_vk`'s `lsvk_texture_decode`, no Vulkan
 //! needed), found in the game folder the files were read by (`--renderer` to name it). Without it the models are still
 //! written, untextured. What the game has and does not read (a map, a schedule, a model, a texture) is named in the
 //! index's `missing` with its reason, and the rest is written; a name on the command line that the game has not is
@@ -1008,11 +1008,11 @@ impl Renderer {
     fn find(named: Option<&Path>, game: Option<&Path>) -> Result<Option<Self>> {
         let found = Self::places(named, game).into_iter().filter(|p| p.is_file()).find_map(|p| {
             // SAFETY: the game's own renderer library, loaded for its one self-contained decode export (no init
-            // runs it: gpu/vk/vk_api.h's mkwvk_texture_decode needs no Vulkan and no mkwvk_init).
+            // runs it: gpu/vk/vk_api.h's lsvk_texture_decode needs no Vulkan and no lsvk_init).
             let lib = unsafe { libloading::Library::new(&p) }.ok()?;
             let decode = unsafe {
                 *lib.get::<unsafe extern "C" fn(u32, u32, u32, u32, *const u8, u64, *mut u8) -> i32>(
-                    b"mkwvk_texture_decode\0",
+                    b"lsvk_texture_decode\0",
                 )
                 .ok()?
             };
