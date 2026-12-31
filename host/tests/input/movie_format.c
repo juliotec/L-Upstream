@@ -340,7 +340,82 @@ int movie_format_main(void) {
     movie_tape_free(&t);
     memset(&t, 0, sizeof t);
     CHECK(movie_parse_line(&t, "{\"format\":\"ls-input-recording/1\"}") == -1);   /* (version 1: refused) */
-    CHECK(movie_parse_line(&t, "{\"format\":\"ls-input-recording/3\"}") == -1);
+    CHECK(movie_parse_line(&t, "{\"format\":\"ls-input-recording/4\"}") == -1);
+    {   /* a teleport's own arrival: format 3 only; each field read in full or the line refused, never taken as missing */
+        MovieTape t2;
+        memset(&t2, 0, sizeof t2);
+        CHECK(movie_parse_line(&t2, "{\"format\":\"ls-input-recording/2\"}") == 1 && t2.version == 2);
+        CHECK(movie_parse_line(&t2, "{\"f\":1,\"cmd\":\"action\",\"a\":1001}") == 1);
+        CHECK(movie_parse_line(&t2, "{\"f\":2,\"cmd\":\"action\",\"a\":1001,\"e\":1}") == -1);   /* (an arrival in format 2) */
+        CHECK(movie_parse_line(&t2, "{\"f\":2,\"cmd\":\"action\",\"a\":1001,\"map\":\"M\",\"at\":\"S\"}") == -1);
+        movie_tape_free(&t2);
+        memset(&t2, 0, sizeof t2);
+        CHECK(movie_parse_line(&t2, "{\"format\":\"" MOVIE_FORMAT_ENTRANCE "\"}") == 1 && t2.version == 3);
+        CHECK(movie_parse_line(&t2, "{\"f\":1,\"cmd\":\"action\",\"a\":1001,\"map\":\"HyruleField_Child\",\"at\":\"FindCuccoStartPos\"}") == 1);
+        CHECK(t2.naction == 1 && !strcmp(t2.action[0].map, "HyruleField_Child") && !strcmp(t2.action[0].at, "FindCuccoStartPos") &&
+              !t2.action[0].e);
+        CHECK(movie_parse_line(&t2, "{\"f\":2,\"cmd\":\"action\",\"a\":1001,\"e\":1}") == 1 && t2.action[1].e == 1);
+        CHECK(movie_parse_line(&t2, "{\"f\":3,\"cmd\":\"action\",\"a\":1001,\"e\": 2 }") == 1 && t2.action[2].e == 2);
+        static const char *bad[] = {
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"map\":1,\"at\":2}",                 /* (names as numbers) */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"map\":\"M\"}",                       /* (map alone) */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"map\":\"M\",\"at\":\"a b\"}",       /* (a mark the names lack) */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"map\":\"M\",\"at\":\"S\",\"e\":1}", /* (both) */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"e\":1.5}",                           /* (not a whole number) */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"e\":1e2}",
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"e\":\"1\"}",
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"e\":+1}",
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"e\":0}",                             /* (one not held) */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"e\":65536}",
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"map\" \"M\",\"at\" \"S\"}",         /* (named, no ':') */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"e\" 1}",
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"map\":\"M\"x,\"at\":\"S\"}",       /* (more after a name) */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"map\":\"M\",\"at\":\"S\"\"T\"}",
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"map\":\"M\",\"at\":\"S}",          /* (not closed) */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"map\":\"\",\"at\":\"S\"}",        /* (empty) */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"map\":\"M\",\"at\":\"S\",\"at\":\"T\"}", /* (twice) */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"e\":1,\"e\":2}",
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"map\":\"M\\\"x\",\"at\":\"S\"}",  /* (an escape) */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"\\u0065\":1}",                     /* (an escaped key: JSON's e) */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":1001,\"e\":01}",                          /* (a leading 0) */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":999,\"e\":1}",                            /* (not a teleport) */
+            "{\"f\":4,\"cmd\":\"action\",\"a\":3000,\"map\":\"M\",\"at\":\"S\"}",
+        };
+        for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) CHECK(movie_parse_line(&t2, bad[i]) == -1);
+        CHECK(t2.naction == 3);
+        /* (names spelled as the fields' own keys: the recorder writes them, the reader takes them back as names) */
+        static const char *names[][2] = {{"e", "e"}, {"map", "at"}, {"at", "map"}, {"M", "e"}, {"e", "map"}, {"at", "at"}};
+        for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+            char line[160];
+            CHECK(movie_action_line_at(line, sizeof line, 10 + (uint32_t)i, 1001, names[i][0], names[i][1]) > 0);
+            line[strcspn(line, "\n")] = 0;
+            CHECK(movie_parse_line(&t2, line) == 1);
+            const MovieAction *a = &t2.action[t2.naction - 1];
+            CHECK(a->f == 10 + i && !strcmp(a->map, names[i][0]) && !strcmp(a->at, names[i][1]) && !a->e);
+        }
+        CHECK(t2.naction == 3 + sizeof names / sizeof names[0]);
+        /* (a name spelled as a key still leaves a real key named twice, or without its ':', refused) */
+        CHECK(movie_parse_line(&t2, "{\"f\":20,\"cmd\":\"action\",\"a\":1001,\"map\":\"e\",\"at\":\"S\",\"at\":\"T\"}") == -1);
+        CHECK(movie_parse_line(&t2, "{\"f\":20,\"cmd\":\"action\",\"a\":1001,\"map\":\"at\",\"at\" \"S\"}") == -1);
+        /* (an array's strings are values, never keys: an "e" in one is not a field named twice, an escape in one is no
+           escaped key) */
+        CHECK(movie_parse_line(&t2, "{\"f\":21,\"cmd\":\"action\",\"a\":1001,\"x\":[\"q\",\"e\"],\"e\":1}") == 1 &&
+              t2.action[t2.naction - 1].e == 1);
+        CHECK(movie_parse_line(&t2, "{\"f\":21,\"cmd\":\"press\",\"keys\":[\"A\",\"\\n\"]}") >= 0);
+        /* (nor are an inner object's keys the line's: no arrival read from one, inside an array or not) */
+        static const char *inner[] = {
+            "{\"f\":22,\"cmd\":\"action\",\"a\":1001,\"x\":{\"e\":1}}",
+            "{\"f\":22,\"cmd\":\"action\",\"a\":1001,\"x\":{\"map\":\"M\",\"at\":\"S\"}}",
+            "{\"f\":22,\"cmd\":\"action\",\"a\":1001,\"x\":[{\"e\":1}]}",
+            "{\"f\":22,\"cmd\":\"action\",\"a\":1001,\"x\":[{\"q\":1,\"e\":1}]}",
+        };
+        for (size_t i = 0; i < sizeof inner / sizeof inner[0]; i++) {
+            CHECK(movie_parse_line(&t2, inner[i]) == 1);
+            const MovieAction *in = &t2.action[t2.naction - 1];
+            CHECK((!in->e && !in->map[0] && !in->at[0]));
+        }
+        movie_tape_free(&t2);
+    }
     {   /* a view's block round trip; an older line (yaw and pitch only) still reads */
         uint32_t w[MOVIE_VIEW_WORDS];
         for (int i = 0; i < MOVIE_VIEW_WORDS; i++) w[i] = 0x40a00000u + (uint32_t)i * 0x1001u;

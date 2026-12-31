@@ -138,11 +138,11 @@ asked elsewhere, it waits (up to 30 s, then `{ done: false }`). One travel at a 
 (this mod's, another's, the Debug tab's) replaces one not taken yet, which settles \
 `{ done: false }`, and the game \
 takes one every 8 s. For a randomizer's spawn, a warp song's new place, a test's start. Link arrives at the map's \
-first entrance, not at a position: `player.setPosition` moves him after `mapLoaded`. The queue tracks up to eight \
+first entrance, or at the start position `options.entrance` names (one of the map's own, as a door's or a warp's event names it), as the game's own map changes do; with an entrance, `map` is a map's name, not a destination's (else an ArgumentError). A start position the map lacks has gone either of two ways: the game refuses it, so nothing changes and the travel settles `{ done: true, why }` (the event manager did not take it); or the game takes it and Link arrives at the map's own arrival, as without an entrance (`{ done: true }`, no `why`). Check where Link is after the load to tell them apart. An entrance with the other age's map is refused (`{ done: false, why }`: an entrance is its own map's). The queue tracks up to eight \
 requests for both travel and age changes together. A refusal at capacity leaves the waiting trip in place. \
 Use `{ whileHere: true }` to tie the request to the current player and map until the game takes it."""
 params = [
-  { name = "map", type = "string", doc = "The destination, by its name as `destinations()` gives it (`\"Hyrule Field (Market side)\"`: its own arrival), or a map's name (either age's: the one for Link's age is used; a map two destinations share arrives as the first)." },
+  { name = "map", type = "string", doc = "The destination, by its name as `destinations()` gives it (`\"Hyrule Field (Market side)\"`: its own arrival), or a map's name (either age's: the one for Link's age is used; a map two destinations share arrives as the first). With an entrance, a map's name." },
   { name = "options", type = "TravelOptions", optional = true, doc = "How Link goes there." },
 ]
 returns = { type = "value", async = true, doc = """`{ done, map, why }`: `done` true when the game was asked (`map` the map it loads, for Link's age), false with `why` when it was not (Link's age has no map there, an event playing, another travel in its place).""" }

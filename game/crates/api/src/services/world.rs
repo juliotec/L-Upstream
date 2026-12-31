@@ -286,7 +286,7 @@ impl Services {
         } else {
             match request {
                 Ask::Age { adult } => Some(travel::ask_age(adult)),
-                Ask::Teleport(index, starter) => travel::ask_teleport_by(index, starter),
+                Ask::Teleport(index, starter, arrive) => travel::ask_teleport_with(index, starter, arrive),
             }
         };
         let Some(ticket) = ticket.filter(|t| t.0 > 0) else {
@@ -752,20 +752,15 @@ impl WorldApi for Services {
         if options.while_here == Some(true) && !self.feature_by_name("world.travel.whileHere") {
             return Err(ApiError::not_available("world.travel.whileHere"));
         }
-        // (a destination's own name first: two share a map, Hyrule Field and its Market side)
-        let by_name = game_core::travel::DESTINATIONS.iter().position(|d| d.name == map);
-        let index = by_name.or_else(|| {
-            (0..)
-                .map_while(|i| game_core::travel::destination_maps(i).map(|m| (i, m)))
-                .find(|(_, (c, a))| *c == Some(map) || *a == Some(map))
-                .map(|(i, _)| i)
-        });
-        let Some(i) = index else {
-            let shown: String = map.chars().take(80).collect();
-            return Err(ApiError::new(
-                ErrorClass::UnknownName,
-                format!("{shown:?} is no destination's name or map (world.destinations() lists them)"),
-            ));
+        use game_core::travel::BadTravel;
+        let (i, arrive) = match game_core::travel::request(map, options.entrance.as_deref()) {
+            Ok(to) => to,
+            Err(BadTravel::Argument(why)) => return Err(ApiError::argument(why)),
+            Err(BadTravel::Unknown(why)) => return Err(ApiError::new(ErrorClass::UnknownName, why)),
+            Err(BadTravel::OtherAge(why)) => {
+                resolve::world_travel(promise, travel_json(false, None, Some(&why)));
+                return Ok(());
+            }
         };
         // (the actor that starts its event: a doorway's entrance actor, as at the game's own doors)
         let starter = match options.starter.as_deref() {
@@ -789,7 +784,7 @@ impl WorldApi for Services {
         };
         self.travel_queue(
             cx,
-            game_core::travel::Ask::Teleport(i, starter),
+            game_core::travel::Ask::Teleport(i, starter, arrive),
             options.while_here.unwrap_or(false),
             promise,
         );

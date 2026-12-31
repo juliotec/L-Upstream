@@ -223,7 +223,40 @@ travel, or not taken within 1,800 frames (30 s at 60: Link was not in play). Lin
 leaving event walks Link to the `FieldDungeonEntranceGo` anchor linked to its starter (as an entrance's door has one);
 started by Link, it walks him toward the map's origin. The actor is checked when the travel is taken
 (`ActorRef::is_there`): gone by then, Link starts it, and the log says so. An
-input recording holds the teleport's code alone, so its replay is started by Link.
+input recording keeps the arrival but omits the starter actor, so Link starts the teleport on replay.
+
+A travel with `{ entrance }` (`game_core::travel::ask_teleport_with`) sends the same request with its own `NextStartPos`
+(up to 127 bytes, the request's strings' room; letters, digits, `_ - .`): the arrival (`Entrance`: the map it is named
+in and the start) is part of the queue's ask and moves out with it when Link's update takes it, and the
+teleport keeps it with the request once sent, for the follow-up's resend. The teleport refuses an entrance whose map is
+not the one Link's age goes to (`Refusal::EntranceElsewhere`, checked at the send, as his age may not be known at the
+ask), and one sent while Link's age cannot be read (`Refusal::AgeUnknown`: a plain teleport then takes the child's
+map, as before; an entrance is one age's map's own, so it is not sent on that guess). An input recording keeps it on the teleport's action line and a playback sends it again: a full recording by its
+names (`"map"`, `"at"`), a route by its id (`"e"`) in the repository's table, `game_core::travel::ROUTE_ENTRANCES`, as
+a route holds numbers only, each row naming the destination its teleport goes through (`dest`, the first with the
+map, as `world.travel` takes it; the route check holds the line's action to it); a line with neither is a plain
+teleport. Such lines are format 3 (`ls-input-recording/3`): the game makes the header's version 3 in place at the first
+one, so a build that reads format 2 alone refuses the file rather than play the teleport to the default arrival; a
+recording without them stays format 2. The action and its arrival are given to the game side in one locked call, so a
+stop of the playback cannot part them. An entrance the recording cannot hold (a route's not in the table) is written as
+`"e":0` and logged: the route check and a playback refuse it, so it never plays as the destination's own arrival, and
+a route id the playing build's table lacks is never given: Link's update passes the table's ids
+(`travel::ROUTE_ENTRANCE_IDS`) into that same locked call, which counts such an action as not given and marks the
+replay diverged there, before any end of the playback, so it never ends clean (an action the playback ends before it reaches is counted as not given in its summary, as on `main`). A teleport the game refuses at once (`Refusal`) is not recorded; in a replay, a recorded teleport with its own arrival that the game refuses (another age's map, a route entrance of another destination) diverges the playback when Link's update tells the host it was not taken (`hos_input_movie_action_taken_at`); the playback's end waits for that answer. The reader takes an arrival only on a teleport's action (1000 to 2999) and finds a field only where a key stands, so an entrance may be named `e`, `map` or `at`. A travel with an entrance plays no event on arrival (the destination's belongs to
+its own start position). In the game (kokiri-start): `HyruleField_Child` at `FindCuccoStartPos` arrives 276 m from the destination's
+`HyruleField_FrontOfLostWoodBridge`; a start position the map lacks has gone either way: answered 0 by the event
+manager, twice (the request sent again), with nothing reserved, and Link stays (`done: true` with a `why`); or taken
+(answered 1) with Link at the map's own arrival, as the plain travel (`done: true`, no `why`; travel-check,
+2026-12-11); `KokiriForest_WarpFromInsideTheDekuTree` at
+`WarpFromDekuTree` played nothing (no movie frame), the arrival's own event `Dm_SY_BancChangeArrive` replaced.
+
+**A mod cannot choose the arrival event** (a map change's `BootEventName`): none chosen has started through the
+teleport. Not `Dm_Kokiri_0175` (adult, `WarpFromForestTemple`), not `KokiriForest_WarpFromInsideTheDekuTree`, not even
+`Dm_Kokiri_0170` at `WarpFromDekuTree_2`, the pair the game's own map change uses (game-tests `travel-event-ok`,
+2026-12-07). The map loads, no event plays, the map change's fade is never undone, and the event manager answers 0 to
+every later map change (four resends two seconds apart: `travel-black`), so the game is soft-locked. Neither did an
+event of the child's map sent with the adult (a playtest, 2026-12-07). Why an event never starts is open (perhaps
+`Dm_SY_BancChangeGo` needs a parameter the request lacks), so `world.travel` has no option for it.
 
 ## The world's state
 

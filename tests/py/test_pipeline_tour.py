@@ -41,9 +41,12 @@ def source(tour, a):
     debug, travel = text("games/oot/crates/game-core/src/debug.rs"), text("games/oot/crates/game-core/src/travel.rs")
     hid, menu, ctl_c = text("host/nn_hid.c"), menu_sources(), text("host/control.c")
     cheats = text("games/oot/mods/cheats/src/debug_tab.rs")
-    # (the bridge's teleport carries its starter: `Ask::Teleport(i, starter)`)
-    assert (not ("Ask::Teleport(i" not in debug or "code = Action::Teleport(i).code()" not in debug or "code = AGE_ACTION;" not in debug or \
-            "Action::Teleport(i) => TELEPORT_ACTION + i as i32," not in debug)), "games/oot/crates/game-core's debug.rs no longer takes the bridge's teleport and age switch as the Debug tab's actions"
+    # the bridge: a teleport by index is the Debug tab's TELEPORT_ACTION + index, carrying the asker's entrance (the
+    # tour's has none), the age switch AGE_ACTION
+    arm = re.search(r"Ask::Teleport\(i, starter, at\) => \{\s*code = Action::Teleport\(i\)\.code\(\);\s*bridge_starter = starter;\s*arrive = at;\s*\}", debug)
+    assert arm and "code = AGE_ACTION;" in debug and "Action::Teleport(i) => TELEPORT_ACTION + i as i32," in debug, \
+        "games/oot/crates/game-core's debug.rs no longer takes the bridge's teleport (with its entrance) and age switch as the " \
+        "Debug tab's actions"
     for cmd in ("teleport", "age", "status", "wait", "sequence", "press", "quit"):
         assert not ('!strcmp(cmd, "%s")' % cmd not in ctl_c), "host/control.c has no %s command" % cmd
     tap = text("games/oot/crates/game-core/src/state_tap.rs")

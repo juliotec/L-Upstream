@@ -70,6 +70,8 @@ struct Host {
     input_events: Vec<InputEvent>,
     movie: MovieState,
     movie_menus: Vec<(u64, crate::movie::MenuChoice)>,
+    movie_route_ids: Vec<u16>,
+    movie_taken: Vec<MovieTaken>,
     mouse: MouseState,
     wide_out: u64,
     ab: HashMap<String, i32>,
@@ -341,13 +343,31 @@ pub struct MovieState {
     pub clock: Option<f64>,
     /// The menu choices a playing recording gives, by screen, in order.
     pub menus: Vec<(u64, crate::movie::MenuChoice)>,
-    /// The action a playing recording gives at the next `movie::action`, once.
+    /// A plain action to play once when no arrival was supplied.
     pub action: Option<i32>,
+    /// What a playing recording gives at the next `movie::action_arrival`, once: its action and the arrival recorded
+    /// with it (the live action dropped). `None`: use the plain action or none.
+    pub give: Option<(i32, Option<crate::movie::RecordedEntrance>)>,
 }
+
+/// An action `movie::action_taken_at` was told the game took, with its arrival's map, start and route id.
+pub type MovieTaken = (i32, Option<(String, String, Option<u16>)>);
 
 /// Sets the input recording's state.
 pub fn set_movie(state: MovieState) {
     with(|h| h.movie = state);
+}
+
+/// The route entrance ids the last `movie::action_arrival` was given.
+#[must_use]
+pub fn movie_route_ids() -> Vec<u16> {
+    with(|h| h.movie_route_ids.clone())
+}
+
+/// The actions `movie::action_taken_at` was told of, oldest first.
+#[must_use]
+pub fn movie_taken() -> Vec<MovieTaken> {
+    with(|h| h.movie_taken.clone())
 }
 
 /// The menu choices the code under test recorded, oldest first.

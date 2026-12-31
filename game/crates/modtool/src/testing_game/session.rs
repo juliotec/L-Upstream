@@ -1328,8 +1328,8 @@ update.on(() => {{
         let sender = if who == "runner" { &runner } else { &owner };
         assert!(sim.rings.lines_since(sender, 0).iter().any(|l| l.text == "submitted"));
         let take = fake_answer(Outcome::AlreadyThatAge);
-        if let Some((_, ask)) = take {
-            assert_eq!(ask, Ask::Age { adult: true });
+        if let Some((_, ref ask)) = take {
+            assert_eq!(*ask, Ask::Age { adult: true });
         }
         results.push((who, stop, take.is_some()));
         sim.reap();

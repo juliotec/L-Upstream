@@ -3103,7 +3103,7 @@ fn guarded_travel_needs_the_player_that_updated() {
     let original = ask_age(true);
     host_sys::fake::write_u32(serial, first.wrapping_add(1));
     let request = Ask::Age { adult: true };
-    assert_eq!(ask_while_here(request), None, "reused before submission");
+    assert_eq!(ask_while_here(request.clone()), None, "reused before submission");
     assert_eq!(ticket_state(original), TicketState::Waiting);
     world.seen();
     let trip = ask_while_here(request).expect("the replacement updated");

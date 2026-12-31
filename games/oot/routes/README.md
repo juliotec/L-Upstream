@@ -18,8 +18,13 @@ No guest memory words and no addresses. Like the play profiles in
   again or closing the game stops it. A playback teleports to the route's map and puts Link and the camera in its first
   pose before it plays.
 - **Checked**: `dev.py route check` (and `tests/py/test_routes.py` in CI) passes. The header is a route's (`profile`
-  `route`, a repository `save`, `from` `play`), and only stock destinations are allowed on a `tab` line
-  (`collection`, `equipment`, `items`, `system`).
+  `route`, a repository `save`, `from` `play`), only stock destinations are allowed on a `tab` line
+  (`collection`, `equipment`, `items`, `system`), and every line is one a route holds, with numbers or hex words only.
+  A teleport to a mod's entrance holds its id (`"e"`) in the repository's table, `ROUTE_ENTRANCES` in `games/oot/crates/game-core/src/travel.rs`, not its names: to
+  record a route through one that is not there, add its row (the next id, and `dest`, the first destination with its
+  map) in the same pull request, once a `world.travel` to it has been seen arriving in game. The check holds the line's
+  action to the teleport through that destination. Such a route is `ls-input-recording/3`, which the game writes
+  itself. The game writes one not in the table as `"e":0`, which the check refuses.
 - **One route or a change to one per pull request**, saying what it does (where it goes, how long, the loads in it) and
   how many replays of it stayed within `HOS_INPUT_SYNC_MAX` on your PC (the log's `input: playback over` lines).
 

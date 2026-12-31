@@ -2460,6 +2460,50 @@ export default {
     passes(&s, "w");
 }
 
+/// A travel's entrance is checked before anything is asked: a bad name, map or destination's name throws.
+#[test]
+fn a_travels_entrance_is_checked_before_it_is_asked() {
+    let s = Scratch::new("travel-entrance");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/m", "name": "M", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "state.write"], "multiplayer": "host" }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import world from "longshot/world";
+import { update } from "longshot/game";
+import log from "longshot/log";
+let n = 0;
+update.on(() => {
+  n += 1;
+  if (n === 1) {
+    try { world.travel("NoSuchMap_p3t", { entrance: "A" }); } catch (e) { log.info(`bad map ${e.name}`); }
+    try { world.travel("Kokiri Forest", { entrance: "A" }); } catch (e) { log.info(`by name ${e.name}`); }
+    // (an entrance's name: 1 to 127 letters, digits, _ - or .)
+    for (const bad of ["", "a b", "x".repeat(128), "Find\"Cucco"]) {
+      try { world.travel("KokiriForest_Child", { entrance: bad }); } catch (e) { log.info(`name ${bad.length} ${e.name}`); }
+    }
+    try { world.travel("KokiriForest_Child", { entrance: "x".repeat(127) }); log.info("127 asked"); } catch (e) { log.info(`127 ${e.name}`); }
+  }
+});"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "travel": async (game, assert) => {
+    await game.frames(3);
+    assert.deepEqual(game.logs.map((l) => l.text), ["bad map UnknownNameError", "by name ArgumentError", "name 0 ArgumentError", "name 3 ArgumentError",
+      "name 128 ArgumentError", "name 10 ArgumentError", "127 asked"]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "travel").status, Status::Passed, "{r:#?}");
+}
+
 /// `game.time` is the game's seconds, each frame's dt added: not the wall clock.
 #[test]
 fn the_fake_games_time_is_its_frames_dt() {
@@ -11820,7 +11864,7 @@ export default {
                     .find(|a| a.file == "Obj_Test_Door")
                     .expect("listed door");
                 let starter = ActorRef { address: door.address, serial: door.serial };
-                (Ask::Teleport(index, Some(starter)), "map arrival")
+                (Ask::Teleport(index, Some(starter), None), "map arrival")
             } else {
                 return;
             };

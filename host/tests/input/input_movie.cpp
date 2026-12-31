@@ -48,8 +48,8 @@ Out run(const Env& env, int frames = 150) {
     static const char* names[] = {"HOS_INPUT_RECORD", "HOS_INPUT_PLAY", "HOS_INPUT_FROM", "DRIFT", "SCRAMBLE", "FAKE_REALTIME",
         "MENUSCREEN", "TWOREADS", "LINKMID", "EXTRA", "VIEWDRIFT", "HOS_INPUT_SYNC", "HOS_INPUT_SYNC_MAX", "INDRIFT", "MENUREFUSE",
         "EXTRAHOOKS", "SKIPHOOKS", "LOAD", "ACTIONAT", "CLOCKSTEP", "FAKEOPT", "FAKEMAP", "RUNREC", "RUNPLAY", "RUNFOLLOW", "RUNSYNC",
-        "NOCLOCK", "FACE", "FACEDRIFT", "HOS_INPUT_VERIFY", "RUNROUTE", "HOS_INPUT_ROUTE", "HOS_INPUT_HERE", "HOS_INPUT_SAVE",
-        "BUMP", "RUNRECSTOP", "STICKTO"};
+        "NOCLOCK", "FACE", "FACEDRIFT", "HOS_INPUT_VERIFY", "RUNROUTE", "HOS_INPUT_ROUTE", "HOS_INPUT_HERE", "HOS_INPUT_SAVE", "ACTIONENT", "UNRESOLVE",
+        "REFUSE", "ENDBETWEEN", "SMALLBUF", "BUMP", "RUNRECSTOP", "STICKTO", "ENDLATE"};
     std::vector<std::unique_ptr<ScopedEnv>> set;
     for (const char* n : names) set.emplace_back(new ScopedEnv(n, env.count(n) ? env.at(n).c_str() : nullptr));
     for (const auto& [n, v] : env) REQUIRE(std::find_if(std::begin(names), std::end(names), [&](const char* x) { return n == x; }) != std::end(names));
@@ -310,6 +310,82 @@ TEST_CASE("the glue, a process a scenario") {
         CHECK(p.at("OPT", 160) == Row{"1"});
         run({{"HOS_INPUT_PLAY", acts}, {"HOS_INPUT_RECORD", again}, {"SCRAMBLE", "1"}, {"FAKEOPT", "33:7@0"}}, 170);
         CHECK(opts(lines(again)) == opts(l));   // (a recorded replay writes the recording's rows, not the player's)
+    }
+    SUBCASE("a teleport to a mod's entrance: its names in a full recording, its table id in a route, 0 for one not held") {
+        auto acts = [](const std::string& path) {   // (the action lines, their frame left out: a route's starts elsewhere)
+            std::vector<Obj> r = of(lines(path), "action");
+            for (auto& e : r) e.erase("f");
+            return r;
+        };
+        const std::string full = tmp / "ent-full.jsonl", route = tmp / "ent-route.jsonl", odd = tmp / "ent-odd.jsonl",
+                          lost = tmp / "ent-lost.jsonl";
+        run({{"HOS_INPUT_RECORD", full}, {"ACTIONAT", "50"}, {"ACTIONENT", "HyruleField_Child:FindCuccoStartPos:1"}});
+        CHECK(of(lines(full), "action") == std::vector<Obj>{{{"f", "29"}, {"cmd", "action"}, {"a", "1001"},
+                                                              {"map", "HyruleField_Child"}, {"at", "FindCuccoStartPos"}}});
+        // (the file made format 3 at that line, so a build that reads format 2 alone refuses it)
+        CHECK(val(lines(full)[0], "format") == "ls-input-recording/3");
+        Out p = run({{"HOS_INPUT_PLAY", full}, {"ACTIONAT", "50"}}, 170);
+        CHECK(p.k["ENTRANCE"] == std::map<int, Row>{{50, {"1", "HyruleField_Child", "FindCuccoStartPos", "0"}}});
+        run({{"HOS_INPUT_RECORD", route}, {"HOS_INPUT_ROUTE", "1"}, {"HOS_INPUT_SAVE", "kokiri-start"}, {"ACTIONAT", "50"},
+             {"ACTIONENT", "HyruleField_Child:FindCuccoStartPos:1"}});
+        CHECK(acts(route) == std::vector<Obj>{{{"cmd", "action"}, {"a", "1001"}, {"e", "1"}}});
+        p = run({{"HOS_INPUT_PLAY", route}, {"ACTIONAT", "50"}}, 170);
+        REQUIRE(p.k["ENTRANCE"].size() == 1);   // (at the action's frame, wherever the route's playback puts it)
+        CHECK(p.k["ENTRANCE"].begin()->second == Row{"2", "-", "-", "1"});
+        CHECK(val(lines(route)[0], "format") == "ls-input-recording/3");
+        // (a named teleport the game refuses at the replay (another age's map): not played to the default arrival,
+        // and the replay diverged)
+        p = run({{"HOS_INPUT_PLAY", full}, {"ACTIONAT", "50"}, {"REFUSE", "1"}}, 170);
+        CHECK(p.k["ENTRANCE"] == std::map<int, Row>{{50, {"1", "HyruleField_Child", "FindCuccoStartPos", "0"}}});
+        CHECK((p.log("the replay diverged at frame") && p.log("its action 1001, with its own arrival, was refused here")));
+        // (the controller's read ends the playback between the action given and Link's update's answer: its end held for
+        // that answer, so a refused last arrival still diverges it, never clean; one taken ends clean)
+        p = run({{"HOS_INPUT_PLAY", full}, {"ACTIONAT", "50"}, {"REFUSE", "1"}, {"ENDBETWEEN", "1"}}, 170);
+        CHECK((p.k["LAST"] == std::map<int, Row>{{1, {"0", "1"}}} && p.log("was refused here")));
+        CHECK(p.log("m); diverged"));   // (its summary said after the answer: diverged)
+        // (and the replay's own recording keeps that last teleport, written before its end closes the file, at the
+        // frame it was given, even with the clock still past the tape's end at Link's answer (ENDLATE), so a playback of
+        // that recording gives it)
+        const std::string again = tmp / "ent-again.jsonl";
+        p = run({{"HOS_INPUT_PLAY", full}, {"HOS_INPUT_RECORD", again}, {"ACTIONAT", "50"}, {"ENDBETWEEN", "1"},
+                 {"ENDLATE", "1"}, {"ACTIONENT", "HyruleField_Child:FindCuccoStartPos:1"}}, 170);
+        CHECK(p.k["LAST"] == std::map<int, Row>{{1, {"1", "0"}}});
+        const std::vector<Obj> kept = of(lines(again), "action");
+        REQUIRE(kept.size() == 1);
+        CHECK(val(kept[0], "map") == "HyruleField_Child");
+        CHECK(val(kept[0], "f") == "29");
+        p = run({{"HOS_INPUT_PLAY", again}, {"ACTIONAT", "50"}, {"RUNPLAY", "1"}}, 170);
+        CHECK(p.k["ENTRANCE"] == std::map<int, Row>{{50, {"1", "HyruleField_Child", "FindCuccoStartPos", "0"}}});
+        CHECK(p.k["LAST"] == std::map<int, Row>{{1, {"1", "0"}}});
+        // (with the clock put back before the answer, as before)
+        p = run({{"HOS_INPUT_PLAY", full}, {"ACTIONAT", "50"}, {"ENDBETWEEN", "1"}}, 170);
+        CHECK(p.k["LAST"] == std::map<int, Row>{{1, {"1", "0"}}});
+        // (a caller with less room than a name may need: the action not given, the replay diverged)
+        p = run({{"HOS_INPUT_PLAY", full}, {"ACTIONAT", "50"}, {"SMALLBUF", "1"}}, 170);
+        for (const auto &[fr, row] : p.k["ACTION"]) CHECK(row[0] == "0");
+        CHECK(p.log("its action 1001 could not be taken (its own arrival, which this caller cannot take)"));
+        // (a route entrance this build's table lacks, on the recording's last action: not given, and the replay
+        // diverged in the call that would have given it, so it can never end clean)
+        p = run({{"HOS_INPUT_PLAY", route}, {"ACTIONAT", "50"}, {"UNRESOLVE", "1"}}, 170);
+        REQUIRE(p.k["ENTRANCE"].size() == 1);
+        CHECK(p.k["ENTRANCE"].begin()->second == Row{"3", "-", "-", "1"});
+        for (const auto &[fr, row] : p.k["ACTION"]) CHECK(row[0] == "0");   // (nothing given: no default arrival)
+        CHECK(p.log("the replay diverged at frame"));
+        CHECK((p.log("its action 1001 could not be taken (route entrance 1, which this build's table lacks)") &&
+               p.log("0 of 1 actions given (1 not)") && p.log("1 of the recording's actions could not be taken here")));
+        // (one a route cannot hold, not in the table: entrance 0, logged, and the route refused when played, not
+        // played to the default arrival)
+        Out r = run({{"HOS_INPUT_RECORD", lost}, {"HOS_INPUT_ROUTE", "1"}, {"HOS_INPUT_SAVE", "kokiri-start"},
+                     {"ACTIONAT", "50"}, {"ACTIONENT", "HyruleField_Child:NoSuchStartPos:0"}});
+        CHECK(acts(lost) == std::vector<Obj>{{{"cmd", "action"}, {"a", "1001"}, {"e", "0"}}});
+        CHECK(r.log("arrives at an entrance the route cannot hold (not in game-core's "
+                    "travel.rs ROUTE_ENTRANCES): written as entrance 0, which its check and its playback refuse"));
+        p = run({{"HOS_INPUT_PLAY", lost}, {"ACTIONAT", "50"}}, 170);
+        CHECK((p.k["ENTRANCE"].empty() && p.log("is a teleport to entrance 0, one the file could not hold")));
+        // (a full recording's name of other marks: the same)
+        r = run({{"HOS_INPUT_RECORD", odd}, {"ACTIONAT", "50"}, {"ACTIONENT", "HyruleField_Child:Find\"Cucco:1"}});
+        CHECK(of(lines(odd), "action") == std::vector<Obj>{{{"f", "29"}, {"cmd", "action"}, {"a", "1001"}, {"e", "0"}}});
+        CHECK(r.log("arrives at an entrance the recording cannot hold (a name of other marks than letters, digits, _ - .)"));
     }
     SUBCASE("a load longer or shorter than the recording's: re-based at its anchor") {
         const std::string loads = tmp / "load.jsonl";

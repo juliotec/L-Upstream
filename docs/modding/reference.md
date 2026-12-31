@@ -3875,7 +3875,7 @@ The places `travel` can take Link: each its name and a pair of the game's map na
 travel(map: string, options?: TravelOptions) -> Promise<value>
 ```
 
-Takes Link to another map, through the game's own map change (the event request an entrance sends: the map loads as through a door, with its own arrival). Taken at Link's next update in play, out of an event and a load: asked elsewhere, it waits (up to 30 s, then `{ done: false }`). One travel at a time, for the whole game: a later one (this mod's, another's, the Debug tab's) replaces one not taken yet, which settles `{ done: false }`, and the game takes one every 8 s. For a randomizer's spawn, a warp song's new place, a test's start. Link arrives at the map's first entrance, not at a position: `player.setPosition` moves him after `mapLoaded`. The queue tracks up to eight requests for both travel and age changes together. A refusal at capacity leaves the waiting trip in place. Use `{ whileHere: true }` to tie the request to the current player and map until the game takes it.
+Takes Link to another map, through the game's own map change (the event request an entrance sends: the map loads as through a door, with its own arrival). Taken at Link's next update in play, out of an event and a load: asked elsewhere, it waits (up to 30 s, then `{ done: false }`). One travel at a time, for the whole game: a later one (this mod's, another's, the Debug tab's) replaces one not taken yet, which settles `{ done: false }`, and the game takes one every 8 s. For a randomizer's spawn, a warp song's new place, a test's start. Link arrives at the map's first entrance, or at the start position `options.entrance` names (one of the map's own, as a door's or a warp's event names it), as the game's own map changes do; with an entrance, `map` is a map's name, not a destination's (else an ArgumentError). A start position the map lacks has gone either of two ways: the game refuses it, so nothing changes and the travel settles `{ done: true, why }` (the event manager did not take it); or the game takes it and Link arrives at the map's own arrival, as without an entrance (`{ done: true }`, no `why`). Check where Link is after the load to tell them apart. An entrance with the other age's map is refused (`{ done: false, why }`: an entrance is its own map's). The queue tracks up to eight requests for both travel and age changes together. A refusal at capacity leaves the waiting trip in place. Use `{ whileHere: true }` to tie the request to the current player and map until the game takes it.
 
 | | |
 |---|---|
@@ -3883,7 +3883,7 @@ Takes Link to another map, through the game's own map change (the event request 
 | Context | `mod` |
 | Since | 0.1 |
 | Feature | `world.travel` |
-| `map` | `string`: The destination, by its name as `destinations()` gives it (`"Hyrule Field (Market side)"`: its own arrival), or a map's name (either age's: the one for Link's age is used; a map two destinations share arrives as the first). |
+| `map` | `string`: The destination, by its name as `destinations()` gives it (`"Hyrule Field (Market side)"`: its own arrival), or a map's name (either age's: the one for Link's age is used; a map two destinations share arrives as the first). With an entrance, a map's name. |
 | `options` | [TravelOptions](#traveloptions-record): How Link goes there. |
 | Returns | a Promise of [`value`](#values): `{ done, map, why }`: `done` true when the game was asked (`map` the map it loads, for Link's age), false with `why` when it was not (Link's age has no map there, an event playing, another travel in its place). |
 | Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
@@ -10737,6 +10737,7 @@ An options record: every field may be left out. The options of `world.travel`: e
 | Field | Type | Meaning | Feature |
 |---|---|---|---|
 | `whileHere` | `bool` | Require play when asked. Cancel a waiting trip on a load, event, return to title, change of player, map, age or working save, mod stop or withdrawal of state.write. Defaults to false. The destination is unchanged. |  |
+| `entrance` | `string` | The start position Link arrives at, by its name in the map (as the game's map changes name it, their `NextStartPos`: `ClearJabuJabu`, `WarpFromForestTemple`, ...): 1 to 127 ASCII letters, digits, `_`, `-` or `.` (other text is an ArgumentError); left out, the map's first entrance. |  |
 | `starter` | `string` | The actor that starts the map change's event, by its key (`actors.list`'s `key`), as the game's own doors start it: a doorway's entrance actor (`FieldAndDungeonEntranceEventRequestActor`), whose anchor the leaving event walks Link to through the doorway while the screen fades. Left out, or gone by the time the travel is taken, Link starts it, and the event walks him toward the map's origin; so does an input recording's replay, which does not keep the starter. A key of no listed actor: `{ done: false }`. |  |
 
 ### RumbleOptions (record)

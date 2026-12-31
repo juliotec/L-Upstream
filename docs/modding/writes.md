@@ -265,8 +265,15 @@ error each one gets.
 `world.travel` and `player.setAge` are asked, not written: each returns a Promise that settles `{ done, map, why }` once
 the game took the ask at Link's next update in play (or did not: an event playing, another travel asked after it, his
 age having no map at that destination, 30 s without play). One travel waits at a time for the whole game, and the game
-takes one every 8 s. Link arrives at the map's first entrance; `player.setPosition` after `mapLoaded` puts him where a
-mod wants. A door that a mod sends Link through gives its actor's key as `starter` (`has("world.travel.starter")`): the
+takes one every 8 s. Link arrives at the map's first entrance, or at the start position `{ entrance }` names, as the
+game's own map changes do (`world.travel("DeathMountainTrail_Adult", { entrance: "DodongoCavernFront" })`); an entrance
+is a name of 1 to 127 ASCII letters, digits, `_`, `-` or `.`. `player.setPosition` after `mapLoaded` puts him anywhere
+else a mod wants. A travel goes to the map of Link's age, but an entrance is the named map's own: one asked for with
+the other age's map is refused (`done: false`, `why` names the map of his age), when it is asked if his age is known
+then, else when it is sent. A start position the map lacks is not checked first: the game has been seen both to refuse
+it (Link stays; the travel settles with `why`) and to take the travel, Link arriving at the map's own arrival.
+
+A door that a mod sends Link through gives its actor's key as `starter` (`has("world.travel.starter")`): the
 game walks him through it as it fades. An input recording keeps the travel, not its starter: replayed, Link starts it.
 
 For an action that belongs to the current map, use `world.travel(destination, { whileHere: true })` or

@@ -459,11 +459,15 @@ unsafe extern "C" {
     pub fn hos_input_movie_playing() -> c_int;
     /// Record one Back handled by a pause page's editor or binding listener.
     pub fn hos_input_movie_pause_cancel();
-    /// The Debug tools' action to take at Link's update, given the live one (0 none); `*dropped` 1 when a playback took
-    /// the live one away.
-    pub fn hos_input_movie_action(live: c_int, dropped: *mut c_int) -> c_int;
-    /// The action the game took, recorded (0 none).
-    pub fn hos_input_movie_action_taken(a: c_int);
+    /// The action the game took (0 none), recorded with its own arrival when it had one (a teleport to a mod's entrance: its map and start position,
+    /// NULL for none; e its id in game-core's travel.rs ROUTE_ENTRANCES, 0 for one not in it, what a route holds).
+    pub fn hos_input_movie_action_taken_at(a: c_int, map: *const c_char, at: *const c_char, e: c_int);
+    /// The Debug tools' action to take at Link's update, given the live one (0 none; `*dropped` 1 when a playback took the
+    /// live one away), with the arrival recorded with the action it gives, read together: *kind 1 with map and at
+    /// its map and start position, 2 with *e its route entrance id, 0 for none. ids: the route entrance ids this build's
+    /// table holds (game-core's travel.rs ROUTE_ENTRANCES); a route's entrance not among them is not given (0, *kind 3, *e
+    /// its id) and the replay diverges in this call.
+    pub fn hos_input_movie_action_arrival(live: c_int, dropped: *mut c_int, map: *mut c_char, map_cap: c_int, at: *mut c_char, at_cap: c_int, e: *mut c_int, kind: *mut c_int, ids: *const u16, nids: c_int) -> c_int;
     /// Link's position and facing (radians, atan2 of his facing's x and z; NaN when not read) after his update: 1 with
     /// `to` when he is to be put there, and `*to_face` the facing to turn him to (NaN: left as it is).
     pub fn hos_input_movie_link(pos: *const f32, face: f32, vel: *const f32, to: *mut f32, to_face: *mut f32, to_vel: *mut f32, exact: *mut c_int) -> c_int;
@@ -916,8 +920,8 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_input_movie_active() -> c_int { 0 }
     pub unsafe extern "C" fn hos_input_movie_playing() -> c_int { 0 }
     pub unsafe extern "C" fn hos_input_movie_pause_cancel() {}
-    pub unsafe extern "C" fn hos_input_movie_action(_: c_int, _: *mut c_int) -> c_int { 0 }
-    pub unsafe extern "C" fn hos_input_movie_action_taken(_: c_int) {}
+    pub unsafe extern "C" fn hos_input_movie_action_taken_at(_: c_int, _: *const c_char, _: *const c_char, _: c_int) {}
+    pub unsafe extern "C" fn hos_input_movie_action_arrival(_: c_int, _: *mut c_int, _: *mut c_char, _: c_int, _: *mut c_char, _: c_int, _: *mut c_int, _: *mut c_int, _: *const u16, _: c_int) -> c_int { 0 }
     pub unsafe extern "C" fn hos_input_movie_link(_: *const f32, _: f32, _: *const f32, _: *mut f32, _: *mut f32, _: *mut f32, _: *mut c_int) -> c_int { 0 }
     pub unsafe extern "C" fn hos_input_movie_clock() -> c_double { 0.0 }
     pub unsafe extern "C" fn hos_input_movie_menu(_: c_int, _: u64, _: u64, _: *const c_char) {}

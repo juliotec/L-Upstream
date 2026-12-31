@@ -25,11 +25,14 @@ from . import common, games
 
 WHO = "dev.py route"
 FORMAT = "ls-input-recording/2"
+# (format 3: format 2 whose action lines may hold a teleport's own arrival; the game makes a recording's header 3 at
+# its first such line, so a build that reads format 2 alone refuses it: host/input_movie.h MOVIE_FORMAT_ENTRANCE)
+FORMAT_ENTRANCE = "ls-input-recording/3"
 # (what a route's lines may hold, field by field: host/input_movie.h's lines with HOS_INPUT_ROUTE; nothing else)
 HEADER = {"format", "fps", "start", "source", "from", "build", "fixed_time", "step", "camera_before", "link_before",
           "clock", "map", "age", "profile", "save"}
 # (the header's texts, each to what the game writes there: no room for anything else)
-HEADER_TEXT = {"format": re.compile(r"^ls-input-recording/2$"), "source": re.compile(r"^longshot$"),
+HEADER_TEXT = {"format": re.compile(r"^ls-input-recording/[23]$"), "source": re.compile(r"^longshot$"),
                "from": re.compile(r"^(play|boot)$"), "build": re.compile(r"^[A-Za-z0-9 ._+()/-]{0,80}$"),   # (build-compile's version describe)
                "fixed_time": re.compile(r"^[0-9]{0,12}$"), "step": re.compile(r"^(per frame|wall clock)$"),
                "map": re.compile(r"^[0-9A-Za-z_-]{0,48}$"), "age": re.compile(r"^(child|adult|)$"),
@@ -43,11 +46,45 @@ LINES = {
     "frames": {"f", "cmd", "count", "reads", "read"},
     "view": {"f", "cmd", "n", "i", "yaw", "pitch"},
     "mark": {"f", "cmd", "n", "i", "pos", "face", "vel"},
-    "action": {"f", "cmd", "a"},
+    "action": {"f", "cmd", "a", "e"},
     "option": {"f", "cmd", "id", "v"},
     "anchor": {"f", "cmd", "n", "gap"},
 }
 TEXT = {"bits", "buttons", "fl", "fc"}   # Hex words and button names. Stock pause tab names are checked separately.
+# (a teleport's own arrival on an action line, a mod's entrance, is its id "e" in the repository's table, game-core's
+# travel.rs ROUTE_ENTRANCES, read between its marker lines: a route holds no names; 0 is one the recording could not
+# hold)
+TRAVEL_RS = games.default().path("crates", "game-core", "src", "travel.rs")
+ENTRANCE_ROW = re.compile(r'^\s*RouteEntrance \{ id: ([0-9]+), dest: ([0-9]+), map: "[0-9A-Za-z_.-]+", '
+                          r'start: "[0-9A-Za-z_.-]+" \},$')
+# (a teleport's action: 1000 + its destination, game-core's debug.rs TELEPORT_ACTION; an entrance belongs to the one
+# through its row's dest)
+TELEPORT_ACTION = 1000
+
+
+def route_entrances(path=TRAVEL_RS):
+    """The route entrance table (game-core's travel.rs ROUTE_ENTRANCES), {id: dest}: each entrance's id and the
+    destination its teleport goes through; dies when its block is not as the table writes it"""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    begin, end = "// route-entrances: begin\n", "// route-entrances: end\n"
+    if text.count(begin) != 1 or text.count(end) != 1:
+        die("%s: the route entrance table's marker lines are not there once each" % path)
+    ids, rows = [], {}
+    for row in text.split(begin, 1)[1].split(end, 1)[0].splitlines():
+        row = row.strip()
+        if not row or row.startswith(("//", "#[rustfmt::skip]", "pub const ROUTE_ENTRANCES")) or row == "];":
+            continue
+        m = ENTRANCE_ROW.match(row)
+        if not m:
+            die("%s: %r is no row of the route entrance table" % (path, row))
+        ids.append(int(m.group(1)))
+        rows[int(m.group(1))] = int(m.group(2))
+    if len(set(ids)) != len(ids) or 0 in ids:
+        die("%s: the route entrance table's ids are not unique and above 0" % path)
+    return rows
+
+
 HEX = re.compile(r"^0x[0-9a-f]{1,16}$")
 BUTTONS = re.compile(r"^([A-Z]{1,5}|b[0-9]{1,2})(\+([A-Z]{1,5}|b[0-9]{1,2}))*$|^$")
 SAVE_NAME = re.compile(r"^[a-z0-9-]+$")
@@ -75,19 +112,24 @@ def strict_json(text):
     return json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
 
 
-def check_lines(lines, saves=None):
+def check_lines(lines, saves=None, entrances=None):
     """The problems of a route's lines (a list of strings, as the file holds them): [] when it holds only what a route
-    may. saves: the folders of repository saves, one of which has the one its header names (none given: every package's)"""
+    may. saves: the folders of repository saves, one of which has the one its header names (none given: every package's).
+    entrances: the route entrance table, {id: dest} (the table's when None)"""
     saves = saves or [game.saves for game in games.packages()]
     problems = []
     if not lines:
         return ["empty"]
+    if "\\" in lines[0]:
+        # (as every line: no header field holds an escape, and the game's reader refuses a key with one)
+        return ["line 1: an escape, which no route header holds"]
     try:
         head = strict_json(lines[0])
     except ValueError as e:
         return ["line 1: not JSON as a route's: %s" % e]
-    if not isinstance(head, dict) or head.get("format") != FORMAT:
-        return ["line 1: not an %s header" % FORMAT]
+    if not isinstance(head, dict) or head.get("format") not in (FORMAT, FORMAT_ENTRANCE):
+        return ["line 1: not an %s or %s header" % (FORMAT, FORMAT_ENTRANCE)]
+    version3 = head.get("format") == FORMAT_ENTRANCE
     extra = set(head) - HEADER
     if extra:
         problems.append("the header: fields a route does not hold: %s" % ", ".join(sorted(extra)))
@@ -108,6 +150,10 @@ def check_lines(lines, saves=None):
     last_tab_frame = 0
     for n, text in enumerate(lines[1:], 2):
         if not text.strip():
+            continue
+        if "\\" in text:
+            # (no route field holds an escape; the game's reader refuses a key with one, which JSON reads as another)
+            problems.append("line %d: an escape, which no line of a route holds" % n)
             continue
         try:
             e = strict_json(text)
@@ -132,6 +178,20 @@ def check_lines(lines, saves=None):
             else:
                 last_tab_frame = frame
             continue
+        held = e.get("e")
+        if cmd == "action" and "e" in e:
+            if entrances is None:
+                entrances = route_entrances()
+            if not version3:
+                problems.append("line %d (action): an entrance in a %s file (one with them is %s, which a build "
+                                "before them refuses)" % (n, FORMAT, FORMAT_ENTRANCE))
+            elif type(held) is not int or held not in entrances:
+                problems.append("line %d (action): entrance %r is not in the route entrance table (game-core travel.rs "
+                                "ROUTE_ENTRANCES)%s" % (n, e["e"], ": 0, one the recording could not hold" if e["e"] == 0 else ""))
+            elif e.get("a") != TELEPORT_ACTION + entrances[held]:
+                problems.append("line %d (action): entrance %d belongs to the teleport through destination %d (action "
+                                "%d), not to action %r" % (n, held, entrances[held], TELEPORT_ACTION + entrances[held],
+                                                           e.get("a")))
         for k, v in e.items():
             if k == "cmd":
                 continue

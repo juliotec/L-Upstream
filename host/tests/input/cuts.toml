@@ -315,6 +315,10 @@ replace = [["#include \"hos.h\"", ""], ["#include <windows.h>", ""], ["extern vo
            ["extern volatile uint32_t hos_frame_seconds_bits;", ""], ["extern volatile uint64_t hos_step_probe;", ""],
            ["const char *hos_version(void);", ""], ["extern const char *hos_user_dir;", ""]]
 
+[[input_movie_glue.mutant]]
+name = "a playback's end not held for a given arrival's answer"
+replace = [["S.started && S.over && !S.arrival_given) movie_finish", "S.started && S.over) movie_finish"]]
+
 [ko_key]
 source = "host/nn_hid.c"
 block = "static int key("

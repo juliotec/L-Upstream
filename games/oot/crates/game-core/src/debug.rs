@@ -20,6 +20,7 @@ use std::sync::{Mutex, TryLockError};
 use game_sites::SiteCx;
 use guest::GuestCtx;
 use host_sys::log;
+use host_sys::movie::RecordedEntrance;
 
 use crate::call::debug as calls;
 use crate::flags::{FlagKind, GameData};
@@ -475,6 +476,60 @@ impl Action {
     }
 }
 
+/// A playback's action `code` and the arrival recorded with it: the action to take and its arrival. A route's
+/// entrance this build lacks was not given (code 0; the playback diverged then); one of another destination than the
+/// action's is not taken (0), so the host, told it was not, diverges the playback rather than play it to the default
+/// arrival. `live`: the arrival kept when the recording holds none.
+fn replay_arrival(
+    code: i32,
+    recorded: RecordedEntrance,
+    live: Option<travel::Entrance>,
+) -> (i32, Option<travel::Entrance>) {
+    match recorded {
+        RecordedEntrance::Unresolved(id) => {
+            log::warn(&format!(
+                "cheats: the recording's teleport is to route entrance {id}, which this build's table (game-core \
+                 travel.rs ROUTE_ENTRANCES) lacks: not taken, the playback diverged"
+            ));
+            (code, live)
+        }
+        RecordedEntrance::Named { map, start } if code != 0 => (code, Some(travel::Entrance { map, start })),
+        RecordedEntrance::RouteId(id) if code != 0 => match travel::route_entrance(id) {
+            Some(e) if code == TELEPORT_ACTION + i32::from(e.dest) => {
+                (code, Some(travel::Entrance { map: e.map.to_owned(), start: e.start.to_owned() }))
+            }
+            _ => {
+                log::warn(&format!(
+                    "cheats: the recording's action {code} holds route entrance {id}, which belongs to another \
+                     destination's teleport: not taken, the playback diverged"
+                ));
+                (0, None)
+            }
+        },
+        _ => (code, live),
+    }
+}
+
+/// A taken teleport's own arrival as a recording holds it: its names, and its route entrance id when the table holds it
+/// for that teleport's destination.
+fn taken_entrance(
+    action: Option<Action>,
+    arrive: Option<&travel::Entrance>,
+) -> Option<host_sys::movie::TakenEntrance<'_>> {
+    match (action, arrive) {
+        (Some(Action::Teleport(i)), Some(travel::Entrance { map, start })) => {
+            Some(host_sys::movie::TakenEntrance { map, start, route_id: travel::route_entrance_id(i, map, start) })
+        }
+        _ => None,
+    }
+}
+
+/// What the game took of a teleport, for a recording: refused (`r` an error), nothing, so a recording holds neither
+/// it nor its arrival, and a playback that gave it diverges.
+fn teleport_taken<T, E>(code: i32, r: &Result<T, E>) -> i32 {
+    if r.is_err() { 0 } else { code }
+}
+
 // ---- Link's update ----
 
 /// The flight's and Mark's state, kept between Link's updates.
@@ -663,6 +718,8 @@ impl Tools {
         let mut bridge: Option<Ticket> = None;
         let mut bridge_adult: Option<bool> = None;
         let mut bridge_starter = None;
+        // (a teleport's own arrival, a mod's entrance: moved out with its ask)
+        let mut arrive: Option<travel::Entrance> = None;
         if code == 0
             && let Some((ticket, ask)) = travel::take()
         {
@@ -672,25 +729,34 @@ impl Tools {
                     code = AGE_ACTION;
                     bridge_adult = Some(adult);
                 }
-                Ask::Teleport(i, starter) => {
+                Ask::Teleport(i, starter, at) => {
                     code = Action::Teleport(i).code();
                     bridge_starter = starter;
+                    arrive = at;
                 }
             }
         }
         // (issue 1113) an input recording's playback gives the recording's actions at their frame and takes none of
         // the player's (the menu's, the live file's, the bridge's, which is told so)
         let live = code;
-        let (given, dropped) = host_sys::movie::action(live);
+        // (the action and the arrival recorded with it, read in one call: a stop between two would lose the arrival)
+        let (given, dropped, recorded) = host_sys::movie::action_arrival(live, &travel::ROUTE_ENTRANCE_IDS);
         code = given;
         if dropped {
             // (the recording's action goes alone, the same as the one refused too: its age switch is a switch, as it was
             // taken, and Link starts its teleport)
             bridge_adult = None;
             bridge_starter = None;
+            arrive = None;
             if let Some(t) = bridge.take() {
                 travel::finish(t, Outcome::Refused(Refusal::RecordingPlays));
             }
+        }
+        // (a playback's teleport: the arrival recorded with it, as the live one was; given only with an action, so
+        // nothing is asked on the frames without one. A route's entrance this build lacks was not given (code 0) and
+        // the playback diverged in that call, not the destination's own arrival in its place)
+        if let Some(r) = recorded {
+            (code, arrive) = replay_arrival(code, r, arrive);
         }
         // (what the game took, for an input recording: not an age switch to the age Link has)
         let mut taken = code;
@@ -723,7 +789,8 @@ impl Tools {
                 }
             }
             Some(Action::Teleport(i)) => {
-                let r = self.travel.teleport_as(g, actor, i, None, bridge_starter);
+                let r = self.travel.teleport_as(g, actor, i, None, bridge_starter, arrive.clone());
+                taken = teleport_taken(taken, &r);
                 if let Some(t) = bridge {
                     travel::finish(t, Outcome::of(r));
                 }
@@ -741,7 +808,8 @@ impl Tools {
         if action.is_none() {
             crate::edits::apply_next(g);
         }
-        host_sys::movie::action_taken(taken); // (recording: the action at its frame)
+        // (recording: the action at its frame, a teleport with its own arrival when it had one)
+        host_sys::movie::action_taken_at(taken, taken_entrance(Action::from_code(taken), arrive.as_ref()));
         let marking = action == Some(Action::Mark);
         let returning_asked = action == Some(Action::Return);
         if flying || marking || returning_asked {
@@ -1762,6 +1830,121 @@ mod tests {
     }
 
     #[test]
+    fn a_replays_arrival_is_its_recordings_and_a_route_entrance_of_another_destination_is_not_taken() {
+        let e = &travel::ROUTE_ENTRANCES[0];
+        let code = TELEPORT_ACTION + i32::from(e.dest);
+        let want = travel::Entrance { map: e.map.to_owned(), start: e.start.to_owned() };
+        assert_eq!(replay_arrival(code, RecordedEntrance::RouteId(e.id), None), (code, Some(want)));
+        // (its id on another destination's teleport: not taken, so the host diverges the playback)
+        assert_eq!(replay_arrival(code + 1, RecordedEntrance::RouteId(e.id), None), (0, None));
+        let named = RecordedEntrance::Named { map: "M".into(), start: "S".into() };
+        let at = travel::Entrance { map: "M".into(), start: "S".into() };
+        assert_eq!(replay_arrival(code, named.clone(), None), (code, Some(at)));
+        // (nothing given: the live arrival kept, nothing taken from the recording)
+        let live = Some(travel::Entrance { map: "L".into(), start: "T".into() });
+        assert_eq!(replay_arrival(0, named, live.clone()), (0, live.clone()));
+        assert_eq!(replay_arrival(0, RecordedEntrance::Unresolved(9), live.clone()), (0, live));
+    }
+
+    #[test]
+    fn a_taken_teleports_arrival_is_recorded_by_its_names_and_route_id() {
+        let e = &travel::ROUTE_ENTRANCES[0];
+        let i = usize::from(e.dest);
+        let at = travel::Entrance { map: e.map.to_owned(), start: e.start.to_owned() };
+        let want = host_sys::movie::TakenEntrance { map: e.map, start: e.start, route_id: Some(e.id) };
+        assert_eq!(taken_entrance(Some(Action::Teleport(i)), Some(&at)), Some(want));
+        // (one the table lacks: its names, no id)
+        let odd = travel::Entrance { start: "NotInTheTable".into(), ..at.clone() };
+        assert_eq!(taken_entrance(Some(Action::Teleport(i)), Some(&odd)).and_then(|t| t.route_id), None);
+        // (no teleport, no arrival: none)
+        assert_eq!(taken_entrance(Some(Action::AgeSwitch), Some(&at)), None);
+        assert_eq!(taken_entrance(Some(Action::Teleport(i)), None), None);
+    }
+
+    /// Link's update with a playing recording that gives `give` (an action and its recorded arrival): what it was
+    /// told the game took, and the route ids it passed.
+    fn replay_update(give: (i32, Option<RecordedEntrance>)) -> (Vec<fake::MovieTaken>, Vec<u16>) {
+        let _one = lock(&ACTION_TESTS);
+        fake::reset();
+        fake::set_movie(fake::MovieState { active: true, playing: true, give: Some(give), ..Default::default() });
+        let mut raw = guest::Ctx::zeroed();
+        let mut tools = Tools::new();
+        tools.update(&mut GuestCtx::new(&mut raw), 0, 0);
+        (fake::movie_taken(), fake::movie_route_ids())
+    }
+
+    /// The game for a teleport through route entrance 0's destination, in the age its map is: the entrance, its
+    /// action, and the start position the request sent after `tools`' update.
+    fn named_game() -> (travel::tests::AgeGame, &'static travel::RouteEntrance, i32) {
+        let e = &travel::ROUTE_ENTRANCES[0];
+        let child = travel::DESTINATIONS[usize::from(e.dest)].arrival(true).is_some_and(|a| a.map == e.map);
+        (travel::tests::AgeGame::new(child, false, true), e, TELEPORT_ACTION + i32::from(e.dest))
+    }
+
+    fn sent_start(tools: &Tools) -> String {
+        let b = fake::read(tools.travel.strings_at() + crate::layout::travel::STRINGS_START_AT, 64);
+        String::from_utf8_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(64)]).into_owned()
+    }
+
+    #[test]
+    fn a_replayed_named_teleport_is_sent_at_its_entrance_and_recorded_with_it() {
+        let _one = lock(&ACTION_TESTS);
+        let (game, e, code) = named_game();
+        let named = RecordedEntrance::Named { map: e.map.into(), start: e.start.into() };
+        fake::set_movie(fake::MovieState {
+            active: true,
+            playing: true,
+            give: Some((code, Some(named))),
+            ..Default::default()
+        });
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[31] = travel::tests::AgeGame::SP;
+        let mut tools = Tools::new();
+        tools.update(&mut GuestCtx::new(&mut raw), 0, 0);
+        assert_eq!(game.requests.get(), 1, "sent");
+        assert_eq!(sent_start(&tools), e.start, "at the recording's entrance, not the destination's");
+        assert_eq!(fake::movie_taken(), vec![(code, Some((e.map.to_owned(), e.start.to_owned(), Some(e.id))))]);
+    }
+
+    #[test]
+    fn a_live_named_teleport_is_sent_at_its_entrance_and_recorded_with_it() {
+        let _one = lock(&ACTION_TESTS);
+        let (game, e, code) = named_game();
+        let at = travel::Entrance { map: e.map.to_owned(), start: e.start.to_owned() };
+        assert!(travel::ask_teleport_with(usize::from(e.dest), None, Some(at)).is_some());
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[31] = travel::tests::AgeGame::SP;
+        let mut tools = Tools::new();
+        tools.update(&mut GuestCtx::new(&mut raw), 0, 0);
+        assert_eq!(game.requests.get(), 1, "sent");
+        assert_eq!(sent_start(&tools), e.start);
+        assert_eq!(fake::movie_taken(), vec![(code, Some((e.map.to_owned(), e.start.to_owned(), Some(e.id))))]);
+    }
+
+    #[test]
+    fn links_update_passes_the_route_table_and_a_refused_replayed_arrival_is_not_taken() {
+        let e = &travel::ROUTE_ENTRANCES[0];
+        let code = TELEPORT_ACTION + i32::from(e.dest);
+        // (a named teleport the game refuses (no event manager here): told not taken, so the host diverges)
+        let named = RecordedEntrance::Named { map: e.map.into(), start: e.start.into() };
+        let (taken, ids) = replay_update((code, Some(named)));
+        assert_eq!(taken, vec![(0, None)]);
+        // (refused, not left ungiven: the playback's teleport was tried)
+        assert!(fake::log_lines().iter().any(|(_, l)| l.starts_with("cheats: teleport unavailable (event manager")));
+        assert_eq!(ids, travel::ROUTE_ENTRANCE_IDS.to_vec(), "the build's whole table");
+        // (a route entrance of another destination's teleport: not even tried)
+        let (taken, _) = replay_update((code + 1, Some(RecordedEntrance::RouteId(e.id))));
+        assert_eq!(taken, vec![(0, None)]);
+        assert!(fake::log_lines().iter().any(|(_, l)| l.contains("belongs to another destination's teleport")));
+    }
+
+    #[test]
+    fn a_refused_teleport_is_not_taken() {
+        assert_eq!(teleport_taken(1005, &Ok::<(), ()>(())), 1005);
+        assert_eq!(teleport_taken(1005, &Err::<(), _>(travel::Refusal::EntranceElsewhere("KakarikoVillage_Child"))), 0);
+    }
+
+    #[test]
     fn action_codes_round_trip_in_the_cs_order() {
         for a in [
             Action::Mark,
@@ -2360,7 +2543,7 @@ mod tests {
             fake::set_movie(fake::MovieState {
                 active: recorded.is_some(),
                 playing: recorded.is_some(),
-                action: recorded.map(Action::code),
+                give: recorded.map(|a| (a.code(), None)),
                 ..Default::default()
             });
             let mut raw = guest::Ctx::zeroed();

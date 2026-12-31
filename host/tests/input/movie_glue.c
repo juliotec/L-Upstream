@@ -184,6 +184,11 @@ int movie_glue_main(int argc, char **argv) {
     int load_at = -1, load_len = 0;
     if (getenv("LOAD")) sscanf(getenv("LOAD"), "%d:%d", &load_at, &load_len);
     const int action_at = getenv("ACTIONAT") ? atoi(getenv("ACTIONAT")) : -1;
+    /* (ACTIONENT=<map>:<at>:<id>: the teleport arrives at a mod's entrance, its route entrance id <id> (0: not in the
+       table); a playback prints the arrival given with each action, ENTRANCE <frame> <kind> <map or -> <at or -> <id>) */
+    char ent_map[96] = "", ent_at[160] = "";
+    int ent_id = 0;
+    if (getenv("ACTIONENT")) sscanf(getenv("ACTIONENT"), "%95[^:]:%159[^:]:%d", ent_map, ent_at, &ent_id);
     /* (BUMP=<frame>:<metres>: a scripted overshoot, that frame's update that many metres past where he stands: as the
        Deck run's Link 1.012 m from its route for one update (issue 3821). RUNRECSTOP=<frame>: stop the recording there
        instead of frame 100, for a route long enough to still be playing at a slow update rate) */
@@ -307,10 +312,33 @@ int movie_glue_main(int argc, char **argv) {
             const float face = getenv("FACE") ? (face_drift ? 0.3f : 0.0f) : NAN;
             float to[3], to_face, to_vel[3];
             int exact, dropped = 0;   /* (the Debug tools, before the marks: as game_update_player_cheats before the link hook) */
-            const int live = fr == action_at + (scramble ? 3 : 0) ? 1005 : 0;
-            const int act = hos_input_movie_action(live, &dropped);
+            /* (a teleport: 1005, or with ACTIONENT 1001, the one through Hyrule Field, its entrance's destination) */
+            const int code = ent_map[0] ? 1001 : 1005;
+            const int live = fr == action_at + (scramble ? 3 : 0) ? code : 0;
+            char gm[64], ga[128];
+            /* (SMALLBUF: a caller with less room than a name may need: an arrival it cannot take) */
+            const int gm_cap = getenv("SMALLBUF") ? 8 : (int)sizeof gm;
+            int ge = 0, kind = 0;
+            /* (the route entrance ids the game side holds, game-core's table's; UNRESOLVE: a table without them) */
+            static const uint16_t ids[] = {1};
+            const int nids = getenv("UNRESOLVE") ? 0 : 1;
+            const int act = hos_input_movie_action_arrival(live, &dropped, gm, gm_cap, ga, sizeof ga, &ge, &kind, ids, nids);
+            if (getenv("ENDBETWEEN") && (kind == 1 || kind == 2)) {
+                /* (ENDBETWEEN: the controller's read, on its own thread in the game, ends the playback between the
+                   action given and Link's update's answer: the game clock far past the recording's end for it) */
+                MoviePad late;
+                game_clock(1e6);
+                hos_input_movie_begin(&late);
+                /* (ENDLATE: the clock left there until Link's update has answered, as the game's goes on) */
+                if (!getenv("ENDLATE")) game_clock((double)fr * clock_step);
+            }
             if (act || dropped) printf("ACTION %d %d %d\n", fr, act, dropped);
-            hos_input_movie_action_taken(act);
+            if (kind) printf("ENTRANCE %d %d %s %s %d\n", fr, kind, gm[0] ? gm : "-", ga[0] ? ga : "-", ge);
+            /* (REFUSE: the game refuses a given action with its own arrival, as at another age's map) */
+            const int taken = getenv("REFUSE") && (kind == 1 || kind == 2) ? 0 : act;
+            if (ent_map[0] && taken == code) hos_input_movie_action_taken_at(taken, ent_map, ent_at, ent_id);
+            else hos_input_movie_action_taken_at(taken, NULL, NULL, 0);
+            if (getenv("ENDLATE")) game_clock((double)fr * clock_step);
             for (int call = 0; call < calls; call++)
                 if (hos_input_movie_link(pos, face, NULL, to, &to_face, to_vel, &exact)) {
                     printf("SNAP %d %g\n", fr, (double)to[0]);
@@ -320,7 +348,7 @@ int movie_glue_main(int argc, char **argv) {
                 }
         }
     }
-    if (getenv("RUNPLAY")) {   /* (how the last playback ended: over, clean, diverged) */
+    if (getenv("RUNPLAY") || getenv("ENDBETWEEN")) {   /* (how the last playback ended: over, clean, diverged) */
         HosInputMovieStatus st;
         hos_input_movie_status(&st);
         printf("LAST %d %d %d\n", (int)st.last_over, (int)st.last_clean, (int)st.last_diverged);

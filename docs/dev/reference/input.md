@@ -553,6 +553,17 @@ ls-input-recording/2: the JSON lines of mooki's [ls-workbench](https://github.co
 `motion`, `focus`, `itemkey`, `tab`, `frames`, `view`, `mark`, `action`, `option`, `anchor`; a replay's own recording also
 `result`). A replay passes over that format's bridge commands (`press`, `stick`, `sequence`, `live`), and refuses a
 file with a NaN or an infinity in it. A recording other than a route holds the game's memory words: it stays on the PC.
+An `action` that is a teleport to a mod's entrance (`world.travel`'s `entrance`) holds its arrival: a full recording
+its names, `map` and `at`; a route its id `e` in `game_core::travel::ROUTE_ENTRANCES`, the repository's table (a row is
+added for an entrance seen arriving in game; ids are never reused; the line's action must be the teleport through its
+row's `dest`). A file with such a line is **ls-input-recording/3**: the game writes every file as format 2 and makes
+its header's version 3, in place, at the first one, so a build that reads format 2 alone (and ls-workbench) refuses it
+instead of playing the teleport to the default arrival; the reader takes both, and refuses an arrival in a format 2
+file, a field it cannot read in full (a name not a string of letters, digits, `_ - .`; an `e` not a whole number from
+1), and names with an id. One the file cannot hold is written as `"e":0`, logged, and refused when the file is read or
+checked ([world.md](world.md#destinations-and-travel)).
+The teleport's one-every-8-s guard counts wall time, so a playback that runs faster than its recording did can be
+refused the second of two teleports recorded just over 8 s apart; one with its own arrival then diverges it.
 
 **With nothing recorded or played** every hook returns after one load of the run's mode: nothing is locked, read from
 the game or copied for a recording.

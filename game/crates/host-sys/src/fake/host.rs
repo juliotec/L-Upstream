@@ -764,13 +764,58 @@ pub(crate) unsafe fn hos_input_movie_playing() -> c_int {
     with(|h| c_int::from(h.movie.playing))
 }
 
-/// The live action, never dropped.
-pub(crate) unsafe fn hos_input_movie_action(live: c_int, dropped: &mut c_int) -> c_int {
-    // (as the host's: a playing recording's action alone, the live one not taken)
+/// A playing recording replaces the live action, including its arrival.
+///
+/// # Safety
+///
+/// The two output buffers must be writable for their stated capacities. The id table must hold `nids` entries.
+#[allow(clippy::too_many_arguments, reason = "the host call's parameters")]
+pub(crate) unsafe fn hos_input_movie_action_arrival(
+    live: c_int,
+    dropped: &mut c_int,
+    map: *mut c_char,
+    map_cap: c_int,
+    at: *mut c_char,
+    at_cap: c_int,
+    e: &mut c_int,
+    kind: &mut c_int,
+    ids: *const u16,
+    nids: c_int,
+) -> c_int {
+    use crate::movie::RecordedEntrance;
     with(|h| {
-        *dropped = c_int::from(h.movie.playing && live != 0);
-        if h.movie.playing { h.movie.action.take().unwrap_or(0) } else { live }
+        // SAFETY: action_arrival passes its route table and its length together.
+        h.movie_route_ids = unsafe { core::slice::from_raw_parts(ids, nids as usize) }.to_vec();
+        if !h.movie.playing {
+            return live;
+        }
+        *dropped = c_int::from(live != 0);
+        let (action, arrival) = h.movie.give.take().unwrap_or_else(|| (h.movie.action.take().unwrap_or(0), None));
+        match arrival {
+            Some(RecordedEntrance::Named { map: name, start }) => {
+                // SAFETY: action_arrival passes writable buffers of the two capacities.
+                unsafe {
+                    put_text(map, map_cap as usize, &name);
+                    put_text(at, at_cap as usize, &start);
+                }
+                *kind = 1;
+            }
+            Some(RecordedEntrance::RouteId(id)) => (*kind, *e) = (2, i32::from(id)),
+            Some(RecordedEntrance::Unresolved(id)) => (*kind, *e) = (3, i32::from(id)),
+            None => *kind = 0,
+        }
+        action
     })
+}
+
+/// Record the action with the arrival that was sent.
+///
+/// # Safety
+///
+/// The two names must be null or point to NUL-terminated strings for the duration of the call.
+pub(crate) unsafe fn hos_input_movie_action_taken_at(a: c_int, map: *const c_char, at: *const c_char, e: c_int) {
+    let arrival = (!map.is_null()).then(|| (text(map), text(at), u16::try_from(e).ok().filter(|&i| i != 0)));
+    with(|h| h.movie_taken.push((a, arrival)));
 }
 
 pub(crate) unsafe fn hos_input_movie_clock() -> c_double {
