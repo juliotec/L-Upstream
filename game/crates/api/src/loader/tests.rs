@@ -7118,6 +7118,40 @@ fn a_manifest_mods_exefs_is_its_code_under_the_permission_exefs() {
     assert_eq!(l.rows()[0].exefs.as_ref().map(|e| e.built), Some(1));
 }
 
+/// A manifest mod whose patch file the build refused still loads: its note says why, as a mod of the emulators' layout's
+/// does, and says nothing of it once the file is built in.
+#[test]
+fn a_manifest_mods_refused_patch_is_in_its_note() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/a/code/mod.toml", script_mod("a/code", "\"exefs\""));
+    disk.put("/p/mods/a/code/exefs/E0.ips", "PATCHEOF");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/code\",\"on\":true}]}");
+    let hash = code_hash(&[("exefs/E0.ips".into(), b"PATCHEOF".to_vec())]);
+    let from = disk_from(&*disk, "/p/mods/a/code");
+    disk.put(
+        "/p/trust.json",
+        format!("{{\"mods\":[{{\"id\":\"a/code\",\"from\":\"{from}\",\"accepted\":\"{hash}\"}}]}}"),
+    );
+    let main = MainThread::for_tests();
+    let built = |kind: &str, why: &str| {
+        disk.put(
+            "/g/exefs_patches.txt",
+            format!("# test\na/code\tE0.ips\t{:08x}\t{kind}\t{why}\n", fnv32(b"PATCHEOF")),
+        );
+        let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        let mut l = Loader::new(config(&disk, &[]));
+        l.start(&main, &mut services);
+        let row = l.tab().snapshot(false).rows[0].clone();
+        assert!(!row.asks && !row.build && !row.held, "it loads: {}", row.note);
+        note(&l, "a/code")
+    };
+    let why = "it would stop the game's hook sites: main+0x2c1d76c (4 bytes) changes f_82c3d740+0x2c (actors.update)";
+    let refused = built("refused", why);
+    assert!(refused.ends_with(&format!(" ExeFS: {why}.")), "{refused:?}");
+    let applied = built("code", "");
+    assert_eq!(refused.strip_suffix(&format!(" ExeFS: {why}.")), Some(applied.as_str()), "the rest of it unchanged");
+}
+
 /// A mod whose setting chooses its patches: its code is every option's and the table, so an option that is not the chosen
 /// one edited asks the player again; the build's list names each option's files by folder.
 #[test]

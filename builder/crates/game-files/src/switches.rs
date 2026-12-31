@@ -242,6 +242,7 @@ mod tests {
             note: String::new(),
             on,
             writes: writes.to_vec(),
+            records: Vec::new(),
             switch: None,
             aside: false,
             chosen: true,

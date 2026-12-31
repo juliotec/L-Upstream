@@ -904,10 +904,13 @@ rows, the installs, the callbacks' logic, and that no host C names those return 
 A mod's ExeFS patch file ([mods](mods.md)) that writes the code a site is found by (its signature's words) or hooked at (the instruction of its
 point; a function's first for `entry` and `return`), or that makes its signature match a second place, would stop the
 build. It is refused instead, when the read stage collects the patch files (build-driver's `clashes::refuse`): its
-kind is `refused`, its note names the site, `exefs_patches.txt` and the Mods tab say so ("cannot be applied", with the
-note), and the other files apply. Each file is checked on its own against the code as the game ships it; files that
-stop a site only together still stop the lift, whose message says to turn the code mods off. The check covers what the
-code alone finds: each signature's words, guards and point, and a site at an offset `within` another's function.
+kind is `refused`, its note names the site and the file's record that stops it (`main+0x<offset>` and its size, up to
+three records), `exefs_patches.txt` and the Mods tab say so ("cannot be applied", with the note; in the
+tab, the Notes line of the mod's page, with a `mod.toml` or without), and the other files apply. The build log has a
+line for each such record, with every site it stops. Each file is checked on its own against the code as the game ships
+it; files that stop a site only together still stop the lift, whose message says to turn the code mods off. The check
+covers what the code alone finds: each signature's words, guards and point, and a site at an offset `within` another's
+function.
 A point by an anchor, or a function by a fingerprint alone, is found only in the lift, which checks them there.
 
 ## Not yet

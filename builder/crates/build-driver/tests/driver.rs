@@ -1452,6 +1452,7 @@ impl SwitchedGame {
             note: String::new(),
             on: self.on,
             writes,
+            records: Vec::new(),
             switch: Some(0),
             aside: false,
             chosen: true,

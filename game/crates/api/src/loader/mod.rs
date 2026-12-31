@@ -68,7 +68,7 @@ use crate::system::{self, SystemTable};
 use crate::watch::{Due, Mode, Reason, Watch};
 pub use exefs::{
     Exefs, MODULES_LIST, ModuleBuilt, ModuleState, code_hash, exefs_note, fnv32, folder_code_files, is_code_file,
-    modules_note,
+    modules_note, refused_note,
 };
 pub use hot::LayersHost;
 use list::ModsList;
@@ -4730,6 +4730,13 @@ impl Loader {
         {
             note.push(' ');
             note.push_str(&r.content_note);
+        }
+        // (it loads without a patch file the build refused: nothing else on its row says so)
+        if let Some(refused) = r.exefs.as_ref().map(refused_note).filter(|n| !n.is_empty()) {
+            if !note.is_empty() {
+                note.push(' ');
+            }
+            note.push_str(refused.trim_end());
         }
         if self.own_saves_kept(r) {
             note.push(' ');

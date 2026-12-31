@@ -407,10 +407,18 @@ pub fn exefs_note(e: &Exefs, enabled: bool) -> String {
             if e.other == 1 { " is" } else { "s are" }
         ));
     }
-    if e.bad > 0 {
-        n.push_str(&format!("ExeFS: {}. ", if e.note.is_empty() { "a patch file cannot be applied" } else { &e.note }));
-    }
+    n.push_str(&refused_note(e));
     n
+}
+
+/// Why the build could not apply a patch file of a mod, a sentence ending in a space; `""` when it applied them all. The
+/// one part of [`exefs_note`] a manifest mod's row says too: the rest is its warning's and its wait for a build.
+#[must_use]
+pub fn refused_note(e: &Exefs) -> String {
+    if e.bad == 0 {
+        return String::new();
+    }
+    format!("ExeFS: {}. ", if e.note.is_empty() { "a patch file cannot be applied" } else { &e.note })
 }
 
 #[cfg(test)]
@@ -510,6 +518,7 @@ mod tests {
             note: note.into(),
             on: true,
             writes: Vec::new(),
+            records: Vec::new(),
             switch: None,
             aside: false,
             chosen: true,

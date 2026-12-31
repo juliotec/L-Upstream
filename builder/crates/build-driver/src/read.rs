@@ -132,7 +132,7 @@ impl GameFiles for ReadStage {
                     }
                 }
                 if !files.is_empty() {
-                    crate::clashes::refuse(&main, &sites::Tables::new(tables), files)?;
+                    crate::clashes::refuse(&main, &sites::Tables::new(tables), files, &mut |l| r.log(l))?;
                 }
                 said.undo_no_code(&main, files, written);
                 Ok(())

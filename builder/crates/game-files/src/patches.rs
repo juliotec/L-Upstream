@@ -96,6 +96,9 @@ pub fn patch_files(mod_path: &Path) -> Vec<String> {
 /// Writes: offset in main's image (may be negative or past it: refused later) to byte.
 pub type Writes = BTreeMap<i64, u8>;
 
+/// A file's records as its author wrote them (an IPS record, a pchtxt line): offset in main's image, size in bytes.
+pub type Records = Vec<(u64, u64)>;
+
 /// Whether `name` (hex, any case, trailing zeros left out or not) is main's build id.
 pub fn same_build(name: &str, build_id: &str) -> bool {
     let n = name.trim().to_lowercase();
@@ -114,13 +117,14 @@ pub const MAX_WRITTEN: usize = 1 << 20;
 /// file (an offset or a run nothing in main could mean: a damaged or hostile file, not a patch).
 struct Bounded {
     writes: Writes,
+    records: Records,
     size: u64,
     written: usize,
 }
 
 impl Bounded {
     fn new(size: u64) -> Bounded {
-        Bounded { writes: Writes::new(), size, written: 0 }
+        Bounded { writes: Writes::new(), records: Records::new(), size, written: 0 }
     }
 
     fn put(&mut self, at: i64, bytes: &[u8]) -> std::result::Result<(), String> {
@@ -135,6 +139,9 @@ impl Bounded {
         for (i, &b) in bytes.iter().enumerate() {
             self.writes.insert(at + i as i64, b);
         }
+        if !bytes.is_empty() {
+            self.records.push((at as u64, bytes.len() as u64));
+        }
         Ok(())
     }
 }
@@ -142,6 +149,11 @@ impl Bounded {
 /// IPS (`PATCH` ... `EOF`, 3-byte offsets) or IPS32 (`IPS32` ... `EEOF`, 4-byte offsets), writing main's image of
 /// `size` bytes.
 pub fn parse_ips(data: &[u8], size: u64) -> std::result::Result<Writes, String> {
+    ips_records(data, size).map(|w| w.writes)
+}
+
+/// [`parse_ips`], with the file's records.
+fn ips_records(data: &[u8], size: u64) -> std::result::Result<Bounded, String> {
     let (width, end): (usize, &[u8]) = match data.get(..5) {
         Some(b"PATCH") => (3, b"EOF"),
         Some(b"IPS32") => (4, b"EEOF"),
@@ -153,7 +165,7 @@ pub fn parse_ips(data: &[u8], size: u64) -> std::result::Result<Writes, String> 
     loop {
         // (the end marker, and at most a 3-byte truncation record after it)
         if data.get(at..at + end.len()) == Some(end) && at + end.len() + 3 >= data.len() {
-            return Ok(writes.writes);
+            return Ok(writes);
         }
         let cut = || "the IPS file is cut short".to_string();
         let off = be(data.get(at..at + width).ok_or_else(cut)?) as i64;
@@ -258,6 +270,11 @@ pub fn pchtxt_value(token: &str) -> std::result::Result<Vec<u8>, String> {
 
 /// An IPSwitch file's build id (if it names one) and writes, into main's image of `size` bytes.
 pub fn parse_pchtxt(text: &str, size: u64) -> std::result::Result<(Option<String>, Writes), String> {
+    pchtxt_records(text, size).map(|(bid, w)| (bid, w.writes))
+}
+
+/// [`parse_pchtxt`], with the file's records.
+fn pchtxt_records(text: &str, size: u64) -> std::result::Result<(Option<String>, Bounded), String> {
     let (mut bid, mut shift, mut enabled, mut writes) = (None, 0i64, false, Bounded::new(size));
     for raw in text.lines() {
         let line = raw.split("//").next().unwrap_or_default().trim();
@@ -300,7 +317,7 @@ pub fn parse_pchtxt(text: &str, size: u64) -> std::result::Result<(Option<String
             writes.put(off, &pchtxt_value(value)?)?;
         }
     }
-    Ok((bid, writes.writes))
+    Ok((bid, writes))
 }
 
 // ---- what a write meets in main
@@ -485,26 +502,36 @@ impl<'a> Main<'a> {
 
     /// One patch file (its name, its bytes): (kind, note, writes).
     pub fn classify_file(&self, name: &str, raw: &[u8]) -> (Kind, String, Writes) {
-        self.read_file(name, raw, |_, _| {})
+        self.read_file(name, raw, &mut Records::new(), |_, _| {})
     }
 
-    fn read_file(&self, name: &str, raw: &[u8], written: impl FnMut(u64, u8)) -> (Kind, String, Writes) {
+    /// [`Main::classify_file`], the file's records put in `records` and each byte it writes told to `written`.
+    fn read_file(
+        &self,
+        name: &str,
+        raw: &[u8],
+        records: &mut Records,
+        written: impl FnMut(u64, u8),
+    ) -> (Kind, String, Writes) {
         let parsed = if name.to_lowercase().ends_with(".ips") {
             let stem = Path::new(name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             if !same_build(&stem, &self.nso.build_id) {
                 return (Kind::Other, String::new(), Writes::new());
             }
-            parse_ips(raw, self.nso.image.len() as u64)
+            ips_records(raw, self.nso.image.len() as u64)
         } else {
             let text = String::from_utf8_lossy(raw);
-            match parse_pchtxt(text.strip_prefix('\u{feff}').unwrap_or(&text), self.nso.image.len() as u64) {
+            match pchtxt_records(text.strip_prefix('\u{feff}').unwrap_or(&text), self.nso.image.len() as u64) {
                 Ok((Some(bid), w)) if same_build(&bid, &self.nso.build_id) => Ok(w),
                 Ok(_) => return (Kind::Other, String::new(), Writes::new()),
                 Err(e) => Err(e),
             }
         };
         match parsed {
-            Ok(w) => self.classify_with(&w, written),
+            Ok(w) => {
+                *records = w.records;
+                self.classify_with(&w.writes, written)
+            }
             Err(e) => (Kind::Unsupported, e, Writes::new()),
         }
     }
@@ -528,6 +555,10 @@ pub struct PatchFile {
     pub on: bool,
     /// Its writes, (offset in main's image, byte), by offset.
     pub writes: Vec<(u64, u8)>,
+    /// Its records as its author wrote them, for a note to name one. Not in the JSON: the lift and the image read
+    /// `writes`.
+    #[serde(skip)]
+    pub records: Records,
     /// Its mod's switch, when the build takes it behind one ([`crate::switches`]): applied whether its mod
     /// is on or off, the game setting its bytes at its start.
     #[serde(default)]
@@ -622,13 +653,14 @@ pub fn collect_with(
         let raw = if len > MAX_PATCH_FILE { Vec::new() } else { std::fs::read(&p).at(&p)? };
         let option = f.split_once('/').map(|(folder, _)| folder);
         let chosen = option.is_none_or(|o| options.get(&name).is_some_and(|c| c == o));
+        let mut records = Records::new();
         // (an off mod's files are read too: one may be switched at the game's start, crate::switches)
         let (kind, note, writes) = if option.is_some_and(|o| crate::modules::option_has_module(&path, o)) {
             (Kind::Unsupported, OPTION_MODULE.to_owned(), Writes::new())
         } else if len > MAX_PATCH_FILE {
             (Kind::Unsupported, format!("{} MB: larger than any patch file", len >> 20), Writes::new())
         } else {
-            m.read_file(f.rsplit('/').next().unwrap_or(&f), &raw, |off, byte| {
+            m.read_file(f.rsplit('/').next().unwrap_or(&f), &raw, &mut records, |off, byte| {
                 if compare {
                     written.push((off, out.len(), byte));
                 }
@@ -642,6 +674,7 @@ pub fn collect_with(
             note,
             on,
             writes: writes.into_iter().map(|(o, b)| (o as u64, b)).collect(),
+            records,
             switch: None,
             aside: false,
             chosen,
@@ -965,6 +998,9 @@ mod tests {
     fn ips_and_ips32() {
         let w = parse_ips(&ips(&[(0x140, &[1, 2])]), 0x1000).unwrap();
         assert_eq!(w.into_iter().collect::<Vec<_>>(), [(0x40, 1), (0x41, 2)]);
+        // (records side by side, or over each other, stay the author's own)
+        let two = ips_records(&ips(&[(0x140, &[1, 2]), (0x142, &[3]), (0x140, &[4])]), 0x1000).unwrap();
+        assert_eq!(two.records, [(0x40, 2), (0x42, 1), (0x40, 1)]);
         let mut run = b"IPS32".to_vec();
         run.extend_from_slice(&[0, 0, 1, 0, 0, 0, 0, 3, 9]);
         run.extend_from_slice(b"EEOF");
@@ -1193,6 +1229,7 @@ mod tests {
         let text = "@nsobid-E0\n@flag offset_shift 0x100\n// a comment\n[a title]\n@enabled\n00000040 1F2003D5 // nop\n44 \"A\\n\"\n@disabled\n48 FF\n@enabled\n@stop\n4c FF\n";
         let (bid, w) = parse_pchtxt(text, 0x1000).unwrap();
         assert_eq!(bid.as_deref(), Some("E0"));
+        assert_eq!(pchtxt_records(text, 0x1000).unwrap().1.records, [(0x40, 4), (0x44, 2)], "a line a record");
         assert_eq!(
             w.into_iter().collect::<Vec<_>>(),
             [(0x40, 0x1f), (0x41, 0x20), (0x42, 0x03), (0x43, 0xd5), (0x44, b'A'), (0x45, b'\n')]
@@ -1312,6 +1349,7 @@ mod tests {
             note: String::new(),
             on: true,
             writes: vec![(0xf4, 0xaa)],
+            records: Vec::new(),
             switch: None,
             aside: false,
             chosen: true,

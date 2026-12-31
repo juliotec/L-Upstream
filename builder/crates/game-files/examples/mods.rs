@@ -28,6 +28,7 @@ fn main() -> ExitCode {
                     note: f[3].clone(),
                     on: true,
                     writes: Vec::new(),
+                    records: Vec::new(),
                     switch: None,
                     aside: false,
                     chosen: true,
