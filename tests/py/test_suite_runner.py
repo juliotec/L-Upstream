@@ -4,7 +4,7 @@ import re
 import unittest
 from unittest import mock
 
-from tests.py.support import load, tmpdir
+from tests.py.support import ROOT, load, tmpdir
 
 runner = load("tests/test.py", "ls_test_runner")
 
@@ -119,6 +119,66 @@ class OmittedChecks(unittest.TestCase):
         results, lines = self._run(["renderer"], "[", {})
         self.assertEqual(lines, [])
         self.assertEqual(results[-1][1], "none")
+
+
+class PythonUnits(unittest.TestCase):
+    """What run_py runs: a module a process, an EACH_APART module a process per test, never fewer tests"""
+
+    BODY = "import unittest\n%s\nclass T(unittest.TestCase):\n    def test_a(self): pass\n    def test_b(self): %s\n"
+
+    def setUp(self):
+        self.root = tmpdir(self)
+        (self.root / "tests" / "py").mkdir(parents=True)
+        for d in ("tests", "tests/py"):
+            (self.root / d / "__init__.py").write_text("")
+        for name, says, b in (("whole", "", "pass"), ("apart", "EACH_APART = True", "self.fail('b broke')"),
+                              ("broken", "EACH_APART = True\nimport no_such_module", "pass")):
+            (self.root / "tests" / "py" / ("test_%s.py" % name)).write_text(self.BODY % (says, b))
+        for name, value in (("ROOT", self.root), ("TESTS", self.root / "tests")):
+            p = mock.patch.object(runner, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.files = {f.stem: f for f in (self.root / "tests" / "py").glob("test_*.py")}
+
+    def units(self, name, R=None):
+        return [u[0] for u in runner.py_units([self.files[name]], R)]
+
+    def test_each_test_of_an_apart_module_is_a_unit(self):
+        self.assertEqual(self.units("test_apart"), ["test_apart.T.test_a", "test_apart.T.test_b"])
+        self.assertEqual(self.units("test_whole"), ["test_whole"])
+
+    def test_a_module_that_does_not_load_is_run_whole_and_fails(self):
+        self.assertEqual(self.units("test_broken"), ["test_broken"])
+        self.assertEqual(self.run_py()[1], "FAIL")
+
+    def test_R_picks_a_module_or_its_tests(self):
+        self.assertEqual(self.units("test_apart", "apart"), ["test_apart.T.test_a", "test_apart.T.test_b"])
+        self.assertEqual(self.units("test_apart", "test_b"), ["test_apart.T.test_b"])
+        self.assertEqual(self.units("test_apart", "nothing"), [])
+
+    def run_py(self, skip=(), R=None):
+        args, results, self.lines = mock.Mock(changed=False, build=str(self.root / "b"), R=R, skip=list(skip)), [], []
+        with mock.patch.object(runner, "say", self.lines.append):
+            runner.run_py(args, results, 4)
+        return results[0]
+
+    def test_a_failing_test_of_an_apart_module_fails_the_run(self):
+        self.assertEqual(self.run_py(skip=["test_broken"])[1::2], ("FAIL", "1 of 2 modules failed"))
+        self.assertIn("b broke", self.lines[0])
+        self.assertEqual(self.run_py(skip=["test_broken"], R="T.test_a")[1::2], ("ok", "2 modules"))
+
+    def test_skip_leaves_out_a_module_that_exists(self):
+        self.assertEqual(self.run_py(skip=["test_broken", "test_apart"])[1::2], ("ok", "1 modules"))
+        name, status, _, detail = self.run_py(skip=["test_gone"])
+        self.assertEqual((status, detail), ("FAIL", "--skip names no module: test_gone"))
+
+    def test_the_d3d12_checks_run_apart(self):   # (each of gpu/d3d12/tests, none lost)
+        with mock.patch.object(runner, "ROOT", ROOT):
+            units = runner.py_units([ROOT / "tests" / "py" / "test_d3d12.py"])
+        ran = {u[0].rsplit(".", 1)[1] for u in units}
+        self.assertEqual(ran - {"test_every_check_is_listed"},
+                         {p.stem for p in (ROOT / "gpu" / "d3d12" / "tests").glob("test_d3d12_*.py")})
+        self.assertGreater(len(ran), 100)
 
 
 if __name__ == "__main__":

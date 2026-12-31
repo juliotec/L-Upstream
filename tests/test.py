@@ -30,7 +30,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
-JOBS = os.cpu_count() or 4
+# (the CPUs this process may use, as nproc counts them: a container or taskset may leave it fewer than the machine has)
+JOBS = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 4
 # a ctest summary's "1 - name (Failed)" lines
 CTEST_LISTED = r"^\s*\d+ - (\S+) \(([^)]*)\)"
 # (the tools' output, read as the UTF-8 they write: cargo, ctest, Ninja and the compilers, git, jj; Windows' code page,
@@ -553,6 +554,35 @@ PY_BOOTSTRAP = ("import sys, unittest; sys.path.insert(0, sys.argv[1]); "
                 "unittest.main(module=None, argv=['python -m unittest'] + sys.argv[2:])")
 
 
+# (the ids of a module's tests, one a line: argv[2] is the module)
+PY_LIST = ("import sys, unittest; sys.path.insert(0, sys.argv[1])\n"
+           "def ids(s):\n    for t in s: yield from ids(t) if isinstance(t, unittest.TestSuite) else [t.id()]\n"
+           "print('\\n'.join(ids(unittest.defaultTestLoader.loadTestsFromName(sys.argv[2]))))")
+# (a module that says so runs one process per test, side by side with the other modules: one whose tests each compile
+# and run programs of their own, sharing nothing, which one after another would outlast every other module)
+EACH_APART = re.compile(r"^EACH_APART = True$", re.M)
+
+
+def py_units(files, R=None):
+    """What run_py runs, each in a process of its own: [(name, unittest's arguments)], a module or, of a module that is
+    EACH_APART, one of its tests. A module that doesn't load is one unit, which then says why"""
+    units = []
+    for f in files:
+        module, picked = "tests.py." + f.stem, not R or R in f.stem   # (-R names a module, else a substring of a test's id)
+        ids = []
+        if EACH_APART.search(f.read_text(encoding="utf-8")):
+            r = subprocess.run([sys.executable, "-I", "-B", "-c", PY_LIST, str(ROOT), module], cwd=ROOT,
+                               capture_output=True, **TOOL_TEXT)
+            ids = r.stdout.split() if r.returncode == 0 else []
+            if not all(i.startswith(module + ".") for i in ids):   # (unittest's stand-in for a module that failed to load)
+                ids = []
+        if ids:
+            units += [(i[len("tests.py."):], [i]) for i in ids if picked or R in i]
+        else:
+            units.append((f.stem, [module] + ([] if picked else ["-k", R])))
+    return units
+
+
 def run_py(a, results, jobs):
     t = time.time()
     if a.changed and changed_files(a.base) == set():   # (any change runs it all: seconds, and it reads every kind of file)
@@ -563,28 +593,31 @@ def run_py(a, results, jobs):
         last = json.loads(times_file.read_text())
     except (OSError, ValueError):
         last = {}
-    files = sorted(sorted((TESTS / "py").glob("test_*.py")), key=lambda f: -last.get(f.stem, 1e9))
+    files = sorted(f for f in (TESTS / "py").glob("test_*.py") if f.stem not in a.skip)
+    unknown = sorted(set(a.skip) - {f.stem for f in (TESTS / "py").glob("test_*.py")})
+    if unknown:   # (a module renamed: its --skip would silently stop leaving it out)
+        return results.append(("Python", "FAIL", 0, "--skip names no module: " + ", ".join(unknown)))
+    units = sorted(py_units(files, a.R), key=lambda u: -last.get(u[0], 1e9))
 
-    def one(f):
+    def one(unit):
+        name, what = unit
         # (isolated, -I: no PYTHONPATH, user site or current folder decides what the checks import)
-        args = [sys.executable, "-I", "-B", "-c", PY_BOOTSTRAP, str(ROOT), "-q", "tests.py." + f.stem]
-        if a.R and a.R not in f.stem:   # (-R names a module, else unittest -k: a substring of a test's id)
-            args += ["-k", a.R]
+        args = [sys.executable, "-I", "-B", "-c", PY_BOOTSTRAP, str(ROOT), "-q"] + what
         s = time.time()
         # (LS_BUILD: the build folder, where a check may keep what it made)
         # (as text in the system's code page, which the module writes in under python -I; a byte it can't map, replaced)
         r = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, errors="replace",
                            env={**os.environ, "LS_BUILD": a.build})
-        return f.stem, r.returncode, r.stdout + r.stderr, time.time() - s
-    bad, ran, now = [], 0, {}
+        return name, r.returncode, r.stdout + r.stderr, time.time() - s
+    bad, ran, now = set(), set(), {}   # (modules)
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        for name, code, out, secs in pool.map(one, files):
+        for name, code, out, secs in pool.map(one, units):
             if a.R and code == 5:   # (unittest's "no tests ran": -k selected none of this module's)
                 continue
-            ran += 1
+            ran.add(name.split(".")[0])
             last[name] = now[name] = round(secs, 2)
             if code:
-                bad.append(name)
+                bad.add(name.split(".")[0])
                 say("---- %s ----\n%s" % (name, out[-8000:]))
     if not a.R:
         try:
@@ -598,7 +631,7 @@ def run_py(a, results, jobs):
     if took > 30:   # (where a slow run went: the modules that took longest)
         say("Python's slowest: " + ", ".join("%s %.0f s" % kv for kv in sorted(now.items(), key=lambda kv: -kv[1])[:6]))
     results.append(("Python", "FAIL" if bad else "ok", took,
-                    "%d of %d modules failed" % (len(bad), ran) if bad else "%d modules" % ran))
+                    "%d of %d modules failed" % (len(bad), len(ran)) if bad else "%d modules" % len(ran)))
 
 
 # ---- Rust and the mods' tests (cargo; modtool runs every mod's test/) ----
@@ -790,6 +823,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("parts", nargs="*", help="C/C++ areas (tests/CMakeLists.txt LS_AREAS), cpp, py, rust")
     p.add_argument("-R", help="only checks whose name matches: a regex for C/C++ and nextest, a substring for Python")
+    p.add_argument("--skip", action="append", default=[], metavar="MODULE",
+                   help="leave out a Python module, by its name (again for more)")
     p.add_argument("-L", action="append", default=[], metavar="LABEL",
                    help="only C/C++ checks with this ctest label (again for more: all of them); only the C/C++ part "
                         "runs unless parts are named")

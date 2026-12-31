@@ -1,6 +1,7 @@
 # The Direct3D 12 back end's checks, gpu/d3d12/tests/test_*.py: each is a program of its own (an exit status, its
 # arguments in RUN_ALL_ARGS, a tool in braces), run here as one test each. A check whose tool or header is missing here,
-# or that its RUN_ALL_SKIP leaves out on this OS, is skipped with the reason.
+# or that its RUN_ALL_SKIP leaves out on this OS, is skipped with the reason. Each compiles its own programs in a folder of
+# its own, 1170 s in all on CI one after another, so tests/test.py runs them side by side (EACH_APART).
 import ast
 import os
 import shutil
@@ -10,6 +11,8 @@ import unittest
 from pathlib import Path
 
 from tests.py.support import ROOT
+
+EACH_APART = True
 
 CHECKS = ROOT / "gpu" / "d3d12" / "tests"
 OS_NAME = "windows" if os.name == "nt" else "linux"

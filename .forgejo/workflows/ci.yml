@@ -443,7 +443,7 @@ jobs:
         run: |
           scripts/ci_shaders.sh
           python3 -I scripts/ci_source_times.py apply target
-      # (the Python tools' tests, a WIP pull request's: each module in a process of its own, as test.py runs them, all
+      # (the Python tools' tests, a WIP pull request's: tests/test.py's, all
       # but the lifter semantics check, which needs a built longshot-builder (tests-py's). Started in the background
       # before clippy, their output kept apart and shown after it: the slowest modules wait on processes, not the CPU,
       # so the minute they took after clippy goes by during it. The C/C++ checks are tests-cpp's)
@@ -458,14 +458,7 @@ jobs:
           set -uo pipefail
           py_log="$RUNNER_TEMP/python-tools-tests.log"
           if [ "$PY" = true ]; then
-            (
-              for f in tests/py/test_*.py; do
-                m=${f#tests/py/}; m=${m%.py}
-                [ "$m" = test_lifter_semantics ] || echo "$m"
-              done | xargs -P "$(nproc)" -I{} python3 -I -B -c \
-                    'import sys, unittest; sys.path.insert(0, sys.argv[1]); unittest.main(module=None, argv=["python -m unittest", "-q", "tests.py." + sys.argv[2]])' \
-                    "$PWD" {}
-            ) > "$py_log" 2>&1 &
+            python3 -I -B tests/test.py py --skip test_lifter_semantics > "$py_log" 2>&1 &
             py_pid=$!
           fi
           failed=0
@@ -482,7 +475,7 @@ jobs:
             cat "$py_log"
             echo "::endgroup::"
             if [ "$py" != 0 ]; then
-              python3 -I scripts/ci_report.py log --title "The Python tools' tests" --kind unittest --fix 'mise run test -- py' "$py_log"
+              python3 -I scripts/ci_report.py log --title "The Python tools' tests" --kind testpy --fix 'mise run test -- py' "$py_log"
               echo "::error::the Python tools' tests failed (the group above)"; failed=1
             fi
           fi

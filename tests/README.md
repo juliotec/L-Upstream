@@ -14,7 +14,8 @@ mise run test -- --coverage      # which lines the checks run: build/coverage/cp
 ```
 
 `-R` is a regex for C/C++ (ctest's `-R`) and for Rust under nextest (`test(/regex/)`); for Python it is a substring:
-a module whose name holds it runs whole, the others with `unittest -k` (a substring of a test's id); the doc tests (and
+a module whose name holds it runs whole, the others with `unittest -k` (a substring of a test's id); `--skip MODULE`
+leaves a Python module out; the doc tests (and
 Rust without nextest) take it as cargo's substring filter. A part where `-R` matches nothing says `none` and is no
 failure (Rust too: its count of tests run says so).
 
@@ -22,6 +23,10 @@ Coverage is clang's source coverage for C/C++, in a build folder of its own (`bu
 against the real source's lines, so coverage of `vk_draw.cpp` is the part of it that checks compile and run. A check
 linked with `-Wl,--wrap` (`gpu_clock_device`, `fs_save_commit`) runs but is built without coverage: the profile runtime
 writes through the calls it wraps. Rust's comes from `cargo llvm-cov` (`build/coverage/rust/html/index.html`). CI keeps the C/C++ report from each push to `main` (the `tests-extra` job).
+
+Each Python module runs in a process of its own, several at once. A module whose tests are slow and share nothing says
+`EACH_APART = True` on a line of its own, and each of its tests is then such a process (`test_d3d12.py`: a program
+compiled and run per check).
 
 `tests/test.py` is a thin driver: CMake and Ninja build the C/C++ checks, ctest runs them, `unittest` runs the Python
 ones, and cargo runs Rust and the mods' TypeScript tests (through `modtool`) as `mise run rust` does: modtool in a cargo
