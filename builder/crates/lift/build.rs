@@ -9,36 +9,12 @@ use std::path::{Path, PathBuf};
 
 include!("key_crates.rs");
 
-fn files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for e in entries.flatten() {
-        let p = e.path();
-        let name = e.file_name().to_string_lossy().into_owned();
-        if p.is_dir() {
-            if name != "tests" {
-                files(&p, out);
-            }
-        } else if name != "tests.rs" && (name.ends_with(".rs") || name.ends_with(".c") || name.ends_with(".h")) {
-            out.push(p);
-        }
-    }
-}
-
 /// FNV-1a, 64 bits, from `seed`.
 fn fnv(seed: u64, bytes: &[u8]) -> u64 {
     bytes.iter().fold(seed, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
-/// The hash of these files (named by their paths from `crates`), each a rerun trigger.
-fn hash(crates: &Path, all: Vec<PathBuf>) -> String {
-    hash_named(
-        all.into_iter()
-            .map(|p| (p.strip_prefix(crates).unwrap_or(&p).to_string_lossy().replace('\\', "/"), p))
-            .collect(),
-    )
-}
-
-/// [`hash`] of files named as given (`<crate>/src/...`).
+/// The hash of these files, each by its name (`<crate>/src/...`, never a folder of this PC), each a rerun trigger.
 fn hash_named(mut rel: Vec<(String, PathBuf)>) -> String {
     rel.sort();
     let (mut a, mut b) = (0xcbf2_9ce4_8422_2325u64, 0x8422_2325_cbf2_9ce4u64);
@@ -112,14 +88,10 @@ fn main() {
     println!("cargo:rerun-if-changed=key_crates.rs");
     let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let crates = here.parent().expect("crates/").to_path_buf();
-    let mut dirs: Vec<PathBuf> = CRATES.iter().map(|c| crates.join(c).join("src")).collect();
-    dirs.push(crates.parent().expect("builder/").join("rt"));
-    let mut all: Vec<PathBuf> = FILES.iter().map(|f| crates.join(f)).collect();
-    for d in &dirs {
+    for d in source_dirs(&crates) {
         println!("cargo:rerun-if-changed={}", d.display());
-        files(d, &mut all);
     }
-    let sources = hash(&crates, all);
+    let sources = hash_named(sources(&crates));
     let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
     let version = std::process::Command::new(&rustc)
         .arg("-V")

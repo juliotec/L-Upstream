@@ -2530,7 +2530,34 @@ fn more_sites_behave_as_their_contracts_say() {
 // ---- the lifter's key covers every crate that shapes the lifted code ----
 
 mod key_crates {
+    use std::path::{Path, PathBuf};
+
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/key_crates.rs"));
+
+    #[test]
+    fn the_lifter_s_sources_are_named_the_same_in_every_folder() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+        let names = |crates: &Path| -> std::collections::BTreeSet<String> {
+            sources(crates).into_iter().map(|(name, _)| name).collect()
+        };
+        let here = names(&crates);
+        assert!(here.contains("rt/a64.h") && here.contains("crates/lift/src/lib.rs"), "{here:?}");
+        // (the same files in two other folders)
+        let at = std::env::temp_dir().join(format!("lifter-key-{}", std::process::id()));
+        std::fs::create_dir(&at).unwrap(); // (ours alone: one that is there, or a link by its name, is refused)
+        let copy = |folder: &str| {
+            let builder = at.join(folder).join("builder");
+            for name in &here {
+                let file = builder.join(name);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, name).unwrap();
+            }
+            names(&builder.join("crates"))
+        };
+        let copies = [copy("one"), copy("two/deeper")];
+        std::fs::remove_dir_all(&at).unwrap();
+        assert_eq!(copies, [here.clone(), here]);
+    }
 
     /// The workspace's path crates a crate's Cargo.toml depends on (its [dependencies], not dev or build).
     fn deps(crates: &std::path::Path, name: &str) -> Vec<String> {
