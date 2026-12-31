@@ -29,7 +29,7 @@ if(LS_HAVE_vulkan_headers)
     add_library(ls_dlss_plugin_${kind} SHARED "${CMAKE_CURRENT_LIST_DIR}/fake_plugin.c")
     set_target_properties(ls_dlss_plugin_${kind} PROPERTIES PREFIX "" LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
                           RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
-    target_include_directories(ls_dlss_plugin_${kind} PRIVATE "${REPO}")
+    target_include_directories(ls_dlss_plugin_${kind} PRIVATE "${REPO}" "${LS_VULKAN_HEADERS}")
     string(TOUPPER "FAKE_${kind}" fake)
     target_compile_definitions(ls_dlss_plugin_${kind} PRIVATE ${fake})
     list(APPEND LS_DLSS_PLUGINS "${fake}=\"$<TARGET_FILE:ls_dlss_plugin_${kind}>\"")

@@ -10,8 +10,10 @@
 #include "gpu/vk/base_colour_push.h"
 #include <utility>
 #include "compat/longshot_env.h"
+#include "gpu/vk/game_shaders.h"
 #include "gpu/vk/material_keys.h"
 
+namespace game_shaders = lsvk::game_shaders;
 namespace material_keys = lsvk::material_keys;
 
 // Only the collaborators outside pipeline-state construction are stood in.
@@ -113,6 +115,7 @@ void census_pipeline(const Program&, const NvnState&, const Targets&, VkPrimitiv
 void census_fan_made(VkPipeline, VkPrimitiveTopology) {}   // (FanKey's census on MoltenVK: log-only)
 
 // The Windows-only optimizer workaround is not the behavior under test.
+[[maybe_unused]] uint32_t program_roles(const Program&) { return 0; }   // (no program here has a role in a game's package)
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice, VkPhysicalDeviceProperties2*) {}
 
 struct Observed {
