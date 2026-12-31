@@ -643,7 +643,7 @@ impl ModState {
         self.cx.update_stack_top();
         // (what the call costs is counted for the outermost call of the mod's only: a call inside one is in its time)
         let outer = self.depth.get() == 0;
-        let before = outer.then(|| self.cost.borrow().clone());
+        let before = outer.then(|| self.cost.borrow().clone_counters());
         // (the thread's clocks, one read at the start and one at the end: user time, CPU time and page faults together,
         // one system call each on Linux where a read of each was one)
         let u0 = host_sys::time::thread_usage();
@@ -728,6 +728,7 @@ impl ModState {
             c.cpu_ns += took;
             c.sys_ns += kernel;
             c.wall_ns += wall;
+            c.hook(at, wall);
             let paged = match (faults0, u1.major_faults) {
                 (Some(a), Some(b)) if c.major_faults >= 0 => {
                     c.major_faults += b - a;
@@ -984,7 +985,11 @@ impl ModState {
         self.frame_os_cpu_ns.set(0);
         self.frame_faulted.set(false);
         self.stray_polls.set(0);
-        *self.cost.borrow_mut() = Cost::default();
+        let mut c = self.cost.borrow_mut();
+        let mut top_hook = std::mem::take(&mut c.top_hook);
+        top_hook.clear();
+        *c = Cost::default();
+        c.top_hook = top_hook;
     }
 
     /// The collector, run when the heap grew by half since the last run (at least 256 KB): timed, and told apart in
@@ -2053,6 +2058,23 @@ mod tests {
         let next = crate::eval::start(&m, code).expect("started");
         crate::eval::let_go(&m, first);
         assert_eq!(crate::eval::poll(&m, next, 1024), crate::eval::EvalPoll::Pending, "not the first's to free");
+        m.destroy();
+    }
+
+    #[test]
+    fn a_frame_cost_line_names_the_slowest_callback() {
+        let (m, r) = with_entry("");
+        assert_eq!(r, Ok(()));
+        let fast = clock_fn(&m, || host_sys::fake::wait(1_000_000));
+        let slow = clock_fn(&m, || host_sys::fake::wait(4_200_000));
+        m.frame_begin();
+        assert!(m.call(&fast, &[], "fast_hook", crate::limits::CALLBACK_NS));
+        assert!(m.call(&slow, &[], "slow_hook", crate::limits::CALLBACK_NS));
+        let line = cost_line(&m.cost.borrow(), None);
+        assert!(line.ends_with("; slowest slow_hook 4.2 ms"), "expected slowest callback label in: {line}");
+        m.frame_begin();
+        let reset = cost_line(&m.cost.borrow(), None);
+        assert!(!reset.contains("; slowest "), "expected frame_begin to reset callback label in: {reset}");
         m.destroy();
     }
 }

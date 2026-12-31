@@ -139,6 +139,10 @@ pub struct Cost {
     pub host_calls: i32,
     /// By name, the first [`COST_NAMES`] seen.
     pub names: Vec<NameCost>,
+    /// The slowest outermost callback label in this span (wall clock).
+    pub top_hook: String,
+    /// Wall time of `top_hook`, in ns.
+    pub top_hook_ns: i64,
 }
 
 impl Cost {
@@ -155,6 +159,35 @@ impl Cost {
             self.names.push(NameCost { name, ns, cpu_ns, calls: 1 });
         }
     }
+
+    /// An outermost callback `name` ran for `wall_ns` (wall clock).
+    pub fn hook(&mut self, name: &str, wall_ns: i64) {
+        if wall_ns > self.top_hook_ns && !name.is_empty() {
+            self.top_hook_ns = wall_ns;
+            self.top_hook.clear();
+            self.top_hook.push_str(cut_str(name, 96));
+        }
+    }
+
+    /// Snapshot only the numeric counters used for single-callback [`cost_line`] deltas, omitting `top_hook`.
+    #[must_use]
+    pub fn clone_counters(&self) -> Self {
+        Self {
+            cpu_ns: self.cpu_ns,
+            wall_ns: self.wall_ns,
+            host_ns: self.host_ns,
+            host_cpu_ns: self.host_cpu_ns,
+            sys_ns: self.sys_ns,
+            gc_ns: self.gc_ns,
+            major_faults: self.major_faults,
+            gcs: self.gcs,
+            auto_gcs: self.auto_gcs,
+            host_calls: self.host_calls,
+            names: self.names.clone(),
+            top_hook: String::new(),
+            top_hook_ns: 0,
+        }
+    }
 }
 
 fn ms(ns: i64) -> f64 {
@@ -166,6 +199,7 @@ fn ms(ns: i64) -> f64 {
 /// from zero).
 #[must_use]
 pub fn cost_line(now: &Cost, before: Option<&Cost>) -> String {
+    let is_frame = before.is_none();
     let zero = Cost::default();
     let before = before.unwrap_or(&zero);
     let cpu = now.cpu_ns - before.cpu_ns;
@@ -203,10 +237,15 @@ pub fn cost_line(now: &Cost, before: Option<&Cost>) -> String {
     } else {
         format!("{} major page faults", now.major_faults - before.major_faults)
     };
+    let hook = if is_frame && !now.top_hook.is_empty() {
+        format!("; slowest {} {:.1} ms", now.top_hook, ms(now.top_hook_ns))
+    } else {
+        String::new()
+    };
     format!(
         "{:.1} ms of CPU, {:.1} ms on the wall clock: the API's calls {:.1} ms, {:.1} ms of CPU ({calls}{tops}), the \
          garbage collector \
-         {:.1} ms ({gcs} run{}{gcs_s}), its own JavaScript ~{:.1} ms; {:.1} ms in the kernel (not counted), {faults}",
+         {:.1} ms ({gcs} run{}{gcs_s}), its own JavaScript ~{:.1} ms; {:.1} ms in the kernel (not counted), {faults}{hook}",
         ms(cpu),
         ms(wall),
         ms(host),
@@ -431,17 +470,23 @@ impl SlowBucket {
     }
 }
 
-/// `s` cut to at most `max` bytes, at a character's start (the C's fixed buffers: what a mod sees of a long line).
+/// Borrowed prefix of `s` cut to at most `max` bytes, at a character's start.
 #[must_use]
-pub fn cut(s: &str, max: usize) -> String {
+pub fn cut_str(s: &str, max: usize) -> &str {
     if s.len() <= max {
-        return s.to_string();
+        return s;
     }
     let mut n = max;
     while n > 0 && !s.is_char_boundary(n) {
         n -= 1;
     }
-    s[..n].to_string()
+    &s[..n]
+}
+
+/// `s` cut to at most `max` bytes, at a character's start (the C's fixed buffers: what a mod sees of a long line).
+#[must_use]
+pub fn cut(s: &str, max: usize) -> String {
+    cut_str(s, max).to_string()
 }
 
 #[cfg(test)]
@@ -509,6 +554,42 @@ mod tests {
              and 2 of QuickJS-ng's own inside it, not timed), its own JavaScript ~1.5 ms; 0.0 ms in the kernel (not counted), major page faults \
              not counted here"
         );
+    }
+
+    #[test]
+    fn the_cost_line_names_the_slowest_hook_on_frame_lines() {
+        let mut c = Cost::default();
+        c.hook("", 9_000_000);
+        assert!(c.top_hook.is_empty());
+        c.hook("fast", 1_000_000);
+        c.hook("longshot/ui flush", 4_200_000);
+        c.hook("mid", 2_000_000);
+        assert!(cost_line(&c, None).ends_with("; slowest longshot/ui flush 4.2 ms"));
+        assert!(!cost_line(&c, Some(&Cost::default())).contains("; slowest "));
+        let long = "x".repeat(120);
+        c.hook(&long, 5_000_000);
+        assert_eq!(c.top_hook.len(), 96);
+
+        // Reuse check: clearing and recording a shorter/longer label keeps the allocation.
+        let ptr = c.top_hook.as_ptr();
+        let cap = c.top_hook.capacity();
+        c.top_hook.clear();
+        c.top_hook_ns = 0;
+        c.hook("short", 1_000_000);
+        assert_eq!(c.top_hook, "short");
+        assert_eq!(c.top_hook.as_ptr(), ptr);
+        assert_eq!(c.top_hook.capacity(), cap);
+
+        // Counter snapshot omits top_hook without allocating a label buffer.
+        c.cpu_ns = 3_000_000;
+        c.host("actors.list", 500_000, 400_000);
+        let snap = c.clone_counters();
+        assert!(snap.top_hook.is_empty());
+        assert_eq!(snap.top_hook.capacity(), 0);
+        assert_eq!(snap.top_hook_ns, 0);
+        assert_eq!(snap.cpu_ns, c.cpu_ns);
+        assert_eq!(snap.names, c.names);
+        assert!(!cost_line(&c, Some(&snap)).contains("; slowest "));
     }
 
     #[test]
@@ -588,6 +669,8 @@ mod tests {
 
     #[test]
     fn a_cut_never_splits_a_character() {
+        assert_eq!(cut_str("héllo", 2), "h");
+        assert_eq!(cut_str("abc", 5), "abc");
         assert_eq!(cut("héllo", 2), "h");
         assert_eq!(cut("abc", 5), "abc");
         assert_eq!(frame_average(0, 32), 32);
