@@ -661,8 +661,8 @@ pub(crate) unsafe fn hos_pad_raw_player(kind: *mut c_int) -> u32 {
     v
 }
 
-pub(crate) unsafe fn hos_pad_item_use(selected: c_int) {
-    with(|h| h.pad.item_use = if selected != 0 { 1 } else { 2 });
+pub(crate) unsafe fn hos_pad_item_use(buttons: u32) {
+    with(|h| h.pad.item_use = buttons & 0xffff);
 }
 
 pub(crate) unsafe fn hos_pad_menu_button(slot: c_int) {

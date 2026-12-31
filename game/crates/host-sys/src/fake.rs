@@ -624,7 +624,10 @@ struct PadHost {
     /// The transform handed to the host (`hos_pad_transform`): `None` none (null).
     transform: Option<crate::ffi::HosPadTransform>,
     presses: [i64; 16],
-    item_use: u8,
+    /// The buttons a mod's equipped item keeps from the game (`hos_pad_item_use`), and those a press of the item's still
+    /// keeps from it: down at the game's last read, and not let go since.
+    item_use: u32,
+    item_held: u32,
     menu_button: i32,
     menu_presses: [u32; 4],
     pointer_held: bool,
@@ -723,17 +726,13 @@ pub fn press_menu_button() -> bool {
     })
 }
 
-/// Apply the native item-trigger reservation, including waiting for both buttons to be released.
+/// A read of the game's, of `buttons`, beside a mod's equipped item: less the ones the item keeps, and the ones it gave back
+/// while a press of its own held them, until the player (`raw`) and the mods let go (host/pad_mods.c's `hos_pad_hook`).
 pub fn filter_item_use(raw: u32, buttons: u32) -> u32 {
     with(|h| {
-        if h.pad.item_use == 0 {
-            return buttons;
-        }
-        let triggers = (1 << 8) | (1 << 9);
-        if h.pad.item_use == 2 && (raw | buttons) & triggers == 0 {
-            h.pad.item_use = 0;
-        }
-        buttons & !triggers
+        let keep = h.pad.item_use | h.pad.item_held;
+        h.pad.item_held = keep & (raw | buttons);
+        buttons & !keep
     })
 }
 

@@ -163,12 +163,11 @@ pub fn tap(presses: &str) {
     unsafe { crate::host::hos_hid_tap(p.as_ptr()) }
 }
 
-/// Reserve native item triggers until the custom selection ends and the player releases them.
-pub fn pad_item_use(selected: bool) {
-    // SAFETY: a value call; the host updates an atomic flag.
-    unsafe {
-        crate::host::hos_pad_item_use(i32::from(selected));
-    }
+/// The buttons (the HID's bits) a mod's equipped item keeps from the game now, 0 none. One no longer kept is the game's
+/// again, at once, or once the player has let go of it when it was down at the game's last read. Any thread.
+pub fn pad_item_use(buttons: u32) {
+    // SAFETY: a value call; the host updates an atomic word.
+    unsafe { crate::host::hos_pad_item_use(buttons) }
 }
 
 /// Where the pause menu's cursor is among the mods' buttons (`hos_pad_menu_button`): on button `slot` (1 up), on none

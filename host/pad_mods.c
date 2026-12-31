@@ -69,7 +69,10 @@ static void words_in(uint64_t *w, const void *from, int n) {
 }
 
 /* (any thread: atomics only, in one order across threads) what active is made of, now */
-static unsigned item_use; /* custom item selected (1), or waiting for trigger release (2) */
+/* A mod's item equipped (game_core::equipment): the buttons it keeps from the game (HosPad's bits) in the low half, and
+   in the high half those of them that were down at the game's last read, kept from it until let go, given back or not.
+   One word: a read sees both as one */
+static uint32_t item_use;
 /* The pause menu's cursor on a mod's button (game.pauseMenu): A there is the mod's, not the game's. slot: the button
    it is on (1 up, 0 none); watch: there are mods' buttons, so A is followed at every read (a hold begun elsewhere is
    known as one); down: A at the last read; ours: this hold of A began on a button, and is kept from the game until let
@@ -106,8 +109,10 @@ static void update_active(void) {
     }
 }
 
-void hos_pad_item_use(int selected) {
-    __atomic_store_n(&item_use, selected ? 1u : 2u, __ATOMIC_RELEASE);
+void hos_pad_item_use(uint32_t buttons) {
+    uint32_t was = __atomic_load_n(&item_use, __ATOMIC_ACQUIRE);
+    while (!__atomic_compare_exchange_n(&item_use, &was, (was & 0xffff0000u) | (buttons & 0xffffu), 0,
+                                        __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE)) {}
     update_active();
 }
 
@@ -360,12 +365,14 @@ void hos_pad_hook(int connected, int played, uint64_t *buttons, int32_t stick[4]
             update_active();   /* (the last press gone: the hook is one load again) */
     }
     if (!played) menu_button_read(buttons, dir_pushed(*buttons, stick));   /* (a playback: the recording's A, hos_pad_menu_played; after the presses: a mod's, a test's and the mouse's clicks are A as the pad's is) */
-    unsigned use = __atomic_load_n(&item_use, __ATOMIC_ACQUIRE);
-    if (use) {
-        const uint64_t triggers = (1ull << 8) | (1ull << 9);
-        int released = !((raw_buttons | *buttons) & triggers);
-        *buttons &= ~triggers;
-        if (use == 2 && released && __atomic_compare_exchange_n(&item_use, &use, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
-            update_active();
-    }
+    /* (a press this read keeps from the game stays kept until let go, each button its own; one that begins once the
+       button is given back is the game's at once) */
+    const uint32_t down = (uint32_t)(raw_buttons | *buttons);
+    uint32_t use = __atomic_load_n(&item_use, __ATOMIC_ACQUIRE), keep, next;
+    do {
+        keep = (use | use >> 16) & 0xffffu;
+        next = (use & 0xffffu) | (keep & down) << 16;
+    } while (next != use && !__atomic_compare_exchange_n(&item_use, &use, next, 0, __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE));
+    *buttons &= ~(uint64_t)keep;
+    if (use && !next) update_active();   /* (the last one let go: the hook is one load again) */
 }

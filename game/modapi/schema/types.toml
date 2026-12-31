@@ -774,6 +774,15 @@ fields = [
 ]
 
 [[record]]
+name = "UsableOptions"
+since = "0.1"
+options = true
+doc = "The options of `items.registerUsable`: each may be left out."
+fields = [
+  { name = "lockOn", type = "bool", doc = "`true`: ZL stays the game's while the item is selected, so Link locks on and takes his stance as with an item of the game's. `false` or left out: ZL is reserved with ZR, for the item to read. Check `items.registerUsable.lockOn` first: a build without it refuses the call with options." },
+]
+
+[[record]]
 name = "ItemCheckedEvent"
 since = "0.1"
 doc = """What `items.checked` carries: a place in the game whose taken-or-opened state the save keeps (a chest, a piece \

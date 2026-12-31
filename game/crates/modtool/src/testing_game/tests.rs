@@ -3683,8 +3683,9 @@ if (!why.startsWith("ArgumentError") || !why.includes("at most 4096")) throw new
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
-#[test]
-fn custom_equipment_uses_the_mods_content_and_native_selection_state() {
+/// A mod with two usable items of its own, each in a slot of its own: `items`, made from one of the pouch table a test
+/// serves with `BYTES`.
+fn a_usable_mod(name: &str, items: [&str; 2], main: &str, test: &str) -> crate::testing::Scratch {
     use ::content::byml::{Dict, Document, Node};
     let mut donor = Dict::new();
     donor.insert("ActorShort", Node::String(b"Item_Test".to_vec()));
@@ -3694,8 +3695,35 @@ fn custom_equipment_uses_the_mods_content_and_native_selection_state() {
     let mut table = Dict::new();
     table.insert("ItemArray", Node::Array(vec![Node::Dict(row)]));
     let bytes = Document { big_endian: false, version: 7, root: Some(Node::Dict(table)) }.write().unwrap();
-    let s = a_mod(
+    let s = a_mod(name, main, &test.replace("BYTES", &serde_json::to_string(&bytes).unwrap()));
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            &MANIFEST
+                .replace(
+                    "\"state.read\", \"ui.hud\"",
+                    "\"state.read\", \"items.read\", \"input.write\", \"content.add\"",
+                )
+                .replace("\"settings\":", "\"content\": \"src/content.js\", \"multiplayer\": \"all\", \"settings\":"),
+        ),
+    );
+    s.write(
+        "src/content.js",
+        format!(
+            r#"
+import {{item}} from "longshot/content";
+for (const id of {items:?}) item({{id, from: "Item_Test", slot: {{id}}}});
+"#
+        ),
+    );
+    s
+}
+
+#[test]
+fn custom_equipment_uses_the_mods_content_and_native_selection_state() {
+    let s = a_usable_mod(
         "usable-items",
+        ["First", "Second"],
         r#"
 import {registerUsable, isSelected, setUsableCount} from "longshot/items";
 import {update} from "longshot/game";
@@ -3705,7 +3733,7 @@ setUsableCount(":First", 7);
 registerUsable(":First");
 update.on(() => log.info(String(isSelected(":First"))));
 "#,
-        &r#"export default { selection: async (game, assert) => {
+        r#"export default { selection: async (game, assert) => {
     game.romfs.add("UI/Pouch/PouchTable/PouchTable.game__ui__PouchTable.bgyml", BYTES);
     await game.frames(1);
     assert.equal(game.content.error, null);
@@ -3731,29 +3759,134 @@ update.on(() => log.info(String(isSelected(":First"))));
     game.revoke("input.write");
     await game.frames(1);
     assert.equal(game.usableDisplay(":First"), null);
-} }"#
-            .replace("BYTES", &serde_json::to_string(&bytes).unwrap()),
-    );
-    s.write(
-        "mod.toml",
-        crate::testing::toml_of(
-            &MANIFEST
-                .replace(
-                    "\"state.read\", \"ui.hud\"",
-                    "\"state.read\", \"items.read\", \"input.write\", \"content.add\"",
-                )
-                .replace("\"settings\":", "\"content\": \"src/content.js\", \"multiplayer\": \"all\", \"settings\":"),
-        ),
-    );
-    s.write(
-        "src/content.js",
-        r#"
-import {item} from "longshot/content";
-for (const id of ["First", "Second"]) item({id, from: "Item_Test", slot: {id}});
-"#,
+} }"#,
     );
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "selection").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn a_usable_item_leaves_the_game_the_triggers_it_has_no_use_for() {
+    let s = a_usable_mod(
+        "usable-triggers",
+        ["Both", "Aims"],
+        r#"
+import {registerUsable, isSelected} from "longshot/items";
+import {update} from "longshot/game";
+import log from "longshot/log";
+registerUsable(":Both");
+registerUsable(":Aims", {lockOn: true});
+update.on(() => log.info(String(isSelected(":Both"))));
+"#,
+        r#"export default { carrying: async (game, assert) => {
+    game.romfs.add("UI/Pouch/PouchTable/PouchTable.game__ui__PouchTable.bgyml", BYTES);
+    game.enterMap("test-field").setPlayer({life: 12});
+    await game.frames(1);
+    const hold = (zl, zr) => game.input.setPad({buttons: {zl, zr}});
+    const reads = () => [game.input.gameReads.buttons.zl, game.input.gameReads.buttons.zr];
+    const letGo = async () => { hold(false, false); reads(); await game.frames(1); };
+
+    game.selectUsable(":Both");
+    hold(true, true);
+    await game.frames(1);
+    assert.deepEqual(reads(), [false, false], "both are the item's");
+    game.setActor("pot", {lift: "lifting"});
+    await game.frames(1);
+    assert.deepEqual(reads(), [false, false], "the item's press, held as Link lifts");
+    await letGo();
+    game.setActor("pot", {lift: "carried"});
+    await game.frames(1);
+    hold(false, true);
+    await game.frames(1);
+    assert.deepEqual(reads(), [false, true], "ZR throws what he carries");
+    assert.equal(game.logs.at(-1).text, "true");
+    game.setActor("pot", {lift: "thrown"});
+    await game.frames(1);
+    assert.deepEqual(reads(), [false, false], "the hold of the throw, his hands empty");
+    await letGo();
+    hold(false, true);
+    await game.frames(1);
+    assert.deepEqual(reads(), [false, false], "the item's again");
+    game.setGamePaused(true);
+    await game.frames(1);
+    assert.deepEqual(reads(), [false, false], "the item's press, held as the menu opens");
+    await letGo();
+    hold(true, true);
+    await game.frames(1);
+    assert.deepEqual(reads(), [true, true], "both turn the menu's pages");
+    assert.equal(game.logs.at(-1).text, "true");
+    game.setGamePaused(false);
+    await game.frames(1);
+    assert.deepEqual(reads(), [false, false], "the item's again in play");
+    await letGo();
+
+    game.selectUsable(":Aims");
+    await letGo();
+    hold(true, true);
+    await game.frames(1);
+    assert.deepEqual(reads(), [true, false], "ZL stays the game's");
+    await letGo();
+    game.selectUsable(":Both");
+    game.setActor("pot", {lift: "carried"});
+    await game.frames(1);
+    game.removeActor("pot");
+    await game.frames(1);
+    hold(true, true);
+    assert.deepEqual(reads(), [false, false], "what he carried is gone");
+} }"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "carrying").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn a_press_is_a_usable_items_or_the_games_and_never_both_or_neither() {
+    let s = a_usable_mod(
+        "usable-presses",
+        ["Tool", "Other"],
+        r#"
+import {registerUsable, hasTriggers} from "longshot/items";
+import {update} from "longshot/game";
+import {pad} from "longshot/input";
+import log from "longshot/log";
+registerUsable(":Tool");
+let down = false;
+update.on(() => {
+  const zr = pad.state()?.buttons.zr ?? false;
+  if (zr && !down) log.info(hasTriggers(":Tool") ? "used" : "left");
+  down = zr;
+});
+"#,
+        r#"export default { presses: async (game, assert) => {
+    game.romfs.add("UI/Pouch/PouchTable/PouchTable.game__ui__PouchTable.bgyml", BYTES);
+    game.enterMap("test-field").setPlayer({life: 12});
+    await game.frames(1);
+    game.selectUsable(":Tool");
+    await game.frames(2);
+    // a press of three frames, begun at each frame around the one Link's hands fill in (4) and empty in (8)
+    const whose = [];
+    for (let at = 1; at <= 11; at++) {
+      let used = 0, left = 0, thrown = 0, had = false;
+      for (let f = 0; f < 16; f++) {
+        game.setActor("pot", {lift: f >= 4 && f < 8 ? "carried" : "thrown"});
+        game.input.setPad({buttons: {zr: f >= at && f < at + 3}});
+        const has = game.input.gameReads.buttons.zr;
+        if (has && !had) thrown++;
+        had = has;
+        const logs = game.logs.length;
+        await game.frames(1);
+        for (const l of game.logs.slice(logs)) l.text === "used" ? used++ : left++;
+      }
+      assert.deepEqual([used + thrown, used + left], [1, 1], `begun at ${at}: used ${used}, left ${left}, thrown ${thrown}`);
+      whose.push(used ? "item" : "game");
+    }
+    assert.deepEqual(whose, [..."iiiiggggiii"].map(c => c === "i" ? "item" : "game"));
+} }"#,
+    );
+    let toml = std::fs::read_to_string(s.path().join("mod.toml")).unwrap();
+    s.write("mod.toml", toml.replace("\"input.write\"", "\"input.write\", \"input.read\""));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "presses").status, Status::Passed, "{r:#?}");
 }
 
 #[test]

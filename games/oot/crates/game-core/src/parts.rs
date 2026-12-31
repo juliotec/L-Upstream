@@ -28,5 +28,6 @@ pub fn parts() -> GameParts {
         skip_prompt: Arc::new(Game),
         state: Arc::new(Game),
         title_menu: Arc::new(Game),
+        usables: Arc::new(Game),
     }
 }

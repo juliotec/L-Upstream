@@ -291,6 +291,7 @@ fn version_record_has_what_the_supported_build_gives() {
         "world.travel.whileHere",
         "items.equipmentConfirmed",
         "items.setClearOnReselect",
+        "items.registerUsable.lockOn",
         "rules.grappleBounces",
         "rules.grappleBounces.add",
         "rules.grappleBounces.add.material",

@@ -158,6 +158,8 @@ impl Services {
         // (whether a block of Link's lock-on stands, after the update listeners and the undos: a stopped mod's blocks
         // gone with it; and the mods' preferred lock-on targets)
         game_sites::cost_step!("services.lock_on", self.lock_on_step(main));
+        // (whose ZL and ZR are, a mod's equipped item's or the game's while its menu is up or Link carries something)
+        game_sites::cost_step!("services.usable_item", self.game.usables.frame(main));
         // (what the mods ask of the follow camera, a stopped mod's gone with it)
         game_sites::cost_step!("services.camera_turn", self.camera_turn_step(main));
         // (the roll a mod asked of Link: settled, or given up)

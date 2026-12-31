@@ -93,13 +93,16 @@ impl Input {
         }
     }
 
-    /// The player's pad as the host's stand-in hands it to the game's read, before the frame.
+    /// The game's read of the player's pad before the frame: what the mods see of it in the frame, and what the game has of
+    /// it by what they had set by then.
     pub fn before_frame(&self) {
         host_sys::fake::set_pad(Some(HosPad {
             connected: self.pad.connected,
             buttons: hid_from_api(self.pad.buttons),
             stick: self.pad.stick.map(axis),
         }));
+        // (read whether a test asks for `gameReads` or not: a press is a usable item's or the game's from here on)
+        let _ = self.effective_pad();
     }
 
     /// After the frame: the mods' new presses and rumbles noted.
@@ -118,8 +121,6 @@ impl Input {
             }
             self.press_until[api] = until;
         }
-        // A neutral frame releases the reservation even when a test does not inspect gameReads.
-        let _ = self.effective_pad();
         let all = host_sys::fake::rumbles();
         for &(strength, ms) in all.iter().skip(self.rumbles_seen) {
             if ms > 0 {

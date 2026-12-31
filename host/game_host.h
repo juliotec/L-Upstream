@@ -753,8 +753,9 @@ int hos_defer_native_output_rebuild(Ctx *c);
 
 /* ---- the mods' controller (host/pad_mods.c, host/pad_sdl.c): the main thread's (the acquire phase), unless a line
    says otherwise. */
-/* Reserves (1) or releases (0) the native item triggers while a custom item is selected. */
-void hos_pad_item_use(int selected);
+/* (any thread) The buttons (HosPad's bits) a mod's equipped item keeps from the game now, 0 none: one no longer kept is
+   the game's again, at once, or once let go when it was down at the game's last read. */
+void hos_pad_item_use(uint32_t buttons);
 /* The pause menu's cursor is on the mods' button `slot` (1 up), on none of them (0), or there are none (-1): while on
    one, A is kept from the game and its presses counted. */
 void hos_pad_menu_button(int slot);

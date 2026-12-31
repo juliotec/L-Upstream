@@ -526,7 +526,7 @@ mod tests {
         World::set_held("Item_NayruLove", 1);
         World::set_held("Item_TestShortcut", 1);
         let owner = "test/custom-shortcut";
-        assert!(equipment::register(owner, "Item_TestShortcut"));
+        assert!(equipment::register(owner, "Item_TestShortcut", false));
         assert!(quick_select::select("Item_DinFire"));
         assert!(equipment::select_for_test(owner, Some("Item_TestShortcut")));
         let previous = quick_select::selection().unwrap();

@@ -746,6 +746,41 @@ name = "a mouse count's parts kept across another hand-over (a factor changed, a
 replace = [["    if (seq != carried_seq) carry[0] = carry[1] = 0, carried_seq = seq;\n", ""]]
 output = "dx == -1"
 
+# (pad_item_use: the buttons a mod's equipped item keeps from the game, given back while Link carries something)
+[pad_item_use]
+source = "host/pad_mods.c"
+parts = [{between = ["#define PAD_BUTTONS 16", "void hos_pad_hook("]}, {block = "void hos_pad_hook("}]
+
+[[pad_item_use.mutant]]
+name = "a press begun as the mod's given to the game with the button"
+replace = [["keep = (use | use >> 16) & 0xffffu;", "keep = use & 0xffffu;"]]
+output = "the press that used the item, as Link lifts: the game has 200"
+
+[[pad_item_use.mutant]]
+name = "a button that was up as it was given back waits as if it had been down"
+replace = [["(was & 0xffff0000u) | (buttons & 0xffffu)", "((was & 0xffff0000u) | (was & 0xffffu & ~buttons) << 16) | (buttons & 0xffffu)"]]
+output = "given back while up: the next press is the throw: the game has 0"
+
+[[pad_item_use.mutant]]
+name = "one button held on keeps the other from the game"
+replace = [["(keep & down) << 16", "(keep & down ? keep : 0u) << 16"]]
+output = "ZR pressed beside it: the throw: the game has 0"
+
+[[pad_item_use.mutant]]
+name = "a press of the item's forgotten when the button changes hands"
+replace = [["(was & 0xffff0000u) | (buttons & 0xffffu)", "(buttons & 0xffffu)"]]
+output = "the press that used the item, as Link lifts: the game has 200"
+
+[[pad_item_use.mutant]]
+name = "a mod's own press not waited out"
+replace = [["down = (uint32_t)(raw_buttons | *buttons);", "down = (uint32_t)raw_buttons;"]]
+output = "a mod's press of ZR, still down as it is given back: the game has 200"
+
+[[pad_item_use.mutant]]
+name = "the hook left on once nothing is kept"
+replace = [["    if (use && !next) update_active();", "    (void)next;"]]
+output = "let go: nothing kept: the hook is still at work"
+
 # (the motion filter's readings from a VR controller's poses: host/tests/input/motion_pose.c)
 [motion_filter]
 source = "host/hos_motion.h"

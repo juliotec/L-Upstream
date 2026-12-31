@@ -658,8 +658,9 @@ unsafe extern "C" {
     pub fn hos_defer_native_output_rebuild(c: *mut Ctx) -> c_int;
 
     // ---- the mods' controller (host/pad_mods.c, host/pad_sdl.c): the main thread's (the acquire phase), unless a line says otherwise. ----
-    /// Reserves (1) or releases (0) the native item triggers while a custom item is selected.
-    pub fn hos_pad_item_use(selected: c_int);
+    /// (any thread) The buttons (HosPad's bits) a mod's equipped item keeps from the game now, 0 none: one no longer kept is
+    /// the game's again, at once, or once let go when it was down at the game's last read.
+    pub fn hos_pad_item_use(buttons: u32);
     /// The pause menu's cursor is on the mods' button `slot` (1 up), on none of them (0), or there are none (-1): while on
     /// one, A is kept from the game and its presses counted.
     pub fn hos_pad_menu_button(slot: c_int);
@@ -981,7 +982,7 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_site_present_pre_acquire(_: *mut Ctx) -> c_int { 0 }
     pub unsafe extern "C" fn hos_site_present_window_made(_: *mut Ctx) -> c_int { 0 }
     pub unsafe extern "C" fn hos_defer_native_output_rebuild(_: *mut Ctx) -> c_int { 0 }
-    pub unsafe extern "C" fn hos_pad_item_use(_: c_int) {}
+    pub unsafe extern "C" fn hos_pad_item_use(_: u32) {}
     pub unsafe extern "C" fn hos_pad_menu_button(_: c_int) {}
     pub unsafe extern "C" fn hos_pad_menu_presses(_: c_int) -> u32 { 0 }
     pub unsafe extern "C" fn hos_pad_watch(_: c_int) {}

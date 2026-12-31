@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use host_sys::call::CallResult;
 use std::sync::atomic::{AtomicI64, Ordering};
 
+use game_core::actors::{Lift, lift_of, lift_value};
 use game_core::flags::{ArrayKind, FlagKind, hash};
 use game_core::layout::{actors as la, flags as lf, player as lp, state as ls};
 use game_core::locations::{Location, fake as locations};
@@ -312,7 +313,7 @@ pub struct ActorSpec {
     /// Its main rigid body's linear velocity, metres a second.
     pub velocity: Option<[f32; 3]>,
     /// What it is doing as a liftable (`"free"`, `"carried"`...: the schema's LiftState); a liftable from then on.
-    pub lift: Option<game_core::actors::Lift>,
+    pub lift: Option<Lift>,
     /// The velocity it was last thrown with.
     pub thrown_velocity: Option<[f32; 3]>,
     /// The game's own number for it: another number puts another actor in its memory, as when the game makes one where
@@ -2332,9 +2333,10 @@ impl World {
             }
             if let Some(lift) = spec.lift {
                 // (free: the state not valid, as the game's own when nothing holds it)
-                let state = game_core::actors::lift_value(lift);
+                let state = lift_value(lift);
                 host_sys::fake::write(l + la::LIFTABLE_ACTIVE.offset(), &[u8::from(state.is_some())]);
                 host_sys::fake::write_u32(l + la::LIFTABLE_STATE.offset(), state.unwrap_or(0));
+                self.link_lifts();
             }
             if let Some(v) = spec.thrown_velocity {
                 host_sys::fake::write(l + la::LIFTABLE_THROWN.offset(), &floats(&v));
@@ -2507,7 +2509,25 @@ impl World {
         let Some(i) = self.actors.iter().position(|(k, _)| k == key) else { return false };
         let (_, a) = self.actors.remove(i);
         host_sys::fake::write_u64(a.address + la::VTABLE.offset(), 0);
+        self.link_lifts();
         true
+    }
+
+    /// Link's lifter as the actors' liftables have it: his hands are full while one is being lifted or carried.
+    fn link_lifts(&mut self) {
+        let holds = self.actors.iter().find_map(|(_, a)| {
+            let l = read_u64(a.components + la::LIFTABLE.offset());
+            let state = la::LIFTABLE_STATE.read(l).filter(|_| la::LIFTABLE_ACTIVE.read(l) == Some(1))?;
+            matches!(lift_of(state), Lift::Lifting | Lift::Carried).then_some(state)
+        });
+        let at = read_u64(self.link + la::COMPONENTS.offset()) + la::LIFTER.offset();
+        let mut lifter = read_u64(at);
+        if lifter == 0 {
+            lifter = self.alloc(la::LIFTER_STATE.offset() + 4);
+            host_sys::fake::write_u64(at, lifter);
+        }
+        // (of the lifter, the same numbers as the liftable's: 2 lifting, 3 carrying)
+        host_sys::fake::write_u32(lifter + la::LIFTER_STATE.offset(), holds.unwrap_or(0));
     }
 
     /// One write made the game's way, as far as the fake game keeps the actor: its life, place, rotation and shown

@@ -1861,7 +1861,7 @@ import items from "longshot/items";
 
 Items: the places Link checks, the items that reach his inventory, and items a mod gives. Items and places are named by the game's own names (an item's actor name, a map's name and a placement id), as docs/dev/reference/items.md says. Since 0.1.
 
-Exports: `grant`, `pending`, `held`, `remove`, `equipmentEligible`, `setEquipment`, `clearEquipment`, `setClearOnReselect`, `equipmentWorn`, `setEquipmentWorn`, `setAccessoryWorn`, `nativeItemEligible`, `nativeItemSelected`, `selectNativeItem`, `setQuickSelectHidden`, `setUsableCount`, `registerUsable`, `isSelected`, `checked`, `granted`, `equipmentConfirmed`, `equipmentChanged`, `checksReset`, and `default`.
+Exports: `grant`, `pending`, `held`, `remove`, `equipmentEligible`, `setEquipment`, `clearEquipment`, `setClearOnReselect`, `equipmentWorn`, `setEquipmentWorn`, `setAccessoryWorn`, `nativeItemEligible`, `nativeItemSelected`, `selectNativeItem`, `setQuickSelectHidden`, `setUsableCount`, `registerUsable`, `isSelected`, `hasTriggers`, `checked`, `granted`, `equipmentConfirmed`, `equipmentChanged`, `checksReset`, and `default`.
 
 ### grant()
 
@@ -2159,10 +2159,10 @@ Sets the number in this mod's registered usable item's native selector tile and 
 ### registerUsable()
 
 ```
-registerUsable(item: string) -> void
+registerUsable(item: string, options?: UsableOptions) -> void
 ```
 
-Registers this mod's content item for custom activation. Confirming it in the native L1 selector selects it without equipping its donor. While selected, the host reserves ZL/ZR from native item use. Read raw input and isSelected to implement its behaviour. Does not grant the item or create its inventory row. Registration lasts until the mod stops; repeat calls are harmless. Selection is session-only.
+Registers this mod's content item for custom activation. Confirming it in the native L1 selector selects it without equipping its donor. While selected, the host reserves ZL/ZR from native item use, or ZR alone with `lockOn`. Read raw input and isSelected to implement its behaviour. While Link lifts or carries something both are the game's, as with an item of its own: ZR throws it, and the item stays selected. So they are while the pause menu is open: they turn its pages. Raw input still reports those presses: `hasTriggers` tells whose they are. A press of the item's still held as the trigger changes hands stays the item's until it is let go. Does not grant the item or create its inventory row. Registration lasts until the mod stops; repeat calls are harmless, and the last one's options hold. Selection is session-only.
 
 | | |
 |---|---|
@@ -2171,6 +2171,7 @@ Registers this mod's content item for custom activation. Confirming it in the na
 | Since | 0.1 |
 | Feature | `items.registerUsable` |
 | `item` | `string`: This mod's content reference, such as :Beacon. |
+| `options` | [UsableOptions](#usableoptions-record): Whether ZL stays the game's; left out, both triggers are reserved. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError`, `LimitError` |
 
 ### isSelected()
@@ -2189,6 +2190,24 @@ Whether this mod's registered usable item was confirmed in L1. Preview and cance
 | Feature | `items.isSelected` |
 | `item` | `string`: This mod's content reference, such as :Beacon. |
 | Returns | `bool`: Whether the custom item is selected. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError` |
+
+### hasTriggers()
+
+```
+hasTriggers(item: string) -> bool
+```
+
+Whether the triggers this mod's registered usable item reserves (ZL and ZR, or ZR alone with `lockOn`) are the item's now: it is selected, Link's hands are empty, and neither the pause menu nor the game over screen is up. In an update it goes with the press `pad.state()` gives there: one that begins while this is true is the item's and never reaches the game, and any other is the game's. Check game.state as well, as with `isSelected`.
+
+| | |
+|---|---|
+| Permission | `items.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `items.hasTriggers` |
+| `item` | `string`: This mod's content reference, such as :Beacon. |
+| Returns | `bool`: Whether the item has its triggers. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError` |
 
 ### checked
@@ -10556,6 +10575,14 @@ An options record: every field may be left out. The options of `grant`: each may
 | `key` | `string` | A key that makes the grant once only (such as a multiworld item's index), 1 to 200 bytes; left out, the grant has none. |  |
 | `show` | `bool` | `true`: also ask the game's own pickup window to show the item over Link once it is given (its picture and how many he has), as when he picks one up. Best effort: the item is given either way. The windows show one at a time, each when the window is free, after 60 frames of play, out of a load and an event, counted from the first window waiting, and the game's own short wait; at most 16 wait, each let go after 1,800 frames, at a map's load, or when its mod stops. None for a song or a dungeon item (flags, which the window has no picture for), an item that waited for room, a grant given again (a save loaded, a restart), or on a build without the window (`items.grant`'s window locations absent). Left out or `false`: none, as before. |  |
 
+### UsableOptions (record)
+
+An options record: every field may be left out. The options of `items.registerUsable`: each may be left out. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `lockOn` | `bool` | `true`: ZL stays the game's while the item is selected, so Link locks on and takes his stance as with an item of the game's. `false` or left out: ZL is reserved with ZR, for the item to read. Check `items.registerUsable.lockOn` first: a build without it refuses the call with options. |  |
+
 ### ItemCheckedEvent (record)
 
 A record. What `items.checked` carries: a place in the game whose taken-or-opened state the save keeps (a chest, a piece of heart, a heart container, a collectible) went from not done to done. A checked place and an item reaching the inventory are different events: in a multiworld a check may give nothing here. Since 0.1.
@@ -12460,12 +12487,14 @@ A field's feature is the path of the function returning its record (or a list of
 | `items.equipmentWorn` | function |
 | `items.grant` | function |
 | `items.granted` | event |
+| `items.hasTriggers` | function |
 | `items.held` | function |
 | `items.isSelected` | function |
 | `items.nativeItemEligible` | function |
 | `items.nativeItemSelected` | function |
 | `items.pending` | function |
 | `items.registerUsable` | function |
+| `items.registerUsable.lockOn` | option |
 | `items.remove` | function |
 | `items.selectNativeItem` | function |
 | `items.setAccessoryWorn` | function |

@@ -85,5 +85,7 @@ ls_test(keyboard_layout_detect SOURCES keyboard_layout_detect.c NO_DOCTEST CUTS 
 ls_test(fast_forward_toggle SOURCES fast_forward_toggle.c NO_DOCTEST CUTS ff_latch ff_held FLAGS -std=c11 WARN)
 # (#3767: the A pressed as the pause menu's cursor moves onto a mod's button is that button's press)
 ls_test(pad_menu_button SOURCES pad_menu_button.c NO_DOCTEST CUTS pad_menu_button FLAGS -std=gnu11 -Wno-unused-function WARN)
+# (a mod's equipped item: whose ZL and ZR are, and a press begun as the mod's kept from the game until let go)
+ls_test(pad_item_use SOURCES pad_item_use.c NO_DOCTEST CUTS pad_types pad_item_use INCLUDES "${REPO}/host" LIBS m FLAGS -std=gnu11 -Wno-unused-function WARN)
 # (input.pad.transform: the sticks after the mods' replacement, the motion's reflection, the mouse camera's factors)
 ls_test(pad_transform SOURCES pad_transform.c NO_DOCTEST CUTS pad_types pad_mods_c INCLUDES "${REPO}/host" LIBS m FLAGS -std=gnu11 -Wno-unused-function WARN)

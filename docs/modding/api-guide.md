@@ -391,6 +391,42 @@ Preview the Hookshot and press B to keep the stone. Confirm the Hookshot with A,
 it normally. If the new row is missing, check the patch log and verify `held(":SignalStone")` becomes positive
 in play before diagnosing the selector.
 
-To implement a tool's action, check `isSelected(ref)` in play before handling ZL or ZR. The game reserves both
-while the custom tool is equipped. Selection is session-local. Counts from 0 to 99 display on the tile and HUD;
+To implement a tool's action, check `hasTriggers(ref)` in play before handling ZL or ZR. Longshot keeps both from the
+game while the custom tool is equipped. A tool with no use for ZL leaves it to the game, so Link locks on as with any
+other item:
+
+```ts
+import { has } from "longshot";
+
+if (has("items.registerUsable.lockOn")) registerUsable(ref, { lockOn: true });
+else registerUsable(ref);
+```
+
+A build without that feature refuses the call with options. A tool that needs it lists the feature in the manifest's
+`requires` instead.
+
+While Link lifts or carries something, ZL and ZR are the game's and the tool stays equipped: ZR throws what he holds.
+They are the tool's again once his hands are empty. While the pause menu is open they are the game's too, and turn its
+pages. `pad.state()` still reports these presses, and `hasTriggers(ref)` tells whose they are, so a tool that acts on ZR
+asks it as the press begins (this needs `input.read` too, and `items.hasTriggers` in the manifest's `requires`):
+
+```ts
+import { state, update } from "longshot/game";
+import { pad } from "longshot/input";
+import { hasTriggers } from "longshot/items";
+import log from "longshot/log";
+
+const ref = ":SignalStone";
+let down = false;
+update.on(() => {
+  const zr = pad.state()?.buttons.zr ?? false;
+  if (zr && !down && state().mode === "play" && hasTriggers(ref)) log.info("Signal Stone used");
+  down = zr;
+});
+```
+
+A press is the tool's or the game's, never both: the one that used the tool does not throw what the tool put in Link's
+hands, however long it is held, and the one that throws does not use the tool again as his hands empty.
+
+Selection is session-local. Counts from 0 to 99 display on the tile and HUD;
 pass -1 to hide the number for a reusable tool.

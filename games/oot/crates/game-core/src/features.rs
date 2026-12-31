@@ -208,7 +208,11 @@ pub fn has(name: &str) -> bool {
             crate::quick_select::selection_available()
         }
         "items.setQuickSelectHidden" => crate::quick_select::filter_available(),
-        "items.registerUsable" | "items.isSelected" | "items.setUsableCount" => crate::equipment::available(),
+        "items.registerUsable"
+        | "items.registerUsable.lockOn"
+        | "items.isSelected"
+        | "items.hasTriggers"
+        | "items.setUsableCount" => crate::equipment::available(),
         "content.item.independentSlot" => crate::equipment::independent_slots_available(),
         "content.particleLimit" => crate::particles::limit_available(),
         // (the content stage makes the rest of this game's files)

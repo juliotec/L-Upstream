@@ -396,7 +396,8 @@ declare module "longshot/testing" {
     onGround?: boolean | null;
     /** null: no model (setVisible answers false). */
     visible?: boolean | null;
-    /** A LiftState, or null when it cannot be lifted; a change fires lifted, thrown or dropped at the next poll. */
+    /** A LiftState, or null when it cannot be lifted; a change fires lifted, thrown or dropped at the next poll.
+     *  Link's hands are full while one is `lifting` or `carried`. */
     lift?: LiftState | null;
     /** What `thrown` carries. */
     thrownVelocity?: Vec3 | null;

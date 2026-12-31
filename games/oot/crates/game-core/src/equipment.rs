@@ -1,7 +1,8 @@
 //! Custom items confirmed in the native shortcut menu. Worker callbacks only touch
 //! bounded guest fields and this registry. Scripts run on the serial mod thread.
 use crate::mem;
-use game_sites::SiteCx;
+use game_api::UsablesGame;
+use game_sites::{MainThread, SiteCx};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 const CAP: usize = 64;
@@ -27,15 +28,26 @@ const SITES: [&str; 14] = [
     "items.customHudName",
 ];
 
+/// The game's triggers in the controller word: ZL locks on, ZR uses the item on it, or throws what Link carries.
+const ZL: u32 = 1 << 8;
+const ZR: u32 = 1 << 9;
+
 struct Item {
     owner: String,
     name: String,
     count: i32,
+    /// The triggers it keeps from the game while equipped.
+    keeps: u32,
 }
 #[derive(Default)]
 struct Registry {
     items: Vec<Option<Item>>,
     equipped: Option<usize>,
+    /// The game has the item's triggers, as [`frame`] last read it: Link carries something, or the pause menu or the game
+    /// over screen is up. False with no custom item equipped.
+    lent: bool,
+    /// The buttons the host was last told to keep from the game.
+    kept: u32,
     revision: u64,
     hud: [(u64, u64); 8],
 }
@@ -62,7 +74,16 @@ impl Registry {
         if self.equipped != item {
             self.equipped = item;
             self.revision += 1;
-            host_sys::input::pad_item_use(item.is_some());
+            self.keep();
+        }
+    }
+    /// Keep the equipped item's triggers from the game, or none while they are [`Registry::lent`]: ZR throws what Link
+    /// carries, and both turn the pause menu's pages, as with any item of the game's.
+    fn keep(&mut self) {
+        let keeps = self.current().filter(|_| !self.lent).map_or(0, |item| item.keeps);
+        if self.kept != keeps {
+            self.kept = keeps;
+            host_sys::input::pad_item_use(keeps);
         }
     }
 }
@@ -107,20 +128,36 @@ pub(crate) fn restore_custom(shortcut: &CustomShortcut) -> bool {
     true
 }
 
-/// Bind a resolved content item to its declaring mod.
-pub fn register(owner: &str, name: &str) -> bool {
+/// The frame's serial point: while a custom item is equipped, whether the pause menu is up or Link's hands are full
+/// decides who has its triggers.
+fn frame() {
+    use crate::pause::{MENU_TYPES, types};
+    let mut r = registry();
+    r.lent = r.equipped.is_some()
+        && (types().is_some_and(|held| held & MENU_TYPES != 0)
+            || crate::player::actor().is_some_and(crate::actors::carries));
+    r.keep();
+}
+
+/// Bind a resolved content item to its declaring mod. `lock_on`: ZL stays the game's while it is equipped. Again: the
+/// last call's.
+pub fn register(owner: &str, name: &str, lock_on: bool) -> bool {
     if !available() {
         return false;
     }
+    let keeps = if lock_on { ZR } else { ZL | ZR };
     let mut r = registry();
     if let Some(i) = r.find(name.as_bytes()) {
-        return r.items[i].as_ref().is_some_and(|it| it.owner == owner);
+        let Some(it) = r.items[i].as_mut().filter(|it| it.owner == owner) else { return false };
+        it.keeps = keeps;
+        r.keep();
+        return true;
     }
     let slot = r.items.iter().position(Option::is_none).unwrap_or(r.items.len());
     if slot == CAP {
         return false;
     }
-    let item = Some(Item { owner: owner.into(), name: name.into(), count: -1 });
+    let item = Some(Item { owner: owner.into(), name: name.into(), count: -1, keeps });
     if slot == r.items.len() {
         r.items.push(item);
     } else {
@@ -132,8 +169,14 @@ pub fn register(owner: &str, name: &str) -> bool {
 pub fn selected(owner: &str, name: &str) -> bool {
     registry().current().is_some_and(|i| i.owner == owner && i.name == name)
 }
+/// Whether this mod's item is equipped and keeps its triggers from the game, as the host was last told: what the game's
+/// last read of the controller went by, so a press that read began is the item's if this is true, and else the game's.
+fn has_triggers(owner: &str, name: &str) -> bool {
+    let r = registry();
+    !r.lent && r.current().is_some_and(|i| i.owner == owner && i.name == name)
+}
 /// Change a tile's display count and refresh the equipped HUD if needed.
-pub fn set_count(owner: &str, name: &str, count: i32) -> bool {
+fn set_count(owner: &str, name: &str, count: i32) -> bool {
     let mut r = registry();
     let Some(index) = r.find(name.as_bytes()) else {
         return false;
@@ -191,6 +234,33 @@ pub fn drop_owner(owner: &str) {
         }
     }
 }
+
+impl UsablesGame for crate::parts::Game {
+    fn frame(&self, _main: &MainThread) {
+        frame();
+    }
+
+    fn register(&self, owner: &str, name: &str, lock_on: bool) -> bool {
+        register(owner, name, lock_on)
+    }
+
+    fn selected(&self, owner: &str, name: &str) -> bool {
+        selected(owner, name)
+    }
+
+    fn has_triggers(&self, owner: &str, name: &str) -> bool {
+        has_triggers(owner, name)
+    }
+
+    fn set_count(&self, owner: &str, name: &str, count: i32) -> bool {
+        set_count(owner, name, count)
+    }
+
+    fn drop_owner(&self, owner: &str) {
+        drop_owner(owner);
+    }
+}
+
 fn name_at(address: u64, buf: &mut [u8; CAP]) -> Option<&[u8]> {
     for i in 0..CAP {
         buf[i] = mem::read(address, i as u64)?;
@@ -499,6 +569,28 @@ pub(crate) fn custom_hud_name(site: &mut SiteCx<'_, '_>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use host_sys::fake;
+
+    /// Link, with a lifter; what sets its state.
+    fn link_with_a_lifter() -> impl Fn(u32) {
+        use crate::layout::actors as layout;
+        use crate::locations::{Location, fake as locations};
+        let (link, components, movement, vtable, lifter) =
+            (0x8810_0000u64, 0x8811_0000u64, 0x8812_0000u64, 0x8813_0000u64, 0x8814_0000u64);
+        for page in [link, components, movement, vtable, lifter] {
+            fake::map(page, 0x1000);
+        }
+        locations::set_fields(crate::layout::queries::BUILD);
+        locations::set(Location::actors_vtable, vtable);
+        fake::write_u64(link, vtable);
+        fake::write_u64(link + layout::COMPONENTS.offset(), components);
+        fake::write_u64(components + crate::layout::player::COMPONENTS_MOVEMENT.offset(), movement);
+        fake::write_u64(movement + crate::layout::player::MOVEMENT_ACTOR.offset(), link);
+        fake::write_u64(components + layout::LIFTER.offset(), lifter);
+        fake::set_now(1_000);
+        crate::player::seen(link);
+        move |state| fake::write_u32(lifter + layout::LIFTER_STATE.offset(), state)
+    }
 
     #[test]
     fn independent_buttons_have_a_mod_prefix_and_keep_their_table_index() {
@@ -518,7 +610,7 @@ mod tests {
     #[test]
     fn inventory_highlight_follows_the_equipped_actor() {
         let mut r = Registry::default();
-        r.items.push(Some(Item { owner: "test".into(), name: "Item_TestBeacon".into(), count: -1 }));
+        r.items.push(Some(Item { owner: "test".into(), name: "Item_TestBeacon".into(), count: -1, keeps: ZL | ZR }));
         // The Items page passes a string object holding the slot's actor name.
         let key = 0x8800_0000;
         host_sys::fake::map(key, 0x100);
@@ -535,12 +627,100 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_item_gives_the_triggers_back_while_link_carries_or_the_menu_is_up() {
+        use crate::locations::{Location, fake as locations};
+        use crate::pause::{PauseType, tests as pause};
+        const HELD_STILL: [PauseType; 3] = [PauseType::Game, PauseType::GameOver, PauseType::Loading];
+        // (first: it makes the fake game anew)
+        pause::make_manager(&HELD_STILL.map(|t| (crate::flags::hash(t.name().as_bytes()), 0)), 40);
+        for (at, addr) in [(Location::pause_request, 0x8100_0000), (Location::pause_release, 0x8100_0010)] {
+            fake::add_function(addr, |_| host_sys::call::CallResult::default());
+            locations::set(at, addr);
+        }
+        fake::set_build("test", "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348");
+        let lifts = link_with_a_lifter();
+        const HELD: u32 = ZL | ZR | 1;
+        let reads = |down: u32| fake::filter_item_use(down, down);
+        let equip = |name: &str| {
+            let mut r = registry();
+            let slot = r.find(name.as_bytes());
+            assert!(slot.is_some());
+            r.select(slot);
+        };
+        // (state 3: he carries something, with no custom item equipped)
+        lifts(3);
+        frame();
+        assert_eq!(reads(HELD), HELD, "nothing equipped: the game's own");
+        lifts(0);
+
+        assert!(register("test/lift", "Item_TestBoth", false) && register("test/lift", "Item_TestOne", true));
+        let has = |name: &str| has_triggers("test/lift", name);
+        assert!(!has("Item_TestBoth"), "not equipped");
+        equip("Item_TestBoth");
+        assert!(has("Item_TestBoth") && !has("Item_TestOne") && !has_triggers("test/other", "Item_TestBoth"));
+        assert_eq!(reads(HELD), 1, "both triggers are the item's");
+        for state in [2, 3] {
+            assert_eq!(reads(ZR), 0, "{state}: the press that uses it");
+            lifts(state);
+            frame();
+            assert!(selected("test/lift", "Item_TestBoth") && !has("Item_TestBoth"), "it stays equipped");
+            assert_eq!(reads(ZR), 0, "{state}: the press that used it, held on");
+            assert_eq!(reads(0), 0);
+            assert_eq!(reads(HELD), HELD, "{state}: ZR throws, ZL locks on");
+            lifts(0);
+            frame();
+            assert!(has("Item_TestBoth"));
+            assert_eq!(reads(HELD), 1, "{state}: his hands empty, the item's again");
+            assert_eq!(reads(0), 0);
+            // (up at the last read before he lifts: the first press after is the game's, with no read between)
+            lifts(state);
+            frame();
+            assert_eq!(reads(HELD), HELD, "{state}: a press of its own");
+            lifts(0);
+            frame();
+            assert_eq!(reads(0), 0);
+        }
+        for (i, up) in [(0, true), (1, true), (2, false)] {
+            assert_eq!(reads(ZR), 0);
+            pause::set_count(i, 1);
+            frame();
+            let what = HELD_STILL[i as usize].name();
+            assert!(selected("test/lift", "Item_TestBoth"), "it stays equipped");
+            assert_eq!(has("Item_TestBoth"), !up, "{what}");
+            assert_eq!(reads(ZR), 0, "{what}: held on from play");
+            assert_eq!(reads(0), 0);
+            assert_eq!(reads(HELD), if up { HELD } else { 1 }, "{what}: the menu's pages turn, a load is no menu");
+            pause::set_count(i, 0);
+            frame();
+            assert_eq!(reads(HELD), 1, "{what}: back in play, the item's again");
+            assert_eq!(reads(0), 0);
+        }
+        // (no Link to read, as in a load: the item's)
+        lifts(3);
+        fake::write_u64(0x8810_0000, 0);
+        frame();
+        assert_eq!(reads(HELD), 1);
+
+        equip("Item_TestOne");
+        assert_eq!(reads(ZL | ZR), 0, "ZL still down from the item that kept it");
+        assert_eq!(reads(ZR), 0);
+        assert_eq!(reads(ZL | ZR), ZL, "ZL stays the game's");
+        assert!(register("test/lift", "Item_TestOne", false), "again, without lockOn");
+        assert_eq!(reads(ZL | ZR), 0, "the last call's, at once");
+
+        drop_owner("test/lift");
+        assert!(!has("Item_TestOne"));
+        assert_eq!(reads(0), 0);
+        assert_eq!(reads(HELD), HELD, "its mod stopped: the game's");
+    }
+
+    #[test]
     fn confirmation_count_and_mod_shutdown_follow_the_registered_owner() {
         host_sys::fake::set_build("test", "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348");
         assert!(available());
-        assert!(register("test/one", "Item_TestBeacon"));
-        assert!(register("test/one", "Item_TestBeacon"));
-        assert!(!register("test/two", "Item_TestBeacon"));
+        assert!(register("test/one", "Item_TestBeacon", false));
+        assert!(register("test/one", "Item_TestBeacon", false));
+        assert!(!register("test/two", "Item_TestBeacon", false));
         assert!(!selected("test/one", "Item_TestBeacon"));
         assert!(!set_count("test/two", "Item_TestBeacon", 5));
         {

@@ -17,6 +17,7 @@ pub mod save;
 pub mod skip_prompt;
 pub mod state;
 pub mod title_menu;
+pub mod usables;
 
 pub use actors::ActorsGame;
 pub use camera::CameraGame;
@@ -32,6 +33,7 @@ pub use save::SaveGame;
 pub use skip_prompt::SkipPromptGame;
 pub use state::StateGame;
 pub use title_menu::TitleMenuGame;
+pub use usables::UsablesGame;
 
 /// The parts of the running game the services reach it through.
 #[derive(Clone)]
@@ -67,6 +69,8 @@ pub struct GameParts {
     pub state: Arc<dyn StateGame>,
     /// Its title menu.
     pub title_menu: Arc<dyn TitleMenuGame>,
+    /// Its item button, for the mods' own usable items.
+    pub usables: Arc<dyn UsablesGame>,
 }
 
 /// A game with none of the parts.
@@ -88,6 +92,7 @@ impl Default for GameParts {
             skip_prompt: Arc::new(NoGame),
             state: Arc::new(NoGame),
             title_menu: Arc::new(NoGame),
+            usables: Arc::new(NoGame),
         }
     }
 }
@@ -108,6 +113,7 @@ impl SaveGame for NoGame {}
 impl SkipPromptGame for NoGame {}
 impl StateGame for NoGame {}
 impl TitleMenuGame for NoGame {}
+impl UsablesGame for NoGame {}
 
 /// Why a game refused a call: the mod API's error of the same name, with what it says.
 #[derive(Debug, Clone, PartialEq, Eq)]

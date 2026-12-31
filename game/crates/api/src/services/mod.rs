@@ -580,7 +580,7 @@ impl Services {
     /// unsaved writes to the game's state put back at the next frame's writes (each only where the game still holds
     /// what the mod wrote: game/DESIGN.md, "The undo journal"), its claims free, its grants and requests gone.
     pub fn mod_stopped(&mut self, main: &MainThread, id: &ModId) {
-        game_core::equipment::drop_owner(id.as_str());
+        self.game.usables.drop_owner(id.as_str());
         game_core::quick_select::drop_owner(id.as_str());
         game_core::magic::highlight(id.as_str(), false);
         let live = self.journal.get_mut().take_live(id);
@@ -679,7 +679,7 @@ impl Services {
         regrant.dedup();
         for id in &regrant {
             if !self.holds_p(id, Permission::InputWrite) {
-                game_core::equipment::drop_owner(id.as_str());
+                self.game.usables.drop_owner(id.as_str());
                 game_core::quick_select::drop_owner(id.as_str());
                 self.transforms_withdrawn(id);
             }

@@ -277,8 +277,12 @@ name = "registerUsable"
 since = "0.1"
 permission = "input.write"
 contexts = ["mod"]
-doc = """Registers this mod's content item for custom activation. Confirming it in the native L1 selector selects it without equipping its donor. While selected, the host reserves ZL/ZR from native item use. Read raw input and isSelected to implement its behaviour. Does not grant the item or create its inventory row. Registration lasts until the mod stops; repeat calls are harmless. Selection is session-only."""
-params = [{ name = "item", type = "string", doc = "This mod's content reference, such as :Beacon." }]
+features = ["items.registerUsable.lockOn"]
+doc = """Registers this mod's content item for custom activation. Confirming it in the native L1 selector selects it without equipping its donor. While selected, the host reserves ZL/ZR from native item use, or ZR alone with `lockOn`. Read raw input and isSelected to implement its behaviour. While Link lifts or carries something both are the game's, as with an item of its own: ZR throws it, and the item stays selected. So they are while the pause menu is open: they turn its pages. Raw input still reports those presses: `hasTriggers` tells whose they are. A press of the item's still held as the trigger changes hands stays the item's until it is let go. Does not grant the item or create its inventory row. Registration lasts until the mod stops; repeat calls are harmless, and the last one's options hold. Selection is session-only."""
+params = [
+  { name = "item", type = "string", doc = "This mod's content reference, such as :Beacon." },
+  { name = "options", type = "UsableOptions", optional = true, doc = "Whether ZL stays the game's; left out, both triggers are reserved." },
+]
 throws = ["UnknownNameError", "LimitError"]
 unknown_name = { list = "items", param = "item" }
 
@@ -290,5 +294,16 @@ contexts = ["mod"]
 doc = """Whether this mod's registered usable item was confirmed in L1. Preview and cancel do not select it. Native selection clears it. Check game.state as well: selection alone does not mean the game permits use."""
 params = [{ name = "item", type = "string", doc = "This mod's content reference, such as :Beacon." }]
 returns = { type = "bool", doc = "Whether the custom item is selected." }
+throws = ["UnknownNameError"]
+unknown_name = { list = "items", param = "item" }
+
+[[function]]
+name = "hasTriggers"
+since = "0.1"
+permission = "items.read"
+contexts = ["mod"]
+doc = """Whether the triggers this mod's registered usable item reserves (ZL and ZR, or ZR alone with `lockOn`) are the item's now: it is selected, Link's hands are empty, and neither the pause menu nor the game over screen is up. In an update it goes with the press `pad.state()` gives there: one that begins while this is true is the item's and never reaches the game, and any other is the game's. Check game.state as well, as with `isSelected`."""
+params = [{ name = "item", type = "string", doc = "This mod's content reference, such as :Beacon." }]
+returns = { type = "bool", doc = "Whether the item has its triggers." }
 throws = ["UnknownNameError"]
 unknown_name = { list = "items", param = "item" }

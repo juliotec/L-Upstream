@@ -56,7 +56,7 @@ use game_sites::MainThread;
 
 use crate::bindings::{
     EquipmentChangedEvent, EquipmentSlot, EventId, GameMode, GrantOptions, GrantResult, ItemCheckedEvent,
-    ItemChecksReset, ItemGrantedEvent, ItemReason, ItemsApi, Permission, RemoveOptions,
+    ItemChecksReset, ItemGrantedEvent, ItemReason, ItemsApi, Permission, RemoveOptions, UsableOptions,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -2075,9 +2075,9 @@ impl ItemsApi for Services {
         Ok(())
     }
 
-    fn register_usable(&self, cx: &mut CallCx<'_>, item: &str) -> ApiResult<()> {
+    fn register_usable(&self, cx: &mut CallCx<'_>, item: &str, options: &UsableOptions) -> ApiResult<()> {
         let name = self.own_usable_name(cx.mod_id, item)?;
-        if game_core::equipment::register(cx.mod_id.as_str(), &name) {
+        if self.game.usables.register(cx.mod_id.as_str(), &name, options.lock_on.unwrap_or(false)) {
             Ok(())
         } else {
             Err(ApiError::limit("usable item sites unavailable or registration full"))
@@ -2085,7 +2085,11 @@ impl ItemsApi for Services {
     }
 
     fn is_selected(&self, cx: &mut CallCx<'_>, item: &str) -> ApiResult<bool> {
-        Ok(game_core::equipment::selected(cx.mod_id.as_str(), &self.own_usable_name(cx.mod_id, item)?))
+        Ok(self.game.usables.selected(cx.mod_id.as_str(), &self.own_usable_name(cx.mod_id, item)?))
+    }
+
+    fn has_triggers(&self, cx: &mut CallCx<'_>, item: &str) -> ApiResult<bool> {
+        Ok(self.game.usables.has_triggers(cx.mod_id.as_str(), &self.own_usable_name(cx.mod_id, item)?))
     }
 
     fn set_usable_count(&self, cx: &mut CallCx<'_>, item: &str, count: i64) -> ApiResult<()> {
@@ -2093,7 +2097,7 @@ impl ItemsApi for Services {
             return Err(ApiError::argument("count must be -1 through 99"));
         }
         let name = self.own_usable_name(cx.mod_id, item)?;
-        if game_core::equipment::set_count(cx.mod_id.as_str(), &name, count as i32) {
+        if self.game.usables.set_count(cx.mod_id.as_str(), &name, count as i32) {
             Ok(())
         } else {
             Err(not_an_item(item))
