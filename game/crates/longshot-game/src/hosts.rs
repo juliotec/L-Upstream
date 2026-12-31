@@ -169,6 +169,8 @@ pub fn hosts() -> Hosts {
         game_textures: Some(Arc::new(crate::textures::GameTextures)),
         drawn: drawn(),
         mods_tab: Some(Arc::new(crate::mods_host::Game)),
+        players: Some(Arc::new(crate::players::Host)),
+        keyboard: Some(Arc::new(crate::software_keyboard::Host)),
         shaders: Some(Arc::new(effect_compiler::Cached::new(mod_effects_cache()))),
         at_start: Some(Arc::new(crate::settings_now::AtStart)),
     }

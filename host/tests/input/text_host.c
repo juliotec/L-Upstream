@@ -15,6 +15,9 @@ static LONG InterlockedCompareExchange(volatile LONG *p, LONG v, LONG cmp) { LON
 #include "cut/text_enums.inc"
 static int pastes;
 void hos_display_paste(void) { pastes++; }
+static int asked, field;   /* (Steam's keyboard: how often it was asked for or closed, and which last) */
+void game_text_field(int on) { asked++, field = on; }
+int game_text_keys_count(void) { return 0; }
 int hos_keyboard_counts(int key) { (void)key; return 1; }   /* (host/rx_backend.c's drain asks the keyboard policy: here it always counts) */
 #include "cut/text_host.inc"
 char *const composition_not_cut = text_compose;
@@ -23,7 +26,7 @@ int main(void) {
     uint32_t out[512];
     hos_text_put('a');   /* (no field has the keyboard: dropped) */
     CHECK(!hos_text_focus() && take(HOS_TEXT_OFF, out) == 0);
-    CHECK(take(HOS_TEXT_ON, out) == 0 && hos_text_focus());
+    CHECK(!asked && take(HOS_TEXT_ON, out) == 0 && hos_text_focus() && asked == 1 && field == 1);
     hos_text_put('h'), hos_text_put('i'), hos_text_put(HOS_TEXT_KEY | 8);
     CHECK(take(HOS_TEXT_ON, out) == 3 && out[0] == 'h' && out[1] == 'i' && out[2] == (HOS_TEXT_KEY | 8));
     CHECK(take(HOS_TEXT_ON, out) == 0);
@@ -49,7 +52,8 @@ int main(void) {
     /* (Paste asks the window for the clipboard; the field losing the keyboard drops what was typed) */
     CHECK(take(HOS_TEXT_PASTE, out) == 0 && pastes == 1 && hos_text_focus());
     hos_text_put('q');
-    CHECK(take(HOS_TEXT_OFF, out) == 0 && !hos_text_focus());
+    CHECK(asked == 1);   /* (once as the field took the keyboard, not at each frame) */
+    CHECK(take(HOS_TEXT_OFF, out) == 0 && !hos_text_focus() && asked == 2 && !field);
     hos_text_put('r');
     CHECK(take(HOS_TEXT_ON, out) == 0 && !locked);
     return 0;

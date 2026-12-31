@@ -62,6 +62,7 @@ static int cursor_hidden;
 /* (nn_hid.c, the item carousel) captured at this moment, the motion left where it is */
 int hos_mouse_captured_now(void) { return __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED); }
 
+int hos_mouse_off(void);   /* (joycon_mouse.c) */
 int hos_mouse_take(int32_t *dx, int32_t *dy) {
     *dx = InterlockedExchange(&mouse_dx, 0);
     *dy = InterlockedExchange(&mouse_dy, 0);
@@ -449,7 +450,7 @@ int game_builder_clip_cursor(int on);
 static int builder_clip;
 
 static void mouse_capture(HWND w, int on) {
-    if (on && HOS_SETTING(mouse_camera, 0) == 2) return;   /* (Mouse camera Off: the mouse plays no part) */
+    if (on && hos_mouse_off()) return;   /* (Mouse camera or Mouse aiming Off: the mouse plays no part) */
     if (on == __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) return;
     __atomic_store_n(&mouse_captured, on, __ATOMIC_RELAXED);
     InterlockedExchange(&mouse_dx, 0);

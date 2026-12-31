@@ -311,6 +311,12 @@ static int fake_watch(uint64_t addr, uint64_t size, const char *stop_path, char 
 /* (the game's stage folder: none until a check names one, and never made by the game) */
 static char stage_folder[1024];
 static const char *fake_stage_dir(void) { return stage_folder[0] ? stage_folder : NULL; }
+static int fake_controllers(int n, uint32_t *there) {
+    static int have;
+    if (n >= 0) have = n;
+    *there = 1 | ((1u << have) - 1);
+    return 4;
+}
 static HosControlGame game = {
     .trace = fake_trace, .watch = fake_watch,
     .frame = fake_frame, .frame_info = fake_frame_info, .shot = fake_shot,
@@ -321,8 +327,10 @@ static HosControlGame game = {
     .teleport = fake_teleport, .teleport_result = fake_teleport_result, .teleport_cancel = fake_teleport_cancel,
     .age = fake_age, .game_state = fake_state, .game_sample_ask = fake_sample_ask,
     .game_sample_cancel = fake_sample_cancel, .game_sample = fake_sample, .picture = fake_picture, .key = fake_key,
-    .pointer = fake_pointer, .stage_dir = fake_stage_dir};
+    .pointer = fake_pointer, .stage_dir = fake_stage_dir, .controllers = fake_controllers};
 
+static uint64_t second_seen, second_places;   /* (the buttons and the places player 2's reads were given so far) */
+static int32_t second_tilt, second_place_tilt;   /* (its left stick up, by itself and by place) */
 static void *game_thread(void *unused) {
     (void)unused;
     for (;;) {
@@ -330,7 +338,15 @@ static void *game_thread(void *unused) {
         if (paused) continue;
         uint64_t b = 0;
         int32_t st[4] = {0, 0, 0, 0};
-        const int ex = hos_control_input(&b, st);
+        const int ex = hos_control_input(0, &b, st);
+        uint64_t second = 0;
+        int32_t second_stick[4] = {0};
+        (void)hos_control_input(1, &second, second_stick);
+        if (second) __atomic_fetch_or(&second_seen, second, __ATOMIC_RELAXED);
+        int32_t place_stick[4] = {0};
+        __atomic_fetch_or(&second_places, hos_control_places(1, place_stick), __ATOMIC_RELAXED);
+        if (second_stick[1]) __atomic_store_n(&second_tilt, second_stick[1], __ATOMIC_RELAXED);
+        if (place_stick[1]) __atomic_store_n(&second_place_tilt, place_stick[1], __ATOMIC_RELAXED);
         if (!teleport_held) {   /* (taken, then done a while later, as the game's update takes it and then asks for it) */
             log_lock();
             const int t = __atomic_exchange_n(&teleport_asked, -1, __ATOMIC_RELAXED);
@@ -1049,6 +1065,35 @@ int main(int argc, char **argv) {
         for (long long i = s; i < e; i++) CHECK(seen_buttons[i] == 1 && !seen_exclusive[i]);
         CHECK(num_after(line, "\"frame\":") >= e);
     }
+
+    /* player: a press is that player's reads' alone */
+    ask(c, "{\"id\":5,\"cmd\":\"press\",\"buttons\":\"Y\",\"player\":2,\"frames\":3}\n", "5", line, sizeof line, 3000);
+    {
+        const long long s = num_after(line, "\"start\":"), e = num_after(line, "\"end\":");
+        CHECK(e == s + 3 && __atomic_load_n(&second_seen, __ATOMIC_RELAXED) == 1 << 3);
+        for (long long i = s; i < e; i++) CHECK(seen_buttons[i] == 0);
+    }
+    /* by place: not the button itself, the input there on a Switch pad (Y's: the west one), for that player's bindings */
+    CHECK(!__atomic_load_n(&second_places, __ATOMIC_RELAXED));
+    ask(c, "{\"id\":5,\"cmd\":\"press\",\"buttons\":\"Y+ZR\",\"by\":\"place\",\"player\":2,\"frames\":3}\n", "5", line, sizeof line, 3000);
+    CHECK(strstr(line, "\"ok\":true") && __atomic_load_n(&second_seen, __ATOMIC_RELAXED) == 1 << 3);
+    CHECK(__atomic_load_n(&second_places, __ATOMIC_RELAXED) == (1 << 2 | 1 << 16));   /* (HOS_PAD_WEST, HOS_PAD_RTRIGGER) */
+    ask(c, "{\"id\":5,\"cmd\":\"press\",\"buttons\":\"Y\",\"by\":\"place\"}\n", "5", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"ok\":true"));   /* (player 1's too: not the button) */
+    for (long long i = num_after(line, "\"start\":"), e = num_after(line, "\"end\":"); i < e; i++) CHECK(seen_buttons[i] == 0);
+    ask(c, "{\"id\":5,\"cmd\":\"stick\",\"y\":1,\"by\":\"place\",\"player\":2,\"frames\":3}\n", "5", line, sizeof line, 3000);
+    CHECK(strstr(line, "\"ok\":true") && __atomic_load_n(&second_place_tilt, __ATOMIC_RELAXED) == 32767);   /* (a stick too: that controller's) */
+    CHECK(!__atomic_load_n(&second_tilt, __ATOMIC_RELAXED));
+    ask(c, "{\"id\":5,\"cmd\":\"press\",\"buttons\":\"Y\",\"by\":\"mouth\",\"player\":2}\n", "5", line, sizeof line, 2000);
+    CHECK(strstr(line, "by: button or place"));
+    ask(c, "{\"id\":5,\"cmd\":\"press\",\"buttons\":\"Y\",\"player\":9}\n", "5", line, sizeof line, 2000);
+    CHECK(strstr(line, "player: 1 to 8"));
+    ask(c, "{\"id\":5,\"cmd\":\"controllers\",\"count\":3}\n", "5", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"most\":4,\"players\":[1,2,3]"));
+    ask(c, "{\"id\":5,\"cmd\":\"controllers\"}\n", "5", line, sizeof line, 2000);
+    CHECK(strstr(line, "\"players\":[1,2,3]"));
+    ask(c, "{\"id\":5,\"cmd\":\"controllers\",\"count\":9}\n", "5", line, sizeof line, 2000);
+    CHECK(strstr(line, "bad_request"));
 
     ask(c, "{\"id\":6,\"cmd\":\"stick\",\"stick\":\"R\",\"x\":-1,\"y\":0.5,\"frames\":3,\"exclusive\":true}\n", "6", line,
         sizeof line, 3000);

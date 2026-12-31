@@ -28,6 +28,7 @@ use host_sys::settings_link as link;
 use super::menu_flow::{Effect, Target};
 use serde_json::{Value as J, json};
 
+use crate::settings::players;
 use crate::settings::{AREA_MODS, MenuRow, SettingKind, SettingValue};
 use host_sys::settings_link::LsCapabilities;
 
@@ -966,10 +967,6 @@ fn input_code(slot: i64, input: &Json) -> ApiResult<(u16, Option<u16>)> {
             let vk = host_sys::input::key_vk(&name)
                 .and_then(|v| u16::try_from(v).ok())
                 .ok_or_else(|| ApiError::argument(format!("{name:?} is no key's name (a Keybind's: \"F6\", \"A\")")))?;
-            // (the game reads its controls' keys held: the wheel's notches are only pressed, a mod's action's alone)
-            if key_names::press_only(vk) {
-                return Err(ApiError::argument(format!("{name:?}: a control's key is held, and the wheel never is")));
-            }
             Some(vk)
         }
         // (a gamepad's input by its place's name, as a one-input pad Keybind writes it: "south", "l", "gl"; an ocarina
@@ -1003,6 +1000,13 @@ fn input_code(slot: i64, input: &Json) -> ApiResult<(u16, Option<u16>)> {
     Ok((slot, code))
 }
 
+/// The host's number of the control `key` binds: another player's (`player2.bind_a`) its own by [`hb::PLAYER`].
+#[must_use]
+pub fn button_of(key: &str) -> Option<i32> {
+    let (player, name) = players::split(key);
+    Some(hb::button_of(name)? + hb::PLAYER * i32::try_from(player).ok()?)
+}
+
 /// A key's name as a text: its own (`"F7"`), `Key %d` for one with none, `None` for no key.
 fn key_text(vk: i32) -> J {
     if vk <= 0 {
@@ -1019,7 +1023,7 @@ fn binding_json(r: Option<&MenuRow>, button: i32, face: i32, switch2_pro: bool) 
     let lit = |t: &str| json!({ "key": t, "vars": [] });
     let pads =
         pad.then(|| [0, 1].map(|slot| lit(hb::pad_name(hb::binding(hb::Set::Pad, button, slot), face, switch2_pro))));
-    let keys = [0, 1].map(|slot| key_text(hb::binding(hb::Set::Key, button, slot)));
+    let keys = hb::has_keys(button).then(|| [0, 1].map(|slot| key_text(hb::binding(hb::Set::Key, button, slot))));
     let on = r.map_or(button == hb::SPRINT, |r| r.value == SettingValue::Bool(true));
     let default = r.map_or(button == hb::SPRINT, |r| r.default == SettingValue::Bool(true));
     // (None first, its code null: a gamepad slot can be left unbound, and one that is shows None, not the first button;
@@ -1047,13 +1051,18 @@ fn binding_json(r: Option<&MenuRow>, button: i32, face: i32, switch2_pro: bool) 
 fn binding_text(button: i32, face: i32, switch2_pro: bool) -> String {
     let pads = hb::has_pad(button)
         .then(|| [0, 1].map(|slot| hb::pad_name(hb::binding(hb::Set::Pad, button, slot), face, switch2_pro)));
-    let keys = [0, 1].map(|slot| match hb::binding(hb::Set::Key, button, slot) {
-        vk if vk <= 0 => "None".to_owned(),
-        vk => hb::key_name(vk).unwrap_or_else(|| format!("Key {vk}")),
+    let keys = hb::has_keys(button).then(|| {
+        [0, 1].map(|slot| match hb::binding(hb::Set::Key, button, slot) {
+            vk if vk <= 0 => "None".to_owned(),
+            vk => hb::key_name(vk).unwrap_or_else(|| format!("Key {vk}")),
+        })
     });
     let offered = hb::has_pad(button).then(|| [0, hb::PADDLE].map(|code| hb::pad_name(code, face, switch2_pro)));
     let pads = pads.into_iter().flatten().map(str::to_owned);
-    pads.chain(keys).chain(offered.into_iter().flatten().map(str::to_owned)).collect::<Vec<_>>().join("\t")
+    pads.chain(keys.into_iter().flatten())
+        .chain(offered.into_iter().flatten().map(str::to_owned))
+        .collect::<Vec<_>>()
+        .join("\t")
 }
 
 /// A binding's question before `code` goes to its slot (`"F7 is used by Jump."`: the input, then the controls that use
@@ -1282,6 +1291,15 @@ impl Services {
         face
     }
 
+    /// How a control's gamepad inputs are named: by [`Self::prompt_face`], and whether the paddles are a Switch 2 Pro
+    /// Controller's. Another player's by their own controller, while the prompts follow the controller (Auto) and they
+    /// have one.
+    fn names_of(&self, button: i32) -> (i32, bool) {
+        let theirs = usize::try_from(button / hb::PLAYER).ok().filter(|&p| p > 0);
+        let device = theirs.filter(|_| self.prompts_setting() == 0).and_then(host_sys::input::player_pad_device);
+        device.map_or_else(|| (self.prompt_face(), theirs.is_none() && self.switch2_pro()), |d| (d as i32, false))
+    }
+
     /// Whether the controller used last is a Switch 2 Pro Controller, one answer a frame: the controllers are polled on
     /// a thread of their own, and a step's fact and the rows it builds must name the same one.
     fn switch2_pro(&self) -> bool {
@@ -1298,15 +1316,19 @@ impl Services {
 
     /// [`Self::prompt_face`] worked out.
     fn prompt_face_now(&self) -> i32 {
+        hb::prompt_face(self.prompts_setting())
+    }
+
+    /// The Button prompts setting: 0 Auto, else a controller's number plus 1.
+    fn prompts_setting(&self) -> i64 {
         // (Button prompts applies at the next start: the face this run shows is the start's choice)
         let at_start = self.hosts().at_start.as_ref().and_then(|a| a.int_at_start("button_prompts"));
-        let prompts = at_start.unwrap_or_else(|| {
+        at_start.unwrap_or_else(|| {
             self.service_row("button_prompts").map_or(0, |r| match r.value {
                 SettingValue::Int(i) => i,
                 _ => 0,
             })
-        });
-        hb::prompt_face(prompts)
+        })
     }
 
     /// The settings a restart applies (`status().restart`): the keys of the placed native settings that take a restart
@@ -1544,9 +1566,10 @@ impl Services {
     ) {
         use crate::settings::when::{Names, Rule, Val};
         if matches!(r.kind, SettingKind::Binding { .. })
-            && let Some(button) = hb::button_of(&r.key)
+            && let Some(button) = button_of(&r.key)
         {
-            j["text"] = text_json(&binding_text(button, self.prompt_face(), self.switch2_pro()));
+            let (face, switch2_pro) = self.names_of(button);
+            j["text"] = text_json(&binding_text(button, face, switch2_pro));
             return;
         }
         let missing = self.missing_now(r, j, status, caps);
@@ -2211,7 +2234,9 @@ impl SettingsHostApi for Services {
             });
             self.settings_host.borrow_mut().recordings.press(key, super::recordings::sync_of(drift));
             promise.resolve(Value::Bool(true));
-        } else if key == "bindings_reset" && self.hosts().at_start.as_ref().is_some_and(|a| a.reset_controls()) {
+        } else if let (player, players::RESET) = players::split(key)
+            && self.hosts().at_start.as_ref().is_some_and(|a| a.reset_controls(player))
+        {
             // (the Controls page's Reset to defaults: the game owns the bindings)
             self.binds_moved();
             self.refresh_menu_settings();
@@ -2222,12 +2247,14 @@ impl SettingsHostApi for Services {
         } else if let Some((row, button)) = own
             .clone()
             .filter(|r| matches!(r.kind, SettingKind::Binding { .. }))
-            .and_then(|r| Some((r, hb::button_of(key)?)))
+            .and_then(|r| Some((r, button_of(key)?)))
         {
             // (a binding's Reset: the host's, not the renderer's (its RENDERER_ACTION has none: unknown_row): its inputs, and
             // its Toggle (its own setting), back to their defaults)
             hb::reset(button);
-            self.settings.borrow().menu().set(&row.mod_id, &row.key, row.default.clone());
+            if hb::has_keys(button) {
+                self.settings.borrow().menu().set(&row.mod_id, &row.key, row.default.clone());
+            }
             self.binds_moved();
             promise.resolve(Value::Bool(true));
         } else if key == "tap_tag"
@@ -2333,8 +2360,9 @@ impl SettingsHostApi for Services {
     }
 
     fn binding(&self, cx: &mut CallCx<'_>, key: &str) -> ApiResult<Json> {
-        let Some(button) = hb::button_of(key) else { return Ok(Json::null()) };
-        let mut b = binding_json(self.service_row(key).as_ref(), button, self.prompt_face(), self.switch2_pro());
+        let Some(button) = button_of(key) else { return Ok(Json::null()) };
+        let (face, switch2_pro) = self.names_of(button);
+        let mut b = binding_json(self.service_row(key).as_ref(), button, face, switch2_pro);
         b = self.said(cx.mod_id, b, &["pad", "keys", "toggle"]);
         if let Some(inputs) = b["inputs"].as_array_mut() {
             for i in inputs {
@@ -2346,8 +2374,9 @@ impl SettingsHostApi for Services {
 
     fn bind_question(&self, cx: &mut CallCx<'_>, key: &str, slot: i64, input: &Json) -> ApiResult<String> {
         let (slot, code) = input_code(slot, input)?;
-        let Some(button) = hb::button_of(key) else { return Ok(String::new()) };
-        Ok(self.say(cx.mod_id, &binding_question(button, slot, code, self.prompt_face(), self.switch2_pro())))
+        let Some(button) = button_of(key) else { return Ok(String::new()) };
+        let (face, switch2_pro) = self.names_of(button);
+        Ok(self.say(cx.mod_id, &binding_question(button, slot, code, face, switch2_pro)))
     }
 
     fn bind(
@@ -2369,11 +2398,15 @@ impl SettingsHostApi for Services {
             }
             return Ok(());
         }
-        let Some(button) = hb::button_of(key) else {
+        let Some(button) = button_of(key) else {
             promise.reject(ApiError::settings_host("unknown_row", format!("The menu has no row \"{key}\".")));
             return Ok(());
         };
         let (set, at) = if bind::PAD.contains(&slot) { (hb::Set::Pad, slot) } else { (hb::Set::Key, slot - 2) };
+        if set == hb::Set::Key && !hb::has_keys(button) {
+            promise.reject(ApiError::settings_host("off_step", "The keyboard is player 1's."));
+            return Ok(());
+        }
         if set == hb::Set::Pad && (!hb::has_pad(button) || code.is_some_and(|c| !hb::pad_takes(button, i32::from(c)))) {
             promise.reject(ApiError::settings_host("off_step", "No step of this setting reaches that value."));
             return Ok(());
@@ -2842,10 +2875,9 @@ mod tests {
         assert!(input_code(0, &j("\"F7\"")).is_err(), "a pad's input by its code");
         assert!(input_code(5, &j("1")).is_err(), "no slot 5");
         assert!(input_code(0, &j("65535")).is_err(), "the clear code is null's");
-        // (a control's key is read held: the wheel's notches, only pressed, are a mod's action's alone)
         assert_eq!(input_code(2, &j("\"MouseMiddle\"")).expect("a mouse button"), (2, Some(0x04)));
-        assert!(input_code(2, &j("\"WheelUp\"")).is_err(), "the wheel is no control's key");
-        assert!(input_code(3, &j("\"WheelDown\"")).is_err(), "the wheel is no control's key");
+        assert_eq!(input_code(2, &j("\"WheelUp\"")).unwrap(), (2, Some(key_names::WHEEL_UP)), "a notch: a short press");
+        assert_eq!(input_code(3, &j("\"WheelDown\"")).unwrap(), (3, Some(key_names::WHEEL_DOWN)));
     }
 
     /// A choice of the graphics area's, as the settings service gives its row.

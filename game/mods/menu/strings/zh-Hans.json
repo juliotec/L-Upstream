@@ -445,6 +445,8 @@
   "Mouse 4": "鼠标按键4",
   "Mouse 5": "鼠标按键5",
   "Mouse camera": "鼠标视角",
+  "Mouse aiming": "鼠标瞄准",
+  "Aim with the mouse, as with a Joy-Con 2 used as a mouse on the console. Click in the window and move the mouse: the game changes to its mouse controls, and back when you use a controller.": "用鼠标瞄准，就像在主机上把 Joy-Con 2 当鼠标用。点击窗口并移动鼠标：游戏会切换到鼠标操作，使用手柄时再切换回来。",
   "Mouse aim sensitivity": "鼠标瞄准灵敏度",
   "Mouse sensitivity": "鼠标灵敏度",
   "Move and look with your usual controls. Page Up / Page Down or R / L changes height.": "用平常的操作移动和观察。Page Up / Page Down或R / L可改变高度。",
@@ -1418,7 +1420,7 @@
   "The game around you: the game's camera turns and moves with your head.": "游戏环绕着你：游戏的镜头随你的头部转动和移动。",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "开启 VR 头显时：游戏在其中的显示方式。第三人称从下次启动起以头显的单眼尺寸绘制画面。",
   "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "为每只眼睛各绘制一幅画面，让世界有真实的纵深。每一帧耗时更长。",
-"Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "重启后生效。首次启动会重新准备着色器，耗时更长。",
+  "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "重启后生效。首次启动会重新准备着色器，耗时更长。",
   "Adult's Wallet": "成人钱包",
   "Arrows": "箭",
   "Big Bomb Bag": "大炸弹袋",
@@ -1557,5 +1559,12 @@
   "Puts the menu's panel in the headset back to its first place and size.": "将头显中的菜单面板恢复到最初的位置和大小。",
   "Stereo 3D": "立体 3D",
   "Shown now: Native, the game's own HDR.": "当前显示：原生，即游戏自带的 HDR。",
-  "Shown now: Expanded. The game presents no HDR picture of its own.": "当前显示：扩展。游戏没有输出自带的 HDR 画面。"
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "当前显示：扩展。游戏没有输出自带的 HDR 画面。",
+  "Players": "玩家",
+  "Which controller plays for whom, when several play on one screen.": "多人同屏游玩时，哪个手柄归谁使用。",
+  "Player {n}'s controls": "玩家 {n} 的操作",
+  "Controls of their own": "独立的操作设置",
+  "Off: the same as player 1's, their changes too. On: starts as a copy of them, to change for this player alone. Turning it off again forgets the changes.": "关：与玩家 1 相同，其更改也会同步。开：从其副本开始，仅为此玩家更改。再次关闭会丢弃这些更改。",
+  "Puts this player's bindings back to the defaults.": "将此玩家的按键绑定恢复为默认值。",
+  "Put this player's bindings back to the defaults?": "要将此玩家的按键绑定恢复为默认值吗？"
 }

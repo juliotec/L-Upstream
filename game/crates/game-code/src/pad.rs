@@ -21,6 +21,14 @@ pub struct PadRead {
     /// The right stick as the gamepads gave it, 0 where they gave none: `stick` holds something else where a mouse, a key
     /// or a script went past it.
     pub pads_right: [i32; 2],
+    /// The game's buttons the gamepads press, by the player's bindings, before the Toggles.
+    pub pads: u64,
+    /// The left stick as the gamepads gave it.
+    pub pads_left: [i32; 2],
+    /// The game's buttons everything else presses: the keys, the mouse, a script.
+    pub rest: u64,
+    /// The sticks as everything else tilts them, in `stick`'s order.
+    pub rest_stick: [i32; 4],
     /// How far the trigger on ZR is pulled, 0 to 1000.
     pub zr_pull: i32,
     /// ZR fell because what held it is gone (another source of input, a VR hand), not because the player let go.

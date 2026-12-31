@@ -9,6 +9,7 @@ pub mod facts;
 pub mod options;
 #[cfg(feature = "runtime")]
 pub mod pack;
+pub mod players;
 pub mod ray_tracing;
 pub mod run_entries;
 #[cfg(feature = "runtime")]
@@ -74,5 +75,5 @@ pub use options::{OptionsFile, SET_BY_HEADSET, SET_BY_RUN};
 #[cfg(feature = "runtime")]
 pub use service::{
     Keybind, MenuHandle, MenuRow, NotKeybind, Publish, Published, RowState, SettingRow, SettingSwitch, Settings,
-    Source, hide_rows_behind_hidden, output_text_line, value_text,
+    Source, hide_rows_behind_hidden, in_this_game, output_text_line, value_text,
 };

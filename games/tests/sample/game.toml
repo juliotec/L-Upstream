@@ -6,6 +6,8 @@ title = "0100000000001000"
 builds = ["5a3b1e005a3b1e005a3b1e005a3b1e005a3b1e00", "5a3b1e015a3b1e015a3b1e015a3b1e015a3b1e01"]
 versions = ["1.0.0", "1.1.0"]
 updates = [0, 65536]
+players = 4
+without = ["system/controls:motion_controls"]
 
 [[needs]]
 file = ["Sample/Start.bin", "Sample/Start.pack"]
@@ -15,6 +17,10 @@ settings = ["system/graphics:game_aa"]
 
 [names]
 "system/controls:bind_a" = "A: Jump"
+
+[rows."system/controls:motion_style"]
+help = "Turn the controller to aim."
+options = ["Off", "On"]
 
 [switches]
 HOS_GAME_ARGS = "-sample"

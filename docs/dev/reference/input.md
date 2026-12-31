@@ -1,6 +1,7 @@
 # Input
 
-The game sees one Pro Controller on Npad No. 1. [`host/nn_hid.c`](../../../host/nn_hid.c) builds it by merging every
+The game sees one Pro Controller on Npad No. 1, or in a game several can play one for each of them
+([Several players](#several-players)). [`host/nn_hid.c`](../../../host/nn_hid.c) builds No. 1 by merging every
 source: SDL controllers, XInput, the keyboard and the mouse. The bindings map physical button positions to game inputs.
 Player-facing controls are in [Settings](../../user/graphics-and-controls.md).
 
@@ -52,7 +53,7 @@ pass these controls by, so testing them takes a controller or a keyboard.
 | GameCube controllers, through Nintendo's adapter (WUP-028) | [`build_core::gamecube`](../../../builder/crates/build-core/src/gamecube.rs) | Windows, the adapter on WinUSB (Zadig) only. SDL reads the adapter through libusb alone, which the SDL3 we ship has not, so the builder reads it through WinUSB itself (found as libusb's WinUSB backend finds a device: `build_core::winusb`), starts it, and gives each controller plugged into its four ports to the builder's SDL3 as a virtual gamepad named "Nintendo GameCube Controller" (no motion; rumble on a wired one with the adapter's grey plug in). The face buttons keep Nintendo's names (A is the game's A), Z is R, the triggers ZL and ZR; it has no L and no Minus. Its `longshot: gamecube:` lines are in the game's `longshot_log.txt`, and one says so when the adapter is still on Windows' own driver. `HOS_GAMECUBE=0` leaves the adapter to Dolphin or Delfinovin. A GameCube controller SDL reads itself (a third-party adapter in its PC mode, 0079:1844: SDL's type GAMECUBE) comes by SDL's places instead, A at the bottom and B on the left: `build_core::pads` puts its four face buttons where the game reads the Switch's of the same names (not a Steam Input stand-in's) |
 | Steam Input | [`host/steam_pads.h`](../../../host/steam_pads.h) | Under Steam, Valve's pads are opened too; while Steam's stand-in pad (one with a Steam Input handle, or 28de:11ff without one) is open they give only their motion. The Steam Deck's built-in controls stay ignored |
 | Motion behind Steam Input | [`build_core::hid_imu`](../../../builder/crates/build-core/src/hid_imu.rs), [`host/hid_imu.h`](../../../host/hid_imu.h) | Linux and Windows, confined or not. While Motion controls is on, the builder reads the controller behind Steam's stand-in pad from its own HID node (Linux: hidraw; Windows: cfgmgr32 and the HID class driver's ioctls, which Steam's overlay doesn't hide), beside Steam, and hands its motion to the game in each pads snapshot (`game_builder_hid_imu`): the Steam Deck's built-in controls (their sensors turned on, the setting put back), the Steam Controller (2026) on a cable, over Bluetooth or through its receiver (its sensors turned on when Steam's layout leaves them off, the IMU mode setting alone, and never turned off again, since Steam sets that setting with each layout it applies; `HOS_STEAM_CONTROLLER_IMU_ON=0` leaves them), and the DualSense (and Edge) on a cable or over Bluetooth (read only). Up to four such controllers are watched at once, and the one whose own buttons or sticks moved last is read; the stand-in pad's ids, which drift from their controllers after a reconnect, decide only before any has moved. Beside a pad SDL reads the sensors of, the reader's controller is read when its own input is the newer and it is not a pad SDL reads too: the builder names the pad SDL opened on the reader's node, so a second controller of one kind is told apart by its node (`hid_imu_over_pad`). The game keeps each controller's learned gyroscope bias by the builder's device id, which changes when another device is given the node (Linux reuses `/dev/hidrawN`): the node's count of devices while the reader looks, and the device's own identity (Linux's `HID_UNIQ`: a Bluetooth address, a USB serial) while it doesn't, as with Motion controls off. The log's `pads: motion: ... found on` line gives the id. A family is its ids, its report's parser and its kill switch (`HOS_DECK_IMU`, `HOS_STEAM_CONTROLLER_IMU`, `HOS_DUALSENSE_IMU`) |
-| Keyboard, captured mouse | `nn_hid.c`, [`host/mouse_native.c`](../../../host/mouse_native.c) | Only while the window has the focus. Mouse motion drives the right stick, or with Mouse camera set to Native turns the cameras' own angles: the camera that follows Link, the aim, the locked-on aim, Z-targeting and the stick-turned cameras ([below](#the-native-mouse)) |
+| Keyboard, captured mouse | `nn_hid.c`, [`host/mouse_native.c`](../../../host/mouse_native.c) | Only while the window has the focus. Mouse motion drives the right stick, or with Mouse camera set to Native turns the cameras' own angles: the camera that follows Link, the aim, the locked-on aim, Z-targeting and the stick-turned cameras ([below](#the-native-mouse)). In a game played with a Joy-Con 2 as a mouse, it is that Joy-Con ([below](#the-mouse-as-a-joy-con-2)). A control may be bound to a notch of the wheel: a press of 80 ms (`hos_hid_wheel`) |
 
 Controllers also count while the window is in the background when Controller in background is on
 (`HOS_INPUT_BACKGROUND`).
@@ -70,6 +71,81 @@ options_version 8: a pad's A opened the pause menu,
 chosen otherwise keeps its keys, and Tab and the pad's Start always pause. The general rule for every synthesized key, a
 Keyboard row that can leave the keyboard out while a controller is connected, is
 [#152](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/152).
+
+## Several players
+
+A package's `players` ([`games/README.md`](../../../games/README.md)) says how many can play its game on one screen, a
+controller each. Without it a game is played by one: everything below is off, and every controller is No. 1's. In a game
+with no package, the ids the game lists (`SetSupportedNpadIdType`) say it.
+
+[`game/crates/players`](../../../game/crates/players) keeps who holds which controller, with no host in it. The controllers
+are either *together* (all of them player 1's) or *divided*, one a player:
+
+- Divided, each takes the first free player, in the order they were connected. One unplugged leaves its place for the
+  controller that comes back; another of the same make may take it.
+- The keyboard and mouse are always player 1's, so one controller given to player 2 makes two players. So are XInput's own
+  controllers, the headset, input scripts, recordings, the mods' controller and the Toggles.
+- The game's question decides it. `ShowControllerSupport` for one player puts the controllers together, for more it divides
+  them. With enough of them it is answered at once, with how many players there are.
+- With too few, the Insert menu opens on its Players page and the thread that asked waits. As many as the game takes: it goes on
+  by itself. As many as it needs: the page has a button, and closing the menu goes on too. Fewer, and the menu closed: the
+  game hears the console's own "cancelled" (`ControllerSupportCanceled`) and goes back. The game's main thread, which draws that
+  menu, is not made to wait: it hears that at once, and asks again when the player tries again.
+
+[`host/pad_sdl.c`](../../../host/pad_sdl.c)'s one poll fills a state for each player, with a vibration and a motion filter
+each. `npad_states` stays No. 1's; `player_states` gives the others theirs, through that player's bindings. RenHDrum's vibration, the light bar and the
+gyro read over HID are player 1's alone, and the buttons a game draws are player 1's controller's.
+
+**Controls per player.** Player 1's controls are the settings and the bindings themselves. Another player has the same, or
+controls of their own once `player2.own` is on: each Switch button's inputs, the layout preset, the stick's dead zone and range, the
+vibration and its strength, and motion on or off.
+
+- The rows are `system/controls`' own declarations under that player's keys (`player2.stick_range`,
+  [`api::settings::players`](../../../game/crates/api/src/settings/players.rs)), added to the registry for as many players as the
+  game takes. A game for one has none.
+- `settings.toml` has them in a table a player, `[player2]`, by player 1's names. Turning `own` on copies player 1's controls
+  as they are; turning it off removes the player's lines.
+- The host reads one record a player, `game_player_controls` (`longshot-game`'s `players.rs`), whole whichever they have.
+  Auto's layout is made from that player's own controller in both cases.
+- A control of player 2 has player 1's number plus 64 (`host_sys::bindings::PLAYER`), so the menu's calls take either.
+- A pad Keybind with `player` hears that player's controllers alone (`hos_player_pad_raw`).
+
+The page is the system mod [`game/mods/players`](../../../game/mods/players), over `longshot/players-host`. The control
+bridge makes test controllers and presses for a player ([Several players](control-bridge.md#several-players)).
+
+## The software keyboard
+
+A game that wants a text typed (a name, a search) opens the console's software keyboard, `nn::swkbd`. Every game gets
+Longshot's, with nothing in its package:
+
+- The game fills a `ShowKeyboardArg` with the SDK's own functions, which only compute and run as they are
+  ([`hle.rs`](../../../builder/crates/build-driver/src/hle.rs)). `ShowKeyboard` is the host's
+  ([`host/nn_swkbd.c`](../../../host/nn_swkbd.c)): its thread waits there. Most games
+  show nothing meanwhile, as the console's keyboard has the screen: the frames are then made in the game's place, the
+  controllers read and the last picture again under the window (`hos_frame_alone`, [`host/nvn_native.c`](../../../host/nvn_native.c)), from the
+  sleeps and waits of the thread that presents.
+- The question, what may answer it and the answer are [`game/crates/keyboard`](../../../game/crates/keyboard):
+  the config's layout, the least and most length in UTF-16 units, the characters refused, digits alone, the texts in
+  UTF-8 or UTF-16 as the game asked. `longshot-game`'s `software_keyboard.rs` joins the two sides.
+- The window is the system mod [`game/mods/keyboard`](../../../game/mods/keyboard), over `longshot/keyboard-host`. A real
+  keyboard types into its field the whole time (Enter is OK, Escape cancels), while the controller or the mouse presses
+  its keys (B takes a character away, and cancels once there is none). The game gets none of it.
+- Started from Steam on a Steam Deck or in Big Picture (Linux), Steam's keyboard comes up for the question and types into
+  the window's field, which then stands at the top with no keys of its own; a button goes back to those. The builder opens
+  it ([sandbox](sandbox.md#what-the-builder-does-for-the-game)); did it not open, the window has its own keys after all.
+  The menu's text fields call it up too, and its keys count whatever Controls > Keyboard says
+  (`longshot-game`'s `steam_keyboard.rs`). A Wayland desktop with an on-screen keyboard shows its
+  own for the field, as for any (SDL asks). Windows' touch keyboard is not called up: it has no documented way that works
+  for a game, and a controller cannot type on it.
+- The game's own check of the text (`SetTextCheckCallback`) runs on the thread that asked, once per OK. Its message shows in
+  the window, and the player types on, or confirms when it is a question.
+- `nn::ngc`'s word filter, which such a check often asks, is ready and finds no word: the console's lists are not here.
+
+Nobody waits for ever. A question is answered with no player in a run without a window (`HOS_HEADLESS`) and when nothing
+reads it for 5 s: with the text the game starts with, or a
+cancel when that will not do. `HOS_KEYBOARD_TEXT=<text>` answers every question with that text. The log has each
+question and its end (`keyboard:`). A password is shown as dots. The keyboards that stay beside the game
+(`ModelessKeyboard`) are not answered yet.
 
 ## Vibration
 
@@ -365,6 +441,35 @@ in its camera's update and says when it used it. Ocarina's is
 [`games/oot/crates/game-core/src/camera/gyro.rs`](../../../games/oot/crates/game-core/src/camera/gyro.rs), at its camera's
 stick.
 
+## The mouse as a Joy-Con 2
+
+A Joy-Con 2 laid down on its side is a mouse, and some games play with it. [`host/joycon_mouse.c`](../../../host/joycon_mouse.c)
+is `nn::hid`'s sensor service for it (`GetJcmsHandle`, `GetJcmsStates`), given by the PC's mouse in a game whose package sets
+`HOS_JOYCON_MOUSE`; a game may read the same one as a pointer with buttons (`GetNmouseStates`). In every other game there is no
+sensor: a game with no package that reads one has a line about it in its `compatibility.txt`, and none turns it on by itself.
+
+- Where a game takes controllers only as these Joy-Con 2s (`mice_only`, `SetSupportedNpadStyleSet`),
+  every player's controller is a right one (`right_joycon`): its one stick is the left one, and it has one motion sensor, on
+  its edge while laid down. The game takes it as held sideways, in its menus always: each button is given as the one at its
+  place then (A as X), the stick turned with it, and the D-pad as the stick. L and R are SL and SR, and while it is laid down
+  R and ZR are themselves. Each player after the first ([Several players](#several-players)) then has a mouse of their own:
+  the right stick, up to 1500 counts a second and finer near its middle, and with Motion style on Custom that controller's
+  gyroscope. Its first motion lays it down, the left stick lifts it. The PC's mouse is player 1's alone, and their gyroscope
+  moves nothing there. The game itself says who aims: the one whose Joy-Con lies down. In split screen, where each has a ship
+  of their own, gyro aiming alone lays a player's down, as it does player 1's, and the game's rules see their controller
+  (`GameCode::pad_of`).
+- Player 1's right Joy-Con is the captured mouse. The controller the game sees stays the one it is; the sensor is told beside it.
+- Each read of the controller makes one state: the mouse's motion since the last one, times Mouse sensitivity, with the two
+  inversions. The last 16 are kept, as on the console, and the parts of a count carry over.
+- The Joy-Con is laid down when the mouse moves 4 counts in one read, and lifted when a controller's button or stick is used, so
+  the game follows what the player used last. The keyboard and the mouse's buttons change nothing. Laid down, its motion sensor
+  says it stands on its edge (`six_axis_states`), which games check.
+- With Motion style on Custom, the gyroscope is the same mouse: [`host/gyro_aim.c`](../../../host/gyro_aim.c)'s turn (its space,
+  sensitivities, dead zone, tightening and touchpad) becomes 20 counts a degree. The Joy-Con then stays down while the controller
+  is used, as the sticks fly while the gyroscope aims. A game's rules can tell what the controllers press from what the
+  keyboard, the mouse and scripts do (`PadRead`'s `pads` and `rest`), to keep a controller's buttons as they are there.
+- Mouse aiming (`system/controls:mouse_aiming`) off: the mouse is never captured, and there is no sensor but for the gyroscope. Mouse camera has no part here.
+
 ## Input recordings
 
 An input recording writes down what the player's input does to the game, where it reaches it, and gives it back: the
@@ -604,6 +709,7 @@ Scripted input for test runs (`HOS_INPUT_SCRIPT`, `HOS_INPUT_LIVE`) is in [devel
 | `host/tests/input/input_movie.cpp` | Input recordings: the format, the recorder, playback, the frame alignment, loads, actions and rows, drift correction and divergence, starting and stopping at run time, routes |
 | `tests/py/test_routes.py` | Routes hold only what a route may (`games/oot/routes/`) |
 | `host/tests/input/mouse_stick.c` | The mouse as the right stick, and a mod's pointer capture leaving it the mouse's motion |
+| `host/tests/input/joycon_mouse.c` | The mouse as a Joy-Con 2: the states, what lays it down and lifts it, the gyroscope's turn, the other players' own, the setting off |
 | `host/tests/input/mouse_native.c`, `cargo test -p game-core camera::mouse` | The native mouse in every camera node, its hook sites, the aim's sensitivity, and the recordings' rule |
 
 None of these needs a controller; check a physical device in the game.

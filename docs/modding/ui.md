@@ -326,7 +326,7 @@ the keys and the controller in each theme: `BuiltinTheme` ([above](#the-built-in
 `Keybind`, its button's or chord's, and with `onMore` a … that opens the rest of it; the focus keys `focusKey`,
 `<focusKey>:pad` and `<focusKey>:more`; a keybind setting's `SettingRow` is one; a chord shows by its buttons' labels,
 `ls+rs` as `L3 + R3`, as `chordLabel(text)` gives them; `keyOff` or `padOff` a cell's value read-only, in the warning
-colour with `warn`; `icon` in its label at `iconAt`, as a `Field`'s), `TextInput` (typed in the engine, the IME's too; `onSubmit` on Enter), `Tabs` (`titles` and a panel each), `Field` (a label and a control in the menu's row: every
+colour with `warn`; `icon` in its label at `iconAt`, as a `Field`'s), `TextInput` (typed in the engine, the IME's too; `onSubmit` on Enter; `password` shows a dot for each letter; `takesTyping`: [typed into while the controller is on the keys](#keys-on-the-screen)), `Tabs` (`titles` and a panel each), `Field` (a label and a control in the menu's row: every
 Field's control one width, 55% of the row and at least 280, its label the rest on one line; `compact`: the control as wide as it is, the label taking all the rest (a labelled `Checkbox` is such a row); with no label, the control
 across the row, from the labels' start to the controls' end; `icon`: drawn in the label's line between its first `iconAt` characters and the rest, at its end when `iconAt` is left out, in place of the `iconSpan` characters there (an icon that draws them itself, in a box of its own width, so the icons of rows one under another line up); `behind`: what is drawn behind the row's label and control, [below](#a-fill-behind-a-row)), `Link` (a link to another page or a row's own action: a
 well across the row, its label, an optional muted `value` and a chevron; `inline` for a row
@@ -477,6 +477,29 @@ function Places({ onPick }: { onPick: (place: string) => void }) {
       {found.map((p) => <Link key={p.label} label={p.label} onPress={() => onPick(p.label)} />)}
       {found.length ? null : <Note tone="muted">Nothing matches.</Note>}
     </>
+  );
+}
+```
+
+### Keys on the screen
+
+`ScreenKeyboard` is the keys alone, for a page or a window of your own: `layouts`, each with a key that goes to it
+(`keyLayouts(sample, more)` gives the kit's: the letters of the language `sample` is written in, the Latin ones, and with
+`more` signs and letters with accents), `onKey`, `onDelete`, and with `capitals` a key for capital letters. Over it, a
+`TextInput` with `takesTyping` takes a real keyboard the whole time its window has the focus, while the controller or the
+mouse presses the keys. There Escape closes the window, and the controller's Back takes a character away before it
+closes it:
+
+```tsx
+function Name({ onDone }: { onDone: (name: string) => void }) {
+  const [text, setText] = useState("");
+  return (
+    <Window title="Name">
+      <TextInput takesTyping label="Name" value={text} onChange={setText} onSubmit={onDone} />
+      <ScreenKeyboard layouts={keyLayouts("", true)} capitals autoFocus spaceLabel="Space" deleteLabel="Delete"
+        onKey={(c) => setText((was) => was + c)} onDelete={() => setText((was) => [...was].slice(0, -1).join(""))} />
+      <Button onPress={() => onDone(text)}>OK</Button>
+    </Window>
   );
 }
 ```

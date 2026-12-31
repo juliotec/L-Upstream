@@ -126,7 +126,7 @@ the player installs, or copies in, passing for one of Longshot's own.
 | `mods.inspect` | Can see how your other mods run: their time, memory, faults and log | `inspect()`, `logs()`, `inspectSaveFlags()` of `longshot/mods` |
 | `mods.control` | Can restart your other mods and switch them on and off | `restart()`, `setEnabled()`, `reload()`, `setSaveFlag()` of `longshot/mods` |
 | `ipc` | Can talk to other programs on this PC through the local sockets or pipes it names | [`longshot/ipc`](ipc.md)'s `connect()`, to the endpoints its manifest's `"ipc"` declares |
-| `settings.host` | Can change every setting of the Insert menu | every member of `longshot/settings-host` (the menu, `system/menu`) |
+| `settings.host` | Can change every setting of the Insert menu | every member of `longshot/settings-host` (the menu, `system/menu`), `longshot/players-host` (the Players page, `system/players`) and `longshot/keyboard-host` (the software keyboard, `system/keyboard`) |
 | `mods.host` | Can switch your mods on and off, change their settings and permissions, and restart the game | every member of `longshot/mods-host` (the Mods tab, `system/mods-tab`; the menu, `system/menu`, whose search reads `tab()` and its events and makes no edit) |
 | `progress.host` | Can change your save's story progress, chests and collectibles | every member of `longshot/progress-host` (the Cheats' Progress and Collectibles pages, `system/debug-progress`) |
 

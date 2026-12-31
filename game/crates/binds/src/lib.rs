@@ -87,6 +87,8 @@ pub mod control {
     /// The last of them.
     pub const ACT_LAST: usize = 37;
 }
+use std::sync::OnceLock;
+
 use control::{A, ACT_FIRST, ACT_LAST, B, HUD, LS, NOTE_FIRST, NOTE_LAST, SPRINT, WALK, X, Y};
 
 /// The gamepad's inputs the rules name (`HOS_PAD_*`).
@@ -243,6 +245,29 @@ const KEY_DEFAULT: [[u8; 2]; N] = [
     [0, 0],
 ];
 
+/// The default keys of the running game ([`set_own_keys`]); none set: [`KEY_DEFAULT`].
+static OWN_KEYS: OnceLock<[[u8; 2]; N]> = OnceLock::new();
+
+/// Gives the running game default keys of its own (its package's `[keys]`): each control named ([`NAMES`]) its first and
+/// second key's code, 0 none, on a US keyboard. Said once, before the settings are read. A name that is none is left out.
+pub fn set_own_keys<'a>(own: impl Iterator<Item = (&'a str, [u8; 2])>) {
+    let _ = OWN_KEYS.set(keys_with(own));
+}
+
+fn keys_with<'a>(own: impl Iterator<Item = (&'a str, [u8; 2])>) -> [[u8; 2]; N] {
+    let mut keys = KEY_DEFAULT;
+    for (name, codes) in own {
+        if let Some(i) = NAMES.iter().position(|n| *n == name) {
+            keys[i] = codes;
+        }
+    }
+    keys
+}
+
+fn own_keys() -> &'static [[u8; 2]; N] {
+    OWN_KEYS.get().unwrap_or(&KEY_DEFAULT)
+}
+
 /// Sprint's moves, as `sprint_auto_bind` holds them (`HOS_SPRINT_AUTO_*`): what turning Sprint on moved, so that
 /// turning it off puts back no more than that.
 const AUTO_KEY: u32 = 1;
@@ -377,7 +402,7 @@ pub struct Table {
 
 impl Default for Table {
     fn default() -> Self {
-        let mut slots = Slots { pad: [[-1; 2]; N], key: KEY_DEFAULT };
+        let mut slots = Slots { pad: [[-1; 2]; N], key: *own_keys() };
         for (i, (slot, code)) in slots.pad.iter_mut().zip(PAD_DEFAULT).enumerate() {
             slot[0] = pad_slot(i, code).unwrap_or(-1);
         }
@@ -440,7 +465,7 @@ impl Table {
         {
             t.vacated = mask;
         }
-        let walk = KEY_DEFAULT[WALK][0];
+        let walk = own_keys()[WALK][0];
         let taken = !walk_named && t.slots.key.iter().enumerate().any(|(i, k)| i != WALK && k.contains(&walk));
         if taken {
             t.slots.key[WALK][0] = 0;
@@ -886,7 +911,7 @@ impl Table {
 
     /// The default keys on this table's keyboard.
     fn key_defaults(&self) -> [[u8; 2]; N] {
-        KEY_DEFAULT.map(|keys| keys.map(|code| key_on(self.keyboard, code)))
+        own_keys().map(|keys| keys.map(|code| key_on(self.keyboard, code)))
     }
 
     /// The slots a layout left empty that are still empty (a bit each, `button * 2 + slot`).

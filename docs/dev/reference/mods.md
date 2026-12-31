@@ -54,6 +54,8 @@ game plays). A mod made for emulators keeps **their layout** (bare `romfs/`, `ex
 | [`games/oot/mods/cheats`](../../../games/oot/mods/cheats) | The cheats system mod: runs the mods' Atmosphere cheats |
 | [`builder/crates/game-files/src/patches.rs`](../../../builder/crates/game-files/src/patches.rs) | Reads the code mods' ExeFS patches at build time (build-driver's `clashes.rs` refuses those that would stop a hook site); the image (`builder/crates/image`'s `build`) writes them into `main` before it is relocated and lifted |
 | `game/mods/mods-tab` | The Insert menu's Mods tab, a TypeScript system mod over `longshot/mods-host` (`game/crates/longshot-game/src/mods_host.rs`): the loader's rows, its edits by id |
+| `game/mods/keyboard` | The console's software keyboard, a TypeScript system mod over `longshot/keyboard-host`: the window a game's question for a text opens ([The software keyboard](input.md#the-software-keyboard)) |
+| `game/mods/players` | The Controls tab's Players page, a TypeScript system mod over `longshot/players-host`: which controller plays for whom ([Several players](input.md#several-players)) |
 
 ## What a mod is (the game's loader, the emulators' layout)
 

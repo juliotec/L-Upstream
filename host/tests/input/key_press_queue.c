@@ -45,6 +45,9 @@ static void key_event(int scancode, int repeat, int mod, int bridge) {
 }
 static void key_down(int scancode, int repeat, int mod) { key_event(scancode, repeat, mod, 0); }
 
+static int wheel_given[2];
+void hos_hid_wheel(int down) { wheel_given[down]++; }   /* (nn_hid.c: the notch as a control's key) */
+
 int main(void) {
     int (*take)(int) = host_take_key_press;
     CHECK(take != NULL);                        /* the renderer has the queue on Linux (LsVkHost.take_key_press) */
@@ -121,6 +124,7 @@ int main(void) {
     hos_vk_note_wheel(-40);
     hos_key_take_presses(got);
     CHECK(got[1] == 0x80);                      /* WheelDown */
+    CHECK(wheel_given[0] == 4 && wheel_given[1] == 1);   /* each notch a press of a control */
     CHECK(!take(0x0E) && !take(0x0F));          /* the menu's queue: nothing */
     return 0;
 }

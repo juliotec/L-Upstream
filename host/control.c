@@ -331,6 +331,8 @@ typedef struct {
 
 typedef struct {
     int used, group, exclusive, stick_set;
+    int player;                  /* whose controller it presses: 0 player 1 */
+    int places;                  /* buttons are places on the controller, for that player's bindings (hos_control_places) */
     int conn, conn_gen, waited;  /* the client that sent it; waited: a request waits for its end (else it is freed then) */
     int64_t at, frames, start;   /* start: -1 until the first controller read after the request */
     uint64_t buttons;
@@ -437,23 +439,47 @@ static void mem_service(void) {
 }
 
 /* ---- the controller's read (nn_hid.c read_input, the game's thread) ---- */
-int hos_control_input(uint64_t *buttons, int32_t stick[4]) {
+/* Whether an input is held at this frame; its frames count from the first read of its player's controller. (under G.mu) */
+static int input_held(Input *in, int64_t frame) {
+    if (in->start < 0) in->start = frame + in->at;
+    return frame >= in->start && frame < in->start + in->frames;
+}
+uint64_t hos_control_places(int player, int32_t stick[4]) {
+    /* (each button's place on a Switch pad, by its HidNpadButton bit: binds::PAD_DEFAULT) */
+    static const signed char place[16] = {HOS_PAD_EAST,      HOS_PAD_SOUTH,     HOS_PAD_NORTH,    HOS_PAD_WEST,
+                                          HOS_PAD_LSTICK,    HOS_PAD_RSTICK,    HOS_PAD_LSHOULDER, HOS_PAD_RSHOULDER,
+                                          HOS_PAD_LTRIGGER,  HOS_PAD_RTRIGGER,  HOS_PAD_START,    HOS_PAD_BACK,
+                                          HOS_PAD_LEFT,      HOS_PAD_UP,        HOS_PAD_RIGHT,    HOS_PAD_DOWN};
     if (!hos_control_on) return 0;
-    if (G.mem_level) mem_service();
+    const int64_t frame = G.game->frame();
+    uint64_t out = 0;
+    ctl_lock(&G.mu);
+    for (int i = 0; i < CTL_INPUTS; i++) {
+        Input *in = &G.inputs[i];
+        if (!in->used || !in->places || in->player != player || !input_held(in, frame)) continue;
+        for (int b = 0; b < 16; b++)
+            if (in->buttons >> b & 1) out |= 1ULL << place[b];
+        for (int k = 0; k < 4; k++)
+            if (in->stick_set >> k & 1) stick[k] = in->stick[k];
+    }
+    ctl_unlock(&G.mu);
+    return out;
+}
+int hos_control_input(int player, uint64_t *buttons, int32_t stick[4]) {
+    if (!hos_control_on) return 0;
+    if (G.mem_level && !player) mem_service();
     const int64_t frame = G.game->frame();
     int exclusive = 0;
     ctl_lock(&G.mu);
     for (int i = 0; i < CTL_INPUTS; i++) {
         Input *in = &G.inputs[i];
-        if (!in->used) continue;
-        if (in->start < 0) in->start = frame + in->at;
-        const int64_t end = in->start + in->frames;
-        if (frame >= in->start && frame < end) {
+        if (!in->used || in->player != player) continue;
+        if (input_held(in, frame) && !in->places) {   /* (by place: the controller's own, hos_control_places) */
             *buttons |= in->buttons;
             for (int k = 0; k < 4; k++)
                 if (in->stick_set >> k & 1) stick[k] = in->stick[k];
         }
-        if (in->exclusive && frame < end) exclusive = 1;
+        if (in->exclusive && frame < in->start + in->frames) exclusive = 1;
     }
     ctl_unlock(&G.mu);
     return exclusive;
@@ -648,7 +674,7 @@ static int input_names(Input *in, const char *s, char *err, size_t cap) {
 }
 static int32_t axis_value(double v) { v = v < -1 ? -1 : v > 1 ? 1 : v; return (int32_t)lround(v * 32767); }
 
-/* One step of press, stick or sequence (its keys: buttons, frames, at, stick + x/y, lx ly rx ry) into in */
+/* One step of press, stick or sequence (its keys: buttons, by, player, frames, at, stick + x/y, lx ly rx ry) into in */
 static int input_from(const JDoc *d, int obj, Input *in, int64_t default_frames, char *err, size_t cap) {
     memset(in, 0, sizeof *in);
     int bad = 0;
@@ -677,7 +703,13 @@ static int input_from(const JDoc *d, int obj, Input *in, int64_t default_frames,
         if (j_get(d, obj, axes[k])) in->stick[k] = axis_value(num_arg(d, obj, axes[k], 0, &bad)), in->stick_set |= 1 << k;
     in->frames = whole(num_arg(d, obj, "frames", (double)default_frames, &bad));
     in->at = whole(num_arg(d, obj, "at", 0, &bad));
-    if (bad) return snprintf(err, cap, "frames, at, x, y: numbers"), 0;
+    const int64_t player = whole(num_arg(d, obj, "player", 1, &bad));
+    if (bad) return snprintf(err, cap, "player, frames, at, x, y: numbers"), 0;
+    if (player < 1 || player > 8) return snprintf(err, cap, "player: 1 to 8"), 0;
+    in->player = (int)player - 1;
+    const char *by = str_arg(d, obj, "by");
+    if (by && strcmp(by, "place") && strcmp(by, "button")) return snprintf(err, cap, "by: button or place"), 0;
+    in->places = by && !strcmp(by, "place");
     if (in->frames < 1 || in->frames > 216000) return snprintf(err, cap, "frames: 1 to 216000"), 0;
     if (in->at < 0 || in->at > 216000) return snprintf(err, cap, "at: 0 to 216000 frames"), 0;
     if (!in->buttons && !in->stick_set) return snprintf(err, cap, "nothing to press: buttons, or a stick"), 0;
@@ -751,7 +783,13 @@ static void cmd_input(int ci, const JDoc *d, int req, const char *id, const char
         const char *script = str_arg(d, req, "script");
         const char *units = str_arg(d, req, "units");
         if (units && strcmp(units, "frames") && strcmp(units, "hos")) return reply_error(c, id, "bad_request", "units: frames or hos");
-        if (script) n = input_script(script, steps, CTL_INPUTS, units && !strcmp(units, "hos"), err, sizeof err);
+        if (script) {
+            int wrong = 0;
+            const int64_t player = whole(num_arg(d, req, "player", 1, &wrong));
+            if (wrong || player < 1 || player > 8) return reply_error(c, id, "bad_request", "player: 1 to 8");
+            n = input_script(script, steps, CTL_INPUTS, units && !strcmp(units, "hos"), err, sizeof err);
+            for (int k = 0; k < n; k++) steps[k].player = (int)player - 1;
+        }
         else if (list && list->type == J_ARR) {
             for (int k = list->first; k >= 0 && n >= 0; k = d->n[k].next) {
                 if (n >= CTL_INPUTS) n = -1, snprintf(err, sizeof err, "more than %d steps", CTL_INPUTS);
@@ -1684,6 +1722,25 @@ static void cmd_key(int ci, const JDoc *d, int req, const char *id) {
     reply_end(c, &b);
 }
 
+/* (tests) controllers that are not there, for a game that takes several players: {"cmd":"controllers","count":3}. press,
+   stick and sequence drive each by `player`. With no count nothing changes: who is there now */
+static void cmd_controllers(int ci, const JDoc *d, int req, const char *id) {
+    Conn *c = &G.conns[ci];
+    int bad = 0;
+    const int64_t n = whole(num_arg(d, req, "count", -1, &bad));
+    if (bad || n < -1 || n > 8) return reply_error(c, id, "bad_request", "controllers: count, 0 to 8");
+    if (!G.game->controllers) return reply_error(c, id, "unavailable", "no controllers here");
+    uint32_t there = 0;
+    const int most = G.game->controllers((int)n, &there);
+    Buf b = {0};
+    reply_start(&b, id, 1);
+    buf_printf(&b, ",\"most\":%d,\"players\":[", most);
+    for (int p = 0, k = 0; p < 8; p++)
+        if (there >> p & 1) buf_printf(&b, k++ ? ",%d" : "%d", p + 1);
+    buf_puts(&b, "]");
+    reply_end(c, &b);
+}
+
 /* (longshot, tests) the Insert menu's key, now and headless too: {"cmd":"menu_key","key":"down"} (control_menu_key.h's
    names). One press a request: the menu takes each key once a frame, so a test waits a frame or two between keys */
 static void cmd_menu_key(int ci, const JDoc *d, int req, const char *id) {
@@ -2219,6 +2276,7 @@ static void request(int ci, const char *line, size_t len) {
     else if (!strcmp(cmd, "relaunch")) cmd_relaunch(ci, id);
     else if (!strcmp(cmd, "key")) cmd_key(ci, &d, req, id);
     else if (!strcmp(cmd, "menu_key")) cmd_menu_key(ci, &d, req, id);
+    else if (!strcmp(cmd, "controllers")) cmd_controllers(ci, &d, req, id);
     else if (!strcmp(cmd, "pointer")) cmd_pointer(ci, &d, req, id);
     else if (!strcmp(cmd, "record")) cmd_record(ci, &d, req, id);
     else if (!strcmp(cmd, "play")) cmd_play(ci, &d, req, id);
@@ -2722,6 +2780,11 @@ static const char *game_stage_dir(void) {
 }
 int hos_re_trace(const char *stop_path, char *out, size_t cap);   /* (guest_profile.c) */
 int hos_re_watch(uint64_t addr, uint64_t size, const char *stop_path, char *out, size_t cap);   /* (re_watch.c) */
+static int game_controllers(int n, uint32_t *there) {
+    const int most = game_players_test(n);
+    *there = game_players_there();
+    return most;
+}
 static HosControlGame game = {
     .frame = game_frame, .frame_info = rx_control_frame_info, .shot = rx_control_shot, .shot_pair = rx_control_shot_pair,
     .game_setting = rx_control_game_setting,
@@ -2738,7 +2801,7 @@ static HosControlGame game = {
 #ifndef _WIN32
     .key = hos_display_push_key, .pointer = hos_display_pointer,
 #endif
-    .menu_key = hos_vk_note_bridge_key_press, .stage_dir = game_stage_dir, .trace = hos_re_trace,
+    .controllers = game_controllers, .menu_key = hos_vk_note_bridge_key_press, .stage_dir = game_stage_dir, .trace = hos_re_trace,
     .watch = hos_re_watch,
 };
 

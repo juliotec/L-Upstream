@@ -22,6 +22,7 @@ static void *window;
 static void hos_sdl_relative_mouse(void *w, int on) { (void)w, (void)on; }
 #include "host_settings.h"
 int setting_value(const char *field, int otherwise) { (void)field; return otherwise; }
+int hos_mouse_off(void) { return 0; }   /* (host/joycon_mouse.c: the mouse is the game's) */
 #include "cut/cursor_linux_capture.inc"
 int64_t hos_player_input_ns(void) { return input_ns; }
 static void pad(void) { input_ns = ++now_ns; }

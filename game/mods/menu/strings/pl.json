@@ -442,6 +442,8 @@
   "Mouse 4": "Mysz 4",
   "Mouse 5": "Mysz 5",
   "Mouse camera": "Kamera myszy",
+  "Mouse aiming": "Celowanie myszą",
+  "Aim with the mouse, as with a Joy-Con 2 used as a mouse on the console. Click in the window and move the mouse: the game changes to its mouse controls, and back when you use a controller.": "Celuj myszą, jak Joy-Conem 2 używanym jako mysz na konsoli. Kliknij w oknie i porusz myszą: gra przejdzie na sterowanie myszą, a po użyciu kontrolera wróci do zwykłego.",
   "Mouse aim sensitivity": "Czułość celowania myszą",
   "Mouse sensitivity": "Czułość myszy",
   "Move and look with your usual controls. Page Up / Page Down or R / L changes height.": "Poruszaj się i rozglądaj zwykłym sterowaniem. Page Up / Page Down lub R / L zmienia wysokość.",
@@ -1409,7 +1411,7 @@
   "The game around you: the game's camera turns and moves with your head.": "Gra wokół ciebie: kamera gry obraca się i porusza razem z twoją głową.",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "Z włączonymi goglami VR: jak gra jest w nich pokazywana. Trzecia osoba rysuje obraz w rozmiarze oka gogli od następnego uruchomienia.",
   "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "Rysuje obraz osobno dla każdego oka, dzięki czemu świat ma prawdziwą głębię. Każda klatka trwa dłużej.",
-"Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Zadziała po restarcie. Pierwsze uruchomienie ponownie przygotuje shadery, więc potrwa dłużej.",
+  "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Zadziała po restarcie. Pierwsze uruchomienie ponownie przygotuje shadery, więc potrwa dłużej.",
   "Adult's Wallet": "Sakiewka dorosłego",
   "Arrows": "Strzały",
   "Big Bomb Bag": "Duża sakwa na bomby",
@@ -1548,5 +1550,12 @@
   "Puts the menu's panel in the headset back to its first place and size.": "Przywraca panelowi menu w goglach początkowe miejsce i rozmiar.",
   "Stereo 3D": "Stereoskopowe 3D",
   "Shown now: Native, the game's own HDR.": "Teraz na ekranie: Natywny, własny HDR gry.",
-  "Shown now: Expanded. The game presents no HDR picture of its own.": "Teraz na ekranie: Rozszerzony. Gra nie wyświetla własnego obrazu HDR."
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "Teraz na ekranie: Rozszerzony. Gra nie wyświetla własnego obrazu HDR.",
+  "Players": "Gracze",
+  "Which controller plays for whom, when several play on one screen.": "Który kontroler gra za kogo, gdy kilka osób gra na jednym ekranie.",
+  "Player {n}'s controls": "Sterowanie gracza {n}",
+  "Controls of their own": "Własne sterowanie",
+  "Off: the same as player 1's, their changes too. On: starts as a copy of them, to change for this player alone. Turning it off again forgets the changes.": "Wył.: takie samo jak gracza 1, razem z jego zmianami. Wł.: zaczyna się od jego kopii, zmienianej tylko dla tego gracza. Ponowne wyłączenie usuwa zmiany.",
+  "Puts this player's bindings back to the defaults.": "Przywraca domyślne przypisania tego gracza.",
+  "Put this player's bindings back to the defaults?": "Przywrócić domyślne przypisania tego gracza?"
 }

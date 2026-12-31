@@ -421,6 +421,8 @@ The API is a few modules, each imported by name. *From the schema:*
 | `longshot/settings-host/store` | The settings host's rows, declarations and status kept for the mod, pushed by the game (`rowsChanged`, `changed`), and hooks over them: useRow, useDecls, useRows, useStatus, useMenu. | [ui.md](ui.md) | (none) | [longshot/settings-host/store](reference.md#longshotsettings-hoststore) |
 | `longshot/mods-host` | The Mods tab's data and edits: for Longshot's own Mods tab, a system mod (`mods.host`, which a player's mod cannot hold). | `state`, `tab`, `settings`, `find`, `options`, `startupFailed`, `setMods`, `edit`, `restartToApply`, `profileChanged`, `stateChanged` | `mods.host` | [longshot/mods-host](reference.md#longshotmods-host) |
 | `longshot/benchmark` | The built-in benchmark's run: for Longshot's own benchmark, a system mod (`benchmark`, which a player's mod cannot hold). | `run`, `request`, `noon`, `finish`, `stop`, `copy`, `openLogs`, `play`, `playback` | `benchmark` | [longshot/benchmark](reference.md#longshotbenchmark) |
+| `longshot/players-host` | Which controller is whose, in a game several can play on one screen: for Longshot's own Players page, a system mod (`settings.host`, which a player's mod cannot hold). | `state`, `divide`, `give`, `settle`, `changed` | `settings.host` | [longshot/players-host](reference.md#longshotplayers-host) |
+| `longshot/keyboard-host` | The console's software keyboard, as the game asks for it: for Longshot's own on-screen keyboard, a system mod (`settings.host`, which a player's mod cannot hold). | `state`, `problem`, `accept`, `cancel`, `goOn`, `ownKeys`, `changed` | `settings.host` | [longshot/keyboard-host](reference.md#longshotkeyboard-host) |
 | `longshot/stats` | The renderer's frame statistics, read only (`stats.read`): the frame rate, the frame time, the graph's columns, where the time goes, the renderer's counters; and what this PC renders with (`stats.system`). | `frame`, `graph`, `history`, `system`, `modTime`, `mods` | `mods.inspect`, `none`, `stats.read`, `stats.system` | [longshot/stats](reference.md#longshotstats) |
 | `longshot/map` | The game's map screens (the pause map and the minimap): what they show, the mod's own marker layers on them, the game's own icons, where things are on screen, and the map cursor. | `screen`, `pageAt`, `layer`, `add`, `gameIcons`, `override`, `toScreen`, `fromScreen`, `markerAt`, `setFloor`, `changed`, `focused`, `chosen`, `cursor` | `map.draw`, `state.read` | [longshot/map](reference.md#longshotmap) |
 | `longshot/progress` | The Progress catalogue (what there is to do in the game, each line by a named id) and each line's state in the save being played, evaluated by the game for every mod. | `catalogue`, `details`, `lists`, `text`, `states`, `changed` | `none`, `state.read` | [longshot/progress](reference.md#longshotprogress) |
@@ -889,10 +891,12 @@ and these events, in the order they fire within a frame, *from the schema:*
 | `changed.on(listener)` | `longshot/progress-host` | at the `acquire` phase | main | 44 | `progress.host` | [ProgressHostChanged](reference.md#progresshostchanged-record) |
 | `titleMenu.entryFocusChanged.on(listener)` | `longshot/game` | at the `acquire` phase | main | 45 | `ui.titlemenu` | [TitleEntryFocus](reference.md#titleentryfocus-record) |
 | `titleMenu.entryPressed.on(listener)` | `longshot/game` | at the `acquire` phase | main | 46 | `ui.titlemenu` | [TitleEntryPress](reference.md#titleentrypress-record) |
+| `changed.on(listener)` | `longshot/players-host` | at the `acquire` phase | main | 47 | `settings.host` | [PlayersHostChanged](reference.md#playershostchanged-record) |
 | `save.flagChanged.on(listener)` | `longshot/storage` | at the `acquire` phase | main | 48 | `storage` | [SaveFlagChange](reference.md#saveflagchange-record) |
 | `pressed.on(listener)` | `longshot/settings` | at the `acquire` phase | main | 49 | `none` | [SettingPressed](reference.md#settingpressed-record) |
 | `songbookPreview.on(listener)` | `longshot/game` | at the `acquire` phase | main | 50 | `state.read` | [SongbookPreview](reference.md#songbookpreview-record) |
 | `equipmentConfirmed.on(listener)` | `longshot/items` | at the `acquire` phase | main | 51 | `items.read` | [EquipmentConfirmation](reference.md#equipmentconfirmation-record) |
+| `changed.on(listener)` | `longshot/keyboard-host` | at the `acquire` phase | main | 53 | `settings.host` | [KeyboardHostChanged](reference.md#keyboardhostchanged-record) |
 <!-- /generated:events -->
 
 What that means for you:
@@ -1224,6 +1228,14 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `items.setEquipmentWorn`,
 `items.setQuickSelectHidden`,
 `items.setUsableCount`,
+`keyboardHost`,
+`keyboardHost.accept`,
+`keyboardHost.cancel`,
+`keyboardHost.changed`,
+`keyboardHost.goOn`,
+`keyboardHost.ownKeys`,
+`keyboardHost.problem`,
+`keyboardHost.state`,
 `log`,
 `log.debug`,
 `log.error`,
@@ -1315,6 +1327,12 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `player.state.skulltulas`,
 `player.state.velocity`,
 `player.target`,
+`playersHost`,
+`playersHost.changed`,
+`playersHost.divide`,
+`playersHost.give`,
+`playersHost.settle`,
+`playersHost.state`,
 `progress`,
 `progress.catalogue`,
 `progress.changed`,

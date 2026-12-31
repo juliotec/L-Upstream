@@ -45,7 +45,7 @@ block = "static inline void hs_move_turn("
 
 [input_hid_read]
 source = "host/nn_hid.c"
-parts = [{block = "static int keyboard_counts("}, {block = "static int key("},
+parts = [{block = "static int keyboard_counts("}, {between = ["enum { WHEEL_UP", "/* (the Insert menu takes the keyboard"]}, {block = "static int key("},
          {block = "static int game_in_front("},
          {between = ["typedef struct { int64_t start_ms, end_ms;", "static void scripted_input("]}, {block = "static void scripted_input("},
          {between = ["/* (the item carousel's steps)", "/* (end of the item carousel's steps) */"]},
@@ -149,6 +149,10 @@ name = "a key's tilt handed to the game's rules as the pads'"
 replace = [[".pads_right = {pad_aim[0], pad_aim[1]},", ".pads_right = {stick[2], stick[3]},"]]
 
 [[input_hid_npad.mutant]]
+name = "a key's button handed to the game's rules as the pads'"
+replace = [[".pads = pad_word,", ".pads = pad_word | rest_word,"]]
+
+[[input_hid_npad.mutant]]
 name = "the stick the game's rules turned not given to the game"
 replace = [["        memcpy(stick, pad.stick, sizeof pad.stick);\n", ""]]
 
@@ -191,6 +195,35 @@ replace = [["played == MOVIE_PLAY_PAD ? given.pause_cancel : 0", "0"]]
 [[input_hid_npad.mutant]]
 name = "a cancellation from a skipped tick arrives after the new button"
 replace = [["played == MOVIE_PLAY_PAD ? given.pause_cancel : 0", "played == MOVIE_PLAY_PAD && given.pause_cancel"]]
+
+# (player_two: the reads of the players after the first)
+[input_player_two]
+source = "host/nn_hid.c"
+parts = [{block = "static int pads_in_background("}, {block = "uint32_t hos_player_pad_raw("}, {block = "static uint64_t player_buttons("}, {block = "static int player_read("}, {block = "static int mice_only(void) {"}, {block = "static void right_joycon("}, {block = "static void player_states("}]
+
+[[input_player_two.mutant]]
+name = "a press that closed the Insert menu reaches the game"
+replace = [["raw & ~(uint64_t)after_menu[player]", "raw"]]
+
+[[input_player_two.mutant]]
+name = "player 2 plays on over the Insert menu"
+replace = [["const uint64_t counts = menu ? 0 :", "const uint64_t counts ="], ["if (!menu) stick_max", "stick_max"], ["raw & ~(uint64_t)after_menu[player];", "raw;"]]
+
+[[input_player_two.mutant]]
+name = "one player's held input keeps another's from the game"
+replace = [["after_menu[player] =", "after_menu[0] = after_menu[player] ="], ["raw & after_menu[player]", "raw & after_menu[0]"]]
+
+[[input_player_two.mutant]]
+name = "player 3 plays with player 2's bindings"
+replace = [["game_player_controls(player);", "game_player_controls(1);"]]
+
+[[input_player_two.mutant]]
+name = "the one who flies tilts with the mouse's buttons"
+replace = [["[laid ? 2 : 1]", "[2]"]]
+
+[[input_player_two.mutant]]
+name = "a Joy-Con held sideways gives its stick unturned"
+replace = [["stick[2] = -y, stick[3] = x;", "stick[2] = x, stick[3] = y;"]]
 
 [input_glue]
 source = "host/host_glue.c"
@@ -321,7 +354,7 @@ replace = [["S.started && S.over && !S.arrival_given) movie_finish", "S.started 
 
 [ko_key]
 source = "host/nn_hid.c"
-block = "static int key("
+parts = [{between = ["enum { WHEEL_UP", "/* (the Insert menu takes the keyboard"]}, {block = "static int key("}]
 
 [[ko_key.mutant]]
 name = "the keyboard read while the menu holds the input"
@@ -393,6 +426,35 @@ replace = [["return front || pads_in_background(env, menu);", "return 1;"]]
 [mouse_native_c]
 source = "host/mouse_native.c"
 whole = true
+
+# (a Joy-Con 2 as a mouse: nn::hid's Jcms calls)
+[joycon_mouse_c]
+source = "host/joycon_mouse.c"
+whole = true
+
+[[joycon_mouse_c.mutant]]
+name = "every player's Joy-Con 2 is player 1's"
+replace = [["const Sensor *s = &sensors[npad];", "const Sensor *s = &sensors[0];"]]
+
+[[joycon_mouse_c.mutant]]
+name = "a stick moves the aim over a pause"
+replace = [["last[player] && t - last[player] < 100000000 ?", "last[player] ?"]]
+
+[[joycon_mouse_c.mutant]]
+name = "the Joy-Con stays laid down while a controller is used"
+replace = [["now = pad && !gyro ? 0 : was", "now = was"]]
+
+[[joycon_mouse_c.mutant]]
+name = "a controller's sticks lift the Joy-Con while its gyroscope aims"
+replace = [["now = pad && !gyro ? 0 : was", "now = pad ? 0 : was"]]
+
+[[joycon_mouse_c.mutant]]
+name = "a slow mouse loses the parts of a count"
+replace = [["rest[i] -= whole[i]", "rest[i] = 0"]]
+
+[[joycon_mouse_c.mutant]]
+name = "the pointer leaves its rectangle"
+replace = [["at > last ? last : at", "at"]]
 
 [mouse_sens_keys]
 source = "host/nn_hid.c"
@@ -537,7 +599,7 @@ parts = [{between = ["#define PADS_IN_BACKGROUND_SETTING", "\nenum { B_A"]}, {be
 
 [walk_code]
 source = "host/nn_hid.c"
-parts = [{block = "static int key("},
+parts = [{between = ["enum { WHEEL_UP", "/* (the Insert menu takes the keyboard"]}, {block = "static int key("},
          {between = ["static volatile LONG toggle_reset, hud_bind_generation;", "static int sampled_pad(int i, int k) {"]},
          {block = "static int sampled_pad(int i, int k) {"},
          {between = ["static GameRowPlay row_play_rows;", "/* The shortcut owns its physical inputs"]},
@@ -672,7 +734,7 @@ parts = [{block = "void hos_gyro_aim_focus_lost("}, {block = "static int owns_se
          {block = "int hos_gyro_aim_owns_sensor("}, {block = "void hos_gyro_aim_feed("},
          {between = ["int hos_gyro_cam_counts(", "\n"]}, {block = "int hos_gyro_cam_take("},
          {between = ["void hos_gyro_cam_turned(", "\n"]},
-         {block = "int hos_gyro_aim_take_camera_turn("}]
+         {block = "int hos_gyro_aim_take("}, {block = "int hos_gyro_aim_take_camera_turn("}]
 
 [[gyro_gate.mutant]]
 name = "the laser's baseline kept across a change of a mod's reflection"

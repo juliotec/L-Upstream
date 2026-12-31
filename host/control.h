@@ -11,9 +11,12 @@ extern "C" {
 
 /* hos_main.c, at the start: serves the clients the builder hands over when HOS_CONTROL is set (version: the build's, for status) */
 void hos_control_start(const char *version);
-/* nn_hid.c, each read of the controller: the bridge's presses added to buttons and stick. 1 while one of them asked for
-   the player's own devices to be left out (exclusive) */
-int hos_control_input(uint64_t *buttons, int32_t stick[4]);
+/* nn_hid.c, each read of a player's controller (0: player 1): the bridge's presses for that player added to buttons and
+   stick. 1 while one of them asked for the player's own devices to be left out (exclusive) */
+int hos_control_input(int player, uint64_t *buttons, int32_t stick[4]);
+/* nn_hid.c: a player's presses "by":"place" of the bridge now, 1 << HOS_PAD_*, which go through that player's bindings, and
+   its tilts by place, put in the controller's `stick` */
+uint64_t hos_control_places(int player, int32_t stick[4]);
 /* hos_thread.c, each log line: for the clients that subscribed to log lines */
 void hos_control_log(const char *line);
 extern volatile int hos_control_on;
@@ -151,6 +154,9 @@ typedef struct HosControlGame {
     /* (longshot, tests) a press of the Insert menu's key vk (a Windows virtual key: control_menu_key.h) as the bridge's,
        straight to the renderer's key presses (host/rx_backend.c hos_vk_note_bridge_key_press): no window needed, so a
        headless run's menu is driven as RX_VK_MENU_SCRIPT drives it, but now. NULL: none here */
+    /* a test's controllers in place of the real ones (0: those again), n of them, or -1 to change nothing: the most
+       players the game takes, and in there the players there now, a bit each. NULL: none */
+    int (*controllers)(int n, uint32_t *there);
     void (*menu_key)(unsigned vk);
     /* A development build's function-hit trace and write-watch (`trace`, `watch`: host/guest_profile.c's
        hos_re_trace, host/re_watch.c's hos_re_watch; docs/dev/reference/reverse-engineering.md): stop_path NULL starts

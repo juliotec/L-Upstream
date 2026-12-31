@@ -937,11 +937,22 @@ pub struct Editor {
     text: String,
     max_length: Option<usize>,
     multiline: bool,
+    /// A password: parley's editor holds a dot for each letter ([`hidden`]), `text` alone the letters.
+    password: bool,
+}
+
+/// What a password is drawn with, a letter each.
+const DOT: char = '\u{2022}';
+/// `text` as a password field shows it.
+#[must_use]
+pub fn hidden(text: &str) -> String {
+    text.chars().map(|_| DOT).collect()
 }
 
 impl std::fmt::Debug for Editor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Editor").field("text", &self.text).finish_non_exhaustive()
+        let text = if self.password { hidden(&self.text) } else { self.text.clone() };
+        f.debug_struct("Editor").field("text", &text).finish_non_exhaustive()
     }
 }
 
@@ -963,8 +974,15 @@ impl Editor {
             }
         }
         editor.set_text(text);
-        let mut e =
-            Self { editor, style: style.clone(), scale, text: text.to_owned(), max_length: None, multiline: false };
+        let mut e = Self {
+            editor,
+            style: style.clone(),
+            scale,
+            text: text.to_owned(),
+            max_length: None,
+            multiline: false,
+            password: false,
+        };
         let Fonts { fcx, lcx, .. } = fonts;
         e.editor.driver(fcx, lcx).move_to_text_end();
         e
@@ -976,10 +994,10 @@ impl Editor {
         &self.text
     }
 
-    /// The selection's text (none while it is a caret, or composing).
+    /// The selection's text (none while it is a caret, or composing, or in a password: that is not copied).
     #[must_use]
     pub fn selected_text(&self) -> Option<&str> {
-        if self.editor.is_composing() { None } else { self.editor.selected_text() }
+        if self.password || self.editor.is_composing() { None } else { self.editor.selected_text() }
     }
 
     /// Its style.
@@ -991,8 +1009,33 @@ impl Editor {
     /// The text replaced (the caret kept where it can be; a composition ended).
     pub fn set_text(&mut self, fonts: &mut Fonts, text: &str) {
         fonts.for_text(text);
-        self.editor.set_text(text);
+        if self.password {
+            text.clone_into(&mut self.text);
+            self.editor.set_text(&hidden(text));
+        } else {
+            self.editor.set_text(text);
+        }
         self.refresh(fonts);
+    }
+
+    /// Its letters are not shown: a dot each, and none to copy. Asked right after [`Editor::new`], the caret at the end.
+    pub fn set_password(&mut self, fonts: &mut Fonts) {
+        self.password = true;
+        self.editor.set_text(&hidden(&self.text));
+        let Fonts { fcx, lcx, .. } = &mut *fonts;
+        self.editor.driver(fcx, lcx).move_to_text_end();
+        self.refresh(fonts);
+    }
+
+    /// Of a password, the letters a key left: those before the caret now and those after it.
+    fn cut_password(&mut self) {
+        let caret = self.editor.raw_selection().focus().index() / DOT.len_utf8();
+        let after = (self.editor.raw_text().len() / DOT.len_utf8()).saturating_sub(caret);
+        let all = self.text.chars().count();
+        if caret + after < all {
+            self.text =
+                self.text.chars().enumerate().filter(|(i, _)| *i < caret || *i >= all - after).map(|c| c.1).collect();
+        }
     }
 
     /// The width its lines wrap at (virtual px; `None`: none).
@@ -1015,13 +1058,18 @@ impl Editor {
     fn refresh(&mut self, fonts: &mut Fonts) {
         let Fonts { fcx, lcx, .. } = fonts;
         self.editor.refresh_layout(fcx, lcx);
-        let s = self.editor.text();
-        self.text = s.chars().collect();
+        if !self.password {
+            let s = self.editor.text();
+            self.text = s.chars().collect();
+        }
     }
 
     /// A key (a Windows virtual-key code) with Shift and Ctrl as held.
     pub fn key(&mut self, fonts: &mut Fonts, vk: u16, shift: bool, ctrl: bool) -> EditOutcome {
         use crate::input::vk as k;
+        if self.password && self.editor.is_composing() {
+            self.clear_compose(fonts);
+        }
         let before = self.text.len();
         let before_text = (before <= 4096).then(|| self.text.clone());
         let sel_before = *self.editor.raw_selection();
@@ -1107,6 +1155,9 @@ impl Editor {
                 _ => EditOutcome::Ignored,
             }
         };
+        if self.password && outcome == EditOutcome::Changed {
+            self.cut_password();
+        }
         if vk == k::RETURN && multiline {
             self.insert(fonts, "\n");
         } else {
@@ -1135,9 +1186,18 @@ impl Editor {
             let Fonts { fcx, lcx, .. } = &mut *fonts;
             self.editor.driver(fcx, lcx).clear_compose();
         }
+        // (the letters the selection stands for: a password's, not its dots)
+        let over = self.editor.raw_selection().text_range();
+        let over = if self.password {
+            let at =
+                |dots: usize| self.text.char_indices().nth(dots / DOT.len_utf8()).map_or(self.text.len(), |(i, _)| i);
+            at(over.start)..at(over.end)
+        } else {
+            over
+        };
         if let Some(max) = self.max_length {
-            let selected = self.editor.selected_text().map_or(0, str::len);
-            let room = max.saturating_sub(self.editor.raw_text().len().saturating_sub(selected));
+            let len = if self.password { self.text.len() } else { self.editor.raw_text().len() };
+            let room = max.saturating_sub(len.saturating_sub(over.len()));
             if s.len() > room {
                 let mut end = room;
                 while end > 0 && !s.is_char_boundary(end) {
@@ -1148,6 +1208,10 @@ impl Editor {
         }
         if !s.is_empty() {
             let Fonts { fcx, lcx, .. } = &mut *fonts;
+            if self.password {
+                self.text.replace_range(over, &s);
+                s = Cow::Owned(hidden(&s));
+            }
             self.editor.driver(fcx, lcx).insert_or_replace_selection(&s);
         }
         self.refresh(fonts);
@@ -1165,6 +1229,8 @@ impl Editor {
         while c > 0 && !preedit.is_char_boundary(c) {
             c -= 1;
         }
+        let dots = self.password.then(|| (hidden(preedit), hidden(&preedit[..c]).len()));
+        let (preedit, c) = dots.as_ref().map_or((preedit, c), |(p, c)| (p.as_str(), *c));
         {
             let Fonts { fcx, lcx, .. } = &mut *fonts;
             self.editor.driver(fcx, lcx).set_compose(preedit, Some((c, c)));
@@ -1739,6 +1805,43 @@ mod tests {
         e.set_compose(&mut f, "x", Some(1));
         e.clear_compose(&mut f);
         assert_eq!(e.text(), "abK");
+    }
+
+    #[test]
+    fn a_password_is_dots_and_its_letters_are_edited_under_them() {
+        let mut f = fonts();
+        let mut e = Editor::new(&mut f, "h\u{e9}l", &style(), 1.0);
+        e.set_password(&mut f);
+        let shown = |e: &Editor| e.editor.raw_text().to_owned();
+        assert_eq!((e.text(), shown(&e).as_str()), ("h\u{e9}l", "\u{2022}\u{2022}\u{2022}"));
+        e.insert(&mut f, "lo");
+        assert_eq!((e.text(), shown(&e).chars().count()), ("h\u{e9}llo", 5));
+        // (Left twice, Backspace, Delete, a letter there)
+        e.key(&mut f, 0x25, false, false);
+        e.key(&mut f, 0x25, false, false);
+        assert_eq!(e.key(&mut f, 0x08, false, false), EditOutcome::Changed);
+        assert_eq!(e.text(), "h\u{e9}lo");
+        assert_eq!(e.key(&mut f, 0x2E, false, false), EditOutcome::Changed);
+        assert_eq!(e.text(), "h\u{e9}o");
+        e.insert(&mut f, "\u{1f600}");
+        assert_eq!((e.text(), shown(&e).chars().count()), ("h\u{e9}\u{1f600}o", 4));
+        // (a selection of the two letters before the caret replaced; it is not copied)
+        e.key(&mut f, 0x25, true, false);
+        e.key(&mut f, 0x25, true, false);
+        assert_eq!(e.selected_text(), None);
+        e.set_max_length(Some(4));
+        e.insert(&mut f, "xyz");
+        assert_eq!(e.text(), "hxyo", "the room is the letters' bytes, not the dots'");
+        // (a composition is dots as well, and its end is a letter)
+        e.set_compose(&mut f, "ka", Some(1));
+        assert!(!shown(&e).contains('k') && e.text() == "hxyo");
+        e.set_max_length(None);
+        e.insert(&mut f, "K");
+        assert_eq!(e.text(), "hxyKo");
+        assert_eq!(e.key(&mut f, 0x41, false, true), EditOutcome::Moved);
+        e.key(&mut f, 0x08, false, false);
+        assert_eq!((e.text(), shown(&e).as_str()), ("", ""));
+        assert!(!format!("{e:?}").contains('K'));
     }
 
     #[test]

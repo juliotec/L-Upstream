@@ -48,6 +48,8 @@ static BOOL GetThreadTimes(HANDLE h, FILETIME *c, FILETIME *e, FILETIME *k, FILE
 /* (host/profiling.c: the profiling mode off, so a long wait is no event) */
 static const char *hos_profiling_dir(void) { return 0; }
 static void hos_profiling_event(const char *fmt, ...) { (void)fmt; }
+static volatile int hos_frames_alone;   /* (host/tests/present/frames_alone.c has these) */
+static int hos_frame_alone(void) { return 0; }
 static int hos_cores(void) { return 2; }
 static int sleeps, ticks;
 static void (*on_sleep)(void);   /* (what the other threads do during one simulated ms: only the test sets it) */

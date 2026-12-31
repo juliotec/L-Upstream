@@ -147,6 +147,8 @@ pub mod out {
     /// the game keeps its controller (but while a pad's Keybind listens in it: [`LISTENS_PAD`]). Every present while it
     /// holds.
     pub const LEAVES_PAD: u32 = 8192;
+    /// With [`LISTENS_PAD`]: whose controller the Keybind listens to (its `player`), from this bit: 0 player 1, to 7.
+    pub const LISTENS_PLAYER_SHIFT: u32 = 16;
 }
 
 /// `LS_UI_CURSOR_*`: the system cursor's shape the UI asks for ([`Output::cursor`]): what a click on what is under the

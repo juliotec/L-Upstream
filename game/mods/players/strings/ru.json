@@ -1,0 +1,18 @@
+{
+  "Nobody": "Никто",
+  "Player {n}": "Игрок {n}",
+  "A controller for each player": "Каждому игроку свой геймпад",
+  "Off: every controller plays as player 1. A game that asks for several players turns it on by itself.": "Выкл.: все геймпады играют за игрока 1. Игра, которой нужно несколько игроков, включает это сама.",
+  "Players": "Игроки",
+  "Controllers": "Геймпады",
+  "No controller is connected.": "Геймпады не подключены.",
+  "The player this controller plays for. The controller whose button was pressed last is in colour.": "Игрок, за которого играет этот геймпад. Геймпад, на котором последним нажали кнопку, выделен цветом.",
+  "keyboard and mouse": "клавиатура и мышь",
+  "no controller": "нет геймпада",
+  "The game asks for {n} players.": "Игре нужно игроков: {n}.",
+  "The game asks for {min} to {max} players.": "Игре нужно игроков: от {min} до {max}.",
+  "Turn on or connect a controller for each: they join by themselves.": "Включите или подключите геймпад для каждого: они присоединятся сами.",
+  "Go on with {n} players": "Продолжить, игроков: {n}",
+  "This player's controls: the Bindings page.": "Управление этого игрока: страница назначений.",
+  "This player's controls: the same as player 1's, or their own bindings, sticks and vibration.": "Управление этого игрока: такое же, как у игрока 1, или свои назначения, стики и вибрация."
+}

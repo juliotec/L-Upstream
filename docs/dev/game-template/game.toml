@@ -6,6 +6,7 @@ title = "TITLE_ID"      # 16 hex digits
 builds = ["BUILD_ID"]   # 32 or 40 hex digits, one for each version of the game the package is made for
 versions = ["1.0.0"]    # each build's version, as the console shows it
 updates = [0]           # and its update number: 0 with no update, 131072 for a dump named v131072
+# players = 4           # a game several can play on one screen: how many, with a controller each
 
 # What the game cannot start without: a dump that lacks it is refused before a long build. One [[needs]] for each file
 # or folder of its RomFS, with every name it may have.

@@ -1,0 +1,18 @@
+{
+  "Nobody": "Ninguém",
+  "Player {n}": "Jogador {n}",
+  "A controller for each player": "Um controle para cada jogador",
+  "Off: every controller plays as player 1. A game that asks for several players turns it on by itself.": "Desligado: todos os controles jogam como o jogador 1. Um jogo que pede vários jogadores liga isso sozinho.",
+  "Players": "Jogadores",
+  "Controllers": "Controles",
+  "No controller is connected.": "Nenhum controle está conectado.",
+  "The player this controller plays for. The controller whose button was pressed last is in colour.": "O jogador para quem este controle joga. O controle cujo botão foi pressionado por último aparece em cor.",
+  "keyboard and mouse": "teclado e mouse",
+  "no controller": "sem controle",
+  "The game asks for {n} players.": "O jogo pede {n} jogadores.",
+  "The game asks for {min} to {max} players.": "O jogo pede de {min} a {max} jogadores.",
+  "Turn on or connect a controller for each: they join by themselves.": "Ligue ou conecte um controle para cada um: eles entram sozinhos.",
+  "Go on with {n} players": "Continuar com {n} jogadores",
+  "This player's controls: the Bindings page.": "Os controles deste jogador: a página de atribuições.",
+  "This player's controls: the same as player 1's, or their own bindings, sticks and vibration.": "Os controles deste jogador: os mesmos do jogador 1, ou atribuições, direcionais e vibração próprios."
+}

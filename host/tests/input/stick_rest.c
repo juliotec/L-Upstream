@@ -6,7 +6,13 @@
 #include "c_check.h"
 enum { AX_LX, AX_LY, AX_RX, AX_RY };
 static const int PERCENT[6] = {24, 5, 10, 15, 20, 30};   /* (the six old choices' percents, their cuts at the same index) */
-static struct { unsigned rested; signed char held[4]; } pads[2];
+static struct { unsigned rested; signed char held[4]; int player; } pads[2];
+/* (player 2's controls: a dead zone and range of their own) */
+typedef struct { int stick_dead_zone_percent, stick_range; } GamePlayerControls;
+static const GamePlayerControls *game_player_controls(int player) {
+    static const GamePlayerControls two = {50, 100};
+    return player == 1 ? &two : NULL;
+}
 static struct { int stick_dead_zone_percent, invert_camera_x, invert_camera_y; } options;
 int setting_value(const char *field, int otherwise) {
     return !strcmp(field, "stick_dead_zone_percent") ? options.stick_dead_zone_percent : !strcmp(field, "invert_camera_x") ? options.invert_camera_x
@@ -51,8 +57,21 @@ static void rest_alone(void) {
     { int32_t w[4] = {-25000, 0, 0, 0}; step(0, w); CHECK(w[0] == -25000); }
     { int32_t w[4] = {9000, 0, 0, 0}; step(0, w); CHECK(w[0] == 9000); }
 }
+/* another player's dead zone is their own */
+static void of_player_2(void) {
+    static int16_t raw[4], neutral[4];
+    int32_t output[4];
+    memset(pads, 0, sizeof pads), memset(&options, 0, sizeof options);
+    options.stick_dead_zone_percent = 20, raw[AX_LX] = 12000;   /* (past 20%, inside 50%) */
+    poll(0, neutral, output), poll(0, raw, output);
+    CHECK(output[AX_LX] == 12000);
+    pads[0].player = 1;
+    poll(0, raw, output);
+    CHECK(output[AX_LX] == 0);
+}
 int main(void) {
     rest_alone();
+    of_player_2();
     const int cuts[6] = {7849, 1638, 3277, 4915, 6553, 9830};
     int16_t raw[4], neutral[4] = {0};
     int32_t output[4];

@@ -152,6 +152,8 @@ people:
 - **MAKO Scaler**: the Upscaler's MAKO Scaler is adapted from the open spatial upscaler of
   [eugeniosegala/MAKO](https://github.com/eugeniosegala/MAKO) (GPL-3.0-or-later, Copyright (C) 2025-2026 Eugenio Segala
   and contributors; [the pinned original](third_party/mako/PROVENANCE.md)).
+- **[SerenityG4K/SpaceAnimalsRecomp](https://github.com/SerenityG4K/SpaceAnimalsRecomp)** (GPL-3.0): how a game reads a
+  Joy-Con 2 as a mouse (`host/joycon_mouse.c`).
 - **[kinnay/zbic](https://github.com/kinnay/zbic)**, **Opus** and **SDL**: decompression, audio and controllers.
 - **[sostenesfreitas/ocarina-recomp](https://github.com/sostenesfreitas/ocarina-recomp)**: this README's layout, and its notes
   confirmed the mesh stage's control section.

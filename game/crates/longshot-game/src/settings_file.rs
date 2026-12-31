@@ -15,6 +15,8 @@
 //!   script mod's from the settings service, [`api::settings::OptionsFile::owned_by`], or the table the file had it
 //!   in); the lines no mod declares (the controls' `pad_` and `key_` lines, the renderer's own) under `[lines]`. A mod
 //!   id always holds a `/`: no mod's table is `lines`.
+//! - **A table a player.** In a game several can play, player 2's controls under `[player2]` by player 1's names
+//!   ([`api::settings::players`]); player 1's where they always were.
 //! - **Only what differs.** A setting at its declared default, or at what the Quality preset chosen sets
 //!   ([`preset_fill`]), has no line: a default changed in a later Longshot reaches every player who never chose it.
 //! - **Choices by name**: a choice's label as a name (`"Auto (this PC)"` is `auto-this-pc`, [`name_of`]), toggles as
@@ -29,7 +31,7 @@
 
 use std::collections::BTreeMap;
 
-use api::settings::{Codec, SettingDecl, SettingKind, Store};
+use api::settings::{Codec, SettingDecl, SettingKind, Store, players};
 use toml::{Table, Value};
 
 use crate::engine_rules::{self, AutoChoice};
@@ -451,7 +453,11 @@ pub(crate) fn write_preserving(
             Some(Owner { mod_id, decl: None }) => (mod_id.clone(), raw(text)),
             None => (owners.get(key).cloned().unwrap_or_else(|| LINES.to_owned()), raw(text)),
         };
-        tables.entry(table).or_default().insert(key.to_owned(), value);
+        let (table, name) = match players::split(key) {
+            (0, name) => (table, name),
+            (player, name) => (players::page(player), name),
+        };
+        tables.entry(table).or_default().insert(name.to_owned(), value);
     }
     // (the mods' tables by id, the undeclared lines last)
     let lines = tables.remove(LINES);
@@ -529,7 +535,9 @@ pub(crate) fn read_profile(text: &str, schema: &Schema, inactive: Option<&mut Ta
             out.dropped.push(format!("{table}: a value outside a mod's table"));
             continue;
         };
+        let player = players::of_page(table);
         for (key, v) in t {
+            let key = &players::key(player.unwrap_or(0), key);
             // (a menu shortcut an older Longshot kept as a choice, its number or its option's name: the keybind it was)
             if out.old_shortcuts.take(key, v.as_integer(), v.as_str()) {
                 continue;
@@ -590,7 +598,7 @@ pub(crate) fn read_profile(text: &str, schema: &Schema, inactive: Option<&mut Ta
                         out.dropped.push(format!("{table}.{key}: not a value of a setting"));
                         continue;
                     };
-                    if owner.is_none() && table != LINES {
+                    if owner.is_none() && table != LINES && player.is_none() {
                         out.owners.insert(key.clone(), table.clone());
                     }
                     if key == options_store::GAME_LANGUAGE_LINE {

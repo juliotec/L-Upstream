@@ -33,8 +33,8 @@ const INPUT: Record<string, string> = { toggle: "Pressable", choice: "Choice", s
 /** A line of a tab or page as laid out: a row by its key, or the layout's own entry (a heading, a link, a line). */
 type Line = string | Entry;
 
-/** The menu's tabs and pages. */
-const PANELS: readonly Panel[] = [...TABS, ...PAGES];
+/** The menu's tabs and pages, but the other players': their rows are there only in a game several can play. */
+const PANELS: readonly Panel[] = [...TABS, ...PAGES].filter((p) => p.player === undefined);
 
 /** A tab's or page's lines as laidOut gives them from the system mods' rows (`decls`), in order: a row its key, a
  *  heading, link or line the layout's entry. */
@@ -148,7 +148,7 @@ function wantKeys(page: string): string[] {
       const d = declOf(e);
       if (d)
         out.push(...keysOfRow(d));
-    } else if ("link" in e && (!e.shownWith || e.whateverValue)) {   // (a link shown with a row on: its own test, DLSS 5's)
+    } else if ("link" in e && (!e.shownWith || e.whateverValue) && !e.withMod) {   // (a link shown with a row on: its own test, DLSS 5's)
       out.push(e.link);
     }
   }
@@ -179,9 +179,9 @@ function wantSections(page: string): string[] {
 
 /** The links of the layout: (the tab or page it is on, the link). */
 function links(): { from: string; link: string; opens: string; label: string }[] {
-  // (a link shown only with a row on, DLSS 5 settings: its own test)
+  // (a link shown only with a row on, DLSS 5 settings, or while a mod runs, Players: its own test)
   return PANELS.flatMap((p) => p.entries.flatMap((e) =>
-    "link" in e && !e.shownWith ? [{ from: p.key, link: e.link, opens: e.opens, label: e.label }] : []));
+    "link" in e && !e.shownWith && !e.withMod ? [{ from: p.key, link: e.link, opens: e.opens, label: e.label }] : []));
 }
 
 /** The renderer's declarations given (a text a literal, or `{ key, vars }`: made from a format), the menu open on them. */
@@ -513,13 +513,13 @@ const PLACED: Record<string, readonly string[]> = {
     "hud_minimap_x", "hud_minimap_y", "hud_minimap_scale", "reset_hud_placement",
   ],
   controls: [
-    "# general", "> controls_page", "camera_speed", "menu_confirm_button", "menu_back_button", "ocarina_n64_prompts", "disable_camera_centering", "sprint",
+    "# general", "> controls_page", "> players", "camera_speed", "menu_confirm_button", "menu_back_button", "ocarina_n64_prompts", "disable_camera_centering", "sprint",
     "# controller",
     "controller_in_background", "stick_dead_zone_percent", "stick_range", "invert_camera_x", "invert_camera_y", "invert_aim_x",
     "invert_aim_y", "vibration",
     "rumble_strength", "test_vibration", "dualsense_hd_haptics", "dualsense_hd_triggers", "dualsense_light_bar", "touchpad_map_pause", "hookshot_deep_fire", "hookshot_cancel", "> motion", "dualsense_crisp_notes", "rumble_low_boost", "xbox_rumble_direct", "xbox_rumble_detail", "xbox_rumble_accents", "xbox_trigger_mix",
     "minimap_button",
-    "# keyboard_mouse", "keyboard", "mouse_camera", "mouse_sensitivity", "mouse_aim_sensitivity",
+    "# keyboard_mouse", "keyboard", "mouse_camera", "mouse_aiming", "mouse_sensitivity", "mouse_aim_sensitivity",
     "invert_mouse_vertical",
     "invert_mouse_horizontal", "mouse_item_choice", "walk_mode", "walk_speed",
   ],
@@ -1007,7 +1007,7 @@ export default {
     ], (x) => x);
     const keys = (page: string) => out.filter((d) => d.page === page).map((d) => d.key);
     assert.deepEqual(keys("controls"), ["invert_camera_y", "loop_a", "loop_b", "general", "walk_mode", "sprint",
-      "controls_page", "menu_shortcut", "controller", "motion", "keyboard_mouse"],
+      "controls_page", "players", "menu_shortcut", "controller", "motion", "keyboard_mouse"],
       "before and after a link, each in its order; a loop at the top's end");
     assert.deepEqual(keys("display"), ["quality_preset", "screen", "hdr_custom", "vsync", "crt_filter", "crt_lines",
       "output", "framegen", "crt", "picture", "accessibility", "late"],
@@ -3639,6 +3639,54 @@ export default {
     await focusOnBinding(game, "bind_a");
     await walked(game, "right", 1);
     assert.deepEqual(await walked(game, "down", 1), ["bind_b:pad"], "and from the button, its button");
+  },
+
+  "a game's question for controllers opens the menu on the Players page, its tab never drawn before": async (
+    game: Game, assert: Assert) => {
+    game.addMod("system/players");
+    game.players.put([{ id: 1, name: "Pro Controller" }]);
+    game.menu.declare([
+      { page: "", kind: "tab", key: "controls", label: "Controls", opens: "" },
+      { page: "controls_page", section: "bindings", kind: "binding", key: "bind_a", label: "A", opens: "" },
+    ]).open(false);
+    game.ui.host(MENU);
+    await drawn(game);
+    game.players.put([{ id: 1, name: "Pro Controller" }], { ask: [2, 4] });
+    game.menu.open(true);
+    await game.frames(10);
+    await drawn(game);
+    assert.equal(game.ui.find({ kind: "Tabs" }).props.selected, tabAt(game, "controls"));
+    assert.ok(game.ui.query({ focusKey: "player:2" }), "the page's rows");
+  },
+
+  "a player's line on the Players page opens that player's controls: the same rows, no key, their own controller": async (
+    game: Game, assert: Assert) => {
+    // (the Players page itself, open for a question of the game's)
+    game.addMod("system/players");
+    game.players.put([{ id: 1, name: "Pro Controller" }]);
+    await started(game, [
+      { page: "", kind: "tab", key: "controls", label: "Controls", opens: "" },
+      { page: "controls_page", section: "bindings", kind: "binding", key: "bind_a", label: "A", opens: "" },
+      { page: "player2", section: "bindings", kind: "binding", key: "player2.bind_a", label: "A", opens: "" },
+    ]);
+    game.menu.setBinding("bind_a", { pad: [1, -1], keys: [0x20, 0] });
+    game.menu.setBinding("player2.bind_a", { pad: [0, -1] });
+    await showTabOf(game, "controls");
+    game.players.put([{ id: 1, name: "Pro Controller" }], { ask: [2, 4] });
+    await drawn(game);
+    await press(game, "player:2");
+    assert.ok(texts(game).includes("Player 2's controls"), `its title: ${JSON.stringify(texts(game))}`);
+    assert.ok(!game.ui.query({ focusKey: "player2.bind_a" }), "no key: the keyboard is player 1's");
+    assert.equal(input(game, "player2.bind_a:pad").props.player, 2, "it listens to player 2's controller");
+    // (its … too: two inputs, and no Keys)
+    await press(game, "player2.bind_a:more");
+    assert.ok(texts(game).includes("Buttons") && !texts(game).includes("Keys"), JSON.stringify(texts(game)));
+    assert.equal(input(game, "player2.bind_a:pad1").props.player, 2);
+    await press(game, "@back");
+    await press(game, "@back");
+    await press(game, "player:1");
+    assert.equal(input(game, "bind_a:pad").props.player, undefined, "player 1's page is the Bindings page");
+    assert.ok(game.ui.query({ focusKey: "bind_a" }), "with its key");
   },
 
   "a shortcut the window's key presses fire takes no mouse button; the Compact menu key does": async (

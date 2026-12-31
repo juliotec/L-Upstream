@@ -1,0 +1,14 @@
+{
+  "Shortest length: {n}": "最短長度：{n}",
+  "Longest length: {n}": "最大長度：{n}",
+  "A space can't be used here": "此處不能使用空格",
+  "{c} can't be used here": "此處不能使用 {c}",
+  "This text can't be used here": "此處不能使用這段文字",
+  "Type a text": "輸入文字",
+  "Back": "返回",
+  "Cancel": "取消",
+  "Space": "空白鍵",
+  "Delete": "刪除",
+  "OK": "確定",
+  "On-screen keyboard": "螢幕鍵盤"
+}

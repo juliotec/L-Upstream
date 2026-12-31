@@ -1,0 +1,14 @@
+{
+  "Shortest length: {n}": "Minimale lengte: {n}",
+  "Longest length: {n}": "Maximale lengte: {n}",
+  "A space can't be used here": "Een spatie kan hier niet",
+  "{c} can't be used here": "{c} kan hier niet",
+  "This text can't be used here": "Deze tekst kan hier niet",
+  "Type a text": "Typ een tekst",
+  "Back": "Terug",
+  "Cancel": "Annuleren",
+  "Space": "Spatie",
+  "Delete": "Wissen",
+  "OK": "OK",
+  "On-screen keyboard": "Schermtoetsenbord"
+}

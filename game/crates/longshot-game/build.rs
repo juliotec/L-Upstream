@@ -184,7 +184,7 @@ fn render(found: &[Found]) -> String {
             "static {}: std::sync::LazyLock<api::Manifest> = std::sync::LazyLock::new(|| {{\n    \
              // (checked by the build: never refused here)\n    \
              match api::manifest::native::parse(include_str!({:?})) {{\n        \
-             Ok(n) => n.manifest,\n        \
+             Ok(n) => api::settings::players::with_players(n.manifest, games::running().most_players()),\n        \
              Err(e) => unreachable!(\"system/{}'s manifest was checked at the build: {{e:?}}\"),\n    }}\n}});\n",
             upper(&f.name),
             f.json.display().to_string(),

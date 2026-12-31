@@ -19,6 +19,9 @@ volatile int hos_scene_rgba16f;
 void hos_display_text_area(void) {}
 void hos_display_clipboard(void) {}
 void hos_display_paste(void) {}
+static int steam_up;
+void game_text_field(int on) { (void)on; }
+int game_text_keys_count(void) { return steam_up; }
 int hos_popout_focused(void) { return 0; }   /* (host/display.c, posix/display_sdl.c: none) */
 #include "cut/text_policy_counts.inc"
 int hos_keyboard_counts(int key) { return keyboard_counts(key); }
@@ -65,5 +68,11 @@ int main(void) {
     row = 2, pad_count_now = 1;
     hos_text_put('x'), paste_clipboard(1);
     CHECK(take(HOS_TEXT_ON, out) == 9 && out[0] == '1' && out[8] == 0x1F600);
+    steam_up = 1;   /* (Steam's on-screen keyboard types for a controller: it counts whatever the row says) */
+    hos_text_put('s'), hos_text_put(HOS_TEXT_KEY | 13);
+    CHECK(take(HOS_TEXT_ON, out) == 2 && out[0] == 's' && out[1] == (HOS_TEXT_KEY | 13));
+    steam_up = 0;
+    hos_text_put('t');
+    CHECK(take(HOS_TEXT_ON, out) == 0);
     return LS_DONE();
 }

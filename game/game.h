@@ -98,6 +98,9 @@ struct LsUiOutput;
 // The most routes standing at once: a route's id is 1 to this.
 #define GAME_PAD_ROUTES 64
 
+// The most players a game takes on one console, Npad No.1 to No.8: player 1 is 0 in every call here.
+#define GAME_PLAYERS 8
+
 // A pass's kind (`GamePass.kind`): a mod's GLSL screen effect. (1 and 2 were the CRT filter's and colour vision's, output
 // effects of game/mods/crt and game/mods/colour-vision now.)
 #define GAME_PASS_SHADER 3
@@ -395,6 +398,14 @@ typedef struct GamePad {
     uint8_t own_menu;
     // The right stick as the gamepads gave it, 0 where they gave none.
     int32_t pads_right[2];
+    // The game's buttons the gamepads press, before the Toggles.
+    uint64_t pads;
+    // The left stick as the gamepads gave it.
+    int32_t pads_left[2];
+    // The game's buttons everything else presses (the keys, the mouse, a script), before the Toggles.
+    uint64_t rest;
+    // The sticks as everything else tilts them.
+    int32_t rest_stick[4];
     // The pull of the trigger on ZR, 0 to 1000.
     int32_t zr_pull;
     // 1: ZR fell with what held it, not by the player.
@@ -485,6 +496,37 @@ typedef struct GameFocalState {
     // Non-zero on a hard camera cut (requests VRS history reset).
     uint32_t cut_reset;
 } GameFocalState;
+
+// The controls of player 2 or on, as the host reads them (host/pad_sdl.c, host/nn_hid.c). Player 1's are the settings and
+// the bindings themselves.
+typedef struct GamePlayerControls {
+    // Each control's two gamepad inputs, as `GameBinds` has player 1's.
+    int8_t pad[38][2];
+    // The stick's dead zone, in percent.
+    int32_t stick_dead_zone_percent;
+    // The stick's range, in percent.
+    int32_t stick_range;
+    // How the controller vibrates (the Vibration setting's value).
+    int32_t vibration;
+    // How strong, in percent.
+    int32_t rumble_strength;
+    // Whether its motion is read.
+    int32_t motion_controls;
+} GamePlayerControls;
+
+// A controller open now, as the pads' poll tells it.
+typedef struct GamePlayerPad {
+    // Its id for this opening, never 0.
+    uint32_t id;
+    // Its USB vendor.
+    uint16_t vendor;
+    // Its USB product.
+    uint16_t product;
+    // 1 when a button of it went down since the last poll.
+    int pressed;
+    // Its name, NUL-ended, or null.
+    const char *name;
+} GamePlayerPad;
 
 // `GameOutInput` of `game.h`.
 typedef struct GameOutInput {
@@ -1308,6 +1350,16 @@ uint64_t game_in_play_input(int keys, const struct GameInPlayInput *inputs, int 
 // `pad` is null or a record of the caller's alone.
 void game_pad(struct GamePad *pad);
 
+// The same for a player after the first (`player` 1 to 7), of whose controller the game's own rules see the buttons and the
+// sticks (`GameCode::pad_of`).
+//
+// # Safety
+//
+// `buttons` and `stick` (left x and y, right x and y) are the caller's alone.
+void game_pad_of(int player,
+                 uint64_t *buttons,
+                 int32_t (*stick)[4]);
+
 // The running game's [`GameRowPlay`]; none without its own. Any thread.
 //
 // # Safety
@@ -1558,6 +1610,44 @@ void hos_perf_tracking(int enabled);
 //
 // `out` writable for one `GameFocalState`, or null.
 int game_focal_state(struct GameFocalState *out);
+
+// (host/pad_sdl.c, host/nn_hid.c, any thread) The controls of player `player`, from 1; null for player 1, whose are the
+// settings, and before the settings are read. A record is whole and never changes.
+const struct GamePlayerControls *game_player_controls(int player);
+
+// `game_players_poll(pads, n, whose)`: the controllers open at a poll, and in `whose` the player each plays for (0 is
+// player 1, -1 nobody). Returns the players there, a bit each. The pads' poll's thread.
+//
+// # Safety
+// `pads` and `whose` are `n` long, each name NUL-ended or null.
+uint32_t game_players_poll(const struct GamePlayerPad *pads, int n, int8_t *whose);
+
+// `game_players_there()`: the players there now, a bit each, player 1's always set. Any thread, one load.
+uint32_t game_players_there(void);
+
+// `game_players_list(players)`: the players the game says it knows, a bit each (`SetSupportedNpadIdType`).
+void game_players_list(uint32_t players);
+
+// `game_players_ask(min, max)`: the game asks for controllers for `min` to `max` players (`ShowControllerSupport`). The
+// number of players, or -1: too few controllers, the menu is open on the Players page for the question and
+// [`game_players_answer`] gives its answer. On the game's main thread, which draws that menu, the question can't be waited
+// on: 0 players, as a console's screen closed, and the page stays for the next time the game asks.
+int game_players_ask(int min,
+                     int max);
+
+// `game_players_answer()`: the question's answer once: how many players, 0 the player closed it, -1 none yet. The menu
+// closed is an answer: on with who is there when they are enough, else none. An answer from the page closes the menu.
+int game_players_answer(void);
+
+// `game_players_swap(a, b)`: two players (0 is player 1) trade their controllers (`SwapNpadAssignment`).
+void game_players_swap(uint32_t a, uint32_t b);
+
+// `game_players_disconnect(player)`: the game disconnects a player's controller (0 is player 1; `DisconnectNpad`).
+void game_players_disconnect(uint32_t player);
+
+// `game_players_test(n)`: a test's controllers, `n` of them (0 to 8), in place of the real ones; 0 gives those back,
+// -1 changes nothing. Returns how many players the game takes.
+int game_players_test(int n);
 
 // The passes to draw this frame. Any thread; valid until the generation changes twice.
 const struct GamePassList *game_post_passes(void);
@@ -1955,6 +2045,45 @@ const LsSettings *game_settings(void);
 // start's settings where they are made already, else NULL, each setting its default, instead of waiting on the open it
 // is part of. Valid for the run. Any thread.
 const LsSettings *game_settings_at_start(void);
+
+// `game_keyboard_ask(config, work, size)`: the game asks for a text (`ShowKeyboardArg`, its work buffer of `size`
+// bytes). 0: another of its threads is asking; ask again.
+//
+// # Safety
+// `config` is a `ShowKeyboardArg`; `work` is `size` bytes long, or null.
+int game_keyboard_ask(const void *config, const void *work, uint64_t size);
+
+// `game_keyboard_answer()`: the player's answer once: -1 none yet, 0 cancelled, 1 a text the game may check first, 2 one it
+// has checked and the player confirmed.
+int game_keyboard_answer(void);
+
+// `game_keyboard_text(out, size)`: the text answered, NUL-ended in the encoding the game asked for, into its `size` bytes.
+// The bytes written.
+//
+// # Safety
+// `out` is `size` bytes long, or null.
+uint64_t game_keyboard_text(void *out,
+                            uint64_t size);
+
+// `game_keyboard_checked(found, message, size)`: what the game's own check says of the text (`TextCheckResult`: 0 good, 1 not,
+// 2 the player decides, 3 not and nothing said) and its message, in its encoding. 1: the text is taken; 0: the panel goes on.
+//
+// # Safety
+// `message` is `size` bytes long, or null.
+int game_keyboard_checked(int found,
+                          const void *message,
+                          uint64_t size);
+
+// `game_keyboard_close()`: the game has its answer.
+void game_keyboard_close(void);
+
+// A text field of the menu took (`on` not 0) or gave up the keyboard: Steam's comes up for it, or goes. Not for the field of
+// a text the game asks for, which has asked already. Any thread; it does not wait.
+void game_text_field(int on);
+
+// 1 while Steam's keyboard is up for a field: its presses come as a keyboard's, and count whatever Controls > Keyboard says.
+// Any thread.
+int game_text_keys_count(void);
 
 // First controller's mapped buttons before Toggle. Save a new choice only on a completed hold.
 uint64_t game_minimap_input(uint64_t buttons, int enabled, int mode, int source);

@@ -692,6 +692,9 @@ void hos_mouse_item_choice_shown(void);
 /* The wheel's notches over the item carousel (host/nn_hid.c presses the row with them), positive away from the player. */
 void hos_mouse_item_wheel(int notches);
 
+/* 1 while the PC's mouse or a gyroscope aims as a Joy-Con 2 laid down, in a game that plays with one (host/joycon_mouse.c) */
+int hos_joycon_mouse_laid(void);
+
 /* ---- the mouse in the game's own menus (host/display.c; on Linux host/posix/display_sdl.c, which has no pointing in
    them: only a game screen up or gone). The rest is Windows only, as the game's menus' pointing is (game-core's
    menus.rs MOUSE_MENUS). */
@@ -796,6 +799,11 @@ int hos_sdl_gyro_calibration(void);
 /* (host/prompts.c, any thread) The kind of controller the player plays with, `HOS_PROMPT_*`: 0 Switch, 1 Xbox,
    2 PlayStation 4, 3 PlayStation 5, 4 Steam Deck, 5 keyboard. */
 int hos_pad_device(void);
+/* (host/prompts.c, any thread) The same for player 2 on (`player` 1 to 7): their controller used last, -1 with none. */
+int hos_player_pad_device(int player);
+/* (host/nn_hid.c, any thread) `hos_pad_raw` of one player's own controllers (`player` from 0), before their bindings:
+   what the menu hears as it binds a button of theirs. */
+uint32_t hos_player_pad_raw(int player);
 /* (host/pad_sdl.c, any thread) 1 when the controller used last is a Switch 2 Pro Controller: the Controls page names
    the back buttons for it. */
 int hos_sdl_pad_used_is_switch2_pro(void);

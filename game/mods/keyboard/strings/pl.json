@@ -1,0 +1,14 @@
+{
+  "Shortest length: {n}": "Minimalna długość: {n}",
+  "Longest length: {n}": "Maksymalna długość: {n}",
+  "A space can't be used here": "Nie można tu użyć spacji",
+  "{c} can't be used here": "Nie można tu użyć {c}",
+  "This text can't be used here": "Nie można tu użyć tego tekstu",
+  "Type a text": "Wpisz tekst",
+  "Back": "Wstecz",
+  "Cancel": "Anuluj",
+  "Space": "Spacja",
+  "Delete": "Usuń",
+  "OK": "OK",
+  "On-screen keyboard": "Klawiatura ekranowa"
+}

@@ -52,14 +52,24 @@ pub const LABELS: [&str; binds::N] = [
 /// Whether a control takes gamepad inputs: all but the stick's and the camera's directions and Walk (keys only).
 #[must_use]
 pub fn has_pad(button: i32) -> bool {
-    usize::try_from(button).is_ok_and(|b| b < binds::N && binds::has_pad(b))
+    usize::try_from(button % PLAYER).is_ok_and(|b| b < binds::N && binds::has_pad(b))
+}
+
+/// What a control's host number grows by for each player before the one it is of: player 2's A is 64 where player 1's is
+/// 0. Every call here that takes a control takes another player's; the host's own name player 1's alone.
+pub const PLAYER: i32 = 64;
+
+/// Whether a control takes keys, and has its Toggle: player 1's, whose the keyboard is.
+#[must_use]
+pub fn has_keys(button: i32) -> bool {
+    (0..PLAYER).contains(&button)
 }
 
 /// Whether a control takes gamepad input `code`: the ocarina's notes take the right stick's ways too
 /// ([`binds::pad_takes`]).
 #[must_use]
 pub fn pad_takes(button: i32, code: i32) -> bool {
-    usize::try_from(button).is_ok_and(|b| b < binds::N && binds::pad_takes(b, code))
+    usize::try_from(button % PLAYER).is_ok_and(|b| b < binds::N && binds::pad_takes(b, code))
 }
 
 /// The right stick's ways (`HOS_PAD_RS_UP` to `HOS_PAD_RS_RIGHT`): inputs only the ocarina's notes take.

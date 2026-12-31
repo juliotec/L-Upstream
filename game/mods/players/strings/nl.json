@@ -1,0 +1,18 @@
+{
+  "Nobody": "Niemand",
+  "Player {n}": "Speler {n}",
+  "A controller for each player": "Een controller voor elke speler",
+  "Off: every controller plays as player 1. A game that asks for several players turns it on by itself.": "Uit: elke controller speelt als speler 1. Een spel dat om meerdere spelers vraagt, zet dit zelf aan.",
+  "Players": "Spelers",
+  "Controllers": "Controllers",
+  "No controller is connected.": "Er is geen controller verbonden.",
+  "The player this controller plays for. The controller whose button was pressed last is in colour.": "De speler voor wie deze controller speelt. De controller waarvan het laatst een knop is ingedrukt, is gekleurd.",
+  "keyboard and mouse": "toetsenbord en muis",
+  "no controller": "geen controller",
+  "The game asks for {n} players.": "Het spel vraagt om {n} spelers.",
+  "The game asks for {min} to {max} players.": "Het spel vraagt om {min} tot {max} spelers.",
+  "Turn on or connect a controller for each: they join by themselves.": "Zet voor ieder een controller aan of sluit er een aan: ze doen vanzelf mee.",
+  "Go on with {n} players": "Doorgaan met {n} spelers",
+  "This player's controls: the Bindings page.": "De besturing van deze speler: de pagina met toewijzingen.",
+  "This player's controls: the same as player 1's, or their own bindings, sticks and vibration.": "De besturing van deze speler: dezelfde als die van speler 1, of eigen toewijzingen, sticks en trilling."
+}

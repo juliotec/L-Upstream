@@ -445,6 +445,8 @@
   "Mouse 4": "マウスボタン4",
   "Mouse 5": "マウスボタン5",
   "Mouse camera": "マウスカメラ",
+  "Mouse aiming": "マウスで照準",
+  "Aim with the mouse, as with a Joy-Con 2 used as a mouse on the console. Click in the window and move the mouse: the game changes to its mouse controls, and back when you use a controller.": "本体でJoy-Con 2をマウスとして使うときのように、マウスで照準を合わせます。ウィンドウをクリックしてマウスを動かすと、ゲームがマウス操作に切り替わり、コントローラーを使うと元に戻ります。",
   "Mouse aim sensitivity": "マウス照準感度",
   "Mouse sensitivity": "マウス感度",
   "Move and look with your usual controls. Page Up / Page Down or R / L changes height.": "いつもの操作で移動と視点操作ができます。Page Up / Page DownまたはR / Lで高さを変えます。",
@@ -1418,7 +1420,7 @@
   "The game around you: the game's camera turns and moves with your head.": "ゲームがあなたを囲みます：ゲームのカメラが頭の動きに合わせて回り、動きます。",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "VRヘッドセット使用時：ゲームの表示方法。三人称では、次回の起動からヘッドセットの片目のサイズで描画します。",
   "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "左右の目それぞれに映像を描画し、世界に本物の奥行きを出します。1フレームにかかる時間は長くなります。",
-"Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "再起動後に有効になります。最初の起動ではシェーダーを再準備するため時間がかかります。",
+  "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "再起動後に有効になります。最初の起動ではシェーダーを再準備するため時間がかかります。",
   "Adult's Wallet": "大人のサイフ",
   "Arrows": "矢",
   "Big Bomb Bag": "大きなバクダン袋",
@@ -1557,5 +1559,12 @@
   "Puts the menu's panel in the headset back to its first place and size.": "ヘッドセット内のメニューのパネルを最初の位置と大きさに戻します。",
   "Stereo 3D": "3D立体視",
   "Shown now: Native, the game's own HDR.": "現在の表示: ネイティブ（ゲーム独自のHDR）。",
-  "Shown now: Expanded. The game presents no HDR picture of its own.": "現在の表示: 拡張。このゲームは独自のHDR映像を出力していません。"
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "現在の表示: 拡張。このゲームは独自のHDR映像を出力していません。",
+  "Players": "プレイヤー",
+  "Which controller plays for whom, when several play on one screen.": "1つの画面で複数人が遊ぶとき、どのコントローラーが誰のものかを決めます。",
+  "Player {n}'s controls": "プレイヤー{n}の操作",
+  "Controls of their own": "専用の操作設定",
+  "Off: the same as player 1's, their changes too. On: starts as a copy of them, to change for this player alone. Turning it off again forgets the changes.": "オフ：プレイヤー1と同じ（変更も反映）。オン：そのコピーから始まり、このプレイヤーだけの設定に変更できます。もう一度オフにすると変更は失われます。",
+  "Puts this player's bindings back to the defaults.": "このプレイヤーの割り当てを初期設定に戻します。",
+  "Put this player's bindings back to the defaults?": "このプレイヤーの割り当てを初期設定に戻しますか？"
 }

@@ -1,0 +1,16 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/players"
+name = "Players"
+description = "Controls' Players page, in games several can play on one screen: which controller plays for whom."
+author = "Longshot"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.tsx"
+# settings.host: the players and their controllers (longshot/players-host); ui.settings: the page is drawn in the menu's slot.
+permissions = ["settings.host", "ui.settings"]
+system = { enabled = "always", required = false }
+
+[game]
+builds = ["*"]

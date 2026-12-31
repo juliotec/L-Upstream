@@ -35,6 +35,14 @@ pub fn cpp_name(symbol: &str) -> String {
 }
 
 impl Index {
+    /// Whether the game's own modules call the SDK function `symbol`, one of `imports`.
+    pub fn calls_import(&self, imports: &[Hook], symbol: &str) -> Result<bool> {
+        let of_sdk: HashSet<u64> = self.functions()?.iter().filter(|f| f.module == "sdk").map(|f| f.entry).collect();
+        let calls = self.calls_table()?;
+        let mut hooks = imports.iter().filter(|h| h.sym == symbol);
+        Ok(hooks.any(|h| calls.to(h.addr).any(|c| !of_sdk.contains(&c.caller))))
+    }
+
     /// What the game uses of `imports` (the SDK functions its modules import, at their guest addresses) and of NVN that
     /// the host does not have, the most used first. `sdk`: the C names of the SDK functions it has; `nvn`: its NVN
     /// functions. An SDK function's uses are its calls outside the SDK's own module; an NVN one's, the places that read
@@ -113,6 +121,8 @@ mod tests {
             import(0x200, "_ZN2nn5audio6RecordEPKvm"),
             import(0x300, "_ZN2nn3ldn4ScanEv"),
         ];
+        let calls = |symbol: &str| Index::open(&d).unwrap().calls_import(&imports, symbol).unwrap();
+        assert!(calls("_ZN2nn5audio4PlayEv") && !calls("_ZN2nn3ldn4ScanEv"), "the SDK's own call is not the game's");
         let sdk = BTreeSet::from(["imp__ZN2nn5audio4PlayEv".to_string()]);
         let nvn = BTreeSet::from(["nvnQueuePresent".to_string()]);
         let missing = |service: &str, name: &str, symbol: Option<&str>, uses| Missing {

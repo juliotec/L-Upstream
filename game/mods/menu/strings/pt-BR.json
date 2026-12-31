@@ -441,6 +441,8 @@
   "Motors (Bluetooth)": "Motores (Bluetooth)",
   "Motors: no sound card": "Motores: sem placa de som",
   "Mouse camera": "Câmera do mouse",
+  "Mouse aiming": "Mirar com o mouse",
+  "Aim with the mouse, as with a Joy-Con 2 used as a mouse on the console. Click in the window and move the mouse: the game changes to its mouse controls, and back when you use a controller.": "Mire com o mouse, como com um Joy-Con 2 usado como mouse no console. Clique na janela e mova o mouse: o jogo passa para os controles de mouse, e volta quando você usa um controle.",
   "Mouse aim sensitivity": "Sensibilidade da mira do mouse",
   "Mouse sensitivity": "Sensibilidade do mouse",
   "Move and look with your usual controls. Page Up / Page Down or R / L changes height.": "Mova-se e olhe com os controles de sempre. Page Up / Page Down ou R / L muda a altura.",
@@ -1410,7 +1412,7 @@
   "The game around you: the game's camera turns and moves with your head.": "O jogo ao seu redor: a câmera do jogo gira e se move com sua cabeça.",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "Com o headset de RV: como o jogo é mostrado nele. Terceira pessoa desenha a imagem no tamanho de olho do headset a partir do próximo início.",
   "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "Desenha uma imagem para cada olho, para que o mundo tenha profundidade real. Cada quadro demora mais.",
-"Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Entra em vigor após reiniciar. Essa primeira inicialização prepara os shaders novamente e leva mais tempo.",
+  "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Entra em vigor após reiniciar. Essa primeira inicialização prepara os shaders novamente e leva mais tempo.",
   "Adult's Wallet": "Carteira de Adulto",
   "Arrows": "Flechas",
   "Big Bomb Bag": "Bolsa de bombas grande",
@@ -1549,5 +1551,12 @@
   "Puts the menu's panel in the headset back to its first place and size.": "Devolve o painel do menu no headset ao lugar e tamanho iniciais.",
   "Stereo 3D": "3D estereoscópico",
   "Shown now: Native, the game's own HDR.": "Em uso agora: Nativo, o HDR do próprio jogo.",
-  "Shown now: Expanded. The game presents no HDR picture of its own.": "Em uso agora: Expandido. O jogo não apresenta uma imagem HDR própria."
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "Em uso agora: Expandido. O jogo não apresenta uma imagem HDR própria.",
+  "Players": "Jogadores",
+  "Which controller plays for whom, when several play on one screen.": "Qual controle joga para quem, quando várias pessoas jogam em uma tela.",
+  "Player {n}'s controls": "Controles do jogador {n}",
+  "Controls of their own": "Controles próprios",
+  "Off: the same as player 1's, their changes too. On: starts as a copy of them, to change for this player alone. Turning it off again forgets the changes.": "Não: os mesmos do jogador 1, com as mudanças dele também. Sim: começa como uma cópia deles, para mudar só para este jogador. Desativar de novo esquece as mudanças.",
+  "Puts this player's bindings back to the defaults.": "Volta as atribuições deste jogador aos padrões.",
+  "Put this player's bindings back to the defaults?": "Voltar as atribuições deste jogador aos padrões?"
 }

@@ -118,6 +118,14 @@ fn menu() -> BTreeSet<String> {
             }
         }
     }
+    // (and what a game's package says otherwise on them: their names and its `[rows]`)
+    for dir in std::fs::read_dir(root().join("games")).unwrap().map(|e| e.unwrap().path()) {
+        let Ok(text) = std::fs::read_to_string(dir.join("game.toml")) else { continue };
+        let package: toml::Table = toml::from_str(&text).unwrap();
+        for table in ["names", "rows"] {
+            package.get(table).into_iter().for_each(|t| strings_in(t, &mut menu));
+        }
+    }
     // (the lines settings-host words for the renderer's rows and state, the game's own rows' texts, the Controls grid's
     // key names)
     for dir in [

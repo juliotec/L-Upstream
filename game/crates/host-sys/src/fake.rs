@@ -637,6 +637,19 @@ struct PadHost {
     device: i32,
     /// How `hos_pad_device` answers instead of [`Self::device`] ([`set_pad_device_read`]).
     device_read: Option<fn() -> i32>,
+    /// The controllers of players 2 to 8 ([`set_player_pad`]): the kind and the inputs held.
+    players: [Option<(i32, u32)>; 7],
+}
+
+/// Gives player `player` (from 1, player 2) a controller of kind `device` (`HOS_PROMPT_*`) holding `raw`, a bit a
+/// `HOS_PAD_*`; `None`: none.
+pub fn set_player_pad(player: usize, pad: Option<(i32, u32)>) {
+    with(|h| h.pad.players[player - 1] = pad);
+}
+
+pub(crate) fn player_pad(player: core::ffi::c_int) -> Option<(i32, u32)> {
+    let at = usize::try_from(player - 1).ok()?;
+    with(|h| h.pad.players.get(at).copied().flatten())
 }
 
 /// Sets the player's controller as the game last read it (`hos_pad_last`'s record: the HID's bits, sticks of

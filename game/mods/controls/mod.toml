@@ -102,6 +102,17 @@ abi = ["host"]
 place = { tab = "controls", section = "keyboard_mouse", order = 20 }
 
 [[settings]]
+id = "mouse_aiming"
+type = "toggle"
+default = true
+label = "Mouse aiming"
+help = "Aim with the mouse, as with a Joy-Con 2 used as a mouse on the console. Click in the window and move the mouse: the game changes to its mouse controls, and back when you use a controller."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "keyboard_mouse", order = 25 }
+
+[[settings]]
 id = "mouse_sensitivity"
 type = "slider"
 min = 10

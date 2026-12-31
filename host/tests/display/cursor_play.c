@@ -42,6 +42,7 @@ static int shapes, offs, at_x, at_y;
 static void cursor_shape_now(HWND w) { (void)w; shapes++; }
 #include "host_settings.h"
 int setting_value(const char *field, int otherwise) { (void)field; return otherwise; }
+int hos_mouse_off(void) { return 0; }   /* (host/joycon_mouse.c: the mouse is the game's) */
 static int builder_clip;
 static DWORD GetLastError(void) { return 0; }
 static int game_builder_clip_cursor(int on) { (void)on; return -1; }

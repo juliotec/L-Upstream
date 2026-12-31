@@ -2,23 +2,29 @@
    types as the Switch's but that sends an Xbox pad's buttons (USB 0f0d:00dc, the GameCube-style Battle Pad) gets the Xbox's
    icons, whatever its name and SDL's type say; the HORIPAD for Nintendo Switch (0f0d:00c1), a Switch Pro Controller and
    Joy-Cons keep the Switch's, and a GameCube controller has them. */
+#include <stdio.h>
+#include <string.h>
 #include "c_check.h"
 #include "host/hd_rumble.h"
 #include "host/prompts_parts.h"
 int hos_xinput_pads(void) { return 0; }
 int hos_headset_gamepad(void) { return 0; }
 static struct { void *gc; uint16_t vendor, product; uint64_t steam; } pads[1];
-static int sdl_type;
+static int sdl_type, sdl_version;
 static int hos_sdl_pad_type(void *gc) { return (void)gc, sdl_type; }
+static const char *hos_sdl_pad_name(void *gc) { return (void)gc, "its name"; }
+static int pad_types_sdl(void) { return sdl_version; }
+#include "cut/prompts_pad_type.inc"
 
 /* the face Auto shows for a pad of these USB ids, by the name and the type SDL gives it (says; steam: Steam Input's stand-in) */
 static int face(const char *name, int sdl, int says, uint16_t vendor, uint16_t product, int steam) {
-    const int i = 0;
-    int state_type = -100, state_sdl = 0;
+    int type = -100, kept_sdl = 0;
+    char kept[16];
     pads[0].vendor = vendor, pads[0].product = product, pads[0].steam = (uint64_t)steam;
-    sdl_type = says;
-#include "cut/prompts_pad_type.inc"
-    return hos_prompts_auto_face(name, state_sdl, state_type, 1);
+    sdl_type = says, sdl_version = sdl;
+    pad_says(0, kept, sizeof kept, &type, &kept_sdl);
+    CHECK(!strcmp(kept, "its name"));
+    return hos_prompts_auto_face(name, kept_sdl, type, 1);
 }
 
 int main(void) {

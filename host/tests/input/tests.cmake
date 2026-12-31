@@ -2,6 +2,7 @@
 ls_test(input_background SOURCES input_background.cpp input_background.c NO_DOCTEST CUTS hs_source hs_move_turn input_hid_head input_attr
         input_api_sw_bind input_api_pad input_api_keys input_game_pad game_row_play input_hid_state input_pad_player input_hid_read input_hid_npad input_glue
         LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m> FLAGS -Wno-missing-field-initializers DEFINES _CRT_SECURE_NO_WARNINGS WARN)
+ls_test(player_two SOURCES player_two.c NO_DOCTEST CUTS input_player_two WARN)
 ls_test(left_stick SOURCES left_stick.c NO_DOCTEST CUTS input_left_stick WARN)
 # (batch 12: typed text to the Insert menu's fields)
 ls_test(text_host SOURCES text_host.c NO_DOCTEST CUTS text_enums text_host DEFINES _CRT_SECURE_NO_WARNINGS WARN)
@@ -41,6 +42,9 @@ ls_test(motion_background SOURCES motion_background.cpp CUTS motion_counts WARN)
 # (batch 31-32: the mouse: native look's host half, - and = on the game's sensitivity, the mouse as the right stick)
 ls_test(mouse_native SOURCES mouse_native.c NO_DOCTEST CUTS mouse_native_c INCLUDES "${CMAKE_CURRENT_LIST_DIR}/mouse_stub" "${REPO}/host/posix"
         LIBS m FLAGS -std=gnu11 "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" -Wall -Werror NEEDS linux)
+ls_test(joycon_mouse SOURCES joycon_mouse.c NO_DOCTEST CUTS joycon_mouse_c INCLUDES "${CMAKE_CURRENT_LIST_DIR}/mouse_stub" "${REPO}/host/posix"
+        "${REPO}/host"
+        ENV HOS_JOYCON_MOUSE=1 LIBS m FLAGS -std=gnu11 "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" -Wall -Werror NEEDS linux)
 foreach(c keys env moved kept)
   set(e "LS_MOUSE_CASE=${c}")
   if(c STREQUAL "env")

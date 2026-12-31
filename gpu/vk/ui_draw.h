@@ -91,6 +91,7 @@
                                         Esc and Delete; the controller's moves are none meanwhile */
 #define LS_UI_OUT_LEAVES_PAD 8192u  /* with FOCUS: the focused window is popped out: the keys and the text are its, the
                                         controller stays the game's (but while a pad's Keybind listens in it) */
+/* (bits 16 to 18, with LISTENS_PAD: whose controller, 0 player 1: longshot-game menu_input.rs reads them) */
 /* the cursor's shape the UI asks for (LsUiOutput.cursor; input.rs's cursor): what a click under the pointer does */
 #define LS_UI_CURSOR_DEFAULT 0u      /* the arrow: nothing to click, the keys' or the pad's mode, a disabled control */
 #define LS_UI_CURSOR_POINTER 1u      /* a hand: a click works (a button, a checkbox, a choice, a slider, a tab...) */

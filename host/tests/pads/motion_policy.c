@@ -5,8 +5,11 @@
 #include "c_check.h"
 #define MAX_PADS 2
 #define MOTION_STARTUP_GRACE_NS 10000000000LL
-static struct { void *gc; int motion, motion_on, motion_enabled, motion_live;
+static struct { void *gc; int motion, motion_on, motion_enabled, motion_live, player;
                 int64_t motion_retry_ns, motion_on_ns, motion_rearm_ns, used_ns; } pads[MAX_PADS];
+typedef struct { int motion_controls; } GamePlayerControls;
+static GamePlayerControls player_2 = {1};
+static const GamePlayerControls *game_player_controls(int player) { return player == 1 ? &player_2 : NULL; }
 static int enabled[MAX_PADS], fail_gyro, fail_accel_off;
 static int pad_index(void *gc) {
     for (int i = 0; i < MAX_PADS; i++) if (pads[i].gc == gc) return i;
@@ -96,5 +99,12 @@ int main(void) {
     policy(11000000000LL, 1);
     CHECK(enabled[0] == 0 && pads[0].motion_on == 0 && pads[0].motion_enabled == 0);
     CHECK(enabled[1] == 3 && pads[1].motion_on && pads[1].motion_enabled == 3);
+    /* player 2's Motion is their own, whatever player 1's */
+    pads[1].player = 1;
+    policy(13000000000LL, 0);
+    CHECK(!enabled[0] && enabled[1] == 3);
+    player_2.motion_controls = 0;
+    policy(13000000000LL, 1);
+    CHECK(enabled[0] == 3 && !enabled[1]);
     return LS_DONE();
 }

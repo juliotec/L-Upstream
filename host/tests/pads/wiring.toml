@@ -36,7 +36,7 @@ file = "host/nn_hid.c"
 has = ["controlled += hos_headset_pads(&raw, s);",
        "    hos_pad_hook(connected, played, &buttons, stick);\n    /* (longshot) Third person's Move direction", "    if (!hos_input_held() && hos_headset_move_now(move_turn) && !own_menu)\n        hs_move_turn(stick, move_turn[0], move_turn[1]);",
        "return env ? !env_value_off(env) : menu != 0 || hos_headset_live();",
-       "hos_headset_rumble_side(dev, fmaxf(vibration_amp[dev][0], vibration_amp[dev][1]));",
+       "if (!player) hos_headset_rumble_side(dev, fmaxf(amp[dev][0], amp[dev][1]));",
        "hos_headset_rumble_side(0, 0), hos_headset_rumble_side(1, 0);",
        "const int zr_pull = hos_headset_zr_pull(pads_r2_seen, pads_open_seen, input_source, (int)(buttons >> B_ZR & 1), &zr_lost);",
        "        const int n = hos_sdl_pads(&raw, s, &deck_builtin, &r2, &touch);\n        pads_r2_seen = r2, pads_touch_seen = touch;",
@@ -58,7 +58,7 @@ why = "the controllers are one more pad before the player's mapping, play the ga
 [[rule]]
 file = "host/pad_sdl.c"
 has = ["headset_rumble(now, &vn);",
-       "if (pads[i].gc && pads[i].motion_on && pads[i].used_ns > other_used) other_used = pads[i].used_ns;",
+       "if (pads[i].gc && pads[i].motion_on && !pads[i].player && pads[i].used_ns > other_used) other_used = pads[i].used_ns;",
        "const int vr_read = vr_state >= 0 && vr_used >= other_used;",
        "const float motion_dt = vr_read && vr_dt > 0 ? vr_dt : (float)(dt_ns / 1e9);",
        "if (!hos_motion_update_at(&motion, ma, mg, motion_dt, ",
@@ -77,7 +77,7 @@ why = "with no SDL controllers (HOS_NO_SDL, none found, or not starting) the VR 
 [[rule]]
 file = "host/pad_sdl.c"
 has = ["    motion_headset = headset, motion_pose_ns = pose_ns;",
-       "        state_buttons = b;\n        state_r2 = pulled, state_touch = presses;",
+       "        state_buttons = got[0].buttons;\n        state_r2 = got[0].r2, state_touch = got[0].touch;",
        "    return pads_state_take(buttons, stick, deck_builtin_input, r2_pull, touch_presses);"]
 lacks = ["hos_pad_touch_presses", "hos_pad_r2_pull", "sample_stale"]
 why = "the pads' pull and touchpad press are published and read with their buttons, one poll's under one lock; the motion history knows whose readings it holds, a VR controller's expiring by the headset's own word on their hand and pose"

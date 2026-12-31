@@ -116,12 +116,16 @@ impl Services {
         game_sites::cost_step!("services.own_system", own.iter().for_each(|s| s.system_step(self, main, scripts)));
         // (game.titleMenu.entryFocusChanged and entryPressed at 45 and 46)
         game_sites::cost_step!("services.title_entry_told", self.title_entry_step(main, scripts));
+        // (playersHost.changed at 47)
+        game_sites::cost_step!("services.players_host", self.players_host_step(main, scripts));
         // (storage.save.flagChanged at 48)
         game_sites::cost_step!("services.save_flags", self.save_flags_step(main, scripts));
         // (game.songbookPreview at 50)
         game_sites::cost_step!("services.songbook", self.songbook_step(main, scripts));
         // (items.equipmentConfirmed at 51, after the slot changes already visible this frame)
         game_sites::cost_step!("services.equipment_cards", self.equipment_cards_step(main, scripts));
+        // (keyboardHost.changed at 52)
+        game_sites::cost_step!("services.keyboard_host", self.keyboard_host_step(main, scripts));
         // (the calls between mods, their answers, events and registries, the network's and the workers' deliveries)
         game_sites::cost_step!("services.together", self.together_step(main, scripts));
         // (each mod's requestFlush once, in load order, after the together step)

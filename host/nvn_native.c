@@ -4220,7 +4220,8 @@ NV(nvnWindowInitialize) {
             (int)t0->d.height, t0->d.format);
     RET(1);
 }
-NV(nvnWindowFinalize) {}
+static struct { nvn_win *window; int texture; DWORD thread; } last_frame;   /* (hos_frame_alone's) */
+NV(nvnWindowFinalize) { if (last_frame.window == (nvn_win *)P(0)) last_frame.window = NULL; }
 NV(nvnWindowSetDebugLabel) {}
 NV(nvnWindowSetNumActiveTextures) { nvn_win *o = (nvn_win *)P(0); if (I(1) < 2 || I(1) > o->ntex) die("%d active window textures", I(1)); o->active = I(1); }
 NV(nvnWindowGetNumActiveTextures) { const nvn_win *o = (const nvn_win *)P(0); RET((uint32_t)(o->active ? o->active : o->ntex)); }
@@ -4686,9 +4687,8 @@ void nvn_output_preview_poll(Ctx *c) {
     }
 }
 
-NV(nvnQueuePresentTexture) {
-    nvn_win *o = (nvn_win *)P(1);
-    const int i = I(2);
+/* (again: the last frame's picture once more, hos_frame_alone's; nothing of the game's to flush) */
+static void present_texture(nvn_win *o, int i, int again) {
     if (i < 0 || i >= o->ntex) die("present of window texture %d", i);
     HOS_CHAIN(HOS_CHAIN_PRESENT, (uint64_t)i);
 #ifdef TRACY_ENABLE
@@ -4698,7 +4698,7 @@ NV(nvnQueuePresentTexture) {
     const int trace = hos_vi_present_trace_enabled();
     int64_t phases[4] = {0};
     if (trace) phases[0] = hos_now_ns();
-    held_flush();   /* (a present flushes the queue) */
+    if (!again) held_flush();   /* (a present flushes the queue) */
     {
         const int away = hos_vcore_away();
         if (trace) phases[1] = hos_now_ns();
@@ -4723,6 +4723,36 @@ NV(nvnQueuePresentTexture) {
     extern volatile LONG64 hos_present_count;   /* display.c */
     InterlockedIncrement64(&hos_present_count);
     hos_vi_native_presented(phases);
+    last_frame.window = o, last_frame.texture = i, last_frame.thread = GetCurrentThreadId();
+}
+NV(nvnQueuePresentTexture) { present_texture((nvn_win *)P(1), I(2), 0); }
+/* A frame in the game's place, while something of ours waits for the player and the game waits for it with no frames of its own
+   (the console would have the screen: its keyboard): the controllers, the frame's phase, so the mods run, and the last
+   picture again, under what they draw now. Asked at each sleep and each wait of the game's threads while hos_frames_alone is not 0 (hos_thread.c); 1
+   when it was one, in the sleep's place. Only on the thread that presents, once the game has shown nothing for 200 ms: a
+   game that goes on with its own frames is left to them */
+volatile int hos_frames_alone;
+int hos_frame_alone(void) {
+    static int seen, making;   /* (that thread's alone. making: a mod's step in the frame may call the game, which may wait again) */
+    static int64_t since;
+    nvn_win *o = last_frame.window;
+    if (last_frame.thread != GetCurrentThreadId() || !o || making) return 0;
+    const int64_t now = hos_now_ns();
+    if (seen != o->presents) {   /* (the game showed one itself) */
+        seen = o->presents, since = now;
+        return 0;
+    }
+    if (now - since < 200000000LL) return 0;
+    making = 1;
+    void hos_hid_read_alone(void);   /* (nn_hid.c: the controllers, which the game reads no more either) */
+    hos_hid_read_alone();
+    const int away = hos_vcore_away();
+    hos_vi_native_acquire(o->active ? o->active : o->ntex);
+    if (away) hos_vcore_back();
+    present_texture(o, last_frame.texture, 1);
+    seen = o->presents;
+    making = 0;
+    return 1;
 }
 
 /* ---- NVN2 (mkw-recomp): what the Switch 2's NVN adds, as MKW uses it ---- */

@@ -6310,6 +6310,21 @@ fn a_pad_keybind_with_wheel_lets_the_wheel_by() {
     assert_ne!(u.core.output().flags & out::LISTENS, 0, "still listening");
 }
 
+/// A pad Keybind of a `player` says whose controller it listens to, for the game to hand it that one's inputs.
+#[test]
+fn a_pad_keybind_says_whose_controller_it_listens_to() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 91, {"size": {"width": 540, "height": 120}}],
+        ["create", 2, "Keybind", {"style": 91, "onChange": true, "pad": "one", "player": 3}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    assert_eq!(u.core.output().flags >> out::LISTENS_PLAYER_SHIFT, 0, "not listening");
+    u.tick(&Input { nav: navb::CONFIRM, ..Input::default() });
+    let flags = u.core.output().flags;
+    assert!(flags & out::LISTENS_PAD != 0);
+    assert_eq!(flags >> out::LISTENS_PLAYER_SHIFT & 7, 2, "player 3's");
+}
+
 /// A pad Keybind (`pad`: a keybind setting's second field in the Mods tab) takes the controller's buttons, never a key
 /// (the setting's check refuses a key's name as a `pad`: "\"pad\" is a button's name"). The inputs pressed while it
 /// listens are its chord, named by `binds::chord::name` once all are let go; the button held as it began (the A that
@@ -15939,4 +15954,38 @@ fn a_named_page_opened_for_the_first_time_scrolls_its_autofocus_control_into_vie
     assert!(u.core.scroll_of((1, 2)).0 > 100.0, "second scrolled down: {:?}", u.core.scroll_of((1, 2)));
     open_page(&mut u, "third", old, 200, 19);
     assert_wholly_shown(&u, 219, "from scrolled to third");
+}
+
+#[test]
+fn a_field_that_takes_typing_is_typed_into_while_the_controller_moves() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "onClose": true}], ["style", 1, {"size": {"width": 200, "height": 60}}],
+        ["create", 2, "TextInput", {"style": 1, "takesTyping": true, "value": "ab", "onChange": true, "onSubmit": true}],
+        ["create", 3, "Pressable", {"style": 1, "onPress": true, "autoFocus": true}], ["create", 4, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["insert", 1, 4, 0], ["mount", 1, "window", {"focus": true}]]));
+    let changed = |u: &mut Ui| -> Vec<Payload> {
+        u.core.take_events().into_iter().filter(|e| e.kind == Ev::Change).map(|e| e.payload).collect()
+    };
+    let text = |s: &str| Payload::Text(s.into());
+    u.tick(&Input::default());
+    u.tick(&Input { nav: navb::DOWN, text: "c".into(), ..Input::default() });
+    assert_eq!(u.core.focused().1, Some((1, 4)), "the focus moves");
+    assert_eq!(changed(&mut u), [text("abc")]);
+    assert_ne!(u.core.output().flags & out::TEXT, 0);
+    // (its own text on its way back is late: what was typed since stays; a key on the screen's is taken)
+    u.tick(&Input { text: "d".into(), ..Input::default() });
+    u.commit(json!([["set", 2, {"value": "abc"}]]));
+    u.tick(&Input { text: "e".into(), ..Input::default() });
+    assert_eq!(changed(&mut u), [text("abcd"), text("abcde")]);
+    u.commit(json!([["set", 2, {"value": "x"}]]));
+    u.tick(&Input { text: "y".into(), ..Input::default() });
+    assert_eq!(changed(&mut u), [text("xy")]);
+    // (Enter submits and typing goes on; Back takes a character away, then closes)
+    u.tick(&Input { keys: vec![vk::RETURN], ..Input::default() });
+    assert!(u.core.take_events().iter().any(|e| e.kind == Ev::Submit && e.payload == text("xy")));
+    u.tick(&Input { nav: navb::BACK, ..Input::default() });
+    u.tick(&Input { nav: navb::BACK, ..Input::default() });
+    assert_eq!(changed(&mut u), [text("x"), text("")]);
+    u.tick(&Input { nav: navb::BACK, ..Input::default() });
+    assert!(u.core.take_events().iter().any(|e| e.node == 1 && e.kind == Ev::Close));
 }

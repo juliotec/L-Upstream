@@ -446,6 +446,8 @@
   "Mouse 4": "Мышь 4",
   "Mouse 5": "Мышь 5",
   "Mouse camera": "Камера мыши",
+  "Mouse aiming": "Прицел мышью",
+  "Aim with the mouse, as with a Joy-Con 2 used as a mouse on the console. Click in the window and move the mouse: the game changes to its mouse controls, and back when you use a controller.": "Цельтесь мышью, как с Joy-Con 2 в режиме мыши на консоли. Щёлкните в окне и двигайте мышь: игра перейдёт на управление мышью и вернётся обратно, когда вы возьмёте контроллер.",
   "Mouse aim sensitivity": "Чувствительность прицела мыши",
   "Mouse sensitivity": "Чувствительность мыши",
   "Move and look with your usual controls. Page Up / Page Down or R / L changes height.": "Двигайтесь и осматривайтесь обычным управлением. Page Up / Page Down или R / L меняют высоту.",
@@ -1422,7 +1424,7 @@
   "The game around you: the game's camera turns and moves with your head.": "Игра вокруг вас: камера игры поворачивается и движется вместе с вашей головой.",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "С VR-гарнитурой: как в ней показывается игра. От третьего лица рисует картинку в размере глаза гарнитуры со следующего запуска.",
   "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "Рисует отдельное изображение для каждого глаза, поэтому мир получает настоящую глубину. Каждый кадр занимает больше времени.",
-"Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Вступит в силу после перезапуска. Первый запуск заново подготовит шейдеры, поэтому займёт больше времени.",
+  "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Вступит в силу после перезапуска. Первый запуск заново подготовит шейдеры, поэтому займёт больше времени.",
   "Adult's Wallet": "Кошелек взрослого",
   "Arrows": "Стрелы",
   "Big Bomb Bag": "Большой мешок для бомб",
@@ -1561,5 +1563,12 @@
   "Puts the menu's panel in the headset back to its first place and size.": "Возвращает панели меню в гарнитуре исходное место и размер.",
   "Stereo 3D": "Стерео 3D",
   "Shown now: Native, the game's own HDR.": "Сейчас на экране: Нативно, HDR самой игры.",
-  "Shown now: Expanded. The game presents no HDR picture of its own.": "Сейчас на экране: Расширенный. Своей картинки HDR игра не выводит."
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "Сейчас на экране: Расширенный. Своей картинки HDR игра не выводит.",
+  "Players": "Игроки",
+  "Which controller plays for whom, when several play on one screen.": "Какой геймпад за кого играет, когда на одном экране играют несколько человек.",
+  "Player {n}'s controls": "Управление игрока {n}",
+  "Controls of their own": "Своё управление",
+  "Off: the same as player 1's, their changes too. On: starts as a copy of them, to change for this player alone. Turning it off again forgets the changes.": "Выкл.: такое же, как у игрока 1, вместе с его изменениями. Вкл.: начинается с его копии и меняется только для этого игрока. При выключении изменения забываются.",
+  "Puts this player's bindings back to the defaults.": "Возвращает назначения этого игрока к стандартным.",
+  "Put this player's bindings back to the defaults?": "Вернуть назначения этого игрока к стандартным?"
 }

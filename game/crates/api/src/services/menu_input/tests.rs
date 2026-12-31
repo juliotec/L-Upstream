@@ -449,7 +449,10 @@ fn the_ui_hears_the_controller_s_buttons_only_with_the_game_in_front() {
     assert!(!r.m.present(&i, &down, &counts).pad_held, "in play: the game's");
     r.frame(out::FOCUS | out::LISTENS | out::LISTENS_PAD, false);
     let p = r.m.present(&i, &down, &counts);
-    assert!(p.pad_held && !p.pad_lost, "a pad Keybind listening");
+    assert!(p.pad_held && !p.pad_lost && p.pad_player == 0, "a pad Keybind listening");
+    r.frame(out::FOCUS | out::LISTENS | out::LISTENS_PAD | 2 << out::LISTENS_PLAYER_SHIFT, false);
+    assert_eq!(r.m.present(&i, &down, &counts).pad_player, 2, "player 3's Keybind: their controller");
+    r.frame(out::FOCUS | out::LISTENS | out::LISTENS_PAD, false);
     r.at.front = false;
     r.begin();
     let p = r.m.present(&i, &down, &counts);

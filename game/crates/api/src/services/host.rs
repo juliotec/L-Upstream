@@ -980,11 +980,27 @@ pub struct Hosts {
     pub drawn: Drawn,
     /// The Mods tab, for `longshot/mods-host`.
     pub mods_tab: Option<Arc<dyn ModsTabHost>>,
+    /// The players and their controllers, for `longshot/players-host`.
+    pub players: Option<Arc<dyn PlayersHost>>,
+    /// The console's software keyboard, for `longshot/keyboard-host`.
+    pub keyboard: Option<Arc<dyn KeyboardHost>>,
     /// The screen effects' compiler: a mod's `.glsl` to SPIR-V when the mod asks for the effect (none: a mod's effects
     /// are refused, the system mods' prebuilt ones aside).
     pub shaders: Option<Arc<dyn ShaderCompiler>>,
     /// The settings as this run started with them (none: the start's are taken to be today's).
     pub at_start: Option<Arc<dyn SettingsAtStart>>,
+}
+
+/// The players of a game that several can play, and their controllers (`longshot-game`'s). Any thread.
+pub trait PlayersHost: Send + Sync {
+    /// `f` over them; not called, in a game for one.
+    fn with(&self, f: &mut dyn FnMut(&mut players::Seats));
+}
+
+/// The console's software keyboard as a game asks for it (`longshot-game`'s). Any thread.
+pub trait KeyboardHost: Send + Sync {
+    /// `f` over it.
+    fn with(&self, f: &mut dyn FnMut(&mut keyboard::Desk));
 }
 
 /// The game's settings as this run started with them, beside today's (`longshot-game`'s snapshots): what a setting
@@ -1012,8 +1028,8 @@ pub trait SettingsAtStart: Send + Sync {
     }
     /// The options file written now, if a write is owed (Restart now: before the game closes).
     fn save_now(&self) {}
-    /// The Controls page's Reset to defaults (`bindings_reset`): `false`, no options file.
-    fn reset_controls(&self) -> bool {
+    /// The Bindings page's Reset to defaults (`bindings_reset`) for a player, from 0: `false`, no options file.
+    fn reset_controls(&self, _player: usize) -> bool {
         false
     }
     /// Dynamic resolution as its row shows it (a view of the Render resolution and the Upscaler); `None`: no options

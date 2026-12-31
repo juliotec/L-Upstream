@@ -145,6 +145,7 @@ fn hello_answers_the_version_the_builder_and_the_ops() {
             "settings_write",
             "message_box",
             "clip_cursor",
+            "steam_keyboard",
             "install"
         ])
     );
@@ -353,6 +354,38 @@ fn a_message_box_s_text_is_checked() {
     assert_eq!(r["code"], "bad_args");
     drop(g);
     std::fs::remove_dir_all(d).unwrap();
+}
+
+/// Steam's keyboard is asked for with on, lines and digits alone: no link of the game's.
+#[test]
+fn steam_s_keyboard_takes_no_link() {
+    let (d, cfg) = profile("steam-keyboard");
+    let mut g = Game::plain(cfg);
+    g.hello();
+    for args in [r#"{}"#, r#"{"on":true}"#, r#"{"on":true,"lines":false,"digits":false,"url":"steam://x"}"#] {
+        let r = g.ask(&format!(r#"{{"id":7,"op":"steam_keyboard","args":{args}}}"#));
+        assert_eq!(r["code"], "bad_args", "{args}");
+    }
+    drop(g);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// Hidden and shown again at once: both links are opened, in their order, and a link that was not opened says so.
+#[test]
+fn steam_s_keyboard_hidden_and_shown_again_at_once_is_shown() {
+    let (send, told) = std::sync::mpsc::channel();
+    let links = super::SteamLinks::default();
+    let open = |link: &str| {
+        std::thread::sleep(Duration::from_millis(30)); // (a program that takes its time)
+        link != "broken"
+    };
+    for link in ["show", "hide", "show again", "broken"] {
+        let send = send.clone();
+        let told = move |opened| send.send((link, opened)).unwrap();
+        assert!(links.ask((link.into(), Box::new(told)), open).is_ok(), "{link}: not refused");
+    }
+    let got: Vec<_> = told.iter().take(4).collect();
+    assert_eq!(got, [("show", true), ("hide", true), ("show again", true), ("broken", false)]);
 }
 
 /// `restart` is noted for the game's end: a build first when it asks one, else a start again; a bad `build` refused.

@@ -665,6 +665,22 @@ fields = [
 ]
 
 [[record]]
+name = "PlayersHostChanged"
+since = "0.1"
+doc = "What `playersHost.changed` carries."
+fields = [
+  { name = "asked", type = "bool", doc = "The game asks for controllers now (`state().asked`)." },
+]
+
+[[record]]
+name = "KeyboardHostChanged"
+since = "0.1"
+doc = "What `keyboardHost.changed` carries."
+fields = [
+  { name = "asked", type = "bool", doc = "The game asks for a text now (`state().asked`)." },
+]
+
+[[record]]
 name = "PermissionChanged"
 since = "0.1"
 doc = "What `permissions.changed` carries: a permission of the mod's the player granted or took back."

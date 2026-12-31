@@ -8,6 +8,8 @@ versions = ["1.1.1"]
 updates = [131072]
 dump_size = "a complete dump is about 23.8 GB, an incomplete one 23.3 GB"
 finish = ["shader-list", "pipelines"]
+# (rows of every game's mods that do nothing in it: it never asks for a Joy-Con 2's mouse sensor)
+without = ["system/controls:mouse_aiming"]
 
 # (the staff roll's, chosen by eye over the two seconds around it. A keyframe is the only frame decoded: another costs
 # every frame since the keyframe before it)

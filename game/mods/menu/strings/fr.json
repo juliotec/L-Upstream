@@ -444,6 +444,8 @@
   "Mouse 4": "Souris 4",
   "Mouse 5": "Souris 5",
   "Mouse camera": "Caméra souris",
+  "Mouse aiming": "Visée à la souris",
+  "Aim with the mouse, as with a Joy-Con 2 used as a mouse on the console. Click in the window and move the mouse: the game changes to its mouse controls, and back when you use a controller.": "Viser à la souris, comme avec un Joy-Con 2 utilisé comme souris sur la console. Cliquez dans la fenêtre et bougez la souris : le jeu passe à ses commandes à la souris, et revient dès que vous utilisez une manette.",
   "Mouse aim sensitivity": "Sensibilité de visée souris",
   "Mouse sensitivity": "Sensibilité souris",
   "Move and look with your usual controls. Page Up / Page Down or R / L changes height.": "Déplacez-vous et regardez avec vos commandes habituelles. Page Up / Page Down ou R / L change la hauteur.",
@@ -1411,7 +1413,7 @@
   "The game around you: the game's camera turns and moves with your head.": "Le jeu autour de vous : la caméra du jeu tourne et bouge avec votre tête.",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "Avec le casque VR : comment le jeu y est montré. Troisième personne dessine l'image à la taille d'œil du casque dès le prochain démarrage.",
   "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "Dessine une image pour chaque œil, ce qui donne au monde une vraie profondeur. Chaque image prend plus de temps.",
-"Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Prend effet après un redémarrage. Ce premier lancement prépare de nouveau les shaders et prend donc plus de temps.",
+  "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Prend effet après un redémarrage. Ce premier lancement prépare de nouveau les shaders et prend donc plus de temps.",
   "Adult's Wallet": "Grande bourse",
   "Arrows": "Flèches",
   "Big Bomb Bag": "Grand sac de bombes",
@@ -1550,5 +1552,12 @@
   "Puts the menu's panel in the headset back to its first place and size.": "Remet le panneau du menu dans le casque à sa place et à sa taille de départ.",
   "Stereo 3D": "3D stéréoscopique",
   "Shown now: Native, the game's own HDR.": "Affiché maintenant : Native, le HDR propre au jeu.",
-  "Shown now: Expanded. The game presents no HDR picture of its own.": "Affiché maintenant : Étendu. Le jeu ne présente pas d'image HDR à lui."
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "Affiché maintenant : Étendu. Le jeu ne présente pas d'image HDR à lui.",
+  "Players": "Joueurs",
+  "Which controller plays for whom, when several play on one screen.": "Quelle manette joue pour qui, quand on joue à plusieurs sur un écran.",
+  "Player {n}'s controls": "Commandes du joueur {n}",
+  "Controls of their own": "Ses propres commandes",
+  "Off: the same as player 1's, their changes too. On: starts as a copy of them, to change for this player alone. Turning it off again forgets the changes.": "Désactivé : les mêmes que celles du joueur 1, ses changements aussi. Activé : commence par une copie, à changer pour ce joueur seul. Le désactiver à nouveau oublie les changements.",
+  "Puts this player's bindings back to the defaults.": "Remet les attributions de ce joueur à leurs valeurs par défaut.",
+  "Put this player's bindings back to the defaults?": "Remettre les attributions de ce joueur à leurs valeurs par défaut ?"
 }

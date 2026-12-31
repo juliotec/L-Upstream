@@ -31,7 +31,10 @@ rest of a real tag is encrypted and not needed. A tag is never written back: the
 
 ## In the game
 
-The game calls `StartDetection`, polls `GetDeviceState` until a tag is found, mounts and reads it, then stops. In the
+Which games have the tab: those whose package lists it (`[own] pages`, `games/<id>/game.toml`).
+
+The game calls `StartDetection`, polls `GetDeviceState` until a tag is found, or waits for its event (`AttachActivateEvent`,
+and `AttachDeactivateEvent` for a tag taken off), mounts and reads it, then stops. In the
 NFC tab, **NFC tag** picks a file, **Tap tag** holds it to the reader until the game has read it (so it can be tapped
 ahead of time), and **Remove tag** takes it away. The game's read ends with the tag taken off (StopDetection), so the next
 time it asks one is tapped again; a tag it has not found yet stays through its stops. As on the console, tapping another
@@ -59,4 +62,4 @@ reader's commands and their answers are documented in a comment in `host/nn_nfp.
 | `HOS_NFP_SEARCH=1` | The reader looks for a tag from the start, without the game's NFC screen |
 | `HOS_NFP_TRACE=1` | Logs the application-area calls and their results |
 
-`host/tests/nfc/list_cap.c` checks the 256-file list.
+`host/tests/nfc/list_cap.c` checks the 256-file list, `tap_while_read.c` a tag's coming and going and its events.

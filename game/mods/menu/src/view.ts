@@ -47,10 +47,13 @@ export const pageModOf = (page: string): string | undefined =>
 /** Any mod runs, as pageLines takes it when it is not told (the tests' pure calls). */
 const ALL_RUN = (_id: string) => true;
 
-/** The row whose value a line shows: a link's (layout.ts `value`) or a picking button's (PICK_VALUES); undefined none. */
-export function valueKeyOf(d: SettingsHostDecl): string | undefined {
-  if (d.kind === "link")
-    return LINKS.get(d.key)?.value;
+/** The row whose value a line shows: a link's (layout.ts `value`, or `orValue` in a game without that one: `absent`) or a
+ *  picking button's (PICK_VALUES); undefined none. */
+export function valueKeyOf(d: SettingsHostDecl, absent?: ReadonlySet<string>): string | undefined {
+  if (d.kind === "link") {
+    const link = LINKS.get(d.key);
+    return link?.value && absent?.has(link.value) ? link.orValue : link?.value;
+  }
   return d.kind === "button" && d.picks ? PICK_VALUES[d.key] : undefined;
 }
 
@@ -249,7 +252,7 @@ export function laidOut(decls: readonly SettingsHostDecl[], tr: (english: string
   for (const p of TABS)
     out.push(own("tab", p.key, "", "", tr(p.label)));
   for (const p of PAGES)
-    out.push(own("page", p.key, "", "", tr(p.label)));
+    out.push(own("page", p.key, "", "", tr(p.label).replace("{n}", String(p.player))));
   if (only !== undefined) {
     if (only === null)
       return out;
@@ -376,7 +379,7 @@ export const SWAP_WORDS = { title: "Binding already in use", yes: "Rebind" } as 
 /** A row's confirm dialog's words, in English: its own (`DIALOG_WORDS`; a binding's Reset's), else null, as for a
  *  player's mod's row, whatever its key. */
 export function dialogWords(d: SettingsHostDecl): { readonly title: string; readonly yes: string } | null {
-  return playersRow(d) ? null : DIALOG_WORDS[d.kind === "binding" ? "bindings_reset" : d.key] ?? null;
+  return playersRow(d) ? null : DIALOG_WORDS[d.kind === "binding" ? "bindings_reset" : d.key.replace(/^player\d\./, "")] ?? null;
 }
 
 /** What a question's yes does. */
@@ -415,6 +418,14 @@ export function pickOf(id: string): { readonly page: string; readonly button: st
   return kind === "pick" && page && button ? { page, button } : null;
 }
 
+/** Whose a row is: 1, or the player its key names (`player2.bind_a`). */
+export const playerOf = (key: string): number => Number(/^player([2-8])\./.exec(key)?.[1] ?? 1);
+/** The page of a player's controls: the Bindings page, or that player's. */
+export const controlsPage = (player: number): string => (player > 1 ? `player${player}` : "controls_page");
+/** Whether a page is one of those. */
+export const isControlsPage = (page: string): boolean =>
+  page === "controls_page" || PAGES.some((p) => p.key === page && p.player !== undefined);
+
 /** A binding's own page, its … button's on the Bindings page: `binding:<row key>` (a game control's or a shortcut's),
  *  or `binding:@mod:<mod id>:<setting>` (a mod's keybind); what follows `binding:`, null for another page. */
 export function bindingOf(id: string): string | null {
@@ -431,9 +442,10 @@ export function modBindingOf(binding: string): { readonly modId: string; readonl
 }
 
 /** The tabs' and pages' declarations a search reads: each tab's and page's own, once (a page of a tab's section is its
- *  tab's). Not the Mods tab's, which has none: what the search finds there is mods.ts's. */
+ *  tab's). Not the Mods tab's, which has none: what the search finds there is mods.ts's; nor another player's controls,
+ *  the same names as player 1's. */
 export const SEARCHED: readonly string[] = [...new Set([...TABS, ...PAGES]
-  .filter((p) => p.key !== "mods").map((p) => p.from?.tab ?? p.key))];
+  .filter((p) => p.key !== "mods" && !p.player).map((p) => p.from?.tab ?? p.key))];
 
 /** A setting a search can find, and the tab's or page's it is on (searchIndex says where that is), or a thing of the
  *  Mods tab's (`mods`; its panel, heading and focus ""). */

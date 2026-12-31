@@ -284,6 +284,21 @@ pub fn pad_device() -> Device {
     Device::from_host(r)
 }
 
+/// The kind of controller player 2 or on has (`player` from 1), the one they used last; `None` with none.
+#[must_use]
+pub fn player_pad_device(player: usize) -> Option<Device> {
+    // SAFETY: a value call; the host reads its own records under their locks.
+    let r = unsafe { crate::host::hos_player_pad_device(i32::try_from(player).ok()?) };
+    (r >= 0).then(|| Device::from_host(r))
+}
+
+/// The inputs held on player `player`'s own controllers (from 0), a bit each, before their bindings.
+#[must_use]
+pub fn player_pad_raw(player: usize) -> u32 {
+    // SAFETY: a value call; the host reads its own records under their locks.
+    i32::try_from(player).map_or(0, |p| unsafe { crate::host::hos_player_pad_raw(p) })
+}
+
 /// A controller's motion as the game is handed it: the Switch's frame (x right, y away from the player, z out of
 /// the face), after the player's Motion rows.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

@@ -7,7 +7,7 @@
 //! Beside the named ones: `A` to `Z` and `0` to `9` (their own codes), `F1` to `F24`, `Num0` to `Num9`.
 //!
 //! The wheel's two ways (`WheelUp`, `WheelDown`) are keys with codes Windows leaves unassigned (0x0E, 0x0F): never held,
-//! each notch only a press, so only a reader of presses can take one (a mod's action: [`press_only`]).
+//! each notch only a press: a mod's action reads it as one, the host makes a short press of the game's control it is bound to ([`press_only`]).
 
 /// One named key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,13 +82,14 @@ pub const WHEEL_UP: u16 = 0x0E;
 pub const WHEEL_DOWN: u16 = 0x0F;
 
 /// Whether a key is one that is never held, only pressed (the wheel's notches): a binding that reads a key held (the
-/// game's controls, the engine's own keys) cannot take it; a mod's action, which reads presses too, can.
+/// engine's own keys) cannot take it; a mod's action, which reads presses too, can, and a control of the game's, which the
+/// host presses for a moment.
 #[must_use]
 pub fn press_only(vk: u16) -> bool {
     matches!(vk, WHEEL_UP | WHEEL_DOWN)
 }
 
-/// Whether `name` may be a key read held (the game's controls, the engine's own shortcuts): `""` (no key) or a key's
+/// Whether `name` may be a key read held (the engine's own shortcuts): `""` (no key) or a key's
 /// name that is not the wheel's ([`press_only`]). A mod's action takes any key's name ([`is_name`]).
 #[must_use]
 pub fn is_held_name(name: &str) -> bool {

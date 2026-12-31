@@ -61,6 +61,9 @@ volatile LONG64 hos_present_count;
 #define P(i) (&window)
 #define I(i) 0
 static void die(const char*, ...) { exit(91); }
+#ifndef _WIN32
+static DWORD GetCurrentThreadId(void) { return 1; }
+#endif
 static void held_flush(void) { clock_now += 2000000; }
 #define HOS_CHAIN(kind, key) ((void)(key))
 static int hos_vcore_away(void) { clock_now += 1000000; return has_vcore; }

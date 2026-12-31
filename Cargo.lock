@@ -126,12 +126,14 @@ dependencies = [
  "host-sys",
  "jsonschema",
  "key-names",
+ "keyboard",
  "launcher-profile",
  "lewton",
  "mod-manifest",
  "mod-store",
  "mods-stamp",
  "named-enum",
+ "players",
  "profile-mods",
  "regex",
  "schema",
@@ -3211,6 +3213,10 @@ name = "key-names"
 version = "0.1.0"
 
 [[package]]
+name = "keyboard"
+version = "0.1.0"
+
+[[package]]
 name = "keyboard-types"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3450,9 +3456,11 @@ dependencies = [
  "guest",
  "host-sys",
  "key-names",
+ "keyboard",
  "libc",
  "mod-manifest",
  "occ-raster",
+ "players",
  "profile-mods",
  "prompt-files",
  "schema",
@@ -3734,6 +3742,7 @@ dependencies = [
  "games",
  "host-sys",
  "image 0.1.0",
+ "keyboard",
  "launcher-profile",
  "libc",
  "libloading",
@@ -3752,6 +3761,7 @@ dependencies = [
  "oxc_semantic",
  "oxc_span",
  "oxc_syntax",
+ "players",
  "profile-mods",
  "progress",
  "rar-reader",
@@ -5183,6 +5193,10 @@ name = "plain"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
+
+[[package]]
+name = "players"
+version = "0.1.0"
 
 [[package]]
 name = "png"

@@ -45,6 +45,8 @@ script.workspace = true
 host-sys = { workspace = true, features = ["fake"] }
 # (a controller chord's inputs: the fake game's UI hears the test's controller as the game's does)
 binds.workspace = true
+players.workspace = true
+keyboard.workspace = true
 game-sites = { workspace = true, features = ["fake"] }
 # (a mod's rules, read by the game's reader: `mod check`)
 site-table.workspace = true

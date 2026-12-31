@@ -106,7 +106,7 @@ pub extern "C" fn game_builder_started() -> core::ffi::c_int {
 }
 
 /// The ops the game may send (mod-ops.md, the "Game" column, and the builder's own `restart` and `cancel`).
-pub const GAME_OPS: [&str; 24] = [
+pub const GAME_OPS: [&str; 25] = [
     "set_mods",
     "sources",
     "search",
@@ -131,6 +131,7 @@ pub const GAME_OPS: [&str; 24] = [
     "settings_write",
     "message_box",
     "clip_cursor",
+    "steam_keyboard",
 ];
 /// How long a blocking call ([`Link::call`]) waits for its answer.
 const CALL_WAIT: Duration = Duration::from_secs(30);
@@ -751,6 +752,11 @@ pub fn check(op: &str, args: &Value, releases: &HashSet<Release>) -> Result<(), 
         "clip_cursor" if a.len() != 1 || !a.get("on").is_some_and(Value::is_boolean) => {
             return refused("clip_cursor takes on alone, true or false".into());
         }
+        "steam_keyboard"
+            if a.len() != 3 || ["on", "lines", "digits"].iter().any(|k| !a.get(*k).is_some_and(Value::is_boolean)) =>
+        {
+            return refused("steam_keyboard takes on, lines and digits alone, true or false".into());
+        }
         "perf_send" if a.len() != 1 || !a.get("path").is_some_and(Value::is_string) => {
             return refused("perf_send takes path alone, a summary's file".into());
         }
@@ -807,6 +813,27 @@ pub unsafe extern "C" fn game_builder_message_box(
         }
     }
 }
+
+/// Whether the builder serves `steam_keyboard`.
+pub fn steam_keyboard_served() -> bool {
+    link().is_some_and(|l| l.serves("steam_keyboard"))
+}
+
+/// The builder's `steam_keyboard` (build_driver::channel): Steam's on-screen keyboard opened (`on`) or closed. False: Steam
+/// has none here or did not open it, or no builder serves it. For [`crate::steam_keyboard`]'s thread: it waits for Steam.
+pub fn steam_keyboard(on: bool, lines: bool, digits: bool) -> bool {
+    let Some(l) = link().filter(|l| l.serves("steam_keyboard")) else { return false };
+    match l.call_for("steam_keyboard", json!({ "on": on, "lines": lines, "digits": digits }), STEAM_WAIT) {
+        Ok(_) => true,
+        Err(r) => {
+            host_sys::log::info(&format!("keyboard: Steam's was not reached ({}: {})", r.code, r.text));
+            false
+        }
+    }
+}
+
+/// How long Steam may take to be handed a link.
+const STEAM_WAIT: Duration = Duration::from_secs(5);
 
 /// How long `clip_cursor` waits for the builder's answer, on the window's thread.
 const CLIP_WAIT: Duration = Duration::from_secs(1);
@@ -1453,6 +1480,9 @@ mod message_box_tests {
         assert!(check("clip_cursor", &json!({"on": 1}), &none).is_err(), "a boolean");
         assert!(check("clip_cursor", &json!({}), &none).is_err(), "on given");
         assert!(check("clip_cursor", &json!({"on": true, "rect": [0, 0, 9, 9]}), &none).is_err(), "no rectangle");
+        let steam = json!({"on": true, "lines": false, "digits": false});
+        assert!(check("steam_keyboard", &steam, &none).is_ok());
+        assert!(check("steam_keyboard", &json!({"on": true, "lines": false, "url": "steam://x"}), &none).is_err());
     }
 }
 

@@ -15,7 +15,7 @@ use crate::manifest::setting::{SettingSpec, SettingType};
 /// A table the profile keeps, even while playing a pack.
 #[must_use]
 pub fn shared(id: &str) -> bool {
-    id == "lines" || id.starts_with("system/")
+    id == "lines" || id.starts_with("system/") || super::players::of_page(id).is_some()
 }
 
 /// A preset or saved line checked by the mod's declaration, including the menu's choice labels.

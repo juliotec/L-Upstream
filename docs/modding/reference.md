@@ -58,6 +58,8 @@ finite: NaN and the infinities are refused as arguments and never returned (and 
 - [longshot/settings-host/store](#longshotsettings-hoststore)
 - [longshot/mods-host](#longshotmods-host)
 - [longshot/benchmark](#longshotbenchmark)
+- [longshot/players-host](#longshotplayers-host)
+- [longshot/keyboard-host](#longshotkeyboard-host)
 - [longshot/stats](#longshotstats)
 - [longshot/map](#longshotmap)
 - [longshot/progress](#longshotprogress)
@@ -6290,7 +6292,7 @@ The answer to the question the renderer waits on (`status().question`): Restart 
 binding(key: string) -> value
 ```
 
-A control's inputs, as the host holds them: its gamepad's two (null for a control of the keys alone), its two keys and its toggle (null: none; its `bind_*` setting's), each the input's name (the gamepad's on the Button prompts' controller), whether they are its defaults, and the gamepad's inputs it can take (`{ code, name }`). Null for a key that is no control's.
+A control's inputs, as the host holds them: its gamepad's two (null for a control of the keys alone), its two keys (null for a control of player 2 or on, `player2.bind_a`: the keyboard is player 1's) and its toggle (null: none; its `bind_*` setting's), each the input's name (the gamepad's on the Button prompts' controller), whether they are its defaults, and the gamepad's inputs it can take (`{ code, name }`). Null for a key that is no control's.
 
 | | |
 |---|---|
@@ -6784,6 +6786,235 @@ Where the playback `play` started is: whether it plays, has started (Link's firs
 | Feature | `benchmark.playback` |
 | Returns | [`value`](#values): `{ playing, started, held, over, clean, diverged, frame, end, corrections, why }`: `over`, a playback ended (or was given up) since the last `play`; `clean`, it reached its route's end and never diverged; `why`, `""` for a clean one. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+## longshot/players-host
+
+```js
+import playersHost from "longshot/players-host";
+```
+
+Which controller plays for whom, in a game that several can play on one screen: the controllers open now and the player each has, whether they are divided at all, and the game's question for controllers when it waits for more. For Longshot's own Players page (the system mod `system/players`). Needs `settings.host`, which only Longshot's own system mods may hold. In a game for one player `state().most` is 1 and nothing here does anything. Since 0.1.
+
+Exports: `state`, `divide`, `give`, `settle`, `changed`, and `default`.
+
+### state()
+
+```
+state() -> value
+```
+
+Who plays with what now.
+
+| | |
+|---|---|
+| Permission | `settings.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `playersHost.state` |
+| Returns | [`value`](#values): A PlayersHostState, frozen. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### divide()
+
+```
+divide(each: bool) -> void
+```
+
+Each controller a player's own, in the order they were connected (or as they were given), or all of them player 1's. The game's own question for controllers decides it again: for several players it divides them, for one it does not.
+
+| | |
+|---|---|
+| Permission | `settings.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `playersHost.divide` |
+| `each` | `bool`: A controller each. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### give()
+
+```
+give(pad: int, player: int) -> bool
+```
+
+Gives a controller to a player. The controllers that player had go to the player it came from, so two players trade places.
+
+| | |
+|---|---|
+| Permission | `settings.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `playersHost.give` |
+| `pad` | `int`: The controller's id. |
+| `player` | `int`: The player, from 1; 0 for nobody. |
+| Returns | `bool`: False: no such controller or player. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### settle()
+
+```
+settle(yes: bool) -> bool
+```
+
+Answers the game's question for controllers (`state().asked`): go on with the players there, or without (no players, as a console's screen closed).
+
+| | |
+|---|---|
+| Permission | `settings.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `playersHost.settle` |
+| `yes` | `bool`: Go on with who is there. |
+| Returns | `bool`: False: it asks nothing, or there are still too few to go on. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### changed
+
+```
+changed.on(listener: (e: PlayersHostChanged) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). What `state()` gives changed: a controller came or went, was given to another player, or was the last pressed, or the game asked. Delivered at the acquire phase, only to mods holding `settings.host`.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #47 in its order |
+| Permission | `settings.host` |
+| Feature | `playersHost.changed` |
+| Payload | [PlayersHostChanged](#playershostchanged-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
+
+## longshot/keyboard-host
+
+```js
+import keyboardHost from "longshot/keyboard-host";
+```
+
+The console's software keyboard, which a game opens to have a text typed (a name, a search): what it asks for, and the player's answer. For Longshot's own on-screen keyboard (the system mod `system/keyboard`). Needs `settings.host`, which only Longshot's own system mods may hold. The game's thread that asked waits until `accept` or `cancel`. Since 0.1.
+
+Exports: `state`, `problem`, `accept`, `cancel`, `goOn`, `ownKeys`, `changed`, and `default`.
+
+### state()
+
+```
+state() -> value
+```
+
+What the game asks now. Reading it takes the question: one that nobody reads is answered without the player.
+
+| | |
+|---|---|
+| Permission | `settings.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `keyboardHost.state` |
+| Returns | [`value`](#values): A KeyboardHostState, frozen. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### problem()
+
+```
+problem(text: string) -> string
+```
+
+Why a text can't be the answer: its length, or a character the game refuses.
+
+| | |
+|---|---|
+| Permission | `settings.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `keyboardHost.problem` |
+| `text` | `string`: The text typed. |
+| Returns | `string`: "": it can. "short", "long", or the character refused. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### accept()
+
+```
+accept(text: string) -> bool
+```
+
+The player's OK. The game may check the text first: it then takes it (`state().asked` is null), or says why not (`state().said`).
+
+| | |
+|---|---|
+| Permission | `settings.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `keyboardHost.accept` |
+| `text` | `string`: The text typed. |
+| Returns | `bool`: False: nothing is asked, or the text can't be the answer. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### cancel()
+
+```
+cancel() -> bool
+```
+
+The player closed the keyboard without an answer.
+
+| | |
+|---|---|
+| Permission | `settings.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `keyboardHost.cancel` |
+| Returns | `bool`: False: nothing is asked. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### goOn()
+
+```
+goOn(yes: bool) -> bool
+```
+
+The player read what the game said (`state().said`).
+
+| | |
+|---|---|
+| Permission | `settings.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `keyboardHost.goOn` |
+| `yes` | `bool`: To a question: take the text as it is. Else back to typing. |
+| Returns | `bool`: False: it said nothing. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### ownKeys()
+
+```
+ownKeys() -> void
+```
+
+The player wants the window's own keys: Steam's keyboard is closed (`state().steam` is then false).
+
+| | |
+|---|---|
+| Permission | `settings.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `keyboardHost.ownKeys` |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### changed
+
+```
+changed.on(listener: (e: KeyboardHostChanged) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). What `state()` gives changed: the game asked, spoke, or has its answer. Delivered at the acquire phase, only to mods holding `settings.host`.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #53 in its order |
+| Permission | `settings.host` |
+| Feature | `keyboardHost.changed` |
+| Payload | [KeyboardHostChanged](#keyboardhostchanged-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
 
 ## longshot/stats
 
@@ -10553,6 +10784,22 @@ A record. What `modsHost.stateChanged` carries. Since 0.1.
 |---|---|---|---|
 | `channel` | `bool` | The tab can be changed now (`state().channel`). |  |
 
+### PlayersHostChanged (record)
+
+A record. What `playersHost.changed` carries. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `asked` | `bool` | The game asks for controllers now (`state().asked`). |  |
+
+### KeyboardHostChanged (record)
+
+A record. What `keyboardHost.changed` carries. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `asked` | `bool` | The game asks for a text now (`state().asked`). |  |
+
 ### PermissionChanged (record)
 
 A record. What `permissions.changed` carries: a permission of the mod's the player granted or took back. Since 0.1.
@@ -12207,7 +12454,7 @@ subscribed mod in load order, one callback at a time.
 
 | Phase | Thread | Events | Where |
 |---|---|---|---|
-| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `storage.save.flagChanged`, `settings.pressed`, `game.songbookPreview`, `items.equipmentConfirmed`, `skipPrompt.skipped` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
+| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `playersHost.changed`, `storage.save.flagChanged`, `settings.pressed`, `game.songbookPreview`, `items.equipmentConfirmed`, `skipPrompt.skipped`, `keyboardHost.changed` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
 
 ## Features
 
@@ -12522,6 +12769,14 @@ A field's feature is the path of the function returning its record (or a list of
 | `items.setEquipmentWorn` | function |
 | `items.setQuickSelectHidden` | function |
 | `items.setUsableCount` | function |
+| `keyboardHost` | namespace |
+| `keyboardHost.accept` | function |
+| `keyboardHost.cancel` | function |
+| `keyboardHost.changed` | event |
+| `keyboardHost.goOn` | function |
+| `keyboardHost.ownKeys` | function |
+| `keyboardHost.problem` | function |
+| `keyboardHost.state` | function |
 | `log` | namespace |
 | `log.debug` | function |
 | `log.error` | function |
@@ -12613,6 +12868,12 @@ A field's feature is the path of the function returning its record (or a list of
 | `player.state.skulltulas` | field |
 | `player.state.velocity` | field |
 | `player.target` | function |
+| `playersHost` | namespace |
+| `playersHost.changed` | event |
+| `playersHost.divide` | function |
+| `playersHost.give` | function |
+| `playersHost.settle` | function |
+| `playersHost.state` | function |
 | `progress` | namespace |
 | `progress.catalogue` | function |
 | `progress.changed` | event |

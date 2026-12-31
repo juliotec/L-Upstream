@@ -149,6 +149,25 @@ static void turn_of(const float rate[3], double out[2]) {
     }
 }
 
+/* a game that aims with a Joy-Con 2 as a mouse takes the turn itself (joycon_mouse.c): through the same gate, in degrees with
+   the sensitivity rows (2 for 1), and nothing left behind for the next read */
+static void taken_as_a_mouse(void) {
+    const float rate[3] = {10.0f / 360, 0, -20.0f / 360};   /* 20 degrees a second to the right, 10 up */
+    double turn[2];
+    reset_gate();
+    CHECK(hos_gyro_aim_take(turn) && turn[0] == 0 && hos_gyro_aim_owns_sensor());
+    for (int i = 0; i < 6; i++) fake_now += 10000000, hos_gyro_aim_feed(rate, up, 0, 0.01);
+    CHECK(hos_gyro_aim_take(turn));
+    CHECK(turn[0] > 1.9 && turn[0] < 2.01 && turn[1] > 0.95 && turn[1] < 1.01);
+    CHECK(hos_gyro_aim_take(turn) && turn[0] == 0 && turn[1] == 0);
+    fake_now += 10000000, hos_gyro_aim_feed(rate, up, 0, 0.01);
+    focus = 0;
+    CHECK(!hos_gyro_aim_take(turn) && turn[0] == 0 && !hos_gyro_aim_owns_sensor());
+    focus = 1, custom = 0;
+    CHECK(!hos_gyro_aim_take(turn) && turn[0] == 0);
+    custom = 1;
+}
+
 /* a mod's transform reversing the controller's x (a mirrored world): a turn about the vertical turns the camera the other
    way, a tilt of the top edge still looks the same way up */
 static void mirrored_readings(void) {
@@ -249,6 +268,7 @@ static void when_it_counts(void) {
 int main(void) {
     when_it_counts();
     gate_transitions();
+    taken_as_a_mouse();
     mirrored_readings();
     laser_reflection_change();
     hid_touch_pairing();

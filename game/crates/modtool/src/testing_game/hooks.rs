@@ -1176,6 +1176,9 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "menuCaps" => super::menu::caps(a),
         "frameStats" => super::menu::stats(a),
         "frameStatsAsked" => Ok(super::menu::stats_asked()),
+        "playersPut" => super::players::put(a),
+        "keyboardAsk" => super::keyboard::ask(a),
+        "keyboardAnswer" => Ok(super::keyboard::answer(a)),
         "modsTabPut" => super::menu::put(a),
         "modsTabEdits" => Ok(super::menu::edits()),
         "titleMenuList" => {

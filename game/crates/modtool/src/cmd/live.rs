@@ -43,7 +43,7 @@ pub(crate) const COMMANDS: [(&str, &str, &str); 21] = [
     ("shot", "[PATH] [--after FRAME] [--timeout S]", "a PNG of the next present (PATH, else shots/ beside the socket)"),
     (
         "press",
-        "<BUTTONS> [--frames N] [--at N] [--exclusive | --no-exclusive] [--no-wait] [--timeout S]",
+        "<BUTTONS> [--frames N] [--at N] [--player N] [--exclusive | --no-exclusive] [--no-wait] [--timeout S]",
         "buttons held",
     ),
     ("stick", "<L|R> <X> <Y> [the same options]", "a stick held at x, y (-1 to 1)"),
@@ -609,7 +609,7 @@ fn input(name: &str, args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Re
         name,
         args,
         &["--exclusive", "--no-exclusive", "--no-wait"],
-        &["--socket", "--frames", "--at", "--units", "--timeout"],
+        &["--socket", "--frames", "--at", "--player", "--units", "--timeout"],
     )?;
     let frames = number(&a, name, "--frames", 8, 1)?;
     let (mut req, longest) = match name {
@@ -648,8 +648,10 @@ fn input(name: &str, args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Re
             sequence(&text)?
         }
     };
-    if let Some(at) = maybe(&a, name, "--at")? {
-        req["at"] = json!(at);
+    for (opt, key) in [("--at", "at"), ("--player", "player")] {
+        if let Some(n) = maybe(&a, name, opt)? {
+            req[key] = json!(n);
+        }
     }
     if let Some(u) = a.value("--units") {
         req["units"] = json!(u);

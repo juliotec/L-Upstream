@@ -51,11 +51,13 @@ const COMPUTES: [(&str, &[&str]); 5] = [
     ("time", &["DateToDays", "DaysToDate", "GetDayOfWeek", "IsLeapYear", "IsValidDate"]),
 ];
 
-/// Whether `sym` is one of [`COMPUTES`], or of the reverb a game runs on its own threads (`nn::audio::...AuxI3dl2Reverb...`).
+/// Whether `sym` is one of [`COMPUTES`], of the reverb a game runs on its own threads (`nn::audio::...AuxI3dl2Reverb...`), or of
+/// the software keyboard's, which only fill its config: what shows it, `ShowKeyboard`, is the host's (host/nn_swkbd.c).
 fn computes(sym: &str) -> bool {
     let Some(p) = nested_name(sym) else { return false };
     let [_, service, name] = p[..] else { return false };
-    (service == "audio" && name.contains("AuxI3dl2Reverb"))
+    service == "swkbd"
+        || (service == "audio" && name.contains("AuxI3dl2Reverb"))
         || COMPUTES.iter().any(|(s, names)| *s == service && names.contains(&name))
 }
 
@@ -147,6 +149,7 @@ mod tests {
         assert!(computes("_ZN2nn5audio21ProcessAuxI3dl2ReverbEPNS0_18AuxI3dl2ReverbTypeEPiPKij"));
         assert!(!computes("_ZN2nn5audio21SetI3dl2ReverbDryGainEPNS0_15I3dl2ReverbTypeEf"), "the renderer's own reverb");
         assert!(!computes("_ZN2nn4time10InitializeEv"));
+        assert!(computes("_ZN2nn5swkbd27GetRequiredStringBufferSizeEv"));
         assert!(!computes("nvnDeviceInitialize"));
         assert_eq!(nested_name("_ZNK2nn3hid1fEv"), Some(vec!["nn", "hid", "f"]));
         assert_eq!(nested_name("_ZN2nn99x"), None);

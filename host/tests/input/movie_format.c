@@ -537,6 +537,17 @@ int movie_format_main(void) {
         memset(&none, 0, sizeof none);
         hos_motion_renumber(&none, 0, &same, 1);
         CHECK(same.n == 7);   /* (no reflection: as read) */
+        /* the numbers a player is handed: each is past the last while readings come, stop and come back from a lower count */
+        HosMotionNumbers k;
+        memset(&k, 0, sizeof k);
+        const struct { int live; int64_t newest; } reads[] = {{4, 1000}, {4, 1001}, {0, 0}, {0, 0}, {4, 1002}, {4, 1003}, {4, 5}, {4, 6}};
+        int64_t last = 0;
+        for (int i = 0; i < (int)(sizeof reads / sizeof *reads); i++) {
+            const int64_t n = hos_motion_number(&k, reads[i].live, reads[i].newest);
+            CHECK(n > last);
+            last = n;
+        }
+        CHECK(hos_motion_number(&k, 4, 6) == last);   /* (no new reading: the same one) */
     }
     return fails != 0;
 }

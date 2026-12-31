@@ -177,7 +177,7 @@ fn startup_rows() -> Arc<Vec<MenuRow>> {
                 rows.push(MenuRow {
                     mod_id: man.id.to_string(),
                     key: d.key.to_string(),
-                    label: games::running().name_of(&man.id, &d.key, &d.label),
+                    label: d.label.to_string(),
                     help: d.help.to_string(),
                     kind: d.kind.clone(),
                     section: d.section.clone(),
@@ -210,6 +210,7 @@ fn startup_rows() -> Arc<Vec<MenuRow>> {
         }
         // (and hidden behind a hidden one, as the published rows are)
         api::settings::hide_rows_behind_hidden(&mut rows, &shown_if);
+        rows.iter_mut().for_each(|r| api::settings::in_this_game(games::running(), r));
         Arc::new(rows)
     }))
 }

@@ -228,11 +228,24 @@ there when [step 6](#6-make-the-options-work) needs them. Nothing else in the tr
 | `BUILD_ID` | 32 or 40 digits | `build` on the same line |
 
 The comments in its [`game.toml`](game-template/game.toml) say what the rest is for, and
-[`games/README.md`](../../games/README.md) has every key. Two are worth filling in now:
+[`games/README.md`](../../games/README.md) has every key. Two of its tables are worth filling in now:
 
 - **`[[needs]]`**: the files the game cannot start without. A game that stops at once on a dump with a folder missing
   names one: its log has the file it opened last.
-- **`[switches]`**: what you set by hand to get this far, with the reason beside it.
+- **`[switches]`**: what you set by hand to get this far, with the reason beside it. When `compatibility.txt` says that the game
+  reads the mouse sensor of a Joy-Con 2, try it with `HOS_JOYCON_MOUSE=1`: it goes here if the game plays with the mouse, with
+  `system/controls:mouse_aiming` in `[own]`. It is off otherwise, since a game may then take the player for one who holds the
+  controller as a mouse.
+
+A game that several can play on one screen says how many with `players = 4`, above the tables: each then has a controller
+of their own, and may have controls of their own ([Several players](reference/input.md#several-players)). Try it with one controller and the
+[control bridge](reference/control-bridge.md#several-players)'s test controllers.
+
+A name the game asks for is typed on Longshot's own on-screen keyboard, with nothing to add
+([The software keyboard](reference/input.md#the-software-keyboard)); a test run answers it with `HOS_KEYBOARD_TEXT`.
+
+A text of the game that names the console ("the console's microphone") stays as it is until the package has a `texts.toml`
+([`games/README.md`](../../games/README.md)). It can wait until you see one.
 
 Then check it, as often as you like. It says what is wrong and where the right value comes from:
 

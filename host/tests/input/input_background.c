@@ -34,7 +34,7 @@ uint32_t hos_hold_toggles(const LsSettings *s) { (void)s; return (uint32_t)setti
 static int toggle_flags, toggle_reset;
 static struct { unsigned sprint_resets; int sprint, sprint_toggle; } binds;
 static int controls_case, mouse_mode, native_free = 1, mouse_pointing;
-static int mouse_let_go, game_menu_mouse, side_binds;   /* (the game's menus and the mouse's side buttons: menu_side_case) */
+static int mouse_let_go, game_menu_mouse, side_binds, wheel_bind;   /* (the game's menus and the mouse's side buttons: menu_side_case) */
 static int hud_on_mouse, hud_toggles;   /* (the HUD key on the middle button; the toggles it made: menu_side_case) */
 static int held_keys[256], walk_mode, walk_speed;
 static int player_stamps;   /* (host/nn_hid.c player_used: the input the game menus' cursor hides by; held_input_case) */
@@ -102,7 +102,8 @@ volatile uint64_t hos_hid_buttons;   /* (the cheats system mod reads it) */
 volatile uint64_t hos_hid_given;     /* (the word given: host_sys::input::buttons_given) */
 volatile int hos_nvn_sync_log_on;
 static int32_t bridge_stick[4];   /* (the bridge's sticks: the stick-directions and background-stick-exclusive cases) */
-int hos_control_input(uint64_t *buttons, int32_t stick[4]) {
+int hos_control_input(int player, uint64_t *buttons, int32_t stick[4]) {
+    (void)player;
     if (bridge_up) stick[1] = 32767;
     *buttons |= bridge_buttons;
     for (int i = 0; i < 4; i++)
@@ -193,6 +194,7 @@ void binds_load(void) {
     key_bind[HOS_KEY_CAM_LEFT][0] = VK_LEFT, key_bind[HOS_KEY_CAM_RIGHT][0] = VK_RIGHT;
     key_bind[HOS_KEY_WALK][0] = VK_CAPITAL;
     key_bind[B_ZL][0] = 'Z';
+    if (wheel_bind) key_bind[B_A][1] = 0x0E;
     if (side_binds) key_bind[B_A][1] = VK_XBUTTON1, key_bind[B_Y][1] = VK_LBUTTON, key_bind[HOS_KEY_WALK][1] = VK_XBUTTON2;
     key_bind[HOS_KEY_TOGGLE_HUD][0] = hud_on_mouse ? VK_MBUTTON : 0;
 }
@@ -211,6 +213,14 @@ static int item_choice_now;
 int hos_mouse_item_choice(void) { return item_choice_now; }
 static int hos_pointer_held(void) { return 0; }   /* (host/pad_mods.c: no mod holds the mouse here) */
 static int capture_gone;   /* (host/display.c: let go since mouse_stick's last tick, which still says captured) */
+/* (a game that plays with a Joy-Con 2 as a mouse, joycon_mouse.c: none here) */
+int hos_joycon_mouse_game(void) { return 0; }
+int hos_joycon_mouse_on(void) { return 0; }
+void hos_joycon_mouse_read(int pad, int flies) { (void)pad, (void)flies; }
+static int mice_only(void) { return 0; }
+static void right_joycon(uint64_t *buttons, int32_t stick[4], int laid) { (void)buttons, (void)stick, (void)laid; }
+static int hos_joycon_mouse_laid(void) { return 0; }
+void hos_gyro_aim_feed(const float rate[3], const float up[3], int touched, double dt) { (void)rate, (void)up, (void)touched, (void)dt; }
 int hos_mouse_captured_now(void) { return !capture_gone; }
 void hos_mouse_native_free(int free) { native_free = free; }
 static int native_stick = -1;   /* (what the native mouse camera was last told: the player's right stick turns the camera) */
@@ -287,6 +297,8 @@ int hos_headset_zr_pull(int pad, int pads, int source, int zr_held, int *fell) {
     return pad;
 }
 static int32_t pad_aim[2];
+static uint64_t pad_word, rest_word;
+static int32_t pad_move[2], rest_stick[4];
 static void pads_stick_in(int32_t stick[4], const int32_t ps[4]);
 uint64_t game_minimap_input(uint64_t buttons, int enabled, int mode, int blocked) {
     (void)enabled; (void)mode; (void)blocked; return buttons;
@@ -320,6 +332,9 @@ static void InterlockedExchange64(volatile LONG64 *p, LONG64 v) { *p = v; }
 #include "cut/input_pad_player.inc"
 #include "cut/input_hid_read.inc"
 static volatile LONG pad_left_raw[2];
+enum { GAME_PLAYERS = 8 };   /* (game.h; player_two.c checks the others' reads) */
+static uint32_t game_players_there(void) { return 1; }
+static void player_states(uint64_t out, int count, int player) { (void)out, (void)count, (void)player; }
 #include "cut/input_hid_npad.inc"
 #include "cut/input_glue.inc"
 
@@ -774,6 +789,21 @@ static void menu_side_case(void) {
     held_keys[VK_XBUTTON1] = 0; packet(0, 0, 0, 0);
 }
 
+/* A control bound to a notch of the wheel: a short press from the notch on, over by itself, one more notch a longer one;
+   nothing while the Insert menu has the input */
+static void wheel_case(void) {
+    const uint64_t a = 1ULL << B_A;
+    front = controls_case = wheel_bind = 1;
+    packet(0, 0, 0, 0);
+    hos_hid_wheel(1); packet(0, 0, 0, 0);   /* (the other way: bound to nothing) */
+    hos_hid_wheel(0); packet(a, 0, 0, 0);
+    now_ns += 60000000; packet(a, 0, 0, 0);
+    hos_hid_wheel(0); now_ns += 60000000; packet(a, 0, 0, 0);
+    now_ns += 30000000; packet(0, 0, 0, 0);
+    hos_hid_wheel(0); menu_open = 1; packet(0, 0, 0, 0);
+    menu_open = 0;
+}
+
 /* The Steam Deck's built-in controls expose a mouse interface as well as the pad (in its desktop layout R2 is a left
    click, L2 a right one), so a gameplay control bound to a mouse button fired twice: once from the pad, once from
    that click. While those controls give gameplay input the mouse's gameplay bindings must not count; its pointer and
@@ -969,11 +999,18 @@ static void game_rules_case(void) {
     toggle_flags = 0;
     held_keys[VK_RIGHT] = 1; packet(0, 0, 0, 32767);         /* a camera key past the pads' */
     CHECK(handed.stick[2] == 32767 && handed.pads_right[0] == 5000);
+    CHECK(handed.rest_stick[2] == 32767 && !handed.rest_stick[0]);
     held_keys[VK_RIGHT] = 0, zr_fell = 1; packet(0, 0, 0, 5000);
     CHECK(handed.zr_lost);
     zr_fell = 0;
 
     held_keys['W'] = 1, physical_buttons = a | l;
+    packet(a | l, 0, 32767, 5000);
+    CHECK(handed.pads == (a | l) && !handed.rest && !handed.pads_left[1] && handed.rest_stick[1] == 32767);
+    bridge_buttons = 1ULL << B_R, held_keys['W'] = 0, physical_buttons = l;   /* (a test's button and a pad's, each where it belongs) */
+    packet(1ULL << B_R | l, 0, 0, 5000);
+    CHECK(handed.pads == l && handed.rest == 1ULL << B_R && !handed.rest_stick[1]);
+    bridge_buttons = 0, held_keys['W'] = 1, physical_buttons = a | l;
     packet(a | l, 0, 32767, 5000);
     CHECK(move_stick_held && !flight_input && !free_camera_axes && !free_camera_height);
     pad_rules = rules_take; packet(a | x, 0, 0, -5000);
@@ -1216,7 +1253,7 @@ static void frame_clock_case(const char *name) {
 static const struct { const char *name; void (*run)(void); } own_cases[] = {
     {"sprint-toggle", sprint_toggle_case}, {"walk-toggle", walk_toggle_case}, {"hold-mouse", hold_mouse_case},
     {"hold-background", hold_background_case}, {"screen-buttons", screen_buttons_case}, {"menu-side-buttons", menu_side_case},
-    {"deck-mouse", deck_mouse_case}, {"item-choice-motion", item_choice_motion_case}, {"deck-motion", deck_motion_case},
+    {"wheel", wheel_case}, {"deck-mouse", deck_mouse_case}, {"item-choice-motion", item_choice_motion_case}, {"deck-motion", deck_motion_case},
     {"stick-directions", stick_directions_case}, {"background-stick", background_stick_case},
     {"background-stick-exclusive", background_stick_exclusive_case}, {"held-input", held_input_case},
     {"hold-taps", hold_taps_case}, {"hold-toggle", hold_toggle_case}, {"touch-buttons", touch_buttons_case},

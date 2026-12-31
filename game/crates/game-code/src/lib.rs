@@ -88,6 +88,9 @@ pub struct GameCode {
     /// The game's screens that are up, by its own names with a space between: what a tool looks at before it presses
     /// anything. Any thread; empty while none is known.
     pub screen: Option<fn() -> String>,
+    /// As `pad`, for a player after the first (1 to 7) in a game played by several, whose controller has no more to it than
+    /// its buttons and its sticks: both changed in place.
+    pub pad_of: Option<fn(player: usize, buttons: &mut u64, stick: &mut [i32; 4])>,
 }
 
 impl GameCode {
@@ -105,6 +108,7 @@ impl GameCode {
         row_play: None,
         travel: None,
         screen: None,
+        pad_of: None,
         #[cfg(any(test, feature = "fake"))]
         testing: None,
     };
@@ -150,6 +154,13 @@ pub fn travel() -> Option<Travel> {
 #[must_use]
 pub fn screen() -> String {
     running().and_then(|g| g.screen).map(|f| f()).unwrap_or_default()
+}
+
+/// [`GameCode::pad_of`].
+pub fn pad_of(player: usize, buttons: &mut u64, stick: &mut [i32; 4]) {
+    if let Some(f) = running().and_then(|g| g.pad_of) {
+        f(player, buttons, stick);
+    }
 }
 
 /// The running game's [`GameCode::parts`]: none of them without its own.

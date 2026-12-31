@@ -241,8 +241,11 @@ fn missing(texts: &BTreeSet<String>, folder: &str, allowed: impl Fn(&str, &str) 
 
 #[test]
 fn rows_are_translated() {
-    let texts: BTreeSet<String> =
+    let mut texts: BTreeSet<String> =
         row_texts().into_keys().filter(|t| wordy(t) && !NAMES.contains(&t.as_str())).collect();
+    // (the rows another player's controls have beside player 1's)
+    use api::settings::players::{OWN_HELP, OWN_LABEL, RESET_CONFIRM, RESET_HELP};
+    texts.extend([OWN_LABEL, OWN_HELP, RESET_HELP, RESET_CONFIRM].map(str::to_owned));
     let m = missing(&texts, "game/mods/menu/strings", same_word);
     assert!(
         m.is_empty(),
@@ -253,7 +256,7 @@ fn rows_are_translated() {
 
 #[test]
 fn menu_and_mods_tab_texts_are_translated() {
-    for m in ["menu", "mods-tab"] {
+    for m in ["menu", "mods-tab", "players", "keyboard"] {
         let texts: BTreeSet<String> = mod_t_texts(m).into_iter().filter(|t| wordy(t)).collect();
         assert!(!texts.is_empty(), "{m}");
         let gaps = missing(&texts, &format!("{MODS}/{m}/strings"), same_word);
@@ -324,7 +327,7 @@ fn placeholders_kept() {
         v.sort();
         v
     };
-    for folder in ["game/mods/mods-tab/strings", "game/strings"] {
+    for folder in ["game/mods/mods-tab/strings", "game/mods/players/strings", "game/strings"] {
         for (lang, table) in common::strings(folder, true) {
             for (en, text) in table {
                 assert!(!text.is_empty(), "{folder} {lang}: {en:?} is empty");

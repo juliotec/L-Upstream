@@ -17,7 +17,7 @@ why = "each controller is sent its own rumble, again before it lapses (not one s
 file = "host/pad_sdl.c"
 has = ['env_on("HOS_STEAM_CONTROLLER_HAPTICS")',
        "vibration_steam_roles(MAX_PADS, kinds, ins, reals, steam_haptics, steam_grips_play, NULL, steam_role);",
-       "vib_choose(i, mode, now, steam_role[i]);", "vib_choose(i, mode, now, VIB_STEAM_GRIPS_ONLY);",
+       "vib_choose(i, vib->mode, now, steam_role[i]);", "vib_choose(i, vibs[0].mode, now, VIB_STEAM_GRIPS_ONLY);",
        "return pads[i].motion_only && pads[i].vib == VIB_RH_STEAM && rh_steam_playing();"]
 why = "the grips beside Steam Input are opt-in (they bypass Steam's rumble settings), each pad takes its own part (only the pair's stand-in goes quiet), and Steam's rumble stays until a grip report is known to have gone through"
 

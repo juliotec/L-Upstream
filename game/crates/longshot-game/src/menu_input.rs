@@ -180,6 +180,8 @@ pub(crate) fn input(inp: &mut Input, width: u32, height: u32) -> (f32, f32, f32)
     };
     let p: Present = menu::with(|m| m.present(&read, &host::key_held, &host::keyboard_counts));
     if p.pad_held {
+        // (another player's Keybind takes their controller's alone, and gives the menu's own keys none)
+        let raw = if p.pad_player == 0 { raw } else { host_sys::input::player_pad_raw(p.pad_player) };
         inp.pad = raw & binds::chord::NOTE_INPUTS; // (the right stick's ways: an ocarina note's Keybind takes them)
         inp.pad_faces = Some(faces);
     }

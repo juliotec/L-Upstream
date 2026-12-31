@@ -440,6 +440,8 @@
   "Motors (Bluetooth)": "Motori (Bluetooth)",
   "Motors: no sound card": "Motori: nessuna scheda audio",
   "Mouse camera": "Telecamera mouse",
+  "Mouse aiming": "Mira col mouse",
+  "Aim with the mouse, as with a Joy-Con 2 used as a mouse on the console. Click in the window and move the mouse: the game changes to its mouse controls, and back when you use a controller.": "Mira con il mouse, come con un Joy-Con 2 usato come mouse sulla console. Fai clic nella finestra e muovi il mouse: il gioco passa ai suoi comandi col mouse, e torna indietro quando usi un controller.",
   "Mouse aim sensitivity": "Sensibilità mira mouse",
   "Mouse sensitivity": "Sensibilità mouse",
   "Move and look with your usual controls. Page Up / Page Down or R / L changes height.": "Muoviti e guarda con i comandi di sempre. Page Up / Page Down o R / L cambiano l'altezza.",
@@ -1410,7 +1412,7 @@
   "The game around you: the game's camera turns and moves with your head.": "Il gioco intorno a te: la telecamera del gioco ruota e si muove con la tua testa.",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "Con il visore VR: come vi viene mostrato il gioco. Terza persona disegna l'immagine alla dimensione dell'occhio del visore dal prossimo avvio.",
   "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "Disegna un'immagine per ogni occhio, così il mondo ha una profondità reale. Ogni fotogramma richiede più tempo.",
-"Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Ha effetto dopo un riavvio. Quel primo avvio prepara di nuovo gli shader, quindi richiede più tempo.",
+  "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Ha effetto dopo un riavvio. Quel primo avvio prepara di nuovo gli shader, quindi richiede più tempo.",
   "Adult's Wallet": "Portarupie da adulti",
   "Arrows": "Frecce",
   "Big Bomb Bag": "Portabombe grande",
@@ -1549,5 +1551,12 @@
   "Puts the menu's panel in the headset back to its first place and size.": "Riporta il pannello del menu nel visore alla posizione e alla dimensione iniziali.",
   "Stereo 3D": "3D stereoscopico",
   "Shown now: Native, the game's own HDR.": "Ora in uso: Nativo, l'HDR del gioco.",
-  "Shown now: Expanded. The game presents no HDR picture of its own.": "Ora in uso: Espanso. Il gioco non presenta un'immagine HDR propria."
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "Ora in uso: Espanso. Il gioco non presenta un'immagine HDR propria.",
+  "Players": "Giocatori",
+  "Which controller plays for whom, when several play on one screen.": "Quale controller gioca per chi, quando si gioca in più persone su uno schermo.",
+  "Player {n}'s controls": "Comandi del giocatore {n}",
+  "Controls of their own": "Comandi propri",
+  "Off: the same as player 1's, their changes too. On: starts as a copy of them, to change for this player alone. Turning it off again forgets the changes.": "No: gli stessi del giocatore 1, anche le sue modifiche. Sì: parte da una loro copia, da cambiare solo per questo giocatore. Disattivandolo di nuovo le modifiche vanno perse.",
+  "Puts this player's bindings back to the defaults.": "Riporta le assegnazioni di questo giocatore ai valori predefiniti.",
+  "Put this player's bindings back to the defaults?": "Riportare le assegnazioni di questo giocatore ai valori predefiniti?"
 }

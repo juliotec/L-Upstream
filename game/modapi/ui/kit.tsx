@@ -780,8 +780,9 @@ export function Slider(p: InputProps & { value: number; min: number; max: number
 /** A key (or with `pad`, a controller's button) the player binds: its name; A or a click waits for the next key
  *  ("Press a key", "Press a button": the controller's own buttons, held together for a chord; five seconds with none
  *  pressed stops it), Delete clears it; with `wheel`, a notch of the wheel is a key too (`WheelUp`, `WheelDown`: an
- *  action's, never a key read held). Its look is the kit's, over longshot/ui's KeybindBase */
-export function Keybind(p: InputProps & { value: string; pad?: boolean | "one"; wheel?: boolean; ways?: boolean;
+ *  action's, never a key read held); with `pad`, `player` (from 1) listens to that player's controller alone. Its look
+ *  is the kit's, over longshot/ui's KeybindBase */
+export function Keybind(p: InputProps & { value: string; pad?: boolean | "one"; wheel?: boolean; ways?: boolean; player?: number;
   onChange?: (key: string) => void }): UiNode {
   return (
     <KeybindBase {...p} style={withStyle(s.keybind, p.style)}><KeybindFace name={p.value === "" ? "-" : p.value} pad={p.pad} /></KeybindBase>
@@ -795,10 +796,12 @@ export function Keybind(p: InputProps & { value: string; pad?: boolean | "one"; 
  *  `<focusKey>:more`; `keyOff` or `padOff` shows that cell's value, not focusable (a binding with no such input);
  *  `wheel` lets the key's cell take a notch of the wheel (a mod's action's keybind); `ways` lets the button's cell
  *  (`pad: "one"`) take a way of the right stick (an ocarina note's); `icon` is drawn in the label at `iconAt`, in place
- *  of its `iconSpan` characters there (Field's). */
+ *  of its `iconSpan` characters there (Field's). With no `keyValue` it has no key's cell (another player's control: the
+ *  keyboard is player 1's), and `player` is whose controller its button's cell listens to. */
 export function BindingRow(p: { label: string; focusKey: string; help?: string; disabled?: boolean; autoFocus?: boolean;
   icon?: UiNode; iconAt?: number; iconSpan?: number;
-  keyValue: string; padValue: string; pad?: true | "one"; wheel?: boolean; ways?: boolean; keyOff?: boolean; padOff?: boolean;
+  keyValue?: string; padValue: string; pad?: true | "one"; wheel?: boolean; ways?: boolean; keyOff?: boolean; padOff?: boolean;
+  player?: number;
   moreLabel?: string; warn?: boolean; onKey?: (key: string) => void; onPad?: (pad: string) => void; onReset?: () => void;
   onMore?: () => void; style?: StyleRef }): UiNode {
   // (a cell with no Keybind: its value read-only, in the warning colour with warn, as it has no focus to show its help)
@@ -811,13 +814,14 @@ export function BindingRow(p: { label: string; focusKey: string; help?: string; 
   return (
     <Field label={p.label} icon={p.icon} iconAt={p.iconAt} iconSpan={p.iconSpan} style={p.style}>
       <Box style={s.bindCells}>
-        {p.keyOff ? off(p.keyValue) : (
+        {p.keyValue === undefined ? null : p.keyOff ? off(p.keyValue) : (
           <Keybind label={p.label} focusKey={p.focusKey} help={p.help} disabled={p.disabled} autoFocus={p.autoFocus}
             style={s.bindCell} wheel={p.wheel} value={p.keyValue} onChange={p.onKey} onReset={p.onReset} />
         )}
         {p.padOff ? off(chordLabel(p.padValue)) : (
           <Keybind label={p.label} focusKey={`${p.focusKey}:pad`} help={p.help} disabled={p.disabled}
-            autoFocus={p.keyOff ? p.autoFocus : undefined} style={s.bindCell} pad={p.pad ?? true} ways={p.ways}
+            autoFocus={p.keyOff || p.keyValue === undefined ? p.autoFocus : undefined} style={s.bindCell} pad={p.pad ?? true}
+            ways={p.ways} player={p.player}
             value={p.padValue} onChange={p.onPad} onReset={p.onReset} />
         )}
         {p.onMore ? (
@@ -832,7 +836,7 @@ export function BindingRow(p: { label: string; focusKey: string; help?: string; 
 /** A text field: typed in the engine (the input method's too), onChange as it is typed, onSubmit on Enter; `multiline`
  *  three rows high. Its well is the kit's; its text, caret and selection the engine's (TextInputBase) */
 export function TextInput(p: InputProps & { value: string; placeholder?: string; maxLength?: number;
-  multiline?: boolean; onChange?: (text: string) => void; onSubmit?: (text: string) => void }): UiNode {
+  multiline?: boolean; password?: boolean; takesTyping?: boolean; onChange?: (text: string) => void; onSubmit?: (text: string) => void }): UiNode {
   return <TextInputBase {...p} style={withStyle(p.multiline ? s.wellTall : s.well, p.style)} />;
 }
 
@@ -1241,32 +1245,75 @@ export function Checklist(p: {
   return <>{out}</>;
 }
 
-/** Keys on the screen, for typing with a controller or the pointer: `layouts`, each a list of rows of characters, the
- *  first shown and a key going to the next when there are more; onKey(character) as one is pressed (a space too),
- *  onDelete for the last one's removal. `focusKey`: each key's is `<focusKey>:<character>` */
+/** A ScreenKeyboard's layout: rows of characters, `label` on the key that goes to it (else what it types, by its second
+ *  row's first letters: "qwe") */
+type KeyLayout = readonly string[] | { readonly label: string; readonly rows: readonly string[] };
+
+const LATIN: KeyLayout = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"];
+const CYRILLIC: KeyLayout = ["1234567890", "йцукенгшщзхъ", "фывапролджэё", "ячсмитьбю"];
+const HIRAGANA: KeyLayout = { label: "かな",
+  rows: ["あいうえおかきくけこ", "さしすせそたちつてと", "なにぬねのはひふへほ", "まみむめもやゆよわを", "らりるれろんーっゃゅょ", "がぎぐげござじずぜぞ", "だぢづでどばびぶべぼ", "ぱぴぷぺぽぁぃぅぇぉ"] };
+const KATAKANA: KeyLayout = { label: "カナ",
+  rows: ["アイウエオカキクケコ", "サシスセソタチツテト", "ナニヌネノハヒフヘホ", "マミムメモヤユヨワヲ", "ラリルレロンーッャュョ", "ガギグゲゴザジズゼゾ", "ダヂヅデドバビブベボ", "パピプペポァィゥェォ"] };
+const SIGNS: KeyLayout = { label: "#+=", rows: ["!?.,:;'\"-_", "@#%&*+=/\\|", "()[]{}<>~^", "$€£¥§°«»¿¡"] };
+const ACCENTS: KeyLayout = { label: "éñü", rows: ["àáâãäåæçčđ", "èéêëęìíîïı", "łñńòóôõöøœ", "ùúûüýÿšśžźż", "ßąćğşþð"] };
+
+/** The layouts for a language, by a text of it (its own name): its letters, the Latin ones, and with `more` the signs and
+ *  the letters with accents */
+export function keyLayouts(sample: string, more = false): readonly KeyLayout[] {
+  const own = /[Ѐ-ӿ]/.test(sample) ? [CYRILLIC] : /[぀-ヿ]/.test(sample) ? [HIRAGANA, KATAKANA] : [];
+  return [...own, LATIN, ...(more ? [SIGNS, ACCENTS] : [])];
+}
+
+const rowsOf = (l: KeyLayout | undefined): readonly string[] => !l ? [] : "rows" in l ? l.rows : l;
+const labelOf = (l: KeyLayout): string => "rows" in l ? l.label : [...(l[1] ?? l[0] ?? "")].slice(0, 3).join("");
+
+/** A letter's capital, itself when it has none of one character (ß) */
+function capital(c: string): string {
+  const up = c.toUpperCase();
+  return up.length === c.length ? up : c;
+}
+
+/** Keys on the screen, for typing with a controller or the pointer: `layouts`, the first shown and a key for each other;
+ *  onKey(character) as one is pressed (a space too), onDelete for the last one's removal. `capitals`: a key for capital
+ *  letters, pressed once for the next letter ("A"), twice to stay ("AA"). `autoFocus`: the first letter takes the focus.
+ *  `focusKey`: each key's is `<focusKey>:<character>`, a letter's its small one's */
 export function ScreenKeyboard(p: {
-  layouts: readonly (readonly string[])[]; onKey: (character: string) => void; onDelete: () => void;
-  spaceLabel: string; deleteLabel: string; focusKey?: string; style?: StyleRef;
+  layouts: readonly KeyLayout[]; onKey: (character: string) => void; onDelete: () => void;
+  spaceLabel: string; deleteLabel: string; capitals?: boolean; autoFocus?: boolean; focusKey?: string; style?: StyleRef;
 }): UiNode {
   const [at, setAt] = useState(0);
-  const rows = p.layouts[at % Math.max(p.layouts.length, 1)] ?? [];
-  const next = p.layouts.length > 1 ? p.layouts[(at + 1) % p.layouts.length] : undefined;
-  // (what the next layout types, by its second row's first letters: "qwe", "йцу")
-  const switchTo = next ? [...(next[1] ?? next[0] ?? "")].slice(0, 3).join("") : "";
+  const [capitals, setCapitals] = useState(0);
+  const shown = at < p.layouts.length ? at : 0;
+  const rows = rowsOf(p.layouts[shown]);
   const base = p.focusKey ?? "@keys";
-  const key = (id: string, label: string, onPress: () => void, wide = false) => (
+  const key = (id: string, label: string, onPress: () => void, wide = false, auto = false) => (
     <Pressable key={id} style={wide ? [s.keyCap, s.keyWide] : s.keyCap} label={label} focusKey={`${base}:${id}`}
-      onPress={onPress}>
+      autoFocus={auto} onPress={onPress}>
       <Text maxLines={1}>{label}</Text>
     </Pressable>
   );
+  const type = (c: string) => {
+    p.onKey(c);
+    if (capitals === 1)
+      setCapitals(0);
+  };
+  const first = rows.length > 1 ? 1 : 0;
   return (
     <Box style={withStyle(s.keys, p.style)}>
       {rows.map((row, i) => (
-        <Box key={`${at}:${i}`} style={s.keyRow}>{[...row].map((c) => key(c, c, () => p.onKey(c)))}</Box>
+        <Box key={`${shown}:${i}`} style={s.keyRow}>
+          {[...row].map((c, j) => {
+            const typed = capitals ? capital(c) : c;
+            return key(c, typed, () => type(typed), false, p.autoFocus && shown === 0 && i === first && j === 0);
+          })}
+        </Box>
       ))}
       <Box style={s.keyRow}>
-        {next ? key("@layout", switchTo, () => setAt(at + 1), true) : null}
+        {p.capitals ? key("@capitals", ["aA", "A", "AA"][capitals]!, () => setCapitals((capitals + 1) % 3), true) : null}
+        {/* (numbered by their place among the others: the focus stays on the key pressed) */}
+        {p.layouts.map((_, i) => i).filter((i) => i !== shown)
+          .map((i, n) => key(`@layout:${n}`, labelOf(p.layouts[i]!), () => setAt(i), true))}
         {key("@space", p.spaceLabel, () => p.onKey(" "), true)}
         {key("@delete", p.deleteLabel, p.onDelete, true)}
       </Box>
@@ -1274,15 +1321,13 @@ export function ScreenKeyboard(p: {
   );
 }
 
-const LATIN: readonly (readonly string[])[] = [["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"]];
-
 /** A search over a list or a menu: a text field, typed into with the keyboard (Enter calls onSubmit), and beside it a
  *  button that shows a ScreenKeyboard under them, to type with a controller or the pointer. A page's focus does not
  *  start on it: Up from the first row reaches it. `focusKey` (default "@search") starts "@search", which says so */
 export function SearchField(p: {
   value: string; onChange: (value: string) => void; onSubmit?: (value: string) => void; label: string;
   placeholder?: string; help?: string; keyboardLabel: string; spaceLabel: string; deleteLabel: string;
-  layouts?: readonly (readonly string[])[]; focusKey?: string; style?: StyleRef;
+  layouts?: readonly KeyLayout[]; focusKey?: string; style?: StyleRef;
 }): UiNode {
   const [keys, setKeys] = useState(false);
   const base = p.focusKey ?? "@search";
@@ -1300,7 +1345,7 @@ export function SearchField(p: {
         </Button>
       </Box>
       {keys ? (
-        <ScreenKeyboard layouts={p.layouts ?? LATIN} focusKey={`${base}:key`} spaceLabel={p.spaceLabel}
+        <ScreenKeyboard layouts={p.layouts ?? [LATIN]} focusKey={`${base}:key`} spaceLabel={p.spaceLabel}
           deleteLabel={p.deleteLabel} onKey={(c) => p.onChange(p.value + c)}
           onDelete={() => p.onChange([...p.value].slice(0, -1).join(""))} />
       ) : null}

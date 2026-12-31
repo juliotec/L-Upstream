@@ -87,6 +87,23 @@ static inline void hos_motion_renumber(HosMotionRenumber *r, int bits, HosMotion
     if (bits != r->bits) r->bits = bits, r->shift += HOS_MOTION_HISTORY;
     for (int i = 0; i < live; i++) h[i].n += r->shift;
 }
+/* The sampling numbers a player is handed: the readings' own while live, one a call at rest. Each switch between the two
+   moves on a whole history past the last one given out, and so do readings whose numbers went back, so none comes twice
+   and none stands still. Returns the newest state's; one `d` readings older has `d` less */
+typedef struct {
+    int64_t last, base;
+    int was_live;
+} HosMotionNumbers;
+static inline int64_t hos_motion_number(HosMotionNumbers *k, int live, int64_t newest) {
+    if (live) {
+        if (!k->was_live || k->base + newest < k->last) k->base = k->last + HOS_MOTION_HISTORY - newest;
+        k->last = k->base + newest;
+    } else {
+        k->last += k->was_live ? HOS_MOTION_HISTORY : 1;
+    }
+    k->was_live = live > 0;
+    return k->last;
+}
 
 typedef struct {
     float quat[4];        /* x, y, z, w (Eden's order): the real orientation, Eden's filter on the real rates */

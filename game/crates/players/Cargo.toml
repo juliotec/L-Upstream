@@ -1,0 +1,11 @@
+[package]
+name = "players"
+description = "Which controller is whose: the players of a game that takes several, and how it is asked for them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true

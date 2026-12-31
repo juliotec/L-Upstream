@@ -1071,7 +1071,7 @@ impl P<'_, '_> {
                     } else {
                         (value, ink)
                     };
-                    let t = t.to_string();
+                    let t = if props.password && !value.is_empty() { text::hidden(t) } else { t.to_string() };
                     // (editing, the caret's line starts at the start; at rest, centred as a Choice's value, unless its
                     //  own style's textAlign says otherwise)
                     let align = match c.text.align {

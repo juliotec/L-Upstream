@@ -1,0 +1,109 @@
+# The module "longshot/keyboard-host": the console's software keyboard as a game asks for it, for the system mod that draws
+# it (game/mods/keyboard, TypeScript). Game side: api::services::keyboard_host over the host part
+# services::host::KeyboardHost (longshot-game's software_keyboard.rs: game/crates/keyboard has the rules); the fake game:
+# modtool testing_game::keyboard. System only: its permission is the Insert menu's, settings.host, refused for a player's
+# mod (none of its own: a mod's grants are 64 bits, all taken).
+
+[namespace]
+name = "keyboardHost"
+module = "longshot/keyboard-host"
+since = "0.1"
+doc = """The console's software keyboard, which a game opens to have a text typed (a name, a search): what it asks for, and \
+the player's answer. For Longshot's own on-screen keyboard (the system mod `system/keyboard`). Needs `settings.host`, \
+which only Longshot's own system mods may hold. The game's thread that asked waits until `accept` or `cancel`."""
+ts_types = """
+/** What the game asks to be typed. */
+export interface KeyboardHostAsk {
+  /** Another for each question. */
+  readonly id: number;
+  /** The line over the field, and the smaller one under it; "" for none. */
+  readonly header: string;
+  readonly sub: string;
+  /** Shown in the field while it is empty. */
+  readonly guide: string;
+  /** The text to start with. */
+  readonly initial: string;
+  /** The OK key's word; "" for the usual one. */
+  readonly ok: string;
+  /** The least and the most length, in a string's own `length`. */
+  readonly least: number;
+  readonly most: number;
+  /** Digits alone. */
+  readonly digits: boolean;
+  readonly password: boolean;
+  /** Lines may be broken: Enter makes a new one. */
+  readonly lines: boolean;
+}
+export interface KeyboardHostState {
+  /** The game's question; null while it asks nothing. */
+  readonly asked: KeyboardHostAsk | null;
+  /** Steam's own keyboard is up for the question, over the picture's lower half: it types into the field, so the keys and
+   *  the controller are Steam's. */
+  readonly steam: boolean;
+  /** What the game said of the text it checked last, to be answered with `goOn` before another. `question`: it asks
+   *  whether to take the text as it is. */
+  readonly said: { readonly text: string; readonly question: boolean } | null;
+}
+"""
+
+[[function]]
+name = "state"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = "What the game asks now. Reading it takes the question: one that nobody reads is answered without the player."
+returns = { type = "value", doc = "A KeyboardHostState, frozen." }
+ts = "state(): KeyboardHostState"
+
+[[function]]
+name = "problem"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = "Why a text can't be the answer: its length, or a character the game refuses."
+params = [{ name = "text", type = "string", doc = "The text typed." }]
+returns = { type = "string", doc = "\"\": it can. \"short\", \"long\", or the character refused." }
+
+[[function]]
+name = "accept"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = """The player's OK. The game may check the text first: it then takes it (`state().asked` is null), or says why not \
+(`state().said`)."""
+params = [{ name = "text", type = "string", doc = "The text typed." }]
+returns = { type = "bool", doc = "False: nothing is asked, or the text can't be the answer." }
+
+[[function]]
+name = "cancel"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = "The player closed the keyboard without an answer."
+returns = { type = "bool", doc = "False: nothing is asked." }
+
+[[function]]
+name = "goOn"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = "The player read what the game said (`state().said`)."
+params = [{ name = "yes", type = "bool", doc = "To a question: take the text as it is. Else back to typing." }]
+returns = { type = "bool", doc = "False: it said nothing." }
+
+[[function]]
+name = "ownKeys"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = "The player wants the window's own keys: Steam's keyboard is closed (`state().steam` is then false)."
+
+[[event]]
+name = "changed"
+since = "0.1"
+permission = "settings.host"
+phase = "acquire"
+order = 53
+payload = "KeyboardHostChanged"
+doc = """What `state()` gives changed: the game asked, spoke, or has its answer. Delivered at the acquire phase, only to mods \
+holding `settings.host`."""

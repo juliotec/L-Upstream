@@ -13,6 +13,7 @@
 #include <string.h>
 #include <time.h>
 #include "c_check.h"
+static uint64_t hos_control_places(int player, int32_t stick[4]) { return (void)player, (void)stick, 0; }   /* (host/control.c: off) */
 #include "model_xinput.h"
 #define ERROR_DEVICE_NOT_CONNECTED 1167
 

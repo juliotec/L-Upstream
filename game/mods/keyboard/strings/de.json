@@ -1,0 +1,14 @@
+{
+  "Shortest length: {n}": "Mindestlänge: {n}",
+  "Longest length: {n}": "Höchstlänge: {n}",
+  "A space can't be used here": "Hier geht kein Leerzeichen",
+  "{c} can't be used here": "{c} geht hier nicht",
+  "This text can't be used here": "Dieser Text geht hier nicht",
+  "Type a text": "Text eingeben",
+  "Back": "Zurück",
+  "Cancel": "Abbrechen",
+  "Space": "Leertaste",
+  "Delete": "Löschen",
+  "OK": "OK",
+  "On-screen keyboard": "Bildschirmtastatur"
+}

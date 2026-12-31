@@ -1,0 +1,14 @@
+{
+  "Shortest length: {n}": "最小文字数：{n}",
+  "Longest length: {n}": "最大文字数：{n}",
+  "A space can't be used here": "ここでは空白を使えません",
+  "{c} can't be used here": "ここでは {c} を使えません",
+  "This text can't be used here": "この文字列は使えません",
+  "Type a text": "文字を入力",
+  "Back": "戻る",
+  "Cancel": "キャンセル",
+  "Space": "スペース",
+  "Delete": "削除",
+  "OK": "OK",
+  "On-screen keyboard": "スクリーンキーボード"
+}

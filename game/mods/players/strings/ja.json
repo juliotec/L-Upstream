@@ -1,0 +1,18 @@
+{
+  "Nobody": "なし",
+  "Player {n}": "プレイヤー{n}",
+  "A controller for each player": "プレイヤーごとに1台のコントローラー",
+  "Off: every controller plays as player 1. A game that asks for several players turns it on by itself.": "オフ: すべてのコントローラーがプレイヤー1として動きます。複数のプレイヤーが必要なゲームでは自動でオンになります。",
+  "Players": "プレイヤー",
+  "Controllers": "コントローラー",
+  "No controller is connected.": "コントローラーが接続されていません。",
+  "The player this controller plays for. The controller whose button was pressed last is in colour.": "このコントローラーで遊ぶプレイヤーです。最後にボタンが押されたコントローラーは色付きで表示されます。",
+  "keyboard and mouse": "キーボードとマウス",
+  "no controller": "コントローラーなし",
+  "The game asks for {n} players.": "このゲームには{n}人のプレイヤーが必要です。",
+  "The game asks for {min} to {max} players.": "このゲームには{min}～{max}人のプレイヤーが必要です。",
+  "Turn on or connect a controller for each: they join by themselves.": "人数分のコントローラーの電源を入れるか接続してください。自動で参加します。",
+  "Go on with {n} players": "{n}人で続ける",
+  "This player's controls: the Bindings page.": "このプレイヤーの操作：割り当てのページ。",
+  "This player's controls: the same as player 1's, or their own bindings, sticks and vibration.": "このプレイヤーの操作：プレイヤー1と同じ、または専用の割り当て、スティック、振動。"
+}

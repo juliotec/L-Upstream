@@ -1,0 +1,18 @@
+{
+  "Nobody": "无",
+  "Player {n}": "玩家{n}",
+  "A controller for each player": "每位玩家一个手柄",
+  "Off: every controller plays as player 1. A game that asks for several players turns it on by itself.": "关闭：所有手柄都由玩家1使用。需要多位玩家的游戏会自动开启。",
+  "Players": "玩家",
+  "Controllers": "手柄",
+  "No controller is connected.": "没有连接手柄。",
+  "The player this controller plays for. The controller whose button was pressed last is in colour.": "使用此手柄的玩家。最后按下按钮的手柄以彩色显示。",
+  "keyboard and mouse": "键盘和鼠标",
+  "no controller": "没有手柄",
+  "The game asks for {n} players.": "游戏需要{n}位玩家。",
+  "The game asks for {min} to {max} players.": "游戏需要{min}至{max}位玩家。",
+  "Turn on or connect a controller for each: they join by themselves.": "请为每位玩家打开或连接一个手柄，它们会自动加入。",
+  "Go on with {n} players": "以{n}位玩家继续",
+  "This player's controls: the Bindings page.": "此玩家的操作：按键绑定页面。",
+  "This player's controls: the same as player 1's, or their own bindings, sticks and vibration.": "此玩家的操作：与玩家 1 相同，或使用独立的按键绑定、摇杆和振动设置。"
+}

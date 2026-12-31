@@ -451,14 +451,21 @@ pub struct NodeProps {
     /// A pad Keybind of one input (`pad: "one"`): its first input pressed is its value, named by its place on the
     /// controller (`south`, `l`, never a face letter): a game control's input.
     pub pad_one: bool,
-    /// A Keybind that takes the wheel's notches too (`WheelUp`, `WheelDown`): a mod's action's, which reads presses.
+    /// A Keybind that takes the wheel's notches too (`WheelUp`, `WheelDown`): a mod's action's, which reads presses, or a control's.
     pub wheel: bool,
     /// A one-input pad Keybind that takes the right stick's ways too (`ways`: `rsUp`, `rsDown`, `rsLeft`, `rsRight`): an
     /// ocarina note's, the only control that takes them.
     pub ways: bool,
+    /// Whose controller a pad Keybind listens to (`player`, 1 to 8): from 0, player 1.
+    pub player: u8,
     pub placeholder: Option<Arc<str>>,
     pub max_length: Option<u32>,
     pub multiline: bool,
+    /// A TextInput's `password`: a dot is shown for each letter.
+    pub password: bool,
+    /// A TextInput's `takesTyping`: it is typed into for as long as its Window has the focus, whichever control the
+    /// controller is on, and shows a new `value` as it is given (an on-screen keyboard's field).
+    pub takes_typing: bool,
     pub axis: Axis,
     pub follow_end: bool,
     /// A List's (`clickSelectsFirst`): a click whose button went down on a row not selected only selects it (no press).
@@ -1041,9 +1048,12 @@ impl NodeProps {
                 }
                 "wheel" => self.wheel = flag(&[K::Keybind])?,
                 "ways" => self.ways = flag(&[K::Keybind])?,
+                "player" => self.player = int_of(&[K::Keybind], 1, 8)?.map_or(0, |n| n as u8 - 1),
                 "placeholder" => self.placeholder = text_of(&[K::TextInput], 1024)?,
                 "maxLength" => self.max_length = int_of(&[K::TextInput], 1, caps::TEXT_BYTES as u32)?,
                 "multiline" => self.multiline = flag(&[K::TextInput])?,
+                "password" => self.password = flag(&[K::TextInput])?,
+                "takesTyping" => self.takes_typing = flag(&[K::TextInput])?,
                 "axis" => self.axis = given(on(&[K::Scroll])?, || pick(v, k, &AXES))?.unwrap_or_default(),
                 "unit" => self.unit = text_of(&[K::Slider], 32)?,
                 "displayScale" => {

@@ -10,11 +10,11 @@ between = ["static int tag_ending(const char *name) {", "/* The folder listed ag
 
 [nfc_tap]
 source = "host/nn_nfp.c"
-block = "int hos_nfc_tap(int index) {"
+parts = [{block = "static void device(int state) {"}, {block = "int hos_nfc_tap(int index) {"}]
 
 [nfc_detection]
 source = "host/nn_nfp.c"
-parts = [{block = "HLE(_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE)"}, {block = "HLE(_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE)"}]
+parts = [{block = "HLE(_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE)"}, {block = "HLE(_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE)"}, {block = "static void attach(Ctx *c, int gone) {"}, {block = "HLE(_ZN2nn3nfp7UnmountERKNS0_12DeviceHandleE)"}]
 
 [[nfc_model_info.mutant]]
 name = "the figure's type read as the series (#2489)"
@@ -22,7 +22,7 @@ replace = [["m[3] = tag[0x5a];", "m[3] = tag[0x57];"]]
 
 [[nfc_tap.mutant]]
 name = "another tag held while the game reads one is swapped in under it"
-replace = [["dev_state = ST_REMOVED;   /* (its area closed by area_load below) */", "(void)0;"]]
+replace = [["device(ST_REMOVED);   /* (its area closed by area_load below) */", "(void)0;"]]
 
 [[nfc_tap.mutant]]
 name = "the same figure's tag held again, other bytes and all, reloads its area"
@@ -43,6 +43,14 @@ replace = [["!memcmp(next + 4, tag + 4, 4) && ", ""]]
 [[nfc_tap.mutant]]
 name = "the same UID taken for the same figure, whatever its model"
 replace = [[" && !memcmp(next + 0x54, tag + 0x54, 8)", ""]]
+
+[[nfc_tap.mutant]]
+name = "a game that waits for the tag's event is not told of it"
+replace = [["if (event) hos_event_signal(event);", ""]]
+
+[[nfc_detection.mutant]]
+name = "the events of a tag come and gone the wrong way round"
+replace = [["tag_events[gone] =", "tag_events[!gone] ="]]
 
 [[nfc_detection.mutant]]
 name = "the tag held after the game's was taken off is dropped when the game stops"

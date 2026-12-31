@@ -599,6 +599,8 @@ unsafe extern "C" {
     pub fn hos_mouse_item_choice_shown();
     /// The wheel's notches over the item carousel (host/nn_hid.c presses the row with them), positive away from the player.
     pub fn hos_mouse_item_wheel(notches: c_int);
+    /// 1 while the PC's mouse or a gyroscope aims as a Joy-Con 2 laid down, in a game that plays with one (host/joycon_mouse.c)
+    pub fn hos_joycon_mouse_laid() -> c_int;
 
     // ---- the mouse in the game's own menus (host/display.c; on Linux host/posix/display_sdl.c, which has no pointing in them: only a game screen up or gone). The rest is Windows only, as the game's menus' pointing is (game-core's menus.rs MOUSE_MENUS). ----
     /// One of the game's menus is open this frame: the free mouse is its (Windows: its pointer; Linux: a mod window's clicks,
@@ -701,6 +703,11 @@ unsafe extern "C" {
     /// (host/prompts.c, any thread) The kind of controller the player plays with, `HOS_PROMPT_*`: 0 Switch, 1 Xbox,
     /// 2 PlayStation 4, 3 PlayStation 5, 4 Steam Deck, 5 keyboard.
     pub fn hos_pad_device() -> c_int;
+    /// (host/prompts.c, any thread) The same for player 2 on (`player` 1 to 7): their controller used last, -1 with none.
+    pub fn hos_player_pad_device(player: c_int) -> c_int;
+    /// (host/nn_hid.c, any thread) `hos_pad_raw` of one player's own controllers (`player` from 0), before their bindings:
+    /// what the menu hears as it binds a button of theirs.
+    pub fn hos_player_pad_raw(player: c_int) -> u32;
     /// (host/pad_sdl.c, any thread) 1 when the controller used last is a Switch 2 Pro Controller: the Controls page names
     /// the back buttons for it.
     pub fn hos_sdl_pad_used_is_switch2_pro() -> c_int;
@@ -968,6 +975,7 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_texture_storage_moving(_: u64, _: u64, _: u64, _: c_int) {}
     pub unsafe extern "C" fn hos_mouse_item_choice_shown() {}
     pub unsafe extern "C" fn hos_mouse_item_wheel(_: c_int) {}
+    pub unsafe extern "C" fn hos_joycon_mouse_laid() -> c_int { 0 }
     pub unsafe extern "C" fn hos_mouse_game_menu() {}
     pub unsafe extern "C" fn hos_mouse_game_menu_gone() {}
     #[cfg(windows)] pub unsafe extern "C" fn hos_mouse_wheel_take() -> c_int { 0 }
@@ -999,6 +1007,8 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_sdl_gyro_recalibrate() {}
     pub unsafe extern "C" fn hos_sdl_gyro_calibration() -> c_int { 0 }
     pub unsafe extern "C" fn hos_pad_device() -> c_int { 0 }
+    pub unsafe extern "C" fn hos_player_pad_device(_: c_int) -> c_int { 0 }
+    pub unsafe extern "C" fn hos_player_pad_raw(_: c_int) -> u32 { 0 }
     pub unsafe extern "C" fn hos_sdl_pad_used_is_switch2_pro() -> c_int { 0 }
     pub unsafe extern "C" fn hos_switch_set(_: *const c_char, _: *const c_char) -> c_int { 0 }
     pub unsafe extern "C" fn hos_quit(_: c_int) {}

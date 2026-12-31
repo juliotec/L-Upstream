@@ -75,6 +75,8 @@ int game_row_wait(void) { return 0; }
 int game_row_wait_poll(void) { return 0; }
 static int pads_touch_seen;   /* (nn_hid.c pads_read's touchpad press: none here) */
 static int32_t pad_aim[2];   /* (the pads' right stick, for the game's rules: input_background.c's game-rules) */
+static uint64_t pad_word, rest_word;
+static int32_t pad_move[2], rest_stick[4];
 static void pads_stick_in(int32_t stick[4], const int32_t ps[4]);
 static short GetAsyncKeyState(int vk) { return held[vk & 255] ? (short)0x8000 : 0; }
 static int64_t hos_now_ns(void) { return 0; }
@@ -106,7 +108,7 @@ void game_walk_stick(int x, int y, int walking, int32_t *out) {
     if (percent && (x || y) && percent != logged_at)
         logged_at = percent, hos_log("hid: walking: the movement keys tilt the left stick to %d%% (%d, %d)", percent, out[0], out[1]);
 }
-int hos_control_input(uint64_t *buttons, int32_t stick[4]) { (void)buttons; (void)stick; return 0; }   /* (host/control.c: off) */
+int hos_control_input(int player, uint64_t *buttons, int32_t stick[4]) { (void)player; (void)buttons; (void)stick; return 0; }   /* (host/control.c: off) */
 static int game_in_front(void) { return front; }
 static volatile LONG pad_raw_now;
 /* (#1563) key() now asks the host policy whether the keyboard counts; this fixture's cases are all keyboard-on */
@@ -137,6 +139,10 @@ int hos_mouse_screen_buttons(uint32_t *down) { *down = 0; return 0; }   /* (Linu
 int hos_mouse_item_choice(void) { return 0; }   /* (the item carousel not shown) */
 __attribute__((unused)) static int item_row_live, item_mouse_live;   /* (nn_hid.c's, npad_states' to read: not cut here) */
 int hos_mouse_captured_now(void) { return 0; }
+int hos_joycon_mouse_game(void) { return 0; }   /* (joycon_mouse.c: no game with a Joy-Con 2 as a mouse) */
+int hos_joycon_mouse_on(void) { return 0; }
+void hos_joycon_mouse_read(int pad, int flies) { (void)pad, (void)flies; }
+static int mice_only(void) { return 0; }
 static int hos_pointer_held(void) { return 0; }
 void hos_mouse_native_free(int free) { (void)free; }
 void hos_mouse_native_stick(int held) { (void)held; }

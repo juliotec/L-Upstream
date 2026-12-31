@@ -1695,6 +1695,7 @@ static int os_yield(void);
 /* (virtual cores: a sleep gives the core up, SleepThread(0) offers it to a waiter as good; the game's gives the processor
    up as its YieldThread does, with HOS_OS_YIELD=1) guest: the game's own sleep */
 static void sleep_away(int64_t ns, int guest) {
+    if (guest && __atomic_load_n(&hos_frames_alone, __ATOMIC_RELAXED) && hos_frame_alone()) return;
     if (ns <= 0) {
 #ifdef TRACY_ENABLE
         HT_WAIT(yz, "sleep 0 (yield)");
@@ -3062,11 +3063,19 @@ int hos_cv_sleep(void *cv, void *lk, unsigned ms) {
 #ifdef TRACY_ENABLE
     HT_WAIT(tz, "asleep");   /* (inside a wait's zone: the part of it slept, after its spin; then the core taken again) */
 #endif
+    const int alone = __atomic_load_n(&hos_frames_alone, __ATOMIC_RELAXED) != 0;   /* (a frame made in the game's place) */
     const int away = hos_vcore_away();
-    const BOOL r = SleepConditionVariableSRW((PCONDITION_VARIABLE)cv, (PSRWLOCK)lk, ms, 0);
+    const BOOL r = SleepConditionVariableSRW((PCONDITION_VARIABLE)cv, (PSRWLOCK)lk, alone && ms > 10 ? 10 : ms, 0);
 #ifdef TRACY_ENABLE
     HT_ZONE_END(tz);
 #endif
+    if (alone && !r && ms > 10) {
+        ReleaseSRWLockExclusive((PSRWLOCK)lk);
+        if (away) hos_vcore_back();
+        hos_frame_alone();
+        AcquireSRWLockExclusive((PSRWLOCK)lk);
+        return 1;
+    }
     if (away) {
         ReleaseSRWLockExclusive((PSRWLOCK)lk);
         hos_vcore_back();

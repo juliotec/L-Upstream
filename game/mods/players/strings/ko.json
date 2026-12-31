@@ -1,0 +1,18 @@
+{
+  "Nobody": "없음",
+  "Player {n}": "플레이어 {n}",
+  "A controller for each player": "플레이어마다 컨트롤러 하나",
+  "Off: every controller plays as player 1. A game that asks for several players turns it on by itself.": "끔: 모든 컨트롤러가 플레이어 1로 플레이합니다. 여러 플레이어가 필요한 게임은 스스로 켭니다.",
+  "Players": "플레이어",
+  "Controllers": "컨트롤러",
+  "No controller is connected.": "연결된 컨트롤러가 없습니다.",
+  "The player this controller plays for. The controller whose button was pressed last is in colour.": "이 컨트롤러로 플레이하는 플레이어입니다. 마지막으로 버튼을 누른 컨트롤러는 색으로 표시됩니다.",
+  "keyboard and mouse": "키보드와 마우스",
+  "no controller": "컨트롤러 없음",
+  "The game asks for {n} players.": "게임에 플레이어 {n}명이 필요합니다.",
+  "The game asks for {min} to {max} players.": "게임에 플레이어 {min}~{max}명이 필요합니다.",
+  "Turn on or connect a controller for each: they join by themselves.": "인원수만큼 컨트롤러를 켜거나 연결하세요. 자동으로 참가합니다.",
+  "Go on with {n} players": "{n}명으로 계속",
+  "This player's controls: the Bindings page.": "이 플레이어의 조작: 할당 페이지.",
+  "This player's controls: the same as player 1's, or their own bindings, sticks and vibration.": "이 플레이어의 조작: 플레이어 1과 같거나, 전용 할당, 스틱, 진동."
+}

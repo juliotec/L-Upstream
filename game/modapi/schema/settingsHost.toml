@@ -148,7 +148,7 @@ export interface SettingsHostRow {
 /** A control's inputs, each the input's name (`""` none). */
 export interface SettingsHostBinding {
   readonly pad: readonly [string, string] | null;
-  readonly keys: readonly [string, string];
+  readonly keys: readonly [string, string] | null;
   readonly toggle: string | null;
   readonly isDefault: boolean;
   /** The gamepad's inputs it can take: None first (its code null: the slot left unbound), then each input. */
@@ -328,7 +328,8 @@ since = "0.1"
 permission = "settings.host"
 contexts = ["mod"]
 doc = """A control's inputs, as the host holds them: its gamepad's two (null for a control of the keys alone), its two \
-keys and its toggle (null: none; its `bind_*` setting's), each the input's name (the gamepad's on the Button \
+keys (null for a control of player 2 or on, `player2.bind_a`: the keyboard is player 1's) and its toggle (null: none; its \
+`bind_*` setting's), each the input's name (the gamepad's on the Button \
 prompts' controller), whether they are its defaults, and the gamepad's inputs it can take (`{ code, name }`). Null for \
 a key that is no control's."""
 params = [{ name = "key", type = "string", doc = "The binding's key (`bind_jump`)." }]

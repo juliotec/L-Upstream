@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "c_check.h"
+static uint64_t hos_control_places(int player, int32_t stick[4]) { return (void)player, (void)stick, 0; }   /* (host/control.c: off) */
 #include "cut/input_api_sw_bind.inc"
 #include "cut/input_api_pad.inc"
 ;
@@ -80,6 +81,8 @@ static volatile LONG pad_count_now;
 static int sprint_now;
 static int sprint_read(void) { return sprint_now; }
 static int32_t pad_aim[2];   /* (the pads' right stick, for the game's rules: host/tests/input/input_background.c's game-rules) */
+static uint64_t pad_word;
+static int32_t pad_move[2];
 static void pads_stick_in(int32_t stick[4], const int32_t ps[4]);
 static const signed char pad_default[HOS_SW_N] = {1, 0, 3, 2, 7, 8, 9, 10, 15, 16, 6, 4, 13, 11, 14, 12};
 static volatile LONG pad_left_raw[2];

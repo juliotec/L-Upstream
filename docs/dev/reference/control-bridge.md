@@ -157,9 +157,9 @@ listed.
 | `cmd` | Arguments | Reply fields |
 |---|---|---|
 | `status` | none | see [status](#status) |
-| `press` | `buttons` (or `button`), `frames` (8), `at` (0), `exclusive`, `wait`, `timeout` | `start`, `end` |
+| `press` | `buttons` (or `button`), `frames` (8), `at` (0), `player` (1; 1 to 8: whose controller), `exclusive`, `wait`, `timeout` | `start`, `end` |
 | `stick` | `stick` (`L` default or `R`), `x` and `y` (-1 to 1; at least one required), optional `buttons`, then as `press` | `start`, `end` |
-| `sequence` | `steps` (list of press/stick objects, each with its own `at`, also `lx ly rx ry`) or `script`; `units` (`frames` or `hos`); `exclusive`, `wait`, `timeout` | `start` (first step), `end` (last step) |
+| `sequence` | `steps` (list of press/stick objects, each with its own `at` and `player`, also `lx ly rx ry`) or `script`; `units` (`frames` or `hos`); `player` (a script's); `exclusive`, `wait`, `timeout` | `start` (first step), `end` (last step) |
 | `release` | `all` (default `false`) | `released`, `all` |
 | `shot` | `path` or `stage`, `after` (frame), `timeout` (30) | `present`, `path`, `width`, `height` |
 | `wait` | `event` (alias `for`), its argument, `timeout` (60) | `state`, `waited`; `map` for `event: map` |
@@ -174,6 +174,7 @@ listed.
 | `relaunch` | none | `relaunching` |
 | `key` | `scancode`, or `scancodes` (a list of up to 16, in order): SDL's scancodes (USB HID usages: 4 is A, 40 Enter, 41 Esc, 73 Insert, 79 to 82 the arrows) | `keys`; `unavailable` on Windows and without a window. See [key](#key) |
 | `menu_key` | `key`: an Insert menu key's name (`down`, `confirm`, `back`, `insert`, `tab_next`, ...) | `key`; headless only with `RX_VK_SHOT_MENU=1` or VR Headset on. See [menu_key](#menu_key) |
+| `controllers` | `count` (0 to 8: test controllers in place of the real ones, 0 gives those back; omit to change nothing) | `most` (the players the game takes), `players` (those there now, `[1, 2]`). See [several players](#several-players) |
 | `pointer` | `action` (`move`, the default; `down`; `up`; `leave`), `x` and `y` (the window's pixels, as the swapchain's; not for `leave`), `button` (`left`, the default; `right`; `middle`) | `x`, `y`; `unavailable` on Windows and without a window. See [pointer](#pointer) |
 | `record` | `action` (`start` default, or `stop`); `path` (default: the player's `recordings/` folder), `route` (`false`: a [route](input.md#routes) holds no guest words) | `path`; with `stop`, `written` (`false`: it had not started yet, or the file could not be written) |
 | `play` | `action` (`start` default, or `stop`); `path` (default: the last recording made), `sync` (1: updates between corrections, 0 none), `sync_max` (1 m: absolute for Verify, and for Follow the distance at a one-game-frame step, scaled by the update's game frames, one to four times) | none; errors `busy`, `not_found`, `wrong_map` (it starts on a map no teleport goes to). Link is taken to the recording's age and map first, so a start can take a load: wait on `status`'s `recorder` |
@@ -436,6 +437,14 @@ passes the request on from its own thread and replies with the game's answer's f
 mods folder, no system mod, and nothing of the unsafe tier granted; `mod_test` only in dev mode. Each refusal names the
 gate. Nothing here answers a mod's question, grants a permission or accepts code: those are the player's, in the game.
 
+### Several players
+
+A game that takes several players ([input](input.md#several-players)) is driven headless with controllers that are not
+there: `{"cmd":"controllers","count":2}` (`mod raw`), then `press`, `stick` and `sequence` with `player`. `exclusive` keeps out that
+player's own devices alone. A press is the game's button, whatever is bound; with `"by":"place"` it is
+the button at that one's place on a Switch controller, and that player's own bindings say what it does; a stick by place is
+that controller's. A player who is not there is not read: a press waited on ends with `timeout`.
+
 ### menu_key
 
 For tests: one press of an Insert menu key, now, focused or not: `{"cmd":"menu_key","key":"down"}`. A headless run
@@ -522,7 +531,7 @@ Longshot.exe mod restart [id] [--timeout S]
 Longshot.exe mod relaunch [--timeout S]
 Longshot.exe mod eval <code> | -f FILE [--id ID] [--timeout S]
 Longshot.exe mod shot [PATH] [--after FRAME] [--timeout S]
-Longshot.exe mod press <BUTTONS> [--frames N] [--at N] [--exclusive | --no-exclusive] [--no-wait] [--timeout S]
+Longshot.exe mod press <BUTTONS> [--frames N] [--at N] [--player N] [--exclusive | --no-exclusive] [--no-wait] [--timeout S]
 Longshot.exe mod stick <L|R> <X> <Y> [the same options]
 Longshot.exe mod sequence <SCRIPT|FILE> [--units frames|hos] [the same options]
 Longshot.exe mod release [--all]

@@ -1359,3 +1359,53 @@ fn variable_rate_shading_first_enable_rebuild_hint() {
         assert_eq!(hint_key(&a, mode), None, "booted and active VRS should not warn (mode={mode})");
     }
 }
+
+/// What is wrong with a game's own rows (`games/<id>/game.toml`, `[rows]`), which are of settings `decls`: a choice's options,
+/// as many as it has, and a condition that reads.
+fn wrong_rows(g: &games::Game, decls: &[super::SettingDecl]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (name, row) in &g.rows {
+        let Some(d) = decls.iter().find(|d| name.strip_prefix("system/controls:") == Some(&*d.key)) else {
+            out.push(format!("{name}: no setting of system/controls (add its manifest here)"));
+            continue;
+        };
+        let choices = if let super::SettingKind::Choice { choices, .. } = &d.kind { choices.len() } else { 0 };
+        if !row.options.is_empty() && row.options.len() != choices {
+            out.push(format!("{name}: {} options for {choices}", row.options.len()));
+        }
+        if let Some(Err(e)) = row.hide_when.as_deref().map(super::when::Expr::parse) {
+            out.push(format!("{name}: {e:?}"));
+        }
+    }
+    out
+}
+
+#[test]
+fn a_games_own_rows_are_well_formed() {
+    let decls = crate::manifest::native::parse(include_str!("../../../../mods/controls/mod.toml"))
+        .expect("system/controls' manifest")
+        .manifest
+        .settings;
+    for g in games::games() {
+        assert_eq!(wrong_rows(g, &decls), [""; 0], "{}", g.id);
+    }
+    // (made up: no game needs to have any)
+    let row = |options: &[&str], when: &str| games::Row {
+        options: options.iter().map(|&o| o.to_owned()).collect(),
+        hide_when: Some(when.to_owned()),
+        ..games::Row::default()
+    };
+    let with = |name: &str, row: games::Row| {
+        let rows = [(format!("system/controls:{name}"), row)].into();
+        wrong_rows(&games::Game { rows, ..games::generic().clone() }, &decls)
+    };
+    assert_eq!(with("motion_style", row(&["Off", "On"], "motion_style != 1")), [""; 0]);
+    for (name, row) in [
+        ("motion_style", row(&["Off"], "motion_style != 1")),
+        ("motion_style", row(&[], "motion_style !=")),
+        ("bind_a", row(&["Off", "On"], "motion_style != 1")),
+        ("no_such_setting", row(&[], "motion_style != 1")),
+    ] {
+        assert_eq!(with(name, row).len(), 1, "{name}");
+    }
+}

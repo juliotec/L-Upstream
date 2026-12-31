@@ -438,6 +438,8 @@
   "Mouse 4": "Muis 4",
   "Mouse 5": "Muis 5",
   "Mouse camera": "Muiscamera",
+  "Mouse aiming": "Richten met de muis",
+  "Aim with the mouse, as with a Joy-Con 2 used as a mouse on the console. Click in the window and move the mouse: the game changes to its mouse controls, and back when you use a controller.": "Richt met de muis, zoals met een Joy-Con 2 als muis op de console. Klik in het venster en beweeg de muis: het spel gaat over op zijn muisbesturing, en terug zodra je een controller gebruikt.",
   "Mouse aim sensitivity": "Muisgevoeligheid bij richten",
   "Mouse sensitivity": "Muisgevoeligheid",
   "Move and look with your usual controls. Page Up / Page Down or R / L changes height.": "Beweeg en kijk rond met je gewone besturing. Page Up / Page Down of R / L wijzigt de hoogte.",
@@ -1402,7 +1404,7 @@
   "The game around you: the game's camera turns and moves with your head.": "Het spel om je heen: de camera van het spel draait en beweegt mee met je hoofd.",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "Met de VR-headset aan: hoe het spel erin wordt getoond. Derde persoon tekent het beeld vanaf de volgende start op de oog-grootte van de headset.",
   "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "Tekent een beeld voor elk oog, zodat de wereld echte diepte heeft. Elk frame duurt langer.",
-"Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Wordt na een herstart actief. Die eerste start bereidt de shaders opnieuw voor en duurt daarom langer.",
+  "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "Wordt na een herstart actief. Die eerste start bereidt de shaders opnieuw voor en duurt daarom langer.",
   "Adult's Wallet": "Grote beurs",
   "Arrows": "Pijlen",
   "Big Bomb Bag": "Grote bommenzak",
@@ -1541,5 +1543,12 @@
   "Puts the menu's panel in the headset back to its first place and size.": "Zet het menupaneel in de headset terug op de eerste plaats en grootte.",
   "Stereo 3D": "Stereo-3D",
   "Shown now: Native, the game's own HDR.": "Nu te zien: Native, de eigen HDR van het spel.",
-  "Shown now: Expanded. The game presents no HDR picture of its own.": "Nu te zien: Uitgebreid. Het spel geeft zelf geen HDR-beeld."
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "Nu te zien: Uitgebreid. Het spel geeft zelf geen HDR-beeld.",
+  "Players": "Spelers",
+  "Which controller plays for whom, when several play on one screen.": "Welke controller voor wie speelt, als er meerdere op één scherm spelen.",
+  "Player {n}'s controls": "Besturing van speler {n}",
+  "Controls of their own": "Eigen besturing",
+  "Off: the same as player 1's, their changes too. On: starts as a copy of them, to change for this player alone. Turning it off again forgets the changes.": "Uit: dezelfde als die van speler 1, ook wijzigingen daarin. Aan: begint als een kopie daarvan, alleen voor deze speler te wijzigen. Weer uitzetten vergeet de wijzigingen.",
+  "Puts this player's bindings back to the defaults.": "Zet de toewijzingen van deze speler terug naar de standaard.",
+  "Put this player's bindings back to the defaults?": "De toewijzingen van deze speler terugzetten naar de standaard?"
 }

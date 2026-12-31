@@ -252,7 +252,8 @@ on a little. Like `game.ui` itself, a test of the wheel runs in the fake game on
 `game.menu` sets the menus' languages (`setLang`, `setGameLang`) and reads the buttons mods put on the pause menu
 (`pauseButtons`), for any mod. The rest of it (`declare`, `systemSettings`, `setRow`, `status`, `open` and the others,
 each typed in `longshot-testing.d.ts`) is the Insert menu as the renderer hosts it, for the system mods that draw it
-(`settings.host`, [system mods](system-mods.md)); the Mods tab's is `game.modsTab`.
+(`settings.host`, [system mods](system-mods.md)); the Mods tab's is `game.modsTab`, and the Players page's `game.players`, whose `put(pads,
+{ most, ask })` connects controllers to a game for `most` players that asks for `ask` (`[min, max]`) of them.
 
 ### The map screens: `game.map`
 

@@ -130,6 +130,14 @@ pub fn game_menu() {
     }
 }
 
+/// Whether the PC's mouse or a gyroscope aims as a Joy-Con 2 laid down, in a game that plays with one
+/// (`host/joycon_mouse.c`).
+#[must_use]
+pub fn joycon_laid() -> bool {
+    // SAFETY: a value call.
+    unsafe { crate::host::hos_joycon_mouse_laid() != 0 }
+}
+
 /// The item carousel ran a frame: meanwhile the captured mouse's motion is no right stick, which held over it ran its
 /// choice to the row's end, but turns it a step at a time (host/nn_hid.c).
 pub fn item_choice_shown() {

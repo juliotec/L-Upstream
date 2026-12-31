@@ -792,6 +792,26 @@ pub struct MenuRow {
     pub native: super::NativeUse,
 }
 
+/// The running game's own words on a row of every game's (`games::Row`): its name, help and options, and when it is hidden.
+/// Only on the row: the value, the file and what a mod reads are the setting's.
+pub fn in_this_game(game: &'static games::Game, row: &mut MenuRow) {
+    row.label = game.name_of(&row.mod_id, super::players::split(&row.key).1, &row.label);
+    let Some(own) = game.row_of(&row.mod_id, &row.key) else { return };
+    if let Some(help) = &own.help {
+        row.help.clone_from(help);
+    }
+    if let (SettingKind::Choice { choices, .. }, false) = (&mut row.kind, own.options.is_empty()) {
+        *choices = own.options.iter().map(String::as_str).collect();
+        if let SettingValue::Int(v) = row.value {
+            row.text = usize::try_from(v).ok().and_then(|v| own.options.get(v)).cloned().unwrap_or_default();
+        }
+    }
+    if let Some(when) = &own.hide_when {
+        // (a test reads each package's: `a_games_own_rows_are_well_formed`)
+        row.native.hide_when = super::when::Expr::parse(when).ok();
+    }
+}
+
 /// A row whose `shown_if` row is itself hidden is hidden too, down a chain of them (Fast-forward toggle: shown with a
 /// Fast-forward trigger chosen, and that row only with Enable cheats on). `shown_if`, beside each row: its `shownIf` as
 /// `<mod>:<key>`; one that names no row leaves the row as it is.
@@ -2709,7 +2729,7 @@ impl Settings {
                 rows.push(MenuRow {
                     mod_id: id.clone(),
                     key: d.key.to_string(),
-                    label: games::running().name_of(id, &d.key, &d.label),
+                    label: d.label.to_string(),
                     help: d.help.to_string(),
                     kind,
                     section: d.section.clone(),
@@ -2735,6 +2755,7 @@ impl Settings {
                 });
             }
         }
+        rows.iter_mut().for_each(|r| in_this_game(games::running(), r));
         hide_rows_behind_hidden(&mut rows, &shown_if);
         *self.menu.shared.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(rows);
     }

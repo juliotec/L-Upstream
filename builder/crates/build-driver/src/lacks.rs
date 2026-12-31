@@ -76,14 +76,14 @@ pub fn note(game: &games::Game, image: &Path, root: &Path, r: &Reporter) -> buil
     if game.supported() {
         return Ok(());
     }
-    let all = match missing(image, &root.join("host")) {
-        Ok(all) => all,
+    let (all, mouse) = match of_image(image, &root.join("host")) {
+        Ok(found) => found,
         Err(e) => {
             r.log(format!("what this game uses that Longshot lacks could not be listed: {e}"));
             return Ok(());
         }
     };
-    let said = summary(&all);
+    let said: Vec<String> = summary(&all).into_iter().chain(mouse.then(|| MOUSE.into())).collect();
     for line in &said {
         r.log(line.clone());
     }
@@ -184,12 +184,30 @@ pub fn after_play(folder: &Path, log: &Path, status: i32) -> Option<PathBuf> {
 
 /// What the game in the folder `image` uses that the host's sources in `host` do not have.
 pub fn missing(image: &Path, host: &Path) -> Result<Vec<Missing>, String> {
+    of_image(image, host).map(|(all, _)| all)
+}
+
+/// Said of a game that reads a Joy-Con 2 used as a mouse: whether it is played with one is not known from that.
+const MOUSE: &str = "This game reads the mouse sensor of a Joy-Con 2, which Longshot leaves off. HOS_JOYCON_MOUSE=1 in longshot_env.txt gives it the PC's mouse there.";
+/// The calls that read it (host/joycon_mouse.c).
+const MOUSE_READS: [&str; 2] = [
+    "_ZN2nn3hid12GetJcmsStateEPNS0_9JcmsStateERKNS0_10JcmsHandleE",
+    "_ZN2nn3hid13GetJcmsStatesEPNS0_9JcmsStateEiRKNS0_10JcmsHandleE",
+];
+
+/// [`missing`], and whether the game reads a Joy-Con 2's mouse sensor.
+fn of_image(image: &Path, host: &Path) -> Result<(Vec<Missing>, bool), String> {
     let sdk = Host::read(host).map_err(|e| e.to_string())?.implemented;
     let table = host.join("nvn_native.c");
     let nvn = std::fs::read_to_string(&table)
         .map_err(|e| format!("{}: {e}: --host names a checkout's host/", table.display()))?;
     let facts = Facts::of(image)?;
-    Index::open(&facts.dir)?.missing(facts.image.hooks(), &sdk, &nvn_functions(&nvn))
+    let (index, hooks) = (Index::open(&facts.dir)?, facts.image.hooks());
+    let mut mouse = false;
+    for symbol in MOUSE_READS {
+        mouse |= index.calls_import(hooks, symbol)?;
+    }
+    Ok((index.missing(hooks, &sdk, &nvn_functions(&nvn))?, mouse))
 }
 
 /// The game's facts, in a folder beside its image while they are read.
@@ -302,6 +320,18 @@ mod tests {
             ]
         );
         assert_eq!(summary(&[]).len(), 1);
+    }
+
+    #[test]
+    fn the_calls_that_read_the_mouse_sensor_are_the_host_s() {
+        let host = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../host/joycon_mouse.c"))
+            .unwrap();
+        for symbol in MOUSE_READS {
+            assert!(host.contains(&format!("HLE({symbol})")), "{symbol}");
+        }
+        assert!(
+            build_core::game_env::switches::find("HOS_JOYCON_MOUSE").is_some() && MOUSE.contains("HOS_JOYCON_MOUSE=1")
+        );
     }
 
     #[test]

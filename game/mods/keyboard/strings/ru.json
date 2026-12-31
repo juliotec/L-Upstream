@@ -1,0 +1,14 @@
+{
+  "Shortest length: {n}": "Минимальная длина: {n}",
+  "Longest length: {n}": "Максимальная длина: {n}",
+  "A space can't be used here": "Пробел здесь использовать нельзя",
+  "{c} can't be used here": "{c} здесь использовать нельзя",
+  "This text can't be used here": "Этот текст здесь использовать нельзя",
+  "Type a text": "Введите текст",
+  "Back": "Назад",
+  "Cancel": "Отмена",
+  "Space": "Пробел",
+  "Delete": "Стереть",
+  "OK": "ОК",
+  "On-screen keyboard": "Экранная клавиатура"
+}

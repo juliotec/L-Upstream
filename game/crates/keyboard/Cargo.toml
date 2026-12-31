@@ -1,0 +1,11 @@
+[package]
+name = "keyboard"
+description = "The console's software keyboard: what a game asks to be typed, whether a text will do, and the answer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true

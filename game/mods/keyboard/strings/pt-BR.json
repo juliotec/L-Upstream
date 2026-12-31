@@ -1,0 +1,14 @@
+{
+  "Shortest length: {n}": "Tamanho mínimo: {n}",
+  "Longest length: {n}": "Tamanho máximo: {n}",
+  "A space can't be used here": "Não é possível usar espaço aqui",
+  "{c} can't be used here": "{c} não pode ser usado aqui",
+  "This text can't be used here": "Este texto não pode ser usado aqui",
+  "Type a text": "Digite um texto",
+  "Back": "Voltar",
+  "Cancel": "Cancelar",
+  "Space": "Espaço",
+  "Delete": "Apagar",
+  "OK": "OK",
+  "On-screen keyboard": "Teclado na tela"
+}

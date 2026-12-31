@@ -263,6 +263,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("mouse_aim_sensitivity", "&opts.mouse_aim_sensitivity"), // (new with the native mouse's aims, 2026-12-04)
     ("renderer", "&opts.renderer"),                   // (new with the Renderer row: Vulkan or Direct3D 12, 2026-12-22)
     ("intel_xell", "&opts.intel_xell"), // (new with the Intel XeLL row: the Direct3D 12 back end's, 2026-12-10)
+    ("mouse_aiming", "&opts.mouse_aiming"), // (new with the Joy-Con 2 mouse, 2026-12-27)
     ("mouse_camera", "&opts.mouse_native"),
     ("minimap", "&opts.minimap"),
     ("in_play_layout", "&opts.in_play_layout"), // (new with the In play controls)

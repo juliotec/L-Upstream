@@ -23,6 +23,8 @@ static int64_t hos_now_ns(void) { return now_ns; }
 enum { HOS_CHAIN_WAIT = 1, HOS_CHAIN_WOKE, HOS_CHAIN_SIGNAL, HOS_CHAIN_SLEEP, HOS_CHAIN_AWAKE, HOS_CHAIN_PRESENT };
 #define HOS_CHAIN(kind, key) ((void)(kind), (void)(key))
 static void hos_log(const char *fmt, ...) { (void)fmt; }
+static volatile int hos_frames_alone;   /* (host/tests/present/frames_alone.c has these) */
+static int hos_frame_alone(void) { return 0; }
 static int hos_cores(void) { return 2; }
 static volatile int hos_fps_timing;   /* (off: the frame trace's times not counted) */
 static const char *hos_profiling_dir(void) { return 0; }

@@ -1,0 +1,14 @@
+{
+  "Shortest length: {n}": "최소 글자 수: {n}",
+  "Longest length: {n}": "최대 글자 수: {n}",
+  "A space can't be used here": "여기에는 공백을 쓸 수 없습니다",
+  "{c} can't be used here": "여기에는 {c}을(를) 쓸 수 없습니다",
+  "This text can't be used here": "이 글은 여기에 쓸 수 없습니다",
+  "Type a text": "글 입력",
+  "Back": "뒤로",
+  "Cancel": "취소",
+  "Space": "스페이스",
+  "Delete": "지우기",
+  "OK": "확인",
+  "On-screen keyboard": "화면 키보드"
+}

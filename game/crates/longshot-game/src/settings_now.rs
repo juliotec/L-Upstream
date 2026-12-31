@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use api::settings::{OptionsFile, SettingDecl, Store, dlss5, ray_tracing, sim_turf};
+use api::settings::{OptionsFile, SettingDecl, Store, dlss5, players, ray_tracing, sim_turf};
 use host_sys::settings_abi::LsSettings;
 
 use crate::engine_rules::{self, AutoChoice, up};
@@ -62,8 +62,13 @@ fn old_ocarina_n64(text: &str) -> bool {
 const FACE_CONTROLS: [usize; 4] = [binds::control::A, binds::control::B, binds::control::X, binds::control::Y];
 
 fn controller_preset() -> i64 {
+    preset_of(host_sys::input::pad_device())
+}
+
+/// The Layout preset a controller's own labels ask for.
+fn preset_of(device: host_sys::input::Device) -> i64 {
     use host_sys::input::Device;
-    match host_sys::input::pad_device() {
+    match device {
         Device::Switch | Device::Keyboard => 0,
         Device::Xbox | Device::Ps4 | Device::Ps5 | Device::SteamDeck => 1,
     }
@@ -99,6 +104,13 @@ pub struct DocOptions {
     generation: AtomicU64,
     /// The controls' bindings, as the `pad_` and `key_` lines hold them.
     binds: Mutex<binds::Table>,
+    /// The bindings of players 2 and on, each used while the player's `own` is on ([`players`]): their `pad_` lines, the
+    /// keyboard being player 1's.
+    others: Mutex<Vec<binds::Table>>,
+    /// How many players the settings are of: 1 in a game for one.
+    players: usize,
+    /// The layout each player's controller asks for as last published ([`Self::layout_of_controller`]).
+    layouts: Mutex<Vec<i64>>,
     /// Dynamic resolution's last fixed Render resolution, for its Off (the renderer's row kept it: #2434).
     last_fixed: std::sync::atomic::AtomicI64,
     /// The owners of the lines the built-in mods do not declare (a script mod's), by key: their tables in the file.
@@ -250,6 +262,7 @@ impl DocOptions {
             .collect();
         let doc_has_settings = doc.has_options();
         let output_chosen = doc.value_text("output_res").is_some();
+        let players = 1 + decls.iter().filter(|d| matches!(players::split(&d.key), (1.., players::OWN))).count();
         let this = Self {
             doc: Mutex::new(doc),
             fog_area: Mutex::new(String::new()),
@@ -265,6 +278,9 @@ impl DocOptions {
             unwritten: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             binds: Mutex::new(binds::Table::default()),
+            others: Mutex::new(Vec::new()),
+            players,
+            layouts: Mutex::new(Vec::new()),
             last_fixed: std::sync::atomic::AtomicI64::new(engine_rules::DEFAULT_FIXED_TWELFTH),
             owners: Mutex::new(owners),
             schema: settings_file::Schema::native(),
@@ -551,11 +567,15 @@ impl DocOptions {
             doc.set(sim_turf::ROWS[0], "0");
         }
         let mut values = options_store::read_values(&doc, &self.decls);
-        // (an optional mod switched off: its settings at their declared defaults, its feature off)
+        // (an optional mod switched off: its settings at their declared defaults, its feature off. One this game's menu
+        // leaves out too: what a profile says of it could not be seen, nor changed back)
         let off: Vec<&SettingDecl> = self
             .decls
             .iter()
-            .filter(|d| self.optional.get(d.key.as_ref()).is_some_and(|id| api::settings::native_off(id)))
+            .filter(|d| {
+                self.optional.get(d.key.as_ref()).is_some_and(|id| api::settings::native_off(id))
+                    || games::running().is_without(d.key.as_ref())
+            })
             .collect();
         for d in off {
             if let Some(v) =
@@ -1108,7 +1128,7 @@ impl DocOptions {
                 self.dirty.store(true, Ordering::Release);
             }
         }
-        if self.layout_is_auto() {
+        if self.layout_is_auto(0) {
             table.apply_preset(controller_preset());
         }
         // (the retired Ocarina controls row, OLD_OCARINA_CONTROLS: its N64 / GameCube as N64 ocarina button prompts on,
@@ -1125,6 +1145,110 @@ impl DocOptions {
             self.dirty.store(true, Ordering::Release);
         }
         *lock(&self.binds) = table;
+        *lock(&self.others) = (1..self.players).map(|p| self.load_player(p)).collect();
+    }
+
+    /// Player `p`'s own bindings (from 1, player 2), as their lines have them.
+    fn load_player(&self, p: usize) -> binds::Table {
+        let line = |k: &str| k.starts_with("pad_").then(|| self.file_line(&players::key(p, k))).flatten();
+        let (mut table, _) = binds::Table::from_lines(line);
+        if self.layout_is_auto(p) {
+            table.apply_preset(self.layout_of_controller(p));
+        }
+        table
+    }
+
+    /// Whether player `p` has controls of their own.
+    fn own_controls(&self, p: usize) -> bool {
+        self.line(&players::key(p, players::OWN)).is_some_and(|t| options_store::atoi(&t) != 0)
+    }
+
+    /// The layout Auto gives player `p`: their own controller's; player 1's while they have none.
+    fn layout_of_controller(&self, p: usize) -> i64 {
+        (p > 0).then(|| host_sys::input::player_pad_device(p)).flatten().map_or_else(controller_preset, preset_of)
+    }
+
+    /// Player `p`'s own bindings (from 1) changed by `f` and their lines written: whether a line changed.
+    fn edit_player<R>(&self, p: usize, f: impl FnOnce(&mut binds::Table) -> R, keep_auto: bool) -> Option<(R, bool)> {
+        let mut others = lock(&self.others);
+        let table = others.get_mut(p - 1)?;
+        let faces = |t: &binds::Table| FACE_CONTROLS.map(|i| t.slots().pad[i]);
+        let before = faces(table);
+        let r = f(table);
+        let auto = self.layout_is_auto(p) && (keep_auto || before == faces(table));
+        let mut changed = false;
+        for (k, v) in table.lines().into_iter().filter(|(k, _)| k.starts_with("pad_")) {
+            let line = players::key(p, &k);
+            if !v.is_empty() || self.file_line(&line).is_some() {
+                changed |= self.put(&line, &v);
+            }
+        }
+        let line = players::key(p, players::LAYOUT);
+        let now = self.line(&line).map_or(0, |t| options_store::atoi(&t));
+        let layout = if auto { AUTO_LAYOUT } else { table.detect_preset(0, now) };
+        changed |= self.put(&line, &layout.to_string());
+        Some((r, changed))
+    }
+
+    /// What follows player `p`'s (from 1) setting `key` changing: their own controls turned on start as a copy of player
+    /// 1's, and turned off are forgotten; a Layout preset chosen binds its inputs.
+    fn player_rules(&self, p: usize, key: &str) {
+        match key {
+            players::OWN if self.own_controls(p) => {
+                for k in players::SETTINGS {
+                    match self.line(k) {
+                        Some(v) => self.put(&players::key(p, k), &v),
+                        None => self.remove_saved(&players::key(p, k)),
+                    };
+                }
+                let mut table = self.with_binds(binds::Table::clone);
+                if self.layout_is_auto(p) {
+                    table.apply_preset(self.layout_of_controller(p));
+                }
+                self.edit_player(p, |t| *t = table, true);
+            }
+            players::OWN => {
+                let mine = players::key(p, "");
+                for k in self.keys().into_iter().filter(|k| k.starts_with(&mine)) {
+                    self.remove_saved(&k);
+                }
+            }
+            players::LAYOUT => {
+                let preset = self.line(&players::key(p, key)).map_or(AUTO_LAYOUT, |t| options_store::atoi(&t));
+                let preset = if preset == AUTO_LAYOUT { self.layout_of_controller(p) } else { preset };
+                self.edit_player(p, |t| t.apply_preset(preset), true);
+            }
+            _ => {}
+        }
+    }
+
+    /// Player `p`'s controls (from 1) as the host reads them: their own, or player 1's as `one` and the bindings have
+    /// them; Auto layout by their own controller either way.
+    fn controls_of(&self, p: usize, one: &LsSettings) -> crate::players::GamePlayerControls {
+        let own = self.own_controls(p);
+        let int = |key: &str, one: i32| {
+            let key = players::key(p, key);
+            let default = self.decl(&key).map_or(i64::from(one), |d| match d.default {
+                api::settings::SettingValue::Int(n) => n,
+                api::settings::SettingValue::Bool(on) => i64::from(on),
+                _ => 0,
+            });
+            let now = self.line(&key).map_or(default, |t| options_store::atoi(&t));
+            if own { i32::try_from(now).unwrap_or(one) } else { one }
+        };
+        let theirs = own.then(|| lock(&self.others).get(p - 1).cloned()).flatten();
+        let mut table = theirs.unwrap_or_else(|| self.with_binds(binds::Table::clone));
+        if self.layout_is_auto(if own { p } else { 0 }) {
+            table.apply_preset(self.layout_of_controller(p));
+        }
+        crate::players::GamePlayerControls {
+            pad: table.slots().pad,
+            stick_dead_zone_percent: int("stick_dead_zone_percent", one.stick_dead_zone_percent),
+            stick_range: int("stick_range", one.stick_range),
+            vibration: int("vibration", one.vibration),
+            rumble_strength: int("rumble_strength", one.rumble_strength),
+            motion_controls: int("motion_controls", one.motion_controls),
+        }
     }
 
     /// The default keys laid out for the Keyboard layout setting's keyboard at the start ([`Self::open`]): Auto's, the
@@ -1211,31 +1335,48 @@ impl DocOptions {
         }
     }
 
-    fn layout_is_auto(&self) -> bool {
-        self.line("layout_preset").map_or(AUTO_LAYOUT, |t| options_store::atoi(&t)) == AUTO_LAYOUT
+    /// Whether player `p`'s Layout preset is Auto (from 0).
+    fn layout_is_auto(&self, p: usize) -> bool {
+        self.line(&players::key(p, players::LAYOUT)).map_or(AUTO_LAYOUT, |t| options_store::atoi(&t)) == AUTO_LAYOUT
     }
 
-    pub(crate) fn controller_defaults_use_pc(&self) -> bool {
-        self.layout_is_auto() && controller_preset() == 1
+    /// Whether player `p`'s default face buttons are a PC controller's.
+    pub(crate) fn controller_defaults_use_pc(&self, p: usize) -> bool {
+        self.layout_is_auto(p) && self.layout_of_controller(p) == 1
     }
 
-    /// The controller can become available after settings load or change while the game is open.
+    /// The controller can become available after settings load or change while the game is open: each player's.
     pub(crate) fn refresh_controller_layout(&self) {
-        let preset = controller_preset();
-        let changed = {
-            let mut table = lock(&self.binds);
-            if !self.layout_is_auto() {
-                return;
-            }
-            if table.detect_preset(0, 0) == preset {
-                return;
-            }
-            let before = *table.slots();
-            table.apply_preset(preset);
-            *table.slots() != before
+        let one = self.refresh_layout_of_one();
+        // (the others' are made from their controllers at each publish)
+        let others = self.players > 1 && {
+            let now: Vec<i64> = (1..self.players).map(|p| self.layout_of_controller(p)).collect();
+            *lock(&self.layouts) != now
         };
-        if changed {
+        if one || others {
             self.publish_host();
+        }
+    }
+
+    /// Player 1's Auto layout made their controller's: whether an input moved.
+    fn refresh_layout_of_one(&self) -> bool {
+        let preset = controller_preset();
+        let mut table = lock(&self.binds);
+        if !self.layout_is_auto(0) || table.detect_preset(0, 0) == preset {
+            return false;
+        }
+        let before = *table.slots();
+        table.apply_preset(preset);
+        *table.slots() != before
+    }
+
+    /// Every other player's Auto layout made their controller's, in the bindings the menu shows and changes.
+    fn refresh_layouts_of_others(&self) {
+        for (p, table) in (1..).zip(lock(&self.others).iter_mut()) {
+            let preset = self.layout_of_controller(p);
+            if self.layout_is_auto(p) && table.detect_preset(0, 0) != preset {
+                table.apply_preset(preset);
+            }
         }
     }
 
@@ -1278,14 +1419,23 @@ impl DocOptions {
         let faces = |t: &binds::Table| FACE_CONTROLS.map(|i| t.slots().pad[i]);
         let before = faces(&held);
         let r = f(&mut held);
-        let keep_auto = self.layout_is_auto() && (keep_auto || before == faces(&held));
+        let keep_auto = self.layout_is_auto(0) && (keep_auto || before == faces(&held));
         let changed = self.write_binds(&held, keep_auto);
         (r, changed)
     }
 
-    /// The bindings changed by `f` and written: a change the menu or the control bridge makes.
-    pub(crate) fn change_binds<R>(&self, f: impl FnOnce(&mut binds::Table) -> R) -> R {
-        let (r, changed) = self.edit_binds(f, false);
+    /// The bindings of player `p` now: another player's own ones, used or not.
+    pub(crate) fn with_player_binds<R>(&self, p: usize, f: impl FnOnce(&binds::Table) -> R) -> R {
+        match lock(&self.others).get(p.wrapping_sub(1)) {
+            Some(table) => f(table),
+            None => self.with_binds(f),
+        }
+    }
+
+    /// The bindings of player `p` changed by `f` and written: a change the menu or the control bridge makes. `None`: the
+    /// game has no such player.
+    pub(crate) fn change_binds<R>(&self, p: usize, f: impl FnOnce(&mut binds::Table) -> R) -> Option<R> {
+        let (r, changed) = if p == 0 { self.edit_binds(f, false) } else { self.edit_player(p, f, false)? };
         if changed {
             self.dirty.store(true, Ordering::Release);
             writer_wake();
@@ -1293,7 +1443,7 @@ impl DocOptions {
         // (the host's snapshot, and with it its copy of the bindings: nothing here is the renderer's, and a control
         // bridge's bind comes on the thread that reads the controllers)
         self.publish_host();
-        r
+        Some(r)
     }
 
     /// A change of the bindings that follows a setting's, made before its snapshot goes out.
@@ -1302,8 +1452,22 @@ impl DocOptions {
     }
 
     /// The Controls page's Reset to defaults: every control's inputs and Toggle (Sprint's on, the buttons' off) back,
-    /// Sprint laid out again while it is on.
-    pub fn reset_controls(&self) {
+    /// Sprint laid out again while it is on. For another player (from 1), their gamepad's inputs alone.
+    pub fn reset_controls(&self, player: usize) {
+        if player > 0 {
+            self.put(&players::key(player, players::LAYOUT), &AUTO_LAYOUT.to_string());
+            let (sprint, layout) = (self.sprint_on(), self.layout_of_controller(player));
+            self.edit_player(
+                player,
+                |t| {
+                    t.reset_all(sprint);
+                    t.apply_preset(layout);
+                },
+                true,
+            );
+            self.changed();
+            return;
+        }
         self.put("menu_confirm_button", "0");
         self.put("menu_back_button", "0");
         for name in binds::NAMES {
@@ -1341,6 +1505,10 @@ impl DocOptions {
 
     /// What follows from the game's change of `key` (the Quality preset's rules), made in the document.
     fn rules_after(&self, key: &str) {
+        if let (player @ 1.., key) = players::split(key) {
+            self.player_rules(player, key);
+            return;
+        }
         let int = |k: &str| self.line(k).map_or(0, |t| options_store::atoi(&t));
         if key == "resolution" && engine_rules::fixed_stop(int("resolution")) {
             self.last_fixed.store(int("resolution"), Ordering::Relaxed);
@@ -1529,6 +1697,11 @@ impl DocOptions {
         // (and the host's copy of the bindings, Sprint's row and Toggle in it: still under the ring's lock, so that
         // copies go out in their snapshots' order)
         crate::binds::publish(self.with_binds(|t| *t.slots()), s.sprint != 0, s.bind_sprint != 0);
+        if self.players > 1 {
+            self.refresh_layouts_of_others();
+            *lock(&self.layouts) = (1..self.players).map(|p| self.layout_of_controller(p)).collect();
+            crate::players::publish_controls(self.players, |p| self.controls_of(p, s));
+        }
         // (after the snapshot is the host's: a reader that sees this revision sees the settings it stands for)
         REVISION.fetch_add(1, Ordering::Release);
         s
@@ -1782,12 +1955,22 @@ impl Drop for Opening {
     }
 }
 
+/// A control's first and second default key by their names (a package's `[keys]`), 0 for none.
+pub(crate) fn key_codes(names: &[String]) -> [u8; 2] {
+    [0, 1].map(|i| names.get(i).and_then(|n| key_names::vk(n)).and_then(|vk| u8::try_from(vk).ok()).unwrap_or(0))
+}
+
 /// Opens the options file as the game's own and makes its first snapshot, the start's. Once, at `game_init`, before
 /// the settings service starts and before the renderer loads (the host hands it the snapshot then); later calls give
 /// the same.
 pub fn open() -> Arc<DocOptions> {
     Arc::clone(DOC.get_or_init(|| {
         let _opening = Opening::enter();
+        // (which game it is, said already unless the host reads a setting before `game_init`: the manifests go by it)
+        if !host_sys::FAKE {
+            let game = games::set_running(&host_sys::info::build_id());
+            binds::set_own_keys(game.keys.iter().map(|(control, keys)| (control.as_str(), key_codes(keys))));
+        }
         let schema = settings_file::Schema::native();
         let mut bad = Vec::new();
         let (files, cli, env) = (crate::modtool::run_settings().1, crate::run_set::cli(), crate::run_set::env());
@@ -1873,7 +2056,7 @@ pub fn frame() -> bool {
     opened().is_some_and(|doc| {
         // SAFETY: a published snapshot is never freed in the run ([`DocOptions::publish_host`]); null before the first.
         if let Some(s) = unsafe { game_settings().as_ref() } {
-            if i64::from(s.layout_preset) == AUTO_LAYOUT {
+            if i64::from(s.layout_preset) == AUTO_LAYOUT || doc.players > 1 {
                 doc.refresh_controller_layout();
             }
             api::services::devices::frame(s);
@@ -2085,8 +2268,8 @@ impl api::services::host::SettingsAtStart for AtStart {
         Some((size(running), size((now.output_res_w, now.output_res_h))))
     }
 
-    fn reset_controls(&self) -> bool {
-        opened().map(|d| d.reset_controls()).is_some()
+    fn reset_controls(&self, player: usize) -> bool {
+        opened().map(|d| d.reset_controls(player)).is_some()
     }
 
     fn dynamic_resolution(&self) -> Option<bool> {
@@ -2505,20 +2688,107 @@ fullscreen = true
         assert_eq!(confirm(&d), pad::SOUTH);
         fixed.refresh_controller_layout();
         assert_eq!(confirm(&fixed), pad::EAST, "a layout the player chose stays");
-        d.change_binds(|t| t.set(Set::Key, control::A, 0, 71));
+        d.change_binds(0, |t| t.set(Set::Key, control::A, 0, 71));
         set_pad_device(0);
         let reopened = next_start(&d);
         assert_eq!(confirm(&reopened), pad::EAST);
         assert_eq!(reopened.with_binds(|t| t.binding(Set::Key, control::A, 0)), 71);
-        assert!(reopened.layout_is_auto());
-        reopened.change_binds(|t| t.set(Set::Pad, control::A, 0, pad::NORTH));
+        assert!(reopened.layout_is_auto(0));
+        reopened.change_binds(0, |t| t.set(Set::Pad, control::A, 0, pad::NORTH));
         set_pad_device(1);
         reopened.refresh_controller_layout();
         assert_eq!(confirm(&reopened), pad::NORTH);
-        reopened.reset_controls();
+        reopened.reset_controls(0);
         assert_eq!(confirm(&reopened), pad::SOUTH);
-        assert!(reopened.layout_is_auto());
+        assert!(reopened.layout_is_auto(0));
         assert!(reopened.with_binds(|t| t.is_default(control::A, false, true)));
+    }
+
+    /// The file's `text` at the start of a game three can play on one screen.
+    fn doc_of_three(text: &str) -> DocOptions {
+        let d = DocOptions::from_text(text, None, decls_of_three(), None, &[]);
+        d.keyboard_layout();
+        d
+    }
+
+    fn decls_of_three() -> Vec<SettingDecl> {
+        let mut decls = options_store::area_decls();
+        let theirs = players::decls(&decls, 3);
+        decls.extend(theirs);
+        decls
+    }
+
+    /// Player `p`'s controls as the host is handed them, and the inputs of their A.
+    fn handed(d: &DocOptions, p: usize) -> (crate::players::GamePlayerControls, i32) {
+        let c = d.controls_of(p, &d.snapshot());
+        (c, i32::from(c.pad[binds::control::A][0]))
+    }
+
+    #[test]
+    fn another_player_has_player_1s_controls_until_they_have_their_own() {
+        let _one = lock(&FAKE_LINK);
+        use binds::{Set, control, pad};
+        host_sys::fake::set_pad_device(0);
+        let d = doc_of_three("layout_preset=0\nstick_range=80\nmotion_controls=0\n");
+        assert_eq!(d.players, 3);
+        d.change_binds(0, |t| t.set(Set::Pad, control::A, 0, pad::NORTH));
+        let (two, a) = handed(&d, 1);
+        assert_eq!((two.stick_range, two.motion_controls, a), (80, 0, pad::NORTH), "player 1's changes are theirs");
+        // (their own: a copy of player 1's as it is now, which then goes its own way)
+        d.set_line("player2.own", "1");
+        assert_eq!(handed(&d, 1).0, two, "a copy to start with");
+        d.set_line("player2.stick_range", "90");
+        assert!(d.change_binds(1, |t| t.set(Set::Pad, control::A, 0, pad::WEST)).is_some());
+        d.set_line("stick_range", "70");
+        assert_eq!(handed(&d, 1).0.stick_range, 90);
+        assert_eq!((handed(&d, 1).1, handed(&d, 2).1), (pad::WEST, pad::NORTH), "player 3 still has player 1's");
+        assert_eq!(d.with_binds(|t| t.binding(Set::Pad, control::A, 0)), pad::NORTH, "player 1's own stay");
+        assert_eq!(d.snapshot().stick_range, 70);
+        // (kept in a table of theirs, read back at the next start)
+        let text = d.file_text();
+        assert!(text.contains("[player2]") && !text.contains("[player3]"), "{text}");
+        let next = DocOptions::from_file(&text, None, decls_of_three(), &[]);
+        next.keyboard_layout();
+        assert_eq!((handed(&next, 1), handed(&next, 2)), (handed(&d, 1), handed(&d, 2)));
+        next.reset_controls(1);
+        assert_eq!(handed(&next, 1).1, pad::EAST, "their Reset is theirs");
+        assert_eq!(handed(&next, 2).1, pad::NORTH);
+        // (turned off: forgotten)
+        next.set_line("player2.own", "0");
+        assert_eq!(handed(&next, 1), handed(&next, 2));
+        assert!(!next.file_text().contains("player2.") && next.line("player2.stick_range").is_none());
+    }
+
+    #[test]
+    fn auto_gives_each_player_the_layout_of_their_own_controller() {
+        let _one = lock(&FAKE_LINK);
+        use binds::pad;
+        use host_sys::fake::{set_pad_device, set_player_pad};
+        set_pad_device(0);
+        set_player_pad(1, Some((1, 0)));
+        let d = doc_of_three("");
+        assert_eq!(d.with_binds(|t| t.binding(binds::Set::Pad, binds::control::A, 0)), pad::EAST);
+        assert_eq!((handed(&d, 1).1, handed(&d, 2).1), (pad::SOUTH, pad::EAST), "an Xbox pad beside a Switch one");
+        d.set_line("player2.own", "1");
+        assert_eq!(handed(&d, 1).1, pad::SOUTH);
+        assert!(d.layout_is_auto(1), "still Auto as their own");
+        set_player_pad(1, Some((0, 0)));
+        assert_eq!(handed(&d, 1).1, pad::EAST, "another controller");
+        d.refresh_controller_layout();
+        let shown = d.with_player_binds(1, |t| t.binding(binds::Set::Pad, binds::control::A, 0));
+        assert_eq!(shown, pad::EAST, "and what the menu shows and changes is what they play with");
+        d.set_line("player2.layout_preset", "1");
+        assert_eq!(handed(&d, 1).1, pad::SOUTH, "a layout chosen stays whatever the controller");
+        set_player_pad(1, None);
+    }
+
+    #[test]
+    fn a_game_for_one_keeps_no_player_but_player_1() {
+        let _one = lock(&FAKE_LINK);
+        let d = doc("stick_range=80\n", &[]);
+        assert_eq!(d.players, 1);
+        assert!(d.change_binds(1, |t| t.set(binds::Set::Pad, 0, 0, 3)).is_none());
+        assert!(!d.file_text().contains("player"));
     }
 
     #[test]
@@ -2568,10 +2838,10 @@ fullscreen = true
         let d = doc("sprint=1\n", &[]);
         d.set_line("layout_preset", "1");
         assert_eq!(next_start(&d).with_binds(|t| t.binding(Set::Pad, control::A, 0)), 0, "Xbox: A on the bottom");
-        d.change_binds(|t| t.set(Set::Key, control::A, 0, 71));
+        d.change_binds(0, |t| t.set(Set::Key, control::A, 0, 71));
         d.put("menu_confirm_button", "3");
         d.put("menu_back_button", "4");
-        d.reset_controls();
+        d.reset_controls(0);
         let after = next_start(&d);
         let snapshot = after.snapshot();
         assert_eq!((snapshot.menu_confirm_button, snapshot.menu_back_button), (0, 0));
@@ -2747,7 +3017,7 @@ fullscreen = true
         let d = doc("", &[]);
         let jump = |d: &DocOptions| d.with_binds(|t| t.binding(Set::Pad, control::ACT_FIRST, 0));
         let a = d.with_binds(|t| t.binding(Set::Pad, control::A, 0));
-        d.change_binds(|t| t.set(Set::Key, control::A, 0, 71));
+        d.change_binds(0, |t| t.set(Set::Key, control::A, 0, 71));
         assert!(!d.text().contains("in_play_layout"), "no line for a player who never used it: {}", d.text());
         d.set_line("in_play_layout", "1");
         let after = next_start(&d);
@@ -2755,12 +3025,12 @@ fullscreen = true
         assert!(has_line(&after, "in_play_layout=1"), "{}", after.text());
         assert_eq!(after.with_binds(|t| t.binding(Set::Pad, control::A, 0)), a, "A stays where it was");
         // (a control of its own bound: Custom; the game's layout, or the defaults, let every one go)
-        d.change_binds(|t| t.set(Set::Pad, control::ACT_FIRST, 0, 3));
+        d.change_binds(0, |t| t.set(Set::Pad, control::ACT_FIRST, 0, 3));
         assert!(has_line(&d, "in_play_layout=2"), "{}", d.text());
         d.set_line("in_play_layout", "0");
         assert_eq!(jump(&next_start(&d)), -1);
         d.set_line("in_play_layout", "1");
-        d.reset_controls();
+        d.reset_controls(0);
         assert_eq!(jump(&next_start(&d)), -1);
         assert!(has_line(&d, "in_play_layout=0"), "{}", d.text());
     }

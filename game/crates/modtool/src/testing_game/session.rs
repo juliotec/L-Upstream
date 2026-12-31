@@ -266,6 +266,8 @@ impl Session {
         let world = World::new();
         game_code::testing("world", &serde_json::Value::Null);
         super::menu::reset();
+        super::players::reset();
+        super::keyboard::reset();
         // (the mods' images decoded in the frame each is made: ready or failed at its end)
         api::services::images::set_inline(true);
         // (the mods' sites' slots are the process's: a game before this one's let go)
@@ -336,6 +338,10 @@ impl Session {
             icons: Some(Arc::clone(&reader) as Arc<dyn api::services::host::ItemIcons>),
             // (the menu's Mods tab, for longshot/mods-host: a test gives it, game.modsTab)
             mods_tab: Some(Arc::new(super::menu::FakeModsTab) as Arc<dyn api::services::host::ModsTabHost>),
+            // (the players and their controllers, for longshot/players-host: a test gives them, game.players)
+            players: Some(Arc::new(super::players::Fake) as Arc<dyn api::services::host::PlayersHost>),
+            // (the console's software keyboard, for longshot/keyboard-host: a test asks with it, game.keyboard)
+            keyboard: Some(Arc::new(super::keyboard::Fake) as Arc<dyn api::services::host::KeyboardHost>),
             // (the settings a restart applies, as a test gives them: game.menu.status({ restart }))
             at_start: Some(Arc::new(super::menu::FakeAtStart) as Arc<dyn api::services::host::SettingsAtStart>),
             // (the game's textures a model names, game:<name>: the fake game has none, each one a grey texel)

@@ -209,6 +209,8 @@ Upscaler switches are in [upscalers](upscalers.md#switches).
 | `HOS_START_SLOT` | Not a switch to set: the builder sets it in the game's environment at every start from the profile's `start_slot` (`build_core::game_env`), for the game's side (with Skip title screen on, the Skip title mod starts in it, past the title screen: the engine's title skip, `game_core::title_skip`), and takes away one the environment or a file brought. A run that starts on a slot plays a profile whose `profile.json` names it |
 | `HOS_FIXED_TIME=<POSIX seconds>` | The game's clock starts there, so runs compare |
 | `HOS_GAME_ARGS=<text>` | The program's arguments, as the console's loader would give them (`-name` words, split at spaces). Some engines choose between two ways of their own by them |
+| `HOS_JOYCON_MOUSE=1` | The game plays with a Joy-Con 2 as a mouse, which the PC's mouse is ([how](input.md#the-mouse-as-a-joy-con-2)). For a package's `[switches]` |
+| `HOS_KEYBOARD_TEXT=<text>` | Answers every text a game asks for with this one, and no player ([the software keyboard](input.md#the-software-keyboard)) |
 | `HOS_LANGUAGE=<code>` | The game's language for this run |
 | `HOS_DISPLAY_MODES=<w>x<h>,...` | Pretend the screen has these modes, to check the size rows for a screen you lack |
 | `HOS_NO_SDL=1` | No SDL controller thread: no SDL pads |

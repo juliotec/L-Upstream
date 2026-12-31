@@ -259,7 +259,7 @@ const GAMES_SAVES: [&str; 4] =
 
 /// Whether the feature is of the host's own services, there in every game; the others are the game's to say.
 fn host_own(name: &str) -> bool {
-    const OWN: [&str; 30] = [
+    const OWN: [&str; 32] = [
         "log",
         "game",
         "game.frame",
@@ -291,8 +291,10 @@ fn host_own(name: &str) -> bool {
         "i18n",
         "stats",
         "benchmark",
+        "playersHost",
+        "keyboardHost",
     ];
-    const OWN_PREFIXES: [&str; 20] = [
+    const OWN_PREFIXES: [&str; 22] = [
         "log.",
         "settings.",
         "permissions.",
@@ -313,6 +315,8 @@ fn host_own(name: &str) -> bool {
         "i18n.",
         "stats.",
         "benchmark.",
+        "playersHost.",
+        "keyboardHost.",
     ];
     // (the game's, under a prefix of the host's)
     let of_the_game = Namespace::ALL.iter().any(|n| n.is_a_games() && is_member(name, n.name()))

@@ -370,6 +370,8 @@ void hos_wake_all(volatile uint32_t *word);
 /* ---- time */
 uint64_t hos_ticks(void);
 void hos_sleep_ns(int64_t ns);
+extern volatile int hos_frames_alone;   /* (nvn_native.c: frames made in the game's place while it waits for the player) */
+int hos_frame_alone(void);
 void hos_sleep_thread_cleanup(void);   /* (close this thread's high-resolution sleep timer, if it made one) */
 int64_t hos_now_ns(void);
 #endif

@@ -556,3 +556,10 @@ fn an_in_play_control_in_the_file_is_no_mouse_click_and_has_no_line_until_it_is_
     let empty = file("pad_act_jump=\nkey_act_jump=\n");
     assert_eq!(empty, Table::default(), "taken away again");
 }
+
+#[test]
+fn a_games_own_keys_stand_in_for_the_named_controls_alone() {
+    let keys = keys_with([("r", [b'R', vk::LBUTTON]), ("y", [b'V', 0]), ("nothing", [b'N', 0])].into_iter());
+    assert_eq!((keys[R], keys[Y]), ([b'R', vk::LBUTTON], [b'V', 0]));
+    assert!((0..N).filter(|i| ![R, Y].contains(i)).all(|i| keys[i] == KEY_DEFAULT[i]));
+}

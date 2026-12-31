@@ -9,7 +9,10 @@
    game allows": only while the game aims, which its own code says. Then the game's six-axis sensor reads the pad at rest
    (host/nn_hid.c, hos_gyro_aim_owns_sensor), so its own motion aiming does not add a second turn; outside an aim it reads
    the real motion, so an aim the game's code does not know still has the game's own. The turn is degrees of controller
-   times the Horizontal and Vertical sensitivity rows (2.0 by default). */
+   times the Horizontal and Vertical sensitivity rows (2.0 by default).
+
+   A game that aims with a Joy-Con 2 as a mouse (host/joycon_mouse.c) has no camera code for it: its next state takes the turn
+   as motion (hos_gyro_aim_take). */
 #include "hos.h"
 #include "gyro_aim.h"
 #include "game_settings.h"
@@ -161,6 +164,49 @@ int hos_gyro_cam_take(int allowed, double turn[2]) {
 
 /* The camera took that turn (hos_gyro_aim_take_camera_turn) */
 void hos_gyro_cam_turned(void) { __atomic_store_n(&camera_turn_ns, hos_now_ns(), __ATOMIC_RELAXED); }
+
+/* The turn since the last call, in degrees right and up with the sensitivity rows, for a game that aims with a Joy-Con 2 as a
+   mouse (host/joycon_mouse.c): 0 and no turn when the custom gyro is off or does not count now */
+int hos_gyro_aim_take(double turn[2]) {
+    const int on = hos_gyro_aim_on() && hos_gyro_aim_input_counts();
+    const int64_t now = hos_now_ns();
+    AcquireSRWLockExclusive(&lock);
+    __atomic_store_n(&aiming_ns, now, __ATOMIC_RELAXED);
+    __atomic_store_n(&aiming_now, on, __ATOMIC_RELAXED);   /* (from now the readings gather: hos_gyro_aim_feed) */
+    last_take_ns = now;
+    turn[0] = on ? pending[0] * HOS_SETTING(horizontal_sensitivity, 20) / 10.0 : 0;
+    turn[1] = on ? pending[1] * HOS_SETTING(vertical_sensitivity, 20) / 10.0 : 0;
+    pending[0] = pending[1] = 0;
+    ReleaseSRWLockExclusive(&lock);
+    return on;
+}
+
+/* The same of player 2 on (`player` 1 to 7), from the readings of their own controller since the last call */
+void hos_gyro_aim_take_player(int player, double turn[2]) {
+    int hos_sdl_player_motion(int player, HosMotionSample *out, int max);   /* pad_sdl.c */
+    static struct { int64_t n; GyroAimLaser laser; } last[GAME_PLAYERS];
+    turn[0] = turn[1] = 0;
+    if (!hos_gyro_aim_on() || !hos_gyro_aim_input_counts()) return;
+    HosMotionSample h[HOS_MOTION_HISTORY];
+    const int count = hos_sdl_player_motion(player, h, HOS_MOTION_HISTORY);
+    int space = HOS_SETTING(gyro_space, 0);
+    if (space < 0 || space >= GYRO_AIM_SPACES) space = GYRO_AIM_PLAYER;
+    AcquireSRWLockExclusive(&lock);
+    for (int i = count - 1; i >= 0; i--) {   /* (the oldest first) */
+        const int64_t was = last[player].n;
+        if (h[i].n <= was && h[0].n >= was) continue;
+        last[player].n = h[i].n;
+        const HosMotionState *s = &h[i].st;
+        double w[3], up[3], add[2];
+        for (int k = 0; k < 3; k++) w[k] = s->gyro[k] * 6.283185307179586, up[k] = s->direction[k * 3 + 2];
+        const double dt = h[i].n == was + 1 && h[i].dt_ns < 50000000 ? h[i].dt_ns / 1e9 : 0;   /* (nothing turns over a gap) */
+        gyro_aim_step(space, w, up, dt, HOS_SETTING(gyro_dead_zone, 0) / 10.0, HOS_SETTING(gyro_tightening, 15) / 10.0, 0,
+                      &last[player].laser, add);
+        turn[0] += add[0] * HOS_SETTING(horizontal_sensitivity, 20) / 10.0;
+        turn[1] += add[1] * HOS_SETTING(vertical_sensitivity, 20) / 10.0;
+    }
+    ReleaseSRWLockExclusive(&lock);
+}
 
 /* Let the mouse target adopt the actual angles after a gyro stick turn, just as after a physical stick turn. */
 int hos_gyro_aim_take_camera_turn(void) {

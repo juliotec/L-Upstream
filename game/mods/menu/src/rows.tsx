@@ -15,9 +15,10 @@ import { t } from "longshot/i18n";
 import { BIND, takesKey, CHOICES, CHOICE_OPTIONS, choiceMost, CUSTOM_OUTPUT_SIZE, FIXED_RESOLUTION_DEFAULT, OUTPUT_RES, RECORDING_ROWS, UPSCALER, askingOf,
   bindValue, fitKey, modLabel, namedLabel,
   countPageOf, drsMinChoices, drsMinStops, effectiveDrsMin, fitHelp, helpOf, micTexts, modBindingOf, ownedOf, pageKeys,
-  pageLines, pickPage, playersRow, resolutionChoices, resolutionStopValues, rowState, shownOrder, snapRenderResolution, swapOf,
+  pageLines, pickPage, playerOf, playersRow, resolutionChoices, resolutionStopValues, rowState, shownOrder, snapRenderResolution,
+  swapOf,
   upscalerEngines, upscalerLabels, valueKeyOf, valuesOf } from "./view.ts";
-import { lay, modRuns, set, settle, st, textsOf, withNote } from "./shared.ts";
+import { absent, lay, modRuns, set, settle, st, textsOf, withNote } from "./shared.ts";
 import type { Go } from "./shared.ts";
 import { isModsKeybind } from "./mods.ts";
 
@@ -369,7 +370,7 @@ const bindingPage = (binding: string, label: string): Parameters<Go>[0] =>
 /** A game control's line on the Bindings page: its name, its first key and its first gamepad input (a Keybind each:
  *  a press listens for the next key, or the next button, the controller's own; Delete there puts its defaults back,
  *  asked first), and its … (its own page: the second key and input, its Toggle, Clear and Reset). An input another
- *  control uses is asked first (Rebind or Cancel). */
+ *  control uses is asked first (Rebind or Cancel). Another player's has no key, and listens to their controller. */
 function BindingRow({ d, s, go, focus }: RowProps) {
   const b = host.binding(d.key);
   if (!b)
@@ -377,7 +378,8 @@ function BindingRow({ d, s, go, focus }: RowProps) {
   const disabled = s.fixed || s.locked !== "";
   return (
     <KitBindingRow label={d.label} {...n64Note(d.key, d.label)} focusKey={d.key} autoFocus={focus} help={helpOf(d, s)}
-      disabled={disabled} keyValue={b.keys[0] ?? ""} padValue={b.pad?.[0] ?? ""} pad="one" ways={takesWays(d.key)} padOff={!b.pad}
+      disabled={disabled} keyValue={b.keys?.[0]} padValue={b.pad?.[0] ?? ""} pad="one" ways={takesWays(d.key)} padOff={!b.pad}
+      player={playerOf(d.key)}
       onKey={(name) => bindSlot(d, go, BIND.keys[0], name === "" ? null : name)}
       onPad={(name) => bindSlot(d, go, BIND.pad[0], name === "" ? null : name)}
       onReset={() => press(d, go)} onMore={() => go(bindingPage(d.key, d.label))} moreLabel={`${d.label}: ${t("More")}`} />
@@ -449,22 +451,25 @@ function ControlPage({ d, s, go }: { d: SettingsHostDecl; s: SettingsHostRow; go
   const onText = b.toggle === null ? "" : host.texts(d.key, [bindValue(BIND.toggle, 1)])[0] ?? "";
   const reset = () => press(d, go);
   const clear = () => {
-    for (const slot of [...BIND.keys, ...(b.pad ? BIND.pad : [])])
+    for (const slot of [...(b.keys ? BIND.keys : []), ...(b.pad ? BIND.pad : [])])
       settle(d.key, host.bind(d.key, slot, null, false));
   };
   return (
     <>
-      <Field label={t("Keys")}>
-        {BIND.keys.map((slot, k) => (
-          <Keybind key={`key${slot}`} style={st.bindInput} label={`${d.label}: ${t("Keys")}`} focusKey={`${d.key}:key${slot}`}
-            autoFocus={k === 0 ? true : undefined} disabled={disabled} value={b.keys[k] ?? ""} onReset={reset}
-            onChange={(name) => bindSlot(d, go, slot, name === "" ? null : name)} />
-        ))}
-      </Field>
+      {b.keys ? (
+        <Field label={t("Keys")}>
+          {BIND.keys.map((slot, k) => (
+            <Keybind key={`key${slot}`} style={st.bindInput} label={`${d.label}: ${t("Keys")}`} focusKey={`${d.key}:key${slot}`}
+              autoFocus={k === 0 ? true : undefined} wheel disabled={disabled} value={b.keys?.[k] ?? ""} onReset={reset}
+              onChange={(name) => bindSlot(d, go, slot, name === "" ? null : name)} />
+          ))}
+        </Field>
+      ) : null}
       {b.pad ? (
         <Field label={t("Buttons")}>
           {BIND.pad.map((slot, k) => (
             <Keybind key={`pad${slot}`} style={st.bindInput} label={`${d.label}: ${t("Buttons")}`} focusKey={`${d.key}:pad${slot}`}
+              autoFocus={!b.keys && k === 0 ? true : undefined} player={playerOf(d.key)}
               pad="one" ways={takesWays(d.key)} disabled={disabled} value={b.pad?.[k] ?? ""} onReset={reset}
               onChange={(name) => bindSlot(d, go, slot, name === "" ? null : name)} />
           ))}
@@ -615,7 +620,7 @@ function PageLink({ d, s, help, opens, go, focus }: { d: SettingsHostDecl; s: Se
   const counted = countPageOf(d);
   if (counted)
     return <CountLink d={d} help={help} page={counted} onPress={onPress} focus={focus} />;
-  const valueKey = valueKeyOf(d);
+  const valueKey = valueKeyOf(d, absent());
   if (valueKey)
     return <ValueLink d={d} disabled={s.locked !== ""} help={help} valueKey={valueKey} onPress={onPress} focus={focus} />;
   return <Link label={d.label} focusKey={d.key} autoFocus={focus} help={help || undefined} disabled={s.locked !== ""}

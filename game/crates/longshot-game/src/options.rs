@@ -86,6 +86,20 @@ pub(crate) fn early_doc() -> Arc<crate::settings_now::DocOptions> {
 mod tests {
     use super::*;
 
+    /// Each game's own default keys (its package's `[keys]`) are keys, of controls there are.
+    #[test]
+    fn a_games_own_keys_are_keys_of_its_controls() {
+        for g in games::games() {
+            for (control, keys) in &g.keys {
+                assert!(binds::NAMES.contains(&control.as_str()), "{}: {control}", g.id);
+                assert!((1..=2).contains(&keys.len()), "{}: {control}: {keys:?}", g.id);
+                assert!(!crate::settings_now::key_codes(keys)[..keys.len()].contains(&0), "{}: {keys:?}", g.id);
+            }
+        }
+        assert_eq!(crate::settings_now::key_codes(&["R".into(), "MouseLeft".into()]), [b'R', 1]);
+        assert_eq!(crate::settings_now::key_codes(&["V".into()]), [b'V', 0]);
+    }
+
     #[test]
     fn the_files_lines_are_split_at_their_first_equals_sign() {
         let got: Vec<(&str, &str)> = lines_of("a=1\nno line\nb=x=y\r\n").collect();

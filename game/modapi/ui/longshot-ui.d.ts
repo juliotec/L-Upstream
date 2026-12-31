@@ -424,12 +424,13 @@ declare module "longshot/ui" {
    *  `pad: "one"`, one input, named by its place, `"south"`, `"l"`; with ways too a way of the right stick, `"rsUp"`,
    *  `"rsDown"`, `"rsLeft"`, `"rsRight"`, which only an ocarina note takes), Delete clears it (""). Five seconds with
    *  no button pressed stops a pad one; with wheel, a notch of the wheel is a key too ("WheelUp", "WheelDown": for an
-   *  action, which reads presses; a key read held never sees one). Its children are its look; they are `selected` while it waits. */
+   *  action, which reads presses; a key read held never sees one). With pad, player
+   *  (1 to 8, 1 when left out) listens to that player's controllers alone. Its children are its look; they are `selected` while it waits. */
   export function KeybindBase(props: InputProps & ChildrenProps & { value: string; pad?: boolean | "one"; wheel?: boolean;
-    ways?: boolean; onChange?: (key: string) => void }): UiNode;
+    ways?: boolean; player?: number; onChange?: (key: string) => void }): UiNode;
   /** The behaviour of the kit's TextInput: its text, caret and selection drawn by the engine, its box its style's. A text field: typed in Rust (IME included); onChange as it is typed, onSubmit on Enter. */
   export function TextInputBase(props: InputProps & { value: string; placeholder?: string; maxLength?: number;
-    multiline?: boolean; onChange?: (text: string) => void; onSubmit?: (text: string) => void }): UiNode;
+    multiline?: boolean; password?: boolean; takesTyping?: boolean; onChange?: (text: string) => void; onSubmit?: (text: string) => void }): UiNode;
   /** What scrolls. follow "end": kept at its end while it is there (a log); selected: a child kept in view, by its
    *  index, scrolled to each time it changes. page: as a Box's. */
   export function Scroll(props: NodeProps & ChildrenProps & CursorProps & { axis?: "block" | "inline" | "both";
@@ -844,35 +845,47 @@ declare module "longshot/ui/kit" {
   export function chordLabel(text: string): string;
   /** A key (or with pad, a controller's button or chord, shown by chordLabel; `pad: "one"`, one input) the player
    *  binds: its name; "Press a key" or "Press a button" while it waits. With wheel, a notch of the wheel is a key too
-   *  (an action's). */
+   *  (an action's). With pad, player (from 1) listens to that player's controllers alone. */
   export function Keybind(props: InputProps & { value: string; pad?: boolean | "one"; wheel?: boolean; ways?: boolean;
-    onChange?: (key: string) => void }): UiNode;
+    player?: number; onChange?: (key: string) => void }): UiNode;
   /** One binding on one line, as the Insert menu's Bindings page draws every one: its label, its keyboard key, its
    *  controller's button or chord (`pad: "one"`: one input), and with onMore a … button that opens the rest of it.
    *  Delete on a cell clears it, onReset puts the default back. Focus keys `focusKey` (the key's), `<focusKey>:pad`, `:more`; `keyOff`
    *  or `padOff` shows that cell's value with no Keybind, in the warning colour with `warn` (it shares an input with
    *  another binding: a cell with a Keybind says so in its help); `wheel` lets the key's cell take a notch of the wheel;
    *  `ways` lets the button's cell take a way of the right stick (an ocarina note's); `icon` is drawn in the label at
-   *  `iconAt`, in place of its `iconSpan` characters there (Field's). */
+   *  `iconAt`, in place of its `iconSpan` characters there (Field's). With no keyValue there is no key's cell (another
+   *  player's control), and player is whose controller the button's cell listens to. */
   export function BindingRow(props: { label: string; focusKey: string; help?: string; disabled?: boolean;
-    autoFocus?: boolean; icon?: UiNode; iconAt?: number; iconSpan?: number; keyValue: string; padValue: string; pad?: true | "one"; wheel?: boolean; ways?: boolean;
-    keyOff?: boolean; padOff?: boolean;
+    autoFocus?: boolean; icon?: UiNode; iconAt?: number; iconSpan?: number; keyValue?: string; padValue: string; pad?: true | "one"; wheel?: boolean; ways?: boolean;
+    keyOff?: boolean; padOff?: boolean; player?: number;
     warn?: boolean; moreLabel?: string; onKey?: (key: string) => void; onPad?: (pad: string) => void; onReset?: () => void;
     onMore?: () => void; style?: StyleRef }): UiNode;
-  /** A text field (typed in the engine, input methods included): onChange as it is typed, onSubmit on Enter. */
+  /** A text field (typed in the engine, input methods included): onChange as it is typed, onSubmit on Enter. takesTyping:
+   *  typed into for as long as its Window has the focus, whichever control the controller is on, and a new value shows as
+   *  it is given: a field over a ScreenKeyboard, one a window. There the controller's Back takes the last character away
+   *  before it closes the window, and Escape closes it at once. password: a dot for each letter, and none to copy. */
   export function TextInput(props: InputProps & { value: string; placeholder?: string; maxLength?: number;
-    multiline?: boolean; onChange?: (text: string) => void; onSubmit?: (text: string) => void }): UiNode;
+    multiline?: boolean; password?: boolean; takesTyping?: boolean; onChange?: (text: string) => void; onSubmit?: (text: string) => void }): UiNode;
   /** Tabs: their titles, their panels as children (the selected one shown); without selected it keeps its own. */
   export const Tabs: typeof TabsBase;
-  /** Keys on the screen: `layouts`, each rows of characters (a key goes to the next when there are more);
-   *  onKey(character), a space too, and onDelete. focusKey: each key's is `<focusKey>:<character>`. */
-  export function ScreenKeyboard(props: { layouts: readonly (readonly string[])[]; onKey: (character: string) => void;
-    onDelete: () => void; spaceLabel: string; deleteLabel: string; focusKey?: string; style?: StyleRef }): UiNode;
+  /** A ScreenKeyboard's layout: rows of characters, `label` on the key that goes to it (else the first letters of its
+   *  second row). */
+  export type KeyLayout = readonly string[] | { readonly label: string; readonly rows: readonly string[] };
+  /** The kit's layouts: the letters of a language's name for itself or a text of it (Cyrillic, kana; Latin for the rest,
+   *  and after them), then with `more` the signs and the letters with accents. */
+  export function keyLayouts(sample: string, more?: boolean): readonly KeyLayout[];
+  /** Keys on the screen: `layouts`, each with a key that goes to it; onKey(character), a space too, and onDelete.
+   *  capitals: a key for capital letters: once for the next letter, twice to stay. autoFocus: its first letter takes the
+   *  focus. focusKey: each key's is `<focusKey>:<character>`. */
+  export function ScreenKeyboard(props: { layouts: readonly KeyLayout[]; onKey: (character: string) => void;
+    onDelete: () => void; spaceLabel: string; deleteLabel: string; capitals?: boolean; autoFocus?: boolean;
+    focusKey?: string; style?: StyleRef }): UiNode;
   /** A search's text field (Enter calls onSubmit) with a button that shows a ScreenKeyboard under it. A page's focus
    *  does not start on it, and Down from a tab bar passes it: Up from the first row reaches it. focusKey (default "@search") starts "@search". */
   export function SearchField(props: { value: string; onChange: (value: string) => void;
     onSubmit?: (value: string) => void; label: string; placeholder?: string; help?: string; keyboardLabel: string;
-    spaceLabel: string; deleteLabel: string; layouts?: readonly (readonly string[])[]; focusKey?: string;
+    spaceLabel: string; deleteLabel: string; layouts?: readonly KeyLayout[]; focusKey?: string;
     style?: StyleRef }): UiNode;
   /** The items `query` finds, the best first: by the label, then with `keywords`, then with `help`; case, accents and
    *  hyphens aside, every word of the query. An empty query finds nothing. */

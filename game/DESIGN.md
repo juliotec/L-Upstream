@@ -486,7 +486,7 @@ primitives are Rust's; the kit (`Button`, `Toggle`, `Row`, `Card` ...) is TypeSc
 | `Slider` | `value`, `min`, `max`, `step`, `commitOnRelease`, the input props, `onChange` | none |
 | `Choice` | `options` (texts), `value` (an index), the input props, `onChange` | none |
 | `Keybind` | `value` (a key's name), `pad`, the input props, `onChange` | none |
-| `TextInput` | `value`, `placeholder`, `maxLength`, `multiline`, the input props, `onChange`, `onSubmit` | none |
+| `TextInput` | `value`, `placeholder`, `maxLength`, `multiline`, `password` (a dot for each letter, none to copy), the input props, `onChange`, `onSubmit` | none |
 | `Scroll` | `axis` (`"block"`, `"inline"`, `"both"`), `follow` (`"none"`, `"end"`) | any |
 | `Canvas` | `onPointer` (its commands by `draw`) | none |
 | `ButtonPrompt` | `action` (`"confirm"`, `"back"`, `"updown"`, `"leftright"`, `"tabs"`, `"key"`), `keyName`, `gameIcon` | none |

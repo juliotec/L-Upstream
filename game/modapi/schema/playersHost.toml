@@ -1,0 +1,88 @@
+# The module "longshot/players-host": which controller is whose in a game that takes several players, for the system mod
+# that draws the Insert menu's Players page (game/mods/players, TypeScript). Game side: api::services::players_host over the
+# host part services::host::PlayersHost (longshot-game's players.rs: game/crates/players has the rules); the fake game:
+# modtool testing_game::players. System only: its permission is the Insert menu's, settings.host, refused for a player's mod
+# (none of its own: a mod's grants are 64 bits, all taken).
+
+[namespace]
+name = "playersHost"
+module = "longshot/players-host"
+since = "0.1"
+doc = """Which controller plays for whom, in a game that several can play on one screen: the controllers open now and the \
+player each has, whether they are divided at all, and the game's question for controllers when it waits for more. For \
+Longshot's own Players page (the system mod `system/players`). Needs `settings.host`, which only Longshot's own system \
+mods may hold. In a game for one player `state().most` is 1 and nothing here does anything."""
+ts_types = """
+/** A controller open now. */
+export interface PlayersHostPad {
+  /** Its id while it stays open: a controller that comes back has another. */
+  readonly id: number;
+  readonly name: string;
+  /** The player it plays for, from 1; 0 for nobody (it joins when a button of it is pressed and a place is free). */
+  readonly player: number;
+}
+export interface PlayersHostState {
+  /** The players the game takes: 1 for a game for one. */
+  readonly most: number;
+  /** Each controller is a player's own; else every controller is player 1's. The keyboard and the mouse always are. */
+  readonly divided: boolean;
+  readonly pads: readonly PlayersHostPad[];
+  /** The controller whose button was pressed last, by its id; 0 before any. */
+  readonly last: number;
+  /** The players there now, from player 1 on with none left out. */
+  readonly there: number;
+  /** The game asked for controllers and there were too few: how many players it wants. Null: it asks nothing. */
+  readonly asked: { readonly min: number; readonly max: number } | null;
+}
+"""
+
+[[function]]
+name = "state"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = "Who plays with what now."
+returns = { type = "value", doc = "A PlayersHostState, frozen." }
+ts = "state(): PlayersHostState"
+
+[[function]]
+name = "divide"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = """Each controller a player's own, in the order they were connected (or as they were given), or all of them player \
+1's. The game's own question for controllers decides it again: for several players it divides them, for one it does not."""
+params = [{ name = "each", type = "bool", doc = "A controller each." }]
+
+[[function]]
+name = "give"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = """Gives a controller to a player. The controllers that player had go to the player it came from, so two players \
+trade places."""
+params = [
+  { name = "pad", type = "int", doc = "The controller's id." },
+  { name = "player", type = "int", doc = "The player, from 1; 0 for nobody." },
+]
+returns = { type = "bool", doc = "False: no such controller or player." }
+
+[[function]]
+name = "settle"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = """Answers the game's question for controllers (`state().asked`): go on with the players there, or without (no \
+players, as a console's screen closed)."""
+params = [{ name = "yes", type = "bool", doc = "Go on with who is there." }]
+returns = { type = "bool", doc = "False: it asks nothing, or there are still too few to go on." }
+
+[[event]]
+name = "changed"
+since = "0.1"
+permission = "settings.host"
+phase = "acquire"
+order = 47
+payload = "PlayersHostChanged"
+doc = """What `state()` gives changed: a controller came or went, was given to another player, or was the last pressed, or the \
+game asked. Delivered at the acquire phase, only to mods holding `settings.host`."""

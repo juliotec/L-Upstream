@@ -28,6 +28,7 @@ typedef struct LsSettings {
     int32_t layout_preset;                   /* layout_preset (controls: host) */
     int32_t button_prompts;                  /* button_prompts (controls: renderer, host, at the next start) */
     int32_t mouse_camera;                    /* mouse_camera (controls: host) */
+    int32_t mouse_aiming;                    /* mouse_aiming (controls: host) */
     int32_t mouse_sensitivity;               /* mouse_sensitivity (controls: host) */
     int32_t mouse_aim_sensitivity;           /* mouse_aim_sensitivity (controls: host) */
     int32_t invert_mouse_vertical;           /* invert_mouse_vertical (controls: host) */
@@ -383,6 +384,7 @@ typedef struct LsSettings {
     "layout_preset int32_t 0\n" \
     "button_prompts int32_t 0\n" \
     "mouse_camera int32_t 0\n" \
+    "mouse_aiming int32_t 0\n" \
     "mouse_sensitivity int32_t 0\n" \
     "mouse_aim_sensitivity int32_t 0\n" \
     "invert_mouse_vertical int32_t 0\n" \
@@ -752,6 +754,7 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(layout_preset, "layout_preset") \
     X(button_prompts, "button_prompts") \
     X(mouse_camera, "mouse_camera") \
+    X(mouse_aiming, "mouse_aiming") \
     X(mouse_sensitivity, "mouse_sensitivity") \
     X(mouse_aim_sensitivity, "mouse_aim_sensitivity") \
     X(invert_mouse_vertical, "invert_mouse_vertical") \

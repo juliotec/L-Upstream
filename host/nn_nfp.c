@@ -31,7 +31,7 @@
 #include <sys/stat.h>
 #endif
 
-void hos_event_init(uint64_t guest_event, int signaled, int clear_mode);   /* nn_os_sync.c */
+void hos_event_init(uint64_t guest_event, int signaled, int clear_mode), hos_event_signal(uint64_t guest_event);   /* nn_os_sync.c */
 
 #define NFC_MAX 256
 #define TAG_SIZE 540          /* (an NTAG215's 135 pages) */
@@ -60,6 +60,7 @@ static uint8_t tag[TAG_SIZE];
 static char tag_name[128];
 static int tag_held;          /* (a tag is at the reader: the menu's tap) */
 static int dev_state = ST_INIT, nfp_ready;
+static uint64_t tag_events[2];   /* (the game's, where it waits for a tag to come and to go rather than ask: none 0) */
 static uint8_t area[AREA_SIZE];
 static uint32_t area_id;
 static int area_there, area_open;
@@ -274,6 +275,12 @@ const char *hos_nfc_name(int index) {
     ReleaseSRWLockExclusive(&nfc_lk);
     return name;
 }
+/* The reader's new state, and the game's event for it: a tag found, or taken off (nfc_lk held) */
+static void device(int state) {
+    dev_state = state;
+    const uint64_t event = state == ST_FOUND ? tag_events[0] : state == ST_REMOVED ? tag_events[1] : 0;
+    if (event) hos_event_signal(event);
+}
 /* The NFC tag of that place in the list held to the reader (-1: taken away). 1: done; 0: its file is not a tag's (the tag
    held, if any, left as it was: the file is read into a buffer of its own).
    A tag the game has found or is reading stays the game's until it is taken off, as on the console, where one figure is
@@ -288,7 +295,7 @@ int hos_nfc_tap(int index) {
     if (index < 0 || index >= nfc_n) {
         if (tag_held) hos_log("nfp: the NFC tag \"%s\" taken off the reader", tag_name);
         tag_held = 0;
-        if (dev_state == ST_FOUND || dev_state == ST_MOUNTED) dev_state = ST_REMOVED;
+        if (dev_state == ST_FOUND || dev_state == ST_MOUNTED) device(ST_REMOVED);
     } else if (!load_tag(nfc_files[index].path, next)) {
         hos_log("nfp: \"%s\" is not an NFC tag's dump (an NTAG215's 540 bytes, or a Flipper NFC file of one)", nfc_files[index].name);
         ok = 0;
@@ -297,13 +304,13 @@ int hos_nfc_tap(int index) {
     } else {
         if (reading) {
             hos_log("nfp: the NFC tag \"%s\" taken off the reader for another", tag_name);
-            dev_state = ST_REMOVED;   /* (its area closed by area_load below) */
+            device(ST_REMOVED);   /* (its area closed by area_load below) */
         }
         memcpy(tag, next, TAG_SIZE);
         snprintf(tag_name, sizeof tag_name, "%s", nfc_files[index].name);
         tag_held = 1;
         area_load();
-        if (dev_state == ST_SEARCHING) dev_state = ST_FOUND;
+        if (dev_state == ST_SEARCHING) device(ST_FOUND);
         hos_log("nfp: the NFC tag \"%s\" held to the reader (model %02x%02x%02x%02x%02x%02x%02x%02x); the game %s", tag_name,
                 tag[0x54], tag[0x55], tag[0x56], tag[0x57], tag[0x58], tag[0x59], tag[0x5a], tag[0x5b],
                 dev_state == ST_FOUND     ? "was waiting for one"
@@ -507,7 +514,7 @@ static DWORD WINAPI reader_main(LPVOID unused) {
             snprintf(tag_name, sizeof tag_name, "Tag on the controller");
             tag_held = 1;
             area_load();
-            dev_state = ST_FOUND;
+            device(ST_FOUND);
             hos_log("nfp: a tag read on the controller (model %02x%02x%02x%02x%02x%02x%02x%02x): given to the game", tag[0x54], tag[0x55],
                     tag[0x56], tag[0x57], tag[0x58], tag[0x59], tag[0x5a], tag[0x5b]);
         }
@@ -562,7 +569,7 @@ HLE(_ZN2nn3nfp10InitializeEv) {
 }
 HLE(_ZN2nn3nfp8FinalizeEv) {
     AcquireSRWLockExclusive(&nfc_lk);
-    nfp_ready = 0, dev_state = ST_INIT;
+    nfp_ready = 0, dev_state = ST_INIT, tag_events[0] = tag_events[1] = 0;
     ReleaseSRWLockExclusive(&nfc_lk);
 }
 /* (the reader coming and going: it is always there. Made, and signalled once, so a game that waits for it goes on) */
@@ -570,6 +577,16 @@ HLE(_ZN2nn3nfp29AttachAvailabilityChangeEventEPNS_2os15SystemEventTypeE) {
     hos_event_init(ARG(0), 1, 1);
     RET(0);
 }
+/* The reader's own events: a tag came to it, a tag was taken off it */
+static void attach(Ctx *c, int gone) {
+    AcquireSRWLockExclusive(&nfc_lk);
+    hos_event_init(ARG(0), dev_state == (gone ? ST_REMOVED : ST_FOUND), 1);
+    tag_events[gone] = ARG(0);
+    ReleaseSRWLockExclusive(&nfc_lk);
+    RET(0);
+}
+HLE(_ZN2nn3nfp19AttachActivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE) { attach(c, 0); }
+HLE(_ZN2nn3nfp21AttachDeactivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE) { attach(c, 1); }
 /* ListDevices(DeviceHandle *out, int *count, int max): the one reader, the first controller's */
 HLE(_ZN2nn3nfp11ListDevicesEPNS0_12DeviceHandleEPii) {
     if ((int)ARG(2) < 1 || !ARG(0)) {
@@ -593,7 +610,7 @@ HLE(_ZN2nn3nfp14GetDeviceStateERKNS0_12DeviceHandleE) {
 }
 HLE(_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE) {
     AcquireSRWLockExclusive(&nfc_lk);
-    dev_state = tag_held ? ST_FOUND : ST_SEARCHING;
+    device(tag_held ? ST_FOUND : ST_SEARCHING);
     const int held = tag_held;
     ReleaseSRWLockExclusive(&nfc_lk);
     hos_log("nfp: the game waits for an NFC tag%s", held ? ": one is at the reader" : " (the Insert menu's NFC tab holds one to the reader)");
@@ -631,6 +648,14 @@ HLE(_ZN2nn3nfp5MountERKNS0_12DeviceHandleENS0_9ModelTypeENS0_11MountTargetE) {
     if (ok) dev_state = ST_MOUNTED;
     ReleaseSRWLockExclusive(&nfc_lk);
     if (ok) hos_log("nfp: the game reads the NFC tag \"%s\"", tag_name);
+    RET(ok ? 0 : NFP_WRONG_STATE);
+}
+/* (the tag stays at the reader, found) */
+HLE(_ZN2nn3nfp7UnmountERKNS0_12DeviceHandleE) {
+    AcquireSRWLockExclusive(&nfc_lk);
+    const int ok = dev_state == ST_MOUNTED;
+    if (ok) dev_state = ST_FOUND, area_open = 0;
+    ReleaseSRWLockExclusive(&nfc_lk);
     RET(ok ? 0 : NFP_WRONG_STATE);
 }
 /* ModelInfo (0x40): the tag's model as it is on it (page 21 and page 22's first three bytes: the character, its variant, the

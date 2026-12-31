@@ -30,7 +30,7 @@ replace = [["    ReleaseSRWLockExclusive(&present_trace_lock);\n    if (f && n) 
 
 [trace_present]
 source = "host/nvn_native.c"
-block = "NV(nvnQueuePresentTexture) {"
+parts = [{between = ["static struct { nvn_win *window; int texture;", "\n"]}, {block = "static void present_texture("}, {block = "NV(nvnQueuePresentTexture) {"}]
 
 [[trace_present.mutant]]
 name = "the renderer's end is not timed"
@@ -64,3 +64,33 @@ replace = [["game_menu_up() && !game_title_up() && !game_loading()", "game_menu_
 [[pause_notice.mutant]]
 name = "every present sends it, not a change"
 replace = [["if (paused == sent) return;", ""]]
+
+# (frames_alone: the frames made in the game's place, and the sleep and the wait that make them)
+[frames_alone]
+source = "host/nvn_native.c"
+parts = [{between = ["static struct { nvn_win *window; int texture;", "\n"]}, {between = ["volatile int hos_frames_alone;", "\n"]},
+         {block = "int hos_frame_alone(void) {"}]
+
+[[frames_alone.mutant]]
+name = "made on any thread"
+replace = [["last_frame.thread != GetCurrentThreadId() || ", ""]]
+
+[[frames_alone.mutant]]
+name = "made beside the game's own"
+replace = [["now - since < 200000000LL", "0"]]
+
+[[frames_alone.mutant]]
+name = "one made inside another"
+replace = [[" || making) return 0;", ") return 0;"]]
+
+[frames_alone_waits]
+source = "host/hos_thread.c"
+parts = [{block = "static void sleep_away("}, {block = "int hos_cv_sleep(void *cv, void *lk, unsigned ms) {\n#ifdef TRACY_ENABLE"}]
+
+[[frames_alone_waits.mutant]]
+name = "the sleep makes none"
+replace = [["&& hos_frame_alone()) return;", "&& 0) return;"]]
+
+[[frames_alone_waits.mutant]]
+name = "the wait makes none"
+replace = [["        hos_frame_alone();\n", ""]]

@@ -7,7 +7,8 @@
    whatever its other bytes; another UID or another model is another figure's) changes nothing, its area perhaps set and
    not yet flushed kept; a file that is no tag's leaves the tag held as it was, read or not (the one held after a swap
    too). A tap while the game looks for a tag, or asks for none, taking a tag off, and StopDetection after a read, as
-   before. Made-up tags, no dumps. */
+   before. A game that waits for events (AttachActivateEvent, AttachDeactivateEvent) is told of each find and each removal,
+   and a tag unmounted is found still. Made-up tags, no dumps. */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -28,6 +29,12 @@ static uint8_t tag[TAG_SIZE], area_of;   /* (area_of: the first UID byte of the 
 static char tag_name[128];
 static void AcquireSRWLockExclusive(int *lock) { (void)lock; locked++; }
 static void ReleaseSRWLockExclusive(int *lock) { (void)lock; locked--; }
+static uint64_t tag_events[2];
+static int signals[2];   /* (by the events' places in the game's memory: 1 and 2) */
+static void hos_event_init(uint64_t event, int signaled, int clear_mode) { (void)clear_mode, signals[event - 1] = signaled; }
+static void hos_event_signal(uint64_t event) { signals[event - 1]++; }
+#define NFP_WRONG_STATE 1
+#define ARG(n) (c->x[n])
 static void hos_log(const char *fmt, ...) { (void)fmt; }
 /* (a.bin and a2.bin: one figure's bytes; c.bin the same figure's UID and model, its last pages not there (zeros); b.bin
    another figure; d.bin A's model with another UID, e.bin A's UID with another model, f.bin A's but for the UID's second
@@ -143,5 +150,24 @@ int main(void) {
     expect(dev_state == ST_INIT && !tag_held && !area_open, "the game stops after its read: the tag taken off with it");
     detection(1);
     expect(dev_state == ST_SEARCHING, "the game looks again: nothing there until a tag is tapped");
+
+    dev_state = ST_INIT, tag_held = 0;   /* (a game that waits for the events) */
+    Ctx come = {{1}}, gone = {{2}}, c = {{0}};
+    attach(&come, 0), attach(&gone, 1);
+    detection(1);
+    expect(!signals[0] && !signals[1], "nothing at the reader: no event");
+    hos_nfc_tap(0);
+    expect(signals[0] == 1 && !signals[1], "a tag tapped: its coming told once");
+    dev_state = ST_MOUNTED, area_open = 1;
+    _ZN2nn3nfp7UnmountERKNS0_12DeviceHandleE(&c);
+    expect(!c.x[0] && dev_state == ST_FOUND && !area_open && signals[0] == 1, "unmounted: at the reader still, no news");
+    _ZN2nn3nfp7UnmountERKNS0_12DeviceHandleE(&c);
+    expect(c.x[0] == NFP_WRONG_STATE, "unmounted twice: refused");
+    hos_nfc_tap(1);
+    expect(signals[0] == 1 && signals[1] == 1, "another tapped: the first one's going told");
+    detection(0), detection(1);
+    expect(signals[0] == 2 && signals[1] == 1, "the game looks again: the other's coming told");
+    hos_nfc_tap(-1);
+    expect(signals[1] == 2, "taken off: told");
     return fails != 0;
 }

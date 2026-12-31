@@ -588,6 +588,9 @@ pub struct Core {
     prompt_icons: Option<Arc<crate::input::PromptIcons>>,
     last: Input,
     caret_t: f32,
+    /// Of a `takesTyping` field typed into: the value its mod last gave it, and the texts told the mod that have not come
+    /// back as one yet, oldest first.
+    typed: (Arc<str>, Vec<String>),
     out: Output,
     /// A field's selection copied or cut, for the next output.
     copied: Option<Arc<str>>,
@@ -986,6 +989,7 @@ impl Core {
             prompt_icons: None,
             last: Input::default(),
             caret_t: 0.0,
+            typed: (Arc::from(""), Vec::new()),
             out: Output::default(),
             copied: None,
             host_asks: 0,
@@ -4204,7 +4208,8 @@ impl Core {
         if self.widgets.listening.is_some() {
             f |= out::LISTENS;
             if self.listens_pad() {
-                f |= out::LISTENS_PAD;
+                let player = self.listening_node().map_or(0, |n| n.props.player);
+                f |= out::LISTENS_PAD | u32::from(player) << out::LISTENS_PLAYER_SHIFT;
             }
         }
         #[allow(clippy::float_cmp)]
@@ -5962,6 +5967,9 @@ impl Core {
         let s = self.scale_of(k);
         self.fonts.set_density(s / self.scale.max(1e-3));
         let mut e = Editor::new(&mut self.fonts, &text, &crate::text::TextStyle { wrap: multiline, ..ts }, s);
+        if n.props.password {
+            e.set_password(&mut self.fonts);
+        }
         e.set_multiline(multiline);
         e.set_max_length(max);
         e.set_width(&mut self.fonts, if multiline { width } else { None });
@@ -6305,6 +6313,10 @@ impl Core {
             } else {
                 self.listen_key(k, inp);
             }
+            return;
+        }
+        if let Some(k) = self.typing_field(w) {
+            self.type_beside_focus(w, k, inp);
             return;
         }
         // (a text being typed takes the keys and the text)
@@ -6900,8 +6912,9 @@ impl Core {
         let s = self.scale_of(k);
         self.press = Some(k);
         self.tab_focus = None;
-        if self.editor.as_ref().is_some_and(|e| e.0 != k && !(inp.pause_pointer_isolated() && self.in_pause_body(e.0)))
-        {
+        if self.editor.as_ref().is_some_and(|e| {
+            e.0 != k && !self.takes_typing(e.0) && !(inp.pause_pointer_isolated() && self.in_pause_body(e.0))
+        }) {
             self.end_edit(true);
         }
         // (a Section's title clicked leaves the focus where it was, so nothing lights: the keys go on from there; from
@@ -7150,6 +7163,57 @@ impl Core {
         self.listening_node().is_some_and(|n| n.props.pad)
     }
 
+    fn takes_typing(&self, k: Key) -> bool {
+        self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).is_some_and(|n| n.props.takes_typing && !n.props.disabled)
+    }
+
+    /// Window `w`'s field that is typed into whichever control has the focus (`takesTyping`), its first.
+    fn typing_field(&self, w: Key) -> Option<Key> {
+        let mut hits = self.roots.get(&w)?.painted.hits.iter();
+        hits.find(|h| h.kind == Kind::TextInput && h.props.takes_typing && !h.props.disabled).map(|h| (h.serial, h.id))
+    }
+
+    /// The keyboard types into field `k` of window `w` while the controller moves the focus: Escape closes the window; the
+    /// controller's Back takes the last character away, and closes the window once there is none.
+    fn type_beside_focus(&mut self, w: Key, k: Key, inp: &Input) {
+        let value = self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).and_then(|n| n.props.text.clone());
+        let value = value.unwrap_or_else(|| Arc::from(""));
+        if self.editor.as_ref().is_none_or(|e| e.0 != k) {
+            self.end_edit(true);
+            self.begin_edit(k);
+            self.typed = (value, Vec::new());
+        } else if self.typed.0 != value {
+            // (its mod gave it another value: one it was told, on its way back, changes nothing, as more may have been
+            //  typed since; any other is the mod's own, an on-screen key's)
+            let told = self.typed.1.iter().position(|t| **t == *value);
+            if let Some(at) = told {
+                self.typed.1.drain(..=at);
+            } else if let Some((_, e, _)) = &mut self.editor {
+                e.set_text(&mut self.fonts, &value);
+                e.key(&mut self.fonts, vk::END, false, true);
+                self.typed.1.clear();
+                self.caret_t = 0.0;
+                self.dirty_root_of(k);
+            }
+            self.typed.0 = value;
+        }
+        let back = inp.nav & navb::BACK != 0;
+        let empty = self.editor.as_ref().is_none_or(|e| e.1.text().is_empty());
+        if inp.keys.contains(&vk::ESCAPE) || back && empty {
+            self.close_box(w);
+            return;
+        }
+        let mut keys = Input { nav: 0, ..inp.clone() };
+        if back {
+            keys.keys.push(vk::BACK);
+        }
+        self.edit_keys(k, &keys);
+        let moves = inp.nav & !navb::BACK;
+        if moves != 0 {
+            self.nav_input(w, &Input { nav: moves, keys: Vec::new(), text: String::new(), ..inp.clone() });
+        }
+    }
+
     /// A text being typed (`k`) takes the keys and the text.
     fn edit_keys(&mut self, k: Key, inp: &Input) {
         if self.cancel_capture(k, inp) {
@@ -7191,6 +7255,9 @@ impl Core {
         }
         let text = self.editor.as_ref().map(|e| e.1.text().to_string()).unwrap_or_default();
         if changed {
+            if self.takes_typing(k) {
+                self.typed.1.push(text.clone());
+            }
             self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(text.clone()));
             self.caret_t = 0.0;
         }
@@ -7199,7 +7266,9 @@ impl Core {
         }
         if submit {
             self.post_if(k, want::SUBMIT, Ev::Submit, Payload::Text(text));
-            self.end_edit(true);
+            if !self.takes_typing(k) {
+                self.end_edit(true);
+            }
         }
     }
 
@@ -7974,9 +8043,10 @@ impl Core {
     }
 
     /// Every mod's mounted trees as plain data, for `mod test` (`game.ui.tree()`): `[{mod, root, surface, node}]`,
-    /// each node `{id, kind, text?, value?, props?, children}`: `value` a Keybind's or a TextInput's text, a Slider's,
-    /// a Choice's or a Compare's number; `props` what a test finds a control by and reads, those given (focusKey,
-    /// label, help, title, options, selected, disabled, autoFocus, focusEnter, name, of, unit, dock, passInput, a handle's part).
+    /// each node `{id, kind, text?, value?, props?, children}`: `value` a Keybind's or a TextInput's text (a password's
+    /// dots), a Slider's, a Choice's or a Compare's number; `props` what a test finds a control by and reads, those given
+    /// (focusKey, label, help, title, options, selected, disabled, password, autoFocus, focusEnter, name, of, unit, dock,
+    /// passInput, a handle's part).
     #[must_use]
     pub fn tree(&self) -> serde_json::Value {
         fn node(d: &ModDoc, id: u32, depth: usize, laid: Option<&RootLayout>) -> serde_json::Value {
@@ -7989,7 +8059,7 @@ impl Core {
             }
             let p = &n.props;
             if let Some(t) = &p.text {
-                o.insert("value".into(), (**t).into());
+                o.insert("value".into(), if p.password { crate::text::hidden(t).into() } else { (**t).into() });
             } else if matches!(n.kind, Kind::Slider | Kind::Choice | Kind::Compare) {
                 o.insert("value".into(), p.value.into());
             }
@@ -8021,6 +8091,9 @@ impl Core {
             if p.pad {
                 props.insert("pad".into(), if p.pad_one { "one".into() } else { true.into() });
             }
+            if p.player != 0 {
+                props.insert("player".into(), (p.player + 1).into());
+            }
             if let Some(i) = p.selected_index {
                 props.insert("selected".into(), i.into());
             } else if p.selected {
@@ -8028,6 +8101,7 @@ impl Core {
             }
             for (k, on) in [
                 ("disabled", p.disabled),
+                ("password", p.password),
                 ("autoFocus", p.auto_focus),
                 ("passInput", p.pass_input),
                 ("banner", p.banner),

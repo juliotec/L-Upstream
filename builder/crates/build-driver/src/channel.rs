@@ -67,7 +67,7 @@ pub fn stamp_expected(folder: Option<&Path>, builder: &str) -> String {
 }
 
 /// The ops the builder answers itself.
-pub const BUILT_IN: [&str; 16] = [
+pub const BUILT_IN: [&str; 17] = [
     "hello",
     "profile",
     "set_mods",
@@ -84,7 +84,54 @@ pub const BUILT_IN: [&str; 16] = [
     "settings_write",
     "message_box",
     "clip_cursor",
+    "steam_keyboard",
 ];
+/// The links of Steam's keyboard opened for the game, one after another on a thread of their own (Linux's `desk::open` waits
+/// for a program), so one that hides it and one that shows it again right after are both opened, in their order.
+#[derive(Default)]
+struct SteamLinks(std::sync::OnceLock<Option<std::sync::mpsc::SyncSender<SteamLink>>>);
+/// A link, and who is told whether it was opened.
+type SteamLink = (String, Box<dyn FnOnce(bool) + Send>);
+/// How many may wait.
+const STEAM_LINKS: usize = 8;
+
+impl SteamLinks {
+    /// The answer when the link can't wait its turn.
+    fn ask(&self, link: SteamLink, open: fn(&str) -> bool) -> Result<(), Reply> {
+        let sender = self.0.get_or_init(|| {
+            let (send, asked) = std::sync::mpsc::sync_channel::<SteamLink>(STEAM_LINKS);
+            let run = move || asked.into_iter().for_each(|(link, told)| told(open(&link)));
+            std::thread::Builder::new().name("steam-keyboard".into()).spawn(run).ok().map(|_| send)
+        });
+        let Some(sender) = sender else { return Err(Reply::err("failed", "no thread to ask Steam on")) };
+        sender.try_send(link).map_err(|_| Reply::err("busy", "Steam is being asked too often"))
+    }
+}
+
+/// `steam_keyboard`: Steam's on-screen keyboard opened or closed for the game ([`build_core::steam_keyboard`]), answered
+/// once its link was opened or was not ([`SteamLinks`]).
+fn steam_keyboard(shared: &Arc<Shared>, id: u64, args: &Value) {
+    use build_core::steam_keyboard as steam;
+    let on = |k: &str| args.get(k).and_then(Value::as_bool);
+    let asked = match (on("on"), on("lines"), on("digits"), args.as_object().map(serde_json::Map::len)) {
+        (Some(_), Some(_), Some(_), Some(3)) if !steam::there(crate::env) => {
+            Err(Reply::err("refused", "Steam shows no keyboard here"))
+        }
+        (Some(open), Some(lines), Some(digits), Some(3)) => {
+            let link = if open { steam::open(lines, digits) } else { steam::CLOSE.into() };
+            let s = shared.clone();
+            let told = move |opened: bool| {
+                let r = if opened { Reply::Ok(json!({})) } else { Reply::err("failed", "Steam's link was not opened") };
+                s.send(&r.line(Some(id)));
+            };
+            shared.steam_links.ask((link, Box::new(told)), crash::desk::open)
+        }
+        _ => Err(Reply::err("bad_args", "steam_keyboard takes on, lines and digits, each true or false")),
+    };
+    if let Err(r) = asked {
+        shared.send(&r.line(Some(id)));
+    }
+}
 /// `message_box`: the game's warning shown by the builder (its own SDL), the sandboxed game running no program for it;
 /// answered once it is closed, on a thread of its own. At most [`build_core::message_box::MAX`] a run.
 fn message_box(shared: &Arc<Shared>, id: u64, args: &Value) {
@@ -322,6 +369,8 @@ struct Shared {
     /// `settings_write`'s file, coalesced ([`SETTINGS_EVERY`]).
     settings: Arc<Coalesced>,
     pack_settings: Option<Arc<Coalesced>>,
+    /// Steam's keyboard's links (`steam_keyboard`).
+    steam_links: SteamLinks,
     /// The message boxes shown this run (`message_box`, [`build_core::message_box::MAX`] at most).
     message_boxes: std::sync::atomic::AtomicU32,
     cfg: Config,
@@ -533,6 +582,7 @@ pub fn serve_with(
         seen: Mutex::new(None),
         ops: crate::game_ops::GameOps::default(),
         mods_watching: AtomicBool::new(false),
+        steam_links: SteamLinks::default(),
         message_boxes: std::sync::atomic::AtomicU32::new(0),
         net_serving: Arc::new(AtomicBool::new(false)),
         #[cfg(unix)]
@@ -733,6 +783,7 @@ pub fn serve_with(
                 Err(e) => shared.send(&Reply::of(Err(e)).line(Some(id))),
             },
             "message_box" => message_box(&shared, id, &args),
+            "steam_keyboard" => steam_keyboard(&shared, id, &args),
             "clip_cursor" => {
                 // (the confined game's cursor held in its window for it: build_core::cursor_clip, its own window
                 // in front alone, the rectangle the builder's)

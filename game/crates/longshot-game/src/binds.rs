@@ -82,12 +82,19 @@ pub struct GameBinds {
     pub sprint_toggle: u8,
 }
 
+/// Another player's control numbers past player 1's, for each player.
+const PLAYER: usize = host_sys::bindings::PLAYER as usize;
+
 fn doc() -> std::sync::Arc<DocOptions> {
     crate::options::early_doc()
 }
 
-fn control(button: c_int) -> Option<usize> {
-    usize::try_from(button).ok().filter(|&b| b < binds::N)
+/// A control's host number as the player it is of, from 0, and the control: another player's is [`PLAYER`] more for each
+/// player before them.
+fn control(button: c_int) -> Option<(usize, usize)> {
+    let button = usize::try_from(button).ok()?;
+    let of = (button / PLAYER, button % PLAYER);
+    (of.1 < binds::N).then_some(of)
 }
 
 fn set_of(set: c_int) -> Option<Set> {
@@ -142,14 +149,14 @@ pub extern "C" fn game_binding(set: c_int, button: c_int, slot: c_int) -> c_int 
     let (Some(set), Some(button), Ok(slot)) = (set_of(set), control(button), usize::try_from(slot)) else {
         return none;
     };
-    doc().with_binds(|t| t.binding(set, button, slot))
+    doc().with_player_binds(button.0, |t| t.binding(set, button.1, slot))
 }
 
 /// A control's slot set as an edit sets it (-1 or 0 clears it).
 #[unsafe(no_mangle)]
 pub extern "C" fn game_bind(set: c_int, button: c_int, slot: c_int, code: c_int) {
     let (Some(set), Some(button), Ok(slot)) = (set_of(set), control(button), usize::try_from(slot)) else { return };
-    doc().change_binds(|t| t.set(set, button, slot, code));
+    let _ = doc().change_binds(button.0, |t| t.set(set, button.1, slot, code));
 }
 
 /// A rebind that asks first (`binds::Table::rebind`): 1 when it bound, `conflicts` the controls that use the input.
@@ -169,9 +176,9 @@ pub unsafe extern "C" fn game_rebind_control(
     let mut out = (false, 0);
     if let (Some(set), Some(button), Ok(slot)) = (set_of(set), control(button), usize::try_from(slot)) {
         out = if approved & binds::REBIND_PROBE != 0 {
-            doc().with_binds(|t| t.clone().rebind(set, button, slot, code, approved))
+            doc().with_player_binds(button.0, |t| t.clone().rebind(set, button.1, slot, code, approved))
         } else {
-            doc().change_binds(|t| t.rebind(set, button, slot, code, approved))
+            doc().change_binds(button.0, |t| t.rebind(set, button.1, slot, code, approved)).unwrap_or(out)
         };
     }
     // SAFETY: the caller's contract.
@@ -187,8 +194,8 @@ pub extern "C" fn game_binding_is_default(button: c_int) -> c_int {
     let Some(button) = control(button) else { return 1 };
     let d = doc();
     let sprint = d.sprint_on();
-    let pc_layout = d.controller_defaults_use_pc();
-    c_int::from(d.with_binds(|t| t.is_default(button, sprint, pc_layout)))
+    let pc_layout = d.controller_defaults_use_pc(button.0);
+    c_int::from(d.with_player_binds(button.0, |t| t.is_default(button.1, sprint, pc_layout)))
 }
 
 /// One control's inputs back to its defaults.
@@ -197,9 +204,9 @@ pub extern "C" fn game_binding_reset(button: c_int) {
     let Some(button) = control(button) else { return };
     let d = doc();
     let sprint = d.sprint_on();
-    if button == binds::control::SPRINT {
+    if button == (0, binds::control::SPRINT) {
         SPRINT_RESETS.fetch_add(1, Ordering::AcqRel);
     }
-    let pc_layout = d.controller_defaults_use_pc();
-    d.change_binds(|t| t.reset(button, sprint, pc_layout));
+    let pc_layout = d.controller_defaults_use_pc(button.0);
+    let _ = d.change_binds(button.0, |t| t.reset(button.1, sprint, pc_layout));
 }

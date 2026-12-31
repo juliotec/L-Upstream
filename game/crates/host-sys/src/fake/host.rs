@@ -754,6 +754,14 @@ pub(crate) unsafe fn hos_pad_device() -> c_int {
     read.map_or(device, |read| read())
 }
 
+pub(crate) unsafe fn hos_player_pad_device(player: c_int) -> c_int {
+    super::player_pad(player).map_or(-1, |(device, _)| device)
+}
+
+pub(crate) unsafe fn hos_player_pad_raw(player: c_int) -> u32 {
+    if player == 0 { super::pad_raw() } else { super::player_pad(player).map_or(0, |(_, raw)| raw) }
+}
+
 // ---- input recordings ----
 
 pub(crate) unsafe fn hos_input_movie_active() -> c_int {
@@ -1191,18 +1199,20 @@ pub(crate) unsafe fn game_rebind_control(
     approved: u64,
     conflicts: &mut u64,
 ) -> c_int {
-    use crate::bindings::{REBIND_ONE_KEY, REBIND_PROBE, REBIND_SWAP};
+    use crate::bindings::{PLAYER, REBIND_ONE_KEY, REBIND_PROBE, REBIND_SWAP};
     binds(|b| {
-        let others = b.binds.iter().filter(|((s, k, _), v)| *s == set && *k != button && **v == code);
+        // (the player's own controls: another's have the same inputs on another controller)
+        let theirs = |k: c_int| k != button && k / PLAYER == button / PLAYER;
+        let others = b.binds.iter().filter(|((s, k, _), v)| *s == set && theirs(*k) && **v == code);
         *conflicts = others.fold(0u64, |m, ((_, k, _), _)| {
-            u32::try_from(*k).ok().and_then(|k| 1u64.checked_shl(k)).map_or(m, |bit| m | bit)
+            u32::try_from(*k % PLAYER).ok().and_then(|k| 1u64.checked_shl(k)).map_or(m, |bit| m | bit)
         });
         let mine = approved & !(REBIND_ONE_KEY | REBIND_SWAP | REBIND_PROBE);
         if approved & REBIND_PROBE != 0 || (*conflicts != 0 && *conflicts != mine) {
             return 0;
         }
         let old = b.binds.get(&(set, button, slot)).copied();
-        for v in b.binds.iter_mut().filter(|((s, k, _), v)| *s == set && *k != button && **v == code) {
+        for v in b.binds.iter_mut().filter(|((s, k, _), v)| *s == set && theirs(*k) && **v == code) {
             *v.1 = if approved & REBIND_SWAP != 0 { old.unwrap_or(-1) } else { -1 };
         }
         b.binds.insert((set, button, slot), code);

@@ -28,6 +28,8 @@ static int vcores_on = 1;   /* (HOS_VCORES) */
 static int hos_vcores_on(void) { return vcores_on; }
 static int yields, timer_waits, sleeps, logged, threads, groups, affinity_calls, core_yields, aways, backs, closed, serial;
 static int64_t hos_now_ns(void) { return now_ns; }
+static volatile int hos_frames_alone;   /* (frames_alone.c, beside the present's tests, has these) */
+static int hos_frame_alone(void) { return 0; }
 #define HOS_CHAIN(kind, key) ((void)(key))
 static int switch_fails, spins;   /* (SwitchToThread: nothing else to run) */
 static BOOL SwitchToThread(void) { yields++; now_ns += 3000; return !switch_fails; }

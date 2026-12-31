@@ -119,6 +119,14 @@ int hos_pad_device(void) {
     return hos_xinput_pads() || hos_headset_gamepad() ? HOS_PROMPT_XBOX : HOS_PROMPT_KEYBOARD;
 }
 
+/* (longshot, game_host.h) the same for player 2 on: whose buttons their Auto layout follows */
+int hos_player_pad_device(int player) {
+    int hos_sdl_player_pad(int player, char *out, size_t cap, int *type, int *sdl);   /* pad_sdl.c */
+    char name[256];
+    int type = 0, sdl = 0;
+    return hos_sdl_player_pad(player, name, sizeof name, &type, &sdl) ? hos_prompts_face_of_pad(name, sdl, type) : -1;
+}
+
 static uint8_t *read_all(const char *path, const char *magic, long *n);
 /* the build's font (prompts/External.bfotf), decrypted behind its 8-byte header (*key: the XOR key); NULL none */
 static uint8_t *font_read(const char *dir, long *n, uint32_t *key) {

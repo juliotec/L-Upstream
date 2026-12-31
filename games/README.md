@@ -23,10 +23,14 @@ shows only the settings that work in any game
 | `versions`, `updates` | Each build's version, in the order of `builds`: as the console shows it (`1.2.0`), and its update number in a dump (0 with no update, `131072` for `v131072`). A player with another version is told which one to use, and how to get it |
 | `dump_size` | How a whole dump's size tells it from a damaged one, as words for a player whose dump has damaged files |
 | `finish` | The builder's finish steps this game's files have what it takes for: `shader-list`, `pipelines`. None: `pipelines`, which every game has |
+| `players` | How many players it takes on one screen, a controller each (1 to 8). None: 1, every controller is player 1's. A game with no package takes what its calls say |
 | `[banner]` | The picture `longshot-builder steam-art` makes: `movie`, a file of its RomFS; `frame`, a keyframe of it; `top`, the first row of the band taken from the frame |
 | `[[needs]]` | What its RomFS must hold: one of `file`'s names, or one of `folder`'s |
 | `[own]` | What is this game's and shows only in the games that list it: `settings` (`system/<mod>:<id>`), of [every game's mods](../game/mods); `pages`, tabs and pages of the Insert menu ([`layout.ts`](../game/mods/menu/src/layout.ts)) |
+| `without` | Settings of every game's mods that do nothing in this game (`system/<mod>:<id>`): its menu leaves them out, and they stay at their defaults |
 | `[names]` | Names of its own for settings of every game's mods, by `system/<mod>:<id>`: what each button does in this game, for the Bindings page's rows (`"system/controls:bind_a" = "A: Accelerate"`). A row without one keeps its mod's |
+| `[rows]` | What a row of theirs says otherwise in this game, by the same names: its `help`, a choice's `options`, and `hide-when` in place of its own `hideWhen`. Its value and how it is saved stay (`[rows."system/controls:motion_style"]`) |
+| `[keys]` | Default keys of its own, by the control's name in the settings file: one or two [key names](../docs/modding/settings.md) (`r = ["R", "MouseLeft"]`). The other controls keep every game's |
 | `[switches]` | Switches (`gpu/vk/switches.def`) this game needs another value of. The builder gives them to the game under the player's own: the environment and `longshot_env.txt` go first |
 
 `id`, `name`, `title`, `builds`, `versions` and `updates` are the whole of what a package must have. Beside `game.toml` it may

@@ -644,8 +644,10 @@ Presses are `<seconds>:<button>[+<button>...][/<ms>]`, comma-separated: `2:A,5.5
 `A B X Y L R ZL ZR PLUS MINUS LS RS LEFT UP RIGHT DOWN`, and sticks at their edge `LUP LDOWN LLEFT LRIGHT RUP RDOWN
 RLEFT RRIGHT`. `SPRINT` holds the Sprint control's key (it runs only with the Controls tab's Sprint row on); the game
 never sees it as a button. `MX=<counts>` and `MY=<counts>` move the mouse that many counts a frame while held, for the
-native mouse camera (`60:MX=40/1000` turns it for a second). A press is held 200 ms unless `/<ms>` says otherwise; names are case-sensitive. Scripted and bridge
-presses count while the window is in the background; the game still has to be in a state that reads the controller.
+native mouse camera and the mouse of a game that takes one (`60:MX=40/1000` turns it for a second); `GX=<degrees>` and
+`GY=<degrees>` turn the controller that far a second, right and up, for the custom gyro. A press is held 200 ms unless
+`/<ms>` says otherwise; names are case-sensitive. Scripted and bridge presses count
+while the window is in the background; the game still has to be in a state that reads the controller.
 Switches that name a file or press buttons are taken only from the environment or `HOS_ENV_FILE`, never from
 `longshot_env.txt` ([switches](reference/switches.md#longshot_envtxt)).
 

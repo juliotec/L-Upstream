@@ -446,6 +446,8 @@
   "Mouse 4": "마우스 4",
   "Mouse 5": "마우스 5",
   "Mouse camera": "마우스 카메라",
+  "Mouse aiming": "마우스 조준",
+  "Aim with the mouse, as with a Joy-Con 2 used as a mouse on the console. Click in the window and move the mouse: the game changes to its mouse controls, and back when you use a controller.": "본체에서 Joy-Con 2를 마우스로 쓸 때처럼 마우스로 조준합니다. 창을 클릭하고 마우스를 움직이면 게임이 마우스 조작으로 바뀌고, 컨트롤러를 사용하면 되돌아갑니다.",
   "Mouse aim sensitivity": "마우스 조준 감도",
   "Mouse sensitivity": "마우스 감도",
   "Move and look with your usual controls. Page Up / Page Down or R / L changes height.": "평소 조작으로 이동하고 둘러보세요. Page Up / Page Down 또는 R / L로 높이를 바꿉니다.",
@@ -1421,7 +1423,7 @@
   "The game around you: the game's camera turns and moves with your head.": "게임이 주변을 둘러쌉니다: 게임 카메라가 머리를 따라 회전하고 움직입니다.",
   "With the VR Headset on: how the game is shown in it. Third person draws the picture at the headset's eye size from the next start.": "VR 헤드셋 사용 시: 게임이 표시되는 방식입니다. 3인칭은 다음 시작부터 헤드셋의 한쪽 눈 크기로 그립니다.",
   "Draws a picture for each eye, so the world has real depth. Each frame takes longer.": "양쪽 눈에 각각 화면을 그려 세계에 실제 깊이감을 줍니다. 프레임마다 시간이 더 걸립니다.",
-"Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "재시작 후 적용됩니다. 첫 실행 시 셰이더를 다시 준비하므로 시간이 더 걸립니다.",
+  "Takes effect after a restart. That first start prepares the shaders again, so it takes longer.": "재시작 후 적용됩니다. 첫 실행 시 셰이더를 다시 준비하므로 시간이 더 걸립니다.",
   "Adult's Wallet": "어른의 지갑",
   "Arrows": "화살",
   "Big Bomb Bag": "큰 폭탄주머니",
@@ -1560,5 +1562,12 @@
   "Puts the menu's panel in the headset back to its first place and size.": "헤드셋 속 메뉴 패널을 처음 위치와 크기로 되돌립니다.",
   "Stereo 3D": "입체 3D",
   "Shown now: Native, the game's own HDR.": "현재 표시: 네이티브, 게임 자체 HDR.",
-  "Shown now: Expanded. The game presents no HDR picture of its own.": "현재 표시: 확장. 이 게임은 자체 HDR 화면을 출력하지 않습니다."
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "현재 표시: 확장. 이 게임은 자체 HDR 화면을 출력하지 않습니다.",
+  "Players": "플레이어",
+  "Which controller plays for whom, when several play on one screen.": "한 화면에서 여러 명이 플레이할 때 어느 컨트롤러가 누구의 것인지 정합니다.",
+  "Player {n}'s controls": "플레이어 {n}의 조작",
+  "Controls of their own": "전용 조작 설정",
+  "Off: the same as player 1's, their changes too. On: starts as a copy of them, to change for this player alone. Turning it off again forgets the changes.": "끔: 플레이어 1과 같으며 변경 사항도 따릅니다. 켬: 그 복사본으로 시작해 이 플레이어만 바꿀 수 있습니다. 다시 끄면 변경 사항이 사라집니다.",
+  "Puts this player's bindings back to the defaults.": "이 플레이어의 할당을 기본값으로 되돌립니다.",
+  "Put this player's bindings back to the defaults?": "이 플레이어의 할당을 기본값으로 되돌릴까요?"
 }

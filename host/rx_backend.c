@@ -595,13 +595,16 @@ void hos_vk_note_bridge_key_press(unsigned key) {
 /* (the wheel turned in play, not over the UI: each notch (120, as Windows counts it; a touchpad's fractions added up,
    a turn back starting again) a press of the game's latch alone, under the codes key_names gives the wheel's two ways
    (WheelUp 0x0E, WheelDown 0x0F, unassigned by Windows): a mod's action may be bound to one. Never the menu's latch:
-   the Insert menu has the wheel as itself. Several notches between two frames are one press. The window's thread only) */
+   the Insert menu has the wheel as itself. Several notches between two frames are one press. The game's own controls take
+   one too, as a short press: hos_hid_wheel, nn_hid.c. The window's thread only) */
+void hos_hid_wheel(int down);
 void hos_vk_note_wheel(int delta) {
     static int rest;
     if ((rest > 0 && delta < 0) || (rest < 0 && delta > 0)) rest = 0;
     rest += delta;
     if (rest >= 120 || rest <= -120) {
         __atomic_store_n(&game_key_press[rest > 0 ? 0x0E : 0x0F], 1, __ATOMIC_RELAXED);
+        hos_hid_wheel(rest < 0);
         rest %= 120;
     }
 }
@@ -661,6 +664,10 @@ static SRWLOCK text_lock = SRWLOCK_INIT;
 static uint32_t text_queue[TEXT_QUEUE];
 static unsigned text_first, text_n;
 static volatile LONG text_focus;
+/* (game/crates/longshot-game/src/steam_keyboard.rs) Steam's on-screen keyboard for the field: asked for as one takes the
+   keyboard and closed as it gives it up; its keys come as a keyboard's */
+void game_text_field(int on);
+int game_text_keys_count(void);
 /* whether a field has the keyboard (the window's thread: whether to take text and editing keys) */
 int hos_text_focus(void) { return InterlockedCompareExchange(&text_focus, 0, 0); }
 /* a character typed (a Unicode code point) or HOS_TEXT_KEY | an editing key; dropped while no field has the keyboard, or when
@@ -671,7 +678,7 @@ int hos_text_focus(void) { return InterlockedCompareExchange(&text_focus, 0, 0);
    survive the row whatever it says: the controller's Paste asked for them, not the keyboard. */
 void hos_text_put(uint32_t c) {
     if (!hos_text_focus()) return;
-    if (!(c & TEXT_PASTED) && !hos_keyboard_counts(0)) return;
+    if (!(c & TEXT_PASTED) && !hos_keyboard_counts(0) && !game_text_keys_count()) return;
     AcquireSRWLockExclusive(&text_lock);
     if (text_n < TEXT_QUEUE) text_queue[(text_first + text_n++) % TEXT_QUEUE] = c;
     ReleaseSRWLockExclusive(&text_lock);
@@ -697,7 +704,8 @@ void hos_text_put_utf8(const char *s, int first_line) {
 static char text_compose[256];
 static int text_compose_n, text_compose_caret = -1;
 static int host_take_text(int focus, uint32_t *out, int max) {
-    InterlockedExchange(&text_focus, focus != HOS_TEXT_OFF);
+    const LONG typing = focus != HOS_TEXT_OFF;
+    if (InterlockedExchange(&text_focus, typing) != typing) game_text_field((int)typing);
     if (focus == HOS_TEXT_PASTE) hos_display_paste();
     int n = 0;
     AcquireSRWLockExclusive(&text_lock);

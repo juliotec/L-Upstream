@@ -24,8 +24,8 @@ import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
 import { keptRow, showing, useDecls, warm, useMenu, useRows, useStatus, useStatusOf } from "longshot/settings-host/store";
 import { t } from "longshot/i18n";
 import log from "longshot/log";
-import { bindingOf, fitKey, MODS_SLOT, MODS_TAB, SHOWN_WITH_ROWS, SLOT_FILLERS, START, TAB_ROWS, isChecklist, pageKeys,
-  pageModOf, pickOf, playersRow, slotOf, sourceOf, tabShown, tabsShown, viewOn } from "./view.ts";
+import { bindingOf, controlsPage, fitKey, MODS_SLOT, MODS_TAB, SHOWN_WITH_ROWS, SLOT_FILLERS, START, TAB_ROWS, isChecklist,
+  isControlsPage, pageKeys, pageModOf, pickOf, playerOf, playersRow, slotOf, sourceOf, tabShown, tabsShown, viewOn } from "./view.ts";
 import type { Power, View } from "./view.ts";
 import type { ModsPlace } from "./mods.ts";
 import { TABS } from "./layout.ts";
@@ -54,6 +54,10 @@ function step(v: View, a: Act): View {
 
 /** The menu's event `goto`, heard by system/mods-tab (`system/menu:goto`). */
 const modsGoto = event<ModsPlace>("goto");
+/** The game asks for more controllers (system/players): the menu, open for it, shows the Players page. */
+const playersAsked = event<object>("system/players:asked");
+/** A player's line pressed on the Players page: that player's controls. */
+const playersControls = event<{ player: number }>("system/players:controls");
 
 // (a slot whose filler opens pages of its own in it (layout.ts `filler`): the title of the one it shows, by slot, as
 //  its event `slotPage` says; the header's Back asks it to go up one, as the menu's event `slotBack`)
@@ -104,8 +108,11 @@ const slotSubscribe = (f: () => void) => {
   };
 };
 
-/** The page whose declarations a page shows (a binding's own page: the Bindings page's). */
-const readOf = (page: string) => (bindingOf(page) !== null ? "controls_page" : sourceOf(pickOf(page)?.page ?? page));
+/** The page whose declarations a page shows (a binding's own page: its player's Bindings page's). */
+function readOf(page: string): string {
+  const binding = bindingOf(page);
+  return binding !== null ? controlsPage(playerOf(binding)) : sourceOf(pickOf(page)?.page ?? page);
+}
 
 /** What of the rows the page's layout depends on, one character a key: whether it is read and shown, and for a row a
  *  link shows with, whether it is on. A row's value changing elsewhere leaves it the same, so the page is not laid out
@@ -286,7 +293,8 @@ function PanelOf({ tab, sub, shown, open, again, go, onWhole, target, searching,
   const search = useMemo(() => (searching === null ? null : { on, searching }), [searching, on]);
   const searchOf = (key: string) => (search === null || key === at ? search : UNSHOWN);
   return (
-    <Pages at={at} keep={[tab]} onWhole={(key) => { if (key === tab) onWhole(tab); }}
+    // (the tab is there once what it shows is: a page the menu opens on, the game's question's, before the tab's own)
+    <Pages at={at} keep={[tab]} onWhole={(key) => { if (key === tab || key === at) onWhole(tab); }}
       page={(key, visible, end) => key === MODS_TAB
         ? <ModsPage shown={shown} open={open} again={again} end={end} go={go} search={searchOf(key)} />
         // (a search's row takes the focus once its page is on screen)
@@ -333,6 +341,15 @@ function Menu() {
   });
   const status = useStatus();
   const save = usePowerSave(view.power, menuOpen, status, go);
+  useEffect(() => {
+    const on = playersAsked.on(() => go({ kind: "goto", tab: TABS.findIndex((tab) => tab.key === "controls"),
+      page: { id: "players", label: "Players" }, target: "" }));
+    const controls = playersControls.on(({ player }) => go({ kind: "open", id: controlsPage(player), label: "" }));
+    return () => {
+      on.off();
+      controls.off();
+    };
+  }, []);
   // (the Command palette shortcut pressed in play opened the menu: its palette, the Mods tab's Commands page)
   const paletteSeen = useRef(status.palette);
   useEffect(() => {
@@ -371,7 +388,7 @@ function Menu() {
   // (a page a link opened is drawn in its tab's panel, the tab bar still shown: choosing that tab again (a click, or
   //  Confirm on its title) takes it back to the tab's top, as a browser's tab or a phone's tab bar does)
   return (
-    <Page banner={!!power} hints={view.page && (view.page.id === "controls_page" || bindingOf(view.page.id) !== null)
+    <Page banner={!!power} hints={view.page && (isControlsPage(view.page.id) || bindingOf(view.page.id) !== null)
       ? [{ action: "key", keyName: "Del", label: t("Reset") }] : undefined}>
       <Box style={q ? own.gone : st.fill}>
         <Tabs titles={tabs.map((tab) => t(tab.label))} selected={tabs.findIndex((tab) => tab.key === last.current)}

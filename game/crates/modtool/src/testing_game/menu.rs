@@ -222,8 +222,13 @@ pub fn declare(services: &Services, root: &std::path::Path, a: &J) -> Result<J, 
                 }
             }
         }
+        // (another player's row, `player2.bind_a`, is player 1's setting under their name)
+        let key = text(&d, "key");
+        d["key"] = json!(api::settings::players::split(&key).1);
         let spec = api::manifest::setting::read(&setting_of(&d)?, true).map_err(|e| format!("declare: {e}"))?;
-        decls.push(api::settings::decl::decl_of(&spec));
+        let mut decl = api::settings::decl::decl_of(&spec);
+        decl.key = key.into();
+        decls.push(decl);
     }
     let mut settings = services.settings.borrow_mut();
     settings.declare_native(TEST_MOD, api::manifest::Version::new(1, 0, 0), &decls);
@@ -417,9 +422,10 @@ pub fn set_recordings(a: &J) -> Result<J, String> {
 /// holds them (`host_sys::bindings`).
 pub fn set_binding(a: &J) -> Result<J, String> {
     bump();
-    use host_sys::bindings::{self as hb, Set, fake};
+    use host_sys::bindings::{Set, fake};
     let key = text(a, "key");
-    let button = hb::button_of(&key).ok_or_else(|| format!("setBinding({key:?}): no control of that key"))?;
+    let button = api::services::settings_host::button_of(&key)
+        .ok_or_else(|| format!("setBinding({key:?}): no control of that key"))?;
     let b = a.get("binding").ok_or("setBinding(key, binding)")?;
     for (set, field, none) in [(Set::Pad, "pad", -1), (Set::Key, "keys", 0)] {
         for slot in 0..2 {

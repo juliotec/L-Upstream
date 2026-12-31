@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "c_check.h"
+static uint64_t hos_control_places(int player, int32_t stick[4]) { return (void)player, (void)stick, 0; }   /* (host/control.c: off) */
 #include "model_xinput.h"
 static XInputGetStateFn xinput_get;   /* (never asked: the test publishes the XInput thread's reading itself) */
 /* Windows: the gaming experience API set is there or not (api_set), and in Xbox mode or not (xbox_mode); how many times

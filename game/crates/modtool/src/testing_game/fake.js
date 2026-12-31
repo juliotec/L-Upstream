@@ -986,6 +986,20 @@
       put(tab) { call("modsTabPut", tab ?? {}); return modsTab; },
       edits() { return call("modsTabEdits"); },
     });
+    const keyboard = Object.freeze({
+      /** The game asks for a text: { header, sub, guide, initial, ok, least, most, digits, password, lines, noSpace,
+       *  steam (Steam's keyboard is up for it) }.
+       *  False while another question is open */
+      ask(ask = {}) { return call("keyboardAsk", ask); },
+      /** The player's answer: { text (null: cancelled), taken }, null while there is none. { bad: "..." } or
+       *  { sure: "..." }: the game's own check of a text says so, and the question stays */
+      answer(says = {}) { return call("keyboardAnswer", says); },
+    });
+    const players = Object.freeze({
+      /** The controllers open now, in a game that takes `most` players: [{ id, name, pressed }]; `ask` [min, max] the game's
+       *  question for controllers. Returns its answer: the players, null while it waits or none was asked */
+      put(pads, { most = 4, ask = null } = {}) { return call("playersPut", { pads, most, ask }); },
+    });
     const titleMenu = Object.freeze({
       /** The title screen's list up (or gone), and the mod's entry focused (or not): what game.titleMenu's entry reads */
       list(up = true, focused = false) { call("titleMenuList", { up: !!up, focused: !!focused }); return titleMenu; },
@@ -1050,6 +1064,10 @@
       get map() { return map; },
       /** The Mods tab (longshot/mods-host): put(tab) gives it, edits() what the mod asked since the last look */
       get modsTab() { return modsTab; },
+      /** The players and their controllers (longshot/players-host) */
+      get players() { return players; },
+      /** The console's software keyboard (longshot/keyboard-host) */
+      get keyboard() { return keyboard; },
       get titleMenu() { return titleMenu; },
       /** The game started again for this mod (a new session: a new world, every permission granted, the mod
        *  started again at the next frames(); the disk and its stores kept). { strict: false }: a fault fails no

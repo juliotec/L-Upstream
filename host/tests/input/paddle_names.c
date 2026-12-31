@@ -21,6 +21,7 @@ static volatile LONG pad_left_raw[2];
 static void poll_sticks(int i, int32_t v[4], int64_t now) {
     const uint64_t sig = 0;
     static const int pull[2];
+    static const struct { int stick_range; } *own;   /* (player 1's: none) */
 #include "cut/pad_used_poll.inc"
 }
 static int names_switch2(int count) {

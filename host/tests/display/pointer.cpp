@@ -198,7 +198,8 @@ static int show(BOOL){return 0;}
 #define GetCapture capture
 #define ReleaseCapture release_capture
 #define WindowFromPoint under_cursor
-int setting_value(const char*, int otherwise) { return otherwise; }   // (the game's settings: defaults; mouse_capture asks mouse_camera)
+int setting_value(const char*, int otherwise) { return otherwise; }   // (the game's settings: defaults)
+int hos_mouse_off() { return 0; }
 #include "cut/dp_win.inc"
 LRESULT move_event(HWND w, UINT msg, LPARAM lp = 0) { (void)lp; switch(msg) {
 #include "cut/dp_move.inc"
@@ -269,7 +270,8 @@ constexpr uint32_t WM_APP=0x8000;
 #ifndef WM_CLOSE
 constexpr uint32_t WM_CLOSE=0x0010;
 #endif
-int setting_value(const char*, int otherwise) { return otherwise; }   // (the game's settings: defaults; mouse_capture asks mouse_camera)
+int setting_value(const char*, int otherwise) { return otherwise; }   // (the game's settings: defaults)
+int hos_mouse_off() { return 0; }
 #include "cut/dp_sdl.inc"
 static void request_menu(bool open, bool escape) {
     hos_posix_post_message(WM_APP+8,open,escape);

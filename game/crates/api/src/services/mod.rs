@@ -70,6 +70,7 @@ pub mod images;
 pub mod input;
 pub mod inspect;
 pub mod items;
+pub mod keyboard_host;
 mod lock_on;
 pub mod longshot;
 pub mod map;
@@ -89,6 +90,7 @@ pub mod ogg;
 pub mod output;
 pub mod pad_routes;
 mod pause_menu;
+pub mod players_host;
 pub mod poses;
 mod post;
 pub mod recordings;
@@ -225,6 +227,10 @@ pub struct Services {
     title_entry: RefCell<title_menu::entry::TitleEntryService>,
     title_look: RefCell<title_menu::look::TitleLookService>,
     mods_host: RefCell<mods_host::ModsHostService>,
+    /// The software keyboard's serial last told ([`keyboard_host`]).
+    keyboard_told: std::cell::Cell<u32>,
+    /// The players' serial last told ([`players_host`]).
+    players_told: std::cell::Cell<u32>,
     memory: RefCell<memory::MemoryService>,
     hooks: RefCell<hooks::HooksService>,
     /// The running game's parts ([`ServicesConfig::game`]).
@@ -344,6 +350,8 @@ impl Services {
             title_entry: RefCell::default(),
             title_look: RefCell::default(),
             mods_host: RefCell::default(),
+            keyboard_told: std::cell::Cell::default(),
+            players_told: std::cell::Cell::default(),
             memory: RefCell::default(),
             hooks: RefCell::default(),
             hosts: RefCell::default(),

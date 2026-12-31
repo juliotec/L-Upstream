@@ -1,0 +1,18 @@
+{
+  "Nobody": "無",
+  "Player {n}": "玩家{n}",
+  "A controller for each player": "每位玩家一個控制器",
+  "Off: every controller plays as player 1. A game that asks for several players turns it on by itself.": "關閉：所有控制器都由玩家1使用。需要多位玩家的遊戲會自動開啟。",
+  "Players": "玩家",
+  "Controllers": "控制器",
+  "No controller is connected.": "沒有連接控制器。",
+  "The player this controller plays for. The controller whose button was pressed last is in colour.": "使用此控制器的玩家。最後按下按鈕的控制器以彩色顯示。",
+  "keyboard and mouse": "鍵盤和滑鼠",
+  "no controller": "沒有控制器",
+  "The game asks for {n} players.": "遊戲需要{n}位玩家。",
+  "The game asks for {min} to {max} players.": "遊戲需要{min}至{max}位玩家。",
+  "Turn on or connect a controller for each: they join by themselves.": "請為每位玩家開啟或連接一個控制器，它們會自動加入。",
+  "Go on with {n} players": "以{n}位玩家繼續",
+  "This player's controls: the Bindings page.": "此玩家的操作：按鍵綁定頁面。",
+  "This player's controls: the same as player 1's, or their own bindings, sticks and vibration.": "此玩家的操作：與玩家 1 相同，或使用獨立的按鍵綁定、搖桿和震動設定。"
+}

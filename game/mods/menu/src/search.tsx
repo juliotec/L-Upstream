@@ -9,7 +9,7 @@
 // is a store of its own here, not the menu's state.
 
 import { memo, styles, useEvent, useFrame, useMemo, useRef, useState, useSyncExternalStore } from "longshot/ui";
-import { Link, Note, SearchField, SubPage, searchItems, searchRanks } from "longshot/ui/kit";
+import { Link, Note, SearchField, SubPage, keyLayouts, searchItems, searchRanks } from "longshot/ui/kit";
 import { keptRow, useDecls } from "longshot/settings-host/store";
 import type { SettingsHostDecl } from "longshot/settings-host";
 import { t } from "longshot/i18n";
@@ -58,14 +58,6 @@ export const searchQuery = () => typed.query;
 
 /** Whether results show in the rows' place; drawn again only as that changes. */
 export const useSearching = () => useSyncExternalStore(subscribe, () => typed.query.trim() !== "");
-
-/** The keyboard's rows for a menu language whose letters are Cyrillic, then the Latin ones; undefined: the Latin
- *  ones alone (the kit's). */
-export function keyboardLayouts(sample: string): readonly (readonly string[])[] | undefined {
-  return /[Ѐ-ӿ]/.test(sample)
-    ? [["1234567890", "йцукенгшщзхъ", "фывапролджэ", "ячсмитьбю"], ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"]]
-    : undefined;
-}
 
 /** A result's link: drawn again only when it is another's or moved, so a letter typed draws only what it changed. */
 const Result = memo(function Result({ r, path, first, placeOf, go }: { r: Found; path: string; first: boolean;
@@ -251,7 +243,7 @@ function TabSearchOf({ on, go }: { on: boolean; go: Go }) {
         placeholder={name}
         help={t("Finds a setting or a mod, its settings, cheats, keys and commands, on any tab, by name or help. Press Enter to type, or the keyboard button beside it with a controller.")}
         keyboardLabel={t("On-screen keyboard")} spaceLabel={t("Space")} deleteLabel={t("Delete")}
-        layouts={keyboardLayouts(name)} onChange={(text) => go({ kind: "search", query: text })}
+        layouts={keyLayouts(name)} onChange={(text) => go({ kind: "search", query: text })}
         onSubmit={(text) => go({ kind: "search", query: text, submitted: true })} />
       {query.trim() !== "" ? <SearchResults submitted={submitted} go={go} /> : null}
     </>

@@ -29,6 +29,14 @@ pub struct GamePad {
     pub own_menu: u8,
     /// The right stick as the gamepads gave it, 0 where they gave none.
     pub pads_right: [i32; 2],
+    /// The game's buttons the gamepads press, before the Toggles.
+    pub pads: u64,
+    /// The left stick as the gamepads gave it.
+    pub pads_left: [i32; 2],
+    /// The game's buttons everything else presses (the keys, the mouse, a script), before the Toggles.
+    pub rest: u64,
+    /// The sticks as everything else tilts them.
+    pub rest_stick: [i32; 4],
     /// The pull of the trigger on ZR, 0 to 1000.
     pub zr_pull: i32,
     /// 1: ZR fell with what held it, not by the player.
@@ -78,6 +86,10 @@ pub unsafe extern "C" fn game_pad(pad: *mut GamePad) {
         buttons: pad.buttons,
         stick: pad.stick,
         pads_right: pad.pads_right,
+        pads: pad.pads,
+        pads_left: pad.pads_left,
+        rest: pad.rest,
+        rest_stick: pad.rest_stick,
         zr_pull: pad.zr_pull,
         zr_lost: pad.zr_lost != 0,
         menu_open: pad.menu_open != 0,
@@ -124,6 +136,22 @@ fn row_play() -> &'static GameRowPlay {
         }
         out
     })
+}
+
+/// The same for a player after the first (`player` 1 to 7), of whose controller the game's own rules see the buttons and the
+/// sticks (`GameCode::pad_of`).
+///
+/// # Safety
+///
+/// `buttons` and `stick` (left x and y, right x and y) are the caller's alone.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_pad_of(player: c_int, buttons: *mut u64, stick: *mut [i32; 4]) {
+    // SAFETY: the caller's contract.
+    if let (Ok(player), Some(buttons), Some(stick)) =
+        (usize::try_from(player), unsafe { buttons.as_mut() }, unsafe { stick.as_mut() })
+    {
+        game_code::pad_of(player, buttons, stick);
+    }
 }
 
 /// The running game's [`GameRowPlay`]; none without its own. Any thread.

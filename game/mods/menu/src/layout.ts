@@ -23,6 +23,8 @@ export type Entry =
       readonly shownWith?: string;
       /** A row's key: the link shows that row's value (while it is not locked). */
       readonly value?: string;
+      /** The row whose value it shows in a game without that one. */
+      readonly orValue?: string;
       /** A page of the layout: the link shows how many of its rows are on, of how many ("3 / 11"). */
       readonly count?: string;
       /** With shownWith: the link shows while that row is shown, whatever its value (Ray tracing settings, while the
@@ -43,6 +45,9 @@ export interface Panel {
   readonly shownWith?: string;
   /** Its rows drawn as the kit's Checklist: what Link has, a row each (the inventory's pages). */
   readonly checklist?: boolean;
+  /** The page of a player's own controls (from 2), its `{n}` in the label that number: the Bindings page of that player,
+   *  opened from the Players page. Its rows are the game's (`player2.stick_range`), there in a game several can play. */
+  readonly player?: number;
   /** A page that holds a tab's section: the rows whose place names that tab and section are laid out on this page, and
    *  the rows placed after or before one of them (view.ts laidOut). A row's place stays as its mod declares it. */
   readonly from?: { readonly tab: string; readonly section: string };
@@ -136,8 +141,11 @@ export const TABS: readonly Panel[] = [
     { heading: "general", label: "General" },
     { link: "controls_page", opens: "controls_page", label: "Bindings", value: "layout_preset",
       help: "Every key and controller button the game, the menu and your mods use, on one page: the layout preset, the button prompts, each control's key and button, the menu's shortcuts and your mods' keybinds." },
+    // (a game several can play on one screen: which controller is whose, a page the system mod system/players draws)
+    { link: "players", opens: "players", label: "Players", after: "controls_page", withMod: "system/players",
+      help: "Which controller plays for whom, when several play on one screen." },
     { heading: "controller", label: "Controller" },
-    { link: "motion", opens: "motion", label: "Motion", order: 100, value: "motion_controls",
+    { link: "motion", opens: "motion", label: "Motion", order: 100, value: "motion_controls", orValue: "motion_style",
       help: "Motion controls: aiming with the controller's gyroscope, its sensitivity and its inverts." },
     { heading: "keyboard_mouse", label: "Keyboard + Mouse" },
   ] },
@@ -154,8 +162,13 @@ export const TABS: readonly Panel[] = [
   ] },
 ];
 
+/** The pages of the controls of players 2 to 8, page `player<n>`: their settings, then each control's button. */
+const PLAYER_PAGES: readonly Panel[] = [2, 3, 4, 5, 6, 7, 8].map((player) => (
+  { key: `player${player}`, label: "Player {n}'s controls", player, entries: [{ heading: "bindings", label: "Game" }] }));
+
 /** The pages the links open. */
 export const PAGES: readonly Panel[] = [
+  ...PLAYER_PAGES,
   { key: "motion", label: "Motion", entries: [] },
   { key: "controller_speaker", label: "Controller speaker", entries: [] },
   { key: "fps_details", label: "Customize FPS Counter", entries: [] },
@@ -233,6 +246,7 @@ export const PAGES: readonly Panel[] = [
     { heading: "songs", label: "Songs" },
     { heading: "other", label: "Other" },
   ] },
+  { key: "players", label: "Players", slot: "players", entries: [] },
   { key: "debug_progress", label: "Progress", slot: "debug_progress", filler: "system/debug-progress", entries: [] },
   { key: "debug_collectibles", label: "Collectibles", slot: "debug_collectibles", entries: [] },
 ];

@@ -56,6 +56,13 @@ fn pipelines() -> Vec<Step> {
     vec![Step::Pipelines]
 }
 
+/// The system mod of the Players page (`game/mods/players`), in a game that several can play.
+const PLAYERS_MOD: &str = "system/players";
+
+const fn alone() -> u8 {
+    1
+}
+
 /// What is a game's alone: no other game has it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +76,20 @@ pub struct Own {
     /// Tabs and pages of the Insert menu (game/mods/menu/src/layout.ts).
     #[serde(default)]
     pub pages: Vec<String>,
+}
+
+/// What a setting of every game's system mods says otherwise in a game, on the Insert menu's row alone: its value and its
+/// saved name stay.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Row {
+    /// Its help.
+    pub help: Option<String>,
+    /// A choice's options, as many as it has.
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// When it is not shown, in place of its own `hideWhen`.
+    pub hide_when: Option<String>,
 }
 
 /// A game's package.
@@ -99,6 +120,10 @@ pub struct Game {
     /// The finish steps its files have what it takes for: `pipelines`, which every game has, when it says none.
     #[serde(default = "pipelines")]
     pub finish: Vec<Step>,
+    /// How many players it takes on one screen, a controller each: 1 (every controller is player 1's) when it says none.
+    /// 0: what the game's own calls say.
+    #[serde(default = "alone")]
+    pub players: u8,
     /// The picture of its Steam tile, when it has one.
     pub banner: Option<Banner>,
     /// What its RomFS must hold.
@@ -107,9 +132,18 @@ pub struct Game {
     /// What is its alone.
     #[serde(default)]
     pub own: Own,
+    /// Settings of every game's system mods that do nothing in it, each `<mod's id>:<setting's id>`: left out of the menu.
+    #[serde(default)]
+    pub without: Vec<String>,
     /// Names of its own for settings of every game's system mods, each by `<mod's id>:<setting's id>`: what a button does in it.
     #[serde(default)]
     pub names: BTreeMap<String, String>,
+    /// Rows of its own for settings of every game's system mods, by `<mod's id>:<setting's id>`, beside their names.
+    #[serde(default)]
+    pub rows: BTreeMap<String, Row>,
+    /// Default keys of its own, by the control's name in the settings file (`r`, `move_up`): its first and second, by name.
+    #[serde(default)]
+    pub keys: BTreeMap<String, Vec<String>>,
     /// Switches it needs another value of, under the player's.
     #[serde(default)]
     pub switches: BTreeMap<String, String>,
@@ -132,31 +166,59 @@ impl Game {
         self.finish.contains(&step)
     }
 
-    /// Whether the system mod `id` is for this game: not another game's own.
+    /// Whether several can play it on one screen, a controller each: said by it, or found from its calls as it runs.
+    #[must_use]
+    pub fn several(&self) -> bool {
+        self.players != 1
+    }
+
+    /// How many players have controls of their own: as many as it takes, the console's 8 where only its calls say.
+    #[must_use]
+    pub fn most_players(&self) -> usize {
+        if self.players == 0 { 8 } else { usize::from(self.players) }
+    }
+
+    /// Whether the system mod `id` is for this game: not another game's own, nor what only a game for several has.
     #[must_use]
     pub fn takes_mod(&self, id: &str) -> bool {
-        self.others().all(|g| !g.own.mods.iter().any(|m| m == id))
+        (id != PLAYERS_MOD || self.several()) && self.others().all(|g| !g.own.mods.iter().any(|m| m == id))
     }
 
-    /// Whether the system mod `id`'s setting `key` is for this game: its own, or no other game's.
+    /// Whether the system mod `id`'s setting `key` is for this game: its own, or no other game's and not one it is without.
     #[must_use]
     pub fn takes_setting(&self, id: &str, key: &str) -> bool {
-        let owns = |g: &Self| g.own.settings.iter().any(|s| s.split_once(':') == Some((id, key)));
-        owns(self) || !self.others().any(owns)
+        let lists = |l: &[String]| l.iter().any(|s| s.split_once(':') == Some((id, key)));
+        let owns = |g: &Self| lists(&g.own.settings);
+        !lists(&self.without) && (owns(self) || !self.others().any(owns))
     }
 
-    /// The Insert menu's tabs, pages and settings it has not, by their keys: another game's own, and not its own too.
-    pub fn absent(&self) -> impl Iterator<Item = &'static str> + '_ {
+    /// Whether it is without the setting `key`, which then stays at its default ([`Game::without`]).
+    #[must_use]
+    pub fn is_without(&self, key: &str) -> bool {
+        self.without.iter().any(|s| s.split_once(':').is_some_and(|(_, k)| k == key))
+    }
+
+    /// The Insert menu's tabs, pages and settings it has not, by their keys: another game's own, and not its own too, and
+    /// those it is without.
+    pub fn absent(&self) -> impl Iterator<Item = &str> {
         let others = || self.others().map(|g| &g.own);
-        let settings = others().flat_map(|o| &o.settings).filter(|s| !self.own.settings.contains(s));
+        let settings =
+            others().flat_map(|o| &o.settings).filter(|s| !self.own.settings.contains(s)).chain(&self.without);
         let pages = others().flat_map(|o| &o.pages).filter(|p| !self.own.pages.contains(p));
-        settings.filter_map(|s| s.split_once(':').map(|(_, key)| key)).chain(pages.map(String::as_str))
+        let players = (!self.several()).then_some("players");
+        settings.filter_map(|s| s.split_once(':').map(|(_, key)| key)).chain(pages.map(String::as_str)).chain(players)
     }
 
     /// The name the system mod `id`'s setting `key` has in this game: its own for it, else `label`, the setting's.
     #[must_use]
     pub fn name_of(&self, id: &str, key: &str, label: &str) -> String {
         self.names.get(&format!("{id}:{key}")).map_or(label, String::as_str).to_owned()
+    }
+
+    /// What the system mod `id`'s setting `key` says otherwise in this game.
+    #[must_use]
+    pub fn row_of(&self, id: &str, key: &str) -> Option<&Row> {
+        self.rows.get(&format!("{id}:{key}"))
     }
 
     fn others(&self) -> impl Iterator<Item = &'static Game> + '_ {
@@ -197,10 +259,14 @@ pub fn generic() -> &'static Game {
         updates: Vec::new(),
         dump_size: None,
         finish: pipelines(),
+        players: 0,
         banner: None,
         needs: Vec::new(),
         own: Own::default(),
+        without: Vec::new(),
         names: BTreeMap::new(),
+        rows: BTreeMap::new(),
+        keys: BTreeMap::new(),
         switches: BTreeMap::new(),
         shaders: String::new(),
     });
@@ -338,7 +404,7 @@ mod tests {
                 let manifest = mods.join(id.strip_prefix("system/").unwrap()).join("mod.toml");
                 assert!(!manifest.exists(), "{id}: every game's and {}'s", g.id);
             }
-            for s in g.own.settings.iter().chain(g.names.keys()) {
+            for s in g.own.settings.iter().chain(&g.without).chain(g.names.keys()).chain(g.rows.keys()) {
                 let (id, key) = s.split_once(':').unwrap();
                 let file = mods.join(id.strip_prefix("system/").unwrap()).join("mod.toml");
                 let text = std::fs::read_to_string(&file).unwrap();
@@ -363,6 +429,14 @@ mod tests {
     }
 
     #[test]
+    fn every_player_the_console_takes_has_controls_where_the_package_does_not_say_how_many() {
+        assert_eq!(generic().most_players(), 8);
+        for players in 1..=8 {
+            assert_eq!(Game { players, ..generic().clone() }.most_players(), usize::from(players));
+        }
+    }
+
+    #[test]
     fn another_build_of_a_game_is_not_a_game_without_a_package() {
         let default = &games()[0];
         let title = u64::from_str_radix(&default.title, 16).unwrap();
@@ -374,6 +448,9 @@ mod tests {
 
     #[test]
     fn a_game_has_no_other_games_mods_and_settings() {
+        fn absent(g: &Game) -> Vec<&str> {
+            g.absent().collect()
+        }
         let default = &games()[0];
         let another = Game { id: "another".into(), ..generic().clone() };
         for g in games()[1..].iter().chain([&another, generic()]) {
@@ -388,11 +465,28 @@ mod tests {
         owner.own.settings = vec!["system/graphics:lens_of_truth_eye".into()];
         assert!(owner.takes_setting("system/graphics", "lens_of_truth_eye"), "two games may own one");
         owner.own.pages = vec!["cheats".into()];
-        let absent = |g: &Game| g.absent().collect::<Vec<_>>();
         assert!(["cheats", "nfc", "lens_of_truth_eye"].iter().all(|k| absent(&another).contains(k)));
         assert!(!absent(&owner).contains(&"cheats") && !absent(&owner).contains(&"lens_of_truth_eye"));
         assert!(absent(&owner).contains(&"nfc"));
-        assert!(default.own.settings.iter().all(|s| !absent(default).contains(&s.split_once(':').unwrap().1)));
+        assert_eq!(
+            absent(default),
+            ["mouse_aiming", "players"],
+            "the default game is played by one, and not with a mouse"
+        );
+        assert!(!default.takes_mod("system/players"));
+        assert!(generic().takes_mod("system/players"), "its calls say how many");
+        owner.without = vec!["system/controls:motion_deadzone".into()];
+        assert!(
+            !owner.takes_setting("system/controls", "motion_deadzone") && absent(&owner).contains(&"motion_deadzone")
+        );
+        assert!(owner.is_without("motion_deadzone") && !owner.is_without("motion_controls"));
+        assert!(another.takes_setting("system/controls", "motion_deadzone"), "it does nothing in that game alone");
+        owner.players = 4;
+        assert!(!absent(&owner).contains(&"players"));
+        owner.rows =
+            [("system/controls:motion_style".to_owned(), Row { help: Some("Turn".into()), ..Row::default() })].into();
+        assert_eq!(owner.row_of("system/controls", "motion_style").and_then(|r| r.help.as_deref()), Some("Turn"));
+        assert_eq!(owner.row_of("system/controls", "motion_controls"), None);
         owner.names = [("system/controls:bind_a".to_owned(), "A: Jump".to_owned())].into();
         assert_eq!(owner.name_of("system/controls", "bind_a", "A"), "A: Jump");
         assert_eq!(owner.name_of("system/controls", "bind_b", "B"), "B", "a row it has no name for keeps its own");
@@ -435,6 +529,18 @@ mod tests {
         assert!(sample.takes_setting("system/graphics", "game_aa"));
         assert_eq!(sample.name_of("system/controls", "bind_a", "A"), "A: Jump");
         assert_eq!(default.name_of("system/controls", "bind_a", "A"), "A");
+        assert!(sample.takes_mod(PLAYERS_MOD) && sample.is_without("motion_controls"));
+        assert_eq!(sample.row_of("system/controls", "motion_style").map(|r| r.options.len()), Some(2));
+    }
+
+    /// Rows for what only some games do. No released package may own one, so nothing else would leave it out of the menu.
+    #[test]
+    fn a_row_that_does_nothing_in_the_default_game_is_not_in_its_menu() {
+        let default = &games()[0];
+        let hidden = |g: &Game, id, key| !g.takes_setting(id, key) && g.absent().any(|k| k == key);
+        assert!(hidden(default, "system/controls", "mouse_aiming"));
+        assert!(!hidden(sample(), "system/controls", "mouse_aiming"), "a game that has a use for it shows it");
+        assert!(!default.takes_mod(PLAYERS_MOD) && default.absent().any(|k| k == "players"));
     }
 
     #[test]

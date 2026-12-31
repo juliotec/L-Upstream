@@ -18,7 +18,7 @@ TEST_CASE("scripted parse, routing and Npad states, each case with its switches"
                            "live-background", "no-script-background", "exclusive-foreground", "exclusive-background", "pads-env",
                            "pads-menu", "pads-off", "frame-hold", "live-frame", "reuse-frame", "wall", "zero", "empty",
                            "hold-toggle", "hold-mouse", "hold-background", "walk-toggle", "hold-taps", "menu-side-buttons",
-                           "screen-buttons", "deck-mouse", "deck-motion", "item-choice-motion", "held-input", "sprint-toggle",
+                           "screen-buttons", "wheel", "deck-mouse", "deck-motion", "item-choice-motion", "held-input", "sprint-toggle",
                            "stick-directions", "background-stick", "background-stick-exclusive", "touch-buttons",
                            "game-rules", "popout", "move-direction"};
     TempDir tmp;

@@ -67,6 +67,11 @@ enum { B_SPRINT = 48 };
 #define STATE_SIZE 0x28
 #define NPAD_NO1 0
 #define STYLE_FULLKEY 1u
+#define STYLE_JOY_LEFT (1u << 3)
+#define STYLE_JOY_RIGHT (1u << 4)
+#define STYLE_LEFT_MOUSE (1u << 13)    /* (a Joy-Con 2 that may lie on its side as a mouse) */
+#define STYLE_RIGHT_MOUSE (1u << 14)
+static uint32_t styles_supported = STYLE_FULLKEY;
 #define ATTR_CONNECTED 1u
 
 typedef DWORD(WINAPI *XInputGetStateFn)(DWORD, XINPUT_STATE *);
@@ -129,13 +134,26 @@ int hos_keyboard_layout(void) {
 #endif
     return 0;
 }
+/* The wheel as a control's key (WheelUp 0x0E, WheelDown 0x0F, unassigned by Windows): a notch in play is a short press of it,
+   as it has no up of its own, long enough for a game that reads 30 times a second (hos_vk_note_wheel, the window's thread) */
+enum { WHEEL_UP = 0x0E, WHEEL_PRESS_MS = 80 };
+static int64_t wheel_until_ns[2];
+void hos_hid_wheel(int down) { __atomic_store_n(&wheel_until_ns[down], hos_now_ns() + WHEEL_PRESS_MS * 1000000LL, __ATOMIC_RELAXED); }
+static int vk_down(int vk) {
+    if (vk == WHEEL_UP || vk == WHEEL_UP + 1) return hos_now_ns() < __atomic_load_n(&wheel_until_ns[vk - WHEEL_UP], __ATOMIC_RELAXED);
+    return (GetAsyncKeyState(vk) & 0x8000) != 0;
+}
 /* (the Insert menu takes the keyboard while it is open) */
 static int key(int vk) {
     int hos_popout_focused(void);   /* (a pop-out window's keys are its own) */
-    return !hos_input_held() && !hos_popout_focused() && keyboard_counts(vk) && (GetAsyncKeyState(vk) & 0x8000) != 0;
+    return !hos_input_held() && !hos_popout_focused() && keyboard_counts(vk) && vk_down(vk);
 }
 
 int hos_mouse_take(int32_t *dx, int32_t *dy);   /* display.c */
+int hos_joycon_mouse_game(void), hos_joycon_mouse_on(void), hos_joycon_mouse_laid(void);   /* joycon_mouse.c */
+int hos_joycon_mouse_laid_of(int player);
+void hos_joycon_mouse_read(int pad, int flies), hos_joycon_mouse_player(int player, const int32_t stick[4], int aims);
+static int mice_only(void);
 
 /* The captured mouse's sensitivity (mouse_stick below): - and = change it, kept in <user>/mouse_sens.txt */
 double hos_mouse_sens = 0;   /* (display.c shows it in the title) */
@@ -485,7 +503,7 @@ static int game_in_front(void) {
 /* HOS_INPUT_SCRIPT, and HOS_INPUT_LIVE=<file>: lines appended to that file while the game runs are presses in the
    script's syntax, their times counted from when the line is read ("0:LUP/2000,2:A"): a test can steer the game
    by looking at its screenshots. */
-typedef struct { int64_t start_ms, end_ms; uint64_t buttons; int32_t stick[4]; int32_t mouse[2]; int host; } Press;   /* (host: hos_hid_tap's) */
+typedef struct { int64_t start_ms, end_ms; uint64_t buttons; int32_t stick[4]; int32_t mouse[2], gyro[2]; int host; } Press;   /* (host: hos_hid_tap's) */
 #define MAX_PRESSES 1024
 static Press presses[MAX_PRESSES];
 static int npresses = -1;
@@ -596,6 +614,9 @@ static int parse_presses(const char *s, int64_t base_ms, int live) {
                hos_script_mouse_take) */
             if (n > 3 && s[0] == 'M' && (s[1] == 'X' || s[1] == 'Y') && s[2] == '=')
                 p.mouse[s[1] == 'Y'] = (int32_t)strtol(s + 3, NULL, 10);
+            /* (GX=<degrees a second>, GY=: the controller, lying flat, turned right and its top edge up: script_gyro) */
+            if (n > 3 && s[0] == 'G' && (s[1] == 'X' || s[1] == 'Y') && s[2] == '=')
+                p.gyro[s[1] == 'Y'] = (int32_t)strtol(s + 3, NULL, 10);
             for (unsigned i = 0; i < sizeof names / sizeof *names; i++)
                 if (strlen(names[i].name) == n && !strncmp(s, names[i].name, n)) {
                     if (names[i].b >= 0) p.buttons |= 1ULL << names[i].b;
@@ -638,11 +659,22 @@ int hos_script_mouse_take(int32_t *dx, int32_t *dy) {
     return *dx || *dy;
 }
 
+/* (the script's turn of the controller, GX= and GY=, as one reading of its gyroscope for the custom gyro: gyro_aim.c) */
+static void script_gyro(const int32_t degrees[2]) {
+    void hos_gyro_aim_feed(const float rate_tps[3], const float up[3], int touched, double dt);
+    static int64_t last;
+    const int64_t now = hos_now_ns();
+    const float rate[3] = {(float)degrees[1] / 360, 0, (float)-degrees[0] / 360}, up[3] = {0, 0, 1};
+    if (degrees[0] || degrees[1]) hos_gyro_aim_feed(rate, up, 0, (double)(now - last) / 1e9);
+    last = now;
+}
+
 static void scripted_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
     if (npresses < 0) parse_script();
     live_input();
     host_taps();
     const int64_t ms = script_elapsed_ms(hos_now_ns());
+    int32_t gyro[2] = {0};
     for (int i = 0; i < npresses; i++)
         if (ms >= presses[i].start_ms && ms < presses[i].end_ms) {
             *(presses[i].host ? taps : buttons) |= presses[i].buttons;
@@ -650,7 +682,9 @@ static void scripted_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) 
                 if (presses[i].stick[k]) stick[k] = presses[i].stick[k];
             if (presses[i].mouse[0]) __atomic_fetch_add(&script_mouse[0], presses[i].mouse[0], __ATOMIC_RELAXED);
             if (presses[i].mouse[1]) __atomic_fetch_add(&script_mouse[1], presses[i].mouse[1], __ATOMIC_RELAXED);
+            gyro[0] += presses[i].gyro[0], gyro[1] += presses[i].gyro[1];
         }
+    script_gyro(gyro);
     host_stick_read(stick);
     host_drag_read(stick);
 }
@@ -1092,6 +1126,7 @@ static void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_inp
     int xinput_pads = 0;
     if (!sdl_pads || poll_xinput_env || xbox_mode_on(now)) xinput_read(now, &raw, s, &xinput_pads);
     if (!sdl_pads && xinput_pads > 0) controlled = xinput_pads;   /* (XInput-only: no SDL pad to count it) */
+    raw |= hos_control_places(0, s);   /* (the bridge's presses by their place on the controller, and its sticks) */
     pads_open_seen = sdl_pads | xinput_pads << 16;   /* (each reader's apart: headset_pad.h HsZrSeen) */
     {   /* (longshot) the headset's controllers, one more pad (host/headset_pad.c; the Headset row off: one test) */
         int hos_headset_pads(uint64_t *raw, int32_t stick[4]);
@@ -1533,9 +1568,14 @@ static uint64_t row_play_word(uint64_t buttons) {
 /* (longshot #1084) The pads' right stick as read_input took it in (0: none, or the pads not read), for the game's rules
    (game_pad), which may turn an axis only while the game is given just that */
 static int32_t pad_aim[2];
+/* And, for a game whose controls are not the same for a controller and for the keys: the game's buttons the pads press and
+   their left stick, then what everything else presses (the keys, the mouse, a script, the bridge) and tilts */
+static uint64_t pad_word, rest_word;
+static int32_t pad_move[2], rest_stick[4];
 
-/* The pads' stick ps into stick (stick_max), their right stick kept in pad_aim */
+/* The pads' stick ps into stick (stick_max), kept in pad_move and pad_aim too */
 static void pads_stick_in(int32_t stick[4], const int32_t ps[4]) {
+    pad_move[0] = ps[0], pad_move[1] = ps[1];
     pad_aim[0] = ps[2], pad_aim[1] = ps[3];
     stick_max(stick, ps);
 }
@@ -1607,7 +1647,8 @@ static uint64_t pads_for_game(uint64_t *buttons, int32_t stick[4], int32_t ps[4]
     menu_was = menu;
     if (!menu) {
         const uint64_t left_out = next_after | act_step(0, pad_raw_game & ~(next_after | hud_pad_mask()));
-        *buttons |= left_out ? bound_pad_buttons(pad_raw_game & ~left_out) : pb;
+        pad_word = left_out ? bound_pad_buttons(pad_raw_game & ~left_out) : pb;
+        *buttons |= pad_word;
         pads_stick_in(stick, ps);   /* (the axes the pads win: game_pad's; a scripted or
                                        bridge tilt already in stick stays as it is) */
         sprint_now = pad_sprint_down();
@@ -1617,6 +1658,7 @@ static uint64_t pads_for_game(uint64_t *buttons, int32_t stick[4], int32_t ps[4]
 
 /* *taps: the host's own presses (hos_hid_tap), apart from the rest */
 static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int *reorder) {
+    int deck_mouse = 0;   /* (the Deck's built-in controls move the mouse: none of the game's) */
     static int pause_chord_held;
     *buttons = *taps = 0;
     *reorder = 0;
@@ -1629,7 +1671,8 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
     input_in_front = 0;
     input_source = HS_SOURCE_NONE;
     pad_raw_player_set(0, PAD_PLAYER_NONE);   /* (set again below where the pads are the game's) */
-    pad_aim[0] = pad_aim[1] = 0;
+    pad_aim[0] = pad_aim[1] = pad_move[0] = pad_move[1] = 0;
+    pad_word = 0;
     scripted_input(buttons, taps, stick);
     input_snapshot_active = 0;
     binds_load();
@@ -1639,7 +1682,9 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
     void hos_mouse_native_stick(int held);
     /* (longshot) HOS_CONTROL: the control bridge's presses (host/control.c); one that asked to be exclusive keeps the
        player's devices out while it lasts */
-    const int control_exclusive = hos_control_input(buttons, stick);
+    const int control_exclusive = hos_control_input(0, buttons, stick);
+    rest_word = *buttons;
+    memcpy(rest_stick, stick, sizeof rest_stick);
     if (control_exclusive) {
         sprint_excluded = 1;
         input_source = HS_SOURCE_BRIDGE;
@@ -1691,6 +1736,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
             int32_t ps[4] = {0};
             input_source = HS_SOURCE_BEHIND;
             pads_for_game(buttons, stick, ps, NULL);
+            pad_word |= pads_touch_buttons();
             *buttons |= pads_touch_buttons();
         }
         hud_shortcut(hos_popout_focused() && !hos_input_held(), 0);   /* (its controller input, beside a pop-out window) */
@@ -1720,9 +1766,10 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
             player_used();
     }
     act_step(1, 0);
+    pad_word |= pads_touch_buttons();
     *buttons |= pads_touch_buttons();   /* (longshot) the touchpad's Map and Pause, from the pads' reading just above */
     for (int i = 0; i < HOS_SW_N; i++)
-        if (bound_down(i, 0)) *buttons |= 1ULL << i, down |= 1ULL << i;
+        if (bound_down(i, 0)) *buttons |= 1ULL << i, rest_word |= 1ULL << i, down |= 1ULL << i;
     /* (a button or a key counts as the player's input when it goes down, not at every read while it stays down: held, as
        ZL is for the ocarina's song sheet, it kept the game menus' cursor hidden, which the mouse shows by moving: Longshot
        #1253) */
@@ -1734,12 +1781,14 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
        stick; also the stick while the game does not give the camera free control (a menu, a lock-on, the pause menu,
        other cameras: mouse_native.c) and while a button it takes the stick for is held: ZR (the bow's aim), L (the
        item wheel) or R, where the mouse points as it does in As the stick */
-    const int mode = HOS_SETTING(mouse_camera, 0);   /* (2: Off, the mouse never captured) */
+    const int joycon = hos_joycon_mouse_game();   /* (the game plays with a Joy-Con 2 as a mouse: joycon_mouse.c) */
+    const int mode = joycon ? (hos_joycon_mouse_on() ? 1 : 2) : HOS_SETTING(mouse_camera, 0);   /* (2: Off, the mouse never captured) */
     /* (longshot) The Deck's built-in controls expose a mouse as well as a pad, and Steam's Desktop layout drives it
        with their right stick too, so while those controls give gameplay input the mouse's motion must steer nothing:
        Native's camera hook is not asked for, and the stick path's motion is dropped below. The mouse is still taken
        in (mouse_stick) so its pointer stays held at the center and never flies across the window. */
     const int native = mode == 1 && !deck_builtin_input;
+    deck_mouse = deck_builtin_input;
     int hos_mouse_native(void);
     void hos_mouse_native_free(int free);
     void hos_mouse_native_held(int zr, int wheel);
@@ -1749,7 +1798,11 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
     const uint64_t game_stick = (1ULL << B_L) | (1ULL << B_R);
     static uint64_t last_buttons;
     int captured = 0, as_stick = mode == 0 || deck_builtin_input;
-    if (native) {
+    if (joycon) {   /* (the motion is the sensor's: hos_joycon_mouse_read below) */
+        mouse_setup();
+        mouse_sens_keys();
+        captured = hos_mouse_captured_now();
+    } else if (native) {
         mouse_setup();
         mouse_sens_keys();
         /* (a button held by the hold-to-toggle counts as held: ZR's aim and L's wheel too) */
@@ -1759,7 +1812,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
         captured = hos_mouse_native();
         if (captured < 0) captured = 0, as_stick = 1;
     }
-    if (as_stick) {
+    if (as_stick && !joycon) {
         captured = mouse_stick(&mouse[2], &mouse[3], (int)((*buttons | *taps | toggles.latched) >> B_L & 1));
         if (deck_builtin_input) mouse[2] = mouse[3] = 0;   /* (taken for the pointer's sake, never the camera's) */
         int hos_mouse_item_choice(void);
@@ -1785,7 +1838,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
     else mouse_buttons_arm(captured && !deck_builtin_input, menu_mouse);
     hud_shortcut(!hos_input_held(), 1);   /* (as for the other controls: the held presses decide, mouse_counts) */
     for (int i = 0; i < HOS_SW_N; i++)   /* (captured or not: a press held as the capture ended still counts) */
-        if (bound_down(i, 1)) *buttons |= 1ULL << i;
+        if (bound_down(i, 1)) *buttons |= 1ULL << i, rest_word |= 1ULL << i;
     last_buttons = *buttons;   /* (the mouse's bound buttons included: the next read's native camera gate) */
     /* (the item carousel: the motion only from a mouse captured here, not the Deck's own or one a mod holds) */
     int hos_mouse_item_choice(void);
@@ -1803,6 +1856,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
               cy = bound_down(HOS_KEY_CAM_UP, 1) - bound_down(HOS_KEY_CAM_DOWN, 1);
     const int32_t keys[4] = {move[0], move[1], cx * 32767, cy * 32767};
     stick_max(stick, keys);
+    stick_max(rest_stick, keys);
     if (keys[0] || keys[1] || keys[2] || keys[3]) player_used();
 done:
     pause_chord_held = *reorder;
@@ -1814,6 +1868,7 @@ done:
     int32_t given_stick[4] = {stick[0], stick[1], stick[2], stick[3]};
     hos_pad_transform_sticks(given_stick);
     hos_mouse_native_stick(given_stick[2] != 0 || given_stick[3] != 0);
+    hos_joycon_mouse_read(pad_raw_game != 0 || deck_mouse, mice_only());
     return;   /* (the report still needs this snapshot for row_play_word) */
 }
 
@@ -1825,6 +1880,94 @@ volatile uint64_t hos_hid_buttons;   /* (the player's buttons at the last read, 
 volatile uint64_t hos_hid_given;
 
 int hos_headset_zr_pull(int pad, int pads, int source, int zr_held, int *fell);   /* (headset_pad.c) */
+
+int hos_sdl_player_pads(int player, uint64_t *buttons, int32_t stick[4]);   /* pad_sdl.c */
+/* (longshot, game_host.h) what one player's own controllers press, before their bindings: the menu's binding of a button
+   of theirs. Player 1's are the pads as they are read (hos_pad_raw) */
+uint32_t hos_player_pad_raw(int player) {
+    uint64_t raw = 0;
+    int32_t s[4] = {0};
+    if (player <= 0 || player >= GAME_PLAYERS) return hos_pad_raw();
+    (void)hos_sdl_player_pads(player, &raw, s);
+    return (uint32_t)(raw | hos_control_places(player, s));
+}
+/* (longshot) The game's buttons that `raw`, player 2 on's own pads, press: by that player's bindings */
+static uint64_t player_buttons(int player, uint64_t raw) {
+    const GamePlayerControls *own = game_player_controls(player);
+    uint64_t buttons = 0;
+    if (!own) return 0;
+    for (int i = 0; i < HOS_SW_N; i++)
+        for (int k = 0; k < 2; k++)
+            if (own->pad[i][k] >= 0 && raw >> own->pad[i][k] & 1) buttons |= 1ULL << i;
+    return buttons;
+}
+
+/* (longshot) Player 2 to 8 (`player` 1 to 7) in a game that takes several (game.h game_players_*): that player's own pads,
+   by that player's bindings, and the bridge's presses. The rest of a read (the keyboard and mouse, scripts, recordings, the
+   mods' controller, toggles, the games' own rules) is player 1's alone. Returns whether the player is there */
+static int player_read(int player, uint64_t *buttons, int32_t stick[4]) {
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static uint32_t after_menu[GAME_PLAYERS];   /* (each one's inputs held as the Insert menu closed: pads_for_game's rule) */
+    static uint64_t stick_was[GAME_PLAYERS];
+    if (!(game_players_there() >> player & 1)) return 0;
+    const int exclusive = hos_control_input(player, buttons, stick);
+    const int counted = !exclusive && (game_in_front() || pads_in_background(getenv("HOS_INPUT_BACKGROUND"), PADS_IN_BACKGROUND_SETTING));
+    uint64_t raw = 0;
+    int32_t s[4] = {0};
+    if (counted) (void)hos_sdl_player_pads(player, &raw, s);
+    raw |= hos_control_places(player, s);   /* (the bridge's presses by their place on the controller) */
+    AcquireSRWLockExclusive(&lock);
+    raw |= pad_right_stick_way(s);
+    raw |= stick_was[player] = pad_left_stick_way(s[0], s[1], stick_was[player]);
+    const int menu = hos_input_held();
+    after_menu[player] = (uint32_t)(menu ? raw : raw & after_menu[player]);
+    const uint64_t counts = menu ? 0 : raw & ~(uint64_t)after_menu[player];
+    *buttons |= player_buttons(player, counts);
+    ReleaseSRWLockExclusive(&lock);
+    if (!menu) stick_max(stick, s);
+    return 1;
+}
+/* (longshot) Whether the game takes controllers only as Joy-Con 2s used as mice, now: a co-op where one player steers
+   and the other aims. Every player's is a right one then (right_joycon). As any other controller the game would ask for them
+   again and again, and see none */
+static int mice_only(void) {
+    return hos_joycon_mouse_game() && (styles_supported & (STYLE_LEFT_MOUSE | STYLE_RIGHT_MOUSE)) &&
+           !(styles_supported & ~(STYLE_LEFT_MOUSE | STYLE_RIGHT_MOUSE));
+}
+/* A player's buttons and sticks as their one right Joy-Con gives them. The game takes it as held sideways, its rail and SL and SR
+   on top, in its menus also while it is the mouse: each button is given as the one now at that place, the left stick is its
+   stick, and the D-pad, which it has not, that stick too. The right stick is part of the mouse (host/joycon_mouse.c), and while
+   `laid` down as one, its own R and ZR are under the fingers */
+static void right_joycon(uint64_t *buttons, int32_t stick[4], int laid) {
+    enum { B_RIGHT_SL = 26, B_RIGHT_SR = 27 };
+    static const uint8_t faces[][2] = {{B_A, B_X}, {B_B, B_A}, {B_X, B_Y}, {B_Y, B_B}, {B_LS, B_RS}, {B_PLUS, B_PLUS}};
+    static const uint8_t shoulders[][3] = {{B_L, B_RIGHT_SL, B_RIGHT_SL}, {B_ZL, B_RIGHT_SL, B_RIGHT_SL}, {B_R, B_RIGHT_SR, B_R}, {B_ZR, B_RIGHT_SR, B_ZR}};
+    const uint64_t held = *buttons;
+    const int dx = (int)(held >> B_RIGHT & 1) - (int)(held >> B_LEFT & 1), dy = (int)(held >> B_UP & 1) - (int)(held >> B_DOWN & 1);
+    const int32_t x = dx || dy ? dx * 32767 : stick[0], y = dx || dy ? dy * 32767 : stick[1];
+    *buttons = 0;
+    for (size_t i = 0; i < sizeof faces / sizeof *faces; i++) *buttons |= (held >> faces[i][0] & 1) << faces[i][1];
+    for (size_t i = 0; i < sizeof shoulders / sizeof *shoulders; i++) *buttons |= (held >> shoulders[i][0] & 1) << shoulders[i][laid ? 2 : 1];
+    stick[0] = stick[1] = 0, stick[2] = -y, stick[3] = x;
+}
+static void player_states(uint64_t out, int count, int player) {
+    static volatile LONG64 sampling[GAME_PLAYERS];
+    uint64_t buttons = 0;
+    int32_t stick[4] = {0};
+    const int there = player_read(player, &buttons, stick);
+    if (there) hos_joycon_mouse_player(player, stick, mice_only());
+    if (mice_only()) right_joycon(&buttons, stick, hos_joycon_mouse_laid_of(player));
+    else if (there) game_pad_of(player, &buttons, &stick);
+    const int64_t s = InterlockedIncrement64(&sampling[player]);
+    for (int i = 0; i < count; i++) {
+        const uint64_t e = out + (uint64_t)i * STATE_SIZE;
+        memset(GP(e), 0, STATE_SIZE);
+        G64(e) = (uint64_t)(s - i);
+        G64(e + 8) = buttons;
+        memcpy(GP(e + 16), stick, 16);
+        G32(e + 32) = there ? ATTR_CONNECTED : 0;
+    }
+}
 
 /* GetNpadStates(State* out, int count, unsigned int const& npadId): the latest state first */
 static void npad_states(Ctx *c) {
@@ -1855,9 +1998,15 @@ static void npad_states(Ctx *c) {
         for (int i = 0; i < nseen; i++) known |= seen_ids[i] == id;
         if (!known && nseen < 16) {
             seen_ids[nseen++] = id;
-            hos_log("hid: the game reads npad %#x (%s, lr %#llx)", id, connected ? "No.1" : "not connected",
+            hos_log("hid: the game reads npad %#x (%s, lr %#llx)", id,
+                    connected ? "No.1" : id < GAME_PLAYERS && game_players_there() >> id & 1 ? "a player's" : "not connected",
                     (unsigned long long)c->x[30]);
         }
+    }
+    if (id > NPAD_NO1 && id < GAME_PLAYERS) {
+        player_states(out, count, (int)id);
+        RET(count);
+        return;
     }
     /* (longshot, issue 1113) HOS_INPUT_PLAY: a recording's read is the recording's alone (host/input_movie.c): none of the
        merge below runs, so neither the player's devices, the script, the bridge nor the toggles reach the game.
@@ -1941,6 +2090,10 @@ static void npad_states(Ctx *c) {
             .buttons = buttons,
             .stick = {stick[0], stick[1], stick[2], stick[3]},
             .pads_right = {pad_aim[0], pad_aim[1]},
+            .pads = pad_word,
+            .pads_left = {pad_move[0], pad_move[1]},
+            .rest = rest_word,
+            .rest_stick = {rest_stick[0], rest_stick[1], rest_stick[2], rest_stick[3]},
             .zr_pull = zr_pull,
             .zr_lost = zr_lost != 0,
             .menu_open = menu_open != 0,
@@ -2031,6 +2184,7 @@ static void npad_states(Ctx *c) {
         if (consume_left) stick[0] = stick[1] = 0;
         __atomic_store_n(&hos_hid_given, word, __ATOMIC_RELAXED);   /* (host-sys's buttons_given) */
     }
+    if (connected && mice_only()) right_joycon(&word, stick, hos_joycon_mouse_laid());
     int64_t s = ++sampling;
     for (int i = 0; i < count; i++) {
         uint64_t e = out + (uint64_t)i * STATE_SIZE;
@@ -2051,6 +2205,17 @@ HLE(_ZN2nn3hid13GetNpadStatesEPNS0_17NpadHandheldStateEiRKj) { npad_states(c); }
 HLE(_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyDualStateEiRKj) { npad_states(c); }
 HLE(_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyLeftStateEiRKj) { npad_states(c); }
 HLE(_ZN2nn3hid13GetNpadStatesEPNS0_17NpadJoyRightStateEiRKj) { npad_states(c); }
+/* The controllers read in the game's place (nvn_native.c hos_frame_alone): the menus and the mods have the pads from the
+   game's own reads, and it makes none while it waits for one of our windows. Nothing when it still reads them */
+void hos_hid_read_alone(void) {
+    static uint64_t at;   /* (a state and its npad id, in guest memory as the game's are) */
+    if (hos_now_ns() - hos_hid_last_read < 5000000LL) return;
+    if (!at && !(at = hos_region_alloc(0x1000, 0x1000))) return;
+    static Ctx read;
+    G32(at + STATE_SIZE) = NPAD_NO1;
+    read.x[0] = at, read.x[1] = 1, read.x[2] = at + STATE_SIZE;
+    npad_states(&read);
+}
 /* The calls that read one state, (State *, what), as the ones for several, (State *, count, what) */
 static void newest_state(Ctx *c, void (*states)(Ctx *)) {
     ARG(2) = ARG(1), ARG(1) = 1;
@@ -2062,19 +2227,37 @@ HLE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyDualStateERKj) { newest_state(c, npad
 HLE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyLeftStateERKj) { newest_state(c, npad_states); }
 HLE(_ZN2nn3hid12GetNpadStateEPNS0_17NpadJoyRightStateERKj) { newest_state(c, npad_states); }
 /* GetNpadStyleSet(unsigned int const&) -> BitFlagSet<32, NpadStyleTag> */
-HLE(_ZN2nn3hid15GetNpadStyleSetERKj) { RET(G32(ARG(0)) == NPAD_NO1 ? STYLE_FULLKEY : 0); }
+HLE(_ZN2nn3hid15GetNpadStyleSetERKj) {
+    const uint32_t id = G32(ARG(0));
+    RET(id == NPAD_NO1 || (id < GAME_PLAYERS && game_players_there() >> id & 1) ? mice_only() ? STYLE_RIGHT_MOUSE : STYLE_FULLKEY : 0);
+}
 
 HLE(_ZN2nn3hid14InitializeNpadEv) {}
 HLE(_ZN2nn3hid18InitializeKeyboardEv) {}
 HLE(_ZN2nn3hid15InitializeMouseEv) {}
-HLE(_ZN2nn3hid14DisconnectNpadERKj) {}
+/* DisconnectNpad(id const&), and SwapNpadAssignment(id const&, id const&): two players trade their controllers */
+HLE(_ZN2nn3hid14DisconnectNpadERKj) { game_players_disconnect(G32(ARG(0))); }
+HLE(_ZN2nn3hid18SwapNpadAssignmentERKjS2_) { game_players_swap(G32(ARG(0)), G32(ARG(1))); }
 /* (what the game set, for its own reads of it back: some act on a pad only when its style is among the supported ones) */
-static uint32_t styles_supported = STYLE_FULLKEY, joy_hold;
+static uint32_t joy_hold;
 HLE(_ZN2nn3hid18SetNpadJoyHoldTypeENS0_15NpadJoyHoldTypeE) { joy_hold = (uint32_t)ARG(0); }
 HLE(_ZN2nn3hid18GetNpadJoyHoldTypeEv) { RET(joy_hold); }
 HLE(_ZN2nn3hid20GetNpadJoyAssignmentERKj) { RET(0); }   /* (both Joy-Con as one pad) */
-HLE(_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm) {}
-HLE(_ZN2nn3hid24SetSupportedNpadStyleSetENS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE) { styles_supported = (uint32_t)ARG(0); }
+/* SetSupportedNpadIdType(id const*, size_t): the players it can take */
+HLE(_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm) {
+    uint32_t players = 0;
+    for (uint64_t i = 0; i < ARG(1) && i < 16; i++) {
+        const uint32_t id = G32(ARG(0) + 4 * i);
+        if (id < GAME_PLAYERS) players |= 1u << id;
+    }
+    static volatile LONG said = -1;
+    if (InterlockedExchange(&said, (LONG)players) != (LONG)players) hos_log("hid: the game knows players %#x", players);
+    game_players_list(players);
+}
+HLE(_ZN2nn3hid24SetSupportedNpadStyleSetENS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE) {
+    if (styles_supported != (uint32_t)ARG(0)) hos_log("hid: the game takes controller styles %#x", (uint32_t)ARG(0));
+    styles_supported = (uint32_t)ARG(0);
+}
 HLE(_ZN2nn3hid24GetSupportedNpadStyleSetEv) { RET(styles_supported); }
 /* A mouse or keyboard as the console's own (the PC's are the pad here, or the host's own aim): none is plugged in */
 HLE(_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEi) { RET(0); }
@@ -2082,12 +2265,17 @@ HLE(_ZN2nn3hid13GetMouseStateEPNS0_10MouseStateE) { hos_guest_fill(ARG(0), 0, 0x
 HLE(_ZN2nn3hid17GetKeyboardStatesEPNS0_13KeyboardStateEi) { RET(0); }
 HLE(_ZN2nn3hid18StartSixAxisSensorERKNS0_19SixAxisSensorHandleE) {}
 
-/* ShowControllerSupport(ControllerSupportResultInfo*, ControllerSupportArg const&) -> Result: one player, No.1 */
+/* ShowControllerSupport(ControllerSupportResultInfo* {s8 players; u8 pad[3]; u32 selected id}, ControllerSupportArg const&
+   {s8 least; s8 most players; ...}) -> Result. For one player, No.1 at once. For more, as many as have a controller; with too
+   few, the calling thread waits as it would for the console's screen, for the Players page's answer. Closed with too few: 0
+   players and the result ControllerSupportCanceled (module 202, 3101) */
 HLE(_ZN2nn3hid21ShowControllerSupportEPNS0_27ControllerSupportResultInfoERKNS0_20ControllerSupportArgE) {
+    int players = game_players_ask(*(int8_t *)GP(ARG(1)), *(int8_t *)GP(ARG(1) + 1));
+    while (players < 0) hos_sleep_ns(10000000LL), players = game_players_answer();
     memset(GP(ARG(0)), 0, 8);
-    *(uint8_t *)GP(ARG(0)) = 1;
+    *(uint8_t *)GP(ARG(0)) = (uint8_t)players;
     G32(ARG(0) + 4) = NPAD_NO1;
-    RET(0);
+    RET(players ? 0 : 202 | 3101 << 9);
 }
 
 /* Handles: six-axis ones are opaque u32s; a vibration handle is {u8 style type (3 = full key), u8 npad id, u8 device
@@ -2096,12 +2284,51 @@ HLE(_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util1
     /* (longshot) the game asks for two (a Joy-Con pair) but runs its motion path only when three come back: at two its
        third source (the console's own, through JCMS) stays dead, and that branch is what marks motion active for the
        aim. The count says three; only the handles asked for are written, so a caller's array
-       sized for two is never written past (the handles are opaque: GetSixAxisSensorStates does not read them). */
+       sized for two is never written past (the handles are opaque: ours keep the player, six_axis_player). */
     const int asked = (int)ARG(1) < 0 ? 0 : (int)ARG(1) > 16 ? 16 : (int)ARG(1);
+    const int told = asked < 3 && !hos_joycon_mouse_game() ? 3 : asked;   /* (a game with the mouse goes over as many as told) */
+    if (hos_joycon_mouse_game()) {   /* (it asks for each style apart: a single Joy-Con has one, its side's; no style none) */
+        const uint32_t style = (uint32_t)ARG(3);
+        const int left = (style & (STYLE_JOY_LEFT | STYLE_LEFT_MOUSE)) != 0, right = (style & (STYLE_JOY_RIGHT | STYLE_RIGHT_MOUSE)) != 0;
+        if (!style || left != right) {
+            if (style && asked) G32(ARG(0)) = (G32(ARG(2)) & (GAME_PLAYERS - 1)) << 16 | (0x100u + (uint32_t)right);
+            RET(style && asked ? 1 : 0);
+            return;
+        }
+    }
     static int logged;
-    if (!logged) logged = 1, hos_log("hid: six-axis handles: %d asked for, %d reported", asked, asked < 3 ? 3 : asked);
-    for (int i = 0; i < asked; i++) G32(ARG(0) + 4 * (uint64_t)i) = 0x100u + (uint32_t)i;
-    RET(asked < 3 ? 3 : asked);
+    if (!logged) logged = 1, hos_log("hid: six-axis handles: %d asked for, %d reported", asked, told);
+    for (int i = 0; i < asked; i++) G32(ARG(0) + 4 * (uint64_t)i) = (G32(ARG(2)) & (GAME_PLAYERS - 1)) << 16 | (0x100u + (uint32_t)i);
+    RET(told);
+}
+/* One SixAxisSensorState at e: `st` (none: a pad lying still), `dt_ns` after the one before, the n-th */
+static void six_axis_state(uint64_t e, const HosMotionState *st, int64_t dt_ns, int64_t n) {
+    static const float at_rest[18] = {0, 0, -1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};
+    float v[18];
+    if (st) memcpy(v, st->accel, 12), memcpy(v + 3, st->gyro, 12), memcpy(v + 6, st->rotation, 12), memcpy(v + 9, st->direction, 36);
+    else memcpy(v, at_rest, sizeof v);
+    memset(GP(e), 0, 0x60);
+    G64(e) = (uint64_t)(dt_ns > 0 ? dt_ns : 5000000);
+    G64(e + 8) = (uint64_t)n;
+    memcpy(GP(e + 0x10), v, sizeof v);
+    G32(e + 0x58) = 1;
+}
+/* (longshot) A right Joy-Con on its edge, as it lies when it is a mouse: its x axis up (host/joycon_mouse.c) */
+static const HosMotionState joycon_on_edge = {.accel = {-1, 0, 0}, .direction = {0, 0, 1, 0, 1, 0, -1, 0, 0}};
+/* (longshot) The states of player 2 to 8 (`player` 1 to 7), their pads' own: player 1's alone are recorded, played, Custom's
+   aim's and the mods' */
+static int six_axis_player(uint64_t out, int count, int player, int side) {
+    const int edge = side == 1 && hos_joycon_mouse_laid_of(player);   /* (their Joy-Con lies there as a mouse) */
+    static HosMotionNumbers numbers[GAME_PLAYERS];
+    int hos_sdl_player_motion(int player, HosMotionSample *out, int max);   /* pad_sdl.c */
+    HosMotionSample h[HOS_MOTION_HISTORY];
+    const int counts = motion_counts(game_in_front(), getenv("HOS_INPUT_BACKGROUND"), PADS_IN_BACKGROUND_SETTING);
+    const int live = count && counts ? hos_sdl_player_motion(player, h, count) : 0;
+    const int64_t n = hos_motion_number(&numbers[player], live, live ? h[0].n : 0);
+    for (int i = 0; i < (live ? live : count); i++)
+        six_axis_state(out + (uint64_t)i * 0x60, edge ? &joycon_on_edge : live ? &h[i].st : NULL, live ? h[i].dt_ns : 0,
+                       n - (live ? h[0].n - h[i].n : i));
+    return live ? live : count;
 }
 /* SixAxisSensorState, 0x60 bytes: {i64 delta time (ns), i64 sampling number, f32 acceleration[3] (G), angular velocity[3]
    (revolutions a second), angle[3] (revolutions), direction[3][3], u32 attributes (1 connected), pad}. Newest first.
@@ -2110,20 +2337,25 @@ HLE(_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util1
 static void six_axis_states(Ctx *c) {
     /* (the sampling number goes up once per reading, as the hardware's does: while live it is the readings' own count,
        moved on past the last number handed out; each entry is its own reading, with the time since the one before) */
-    static int64_t six_sampling, six_base;
-    static int was_live;
+    static HosMotionNumbers numbers;
     static HosMotionRenumber renumber;
     const uint64_t out = ARG(0);
     int count = (int)ARG(1) < 1 ? 0 : (int)ARG(1) > HOS_MOTION_HISTORY ? HOS_MOTION_HISTORY : (int)ARG(1);
     if (!hos_guest_range(out, (uint64_t)count * 0x60)) count = 0;   /* (longshot: the states in guest memory, or none) */
-    static const float at_rest[18] = {0, 0, -1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};
+    const int player = G32(ARG(2)) >> 16 & (GAME_PLAYERS - 1);
+    if (player) {
+        RET(six_axis_player(out, count, player, (int)(G32(ARG(2)) & 0xFF)));
+        return;
+    }
     int hos_sdl_motion_history(HosMotionSample *out, int max);   /* pad_sdl.c */
     HosMotionSample h[HOS_MOTION_HISTORY];
     static const char *background_env;
     static int background_looked;
     if (!background_looked) background_looked = 1, background_env = getenv("HOS_INPUT_BACKGROUND");
     int hos_input_movie_gyro(MovieMotion *h, int max, int live);
-    const int counts = motion_counts(game_in_front(), background_env, PADS_IN_BACKGROUND_SETTING) &&
+    const int laid = hos_joycon_mouse_laid();   /* (its motion sensor lies with it: the second handle, the right one) */
+    const HosMotionState *still = laid && (G32(ARG(2)) & 0xFF) == 1 ? &joycon_on_edge : NULL;
+    const int counts = !laid && motion_counts(game_in_front(), background_env, PADS_IN_BACKGROUND_SETTING) &&
                        !hos_gyro_aim_owns_sensor() && !hos_input_movie_playing();
     int live = count && counts ? hos_sdl_motion_history(h, count) : 0;
     int sign[3], reflect = 0;   /* (a mod's transform reverses some of the controller's axes: the readings as a mirror shows
@@ -2150,31 +2382,10 @@ static void six_axis_states(Ctx *c) {
     }
     /* (each switch between live and at rest moves the numbers a whole history past the last ones given out, so no entry
        of one ever has a number an entry of the other had; a change of a mod's reflection is moved on before (renumber)) */
-    if (live) {
-        if (!was_live || six_base + h[0].n < six_sampling) six_base = six_sampling + HOS_MOTION_HISTORY - h[0].n;
-        six_sampling = six_base + h[0].n;
-    } else {
-        six_sampling += was_live ? HOS_MOTION_HISTORY : 1;
-    }
-    was_live = live > 0;
+    const int64_t newest = hos_motion_number(&numbers, live, live ? h[0].n : 0);
     const int n = live ? live : count;
-    for (int i = 0; i < n; i++) {
-        const uint64_t e = out + (uint64_t)i * 0x60;
-        float v[18];
-        memset(GP(e), 0, 0x60);
-        if (live) {
-            const HosMotionState *m = &h[i].st;
-            memcpy(v, m->accel, 12), memcpy(v + 3, m->gyro, 12), memcpy(v + 6, m->rotation, 12), memcpy(v + 9, m->direction, 36);
-            G64(e) = (uint64_t)(h[i].dt_ns > 0 ? h[i].dt_ns : 5000000);
-            G64(e + 8) = (uint64_t)(six_base + h[i].n);
-        } else {
-            memcpy(v, at_rest, sizeof v);
-            G64(e) = 5000000;
-            G64(e + 8) = (uint64_t)(six_sampling - i);
-        }
-        memcpy(GP(e + 0x10), v, sizeof v);
-        G32(e + 0x58) = 1;
-    }
+    for (int i = 0; i < n; i++)
+        six_axis_state(out + (uint64_t)i * 0x60, live ? &h[i].st : still, live ? h[i].dt_ns : 0, newest - (live ? h[0].n - h[i].n : i));
     RET(n);
 }
 HLE(_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE) { six_axis_states(c); }
@@ -2243,7 +2454,7 @@ static void rumble_map(const float v[4], float motor[2]) {
 }
 static SRWLOCK vibration_send_lock = SRWLOCK_INIT;
 static volatile LONG vibration_permitted = 1;
-static float vibration_amp[2][2];
+static float vibration_amp[GAME_PLAYERS][2][2];   /* (a player's two sides, each its heavy and light motor) */
 
 static void vibration_send(uint64_t handle, uint64_t value) {
     AcquireSRWLockExclusive(&vibration_send_lock);
@@ -2253,10 +2464,11 @@ static void vibration_send(uint64_t handle, uint64_t value) {
     }
     float v[4];
     memcpy(v, GP(value), sizeof v);
-    const int dev = (G32(handle) >> 16) & 1;
-    rumble_map(v, vibration_amp[dev]);
+    const int dev = (G32(handle) >> 16) & 1, player = (G32(handle) >> 8) & (GAME_PLAYERS - 1);
+    float(*const amp)[2] = vibration_amp[player];
+    rumble_map(v, amp[dev]);
     void hos_headset_rumble_side(int side, float amp);   /* (longshot) the headset's controller in that hand: host/headset_pad.c */
-    hos_headset_rumble_side(dev, fmaxf(vibration_amp[dev][0], vibration_amp[dev][1]));
+    if (!player) hos_headset_rumble_side(dev, fmaxf(amp[dev][0], amp[dev][1]));
     {   /* (longshot) what the game asks for: the first values, then a count now and then */
         static long long n, strong;
         static float peak;
@@ -2266,14 +2478,14 @@ static void vibration_send(uint64_t handle, uint64_t value) {
             hos_log("hid: vibration #%lld: handle %08x, low %.2f @ %.0f Hz, high %.2f @ %.0f Hz", n, G32(handle), v[0], v[1], v[2], v[3]);
         if ((++n & 4095) == 0) hos_log("hid: %lld vibration values, strongest %.2f since the last count", n, peak), peak = 0;
     }
-    void hos_sdl_rumble_hd(int side, const float value[4]);   /* pad_sdl.c: the value as it is, for HD rumble */
-    hos_sdl_rumble_hd(dev, v);
+    void hos_sdl_rumble_hd(int player, int side, const float value[4]);   /* pad_sdl.c: the value as it is, for HD rumble */
+    hos_sdl_rumble_hd(player, dev, v);
     /* (longshot) the same four values, as they are, to RenHDrum's backends (host/rumble_renhdrum.c): they keep the
        bands apart, which rumble_map above has just flattened for the motors */
     void rh_push(int side, const float value[4]);
-    rh_push(dev, v);
-    void hos_sdl_rumble(float low, float high);   /* pad_sdl.c */
-    hos_sdl_rumble(fmaxf(vibration_amp[0][0], vibration_amp[1][0]), fmaxf(vibration_amp[0][1], vibration_amp[1][1]));
+    if (!player) rh_push(dev, v);
+    void hos_sdl_rumble(int player, float low, float high);   /* pad_sdl.c */
+    hos_sdl_rumble(player, fmaxf(amp[0][0], amp[1][0]), fmaxf(amp[0][1], amp[1][1]));
     ReleaseSRWLockExclusive(&vibration_send_lock);
 }
 static void vibration_value_idle(uint64_t v) {   /* VibrationValue {f32 amp_low, freq_low, amp_high, freq_high} */
@@ -2285,17 +2497,17 @@ HLE(_ZN2nn3hid6detail15PermitVibrationEb) {
     AcquireSRWLockExclusive(&vibration_send_lock);
     if (!permit) {
         const float idle[4] = {0.0f, 160.0f, 0.0f, 320.0f};
-        void hos_sdl_rumble(float low, float high);
-        void hos_sdl_rumble_hd(int side, const float value[4]);
+        void hos_sdl_rumble(int player, float low, float high);
+        void hos_sdl_rumble_hd(int player, int side, const float value[4]);
         void rh_push(int side, const float value[4]);
         memset(vibration_amp, 0, sizeof vibration_amp);
-        hos_sdl_rumble(0, 0);
         void hos_headset_rumble_side(int side, float amp);
         hos_headset_rumble_side(0, 0), hos_headset_rumble_side(1, 0);
         for (int side = 0; side < 2; side++) {
-            hos_sdl_rumble_hd(side, idle);
+            for (int player = 0; player < GAME_PLAYERS; player++) hos_sdl_rumble_hd(player, side, idle);
             rh_push(side, idle);
         }
+        for (int player = 0; player < GAME_PLAYERS; player++) hos_sdl_rumble(player, 0, 0);
     }
     InterlockedExchange(&vibration_permitted, permit);
     ReleaseSRWLockExclusive(&vibration_send_lock);

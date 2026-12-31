@@ -23,6 +23,8 @@ pub mod out {
     pub const LISTENS: u32 = 2048;
     /// The Keybind listening is a pad's: the controller's buttons are its own.
     pub const LISTENS_PAD: u32 = 4096;
+    /// With [`LISTENS_PAD`]: whose controller, from this bit (0: player 1).
+    pub const LISTENS_PLAYER_SHIFT: u32 = 16;
 }
 
 /// `game_ui::input::nav`.
@@ -420,6 +422,8 @@ pub struct Present {
     /// The UI is told the controller's buttons held (what a pad Keybind takes): only with the game in front (Controller
     /// in background feeds a pad that is not the player's here), and the menu open or a pad Keybind listening.
     pub pad_held: bool,
+    /// Whose controller that is (0: player 1): another player's while a Keybind of theirs listens.
+    pub pad_player: usize,
     /// The game's window is not in front (a window of its own, not headless): the controller is not the player's here,
     /// and a pad Keybind listening stops with no change rather than take a let-go that was never made.
     pub pad_lost: bool,
@@ -836,6 +840,11 @@ impl Menu {
             menu_open: self.open || (hosting && !self.offscreen),
             hosting,
             pad_held,
+            pad_player: if self.flags & out::LISTENS_PAD == 0 {
+                0
+            } else {
+                (self.flags >> out::LISTENS_PLAYER_SHIFT & 7) as usize
+            },
             pad_lost: !self.front && !self.offscreen,
             ..Present::default()
         };
