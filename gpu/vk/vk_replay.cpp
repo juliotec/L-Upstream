@@ -3376,8 +3376,8 @@ bool fallback_batch_goes_on(uint32_t op, const uint8_t* a, uint32_t avail, Room 
     for (const uint32_t s : kState)
         if (op == s) return true;
     if (op != NOP_DRAW_MESH) return false;
-    const auto d = payload<nvn_p_draw_mesh>(a, avail);   // (an indirect one never: its records' count is the GPU's)
-    return !d.indirect && !d.count_addr && room();
+    const auto d = payload<nvn_p_draw_mesh>(a, avail);
+    return !d.count_addr && room(d.indirect != 0);
 }
 
 // (longshot) RX_VK_DRAW_AHEAD (ahead.h): the helper thread. It walks what replay() is about to make with the state alone
@@ -3585,7 +3585,7 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const SubmitSna
         nvn_op_hdr h;
         std::memcpy(&h, p, sizeof h);
         if (batches && fallback_batch_pending() &&
-            !fallback_batch_goes_on(h.op, p + 8, h.size - 8, [] { return fallback_batch_room(false); }))
+            !fallback_batch_goes_on(h.op, p + 8, h.size - 8, [&](bool ind) { return fallback_batch_room(s, ind); }))
             fallback_batch_flush(cmd);
         if (note_ops) memory_writer_note(h.op, 0);
         bool split_after = false;   // (RX_VK_READBACK_EARLY: an update of uniforms the CPU reads back: its part ends after it)
@@ -4192,7 +4192,7 @@ void plan_run(PartPlan& plan, const NvnState& s0, const uint64_t* ubo_gen0, cons
         std::memcpy(&h, p, sizeof h);
         const uint8_t* a = p + 8;
         const uint32_t avail = h.size - 8;
-        if (deferred && !fallback_batch_goes_on(h.op, a, avail, [&] { return deferred < plan.fallback_capacity; })) {
+        if (deferred && !fallback_batch_goes_on(h.op, a, avail, [&](bool ind) { return !ind && deferred < plan.fallback_capacity; })) {
             deferred = 0;
             pass = true;
         }

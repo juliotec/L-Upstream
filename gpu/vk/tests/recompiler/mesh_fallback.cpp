@@ -158,8 +158,9 @@ TEST_CASE("the draw dispatches, shares and aligns the records") {
     const std::string dropped = flat(must_block(draw, "void fallback_dropped("));
     for (const char* need : {"vk_timeline_completed() < ready_at", "ready_at = at", "const uint64_t at = vk_retirement_value();",
                              "mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT, mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;",
-                             "vkCmdPipelineBarrier2(cmd, &di);", "invalidate_mapped(copy_mem,", "*word = 0;",
-                             "if (f.payload && f.dropped_cleared) newest = &f;", "vkCmdCopyBuffer(cmd, newest->payload, copy,",
+                             "vkCmdPipelineBarrier2(cmd, &di);", "invalidate_mapped(copy_mem,", "std::memset(words, 0,",
+                             "if (f.payload && f.dropped_cleared) newest = &f;", "if (newest) srcs[nsrc++] = newest->payload;",
+                             "vkCmdCopyBuffer(cmd, srcs[i], copy, 1, &region);",
                              "frame == copy_frame", "frame == asked_frame"})
         CHECK_MESSAGE(src_has(dropped, need), "fallback_dropped: no ", need);
     CHECK_MESSAGE(src_has(fb, "usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, false, f.payload"), "the payload's count cannot be copied out");

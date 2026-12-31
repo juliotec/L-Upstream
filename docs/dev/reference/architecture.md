@@ -264,9 +264,13 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
   which one after another behind their barriers left a GCN GPU idle. Each batch's draws take a slice of the initial records
   area (`mesh_area::first_words`: 32 MiB at `<= 2048 MiB` scaling to 128 MiB at `>= 3584 MiB` on discrete GPUs, with cold draws
   that may exceed the smaller area sizing up to 128 MiB before dispatch; their stages are pushed its address and a shift of their records' stride), their task stages and then their mesh
-  stages run side by side behind one barrier each, and their draws follow in order. Only a direct draw whose records
+  stages run side by side behind one barrier each, and their draws follow in order. A direct draw whose records
   surely fit a slice, with at most 64 task workgroups, whose task and mesh stages read no image and no stage writes memory,
-  joins; any other draws the batch first and goes alone, and a draw the batch took has its after-draw work (a mod's
+  joins a direct batch. With `RX_VK_FALLBACK_OVERLAP_INDIRECT`, up to 4 indirect draws can also join an indirect-only batch
+  (never mixed with direct draws) on non-overlapping slices of slot 0's current records area when their conservative
+  worst-case record bound (`MESH_FALLBACK_CAPACITY * per_workgroup`) fits the slice and extra task payload memory stays
+  within the 18 MB budget (a payload refusal is remembered per slot for 600 frames so refused programs are not prepared
+  twice). Any other draw flushes the batch first and goes alone, and a draw the batch took has its after-draw work (a mod's
   history blend or effects) run once, when it is drawn. Not where some mesh draws are native, nor with the fallback's warp or
   attribute counters (Mesa's Intel driver, some of AMD's Windows drivers) or the packed4 layout, nor with ray tracing on
   (its scene captures each draw's records as they are made): those draw one by one whatever the switch says. A slot's

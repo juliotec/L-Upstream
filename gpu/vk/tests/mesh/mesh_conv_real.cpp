@@ -58,6 +58,9 @@ struct FallbackCompute {
     VkDescriptorSet set = 0;
     std::vector<VkWriteDescriptorSet> writes;
     uint32_t task_n = 0, mesh_n = 0;
+    VkBuffer ind_buf = 0;
+    uint64_t ind_off = 0;
+    VkBuffer clear_dropped_payload = 0, carry_dropped_from = 0;
     uint8_t push[kPushSize] = {};
     uint64_t census = 0, area = 0;
 };
@@ -212,9 +215,14 @@ enum LogLevel : int { log_error, log_warn, log_info, log_debug, log_trace };   /
 template<class... T> void logf_at(int, const char*, T...) {}
 std::vector<FallbackPending>& fallback_batch() { static std::vector<FallbackPending> b; return b; }
 std::vector<FallbackCompute>& fallback_computes() { static std::vector<FallbackCompute> c; return c; }
-std::atomic<int64_t> st_fb_batches{0}, st_fb_batched{0}, st_fb_alone{0};
+std::atomic<int64_t> st_fb_batches{0}, st_fb_batched{0}, st_fb_alone{0}, st_fb_ind_refused{0};
 VkBuffer fallback_batch_records = VK_NULL_HANDLE;
 uint64_t fallback_batch_area = 0;
+bool fallback_batch_indirect = false;
+uint32_t fallback_batch_ind_cap = 0;
+uint64_t fallback_batch_ind_area = 0;
+VkBuffer fallback_batch_ind_records = VK_NULL_HANDLE;
+bool fallback_no_batch = false;
 bool other_work_since_barrier = false;
 VkCommandBuffer barrier_cmd_state = nullptr;
 uint64_t barrier_epoch_state = 1, shader_write_barrier_epoch = UINT64_MAX;

@@ -14078,10 +14078,12 @@ void mesh_batch_drop() {
 }
 bool fallback_overlap_able();
 int fallback_overlap_asked();
+int fallback_indirect_overlap_asked();
 void fallback_slot_reap();
 namespace {
 // (the draws this recording's batches take, a power of two from 2 to 16, or 0: mesh_conv_begin_recording)
 thread_local uint32_t fallback_overlap_n = 0;
+thread_local uint32_t fallback_indirect_overlap_n = 0;
 void mesh_conv_begin_recording() {
     static const int env = std::clamp(env_int("RX_VK_MESH_CONV", 3), 0, 3);
     // (HOS_AB=RX_VK_MESH_CONV=<v>: each recording converts one way whole)
@@ -14096,6 +14098,9 @@ void mesh_conv_begin_recording() {
     const int asked = fallback_overlap_asked();
     const int ov = std::clamp(host && host->ab_value ? host->ab_value("RX_VK_FALLBACK_OVERLAP", asked) : asked, 0, 16);
     fallback_overlap_n = fallback_overlap_able() && ov >= 2 ? 1u << fallback_overlap::slice_shift((uint32_t)ov) : 0u;
+    const int ind_asked = fallback_indirect_overlap_asked();
+    const int ind_ov = std::clamp(host && host->ab_value ? host->ab_value("RX_VK_FALLBACK_OVERLAP_INDIRECT", ind_asked) : ind_asked, 0, 4);
+    fallback_indirect_overlap_n = fallback_overlap::indirect_overlap_draws(fallback_overlap_n >= 2, ind_ov);
     fallback_slot_reap();   // (slot payloads outgrown, or left by a thread that ended, once their recordings completed)
 }
 } // namespace
@@ -14554,6 +14559,9 @@ struct FallbackBuffers {
     uint64_t area_words = 0;   // (MeshCountDraws: the records area's words past the header, the header's MESH_FALLBACK_AREA_WORD)
     bool warp_counters_cleared = false;   // (mma_layout.h mesh_fallback_shared_warp: its counters past the records, at zero once)
     bool dropped_cleared = false;   // (emit_spirv.h MESH_FALLBACK_DROPPED_WORD, in the payload: set once, fallback_record)
+    VkBuffer carry_dropped_from = VK_NULL_HANDLE;   // (outgrown slot payload to carry dropped count from while still live)
+    uint64_t carry_dropped_after = 0;               // (vk_retirement_value() at retirement: carry only in the same recording)
+    bool indirect_budget = false;                   // (true only for indirect slot payloads counted against kIndirectPayloadBudgetBytes)
 };
 
 // (grown pairs stay: a command buffer recorded before the growth may still read them)
@@ -14571,6 +14579,7 @@ struct FallbackRetired {
     VkBuffer buf;
     VmaAllocation mem;
     uint64_t after;
+    uint64_t payload_bytes = 0;   // (non-zero for indirect extra slot payloads; 0 for direct/MeshBatch records)
 };
 std::mutex fallback_retired_mu;
 std::vector<FallbackRetired>& fallback_retired() {
@@ -14578,6 +14587,9 @@ std::vector<FallbackRetired>& fallback_retired() {
     return *v;
 }
 std::atomic<uint32_t> fallback_retired_n{0};   // (its length, read without the lock: a recording's begin looks at it)
+std::atomic<uint64_t> fallback_live_payload_bytes{0};      // (live indirect extra slot payload bytes across recording threads)
+std::atomic<uint64_t> fallback_retired_payload_bytes{0};   // (retired indirect slot payload bytes still allocated until reaped)
+std::atomic<int64_t> st_fb_ind_refused{0};                 // (indirect slot payload refusals counted for the stats line)
 /// Destroys the retired payloads whose last recording has completed (a value of 0, no timeline: kept). A recording's begin
 /// and a slot's growth ask: with none retired, one relaxed load
 void fallback_slot_reap() {
@@ -14590,6 +14602,9 @@ void fallback_slot_reap() {
         destroy_buffer(r.buf, r.mem);
         return true;
     });
+    uint64_t retired_bytes = 0;
+    for (const FallbackRetired& r : v) retired_bytes += r.payload_bytes;
+    fallback_retired_payload_bytes.store(retired_bytes, std::memory_order_relaxed);
     fallback_retired_n.store((uint32_t)v.size(), std::memory_order_relaxed);
 }
 namespace {
@@ -14597,8 +14612,14 @@ namespace {
 void fallback_slot_retire(FallbackBuffers& f, uint64_t after) {
     if (f.payload) {
         std::lock_guard lk(fallback_retired_mu);
-        fallback_retired().push_back({f.payload, f.payload_mem, after});
+        const uint64_t budgeted = f.indirect_budget ? f.payload_bytes : 0;
+        fallback_retired().push_back({f.payload, f.payload_mem, after, budgeted});
         fallback_retired_n.store((uint32_t)fallback_retired().size(), std::memory_order_relaxed);
+        if (budgeted) {
+            fallback_retired_payload_bytes.fetch_add(budgeted, std::memory_order_relaxed);
+            const uint64_t live = fallback_live_payload_bytes.load(std::memory_order_relaxed);
+            fallback_live_payload_bytes.store(live >= budgeted ? live - budgeted : 0, std::memory_order_relaxed);
+        }
     }
     f = FallbackBuffers{};
 }
@@ -14606,13 +14627,63 @@ void fallback_slot_retire(FallbackBuffers& f, uint64_t after) {
 /// outgrown payload is retired when its successor is made; the thread's last ones when it ends, at the last value they were
 /// used at
 struct FallbackSlots {
+    static constexpr uint64_t kIndirectRefuseFrames = 600;   // (matches fallback_buffers_of kGrowRetryFrames)
+    struct SlotRefuse {
+        uint64_t bytes = 0;
+        uint64_t frame = 0;
+        uint64_t completed = 0;   // (when wait_reap: vk_timeline_completed() at refusal; clears once timeline advances)
+        bool wait_reap = false;
+    };
     std::vector<FallbackBuffers> slot;   // ([k - 1]: slot k's)
     std::vector<uint64_t> used;          // (the vk_retirement_value of its last use)
+    std::vector<SlotRefuse> refuse;      // ([k - 1]: smallest indirect payload byte size refused for slot k)
     ~FallbackSlots() {
         for (size_t i = 0; i < slot.size(); i++) fallback_slot_retire(slot[i], used[i]);
     }
 };
 TLS_OBJECT(fallback_slot_buffers, FallbackSlots)
+bool fallback_indirect_slot_cooling(FallbackSlots& slots, const Program& p, uint32_t slot) {
+    if (!p.fallback_task || slot == 0) return false;
+    const uint64_t need = Shader::Backend::SPIRV::MeshFallbackPayloadBytes(p.fallback_task_threads, p.fallback_payload_words);
+    if (!need) return false;
+    if (slots.slot.size() >= slot && slots.slot[slot - 1].payload && slots.slot[slot - 1].payload_bytes >= need) return false;
+    if (slots.refuse.size() < slot) return false;
+    FallbackSlots::SlotRefuse& r = slots.refuse[slot - 1];
+    if (!r.bytes) return false;
+    if (r.wait_reap && vk_timeline_completed() > r.completed) {
+        r.bytes = 0, r.wait_reap = false;
+        return false;
+    }
+    const uint64_t frame = texture_frame_no();
+    if (frame >= r.frame + FallbackSlots::kIndirectRefuseFrames) {
+        r.bytes = 0, r.wait_reap = false;
+        return false;
+    }
+    return need >= r.bytes;
+}
+void fallback_indirect_refuse(FallbackSlots& slots, uint32_t slot, uint64_t need, bool wait_reap = false) {
+    if (!slot || !need) return;
+    st_fb_ind_refused.fetch_add(1, std::memory_order_relaxed);
+    if (slots.refuse.size() < slot) slots.refuse.resize(slot);
+    FallbackSlots::SlotRefuse& r = slots.refuse[slot - 1];
+    const uint64_t frame = texture_frame_no();
+    if (!r.bytes || frame >= r.frame + FallbackSlots::kIndirectRefuseFrames || need < r.bytes || (r.wait_reap && !wait_reap))
+        r.bytes = need;
+    r.frame = frame;
+    r.wait_reap = wait_reap;
+    r.completed = wait_reap ? vk_timeline_completed() : 0;
+}
+uint32_t fallback_indirect_usable_slots(const Program& p, uint32_t asked_draws) {
+    if (asked_draws < 2) return 0;
+    if (!p.fallback_task) return asked_draws;
+    FallbackSlots& slots = fallback_slot_buffers();
+    uint32_t usable = 1;
+    for (uint32_t sl = 1; sl < asked_draws; sl++) {
+        if (fallback_indirect_slot_cooling(slots, p, sl)) break;
+        usable = sl + 1;
+    }
+    return usable >= 2 ? usable : 0;
+}
 uint32_t fallback_overlap_draws();
 // (ProvokingFirst with MeshCountDraws: provoking_fallback's decision for that draw, which draw() draws and counts: the rotation list
 // its commands are drawn through, indexed, each triangle's last corner first (VK_NULL_HANDLE: drawn as they are) and the corners it
@@ -14847,7 +14918,10 @@ bool fallback_slot_buffers_of(const Program& p, FallbackBuffers*& out, uint32_t 
     if (slots.slot.size() < slot) slots.slot.resize(slot), slots.used.resize(slot, 0);
     FallbackBuffers& have = slots.slot[slot - 1];
     const uint64_t now = vk_retirement_value();   // (this recording's: the payload is read until it completes)
-    if (have.records == first->records && (!need || (have.payload && have.payload_bytes >= need))) {
+    if (!need || (have.payload && have.payload_bytes >= need)) {
+        have.records = first->records, have.records_mem = first->records_mem, have.records_address = first->records_address;
+        have.records_bytes = first->records_bytes, have.area_words = first->area_words;
+        have.warp_counters_cleared = first->warp_counters_cleared;
         slots.used[slot - 1] = now;
         out = &have;
         return true;
@@ -14858,8 +14932,9 @@ bool fallback_slot_buffers_of(const Program& p, FallbackBuffers*& out, uint32_t 
     f.warp_counters_cleared = first->warp_counters_cleared;
     if (need) {
         void* mapped = nullptr;
+        // (TRANSFER_SRC: fallback_dropped reads MESH_FALLBACK_DROPPED_WORD from extra slots too and carries on growth)
         if (!create_buffer(need, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                                     VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                            false, f.payload, f.payload_mem, &mapped))
             return false;
         f.payload_address = fallback_buffer_address(f.payload);
@@ -14871,6 +14946,84 @@ bool fallback_slot_buffers_of(const Program& p, FallbackBuffers*& out, uint32_t 
     }
     // (the one it replaces, outgrown or on records made again, may still be read by this recording, or one before it: retired at
     // this recording's value, not kept for the thread's life)
+    f.carry_dropped_from = have.dropped_cleared ? have.payload : VK_NULL_HANDLE;
+    f.carry_dropped_after = have.dropped_cleared ? now : 0;
+    fallback_slot_retire(have, now);
+    fallback_slot_reap();
+    have = f;
+    slots.used[slot - 1] = now;
+    out = &have;
+    return true;
+}
+
+/// (RX_VK_FALLBACK_OVERLAP_INDIRECT) An indirect batch's slot past the first: slices slot 0's existing records buffer (0 MB
+/// extra records VRAM) and allocates a full task payload only when p.fallback_task and total outstanding (live + retired)
+/// extra payload bytes remain within kIndirectPayloadBudgetBytes (<= 18 MB).
+bool fallback_indirect_slot_buffers_of(const Program& p, FallbackBuffers*& out, uint32_t slot) {
+    FallbackBuffers* first = nullptr;
+    if (!fallback_buffers_of(p, first)) return false;
+    const uint64_t need = p.fallback_task ? Shader::Backend::SPIRV::MeshFallbackPayloadBytes(p.fallback_task_threads,
+                                                                                             p.fallback_payload_words) : 0;
+    FallbackSlots& slots = fallback_slot_buffers();
+    if (slots.slot.size() < slot) slots.slot.resize(slot), slots.used.resize(slot, 0);
+    FallbackBuffers& have = slots.slot[slot - 1];
+    const uint64_t now = vk_retirement_value();
+    if (!need || (have.payload && have.payload_bytes >= need)) {
+        have.records = first->records, have.records_mem = first->records_mem, have.records_address = first->records_address;
+        have.records_bytes = first->records_bytes, have.area_words = first->area_words;
+        have.warp_counters_cleared = first->warp_counters_cleared;
+        slots.used[slot - 1] = now;
+        out = &have;
+        return true;
+    }
+    if (fallback_indirect_slot_cooling(slots, p, slot)) return false;
+    fallback_slot_reap();
+    {
+        std::lock_guard lk(fallback_retired_mu);
+        const uint64_t live_bytes = fallback_live_payload_bytes.load(std::memory_order_relaxed);
+        const uint64_t retired_bytes = fallback_retired_payload_bytes.load(std::memory_order_relaxed);
+        if (!fallback_overlap::indirect_payload_within_budget(live_bytes, retired_bytes, need)) {
+            const bool only_retired = retired_bytes > 0 && fallback_overlap::indirect_payload_within_budget(live_bytes, 0, need);
+            fallback_indirect_refuse(slots, slot, need, only_retired);
+            return false;
+        }
+        fallback_live_payload_bytes.store(live_bytes + need, std::memory_order_relaxed);
+    }
+    const auto release_reservation = [&] {
+        std::lock_guard lk(fallback_retired_mu);
+        const uint64_t live_bytes = fallback_live_payload_bytes.load(std::memory_order_relaxed);
+        fallback_live_payload_bytes.store(live_bytes >= need ? live_bytes - need : 0, std::memory_order_relaxed);
+    };
+    uint64_t used = 0, allowed = 0;
+    if (vram_usage(&used, &allowed) && !mesh_area::affordable(need, used, allowed)) {
+        release_reservation();
+        fallback_indirect_refuse(slots, slot, need);
+        return false;
+    }
+    FallbackBuffers f;
+    f.records = first->records, f.records_mem = first->records_mem, f.records_address = first->records_address;
+    f.records_bytes = first->records_bytes, f.area_words = first->area_words;
+    f.warp_counters_cleared = first->warp_counters_cleared;
+    void* mapped = nullptr;
+    // (TRANSFER_SRC: fallback_dropped reads MESH_FALLBACK_DROPPED_WORD from extra slots too and carries on growth)
+    if (!create_buffer(need, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                       false, f.payload, f.payload_mem, &mapped)) {
+        release_reservation();
+        fallback_indirect_refuse(slots, slot, need);
+        return false;
+    }
+    f.payload_address = fallback_buffer_address(f.payload);
+    f.payload_bytes = need;
+    f.indirect_budget = true;
+    if (!f.payload_address) {
+        destroy_buffer(f.payload, f.payload_mem);
+        release_reservation();
+        fallback_indirect_refuse(slots, slot, need);
+        return false;
+    }
+    f.carry_dropped_from = have.dropped_cleared ? have.payload : VK_NULL_HANDLE;
+    f.carry_dropped_after = have.dropped_cleared ? now : 0;
     fallback_slot_retire(have, now);
     fallback_slot_reap();
     have = f;
@@ -14907,7 +15060,7 @@ bool batch_records_of(int j, uint64_t bytes, BatchRecords& out) {
         const uint64_t after = vk_retirement_value();
         std::erase_if(all, [&](const BatchRecords& r) {
             if (r.bytes >= bytes) return false;
-            fallback_retired().push_back({r.buffer, r.mem, after});
+            fallback_retired().push_back({r.buffer, r.mem, after, 0});
             return true;
         });
         fallback_retired_n.store((uint32_t)fallback_retired().size(), std::memory_order_relaxed);
@@ -15267,12 +15420,14 @@ void fallback_warp_counters(VkCommandBuffer cmd, const FallbackBuffers& f) {
 /// read; the copy is read once the timeline has passed that recording's value, and logged when the count grew: a blink in
 /// the distance then has its line. Called after the barrier that follows the draw's stages
 void fallback_dropped(VkCommandBuffer cmd) {
+    static constexpr uint32_t kMaxDroppedSlots = 16;   // (slot 0 + up to 15 extra overlap slots)
     thread_local VkBuffer copy = VK_NULL_HANDLE;
     thread_local VmaAllocation copy_mem = nullptr;
-    thread_local uint32_t* word = nullptr;
+    thread_local uint32_t* words = nullptr;
+    thread_local uint32_t copied_n = 0;
     thread_local uint64_t ready_at = 0;   // (the timeline value the copy's recording completes at; 0: none pending)
     thread_local uint64_t copy_frame = 0, asked_frame = 0;   // (the frame of the last copy, and of the last look at the timeline)
-    thread_local uint32_t told = 0;
+    thread_local uint64_t told = 0;
     const uint64_t frame = texture_frame_no();
     if (ready_at) {
         // (the timeline is the driver's to answer: asked once a frame, not at every task draw)
@@ -15280,37 +15435,49 @@ void fallback_dropped(VkCommandBuffer cmd) {
         asked_frame = frame;
         if (vk_timeline_completed() < ready_at) return;
         ready_at = 0;
-        invalidate_mapped(copy_mem, 4);   // (host memory that is cached and not coherent: the GPU's copy)
-        if (*word > told)
-            logf("vk: the mesh fallback left out %u meshlets of task draws so far on a recording thread: more task workgroups "
+        invalidate_mapped(copy_mem, (uint64_t)copied_n * 4);   // (host memory that is cached and not coherent: the GPU's copy)
+        uint64_t total = 0;
+        for (uint32_t i = 0; i < copied_n; i++) total += words[i];
+        if (total > told)
+            logf("vk: the mesh fallback left out %llu meshlets of task draws so far on a recording thread: more task workgroups "
                  "in a draw than its payload holds (emit_spirv.h MeshFallbackTaskGroups), or more meshlets started than %u",
-                 *word, Shader::Backend::SPIRV::MESH_FALLBACK_CAPACITY);
-        told = std::max(told, *word);
+                 (unsigned long long)total, Shader::Backend::SPIRV::MESH_FALLBACK_CAPACITY);
+        told = std::max(told, total);
         return;
     }
     if (frame % 600 != 450 || frame == copy_frame) return;   // (one copy in the frame: it can land within it)
-    // (the newest payload whose count is set: the one the thread's task draws use)
+    // (slot 0's newest payload plus any live extra overlap slot payloads whose count is set)
+    VkBuffer srcs[kMaxDroppedSlots];
+    uint32_t nsrc = 0;
     const FallbackBuffers* newest = nullptr;
     for (const FallbackBuffers& f : fallback_buffers())
         if (f.payload && f.dropped_cleared) newest = &f;
-    if (!newest) return;
+    if (newest) srcs[nsrc++] = newest->payload;
+    for (const FallbackBuffers& s : fallback_slot_buffers().slot)
+        if (s.payload && s.dropped_cleared && nsrc < kMaxDroppedSlots) srcs[nsrc++] = s.payload;
+    if (!nsrc) return;
     const uint64_t at = vk_retirement_value();
     if (!at) return;   // (no timeline: nothing says when the copy has landed)
     if (!copy) {
-        if (!create_buffer_cached(4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, copy, copy_mem, (void**)&word)) return;
+        if (!create_buffer_cached((uint64_t)kMaxDroppedSlots * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, copy, copy_mem,
+                                  (void**)&words))
+            return;
         // (zero, so that a copy whose recording was never sent reads as nothing left out rather than as what memory held)
-        *word = 0;
-        flush_mapped(copy_mem, 4);
+        std::memset(words, 0, (size_t)kMaxDroppedSlots * 4);
+        flush_mapped(copy_mem, (uint64_t)kMaxDroppedSlots * 4);
     }
-    const VkBufferCopy region{(VkDeviceSize)Shader::Backend::SPIRV::MESH_FALLBACK_DROPPED_WORD * 4, 0, 4};
-    vkCmdCopyBuffer(cmd, newest->payload, copy, 1, &region);
+    const VkDeviceSize src_off = (VkDeviceSize)Shader::Backend::SPIRV::MESH_FALLBACK_DROPPED_WORD * 4;
+    for (uint32_t i = 0; i < nsrc; i++) {
+        const VkBufferCopy region{src_off, (VkDeviceSize)i * 4, 4};
+        vkCmdCopyBuffer(cmd, srcs[i], copy, 1, &region);
+    }
     VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
     mb.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT, mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
     mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT, mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.memoryBarrierCount = 1, di.pMemoryBarriers = &mb;
     vkCmdPipelineBarrier2(cmd, &di);
-    ready_at = at, copy_frame = frame;
+    copied_n = nsrc, ready_at = at, copy_frame = frame;
 }
 
 /// (MeshCountDraws: reports/2026-11-14-mesh-gap.md 3.1) A mesh count draw (MultiDrawMeshTasksIndirectCount) on the fallback. It was
@@ -15641,10 +15808,16 @@ int fallback_overlap_asked() {
         0, 16);
     return asked;
 }
+/// Indirect draws a batch takes (0, 2, or 4): 4 where every mesh draw takes the fallback, else 0 (HOS_AB may change it)
+int fallback_indirect_overlap_asked() {
+    static const int asked = std::clamp(env_int("RX_VK_FALLBACK_OVERLAP_INDIRECT", !dev.mesh_shader && dev.mesh_fallback ? 4 : 0), 0, 4);
+    return asked;
+}
 namespace {
 uint32_t fallback_overlap_draws() { return fallback_overlap_n; }
 uint32_t fallback_slice_shift() { return fallback_overlap::slice_shift(fallback_overlap_draws()); }
 bool fallback_overlap_on() { return fallback_overlap_draws() && !rt::on(); }
+uint32_t fallback_indirect_overlap_draws() { return fallback_overlap_on() ? fallback_indirect_overlap_n : 0u; }
 /// Whether a draw's compute can wait for its batch's end beside others': its task and mesh stages sample or load no image
 /// (a later draw's preparation can move an image to another layout before the batch's end: a depth target sampled while
 /// written) and no stage writes memory (the batch's compute runs side by side, with no barrier between two draws')
@@ -15679,6 +15852,10 @@ struct FallbackCompute {
     std::vector<VkBufferView> views;
     VkDescriptorSet set = VK_NULL_HANDLE;
     uint32_t task_n = 0, mesh_n = 0;   // (direct counts; a task stage's mesh dispatch is the one it counts into the header)
+    VkBuffer ind_buf = VK_NULL_HANDLE; // (RX_VK_FALLBACK_OVERLAP_INDIRECT: converted indirect dispatch record)
+    uint64_t ind_off = 0;
+    VkBuffer clear_dropped_payload = VK_NULL_HANDLE;
+    VkBuffer carry_dropped_from = VK_NULL_HANDLE;   // (outgrown payload to copy MESH_FALLBACK_DROPPED_WORD from; null -> fill 0)
     uint64_t census = 0;               // (the slice's header: the program's census row, mesh_census_row (MeshCountDraws))
     uint64_t area = 0;                 // (and its area words, MESH_FALLBACK_AREA_WORD: the slice's)
 };
@@ -15697,6 +15874,10 @@ TLS_OBJECT(fallback_kept, FallbackCompute)   // (fallback_keep's, for the batch 
 thread_local VkBuffer fallback_batch_records = VK_NULL_HANDLE;   // (set while a batched draw is drawn at the batch's end)
 thread_local uint64_t fallback_batch_area = 0;   // (and its slice's area words, its header's: draw()'s FallbackRotation)
 thread_local bool fallback_no_batch = false;   // (a draw made again alone, its compute not kept: fallback_record refused it)
+thread_local bool fallback_batch_indirect = false;   // (true when current fallback_batch holds sliced indirect draws)
+thread_local uint32_t fallback_batch_ind_cap = 0;    // (active slice count 2 or 4 for the current indirect batch)
+thread_local uint64_t fallback_batch_ind_area = 0;   // (active slice area_words for the current indirect batch)
+thread_local VkBuffer fallback_batch_ind_records = VK_NULL_HANDLE;   // (slot 0 records buffer sliced by the current indirect batch)
 thread_local uint64_t shader_write_barrier_epoch = UINT64_MAX;   // (last_barrier_epoch when a writes_memory draw last ran)
 std::atomic<int64_t> st_fb_batched{0}, st_fb_batches{0}, st_fb_alone{0};
 
@@ -15805,10 +15986,36 @@ void fallback_push_data(const Program& p, uint32_t first, uint8_t* data) {
 /// batch is off): its list covers a whole area, not a slice
 bool fallback_keep(Program& p, const DrawArgs& d, uint32_t slot) {
     if (d.count_addr || dw().prog != &p) return false;
-    FallbackBuffers* f = nullptr;
-    if (!(slot ? fallback_slot_buffers_of(p, f, slot) : fallback_buffers_of(p, f)) || !fallback_pipelines_ready(p)) return false;
-    if (provoking_first() && provoking_fallback(p, d, f->area_words).list) return false;
+    const bool indirect = d.indirect != 0;
+    if (indirect && mesh_conv_buf == VK_NULL_HANDLE) return false;
     const uint32_t capacity = Shader::Backend::SPIRV::MESH_FALLBACK_CAPACITY;
+    if (indirect && slot > 0 &&
+        (slot >= fallback_batch_ind_cap ||
+         !fallback_overlap::indirect_fits_area(fallback_batch_ind_area, capacity, p.fallback_vertices_per_workgroup,
+                                               p.fallback_record_words)))
+        return false;
+    FallbackBuffers* f = nullptr;
+    const bool got_bufs = indirect ? (slot ? fallback_indirect_slot_buffers_of(p, f, slot) : fallback_buffers_of(p, f))
+                                   : (slot ? fallback_slot_buffers_of(p, f, slot) : fallback_buffers_of(p, f));
+    if (!got_bufs || !fallback_pipelines_ready(p)) return false;
+    if (provoking_first() && provoking_fallback(p, d, f->area_words).list) return false;
+    uint32_t ind_shift = 0;
+    VkDeviceAddress ind_input_addr = 0;
+    if (indirect) {
+        if (slot == 0) {
+            const uint32_t usable = fallback_indirect_usable_slots(p, fallback_indirect_overlap_draws());
+            if (usable < 2) return false;
+            ind_shift = fallback_overlap::indirect_slice_shift(usable, f->area_words, capacity,
+                                                               p.fallback_vertices_per_workgroup, p.fallback_record_words);
+            if (!ind_shift) return false;
+        } else if (f->records != fallback_batch_ind_records) {
+            return false;
+        }
+        const BufferRef input = p.fallback_task ? gpu_buffer_bind(d.indirect, 8, false, false) : BufferRef{};   // (by address)
+        const VkDeviceAddress input_base = input ? fallback_buffer_address(input.buffer) : 0;
+        if (p.fallback_task && (!input || !input_base)) return false;
+        ind_input_addr = input_base ? input_base + input.offset : 0;
+    }
     FallbackCompute& c = fallback_kept();
     size_t first = p.stages.size(), second = p.stages.size();
     for (size_t i = 0; i < p.stages.size(); i++) {
@@ -15822,20 +16029,52 @@ bool fallback_keep(Program& p, const DrawArgs& d, uint32_t slot) {
     c.mesh = pipe(p.fallback_task ? second : first);
     c.set = VK_NULL_HANDLE;
     c.writes.clear();
+    c.ind_buf = VK_NULL_HANDLE, c.ind_off = 0, c.clear_dropped_payload = VK_NULL_HANDLE, c.carry_dropped_from = VK_NULL_HANDLE;
     if (!c.mesh || (p.fallback_task && !c.task)) return false;
     if (p.push ? !fallback_copy_writes(c) : !dw().writes.empty() && !(c.set = fallback_pool_set(p))) return false;
-    const uint32_t groups{(uint32_t)std::clamp(d.groups[0], 0, (int)capacity)};
-    const uint32_t most{p.fallback_task ? (uint32_t)std::max(1u, capacity / std::max(1u, p.fallback_task_threads)) : groups};
-    c.task_n = p.fallback_task ? std::min(groups, most) : 0;
-    c.mesh_n = p.fallback_task ? 0 : groups;
-    c.offset = slot * fallback_overlap::slice_bytes(Shader::Backend::SPIRV::MESH_FALLBACK_HEADER_WORDS,
-                                                     (uint32_t)fallback_first_words(), fallback_slice_shift());
-    // (the slice's header as fallback_record's: the census row, and the slice's own area, the first area >> shift, not the
-    // buffer's grown one: the stages' fit is the header's area over a record's words (emit_spirv_mesh.cpp FallbackFit), the
-    // first area's fit >> shift, as fallback_overlap.h slice_fit counts it)
-    c.census = mesh_census_row(p);
-    c.area = fallback_first_words() >> fallback_slice_shift();
-    fallback_indirect_input = 0;   // (direct draws only)
+    if (indirect) {
+        if (slot == 0) {
+            fallback_batch_ind_cap = 1u << ind_shift;
+            fallback_batch_ind_area = fallback_overlap::indirect_slice_area_words(f->area_words, ind_shift);
+            fallback_batch_ind_records = f->records;
+            c.offset = 0;
+        } else {
+            c.offset = fallback_overlap::indirect_slice_offset(slot, Shader::Backend::SPIRV::MESH_FALLBACK_HEADER_WORDS,
+                                                               fallback_batch_ind_area);
+        }
+        fallback_indirect_input = ind_input_addr;
+        c.task_n = 0, c.mesh_n = 0;
+        c.ind_buf = mesh_conv_buf, c.ind_off = mesh_conv_off;
+        c.census = mesh_census_row(p);
+        c.area = fallback_batch_ind_area;
+    } else {
+        const uint32_t groups{(uint32_t)std::clamp(d.groups[0], 0, (int)capacity)};
+        const uint32_t most{p.fallback_task ? (uint32_t)std::max(1u, capacity / std::max(1u, p.fallback_task_threads)) : groups};
+        c.task_n = p.fallback_task ? std::min(groups, most) : 0;
+        c.mesh_n = p.fallback_task ? 0 : groups;
+        c.offset = slot * fallback_overlap::slice_bytes(Shader::Backend::SPIRV::MESH_FALLBACK_HEADER_WORDS,
+                                                         (uint32_t)fallback_first_words(), fallback_slice_shift());
+        // (the slice's header as fallback_record's: the census row, and the slice's own area, the first area >> shift, not the
+        // buffer's grown one: the stages' fit is the header's area over a record's words (emit_spirv_mesh.cpp FallbackFit), the
+        // first area's fit >> shift, as fallback_overlap.h slice_fit counts it)
+        c.census = mesh_census_row(p);
+        c.area = fallback_first_words() >> fallback_slice_shift();
+        fallback_indirect_input = 0;   // (direct draws only)
+    }
+    if (f->payload && !f->dropped_cleared) {
+        c.clear_dropped_payload = f->payload;
+        if (slot == 0) {
+            const FallbackBuffers* outgrown = nullptr;
+            for (const FallbackBuffers& g : fallback_buffers())
+                if (&g != f && g.payload && g.dropped_cleared) outgrown = &g;
+            c.carry_dropped_from = outgrown ? outgrown->payload : VK_NULL_HANDLE;
+        } else if (f->carry_dropped_from && f->carry_dropped_after == vk_retirement_value()) {
+            c.carry_dropped_from = f->carry_dropped_from;
+        }
+        f->carry_dropped_from = VK_NULL_HANDLE;
+        f->carry_dropped_after = 0;
+        f->dropped_cleared = true;
+    }
     fallback_payload_address = f->payload_address;
     fallback_records_address = f->records_address + c.offset;
     fallback_draw_id = 0;
@@ -15843,6 +16082,31 @@ bool fallback_keep(Program& p, const DrawArgs& d, uint32_t slot) {
     fallback_draw_records = f->records;
     fallback_draw_offset = c.offset;
     return true;
+}
+
+/// O(1) read-only peek table of recently seen fallback programs (keyed by s.prog.serial + stage sig, independent of color
+/// target formats) so fallback_batch_room() can reject unfit or payload-cooling indirect draws before draw() runs.
+struct FallbackProgPeekEntry {
+    uint64_t serial = 0;
+    uint64_t sig = 0;
+    const Program* p = nullptr;
+};
+constexpr size_t kFallbackProgPeekMask = 63;
+thread_local FallbackProgPeekEntry fb_prog_peek[kFallbackProgPeekMask + 1]{};
+void fallback_prog_peek_note(uint64_t serial, uint64_t sig, const Program* p) {
+    if (!serial || !p) return;
+    const size_t idx = (size_t)((serial ^ (serial >> 6)) & kFallbackProgPeekMask);
+    fb_prog_peek[idx] = {serial, sig, p};
+}
+const Program* fallback_prog_peek(const NvnState& s) {
+    if (!s.has_prog || !s.prog.serial) return nullptr;
+    const size_t idx = (size_t)((s.prog.serial ^ (s.prog.serial >> 6)) & kFallbackProgPeekMask);
+    const FallbackProgPeekEntry& e = fb_prog_peek[idx];
+    if (!e.p || e.serial != s.prog.serial) return nullptr;
+    uint64_t sig = ((uint64_t)s.prog.nstage << 32) | s.prog.magic;
+    for (int i = 0; i < 6; i++) sig = sig * 1099511628211ull ^ s.prog.sd[i].data ^ (s.prog.sd[i].control << 1);
+    sig ^= s.prog.serial;
+    return e.sig == sig ? e.p : nullptr;
 }
 
 /// (RX_VK_FALLBACK_OVERLAP, fallback_overlap.h) draw()'s mesh fallback draw, at its compute: kTaken where the batch took it (its
@@ -15856,9 +16120,14 @@ BatchTake fallback_batch_take(VkCommandBuffer cmd, NvnState& s, Program& p, cons
     auto& batch = fallback_batch();
     const bool mesh_open = mesh_bp_open();   // (MeshBatch's; constant false off Apple)
     if (mesh_open && batch.empty()) return kNot;
-    const bool fits = !mesh_open && fallback_compute_batchable(p) && fallback_fits_slice(p, d) &&
-                      batch.size() < fallback_overlap_draws();
+    const bool indirect = d.indirect != 0;
+    const uint32_t ind_cap = batch.empty() ? fallback_indirect_overlap_draws() : fallback_batch_ind_cap;
+    const bool room = fallback_overlap::batch_has_room(batch.empty(), batch.size(), indirect, fallback_batch_indirect,
+                                                       fallback_overlap_draws(), ind_cap);
+    const bool fits = !mesh_open && room && fallback_compute_batchable(p) &&
+                      (indirect ? (!d.count_addr && mesh_conv_buf != VK_NULL_HANDLE) : fallback_fits_slice(p, d));
     if (fits && fallback_keep(p, d, (uint32_t)batch.size())) {
+        if (batch.empty()) fallback_batch_indirect = indirect;
         batch.push_back({s, d, fallback_draw_records, fallback_draw_offset, fallback_payload_address, fallback_records_address,
                          fallback_indirect_input, fallback_kept().area});
         auto& comps = fallback_computes();
@@ -15871,7 +16140,10 @@ BatchTake fallback_batch_take(VkCommandBuffer cmd, NvnState& s, Program& p, cons
     fallback_draw_offset = 0;
     st_fb_alone.fetch_add(1, std::memory_order_relaxed);
     if (batch.empty()) return kNot;   // (alone, on slot 0's records: nothing else is on them)
+    const VkBuffer saved_mc_buf = mesh_conv_buf;
+    const uint64_t saved_mc_off = mesh_conv_off;
     fallback_batch_flush(cmd);
+    mesh_conv_buf = saved_mc_buf, mesh_conv_off = saved_mc_off;
     fallback_no_batch = true;   // (made again alone: not kept again)
     draw(cmd, s, d);
     fallback_no_batch = false;
@@ -18603,12 +18875,20 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             cmd = replay_admit(cmd, &dm, 1);
         }
     // (once a draw: the batch gives its slot to the first call, and a second one would convert the draw again on its own)
+    auto mesh_indirect_convert_guarded = [&]() -> bool {
+        if (fallback_batch_records) {
+            mesh_conv_buf = VK_NULL_HANDLE;
+            return false;
+        }
+        if (fallback_no_batch && mesh_conv_buf) return true;
+        return mesh_indirect_convert(cmd, d);
+    };
     if (lean_mode == 1) {
-        mesh_conv_buf = VK_NULL_HANDLE;   // (a draw that converts nothing: not the records of the one before it)
+        if (!fallback_no_batch || !mesh_conv_buf) mesh_conv_buf = VK_NULL_HANDLE;   // (a draw that converts nothing: not the records of the one before it)
         if (draw_overhead_lean::mesh_indirect_convert_needed(d.mesh, d.indirect)) [[unlikely]]
-            mesh_indirect_convert(cmd, d);   // (EvilOOT: before the pass opens; sets mesh_conv_buf for the mesh draw below)
+            mesh_indirect_convert_guarded();   // (EvilOOT: before the pass opens; sets mesh_conv_buf for the mesh draw below)
     } else {
-        const bool conv_ret = mesh_indirect_convert(cmd, d);
+        const bool conv_ret = mesh_indirect_convert_guarded();
         if (lean_mode == 2 && !draw_overhead_lean::mesh_indirect_convert_needed(d.mesh, d.indirect)) [[unlikely]] {
             draw_lean_note_check("mesh_indirect_convert", !conv_ret && mesh_conv_buf == VK_NULL_HANDLE, true, 0,
                                  (uint64_t)(conv_ret || mesh_conv_buf != VK_NULL_HANDLE));
@@ -19748,6 +20028,13 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (!quad_rewrite(cmd, s, p, d, args, cnt, ib, quad_records)) SKIP_HERE();
     }
     const FallbackRole fallback_role = p.fallback && d.mesh ? fallback_role_of(p, s, at, d) : FallbackRole::None;
+    if (p.fallback && d.mesh && s.has_prog) {
+        // Record O(1) program peek entry so fallback_batch_room() can reject unfit/cooling indirect draws before draw().
+        uint64_t sig = ((uint64_t)s.prog.nstage << 32) | s.prog.magic;
+        for (int i = 0; i < 6; i++) sig = sig * 1099511628211ull ^ s.prog.sd[i].data ^ (s.prog.sd[i].control << 1);
+        sig ^= s.prog.serial;
+        fallback_prog_peek_note(s.prog.serial, sig, &p);
+    }
     if (fallback_role == FallbackRole::DepthOnly && fallback_list_held(d.indirect)) {
         mesh_lost(kLostHeld);   // (MeshCountDraws)
         SKIP_HERE();
@@ -25547,9 +25834,28 @@ namespace lsvk {
 bool fallback_batch_pending() { return !fallback_batch().empty(); }
 /// Whether this GPU batches the fallback's draws at all (fallback_overlap_able): where not, the replay never asks the above
 bool fallback_batch_able() { return fallback_overlap_able(); }
-/// Whether the batch takes another mesh draw: a direct one while it has a slice left (draw() still draws the batch first if
-/// its records may not fit one); an indirect one never
-bool fallback_batch_room(bool indirect) { return !indirect && fallback_batch().size() < fallback_overlap_draws(); }
+/// Whether the batch takes another mesh draw: direct draws up to fallback_overlap_draws(), or indirect draws up to
+/// fallback_indirect_overlap_draws() (never mixing direct and indirect in the same batch). For an open indirect batch,
+/// also checks conservative worst-case slice fit and remembered payload refusal before draw() runs so refused draws are
+/// not prepared twice.
+bool fallback_batch_room(const NvnState& s, bool indirect) {
+    const auto& batch = fallback_batch();
+    const uint32_t ind_cap = batch.empty() ? fallback_indirect_overlap_draws() : fallback_batch_ind_cap;
+    if (!fallback_overlap::batch_has_room(batch.empty(), batch.size(), indirect, fallback_batch_indirect,
+                                          fallback_overlap_draws(), ind_cap))
+        return false;
+    if (indirect && !batch.empty() && s.has_prog) {
+        if (const Program* p = fallback_prog_peek(s)) {
+            if (!fallback_compute_batchable(*p)) return false;
+            if (!fallback_overlap::indirect_fits_area(fallback_batch_ind_area,
+                                                      Shader::Backend::SPIRV::MESH_FALLBACK_CAPACITY,
+                                                      p->fallback_vertices_per_workgroup, p->fallback_record_words))
+                return false;
+            if (fallback_indirect_slot_cooling(fallback_slot_buffers(), *p, (uint32_t)batch.size())) return false;
+        }
+    }
+    return true;
+}
 /// The draws a batch takes in this recording, as mesh_conv_begin_recording set them (0: none; the part plan's model of it)
 uint32_t fallback_batch_capacity() { return fallback_overlap_on() ? fallback_overlap_draws() : 0; }
 /// The batch's compute, each kind side by side behind one barrier (its slices' headers, then the task stages, then the mesh
@@ -25557,6 +25863,10 @@ uint32_t fallback_batch_capacity() { return fallback_overlap_on() ? fallback_ove
 void fallback_batch_flush(VkCommandBuffer cmd) {
     auto& batch = fallback_batch();
     if (batch.empty()) return;
+    fallback_batch_indirect = false;
+    fallback_batch_ind_cap = 0;
+    fallback_batch_ind_area = 0;
+    fallback_batch_ind_records = VK_NULL_HANDLE;
     thread_local std::vector<FallbackPending> run;
     run.swap(batch);   // (draw() adds nothing to it while fallback_batch_records is set; swapped back to keep the room)
     st_fb_batches.fetch_add(1, std::memory_order_relaxed);
@@ -25584,6 +25894,15 @@ void fallback_batch_flush(VkCommandBuffer cmd) {
             const uint32_t header[16] = {0, 1, 0, 0, 0, 0, 1, 1, (uint32_t)c.census, (uint32_t)(c.census >> 32), (uint32_t)c.area,
                                          0, 0, 0, 0, 0};
             cmd_update_buffer(cmd, c.records, c.offset, sizeof header, header);
+            if (c.clear_dropped_payload) {
+                const VkDeviceSize at = (VkDeviceSize)Shader::Backend::SPIRV::MESH_FALLBACK_DROPPED_WORD * 4;
+                if (c.carry_dropped_from) {
+                    const VkBufferCopy carry{at, at, 4};
+                    vkCmdCopyBuffer(cmd, c.carry_dropped_from, c.clear_dropped_payload, 1, &carry);
+                } else {
+                    vkCmdFillBuffer(cmd, c.clear_dropped_payload, at, 4, 0);
+                }
+            }
             tasks |= c.task != VK_NULL_HANDLE;
             frame_overlap_op(true);   // (as push_constants counts fallback_record's: its compute reads the game's memory)
         }
@@ -25614,6 +25933,8 @@ void fallback_batch_flush(VkCommandBuffer cmd) {
             if (c.p->uses_push) vkCmdPushConstants(cmd, c.p->layout, c.p->push_stages, 0, kPushSize, c.push);
             if (mesh && c.task)   // (the mesh workgroups its task stage counted into the slice's header)
                 vkCmdDispatchIndirect(cmd, c.records, c.offset + (VkDeviceSize)Shader::Backend::SPIRV::MESH_FALLBACK_DISPATCH_WORD * 4);
+            else if (c.ind_buf)
+                vkCmdDispatchIndirect(cmd, c.ind_buf, c.ind_off);
             else if (const uint32_t n = mesh ? c.mesh_n : c.task_n)
                 vkCmdDispatch(cmd, n, 1, 1);
         };
@@ -25634,6 +25955,8 @@ void fallback_batch_flush(VkCommandBuffer cmd) {
                       VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT |
                       VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
                       "barrier (fallback batch draw)");
+        if (tasks) fallback_dropped(cmd);
+        mesh_census_copy(cmd);   // (#4187: copy census rows even when indirect fallback draws are batched)
         if (pass_already_clean) note_pass_start_clean(cmd);
         else if (narrow) other_work_since_barrier = prev_other;
         descriptors_disturbed();   // (what this pushed and bound is not what the next draw's caches think)
@@ -25654,9 +25977,10 @@ void fallback_batch_flush(VkCommandBuffer cmd) {
     if (const uint64_t frame = texture_frame_no(); frame >= told + 600) {
         told = frame;
         logf("vk: the mesh fallback's draws: %lld in %lld batches so far, their compute side by side; %lld drawn alone "
-             "(indirect, or records that may not fit a slice) (RX_VK_FALLBACK_OVERLAP)",
+             "(records that may not fit a slice, or indirect refused: %lld payload refusals) (RX_VK_FALLBACK_OVERLAP)",
              (long long)st_fb_batched.load(std::memory_order_relaxed), (long long)st_fb_batches.load(std::memory_order_relaxed),
-             (long long)st_fb_alone.load(std::memory_order_relaxed));
+             (long long)st_fb_alone.load(std::memory_order_relaxed),
+             (long long)st_fb_ind_refused.load(std::memory_order_relaxed));
     }
 }
 } // namespace lsvk

@@ -38,3 +38,61 @@ replace = [
   ["? Shader::Backend::SPIRV::MeshFallbackPayloadBytes(p.fallback_task_threads,",
    "? (uint64_t{Shader::Backend::SPIRV::MESH_FALLBACK_PAYLOAD_BASE} + (65535u + p.fallback_task_threads - 1) / p.fallback_task_threads * p.fallback_payload_words) * 4 + 0 * ("],
 ]
+
+[fallback_indirect_slots]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["struct TlsOwned {", "\n\n// ---- (longshot) RX_VK_PROF_FINE"] },
+  { between = ["struct FallbackBuffers {", "thread_local VkBuffer fallback_draw_records"] },
+  { between = ["struct FallbackRetired {", "namespace {\n/// Hands a slot's payload"] },
+  { block = "void fallback_slot_retire(" },
+  { between = ["struct FallbackSlots {", "uint32_t fallback_overlap_draws();"] },
+  { block = "bool fallback_slot_buffers_of(" },
+  { block = "bool fallback_indirect_slot_buffers_of(" },
+]
+
+[[fallback_indirect_slots.mutant]]
+name = "retired payloads not counted against 18 MB cap (F5)"
+replace = [
+  ["if (!fallback_overlap::indirect_payload_within_budget(live_bytes, retired_bytes, need)) {",
+   "if (!fallback_overlap::indirect_payload_within_budget(live_bytes >= have.payload_bytes ? live_bytes - have.payload_bytes : 0, 0, need)) {"],
+]
+
+[[fallback_indirect_slots.mutant]]
+name = "retired payloads never reaped before budget check (F5)"
+replace = [
+  ["    fallback_slot_reap();\n    {\n        std::lock_guard lk(fallback_retired_mu);",
+   "    {\n        std::lock_guard lk(fallback_retired_mu);"],
+]
+
+[[fallback_indirect_slots.mutant]]
+name = "indirect payload budget refusal is not remembered for cooldown (#173272)"
+replace = [
+  ["fallback_indirect_refuse(slots, slot, need, only_retired);", "(void)only_retired;"],
+]
+
+[fallback_room_and_dropped]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["/// O(1) read-only peek table", "/// (RX_VK_FALLBACK_OVERLAP, fallback_overlap.h) draw()'s mesh fallback draw"] },
+  { block = "bool fallback_batch_room(" },
+  { block = "void fallback_dropped(" },
+]
+
+[[fallback_room_and_dropped.mutant]]
+name = "fallback_batch_room omits conservative indirect_fits_area check (#174734)"
+replace = [
+  ["if (!fallback_overlap::indirect_fits_area(fallback_batch_ind_area,", "if (false && !fallback_overlap::indirect_fits_area(fallback_batch_ind_area,"],
+]
+
+[[fallback_room_and_dropped.mutant]]
+name = "fallback_batch_room omits refused-payload cooldown check (#174734)"
+replace = [
+  ["if (fallback_indirect_slot_cooling(fallback_slot_buffers(), *p, (uint32_t)batch.size())) return false;", ""],
+]
+
+[[fallback_room_and_dropped.mutant]]
+name = "fallback_dropped omits reading extra overlap slot payloads 1..N (#174734)"
+replace = [
+  ["for (const FallbackBuffers& s : fallback_slot_buffers().slot)", "if (false) for (const FallbackBuffers& s : fallback_slot_buffers().slot)"],
+]
