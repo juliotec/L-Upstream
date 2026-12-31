@@ -4,7 +4,9 @@
 #include "std_all.h"
 #include "gpu/vk/pcache_stamp.h"
 #include "gpu/vk/start_steps.h"
+#include "gpu/vk/vk_progress.h"
 #include "gpu/vk/warm_bounded.h"
+#include "gpu/vk/wave64_policy.h"
 #if defined(__GLIBC__)
 #include <malloc.h>
 #endif
@@ -24,6 +26,10 @@ static uint64_t program_cache_stamp() { return 42; }
 static bool pipelines_stamp_ok(uint64_t stamp) { return stamp == 42; }
 static uint64_t spirv_tag_now = 0;
 static uint64_t spirv_module_ids_tag() { return spirv_tag_now; }
+static uint32_t pin_tag_now = 0;
+static uint32_t pipeline_pin_policy_tag() { return pin_tag_now; }
+static size_t second_pass_steps_now = 10;
+static size_t start_second_pass_steps() { return second_pass_steps_now; }
 static std::string built_path;
 static std::string precompile_built_path() { return built_path; }
 static bool env_on(const char* name) { return preparing && std::string_view(name) == "LONGSHOT_PREPARE_ONLY"; }
@@ -353,9 +359,48 @@ TEST_CASE("start mode warms SPIR-V-rewritten pipelines (including mesh fallback)
     CHECK(warm_run_calls == 1);
     CHECK(start_measure_resets == 1);
     CHECK(start_note_refs_kept.kept == 0);
-    // Progress bar must stay strictly under 100% until start's second pass finishes.
-    CHECK((warm_progress_done == 10 && warm_progress_total == 11));
+    // Progress bar must reserve the estimated second-pass steps (not 1) so PrepareBar stays well under 100% until
+    // start's second pass finishes.
+    CHECK((warm_progress_done == 10 && warm_progress_total == 10 + second_pass_steps_now));
     CHECK(precompile_covers_notes());
+
+    // 2b. Wave64 fragment pinning policy (RX_VK_FRAG_WAVE64) also triggers bounded start-mode warm when its tag
+    //     differs from main's legacy .built marker, and advances PrepareBar smoothly across both passes.
+    spirv_tag_now = 0;
+    pin_tag_now = wave64_policy::pin_policy_tag(true);
+    std::filesystem::remove(built_path);
+    precompile_built_write(3, plan_now.coverage(), true);   // written with pin_tag_now
+    CHECK(precompile_covers_notes());
+    pin_tag_now = wave64_policy::pin_policy_tag(true, 2u);
+    CHECK_FALSE(precompile_covers_notes());
+    static lsvk::PrepareBar two_pass_bar;
+    static std::vector<double> pass2_fracs;
+    static bool in_pass2 = false;
+    two_pass_bar = lsvk::PrepareBar{};
+    two_pass_bar.skip(0), two_pass_bar.skip(1), two_pass_bar.guess(2, 1);
+    pass2_fracs.clear();
+    in_pass2 = false;
+    auto bar_tick = +[](size_t done, size_t total) {
+        warm_progress_done = done, warm_progress_total = total;
+        two_pass_bar.at(2, done, total);
+        if (in_pass2) pass2_fracs.push_back(two_pass_bar.fraction());
+    };
+    CHECK(precompile_warm_for_start(bar_tick));
+    const double after_warm_frac = two_pass_bar.fraction();
+    CHECK(after_warm_frac < 0.60);
+    in_pass2 = true;
+    for (size_t d = 0; d <= second_pass_steps_now; d += 2) start_steps::create(d, second_pass_steps_now);
+    start_steps::end();
+    in_pass2 = false;
+    REQUIRE(pass2_fracs.size() >= 5);
+    CHECK(pass2_fracs.front() < 0.60);
+    CHECK(pass2_fracs.back() >= 0.999);
+    pin_tag_now = 0;
+    spirv_tag_now = kTag;
+    warm_run_calls = 1;
+    start_measure_resets = 1;
+    std::filesystem::remove(built_path);
+    precompile_built_write(3, warm_coverage(), true);
 
     // 3. Second start in start mode finds the updated .built marker and skips bounded warm.
     CHECK_FALSE(precompile_warm_for_start(capture_progress));

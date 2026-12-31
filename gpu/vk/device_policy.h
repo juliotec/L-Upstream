@@ -437,6 +437,7 @@ enum class Sw : unsigned {
     fog_temporal_period,
     froxel_gi_opt,
     shadow_pcf_opt,
+    frag_wave64,
     count
 };
 
@@ -898,6 +899,10 @@ struct DevicePolicy {
     // full-slice clears of multi-layer/multi-mip depth arrays for HTILE fast-clear. RX_VK_LAYER_HTILE_DISCARD over it.
     // Read (vk_draw.cpp, vk_texture.cpp)
     bool layer_htile_discard = false;
+    // Linux Mesa RADV on RDNA 2: unpin subgroup-free fragment stages (<= 27000 SPIR-V words, <= 620 Phis) from 32 lanes
+    // so RADV runs native Wave64 for up to 2x SIMD occupancy (wave64_policy.h, vk_draw.cpp radv_frag_wave64_unpin). Off
+    // on GCN/Vega, RDNA 1/3/4 (unmeasured), and other drivers. RX_VK_FRAG_WAVE64 over it. Read (vk_draw.cpp)
+    bool frag_wave64 = false;
 
     // ---- sizes ----
     // The hardware half of the smaller top levels (policy_rule::small_vram_textures); the site adds Minimum's settings.
@@ -1106,6 +1111,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.color_dcc = radv_rdna2;
     p.color_dcc_shadow = false;
     p.layer_htile_discard = radv_rdna2;
+    p.frag_wave64 = radv_rdna2;
 
     // sizes
     p.small_vram_textures = small_vram_textures(allowed, integrated, f.ram);
@@ -1245,6 +1251,10 @@ template <class Get> void device_policy_env(DevicePolicy& p, const DeviceFacts& 
     if (const char* e = get("RX_VK_LAYER_HTILE_DISCARD"); e && *e) {
         p.layer_htile_discard = !env_value_off(e);
         mark(Sw::layer_htile_discard, "RX_VK_LAYER_HTILE_DISCARD", e);
+    }
+    if (const char* e = get("RX_VK_FRAG_WAVE64"); e && *e) {
+        p.frag_wave64 = !env_value_off(e);
+        mark(Sw::frag_wave64, "RX_VK_FRAG_WAVE64", e);
     }
     if (const char* e = get("RX_VK_KINDS_AHEAD"); e && *e) {
         p.kinds_ahead = !env_value_off(e);
@@ -1506,6 +1516,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("color_dcc", p.color_dcc, p.set(Sw::color_dcc));
         l.flag("color_dcc_shadow", p.color_dcc_shadow, p.set(Sw::color_dcc_shadow));
         l.flag("layer_htile_discard", p.layer_htile_discard, p.set(Sw::layer_htile_discard));
+        l.flag("frag_wave64", p.frag_wave64, p.set(Sw::frag_wave64));
         line(l.text);
     }
     {

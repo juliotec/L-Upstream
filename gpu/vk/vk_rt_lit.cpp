@@ -32,6 +32,8 @@
 #include "base_colour_spirv.h"
 #include "rt_roles_spirv.h"
 #include "coat_view.h"   // (kFades)
+#include "fallback_lanes.h"
+#include "fallback_size_policy.h"
 #include "vk_coat.h"
 #include "vk_internal.h"
 #include "material_spirv.h"
@@ -237,6 +239,14 @@ std::unique_ptr<Program> make(const Program& plain, int bits, Replacement* mater
         }
         st.module = ok ? make_module(*words, fault_key, nullptr) : VK_NULL_HANDLE;
         ok = ok && st.module != VK_NULL_HANDLE;
+        // (recompute SPIR-V metadata on the final fragment module — patched or material replacement:
+        // rt_refl_lookup.frag / replacements may add subgroup ops and change word/Phi counts, so wave64_policy must scan *words)
+        if (k == fragment && ok) {
+            st.words = (uint32_t)std::min<size_t>(words->size(), UINT32_MAX);
+            st.phis = fallback_size::spirv_phis(words->data(), words->size());
+            st.calls = fallback_size::spirv_calls(words->data(), words->size());
+            st.lane_free = fallback_lanes::spirv_lane_free(words->data(), words->size());
+        }
         st.code_at = 0, st.code_words = 0;   // (its module stays: nothing lets it go or makes it again)
     }
     if (!ok) {

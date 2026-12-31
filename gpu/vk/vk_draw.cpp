@@ -118,6 +118,7 @@
 #include "vk_gprof.h"
 #include "vk_jobs.h"
 #include "vk_shader.h"
+#include "wave64_policy.h"
 #include "spirv_subg_elim.h"
 #include "spirv_lds_scalar.h"
 #include "spirv_page_coalesce.h"
@@ -340,6 +341,22 @@ compute_pin::Uses compute_program_uses(const Program& p, const Stage& st) {
     compute_pin::Uses u = compute_stage_uses(st, p.shared_memory);
     u.invocations = (uint64_t)p.workgroup[0] * p.workgroup[1] * p.workgroup[2];
     return u;
+}
+/// (longshot, RX_VK_FRAG_WAVE64) Whether a fragment stage should skip the 32-lane subgroup pin and run native Wave64 on
+/// Mesa RADV (RDNA 2): only subgroup-free stages within the word/Phi spill caps (wave64_policy.h).
+bool radv_frag_wave64_unpin(const Stage& st) {
+    if (st.vk_stage != VK_SHADER_STAGE_FRAGMENT_BIT) return false;
+    const wave64_policy::FragInfo fi{
+        st.words,
+        st.phis,
+        st.lane_free,
+        compute_pin::sees_lanes_ops(compute_stage_uses(st, 0)),
+    };
+    return wave64_policy::frag_unpin(dev.policy.frag_wave64, fi);
+}
+/// Effective subgroup-pinning policy tag for warmed_stamp() and longshot_pipelines.bin.built (0 = legacy default).
+uint32_t pipeline_pin_policy_tag() {
+    return wave64_policy::pin_policy_tag(dev.policy.frag_wave64);
 }
 /// (longshot) Whether a game compute program's stage is held to 32 lanes: every one, but on Mesa's Intel driver only those that
 /// can tell their lanes (compute_pin.h: held to 32 lanes that compiler takes minutes and gigabytes over a large program, and
@@ -3418,9 +3435,10 @@ std::string precompile_built_path() { return pipe_notes_path() + ".built"; }
 /// for a play process's
 void precompile_built_write(size_t notes, uint64_t compute_coverage, bool prepared = false) {
     if (env_on("LONGSHOT_PREPARE_ONLY") && !prepared) return;
+    const uint64_t cov = wave64_policy::encode_coverage(compute_coverage, pipeline_pin_policy_tag());
     if (prepared) {
         const std::string path = precompile_built_path(), part = path + ".part";
-        const uint64_t rec[warm_bounded::kPreparedWords] = {pipeline_cache_stamp(), (uint64_t)notes, compute_coverage,
+        const uint64_t rec[warm_bounded::kPreparedWords] = {pipeline_cache_stamp(), (uint64_t)notes, cov,
                                                             pcache_stamp::kBuiltWhole, warm_bounded::kByPreparation};
         bool ok = false;
         if (FILE* f = fopen(part.c_str(), "wb")) {
@@ -3433,7 +3451,7 @@ void precompile_built_write(size_t notes, uint64_t compute_coverage, bool prepar
         return;
     }
     if (FILE* f = fopen(precompile_built_path().c_str(), "wb")) {
-        const uint64_t rec[] = {pipeline_cache_stamp(), (uint64_t)notes, compute_coverage};
+        const uint64_t rec[] = {pipeline_cache_stamp(), (uint64_t)notes, cov};
         fwrite(rec, sizeof rec, 1, f);
         fclose(f);
     }
@@ -4136,7 +4154,8 @@ const ComputePlan& compute_warm_plan() {
 /// and not where the cache's files are not used (MoltenVK's pcache_files_unused: what they compiled would be let go unsaved)
 static bool warm_takes_fallback() {
     const ComputePlan& plan = compute_warm_plan();
-    return (env_on("LONGSHOT_PREPARE_ONLY") || (!programs_load_at_create() && spirv_module_ids_tag() != 0)) &&
+    const bool start_upgrade = !programs_load_at_create() && (spirv_module_ids_tag() != 0 || pipeline_pin_policy_tag() != 0u);
+    return (env_on("LONGSHOT_PREPARE_ONLY") || start_upgrade) &&
            dev.uses_mesh_fallback(true) && !plan.none && !plan.learned_only && !pcache_files_unused();
 }
 /// The marker's compute coverage word: the plan's (ComputePlan::coverage), xored with kFallbackWarmed where the warm built the
@@ -5130,7 +5149,7 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
         si.module = st.module;
         if (rt_xfb_vertex && st.vk_stage == VK_SHADER_STAGE_VERTEX_BIT) si.module = rt_xfb_vertex;   // (rt_xfb_pipeline)
         si.pName = "main";
-        pin_subgroup(si);
+        if (!radv_frag_wave64_unpin(st)) pin_subgroup(si);
         stages.push_back(si);
     }
     // vertex input: the attributes the vertex stage reads; those without a stream read zeros (binding 15)
@@ -22839,6 +22858,7 @@ uint64_t warmed_stamp(bool libraries) {
                           libraries ? (gpl_libs_cached() ? 1u : 3u) : 0u, kWarmRecipe};
     add(v, sizeof v);
     if (const uint64_t mod_tag = spirv_module_ids_tag()) add(&mod_tag, sizeof mod_tag);
+    if (const uint32_t pin = pipeline_pin_policy_tag()) add(&pin, sizeof pin);
     return h;
 }
 /// (longshot) An update: every shader was prepared once here, for another translator. Each release changes the translator, and every
@@ -24016,15 +24036,35 @@ static bool pcache_in_file() {
 /// pcache with bounded memory first (writing longshot_pipelines.bin.built), then reset start's memory baseline before
 /// loading resident programs.
 static bool start_needs_spirv_warm() {
-    return !programs_load_at_create() && !env_on("LONGSHOT_PREPARE_ONLY") && spirv_module_ids_tag() != 0 &&
-           !pcache_files_unused();
+    return !programs_load_at_create() && !env_on("LONGSHOT_PREPARE_ONLY") &&
+           (spirv_module_ids_tag() != 0 || pipeline_pin_policy_tag() != 0u) && !pcache_files_unused();
+}
+/// Estimate the resident second pass's steps (notes + planned compute + mesh fallback programs) before the start-mode warm
+/// so start_steps::begin() reserves them on PrepareBar instead of stalling at 99.9% through the second pass.
+static size_t start_second_pass_steps() {
+    size_t n = start_note_refs(false).size();
+    const ComputePlan& plan = compute_warm_plan();
+    if (!plan.none) {
+        auto compute_keys = program_cache_compute_keys();
+        if (!plan.all)
+            compute_keys.erase(std::remove_if(compute_keys.begin(), compute_keys.end(),
+                                              [&](uint64_t k) { return !plan.keys.count(k); }),
+                               compute_keys.end());
+        n += compute_keys.size();
+    }
+    if (dev.uses_mesh_fallback(true)) {
+        std::vector<uint64_t> fallbacks;
+        program_cache_add_fallback_keys(fallbacks);
+        n += fallbacks.size();
+    }
+    return n;
 }
 static bool precompile_warm_for_start(void (*progress)(size_t done, size_t total)) {
     if (!start_needs_spirv_warm()) return false;
     pcache_init();
     if (pcache_drop_stale() || pcache_file_rejected) remove(precompile_built_path().c_str());
     if (precompile_covers_notes()) return false;
-    start_steps::begin(progress, true, 1);
+    start_steps::begin(progress, true, start_second_pass_steps());
     precompile_warm(progress ? start_steps::warm : nullptr);
     start_note_refs_kept = StartNoteRefs{};
     if (prepare_stopped()) return false;
@@ -26490,14 +26530,10 @@ bool precompile_covers_notes() {
     const size_t n = fread(rec, sizeof(*rec), 3, f);
     fclose(f);
     if (n < 2 || !pipeline_cache_stamp_ok(rec[0])) return false;
-    // (a warm of every compute program covers any; for a Builder's that builds the fallback's stages, only one that built them)
-    if (n == 3 && (rec[2] == (ComputePlan::every ^ kFallbackWarmed) ||
-                   (rec[2] == ComputePlan::every && !(env_on("LONGSHOT_PREPARE_ONLY") && warm_takes_fallback()))))
-        return true;
-    // Play learns more keys as it dispatches them. Its usual start needn't repeat the warm
-    // each time that happens. A Builder must cover its current list, including a Most -> All upgrade.
-    if (env_on("LONGSHOT_PREPARE_ONLY")) return n == 3 && rec[2] == warm_coverage();
-    return n == 2 || !compute_warm_plan().all;
+    const ComputePlan& plan = compute_warm_plan();
+    const bool prepare_only = env_on("LONGSHOT_PREPARE_ONLY");
+    return wave64_policy::coverage_matches(n, rec[2], warm_coverage(), plan.all, prepare_only, pipeline_pin_policy_tag(),
+                                           ComputePlan::every, prepare_only && warm_takes_fallback(), kFallbackWarmed);
 }
 void log_rgba16f_preparation_status() {
     if (!scene_targets_rgba16f()) return;

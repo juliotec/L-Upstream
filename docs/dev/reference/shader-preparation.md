@@ -212,7 +212,12 @@ Because these passes run at module creation rather than translation time, `longs
 `program_cache_stamp()`. Changing a pass, its mode, or its tag therefore invalidates `longshot_module_ids.bin`,
 `longshot_pipelines.bin.built`, and the pipeline cache stamp (keeping `longshot_pipelines.bin` carried within
 `pcache_stamp.h`'s size bound) and triggers a one-time bounded warm (`precompile_warm_for_start` in `start` mode, or
-`precompile_warm` in `create` / `--prepare-shaders` mode) without re-translating `longshot_programs.bin`. If the driver
+`precompile_warm` in `create` / `--prepare-shaders` mode) without re-translating `longshot_programs.bin`. Similarly,
+`RX_VK_FRAG_WAVE64` (`wave64_policy.h`, default on for Mesa RADV RDNA 2) encodes its non-legacy pinning tag + revision
+(`kPolicyRev`) into `warmed_stamp()` and `longshot_pipelines.bin.built` word 2 without changing `longshot_programs.bin`,
+so `precompile_warm_for_start` runs in `start` mode whenever `.built` does not hold (including after a policy change,
+limit revision bump, or translator stamp update) and estimates the resident second pass's steps on `PrepareBar` before
+warming. If the driver
 fails or faults during `vkCreateShaderModule` on a rewritten shader module, `extern_guarded_shader_module` retries once
 with the original unrewritten SPIR-V words (opening a second journal entry when running under `--prepare-shaders`).
 In-process faults caught by the renderer (including pipeline-creation faults, which do not retry at module creation)

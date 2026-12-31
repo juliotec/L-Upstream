@@ -147,6 +147,7 @@ VkResult graphics_with(VkPipelineCache, const VkGraphicsPipelineCreateInfo* ci, 
     stride_modes.emplace_back(*out, static_stride);
     return VK_SUCCESS;
 }
+static bool radv_frag_wave64_unpin(const Stage&) { return false; }
 #include "cut/pstate_build.inc"
 
 // Replay actual cache decisions; buffer resolution and Vulkan calls are authored stand-ins.

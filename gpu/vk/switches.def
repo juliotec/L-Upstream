@@ -577,6 +577,7 @@ SW(RX_VK_FOOTPRINT_LINES, diag, bool, "off", "Draws the RX_VK_FOOTPRINT programs
 SW(RX_VK_FORCE_LINEAR, diag, bool, "off (the game's filters)", "1 makes every sampler linear, for an A/B of the nearest-filter artifacts.")
 SW(RX_VK_FORCE_MESH_FALLBACK, diag, bool, "off: RX_VK_MESH_SHADERS or the automatic rule decides", "A test: forces the compute fallback for task and mesh programs where the GPU has mesh shaders.")
 SW(RX_VK_FORCE_UPSCALE_STUB, diag, int, "0: networks take the fallback only where they fail or are slow", "A test: 1 sends upscale networks other than gameplay's to the fallback stub, 2 all of them.")
+SW(RX_VK_FRAG_WAVE64, hw, bool, "on on Mesa RADV (RDNA 2), off elsewhere: unpins subgroup-free fragment shaders (<= 27000 words and <= 620 Phis) from 32 lanes (device_policy.h, wave64_policy.h)", "0 (or off, false, no) keeps them pinned to 32 lanes; 1 forces on.")
 SW(RX_VK_FRAMEGEN, kill, bool, "allowed: the menu's Frame generation row decides", "=0 keeps frame generation off whatever the menu says.")
 SW(RX_VK_FRAMELOG, diag, string, "unset: no frame log", "<path> records every presented frame at 320x180 with its time, and traps dark frames.")
 SW(RX_VK_FRAMELOG_DROP, diag, bool, "off", "=1 keeps the frame log's readback and dark-frame trap but writes no records.")

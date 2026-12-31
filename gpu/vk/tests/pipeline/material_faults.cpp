@@ -4,6 +4,8 @@
 #include "std_all.h"
 #include "gpu/vk/base_colour_push.h"
 #include "gpu/vk/driver_faults.h"
+#include "gpu/vk/fallback_lanes.h"
+#include "gpu/vk/fallback_size_policy.h"
 #include "gpu/vk/material_keys.h"
 
 namespace {
@@ -49,6 +51,8 @@ void vkDestroyShaderModule(int, VkShaderModule, void*) {}
 
 struct Stage {
     int vk_stage, module = 0, code_at = 0, code_words = 0;
+    uint32_t words = 0, phis = 0, calls = 0;
+    bool lane_free = false;
     struct {
         std::vector<int> constant_buffer_descriptors{1}, storage_buffers_descriptors{2},
                          texture_buffer_descriptors{3}, image_buffer_descriptors{4},

@@ -597,7 +597,7 @@ replace = [["^ (warm_takes_fallback() ? kFallbackWarmed : 0)", "^ 0"]]
 
 [[warm_coverage.mutant]]
 name = "start mode with active SPIR-V passes skips mesh fallback stages in warm"
-replace = [["(!programs_load_at_create() && spirv_module_ids_tag() != 0)", "false"]]
+replace = [["!programs_load_at_create() && (spirv_module_ids_tag() != 0 || pipeline_pin_policy_tag() != 0u)", "false"]]
 
 [warm_fallback_keys]
 source = "gpu/vk/vk_progcache.cpp"
@@ -634,7 +634,7 @@ parts = [{block = "uint64_t pipeline_cache_stamp() {"}, {block = "bool pipeline_
 
 [[warm_built.mutant]]
 name = "a play warm of every compute program covers a Builder that builds the fallback's stages"
-replace = [["!(env_on(\"LONGSHOT_PREPARE_ONLY\") && warm_takes_fallback())", "true"]]
+replace = [["prepare_only && warm_takes_fallback()", "false"]]
 
 [[warm_built.mutant]]
 name = "every writer leaves the marker in a --prepare-shaders run"
@@ -670,11 +670,15 @@ replace = [["programs_start_measure(true);", ""]]
 
 [[start_spirv_warm.mutant]]
 name = "start mode runs bounded SPIR-V warm when pcache files are unused"
-replace = [["&&\n           !pcache_files_unused();", ";"]]
+replace = [["&& !pcache_files_unused();", ";"]]
+
+[[start_spirv_warm.mutant]]
+name = "start mode warm reserves 1 step instead of second pass estimate"
+replace = [["start_second_pass_steps()", "1"]]
 
 [[start_spirv_warm.mutant]]
 name = "start mode runs bounded SPIR-V warm when all SPIR-V passes are off"
-replace = [["&& spirv_module_ids_tag() != 0", ""]]
+replace = [["(spirv_module_ids_tag() != 0 || pipeline_pin_policy_tag() != 0u) && ", ""]]
 
 [[start_spirv_warm.mutant]]
 name = "start mode keeps stale marker after rejected pipeline cache"

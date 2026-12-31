@@ -5,3 +5,4 @@ ls_test(compute_own_turn SOURCES compute_own_turn.cpp CUTS compute_turn compute_
 ls_test(compute_pin SOURCES compute_pin.cpp WARN)
 ls_test(compute_warm_apart SOURCES compute_warm_apart.cpp CUTS warm_computes_apart WARN)
 ls_test(compute_source OPTIMIZE SOURCES compute_source.cpp)
+ls_test(wave64_policy SOURCES wave64_policy.cpp WARN)
