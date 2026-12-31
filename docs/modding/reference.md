@@ -1336,7 +1336,7 @@ Ends this mod's rate of Link's rolls (`setRollRate`): the other mods' stay.
 setAge(age: string, options?: AgeSwitchOptions) -> Promise<value>
 ```
 
-Makes Link the child or the adult, as the Debug tab's Switch age does: the game's own age flag (`Sequence_IsChildhood`) set, then the map loaded again for that age (the same place's map of the other age, else the Market's) through the game's map change, as `world.travel` is (the same queue, the same waits). For a randomizer's starting age. Already that age: nothing is done, and it settles `{ done: true, map: null }`. Use `{ whileHere: true }` for an action tied to the current player and map. This does not change the destination or the Market fallback.
+Makes Link the child or the adult, as the Debug tab's Switch age does: the game's own age flag (`Sequence_IsChildhood`) set, then the map loaded again for that age (the same place's map of the other age, else the Market's) through the game's map change, as `world.travel` is (the same queue, the same waits). For a randomizer's starting age. Already that age: nothing is done, and it settles `{ done: true, map: null }`. Use `{ whileHere: true }` for an action tied to the current player and map. Add `keepPosition: true` to start the other age at Link's departure point for ordinary doorway arrivals on matching maps. Special arrivals, different layouts and the Market fallback keep their normal starts. Terrain may differ between ages.
 
 | | |
 |---|---|
@@ -1345,7 +1345,7 @@ Makes Link the child or the adult, as the Debug tab's Switch age does: the game'
 | Since | 0.1 |
 | Feature | `player.setAge` |
 | `age` | `string`: `"child"` or `"adult"`. |
-| `options` | [AgeSwitchOptions](#ageswitchoptions-record): Whether to require the current player and map until the game takes the request. |
+| `options` | [AgeSwitchOptions](#ageswitchoptions-record): Whether to require the same player and map until the request is taken and to keep the departure point. |
 | Returns | a Promise of [`value`](#values): `{ done, map, why }`, as `world.travel` settles. |
 | Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
@@ -10837,6 +10837,7 @@ An options record: every field may be left out. Optional guards for an age reque
 | Field | Type | Meaning | Feature |
 |---|---|---|---|
 | `whileHere` | `bool` | Require play when asked. Cancel a waiting trip on a load, event, return to title, change of player, map, age or working save, mod stop or withdrawal of state.write. Defaults to false so a starting age can be requested before play. |  |
+| `keepPosition` | `bool` | Use Link's departure point for ordinary doorway arrivals on matching maps. Requires whileHere. Special arrivals, other layouts and the Market fallback keep their normal starts. No terrain check. |  |
 
 ### TravelOptions (record)
 
@@ -12377,6 +12378,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `player.roll` | function |
 | `player.set` | function |
 | `player.setAge` | function |
+| `player.setAge.keepPosition` | option |
 | `player.setAge.whileHere` | option |
 | `player.setFullMagicHighlight` | function |
 | `player.setPosition` | function |

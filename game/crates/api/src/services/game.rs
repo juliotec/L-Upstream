@@ -1094,7 +1094,7 @@ impl PlayerApi for Services {
     }
 
     fn set_age(&self, cx: &mut CallCx<'_>, age: &str, options: &AgeSwitchOptions, promise: Promise) -> ApiResult<()> {
-        self.travel_age(cx, age, options.while_here == Some(true), promise)
+        self.travel_age(cx, age, options.while_here == Some(true), options.keep_position == Some(true), promise)
     }
 
     fn provide_stat(&self, cx: &mut CallCx<'_>, stat: PlayerStat, value: &Json) -> ApiResult<()> {

@@ -1431,6 +1431,26 @@ signature = "395a9668 910ca277 5280189c f9000bea 37080008/fff8001f"   # (ldrb w8
 builds.e0f3ccfa = { fn = "f_82c415e0", offset = 0x14c }
 
 [[site]]
+name = "player.arrival"
+fingerprint = { calls = ["f_804e6630"], size = [47, 47] }
+engine = "hos_site_player_arrival"
+doc = "An actor's direct placement (actors.setPositionDirect), before the game consumes its point"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:actor", "x1:ptr:position", "x2:u64:flags"]
+builds.e0f3ccfa = { fn = "f_80964e70" }
+
+[[site]]
+name = "player.creation"
+fingerprint = { calls = ["f_801c51b0", "f_8098b600", "f_83afdf10"], size = [825, 825] }
+engine = "hos_site_player_creation"
+doc = "An actor's creation request (spawn.create), before the game consumes its point"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:manager", "x1:ptr:name", "x2:ptr:place"]
+builds.e0f3ccfa = { fn = "f_80392a70" }
+
+[[site]]
 name = "player.pose"
 engine = "hos_site_player_pose"
 doc = "An actor's pose matrix (x25) has been written by its movement update (x19 the actor)"

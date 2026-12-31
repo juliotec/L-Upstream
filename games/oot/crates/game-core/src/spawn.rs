@@ -647,19 +647,29 @@ impl Spawner {
 
     /// The taken actor placed, once: the engine's transform setter, and its own copies of the place.
     fn actor_place(g: &mut GuestCtx<'_>, link: &LinkSide, actor: u64, ask: &Ask) {
+        Self::place_transform(g, link.scratch, actor, &ask.pos, &ask.rot);
+    }
+
+    pub(crate) fn place_transform(
+        g: &mut GuestCtx<'_>,
+        scratch: u64,
+        actor: u64,
+        position: &[f32; 3],
+        rotation: &[f32; 9],
+    ) {
         let mut m = [0f32; 12];
         for r in 0..3 {
-            m[4 * r..4 * r + 3].copy_from_slice(&ask.rot[3 * r..3 * r + 3]);
-            m[4 * r + 3] = ask.pos[r];
+            m[4 * r..4 * r + 3].copy_from_slice(&rotation[3 * r..3 * r + 3]);
+            m[4 * r + 3] = position[r];
         }
         let mut bytes = [0u8; 48];
         put_floats(&mut bytes, &m);
-        if mem::write_bytes(link.scratch, 0, &bytes) {
-            let _ = call::spawn::set_matrix(g, call_sp(g), actor, link.scratch);
+        if mem::write_bytes(scratch, 0, &bytes) {
+            let _ = call::spawn::set_matrix(g, call_sp(g), actor, scratch);
         }
         let (mut pos, mut rot) = ([0u8; 12], [0u8; 36]);
-        put_floats(&mut pos, &ask.pos);
-        put_floats(&mut rot, &ask.rot);
+        put_floats(&mut pos, position);
+        put_floats(&mut rot, rotation);
         let _ = mem::write_bytes(actor, layout::ACTOR_POS, &pos)
             && mem::write_bytes(actor, layout::ACTOR_ROT, &rot)
             && mem::write_bytes(actor, layout::ACTOR_POS2, &pos)

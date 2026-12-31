@@ -1285,6 +1285,7 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `player.roll`,
 `player.set`,
 `player.setAge`,
+`player.setAge.keepPosition`,
 `player.setAge.whileHere`,
 `player.setFullMagicHighlight`,
 `player.setPosition`,

@@ -390,6 +390,9 @@ pub fn flight_shortcut_ready() -> bool {
 
 // ---- the actions ----
 
+/// Only in a movie. A replay samples its own player at the switch, just as a live request does.
+/// This code does not add a Debug tab or live input command.
+const AGE_AT_PLAYER: i32 = 4;
 /// The age switch's action code (the Debug tab's Age row).
 pub const AGE_ACTION: i32 = 999;
 /// The first teleport's action code: destination `i` is this plus `i`.
@@ -633,9 +636,16 @@ fn set_hold(f: impl FnOnce(&mut FlightHold)) {
 /// the Debug tab's tools, the control bridge's state tap and the input movie.
 pub fn player_update(g: &mut GuestCtx<'_>, actor: u64) {
     set_hold(|h| h.pose_actor = 0);
+    let Some(components) = player_components(actor) else {
+        return;
+    };
+    update_link(g, actor, components);
+}
+
+fn player_components(actor: u64) -> Option<u64> {
     let vtable = Location::actors_vtable.addr();
     if vtable == 0 || mem::read::<u64>(actor, 0) != Some(vtable) {
-        return;
+        return None;
     }
     let components = layout::ACTOR_COMPONENTS.read(actor).unwrap_or(0);
     let movement = if components != 0 { layout::COMPONENTS_MOVEMENT.read(components).unwrap_or(0) } else { 0 };
@@ -643,7 +653,18 @@ pub fn player_update(g: &mut GuestCtx<'_>, actor: u64) {
         || layout::MOVEMENT_ACTOR.read(movement) != Some(actor)
         || !crate::session::is_player(movement - layout::MOVEMENT_IN_PLAYER)
     {
-        return;
+        return None;
+    }
+    Some(components)
+}
+
+fn update_link(g: &mut GuestCtx<'_>, actor: u64, components: u64) {
+    // Initialise the new actor before publishing it to the mod and control services.
+    if travel::arrival_pending()
+        && let Some(player) = arrival_player(actor)
+        && let Ok(mut tools) = TOOLS.try_lock()
+    {
+        tools.travel.observe_player(g, player);
     }
     crate::player::seen(actor);
     crate::session::note_player_seen();
@@ -720,12 +741,14 @@ impl Tools {
         let mut bridge_starter = None;
         // (a teleport's own arrival, a mod's entrance: moved out with its ask)
         let mut arrive: Option<travel::Entrance> = None;
+        let mut keep_position = false;
         if code == 0
             && let Some((ticket, ask)) = travel::take()
         {
             bridge = Some(ticket);
             match ask {
-                Ask::Age { adult } => {
+                Ask::Age { adult } | Ask::AgeAtPlayer { adult } => {
+                    keep_position = matches!(ask, Ask::AgeAtPlayer { .. });
                     code = AGE_ACTION;
                     bridge_adult = Some(adult);
                 }
@@ -746,11 +769,16 @@ impl Tools {
             // (the recording's action goes alone, the same as the one refused too: its age switch is a switch, as it was
             // taken, and Link starts its teleport)
             bridge_adult = None;
+            keep_position = false;
             bridge_starter = None;
             arrive = None;
             if let Some(t) = bridge.take() {
                 travel::finish(t, Outcome::Refused(Refusal::RecordingPlays));
             }
+        }
+        if given == AGE_AT_PLAYER && (live == 0 || dropped) {
+            code = AGE_ACTION;
+            keep_position = true;
         }
         // (a playback's teleport: the arrival recorded with it, as the live one was; given only with an action, so
         // nothing is asked on the frames without one. A route's entrance this build lacks was not given (code 0) and
@@ -782,7 +810,10 @@ impl Tools {
                     }
                     taken = 0;
                 } else {
-                    let r = self.travel.toggle_age(g, actor);
+                    let r = self.travel.switch_age(g, actor, keep_position);
+                    if keep_position {
+                        taken = if r.is_ok() { AGE_AT_PLAYER } else { 0 };
+                    }
                     if let Some(t) = bridge {
                         travel::finish(t, Outcome::of(r));
                     }
@@ -1045,7 +1076,7 @@ fn camera_right() -> (f32, f32) {
 }
 
 /// Writes the position the controller's move reads: three floats and a zero word.
-fn write_position(arg: u64, pos: [f32; 3]) -> bool {
+pub(crate) fn write_position(arg: u64, pos: [f32; 3]) -> bool {
     let mut b = [0u8; 16];
     for (i, p) in pos.iter().enumerate() {
         b[i * 4..i * 4 + 4].copy_from_slice(&p.to_le_bytes());
@@ -1757,6 +1788,47 @@ pub(crate) fn on_player_update(cx: &mut SiteCx<'_, '_>) -> i32 {
     0
 }
 
+fn arrival_player(actor: u64) -> Option<crate::actors::ActorRef> {
+    let player = crate::actors::ActorRef { address: actor, serial: crate::layout::actors::SERIAL.read(actor)? };
+    crate::actors::is_there(player).then_some(player)
+}
+
+/// Only arm placement when the game actually requests the player for the new age.
+pub(crate) fn on_player_creation(cx: &mut SiteCx<'_, '_>) -> i32 {
+    if !travel::arrival_pending() {
+        return 0;
+    }
+    let g = cx.guest();
+    let mut name = [0u8; b"Player_Adult\0".len()];
+    if let Some(text) = mem::copy::<u64>(g.x(1), 0)
+        && mem::copy_bytes(text, 0, &mut name)
+        && matches!(&name, b"Player_Child\0" | b"Player_Adult\0")
+        && let Ok(mut tools) = TOOLS.try_lock()
+    {
+        tools.travel.creation(&name == b"Player_Child\0", crate::session::loading());
+    }
+    0
+}
+
+/// At the game's own placement. The point belongs to the traveller, never to the caller's vector.
+pub(crate) fn on_player_arrival(cx: &mut SiteCx<'_, '_>) -> i32 {
+    if !travel::arrival_pending() {
+        return 0;
+    }
+    let g = cx.guest();
+    let actor = g.x(0);
+    if actor == 0 || player_components(actor).is_none() {
+        return 0;
+    }
+    if let Some(player) = arrival_player(actor)
+        && let Ok(mut tools) = TOOLS.try_lock()
+        && let Some(point) = tools.travel.arrival_point(player, g.x(2) == 0)
+    {
+        g.set_x(1, point);
+    }
+    0
+}
+
 /// player.pose (before +0x198, where the update's two paths meet): the actor in x19 and its pose matrix in x25.
 pub(crate) fn on_player_pose(cx: &mut SiteCx<'_, '_>) -> i32 {
     let g = cx.guest();
@@ -1884,6 +1956,31 @@ mod tests {
     fn sent_start(tools: &Tools) -> String {
         let b = fake::read(tools.travel.strings_at() + crate::layout::travel::STRINGS_START_AT, 64);
         String::from_utf8_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(64)]).into_owned()
+    }
+
+    #[test]
+    fn replayed_age_at_player_requires_the_departure_point_except_on_fallback() {
+        let _one = lock(&ACTION_TESTS);
+        assert_eq!(Action::from_code(AGE_AT_PLAYER), None, "no new live command");
+        for (map, code, sent) in [
+            ("HyruleField_Adult", AGE_AT_PLAYER, false),
+            ("HyruleField_Adult", AGE_ACTION, true),
+            ("WaterTemple", AGE_AT_PLAYER, true),
+        ] {
+            let game = travel::tests::AgeGame::new(false, false, true);
+            game.maps(map, "");
+            fake::set_movie(fake::MovieState {
+                active: true,
+                playing: true,
+                give: Some((code, None)),
+                ..Default::default()
+            });
+            let mut raw = guest::Ctx::zeroed();
+            raw.x[31] = travel::tests::AgeGame::SP;
+            Tools::new().update(&mut GuestCtx::new(&mut raw), 0, 0);
+            assert_eq!(game.requests.get(), u32::from(sent), "{map}: no player to sample");
+            assert_eq!(fake::movie_taken(), vec![(if sent { code } else { 0 }, None)]);
+        }
     }
 
     #[test]

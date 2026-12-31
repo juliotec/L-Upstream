@@ -259,7 +259,7 @@ impl Services {
 
     fn travel_queue(&self, cx: &CallCx<'_>, request: game_core::travel::Ask, while_here: bool, promise: Promise) {
         use game_core::travel::{self, Ask};
-        let age = matches!(request, Ask::Age { .. });
+        let age = matches!(request, Ask::Age { .. } | Ask::AgeAtPlayer { .. });
         let settle: fn(Promise, Json) =
             if age { crate::bindings::resolve::player_set_age } else { crate::bindings::resolve::world_travel };
         let mut w = self.world.borrow_mut();
@@ -286,6 +286,7 @@ impl Services {
         } else {
             match request {
                 Ask::Age { adult } => Some(travel::ask_age(adult)),
+                Ask::AgeAtPlayer { .. } => None,
                 Ask::Teleport(index, starter, arrive) => travel::ask_teleport_with(index, starter, arrive),
             }
         };
@@ -356,7 +357,15 @@ impl Services {
     }
 
     /// `player.setAge`.
-    pub(crate) fn travel_age(&self, cx: &CallCx<'_>, age: &str, while_here: bool, promise: Promise) -> ApiResult<()> {
+    pub(crate) fn travel_age(
+        &self,
+        cx: &CallCx<'_>,
+        age: &str,
+        while_here: bool,
+        keep_position: bool,
+        promise: Promise,
+    ) -> ApiResult<()> {
+        use game_core::travel::Ask;
         if while_here && !self.feature_by_name("player.setAge.whileHere") {
             return Err(ApiError::not_available("player.setAge.whileHere"));
         }
@@ -368,7 +377,18 @@ impl Services {
                 return Err(ApiError::argument(format!("an age is \"child\" or \"adult\", not {shown:?}")));
             }
         };
-        self.travel_queue(cx, game_core::travel::Ask::Age { adult }, while_here, promise);
+        let request = if keep_position {
+            if !while_here {
+                return Err(ApiError::argument("keepPosition needs whileHere: true"));
+            }
+            if !self.feature_by_name("player.setAge.keepPosition") {
+                return Err(ApiError::not_available("player.setAge.keepPosition"));
+            }
+            Ask::AgeAtPlayer { adult }
+        } else {
+            Ask::Age { adult }
+        };
+        self.travel_queue(cx, request, while_here, promise);
         Ok(())
     }
 

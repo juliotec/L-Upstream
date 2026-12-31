@@ -1305,6 +1305,10 @@ impl World {
         host_sys::fake::map(DAMAGE_BASE, 0x1000);
         host_sys::fake::add_function(DAMAGE_BASE, |_| host_sys::call::CallResult::default());
         locations::set(Location::actors_registerDamage, DAMAGE_BASE);
+        // Keep the travel stub in the same isolated page so actor allocation order stays stable.
+        let direct = DAMAGE_BASE + 8;
+        host_sys::fake::add_function(direct, |_| host_sys::call::CallResult::default());
+        locations::set(Location::actors_setPositionDirect, direct);
     }
 
     /// The models' units' material setter (`actors.setMaterialVisible`): a class whose slot +0x1c8 holds it, in

@@ -982,17 +982,29 @@ fn turner(actor: u64) -> Option<u64> {
     super::controller_with(actor, layout::CCT_CHANGE_ROTATION_SLOT, Location::actors_cctChangeRotation)
 }
 
+/// Initialise a player's controller at a map start, using direct placement when there is no controller.
+pub(crate) fn place_at_start(g: &mut GuestCtx<'_>, actor: u64, pos: [f32; 3]) -> bool {
+    place_on_stack(g, actor, super::controller(actor), pos)
+}
+
+/// Both calls run on the stack at their vector. Never pass a persistent placement buffer as that stack.
+fn place_on_stack(g: &mut GuestCtx<'_>, actor: u64, controller: Option<u64>, pos: [f32; 3]) -> bool {
+    let Some(arg) = below_stack(g, &[pos[0], pos[1], pos[2], 0.0]) else { return false };
+    match controller {
+        Some(c) => call::actors::cct_change_position(g, c, arg).is_ok(),
+        None => call::actors::set_position_direct(g, actor, arg).is_ok(),
+    }
+}
+
 /// The controller moved by its own method, called on this thread (the Debug tab's flight calls it so); without one,
 /// the main rigid body's transform with its own rotation now, or with the rotation of the same write (one call, made
 /// by [`write_rot`]).
 fn write_pos(g: &mut GuestCtx<'_>, e: &WriteEntry) -> bool {
     if WriteKinds(e.what).contains(WriteKinds::EXACT) {
-        let Some(arg) = below_stack(g, &[e.pos[0], e.pos[1], e.pos[2], 0.0]) else { return false };
-        return call::actors::set_position_direct(g, e.actor, arg).is_ok();
+        return place_on_stack(g, e.actor, None, e.pos);
     }
     if let Some(c) = super::controller(e.actor) {
-        let Some(arg) = below_stack(g, &[e.pos[0], e.pos[1], e.pos[2], 0.0]) else { return false };
-        return call::actors::cct_change_position(g, c, arg).is_ok();
+        return place_on_stack(g, e.actor, Some(c), e.pos);
     }
     let Some(body) = super::body(e.actor) else { return false };
     if WriteKinds(e.what).contains(WriteKinds::ROT) && turner(e.actor).is_none() {

@@ -146,6 +146,16 @@ pub fn has(name: &str) -> bool {
         "player.setRollRate" | "player.clearRollRate" => {
             player_has(crate::player::field::ROLLING) && crate::anim::features().rate
         }
+        "player.setAge.keepPosition" => {
+            has("player.setAge.whileHere")
+                && placed("player.arrival")
+                && placed("player.creation")
+                && actors_have(Actors::WRITE_POS)
+                && crate::locations::Location::flags_setBool.func().is_some()
+                && crate::locations::Location::spawn_setMatrix.func().is_some()
+                && actors_have(Actors::WRITE_POS_EXACT)
+                && player_has(crate::player::field::POS)
+        }
         "player.setAge.whileHere" | "world.travel.whileHere" => {
             use crate::locations::Location;
             // These are build placements. The player and managers themselves need only be live when asked.
@@ -406,11 +416,29 @@ mod tests {
         host_sys::fake::reset();
         fake::reset();
         fake::set_for_build(crate::layout::queries::BUILD);
-        for name in ["player.setAge.whileHere", "world.travel.whileHere"] {
+        for name in ["player.setAge.whileHere", "world.travel.whileHere", "player.setAge.keepPosition"] {
             let here = || has(name);
             assert!(with_placed(|_| true, here), "the build has the guard before a game starts");
             assert!(!with_placed(|s| s != "player.update", here));
             assert!(!with_placed(|s| s != "menu.update", here));
+            assert_eq!(with_placed(|s| s != "player.arrival", here), name != "player.setAge.keepPosition");
+            assert_eq!(with_placed(|s| s != "player.creation", here), name != "player.setAge.keepPosition");
+            let setter = Location::flags_setBool.addr();
+            fake::set(Location::flags_setBool, 0);
+            assert_eq!(with_placed(|_| true, here), name != "player.setAge.keepPosition");
+            fake::set(Location::flags_setBool, setter);
+            let controller = Location::actors_cctChangePosition.addr();
+            fake::set(Location::actors_cctChangePosition, 0);
+            assert_eq!(with_placed(|_| true, here), name != "player.setAge.keepPosition");
+            fake::set(Location::actors_cctChangePosition, controller);
+            let matrix = Location::spawn_setMatrix.addr();
+            fake::set(Location::spawn_setMatrix, 0);
+            assert_eq!(with_placed(|_| true, here), name != "player.setAge.keepPosition");
+            fake::set(Location::spawn_setMatrix, matrix);
+            let original = Location::actors_setPositionDirect.addr();
+            fake::set(Location::actors_setPositionDirect, 0);
+            assert_eq!(with_placed(|_| true, here), name != "player.setAge.keepPosition");
+            fake::set(Location::actors_setPositionDirect, original);
             for location in [Location::flags_manager, Location::state_eventMgr, Location::actors_vtable] {
                 let saved = location.addr();
                 assert_ne!(saved, 0, "the supported build names {location:?}");

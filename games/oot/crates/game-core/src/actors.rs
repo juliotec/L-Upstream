@@ -43,6 +43,7 @@ mod list;
 mod writes;
 #[cfg(test)]
 pub(crate) use writes::hold_hit_for_test;
+pub(crate) use writes::place_at_start;
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};

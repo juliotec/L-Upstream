@@ -287,6 +287,7 @@ fn version_record_has_what_the_supported_build_gives() {
         "actors.list",
         "game.songbookPreview",
         "player.setAge.whileHere",
+        "player.setAge.keepPosition",
         "world.travel.whileHere",
         "items.equipmentConfirmed",
         "items.setClearOnReselect",

@@ -690,6 +690,42 @@ pub const TELEPORT_GAP_NS: i64 = 8_000_000_000;
 /// The follow-up looks at a request this long after it was sent.
 pub const TELEPORT_CHECK_NS: i64 = 1_500_000_000;
 
+/// The same map or its child/adult variant, never a fallback into another layout.
+fn paired(current: &str, target: &str, child: bool) -> bool {
+    let (from, to) = if child { ("_Child", "_Adult") } else { ("_Adult", "_Child") };
+    current == target || current.strip_suffix(from).is_some_and(|stem| target.strip_suffix(to) == Some(stem))
+}
+
+// Only skip an ordinary doorway walk. Story and dungeon arrivals may have other work to do.
+fn at_departure(current: &str, to: Arrival, child: bool) -> bool {
+    paired(current, to.map, child) && to.boot.starts_with("Dm_SY_BancChangeArrive")
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ArrivalPoint {
+    pos: [f32; 3],
+    created: bool,
+    updates: u8,
+    arriving: Option<ActorRef>,
+    departing: ActorRef,
+    data: GameData,
+    title: Option<i64>,
+    child: bool,
+    map: &'static str,
+}
+
+static ARRIVING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn arrival_pending() -> bool {
+    ARRIVING.load(Ordering::Acquire)
+}
+
+/// One replacement for the destination's normal start, preserved on retry.
+enum Start {
+    Entrance(Entrance),
+    Player(ArrivalPoint),
+}
+
 /// The last request's state, for the 8 s guard and the follow-up.
 #[derive(Debug, Default)]
 struct Teleport {
@@ -705,6 +741,7 @@ struct Teleport {
     pending: Option<&'static str>,
     /// The last request is an age switch's the game answered 0, and has not taken yet.
     age_wait: Option<AgeWait>,
+    start: Option<ArrivalPoint>,
     /// The starter the last request named in place of Link (sent again with it).
     starter: Option<ActorRef>,
     /// The arrival the last request sent was given (a mod's entrance), which the follow-up sends again with it.
@@ -719,6 +756,8 @@ pub struct Traveller {
     last: Teleport,
     /// The request's strings (guest memory that stays): 0 until first needed.
     strings: u64,
+    point: u64,
+    place: u64,
     inventory_next: i64,
     probed: bool,
     /// The last map line logged.
@@ -755,10 +794,13 @@ impl Traveller {
                 resent: false,
                 pending: None,
                 age_wait: None,
+                start: None,
                 starter: None,
                 arrive: None,
             },
             strings: 0,
+            point: 0,
+            place: 0,
             inventory_next: 0,
             probed: false,
             logged: String::new(),
@@ -800,6 +842,23 @@ impl Traveller {
         starter: Option<ActorRef>,
         arrive: Option<Entrance>,
     ) -> Result<Sent, Refusal> {
+        self.send(g, actor, index, child, starter, arrive.map(Start::Entrance))
+    }
+
+    fn send(
+        &mut self,
+        g: &mut GuestCtx<'_>,
+        actor: u64,
+        index: usize,
+        child: Option<bool>,
+        starter: Option<ActorRef>,
+        start: Option<Start>,
+    ) -> Result<Sent, Refusal> {
+        let (arrive, point) = match start {
+            Some(Start::Entrance(e)) => (Some(e), None),
+            Some(Start::Player(p)) => (None, Some(p)),
+            None => (None, None),
+        };
         let d = DESTINATIONS.get(index).ok_or(Refusal::NoSuchDestination)?;
         let now = host_sys::time::now_ns();
         if self.last.requested_at != 0 && now - self.last.requested_at < TELEPORT_GAP_NS {
@@ -849,6 +908,8 @@ impl Traveller {
         // kept below, and the log at the end says what was sent)
         let (start, boot) = match &arrive {
             Some(e) => (e.start.clone(), ""),
+            // The entrance walk would move the player away from the requested point.
+            None if point.is_some() => (to.start.to_owned(), ""),
             None => (to.start.to_owned(), to.boot),
         };
         // (a longer name than the request's strings hold: never given (the API and the reader hold them to it), refused
@@ -912,6 +973,8 @@ impl Traveller {
         self.last.check_at = now + TELEPORT_CHECK_NS;
         self.last.resent = false; // (a new request: the follow-up may send it once more)
         self.last.destination = index;
+        self.last.start = if ok { point } else { None };
+        ARRIVING.store(self.last.start.is_some(), Ordering::Release);
         self.last.pending = ok.then_some(to.map);
         self.last.starter = starter;
         self.last.answer = answer;
@@ -936,6 +999,10 @@ impl Traveller {
     /// map change: at once when it answers other than 0, else when the follow-up sees it under way. A map change refused
     /// or dropped changes no age, in play or in a save.
     pub fn toggle_age(&mut self, g: &mut GuestCtx<'_>, actor: u64) -> Result<Sent, Refusal> {
+        self.switch_age(g, actor, false)
+    }
+
+    pub(crate) fn switch_age(&mut self, g: &mut GuestCtx<'_>, actor: u64, keep: bool) -> Result<Sent, Refusal> {
         let mgr = GameData::current();
         let Some((m, child)) = mgr.zip(child_now(mgr)) else {
             log::info("cheats: age toggle: Sequence_IsChildhood not found");
@@ -953,14 +1020,135 @@ impl Traveller {
             if child { "child" } else { "adult" },
             if child { "adult" } else { "child" },
         ));
-        let sent = self.teleport_as(g, actor, target, Some(!child), None, None).inspect_err(|_| {
+        let start = if keep {
+            if reserved_before || self.last.start.is_some() {
+                return Err(Refusal::InProgress);
+            }
+            let to = DESTINATIONS[target].arrival(!child).ok_or(Refusal::NoSuchDestination)?;
+            if at_departure(&current, to, child) {
+                let map = to.map;
+                let departing = crate::player::actor_ref().filter(|r| r.address == actor).ok_or(Refusal::NotBuilt)?;
+                let pos = crate::player::pos(actor).ok_or(Refusal::NotBuilt)?;
+                if self.point == 0 {
+                    self.point = host_sys::mem::sys_alloc(16, 16).ok_or(Refusal::OutOfMemory)?;
+                }
+                if !crate::debug::write_position(self.point, pos) {
+                    return Err(Refusal::NotBuilt);
+                }
+                if self.place == 0 {
+                    self.place =
+                        host_sys::mem::sys_alloc(crate::layout::spawn::SCRATCH_SIZE, 16).ok_or(Refusal::OutOfMemory)?;
+                }
+                Some(ArrivalPoint {
+                    pos,
+                    created: false,
+                    updates: 0,
+                    arriving: None,
+                    departing,
+                    data: m,
+                    title: crate::menus::title_seen_ns(),
+                    child: !child,
+                    map,
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let sent = self.send(g, actor, target, Some(!child), None, start.map(Start::Player)).inspect_err(|_| {
             log::info("cheats: age toggle not made, the map change was not requested");
         })?;
         if sent.accepted {
-            return if Self::set_age(g, m, !child) { Ok(sent) } else { Err(Refusal::AgeNotWritten) };
+            if Self::set_age(g, m, !child) {
+                return Ok(sent);
+            }
+            self.forget_point();
+            return Err(Refusal::AgeNotWritten);
         }
         self.last.age_wait = Some(AgeWait { child: !child, same_map: current == sent.map, reserved_before });
         Ok(sent)
+    }
+
+    fn forget_point(&mut self) {
+        self.last.start = None;
+        ARRIVING.store(false, Ordering::Release);
+    }
+
+    fn valid(&self, start: ArrivalPoint) -> bool {
+        GameData::current() == Some(start.data)
+            && crate::menus::title_seen_ns() == start.title
+            && (0..45_000_000_000).contains(&(host_sys::time::now_ns() - self.last.requested_at))
+    }
+
+    pub(crate) fn creation(&mut self, child: bool, loading: bool) {
+        let Some(start) = self.last.start else {
+            return;
+        };
+        if !self.valid(start)
+            || !loading
+            || start.child != child
+            || crate::state::child(start.data) != Some(child)
+            || start.created
+            || (crate::state::map(start.data).as_deref() != Some(start.map)
+                && crate::state::reserved_map(start.data).as_deref() != Some(start.map))
+        {
+            self.forget_point();
+            return;
+        }
+        self.last.start = Some(ArrivalPoint { created: true, ..start });
+    }
+
+    fn destination(&self, start: ArrivalPoint, player: ActorRef) -> bool {
+        start.created
+            && self.valid(start)
+            && start.arriving.is_none_or(|p| player == p)
+            && crate::state::map(start.data).as_deref() == Some(start.map)
+            && crate::state::child(start.data) == Some(start.child)
+    }
+
+    /// The new player exists for several updates before the sequence assigns its final start.
+    /// Initialise his controller and transform together once, on that player's first update.
+    pub(crate) fn observe_player(&mut self, g: &mut GuestCtx<'_>, player: ActorRef) {
+        let Some(mut start) = self.last.start else {
+            return;
+        };
+        if !self.valid(start) {
+            self.forget_point();
+            return;
+        }
+        if player == start.departing {
+            return;
+        }
+        if !self.destination(start, player) || start.updates >= 6 {
+            self.forget_point();
+            return;
+        }
+        start.arriving = Some(player);
+        start.updates += 1;
+        self.last.start = Some(start);
+        if start.updates == 1 {
+            let yaw = crate::debug::link_facing(player.address).unwrap_or_default();
+            let rot = crate::actors::rotation_from_angles(f64::from(yaw).to_degrees(), 0.0, 0.0);
+            // Start the movement controller itself at this point. Let the later native
+            // placement apply the same start when the map sequence takes over.
+            if !crate::actors::place_at_start(g, player.address, start.pos) {
+                self.forget_point();
+                return;
+            }
+            crate::spawn::Spawner::place_transform(g, self.place, player.address, &start.pos, &rot);
+        }
+    }
+
+    /// The sequence's own start must agree with the new actor's initial transform.
+    /// Never change another actor, a later event or a subsequent use of the same address.
+    pub(crate) fn arrival_point(&mut self, player: ActorRef, direct: bool) -> Option<u64> {
+        let start = self.last.start?;
+        if player == start.departing || !direct {
+            return None;
+        }
+        self.forget_point();
+        self.destination(start, player).then_some(self.point)
     }
 
     /// Link's age queued through the game's Bool setter (an age switch's, its map change taken). Whether it could be.
@@ -980,6 +1168,7 @@ impl Traveller {
         if host_sys::time::now_ns() - self.last.requested_at >= TELEPORT_GAP_NS {
             self.last.age_wait = None;
             self.last.check_at = 0;
+            self.forget_point();
             Self::age_kept(Some(wait));
             return;
         }
@@ -988,7 +1177,9 @@ impl Traveller {
             && self.last.pending.is_some_and(|p| p == text_of(Some(m), layout::SEQ_RESERVED_NEXT_BANC));
         if reserved {
             self.last.age_wait = None;
-            let _ = Self::set_age(g, m, wait.child);
+            if !Self::set_age(g, m, wait.child) {
+                self.forget_point();
+            }
         }
     }
 
@@ -1020,18 +1211,21 @@ impl Traveller {
             self.last.requested_at = 0;
             let (destination, starter) = (self.last.destination, self.last.starter);
             let wait = self.last.age_wait.take();
-            // (the same request: its own arrival with it)
-            let arrive = self.last.arrive.take();
-            let sent = self.teleport_as(g, actor, destination, wait.map(|w| w.child), starter, arrive);
+            // A retry is still the same trip, including its named entrance or departure point.
+            let start = self.last.arrive.take().map(Start::Entrance).or_else(|| self.last.start.map(Start::Player));
+            let sent = self.send(g, actor, destination, wait.map(|w| w.child), starter, start);
             self.last.resent = true; // (teleport set it for a new request: this one is the same)
             match sent {
                 Ok(sent) if sent.accepted => {
-                    if let (Some(wait), Some(m)) = (wait, mgr) {
-                        let _ = Self::set_age(g, m, wait.child);
+                    if let (Some(wait), Some(m)) = (wait, mgr)
+                        && !Self::set_age(g, m, wait.child)
+                    {
+                        self.forget_point();
                     }
                 }
                 Ok(_) => self.last.age_wait = wait,
                 Err(why) => {
+                    self.forget_point();
                     log::info(&format!("cheats: teleport to {pending}: not sent again: {why}"));
                     Self::age_kept(wait);
                 }
@@ -1039,14 +1233,17 @@ impl Traveller {
         } else if let Some(wait) = self.last.age_wait.take() {
             if !wait.same_map && self.last.pending == Some(current.as_str()) {
                 // (Link is at the other age's map: it was taken between two updates)
-                if let Some(m) = mgr {
-                    let _ = Self::set_age(g, m, wait.child);
+                if let Some(m) = mgr
+                    && !Self::set_age(g, m, wait.child)
+                {
+                    self.forget_point();
                 }
             } else if playing || loading || !next.is_empty() {
                 // (an event plays, a map loads or one is reserved: perhaps it, so looked at once more)
                 self.last.age_wait = Some(wait);
                 self.last.check_at = host_sys::time::now_ns() + TELEPORT_CHECK_NS;
             } else {
+                self.forget_point();
                 Self::age_kept(Some(wait));
             }
         }
@@ -1319,6 +1516,11 @@ pub enum Ask {
     /// The age switch, to the adult (`true`) or the child. The age wanted is checked when it is taken (the asker's
     /// sample of Link's age can be old): Link already that age, nothing is done.
     Age {
+        /// The adult wanted.
+        adult: bool,
+    },
+    /// A guarded age request carrying the departure point to the other player.
+    AgeAtPlayer {
         /// The adult wanted.
         adult: bool,
     },
@@ -2359,6 +2561,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn age_arrival_pairs_only_the_players_map_with_its_other_age() {
+        for (map, child, expected) in [
+            ("HyruleField_Adult", false, Some("HyruleField_Child")),
+            ("HyruleField_Child", true, Some("HyruleField_Adult")),
+            ("WaterTemple", false, None),
+            ("SpiritTemple", false, Some("SpiritTemple")),
+            ("HyruleCastle", true, None),
+            ("GanonCastle", false, None),
+            ("GerudoFortress_Adult", false, None),
+            ("Unknown_Child", true, None),
+        ] {
+            let other = DESTINATIONS[age_switch_target(map, child)].arrival(!child).expect("an age or fallback");
+            assert_eq!(at_departure(map, other, child).then_some(other.map), expected, "{map}");
+        }
+        assert!(!paired("HyruleField_Adult", "Market_Child", false));
+        assert!(!paired("HyruleField_Child", "HyruleField_Adult", false));
+    }
+
+    #[test]
     fn the_age_switch_reloads_the_map_or_the_market() {
         assert_eq!(age_switch_target("KokiriForest_Child", true), 0);
         assert_eq!(age_switch_target("HyruleCastle", true), 4, "the castle's adult map is Ganon's");
@@ -2436,9 +2657,12 @@ pub(crate) mod tests {
         let mut q = BridgeQueue::new();
         let door = ActorRef { address: 9, serial: 11 };
         let entrance = Entrance { map: "KakarikoVillage_Child".into(), start: "Door".into() };
-        for request in
-            [Ask::Age { adult: true }, Ask::Teleport(2, None, None), Ask::Teleport(2, Some(door), Some(entrance))]
-        {
+        for request in [
+            Ask::Age { adult: true },
+            Ask::AgeAtPlayer { adult: false },
+            Ask::Teleport(2, None, None),
+            Ask::Teleport(2, Some(door), Some(entrance)),
+        ] {
             for other in [
                 None,
                 Some(Origin { map: "house".into(), ..origin() }),
@@ -2713,6 +2937,108 @@ pub(crate) mod tests {
         fn child(&self) -> (bool, bool) {
             (fake::read(self.entry + Self::VALUE, 1) == [1], fake::read(self.entry + Self::SAVED, 1) == [1])
         }
+    }
+
+    #[test]
+    fn age_arrival_initialises_only_the_first_update_on_the_callers_stack() {
+        use host_sys::mem::sys_alloc;
+        let game = AgeGame::new(true, false, true);
+        let map = "HyruleField_Child";
+        game.maps(map, "");
+        let mut travel = Traveller::new();
+        let pos = [14.0, -13.1, -7.0];
+        let departing = ActorRef { address: 1, serial: 4 };
+        let arriving = ActorRef { address: sys_alloc(crate::layout::spawn::ACTOR_SIZE, 16).unwrap(), serial: 5 };
+        let start = ArrivalPoint {
+            departing,
+            arriving: None,
+            updates: 0,
+            child: true,
+            map,
+            data: GameData::current().expect("working save"),
+            title: crate::menus::title_seen_ns(),
+            created: false,
+            pos,
+        };
+        travel.last.requested_at = host_sys::time::now_ns();
+        travel.point = sys_alloc(16, 16).unwrap();
+        travel.place = sys_alloc(crate::layout::spawn::SCRATCH_SIZE, 16).unwrap();
+        assert!(crate::debug::write_position(travel.point, pos));
+        for (child, loading) in [(true, false), (false, true)] {
+            travel.last.start = Some(start);
+            travel.creation(child, loading);
+            assert!(travel.last.start.is_none());
+        }
+        travel.last.start = Some(start);
+        travel.creation(true, true);
+        assert!(travel.last.start.is_some_and(|s| s.created));
+        let direct = sys_alloc(16, 16).unwrap();
+        let called = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let calls = called.clone();
+        crate::locations::fake::set(Location::actors_setPositionDirect, direct);
+        fake::add_function(direct, move |args| {
+            calls.borrow_mut().push((args[0], args[1]));
+            host_sys::call::CallResult::default()
+        });
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[31] = AgeGame::SP;
+        let mut g = GuestCtx::new(&mut raw);
+        travel.observe_player(&mut g, departing);
+        assert!(called.borrow().is_empty());
+        travel.observe_player(&mut g, arriving);
+        assert_eq!(crate::player::pos(arriving.address), Some(pos));
+        travel.observe_player(&mut g, arriving);
+        let arg = (AgeGame::SP - crate::layout::actors::BELOW_STACK) & !0xf;
+        assert_ne!(arg, travel.point);
+        assert_eq!(&*called.borrow(), &[(arriving.address, arg)]);
+        assert_eq!(fake::read(arg, 16), fake::read(travel.point, 16));
+        assert_eq!(travel.arrival_point(arriving, true), Some(travel.point));
+        assert_eq!(travel.arrival_point(arriving, true), None);
+    }
+
+    #[test]
+    fn age_arrival_places_only_the_other_player_and_only_once() {
+        let game = AgeGame::new(true, false, true);
+        let mut travel = Traveller::new();
+        let data = GameData::current().expect("working save");
+        let map = "HyruleField_Child";
+        game.maps(map, "");
+        let departing = ActorRef { address: 1, serial: 4 };
+        let arriving = ActorRef { serial: 5, ..departing };
+        let start = ArrivalPoint {
+            departing,
+            arriving: None,
+            updates: 0,
+            child: true,
+            map,
+            data,
+            title: crate::menus::title_seen_ns(),
+            created: true,
+            pos: [14.0, -13.1, -7.0],
+        };
+        travel.last.start = Some(start);
+        travel.last.requested_at = host_sys::time::now_ns();
+        travel.point = host_sys::mem::sys_alloc(16, 16).unwrap();
+        assert!(crate::debug::write_position(travel.point, [14.0, -13.1, -7.0]));
+        assert_eq!(travel.arrival_point(departing, true), None);
+        assert_eq!(travel.arrival_point(arriving, false), None);
+        assert_eq!(travel.arrival_point(arriving, true), Some(travel.point));
+        assert_eq!(travel.arrival_point(arriving, true), None);
+
+        travel.last.start = Some(ArrivalPoint { created: false, ..start });
+        assert_eq!(travel.arrival_point(arriving, true), None, "no target player created");
+        travel.last.start = Some(ArrivalPoint { arriving: Some(arriving), ..start });
+        assert_eq!(travel.arrival_point(ActorRef { serial: 6, ..arriving }, true), None);
+        travel.last.start = Some(start);
+        game.maps("Market_Child", "");
+        assert_eq!(travel.arrival_point(arriving, true), None);
+        game.maps(map, "");
+        assert_eq!(travel.arrival_point(arriving, true), None, "going back cannot replay a missed arrival");
+        travel.last.start = Some(ArrivalPoint { child: false, ..start });
+        assert_eq!(travel.arrival_point(arriving, true), None);
+        travel.last.start = Some(start);
+        fake::advance(45_000_000_001);
+        assert_eq!(travel.arrival_point(arriving, true), None);
     }
 
     #[test]

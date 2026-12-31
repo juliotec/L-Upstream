@@ -288,10 +288,18 @@ even if restored in the same frame. A long pause can lose the current player. Th
 and load state again when taking the request. A cancelled request settles with `done: false` while the mod runs.
 Once the game takes a trip it cannot be withdrawn. Check `mapLoaded` and `game.state()` for the actual arrival.
 
-Leave the option out for a randomizer's starting age or another request that should wait for play. A guarded
-age change uses the usual entrance for the other age, including the Market fallback. It does not preserve exact
-coordinates. The API tracks up to eight unresolved requests across both calls. A ninth refused at capacity
-leaves the last accepted ticket in place.
+Leave both options out for a randomizer's starting age or another request that should wait for play.
+By default the other age uses the usual entrance, including the Market fallback. The API tracks up to
+eight unresolved requests across both calls. A ninth refused at capacity leaves the last accepted ticket in place.
+
+On a build with `player.setAge.keepPosition` use
+`player.setAge(age, { whileHere: true, keepPosition: true })` to carry the departure point through the map change.
+Require both options in the manifest. The game still loads the other age's map and player. When both destinations
+are the same map or its child/adult versions and the arrival is a normal doorway walk, the walk is omitted
+and the game receives the departure point at its own player placement. A different layout, a special arrival
+event or the Market fallback keeps the ordinary arrival. No terrain check is made. Water, ground, obstacles and
+gravity can move the player after placement. The Promise reports the trip, not the final position. A missing
+player or an interrupted arrival never triggers a later scripted move.
 
 ## The world's state
 

@@ -66,7 +66,8 @@
          metres a second, which Follow sets with each pin (format 2; a mark without it: taken from the positions)
      {"f":F,"cmd":"action","a":A}
          a Debug tools action the game took at Link's update in frame F (game-core's debug.rs: from
-         the Insert menu, HOS_INPUT_LIVE's !cheat or the control bridge): 2 Mark, 3 Return, 100-123 the hour, 200-348 a
+         the Insert menu, HOS_INPUT_LIVE's !cheat or the control bridge): 2 Mark, 3 Return, 4 change age at Link's position,
+         100-123 the hour, 200-348 a
          pouch, 999 the age, 1000 + i a teleport, 3000 + an item's edit. A replay takes the live ones no more and gives
          these at their frame
      {"f":F,"cmd":"action","a":A,"map":"M","at":"S"}, {"f":F,"cmd":"action","a":A,"e":E}

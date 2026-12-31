@@ -1463,6 +1463,7 @@ options = true
 doc = "Optional guards for an age request."
 fields = [
   { name = "whileHere", type = "bool", doc = "Require play when asked. Cancel a waiting trip on a load, event, return to title, change of player, map, age or working save, mod stop or withdrawal of state.write. Defaults to false so a starting age can be requested before play." },
+  { name = "keepPosition", type = "bool", doc = "Use Link's departure point for ordinary doorway arrivals on matching maps. Requires whileHere. Special arrivals, other layouts and the Market fallback keep their normal starts. No terrain check." },
 ]
 
 [[record]]

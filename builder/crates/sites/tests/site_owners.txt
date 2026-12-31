@@ -136,6 +136,8 @@ player.lifeHit	game/oot
 actors.guard	game/oot
 player.lifeWrite	game/oot
 player.update	game/oot
+player.arrival	game/oot
+player.creation	game/oot
 player.pose	game/oot
 player.flightRotation	game/oot
 camera.view	game/oot

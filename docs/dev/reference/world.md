@@ -218,7 +218,10 @@ request the game answers and then drops (nothing reserved, Link still there) is 
 
 The world step (each frame after `update`, before the Promises settle) settles each travel by its ticket: `{ done,
 map, why }` once sent (with `why` when the event manager did not take it), not done when refused, replaced by a later
-travel, or not taken within 1,800 frames (30 s at 60: Link was not in play). Link arrives at the map's first entrance.
+travel, or not taken within 1,800 frames (30 s at 60: Link was not in play). Link normally arrives at the map's first entrance.
+With both age options enabled, the engine remembers the position when it takes the guarded request. It drops the
+usual entrance walk for matching layouts and supplies that point to the other player at native placement.
+The initial map event can precede player placement. See [position and fallback rules](../../modding/writes.md).
 `options.starter` (an actor's key) starts the event in place of Link, as a door starts it at the game's own doors: the
 leaving event walks Link to the `FieldDungeonEntranceGo` anchor linked to its starter (as an entrance's door has one);
 started by Link, it walks him toward the map's origin. The actor is checked when the travel is taken

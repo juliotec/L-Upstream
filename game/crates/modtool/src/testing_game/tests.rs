@@ -11998,6 +11998,10 @@ export default {
     log.info("take guarded map");
     await game.frames(5);
     assert.deepEqual(replies, [[true, "adult arrival", null], [true, "map arrival", null]]);
+    setAge("child", { whileHere: true, keepPosition: true }).then(record);
+    log.info("take guarded age here");
+    await game.frames(5);
+    assert.deepEqual(replies, [[true, "adult arrival", null], [true, "map arrival", null], [true, "here", null]]);
   },
 };"#,
     );
@@ -12013,6 +12017,8 @@ export default {
         .run(find_tests(&root), None, 0, &mut |line| {
             let (expected, map) = if line.ends_with("take guarded age") {
                 (Ask::Age { adult: true }, "adult arrival")
+            } else if line.ends_with("take guarded age here") {
+                (Ask::AgeAtPlayer { adult: false }, "here")
             } else if line.ends_with("take guarded map") {
                 let index = DESTINATIONS.iter().position(|d| d.name == "Kakariko Village").expect("destination");
                 let door = game_core::parts()
@@ -12033,8 +12039,9 @@ export default {
         })
         .expect("a run");
     assert_eq!(report["tests"][0]["status"], "passed", "{report}");
-    assert_eq!(taken.len(), 2);
+    assert_eq!(taken.len(), 3);
     assert_ne!(taken[0], taken[1]);
+    assert_ne!(taken[1], taken[2]);
 }
 
 /// Unlike a mod with an empty entry, this parent is loaded for its data and never starts a script.
@@ -12161,7 +12168,14 @@ export default {
   "missing guards never submit a default trip": async (game, assert) => {
     await start(game, assert);
     const original = replies(setAge("adult"));
-    for (const [feature, request] of [["player.setAge.whileHere", age], ["world.travel.whileHere", warp]]) {
+    let invalid = false;
+    try { await setAge("adult", { keepPosition: true }); } catch (e) { invalid = e.name === "ArgumentError"; }
+    assert.ok(invalid);
+    for (const [feature, request] of [
+        ["player.setAge.keepPosition", () => setAge("adult", { whileHere: true, keepPosition: true })],
+        ["player.setAge.whileHere", age],
+        ["world.travel.whileHere", warp],
+    ]) {
       game.removeFeature(feature);
       assert.ok(!has(feature));
       let missing = false;
