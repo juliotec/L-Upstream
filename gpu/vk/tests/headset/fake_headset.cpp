@@ -2175,11 +2175,12 @@ TEST_CASE("no new session takes the ring while the one before is ending") {
         }
     } restore;
     draining = asked = false;
-    vk.vkWaitForFences = [](VkDevice, uint32_t, const VkFence*, VkBool32, uint64_t) {   // (the GPU at it until the create was asked)
+    // (the GPU at it until the create was asked: one wait held till then, not one timeout after another, whose rounds the
+    // destroy gives up after, before a busy PC has started the create's thread)
+    vk.vkWaitForFences = [](VkDevice, uint32_t, const VkFence*, VkBool32, uint64_t) {
         draining = true;
-        if (asked) return VK_SUCCESS;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        return VK_TIMEOUT;
+        while (!asked) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return VK_SUCCESS;
     };
     vk.vkDestroyFence = [](VkDevice, VkFence, const VkAllocationCallbacks*) {};
     vk.vkDestroyCommandPool = [](VkDevice, VkCommandPool, const VkAllocationCallbacks*) {};
