@@ -7,6 +7,7 @@ pub mod actors;
 pub mod camera;
 pub mod events;
 pub mod fade;
+pub mod flows;
 pub mod hud;
 pub mod map;
 pub mod message;
@@ -23,6 +24,7 @@ pub use actors::ActorsGame;
 pub use camera::CameraGame;
 pub use events::EventsGame;
 pub use fade::FadeGame;
+pub use flows::FlowsGame;
 pub use hud::HudGame;
 pub use map::MapGame;
 pub use message::MessageGame;
@@ -49,6 +51,8 @@ pub struct GameParts {
     pub fade: Arc<dyn FadeGame>,
     /// Its events, started by name.
     pub events: Arc<dyn EventsGame>,
+    /// Its event flows.
+    pub flows: Arc<dyn FlowsGame>,
     /// What it draws over play.
     pub hud: Arc<dyn HudGame>,
     /// Its map screens.
@@ -82,6 +86,7 @@ impl Default for GameParts {
             camera: Arc::new(NoGame),
             fade: Arc::new(NoGame),
             events: Arc::new(NoGame),
+            flows: Arc::new(NoGame),
             hud: Arc::new(NoGame),
             map: Arc::new(NoGame),
             music: Arc::new(NoGame),
@@ -103,6 +108,7 @@ impl ActorsGame for NoGame {}
 impl CameraGame for NoGame {}
 impl FadeGame for NoGame {}
 impl EventsGame for NoGame {}
+impl FlowsGame for NoGame {}
 impl HudGame for NoGame {}
 impl MapGame for NoGame {}
 impl MusicGame for NoGame {}

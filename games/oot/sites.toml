@@ -2423,6 +2423,41 @@ signature_offset = 0x15c
 signature = "52800061 94000000/fc000000 90000008/9f00001f 91208908"   # (mov w1, #3; bl *; adrp x8, *; add x8, x8, #0x822)
 builds.e0f3ccfa = { fn = "f_828a9280", offset = 0x164 }
 
+# The event flows' steps as they run: longshot/game's flowStep (games/oot/crates/game-core/src/flows.rs, on while a mod
+# listens). Both are in evfl's FlowchartContext::ProcessContext (f_81248840, the step loop), where x19 is the context,
+# x21 the event (a ResEvent), x25 the work item (its first word the flowchart's binding).
+[[site]]
+name = "flows.query"
+doc = "A query step has its answer (w0), before the flow matches it against the event's cases"
+at = "before"
+shape = "event"
+thread = "worker"
+require = false
+args = ["x19:ptr:context", "x21:ptr:event", "x25:ptr:work", "w0:u32:answer"]
+# e0f3ccfa: the query's handler is looked up by name (f_8124b820) and called (blr x8 at +0x254); its answer comes back
+# in w0 and is moved to w22, then compared with each case (ResEvent +0x18, the count at +0xa). Before that mov.
+# (ldr x8, [x22]; sub x0, x29, #0x68; blr x8; mov w22, w0; add x0, x23, #0x28)
+signature_offset = 0x24c
+signature = "f94002c8 d101a3a0 d63f0100 2a0003f6 9100a2e0"
+builds.e0f3ccfa = { fn = "f_81248840", offset = 0x258 }
+
+[[site]]
+name = "flows.action"
+doc = "An action step is about to be looked up and called (x8: its name, a bfevfl string)"
+at = "before"
+shape = "event"
+thread = "worker"
+require = false
+args = ["x19:ptr:context", "x21:ptr:event", "x25:ptr:work", "x8:ptr:name"]
+# e0f3ccfa: the actor's binding is picked (umaddl x24, 0x48 each), the action's name loaded from the actor's actions
+# (ldr x8, [x28, x27, lsl #3]), then looked up by name (f_8124b760, at +0xb70) and called (blr x8 at +0xc48, where x21
+# no longer holds the event). An action the actor has no handler for is skipped by the game; this site still sees it.
+# Before the lookup's mov x0, x24.
+# (mov w10, #0x48; umaddl x24, w8, w10, x9; ldr x8, [x28, x27, lsl #3]; sub x1, x29, #0x68; mov x0, x24; ldrh w9, [x8], #2)
+signature_offset = 0xb50
+signature = "5280090a 9baa2518 f87b7b88 d101a3a1 aa1803e0 78402509"
+builds.e0f3ccfa = { fn = "f_81248840", offset = 0xb60 }
+
 # The songs the ocarina recognises: longshot/game's songPlayed and the content flags mods bind to "ocarina.sung"
 # (games/oot/crates/game-core/src/ocarina.rs on_ocarina_melody, registered in games/oot/crates/game-core/src/engine.rs).
 [[site]]

@@ -204,6 +204,8 @@ ocarina.waitContext	game/oot
 ocarina.waitOwner	game/oot
 ocarina.waitDone	game/oot
 ocarina.waitReset	game/oot
+flows.query	game/oot
+flows.action	game/oot
 ocarina.melody	game/oot
 ocarina.songbookPreview	game/oot
 anim.loopStep	game/oot

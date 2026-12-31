@@ -124,8 +124,10 @@ impl Services {
         game_sites::cost_step!("services.songbook", self.songbook_step(main, scripts));
         // (items.equipmentConfirmed at 51, after the slot changes already visible this frame)
         game_sites::cost_step!("services.equipment_cards", self.equipment_cards_step(main, scripts));
-        // (keyboardHost.changed at 52)
+        // (keyboardHost.changed at 53)
         game_sites::cost_step!("services.keyboard_host", self.keyboard_host_step(main, scripts));
+        // (game.eventStarted, eventEnded and flowStep at 54 to 56: after the frame's other events)
+        game_sites::cost_step!("services.event_flows", self.event_flows_step(main, scripts));
         // (the calls between mods, their answers, events and registries, the network's and the workers' deliveries)
         game_sites::cost_step!("services.together", self.together_step(main, scripts));
         // (each mod's requestFlush once, in load order, after the together step)

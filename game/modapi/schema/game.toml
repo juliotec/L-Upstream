@@ -173,6 +173,46 @@ otherwise, and for an empty or too long name), a name the game does not have is 
 that, unless every flag the list names is watched already). The watch costs the frame one read of the game's flags per flag listed, every frame: list only the flags the \
 mod needs. `flagsChanged.on(fn, { flags: ["PlayerStatus.Life", ":Seen"] })`."""
 
+[[event]]
+name = "eventStarted"
+since = "0.1"
+permission = "state.read"
+phase = "acquire"
+order = 54
+payload = "EventPlaying"
+doc = """An event began: a cutscene, a conversation, a door, a map change's arrival... any event flow the game's event \
+manager plays (`state().mode` is `"movie"` while it has control, except where the title screen or a load says \
+otherwise), with its flowchart and entry point (`flow: "DefaultBootEvent", entry: "DefaultBootEvent"`). Told at the \
+first frame it is seen with a name: one whose name cannot be read yet is held, 60 frames at most (less when it ends \
+sooner), then told with `flow` empty. An event already playing when the mod starts listening is not told, and one that \
+starts and ends between two frames is not seen. Read-only: the game goes on as it would. See \
+docs/modding/game-events.md#event-flows."""
+
+[[event]]
+name = "eventEnded"
+since = "0.1"
+permission = "state.read"
+phase = "acquire"
+order = 55
+payload = "EventPlaying"
+doc = """An event ended, or another took its place (which then starts): one `eventStarted` told, or one already playing \
+when the mod began listening. The same flowchart and entry point as its start, but for a name read only after it: then \
+its end has it."""
+
+[[event]]
+name = "flowStep"
+since = "0.1"
+permission = "state.read"
+phase = "acquire"
+order = 56
+payload = "FlowStep"
+doc = """A step of an event flow ran: an action (the actor does something: a camera move, a fade, a line of dialogue) or \
+a query (the actor is asked, and the flow branches on the answer), with the actor, its name and its parameters as the \
+flowchart has them, and a query's answer. Told at the next frame, in the order the game took them (at most 256 between \
+two frames). Every flow the game runs is told, events and the flows actors run alone. Read-only: for learning how the \
+game's own flows work (which answer of a query means yes, what a parameter does) and for following a cutscene. An \
+action the actor has no handler for (a flow patch's mistake) is told too; the game skips it."""
+
 [[filter]]
 name = "textShown"
 since = "0.1"

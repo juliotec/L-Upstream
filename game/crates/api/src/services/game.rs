@@ -54,6 +54,8 @@ pub(crate) struct GameEvents {
     song_binds: Vec<u32>,
     /// The map and working save in which accepted previews are being observed.
     songbook: Option<(String, u32)>,
+    /// The event playing, as `eventStarted` and `eventEnded` follow it.
+    pub(super) event_watch: super::event_flows::EventWatch,
 }
 
 /// Placements' flags `game.flags.placement` keeps where it found, at most (a read after the first is one entry).

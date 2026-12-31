@@ -1,4 +1,4 @@
-# The game's moments: maps, saves, flags, the pause, songs and texts
+# The game's moments: maps, saves, flags, the pause, songs, event flows and texts
 
 `longshot/game` tells a mod when something happens in the game, so it does not have to read the state every frame
 and compare: a map begins and finishes loading, the game asks for a save, a flag the mod named changes, the game is
@@ -174,6 +174,53 @@ In the fake game, call `game.allowSongbookPreview()` before the mod starts, ente
 `game.songbookPreview("sunsSong", 1)` then submits an accepted selection. Repeat the number for a duplicate
 or use a greater one for a new selection. `game.playSong` still reports recognition independently.
 
+## Event flows
+
+The game runs its cutscenes, conversations, doors, chests and map arrivals as **event flows**: flowcharts of steps
+(the `.bfevfl` files a [flow patch](files.md) changes), each an **action** (an actor does something: the event camera
+moves, the screen fades, Link waits) or a **query** (an actor is asked, and the flow branches on the answer). Three
+events let a mod watch them run; none changes anything.
+
+- `eventStarted` and `eventEnded`: the event the game's event manager plays, by its flowchart and entry point
+  (`{ flow: "DefaultBootEvent", entry: "DefaultBootEvent" }`). While one has control `state().mode` is `"movie"`,
+  except where the title screen or a load says otherwise. An event that starts and ends between two frames is not seen;
+  one that takes another's place is told as an end, then a start, in the same frame.
+- `flowStep`: every step of every flow the game runs (events, and the flows actors run on their own), in the order the
+  game took them, at the next frame: its `flow`, `event` (the step's name in its flowchart, `"Event12"`), `kind`
+  (`"action"` or `"query"`), `actor` and `actorSub`, `name`, `params` (by name, as the flowchart has them) and a
+  query's `answer` (`null` for an action). At most 256 steps are kept between two frames.
+
+When to expect `eventStarted` and `eventEnded`:
+
+- Some events (a conversation, a minigame's results) have no name yet as they begin. Their `eventStarted` is held until
+  the name can be read, from the event or from one of its own steps, 60 frames at most; then it
+  is told with `flow` empty, and its `eventEnded` has the name if one was read since. An event that ends while held is
+  told as a start, then an end.
+- A mod that starts listening while an event plays gets no `eventStarted` for it, only its `eventEnded`.
+
+Parameters are numbers, booleans, texts and arrays of those: at most 64 a step, an array's first 16 items, a text's
+first 255 bytes. A parameter of another kind (wide text, an actor, a value passed in from the calling flow) is `null`.
+
+```ts
+import { eventEnded, eventStarted, flowStep } from "longshot/game";
+import log from "longshot/log";
+
+eventStarted.on((e) => log.info(`event ${e.flow}:${e.entry}`));
+eventEnded.on((e) => log.info(`done ${e.flow}:${e.entry}`));
+flowStep.on((s) => {
+  if (s.kind === "query") log.info(`${s.actor}.${s.name} ${JSON.stringify(s.params)} -> ${s.answer}`);
+});
+```
+
+What they are for: learning how the game's own flows work before patching one (which answer of a query means yes,
+what a fade's `Length` does, which flowchart a cutscene is), and following a cutscene as it plays. A step is told
+after the game took it, so a listener cannot hold the flow or change its branch; a flow that must branch on a mod's
+state reads a flag the mod sets ([a typed patch](files.md)'s flag branch). An action the actor has no handler for (a
+flow patch's mistake) is told too: the game skips it, so a step that does nothing shows up here.
+
+`flowStep` comes from two hook sites in the game's flow runner, `flows.query` and `flows.action`:
+`has("game.flowStep")` says whether this game build has them. They are only on while a mod listens.
+
 ## textShown (Preview)
 
 `textShown(filter)` lets a mod change a text the game is about to show in a message box (dialogue, a sign, Navi): the
@@ -297,6 +344,8 @@ function endScene() {
 | A simulated save | `game.saveGame(slot)` reports a request and a completed save. The next frame delivers `saveWriting`. |
 | A flag changes | `game.setFlag(name, value)`: `flagChanged` at the next frame, for a listener that named it, and `flagsChanged` for a listener whose list (or prefix) names it (the flags set in one frame in one call); set the flag before the mod starts, or `on()` refuses the name, as the game does |
 | A song | `game.playSong(song, { source })` (`source` `"buttons"`, the default, or `"microphone"`): the running mods' flags bound to `"ocarina.sung"` set at once (the fake game has a content flag once a test sets it: `game.setFlag(name, false, { kind: "bool" })`), `songPlayed` at the next frame |
+| An event plays | `game.startEvent(flow, entry?)` (`entry` defaults to `flow`), then `game.endEvent()`: `eventStarted` and `eventEnded` at the next frame; a start while one plays ends that one in the same frame |
+| A flow's step | `game.flowStep({ flow, event, kind, actor, actorSub, name, params, answer })` (`kind` `"action"`, the default, or `"query"`; `alone` for a flow of an actor's own, not the event's): `flowStep` at the next frame, while the mod listens |
 | The game's pause | `game.setGamePaused(true)` (and `false`): `paused` with `game: true` (`false`) at the next frame; `state().mode` is set apart, with `game.setState` |
 | An event asked for (`playEvent`) | `game.events` lists those waiting (`{ name, starter }`), `game.playEvents()` sends them all: `played` true, or false with `game.playEvents(false)` |
 | The skip prompt | `game.input.setPad({ buttons: { x: true } })` shows it (`game.skipPromptShown`), `plus` then skips; `game.skipCinematics = true` is the Debug tab's option, `game.allowSkipPrompt(false)` a game build without the prompt |

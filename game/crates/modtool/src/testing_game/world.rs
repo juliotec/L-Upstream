@@ -561,20 +561,16 @@ impl World {
         SPAWN_DELETES.with_borrow_mut(Vec::clear);
         SPAWN_REFUSE.with_borrow_mut(Vec::clear);
         SPAWN_NEXT.set(0);
-        game_core::spawn::fake_reset();
-        game_core::songbook::fake_reset();
-        game_core::grapple::fake_reset();
+        // (the services' own fakes: nothing spawned, previewed, grappled, shown, rolled or playing)
+        game_core::fake_reset();
         // (the screen fade, clear, and no screen held up)
         super::fade::reset();
         // (game-core keeps Link's tokens and pieces of heart in globals: none counted yet in a new world)
         game_core::player::progress(None, None);
-        game_core::texts::fake_reset();
         // (the replacement names are kept in the memory just emptied)
         game_core::particles::fake_reset(&game_sites::MainThread::for_tests());
         // (and Link's lock-on block, his thread's: none held or made in a new world)
         game_core::player::fake_reset_lock_on_block();
-        // (nor a roll asked of him)
-        game_core::roll::fake_reset();
         let start = CLOCK.fetch_add(86_400_000_000_000, Ordering::Relaxed);
         host_sys::fake::set_now(start);
         // (each read of the clock moves it on a microsecond: a script that never returns reaches its deadline, as the

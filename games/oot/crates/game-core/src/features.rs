@@ -15,6 +15,8 @@ fn player_has(bit: u32) -> bool {
 const SPEED_SITES: [&str; 4] =
     ["player.speedMove", "player.speedMoveOther", "player.speedSet", "player.speedSetComponent"];
 
+const FLOW_SITES: [&str; 2] = [crate::flows::SITE_QUERY, crate::flows::SITE_ACTION];
+
 /// Whether this build places the site `site` ([`game_sites::placed`]); a unit test may stand a placement of its own in
 /// for this thread (`with_placed` in this file's tests), as no fake build places some of a feature's sites and not
 /// others.
@@ -45,6 +47,7 @@ pub fn has(name: &str) -> bool {
     let rules = crate::rules::features();
     match name {
         "audio.stopMusic" | "audio.musicStopped" => crate::call::music::available(),
+        "game.flowStep" => FLOW_SITES.iter().all(|s| placed(s)),
         "game.songbookPreview" => crate::songbook::available(),
         // (all of its sites, not any of them)
         "game.pauseMenu.addPage" => crate::menus::pause_pages::pages_available(),
@@ -84,6 +87,8 @@ pub fn has(name: &str) -> bool {
         | "game.flagsChanged"
         | "game.paused"
         | "game.skipsCutscenes"
+        | "game.eventStarted"
+        | "game.eventEnded"
         | "game.songPlayed"
         | "game.state"
         | "game.state.timeOfDay"
@@ -374,6 +379,7 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         "camera.override.roll" => &["camera.view"],
         "camera.override.lens" => &["camera.lens", "jitter.viewRows", "jitter.viewRowX", "jitter.viewRowY"],
         "camera.override.collide" => &["physics.stepped", "physics.steppedOther"],
+        "game.flowStep" => &FLOW_SITES,
         "game.songPlayed" => &["ocarina.melody"],
         // (the effect links' name read, where the mods' rules give an effect another's name or none)
         _ if member("gfx.particles") => crate::particles::SITES,
@@ -481,6 +487,17 @@ mod tests {
                 assert!(!with_placed(|s| s != GONE.get(), here), "{name}: without {gone}");
             }
         }
+    }
+
+    /// `game.flowStep` is here only when both step sites are placed: with the action's alone it would tell no query,
+    /// with the query's alone no action.
+    #[test]
+    fn flow_steps_need_both_step_sites() {
+        let here = || has("game.flowStep");
+        assert!(with_placed(|s| FLOW_SITES.contains(&s), here), "both placed");
+        assert!(!with_placed(|s| s == "flows.action", here), "the action's alone");
+        assert!(!with_placed(|s| s == "flows.query", here), "the query's alone");
+        assert!(!with_placed(|_| false, here), "none");
     }
 
     /// `player.setSpeedRate` and `clearSpeedRate` are here only when every site where the game sets Link's

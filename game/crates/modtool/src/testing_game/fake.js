@@ -1212,6 +1212,18 @@
           boolExps: list?.boolExps ?? {} });
         return self();
       },
+      flowStep(step) {
+        call("flowStep", step ?? {});
+        return self();
+      },
+      startEvent(flow, entry) {
+        call("startEvent", { flow, entry: entry ?? null });
+        return self();
+      },
+      endEvent() {
+        call("endEvent", {});
+        return self();
+      },
       revoke(...permissions) {
         call("revoke", permissions);
         return self();

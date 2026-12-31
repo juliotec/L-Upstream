@@ -55,6 +55,7 @@ pub mod curve;
 mod dev;
 pub mod devices;
 mod direct;
+mod event_flows;
 pub mod features;
 pub mod files;
 mod flag_exps;

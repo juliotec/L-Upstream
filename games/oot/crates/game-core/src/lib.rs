@@ -23,6 +23,7 @@ mod note_ring;
 
 pub mod flag_exp;
 pub mod flags;
+pub mod flows;
 pub mod guard;
 
 pub mod action_prompt;
@@ -98,6 +99,19 @@ pub mod foveated;
 pub mod gear;
 
 pub use parts::{Game, parts};
+
+/// The services' fake state made anew, for a fake game's new world (the feature `fake`): what a game's start has.
+#[cfg(feature = "fake")]
+pub fn fake_reset() {
+    spawn::fake_reset();
+    songbook::fake_reset();
+    grapple::fake_reset();
+    texts::fake_reset();
+    roll::fake_reset();
+    // (no event playing, and no step of the last world's to tell)
+    flows::fake_play(None);
+    drop(flows::take());
+}
 
 /// A mutex's lock, taken whether or not a holder panicked (the game build aborts on a panic; tests go on).
 pub fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {

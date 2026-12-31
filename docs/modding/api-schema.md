@@ -718,8 +718,9 @@ In the game's test mode, a mod's test runner starts or ends next ([testing.md](t
 9. Input settles to the mods: the actions' `pressed` and `released` and a pointer capture's `moved` (15 to 17), then the
    pad's filters, and what the game reads until the next frame.
 10. The game's moments ([game-events.md](game-events.md)): `game.mapLoading` and `game.mapLoaded` (20, 21),
-    `game.saveWriting` (22), `game.flagChanged` (23), `game.paused` (24), `game.songPlayed` (29) and
-    `game.flagsChanged` (33), then `items.checksReset` (34).
+    `game.saveWriting` (22), `game.flagChanged` (23), `game.paused` (24), `game.songPlayed` (29) and `game.flagsChanged`
+    (33), then `items.checksReset` (34). `game.eventStarted`, `game.eventEnded` and `game.flowStep` (54 to 56) come
+    after the frame's other events.
     Then the events of the running game's own services (35: `progress.changed`).
     Title menu button presses (36) precede `map.changed` (37), `map.focused` (38) and `map.chosen` (39),
     then pause page `onExit` (40), `onEnter` (41) and footer presses (42). The events of the game's own system modules

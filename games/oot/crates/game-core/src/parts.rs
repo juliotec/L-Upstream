@@ -18,6 +18,7 @@ pub fn parts() -> GameParts {
         camera: Arc::new(Game),
         fade: Arc::new(Game),
         events: Arc::new(Game),
+        flows: Arc::new(Game),
         hud: Arc::new(Game),
         map: Arc::new(Game),
         music: Arc::new(Game),

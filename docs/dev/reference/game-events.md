@@ -1,8 +1,8 @@
 # Game events
 
 How the mods' reads of the game and its moments work inside the game: `game.state`, `player.state`, `game.flags`, and
-the events `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused` and the filter `textShown`. What a mod sees
-is [Game events](../../modding/game-events.md) in the modding docs.
+the events `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `eventStarted`, `eventEnded`,
+`flowStep` and the filter `textShown`. What a mod sees is [Game events](../../modding/game-events.md) in the modding docs.
 
 | What | Where |
 |---|---|
@@ -185,6 +185,51 @@ pad filters (`hos_pad_hook`), so a stick only a mod's `input.pad.intercept` push
 recording records or plays, a frame's later reads and every played read take the frame's stick from the recording
 (`hos_input_movie_begin`), which is the stick as recorded **after** the filters: there a filter's stick counts. A
 recording keeps Movement speed's percent (knob 36), not the mods' rates: in a replay the mods hold theirs again, live.
+
+## Event flows
+
+`eventStarted`, `eventEnded` and `flowStep` (`game_core::flows`). The game runs its flows with NintendoWare's evfl
+library; `FlowchartContext::ProcessContext` (`f_81248840` in e0f3ccfa) steps each work item of a context. For a query
+(a switch event) it finds the actor's query by name, calls it, and matches the answer with the event's cases; for an
+action it finds the actor's action by name and calls it with a done handler. The structures are the `.bfevfl` file's,
+relocated in memory (every offset a pointer is a pointer; `content::evfl` reads the file).
+
+| Site | At | Registers |
+|---|---|---|
+| `flows.query` | `f_81248840` +0x258, just after the query returned (before `mov w22, w0`) | `x19` the context, `x21` the event (`ResEvent`), `x25` the work item, `w0` the answer |
+| `flows.action` | `f_81248840` +0xb60, before the action's lookup (before `mov x0, x24`) | the same, `x8` the action's name |
+
+- **A step** is read on the game's thread from the work item (its first word the flowchart's binding, whose first word
+  is the `ResFlowchart`: name +0x20, actors +0x28 at 0x38 each) and the event (name +0x00, actor index +0x0c, action or
+  query index +0x0e, parameters +0x10). An actor's name is +0x00, its sub name +0x08, its actions' and queries' name
+  tables +0x18 and +0x20. Parameters are a container (type 1, count at +2, its names' `ResDic` at +8, items' pointers
+  from +16); an item's type is its first byte, its value (or an array's count at +2, items) from +16. A `ResDic`'s
+  entry 0 is its root: the names are entries 1 to n. Names are bounded to 255 bytes, 64 parameters, 16 array items.
+- **The steps are queued** (256 between two takes, more counted and dropped) and taken by the API at the acquire phase,
+  after the frame's other events. The sites are owned only while a mod listens to `flowStep`, `eventStarted` or
+  `eventEnded` (an event whose context cannot be read is named by its first step), and both are placed. A step is kept
+  only in the watch's generation it was read in, checked under the queue's lock, so a step a site read before the watch
+  went off is never handed to a later listener. The first step seen logs `flows: first step seen here:`, whose thread
+  prefix names the thread the flows run on. Both rows are `require = false`: a build with no place for them has no
+  `game.flowStep`, and tells an event with no context inline unnamed (only a step leads to that context).
+- **The event playing** is EventMgr's (`state.eventMgr`, the pointer `game_core::state::event` reads). Its flowchart
+  context is inline in that event, but at an offset that depends on the event's kind (+0x13c8 in the title's event,
+  +0x1398 in a save's load, +0x2828 in the boot's, as the step sites' `x19` showed in game). It is found by its +0x48, a
+  word that points back to the context, searched for between +0x1000 and +0x3000 of the event and checked by the names
+  it gives. The search is made at each sample until it finds one, copying the range without faulting (the event may be
+  smaller than it, and what follows given back); the one found is kept for the event while it still points to itself.
+  The context's flowchart index and entry point index are its +0x88 and +0x8c, its flowchart bindings at +0x28 (0x30
+  each), and the entry point's name is entry index + 1 of the flowchart's entry points' `ResDic` (+0x38).
+- **An event with no context inline** (a map change's `Dm_SY_BancChangeGo`, and in some runs the save's load): in
+  game its context was elsewhere (0x28f8 to 0x3588 below the event), with pointers to it in the event (at +0x3988,
+  +0x14f0 and +0x1d28 for a map change's; only at +0x4540, +0x7ec8 and +0x8b90 for a load's). A step's context (`x19`)
+  is the event's when it is inline or a word of the event's first 0x10000 bytes points to it; an unnamed event takes
+  that context's names, or else the flowchart of its last step. The save's load can take all its steps some frames
+  before its event is seen, so the contexts of the last 120 frames' steps (16 at most) are asked at each frame an
+  event's start is held. When an event ends, the contexts that stepped while it played, and those it holds, are
+  forgotten.
+- **Start and end** (`api`'s `services::event_flows`): another event pointer than the last frame's is an end and a
+  start. An unnamed event's start is held 60 frames at most.
 
 ## textShown
 

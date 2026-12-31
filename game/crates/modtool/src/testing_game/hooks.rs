@@ -549,6 +549,74 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             game_core::ocarina::tell(game_core::ocarina::Song { song: song as u8, sung });
             Ok(J::Null)
         }
+        "flowStep" => {
+            // (as the flow runner's sites tell a step: flowStep at the next frame, while a mod listens)
+            use game_api::flows::{Kind, Param, Step};
+            use game_core::flows::{fake_step, playing};
+            let text = |k: &str| a[k].as_str().unwrap_or("").to_owned();
+            let kind = match a["kind"].as_str() {
+                Some("action") | None => Kind::Action,
+                Some("query") => Kind::Query,
+                Some(other) => return Err(format!("flowStep({{ kind }}): \"action\" or \"query\", not {other:?}")),
+            };
+            let param = |v: &J| -> Result<Param, String> {
+                let int = |v: &J| v.as_i64().and_then(|i| i32::try_from(i).ok());
+                Ok(match v {
+                    J::Bool(b) => Param::Bool(*b),
+                    J::Number(_) if int(v).is_some() => Param::Int(int(v).unwrap_or(0)),
+                    J::Number(n) => Param::Float(n.as_f64().unwrap_or(0.0) as f32),
+                    J::String(s) => Param::Text(s.clone()),
+                    J::Array(xs) if xs.iter().all(J::is_boolean) => {
+                        Param::Bools(xs.iter().map(|x| x.as_bool().unwrap_or(false)).collect())
+                    }
+                    J::Array(xs) if xs.iter().all(|x| int(x).is_some()) => {
+                        Param::Ints(xs.iter().map(|x| int(x).unwrap_or(0)).collect())
+                    }
+                    J::Array(xs) if xs.iter().all(J::is_number) => {
+                        Param::Floats(xs.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect())
+                    }
+                    J::Array(xs) if xs.iter().all(J::is_string) => {
+                        Param::Texts(xs.iter().filter_map(J::as_str).map(str::to_owned).collect())
+                    }
+                    _ => return Err("flowStep({ params }): numbers, booleans, texts, or arrays of one of those".into()),
+                })
+            };
+            let params = match &a["params"] {
+                J::Null => Vec::new(),
+                J::Object(m) => m.iter().map(|(k, v)| Ok((k.clone(), param(v)?))).collect::<Result<_, String>>()?,
+                _ => return Err("flowStep({ params }): an object".into()),
+            };
+            let answer = match kind {
+                Kind::Query => Some(a["answer"].as_i64().and_then(|i| i32::try_from(i).ok()).unwrap_or(0)),
+                Kind::Action => None,
+            };
+            // (a step of the event playing, unless `alone`: an actor's own flow)
+            let context = playing().filter(|_| a["alone"].as_bool() != Some(true)).map_or(0, |p| p.id);
+            fake_step(Step {
+                context,
+                flow: text("flow"),
+                event: text("event"),
+                kind,
+                actor: text("actor"),
+                actor_sub: text("actorSub"),
+                name: str_of(&a["name"], "flowStep({ name }): the action's or query's name")?.to_owned(),
+                params,
+                answer,
+            });
+            Ok(J::Null)
+        }
+        "startEvent" | "endEvent" => {
+            // (as EventMgr's event: eventStarted / eventEnded at the next frame; each start is another event)
+            static EVENTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let p = (op == "startEvent").then(|| {
+                let flow = a["flow"].as_str().unwrap_or("").to_owned();
+                let entry = a["entry"].as_str().map_or_else(|| flow.clone(), str::to_owned);
+                let id = EVENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                game_api::flows::Playing { id, flow, entry }
+            });
+            game_core::flows::fake_play(p);
+            Ok(J::Null)
+        }
         "revoke" | "grant" => {
             let on = op == "grant";
             for p in names(a) {

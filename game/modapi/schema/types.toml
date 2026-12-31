@@ -478,6 +478,41 @@ fields = [
   { name = "source", type = "SongSource", doc = "How it was played." },
 ]
 
+[[enum]]
+name = "FlowStepKind"
+since = "0.1"
+doc = "What kind of event-flow step."
+values = [
+  { name = "action", doc = "An action: the actor does something." },
+  { name = "query", doc = "A query: the actor is asked, and the flow branches on the answer." },
+]
+
+[[record]]
+name = "EventPlaying"
+since = "0.1"
+doc = "What `eventStarted` and `eventEnded` carry: the event the game's event manager plays."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame it was seen at (`Frame.frame`)." },
+  { name = "flow", type = "string", doc = "Its flowchart's name (`\"Dm_SY_Ocarina\"`), empty when it could not be read." },
+  { name = "entry", type = "string", doc = "The entry point it started at, empty when it could not be read." },
+]
+
+[[record]]
+name = "FlowStep"
+since = "0.1"
+doc = "What `flowStep` carries: one step an event flow took."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame it was told at (`Frame.frame`): the first serial point after it ran." },
+  { name = "flow", type = "string", doc = "The flowchart the step is in (a subflow's own flowchart, when it runs one)." },
+  { name = "event", type = "string", doc = "The step's name in its flowchart (`\"Event12\"`), as an evfl reader shows it." },
+  { name = "kind", type = "FlowStepKind", doc = "Action or query." },
+  { name = "actor", type = "string", doc = "The actor's name in the flowchart (`\"Player_Event\"`, `\"EventCamera\"`)." },
+  { name = "actorSub", type = "string", doc = "The actor's sub name, often empty." },
+  { name = "name", type = "string", doc = "The action's or query's name (`\"EventPlayerWait\"`)." },
+  { name = "params", type = "value", doc = "Its parameters by name, as the flowchart has them: numbers, booleans, texts, and arrays of those (a position is three numbers). At most 64, an array's first 16 items and a text's first 255 bytes; a parameter of another kind (wide text, an actor, a value passed in from the calling flow) is null." },
+  { name = "answer", type = "int?", doc = "A query's answer (the case the flow takes when one matches); null for an action." },
+]
+
 [[record]]
 name = "SongFilter"
 since = "0.1"

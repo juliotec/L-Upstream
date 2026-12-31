@@ -6672,6 +6672,87 @@ export default {
 }
 
 #[test]
+fn event_flows_their_events_and_steps() {
+    let s = a_mod(
+        "flows",
+        r#"import { eventEnded, eventStarted, flowStep } from "longshot/game";
+import log from "longshot/log";
+eventStarted.on((e) => log.info(`started ${e.flow}:${e.entry}`));
+eventEnded.on((e) => log.info(`ended ${e.flow}:${e.entry}`));
+flowStep.on((s) => log.info(`step ${s.flow} ${s.kind} ${s.actor}.${s.name} ${JSON.stringify(s.params)} ${s.answer}`));"#,
+        r#"export default {
+  "flows": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    const said = () => game.logs.map((l) => l.text).filter((t) => /^(started|ended|step) /.test(t));
+    game.startEvent("DefaultBootEvent");
+    game.flowStep({ flow: "DefaultBootEvent", event: "Event0", actor: "Player_Event", name: "EventPlayerWait",
+      params: { IsWaitEnd: true, Frame: 30, Pos: [1, 2.5, -3], Text: "a" } });
+    game.flowStep({ flow: "DefaultBootEvent", kind: "query", actor: "Player_Event", name: "EventQueryCheckPlayerState",
+      params: { State: 0 }, answer: 1 });
+    await game.frames(1);
+    assert.deepEqual(said(), [
+      "started DefaultBootEvent:DefaultBootEvent",
+      'step DefaultBootEvent action Player_Event.EventPlayerWait {"IsWaitEnd":true,"Frame":30,"Pos":[1,2.5,-3],"Text":"a"} null',
+      'step DefaultBootEvent query Player_Event.EventQueryCheckPlayerState {"State":0} 1',
+    ]);
+    // (another event in its place: an end, then a start, in one frame)
+    game.startEvent("Dm_SY_Ocarina", "Start");
+    await game.frames(1);
+    assert.deepEqual(said().slice(3), ["ended DefaultBootEvent:DefaultBootEvent", "started Dm_SY_Ocarina:Start"]);
+    game.endEvent();
+    await game.frames(1);
+    assert.deepEqual(said().slice(5), ["ended Dm_SY_Ocarina:Start"]);
+    // (an event whose context has no names yet: told once its first step names it)
+    game.startEvent("", "");
+    await game.frames(2);
+    assert.deepEqual(said().slice(6), []);
+    // (an actor's own flow steps meanwhile: not the event's name)
+    game.flowStep({ flow: "Npc_Idle", actor: "Npc", name: "EventWait", alone: true });
+    await game.frames(1);
+    assert.deepEqual(said().slice(6), ["step Npc_Idle action Npc.EventWait {} null"]);
+    game.flowStep({ flow: "Npc_Talk", actor: "Npc", name: "EventTalk", params: {} });
+    await game.frames(1);
+    assert.deepEqual(said().slice(7), ["started Npc_Talk:", "step Npc_Talk action Npc.EventTalk {} null"]);
+    game.endEvent();
+    await game.frames(1);
+    assert.deepEqual(said().slice(9), ["ended Npc_Talk:"]);
+    // (and with no step for a second: told unnamed, its end named by a step after)
+    game.startEvent("", "");
+    await game.frames(62);
+    assert.deepEqual(said().slice(10), ["started :"]);
+    game.flowStep({ flow: "Late_Results", actor: "Npc", name: "EventTalk", params: {} });
+    await game.frames(1);
+    game.endEvent();
+    await game.frames(1);
+    assert.deepEqual(said().slice(11), ["step Late_Results action Npc.EventTalk {} null", "ended Late_Results:"]);
+    // (an event ended while the fake world is in movie mode, its EventMgr's event word set: an end, and no other start
+    // in the second an unnamed one would be held for)
+    game.setState({ mode: "movie" });
+    game.startEvent("Dm_Movie");
+    await game.frames(1);
+    game.endEvent();
+    await game.frames(62);
+    assert.deepEqual(said().slice(13), ["started Dm_Movie:Dm_Movie", "ended Dm_Movie:Dm_Movie"]);
+    // (an unnamed event over before it is named: its start and end still told)
+    game.startEvent("", "");
+    await game.frames(2);
+    game.endEvent();
+    await game.frames(1);
+    assert.deepEqual(said().slice(15), ["started :", "ended :"]);
+    game.flowStep({ flow: "A", actor: "Npc", name: "EventTalk", params: { labels: ["a", "b"] } });
+    await game.frames(1);
+    assert.deepEqual(said().slice(17), ['step A action Npc.EventTalk {"labels":["a","b"]} null']);
+    game.startEvent("Left_Playing");
+    assert.throws(() => game.flowStep({ name: "X", kind: "both" }), /"action" or "query"/);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "flows").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
 fn flags_settings_and_the_ui_as_the_mod_wrote_it() {
     let s = a_mod(
         "ui",

@@ -130,7 +130,7 @@ import game from "longshot/game";
 
 The game as a whole: what it is doing, its flags, and the events of its frame. Since 0.1.
 
-Exports: `state`, `skipsCutscenes`, `after`, `fadeOut`, `fadeIn`, `fadeState`, `closeMessage`, `messageShown`, `pause`, `holdMap`, `playEvent`, `skipPrompt`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
+Exports: `state`, `skipsCutscenes`, `after`, `fadeOut`, `fadeIn`, `fadeState`, `closeMessage`, `messageShown`, `pause`, `holdMap`, `playEvent`, `skipPrompt`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `eventStarted`, `eventEnded`, `flowStep`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
 
 ### state()
 
@@ -512,6 +512,57 @@ A [watched event](#watchedevent): the listener gets a payload made for it from t
 | Permission | `state.read` |
 | Feature | `game.flagsChanged` |
 | Payload | [FlagsChange](#flagschange-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
+
+### eventStarted
+
+```
+eventStarted.on(listener: (e: EventPlaying) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). An event began: a cutscene, a conversation, a door, a map change's arrival... any event flow the game's event manager plays (`state().mode` is `"movie"` while it has control, except where the title screen or a load says otherwise), with its flowchart and entry point (`flow: "DefaultBootEvent", entry: "DefaultBootEvent"`). Told at the first frame it is seen with a name: one whose name cannot be read yet is held, 60 frames at most (less when it ends sooner), then told with `flow` empty. An event already playing when the mod starts listening is not told, and one that starts and ends between two frames is not seen. Read-only: the game goes on as it would. See docs/modding/game-events.md#event-flows.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #54 in its order |
+| Permission | `state.read` |
+| Feature | `game.eventStarted` |
+| Payload | [EventPlaying](#eventplaying-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
+
+### eventEnded
+
+```
+eventEnded.on(listener: (e: EventPlaying) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). An event ended, or another took its place (which then starts): one `eventStarted` told, or one already playing when the mod began listening. The same flowchart and entry point as its start, but for a name read only after it: then its end has it.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #55 in its order |
+| Permission | `state.read` |
+| Feature | `game.eventEnded` |
+| Payload | [EventPlaying](#eventplaying-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
+
+### flowStep
+
+```
+flowStep.on(listener: (e: FlowStep) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). A step of an event flow ran: an action (the actor does something: a camera move, a fade, a line of dialogue) or a query (the actor is asked, and the flow branches on the answer), with the actor, its name and its parameters as the flowchart has them, and a query's answer. Told at the next frame, in the order the game took them (at most 256 between two frames). Every flow the game runs is told, events and the flows actors run alone. Read-only: for learning how the game's own flows work (which answer of a query means yes, what a parameter does) and for following a cutscene. An action the actor has no handler for (a flow patch's mistake) is told too; the game skips it.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #56 in its order |
+| Permission | `state.read` |
+| Feature | `game.flowStep` |
+| Payload | [FlowStep](#flowstep-record) |
 | Since | 0.1 |
 | on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
 
@@ -9906,6 +9957,15 @@ An enum: one of these strings. How an ocarina song was played. Since 0.1.
 | `buttons` | On the note buttons (the controller's, the keyboard's, Longshot's note controls, or a mod's presses): at least one note of the try went down on one. |
 | `microphone` | Heard: sung or played on an instrument through the game's own microphone option, with no note button pressed during the try. |
 
+### FlowStepKind (enum)
+
+An enum: one of these strings. What kind of event-flow step. Since 0.1.
+
+| Value | Meaning |
+|---|---|
+| `action` | An action: the actor does something. |
+| `query` | A query: the actor is asked, and the flow branches on the answer. |
+
 ### SettingSource (enum)
 
 An enum: one of these strings. Who changed a setting, as `settings.changed` says. Since 0.1.
@@ -10661,6 +10721,32 @@ A record. What `songPlayed` carries: the song the ocarina recognised, and how it
 | `frame` | `int` | The game frame it was seen at (`Frame.frame`): the first serial point after the game recognised it. |  |
 | `song` | [Song](#song-enum) | The song. |  |
 | `source` | [SongSource](#songsource-enum) | How it was played. |  |
+
+### EventPlaying (record)
+
+A record. What `eventStarted` and `eventEnded` carry: the event the game's event manager plays. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `frame` | `int` | The game frame it was seen at (`Frame.frame`). |  |
+| `flow` | `string` | Its flowchart's name (`"Dm_SY_Ocarina"`), empty when it could not be read. |  |
+| `entry` | `string` | The entry point it started at, empty when it could not be read. |  |
+
+### FlowStep (record)
+
+A record. What `flowStep` carries: one step an event flow took. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `frame` | `int` | The game frame it was told at (`Frame.frame`): the first serial point after it ran. |  |
+| `flow` | `string` | The flowchart the step is in (a subflow's own flowchart, when it runs one). |  |
+| `event` | `string` | The step's name in its flowchart (`"Event12"`), as an evfl reader shows it. |  |
+| `kind` | [FlowStepKind](#flowstepkind-enum) | Action or query. |  |
+| `actor` | `string` | The actor's name in the flowchart (`"Player_Event"`, `"EventCamera"`). |  |
+| `actorSub` | `string` | The actor's sub name, often empty. |  |
+| `name` | `string` | The action's or query's name (`"EventPlayerWait"`). |  |
+| `params` | [`value`](#values) | Its parameters by name, as the flowchart has them: numbers, booleans, texts, and arrays of those (a position is three numbers). At most 64, an array's first 16 items and a text's first 255 bytes; a parameter of another kind (wide text, an actor, a value passed in from the calling flow) is null. |  |
+| `answer` | `int`? | A query's answer (the case the flow takes when one matches); null for an action. |  |
 
 ### SongFilter (record)
 
@@ -12454,7 +12540,7 @@ subscribed mod in load order, one callback at a time.
 
 | Phase | Thread | Events | Where |
 |---|---|---|---|
-| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `playersHost.changed`, `storage.save.flagChanged`, `settings.pressed`, `game.songbookPreview`, `items.equipmentConfirmed`, `skipPrompt.skipped`, `keyboardHost.changed` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
+| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `playersHost.changed`, `storage.save.flagChanged`, `settings.pressed`, `game.songbookPreview`, `items.equipmentConfirmed`, `skipPrompt.skipped`, `keyboardHost.changed`, `game.eventStarted`, `game.eventEnded`, `game.flowStep` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
 
 ## Features
 
@@ -12630,6 +12716,8 @@ A field's feature is the path of the function returning its record (or a list of
 | `game` | namespace |
 | `game.after` | function |
 | `game.closeMessage` | function |
+| `game.eventEnded` | event |
+| `game.eventStarted` | event |
 | `game.fadeIn` | function |
 | `game.fadeOut` | function |
 | `game.fadeState` | function |
@@ -12652,6 +12740,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `game.flags.set.enum` | option |
 | `game.flags.text` | function |
 | `game.flagsChanged` | event |
+| `game.flowStep` | event |
 | `game.frame` | event |
 | `game.holdMap` | function |
 | `game.mapLoaded` | event |
