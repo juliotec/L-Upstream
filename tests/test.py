@@ -409,7 +409,9 @@ def run_verdict(returncode, out, want):
     if os.name == "nt" and (0xC0000000 <= returncode < 0xFFFFFFFF or returncode == 0x80000003):
         return "crashed (0x%08X)" % returncode
     if not re.search(want, out):
-        return "failed without its output (%s)" % want
+        # (what it said last: a watchdog's stop, say, reads apart from a check that failed another way)
+        last = next((l.strip() for l in reversed(out.splitlines()) if l.strip()), "nothing")
+        return "failed without its output (%s); it said last: %s" % (want, last[:200])
     return None
 
 

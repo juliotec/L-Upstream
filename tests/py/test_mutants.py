@@ -22,6 +22,11 @@ class RunVerdict(unittest.TestCase):
         why = runner.run_verdict(1, "FAIL  another check\n", WANT)
         self.assertTrue(why.startswith("failed without its output"), why)
 
+    def test_a_failure_without_its_output_tells_what_the_program_said_last(self):
+        why = runner.run_verdict(1, "a case\nFAIL: watchdog: still running after 60 s\n\n", WANT)
+        self.assertTrue(why.endswith("it said last: FAIL: watchdog: still running after 60 s"), why)
+        self.assertTrue(runner.run_verdict(1, "", WANT).endswith("it said last: nothing"))
+
     def test_a_crash_is_no_catch_for_a_mutant_that_names_its_output(self):
         why = runner.run_verdict(-11, "GPU_CLOCK_MUTANT_CAUGHT: 17 compute units: not\n", WANT)
         self.assertEqual(why, "crashed (signal 11)")

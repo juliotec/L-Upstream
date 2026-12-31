@@ -176,7 +176,8 @@ output = "one more than the most"
 
 [[rec_echo_tables.mutant]]
 name = "a dropped view still counted as alive"
-replace = [["s.to.store(kGone, std::memory_order_release), live--;", "s.to.store(kGone, std::memory_order_release);"]]
+# (the second: `used - live` would wrap below 0 and the table be written anew for every pair, over the watchdog's minute on a busy PC)
+replace = [["s.to.store(kGone, std::memory_order_release), live--;", "s.to.store(kGone, std::memory_order_release);"], ["if (used - live >= kDropped", "if (used >= live + kDropped"]]
 output = "a view not taken with"
 
 [[rec_echo_tables.mutant]]
