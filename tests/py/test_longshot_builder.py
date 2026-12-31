@@ -226,6 +226,9 @@ class WindowsImportsTest(unittest.TestCase):
     def test_the_controllers_dlls_are_part_of_windows(self):
         self.assertEqual(self.problems(["kernel32.dll", "hid.dll", "setupapi.dll", "cfgmgr32.dll", "winusb.dll"]), [])
 
+    def test_direct3d_12s_dlls_are_part_of_windows(self):   # (build-driver's d3d12_gpu.rs asks them for the GPU)
+        self.assertEqual(self.problems(["kernel32.dll", "d3d12.dll", "dxgi.dll"]), [])
+
     def test_a_dll_windows_does_not_have_is_refused(self):
         self.assertEqual(self.problems(["sdl2.dll"]),
                          ["needs sdl2.dll, which is not part of Windows: a player would need it installed"])
