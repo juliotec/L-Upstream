@@ -3,9 +3,9 @@
 //!
 //! **Shadow resolution**: the sun's cascades at the game's own larger sizes. At the quality level the game runs at,
 //! its table holds 1600 (the size it uses) and 2200 (the largest of that level's entries); 3072 is its highest
-//! level's. Only the sun's shadow object is changed, and the size is raised, never lowered, so a frame where the game
-//! asks for more keeps the game's. Nothing is written to the game's memory: Game's gives the game's size again from
-//! the next frame.
+//! level's. Only the sun's shadow object is changed: raised for High/Highest, or capped continuously down to 800 on
+//! Auto for discrete GPUs below 3.5 GiB VRAM. Nothing is written to the game's memory: Game's gives the game's size
+//! again from the next frame.
 //!
 //! **Steady sun shadows**: every frame the game refits each cascade to the view: a light basis whose sideways axis
 //! follows the camera's direction, then the tightest box around the cascade's slice of the view, in that basis.
@@ -79,8 +79,31 @@ impl ShadowRes {
 pub enum CascadeSize {
     /// Raised to at least this, never lowered: a frame where the game asks for more keeps the game's.
     Raise(u32),
+    /// Capped to at most this, never raised: a frame where the game asks for less keeps the game's.
+    Cap(u32),
     /// This, whatever the game asks (`HOS_SHADOW_RES=<texels>`).
     Set(u32),
+}
+
+/// Continuous sun-shadow cascade cap for discrete GPUs below 3.5 GiB VRAM when Shadow resolution is Auto:
+/// 800 px at <= 2048 MiB scaling linearly to 1600 px at >= 3584 MiB (in 8-texel steps).
+/// Returns `None` on integrated GPUs, unknown VRAM (`0`), or when the rounded cap reaches 1600 px (`>= 3577 MiB`).
+#[must_use]
+pub fn low_vram_cap(vram_mb: u32, integrated: bool) -> Option<u32> {
+    const LO_MB: u32 = 2048;
+    const HI_MB: u32 = 3584;
+    const LO_PX: u32 = 800;
+    const HI_PX: u32 = 1600;
+    if integrated || vram_mb == 0 || vram_mb >= HI_MB {
+        return None;
+    }
+    if vram_mb <= LO_MB {
+        return Some(LO_PX);
+    }
+    let span_mb = HI_MB - LO_MB;
+    let steps = ((vram_mb - LO_MB) * ((HI_PX - LO_PX) / 8) + span_mb / 2) / span_mb;
+    let px = LO_PX + steps * 8;
+    (px < HI_PX).then_some(px)
 }
 
 impl CascadeSize {
@@ -89,8 +112,18 @@ impl CascadeSize {
     /// on a wider picture ([`crate::wide`]); with none (the pool already near its 900 MB) it stays 3072.
     #[must_use]
     pub fn of(res: ShadowRes, switch: ResSwitch, granted: u32) -> Option<Self> {
+        Self::of_with_cap(res, switch, granted, None)
+    }
+
+    /// [`CascadeSize::of`], with an optional low-VRAM cap applied only when `res` is `ShadowRes::Game` and
+    /// `HOS_SHADOW_RES` is neither forcing a size nor disabled (`=0`).
+    #[must_use]
+    pub fn of_with_cap(res: ShadowRes, switch: ResSwitch, granted: u32, cap: Option<u32>) -> Option<Self> {
         if let ResSwitch::Forced(n) = switch {
             return Some(CascadeSize::Set(n));
+        }
+        if res == ShadowRes::Game {
+            return (switch != ResSwitch::Off).then_some(cap).flatten().map(CascadeSize::Cap);
         }
         let size = res.size()?;
         let wide = res == ShadowRes::Highest && switch != ResSwitch::Off && granted > size;
@@ -109,7 +142,8 @@ pub fn cascade_size(g: &mut GuestCtx<'_>, size: Option<CascadeSize>) {
     match size {
         CascadeSize::Set(n) => g.set_x(layout::SIZE_REG, u64::from(n)),
         CascadeSize::Raise(n) if g.w(layout::SIZE_REG) < n => g.set_x(layout::SIZE_REG, u64::from(n)),
-        CascadeSize::Raise(_) => {}
+        CascadeSize::Cap(n) if g.w(layout::SIZE_REG) > n => g.set_x(layout::SIZE_REG, u64::from(n)),
+        CascadeSize::Raise(_) | CascadeSize::Cap(_) => {}
     }
 }
 

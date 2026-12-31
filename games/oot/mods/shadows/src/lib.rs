@@ -110,6 +110,17 @@ pub fn resolution_with(choice: i64, tier: Option<Tier>, recipe: Option<usize>) -
     }
 }
 
+/// Optional low-VRAM sun-shadow cap on Auto (only when the player left Shadow resolution at Auto, no render-target
+/// recipe overrides it, and the memory tier resolved to `ShadowRes::Game`). Explicit menu choices (`Game's`, `High`,
+/// `Highest`) and `>= 3584 MiB` / integrated GPUs return `None`.
+#[must_use]
+pub fn auto_cap(choice: i64, tier: Option<Tier>, recipe: Option<usize>, vram_mb: u32, integrated: bool) -> Option<u32> {
+    if matches!(choice, 1..=3) || recipe.is_some() || auto_resolution(tier) != ShadowRes::Game {
+        return None;
+    }
+    game::low_vram_cap(vram_mb, integrated)
+}
+
 /// The level a mod's render-target recipe gave the sun's shadows (`api::textures`), `None` when none sizes them.
 #[must_use]
 pub fn recipe_level() -> Option<usize> {
@@ -177,8 +188,10 @@ pub struct Shared {
     notes: Mutex<VecDeque<String>>,
     /// `HOS_SHADOW_RES`, read at start.
     res_switch: ResSwitch,
-    /// The wide size last logged (0 none yet).
+    /// The wide or low-VRAM cap size last logged (0 none yet).
     told: AtomicU32,
+    /// Low-VRAM Auto cap in texels (0 none).
+    cap: AtomicU32,
     /// The moved splits' state.
     splits: Mutex<SplitFit>,
 }
@@ -200,6 +213,7 @@ impl Shared {
             notes: Mutex::new(VecDeque::new()),
             res_switch,
             told: AtomicU32::new(0),
+            cap: AtomicU32::new(0),
             splits: Mutex::new(SplitFit::new(split_want)),
         }
     }
@@ -208,6 +222,18 @@ impl Shared {
     pub fn set(&self, res: ShadowRes, mode: FitMode) {
         self.res.store(res_code(res), Ordering::Relaxed);
         self.mode.store(mode_code(mode), Ordering::Relaxed);
+    }
+
+    /// The low-VRAM Auto cap in texels (`None` for no cap).
+    pub fn set_cap(&self, cap: Option<u32>) {
+        self.cap.store(cap.unwrap_or(0), Ordering::Relaxed);
+    }
+
+    /// The low-VRAM Auto cap now, `None` when uncapped.
+    #[must_use]
+    pub fn cap(&self) -> Option<u32> {
+        let n = self.cap.load(Ordering::Relaxed);
+        (n > 0).then_some(n)
     }
 
     /// The size now.
@@ -254,7 +280,7 @@ impl Shared {
 
     /// [`Shared::cascade_size`], with the pool's room `granted` (0 none).
     pub fn cascade_size_with(&self, g: &mut GuestCtx<'_>, granted: u32) {
-        let size = CascadeSize::of(self.res(), self.res_switch, granted);
+        let size = CascadeSize::of_with_cap(self.res(), self.res_switch, granted, self.cap());
         if let Some(CascadeSize::Raise(n)) = size
             && n > layout::SIZE_HIGHEST
             && self.told.swap(n, Ordering::Relaxed) != n
@@ -262,6 +288,10 @@ impl Shared {
             self.note([format!(
                 "shadow: the sun's cascades are {n} texels a side on Highest, for the picture's shape"
             )]);
+        } else if let Some(CascadeSize::Cap(n)) = size
+            && self.told.swap(n, Ordering::Relaxed) != n
+        {
+            self.note([format!("shadow: the sun's cascades are capped at {n} texels a side on Auto (low VRAM)")]);
         }
         game::cascade_size(g, size);
     }
@@ -315,6 +345,10 @@ pub struct Shadows {
     shared: Arc<Shared>,
     /// The renderer's hooks made for the settings ([`draw::requests`]).
     hooks: Vec<Handle>,
+    /// Last observed renderer memory tier (`memory_tier()`), refreshed in `frame()` on startup or preset changes.
+    tier: Option<Tier>,
+    /// Latched `(vram_mb, integrated)` from `capabilities()`, read once after the renderer publishes `vk`.
+    vram_caps: Option<(u32, bool)>,
     /// The camera's pose source asked for steady decisions at the last frame (`game_core::camera::steady`).
     asked: bool,
     /// The "kept steady ... while the head drives" line was said, and its pair is owed when the ask ends.
@@ -325,7 +359,15 @@ impl Shadows {
     /// The mod, not started.
     #[must_use]
     pub fn new() -> Self {
-        Self { revision: 0, shared: Arc::new(Shared::new()), hooks: Vec::new(), asked: false, said_on: false }
+        Self {
+            revision: 0,
+            shared: Arc::new(Shared::new()),
+            hooks: Vec::new(),
+            tier: None,
+            vram_caps: None,
+            asked: false,
+            said_on: false,
+        }
     }
 
     fn draw_settings(cx: &mut ModCx<'_>) -> ApiResult<draw::DrawSettings> {
@@ -387,15 +429,28 @@ impl Shadows {
         (Shared::with_switches(res, want), lines.collect())
     }
 
-    fn read_settings(&self, cx: &mut ModCx<'_>) -> ApiResult<()> {
+    fn read_settings(&mut self, cx: &mut ModCx<'_>) -> ApiResult<()> {
         let int = |v: SettingValue| match v {
             SettingValue::Int(i) => i,
             _ => 0,
         };
-        let res = resolution_with(int(cx.settings().get(RESOLUTION)?), memory_tier(), recipe_level());
+        let choice = int(cx.settings().get(RESOLUTION)?);
+        let tier = memory_tier();
+        let recipe = recipe_level();
+        let res = resolution_with(choice, tier, recipe);
+        if self.vram_caps.is_none()
+            && let Some(c) = host_sys::settings_link::capabilities()
+        {
+            // ("laptop" in caps.cpp is set strictly for VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
+            self.vram_caps = Some((c.vram_mb, c.has("laptop")));
+        }
+        let (vram_mb, integrated) = self.vram_caps.unwrap_or((0, false));
+        let cap = auto_cap(choice, tier, recipe, vram_mb, integrated);
         let mode = fit_mode(int(cx.settings().get(STEADY)?));
         lock(&self.shared.splits).distance = int(cx.settings().get("shadow_distance")?);
+        self.tier = tier;
         self.shared.set(res, mode);
+        self.shared.set_cap(cap);
         Ok(())
     }
 
@@ -438,6 +493,10 @@ impl Mod for Shadows {
     }
 
     fn frame(&mut self, cx: &mut ModCx<'_>) {
+        if memory_tier() != self.tier || (self.vram_caps.is_none() && host_sys::settings_link::capabilities().is_some())
+        {
+            let _ = self.read_settings(cx);
+        }
         let revision = api::settings::view_distance::revision();
         if self.revision != revision
             && let Ok(SettingValue::Int(choice)) = cx.settings().get("shadow_distance")
@@ -582,6 +641,107 @@ mod tests {
         g.set_x(layout::SIZE_REG, 1600);
         off.cascade_size_with(&mut g, 5120);
         assert_eq!(g.w(layout::SIZE_REG), 3072, "HOS_SHADOW_RES=0");
+    }
+
+    #[test]
+    fn low_vram_auto_cap_scales_continuously_below_4gb_and_preserves_explicit_choices() {
+        // Continuous scaling on discrete < 3584 MiB GPUs; untouched on >= 4 GB, iGPUs, and unknown VRAM
+        assert_eq!(game::low_vram_cap(0, false), None);
+        assert_eq!(game::low_vram_cap(2048, true), None, "integrated GPU untouched");
+        assert_eq!(game::low_vram_cap(2048, false), Some(800), "2 GB MX330");
+        assert_eq!(game::low_vram_cap(3072, false), Some(1336), "3 GB GTX 1050/1060");
+        assert_eq!(game::low_vram_cap(3576, false), Some(1592), "just below 1600 rounding threshold");
+        assert_eq!(game::low_vram_cap(3577, false), None, "rounds to 1600: no-op cap suppressed");
+        assert_eq!(game::low_vram_cap(3584, false), None, "3.5+ GB untouched");
+        assert_eq!(game::low_vram_cap(4096, false), None, "4 GB untouched");
+        // Monotonic sweep, multiples of 8
+        let mut prev = 0;
+        for mb in [1536, 2048, 2560, 3072, 3328, 3576] {
+            let px = game::low_vram_cap(mb, false).expect("capped below 3577 MiB");
+            assert!(px >= prev && px.is_multiple_of(8) && (800..1600).contains(&px));
+            prev = px;
+        }
+        // Only applies to Auto on Tier 1/2 with no recipe; explicit Game's/High/Highest win
+        assert_eq!(auto_cap(0, Some(1), None, 2048, false), Some(800));
+        assert_eq!(auto_cap(9, Some(1), None, 2048, false), Some(800), "out-of-range choice falls back to Auto");
+        assert_eq!(auto_cap(1, Some(1), None, 2048, false), None, "explicit Game's wins");
+        assert_eq!(auto_cap(2, Some(1), None, 2048, false), None, "explicit High wins");
+        assert_eq!(auto_cap(3, Some(1), None, 2048, false), None, "explicit Highest wins");
+        assert_eq!(auto_cap(0, Some(3), None, 2048, false), None, "Balanced tier uncapped");
+        assert_eq!(auto_cap(0, Some(1), Some(0), 2048, false), None, "recipe wins");
+        assert_eq!(
+            CascadeSize::of_with_cap(ShadowRes::High, ResSwitch::Menu, 0, Some(800)),
+            Some(CascadeSize::Raise(layout::SIZE_HIGH)),
+            "cap ignored on High"
+        );
+        assert_eq!(
+            CascadeSize::of_with_cap(ShadowRes::Game, ResSwitch::Off, 0, Some(800)),
+            None,
+            "HOS_SHADOW_RES=0 disables the low-VRAM Auto cap"
+        );
+
+        // Cap lowers 1600 -> 800, never raises a smaller 512 map, and HOS_SHADOW_RES still overrides
+        fake::reset();
+        fake::map(0x9100_0000, 0x10);
+        fake::write_u64(0x9100_0000, layout::SUN_SHADOW_VTABLE);
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[layout::SHADOW_REG] = 0x9100_0000;
+        raw.x[layout::SIZE_REG] = 1600;
+        let mut g = GuestCtx::new(&mut raw);
+        let s = Shared::new();
+        s.set_cap(Some(800));
+        s.cascade_size(&mut g);
+        assert_eq!(g.w(layout::SIZE_REG), 800, "capped down from 1600");
+        assert_eq!(s.take_notes().len(), 1, "logged once");
+        g.set_x(layout::SIZE_REG, 512);
+        s.cascade_size(&mut g);
+        assert_eq!(g.w(layout::SIZE_REG), 512, "Cap never raises a smaller map");
+        let forced = Shared::with_switches(ResSwitch::Forced(1024), [0.0, 0.0]);
+        forced.set_cap(Some(800));
+        g.set_x(layout::SIZE_REG, 1600);
+        forced.cascade_size(&mut g);
+        assert_eq!(g.w(layout::SIZE_REG), 1024, "HOS_SHADOW_RES wins over Auto cap");
+        let off = Shared::with_switches(ResSwitch::Off, [0.0, 0.0]);
+        off.set_cap(Some(800));
+        g.set_x(layout::SIZE_REG, 1600);
+        off.cascade_size(&mut g);
+        assert_eq!(g.w(layout::SIZE_REG), 1600, "HOS_SHADOW_RES=0 leaves size unchanged");
+    }
+
+    #[test]
+    fn frame_refreshes_low_vram_cap_after_delayed_renderer_and_preset_tier_changes() {
+        use host_sys::settings_link::{self, LsCapabilities, LsRendererStatus};
+
+        fake::reset();
+        settings_link::fake_set(None, None);
+        let main = MainThread::for_tests();
+        let mut services = Services::for_tests(Arc::new(MemDisk::new()));
+        let id = ModId::new(ID);
+        let mf = Box::leak(Box::new(manifest()));
+        let version = api::manifest::Version::parse(&mf.version, false).expect("manifest version");
+        services.set_native(&id, mf);
+        services.settings.get_mut().declare_native(id.as_str(), version, &mf.settings);
+        let grants = Grants::from_names(["hooks.unsafe", "gfx.pipeline", "gfx.afterdraw"]);
+        let mut cx = services.cx(&main, &id, grants);
+        let mut m = Shadows::new();
+        m.start(&mut cx).expect("starts before renderer publishes caps");
+        assert_eq!(m.shared.cap(), None, "no cap before renderer is ready");
+
+        // Renderer comes up on a 2 GB discrete GPU at Balanced tier (3): uncapped High
+        let caps = LsCapabilities { vram_mb: 2048, ..Default::default() };
+        let mut status = LsRendererStatus { memory_tier: 3, ..Default::default() };
+        settings_link::fake_set(Some(caps.clone()), Some(status.clone()));
+        m.frame(&mut cx);
+        assert_eq!(m.shared.res(), ShadowRes::High);
+        assert_eq!(m.shared.cap(), None);
+
+        // Player switches Quality preset to Minimum (tier 1) while Shadow resolution stays Auto (0)
+        status.memory_tier = 1;
+        settings_link::fake_set(Some(caps), Some(status));
+        m.frame(&mut cx);
+        assert_eq!(m.shared.res(), ShadowRes::Game);
+        assert_eq!(m.shared.cap(), Some(800), "refreshed in frame() on tier change");
+        settings_link::fake_set(None, None);
     }
 
     #[test]
