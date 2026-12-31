@@ -81,7 +81,7 @@ pub fn verb_name(caller: &mut impl Caller, node: u64) -> Result<(), GameCallErro
 /// hands back), running on the stack at `sp` (crate::sounds, from the actor's own update).
 pub fn sound_play(caller: &mut impl Caller, object: u64, cell: u64, out: u64, sp: u64) -> Result<(), GameCallError> {
     let f = func(Location::actors_soundPlay)?;
-    let opts = guest::CallOpts { sp, x8: Some(out), lr: None };
+    let opts = guest::CallOpts { sp, x8: Some(out), lr: None, floats: None };
     caller.call_with(f, opts, &[object, cell, crate::layout::sounds::PLAY_SOUND_MODE])?;
     Ok(())
 }

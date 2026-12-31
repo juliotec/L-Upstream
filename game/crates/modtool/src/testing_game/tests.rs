@@ -2504,6 +2504,72 @@ update.on(() => {
     assert_eq!(status_of(&r, "travel").status, Status::Passed, "{r:#?}");
 }
 
+/// A mod's `stopMusic` stops the game's music after the frame's listeners, and plays it again once no stop stands.
+#[test]
+fn the_music_stops_while_a_stop_stands_and_plays_when_the_mod_stops() {
+    let s = Scratch::new("music");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/m", "name": "M", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "audio.game"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import audio from "longshot/audio";
+import { update } from "longshot/game";
+import log from "longshot/log";
+let n = 0, a = null, b = null;
+// (the game's stop is made and taken back after the frame's listeners: what a listener reads changes the next frame)
+update.on(() => {
+  n += 1;
+  if (n === 1) {
+    log.info(`before ${audio.musicStopped()}`);
+    a = audio.stopMusic({ fade: 2 });
+    b = audio.stopMusic();
+    log.info(`same ${audio.musicStopped()}`);
+  } else if (n === 2) {
+    log.info(`two ${audio.musicStopped()}`);
+    a.release();
+    a.release();
+  } else if (n === 3) {
+    log.info(`one ${audio.musicStopped()}`);
+    b.release();
+    log.info(`still ${audio.musicStopped()}`);
+  } else if (n === 4) {
+    log.info(`none ${audio.musicStopped()}`);
+    try { audio.stopMusic({ fade: 11 }); } catch (e) { log.info(`bad ${e.name}`); }
+    // (taken and given back in one frame: no call of the game's)
+    audio.stopMusic().release();
+  } else if (n === 5) {
+    log.info(`brief ${audio.musicStopped()}`);
+    audio.stopMusic();
+  } else if (n === 6) {
+    log.info(`left ${audio.musicStopped()}`);
+  }
+});"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "music": async (game, assert) => {
+    await game.frames(7);
+    const said = game.logs.map((l) => l.text).filter((t) => !t.startsWith("mods: "));
+    assert.deepEqual(said, [
+      "before false", "same false", "two true", "one true", "still true", "none false", "bad ArgumentError", "brief false",
+      "left true",
+    ]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "music").status, Status::Passed, "{r:#?}");
+    // (the stop it left standing was given back when the mod stopped)
+    let after = game_code::testing("musicStopped", &serde_json::Value::Null);
+    assert_eq!(after, Some(Ok(false.into())), "the music still stopped after the mod");
+}
+
 /// `game.time` is the game's seconds, each frame's dt added: not the wall clock.
 #[test]
 fn the_fake_games_time_is_its_frames_dt() {

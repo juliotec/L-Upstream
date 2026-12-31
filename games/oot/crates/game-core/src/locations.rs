@@ -564,6 +564,12 @@ locations! {
     hud_heartGaugeSync = "hud.heartGaugeSync",
     /// The enter's second call.
     hud_heartGaugeShow = "hud.heartGaugeShow",
+    /// The slot holding the sound manager: `[this]` the manager.
+    music_manager = "music.manager",
+    /// One more stop of the in-game music: `(manager, 2, 0, which, 0)`, s0 the fade.
+    music_stop = "music.stop",
+    /// One stop fewer: `(manager, 2, 0, which)`, s0 the fade.
+    music_start = "music.start",
 }
 
 /// How many named locations there are.

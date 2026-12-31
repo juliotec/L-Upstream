@@ -222,7 +222,7 @@ pub(crate) unsafe fn game_call_more(
     ret: &mut u64,
     more: &GameCallMore,
 ) -> c_int {
-    if more.nvargs > 0 {
+    if more.nvargs == 8 {
         let Some(f) = with(|h| h.regs_functions.get(&fn_addr).cloned()) else { return 0 };
         // SAFETY: the wrapper's 8 x and 8 v registers, alive for the call; vret is its 4 values.
         let (x, v) = unsafe { (*args.cast::<[u64; 8]>(), *more.vargs.cast::<[u64; 8]>()) };

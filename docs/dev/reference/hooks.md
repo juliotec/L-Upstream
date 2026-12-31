@@ -932,7 +932,8 @@ ABI, but not as a site of the table:
 - **Boot and a thread's entry** (`host/hos_main.c` `call_guest_args`, `host/hos_thread.c`): they start the game's code on
   a fresh stack, before anything a `game_call` needs exists. Every other call the host makes into the game's functions
   goes through `game_call` (`host/game_call.h`, which `guest::call` and `game_core::call` reach through `host-sys`), or
-  `game_call_more` where it needs x8, its own LR or s0 and s1 back.
+  `game_call_more` where it needs x8, its own LR, float arguments (s0 to s3, `GameCallMore.nvargs` and `vargs`; the
+  rest of each register zeroed) or s0 and s1 back.
 - **The button prompts' textures** changed while the game runs (the Button prompts system mod, `games/oot/mods/prompts`):
   they are GPU data in a memory pool the game makes over its texture file, and no guest code reads them where a site
   could sit. The host's NVN memory-pool HLE (`host/nvn_native.c`'s `nvnMemoryPoolInitialize` and

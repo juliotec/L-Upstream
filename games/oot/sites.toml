@@ -5752,3 +5752,13 @@ builds.e0f3ccfa = { fn = "f_80b49190" }
 [[location]]
 name = "saves.pausedReady"
 builds.e0f3ccfa = { fn = "f_80facc10" }
+
+[[location]]
+name = "music.manager"            # (the slot holding the sound manager: [this] the manager, its stop counts at +0x4c0)
+builds.e0f3ccfa = { data = 0x84dfa6b0 }
+[[location]]
+name = "music.stop"               # (one more stop of the in-game music: (manager, 2, 0, which, 0), s0 the fade; OneShotSoundStopInGameBgm's)
+builds.e0f3ccfa = { fn = "f_83375fa0" }
+[[location]]
+name = "music.start"              # (one stop fewer: (manager, 2, 0, which), s0 the fade; OneShotSoundStartInGameBgm's)
+builds.e0f3ccfa = { fn = "f_80468fd0" }

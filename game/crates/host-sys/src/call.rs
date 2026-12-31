@@ -56,7 +56,8 @@ pub unsafe fn game_call(ctx: *mut Ctx, fn_addr: u64, sp: u64, args: &[u64]) -> O
     (ran != 0).then_some(ret)
 }
 
-/// [`game_call`], with x8 and the link register as the game's own caller gives them, and s0 and s1 back.
+/// [`game_call`], with x8 and the link register as the game's own caller gives them, up to 4 float arguments (s0 up),
+/// and s0 and s1 back.
 ///
 /// # Safety
 ///
@@ -68,10 +69,15 @@ pub unsafe fn game_call_more(
     args: &[u64],
     x8: Option<u64>,
     lr: Option<u64>,
+    floats: &[f32],
 ) -> Option<CallResult> {
-    if args.len() > 8 {
+    if args.len() > 8 || floats.len() > 4 {
         return None;
     }
+    // (each float as an A64 write of its s register leaves it: the bits low, the rest zeroed)
+    let v: [u64; 4] = core::array::from_fn(|i| floats.get(i).map_or(0, |f| u64::from(f.to_bits())));
+    #[cfg(feature = "fake")]
+    crate::fake::set_floats(floats);
     let (mut s0, mut s1, mut ret) = (0f32, 0f32, 0u64);
     let more = crate::ffi::GameCallMore {
         set_x8: i32::from(x8.is_some()),
@@ -80,8 +86,8 @@ pub unsafe fn game_call_more(
         lr: lr.unwrap_or(0),
         s0: &raw mut s0,
         s1: &raw mut s1,
-        nvargs: 0,
-        vargs: core::ptr::null(),
+        nvargs: floats.len() as i32,
+        vargs: v.as_ptr(),
         vret: core::ptr::null_mut(),
     };
     // SAFETY: the caller's contract for ctx; every pointer is to a local that outlives the call.

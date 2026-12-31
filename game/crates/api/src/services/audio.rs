@@ -10,8 +10,8 @@ use std::sync::Arc;
 use game_sites::MainThread;
 
 use crate::bindings::{
-    AudioApi, DuckApi, DuckOptions, GroupVolumeOptions, HandleType, PadRouteOptions, PlayOptions, SoundApi,
-    SoundEffects, SoundGroup, SoundLoadOptions, SoundState, Vec3, VoiceApi,
+    AudioApi, DuckApi, DuckOptions, GroupVolumeOptions, HandleType, MusicStopApi, MusicStopOptions, PadRouteOptions,
+    PlayOptions, SoundApi, SoundEffects, SoundGroup, SoundLoadOptions, SoundState, Vec3, VoiceApi,
 };
 use crate::call::{CallCx, ModId};
 use crate::error::{ApiError, ApiResult};
@@ -44,6 +44,19 @@ pub(crate) struct AudioService {
     sounds: Slots<(u64, LiveKey)>,
     voices: Slots<u64>,
     ducks: Slots<(u32, LiveKey)>,
+    /// The mods' stops of the game's music (`stopMusic`): each one's fade and live entry. The game counts one stop for
+    /// them all, made and taken back after the frame's listeners ([`Services::music_step`]).
+    music_stops: Slots<(f32, LiveKey)>,
+    /// The fade out: the fade of the stop taken while none stood.
+    music_fade_out: f32,
+    /// The fade back in, and its mod: the last stop released.
+    music_released: Option<(ModId, f32)>,
+    /// The sound manager the game's stop was made on, while it stands.
+    music_told: Option<u64>,
+    /// Frames since [`Services::music_step`] last looked for the sound manager while the stop stood.
+    music_since: u32,
+    /// The game did not take the last stop or start: warned once, tried again each frame.
+    music_refused: bool,
     placed: BTreeMap<u64, Placed>,
     groups_holder: Option<ModId>,
     view: Option<([f64; 3], [f64; 3])>,
@@ -110,12 +123,41 @@ impl Default for AudioService {
             sounds: Slots::new(HandleType::Sound, audio_mix::SOUNDS_PER_MOD * 8),
             voices: Slots::new(HandleType::Voice, audio_mix::VOICES * 4),
             ducks: Slots::new(HandleType::Duck, audio_mix::DUCKS),
+            music_stops: Slots::new(HandleType::MusicStop, MUSIC_STOPS),
+            music_fade_out: 0.0,
+            music_released: None,
+            music_told: None,
+            music_since: 0,
+            music_refused: false,
             placed: BTreeMap::new(),
             groups_holder: None,
             view: None,
         }
     }
 }
+
+/// The most stops of the game's music standing at once, every mod's together.
+const MUSIC_STOPS: usize = 32;
+/// Whether the frame's music step looks at the game (reads the sound manager): only when the stop is to be made or
+/// taken back (`want` is not `told`), or once every [`MUSIC_RECHECK`] frames while it stands as made. `since` counts the
+/// frames it did not look while the stop stood.
+fn music_look(want: bool, told: bool, since: &mut u32) -> bool {
+    if want == told {
+        if !want {
+            return false;
+        }
+        *since += 1;
+        if *since < MUSIC_RECHECK {
+            return false;
+        }
+    }
+    *since = 0;
+    true
+}
+
+/// While the game's stop stands, the frames between two looks at whether its sound manager was replaced (about a
+/// second at 60 fps). No frame looks while no stop stands or is to be taken back.
+const MUSIC_RECHECK: u32 = 60;
 
 /// A sound's path: a `.wav` or `.ogg` file of the mod's folder, 1 to 255 bytes.
 fn sound_path(p: &str) -> ApiResult<bool> {
@@ -294,6 +336,89 @@ impl Services {
         Some(live)
     }
 
+    /// A mod's stop of the music given back: after the last, the game's music plays again (at the frame's
+    /// [`Services::music_step`]), over that stop's fade.
+    fn music_give(&self, id: &ModId, h: Handle) -> Option<LiveKey> {
+        let mut a = self.audio.borrow_mut();
+        let (fade, live) = a.music_stops.remove(id, h)?;
+        if a.music_stops.is_empty() {
+            a.music_released = Some((id.clone(), fade));
+        }
+        Some(live)
+    }
+
+    /// After the frame's listeners (on the main thread, at the frame's own phase, never inside a hook): the game's
+    /// stop of its music made when a mod's stop stands and none is made, taken back when none stands. A stop taken
+    /// and given back in one frame makes no call. With nothing to change it reads nothing: no stop stands and none is
+    /// made (every frame of a game no mod stops the music in), or the stop stands as made, where it only looks once
+    /// every [`MUSIC_RECHECK`] frames whether the sound manager it was made on was replaced.
+    pub(crate) fn music_step(&self, main: &MainThread) {
+        let (want, told, fade_out) = {
+            let mut a = self.audio.borrow_mut();
+            let want = !a.music_stops.is_empty();
+            let look = music_look(want, a.music_told.is_some(), &mut a.music_since);
+            if !look {
+                // (a stop taken and given back in one frame: no call made, and no release to tell)
+                if !want && a.music_told.is_none() {
+                    a.music_released = None;
+                }
+                return;
+            }
+            (want, a.music_told, a.music_fade_out)
+        };
+        let music = &self.game.music;
+        let now = music.player();
+        match (want, told) {
+            (true, None) => {
+                if let Some(player) = now {
+                    match music.stop(main, player, fade_out) {
+                        Ok(made) => {
+                            let mut a = self.audio.borrow_mut();
+                            a.music_told = made.then_some(player);
+                            a.music_refused = false;
+                        }
+                        Err(why) => self.music_refuse("stopped", &why),
+                    }
+                }
+            }
+            (false, Some(player)) => {
+                let released = self.audio.borrow().music_released.clone();
+                let fade = released.as_ref().map_or(0.0, |r| r.1);
+                // (the player the stop was made on is gone: nothing to take back)
+                let made = if now == Some(player) { music.start(main, player, fade) } else { Ok(false) };
+                match made {
+                    Ok(made) => {
+                        if made {
+                            let after = music.stopped();
+                            let who = released.map_or_else(|| "a mod".to_string(), |r| r.0.to_string());
+                            host_sys::log::info(&format!(
+                                "mods: {who}: the last stop of the game's music released (stopped after: {after:?})"
+                            ));
+                        }
+                        let mut a = self.audio.borrow_mut();
+                        (a.music_told, a.music_released, a.music_refused) = (None, None, false);
+                    }
+                    // (the game still counts the stop: kept, with its fade, and tried again next frame)
+                    Err(why) => self.music_refuse("let play again", &why),
+                }
+            }
+            // (the player the stop stands on was replaced, or forgot the mods' stops: make it again, next frame)
+            (true, Some(player)) if now.is_some() && (now != Some(player) || music.forgot()) => {
+                self.audio.borrow_mut().music_told = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// The game did not take a stop or a start: warned at the first refusal, not at each frame's next try.
+    fn music_refuse(&self, what: &str, why: &str) {
+        if !std::mem::replace(&mut self.audio.borrow_mut().music_refused, true) {
+            host_sys::log::warn(&format!(
+                "mods: the game's music could not be {what} ({why}); trying again each frame"
+            ));
+        }
+    }
+
     fn duck_drop(&self, id: &ModId, h: Handle) -> Option<LiveKey> {
         let mut a = self.audio.borrow_mut();
         let (d, live) = a.ducks.remove(id, h)?;
@@ -386,6 +511,47 @@ impl AudioApi for Services {
             self.claims.borrow_mut().release(main, cx.mod_id.as_str(), "audio.groups");
         }
         Ok(())
+    }
+
+    fn stop_music(&self, cx: &mut CallCx<'_>, options: &MusicStopOptions) -> ApiResult<Handle> {
+        let main = cx.main()?;
+        let fade = options.fade.unwrap_or(0.0);
+        let max = f64::from(game_api::music::FADE_MAX);
+        if !(0.0..=max).contains(&fade) {
+            return Err(ApiError::argument(format!("options.fade is from 0 to {max} seconds, given {fade}")));
+        }
+        #[allow(clippy::cast_possible_truncation, reason = "checked: 0 to 10 seconds, the game's f32")]
+        let fade = fade as f32;
+        let id = cx.mod_id.clone();
+        if self.game.music.player().is_none() {
+            return Err(ApiError::context("the game's music cannot be stopped now (its sound is not up yet)"));
+        }
+        // (the game's stop is made after the frame's listeners, by music_step: never from inside a hook's listener)
+        let h = {
+            let mut a = self.audio.borrow_mut();
+            let first = a.music_stops.is_empty();
+            let Some(h) = a.music_stops.insert(&id, (fade, LiveKey::default())) else {
+                return Err(ApiError::limit(format!(
+                    "{MUSIC_STOPS} stops of the music stand at once, all mods together: release one first"
+                )));
+            };
+            if first {
+                a.music_fade_out = fade;
+            }
+            h
+        };
+        let owner = id.clone();
+        let live = self.live_add(main, &id, "a stop of the game's music (audio.stopMusic)".into(), move |s, _| {
+            s.music_give(&owner, h);
+        });
+        if let Some(x) = self.audio.borrow_mut().music_stops.get_mut(&id, h) {
+            x.1 = live;
+        }
+        Ok(h)
+    }
+
+    fn music_stopped(&self, _cx: &mut CallCx<'_>) -> ApiResult<bool> {
+        Ok(self.game.music.stopped().unwrap_or(false))
     }
 
     fn duck(&self, cx: &mut CallCx<'_>, options: &DuckOptions) -> ApiResult<Handle> {
@@ -554,6 +720,15 @@ impl VoiceApi for Services {
     }
 }
 
+impl MusicStopApi for Services {
+    fn release(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
+        if let Some(k) = self.music_give(cx.mod_id, this) {
+            self.live_end(k);
+        }
+        Ok(())
+    }
+}
+
 impl DuckApi for Services {
     fn release(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
         self.live_end(self.duck_drop(cx.mod_id, this));
@@ -595,6 +770,94 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         (s, id, sound)
+    }
+
+    #[test]
+    fn the_music_step_looks_only_when_a_stop_is_to_be_made_or_taken_back_and_once_a_second_while_it_stands() {
+        let mut since = 0;
+        // (no stop stands and none is made: never, however many frames)
+        assert!((0..1000).all(|_| !music_look(false, false, &mut since)));
+        // (a stop to make, or one to take back: that frame)
+        assert!(music_look(true, false, &mut since));
+        assert!(music_look(false, true, &mut since));
+        // (the stop stands as made: one look in MUSIC_RECHECK frames, for a replaced sound manager)
+        let looks: Vec<bool> = (0..2 * MUSIC_RECHECK).map(|_| music_look(true, true, &mut since)).collect();
+        assert_eq!(looks.iter().filter(|&&l| l).count(), 2);
+        assert!(looks[MUSIC_RECHECK as usize - 1] && looks[2 * MUSIC_RECHECK as usize - 1]);
+    }
+
+    /// A game's music: the stops it counts, the calls it took, the last one's fade, and whether it refuses them.
+    #[derive(Default)]
+    struct Music {
+        stops: std::sync::atomic::AtomicI32,
+        calls: std::sync::atomic::AtomicI32,
+        refuses: std::sync::atomic::AtomicBool,
+        fade: std::sync::Mutex<f32>,
+    }
+
+    impl Music {
+        fn call(&self, by: i32, fade: f32) -> Result<bool, String> {
+            use std::sync::atomic::Ordering::Relaxed;
+            if self.refuses.load(Relaxed) {
+                return Err("refused".into());
+            }
+            self.stops.fetch_add(by, Relaxed);
+            self.calls.fetch_add(1, Relaxed);
+            *self.fade.lock().unwrap() = fade;
+            Ok(true)
+        }
+    }
+
+    impl game_api::MusicGame for Music {
+        fn player(&self) -> Option<u64> {
+            Some(1)
+        }
+        fn stop(&self, _main: &MainThread, _player: u64, fade: f32) -> Result<bool, String> {
+            self.call(1, fade)
+        }
+        fn start(&self, _main: &MainThread, _player: u64, fade: f32) -> Result<bool, String> {
+            self.call(-1, fade)
+        }
+    }
+
+    /// A start the game does not take is tried again with its fade: the game still counts the stop, and nothing else
+    /// would ever take it back.
+    #[test]
+    fn a_start_the_game_did_not_take_is_tried_again() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let main = MainThread::for_tests();
+        let (mut s, id, _) = with_sound(&main, 480);
+        let music = std::sync::Arc::new(Music::default());
+        s.game.music = music.clone();
+        let h = s.audio.borrow_mut().music_stops.insert(&id, (2.0, LiveKey::default())).unwrap();
+        s.music_step(&main);
+        assert_eq!(music.stops.load(Relaxed), 1);
+        music.refuses.store(true, Relaxed);
+        s.music_give(&id, h);
+        s.music_step(&main);
+        s.music_step(&main);
+        assert_eq!(music.stops.load(Relaxed), 1);
+        music.refuses.store(false, Relaxed);
+        s.music_step(&main);
+        s.music_step(&main);
+        assert_eq!(music.stops.load(Relaxed), 0, "taken back once the game takes the call, and once");
+        assert_eq!(*music.fade.lock().unwrap(), 2.0);
+    }
+
+    /// A stop taken and given back before the frame's step: neither call is made (a stop with its start would leave the
+    /// music playing too).
+    #[test]
+    fn a_stop_given_back_in_the_frame_it_was_taken_makes_no_call() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let main = MainThread::for_tests();
+        let (mut s, id, _) = with_sound(&main, 480);
+        let music = std::sync::Arc::new(Music::default());
+        s.game.music = music.clone();
+        let h = s.audio.borrow_mut().music_stops.insert(&id, (2.0, LiveKey::default())).unwrap();
+        s.music_give(&id, h);
+        s.music_step(&main);
+        s.music_step(&main);
+        assert_eq!(music.calls.load(Relaxed), 0);
     }
 
     /// One audio frame (20 ms) mixed: a 10 ms voice has ended after it.

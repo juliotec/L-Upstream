@@ -68,3 +68,27 @@ What a game run showed (2026-11-30, `HOS_AUDIO_STATS=1`, the first map with its 
 go through splitters, and the splitters send them straight into the mix the final mix takes; the sub mixes below it
 carry next to nothing. The music has no sub mix of its own here, so the groups cannot be told apart, nor scaled, by
 sub mix: they need the voices themselves told apart (a streamed voice is likelier music), which is still to find.
+
+## Stopping the game's music
+
+`audio.stopMusic` is the game's own stop, not a gain: `game_core::call::music` calls what the flows'
+`EventTriggerStopInGameBgm` / `…StartInGameBgm` steps call (the nodes 0x8296dd20 and 0x8296d4e0). The sound manager
+(`[0x84dfa6b0]`) keeps the in-game music suspended while either of two i16 counts is above 0: +0x4c2, the events', and
++0x4c0, the one the mods use. Its stop `f_83375fa0(manager, 2, 0, which, 0, s0, s1)` adds 1 (`which` 0: +0x4c0) and
+suspends the music at the first; its start `f_80468fd0(manager, 2, 0, which, s0, s1)` takes 1 away and lets it play at
+the last. s0 is the fade in seconds, s1 left 0 (measured from the audio: s0 fades out and back in, and the music then
+picks up partway in; s1 2.0, what the nodes pass for FadeType 1, cut it at once and restarted it from its opening); the
+call goes on the main thread with its floats through `CallOpts::floats`. The API reaches it through `game_api::MusicGame`, so
+another game serves the two calls by implementing that trait. The flows start more often than they stop, so the mods' stops are on the count no event takes down.
+
+The start lets the music play only when both counts are 0 after it (`f_80468fd0` adds the two, each held at 0 or
+more), so a mod's release during an event that stopped the music only lowers +0x4c0, and the event's own start brings
+the music back.
+
+The API holds one game stop for every mod's `MusicStop`s together (32 at most). `stopMusic` and `release()` only take
+and give back a hold; `Services::music_step`, a frame step after `writes_apply_step` (main thread, outside every hook),
+makes the game's stop when the first hold stands and its start when the last is gone, so a hold taken and given back in
+one frame makes no call. Its cost per frame: with no hold standing it reads nothing of the game; while the stop stands
+as made it looks once every 60 frames whether the sound manager was replaced or its +0x4c0 put back to 0, and makes the
+stop again if so. `musicStopped` reads both counts, as `QuerySoundIsInGameBgmSuspend` (0x82b08750) does. The fake
+game keeps the two counts itself (`music::fake_manager`, `fake_event_stop`).

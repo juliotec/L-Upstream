@@ -46,6 +46,8 @@ type FakeRegsFn = Rc<dyn Fn(u64, &crate::call::Registers) -> crate::call::Return
 
 #[derive(Default)]
 struct Host {
+    /// The float arguments of the last `game_call_more`, for a test to read.
+    floats: Vec<f32>,
     /// Guest memory: each mapped range (never moved once made, so pointers into it stay valid until the next reset).
     regions: Vec<Region>,
     marks: Vec<(u64, u64)>,
@@ -232,6 +234,16 @@ pub fn add_regs_function(addr: u64, f: impl Fn(u64, &crate::call::Registers) -> 
     with(|h| {
         h.regs_functions.insert(addr, Rc::new(f));
     });
+}
+
+/// The float arguments of the last `game_call_more` (s0 up): empty when it had none.
+#[must_use]
+pub fn last_floats() -> Vec<f32> {
+    with(|h| h.floats.clone())
+}
+
+pub(crate) fn set_floats(floats: &[f32]) {
+    with(|h| h.floats = floats.to_vec());
 }
 
 /// Makes the test's thread a guest thread whose own context has this stack pointer (`None`: no guest thread), for

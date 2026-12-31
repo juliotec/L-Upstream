@@ -130,6 +130,7 @@ impl Services {
         // asked. What an export, an event's listener or a flush asked to write is made in the same frame, as the C's
         // on_update had it)
         game_sites::cost_step!("services.writes_apply", self.writes_apply_step(main));
+        game_sites::cost_step!("services.music", self.music_step(main));
         game_sites::cost_step!("services.memory", self.memory_step(main));
         game_sites::cost_step!("services.actor_writes", self.actor_writes_step(main));
         let t = game_sites::cost::begin();

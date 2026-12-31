@@ -271,7 +271,7 @@ fn scratch(g: &GuestCtx<'_>) -> Scratch {
 }
 
 fn call(g: &mut GuestCtx<'_>, f: GameFn, s: &Scratch, args: &[u64]) -> Option<u64> {
-    g.call_with(f, CallOpts { sp: s.sp, x8: None, lr: None }, args).ok().map(|r| r.x0)
+    g.call_with(f, CallOpts { sp: s.sp, x8: None, lr: None, floats: None }, args).ok().map(|r| r.x0)
 }
 
 fn put_name(s: &Scratch, name: &str) -> bool {

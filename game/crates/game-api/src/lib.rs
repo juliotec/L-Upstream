@@ -8,6 +8,7 @@ pub mod camera;
 pub mod events;
 pub mod hud;
 pub mod map;
+pub mod music;
 pub mod nav;
 pub mod rays;
 pub mod save;
@@ -20,6 +21,7 @@ pub use camera::CameraGame;
 pub use events::EventsGame;
 pub use hud::HudGame;
 pub use map::MapGame;
+pub use music::MusicGame;
 pub use nav::NavGame;
 pub use rays::RaysGame;
 pub use save::SaveGame;
@@ -43,6 +45,8 @@ pub struct GameParts {
     pub hud: Arc<dyn HudGame>,
     /// Its map screens.
     pub map: Arc<dyn MapGame>,
+    /// Its own music.
+    pub music: Arc<dyn MusicGame>,
     /// Its navmesh.
     pub nav: Arc<dyn NavGame>,
     /// Rays against its collision.
@@ -67,6 +71,7 @@ impl Default for GameParts {
             events: Arc::new(NoGame),
             hud: Arc::new(NoGame),
             map: Arc::new(NoGame),
+            music: Arc::new(NoGame),
             nav: Arc::new(NoGame),
             rays: Arc::new(NoGame),
             save: Arc::new(NoGame),
@@ -84,6 +89,7 @@ impl CameraGame for NoGame {}
 impl EventsGame for NoGame {}
 impl HudGame for NoGame {}
 impl MapGame for NoGame {}
+impl MusicGame for NoGame {}
 impl NavGame for NoGame {}
 impl RaysGame for NoGame {}
 impl SaveGame for NoGame {}

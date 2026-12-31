@@ -97,6 +97,8 @@ fn testing(op: &str, args: &serde_json::Value) -> super::Answer {
         "start" => {
             navi::testing::reset();
             game_core::title_skip::reset();
+            // (the game's sound manager: its music playing, no stop counted)
+            game_core::call::music::fake_manager(true);
             // (the asks for events and the settings are the process's: not a game's before this one)
             game_core::events::fake_reset();
             game_core::skip_prompt::testing::set_skip_cinematics(false);
@@ -107,6 +109,7 @@ fn testing(op: &str, args: &serde_json::Value) -> super::Answer {
             game_core::events::fake_request();
             Null
         }
+        "musicStopped" => game_core::call::music::suspended().into(),
         "naviLines" => {
             navi::testing::set_lines(args);
             Null

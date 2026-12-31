@@ -8,7 +8,7 @@ placed in the world and heard from the camera. [The reference](reference.md#long
 | Permission | Allows |
 |---|---|
 | `audio` | `audio.load()`, a sound's `play()`, `playAt()`, `playOn()`, and every method of a `Sound` and a `Voice` |
-| `audio.game` | `audio.setGroupVolume()` and `audio.duck()`: how loud the game's own music, sounds and voices are ([below](#the-games-own-sounds)) |
+| `audio.game` | `audio.setGroupVolume()`, `audio.duck()` and `audio.stopMusic()`: how loud the game's own music, sounds and voices are ([below](#the-games-own-sounds)) |
 
 The player is told "Can play its own sounds", and for `audio.game` "Can change how loud the game's own music, sounds
 and voices are" (low). A mod hears nothing: the game's own audio and the microphone never reach a
@@ -163,6 +163,39 @@ narration.play();                                                   // ...back u
   lowest one's gain. At most 8 a mod, 32 in all (`LimitError`).
 - The music's level is its group's times the ducks'. The player's Volume applies after both, and the mods' own sounds
   are in none of the game's groups.
+
+### Stopping the game's music
+
+`audio.stopMusic()` stops the game's in-game music as its own events do (a cutscene that wants silence, a boss's room
+before the fight): the game's own stop, not a volume, so the music is suspended and picks up again when let go.
+The example needs `audio.game` and `state.read` (`after` reads the game's time).
+
+```js
+import { after } from "longshot/game";
+
+const quiet = audio.stopMusic({ fade: 2 });   // the music fades out over 2 s...
+after(2, () => bell.play());                  // ...the mod's own sound once it is quiet...
+after(10, () => quiet.release());             // ...and later the music fades back in, over 2 s
+```
+
+- `audio.stopMusic({ fade })`: a **MusicStop**, the mod's resource; needs `audio.game`. `fade` is 0 (at once, left out)
+  to 10 s. While any stop stands, the mod's or another's, the music stays stopped; when the last is released
+  (`stop.release()`, a `using` block's end, the mod's stop) it plays again. The game's stop is made, and taken back,
+  after the frame's `update` listeners, so `musicStopped()` changes the next frame, and a stop taken and released in
+  one frame does nothing. At most 32 stand at once, every mod's together (`LimitError`). Outside the game's play (no
+  sound manager yet) it throws `ContextError`.
+- **Not quite continuous**: the stop is made on the game's sound manager, and the game may replace that manager or put
+  its count of the mods' stops back to 0 (not seen in play so far). The stop is checked once every 60 frames while it
+  stands, so after such a reset it can take up to 60 frames to notice and one more to make the stop again: the music
+  can briefly play (up to about a second at 60 fps) while a stop stands.
+- **Which fade**: the music fades out over the fade of the stop taken while none stood (the first), and back in over
+  the fade of the stop released last. Stops taken while the music is already stopped do not change its fade out. When
+  an event of the game holds the music stopped at that release, the music comes back at the event's end, over the
+  event's own fade.
+- The game's events stop the music too, on a count of their own: a mod's stop never lets the music play during an
+  event that stopped it, and an event's start never lets it play while a mod's stop stands.
+- `audio.musicStopped()` (`state.read`): whether the music is stopped now, by a mod or by the game.
+- `has("audio.stopMusic")` is false in a build without the game's stop.
 
 ## The controller speaker
 

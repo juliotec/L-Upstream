@@ -1827,7 +1827,7 @@ fn on_navi_tick(cx: &mut SiteCx<'_, '_>) -> i32 {
     {
         return 0;
     }
-    let opts = CallOpts { sp: frame, x8: Some(out_at), lr: None };
+    let opts = CallOpts { sp: frame, x8: Some(out_at), lr: None, floats: None };
     match g.call_with(play, opts, &[voice, cell_at, lm::NAVI_PLAY_MODE]) {
         Ok(_) => {
             NAVI_PLAYED_NS.store(now, Ordering::Relaxed);

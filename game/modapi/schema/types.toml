@@ -2745,6 +2745,28 @@ fields = [
   { name = "release", type = "Seconds", doc = "How long it takes to come back once the duck is released, 0 to 30; left out, 0.5." },
 ]
 
+[[record]]
+name = "MusicStopOptions"
+since = "0.1"
+options = true
+doc = "The options of `audio.stopMusic`: each may be left out. A field this version does not have is an ArgumentError."
+fields = [
+  { name = "fade", type = "Seconds", doc = "How long the music fades out when this is the first stop standing, and back in when it is the last released: 0 to 10 seconds (the game's cutscenes use 2); left out, 0, at once." },
+]
+
+[[handle]]
+name = "MusicStop"
+since = "0.1"
+release = "release"
+doc = """The game's music stopped by the mod (`audio.stopMusic`): a mod's resource. Released (its `release()`, a `using` block's end, the mod's stop), the music plays again once no stop holds it."""
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Lets the music play again (when no other stop holds it). A second release does nothing."
+
 [[handle]]
 name = "LockOnBlock"
 since = "0.1"

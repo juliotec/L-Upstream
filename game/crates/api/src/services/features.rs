@@ -321,7 +321,12 @@ fn host_own(name: &str) -> bool {
         || GAMES_SAVES.iter().any(|p| is_member(name, p))
         || matches!(
             name,
-            "benchmark.noon" | "ui.buttonPrompt.gameIcon" | "ui.icon.commonTexture" | "content.patch.flagItem"
+            "audio.stopMusic"
+                | "audio.musicStopped"
+                | "benchmark.noon"
+                | "ui.buttonPrompt.gameIcon"
+                | "ui.icon.commonTexture"
+                | "content.patch.flagItem"
         );
     !of_the_game && (name == "has" || OWN.contains(&name) || OWN_PREFIXES.iter().any(|p| name.starts_with(p)))
 }
@@ -420,6 +425,16 @@ mod tests {
         game_core::locations::fake::set_for_build(game_core::layout::queries::BUILD);
         assert!(required(), "the supported build");
         assert!(fixed().live.get(Feature::by_name(HOLD_MAP).unwrap()), "asked each time");
+    }
+
+    #[test]
+    fn the_musics_stop_is_not_offered_by_a_build_without_its_locations() {
+        for name in ["audio.stopMusic", "audio.musicStopped"] {
+            // (under a prefix of Longshot's own, and yet the game's to answer)
+            assert!(!host_own(name), "{name}");
+            assert!(!the_first_has(name), "{name}: no location is named");
+            assert!(!named_with(name, FeatureKind::Function, false, Drawn::default(), &GameParts::default(), None));
+        }
     }
 
     #[test]

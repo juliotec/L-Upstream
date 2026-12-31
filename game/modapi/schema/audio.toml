@@ -67,6 +67,26 @@ returns = { type = "Duck", doc = "The duck, standing until it is released or the
 throws = ["LimitError"]
 
 [[function]]
+name = "stopMusic"
+since = "0.1"
+permission = "audio.game"
+contexts = ["mod"]
+doc = """Stops the game's own music, as its cutscenes' music steps do (the field's, the towns', the dungeons' tracks suspended, faded out over `fade`), until the MusicStop is released or the mod stops: then it plays again, faded back in, once no mod and no event holds it. Every mod's stops count together, apart from the game's events' own: an event letting its music play again does not end a mod's stop. The fade out is the fade of the stop taken while none stood; the fade back in is the fade of the stop released last. The game's stop is made and taken back after the frame's `update` listeners, so `musicStopped` changes the next frame. The stop is made on the game's sound manager: if the game replaces it or puts its count of the mods' stops back to 0, the stop is made again, but only after up to 60 frames to notice and one more to make it, so the music can briefly play while a stop stands. No claim. The game's sounds and a mod's own sounds play on."""
+params = [
+  { name = "options", type = "MusicStopOptions", optional = true, doc = "Its fade: the music's fade out when it is the first stop, its fade back in when it is the last released; left out, at once." },
+]
+returns = { type = "MusicStop", doc = "The stop, standing until it is released or the mod stops." }
+throws = ["LimitError", "ArgumentError", "ContextError"]
+
+[[function]]
+name = "musicStopped"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """Whether the game's music is stopped now: by a mod's `stopMusic`, or by the game itself (a cutscene, a minigame), as the game's own check reads it. False before the game's sound is up."""
+returns = { type = "bool", doc = "Stopped." }
+
+[[function]]
 name = "play"
 since = "0.1"
 permission = "audio"

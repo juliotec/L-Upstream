@@ -44,9 +44,9 @@ impl CallError {
     }
 }
 
-/// What a call adds to its arguments: the stack pointer it runs with, and x8 and LR as the game's own caller gives
-/// them.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// What a call adds to its arguments: the stack pointer it runs with, x8 and LR as the game's own caller gives them,
+/// and its float arguments.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct CallOpts {
     /// The stack pointer the function runs with (the host aligns it down to 16); 0 for the context's own.
     pub sp: u64,
@@ -55,6 +55,9 @@ pub struct CallOpts {
     pub x8: Option<u64>,
     /// The return address the callee sees; `None`: 0, as for a call from the host.
     pub lr: Option<u64>,
+    /// The float arguments, s0 to s3 (AAPCS64 passes them apart from the integer ones); `None`: the context's v
+    /// registers as they are.
+    pub floats: Option<[f32; 4]>,
 }
 
 /// The registers of the guest thread a hook runs on, borrowed for the length of the hook's call.
@@ -234,7 +237,7 @@ impl<'a> GuestCtx<'a> {
         unsafe { host_sys::call::game_call(raw, f.0, 0, args) }.ok_or(CallError::Refused(f.0))
     }
 
-    /// [`call`](Self::call) with what `opts` adds: x0, s0 and s1 after the call. Every register of this context is put
+    /// [`call`](Self::call) with what `opts` adds (the stack, x8, LR, float arguments): x0, s0 and s1 after the call. Every register of this context is put
     /// back afterwards, as for `call`.
     pub fn call_with(
         &mut self,
@@ -247,8 +250,18 @@ impl<'a> GuestCtx<'a> {
         }
         let raw = self.as_raw();
         // SAFETY: as in call.
-        unsafe { host_sys::call::game_call_more(raw, f.0, opts.sp, args, opts.x8, opts.lr) }
-            .ok_or(CallError::Refused(f.0))
+        unsafe {
+            host_sys::call::game_call_more(
+                raw,
+                f.0,
+                opts.sp,
+                args,
+                opts.x8,
+                opts.lr,
+                opts.floats.as_ref().map_or(&[], |s| s),
+            )
+        }
+        .ok_or(CallError::Refused(f.0))
     }
 
     /// Runs the game's function on this context as the lifted call it stands in for would: with the registers as they
@@ -285,7 +298,18 @@ pub fn call_own_thread_with(f: GameFn, opts: CallOpts, args: &[u64]) -> Result<h
     // SAFETY: own is the calling guest thread's own context (hos_ctx), alive while the thread is; no lifted code runs on
     // this thread while this host code does, no other thread writes another's registers, and this function is not
     // called from inside a hook (whose GuestCtx would borrow the same context): its contract above.
-    unsafe { host_sys::call::game_call_more(own, f.0, opts.sp, args, opts.x8, opts.lr) }.ok_or(CallError::Refused(f.0))
+    unsafe {
+        host_sys::call::game_call_more(
+            own,
+            f.0,
+            opts.sp,
+            args,
+            opts.x8,
+            opts.lr,
+            opts.floats.as_ref().map_or(&[], |s| s),
+        )
+    }
+    .ok_or(CallError::Refused(f.0))
 }
 
 /// [`call_own_thread`] with every argument register given, running on the stack at `sp` (0: the thread's own): x0

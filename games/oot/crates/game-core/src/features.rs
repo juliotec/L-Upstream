@@ -44,6 +44,7 @@ pub fn has(name: &str) -> bool {
     let items = crate::items::features();
     let rules = crate::rules::features();
     match name {
+        "audio.stopMusic" | "audio.musicStopped" => crate::call::music::available(),
         "game.songbookPreview" => crate::songbook::available(),
         // (all of its sites, not any of them)
         "game.pauseMenu.addPage" => crate::menus::pause_pages::pages_available(),

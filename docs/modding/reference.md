@@ -5436,7 +5436,7 @@ import audio from "longshot/audio";
 
 The mod's own sounds: WAV and Ogg Vorbis files of its folder, decoded off the game's thread and played over the game's sound, on a bus of the mods' own with a limiter, after the mod's Sound volume (its row in the Mods tab) and the player's Volume. A sound may be placed in the world, at a point or on an actor: it is then heard from the camera, panned and quieter with distance. A long sound (music) may be streamed: decoded while it plays, a block at a time. Limits: 64 sounds and 32 voices at once a mod (8 of them of streamed sounds), 32 MB of sound a mod (decoded, or a streamed file and its voices' rings), a file of at most 16 MB (32 MB streamed). Since 0.1.
 
-Exports: `load`, `setGroupVolume`, `duck`, `play`, `playAt`, `playOn`, `routeToPad`, and `default`.
+Exports: `load`, `setGroupVolume`, `duck`, `stopMusic`, `musicStopped`, `play`, `playAt`, `playOn`, `routeToPad`, and `default`.
 
 ### load()
 
@@ -5493,6 +5493,41 @@ Holds the game's music down while the Duck stands: to `gain` of its level over `
 | `options` | [DuckOptions](#duckoptions-record): Its gain, attack and release; left out, a quarter, 0.1 s and 0.5 s. |
 | Returns | [Duck](#duck-handle): The duck, standing until it is released or the mod stops. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### stopMusic()
+
+```
+stopMusic(options?: MusicStopOptions) -> MusicStop
+```
+
+Stops the game's own music, as its cutscenes' music steps do (the field's, the towns', the dungeons' tracks suspended, faded out over `fade`), until the MusicStop is released or the mod stops: then it plays again, faded back in, once no mod and no event holds it. Every mod's stops count together, apart from the game's events' own: an event letting its music play again does not end a mod's stop. The fade out is the fade of the stop taken while none stood; the fade back in is the fade of the stop released last. The game's stop is made and taken back after the frame's `update` listeners, so `musicStopped` changes the next frame. The stop is made on the game's sound manager: if the game replaces it or puts its count of the mods' stops back to 0, the stop is made again, but only after up to 60 frames to notice and one more to make it, so the music can briefly play while a stop stands. No claim. The game's sounds and a mod's own sounds play on.
+
+| | |
+|---|---|
+| Permission | `audio.game` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `audio.stopMusic` |
+| `options` | [MusicStopOptions](#musicstopoptions-record): Its fade: the music's fade out when it is the first stop, its fade back in when it is the last released; left out, at once. |
+| Returns | [MusicStop](#musicstop-handle): The stop, standing until it is released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### musicStopped()
+
+```
+musicStopped() -> bool
+```
+
+Whether the game's music is stopped now: by a mod's `stopMusic`, or by the game itself (a cutscene, a minigame), as the game's own check reads it. False before the game's sound is up.
+
+| | |
+|---|---|
+| Permission | `state.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `audio.musicStopped` |
+| Returns | `bool`: Stopped. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### play()
 
@@ -8636,6 +8671,24 @@ Places it at a point of the world from the next frame on: a voice of `play` beco
 | Returns | `bool`: True when it plays; false once it has ended. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError` |
 
+### MusicStop (handle)
+
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. The game's music stopped by the mod (`audio.stopMusic`): a mod's resource. Released (its `release()`, a `using` block's end, the mod's stop), the music plays again once no stop holds it. Since 0.1.
+
+#### MusicStop.release()
+
+```
+release() -> void
+```
+
+Lets the music play again (when no other stop holds it). A second release does nothing.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Throws | `ArgumentError`, `ContextError` |
+
 ### LockOnBlock (handle)
 
 A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. Link kept from locking on (`player.blockLockOn`): a mod's resource. Released (its `release()`, a `using` block's end, the mod's stop), lock-on is the game's again from the next frame, once no other block stands. Since 0.1.
@@ -11188,6 +11241,14 @@ An options record: every field may be left out. The options of `audio.duck`. Nev
 | `attack` | [Seconds](#seconds-unit) | How long the music takes to go down to it, 0 to 30; left out, 0.1. |  |
 | `release` | [Seconds](#seconds-unit) | How long it takes to come back once the duck is released, 0 to 30; left out, 0.5. |  |
 
+### MusicStopOptions (record)
+
+An options record: every field may be left out. The options of `audio.stopMusic`: each may be left out. A field this version does not have is an ArgumentError. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `fade` | [Seconds](#seconds-unit) | How long the music fades out when this is the first stop standing, and back in when it is the last released: 0 to 10 seconds (the game's cutscenes use 2); left out, 0, at once. |  |
+
 ### PadRouteOptions (record)
 
 An options record: every field may be left out. The options of `audio.routeToPad`. Never null: leave a field out instead. Since 0.1.
@@ -11930,11 +11991,13 @@ A field's feature is the path of the function returning its record (or a list of
 | `audio` | namespace |
 | `audio.duck` | function |
 | `audio.load` | function |
+| `audio.musicStopped` | function |
 | `audio.play` | function |
 | `audio.playAt` | function |
 | `audio.playOn` | function |
 | `audio.routeToPad` | function |
 | `audio.setGroupVolume` | function |
+| `audio.stopMusic` | function |
 | `benchmark` | namespace |
 | `benchmark.copy` | function |
 | `benchmark.finish` | function |
