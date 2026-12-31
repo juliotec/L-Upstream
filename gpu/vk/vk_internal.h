@@ -354,6 +354,7 @@ enum class TableCover : uint8_t { Held, Written, Conflict, Outside, Copy };
 TableCover memory_table_cover(uint64_t gpu, uint64_t n, uint64_t address);
 void page_table_check_close();   // (vk_draw.cpp: RX_VK_GP_TABLE's last line, the GPU waited for with =2)
 void present_probe_close();   // (vk_replay.cpp: RX_VK_PRESENT_PROBE's lines queued written, its file closed; at the window's close)
+void session_summary_close(); // (vk_replay.cpp: 4-line stutter digest at clean exit)
 bool present_probe_has_resources();  // (present_image_mu held, after close)
 void present_probe_retire();  // (after probe close, with present_image_mu held and the device successfully idle)
 void memory_cpu_owned(uint64_t guest, uint64_t size);   // (longshot: words the replay writes on the CPU, left out of write-backs)

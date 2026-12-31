@@ -7,6 +7,7 @@ ls_test(hdr_sdr_why SOURCES hdr_sdr_why.cpp CUTS hdr_sdr_enum hdr_sdr_pick DEFIN
 ls_test(hdr_system_on SOURCES hdr_system_on.cpp NO_DOCTEST CUTS hdr_system_on LIBS user32 NEEDS windows WARN)
 # (batch 17-18: the present pacer and present ahead, ...)
 ls_test(present_pace SOURCES present_pace.cpp WARN)
+ls_test(session_summary SOURCES session_summary.cpp CUTS gpu_time_collect_summary INCLUDES "${REPO}/gpu/vk" WARN)
 ls_test(present_ahead SOURCES present_ahead.cpp CUTS present_ahead_wanted WARN)
 ls_test(present_geometry SOURCES present_geometry.cpp CUTS present_geometry DEFINES LOG=0 WARN)
 ls_test(present_geometry_log0 SOURCES present_geometry.cpp CUTS present_geometry DEFINES LOG=0 ENV RX_VK_PRESENT_LOG=0 WARN)

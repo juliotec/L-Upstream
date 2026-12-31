@@ -46,6 +46,12 @@
 #include "vk_dlssg.h"   // (NVIDIA DLSS Frame Generation through Streamline)
 #include "vk_fsr3_inputs.h"   // (the camera jitter while AMD FSR 3.1 upscales)
 #include "status_line.h"
+#include "session_summary.h"
+namespace lsvk {
+void session_summary_note_frame_ms(double ms);
+void session_summary_note_gpu_ms(double ms);
+void session_summary_note_avail_phys_mb(uint64_t mb);
+}
 #include "vk_reflex.h"
 #ifdef TRACY_ENABLE
 #include "../../host/hos_tracy.h"   // (LONGSHOT_TRACY: the profiler's zones; nothing in any other build)
@@ -1239,6 +1245,7 @@ void gpu_time_collect(Recording& r) {
         gtl_line('R', r.value, gtl_submit_ns[r.slot], (int64_t)(t[0] * (double)dev.props.limits.timestampPeriod),
                  (int64_t)(t[1] * (double)dev.props.limits.timestampPeriod), r.slot);
     st_gpu_max_ns = std::max(st_gpu_max_ns, ns);
+    session_summary_note_gpu_ms(ns / 1e6);
     if (rec_mc_mode[r.slot] >= 0 && rec_mc_mode[r.slot] < 3) st_gpu_mc_ns[rec_mc_mode[r.slot]] += ns;
     fo_collect(r, t);
 }
@@ -7808,6 +7815,7 @@ void status_tick() {
     if (last_ns) {
         const int64_t dt_ns = now_ns - last_ns;
         slowest_ns = std::max(slowest_ns, dt_ns);
+        session_summary_note_frame_ms(dt_ns / 1e6);
 #ifdef LSVK_IN_VK_REPLAY
         texture_stream_frame_ms(dt_ns / 1e6);
 #endif
@@ -7930,6 +7938,18 @@ void status_tick() {
     sl::vram_text(v, sizeof v, used, allowed, known);
     logf("vk: status: %d frames, the slowest %.1f ms; %s%s", sl::kEvery, slowest_ns / 1e6, v, dlss);
     slowest_ns = 0;
+#if defined(_WIN32)
+    {
+        MEMORYSTATUSEX sys{};
+        sys.dwLength = sizeof sys;
+        if (GlobalMemoryStatusEx(&sys)) session_summary_note_avail_phys_mb(sys.ullAvailPhys >> 20);
+    }
+#elif defined(__linux__)
+    {
+        uint64_t avail = 0, swap_free = 0;
+        if (linux_pressure::read_meminfo(&avail, &swap_free)) session_summary_note_avail_phys_mb(avail >> 20);
+    }
+#endif
 }
 
 // (RX_VK_FRAME_LOG=<file>: one CSV line a present: frame, seconds since the first, frame time in ms. Frame pacing on the
@@ -10572,6 +10592,37 @@ static void acquire_ahead(VkSwapchainKHR sc, uint64_t generation) {
 
 /// (vk_internal.h) RX_VK_PRESENT_PROBE's file written out and closed, at the window's close (lsvk_close_asked)
 void present_probe_close() { probe_close(); }
+
+namespace {
+std::mutex session_summary_mu;
+SessionSummary session_summary;
+} // namespace
+
+void session_summary_note_frame_ms(double ms) {
+    std::lock_guard lk(session_summary_mu);
+    session_summary.note_frame_ms(ms);
+}
+
+void session_summary_note_gpu_ms(double ms) {
+    std::lock_guard lk(session_summary_mu);
+    session_summary.note_gpu_ms(ms);
+}
+
+void session_summary_note_avail_phys_mb(uint64_t mb) {
+    std::lock_guard lk(session_summary_mu);
+    session_summary.note_avail_phys_mb(mb);
+}
+
+void session_summary_close() {
+    SessionSummary snap;
+    {
+        std::lock_guard lk(session_summary_mu);
+        snap = session_summary;
+    }
+    char lines[4][160];
+    snap.format_lines(lines, census.play_compiled.load(std::memory_order_relaxed));
+    for (const auto& l : lines) logf("%s", l);
+}
 
 bool present_probe_has_resources() { return probe.pool || probe.cmd_pool; }
 

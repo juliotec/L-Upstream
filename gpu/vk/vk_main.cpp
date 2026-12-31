@@ -3058,6 +3058,7 @@ void lsvk_close_asked(void) {
     logf("vk: renderer close started");
     programs_census_log("close");
     perf_report_final(-1);    // (the performance summary's last: ExitProcess is _exit on Linux, so no atexit runs there)
+    session_summary_close();  // (4-line stutter digest: worst frames, compiled play pipelines, min free RAM, peak GPU ms)
     descriptor_arrays_log("close");   // (the indexed descriptor arrays of the programs translated or read: vk_programs.cpp)
     draw_layouts_report();    // (MoltenVK: the programs given a set for their storage buffer lengths)
     draw_mode_census_report("at close");   // (ModeCensus, Apple only: polygon modes and restart-off strips)

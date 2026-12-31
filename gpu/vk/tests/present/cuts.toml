@@ -496,3 +496,11 @@ replace = [["res == VK_ERROR_OUT_OF_HOST_MEMORY ? \", out of host memory\" :", "
 [[copy_after.mutant]]
 name = "a refusal for want of graphics memory reported as out of host memory"
 replace = [["res == VK_ERROR_OUT_OF_HOST_MEMORY ? \", out of host memory\" :", "res == VK_ERROR_OUT_OF_DEVICE_MEMORY || res == VK_ERROR_OUT_OF_HOST_MEMORY ? \", out of host memory\" :"]]
+
+[gpu_time_collect_summary]
+source = "gpu/vk/vk_replay.cpp"
+block = "void gpu_time_collect(Recording& r) {"
+
+[[gpu_time_collect_summary.mutant]]
+name = "GPU submission peak not recorded directly in gpu_time_collect"
+replace = [["    session_summary_note_gpu_ms(ns / 1e6);\n", ""]]
