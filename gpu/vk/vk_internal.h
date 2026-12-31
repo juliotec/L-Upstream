@@ -981,6 +981,14 @@ bool system_heap_exists();
 bool allocation_fit_info(VmaAllocation allocation, uint64_t* bytes, uint64_t* offset, uint32_t* memory_type, bool* dedicated);
 /// The size of the render targets' pool's blocks: an image larger has memory of its own (target_images_pool)
 uint64_t target_block_bytes();
+/// Bytes currently held in the pressure-gated async VMA block reserve (vk_vma.cpp, RX_VK_VMA_BLOCK_RESERVE)
+uint64_t vma_block_reserve_bytes();
+/// Synchronously frees up to `want_bytes` (or all for UINT64_MAX) from the VMA block reserve; returns exact bytes freed
+uint64_t vma_block_reserve_drain(uint64_t want_bytes);
+/// Updates Linux RAM / VRAM pressure state for the VMA block reserve, queuing an async drain whenever pressed
+void vma_block_reserve_pressure(bool linux_pressed, bool vram_pressed, bool async_drain = true);
+/// Non-blocking shutdown helper (lsvk_close_asked): stops refills and frees cached reserve blocks before modeset
+void vma_block_reserve_close();
 /// The memory types in VRAM (DEVICE_LOCAL), as a mask
 uint32_t device_local_types();
 /// A render target's image of the pooled kind on an allocation of its size class (target_pool::class_bytes) in the targets'

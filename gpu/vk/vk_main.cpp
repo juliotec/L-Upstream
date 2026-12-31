@@ -3101,6 +3101,7 @@ void lsvk_close_asked(void) {
     // thread is drained first and present_image_mu is held through the retire (the same lock order present_image itself
     // uses: present_image_mu, then present_mu), so no present is mid-acquire on an image being destroyed.
     dev.closing.store(true, std::memory_order_release);
+    vma_block_reserve_close();   // (RX_VK_VMA_BLOCK_RESERVE: return cached UMA blocks before gamescope modeset)
     // (longshot) a present can hold this mutex for as long as its fences run (the lost-window
     // acquire waits UINT64_MAX under it): the close must not hang behind one and stop the window
     // from closing at all. Take the mutex with a few seconds of patience; no mutex, or a presenter

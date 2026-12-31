@@ -86,6 +86,7 @@
 #include "texture_pack.h"   // (longshot: texture packs replaced at upload)
 #include "drawn_writeback.h"
 #include "vram_compact.h"
+#include "vma_block_reserve.h"
 #include "commit_room.h"
 #include "linux_pressure.h"
 #include "evict_reason.h"
@@ -9455,6 +9456,10 @@ uint64_t account_ask(const mem_account::Ask& a, uint64_t used, uint64_t allowed)
              for (const auto l : {VRAM, RAM}) r.reuse[l] = account.dead_to_pool[l], r.pending[l] = account.dead[l] - account.dead_to_pool[l];
          }});
     add({"dead buffers", [](Report& r) { both(r, account.dead_buffers), r.pending[VRAM] = r.held[VRAM], r.pending[RAM] = r.held[RAM]; }});
+    // (RX_VK_VMA_BLOCK_RESERVE: cached device-local blocks kept off-thread for VMA image pools; given back first under pressure)
+    add({"block reserve",
+         [](Report& r) { r.held[VRAM] = r.reuse[VRAM] = vma_block_reserve_bytes(); },
+         1, [](const Ask& a) -> uint64_t { return a.ledger == VRAM ? vma_block_reserve_drain(a.want) : 0; }});
     // (RX_VK_REAPER: the dead images and their buffers on the reaper's queue, freed a moment later. Asked first: nothing uses
     // them, and freeing them here is what main did at every present; the reaper's own cap bounds them below the lines)
     add({"reaper",
@@ -9683,6 +9688,7 @@ void texture_frame(uint64_t completed) {
         submit_refused_pending = true;
         linux_entered_pressure = true;   // (every idle arena below)
         pool_emergency = true;
+        vma_block_reserve_drain(UINT64_MAX);
         const uint64_t freed = reap_now(UINT64_MAX, true) + reap_now(UINT64_MAX, false);
         const uint64_t spares = memory_refused_spares();   // (where they are system memory, the imports' heap: hundreds of MB)
         static int told;
@@ -9694,7 +9700,10 @@ void texture_frame(uint64_t completed) {
     const int64_t pool_refusals = st_driver_out_of_memory.load(std::memory_order_relaxed);
     const bool pipeline_refused = pool_refusals != pool_refusals_seen;
     pool_refusals_seen = pool_refusals;
-    if (pipeline_refused) pool_emergency = true;
+    if (pipeline_refused) {
+        pool_emergency = true;
+        vma_block_reserve_drain(UINT64_MAX);
+    }
     if (submit_refused || pipeline_refused) {
         compact.urgent = true;
         if (smooth_evict_on()) {
@@ -9931,6 +9940,16 @@ void texture_frame(uint64_t completed) {
     }
     uint64_t used = 0, allowed = 0, block_free = 0;
     const bool known = vram_usage(&used, &allowed, &block_free);
+    // (RX_VK_VMA_BLOCK_RESERVE: update pressure flags BEFORE account_ask / pool_trim so blocks freed during reclaim are never
+    // recycled back, while deferring async drain until after account_ask so reclaimed reserve bytes count once against the 90% excess)
+    static bool reserve_vram_pressed = false;
+    uint64_t reserve_eff_used = used;
+    if (!dev.memory_budget && known) {
+        const uint64_t held = vma_block_reserve_bytes();
+        reserve_eff_used = reserve_eff_used <= UINT64_MAX - held ? reserve_eff_used + held : UINT64_MAX;
+    }
+    reserve_vram_pressed = vma_block_reserve::vram_pressed(reserve_eff_used, known ? allowed : 0, reserve_vram_pressed);
+    vma_block_reserve_pressure(linux_pressed || submit_refused || pipeline_refused, reserve_vram_pressed, false);
     // (longshot) what the textures' ages are counted by (vram_compact::AgeClock): a mark at each of these looks.
     // RX_VK_EVICT_BY_PRESENTS=1: none, so an age is the presents unused whatever the frame rate, as before
     static vram_compact::AgeClock ages;
@@ -10051,6 +10070,8 @@ void texture_frame(uint64_t completed) {
         // stays while a spare buffer or a pooled image can go in its place. Not off the 97% rule's: there the driver is about to
         // page, and space freed inside a block is not yet the driver's)
         const uint64_t given_back = asked.level ? account_ask(asked, used, allowed) : 0;
+        if (linux_pressed || submit_refused || pipeline_refused || reserve_vram_pressed)
+            vma_block_reserve_pressure(linux_pressed || submit_refused || pipeline_refused, reserve_vram_pressed, true);
         if (pool_emergency || pool_pressure > 0) pool_trim();
         if (known && pressure > allowed / 10 * 9) {
             const uint64_t over = pressure - allowed / 10 * 9;
@@ -10062,6 +10083,8 @@ void texture_frame(uint64_t completed) {
             }
         }
     } else {
+        if (linux_pressed || submit_refused || pipeline_refused || reserve_vram_pressed)
+            vma_block_reserve_pressure(linux_pressed || submit_refused || pipeline_refused, reserve_vram_pressed, true);
         if (pool_emergency) pool_trim();
         // (longshot) apply the 90% pressure cut on intermediate smooth-drain frames (!pass_due) too so
         // newly crossed memory pressure between scheduled passes is never missed or throttled
@@ -10204,6 +10227,7 @@ void texture_frame(uint64_t completed) {
                 const uint64_t held = held_cached;
                 linux_pressed = hold.active;
                 if (hold.active && !was_active) linux_entered_pressure = true;
+                vma_block_reserve_pressure(linux_pressed || submit_refused || pipeline_refused, reserve_vram_pressed);
                 if (hold.active) {
                     const bool igpu = dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
                     if (igpu) {

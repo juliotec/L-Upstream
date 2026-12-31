@@ -140,6 +140,7 @@ std::mutex present_image_mu;
 // (longshot) the close's wiring and start's guard, verbatim from the sources: the fixture runs
 // them as the sources write them. Delete either block in vk_main.cpp and the extraction above
 // stops finding it; change its behaviour and these calls fail.
+void vma_block_reserve_close() {}
 void close_now() {
 #include "cut/sem_close.inc"
 

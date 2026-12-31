@@ -29,6 +29,7 @@
 #include "vram_size_class.h"
 #include "memory_priority.h"
 #include "target_pool.h"
+#include "vma_block_reserve.h"
 #if defined(__APPLE__)
 #include "system_memory.h"
 #include "unified_budget.h"
@@ -56,10 +57,332 @@ static const memory_priority::Tiers& memory_tiers() {
     return t;
 }
 
+uint64_t image_block();
+uint32_t device_local_types();
+static void vma_bump_budget_frame();
+
+// Pure DEVICE_LOCAL (non-HOST_VISIBLE) memory types only: VMA's mapping hysteresis can leave HOST_VISIBLE
+// blocks mapped when vkFreeMemory runs, which would violate VUID-vkMapMemory-memory-00678 if recycled.
+static uint32_t pure_device_local_types() {
+    uint32_t mask = 0;
+    constexpr VkMemoryPropertyFlags kWant = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    constexpr VkMemoryPropertyFlags kCheck = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    for (uint32_t i = 0; i < dev.memory.memoryTypeCount && i < 32; i++)
+        if ((dev.memory.memoryTypes[i].propertyFlags & kCheck) == kWant) mask |= 1u << i;
+    return mask;
+}
+
+// ---- (longshot, RX_VK_VMA_BLOCK_RESERVE) Pressure-gated async VkDeviceMemory block reserve for VMA image pools ----
+namespace {
+std::mutex reserve_mu;
+std::condition_variable reserve_cv;
+std::condition_variable reserve_exit_cv;
+vma_block_reserve::ReserveState<VkDeviceMemory> block_reserve;
+std::vector<VkDeviceMemory> reserve_pending_free;
+std::chrono::steady_clock::time_point reserve_backoff_until{};
+bool reserve_worker_started = false;
+bool reserve_worker_running = false;
+PFN_vkAllocateMemory reserve_real_alloc = nullptr;
+PFN_vkFreeMemory reserve_real_free = nullptr;
+VkDevice reserve_device = VK_NULL_HANDLE;
+
+size_t reserve_max_blocks() {
+    static const size_t cap =
+        vma_block_reserve::parse_max_blocks(getenv("RX_VK_VMA_BLOCK_RESERVE"), dev.policy.gpu_clock_adapt, image_block());
+    return cap;
+}
+
+VkResult reserve_alloc_raw(const vma_block_reserve::BlockKey& key, VkDeviceMemory* out) {
+    vma_block_reserve::AllocChain chain(key);
+    return reserve_real_alloc(reserve_device, &chain.ai, nullptr, out);
+}
+
+void reserve_worker() {
+    SetThreadDescription(GetCurrentThread(), L"ls_vk reserve");
+    for (;;) {
+        std::vector<VkDeviceMemory> to_free;
+        vma_block_reserve::BlockKey next_key{};
+        bool do_alloc = false;
+        uint64_t used = 0, allowed = 0;
+        {
+            std::unique_lock lk(reserve_mu);
+            for (;;) {
+                if (!reserve_pending_free.empty()) {
+                    to_free.swap(reserve_pending_free);
+                    break;
+                }
+                if (block_reserve.stopping) {
+                    reserve_worker_running = false;
+                    reserve_exit_cv.notify_all();
+                    return;
+                }
+                const auto now = std::chrono::steady_clock::now();
+                const bool backed_off = now < reserve_backoff_until;
+                const bool has_work = !block_reserve.is_pressed() && !block_reserve.seeded_keys.empty() &&
+                                      block_reserve.cached_count() + block_reserve.in_flight < block_reserve.max_blocks;
+                if (has_work && !backed_off) break;
+                if (has_work && backed_off)
+                    reserve_cv.wait_until(lk, reserve_backoff_until);
+                else
+                    reserve_cv.wait(lk);
+            }
+        }
+        if (!to_free.empty()) {
+            for (VkDeviceMemory m : to_free) reserve_real_free(reserve_device, m, nullptr);
+            vma_bump_budget_frame();
+            continue;
+        }
+        const bool have_budget = vma ? vram_usage_now(&used, &allowed) : false;
+        {
+            std::lock_guard lk(reserve_mu);
+            if (!reserve_pending_free.empty()) continue;
+            if (block_reserve.stopping) {
+                reserve_worker_running = false;
+                reserve_exit_cv.notify_all();
+                return;
+            }
+            // Without VK_EXT_memory_budget, vram_usage reports VMA's m_BlockBytes alone (excluding reserve blocks).
+            uint64_t eff_used = used;
+            if (!have_budget && allowed) {
+                const uint64_t held = block_reserve.cached_bytes() +
+                                      (uint64_t)block_reserve.in_flight * block_reserve.block_bytes;
+                eff_used = eff_used <= UINT64_MAX - held ? eff_used + held : UINT64_MAX;
+            }
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= reserve_backoff_until) do_alloc = block_reserve.next_refill_key(&next_key, eff_used, allowed);
+            if (!do_alloc && !block_reserve.stopping && !block_reserve.is_pressed() &&
+                !block_reserve.seeded_keys.empty() &&
+                block_reserve.cached_count() + block_reserve.in_flight < block_reserve.max_blocks)
+                reserve_backoff_until = std::max(reserve_backoff_until, now + std::chrono::seconds(1));
+        }
+        if (!do_alloc) continue;
+        VkDeviceMemory mem = VK_NULL_HANDLE;
+        const VkResult r = reserve_alloc_raw(next_key, &mem);
+        bool keep = false;
+        {
+            std::lock_guard lk(reserve_mu);
+            const auto now = std::chrono::steady_clock::now();
+            const bool allow_keep = r == VK_SUCCESS && mem != VK_NULL_HANDLE && now >= reserve_backoff_until;
+            keep = block_reserve.finish_refill(next_key, mem, allow_keep);
+            if (r != VK_SUCCESS) {
+                reserve_backoff_until = std::max(reserve_backoff_until, now + std::chrono::seconds(5));
+                block_reserve.drain_take(UINT64_MAX, reserve_pending_free);
+            }
+        }
+        if (!keep && mem != VK_NULL_HANDLE) reserve_real_free(reserve_device, mem, nullptr);
+    }
+}
+
+void reserve_ensure_worker_locked() {
+    if (reserve_worker_started || block_reserve.stopping || dev.closing || !block_reserve.max_blocks || !reserve_real_alloc ||
+        !reserve_real_free)
+        return;
+    try {
+        reserve_worker_running = true;
+        thread_stack::thread(reserve_worker).detach();
+        reserve_worker_started = true;
+    } catch (...) {
+        reserve_worker_running = false;
+    }
+}
+
+void reserve_seed(uint32_t memory_type, float priority) {
+    if (!reserve_max_blocks() || !reserve_real_alloc || !reserve_real_free) return;
+    vma_block_reserve::BlockKey k{};
+    k.size = image_block();
+    k.memory_type = memory_type;
+    k.alloc_flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+    k.has_priority = dev.memory_priority;
+    k.priority_bits = k.has_priority ? vma_block_reserve::float_bits(priority) : 0u;
+    bool notify = false;
+    {
+        std::lock_guard lk(reserve_mu);
+        if (block_reserve.seed_key(k)) notify = true;
+        reserve_ensure_worker_locked();
+    }
+    if (notify) reserve_cv.notify_one();
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL reserve_vkAllocateMemory(VkDevice d, const VkMemoryAllocateInfo* pInfo,
+                                                      const VkAllocationCallbacks* pAlloc, VkDeviceMemory* pMem) {
+    if (!pInfo || !pMem || pAlloc != nullptr || d != reserve_device) return reserve_real_alloc(d, pInfo, pAlloc, pMem);
+    vma_block_reserve::BlockKey key{};
+    bool unknown_pnext = false;
+    const bool parsed = vma_block_reserve::parse_alloc_key(pInfo, &key, &unknown_pnext);
+    bool eligible = false;
+    if (parsed) {
+        bool hit = false;
+        {
+            std::lock_guard lk(reserve_mu);
+            eligible = vma_block_reserve::key_eligible(key, block_reserve.block_bytes, block_reserve.device_local_mask, unknown_pnext);
+            if (eligible) hit = block_reserve.try_pop(key, pMem);
+        }
+        if (hit) {
+            reserve_cv.notify_one();
+            return VK_SUCCESS;
+        }
+    }
+    VkResult res = reserve_real_alloc(d, pInfo, pAlloc, pMem);
+    if (res != VK_SUCCESS) {
+        if (vma_block_reserve_drain(UINT64_MAX) > 0) res = reserve_real_alloc(d, pInfo, pAlloc, pMem);
+    }
+    if (res == VK_SUCCESS && eligible && *pMem != VK_NULL_HANDLE) {
+        {
+            std::lock_guard lk(reserve_mu);
+            VkDeviceMemory evicted = VK_NULL_HANDLE;
+            if (block_reserve.record_direct_alloc(*pMem, key, &evicted) && evicted != VK_NULL_HANDLE)
+                reserve_pending_free.push_back(evicted);
+            reserve_ensure_worker_locked();
+        }
+        reserve_cv.notify_one();
+    }
+    return res;
+}
+
+VKAPI_ATTR void VKAPI_CALL reserve_vkFreeMemory(VkDevice d, VkDeviceMemory mem, const VkAllocationCallbacks* pAlloc) {
+    if (!mem || pAlloc != nullptr || d != reserve_device) {
+        reserve_real_free(d, mem, pAlloc);
+        return;
+    }
+    bool recycled = false;
+    {
+        std::lock_guard lk(reserve_mu);
+        const bool backed_off = std::chrono::steady_clock::now() < reserve_backoff_until;
+        recycled = block_reserve.try_recycle(mem, nullptr, backed_off);
+    }
+    if (!recycled) reserve_real_free(d, mem, pAlloc);
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL reserve_gdpa(VkDevice d, const char* name) {
+    PFN_vkVoidFunction fn = vkGetDeviceProcAddr(d, name);
+    if (!fn || !name || d != reserve_device) return fn;
+    if (std::strcmp(name, "vkAllocateMemory") == 0) return (PFN_vkVoidFunction)reserve_vkAllocateMemory;
+    if (std::strcmp(name, "vkFreeMemory") == 0) return (PFN_vkVoidFunction)reserve_vkFreeMemory;
+    return fn;
+}
+
+void reserve_stop_and_drain() {
+    std::vector<VkDeviceMemory> to_free;
+    {
+        std::unique_lock lk(reserve_mu);
+        block_reserve.stopping = true;
+        block_reserve.drain_take(UINT64_MAX, to_free);
+        to_free.insert(to_free.end(), reserve_pending_free.begin(), reserve_pending_free.end());
+        reserve_pending_free.clear();
+    }
+    reserve_cv.notify_all();
+    {
+        std::unique_lock lk(reserve_mu);
+        reserve_exit_cv.wait(lk, [] { return !reserve_worker_running; });
+        block_reserve.drain_take(UINT64_MAX, to_free);
+        to_free.insert(to_free.end(), reserve_pending_free.begin(), reserve_pending_free.end());
+        reserve_pending_free.clear();
+        block_reserve.issued.clear();
+        reserve_worker_started = false;
+    }
+    if (reserve_real_free && reserve_device)
+        for (VkDeviceMemory m : to_free) reserve_real_free(reserve_device, m, nullptr);
+}
+}  // namespace
+
+uint64_t vma_block_reserve_bytes() {
+    if (!reserve_max_blocks()) return 0;
+    std::lock_guard lk(reserve_mu);
+    return block_reserve.cached_bytes() + (uint64_t)reserve_pending_free.size() * block_reserve.block_bytes;
+}
+
+uint64_t vma_block_reserve_drain(uint64_t want_bytes) {
+    if (!reserve_max_blocks() || !want_bytes || !reserve_real_free || !reserve_device) return 0;
+    std::vector<VkDeviceMemory> to_free;
+    uint64_t drained = 0;
+    {
+        std::lock_guard lk(reserve_mu);
+        // Unconditionally suppress recycling and in-flight refills for 5 s on any OOM / arbiter drain.
+        reserve_backoff_until = std::max(reserve_backoff_until, std::chrono::steady_clock::now() + std::chrono::seconds(5));
+        if (!reserve_pending_free.empty()) {
+            const uint64_t blk = block_reserve.block_bytes;
+            while (!reserve_pending_free.empty() && drained < want_bytes) {
+                to_free.push_back(reserve_pending_free.back());
+                reserve_pending_free.pop_back();
+                drained += blk;
+            }
+        }
+        if (drained < want_bytes) {
+            const uint64_t rem = want_bytes == UINT64_MAX ? UINT64_MAX : want_bytes - drained;
+            drained += block_reserve.drain_take(rem, to_free);
+        }
+    }
+    for (VkDeviceMemory m : to_free) reserve_real_free(reserve_device, m, nullptr);
+    if (!to_free.empty()) vma_bump_budget_frame();
+    reserve_cv.notify_one();
+    return drained;
+}
+
+void vma_block_reserve_pressure(bool linux_pressed, bool vram_pressed, bool async_drain) {
+    if (!reserve_max_blocks()) return;
+    bool notify = false;
+    {
+        std::lock_guard lk(reserve_mu);
+        const bool was_pressed = block_reserve.is_pressed();
+        const bool now_pressed = block_reserve.set_pressure(linux_pressed, vram_pressed);
+        if (now_pressed) {
+            if (async_drain && block_reserve.drain_take(UINT64_MAX, reserve_pending_free) > 0) notify = true;
+        } else if (was_pressed) {
+            notify = true;
+        }
+    }
+    if (notify) reserve_cv.notify_one();
+}
+
+void vma_block_reserve_close() {
+    std::vector<VkDeviceMemory> to_free;
+    PFN_vkFreeMemory fn = nullptr;
+    VkDevice d = VK_NULL_HANDLE;
+    {
+        std::lock_guard lk(reserve_mu);
+        block_reserve.stopping = true;
+        block_reserve.drain_take(UINT64_MAX, to_free);
+        to_free.insert(to_free.end(), reserve_pending_free.begin(), reserve_pending_free.end());
+        reserve_pending_free.clear();
+        fn = reserve_real_free;
+        d = reserve_device;
+    }
+    reserve_cv.notify_all();
+    if (fn && d) {
+        for (VkDeviceMemory m : to_free) fn(d, m, nullptr);
+        if (!to_free.empty()) vma_bump_budget_frame();
+    }
+}
+
 bool vma_init(PFN_vkGetInstanceProcAddr gipa) {
     VmaVulkanFunctions f{};
     f.vkGetInstanceProcAddr = gipa;
-    f.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
+    const size_t rcap = reserve_max_blocks();
+    if (rcap > 0) {
+        const auto alloc_fn = reinterpret_cast<PFN_vkAllocateMemory>(vkGetDeviceProcAddr(dev.device, "vkAllocateMemory"));
+        const auto free_fn = reinterpret_cast<PFN_vkFreeMemory>(vkGetDeviceProcAddr(dev.device, "vkFreeMemory"));
+        if (alloc_fn && free_fn) {
+            {
+                std::lock_guard lk(reserve_mu);
+                const bool was_stopping = block_reserve.stopping || dev.closing;
+                reserve_device = dev.device;
+                reserve_real_alloc = alloc_fn;
+                reserve_real_free = free_fn;
+                block_reserve = {};
+                block_reserve.stopping = was_stopping;
+                block_reserve.configure(image_block(), pure_device_local_types(), rcap);
+                reserve_pending_free.clear();
+                reserve_backoff_until = {};
+            }
+            f.vkGetDeviceProcAddr = reserve_gdpa;
+            logf("vk: VMA block reserve (RX_VK_VMA_BLOCK_RESERVE): up to %zu x %llu MB (%llu MB), drained on pressure",
+                 rcap, (unsigned long long)(image_block() >> 20), (unsigned long long)((rcap * image_block()) >> 20));
+        } else {
+            f.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
+        }
+    } else {
+        f.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
+    }
     VmaAllocatorCreateInfo ci{};
     ci.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT |
                (dev.memory_budget ? VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT : 0);
@@ -86,6 +409,7 @@ bool vma_init(PFN_vkGetInstanceProcAddr gipa) {
 }
 
 void vma_startup_rollback() {
+    reserve_stop_and_drain();
     if (vma) vmaDestroyAllocator(vma);
     vma = nullptr;
 }
@@ -104,7 +428,7 @@ bool image_pool_small = false;   // (its blocks the 8 MB ones: an image they do 
 // (the image_block_mb setting, RX_VK_IMAGE_BLOCK_MB=<n>, 16 and up: the block's size; 0 Auto, 16 on <= 3.5 GiB heaps else 32, and 8 for the images' pool while
 // the textures are compacted (images_pool). VMA keeps one block empty for
 // the next image, 128 MB of VRAM that a 64 MB block would halve, at twice the memory objects: the driver allows ~4096, the
-// imported pools take ~2400. Read at the first pool, not at the start of the library: the settings are not there yet)
+// imported pools take ~2400. Read once VMA initializes, after the settings snapshot is applied)
 uint64_t image_block() {
     static const uint64_t v = settings_start().image_block_mb > 0
                                   ? ((uint64_t)std::max(16, settings_start().image_block_mb) << 20)
@@ -137,8 +461,7 @@ VmaPool target_images_pool() {
     uint32_t type = 0;
     if (vmaFindMemoryTypeIndexForImageInfo(vma, &rep, &ai, &type) != VK_SUCCESS) return VK_NULL_HANDLE;
     target_image_pool_type = type;
-    const uint64_t block_size =
-        device_local_heap_bytes() <= vram_compact::GLOBAL_MIN_GRAPHICS_REQ ? std::min<uint64_t>(image_block(), 16ull << 20) : image_block();
+    const uint64_t block_size = target_block_bytes();
     const size_t prealloc = [&]() -> size_t {
         const char* e = getenv("RX_VK_TARGET_PREALLOC");
         if (e && *e) return (size_t)std::clamp(atoi(e), 0, 32);
@@ -158,6 +481,8 @@ VmaPool target_images_pool() {
     }
     logf("vk: render targets' images from blocks of their own (%llu MB, memory type %u, %zu at start)%s", (unsigned long long)(block_size >> 20),
          type, made, target_image_pool ? "" : ": not made");
+    reserve_seed(type, memory_tiers().textures);
+    reserve_seed(type, memory_tiers().targets);
     return target_image_pool;
 }
 
@@ -730,8 +1055,8 @@ bool image_requirements(const VkImageCreateInfo& ci, VkMemoryRequirements* mr) {
     return mr->size != 0 && !own.requiresDedicatedAllocation;   // (an image that must have memory of its own: never on another's)
 }
 uint64_t target_block_bytes() {
-    static const uint64_t v =
-        device_local_heap_bytes() <= vram_compact::GLOBAL_MIN_GRAPHICS_REQ ? std::min<uint64_t>(image_block(), 16ull << 20) : image_block();
+    static const uint64_t v = vma_block_reserve::target_block_bytes(
+        device_local_heap_bytes(), image_block(), vram_compact::GLOBAL_MIN_GRAPHICS_REQ, reserve_max_blocks() > 0);
     return v;
 }
 uint32_t device_local_types() {
@@ -1147,6 +1472,21 @@ void vma_log_image_blocks() {
              (unsigned long long)(d.statistics.allocationBytes >> 20), d.unusedRangeCount,
              (unsigned long long)(d.unusedRangeSizeMax >> 20), sparse_pool_refused.load(std::memory_order_relaxed));
     }
+    if (reserve_max_blocks() > 0) {
+        size_t cur = 0, cap = 0;
+        uint64_t bytes = 0, hits = 0, misses = 0, rec = 0, ref = 0, drn = 0;
+        bool pressed = false;
+        {
+            std::lock_guard lk(reserve_mu);
+            cur = block_reserve.cached_count(), cap = block_reserve.max_blocks, bytes = block_reserve.cached_bytes();
+            hits = block_reserve.st_hits, misses = block_reserve.st_misses, rec = block_reserve.st_recycled;
+            ref = block_reserve.st_refilled, drn = block_reserve.st_drained, pressed = block_reserve.is_pressed();
+        }
+        logf("vk: VMA block reserve: %zu/%zu blocks (%llu MB%s), %llu hits, %llu misses, %llu recycled, %llu refilled, %llu drained",
+             cur, cap, (unsigned long long)(bytes >> 20), pressed ? ", paused on pressure" : "",
+             (unsigned long long)hits, (unsigned long long)misses, (unsigned long long)rec,
+             (unsigned long long)ref, (unsigned long long)drn);
+    }
 }
 /// The free space in VMA's blocks a texture or a whole buffer can take: block_free (vram_usage's, every block's) less the sparse
 /// mirrors' pool's, which only their 64 KB pages take
@@ -1335,6 +1675,9 @@ bool vram_usage(uint64_t* used, uint64_t* budget, uint64_t* block_free) {
 /// driver) and what the driver allows it, asked now (a new frame index makes VMA ask the driver again); false when unknown
 namespace {
 std::atomic<uint32_t> budget_frame{0};   // (VMA's frame index: a new one makes it ask the driver for the budgets again)
+}
+static void vma_bump_budget_frame() {
+    if (vma) vmaSetCurrentFrameIndex(vma, ++budget_frame);
 }
 bool vram_usage_now(uint64_t* used, uint64_t* budget) {
     vmaSetCurrentFrameIndex(vma, ++budget_frame);
