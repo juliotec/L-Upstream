@@ -50,6 +50,11 @@ pub fn has(name: &str) -> bool {
         "game.pauseMenu.addFooterButton" => crate::menus::pause_pages::footer_available(),
         "game.pauseMenu" | "game.pauseMenu.addButton" => crate::pause_buttons::available(),
         "game.titleMenu" | "game.titleMenu.replaceButton" => crate::title_menu::available(),
+        // (a texture replaced and a file served by this package, no menu hook needed)
+        "game.titleMenu.setLogo"
+        | "game.titleMenu.resetLogo"
+        | "game.titleMenu.setVideo"
+        | "game.titleMenu.resetVideo" => true,
         // (a mod's own entry: the text box's class and the list's fields; the menu screens' update checked above)
         "game.titleMenu.setEntry"
         | "game.titleMenu.removeEntry"
@@ -326,9 +331,12 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         "actors.guarded" => &["actors.guard"],
         _ if member("actors") => &["actors.update"],
         // (the title list's entry: shown and read from the menu screens' update)
-        _ if member("game.titleMenu") && !matches!(name, "game.titleMenu" | "game.titleMenu.replaceButton") => {
-            &["menu.update"]
-        }
+        "game.titleMenu.setEntry"
+        | "game.titleMenu.removeEntry"
+        | "game.titleMenu.setCapture"
+        | "game.titleMenu.entry"
+        | "game.titleMenu.entryPressed"
+        | "game.titleMenu.entryFocusChanged" => &["menu.update"],
         "items.checked" | "items.grant" | "items.pending" | "items.remove" => &["items.pouchAdd"],
         "items.granted" => &["items.pouchAdded"],
         "camera.override.near" => &["camera.lens"],

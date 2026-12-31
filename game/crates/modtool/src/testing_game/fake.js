@@ -993,6 +993,10 @@
       allowEntry(on = true) { call("titleMenuAllowEntry", !!on); return titleMenu; },
       /** The text the mod's entry asks the list to show; null when it has none */
       get label() { return call("titleMenuLabel"); },
+      /** The logo shown in place of the game's: { width, height, bytes } of its PNG; null for the game's own */
+      get logo() { return call("titleMenuLogo"); },
+      /** The video shown in place of the title's: its file's name; null for the game's own */
+      get video() { return call("titleMenuVideo"); },
     });
     const camera = Object.freeze({
       set(view) { call("cameraSet", view ?? null); return self(); },

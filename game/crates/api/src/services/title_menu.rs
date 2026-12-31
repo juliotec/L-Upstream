@@ -1,9 +1,10 @@
 //! `game.titleMenu` (permission `ui.titlemenu`): the title screen's Continue taken over by a mod, over
 //! [`game_api::TitleMenuGame`], which counts its presses and answers it for a load; the services' frame hands each
 //! press to its button's `pressed`, and gives the button back when the player takes the permission away. And a mod's
-//! own entry in the title's list ([`entry`]).
+//! own entry in the title's list ([`entry`]) and its own logo and video ([`look`]).
 
 pub(crate) mod entry;
+pub(crate) mod look;
 
 use game_sites::MainThread;
 
@@ -47,6 +48,12 @@ impl Services {
         {
             self.title_entry_let_go(&owner);
         }
+        // (the logo and video a mod set too)
+        if let Some(holder) = self.title_look.get_mut().holder.clone()
+            && !self.holds_p(&holder, Permission::UiTitlemenu)
+        {
+            self.title_look_let_go(&holder);
+        }
         let Some((id, h)) = self.title_menu.get_mut().taken.clone() else { return };
         if !self.holds_p(&id, Permission::UiTitlemenu)
             && let Some(live) = self.title_button_give(&id, h)
@@ -65,6 +72,11 @@ impl Services {
             && owner.as_str() == id
         {
             self.title_entry_let_go(&owner);
+        }
+        if let Some(holder) = self.title_look.get_mut().holder.clone()
+            && holder.as_str() == id
+        {
+            self.title_look_let_go(&holder);
         }
         let Some((owner, h)) = self.title_menu.get_mut().taken.clone() else { return };
         if owner.as_str() == id
@@ -159,6 +171,46 @@ impl GameTitleMenuApi for Services {
             focused: t.focused,
             capture: t.capture,
         }))
+    }
+
+    // ---- a mod's own logo and video (look) ----
+
+    fn set_logo(&self, cx: &mut CallCx<'_>, image: &str) -> ApiResult<bool> {
+        if !self.title_look.borrow().may(cx.mod_id) || !crate::textures::title_logo_swappable() {
+            return Ok(false);
+        }
+        let png = self.files_now(cx, image)?;
+        self.title_logo_show(cx, image, png)
+    }
+
+    fn reset_logo(&self, cx: &mut CallCx<'_>) -> ApiResult<()> {
+        let mut t = self.title_look.borrow_mut();
+        if t.logo && t.holder.as_ref() == Some(cx.mod_id) {
+            t.logo = false;
+            crate::textures::set_title_logo(None);
+            t.settle();
+        }
+        Ok(())
+    }
+
+    fn set_video(&self, cx: &mut CallCx<'_>, video: &str) -> ApiResult<bool> {
+        if !self.title_look.borrow().may(cx.mod_id) {
+            return Ok(false);
+        }
+        let file = self.files_host_file(cx, video)?;
+        self.title_video_show(cx, video, file)
+    }
+
+    fn reset_video(&self, cx: &mut CallCx<'_>) -> ApiResult<()> {
+        let mut t = self.title_look.borrow_mut();
+        if t.video && t.holder.as_ref() == Some(cx.mod_id) {
+            t.video = false;
+            if crate::title_media::set_video(None) {
+                host_sys::log::info(&format!("title screen: {} put the game's video back", cx.mod_id));
+            }
+            t.settle();
+        }
+        Ok(())
     }
 }
 

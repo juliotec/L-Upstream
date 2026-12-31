@@ -46,6 +46,8 @@ pub mod loader {
 pub mod manifest;
 pub mod mods;
 #[cfg(feature = "runtime")]
+pub mod movies;
+#[cfg(feature = "runtime")]
 pub mod perms;
 #[cfg(feature = "runtime")]
 pub mod profiles;
@@ -83,6 +85,8 @@ pub mod map_hold;
 pub mod textures;
 #[cfg(feature = "runtime")]
 pub mod themes;
+#[cfg(feature = "runtime")]
+pub mod title_media;
 #[cfg(feature = "runtime")]
 pub mod value;
 #[cfg(feature = "runtime")]

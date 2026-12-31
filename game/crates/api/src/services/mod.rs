@@ -223,6 +223,7 @@ pub struct Services {
     title_menu: RefCell<title_menu::TitleMenuService>,
     settings_host: RefCell<settings_host::SettingsHostService>,
     title_entry: RefCell<title_menu::entry::TitleEntryService>,
+    title_look: RefCell<title_menu::look::TitleLookService>,
     mods_host: RefCell<mods_host::ModsHostService>,
     memory: RefCell<memory::MemoryService>,
     hooks: RefCell<hooks::HooksService>,
@@ -338,6 +339,7 @@ impl Services {
             title_menu: RefCell::default(),
             settings_host: RefCell::default(),
             title_entry: RefCell::default(),
+            title_look: RefCell::default(),
             mods_host: RefCell::default(),
             memory: RefCell::default(),
             hooks: RefCell::default(),
@@ -595,6 +597,7 @@ impl Services {
         self.settings_host.get_mut().gone(id);
         self.input_gone(id);
         self.title_entry_gone(id);
+        self.title_look_gone(id);
         self.items_gone(id);
         self.actors_gone(id);
         self.roll_gone(id);

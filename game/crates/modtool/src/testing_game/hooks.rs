@@ -1178,6 +1178,16 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             Ok(J::Null)
         }
         "titleMenuLabel" => Ok(game_core::title_menu::entry::wanted().map_or(J::Null, J::String)),
+        "titleMenuLogo" => Ok(api::textures::title_logo_png().map_or(J::Null, |png| {
+            match content::assets::png::decode_rgba(&png, 0) {
+                Ok(img) => serde_json::json!({ "width": img.width, "height": img.height, "bytes": png.len() }),
+                Err(_) => serde_json::json!({ "width": 0, "height": 0, "bytes": png.len() }),
+            }
+        })),
+        // (the file a mod set, by its name: the fake game doesn't play it)
+        "titleMenuVideo" => Ok(api::title_media::served("the title's", "the title's")
+            .and_then(|p| p.file_name().map(|n| J::String(n.to_string_lossy().into_owned())))
+            .unwrap_or(J::Null)),
         "allowPause" | "allowHideHud" | "allowActionPrompt" => {
             use game_core::locations::Location;
             let lacking = a.as_bool() == Some(false);

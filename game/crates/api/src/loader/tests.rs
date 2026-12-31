@@ -8660,6 +8660,30 @@ fn a_presets_mod_added_while_the_game_runs_is_switched_at_once_and_leaves_with_i
 }
 
 #[test]
+fn the_title_logo_is_wanted_while_a_loaded_mod_lists_the_title_menu() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/a/title/mod.toml", script_mod("a/title", "\"ui.titlemenu\""));
+    disk.put("/p/mods/a/title/main.js", "");
+    disk.put("/p/mods/a/other/mod.toml", script_mod("a/other", "\"state.read\""));
+    disk.put("/p/mods/a/other/main.js", "");
+    profile(&disk, &[("a/title", false), ("a/other", true)]);
+    let (_, _, l, _) = running_looks(&disk);
+    assert!(!l.title_logo_wanted(), "the mod listing it is off: the texture index is not read for it");
+    let list = |granted: &str| format!("{{\"mods\":[{{\"id\":\"a/title\",\"on\":true{granted}}}]}}");
+    disk.put("/p/profile.json", list(",\"granted\":[\"ui.titlemenu\"]"));
+    let (_, _, l, _) = running_looks(&disk);
+    assert!(l.loads("a/title") && l.title_logo_wanted());
+    // (held for the permission: allowed, it joins this run, where the logo can still be made its own)
+    disk.put("/p/profile.json", list(""));
+    let (_, _, l, _) = running_looks(&disk);
+    assert!(!l.loads("a/title") && l.title_logo_wanted());
+    // (one with files of its own joins none: the next start makes the logo swappable)
+    disk.put("/p/mods/a/title/romfs/x.bin", "x");
+    let (_, _, l, _) = running_looks(&disk);
+    assert!(!l.loads("a/title") && !l.title_logo_wanted());
+}
+
+#[test]
 fn a_texture_pack_is_added_switched_edited_and_removed_while_the_game_runs() {
     let disk = Arc::new(MemDisk::new());
     profile(&disk, &[]);

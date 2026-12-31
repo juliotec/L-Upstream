@@ -249,10 +249,21 @@ impl Services {
         f.submit(&self.disk, job)
     }
 
-    fn files_now(&self, cx: &CallCx<'_>, path: &str) -> ApiResult<Vec<u8>> {
+    pub(crate) fn files_now(&self, cx: &CallCx<'_>, path: &str) -> ApiResult<Vec<u8>> {
         let rel = path_ok(path, false)?;
         let root = self.files_root(cx)?;
         self.disk.read_inside(&root, &rel, FILES_MAX).map_err(|e| ApiError::new(refused(&e), format!("{rel}: {e}")))
+    }
+
+    /// A file of the caller's folder (as `files_now` finds it: no link, a plain file) as the host file that holds it,
+    /// for a reader that opens it itself (the title screen's video).
+    pub(crate) fn files_host_file(&self, cx: &CallCx<'_>, path: &str) -> ApiResult<PathBuf> {
+        let rel = path_ok(path, false)?;
+        let root = self.files_root(cx)?;
+        match look(self.disk.as_ref(), &root, &rel) {
+            Some((EntryKind::File, _)) => Ok(self.disk.host_path(&root.join(&rel))),
+            _ => Err(ApiError::new(ErrorClass::NotFound, format!("{rel}: no such file in the mod's folder"))),
+        }
     }
 
     fn walk(&self, root: &Path, rel: &str, depth: usize, out: &mut Vec<String>) -> bool {

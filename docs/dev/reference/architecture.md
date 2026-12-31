@@ -871,7 +871,8 @@ How a texture pack's image takes a game texture's place (the Modding API spec's 
    with a pack on, also over the replaced sizes the slack reaches), written to `logs/longshot_texture_hashes.txt`, never to
    the log (the lines are hashes of the game's data, and the log goes into crash reports and the Bug report); copy that file
    aside after each run and compare it with the game files' index. No tool reads the file yet (the C era's `nx2/texture_index.py --check-log` is not in this tree): compare its
-   sizes and hashes with those of `modcache/texture_hashes.txt` by hand.
+   sizes and hashes with those of `modcache/texture_hashes.txt` by hand. (2026-11-29: the title logo's seven textures, in
+   the title's and the common layouts, were each found by their bytes in a game run.)
 
 The renderer also exports `lsvk_texture_decode` (`gpu/vk/texture_decode.cpp`, looked up by name by `host/rx_backend.c` when
 the back end loads, given to the game side as `hos_texture_decode`): level 0 of a BNTX texture made RGBA8 on the CPU for an
@@ -884,6 +885,12 @@ upscale recipe's job, by texdecode's block-linear and ASTC decoders and its own 
    hash its upload matched, kept on the texture, so nothing is read for it. A texture without one is read only while its
    storage is still what was uploaded (`pack_storage_unchanged`); one written since is looked up at its next upload. A
    texture the GPU wrote keeps the game's content. A decode thread that does not start is tried again 5 s on. Recipes stay the start's, so a pack with one waits for the next start.
+9. **The title screen's logo is a replacement that changes while the game runs** (`game.titleMenu`'s `setLogo`:
+   [the title screen's look](title-look.md#the-logo)). Its textures are named from the index like a pack's when
+   the start asks for them (`api::textures::start`'s `title_logo`), but they are on only while a mod has set a logo, and
+   each new logo stamps them anew (`api::textures::title_logo_stamp`): to the renderer a new logo is another
+   replacement, as an edited pack image is, and the swap above takes it in. `game_texture_replacements_generation`
+   publishes the list again when the logo's stamp moved.
 
 ## Screen effects
 

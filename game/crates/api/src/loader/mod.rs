@@ -2062,6 +2062,17 @@ impl Loader {
         out
     }
 
+    /// Whether this start makes the title screen's logo swappable (`game.titleMenu`'s `setLogo`): a mod that loads
+    /// lists `ui.titlemenu`, or one held for a permission that joins this run once allowed, so a player with no such mod
+    /// never has the texture index made for it.
+    #[must_use]
+    pub fn title_logo_wanted(&self) -> bool {
+        self.rows
+            .iter()
+            .filter(|r| self.row_loads(r) || r.enabled && r.kept_out.is_some() && r.hot)
+            .any(|r| self.manifest(&r.id).is_some_and(|m| m.lists(Permission::UiTitlemenu)))
+    }
+
     /// The mods that load and list `gfx.textures` (texture packs, recipes), in the Mods tab's order, each with its
     /// folder (a package's unpacked once, when it holds a `textures/` folder or a `recipe.json`): for
     /// [`crate::textures::start`].

@@ -1,15 +1,19 @@
 # The title screen
 
-`game.titleMenu` (permission `ui.titlemenu`, "Can replace the title screen's Continue, choose which of your saves it
-loads and add an entry of its own to the title screen's list") lets a mod:
+`game.titleMenu` (permission `ui.titlemenu`, "Can change the title screen's logo and video, replace its Continue,
+choose which of your saves it loads and add an entry of its own to the title screen's list") lets a mod:
 
 - take over the title screen's **Continue**, to show a save list of its own and load the save the player picks there;
-- add **an entry of its own** to the title's list, under Continue or New Game and Options, with the presses it gets.
+- add **an entry of its own** to the title's list, under Continue or New Game and Options, with the presses it gets;
+- show **its own logo and video** in place of the game's.
 
-Any mod can use them, for any title-screen choice. Every function is in [the reference](reference.md#gametitlemenu).
+Any mod can use them. Ask `longshot.has("game.titleMenu.setLogo")` and `longshot.has("game.titleMenu.setVideo")` for
+the running game's support for each. Every function is in [the reference](reference.md#gametitlemenu).
 
 - [Continue, taken over](#continue-taken-over)
 - [An entry of your own](#an-entry-of-your-own)
+- [Your logo](#your-logo)
+- [Your video](#your-video)
 - [Testing](#testing)
 - [How the game side does it](#how-the-game-side-does-it)
 
@@ -104,7 +108,71 @@ show();
 `longshot.has("game.titleMenu.setEntry")` is false in a game build whose menu screens' hook is not placed, or whose
 text boxes Longshot doesn't know yet.
 
+## One mod at a time: the look
+
+The logo and the video are one mod's at a time: the first to set either holds them until it has put both back
+(`resetLogo`, `resetVideo`) or stops. Meanwhile another mod's `setLogo` and `setVideo` answer `false`, so two mods never
+fight over them, and when their holder stops both go back to the game's own. Continue is held on its own (above): one mod may have Continue while another has the look.
+
+## Your logo
+
+`setLogo("art/logo.png")` shows a PNG of your mod's folder in place of the game's logo, in every
+language; `resetLogo()` puts the game's back. The image keeps its proportions: it is centred on the logo's place and
+padded, never stretched, so make it about the game's logo's shape (1.3 times as wide as high) and at most 4096 pixels a
+side. The game's gold glow, shimmer and smoke around its logo are left out while yours shows: draw a glow of your own
+into the image. An image whose data is damaged leaves the game's logo whole; the log says so. In a language whose logo,
+or a part of it, a texture pack replaces, the pack's logo stays; the log names those languages as the game starts.
+
+A mod can change the logo 100 times until the game is closed (setting the image that already shows is no change; a mod
+that sets it as it starts uses one each time you reload it). After that `setLogo` throws `LimitError`, the log says so,
+and the logo set last stays; `resetLogo` always works.
+
+```ts
+if (!titleMenu.setLogo("art/logo.png"))
+  log.info("the title screen is another mod's, or its logo cannot be swapped in this start");
+```
+
+The logo can be swapped only when the game found its textures as it started: it does when a mod of yours that lists
+`ui.titlemenu` loads, or waits only for the player to allow it. A mod turned on later waits for the next start
+(`setLogo` answers `false` until then). Your image is decoded on the player's PC; nothing of the game's logo is in your mod.
+
+## Your video
+
+`setVideo("title/title.webm")` plays a video of your mod's folder in place of the title's, from the next time the title
+starts playing it: set before the title shows (in your mod's start, or at its first title frame), it is the title's
+from the start. `resetVideo()` puts the game's back, again from the title's next start. The game decodes it as it does
+its own movies, so make it what they are:
+
+| | |
+|---|---|
+| Container | WebM (`.webm`) |
+| Video | AV1, 8-bit 4:2:0, 1920x1080, 60 frames a second (constant) |
+| Sound | none (the title's music is a stream of its own, and stays the game's) |
+
+`setVideo` checks the file's start and throws `ArgumentError` for another kind (an MP4, a Matroska `.mkv`, VP9, more than
+8 bits a colour, a picture over 1920x1080 or not 16:9, a file that leaves out its codec, colours or size). From an MP4,
+with FFmpeg:
+
+```sh
+ffmpeg -i title.mp4 -an -vf "setpts=N/(60*TB)" -r 60 -pix_fmt yuv420p -c:v libsvtav1 -preset 6 -crf 30 -g 321 title.webm
+```
+
+(`setpts` makes a 59.94 fps video 60 without a dropped or doubled frame, 0.1 % faster; with no sound track nothing
+drifts. `-crf` is the quality: lower is better and bigger.) The game's own title video is about 99 s; a longer one plays
+whole.
+
 ## Testing
+
+The fake game's title screen is `game.titleMenu`: `logo` is the image your mod set (`{ width, height, bytes }`, null for
+the game's own) and `video` your video's file name (null for the game's). The fake game's logo can always be swapped,
+and it plays no video.
+
+```ts
+"the title screen is ours": async (game, assert) => {
+  await game.start();
+  assert.equal(game.titleMenu.video, "title.webm");
+},
+```
 
 The fake game's title screen is `game.titleMenu`: `list(up, focused)` puts the title's list up and the focus on your
 entry or off it, and `label` is your entry's text. Continue's `replaceButton` has no fake title yet: test your menu's
@@ -131,3 +199,6 @@ own steps apart from it.
 
 The entry is `title_menu/entry.rs`: for Longshot's developers, [the title screen's list](../dev/reference/title-menu.md)
 has how it is made.
+
+The logo is `api::textures`, the video `api::title_media`: for Longshot's developers,
+[the title screen's look](../dev/reference/title-look.md) has how each is made.

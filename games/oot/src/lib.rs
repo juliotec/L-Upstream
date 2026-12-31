@@ -20,7 +20,10 @@ pub const CODE: GameCode = GameCode {
     parts: Some(game_core::parts),
     skip_title: Some(skip_title),
     save_read: Some(save_read),
-    romfs: Some(game_core::title_skip::served),
+    romfs: Some(|rel, mods| {
+        api::title_media::served(rel, game_core::title_menu::media::VIDEO)
+            .or_else(|| game_core::title_skip::served(rel, mods))
+    }),
     services: Some(services),
     longshot_chain: Some(grapple_reach::chain),
     pad: Some(pad::read),

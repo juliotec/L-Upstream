@@ -1,6 +1,7 @@
-# game.titleMenu: the title screen's buttons (api::services::title_menu over game_core::title_menu), and a mod's own
+# game.titleMenu: the title screen's buttons (api::services::title_menu over game_api::TitleMenuGame), and a mod's own
 # entry in its list with the presses it gets (game_core::title_menu::entry, the title list's spare slot found by the
 # menu screens' hook). The fake game: modtool testing_game (game.titleMenu). A nested namespace of `game`.
+# The logo and video are handled by services::title_menu::look.
 
 [namespace]
 name = "game.titleMenu"
@@ -14,7 +15,10 @@ or stops, and meanwhile another's `setEntry` answers false. It is apart from `re
 Continue and another the entry. While the entry has the focus the game gets none of A, left and right: they come to \
 the mod as `entryPressed`; with `setCapture(true)` (a choice being made on the entry) B, up and down come to it too, \
 so the focus stays. The entry shows only while the title's list does (not while the title is skipped, nor on the file \
-list)."""
+list).\n\nA mod can also show its own logo and video in \
+place of the game's (docs/modding/title-menu.md). One mod holds those at a time: the first to set either, until \
+it has put both back or stops; meanwhile another's `setLogo` and `setVideo` answer false. They are \
+apart from `replaceButton`: one mod may have Continue and another the look."""
 
 [[function]]
 name = "replaceButton"
@@ -87,3 +91,46 @@ order = 45
 payload = "TitleEntryFocus"
 doc = """The mod's entry got the focus or lost it (the focus moved, the title list left). Delivered at the acquire \
 phase, only to the mod whose entry it is."""
+
+[[function]]
+name = "setLogo"
+since = "0.1"
+permission = "ui.titlemenu"
+contexts = ["mod"]
+doc = """Shows this image in place of the game's logo, in every language: a PNG of the mod's own \
+folder (a path as `longshot/files` takes it), kept in its proportions \
+on the logo's place (padded, never stretched), at most 4096 pixels a side. The game's gold glow, shimmer and smoke around its logo \
+are left out while it shows (a glow of the image's own is drawn in the image). Its header is checked by the call; an \
+image whose data is damaged leaves the game's logo whole, and the log says so. A language whose logo, or part of it, a \
+texture pack replaces keeps the pack's. LimitError at a mod's 101st change of the logo until the game is closed. False when another mod holds the title's look, or \
+when this start cannot swap the logo: its textures are found as the game starts, when a mod of the player's that lists \
+`ui.titlemenu` loads, on this build of the game."""
+params = [{ name = "image", type = "string", doc = "The PNG's path in the mod's folder." }]
+returns = { type = "bool", doc = "True when it shows from the next frame." }
+
+[[function]]
+name = "resetLogo"
+since = "0.1"
+permission = "ui.titlemenu"
+contexts = ["mod"]
+doc = "The game's own logo again (nothing when the mod set none). Its stop does it too."
+
+[[function]]
+name = "setVideo"
+since = "0.1"
+permission = "ui.titlemenu"
+contexts = ["mod"]
+doc = """Plays this video in place of the title's, from the next time the title starts playing it (set before the \
+title shows, it is the title's from its start): a WebM of the mod's own folder (a path as `longshot/files` takes it), \
+whose video is AV1, as the game's movies are: 1920x1080 at 60 frames a second, 8-bit 4:2:0, with no sound track (the \
+title's music is a stream of its own, and stays the game's). ArgumentError for another file (its start is checked); \
+false when another mod holds the title's look."""
+params = [{ name = "video", type = "string", doc = "The WebM's path in the mod's folder." }]
+returns = { type = "bool", doc = "True when it is the title's video from its next start." }
+
+[[function]]
+name = "resetVideo"
+since = "0.1"
+permission = "ui.titlemenu"
+contexts = ["mod"]
+doc = "The game's own video again, from the title's next start (nothing when the mod set none). Its stop does it too."

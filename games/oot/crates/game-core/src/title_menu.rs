@@ -18,6 +18,7 @@
 //! [`entry`]: a mod's own entry in the title's list, under the game's buttons.
 
 pub mod entry;
+pub mod media;
 
 use std::sync::Mutex;
 
@@ -117,6 +118,10 @@ pub fn available() -> bool {
 }
 
 impl TitleMenuGame for crate::Game {
+    fn logo_matcher(&self) -> Option<game_api::title_menu::LogoMatcher> {
+        Some(media::title_logo_part)
+    }
+
     fn take_button(&self, key: u64) -> bool {
         let mut s = state();
         if s.owner.is_some_and(|o| o != key) {

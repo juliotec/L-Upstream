@@ -196,6 +196,63 @@ fn paeth(a: i32, b: i32, c: i32) -> i32 {
     }
 }
 
+/// The PNG signature.
+const MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'];
+
+/// An IHDR's body checked by [`decode_rgba`]'s rules: its width, height, bit depth and colour type.
+fn ihdr(body: &[u8], max_side: u32) -> Result<(u32, u32, u8, u8), PngError> {
+    let (w, h, depth, colour) = (be32(body, 0), be32(body, 4), body[8], body[9]);
+    if body[10] != 0 || body[11] != 0 {
+        return Err(PngError::Method);
+    }
+    if body[12] != 0 {
+        return Err(PngError::Interlaced);
+    }
+    if w == 0 || h == 0 {
+        return Err(PngError::Empty { width: w, height: h });
+    }
+    if w > max_side || h > max_side {
+        return Err(PngError::TooLarge { width: w, height: h, max: max_side });
+    }
+    let ok = match colour {
+        0 => matches!(depth, 1 | 2 | 4 | 8 | 16),
+        3 => matches!(depth, 1 | 2 | 4 | 8),
+        2 | 4 | 6 => matches!(depth, 8 | 16),
+        _ => false,
+    };
+    if !ok {
+        return Err(PngError::ColourType { colour, depth });
+    }
+    if depth == 16 && (w > MAX_SIDE_16 || h > MAX_SIDE_16) {
+        return Err(PngError::TooLarge16 { width: w, height: h, max: MAX_SIDE_16 });
+    }
+    Ok((w, h, depth, colour))
+}
+
+/// A PNG's sides, from its signature and header alone, by [`decode_rgba`]'s rules for them (`max_side` as there): a
+/// cheap first check where the whole decode runs later, off the caller's thread. A file that passes may still fail the
+/// decode further on (its data, a chunk's CRC past the header).
+pub fn header(data: &[u8], max_side: u32) -> Result<(u32, u32), PngError> {
+    if data.len() < 8 || data[..8] != MAGIC {
+        return Err(PngError::NotPng);
+    }
+    let max_side = if max_side == 0 || max_side > MAX_SIDE { MAX_SIDE } else { max_side };
+    if data.len() < 8 + 12 + 13 {
+        return Err(PngError::ChunkPastEnd);
+    }
+    if &data[12..16] != b"IHDR" {
+        return Err(PngError::FirstNotIhdr);
+    }
+    if be32(data, 8) != 13 {
+        return Err(PngError::Ihdr);
+    }
+    if crc32(&data[12..29]) != be32(data, 29) {
+        return Err(PngError::Crc { chunk: "IHDR".into() });
+    }
+    let (w, h, _, _) = ihdr(&data[16..29], max_side)?;
+    Ok((w, h))
+}
+
 /// The PNG in `data` as RGBA8 rows, top first. Takes every PNG of the standard's colour types and bit depths (grey,
 /// grey and alpha, RGB, RGBA, a palette; 1 to 16 bits, 16 kept as their high byte; tRNS), not interlaced, with sides
 /// of at most `max_side` (0 or above [`MAX_SIDE`]: [`MAX_SIDE`]). Refused: not a PNG, a chunk past the end or with a
@@ -203,7 +260,6 @@ fn paeth(a: i32, b: i32, c: i32) -> i32 {
 /// inflates to more or less than the image needs, an unknown row filter, a palette index past the palette.
 #[allow(clippy::too_many_lines)]
 pub fn decode_rgba(data: &[u8], max_side: u32) -> Result<Image, PngError> {
-    const MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'];
     if data.len() < 8 || data[..8] != MAGIC {
         return Err(PngError::NotPng);
     }
@@ -240,31 +296,7 @@ pub fn decode_rgba(data: &[u8], max_side: u32) -> Result<Image, PngError> {
                     return Err(PngError::Ihdr);
                 }
                 seen_ihdr = true;
-                (w, h, depth, colour) = (be32(body, 0), be32(body, 4), body[8], body[9]);
-                if body[10] != 0 || body[11] != 0 {
-                    return Err(PngError::Method);
-                }
-                if body[12] != 0 {
-                    return Err(PngError::Interlaced);
-                }
-                if w == 0 || h == 0 {
-                    return Err(PngError::Empty { width: w, height: h });
-                }
-                if w > max_side || h > max_side {
-                    return Err(PngError::TooLarge { width: w, height: h, max: max_side });
-                }
-                let ok = match colour {
-                    0 => matches!(depth, 1 | 2 | 4 | 8 | 16),
-                    3 => matches!(depth, 1 | 2 | 4 | 8),
-                    2 | 4 | 6 => matches!(depth, 8 | 16),
-                    _ => false,
-                };
-                if !ok {
-                    return Err(PngError::ColourType { colour, depth });
-                }
-                if depth == 16 && (w > MAX_SIDE_16 || h > MAX_SIDE_16) {
-                    return Err(PngError::TooLarge16 { width: w, height: h, max: MAX_SIDE_16 });
-                }
+                (w, h, depth, colour) = ihdr(body, max_side)?;
             }
             b"PLTE" => {
                 if seen_idat || npalette != 0 || !len.is_multiple_of(3) || len == 0 || len / 3 > 256 {
@@ -526,5 +558,23 @@ mod tests {
         assert_eq!(decode_rgba(&critical, 0), Err(PngError::UnknownCritical { chunk: "ABCD".into() }));
         let ancillary = png(1, 1, 8, 0, &[0, 1], &[(b"aBCD", vec![1])]);
         assert!(decode_rgba(&ancillary, 0).is_ok(), "an ancillary chunk is skipped");
+    }
+
+    #[test]
+    fn the_header_alone_gives_the_sides_by_the_decoders_rules() {
+        let ok = rgba(3, 2, &[0; 3 * 2 * 4]);
+        assert_eq!(header(&ok, 0), Ok((3, 2)));
+        assert_eq!(header(&ok, 2), Err(PngError::TooLarge { width: 3, height: 2, max: 2 }));
+        assert_eq!(header(b"GIF89a", 0), Err(PngError::NotPng));
+        assert_eq!(header(&ok[..20], 0), Err(PngError::ChunkPastEnd));
+        let mut crc = ok.clone();
+        crc[20] ^= 1;
+        assert_eq!(header(&crc, 0), Err(PngError::Crc { chunk: "IHDR".into() }));
+        let bad_colour = png(1, 1, 8, 5, &[0, 0], &[]);
+        assert_eq!(header(&bad_colour, 0), decode_rgba(&bad_colour, 0).map(|_| (1, 1)));
+        let mut cut = ok.clone();
+        cut.truncate(ok.len() - 12);
+        assert_eq!(header(&cut, 0), Ok((3, 2)), "past the header: left to the decode");
+        assert_eq!(decode_rgba(&cut, 0), Err(PngError::NoIend));
     }
 }

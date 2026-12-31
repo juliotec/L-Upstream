@@ -4,8 +4,24 @@ use game_sites::MainThread;
 
 use crate::Refused;
 
+/// The image drawn by a title texture while a mod holds the logo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LogoPart {
+    /// The mod's image, padded to the texture's proportions.
+    Logo,
+    /// A texture that must go blank so the original logo does not show through.
+    Mask,
+}
+
+/// Identifies a title texture by archive and name, returning the part and the language it belongs to.
+pub type LogoMatcher = for<'a> fn(&str, &'a str) -> Option<(LogoPart, &'a str)>;
+
 /// A game's title menu. Main thread.
 pub trait TitleMenuGame: Send + Sync {
+    /// The title's texture matcher, used at startup and on the texture reload thread.
+    fn logo_matcher(&self) -> Option<LogoMatcher> {
+        None
+    }
     /// The button that goes on with a save given to `key` (not 0): false when another has it.
     fn take_button(&self, _key: u64) -> bool {
         false

@@ -1195,7 +1195,7 @@ declare module "longshot/testing" {
      *  several times slower than the release's, which cpuScale does not measure: a cost test's ceiling holds only here
      *  (its numbers still logged in a debug build). */
     readonly optimized: boolean;
-    /** The title screen's list, as game.titleMenu's entry sees it (Continue taken over has no fake yet). */
+    /** The title screen's list and look, as game.titleMenu's entry sees it (Continue taken over has no fake yet). */
     readonly titleMenu: {
       /** The list up (`false`: gone, as in play) and the mod's entry focused (it moves there, or leaves). The next
        *  frame tells the mod (`entryFocusChanged`); a button pressed after it (`input.setPad`) is a press on the entry
@@ -1206,6 +1206,10 @@ declare module "longshot/testing" {
       allowEntry(on?: boolean): FakeGame["titleMenu"];
       /** The text the mod's entry asks the list to show; null when it has none. */
       readonly label: string | null;
+      /** The logo shown in place of the game's (`setLogo`): its PNG's size; null for the game's own. */
+      readonly logo: { readonly width: number; readonly height: number; readonly bytes: number } | null;
+      /** The video shown in place of the title's (`setVideo`): its file's name; null for the game's own. */
+      readonly video: string | null;
     };
     /** The renderer's frame statistics as longshot/stats' frame() reads them from now on (null: none, as with no
      *  renderer). Left out: 0, "" or none; `render` given: the render lines asked for are these. */

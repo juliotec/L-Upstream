@@ -780,7 +780,7 @@ Adds a footer action to a registered page. Back stays at the bottom right and us
 
 ### titleMenu
 
-A namespace: `titleMenu` and its members. The title screen's buttons: `replaceButton` takes one over, so the player's choice of it goes to the mod and the game does nothing with it. The mod shows a menu of its own (a `Window` of `longshot/ui`) and, for Continue, loads the save the player picks there with the handle's `load`. A mod can also have an entry of its own in the list, under the game's buttons (Continue, New Game, Options), with the presses it gets while it has the focus (docs/modding/title-menu.md). The list has one place for it: the first mod to set an entry has it until it removes it or stops, and meanwhile another's `setEntry` answers false. It is apart from `replaceButton`: one mod may have Continue and another the entry. While the entry has the focus the game gets none of A, left and right: they come to the mod as `entryPressed`; with `setCapture(true)` (a choice being made on the entry) B, up and down come to it too, so the focus stays. The entry shows only while the title's list does (not while the title is skipped, nor on the file list). Since 0.1. Feature `game.titleMenu`.
+A namespace: `titleMenu` and its members. The title screen's buttons: `replaceButton` takes one over, so the player's choice of it goes to the mod and the game does nothing with it. The mod shows a menu of its own (a `Window` of `longshot/ui`) and, for Continue, loads the save the player picks there with the handle's `load`. A mod can also have an entry of its own in the list, under the game's buttons (Continue, New Game, Options), with the presses it gets while it has the focus (docs/modding/title-menu.md). The list has one place for it: the first mod to set an entry has it until it removes it or stops, and meanwhile another's `setEntry` answers false. It is apart from `replaceButton`: one mod may have Continue and another the entry. While the entry has the focus the game gets none of A, left and right: they come to the mod as `entryPressed`; with `setCapture(true)` (a choice being made on the entry) B, up and down come to it too, so the focus stays. The entry shows only while the title's list does (not while the title is skipped, nor on the file list). A mod can also show its own logo and video in place of the game's (docs/modding/title-menu.md). One mod holds those at a time: the first to set either, until it has put both back or stops; meanwhile another's `setLogo` and `setVideo` answer false. They are apart from `replaceButton`: one mod may have Continue and another the look. Since 0.1. Feature `game.titleMenu`.
 
 ### titleMenu.replaceButton()
 
@@ -866,6 +866,74 @@ The mod's entry now, or null when it has none.
 | Since | 0.1 |
 | Feature | `game.titleMenu.entry` |
 | Returns | [TitleEntry](#titleentry-record)?: Its text, whether it shows and has the focus, and the capture. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### titleMenu.setLogo()
+
+```
+titleMenu.setLogo(image: string) -> bool
+```
+
+Shows this image in place of the game's logo, in every language: a PNG of the mod's own folder (a path as `longshot/files` takes it), kept in its proportions on the logo's place (padded, never stretched), at most 4096 pixels a side. The game's gold glow, shimmer and smoke around its logo are left out while it shows (a glow of the image's own is drawn in the image). Its header is checked by the call; an image whose data is damaged leaves the game's logo whole, and the log says so. A language whose logo, or part of it, a texture pack replaces keeps the pack's. LimitError at a mod's 101st change of the logo until the game is closed. False when another mod holds the title's look, or when this start cannot swap the logo: its textures are found as the game starts, when a mod of the player's that lists `ui.titlemenu` loads, on this build of the game.
+
+| | |
+|---|---|
+| Permission | `ui.titlemenu` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.titleMenu.setLogo` |
+| `image` | `string`: The PNG's path in the mod's folder. |
+| Returns | `bool`: True when it shows from the next frame. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### titleMenu.resetLogo()
+
+```
+titleMenu.resetLogo() -> void
+```
+
+The game's own logo again (nothing when the mod set none). Its stop does it too.
+
+| | |
+|---|---|
+| Permission | `ui.titlemenu` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.titleMenu.resetLogo` |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### titleMenu.setVideo()
+
+```
+titleMenu.setVideo(video: string) -> bool
+```
+
+Plays this video in place of the title's, from the next time the title starts playing it (set before the title shows, it is the title's from its start): a WebM of the mod's own folder (a path as `longshot/files` takes it), whose video is AV1, as the game's movies are: 1920x1080 at 60 frames a second, 8-bit 4:2:0, with no sound track (the title's music is a stream of its own, and stays the game's). ArgumentError for another file (its start is checked); false when another mod holds the title's look.
+
+| | |
+|---|---|
+| Permission | `ui.titlemenu` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.titleMenu.setVideo` |
+| `video` | `string`: The WebM's path in the mod's folder. |
+| Returns | `bool`: True when it is the title's video from its next start. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### titleMenu.resetVideo()
+
+```
+titleMenu.resetVideo() -> void
+```
+
+The game's own video again, from the title's next start (nothing when the mod set none). Its stop does it too.
+
+| | |
+|---|---|
+| Permission | `ui.titlemenu` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.titleMenu.resetVideo` |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### titleMenu.entryPressed
@@ -12009,8 +12077,12 @@ A field's feature is the path of the function returning its record (or a list of
 | `game.titleMenu.entryPressed` | event |
 | `game.titleMenu.removeEntry` | function |
 | `game.titleMenu.replaceButton` | function |
+| `game.titleMenu.resetLogo` | function |
+| `game.titleMenu.resetVideo` | function |
 | `game.titleMenu.setCapture` | function |
 | `game.titleMenu.setEntry` | function |
+| `game.titleMenu.setLogo` | function |
+| `game.titleMenu.setVideo` | function |
 | `game.update` | event |
 | `gfx` | namespace |
 | `gfx.coat` | function |

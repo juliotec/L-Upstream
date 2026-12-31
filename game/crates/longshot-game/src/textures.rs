@@ -8,7 +8,7 @@ use core::ffi::{c_char, c_int, c_void};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -59,6 +59,10 @@ fn walk(rel: &str, depth: usize, dirs: &mut usize, out: &mut Vec<(String, u64)>)
 }
 
 impl Game for HostGame {
+    fn title_logo(&self) -> Option<game_api::title_menu::LogoMatcher> {
+        game_code::parts().title_menu.logo_matcher()
+    }
+
     fn texture_files(&self) -> Vec<(String, u64)> {
         let mut out = Vec::new();
         let mut dirs = 0;
@@ -451,6 +455,38 @@ fn publish(replacements: Vec<textures::Replacement>) {
     }
 }
 
+/// Every replacement the last start or reload worked out, the title logo's live ones among them (on only while a logo
+/// is set), and the logo's stamp they were last published with.
+static FOUND: Mutex<Vec<textures::Replacement>> = Mutex::new(Vec::new());
+static LOGO_PUBLISHED: AtomicU64 = AtomicU64::new(0);
+/// The start asked for the title logo's live replacements (a reload asks again).
+static TITLE_LOGO_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// `found` (`None`: the last ones) published with the logo as it is now: its live replacements left out while none is
+/// set, else stamped with it, so a new logo is another replacement (another id) to the renderer.
+fn publish_with_logo(found: Option<Vec<textures::Replacement>>) {
+    let mut kept = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(found) = found {
+        *kept = found;
+    }
+    let logo = textures::title_logo_stamp();
+    LOGO_PUBLISHED.store(logo, Ordering::Release);
+    publish(with_logo(&kept, logo));
+}
+
+/// Of `found`, those on with the logo's stamp `logo` (0: none set, the live ones left out), the live ones stamped so.
+fn with_logo(found: &[textures::Replacement], logo: u64) -> Vec<textures::Replacement> {
+    found
+        .iter()
+        .filter(|r| r.live.is_none() || logo != 0)
+        .map(|r| if r.live.is_some() { textures::Replacement { stamp: (logo, 0), ..r.clone() } } else { r.clone() })
+        .collect()
+}
+
+fn publish_found(found: Vec<textures::Replacement>) {
+    publish_with_logo(Some(found));
+}
+
 /// The game's cache folder of the mods, and the packs [`reload`] was last asked for.
 static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
 static ASKED: Mutex<Option<Vec<textures::Pack>>> = Mutex::new(None);
@@ -458,14 +494,16 @@ static RELOADING: Mutex<bool> = Mutex::new(false);
 
 /// The packs and recipes worked out (`packs`: the loader's [`api::loader::Loader::texture_packs`]) and kept for the
 /// renderer, before it starts; the upscale jobs not done written on a thread of their own. Once.
-pub fn start(game_dir: &Path, packs: &[textures::Pack]) {
+/// `title_logo`: the title screen's logo's textures are live replacements too (`api::textures::set_title_logo`).
+pub fn start(game_dir: &Path, packs: &[textures::Pack], title_logo: bool) {
+    TITLE_LOGO_ASKED.store(title_logo, Ordering::Relaxed);
     let cache_dir = game_dir.join("modcache");
     let _ = CACHE_DIR.set(cache_dir.clone());
     let game = HostGame::new();
-    let mut state = textures::start(&OsDisk, &game, &cache_dir, packs);
+    let mut state = textures::start(&OsDisk, &game, &cache_dir, packs, title_logo);
     log(std::mem::take(&mut state.log));
     textures::set_start_recipes(std::mem::take(&mut state.recipes));
-    publish(std::mem::take(&mut state.replacements));
+    publish_found(std::mem::take(&mut state.replacements));
     let jobs = std::mem::take(&mut state.jobs);
     if jobs.is_empty() {
         return;
@@ -500,9 +538,10 @@ pub fn reload(packs: Vec<textures::Pack>) {
                 };
                 packs
             };
-            let mut state = textures::start(&OsDisk, &HostGame::new(), cache_dir, &packs);
+            let title_logo = TITLE_LOGO_ASKED.load(Ordering::Relaxed);
+            let mut state = textures::start(&OsDisk, &HostGame::new(), cache_dir, &packs, title_logo);
             log(std::mem::take(&mut state.log));
-            publish(state.replacements);
+            publish_found(state.replacements);
         }
     });
     if spawned.is_err() {
@@ -536,6 +575,10 @@ pub struct GameTextureReplacement {
 /// 0 while no pack has replaced a texture in this run, else a number that changes when the replacements do. Any thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_texture_replacements_generation() -> u64 {
+    // (the title logo changed since it was published: the replacements again, with it)
+    if textures::title_logo_stamp() != LOGO_PUBLISHED.load(Ordering::Acquire) {
+        publish_with_logo(None);
+    }
     GENERATION.load(Ordering::Acquire)
 }
 
@@ -585,7 +628,16 @@ pub unsafe extern "C" fn game_texture_replacement_image(
     if w.is_null() || h.is_null() {
         return core::ptr::null_mut();
     }
-    match textures::image(&OsDisk, &r, max_side) {
+    // (a live one: the logo a mod set; none set any more, the game's own)
+    let got = if r.live.is_some() {
+        match textures::live_image(&r, max_side) {
+            None => return core::ptr::null_mut(),
+            Some(got) => got,
+        }
+    } else {
+        textures::image(&OsDisk, &r, max_side)
+    };
+    match got {
         Ok(img) => {
             // SAFETY: the caller's contract: w and h are writable.
             unsafe {
@@ -602,10 +654,10 @@ pub unsafe extern "C" fn game_texture_replacement_image(
             p.cast()
         }
         Err(why) => {
+            let what = if r.live.is_some() { "the logo a mod set".to_owned() } else { r.image.display().to_string() };
             host_sys::log::warn(&format!(
-                "texture packs: {}: {}: {why} (the game's own texture is drawn)",
-                r.mod_id,
-                r.image.display()
+                "texture packs: {}: {what}: {why} (the game's own texture is drawn)",
+                r.mod_id
             ));
             core::ptr::null_mut()
         }
@@ -666,6 +718,9 @@ mod tests {
             label: "Tex/A:A".into(),
             mod_id: "a/pack".into(),
             stamp: (10, stamp),
+            live: None,
+            width: 4,
+            height: 4,
         }
     }
 
@@ -764,5 +819,22 @@ mod tests {
         assert!(t.publish(vec![replacement(1, 5), replacement(2, 0)]), "an image edited");
         assert_eq!(t.now, [2, 1]);
         assert_eq!(t.all.len(), 3, "the old image's entry stays for the renderer's threads");
+    }
+
+    #[test]
+    fn the_logos_replacements_are_on_while_one_is_set_and_new_with_each() {
+        let pack = replacement(1, 0);
+        let logo = textures::Replacement { live: Some(textures::Live::Logo), ..replacement(2, 0) };
+        let found = [pack.clone(), logo];
+        let mut t = Told::default();
+        assert_eq!(with_logo(&found, 0), [pack], "none set: the pack's alone");
+        assert!(t.publish(with_logo(&found, 0)));
+        assert!(t.publish(with_logo(&found, 2)), "a logo set");
+        assert_eq!(t.now, [0, 1]);
+        assert!(!t.publish(with_logo(&found, 2)), "the same logo");
+        assert!(t.publish(with_logo(&found, 3)), "another logo is another replacement to the renderer");
+        assert_eq!(t.now, [0, 2]);
+        assert!(t.publish(with_logo(&found, 0)), "put back");
+        assert_eq!(t.now, [0]);
     }
 }
