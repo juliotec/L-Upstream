@@ -74,7 +74,7 @@ game gets no input then.
   (the first time in a save, or the window opened again with the corner panel and the marks off), the game reads the
   whole catalogue at once, in that frame, then once a second again. A check shows up to a second and a few frames
   later. Inside Hyrule Field, Link's area (the lake, the ranch or the field) is the one of the catalogue's line placed
-  nearest him (`content.read.placements`): the game keeps no place of his to read there, its own place volumes only
+  nearest him (`content.read.placements`; one done inside a facility, as the fishing pond's, at its door): the game keeps no place of his to read there, its own place volumes only
   showing a banner. Until they are read, neither the corner panel nor the Select menu's page names an area (the save's
   place would be the area he came from); read with none of the catalogue's, the field. In the game's menus, which
   stop his update, his place as the game paused.

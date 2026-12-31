@@ -226,6 +226,23 @@ export default {
     assert.equal(areaOf("Market_Adult", null, "LonLonRanch"), "Market");
   },
 
+  // (the fishing pond's lines have no placement, and the lake's others are over 90 m away: #4874)
+  "inside the fishing pond, Link is at the lake: its lines count at its door": async (_game, assert) => {
+    const c = cat([{ place: "HyruleField", placements: ["0000000000000001"] }, { place: "LakeHylia", placements: ["0000000000000002"] },
+      { id: "heart.lake_hylia.fishing_pond", place: "LakeHylia" }]);
+    const reads = new PlacementReads(() => Promise.resolve([
+      { id: "0000000000000001", actor: "Obj_TBox_A_01", position: [130, 0, 0] },
+      { id: "0000000000000002", actor: "Obj_TBox_A_01", position: [-100, 0, 0] },
+      { id: "0000000000000003", actor: "MapIconFacilityAnchor", position: [0, 0, 0],
+        params: { MapIconFacilityIsOpen: "HaveTalked.Npc_Hylia_Fishman_001_Child" } },
+    ]), () => 0, () => {});
+    reads.of(c, "HyruleField_Child");
+    await Promise.resolve();
+    const near = (x: number): string | null => nearestArea(c, reads.of(c, "HyruleField_Child"), [x, 0, 0]);
+    assert.equal(near(45), "LakeHylia", "the pond's far bank");
+    assert.equal(near(61), "HyruleField", "past the door's reach, out in the field");
+  },
+
   "the atlas lists the story, then the areas in the story's order, each with its counts": async (_game, assert) => {
     const c = cat([{ place: "Story", area: "Story" }, { area: "GerudoValley", place: "GerudoValley" },
       { area: "KokiriForest", place: "KokiriForest" }, { area: "KokiriForest", place: "KokiriForest" }]);
@@ -2114,7 +2131,7 @@ export default {
       // (the queue full at the first call: LimitError at once; room at the next)
       if (++asked === 1)
         throw new LimitError("64 reads wait already");
-      return Promise.resolve([{ id: "00000000000000ff", position: [1, 2, 3] as [number, number, number] }]);
+      return Promise.resolve([{ id: "00000000000000ff", actor: "Obj_TBox_A_01", position: [1, 2, 3] as [number, number, number] }]);
     }, () => clock, (map) => said.push(map));
     assert.equal(reads.of(c, "Field").size, 0, "refused at once");
     await Promise.resolve();
@@ -2132,7 +2149,7 @@ export default {
     const c = cat([{ placements: ["00000000000000ff"] }]);
     let told = 0;
     const reads = new PlacementReads(
-      () => Promise.resolve([{ id: "00000000000000ff", position: [1, 2, 3] as [number, number, number] }]),
+      () => Promise.resolve([{ id: "00000000000000ff", actor: "Obj_TBox_A_01", position: [1, 2, 3] as [number, number, number] }]),
       () => 0, () => {}, () => told++);
     reads.of(c, "Field");
     assert.equal(told, 0, "not before the read ends");

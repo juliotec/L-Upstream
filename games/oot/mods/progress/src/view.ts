@@ -186,12 +186,15 @@ const rank = (list: readonly string[], key: string): number => {
 /** The areas the map Hyrule Field holds */
 const IN_FIELD = new Set(["HyruleField", "LakeHylia", "LonLonRanch"]);
 
-/** A map's placements read for their positions (only the catalogue's lines', by id), the one map Link is in. A read
- *  refused, at once (LimitError with the content queue full of other mods' reads: `ask` throws) or later, is asked again
- *  RETRY_MS after, until it is read; `warn` says it once for that map, after WARN_AFTER refusals in a row (one or two
- *  are the queue full for a moment). `read` is told once a map's placements are read: the window, which reads Link's
- *  area again only when told, draws it again then. `ask` and `clock` are the game's (content.read.placements,
- *  time.now), a test's in the tests. */
+/** A map's placement, as content.read.placements gives it */
+type Placement = { id: string; actor: string; params?: unknown; position: [number, number, number] };
+
+/** A map's placements read for their positions (only the catalogue's lines' and their facilities' doors, by placeId), the
+ *  one map Link is in. A read refused, at once (LimitError with the content queue full of other mods' reads: `ask`
+ *  throws) or later, is asked again RETRY_MS after, until it is read; `warn` says it once for that map, after WARN_AFTER
+ *  refusals in a row (one or two are the queue full for a moment). `read` is told once a map's placements are read: the
+ *  window, which reads Link's area again only when told, draws it again then. `ask` and `clock` are the game's
+ *  (content.read.placements, time.now), a test's in the tests. */
 export class PlacementReads {
   static readonly RETRY_MS = 1000;
   static readonly WARN_AFTER = 30;
@@ -207,20 +210,20 @@ export class PlacementReads {
   private readonly said = new Set<string>();
 
   constructor(
-    private readonly ask: (map: string) => Promise<readonly { id: string; position: [number, number, number] }[] | null>,
+    private readonly ask: (map: string) => Promise<readonly Placement[] | null>,
     private readonly clock: () => number,
     private readonly warn: (map: string, e: unknown) => void,
     private readonly read: () => void = () => {},
   ) {}
 
-  /** The positions in `map` of `c`'s placements, by id: empty until its placements are read */
+  /** The positions in `map` of `c`'s placements and its facilities' doors, by placeId: empty until its placements are read */
   of(c: Catalogue, map: string | null): ReadonlyMap<string, [number, number, number]> {
     if (map && map !== this.map && this.clock() >= this.retryAt) {
       this.map = map;
       this.positions = new Map();
       this.done = false;
       const got = this.positions, wanted = new Set(c.lines.flatMap((l) => l.placements));
-      let asked: Promise<readonly { id: string; position: [number, number, number] }[] | null>;
+      let asked: Promise<readonly Placement[] | null>;
       try {
         asked = this.ask(map);
       } catch (e) {
@@ -230,9 +233,11 @@ export class PlacementReads {
       asked.then((list) => {
         if (this.positions !== got)
           return;
-        for (const p of list ?? [])
-          if (wanted.has(p.id))
-            got.set(p.id, p.position);
+        for (const p of list ?? []) {
+          const id = placeId(p, wanted);
+          if (id)
+            got.set(id, p.position);
+        }
         this.done = true;
         this.read();
       }, (e: unknown) => {
@@ -270,14 +275,15 @@ export const NEAR_AREA = 60;
 /** Of the lines of Hyrule Field's areas placed in `positions` (the map's), the area of the one nearest `at`: the game
  *  keeps no place of Link's to read inside the field (its own place volumes only show a banner, the ranch's at its
  *  gate), so its lines tell the lake, the ranch and the field apart; none within NEAR_AREA metres: the field (Link
- *  out in it, between them: the ranch's tower is not his area 100 metres away); null: no placement read yet */
+ *  out in it, between them: the ranch's tower is not his area 100 metres away); null: no placement read yet. A line done
+ *  inside a facility counts at its door: the fishing pond, over 90 metres from the lake's other lines, is the lake's */
 export function nearestArea(c: Catalogue, positions: ReadonlyMap<string, [number, number, number]>,
   at: [number, number, number]): string | null {
   let best = NEAR_AREA ** 2, area: string | null = null, seen = false;
   for (const l of c.lines) {
     if (!IN_FIELD.has(l.place))
       continue;
-    for (const id of l.placements) {
+    for (const id of placesOf(l)) {
       const p = positions.get(id);
       if (!p)
         continue;

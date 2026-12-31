@@ -310,6 +310,52 @@ fn every_hint_has_at_most_43_characters() {
     }
 }
 
+/// A hint ends with an age only when the line can be done at that age alone and nothing else it shows says so: one that
+/// names an item only one age uses has none (unless another way beside it does without the item).
+/// Read in English and French: the other languages word an age in more ways than their lists have.
+#[test]
+fn a_hint_says_an_age_only_when_nothing_else_in_it_does() {
+    let words = |l: &str, key: &str| -> Vec<String> {
+        text(l, &format!("needs.{key}")).unwrap().split('|').map(str::to_owned).collect()
+    };
+    let age = |l: &str, id: &str| -> Option<&str> {
+        let hint = text(l, &format!("{id}.needs"))?.to_lowercase();
+        let end = hint.rsplit(" · ").next().unwrap_or(&hint).to_owned();
+        ["adult", "child"].into_iter().find(|a| words(l, a).contains(&end))
+    };
+    for i in &shipped().items {
+        let said = age("en", &i.id);
+        for l in ["en", "fr"] {
+            let hint = text(l, &format!("{}.needs", i.id)).unwrap_or_default().to_lowercase();
+            let or = format!(" {} ", words(l, "or")[0]);
+            // (whole requirements: "Epona's Song" is not Epona)
+            let named = |w: &String| hint.split([',', '·', '+']).any(|need| need.trim() == w);
+            let one_age = ["adult_only", "child_only"].iter().flat_map(|k| words(l, k)).any(|w| named(&w));
+            assert!(said.is_none() || hint.contains(&or) || !one_age, "{} in {l}: {hint:?}", i.id);
+        }
+        assert_eq!(age("fr", &i.id), said, "{} in fr", i.id);
+    }
+    assert_eq!(
+        age("en", "chest.hyrule_field.southwest_poe_chest"),
+        Some("adult"),
+        "the Master Sword's way back is open"
+    );
+    // (what only a child does says it, whatever else it needs, or names an item only a child uses)
+    let child_only = words("en", "child_only");
+    let childs = [
+        "bean.",
+        "trade.market.",
+        "trade.hyrule_castle.",
+        "chest.bottom_of_the_well.",
+        "skulltula.bottom_of_the_well.",
+    ];
+    for i in shipped().items.iter().filter(|i| childs.iter().any(|c| i.id.starts_with(c))) {
+        let hint = text("en", &format!("{}.needs", i.id)).unwrap_or_default().to_lowercase();
+        let named = child_only.iter().any(|w| hint.contains(w.as_str()));
+        assert!(named || age("en", &i.id) == Some("child"), "{}: {hint:?}", i.id);
+    }
+}
+
 /// The kinds, rewards and areas are API too, in the order the Progress lists show them (the launcher's page takes it
 /// from the game), with the names it showed.
 #[test]
@@ -964,6 +1010,158 @@ fn the_know_it_all_brothers_skulltula_waits_for_a_night_after_the_field() {
     );
 }
 
+/// Lake Hylia's Poe chest stands on the shore, at the full lake's level: as an adult, the lake is drained (seen in play:
+/// out of reach) until its water comes back after the Water Temple, in the scene whose flag its water appears by.
+#[test]
+fn lake_hylias_poe_chest_waits_for_the_water() {
+    let c = shipped();
+    let (_, l) = c.line("chest.hyrule_field.southwest_poe_chest").unwrap();
+    assert_eq!(l.chapter, 8, "once the Water Temple is done");
+    let state = |flags: &[(u32, u32)]| l.state(&Save::read(&save(flags, &[], &[])).unwrap());
+    let (master, water) = (hash(b"IsGet.Weapon_Sword_Master"), hash(b"HavePlayedEvent.Dm_LakeHrl_0020"));
+    assert_eq!(state(&[(master, 1)]), State::Locked, "an adult, the lake drained");
+    assert_eq!(state(&[(master, 1), (water, 1)]), State::Available, "the water back");
+}
+
+/// Three of the Water Temple's lines are past a target only the Longshot reaches (20 m, the Hookshot 10): the central
+/// target's ledge, the way to the boss key and Morpha's door. Three of its chests take either: a target or a switch in
+/// their room.
+#[test]
+fn the_water_temple_tells_the_longshot_from_the_hookshot() {
+    let c = shipped();
+    let gear = ["Weapon_Sword_Master", "Armor_Adult_HeavyBoot", "Armor_Adult_Zora", "Weapon_Range_Bow"]
+        .map(|item| (hash(format!("IsGet.{item}").as_bytes()), 1));
+    let (hook, long) = ((hash(b"IsGet.Item_Hookshot"), 1), (hash(b"IsGet.Item_Longshot"), 1));
+    for (id, with_the_hookshot) in [
+        ("chest.water_temple.central_target_chest_bow", State::Locked),
+        ("chest.water_temple.boss_key_chest", State::Locked),
+        ("heart.water_temple.morpha", State::Locked),
+        ("chest.water_temple.compass_chest_like_like_room", State::Available),
+        ("chest.water_temple.old_compass_room_key_chest", State::Available),
+        ("chest.water_temple.central_pillar_chest", State::Available),
+    ] {
+        let (_, l) = c.line(id).unwrap();
+        let state = |more: &[(u32, u32)]| l.state(&Save::read(&save(&[&gear, more].concat(), &[], &[])).unwrap());
+        assert_eq!(state(&[]), State::Locked, "{id}: with neither");
+        assert_eq!(state(&[hook]), with_the_hookshot, "{id}: with the Hookshot");
+        assert_eq!(state(&[long]), State::Available, "{id}: with the Longshot");
+    }
+}
+
+/// The Mirage Desert's quicksand is crossed to a target only the Longshot reaches (found in play), so what is there takes
+/// it. Past it each thing opens the next: the Requiem of Spirit (learnt at the temple) the child's side, the Silver
+/// Gauntlets found there the adult's, the Mirror Shield found there Twinrova. A line names the last of them it takes.
+#[test]
+fn the_desert_then_the_spirit_temple_open_one_item_after_the_other() {
+    let c = shipped();
+    let items = |names: &[&str]| -> Vec<(u32, u32)> {
+        names.iter().map(|item| (hash(format!("IsGet.{item}").as_bytes()), 1)).collect()
+    };
+    // (what the story has given before the desert: none of it is named)
+    let before = items(&[
+        "Weapon_Sword_Master",
+        "Item_Token_Gerudo",
+        "Item_DekuStick",
+        "Item_Boomerang",
+        "Item_Hookshot",
+        "Weapon_Range_Bow",
+        "Item_Melody_ZeldaLullaby",
+        "Item_Melody_TimeSong",
+    ]);
+    let steps = ["Item_Longshot", "Item_Melody_SpiritRequiem", "Armor_Adult_Gauntlet_Silver", "Weapon_Shield_Mirror"];
+    for (id, opens_with) in [
+        ("skulltula.hounted_wasteland.small_building_in_the_desert", 1),
+        ("chest.hounted_wasteland.haunted_wasteland_chest", 1),
+        ("chest.spirit_temple.bridge_chest_as_a_child", 2),
+        ("chest.spirit_temple.north_climb_chest_as_a_child", 2),
+        ("chest.spirit_temple.first_torches_chest_as_a_child", 2),
+        ("chest.desert_colossus.silver_gauntlets_chest", 2),
+        ("skulltula.spirit_temple.grating", 2),
+        ("skulltula.spirit_temple.corridor_after_the_sun_block_room", 2),
+        ("skulltula.spirit_temple.sun_room_floor", 2),
+        ("chest.spirit_temple.map_chest", 2),
+        ("chest.spirit_temple.sun_block_room_chest", 2),
+        ("skulltula.spirit_temple.hall", 3),
+        ("skulltula.spirit_temple.boulder_room", 3),
+        ("chest.spirit_temple.starting_right_chest_as_an_adult", 3),
+        ("chest.spirit_temple.compass_chest", 3),
+        ("chest.spirit_temple.hand_chest_statue_room", 3),
+        ("chest.spirit_temple.first_mirror_left_chest", 3),
+        ("chest.spirit_temple.first_mirror_trapped_chest", 3),
+        ("chest.spirit_temple.boss_key_chest", 3),
+        ("chest.spirit_temple.corridor_invisible_chest_right", 3),
+        ("chest.spirit_temple.corridor_invisible_chest_left", 3),
+        ("chest.desert_colossus.mirror_shield_chest", 3),
+        ("chest.spirit_temple.chest_near_the_four_armos", 4),
+        ("chest.spirit_temple.topmost_chest", 4),
+        ("heart.spirit_temple.twinrova", 4),
+    ] {
+        let (_, l) = c.line(id).unwrap();
+        for had in 0..=steps.len() {
+            let flags = [&before[..], &items(&steps[..had])].concat();
+            let state = l.state(&Save::read(&save(&flags, &[], &[])).unwrap());
+            let expected = if had >= opens_with { State::Available } else { State::Locked };
+            assert_eq!(state, expected, "{id}: with {:?}", &steps[..had]);
+        }
+    }
+    // the desert chest's candlesticks: the Bow (through the flame that burns there) or a fire of one's own, not nothing
+    let (_, chest) = c.line("chest.hounted_wasteland.haunted_wasteland_chest").unwrap();
+    let there = items(&["Weapon_Sword_Master", "Item_Token_Gerudo", "Item_Longshot"]);
+    for (lights, expected) in
+        [(None, State::Locked), (Some("Weapon_Range_Bow"), State::Available), (Some("Item_DinFire"), State::Available)]
+    {
+        let flags = [&there[..], &items(lights.as_slice())].concat();
+        assert_eq!(chest.state(&Save::read(&save(&flags, &[], &[])).unwrap()), expected, "lit with {lights:?}");
+    }
+}
+
+/// The crater's alcove is a child's too, with full health: once bombs open the way up, or for an adult with the tunic.
+#[test]
+fn the_craters_grate_alcove_is_a_childs_or_an_adults() {
+    let c = shipped();
+    let (_, l) = c.line("heart.death_mountain_crater.crater_grate_alcove").unwrap();
+    let state = |names: &[&str]| {
+        let flags: Vec<_> = names.iter().map(|item| (hash(format!("IsGet.{item}").as_bytes()), 1)).collect();
+        l.state(&Save::read(&save(&flags, &[], &[])).unwrap())
+    };
+    assert_eq!(state(&["Item_ZeldaLetter"]), State::Locked, "no bombs yet");
+    assert_eq!(state(&["Item_ZeldaLetter", "Item_BombBag_Small"]), State::Available, "a child with bombs");
+    assert_eq!(state(&["Weapon_Sword_Master"]), State::Locked, "an adult without the tunic");
+    assert_eq!(state(&["Weapon_Sword_Master", "Armor_Adult_Goron"]), State::Available, "an adult with it");
+}
+
+/// The Shadow Temple past its first rooms is across a gap only the Hover Boots cross (found before it): what is there takes
+/// them, on top of what enters the temple.
+#[test]
+fn the_shadow_temple_past_its_first_rooms_takes_the_hover_boots() {
+    let c = shipped();
+    let hover = hash(b"IsGet.Armor_Adult_HoverBoot");
+    let all_but: Vec<_> = [
+        "Weapon_Sword_Master",
+        "Item_Longshot",
+        "Item_DinFire",
+        "Item_BombBag_Small",
+        "Item_Melody_ShadowNocturne",
+        "Item_Melody_ZeldaLullaby",
+        "Item_Melody_ScarecrowSong",
+        "Armor_GlassTruth",
+        "Armor_Adult_HeavyBoot",
+    ]
+    .iter()
+    .map(|item| (hash(format!("IsGet.{item}").as_bytes()), 1))
+    .collect();
+    let mut seen = 0;
+    for l in c.items.iter().filter(|l| l.id.contains(".shadow_temple.") && !l.id.starts_with("story.")) {
+        let state = |more: &[(u32, u32)]| l.state(&Save::read(&save(&[&all_but, more].concat(), &[], &[])).unwrap());
+        let first_rooms = l.id.ends_with(".map_chest") || l.id.ends_with(".hover_boots_chest");
+        let without = if first_rooms { State::Available } else { State::Locked };
+        assert_eq!(state(&[]), without, "{}: without the Hover Boots", l.id);
+        assert_eq!(state(&[(hover, 1)]), State::Available, "{}: with them", l.id);
+        seen += 1;
+    }
+    assert!(seen > 15, "{seen} lines");
+}
+
 /// Goron City's grotto brings out one chest at a time, by the order its signs are cut (the event flow), and the other after
 /// the city is entered again: a line for each, done by its own chest alone, both taking the Hookshot or the Longshot.
 #[test]
@@ -1046,6 +1244,26 @@ fn the_right_bean_soil_opens_the_lost_woods_skulltula() {
     let state = |flags: &[(u32, u32)]| gs.state(&Save::read(&save(flags, &[], &[])).unwrap());
     assert_eq!(state(&[(master, 1), (planted(2), 1)]), State::Locked, "the bridge's soil");
     assert_eq!(state(&[(master, 1), (planted(1), 1)]), State::Available, "its own soil");
+}
+
+/// A bean is planted as a child: once Zora's River's seller is reached, no soil a child walks to waits for the Master
+/// Sword (Death Mountain Trail's, Gerudo Valley's and the lake's did). The trail's waits for the princess's letter, its
+/// gate's.
+#[test]
+fn a_child_plants_the_beans_of_the_soils_he_reaches() {
+    let c = shipped();
+    let (river, letter, bombs) =
+        (hash(b"IsVisitLocation.ZoraRiver"), hash(b"IsGet.Item_ZeldaLetter"), hash(b"IsGet.Item_BombBag_Small"));
+    let feasible = |i: &Item, flags: &[(u32, u32)]| i.feasible(&Save::read(&save(flags, &[], &[])).unwrap());
+    let soils = || c.items.iter().filter(|i| i.id.contains(".magic_bean_planted_"));
+    assert_eq!(soils().count(), 10);
+    for i in soils() {
+        // (reached by a song an adult learns)
+        let adult = ["DeathMountainCrater", "DesertColossus"].contains(&i.area.as_str());
+        assert_eq!(feasible(i, &[(river, 1), (letter, 1), (bombs, 1)]), !adult, "{}", i.id);
+    }
+    let (_, trail) = c.line("bean.death_mountain_trail.magic_bean_planted_death_mountain_trail").unwrap();
+    assert!(!feasible(trail, &[(river, 1), (bombs, 1)]), "the trail's gate");
 }
 
 /// The lab roof's Piece of Heart: with no bean planted, the Scarecrow Song's way takes the Longshot (the Hookshot does

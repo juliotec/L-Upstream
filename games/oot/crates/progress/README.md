@@ -57,7 +57,12 @@ one), and a chest's `<id>.where` when its name says what it holds ("Fairy Bow") 
 name by its place ("Stalfos Waves"), for a list that keeps the contents to itself (the Progress mod's Show what chests hold), its detail never
 saying them, though it can say the place again; `chapter.<n>`, `place.<key>`, `kind.<key>`, `reward.<key>`. The names of a chest, a Piece of Heart, a Heart
 Container, a Gold Skulltula, a Great Fairy, a magic bean, a trade and the Skulltula House's rewards are short, the thing
-alone ("Cliff Chest", "Gohma", "Keaton Mask", "10 tokens"): a list says the kind by its icon and group. Two lines of a
+alone ("Cliff Chest", "Gohma", "Keaton Mask", "10 tokens"): a list says the kind by its icon and group. A `needs` text
+ends with an age (`child`, `X · adult`) when the line can be done at that age alone and nothing else it shows says so: not
+after an item only that age uses (`needs.adult_only`, `needs.child_only`), nor after what only a child does (the Kokiri
+Sword and Deku Shield, carrying Ruto), nor for a line both ages can do or a line of the story. It names what
+may still be missing, not what is had by then: of items that open one another (Longshot, Requiem of Spirit, Silver
+Gauntlets, Mirror Shield) the last one only, and none an adult always has (bombs, a bottle, the Song of Time). Two lines of a
 kind in one area never have the same name: with the same thing, each says after it what is done ("Keaton Mask: borrow",
 "Keaton Mask: pay"), in few letters, as the side panel cuts a name at the end of its line (278 px). A name never says
 its area (a list shows it under its area's name, a label in the world by its spot: "Bridge Clearing", not "Lost Woods,
