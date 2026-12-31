@@ -7,7 +7,7 @@ The tiers).
          forge.py and pr-description.yml take it): the `Fast` jobs only (lint, third-party, website, quick)
   full   a pull request that is ready, or a run by hand that asks for it: the `Full` jobs too (build, rust,
          windows-compile, renderer, tests)
-  main   a push to main, or a run by hand that asks for it: `Full` and what only main runs (the renderer for Windows and
+  main   a push to main (the newest one: below), or a run by hand that asks for it: `Full` and what only main runs (the renderer for Windows and
          with AMD FSR 4, the checks labelled `alone`, the builder end to end, the checks' timings)
 
 A pull request's `edited` event (forge.py pr ready taking WIP: off, a description edited) runs ci.yml again on the same
@@ -24,6 +24,13 @@ jobs skipped, the summaries succeed saying so; a WIP title still skips Full). An
 base, a newer failure, statuses that don't answer within PLAN_SECONDS, none found) runs the tier for real. An edit never
 cancels a run: ci.yml's concurrency queues it behind the pull request's running run, so it plans once that run has ended
 (and saved its marker).
+
+A push to main tests main's newest commit: Forgejo queues every push's run behind the running one, so on a busy day a run
+can start with newer pushes queued behind it. Such a run ends at its plan (skipped=true, tier fast with fast=false: no job
+runs, not even the summaries, and no cache is saved); the newest push's run, the last of the queue, tests them all together. A run
+that has started its jobs is never cut short, so main has a result however often it is pushed to. A newer run that was
+cancelled doesn't count, a run made again by hand (--run-attempt above 1) always tests its commit, and an API that
+doesn't answer runs everything.
 
 A pull request's run whose event is behind the pull request (its head or base, --head-sha and --base-sha, no longer the
 pull request's as the API gives them before anything passes through and again after the file list, or the API doesn't
@@ -45,8 +52,8 @@ compare that may be incomplete (fewer commits than its total_commits, a merge am
         code=, renderer= and fsr4=, from the pull request's files
   python3 -I scripts/ci_changes.py --event pull_request|push|workflow_dispatch [--action A] [--title T]
         [--ref REF] [--input-tier fast|full|main] [--changes JSON] [--passed-marker true|false]
-        [--head-sha SHA --base-sha SHA --run-number N] [--server URL --repo OWNER/NAME [--pr N]]
-        tier=, fast=, fast_passed=, passthrough=, passed_in=, code=, renderer=, fsr4=, save= and superseded=
+        [--head-sha SHA --base-sha SHA] [--run-number N] [--run-attempt N] [--server URL --repo OWNER/NAME [--pr N]]
+        tier=, fast=, fast_passed=, passthrough=, passed_in=, code=, renderer=, fsr4=, save=, superseded= and skipped=
 
 Each prints its lines and appends them to $GITHUB_OUTPUT when that is set. Standard library only, with
 check_pr_description.py beside it; it reads the pull request, its files and its head's statuses from the API
@@ -145,7 +152,10 @@ PLAN_SECONDS = 150  # (every API call of the plan, well inside the plan job's 5 
 CONTEXTS = ("CI / Fast (pull_request)", "CI / Full (pull_request)")
 SKIPPED = "Has been skipped"
 CANCELLED = "Has been cancelled"
+MAIN = "refs/heads/main"
 WORKFLOW = "ci.yml"   # (a run's workflow_id: this workflow's file)
+# (a run's status, as the runs API names it)
+RUN_STATES = ("waiting", "blocked", "running", "success", "failure", "cancelled", "skipped")
 RUN_LINK = re.compile(r"/actions/runs/([0-9]+)(?:/|$)")   # (a status's target_url: its run's number)
 
 
@@ -314,19 +324,38 @@ def superseded(server: str, repo: str, pr: int, head: str, base: str, token: str
     return (live.get("head") or {}).get("sha") != head or (live.get("base") or {}).get("sha") != base
 
 
+def newer_push(server: str, repo: str, ref: str, run: int, token: str, deadline: Deadline) -> int | None:
+    """The number of the newest run of ci.yml for a push to ref made after this one (run: its number) and not cancelled, or
+    None. The newest page is enough: runs are listed newest first, and a page of cancelled ones is unsure, so None"""
+    got = get_json(f"{server}/api/v1/repos/{repo}/actions/runs?event=push&workflow_id={WORKFLOW}&ref={ref}"
+                   f"&limit={PAGE}&page=1", token, deadline)
+    newer = None
+    for r in got["workflow_runs"] or ():   # (a field missing raises: the answer is unsure, and this commit is tested)
+        number, state = r["index_in_repo"], r["status"]
+        if state not in RUN_STATES:
+            raise LookupError(f"run {number}'s status is {state!r}")
+        if (number > run and state not in ("cancelled", "skipped") and r["workflow_id"] == WORKFLOW
+                and r["event"] == "push"):
+            newer = max(newer or 0, number)
+    return newer
+
+
 def decide(args: argparse.Namespace, files: list[str] | None, still_passed=lambda: False,
-           moved_on=lambda: True, still_live=lambda: False) -> dict[str, str]:
+           moved_on=lambda: True, still_live=lambda: False, replaced=lambda: False) -> dict[str, str]:
     """The outputs, from the event, the pull request's files (None: unknown), the pass marker (--passed-marker), whether
     the head's newest finished Fast and Full of another run passed (still_passed(), asked only on a marker hit of a run
     not superseded) and whether the pull request moved on from the event (moved_on(), asked first, of a ready pull
     request's run or an edit with its marker: a moved one passes nothing through, skips nothing and saves no marker),
     and once more just before a pass-through, after the statuses (still_live(): the pull request still at the event's
-    head and base; when not, superseded too)"""
+    head and base; when not, superseded too); and, of a push to main, whether a newer push's run waits behind this one
+    (replaced())"""
     out = {"tier": "full", "fast": "true", "fast_passed": "", "passthrough": "false", "passed_in": "", "code": "true",
-           "renderer": "true", "fsr4": "true", "save": "false", "superseded": "false"}
+           "renderer": "true", "fsr4": "true", "save": "false", "superseded": "false", "skipped": "false"}
     if args.event == "push":
         out["tier"] = "main"
-        out["save"] = str(args.ref == "refs/heads/main").lower()
+        out["save"] = str(args.ref == MAIN).lower()
+        if args.ref == MAIN and replaced():   # (no job, no summary, no cache: the newer push's run does it all)
+            out["tier"], out["fast"], out["save"], out["skipped"] = "fast", "false", "false", "true"
     elif args.event == "workflow_dispatch":
         out["tier"] = args.input_tier if args.input_tier in TIERS else "full"
     elif args.event == "pull_request":
@@ -380,6 +409,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--head-sha", default="", help="the event's head commit (github.event.pull_request.head.sha)")
     ap.add_argument("--base-sha", default="", help="the event's base commit (github.event.pull_request.base.sha)")
     ap.add_argument("--run-number", default="", help="this run's number (github.run_number): its own statuses")
+    ap.add_argument("--run-attempt", default="", help="this run's attempt (github.run_attempt): above 1, made again by hand")
     args = ap.parse_args(argv)
     token = os.environ.get("FORGEJO_TOKEN", "")
     server = (args.server or "").rstrip("/")
@@ -435,7 +465,21 @@ def main(argv: list[str]) -> int:
                 print("ci_changes: the head's newest finished Fast and Full are not both a pass: the tier runs")
             return ok
 
-        out = decide(args, files, still_passed, lambda: moved, lambda: not live_moved())
+        def replaced() -> bool:
+            again = args.run_attempt.isdigit() and int(args.run_attempt) > 1
+            if again or not (server and args.repo and args.run_number.isdigit()):
+                return False
+            try:
+                newer = newer_push(server, args.repo, args.ref, int(args.run_number), token, deadline)
+            except Exception as e:  # (any failure: unsure, so this commit is tested)
+                print(f"::warning::ci_changes: main's newer runs are unknown ({e}): this commit is tested")
+                return False
+            if newer:
+                print(f"::notice::not tested: a newer push to main waits (run {newer}), which tests this commit's "
+                      "changes with its own. To test this commit alone, run this again")
+            return bool(newer)
+
+        out = decide(args, files, still_passed, lambda: moved, lambda: not live_moved(), replaced)
         if out["superseded"] == "true":
             print("ci_changes: the pull request has moved on from this event (or is unknown): nothing passes "
                   "through or is skipped, no pass marker is saved")

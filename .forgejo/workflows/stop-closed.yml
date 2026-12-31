@@ -1,0 +1,27 @@
+# Stops the checks of a pull request that was merged or closed: nobody waits for them any more, and main runs its own.
+# Its run joins ci.yml's concurrency group of the pull request and cancels what is in it, as a push to the pull request
+# does. Forgejo does that when it makes this run, before any runner takes the job, so the job itself has nothing to do.
+# A file of its own, not `closed` in ci.yml: a run of ci.yml posts `CI / Fast` and `CI / Full` on the head commit, and a
+# skipped one counts as passed for the required checks, for any other pull request with the same head too. This one posts
+# only its own name. pull_request_target: main's file runs, whatever the pull request's branch holds, forks and branches
+# from before this file too; nothing is checked out and the token has no use here (docs/dev/reference/ci.md, Concurrency;
+# tests/py/test_ci_changes.py holds the group to ci.yml's).
+name: Closed pull request
+
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions: {}
+
+concurrency:
+  group: ci-pull_request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  stop:
+    name: Stop its checks
+    runs-on: ci
+    timeout-minutes: 2
+    steps:
+      - run: echo "the pull request is closed; its unfinished checks were cancelled as this run was made"

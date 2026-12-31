@@ -82,6 +82,20 @@ class FakeApi:
             raise AssertionError(url)
         return io.BytesIO(json.dumps(items[(page - 1) * limit:page * limit]).encode())
 
+class PushApi:
+    """The runs API, newest first: each run (number, status[, workflow[, event]]); one without a status is malformed"""
+
+    def __init__(self, runs):
+        self.runs, self.urls = runs, []
+
+    def __call__(self, req, timeout=None):
+        self.urls.append(req.full_url)
+        if "/actions/runs?" not in req.full_url:
+            raise AssertionError(req.full_url)
+        items = [{"index_in_repo": r[0], "status": r[1], "workflow_id": r[2] if len(r) > 2 else "ci.yml",
+                  "event": r[3] if len(r) > 3 else "push"} if len(r) > 1 else {} for r in self.runs]
+        return io.BytesIO(json.dumps({"total_count": len(items), "workflow_runs": items}).encode())
+
 class Run:
     def plan(self, *argv, api=None):
         api = api or FakeApi()
@@ -120,6 +134,75 @@ class TierTests(unittest.TestCase, Run):
 
     def test_a_pull_request_never_saves(self):
         self.assertEqual(self.plan(*pr())["save"], "false")
+
+class NewestPushTests(unittest.TestCase, Run):
+    """A push to main whose run starts with a newer push's queued behind it ends at its plan"""
+
+    def push(self, *runs, extra=(), ref="refs/heads/main", api=None):
+        self.api = api or PushApi(runs)
+        return self.plan("--event", "push", "--ref", ref, "--server", SERVER, "--repo", REPO, "--run-number", "100",
+                         *(extra or ("--run-attempt", "1")), api=self.api)
+
+    def test_a_newer_push_replaces_a_run_that_has_not_begun(self):
+        out = self.push((102, "waiting"), (101, "waiting"), (100, "running"), (99, "failure"))
+        self.assertEqual({k: out[k] for k in ("tier", "fast", "passthrough", "save", "skipped", "fast_passed")},
+                         {"tier": "fast", "fast": "false", "passthrough": "false", "save": "false", "skipped": "true",
+                          "fast_passed": ""})
+        self.assertIn("event=push&workflow_id=ci.yml&ref=refs/heads/main", self.api.urls[0])
+
+    def test_the_newest_push_is_tested(self):
+        for runs in ([(100, "running")], [(100, "running"), (99, "success")], [(100, "running"), (98, "waiting")], []):
+            out = self.push(*runs)
+            self.assertEqual((out["tier"], out["fast"], out["save"], out["skipped"]), ("main", "true", "true", "false"))
+
+    def test_a_cancelled_newer_run_replaces_nothing(self):
+        self.assertEqual(self.push((101, "cancelled"), (100, "running"))["skipped"], "false")
+        self.assertEqual(self.push((102, "cancelled"), (101, "blocked"), (100, "running"))["skipped"], "true")
+
+    def test_only_a_newer_push_of_ci_yml_counts(self):
+        self.assertEqual(self.push((101, "waiting", "third-party.yml"), (100, "running"))["skipped"], "false")
+        self.assertEqual(self.push((101, "waiting", "ci.yml", "workflow_dispatch"), (100, "running"))["skipped"], "false")
+
+    def test_a_run_made_again_by_hand_is_tested(self):
+        out = self.push((101, "waiting"), (100, "running"), extra=("--run-attempt", "2"))
+        self.assertEqual((out["tier"], out["skipped"], self.api.urls), ("main", "false", []))
+
+    def test_an_api_that_does_not_answer_tests_the_commit(self):
+        for api in (FakeApi(fail=True), PushApi([(101,)]), PushApi([(101, None), (100, "running")]),
+                    PushApi([(101, ""), (100, "running")]), PushApi([(101, "unknown"), (100, "running")])):
+            out = self.push(api=api)
+            self.assertEqual((out["tier"], out["save"], out["skipped"]), ("main", "true", "false"))
+
+    def test_a_newer_run_with_one_field_missing_tests_the_commit(self):
+        whole = {"index_in_repo": 101, "status": "waiting", "workflow_id": "ci.yml", "event": "push"}
+        def answer(run):
+            return lambda req, timeout=None: io.BytesIO(json.dumps({"total_count": 1, "workflow_runs": [run]}).encode())
+        self.assertEqual(self.push(api=answer(whole))["skipped"], "true")
+        for field in whole:
+            out = self.push(api=answer({k: v for k, v in whole.items() if k != field}))
+            self.assertEqual((out["tier"], out["save"], out["skipped"]), ("main", "true", "false"), field)
+
+    def test_only_main_and_only_a_push(self):
+        self.assertEqual(self.push((101, "waiting"), ref="refs/heads/other")["skipped"], "false")
+        api = PushApi([(101, "waiting")])
+        out = self.plan("--event", "workflow_dispatch", "--input-tier", "main", "--ref", "refs/heads/main", "--server",
+                        SERVER, "--repo", REPO, "--run-number", "100", api=api)
+        self.assertEqual((out["tier"], out["skipped"], api.urls), ("main", "false", []))
+
+    def test_every_job_of_ci_yml_is_skipped(self):   # (each job's condition, as a replaced run's plan sets it)
+        text = (ROOT / ".forgejo" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("skipped: ${{ steps.plan.outputs.skipped }}", text)
+        jobs = re.split(r"(?m)^  (?=[a-z][a-z-]*:\n)", text.split("\njobs:\n", 1)[1])[1:]
+        seen = 0
+        for job in jobs:
+            name = job.split(":", 1)[0]
+            if name == "plan":
+                continue
+            cond = re.search(r"(?m)^    if: (>-\n(?:      .*\n)+|.*\n)", job).group(1)
+            self.assertRegex(cond, r"outputs\.fast == 'true'|outputs\.tier != 'fast'|outputs\.tier == 'main'|"
+                                   r"outputs\.skipped != 'true'", name)
+            seen += 1
+        self.assertGreater(seen, 10)
 
 class FilesTests(unittest.TestCase, Run):
     def test_the_forge_answers_the_plan(self):
@@ -428,6 +511,21 @@ class WorkflowConcurrencyTests(unittest.TestCase, Run):
         cancel = block.split("cancel-in-progress:", 1)[1].split("\n", 1)[0].strip()
         self.assertEqual(cancel,
                          "${{ github.event_name == 'pull_request' && github.event.action != 'edited' }}")
+
+    def test_a_closed_pull_request_cancels_its_group(self):
+        # (stop-closed.yml: ci.yml's own group for the pull request; its event is pull_request_target, ci.yml's pull_request)
+        stop = (ROOT / ".forgejo" / "workflows" / "stop-closed.yml").read_text(encoding="utf-8")
+        def key(text, name):
+            return re.search(r"(?m)^  %s: (.*)$" % name, text.split("\nconcurrency:\n", 1)[1]).group(1)
+        number = "${{ github.event.pull_request.number }}"
+        self.assertEqual(key(stop, "group"), "ci-pull_request-" + number)
+        self.assertEqual(key(self.text, "group").replace("${{ github.event_name }}", "pull_request")
+                         .replace("${{ github.event.pull_request.number || github.ref }}", number), key(stop, "group"))
+        self.assertEqual(key(stop, "cancel-in-progress"), "true")
+        self.assertIn("  pull_request_target:\n    types: [closed]\n", stop)
+        self.assertNotIn("uses:", stop)   # (main's token, a fork's pull request: nothing of it runs)
+        self.assertNotIn("closed", re.search(r"(?m)^    types: (.*)$", self.text).group(1))   # (it would post Fast and Full)
+        self.assertNotEqual(re.search(r"(?m)^name: (.*)$", stop).group(1), "CI")
 
     def test_the_workflow_reads_changes_only_for_the_plan(self):
         uses = [line.strip() for line in self.text.splitlines() if "github.event.changes" in line]

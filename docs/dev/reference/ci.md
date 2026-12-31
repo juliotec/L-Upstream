@@ -21,6 +21,7 @@ tools ([`longshot-tools.yml`](https://git.magicbean.dev/MagicBeanAdmin/Release/s
 |---|---|---|
 | `ci.yml` | Pull request (opened, pushed, reopened, edited), push to `main`, by hand | The checks, in [three tiers](#the-tiers): `Fast` on every push, `Full` once the pull request is ready, the rest on `main` |
 | `pr-description.yml` | Pull request (opened, edited, pushed) | The title (a Conventional Commit) and the description against the template (`scripts/check_pr_description.py`), with main's script: no code of the pull request's runs |
+| `stop-closed.yml` | Pull request merged or closed | Cancels what is left of its `ci.yml` runs ([concurrency](#an-edit-runs-nothing-twice)) |
 | `third-party.yml` | Nightly, by hand | The third-party parts compared with their upstream archives (`check_third_party.py --upstream`); the per-change check is `ci.yml`'s `third-party` |
 | `tools-check.yml` | By hand (any branch) | Check tools: the build tools named made twice from their pins (`builder/tools/make.sh --check`) on a check runner, nothing uploaded ([bumping a tool](releases.md#bumping-a-tool)) |
 | `vulkan-dlss.yml` | By hand | The Windows Vulkan back end built with NVIDIA's DLSS SDK, NVIDIA Streamline's MIT headers (DLSS Frame Generation, `third_party/streamline`) and AMD FSR 4 |
@@ -139,9 +140,27 @@ pass-through needs both.
 **Concurrency:** one group per pull request (or ref, per event), every event of it: an edit and a push share it, and
 only a `pull_request` event that isn't an edit cancels (`tests/py/test_ci_changes.py` holds `ci.yml` to this, and an edit's
 plan to reading no more of its `changes` than the base). A push cancels whatever runs for
-the pull request, its head superseded. An edit cancels nothing: it queues behind the running run (Forgejo keeps one
-pending run per group), and plans once that run has ended, so a description edited right after `forge.py pr ready`
-waits for that Full, which saves its marker, and then passes it through. Runs of `main` are never cancelled, they queue.
+the pull request, its head superseded. An edit cancels nothing: it queues behind the running run, and plans once that run
+has ended, so a description edited right after `forge.py pr ready`
+waits for that Full, which saves its marker, and then passes it through.
+
+**A merged or closed pull request** needs no more checks: `stop-closed.yml` joins its group and cancels its unfinished
+runs, waiting or running. It is `pull_request_target`, so `main`'s file runs for every pull request, forks and old
+branches too, with nothing checked out; and it is not `closed` in `ci.yml`, whose skipped `Fast` and `Full` would count as
+passed on the head commit. Reopening runs `ci.yml` again.
+
+**Only `main`'s newest commit is tested.** A run of `main` that has begun is never cancelled, and the pushes after it
+queue. Forgejo keeps every queued run of a group and runs them in order, with no setting that keeps the newest alone, so
+the run decides itself: its `plan` asks the API for the push runs of `ci.yml` on `main`, and with a newer one there (not
+cancelled) it ends, every other job skipped, the summaries too (*Has been skipped*, not a pass). The newest push's
+run is the last of the queue and tests what they all brought. So:
+
+- `main` always gets a result, however often it is pushed to, about one run behind;
+- a failure on `main` may come from any merge since the last commit that was tested. To test one commit alone, run its
+  run again (*Re-run all jobs*): an attempt after the first is always tested;
+- nothing waits for a result per commit: nightlies are built by [the release's own workflow](releases.md), which doesn't read
+  `main`'s checks, the pass marker is a pull request's, and the caches `main` writes are read by "the newest there is";
+- `lint`'s pre-commit reads the files of the push it runs for; a skipped push's files were checked on their pull request.
 
 ### Required checks
 

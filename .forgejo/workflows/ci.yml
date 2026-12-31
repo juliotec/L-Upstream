@@ -48,9 +48,11 @@ on:
 
 
 # (one group per pull request, every event of it: a push cancels whatever runs for the pull request (its head is
-# superseded); an edit never cancels, it queues behind the running run (Forgejo keeps one pending run per group), so it
-# plans once that run has ended and can pass its result through. Runs of main are never cancelled, they queue; a run by
-# hand has a group of its own)
+# superseded); an edit never cancels, it queues behind the running run, so it plans once that run has ended and can pass
+# its result through. stop-closed.yml joins a pull request's group as it is merged or closed, which cancels what is
+# left of it. Runs of main are never cancelled, they queue, every one (Forgejo has no "keep only the newest pending"),
+# so a run that has a newer push queued behind it by the time it starts ends at its plan (skipped); a run by hand has a
+# group of its own)
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' }}
@@ -83,6 +85,7 @@ jobs:
       fsr4: ${{ steps.plan.outputs.fsr4 }}
       save: ${{ steps.plan.outputs.save }}
       superseded: ${{ steps.plan.outputs.superseded }}
+      skipped: ${{ steps.plan.outputs.skipped }}
       rust: ${{ steps.rust.outputs.version }}
       checks: ${{ steps.image.outputs.checks }}
       checks_ready: ${{ steps.image.outputs.checks_ready }}
@@ -146,6 +149,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
           INPUT_TIER: ${{ github.event.inputs.tier }}
           REF: ${{ github.ref }}
           SERVER: ${{ github.server_url }}
@@ -157,7 +161,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT" != pull_request ]; then
-            python3 -I scripts/ci_changes.py --event "$EVENT" --ref "$REF" --input-tier "$INPUT_TIER"
+            python3 -I scripts/ci_changes.py --event "$EVENT" --ref "$REF" --input-tier "$INPUT_TIER" \
+              --run-number "$RUN_NUMBER" --run-attempt "$RUN_ATTEMPT" --server "$SERVER" --repo "$REPO"
           elif [ -f base/scripts/ci_changes.py ] && grep -q -- '--head-sha' base/scripts/ci_changes.py; then
             python3 -I base/scripts/ci_changes.py --event "$EVENT" --action "$ACTION" --title "$TITLE" --ref "$REF" \
               --changes "$CHANGES" --passed-marker "$PASSED_MARKER" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" \
@@ -1773,11 +1778,12 @@ jobs:
   # ---- The summaries: main's required checks ---------------------------------------------------------------------
 
   # (fails when a Fast job failed or was cancelled, or the plan did. A run that passes Fast through (an edit that found
-  # the pull request's pass marker for its head and base) says so)
+  # the pull request's pass marker for its head and base) says so. A run of main that a newer push replaced (skipped)
+  # skips both summaries: nothing ran, so neither says it passed)
   fast:
     name: Fast
     needs: [plan, lint, third-party, website, quick]
-    if: always()
+    if: always() && needs.plan.outputs.skipped != 'true'
     runs-on: ci
     timeout-minutes: 5
     steps:
