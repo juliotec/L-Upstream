@@ -1308,6 +1308,8 @@
       setScreenUp(screen) { call("setScreenUp", screen ?? null); return self(); },
       get paused() { return call("paused"); },
       get fadeLookups() { return call("fadeLookups"); },
+      get messageLookups() { return call("messageLookups"); },
+      get messageCloses() { return call("messageCloses"); },
       get watched() { return call("watched"); },
       get hudHidden() { return call("hudHidden"); },
       get markers() { return call("markers"); },

@@ -27,6 +27,7 @@ pub mod magic;
 pub mod map;
 pub mod materials;
 pub mod menus;
+pub mod message;
 pub mod music;
 pub mod nav;
 pub mod output;

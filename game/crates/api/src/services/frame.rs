@@ -131,6 +131,7 @@ impl Services {
         // on_update had it)
         game_sites::cost_step!("services.writes_apply", self.writes_apply_step(main));
         game_sites::cost_step!("services.music", self.music_step(main));
+        game_sites::cost_step!("services.message_close", self.message_close_step(main));
         game_sites::cost_step!("services.memory", self.memory_step(main));
         game_sites::cost_step!("services.actor_writes", self.actor_writes_step(main));
         game_sites::cost_step!("services.fade", self.fade_step(main));

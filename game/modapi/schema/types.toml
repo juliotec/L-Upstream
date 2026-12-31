@@ -338,6 +338,15 @@ fields = [
   { name = "instant", type = "bool", doc = "At once instead of played: false when left out." },
 ]
 
+[[record]]
+name = "CloseMessageOptions"
+since = "0.1"
+options = true
+doc = "How `closeMessage` closes the box: each field left out takes its default."
+fields = [
+  { name = "instant", type = "bool", doc = "At once instead of played out: false when left out." },
+]
+
 # ---- the game's moments (docs/modding/game-events.md; where each comes from in the game: docs/dev/reference/game-events.md) ----
 
 [[record]]

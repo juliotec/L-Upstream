@@ -9,6 +9,7 @@ pub mod events;
 pub mod fade;
 pub mod hud;
 pub mod map;
+pub mod message;
 pub mod music;
 pub mod nav;
 pub mod rays;
@@ -23,6 +24,7 @@ pub use events::EventsGame;
 pub use fade::FadeGame;
 pub use hud::HudGame;
 pub use map::MapGame;
+pub use message::MessageGame;
 pub use music::MusicGame;
 pub use nav::NavGame;
 pub use rays::RaysGame;
@@ -51,6 +53,8 @@ pub struct GameParts {
     pub map: Arc<dyn MapGame>,
     /// Its own music.
     pub music: Arc<dyn MusicGame>,
+    /// Its message box.
+    pub message: Arc<dyn MessageGame>,
     /// Its navmesh.
     pub nav: Arc<dyn NavGame>,
     /// Rays against its collision.
@@ -77,6 +81,7 @@ impl Default for GameParts {
             hud: Arc::new(NoGame),
             map: Arc::new(NoGame),
             music: Arc::new(NoGame),
+            message: Arc::new(NoGame),
             nav: Arc::new(NoGame),
             rays: Arc::new(NoGame),
             save: Arc::new(NoGame),
@@ -96,6 +101,7 @@ impl EventsGame for NoGame {}
 impl HudGame for NoGame {}
 impl MapGame for NoGame {}
 impl MusicGame for NoGame {}
+impl MessageGame for NoGame {}
 impl NavGame for NoGame {}
 impl RaysGame for NoGame {}
 impl SaveGame for NoGame {}

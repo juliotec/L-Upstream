@@ -97,11 +97,25 @@ fn testing(op: &str, args: &serde_json::Value) -> super::Answer {
         "start" => {
             navi::testing::reset();
             game_core::title_skip::reset();
+            game_core::call::message::fake_reset();
+            game_core::menus::fake_reset();
             // (the game's sound manager: its music playing, no stop counted)
             game_core::call::music::fake_manager(true);
             // (the asks for events and the settings are the process's: not a game's before this one)
             game_core::events::fake_reset();
             game_core::skip_prompt::testing::set_skip_cinematics(false);
+            Null
+        }
+        // (a text shown: its message box is up until a mod closes it, game.closeMessage)
+        "messageBoxUp" => {
+            game_core::call::message::fake_box(Some(true));
+            Null
+        }
+        "messageLookups" => game_core::call::message::fake_lookups().into(),
+        "messageCloses" => game_core::call::message::fake_closes().into(),
+        // (the title's screen, `true`, or the pause screen updated now)
+        "screenNow" => {
+            game_core::menus::fake_screen_now(args.as_bool() == Some(true));
             Null
         }
         // (a frame of the fake game: its camera shakes count down)

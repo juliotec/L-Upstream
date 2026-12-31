@@ -132,6 +132,21 @@ pub fn title_up() -> bool {
     at != 0 && host_sys::time::now_ns() - at < TITLE_UP_NS
 }
 
+/// The fake game: the title's screen (`true`) or the pause screen updated now, as the game's own screens note it.
+#[cfg(feature = "fake")]
+pub fn fake_screen_now(title: bool) {
+    note_screen(if title { layout::TITLE_SCREEN_VTABLE } else { layout::PAUSE_SCREEN_VTABLE });
+}
+
+/// The fake game: no screen updated yet (a new world).
+#[cfg(feature = "fake")]
+pub fn fake_reset() {
+    for at in [&TITLE_NS, &MENU_NS, &PAUSE_NS] {
+        at.store(0, Ordering::Relaxed);
+    }
+    SPRINT_MENU_SEEN.store(false, Ordering::Relaxed);
+}
+
 /// When the title screen or the file select last updated (ns of the host's clock), `None`: never in this run. Any
 /// thread.
 #[must_use]

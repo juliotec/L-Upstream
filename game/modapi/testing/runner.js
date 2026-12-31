@@ -417,11 +417,12 @@
     "setVersion", "saveGame", "loadSlot", "reload", "copySlot", "deleteSlot", "storedData", "storedFlags", "seedStorage",
     "storageSnapshot", "addMod", "fakeMod", "mod", "allowPause", "allowHideHud", "allowActionPrompt", "allowHideLockOn", "setGamePaused", "setGameHudShown", "setScreenUp",
     "allowGrappleBounces", "grappleContact", "allowGrappleReach", "grappleReach",
+    "storageSnapshot", "addMod", "fakeMod", "mod", "allowPause", "allowHideHud", "allowActionPrompt", "allowHideLockOn", "setGamePaused", "setGameHudShown", "setScreenUp",
     "ui", "input", "camera", "memory", "romfs", "stats", "sites", "audio", "net", "gfx", "content", "writes",
     "actorWrites", "lights", "rules", "rulesPublished", "speedRate", "setGait", "roll", "setRolling", "allowRoll",
     "setEquipment", "allowEquipmentCards", "confirmEquipment",
     "lockOnBlocked", "rewards", "texts", "grants", "prompts", "controls", "claims",
-    "saveSlot", "reloads", "turnedOff", "paused", "fadeLookups", "hudHidden", "actionPrompt", "lockOnHidden", "granted", "system", "devMode", "manifest", "modDir",
+    "saveSlot", "reloads", "turnedOff", "paused", "fadeLookups", "messageLookups", "messageCloses", "hudHidden", "actionPrompt", "lockOnHidden", "granted", "system", "devMode", "manifest", "modDir",
     "allowSkipPrompt", "skipPromptShown", "skipCinematics", "events", "playEvents", "navmesh"]);
 
   // ---- the run, in the real game ----

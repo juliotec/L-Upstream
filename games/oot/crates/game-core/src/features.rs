@@ -97,6 +97,13 @@ pub fn has(name: &str) -> bool {
         "game.skipPrompt" => crate::skip_prompt::available(),
         "game.playEvent" => crate::call::travel::has_event_request(),
         "game.fadeOut" | "game.fadeIn" | "game.fadeState" => crate::call::fade::available(),
+        // (the box is looked for only where the pauses are read: a build that cannot read them never answers)
+        "game.closeMessage" => {
+            crate::call::message::available() && crate::pause::features() & crate::pause::feature::READ != 0
+        }
+        "game.messageShown" => {
+            crate::call::message::shown_available() && crate::pause::features() & crate::pause::feature::READ != 0
+        }
         "game.pause" => crate::pause::features() & crate::pause::feature::HOLD != 0,
         "player" | "player.state" => player_has(crate::player::field::PRESENT),
         "player.magic" => crate::magic::read_available(),

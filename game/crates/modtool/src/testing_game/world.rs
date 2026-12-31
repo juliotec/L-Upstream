@@ -247,6 +247,8 @@ pub struct World {
     pub texts: Vec<serde_json::Value>,
     /// The pause manager's entries and the HUD's layer.
     pause_entries: u64,
+    /// The screen the test holds up (`game.setScreenUp`): the title's (`true`) or the pause screen, updated each frame.
+    screen_up: Option<bool>,
     hud_layer: u64,
     /// The stack Link's update calls the game on.
     link_sp: u64,
@@ -614,6 +616,7 @@ impl World {
             unit_next: 0,
             link_sp: 0,
             pause_entries: 0,
+            screen_up: None,
             texts_waiting: Vec::new(),
             texts_opened: Vec::new(),
             texts: Vec::new(),
@@ -1625,6 +1628,12 @@ impl World {
                 host_sys::fake::write_u32(at, u32::from(on));
             }
         }
+    }
+
+    /// A screen held up from the next frame on (`game.setScreenUp`): the title's (`true`), the pause screen (`false`),
+    /// or none.
+    pub fn set_screen_up(&mut self, screen: Option<bool>) {
+        self.screen_up = screen;
     }
 
     /// The game shows or hides its own HUD (`game.setGameHudShown`: a cutscene hides it).
@@ -2726,6 +2735,10 @@ impl World {
         host_sys::fake::advance(ns as i64);
         // (what the game's own code counts by the frame: its camera shakes)
         game_code::testing("frame", &serde_json::Value::Null);
+        // (a screen the test holds up updates at the frame's time, before the mods run, as the game's screens do)
+        if let Some(title) = self.screen_up {
+            let _ = game_code::testing("screenNow", &title.into());
+        }
         if self.link_here && self.mode != Mode::Paused {
             game_core::player::seen(self.link);
             // (his update makes a block of his lock-on the mods hold, then the attention system's frame reads it)

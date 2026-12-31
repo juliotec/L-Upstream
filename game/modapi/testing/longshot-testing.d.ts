@@ -907,6 +907,11 @@ declare module "longshot/testing" {
     /** How many times the game's screen fade has been looked up so far (fadeState, fadeOut / fadeIn, the frame step's
      *  watch): two readings show whether the fade was looked for between them. */
     readonly fadeLookups: number;
+    /** How many times the game's message box has been looked up so far (messageShown, closeMessage and its close): two
+     *  readings show whether the box was looked for between them. */
+    readonly messageLookups: number;
+    /** Each close made of the fake game's message box, in order: whether it was asked at once (`instant`). */
+    readonly messageCloses: boolean[];
     readonly hudHidden: boolean;
     /** The marks the game's marker reader takes now (longshot/mods' registry `markers`): the running mods' entries on
      *  the map Link is in or on every map. An entry the reader refuses (a key it does not know, a label past 64 UTF-8
@@ -945,10 +950,11 @@ declare module "longshot/testing" {
      *  frame. After menu.openPause(), use false then true with a frame between to simulate a cached screen
      *  closing and reopening. state().mode is the test's to set (setState). */
     setGamePaused(on?: boolean): this;
-    /** A game screen held up, as the screen fade sees it: the title's ("title") or the pause screen ("pause"), whatever
-     *  state().mode reads; null lets it go. The fade is not looked for while either is up, and the title's ends a mod's
-     *  held fade. It holds no pause (setGamePaused does). The game counts a screen as up for a moment after its last
-     *  update; here it is up until let go. */
+    /** A game screen held up, updating each frame from the next on, as the game's own screens do: the title's ("title")
+     *  or the pause screen ("pause"), whatever state().mode reads; null lets it go. It holds no pause (setGamePaused
+     *  does). Neither the message box nor the screen fade is looked for while either is up, and the title's ends a
+     *  mod's held fade. Longshot counts a screen as up for a moment after its last update: the pause screen (or a page
+     *  of the menus) about 0.2 s, the title's about 0.5 s, by the fake game's clock (the frames' dt). */
     setScreenUp(screen: "title" | "pause" | null): this;
     /** The game shows or hides its own HUD (a cutscene's): HUD roots mounted with hideWithGame (the default) are hidden
      *  while it is hidden (ui.hud() leaves them out). */
@@ -1197,7 +1203,8 @@ declare module "longshot/testing" {
       result?: "bounce" | "latch" | "miss" | "outOfRange" | "cancel" | "blocked" | "interaction";
       link?: boolean;
     }): boolean;
-    /** The game shows a text in a message box: at the next frame game.textShown's filters get it, in load order. */
+    /** The game shows a text in a message box: at the next frame game.textShown's filters get it, in load order. The
+     * box stays up (game.messageShown) until a mod's game.closeMessage closes it. */
     showText(text: string, from?: { file?: string; label?: string }): this;
     /** Every text showText gave the game, and what the filters made of it ("" when one cancelled). */
     readonly texts: readonly { readonly frame: number; readonly file: string; readonly label: string; readonly text: string;

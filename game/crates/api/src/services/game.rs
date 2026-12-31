@@ -16,10 +16,11 @@ use game_api::state::{MapEvent, Mode, State};
 use game_sites::MainThread;
 
 use crate::bindings::{
-    ActorInfo, Age, AgeSwitchOptions, EventId, FadeColor, FadeOptions, FadeState, FilterId, FlagChange, FlagsChange,
-    Gait, GameApi, GameFlagKind, GameFlagsApi, GameMode, GamePaused, GameState, MagicMeter, MapLoaded, MapLoading,
-    Permission, PlayEventOptions, PlayerApi, PlayerAttention, PlayerChanges, PlayerSpeeds, PlayerStat, PlayerState,
-    PositionOptions, SaveWriting, Song, SongPlayed, SongSource, SpeedRateOptions, TextShown, Vec3,
+    ActorInfo, Age, AgeSwitchOptions, CloseMessageOptions, EventId, FadeColor, FadeOptions, FadeState, FilterId,
+    FlagChange, FlagsChange, Gait, GameApi, GameFlagKind, GameFlagsApi, GameMode, GamePaused, GameState, MagicMeter,
+    MapLoaded, MapLoading, Permission, PlayEventOptions, PlayerApi, PlayerAttention, PlayerChanges, PlayerSpeeds,
+    PlayerStat, PlayerState, PositionOptions, SaveWriting, Song, SongPlayed, SongSource, SpeedRateOptions, TextShown,
+    Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -748,6 +749,39 @@ impl GameApi for Services {
             GameFade::FadingIn => FadeState::FadingIn,
         }))
     }
+
+    fn close_message(&self, cx: &mut CallCx<'_>, options: &CloseMessageOptions) -> ApiResult<bool> {
+        cx.main()?;
+        message_outside_hooks("closeMessage")?;
+        // (one close a frame: the first accepted is made, with its options; a later one, any mod's, is false)
+        if self.message_close.borrow().is_some() {
+            return Ok(false);
+        }
+        // (accepted now, made after the frame's listeners, as a write is: a later listener still sees the box up)
+        let accepted = self.message_box_shown(cx.main()?);
+        if accepted {
+            *self.message_close.borrow_mut() = Some((cx.mod_id.clone(), options.instant.unwrap_or(false)));
+        }
+        Ok(accepted)
+    }
+
+    fn message_shown(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
+        let main = cx.main()?;
+        message_outside_hooks("messageShown")?;
+        Ok(self.message_box_shown(main))
+    }
+}
+
+/// `ContextError` inside a mod's serial hook listener: finding the box calls the game's UI code (its table's lookup
+/// and a layout's cast), which a hook's visit must not, the game's own code being stopped part-way there.
+fn message_outside_hooks(what: &str) -> ApiResult<()> {
+    if game_sites::phase::in_place_now() {
+        return Err(ApiError::context(format!(
+            "game.{what} is not made from a hook's listener (the game's code is stopped part-way there): \
+             call it from a frame's callback, such as update"
+        )));
+    }
+    Ok(())
 }
 
 /// `ContextError` inside a mod's serial hook listener: the fade's lookup and its setters call the game's UI code,
@@ -924,6 +958,30 @@ impl Services {
 }
 
 impl Services {
+    /// Whether a message box is up and may be reached now (`messageShown`, `closeMessage`): in play or during an event
+    /// (a conversation's or a cutscene's box is the one a mod most often closes; a mod's own `game.pause()` makes play
+    /// read paused, so false then too), and where the game's part says its UI may be looked through
+    /// ([`game_api::MessageGame::shown`]).
+    fn message_box_shown(&self, main: &MainThread) -> bool {
+        self.message_mode() && self.game.message.shown(main)
+    }
+
+    fn message_mode(&self) -> bool {
+        matches!(self.game_mode(), GameMode::Play | GameMode::Movie)
+    }
+
+    /// After the frame's listeners (beside the writes): the `closeMessage` accepted this frame, made when its mod
+    /// still runs and the game still allows it (a box no longer up is left alone).
+    pub(crate) fn message_close_step(&mut self, main: &MainThread) {
+        let Some((id, instant)) = self.message_close.get_mut().take() else { return };
+        if !self.writes_from(&id) || !self.message_mode() {
+            return;
+        }
+        if let Err(e) = self.game.message.close(main, instant) {
+            host_sys::log::warn(&format!("mod runtime: {id}: closeMessage not made: {e}"));
+        }
+    }
+
     /// A mod's count taken away (it gave another, or stopped): its live effect's key, if it had one.
     fn provided_give(&self, id: &ModId) -> Option<LiveKey> {
         let mut p = self.provided.borrow_mut();
@@ -1388,6 +1446,32 @@ pub(super) mod tests {
         assert_eq!(back.expect_err("refused in a listener").class, ErrorClass::Context);
         assert_eq!(state.expect_err("refused in a listener").class, ErrorClass::Context);
         assert!(s.provided.borrow().fade.is_none());
+    }
+
+    /// A mod's serial hook listener (a visit in place, on the acquire phase's thread) neither finds nor closes the
+    /// box: both are a ContextError, and no close is kept for the frame step.
+    #[test]
+    fn a_hook_listener_cannot_look_for_or_close_the_box() {
+        use game_sites::phase::{self, Phase};
+        let s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        let me = ModId::new("me/a");
+        let mut h = Host(std::sync::Arc::default());
+        // (the acquire phase's thread, as a serial site's listener is: then a visit in place; no other test sets the
+        // phase's thread between)
+        let _turn = super::super::ACQUIRE_THREAD_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let added = phase::add(Phase::Acquire, 0, std::sync::Arc::new(|_: &MainThread, _| {}));
+        phase::run(Phase::Acquire, 1);
+        let answers = phase::in_place(|lent| {
+            let mut cx = CallCx::on_main(lent, &me, &mut h);
+            let closed = GameApi::close_message(&s, &mut cx, &CloseMessageOptions::default());
+            let shown = GameApi::message_shown(&s, &mut cx);
+            (closed, shown)
+        });
+        phase::remove(added);
+        let (closed, shown) = answers.expect("a visit on the acquire phase's thread");
+        assert_eq!(closed.expect_err("refused in a listener").class, ErrorClass::Context);
+        assert_eq!(shown.expect_err("refused in a listener").class, ErrorClass::Context);
+        assert!(s.message_close.borrow().is_none());
     }
 
     /// Two names of one hash (`Test.S84711` and `Test.S107732`, a murmur3 collision) take one place in the game's

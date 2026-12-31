@@ -30,6 +30,7 @@ pub mod fade;
 pub mod fixes;
 pub mod items;
 pub mod menus;
+pub mod message;
 pub mod music;
 pub mod nav;
 pub mod pause;

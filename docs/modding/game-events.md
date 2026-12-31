@@ -203,6 +203,38 @@ if (has("game.textShown"))
 false and subscribing is `NotAvailableError` in this build ([what a run must show](../dev/reference/game-events.md#textshown)).
 Ask `has()` first, as above.
 
+### Closing the message box
+
+`closeMessage()` closes the box on screen as the game's own `EventCloseMessageDialog` step does (played out, or `{
+instant: true }`; played out when left out), and `messageShown()` says whether one is up. It works in play and during a
+conversation or a cutscene (`state().mode` `movie`), where the event goes on as if the player had closed the box; on the
+title, in a load, in the pause menu and for a few frames after it closes, while a mod's `game.pause()` holds play (the
+mode `paused`; a mod's pause does not stop them in an event, whose mode stays `movie`), or while the game's pauses
+cannot be read, both answer false (the UI's screens may be being made or torn down
+there, so the box is not looked for), and with no box up `closeMessage()` is false and
+nothing is closed. `true` says the close was accepted: like a write, it is made after the frame's `update`
+listeners, so `messageShown()` is still true until the next frame. One close a frame: the first accepted is made with
+its options, and a later call in the same frame, any mod's, is false. A close accepted in play is dropped if the game
+pauses before it is made, so keep asking while `messageShown()` is true, as the example does. Both are made from a
+frame's callback (`update`, a timer, an event), not from a `longshot/hooks` listener running in place at a serial hook
+site (`ContextError` there). A player who does not want it disables the mod that calls it.
+
+```js
+import { closeMessage, messageShown, update } from "longshot/game";
+
+let up = 0; // (seconds this box has been up)
+update.on((e) => {
+  if (!messageShown()) {
+    up = 0;
+    return;
+  }
+  up += e.dt;
+  // (a box left up for 3 seconds: asked each frame until accepted, then again a second later while it is still up,
+  // as a pause can refuse a close or drop one accepted)
+  if (up >= 3 && closeMessage()) up = 2;
+});
+```
+
 ## Starting an event of the game: playEvent
 
 `playEvent(name, { starter })` starts one of the game's events by its name, as the game's own flows do: an event of the
@@ -268,4 +300,4 @@ function endScene() {
 | The game's pause | `game.setGamePaused(true)` (and `false`): `paused` with `game: true` (`false`) at the next frame; `state().mode` is set apart, with `game.setState` |
 | An event asked for (`playEvent`) | `game.events` lists those waiting (`{ name, starter }`), `game.playEvents()` sends them all: `played` true, or false with `game.playEvents(false)` |
 | The skip prompt | `game.input.setPad({ buttons: { x: true } })` shows it (`game.skipPromptShown`), `plus` then skips; `game.skipCinematics = true` is the Debug tab's option, `game.allowSkipPrompt(false)` a game build without the prompt |
-| A text shown | `game.allowTextShown()` before the first frame, then `game.showText(text, { file, label })` (the text with its tags, as the draft has it): the filters run at the next frame, and `game.texts` has `{ frame, file, label, text, shown }` |
+| A text shown | `game.allowTextShown()` before the first frame, then `game.showText(text, { file, label })` (the text with its tags, as the draft has it): the filters run at the next frame, and `game.texts` has `{ frame, file, label, text, shown }`; its box is up (`messageShown()`) until a mod's `closeMessage()` |

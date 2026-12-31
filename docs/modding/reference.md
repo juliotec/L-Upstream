@@ -128,7 +128,7 @@ import game from "longshot/game";
 
 The game as a whole: what it is doing, its flags, and the events of its frame. Since 0.1.
 
-Exports: `state`, `skipsCutscenes`, `after`, `fadeOut`, `fadeIn`, `fadeState`, `pause`, `holdMap`, `playEvent`, `skipPrompt`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
+Exports: `state`, `skipsCutscenes`, `after`, `fadeOut`, `fadeIn`, `fadeState`, `closeMessage`, `messageShown`, `pause`, `holdMap`, `playEvent`, `skipPrompt`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
 
 ### state()
 
@@ -235,6 +235,41 @@ Where the game's screen fade is now, the game's own or a mod's: `"fadingOut"` th
 | Since | 0.1 |
 | Feature | `game.fadeState` |
 | Returns | [FadeState](#fadestate-enum)?: Its state, or null. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### closeMessage()
+
+```
+closeMessage(options?: CloseMessageOptions) -> bool
+```
+
+Closes the message box on screen as the game's own `EventCloseMessageDialog` step closes it: played out, or at once. In play and during events (a conversation, a cutscene: `state().mode` `movie`), where the event's flow goes on as if the player had closed the box; false elsewhere (the title, a load, the pause menu and a few frames after it, a mod's `game.pause()` taken in play, which makes the mode `paused`) and when no box is up, and nothing is closed then. A mod's pause held on into an event does not stop it there: the gate reads the mode, which stays `movie`. True says the close was accepted: like a write, it is made after the frame's `update` listeners (when the box is still up and the game still allows it), so `messageShown` answers true until the next frame. One close a frame: the first accepted is made with its options, and a later call in the same frame, any mod's, answers false. False too when the game's pauses cannot be read. A close accepted in play is dropped when the game pauses before it is made: ask again while `messageShown` is true. A ContextError from a `longshot/hooks` listener running in place at a serial hook site (the game's code is stopped part-way there): call it from a frame's callback.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.closeMessage` |
+| `options` | [CloseMessageOptions](#closemessageoptions-record): Played out, or at once. |
+| Returns | `bool`: True when a box was up and its close was accepted. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### messageShown()
+
+```
+messageShown() -> bool
+```
+
+Whether the game's message box is up now: opening, shown, or asked to open. False when it is closing or closed, and where `closeMessage` is false whatever the box: on the title, in a load, in the pause menu and for a few frames after it closes, while a mod's `game.pause()` holds play (the mode `paused`; not in an event, whose mode stays `movie`), or while the game's pauses cannot be read: the UI's screens may be being made or torn down then. A ContextError from a `longshot/hooks` listener running in place at a serial hook site, as `closeMessage`.
+
+| | |
+|---|---|
+| Permission | `state.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.messageShown` |
+| Returns | `bool`: True while a box is up. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### pause()
@@ -10256,6 +10291,14 @@ An options record: every field may be left out. How `fadeOut` and `fadeIn` play:
 | `speed` | `int` | The game's speed preset, 0 (fastest) to 4: its flows use 0, 1 and 3; 1 (the default) takes about a second. A `fadeIn` given neither colour nor speed comes back at the fade's own speed. |  |
 | `instant` | `bool` | At once instead of played: false when left out. |  |
 
+### CloseMessageOptions (record)
+
+An options record: every field may be left out. How `closeMessage` closes the box: each field left out takes its default. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `instant` | `bool` | At once instead of played out: false when left out. |  |
+
 ### MapLoading (record)
 
 A record. What `mapLoading` carries: a map began to load. Since 0.1.
@@ -12293,6 +12336,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `files.textSync` | function |
 | `game` | namespace |
 | `game.after` | function |
+| `game.closeMessage` | function |
 | `game.fadeIn` | function |
 | `game.fadeOut` | function |
 | `game.fadeState` | function |
@@ -12319,6 +12363,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `game.holdMap` | function |
 | `game.mapLoaded` | event |
 | `game.mapLoading` | event |
+| `game.messageShown` | function |
 | `game.pause` | function |
 | `game.pauseMenu` | namespace |
 | `game.pauseMenu.addButton` | function |

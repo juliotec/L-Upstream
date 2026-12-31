@@ -910,6 +910,8 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         )),
         "showText" => {
             g.world.show_text(str_of(a, "showText(text): the text")?);
+            // (a game with no message box of its own answers nothing)
+            let _ = game_code::testing("messageBoxUp", &J::Null);
             Ok(J::Null)
         }
         "texts" => Ok(J::Array(g.world.texts.clone())),
@@ -1000,6 +1002,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 other => return Err(format!("setScreenUp: \"title\", \"pause\" or null, not {other}")),
             };
             super::fade::hold_screen(screen);
+            g.world.set_screen_up(screen);
             Ok(J::Null)
         }
         "setGameHudShown" => {

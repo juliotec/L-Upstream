@@ -5238,6 +5238,269 @@ update.on(() => {
 }
 
 #[test]
+fn the_message_box_closes_in_play_and_events() {
+    let s = Scratch::new("message");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "state.write"], "multiplayer": "all" }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { has } from "longshot";
+import { closeMessage, messageShown, state, update } from "longshot/game";
+import log from "longshot/log";
+let told = false;
+let n = 0;
+let shownAt = -1;
+let closedAt = -1;
+let seen;
+update.on(() => {
+  const mode = state().mode;
+  // (a build that names no pause has neither call: the box could never be looked for)
+  const there = has("game.messageShown");
+  if (!there && !told) {
+    log.info(`seen nothing ${has("game.closeMessage")}`);
+    told = true;
+  }
+  // (each change in what messageShown answers: false in the pause menu, at the title and with the pauses unread)
+  const shown = there && messageShown();
+  if (n > 0 && shown !== seen) log.info(`seen ${mode} ${shown}`);
+  seen = shown;
+  // (where the box is not seen, a close is refused whatever the box: in the pause menu, at the title, pauses unread)
+  if (n > 0 && there && !shown && closeMessage()) log.info(`wrong ${mode}`);
+  if (mode === "title") {
+    if (n > 0) log.info(`title ${closeMessage()} ${messageShown()}`);
+    return;
+  }
+  n += 1;
+  if (n === 1) log.info(`none ${messageShown()} ${closeMessage()}`);
+  if (closedAt > 0 && n === closedAt + 1) {
+    log.info(`next ${messageShown()}`);
+    closedAt = -1;
+  }
+  if (shown && shownAt < 0) shownAt = n;
+  if (shownAt > 0 && n === shownAt + 1) {
+    log.info(`up ${mode} ${closeMessage({ instant: true })} ${messageShown()}`);
+    shownAt = -1;
+    closedAt = n;
+  }
+});
+// (a later listener of the same frame: the close is made after the frame's listeners, so it still sees the box up;
+// its own close is false: the first accepted is the frame's one)
+update.on(() => {
+  if (closedAt > 0 && n === closedAt) log.info(`later ${messageShown()} ${closeMessage()}`);
+});"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "message": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    game.showText("Hey!");
+    await game.frames(3);
+    // (the pause menu held, the mode still play: the box is not looked for, so it is not seen and stays up; it is seen
+    // and closed once the pause ends)
+    game.setGamePaused(true);
+    game.showText("Paused");
+    await game.frames(3);
+    game.setGamePaused(false);
+    await game.frames(3);
+    game.setState({ mode: "movie" });
+    game.showText("Listen!");
+    await game.frames(3);
+    // (a box up at the title: not looked for, refused, and it stays up)
+    game.toTitle();
+    game.showText("Title");
+    await game.frames(2);
+    // (back in play with the pauses read: the title's box is still up, so the title's false left it, and it is seen and
+    // closed now)
+    game.enterMap("test-field");
+    await game.frames(3);
+    // (the game's pauses not read (this build names no pause): the calls are not there, and the box stays up)
+    game.enterMap("test-field");
+    game.allowPause(false);
+    game.showText("Unread");
+    await game.frames(3);
+    const said = game.logs.map((l) => l.text).filter((t) => /^(seen|title|none|up|later|next|wrong) /.test(t));
+    assert.deepEqual(said, [
+      "none false false",
+      "seen play true", "up play true true", "later true false", "seen play false", "next false",
+      "seen play true", "up play true true", "later true false", "seen play false", "next false",
+      "seen movie true", "up movie true true", "later true false", "seen movie false", "next false",
+      "title false false", "title false false",
+      "seen play true", "up play true true", "later true false", "seen play false", "next false",
+      "seen nothing false",
+    ]);
+    // (the option reaches the game's close: each was asked at once)
+    assert.deepEqual(game.messageCloses, [true, true, true, true]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "message").status, Status::Passed, "{r:#?}");
+}
+
+/// A close a mod's tests ask ("tests:<id>", written as their mod's own) is made, as the mod's is.
+#[test]
+fn a_mods_tests_close_the_message_box() {
+    let s = Scratch::new("message-from-tests");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "state.write"], "multiplayer": "all" }"#,
+        ),
+    );
+    s.write("src/main.js", "");
+    s.write(
+        "test/t.test.js",
+        r#"import { closeMessage, messageShown } from "longshot/game";
+export default {
+  "message": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    game.showText("Hey");
+    await game.frames(2);
+    assert.equal(closeMessage(), true);
+    await game.frames(2);
+    assert.equal(messageShown(), false);
+    assert.deepEqual(game.messageCloses, [false]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "message").status, Status::Passed, "{r:#?}");
+}
+
+/// A close accepted in play is dropped when the game pauses before it is made (here a later listener's `pause()` in the
+/// same frame): the box is still up once the pause ends, and closed then.
+#[test]
+fn an_accepted_message_close_is_dropped_when_the_game_pauses_first() {
+    let s = Scratch::new("message-paused");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "state.write", "camera.write"], "multiplayer": "all" }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { closeMessage, messageShown, pause, state, update } from "longshot/game";
+import log from "longshot/log";
+let step = 0;
+let hold = null;
+update.on(() => {
+  if (state().mode === "title") return;
+  if (step === 0 && messageShown()) {
+    log.info(`close ${closeMessage()}`);
+    step = 1;
+  } else if (step === 2) {
+    log.info(`held ${state().mode} ${messageShown()}`);
+    hold.release();
+    step = 3;
+  } else if (step === 3) {
+    log.info(`after ${messageShown()} ${closeMessage()}`);
+    step = 4;
+  } else if (step === 4) {
+    log.info(`closed ${messageShown()}`);
+    step = 5;
+  }
+});
+// (a later listener of the same frame: the game pauses before the accepted close is made)
+update.on(() => {
+  if (step === 1) {
+    hold = pause();
+    step = 2;
+  }
+});"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "message": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    game.showText("Hold");
+    await game.frames(6);
+    const said = game.logs.map((l) => l.text).filter((t) => /^(close|held|after|closed) /.test(t));
+    assert.deepEqual(said, ["close true", "held paused false", "after true true", "closed false"]);
+    // (one close made, the second, and played out: no option given)
+    assert.deepEqual(game.messageCloses, [false]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "message").status, Status::Passed, "{r:#?}");
+}
+
+/// The box is not looked for while a menu's screen is still up after its pause ends (the pause screen is torn down
+/// then), nor while the title's screen is up whatever the mode reads (an event for a while after leaving for the
+/// title): `messageShown` is false and a close refused, and the box stays up.
+#[test]
+fn the_message_box_is_not_looked_for_with_a_menu_or_the_title_screen_up() {
+    let s = Scratch::new("message-screens");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "state.write"], "multiplayer": "all" }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { closeMessage, messageShown, state, update } from "longshot/game";
+import log from "longshot/log";
+let seen;
+update.on(() => {
+  const mode = state().mode;
+  if (mode === "title") return;
+  const shown = messageShown();
+  if (shown !== seen) log.info(`seen ${mode} ${shown}`);
+  seen = shown;
+  if (!shown && closeMessage()) log.info(`wrong ${mode}`);
+});"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "message": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    game.showText("Hey");
+    await game.frames(2);
+    // (the pause screen still updating, its pause over: messageShown and closeMessage each frame, no look-up)
+    game.setScreenUp("pause");
+    let looked = game.messageLookups;
+    await game.frames(2);
+    assert.equal(game.messageLookups, looked, "the box looked up with the pause screen up");
+    game.setScreenUp(null);
+    await game.frames(60);
+    // (the title's screen up while the mode reads an event)
+    game.setState({ mode: "movie" });
+    game.setScreenUp("title");
+    looked = game.messageLookups;
+    await game.frames(2);
+    assert.equal(game.messageLookups, looked, "the box looked up with the title's screen up");
+    game.setScreenUp(null);
+    game.setState({ mode: "play" });
+    await game.frames(120);
+    const said = game.logs.map((l) => l.text).filter((t) => /^(seen|wrong) /.test(t));
+    assert.deepEqual(said, [
+      "seen play false", "seen play true", "seen play false", "seen play true", "seen movie false", "seen play true",
+    ]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "message").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
 fn game_paused_precedes_pause_page_and_footer_events() {
     let s = a_mod(
         "pause-page-order",
