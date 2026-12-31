@@ -11,6 +11,8 @@
 #include "vk_draw.h"   // (end_pass: a pass cannot stay open across a transfer)
 #include "vk_stereo.h"
 #include "vk_texture.h"
+#include "vk_dump.h"
+#include "vk_temporal.h"
 #include "span_xfer.h"   // (SegXfer: a buffer side across a segment's cut, gathered into the arena)
 #include "vk_gprof.h"
 #ifndef LONGSHOT_ENV_H   // (env_on: the switches' one rule)
@@ -490,6 +492,86 @@ void copy_t2t(VkCommandBuffer cmd, NvnState& st, const nvn_p_copy_tt& p) {
     }
     full_barrier(cmd);
     texture_written(d.tex, "a texture-to-texture copy");
+}
+
+/// What the game hands over as the chain takes it. false: something of it is not there, or not as an upscaler can take it
+static bool plain_texture(const Texture* t, VkImageAspectFlags aspect) {
+    return t && t->type == VK_IMAGE_TYPE_2D && t->samples == VK_SAMPLE_COUNT_1_BIT && !t->bc && !t->skip &&
+           (t->aspect & aspect) && (t->usage & VK_IMAGE_USAGE_SAMPLED_BIT);
+}
+
+/// The colour and the output of a game's own DLSS, and what their texels are; false: not as the replay takes them
+static bool given_pictures(const nvn_p_dlss& p, TemporalGiven& g) {
+    Sub in, out;
+    if (!resolve(p.copy.src, &p.copy.sv, p.copy.has_sv != 0, p.copy.sr, in) ||
+        !resolve(p.copy.dst, &p.copy.dv, p.copy.has_dv != 0, p.copy.dr, out))
+        return false;
+    g.color = in.tex, g.output = out.tex;
+    if (in.level || in.layer || out.level || out.layer || !plain_texture(g.color, VK_IMAGE_ASPECT_COLOR_BIT) ||
+        !plain_texture(g.output, VK_IMAGE_ASPECT_COLOR_BIT) || g.color == g.output)
+        return false;
+    g.color_base[0] = in.x, g.color_base[1] = in.y, g.output_base[0] = out.x, g.output_base[1] = out.y;
+    g.render_w = in.w, g.render_h = in.h, g.out_w = out.w, g.out_h = out.h;
+    VkFormat read = VK_FORMAT_UNDEFINED;
+    if (!texture_view(g.color, p.copy.src, p.copy.has_sv ? &p.copy.sv : nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, &read)) return false;
+    VkFormat written = VK_FORMAT_UNDEFINED;
+    if (!texture_view(g.output, p.copy.dst, p.copy.has_dv ? &p.copy.dv : nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, &written)) return false;
+    const bool srgb = read == VK_FORMAT_R8G8B8A8_SRGB;
+    g.color_as = srgb ? VK_FORMAT_R8G8B8A8_UNORM : read;
+    if (g.color_as != VK_FORMAT_R8G8B8A8_UNORM && g.color_as != VK_FORMAT_R16G16B16A16_SFLOAT &&
+        g.color_as != VK_FORMAT_B10G11R11_UFLOAT_PACK32)
+        return false;
+    const bool light = written == VK_FORMAT_R16G16B16A16_SFLOAT || written == VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    if (written == VK_FORMAT_R8G8B8A8_SRGB) written = VK_FORMAT_R8G8B8A8_UNORM;   // (its bytes, encoded already)
+    g.linear_output = srgb && light;
+    g.output_as = written, g.output_takes = light || written == VK_FORMAT_R8G8B8A8_UNORM || written == g.output->format;
+    return true;
+}
+
+/// What a game hands its own DLSS, with its pictures known; false: not as an upscaler takes it
+static bool given_motion(const nvn_p_dlss& p, TemporalGiven& g) {
+    if (!p.motion || !p.depth) return false;
+    Sub depth, motion, mask;   // (what each view selects, whole)
+    if (!resolve(p.depth, &p.dpv, p.has_dpv != 0, {}, depth) || !resolve(p.motion, &p.mv, p.has_mv != 0, {}, motion)) return false;
+    g.depth = depth.tex, g.motion = motion.tex;
+    if (!plain_texture(g.depth, VK_IMAGE_ASPECT_DEPTH_BIT) || !plain_texture(g.motion, VK_IMAGE_ASPECT_COLOR_BIT)) return false;
+    if (depth.level || depth.layer) return false;   // (the chain reads a depth texture's first picture: temporal's depth_view)
+    g.motion_view = texture_view(g.motion, p.motion, p.has_mv ? &p.mv : nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample);
+    for (int i = 0; i < 2; i++)
+        g.depth_base[i] = p.depth_base[i], g.motion_base[i] = p.motion_base[i], g.mask_base[i] = p.mask_base[i], g.jitter[i] = p.jitter[i],
+        g.motion_scale[i] = p.motion_scale[i];
+    // (NGX's feature flags, as the game made its network: bit 0 the colour is HDR, 1 the motion at the render size,
+    // 3 the depth is 1 at the near plane)
+    g.hdr = p.flags & 1, g.depth_reversed = p.flags & 8, g.reset = p.reset;
+    const auto holds = [&](const Sub& t, const int32_t base[2]) {
+        return base[0] >= 0 && base[1] >= 0 && base[0] + g.render_w <= t.w && base[1] + g.render_h <= t.h;
+    };
+    // (a mask it cannot take is no mask: the picture is drawn without)
+    if (p.mask && resolve(p.mask, &p.maskv, p.has_maskv != 0, {}, mask) && plain_texture(mask.tex, VK_IMAGE_ASPECT_COLOR_BIT) &&
+        holds(mask, g.mask_base))
+        g.mask = mask.tex, g.mask_view = texture_view(mask.tex, p.mask, p.has_maskv ? &p.maskv : nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample);
+    return g.motion_view && (p.flags & 2) && holds(depth, g.depth_base) && holds(motion, g.motion_base);
+}
+
+void eval_dlss(VkCommandBuffer cmd, NvnState& st, const nvn_p_dlss& p) {
+    TemporalGiven g;
+    const bool pictures = given_pictures(p, g), ok = pictures && given_motion(p, g);
+    if (dump_on())
+        logf("vk: dump-in %03d the game's DLSS: colour #%u %ux%u, depth #%u, motion #%u -> #%u %ux%u; jitter %.4f %.4f, motion times "
+             "%.1f %.1f%s%s", dump_seq(), g.color ? g.color->id : 0, g.render_w, g.render_h, g.depth ? g.depth->id : 0,
+             g.motion ? g.motion->id : 0, g.output ? g.output->id : 0, g.out_w, g.out_h, p.jitter[0], p.jitter[1], p.motion_scale[0],
+             p.motion_scale[1], g.mask_view ? ", with a mask" : "", ok ? "" : " (not as an upscaler takes it)");
+    if (ok) {
+        end_pass(cmd);
+        if (temporal_given(cmd, g)) return texture_written(g.output);
+    }
+    // (DLSS hands light on: bytes copied as they are would be encoded twice. And a blit reads and writes an image as what it was
+    // made for: of texels in another format by now it makes noise)
+    if (pictures && g.output_takes && (g.linear_output || g.color_as != g.color->format || g.output_as != g.output->format)) {
+        end_pass(cmd);
+        if (temporal_given_scaled(cmd, g)) return texture_written(g.output);
+    }
+    copy_t2t(cmd, st, p.copy);
 }
 
 void clear_tex(VkCommandBuffer cmd, NvnState& st, const nvn_p_clear_tex& p) {

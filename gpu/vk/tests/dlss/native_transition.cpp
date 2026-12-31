@@ -67,6 +67,7 @@ static uint64_t fixture_frame = 0;
 static uint64_t texture_frame_no() { return fixture_frame; }
 static void descriptors_disturbed() {}
 template <class... Args> static void logf(const char*, Args...) {}
+#include "cut/temporal_take_engine.inc"
 static void step(State& s, Engine engine, int mode, bool fixed_aa, uint32_t rw, uint32_t rh, bool advance = true) {
     if (advance) ++fixture_frame;
     g_active = {static_cast<upscaler_spec::Upscaler>(mode), fixed_aa};

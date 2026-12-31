@@ -91,6 +91,7 @@ void draw(const NvnState& s, const Targets& at) {   // (the same packed state ea
     const uint64_t hooks_gen = 0;
     const float sun = 0.0f;   // (sun_jitter_bias.cpp)
     const uint32_t unseen = 0;   // (unseen_rows.cpp)
+    const ViewShift shift;    // (the same)
 #include "cut/tie_state_head.inc"
     DynState d;
     std::memset(&d, 0, sizeof d);

@@ -122,6 +122,55 @@ TEST_CASE("UINT images and float depth samplers take answers their module reads 
     CHECK_FALSE(still_valid(s, *wrong_uint));
 }
 
+TEST_CASE("a texture of letters is an answer to the program that draws letters, and to no other") {
+    const auto drawing = [](uint64_t key, bool depth = false) {
+        auto p = std::make_unique<Program>();
+        p->key = key;
+        Shader::TextureDescriptor d{};
+        d.type = Shader::TextureType::Color2D, d.count = 1, d.cbuf_index = 2, d.is_depth = depth;
+        p->stages.emplace_back().info.texture_descriptors.push_back(d);
+        return p;
+    };
+    const uint8_t picture = (uint8_t)Shader::TextureType::Color2D, letters = picture | kLettersAnswer;
+    unbind(), bind(), answers[1] = picture;
+    auto p = drawing(0xaa);
+    record(*p);
+    const auto pictures = p->variant;
+    CHECK(letters_of(s, *p, p->stages[0], 0) == 0);
+    answers[1] = letters;
+    CHECK_FALSE(still_valid(s, *p));
+    record(*p);
+    CHECK((p->answers[0].type == letters && p->variant != pictures));
+    CHECK(letters_of(s, *p, p->stages[0], 0) == 1);
+    answers[1] = picture;
+    CHECK_FALSE(still_valid(s, *p));
+    // (marked while it was translated: the answer is what the translation was told)
+    record(*p);
+    record_letters(*p, 0, 1);
+    CHECK((p->answers[0].type == letters && p->variant != pictures));
+    record_letters(*p, 0, 0);
+    CHECK((p->answers[0].type == picture && p->variant == pictures));
+    record_letters(*p, 0, 1);
+    // (made before the game, with nothing bound: by the answers it had in play)
+    unbind();
+    const std::vector<Program::Answer> kept = p->answers;
+    answers_in = &kept;
+    CHECK(letters_of(s, *p, p->stages[0], 0) == 1);
+    answers_in = nullptr;
+    CHECK(letters_of(s, *p, p->stages[0], 0) == 0);
+
+    for (auto& other : {drawing(0xbb), drawing(0xaa, true)}) {   // (another program; a depth sampler)
+        bind(), answers[1] = picture;
+        record(*other);
+        const auto variant = other->variant;
+        answers[1] = letters;
+        CHECK(still_valid(s, *other));
+        record(*other);
+        CHECK(other->variant == variant);
+        CHECK(letters_of(s, *other, other->stages[0], 0) == 0);
+    }
+}
+
 TEST_CASE("other answers stay exact") {
     for (auto fmt : {ImageFormat::Typeless, ImageFormat::R8_SINT, ImageFormat::R16_SINT})
         for (bool integer : {false, true}) {

@@ -50,6 +50,7 @@ ls_test(mma_software_spirv SOURCES mma_software_spirv.cpp CUTS mma_test_shaders 
         INCLUDES ${eden_sirit_inc} NEEDS spirv_headers spirv_val TIMEOUT 300)
 # (the mods' CURVE program hooks' pass on synthetic IR, interpreted; its wiring in vk_shader.cpp is the renderer's)
 ls_test(curve_pass SOURCES curve_pass.cpp LIBS ls_recompiler_ir NEEDS spirv_headers)
+ls_test(letters_pass SOURCES letters_pass.cpp LIBS ls_recompiler_ir NEEDS spirv_headers)
 # Texture handles and the storage buffer pass's base search, cut over stand-in IRs (texture_pass.cpp, the global memory pass)
 ls_test(shifted_texture_handle SOURCES shifted_texture_handle.cpp CUTS sth_handle_structs sth_texture_descriptor
         sth_texture_buffer_descriptor sth_get_handle_cached sth_get_handle sth_descriptor_handle sth_handle_of

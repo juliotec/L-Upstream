@@ -15,6 +15,7 @@
 namespace lsvk {
 
 struct Texture;
+struct Program;
 
 /// Active temporal engine resolved from opts.dlss + RX_VK_DLSS/FSR4/XESS env switches.
 struct ActiveUpscaler {
@@ -105,6 +106,9 @@ void temporal_note_skinned_draw(const SkinnedDraw& k);
 bool temporal_capture_on();
 /// Whether this program's draws are captured (its key in the switch's list)
 bool temporal_capture_program(uint64_t program);
+/// Whether this program may draw a skinned model, in a game whose package names its camera, so of another engine than the one
+/// skin_check knows (skinned_inputs.h): its draws with joints among their vertex inputs are captured too
+bool temporal_capture_skinned(const Program& p);
 /// (longshot, #1449) A flow-map water's draw (Zora's River's program and its like): the surface stays, and its ripples (the
 /// normal map's coordinates: UV6 x scale + flow x strength x scale x phase, the phase fract(rate x time) and that plus a
 /// half) slide along the flow map's direction (its texel x 2 - 1 at UV8). Read at the draw: the flow map as the draw's
@@ -227,7 +231,15 @@ bool temporal_hdr_input();
 /// (the dispatch is left out); false: the network runs, the reason logged. With a spatial choice (temporal_spatial)
 /// the same dispatches get its scaler in place of an engine
 bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImageView in_view, Texture* out,
-                      VkImageView out_view, uint32_t out_level, VkImageView out_attach_view = VK_NULL_HANDLE);
+                      VkImageView out_view, uint32_t out_level, VkImageView out_attach_view = VK_NULL_HANDLE,
+                      bool encoded = false);
+/// The same where a game has no upscale at the picture's own size, and the last draw of its anti-aliasing writes the picture
+/// (game_shaders::Role::UpscalerFull on that draw): an engine's native anti-aliasing in that draw's place, from its first
+/// texture into its target. False: the draw is the game's.
+/// encoded: the draw's target is an 8-bit sRGB picture, and its first texture holds the scene, linear light or 8-bit sRGB, in the
+/// top left of a target of the picture's size (a game that keeps its targets and draws less of them, its camera's place named by the package:
+/// camera_block.h). The upscaler chosen then draws the scene there from whatever part of the picture's size it has, MAKO too
+bool temporal_full_draw(VkCommandBuffer cmd, uint64_t key, Texture* in, VkImageView in_view, Texture* out, bool encoded = false);
 /// (longshot) The same dispatches, whichever upscaler then draws (vk_draw.cpp world_depth_at, before any of them): while a mod's
 /// World root asks for the depth test (vk_world_depth.h world_depth_wanted), the frame's scene depth (the camera's, as
 /// temporal_note_scene_draw took it) is whole here, and the roots' taps are copied out of it (world_depth_record). Its input
@@ -317,6 +329,14 @@ int temporal_status(char* b, size_t n);
 uint32_t temporal_jitter_size(int axis);
 /// One completed sample shared by DLSS, FSR 4 and FSR 3.1 on the chain; all zero while inactive.
 LsVkJitter temporal_jitter_sample();
+/// The camera jitter of a game whose code puts none on its projection (its package sets RX_VK_VIEW_JITTER): a draw of the
+/// scene's camera into the scene's depth has its viewport moved by px, in pixels, x right and y down. False: not this draw.
+/// The chain's camera then has the offset as if the projection had it, so that all that takes the jitter off is the same
+bool temporal_view_jitter(const Texture* depth, float px[2]);
+/// The jitter of a scene camera as the game's block has it, in clip space: what the game's code put on the projection, or, where
+/// the renderer moves the viewport, that offset alone, put on both matrices (row-major)
+void temporal_camera_jitter(const Texture* depth, uint32_t width, uint32_t height, float current[16], float projection[16],
+                            float jitter[2]);
 
 // ---- what an engine is given and does ----
 
@@ -336,6 +356,7 @@ struct TemporalImage {
 /// (DLAA, FSR's native AA: the render size)
 struct TemporalFrame {
     TemporalImage color, depth, motion, output;
+    TemporalImage mask;         // (where to trust this frame over the history, 0 to 1, as large as color: a game's own DLSS's; no image: none)
     int nr_scale = 100;         // (longshot) DLSS 5's working size this frame, a percent of the picture (vk_dlss.cpp dlss_nr_chain)
     uint32_t render_w = 0, render_h = 0;
     float jitter[2]{};          // (the scene's sub-pixel offset this frame, in render pixels, x right and y down)
@@ -349,6 +370,9 @@ struct TemporalFrame {
     /// (longshot) True when output is the final network storage image and expects max(c, 0)^2 (skips dlss_out.comp).
     bool square_output = false;
 };
+namespace reactive { struct Mask; }
+/// The mask f's engine takes: the one the game handed over, else the one of the scene's transparent draws (vk_reactive.h). false: none
+bool temporal_mask(VkCommandBuffer cmd, const TemporalFrame& f, reactive::Mask& out);
 /// An engine: plain functions, each called with the chain's lock held, on the recording thread
 struct TemporalEngine {
     const char* name;           // (for the log and the status line: "NVIDIA DLSS", "AMD FSR 4")
@@ -383,6 +407,42 @@ struct TemporalEngine {
     /// (longshot) True when evaluate() can square perceptual output directly into final storage view (skipping dlss_out.comp).
     bool fuses_output = false;
 };
+/// What a game hands its own DLSS (NOP_EVAL_DLSS), for this frame. The colour is taken and given back as the textures hold it,
+/// encoded for the screen; what is read of each starts at its base and is render_w x render_h large
+struct TemporalGiven {
+    Texture *color = nullptr, *depth = nullptr, *motion = nullptr, *output = nullptr;
+    const Texture* mask = nullptr;   // (mask_view's)
+    VkImageView motion_view = VK_NULL_HANDLE;
+    VkImageView mask_view = VK_NULL_HANDLE;   // (where to trust this frame over the history, 0 to 1; null: the game has none)
+    int32_t color_base[2]{}, depth_base[2]{}, motion_base[2]{}, mask_base[2]{}, output_base[2]{};
+    uint32_t render_w = 0, render_h = 0, out_w = 0, out_h = 0;
+    float jitter[2]{};         // (as TemporalFrame's)
+    float motion_scale[2]{};   // (the motion times this: as TemporalFrame's)
+    bool reset = false, depth_reversed = false, hdr = false;
+    VkFormat color_as = VK_FORMAT_UNDEFINED;   // (what the colour's texels are, encoded: its image may have been made for another format)
+    bool linear_output = false;   // (the colour is read as sRGB and the output holds light: the game takes linear light from it)
+    VkFormat output_as = VK_FORMAT_UNDEFINED;   // (the same of the output's: what its texels are to be)
+    bool output_takes = false;   // (a picture can be put there: as its image is made, or in a format it holds the texels of)
+};
+/// The game evaluates its own DLSS: the upscaler chosen draws it, with the game's own motion and jitter in place of the
+/// chain's. A game may only smooth the picture by it, at the size it draws at, and enlarge that by a program of its own after:
+/// then the upscaler draws there, from these inputs (temporal_given_upscale), and this one is left as the copy it was. true: drawn
+bool temporal_given(VkCommandBuffer cmd, const TemporalGiven& g);
+/// Whether the texture of this number is one a game lately handed its own DLSS and an upscaler that needs telling what was blended
+/// on it: a draw into it then says so (temporal_given_blended), before it is made. The mask is where the two pictures differ: a
+/// sight, a panel, drawn on the finished picture with the motion of what is behind
+bool temporal_given_target(uint32_t id);
+void temporal_given_blended(VkCommandBuffer cmd, Texture* color, bool blends);
+/// The scaled copy in place of a game's own DLSS where a blit between the two images is not one: the colour is sRGB and the output
+/// holds light (linear_output), or an image was made for another format than its texels are in now (a game that turns to HDR keeps
+/// its addresses). Of g only the pictures are read. false: nothing was written
+bool temporal_given_scaled(VkCommandBuffer cmd, const TemporalGiven& g);
+/// Whether `in` holds the picture of a game's own DLSS this frame (its output, or the colour it was handed, which a game may
+/// copy that back over): what enlarges it is the game's upscale
+bool temporal_was_given(const Texture* in);
+/// That upscale, from in (temporal_was_given) into out, whose texels it writes as `as`: by the engine, or the Upscaler's Off or
+/// MAKO. false: the game's runs
+bool temporal_given_upscale(VkCommandBuffer cmd, uint64_t key, const Texture* in, Texture* out, VkFormat as);
 /// Runs f a few frames on, to free what work in flight may still use. Called by the engines with the chain's lock held
 void temporal_later(std::function<void()> f);
 /// The same where the chain's lock is not held: it takes it (vk_dlss.cpp's dlss_fg_idle, on the present's path)

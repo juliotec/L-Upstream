@@ -96,8 +96,9 @@ inline bool reprojection(const float* current, const float* previous, float out[
 /// swing behind Link 25 to 36 a frame, for several frames: 15 is between them. A cut is also a turn of more than about 65
 /// degrees in a frame (the game's 45-degree field of view) or a jump of about 8 metres along the view; a run, a ride, the
 /// hookshot's pull, a turn of 45 degrees in a frame or an orbit of 60 degrees around Link is not. false when the
-/// projection is not a perspective one with the w row 0 0 -1 0 (the scene's). seen: how many were (when not null)
-inline bool camera_cut(const float reproject[16], const float projection[16], int* seen = nullptr) {
+/// projection is not a perspective one with the w row 0 0 -1 0 (the scene's). seen: how many were (when not null).
+/// metre: how many of the game's units of length one is
+inline bool camera_cut(const float reproject[16], const float projection[16], int* seen = nullptr, float metre = 1.0f) {
     if (seen) *seen = 0;
     if (projection[12] != 0.0f || projection[13] != 0.0f || projection[14] != -1.0f || projection[15] != 0.0f)
         return false;
@@ -106,7 +107,7 @@ inline bool camera_cut(const float reproject[16], const float projection[16], in
     for (const float d : distance) {
         // (a point at distance d: w = d, so its depth in clip space over w; x and y are taken as they are, any offset of
         // the projection's centre being a part of where the point is on the screen)
-        const float z = -projection[10] + projection[11] / d;
+        const float z = -projection[10] + projection[11] / (d * metre);
         for (const float y : place)
             for (const float x : place) {
                 all++;
@@ -129,6 +130,23 @@ inline void unjitter(float m[16], const float jitter[2]) {
         m[0 * 4 + c] -= jitter[0] * m[3 * 4 + c];
         m[1 * 4 + c] -= jitter[1] * m[3 * 4 + c];
     }
+}
+
+/// A matrix with a jitter put on, as a projection with the offset gives it: unjitter's other way
+inline void with_jitter(float m[16], const float jitter[2]) {
+    const float back[2] = {-jitter[0], -jitter[1]};
+    unjitter(m, back);
+}
+
+/// The jitter of a scene camera as its block has it (row-major), in clip space. moved null: what the game's code put on the
+/// projection, the offset sead gave the frustum, in its third column: 2 * offset, which moves the picture by -that. Else the
+/// renderer moved the draws' viewport by those pixels (x right, y down): that alone, put on both matrices. The offset the
+/// projection has is then the game's own, a part of its camera (a racing game looks down on its car by one), and stays there
+inline void camera_jitter(const float* moved, unsigned width, unsigned height, float current[16], float projection[16],
+                          float jitter[2]) {
+    if (!moved) return void((jitter[0] = -projection[2], jitter[1] = -projection[6]));
+    jitter[0] = 2.0f * moved[0] / (float)width, jitter[1] = -2.0f * moved[1] / (float)height;
+    with_jitter(current, jitter), with_jitter(projection, jitter);
 }
 
 /// A jitter in clip space as DLSS takes it: in render pixels, x right and y down (clip y is up)

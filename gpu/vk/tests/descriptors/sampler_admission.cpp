@@ -61,6 +61,7 @@ uint32_t row_times = 0;   // (the Anisotropic filtering row as vk_draw.cpp aniso
 uint32_t anisotropy_row() { return row_times; }
 float up_bias = 0;   // (vk_draw.cpp upscale_lod_bias: DLSS or FSR drawing the 3D smaller than the game's 3/4)
 float upscale_lod_bias() { return up_bias; }
+bool upscale_lod_all() { return false; }
 uint64_t mix(uint64_t a, uint64_t b) { return (a ^ b) * 0x9e3779b97f4a7c15ull; }
 uint64_t texture_frame_no() { return frame_no; }
 bool sampler_cache_on() { return !cache_off; }

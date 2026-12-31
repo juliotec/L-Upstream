@@ -20,6 +20,7 @@ std::string events;
 void texture_admit(VkCommandBuffer&, std::initializer_list<const nvn_tex*>) {}
 void copy_b2t(VkCommandBuffer&, NvnState&, const nvn_p_copy_bt&, bool to_image) { events += to_image ? 'b' : 'r'; }
 void copy_t2t(VkCommandBuffer, NvnState&, const nvn_p_copy_tt&) { events += 't'; }
+void eval_dlss(VkCommandBuffer, NvnState&, const nvn_p_dlss&) { events += 'e'; }
 void clear_tex(VkCommandBuffer, NvnState&, const nvn_p_clear_tex&) { events += 'x'; }
 void clear_color_target(VkCommandBuffer, NvnState&, int, const float*, uint32_t) { events += 'c'; }
 void clear_depth_stencil(VkCommandBuffer, NvnState&, float, bool, uint32_t, uint32_t) { events += 'd'; }
@@ -95,4 +96,11 @@ TEST_CASE("replay checks explicit buffer writes before recording or issuing them
     before("case NOP_SIGNAL_EVENT: {", "glass_before_write(cmd, e.gpu, 4)", "gpu_write(cmd,");
     before("case NOP_REPORT_COUNTER: {", "glass_before_write(cmd,", "guest_cpu_write(");
     before("case NOP_REPORT_VALUE: {", "glass_before_write(cmd,", "guest_cpu_write(");
+}
+
+TEST_CASE("a game's own DLSS is a material boundary of the texture it writes, not of those it reads") {
+    NvnState s{};
+    nvn_p_dlss p{};
+    p.copy.src = &other, p.copy.dst = &color, p.depth = &depth;
+    CHECK(run(s, NOP_EVAL_DLSS, p) == "Ce");
 }

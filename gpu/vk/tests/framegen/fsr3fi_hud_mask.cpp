@@ -208,7 +208,7 @@ TEST_CASE("the HUD copies, the mask and the HUD layer through a session") {
         NEED(fsr3fi_frames(cmd, set, cur, 2560, 1440, ++sequence, false, t, slot, 1) == 1);
         return fsr3fi::given;
     };
-    framegen_hud_before(cmd, &picture, 0);
+    framegen_hud_before(cmd, &picture, 0, false);
     NEED(copies.size() == 1 && copies[0].src == picture.image && copies[0].w == 2560 && copies[0].h == 1440);
     const VkImage before = copies[0].dst;
     fsr3fi::Inputs in = present(0);
@@ -225,7 +225,7 @@ TEST_CASE("the HUD copies, the mask and the HUD layer through a session") {
     NEED(overs.size() == 1 && overs[0].views[0] == set.frame[0].view && overs[0].views[1] == fg.frames[0].view &&
           overs[0].views[2] == fits[0].views[5] && overs[0].pc[0] == 2560 && overs[0].pc[1] == 1440 && overs[0].pc[2] == 0);
     NEED(order == "co");   // (laid over the set's copy of the made frame, after it: a copy after would undo it)
-    framegen_hud_before(cmd, &picture, 0);
+    framegen_hud_before(cmd, &picture, 0, false);
     NEED(copies.size() == 3 && copies[2].dst != before);
     in = present(1);
     NEED(in.present == in.color && passes.size() == 2 && fits.size() == 2 && overs.size() == 2);
@@ -236,9 +236,9 @@ TEST_CASE("the HUD copies, the mask and the HUD layer through a session") {
     in = present(0);
     NEED(!in.hud_mask && !in.present && in.color == fg.frames[0].view && in.color_image == fg.frames[0].image);
     NEED(passes.size() == 2 && fits.size() == 2 && overs.size() == 2);
-    framegen_hud_before(cmd, &picture, 0);
+    framegen_hud_before(cmd, &picture, 0, false);
     NEED(present(1).present && fits.size() == 3 && fits[2].pc[4] == 0);
-    framegen_hud_before(cmd, &picture, 0);
+    framegen_hud_before(cmd, &picture, 0, false);
     hud_source(cmd, fg.frames[0].view, fg.color_format, 2560, 1440, 320, 0, 1920, 1440, false);
     NEED(fsr3fi_frames(cmd, set, 0, 1920, 1440, ++sequence, false, t, slot, 1) == 1 && fsr3fi::given.present);
     NEED(passes.size() == 4 && passes[3].pc[0] == 320 && passes[3].pc[1] == 0 && passes[3].pc[2] == 1920 &&
@@ -250,7 +250,7 @@ TEST_CASE("the HUD copies, the mask and the HUD layer through a session") {
     picture.format = VK_FORMAT_R16G16B16A16_SFLOAT;
     fg.color_format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     const size_t fits_before_pq = fits.size(), composites_before_pq = overs.size();
-    framegen_hud_before(cmd, &picture, 0);
+    framegen_hud_before(cmd, &picture, 0, false);
     NEED(hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 0, 2560, 1440, true));
     NEED(fsr3fi_frames(cmd, set, 1, 2560, 1440, ++sequence, true, t, slot, 1) == 1);
     NEED(passes.size() == 5 && passes[4].pc[4] == 1);
@@ -260,22 +260,22 @@ TEST_CASE("the HUD copies, the mask and the HUD layer through a session") {
     NEED(fsr3fi::given.color == passes[4].views[3] && fsr3fi::given.color != passes[4].views[4]);
     NEED(fits.size() == fits_before_pq && overs.size() == composites_before_pq);
     fg.color_format = VK_FORMAT_R8G8B8A8_UNORM;
-    framegen_hud_before(cmd, &picture, 0);
+    framegen_hud_before(cmd, &picture, 0, false);
     NEED(present(0).present && fits.size() == fits_before_pq + 1 && fits.back().pc[4] == 0);
     NEED(fsr3fi::given.color_format == VK_FORMAT_R8G8B8A8_UNORM && passes.back().pipe == hud.mask.pipe);
     picture.format = original_format;
-    framegen_hud_before(cmd, &picture, 0);
+    framegen_hud_before(cmd, &picture, 0, false);
     alive.clear();
     const size_t n0 = copies.size();
     NEED(!present(0).present && copies.size() == n0);
     alive.push_back({picture.gpu, &picture});
-    framegen_hud_before(cmd, &picture, 0);
+    framegen_hud_before(cmd, &picture, 0, false);
     const VkImage moved_from = picture.image;
     picture.image = handle<VkImage>();
     NEED(!present(1).present);
     picture.image = moved_from;
     NEED(!present(0).present);   // (and that copy is not taken up a present later)
-    framegen_hud_before(cmd, &picture, 0);
+    framegen_hud_before(cmd, &picture, 0, false);
     hud_source(cmd, fg.frames[1].view, fg.color_format, 3840, 2160, 0, 0, 3840, 2160, false);
     NEED(fsr3fi_frames(cmd, set, 1, 3840, 2160, ++sequence, false, t, slot, 1) == 1 && !fsr3fi::given.present);
     {
@@ -283,7 +283,7 @@ TEST_CASE("the HUD copies, the mask and the HUD layer through a session") {
         reduced.width = 2048, reduced.height = 1152, reduced.image = handle<VkImage>(), reduced.gpu = 0x90000000;
         alive.push_back({reduced.gpu, &reduced});
         const size_t first_copy = copies.size(), first_alloc = image_allocations.size();
-        framegen_hud_before(cmd, &reduced, 0);
+        framegen_hud_before(cmd, &reduced, 0, false);
         NEED(hud_source(cmd, fg.frames[0].view, fg.color_format, 2560, 1440, 0, 0, 2048, 1152, false));
         NEED(copies.size() == first_copy + 2);
         for (size_t i = first_copy; i < copies.size(); ++i)
@@ -294,16 +294,16 @@ TEST_CASE("the HUD copies, the mask and the HUD layer through a session") {
         NEED(fits.back().pc[4] == 0);
         NEED(fsr3fi_frames(cmd, set, 0, 2048, 1152, ++sequence, false, t, slot, 1) == 1);
         NEED(fsr3fi::given.present == fsr3fi::given.color && fsr3fi::given.color == passes.back().views[4]);
-        framegen_hud_before(cmd, &reduced, 0);
+        framegen_hud_before(cmd, &reduced, 0, false);
         NEED(!hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 16, 0, 2048, 1152, false));
         NEED(!hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 0, 2048, 1152, false));
-        framegen_hud_before(cmd, &reduced, 0);
+        framegen_hud_before(cmd, &reduced, 0, false);
         NEED(!hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 16, 2048, 1152, false));
-        framegen_hud_before(cmd, &reduced, 0);
+        framegen_hud_before(cmd, &reduced, 0, false);
         NEED(!hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 0, 2048, 1151, false));
         fg.color_format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
         const size_t fits_before = fits.size();
-        framegen_hud_before(cmd, &reduced, 0);
+        framegen_hud_before(cmd, &reduced, 0, false);
         NEED(hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 0, 2048, 1152, true));
         NEED(fsr3fi_frames(cmd, set, 1, 2048, 1152, ++sequence, true, t, slot, 1) == 1);
         NEED(passes.back().pipe == hud.mask_pq.pipe);
@@ -318,21 +318,31 @@ TEST_CASE("the HUD copies, the mask and the HUD layer through a session") {
     size_t n = copies.size();
     Texture movie = picture;
     movie.format = VK_FORMAT_R8G8B8A8_UNORM;
-    framegen_hud_before(cmd, &movie, 0);
-    framegen_hud_before(cmd, &picture, 1);
-    framegen_hud_before(cmd, nullptr, 0);
+    framegen_hud_before(cmd, &movie, 0, false);
+    framegen_hud_before(cmd, &picture, 1, false);
+    framegen_hud_before(cmd, nullptr, 0, false);
     NEED(copies.size() == n && !present(0).present);
     Texture hdr = picture;
     hdr.format = VK_FORMAT_R16G16B16A16_SFLOAT;
     alive.push_back({hdr.gpu, &hdr});
-    framegen_hud_before(cmd, &hdr, 0);
+    framegen_hud_before(cmd, &hdr, 0, false);
     NEED(copies.size() == n + 1 && present(1).present);
+    {   // (a game that draws its upscale encoded: its 8-bit picture is the scene, and its copies are read as linear light)
+        Texture seen = picture;
+        seen.format = VK_FORMAT_R8G8B8A8_UNORM, seen.gpu = 0xa0000000;
+        alive.push_back({seen.gpu, &seen});
+        const size_t at = image_allocations.size();
+        framegen_hud_before(cmd, &seen, 0, true);
+        NEED(image_allocations.size() > at && image_allocations[at].format == VK_FORMAT_R8G8B8A8_SRGB);
+        NEED(present(1).present);
+        alive.pop_back();
+    }
     n = copies.size();
     fsr3fi::wanted = false;
-    framegen_hud_before(cmd, &picture, 0);
+    framegen_hud_before(cmd, &picture, 0, false);
     fsr3fi::wanted = true;
     fg_on = false;
-    framegen_hud_before(cmd, &picture, 0);
+    framegen_hud_before(cmd, &picture, 0, false);
     fg_on = true;
     NEED(copies.size() == n && !present(0).present);
     {
@@ -342,7 +352,7 @@ TEST_CASE("the HUD copies, the mask and the HUD layer through a session") {
         forget_layer_pipes(hud);
         layer_pipes_fail = true;
         const size_t o = overs.size();
-        framegen_hud_before(cmd, &fresh, 0);
+        framegen_hud_before(cmd, &fresh, 0, false);
         hud_source(cmd, fg.frames[0].view, fg.color_format, 1920, 1080, 0, 0, 1920, 1080, false);
         NEED(fsr3fi_frames(cmd, set, 0, 1920, 1080, ++sequence, false, t, slot, 1) == 1);
         NEED(fsr3fi::given.present == fg.frames[0].view && fsr3fi::given.color != fg.frames[0].view);

@@ -26,6 +26,8 @@ namespace lsvk::game_shaders {
     R(Upscaler, "upscaler", "", true)                                                                               \
     R(UpscalerFull, "upscaler-full", "", true)                                                                      \
     R(UpscalerShare, "upscaler-share", "at", false)                                                                 \
+    R(UpscaleOutput, "upscale-output", "slot", false)                                                               \
+    R(LinearInput, "linear-input", "", false)                                                                       \
     R(AaEdges, "aa-edges", "", false)                                                                               \
     R(AaWeights, "aa-weights", "", false)                                                                           \
     R(FinalPass, "final-pass", "", false)                                                                           \
@@ -41,6 +43,7 @@ namespace lsvk::game_shaders {
     R(NewPass, "new-pass", "", false)                                                                               \
     R(Unoptimized, "unoptimized", "", false)                                                                        \
     R(InlineLoads, "inline-loads", "", true)                                                                        \
+    R(Letters, "letters", "coverage", true)                                                                         \
     R(MeshNoCull, "mesh-no-cull", "", true)                                                                         \
     R(Own, "own", "", true)                                                                                           \
     R(FogTemporal, "fog-temporal", "", false)

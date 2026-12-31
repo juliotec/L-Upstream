@@ -961,7 +961,7 @@ static void *startup_renderer;
    angles. That happened when the window's thread started the renderer after the game had begun (windowed, not headless). */
 typedef struct {
     int kind;   /* 0 texture registration, 1 sampler registration, 2 texture pool size, 3 texture finalized, 4 texture
-                   made, 5 texels written */
+                   made, 5 texels written, 6 texture holds letters */
     int id;
     nvn_tex t;
     nvn_view v;
@@ -1501,6 +1501,7 @@ static void forward(const early_call *c) {
         vk ? vk->nvn_write_texels(&c->t, c->level, c->layer0, &c->r, c->data, c->row, c->img)
            : wgr_nvn_write_texels(&c->t, c->level, c->layer0, &c->r, c->data, c->row, c->img);
         break;
+    case 6: if (vk && vk->nvn_texture_letters) vk->nvn_texture_letters(c->t.serial); break;
     }
 }
 void rx_nvn_register_texture(int id, const nvn_tex *t, const nvn_view *v) {
@@ -1558,6 +1559,16 @@ void rx_nvn_texture_created(const nvn_tex *t) {
         if (keep_early(&c)) return;
     }
     if (vk && vk->nvn_texture_created) vk->nvn_texture_created(t);
+}
+void hos_texture_letters(uint64_t texture) {   /* (game_host.h) */
+    const nvn_tex *t = (const nvn_tex *)hos_guest_range(texture, sizeof *t);
+    if (!t || t->magic != NVN_MAGIC('T', 'E', 'X', 0)) return;
+    if (!started) {   /* (a game may say it once, when it makes the texture) */
+        early_call c = {6, 0};
+        c.t = *t;
+        if (keep_early(&c)) return;
+    }
+    if (vk && vk->nvn_texture_letters) vk->nvn_texture_letters(t->serial);
 }
 void hos_texture_storage_copying(uint64_t src, uint64_t dst, uint64_t size) {   /* (game_host.h) */
     if (started && vk && vk->nvn_storage_copying) vk->nvn_storage_copying(src, dst, size);

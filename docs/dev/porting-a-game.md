@@ -165,6 +165,10 @@ package, the first start prepares them before the title, and a player has fewer 
       --who ... --gpu ... --build ... --settings ... --route ...
   ```
 
+- **Look at a first start with the list beside one without.** The shaders are then prepared before the game has said its depth range.
+  A log line `nvn: the depth mode is not the one the prepared shaders were made for` asks for `HOS_NVN_DEPTH_ZERO = "1"` in the
+  package's `[switches]`: without it they draw at a wrong depth (dark holes in the ground).
+
 A list holds the programs' hashes and the drawing state, never code or pictures, so it may be committed. A change to the shader
 translation or to the state's record can make one useless ([the lists](reference/pipeline-states.md#the-lists)): play the same
 places again then.

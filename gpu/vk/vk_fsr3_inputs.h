@@ -17,6 +17,8 @@
 #include <cstdint>
 
 #include "fsr3_math.h"
+#include <functional>
+
 #include "vk_internal.h"
 
 namespace lsvk {
@@ -71,6 +73,13 @@ void note_tie_scene(const Texture* depth, uint32_t level, uint32_t layer, float 
 /// FSR's inputs (shaders/fsr3_prep.comp). False when they cannot be made (no camera this frame, another size, ...): the
 /// reason is logged when it changes
 bool prepare(VkCommandBuffer cmd, Texture* in, VkImageView in_view, Frame& out);
+
+/// The same for a game that hands an upscaler of its own its depth and motion (vk_temporal.h temporal_given), whose camera nothing
+/// names: `write` fills the three images (colour, depth as FSR takes it, 1 at the near plane, and motion as Frame's), GENERAL, at
+/// the render size. projection: a camera like the scene's, jitter: as Frame's. The largest picture of a frame is
+/// the scene, a smaller one (a portrait) is left (given_frame.h). False when nothing was made
+bool prepare_given(VkCommandBuffer cmd, uint32_t width, uint32_t height, const float projection[16], const float jitter[2], bool reset,
+                   const std::function<void(VkImageView color, VkImageView depth, VkImageView motion)>& write);
 
 /// The frame prepare made last, for frame interpolation at the present, once: false when none was made since the last take
 /// (or it is older than the frame before), so a present never interpolates with another frame's depth and motion

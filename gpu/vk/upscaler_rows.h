@@ -134,6 +134,15 @@ inline float upscale_lod_bias_for(int upscaler, int share, float offset) {
     }
 }
 
+/// The same for a game that gives its materials no bias of its own (RX_VK_UPSCALE_LOD_ALL, from its package), for all its
+/// mip-mapped textures: the output size's mips, log2(share), and at most 0.75 finer. Past that, measured in a racing game at
+/// 1280x720 to 2560x1440, single texels of the normal and material maps become highlights that the bloom spreads before an
+/// upscaler can average them
+inline float upscale_lod_bias_all(int upscaler, int share) {
+    if (spec_for(upscaler).lod_bias_policy == upscaler_spec::LodBiasPolicy::SpatialZero) return 0.0f;
+    return std::clamp(std::log2(share > 0 ? (float)share / 10000.0f : 0.75f), -0.75f, 0.0f);
+}
+
 /// The FSR 4 model row (opts.fsr4_model, saved as fsr4_model): 0 Auto (AMD's own pick for this GPU), 1 Lite (the faster
 /// INT8 network, ffxProvider_FSR4Lite_Int8); it has nothing to choose while the Upscaler is not FSR 4
 enum { FSR4_MODEL_AUTO = 0, FSR4_MODEL_LITE = 1, kFsr4Models = 2 };

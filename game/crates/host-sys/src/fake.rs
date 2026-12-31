@@ -527,6 +527,8 @@ pub struct Render {
     pub fixed_resolution: bool,
     /// `hos_fixed_scale_bits` (1.0 at start, as the host's).
     pub fixed_scale_bits: u32,
+    /// `hos_upscaler_draws`.
+    pub upscaler_draws: i32,
     /// `hos_dynres_runs`.
     pub dynamic_frames: i32,
     /// `hos_res_module`.
@@ -544,6 +546,7 @@ impl Default for Render {
             scene_rgba16f_wanted: false,
             fixed_resolution: false,
             fixed_scale_bits: 0x3f80_0000,
+            upscaler_draws: 0,
             dynamic_frames: 0,
             res_module: 0,
             shots: 0,

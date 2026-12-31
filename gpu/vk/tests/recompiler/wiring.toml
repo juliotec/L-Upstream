@@ -165,3 +165,22 @@ has = ["st.lens_eye_scale = (st.stage & 7) == 1 && Shader::Optimization::HoldsLe
        "head[k].key = by_stage[k]->key, head[k].lens_eye_scale = by_stage[k]->lens_eye_scale;",
        "if (st == 1) c.lens_eye_scale = Shader::Optimization::HoldsLensEyeScale(area.data(), area.size());"]
 why = "the preparation's stages (seed_translate's key) know the eye's scale as a draw's do: without it the preparation kept the stretched eye under the default's key"
+
+# (letters_pass: the letters' filter, for the programs and the textures the package names)
+[[rule]]
+file = "gpu/vk/vk_shader.cpp"
+has = ["if (const game_shaders::Entry* role = letters_role(p)) {",
+       "letters = letters_of(s, p, read, p.stages.size());\n                    Shader::Optimization::LettersPass(fs->program, *letters, (uint32_t)role->values[0]);",
+       "if (letters) record_letters(p, p.stages.size() - 1, *letters);",
+       "if (texture_holds_letters((int)id)) a.texture |= kLettersAnswer;"]
+why = "a fragment program of the role `letters` takes the filter at the textures that hold letters, and its variants go by them"
+
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+has = ["t.nvn_texture_letters = texture_letters;"]
+why = "the package's mark of a texture (hos_texture_letters) reaches the renderer"
+
+[[rule]]
+file = "host/rx_backend.c"
+has = ["vk->nvn_texture_letters(t->serial)"]
+why = "the host hands the mark on by the texture's serial: another texture in the same memory is not marked"

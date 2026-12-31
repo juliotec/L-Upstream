@@ -2,7 +2,8 @@
 // (longshot) NVIDIA DLSS's picture into the game's gameplay upscale's output (vk_dlss.cpp): what the network's own output
 // does, the square of its perceptual encoding (linear colour again). DLAA's picture is at the render size: scaled up to the
 // output's with the sampler's linear filter. kSquare (constant 0) off: the engine was given linear light already (the game's
-// native HDR, dlss_prep.comp's kSquare), and its picture is written as it is.
+// native HDR, dlss_prep.comp's kSquare), and its picture is written as it is. kEncode (constant 1): the linear colour encoded as
+// sRGB, for a game whose upscale draws into the 8-bit picture itself (vk_temporal.cpp put_encoded).
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D src;
 #ifdef DLSS_RGBA16F
@@ -12,6 +13,7 @@ layout(binding = 1, r11f_g11f_b10f) uniform writeonly image2D dst;
 #endif
 layout(push_constant) uniform P { ivec2 size; } pc;
 layout(constant_id = 0) const bool kSquare = true;   // (the square-root encoded picture made linear: off when it is linear)
+layout(constant_id = 1) const bool kEncode = false;
 void main() {
     const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(g, pc.size))) return;
@@ -19,5 +21,9 @@ void main() {
                                                      : textureLod(src, (vec2(g) + 0.5) / vec2(pc.size), 0.0).rgb;
     c = max(c, vec3(0.0));
     if (kSquare) c *= c;
+    if (kEncode) {
+        c = min(c, vec3(1.0));
+        c = mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, lessThanEqual(c, vec3(0.0031308)));
+    }
     imageStore(dst, g, vec4(c, 1.0));
 }

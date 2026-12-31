@@ -17,8 +17,8 @@ int dump_seq();
 void dump_present(int64_t presents);
 /// Asks for a dump of the frame after that present (RX_VK_DUMP_BLACK: a shot with a black region)
 void dump_request(int64_t present, int count = 1);
-/// Records the copy of a level and layer of tex (outside a pass; barriers before and after)
-void dump_image(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, const char* what);
+/// Records the copy of a level and layer of tex, or of a depth texture's stencil (outside a pass; barriers before and after)
+void dump_image(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, const char* what, bool stencil = false);
 /// Records the copy of [off, off + n) of a buffer (at most 64 KB; outside a pass): logged with the dump, its non-zero
 /// 32-bit words counted and the first ones listed (RX_VK_DUMP_SSBO=<prog>,...: the storage buffers of those programs'
 /// dispatches, as the GPU has them before the dispatch and after it)

@@ -2079,17 +2079,20 @@ bool fsr4_fg_run(VkCommandBuffer cmd, const fsr3_inputs::Frame& f, int cur_ring,
 
 // (#1075) The copy is made while framegen_hud_wanted: for FSR 3.1's HUD mark, and for DLSS-G's HUD-less picture, through
 // NGX while this file's frame generation runs, or through Streamline while it makes the frames instead (dlssg_takes_hud)
-void framegen_hud_before(VkCommandBuffer cmd, Texture* picture, uint32_t level) {
+void framegen_hud_before(VkCommandBuffer cmd, Texture* picture, uint32_t level, bool encoded) {
     if (!picture || level || !picture->image || picture->samples != VK_SAMPLE_COUNT_1_BIT || picture->levels != 1 ||
         picture->layers != 1 || picture->type != VK_IMAGE_TYPE_2D ||
-        (picture->format != VK_FORMAT_B10G11R11_UFLOAT_PACK32 && picture->format != VK_FORMAT_R16G16B16A16_SFLOAT) ||
+        (picture->format != VK_FORMAT_B10G11R11_UFLOAT_PACK32 && picture->format != VK_FORMAT_R16G16B16A16_SFLOAT &&
+         !(encoded && picture->format == VK_FORMAT_R8G8B8A8_UNORM)) ||
         !(framegen_on() || dlssg_takes_hud()) || !framegen_hud_wanted())
         return;
+    // (an encoded picture's copies are read as sRGB: linear light as the others')
+    const VkFormat format = picture->format == VK_FORMAT_R8G8B8A8_UNORM ? VK_FORMAT_R8G8B8A8_SRGB : picture->format;
     std::lock_guard lk(hud.mu);
     if (hud.failed) return;
-    if (hud.format != picture->format || hud.pw != picture->width || hud.ph != picture->height) {
+    if (hud.format != format || hud.pw != picture->width || hud.ph != picture->height) {
         for (int i = 0; i < 2; i++) hud_retire(hud.before[i]), hud_retire(hud.after[i]);
-        hud.format = picture->format, hud.pw = picture->width, hud.ph = picture->height, hud.prev = false;
+        hud.format = format, hud.pw = picture->width, hud.ph = picture->height, hud.prev = false;
     }
     // (Streamline's present could not use it: none. The picture's size is kept above all the same, so that present sees a
     // picture of a new size, and a size changed while nothing was copied (a mod's output effect on) holds the copies off

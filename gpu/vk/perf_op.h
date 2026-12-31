@@ -13,7 +13,7 @@ inline PassEnd of_op(uint32_t op) {
     switch (op) {
     case NOP_BARRIER: return PassEnd::GameBarrier;
     case NOP_DISPATCH: case NOP_DISPATCH_INDIRECT: return PassEnd::Dispatch;
-    case NOP_COPY_B2B: case NOP_COPY_B2T: case NOP_COPY_T2B: case NOP_COPY_T2T: case NOP_CLEAR_TEX: case NOP_CLEAR_BUF:
+    case NOP_COPY_B2B: case NOP_COPY_B2T: case NOP_COPY_T2B: case NOP_COPY_T2T: case NOP_EVAL_DLSS: case NOP_CLEAR_TEX: case NOP_CLEAR_BUF:
         return PassEnd::Copy;
     case NOP_SIGNAL_EVENT: return PassEnd::EventSignal;
     case NOP_CLEAR_COLOR: case NOP_CLEAR_DS: return PassEnd::ClearAfterDraws;   // (begin_pass's own end says TargetChange)

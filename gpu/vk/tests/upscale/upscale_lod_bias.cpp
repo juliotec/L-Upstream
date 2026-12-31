@@ -43,6 +43,16 @@ TEST_CASE("Native AA at full scale; XeSS without the offset; Game and Off none")
         for (int share : {0, 5000, 6667}) CHECK(bias(up, share, -1.0f) == 0.0f);
 }
 
+TEST_CASE("a game that biases none of its materials: the output's mips, at most 0.75 finer") {
+    using ur::upscale_lod_bias_all;
+    for (int up : {ur::DLSS, ur::FSR3, ur::XESS}) {
+        CHECK(upscale_lod_bias_all(up, 10000) == 0.0f);
+        CHECK(upscale_lod_bias_all(up, 6667) == doctest::Approx(std::log2(0.6667f)));
+        CHECK(upscale_lod_bias_all(up, 5000) == -0.75f);
+    }
+    for (int up : {ur::GAME, ur::OFF}) CHECK(upscale_lod_bias_all(up, 5000) == 0.0f);
+}
+
 TEST_CASE("the renderer's bias reads its switches and asks upscale_lod_bias_for") {
     src_has_all(repo_block("gpu/vk/vk_draw.cpp", "float upscale_lod_bias() {"),
                 {"RX_VK_UPSCALE_LOD_BIAS", "RX_VK_DLSS_LOD_OFFSET",

@@ -4851,7 +4851,7 @@ void scene_program_translated(const Program& p, const std::vector<std::vector<ui
     if (p.mesh && !p.fallback && spirv.size() == p.stages.size()) temporal_meshcap_translated(p.key, p.variant, spirv);
     if (!xfb_ok || p.mesh || p.fallback || p.compute || spirv.size() != p.stages.size()) return;
     // (called for every translated program, with ray tracing off too: then only the motion capture's programs are kept)
-    const bool tracing = on(), listed = temporal_capture_program(p.key);
+    const bool tracing = on(), listed = temporal_capture_program(p.key) || temporal_capture_skinned(p);
     if (!tracing && !listed) return;
     for (size_t k = 0; k < p.stages.size(); k++) {
         const Stage& stage = p.stages[k];

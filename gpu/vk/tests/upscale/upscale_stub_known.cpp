@@ -77,6 +77,10 @@ static bool temporal_upscale(VkCommandBuffer, uint64_t, bool known, Texture* in,
     if (!temporal || (!known && (out->width >> level) <= in->width)) return false;
     return drew = 2, true;
 }
+// (vk_temporal.cpp: this frame's picture of a game's own DLSS, enlarged from what that was handed)
+static const Texture* handed = nullptr;
+static bool temporal_was_given(const Texture* in) { return in == handed; }
+static bool temporal_given_upscale(VkCommandBuffer, uint64_t, const Texture*, Texture*, VkFormat) { return temporal && (drew = 3, true); }
 static VkImageView stub_input_view = 0;
 static VkFormat stub_input_format = VK_FORMAT_UNDEFINED;
 static const GameShadersGiven given("upscaler-full 9dc98871eb7fc101;upscaler-share 6676619641320ba7 at=8");
@@ -111,6 +115,18 @@ int main() {
             std::fprintf(stderr, "FAIL: network %016llx, %ux%u -> %ux%u, %s wanted: drawn by %d (0 none: the typed fallback), want %d\n",
                          (unsigned long long)c.key, src.width, src.height, dst.width, dst.height, c.upscaler, drew, c.want);
             return 1;
+        }
+    }
+    {   // (the picture of a game's own DLSS: from its inputs, whatever the network and the upscaler; the network with none)
+        Texture src, dst;
+        src.width = dst.width = 2560, src.height = dst.height = 1440, handed = &src;
+        nvn_tex in, out;
+        for (const bool wanted : {true, false}) {
+            fsr3 = false, temporal = wanted, drew = 0;
+            if (temporal_rejected_network(0, OTHER, &src, &in, &dst, &out) != wanted || drew != (wanted ? 3 : 0)) {
+                std::fprintf(stderr, "FAIL: the picture of a game's own DLSS, an upscaler wanted %d: drawn by %d\n", wanted, drew);
+                return 1;
+            }
         }
     }
     std::puts("PASS: the full-size pass at 100% is drawn by FSR 3.1 or the temporal upscaler; other networks of that size are not");

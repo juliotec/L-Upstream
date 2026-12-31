@@ -61,6 +61,13 @@ pub fn fixed_resolution() -> bool {
     unsafe { crate::host::hos_fixed_resolution.load(Relaxed) != 0 }
 }
 
+/// Whether an upscaler of the PC's, or a plain stretch, draws in place of the game's own upscale (`hos_upscaler_draws`).
+#[must_use]
+pub fn upscaler_draws() -> bool {
+    // SAFETY: an atomic read of the host's switch (a volatile int it writes).
+    unsafe { crate::host::hos_upscaler_draws.load(Relaxed) != 0 }
+}
+
 /// The fixed path's scale, a float's bits (`hos_fixed_scale_bits`; 1.0 as shipped).
 #[must_use]
 pub fn fixed_scale_bits() -> u32 {

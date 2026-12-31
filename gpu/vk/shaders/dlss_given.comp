@@ -1,0 +1,66 @@
+#version 450
+// An upscaler's inputs from what a game hands its own DLSS (vk_temporal.cpp temporal_given): its colour, depth and motion, each
+// from its place in its texture (the colour already copied out of it) to the top left, as the engines take them (vk_temporal.h TemporalFrame):
+//  - colour: as the texture holds it, encoded for the screen, 0 to `most` (above 1 in the game's own HDR) made 0 to 1; made linear
+//    light (bit 0) for an engine made for HDR
+//  - depth: 0 at the near plane, or 1 (bit 1: the game's is the other way round from what the engine takes)
+//  - motion: from the pixel to where it was in the frame before, in render pixels: the game's, times its scale
+//  - mask: where to trust this frame over the history, 0 to 1, at most `trust`: the game's own (bit 5) and where the colour is not
+//    what it was before the game blended on it (bit 6)
+// Bit 2: the engine's picture instead, linear light, encoded again in place. Bit 3: that picture, encoded, made linear light.
+// Bit 4: that picture, 0 to 1, made 0 to `most` again.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D scene;
+layout(binding = 1) uniform sampler2D scene_depth;
+layout(binding = 2) uniform sampler2D scene_motion;
+layout(binding = 3, rgba16f) uniform image2D color;
+layout(binding = 4, r32f) uniform writeonly image2D depth;
+layout(binding = 5, rg16f) uniform writeonly image2D motion;
+layout(binding = 6) uniform sampler2D scene_mask;
+layout(binding = 7, r32f) uniform writeonly image2D mask;
+layout(binding = 8) uniform sampler2D scene_under;
+layout(push_constant) uniform P {
+    ivec2 size;
+    ivec2 depth_base, motion_base;
+    vec2 motion_scale;
+    int flags;
+    float most;
+    ivec2 mask_base;
+    float trust;
+} pc;
+vec3 linear(vec3 c) { return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThanEqual(c, vec3(0.04045))); }
+vec3 encoded(vec3 c) { return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, lessThanEqual(c, vec3(0.0031308))); }
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.size))) return;
+    if ((pc.flags & 4) != 0) {
+        imageStore(color, g, vec4(encoded(clamp(imageLoad(color, g).rgb, 0.0, 1.0)), 1.0));
+        return;
+    }
+    if ((pc.flags & 8) != 0) {
+        imageStore(color, g, vec4(linear(clamp(imageLoad(color, g).rgb, 0.0, 1.0)), 1.0));
+        return;
+    }
+    if ((pc.flags & 16) != 0) {
+        imageStore(color, g, vec4(imageLoad(color, g).rgb * pc.most, 1.0));
+        return;
+    }
+    vec3 c = texelFetch(scene, g, 0).rgb / pc.most;
+    c = clamp(mix(c, vec3(0.0), isnan(c)), 0.0, 1.0);   // (one NaN spreads through an upscaler's history)
+    imageStore(color, g, vec4((pc.flags & 1) != 0 ? linear(c) : c, 1.0));
+    const float d = texelFetch(scene_depth, g + pc.depth_base, 0).r;
+    imageStore(depth, g, vec4((pc.flags & 2) != 0 ? 1.0 - d : d));
+    vec2 m = texelFetch(scene_motion, g + pc.motion_base, 0).rg * pc.motion_scale;
+    if (any(isnan(m)) || any(greaterThan(abs(m), vec2(16384.0)))) m = vec2(0.0);
+    imageStore(motion, g, vec4(m, 0.0, 0.0));
+    if ((pc.flags & 96) != 0) {
+        float t = (pc.flags & 32) != 0 ? texelFetch(scene_mask, g + pc.mask_base, 0).r : 0.0;
+        if ((pc.flags & 64) != 0) {
+            // (a tenth is something drawn there; the least step is none)
+            // (measured against the white of 1, in HDR too)
+            const vec3 d = abs(texelFetch(scene, g, 0).rgb - texelFetch(scene_under, g, 0).rgb);
+            t = max(t, clamp(max(d.r, max(d.g, d.b)) * 10.0 - 0.05, 0.0, 1.0));
+        }
+        imageStore(mask, g, vec4(isnan(t) ? 0.0 : clamp(t, 0.0, pc.trust)));
+    }
+}

@@ -46,6 +46,14 @@ pub fn decode(format: u32, width: u32, height: u32, gobs: u32, data: &[u8]) -> D
     }
 }
 
+/// The game keeps letters in the texture at `texture` (its `NVNtexture`), as pictures of their coverage and nothing else: the
+/// programs the package gives the role `letters` (`games/<id>/shaders.txt`) draw them sharp at any size. Said when the
+/// game has made it, or whenever it writes into it: the renderer may start after, and is told then.
+pub fn letters(texture: u64) {
+    // SAFETY: a number only; the host checks what is there.
+    unsafe { crate::host::hos_texture_letters(texture) }
+}
+
 /// The game's texture heap compaction copies a texture's storage next, `size` bytes from `src` to `dst`.
 pub fn storage_copying(src: u64, dst: u64, size: u64) {
     // SAFETY: numbers only; the renderer checks them.

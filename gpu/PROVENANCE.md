@@ -59,7 +59,7 @@ AMD's signed DLLs are loaded from the user's PC at run time and are not vendored
 The HDR tone mapper's PsychoV35 is the hdr system mod's now (`game/mods/hdr/src/psychov35.rs`, ShortFuse's RenoDX scene
 tone map, MIT, `game/mods/hdr/LICENSE-renodx.md`). `ir_opt/curve_pass.h`, which finds a tone map fit's shape in the IR
 and emits a mod's curve there (the mods' CURVE program hooks), is Hookshot's: it was `scene_tonemap_pass.h`, the fit
-and the curve now the mod's.
+and the curve now the mod's. `ir_opt/letters_pass.h`, the edge of letters drawn larger than they are kept, is this repository's own.
 
 ## Names
 

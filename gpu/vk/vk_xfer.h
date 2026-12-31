@@ -17,6 +17,9 @@ namespace lsvk {
 void copy_b2t(VkCommandBuffer cmd, NvnState& s, const nvn_p_copy_bt& p, bool to_image);
 /// texture level -> texture level (nvn_p_copy_tt): copy, blit when scaled or converting, resolve when multisampled
 void copy_t2t(VkCommandBuffer cmd, NvnState& s, const nvn_p_copy_tt& p);
+/// a game's own DLSS (nvn_p_dlss): the upscaler the player chose with what the game hands over (vk_temporal.h temporal_given),
+/// or the scaled copy it carries
+void eval_dlss(VkCommandBuffer cmd, NvnState& s, const nvn_p_dlss& p);
 /// a whole level to a value (nvn_p_clear_tex)
 void clear_tex(VkCommandBuffer cmd, NvnState& s, const nvn_p_clear_tex& p);
 

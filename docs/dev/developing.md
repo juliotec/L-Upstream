@@ -700,7 +700,7 @@ reports and A/B runs of a memory change ([memory budget](reference/architecture.
 |---|---|
 | A misused Vulkan call | `RX_VK_VALIDATION=1` (the Khronos layer); the other GPU switches are in [switches](reference/switches.md#gpu-debugging) |
 | Which pass made a flash | `RX_VK_FRAMELOG=<file>` while `<file>.go` exists, then `python -I scripts/flash.py framelog <file>` finds the flashing frames; `RX_VK_PROBE=1` captures the centre texel after every pass at a flash, and `python -I scripts/flash.py probe <run>/probe_<frame>.txt` names the pass that went wrong. `RX_VK_FLASH=1` with `RX_VK_SHOTS` and `RX_VK_SHOT_EVERY=1` keeps the frames around a flash |
-| What one frame draws, step by step | `RX_VK_DUMP=<present>[+<count>]` (PNGs under `RX_VK_DUMP_DIR`; narrow with `RX_VK_DUMP_STEPS`, `RX_VK_DUMP_PROGS`), `RX_VK_PASS_TRACE=1` |
+| What one frame draws, step by step | `RX_VK_DUMP=<present>[+<count>]` (PNGs under `RX_VK_DUMP_DIR`; narrow with `RX_VK_DUMP_STEPS`, `RX_VK_DUMP_PROGS`; the stencils too with `RX_VK_DUMP_STENCIL=1`), `RX_VK_PASS_TRACE=1` |
 | Whether a draw matters | `RX_VK_SKIP_PROG=<prefix>,...` or `RX_VK_SKIP_CODE=<prefix>,...` leaves those programs' draws out |
 | A shader edit without a rebuild | `RX_VK_SHADER_DIR=<folder>` loads `<folder>/<name>.spv` over a built-in shader (`glslangValidator -V <source> -o <folder>/<name>.spv`) |
 | A break of the memory-sync rules | `RX_VK_MEM_CHECK=1` ([the memory check](reference/architecture.md#the-memory-check)) |

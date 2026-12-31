@@ -176,6 +176,8 @@ bool colour_pair(VkFormat, VkFormat) { return false; }
 static bool fsr3_upscale(VkCommandBuffer, uint64_t, bool, Texture *, VkImageView, Texture *, VkImageView, uint32_t) {
     return false;
 }
+static bool temporal_was_given(const Texture *) { return false; }
+static bool temporal_given_upscale(VkCommandBuffer, uint64_t, const Texture *, Texture *, VkFormat) { return false; }
 static bool temporal_upscale(VkCommandBuffer, uint64_t, bool, Texture *, VkImageView, Texture *, VkImageView, uint32_t,
                              VkImageView = VK_NULL_HANDLE) {
     temporal_upscale_calls++;
@@ -232,7 +234,7 @@ namespace reshade {
 std::atomic<bool> enabled{false};
 static bool record(VkCommandBuffer, Texture *, uint32_t, bool) { reshade_calls++; return true; }
 }
-static void framegen_hud_before(VkCommandBuffer, Texture *, uint32_t) { hud_calls++; }
+static void framegen_hud_before(VkCommandBuffer, Texture *, uint32_t, bool = false) { hud_calls++; }
 namespace ui { static bool under_game_hud_active() { return true; } }
 unsigned under_hud_calls = 0;
 static void record_under_game_hud(VkCommandBuffer, Texture *) { under_hud_calls++; }

@@ -10,6 +10,7 @@ ls_test(framegen_gate SOURCES framegen_gate.cpp CUTS fg_wanted WARN)
 ls_test(framegen_route SOURCES framegen_route.cpp WARN)
 ls_test(framegen_resources SOURCES framegen_resources.cpp CUTS fg_resources_structs fg_resources_functions NEEDS vulkan_headers
         FLAGS -O2 -Wno-missing-field-initializers WARN)
+ls_test(given_frame SOURCES given_frame.cpp WARN)
 ls_test(framegen_hold SOURCES framegen_hold.cpp NO_DOCTEST CUTS fg_hold_restart_value fg_hold fg_hold_start WARN)
 ls_test(framegen_idle SOURCES framegen_idle.cpp FLAGS -O2)
 ls_test(framegen_hdr SOURCES framegen_hdr.cpp CUTS fg_hdr_img fg_hdr_outset fg_hdr_job fg_hdr_pipe fg_hdr_fixed_clock fg_hdr_state

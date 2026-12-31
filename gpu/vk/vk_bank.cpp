@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #define NOMINMAX
@@ -40,6 +41,7 @@ std::mutex reg_mu;
 std::vector<TexReg> tex_regs;
 std::vector<SampReg> samp_regs;
 std::unordered_map<uint64_t, std::vector<int>> regs_by_serial;
+std::unordered_set<uint64_t> letter_serials;   // (longshot: the textures the package said hold letters; reg_mu)
 std::atomic<uint64_t> reg_gen{1};   // (bumped by every texture registration: resolved handles go stale)
 std::atomic<uint64_t> samp_gen{1};  // (bumped when a sampler registration's contents change: sampler_for's cache, vk_draw.cpp)
 // (and a version a slot: caches of what a slot resolves to check theirs, not every registration's)
@@ -249,8 +251,21 @@ uint64_t sampler_registrations_generation() {
 void samplers_changed() {
     samp_gen.fetch_add(1, std::memory_order_acq_rel);
 }
+void texture_letters(uint64_t serial) {
+    std::lock_guard lk(reg_mu);
+    if (!serial || !letter_serials.insert(serial).second) return;
+    const auto it = regs_by_serial.find(serial);
+    if (it == regs_by_serial.end()) return;   // (registered later: its slots' answers are asked then)
+    for (int id : it->second) slot_versions[id].fetch_add(1, std::memory_order_acq_rel);
+    reg_gen++;   // (after the slots' versions: the note at reg_gen)
+}
+bool texture_holds_letters(int id) {
+    std::lock_guard lk(reg_mu);
+    return id >= 0 && (size_t)id < tex_regs.size() && tex_regs[id].ok && letter_serials.contains(tex_regs[id].t.serial);
+}
 void texture_released(uint64_t serial) {
     std::lock_guard lk(reg_mu);
+    letter_serials.erase(serial);
     auto it = regs_by_serial.find(serial);
     if (it == regs_by_serial.end()) return;
     for (int id : it->second)

@@ -177,12 +177,14 @@ TEST_CASE("texture_transition_layout and UploadLayoutGuard") {
 }
 
 namespace pass {
+[[maybe_unused]] bool dump_on() { return false; }   // (RX_VK_DUMP: no dump)
+[[maybe_unused]] int dump_seq() { return 0; }
 struct Texture {
   VkImage image = VK_NULL_HANDLE;
   VkFormat format = VK_FORMAT_UNDEFINED;
   VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
   VkImageLayout layout = GEN;
-  uint32_t width = 1280, height = 720, levels = 1, layers = 1;
+  uint32_t width = 1280, height = 720, levels = 1, layers = 1, id = 0;
   bool color_dcc = false;
 };
 struct Targets {

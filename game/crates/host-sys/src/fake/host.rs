@@ -121,6 +121,7 @@ pub(crate) static hos_scene_rgba16f_wanted: Global<i32> =
 pub(crate) static hos_fixed_resolution: Global<i32> =
     Global { get: |h| i32::from(h.render.fixed_resolution), set: |_, _| {} };
 pub(crate) static hos_fixed_scale_bits: Global<u32> = Global { get: |h| h.render.fixed_scale_bits, set: |_, _| {} };
+pub(crate) static hos_upscaler_draws: Global<i32> = Global { get: |h| h.render.upscaler_draws, set: |_, _| {} };
 pub(crate) static hos_dynres_runs: Global<i32> =
     Global { get: |h| h.render.dynamic_frames, set: |h, v| h.render.dynamic_frames = v };
 pub(crate) static hos_res_module: Global<u64> =

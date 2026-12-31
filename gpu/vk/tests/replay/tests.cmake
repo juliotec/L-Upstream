@@ -76,3 +76,5 @@ ls_test(write_texels_no_wait SOURCES write_texels_no_wait.cpp CUTS write_texels 
 ls_test(report_value SOURCES report_value.cpp CUTS occ_payload report_value_case WARN)
 # (#1514: compute dispatches are not gated by render enable)
 ls_test(render_enable_compute SOURCES render_enable_compute.cpp CUTS occ_payload render_enable_dispatch_ops render_enable_walk_dispatch WARN)
+# (every texture of an operation admitted before it is recorded)
+ls_test(texture_admit SOURCES texture_admit.cpp CUTS texture_admit_fn WARN)

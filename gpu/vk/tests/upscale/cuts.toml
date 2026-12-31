@@ -557,3 +557,60 @@ between = ["    const uint64_t now = texture_frame_no();\n    if (!cam.valid", "
 [[tomb_fsr3_guard.mutant]]
 name = "vk_fsr3_inputs reverts to global destroy generation"
 replace = [["!texture_still_resolved(cam.depth_id, cam.depth_gen, texture_destroy_generation())", "cam.depth_gen != texture_destroy_generation()"]]
+
+# (dlss_copy_light: what an evaluation of a game's own DLSS becomes)
+[dlss_eval]
+source = "gpu/vk/vk_xfer.cpp"
+parts = [{block = "static bool plain_texture("}, {block = "static bool given_pictures("}, {block = "static bool given_motion("}, {block = "void eval_dlss("}]
+
+[[dlss_eval.mutant]]
+name = "the bytes copied where the game takes light"
+replace = [["(g.linear_output || g.color_as", "(g.color_as"]]
+
+[[dlss_eval.mutant]]
+name = "the images taken as what they were made for"
+replace = [["|| g.color_as != g.color->format || g.output_as != g.output->format)", ")"]]
+
+[[dlss_eval.mutant]]
+name = "the depth of another layer taken for the first's"
+replace = [["    if (depth.level || depth.layer) return false;", ""]]
+
+# (dlss_put_given: where that picture is put)
+[dlss_put_given]
+source = "gpu/vk/vk_temporal.cpp"
+parts = [{block = "bool image_does("}, {block = "void in_general("}, {block = "bool picture_format("}, {block = "bool put_given("}]
+
+[[dlss_put_given.mutant]]
+name = "a picture blitted into an image made for another format"
+replace = [["if (as == out->format || !picture_format(as))", "if (true)"]]
+
+[[dlss_put_given.mutant]]
+name = "an image without the uses asked for kept"
+replace = [[" && (im.usage & extra) == extra", " && (extra || true)"]]
+
+[[dlss_put_given.mutant]]
+name = "a picture blitted into a compressed target as it is"
+replace = [["    in_general(cmd, out);\n", ""]]
+
+# (upscale_output: where the stand-in writes when the package names its output -- the destination's identity at the
+# blit, the typed fallback, the fixed share's own upscale, the movie path and route_publish, and a named slot that is
+# not bound. The same parts as upfb_stub without finish_upscale_picture: this check is about the destination, not the takers)
+[upout_stub]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool gameplay_network(uint64_t key)"}, {block = "bool fixed_share_network(uint64_t key)"}, {block = "bool upscale_stub("}]
+
+# the package's line ignored: the shape rule is left alone, so the larger of two same-shaped images wins
+[[upout_stub.mutant]]
+name = "the package's named slot ignored, so a larger image of the right shape is written instead"
+replace = [["game_shaders::table().find(game_shaders::Role::UpscaleOutput, key)", "(const game_shaders::Entry*)nullptr"]]
+output = "RED: distractor:"
+
+[[upout_stub.mutant]]
+name = "a pass of one size left out though it carries on what the game's own DLSS made"
+replace = [[" && !temporal_was_given(src)", ""]]
+output = "RED: same-size-given:"
+
+[[upout_stub.mutant]]
+name = "any left-out program with an image of its input's size drawn as an upscale"
+replace = [["if (out_area == in_area && !gameplay_network(key) && !out_named && !temporal_was_given(src)) return false;", ""]]
+output = "RED: same-size-other:"

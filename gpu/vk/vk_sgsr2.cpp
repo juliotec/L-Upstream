@@ -259,7 +259,7 @@ bool evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
     s.parity = before;
     // (what the scene's transparent draws changed: water, particles, glows. None when nothing was blended this frame)
     VkImageView blended = s.no_reactive.view;
-    if (reactive::Mask m; reactive::mask(cmd, s.rw, s.rh, f.color.width, f.color.height, f.color.view, m))
+    if (reactive::Mask m; temporal_mask(cmd, f, m))
         blended = m.view, s.masked++;
     run(cmd, CONVERT, {{f.color.view, false}, {f.depth.view, false}, {f.motion.view, false}, {blended, false}},
         {s.ycocg.view, s.motion_depth.view}, p, s.rw, s.rh, "sgsr2 convert");

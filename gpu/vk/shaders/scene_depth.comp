@@ -1,0 +1,14 @@
+#version 450
+// (longshot) The scene's depth as the upscaler chain takes it (vk_temporal.cpp whole_scene), for a game whose 3D fills only the
+// top left of its targets or whose nearer things have the greater depth: that part alone, a texel for a texel, 0 at the near
+// plane (flip: the game's is the other way round).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D scene_depth;
+layout(binding = 1, r32f) uniform writeonly image2D depth;
+layout(push_constant) uniform P { ivec2 size; int flip; } pc;
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.size))) return;
+    const float d = texelFetch(scene_depth, g, 0).r;
+    imageStore(depth, g, vec4(pc.flip != 0 ? 1.0 - d : d));
+}

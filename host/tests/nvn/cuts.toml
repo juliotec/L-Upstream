@@ -726,7 +726,11 @@ replace = [["    r->addr = U64(2);\n    r->value = U32(1);", "    r->addr = U64(
 [nvn_device_modes]
 source = "host/nvn_native.c"
 parts = [{block = "NV(nvnDeviceInitialize)"}, {block = "NV(nvnDeviceSetWindowOriginMode)"}, {block = "NV(nvnDeviceGetWindowOriginMode)"},
-         {block = "NV(nvnDeviceGetDepthMode)"}, {block = "NV(nvnDeviceSetDepthMode)"}]
+         {block = "NV(nvnDeviceGetDepthMode)"}, {block = "int nvn_depth_minus_w(void)"}, {block = "NV(nvnDeviceSetDepthMode)"}]
+
+[[nvn_device_modes.mutant]]
+name = "the package's word is not asked before the game's"
+replace = [["!env_on(\"HOS_NVN_DEPTH_ZERO\")", "1"]]
 
 [nvn_tex_builder]
 source = "host/nvn_native.c"
@@ -821,3 +825,21 @@ replace = [["    if (l->n == l->cap) {", "    if (l->n == 64) exit(3);\n    if (
 [[nvn_fence_sync.mutant]]
 name = "a second recording's syncs in the first's place"
 replace = [["l->at[l->n++] = f.sync;", "l->at[0] = f.sync, l->n++;"]]
+
+# (early_calls: what the game says of its textures before the renderer starts)
+[nvn_early_calls]
+source = "host/rx_backend.c"
+parts = [
+  {between = ["typedef struct {\n    int kind;", "/* dll: longshot_vk.dll"]},
+  {block = "static void forward(const early_call *c) {"},
+  {block = "void rx_nvn_texture_created("},
+  {block = "void hos_texture_letters("},
+]
+
+[[nvn_early_calls.mutant]]
+name = "letters said before the renderer starts are lost"
+replace = [["        early_call c = {6, 0};\n        c.t = *t;\n        if (keep_early(&c)) return;", "        return;"]]
+
+[[nvn_early_calls.mutant]]
+name = "letters kept and never given to the renderer"
+replace = [["    case 6: if (vk && vk->nvn_texture_letters) vk->nvn_texture_letters(c->t.serial); break;\n", ""]]

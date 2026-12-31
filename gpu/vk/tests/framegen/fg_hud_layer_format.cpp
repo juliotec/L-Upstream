@@ -136,7 +136,7 @@ TEST_CASE("the HUD layer is RGBA8 in SDR, RGBA16F in HDR; a failed pipeline pair
     CAPTURE(i);
     const int hdr = i == 1;
     opts.hdr = hdr, dev.hdr = hdr;
-    framegen_hud_before(cmd, &picture, 0);
+    framegen_hud_before(cmd, &picture, 0, false);
     REQUIRE(hud_source(cmd, fg.frames[hdr].view, fg.color_format, 2880, 1800, 0, 0, 2880, 1800, false));
     if (i < 2) REQUIRE(fsr3fi_frames(cmd, set, hdr, 2880, 1800, 1 + hdr, false, t, slot, 1) == 1);
     CHECK(last_format_for(&hud.layer) == (hdr ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM));
@@ -148,7 +148,7 @@ TEST_CASE("the HUD layer is RGBA8 in SDR, RGBA16F in HDR; a failed pipeline pair
   CHECK((hud.layer_failed && !hud.fit_pipe_rgba8.pipe && !hud.over_pipe_rgba8.pipe && dropped_pipes == 1));
   // (FSR 4 FG alone, with FSR 3.1 off: hud_source still builds the HUD layer for FSR 4 FG)
   hud.layer_failed = false, fail_pipe_code = 0, fsr3fi::wanted = false, fsr4_wanted = true, opts.hdr = 0, dev.hdr = false;
-  framegen_hud_before(cmd, &picture, 0);
+  framegen_hud_before(cmd, &picture, 0, false);
   REQUIRE(hud_source(cmd, fg.frames[0].view, fg.color_format, 2880, 1800, 0, 0, 2880, 1800, false));
   CHECK(hud.layered);
   fsr4_wanted = false, fsr3fi::wanted = true;

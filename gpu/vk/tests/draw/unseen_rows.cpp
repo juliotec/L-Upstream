@@ -51,6 +51,7 @@ bool tie_bias_wanted(const NvnState&, const Targets&, const Program&, const prog
 float sun_bias_slope(const NvnState&, const Targets&, const Program&, const program_hooks::Table*, bool) { return 0; }
 struct DynState { VkRect2D sc; VkColorComponentFlags wm[8]; int n; };
 #include "cut/tie_dyn_types.inc"
+ViewShift view_shift(const NvnState&, const Targets&) { return {}; }   // (sun_jitter_bias.cpp's)
 struct CmdBound { DynState dyn{}; bool dyn_valid = false; DynFast dyn_fast; } cb;
 CmdBound& bound() { return cb; }
 struct Pass { uint32_t wm_or = 0, wm_n = 0; uint16_t written = 0; } ps;
@@ -68,6 +69,7 @@ void full(const NvnState& s, const Targets& at, VkPrimitiveTopology topo, bool m
     const bool pipeline_hooks = false, tie = false;
     const uint64_t hooks_gen = 0;
     const float sun = 0;
+    const ViewShift shift;
     float df[kDynF] = {};
     uint32_t du[kDynU] = {at.width, at.height, (uint32_t)at.n, (uint32_t)s.scissor[1], (uint32_t)s.scissor[3]};
     uint8_t db[160] = {};

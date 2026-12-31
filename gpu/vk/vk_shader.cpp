@@ -43,6 +43,7 @@ extern char** environ;   // (translator_stamp's _environ: Darwin's <unistd.h> de
 #include "shader_recompiler/ir_opt/list_pass.h"
 #include "shader_recompiler/ir_opt/curve_pass.h"
 #include "shader_recompiler/ir_opt/lens_eye_pass.h"
+#include "shader_recompiler/ir_opt/letters_pass.h"
 #include "shader_recompiler/ir_opt/water_volume_pass.h"
 #include "vk_program_hooks.h"   // (longshot: the mods' CURVE hooks, program_hooks_now)
 #include "shader_recompiler/backend/bindings.h"
@@ -1275,6 +1276,9 @@ VkFormat handle_format(uint32_t handle) {
 struct SlotAnswer {
     uint8_t texture, texbuf, imgbuf;
 };
+/// (longshot) in a texture descriptor's answer: the texture holds letters as coverage (the package's mark, vk_bank.cpp). It is one
+/// for a program of the role `letters` alone, at a descriptor letters_pass.h can take (letters_answer)
+constexpr uint8_t kLettersAnswer = 0x40;
 SlotAnswer slot_answer(uint32_t handle) {
     // (by the texture slot, until a slot is registered anew: variant checks ask on every draw)
     // (longshot, fps: a flat table by slot, not a hash map: every draw's variant check asks this for each texture it samples,
@@ -1287,6 +1291,7 @@ SlotAnswer slot_answer(uint32_t handle) {
     Known& k = known[id];
     if (k.set && k.version == version) return k.answer;
     SlotAnswer a{(uint8_t)((uint8_t)handle_texture_type(handle) | (handle_is_integer(handle) ? 0x80 : 0)), 0, 0};
+    if (texture_holds_letters((int)id)) a.texture |= kLettersAnswer;
     if (texel_codecs_on()) {
         const VkFormat f = handle_format(handle);
         a.texbuf = (uint8_t)texel_plan(f, Shader::ImageFormat::Typeless, false).codec;
@@ -1351,9 +1356,26 @@ uint8_t answer_of(const Program& p, const Program::Answer& a, uint32_t handle) {
     if (is_texel(a)) return texel_answer(handle, a.image, typed_image_buffer(p, a));
     return a.image ? (uint8_t)(handle ? texture_answer(handle) & 0x80 : 0xFF) : texture_answer(handle);
 }
+/// (longshot) RX_VK_LETTERS=0: letters are drawn as the game's own sample gives them (letters_pass.h)
+bool letters_on() {
+    static const bool on = env_on_or("RX_VK_LETTERS", 1);
+    return on;
+}
+/// (longshot) The package's line that gives the program the role `letters` (null: it has not). By its key: its stages' are not
+/// known yet when it is translated
+const game_shaders::Entry* letters_role(const Program& p) {
+    return program_roles(p) & game_shaders::bit(game_shaders::Role::Letters)
+               ? game_shaders::table().find(game_shaders::Role::Letters, p.key) : nullptr;
+}
+/// (longshot) The letters' bit of a texture descriptor's answer, where the program and the descriptor go by it: a program of the
+/// role `letters` (game_shaders.h), at a plain 2D texture. Everywhere else it is no answer: the same variant for any texture
+uint8_t letters_answer(const Program& p, const Shader::TextureDescriptor& d, uint8_t type) {
+    if (!(type & kLettersAnswer) || !letters_role(p) || !letters_on()) return 0;
+    return d.type == Shader::TextureType::Color2D && !d.is_depth && !d.is_integer && d.count == 1 ? kLettersAnswer : 0;
+}
 // Only ignore an answer bit when the translated module already has the corresponding type.
 // Keep the entries themselves: handle/version tracking and binding-stage masks still use them.
-uint8_t canonical_answer(const Program& p, const Program::Answer& a, uint8_t type) {
+uint8_t canonical_type(const Program& p, const Program::Answer& a, uint8_t type) {
     static const bool strict = [] {
         const char* capture = getenv("RX_VK_CAPTURE");
         return capture && atoi(capture) == 0;
@@ -1393,6 +1415,13 @@ uint8_t canonical_answer(const Program& p, const Program::Answer& a, uint8_t typ
         if (d.is_depth && !d.is_integer) return type & 0x7f;
     }
     return type;
+}
+uint8_t canonical_answer(const Program& p, const Program::Answer& a, uint8_t type) {
+    if (!is_texel(a) && !a.image) {   // (the letters' bit: kept or not whatever the rest of the answer comes to)
+        const uint8_t letters = letters_answer(p, p.stages[a.stage].info.texture_descriptors[a.desc], type);
+        return (uint8_t)(canonical_type(p, a, (uint8_t)(type & ~kLettersAnswer)) | letters);
+    }
+    return canonical_type(p, a, type);
 }
 
 }  // namespace
@@ -1527,6 +1556,33 @@ bool still_valid(const NvnState& s, const Program& p) {
     return true;
 }
 
+/// (longshot) The texture descriptors of stage `stage` that hold letters now (a bit each), or did when the variant was given its
+/// answers (answers_in), as texel_entries takes them; st: the stage as translated, its info and banks
+uint32_t letters_of(const NvnState& s, const Program& p, const Stage& st, size_t stage) {
+    std::vector<Program::Answer> given;
+    if (answers_in) given = answers_here(p, *answers_in);
+    uint32_t letters = 0;
+    const auto& list = st.info.texture_descriptors;
+    for (size_t i = 0; i < list.size() && i < 32; i++) {
+        uint8_t type = 0;
+        if (answers_in) {
+            for (const Program::Answer& g : given)
+                if (g.stage == stage && g.desc == i && !g.image) type = g.type;
+        } else if (const uint32_t h = list[i].count == 1 ? descriptor_handle(s, st, list[i]) : 0) {
+            type = texture_answer(h);
+        }
+        if (letters_answer(p, list[i], type)) letters |= 1u << i;
+    }
+    return letters;
+}
+/// (longshot) The recorded answers of stage `stage` say letters where its translation was told so (letters_of's), though the package
+/// marked a texture on another thread since: a variant with no filter would be kept as the letters' one
+void record_letters(Program& p, size_t stage, uint32_t letters) {
+    for (Program::Answer& a : p.answers)
+        if (a.stage == stage && !a.image && !is_texel(a))
+            a.type = (uint8_t)((a.type & ~kLettersAnswer) | (a.desc < 32 && (letters >> a.desc & 1) ? kLettersAnswer : 0));
+    p.variant = answers_hash(p);
+}
 /// (longshot) Stage `stage`'s texel buffer codecs (RuntimeInfo::texel_codecs; st: the stage as translated, its info and banks),
 /// with their answers added to *answers: each count-1 texel buffer descriptor's codec, the one the variant was given when it was
 /// given answers (answers_in: the pipeline state list, a segmented variant's plain), otherwise the one the texture bound now answers,
@@ -2332,6 +2388,7 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
         if (driver_faulted_program(p.key)) throw std::runtime_error("the driver faulted on this program before: not asked of it again");
         Shader::Backend::Bindings bindings{};
         int questions = 0;
+        std::optional<uint32_t> letters;   // (the texture descriptors its fragment stage was told hold letters: a program of that role)
         std::vector<std::vector<uint32_t>> kept;   // (each stage's SPIR-V, for the program cache)
         std::vector<Program::Answer> texel;        // (longshot: the stages' texel buffer codecs, texel_entries)
         if (csc) {
@@ -2535,6 +2592,13 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
                         logf("vk: program %016llx: curve hook %016llx %s%s", (unsigned long long)p.key, (unsigned long long)c.id,
                              why ? "not applied: " : "applied", why ? why : "");
                 }
+                if (const game_shaders::Entry* role = letters_role(p)) {   // (letters drawn larger than they are kept: letters_pass.h)
+                    Stage read;   // (the stage as descriptor_handle asks for it)
+                    read.nvn_stage = 1, read.info = fs->program.info, read.c1 = fsc->c1;
+                    letters = letters_of(s, p, read, p.stages.size());
+                    Shader::Optimization::LettersPass(fs->program, *letters, (uint32_t)role->values[0]);
+                    questions++;   // (its variants go by the texture: the answers are recorded)
+                }
                 if (Shader::Backend::SPIRV::frag_nan_guard) {   // (RX_VK_NAN_GUARD=0: off, vk_coopmat.cpp coopmat_init)
                     uint32_t float_targets = 0;
                     for (int i = 0; i < 8; i++)
@@ -2560,6 +2624,7 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
             if (!st.module) throw Shader::LogicError("vkCreateShaderModule failed");
         // (longshot: and with texel codecs on, a program with texel buffers records their codecs whether it asked or not)
         if (questions || answers_in || !texel.empty()) record_answers(p, s, questions || answers_in, texel);
+        if (letters) record_letters(p, p.stages.size() - 1, *letters);
         st_translated++;
         ptr_diag_log(p.key, csc ? "compute" : fsc ? "graphics" : "vertex");
         // (CompileGaps) a program whose control flow nested deeper than Metal's compiler takes: constructs moved into functions of

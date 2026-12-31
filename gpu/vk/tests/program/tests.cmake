@@ -24,8 +24,10 @@ foreach(v "" "_strict" "_capture1")
     set(e RX_VK_CAPTURE=1)
   endif()
   ls_test(program_answer_domains${v} SOURCES answer_domains.cpp CUTS program_answers LIBS ls_recompiler_ir
-          NEEDS vulkan_headers spirv_headers INCLUDES "${REPO}/gpu/vk" $<$<NOT:$<PLATFORM_ID:Windows>>:${REPO}/host/posix> DEFINES NDEBUG VK_NO_PROTOTYPES ${d} ENV ${e})
+          NEEDS vulkan_headers spirv_headers INCLUDES "${REPO}/gpu/vk" $<$<NOT:$<PLATFORM_ID:Windows>>:${REPO}/host/posix> DEFINES NDEBUG VK_NO_PROTOTYPES ${d}
+          ENV ${e} "LONGSHOT_GAME_SHADERS=letters 00000000000000aa coverage=3")
 endforeach()
+ls_test(letter_marks SOURCES letter_marks.cpp CUTS letter_marks WARN)
 # (batch 21: the shader store, with the renderer's zstd)
 set_source_files_properties("${REPO}/third_party/zbic/zstd.c" PROPERTIES COMPILE_OPTIONS "-w")
 ls_test(spirv_pack SOURCES spirv_pack.cpp "${REPO}/third_party/zbic/zstd.c" INCLUDES "${REPO}/gpu/vk" "${REPO}/third_party/zbic"

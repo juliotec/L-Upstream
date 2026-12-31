@@ -16,6 +16,9 @@ bool sharpen_depth_wanted();
 /// The gameplay upscale's picture (level 0, B10G11R11 or RGBA16F), sharpened in place, outside a pass; in: the upscale's input.
 /// True: it recorded commands (the pipelines and descriptors bound are not the caller's any more)
 bool sharpen_run(VkCommandBuffer cmd, Texture* picture, const Texture* in);
+/// The same over an RGBA16F image of an upscaler's own (in GENERAL, stored into and copied from) whose picture is encoded for the
+/// screen already: the picture of a game that upscales after its tone map (vk_temporal.h temporal_given)
+bool sharpen_encoded(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h);
 /// Once a present: the copy let go after a while without a picture to sharpen, what was let go freed once the GPU is done
 void sharpen_poll();
 

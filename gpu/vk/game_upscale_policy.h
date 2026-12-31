@@ -50,7 +50,9 @@ inline bool key_kept(uint64_t key, const char* env_network_keep) {
 /// slowly or not at all, the game's spatial upscale
 inline bool taau_takes(uint64_t key, const char* env_taau_keys, bool mma_software, bool no_f16) {
     if (env_taau_keys) return key_matches_uint64(env_taau_keys, key);
-    return (mma_software || no_f16) && game_shaders::table().find(game_shaders::Role::Upscaler, key);
+    // (a network's, whose input is encoded: a game that scales linear light has a plain shader for it)
+    return (mma_software || no_f16) && game_shaders::table().find(game_shaders::Role::Upscaler, key) &&
+           !game_shaders::table().find(game_shaders::Role::LinearInput, key);
 }
 
 /// Gameplay upscaling path for `Game's own` at the active resolution key.

@@ -14,7 +14,7 @@ layout(push_constant) uniform P {
     uint64_t then;         // (the frame before's, the same corners)
     vec2 jitter_then;      // (the frame before's jitter, in the game's clip space)
     uint tolerance;        // (the fragment stage's)
-    uint pad;
+    uint flip;             // (the fragment stage's)
 } pc;
 layout(location = 0) out vec4 before;
 

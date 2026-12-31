@@ -40,11 +40,37 @@ parts = [{between = ["thread_local const std::vector<Program::Answer>* answers_i
          {block = "uint32_t descriptor_handle(const NvnState& s, const Stage& st, const Shader::TextureBufferDescriptor& d)"},
          {block = "uint32_t descriptor_handle(const NvnState& s, const Stage& st, const Shader::ImageBufferDescriptor& d)"},
          {block = "bool is_texel("}, {block = "uint16_t slot_of("},
-         {block = "uint32_t answer_handle("}, {block = "bool typed_image_buffer("}, {block = "uint8_t answer_of("}, {block = "uint8_t canonical_answer("},
+         {block = "uint32_t answer_handle("}, {block = "bool typed_image_buffer("}, {block = "uint8_t answer_of("}, {between = ["constexpr uint8_t kLettersAnswer", "\n"]},
+         {block = "bool letters_on("}, {block = "const game_shaders::Entry* letters_role("}, {block = "uint8_t letters_answer("},
+         {block = "uint8_t canonical_type("}, {block = "uint8_t canonical_answer("},
          {block = "bool answers_fit("}, {block = "uint8_t declared_answer("}, {block = "uint64_t answers_hash("},
          {block = "size_t generated_stage("}, {block = "std::vector<Program::Answer> answers_here("},
          {block = "void record_answers("}, {block = "bool still_valid("}, {block = "void answer_handles("},
-         {block = "uint32_t answer_stage_mask("}]
+         {block = "uint32_t letters_of("}, {block = "void record_letters("}, {block = "uint32_t answer_stage_mask("}]
+
+[[program_answers.mutant]]
+name = "a texture of letters asks a variant of every program"
+replace = [["|| !letters_role(p) ||", "||"]]
+
+[[program_answers.mutant]]
+name = "the letters' bit left out of the answer: letters and pictures share a variant"
+replace = [["(type & ~kLettersAnswer)) | letters);", "(type & ~kLettersAnswer)));"]]
+
+[[program_answers.mutant]]
+name = "a prepared variant's letters asked of what is bound"
+replace = [["        if (answers_in) {\n            for (const Program::Answer& g : given)\n                if (g.stage == stage", "        if (false) {\n            for (const Program::Answer& g : given)\n                if (g.stage == stage"]]
+
+[letter_marks]
+source = "gpu/vk/vk_bank.cpp"
+parts = [{block = "void texture_letters(uint64_t serial) {"}, {block = "bool texture_holds_letters(int id) {"}, {block = "void texture_released(uint64_t serial) {"}]
+
+[[letter_marks.mutant]]
+name = "a slot asked before the mark keeps its old answer"
+replace = [["    for (int id : it->second) slot_versions[id].fetch_add(1, std::memory_order_acq_rel);\n", ""]]
+
+[[letter_marks.mutant]]
+name = "a released texture's mark kept"
+replace = [["    letter_serials.erase(serial);\n", ""]]
 
 [[program_life_on.mutant]]
 name = "the clock pair taken at every ask"

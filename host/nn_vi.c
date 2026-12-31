@@ -441,6 +441,7 @@ static void scan_dt(long long presents) {
    renderer's rows (the dynamic resolution, the scene format). */
 volatile int hos_fixed_resolution = 0;   /* (the hook sites dynres.* and render.fixedScale* read these: games/oot/crates/game-core's render) */
 volatile uint32_t hos_fixed_scale_bits = 0x3f800000;   /* (HOS_RES_SCALE: the fixed path's scale) */
+volatile int hos_upscaler_draws = 0;   /* (an upscaler, or a plain stretch, draws in place of the game's own upscale) */
 volatile int hos_dynres_runs = 0;   /* (the dynamic path's frames: it fills fields the 3D reads, +8 +16 +168) */
 volatile int hos_scene_rgba16f = 0;   /* (the scene buffer RGBA16F, not R11G11B10F, f_80672260: the hook site render.sceneFormat; a
                                          mod asked for it (hos_scene_rgba16f_wanted: the hdr system mod's tone mapper) and
@@ -458,6 +459,7 @@ static uint32_t realtime_step(int64_t now, int cap) {
        unset and the 3D came out black. The dynamic path runs a few frames first, as when the menu turns it on in game) */
     const LsRendererStatus *st = rx_status();   /* (#2434: the renderer's status; with none, dynamic and SDR) */
     hos_fixed_resolution = !(st ? st->dynres : 1) && hos_dynres_runs >= 30;
+    hos_upscaler_draws = st && st->running_upscaler > 1;   /* (1: the game's own; 0: not known) */
     hos_scene_rgba16f = hos_scene_rgba16f_wanted && st && st->hdr_native;
     {   /* (the Insert menu's Resolution: the fixed path's scale in 1/10000, live; HOS_RES_SCALE
            below stays over it) */

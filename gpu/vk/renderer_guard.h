@@ -34,6 +34,7 @@ inline void guard_renderer(LsVkRenderer& t) {
     LSVK_GUARD(guest_imported);
     LSVK_GUARD(nvn_vmap_changing);
     LSVK_GUARD(nvn_texture_created);
+    LSVK_GUARD(nvn_texture_letters);
     LSVK_GUARD(nvn_storage_copying);
     LSVK_GUARD(nvn_storage_moves);
     LSVK_GUARD(nvn_storage_moving);

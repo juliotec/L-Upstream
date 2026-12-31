@@ -70,6 +70,11 @@ void register_sampler_copy(int id, const nvn_samp_par& p);
 /// The pointers' checks for a registration's copy (null when refused)
 const void* descriptor_ok(const void* p, size_t n);
 void texture_released(uint64_t serial);
+/// (longshot) The texture with this serial holds letters as pictures of their coverage, until it is released: the game's package
+/// said so (hos_texture_letters). Any thread; said again, it is nothing
+void texture_letters(uint64_t serial);
+/// (longshot) Whether the texture registered in the slot does
+bool texture_holds_letters(int id);
 bool texture_of(int id, nvn_tex* t, nvn_view* v, bool* has_view);
 void cs_slot_counts(const NvnState& s, uint32_t* tex, uint32_t* img, uint32_t* sep_tex = nullptr);   // (longshot) the compute program's slot counts
 /// (longshot) set while a seed compute program is translated: its control section, which the c0 layout is read from in place of

@@ -33,15 +33,19 @@ share a stage.
 | Role | The program | What the renderer does |
 |---|---|---|
 | `upscaler` | The network that upscales the 3D to the picture at any resolution but those below | Knows it as the scene's upscale: DLSS, FSR and XeSS take its place. Runs it where a GPU's other networks are left out, or stands a fast upscale in for it where the matrix multiplies run in software (`game_upscale_policy.h`) |
-| `upscaler-full` | The network at 100 %, whose output is its input's size | As `upscaler`, without the stand-in |
+| `upscaler-full` | The network at 100 %, whose output is its input's size. Or the last draw of the game's anti-aliasing, in a game that has no upscale there and writes the picture by that draw. Or the one draw that puts the 3D into the picture at every size, in a game that [draws a smaller 3D into the same targets](upscalers.md#a-game-that-draws-a-smaller-3d-into-the-same-targets) | As `upscaler`, without the stand-in. An engine takes the draw's place too, from its first texture into its target, while that is the picture's size |
 | `upscaler-share` | The network at one fixed Render resolution. `at`: that resolution in twelfths (8 is 67 %) | Stretches the picture itself where the network is left out (`fixed_share_upscale`), and says so beside the row |
+| `upscale-output` | The network whose dispatch a stand-in replaces, where the pass binds other images it can be mistaken for. `slot`: the pass's image binding it writes | Names where the stand-in's linear stretch goes. Without it the largest image bound in the pass is used, which is wrong where the game binds a larger unrelated image in the same pass. A pass so named is stood in for at 100 % too, where its input is its output's size (so is, with no line, one that carries on what the game's own DLSS made in the frame) |
+| `linear-input` | An `upscaler` or `upscaler-full` whose input is linear light. The others' is its square root, which they square back | Takes the square root before an engine gets it |
 | `aa-edges` | The dispatch that finds the edges for the game's own anti-aliasing | As `aa-weights`, so no edge of an earlier frame is blended |
-| `aa-weights` | The dispatch that makes the blend weights of the game's own anti-aliasing | Leaves it out, its image cleared, while the Anti-aliasing row is Off or DLSS draws the upscale (`game_aa_left_out`) |
+| `aa-weights` | The dispatch, or the draw into a target the game has cleared, that makes the blend weights of the game's own anti-aliasing | Leaves it out (a dispatch's image cleared) while the Anti-aliasing row is Off or DLSS draws the upscale (`game_aa_left_out`) |
 | `final-pass` | The fragment code of the picture's last pass, with the exposure at `0x38` of its constant buffer 3 | Logs that exposure (`RX_VK_EXPOSURE_LOG`) |
 
 ### Surfaces that move by a rule of their own
 
 An upscaler and frame generation need each pixel's motion, which these surfaces' vertices do not say.
+Characters are not listed here: their programs change with the place, and the renderer knows them by their vertex inputs
+([upscalers](upscalers.md)).
 
 | Role | The program | What the renderer does |
 |---|---|---|
@@ -59,6 +63,12 @@ An upscaler and frame generation need each pixel's motion, which these surfaces'
 | `terrain-layer` | The vertex code of a layer of the terrain. `height`: what it adds to the height, in metres | Traces the layer where it is drawn |
 | `gem` | A surface that multiplies its texture by a tint and adds a sphere map (`c5[32..34]`, `c5[106]`) | Gives its reflection that colour and light (`material_tint`, `tinted_sheen`) |
 
+### Text
+
+| Role | The program | What the renderer does |
+|---|---|---|
+| `letters` | One that draws letters from a texture that keeps them as pictures of their coverage. `coverage`: the channel it is in, 0 to 3 | Gives a letter drawn larger than it is kept an edge one pixel wide ([letters](#letters)) |
+
 ### Programs a driver gets wrong
 
 | Role | The program | What the renderer does |
@@ -75,6 +85,20 @@ An upscaler and frame generation need each pixel's motion, which these surfaces'
 | Role | The program | What the renderer does |
 |---|---|---|
 | `own` | One the package's own rendering is about. Written `own:<tag>`, the tag and the values' names the package's to choose | Calls the package's code at its dispatches or draws ([a game's own rendering](game-renderer.md)) |
+
+## Letters
+
+A game that keeps its letters as coverage pictures drew them for one screen: enlarged for a larger one, a plain linear sample
+makes every edge as many pixels wide as the letter is enlarged by. A program of the role `letters` gives them an edge one pixel
+wide again (`gpu/vk/eden/shader_recompiler/ir_opt/letters_pass.h`), by the enlargement at each pixel, so any output size, Render
+resolution and Aspect ratio is right, and so is a text that grows as it moves. The strokes keep their thickness, colours and fades
+stay the game's, and at 1:1 and below the picture is the game's own. `RX_VK_LETTERS=0` turns it off, to compare.
+
+The program is not enough: an interface's program draws pictures as well. The package says which texture holds letters **and nothing
+else**, with `host_sys::textures::letters` at a hook site where the game writes into it; a
+texture nobody named is drawn as before. The key is the program's own, not a stage's.
+
+A game that makes its letters from outlines at the size it draws them, or keeps distances in place of coverage, needs none of this.
 
 ## Add a role
 

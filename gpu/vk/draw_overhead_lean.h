@@ -9,6 +9,8 @@
 
 #include <vulkan/vulkan.h>
 
+#include "camera_block.h"
+
 namespace lsvk::draw_overhead_lean {
 
 /// Parses RX_VK_DRAW_OVERHEAD_LEAN: unset/empty -> 1 (on), "check"/"2" -> 2, "0"/"off"/"false"/"no" -> 0, else 1.
@@ -44,7 +46,7 @@ struct CheckStats {
 }
 
 [[gnu::always_inline]] inline bool scene_draw_ubo_ready(uint64_t ubo0_addr, uint64_t ubo0_size) noexcept {
-    return ubo0_addr != 0 && ubo0_size >= 0x230u;
+    return ubo0_addr != 0 && ubo0_size >= camera_block::place().bytes();
 }
 
 [[gnu::always_inline]] inline bool temporal_note_scene_needed(bool env_active, int opts_dlss, int opts_framegen,

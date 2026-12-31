@@ -222,10 +222,14 @@ int nvn_gpu_write(uint64_t gpu, const void *src, uint64_t n) {
 }
 
 /* ---- device ---- */
-static volatile LONG depth_minus_w = 1;   /* (the game's mode from the start: the shaders prepared before the game made its device were
-                                            translated without the depth conversion, and the menu's text and logo fell outside the depth range
-                                            on a first start. d3zessete, Longshot PR 54) */
-int nvn_depth_minus_w(void) { return depth_minus_w != 0; }
+static volatile LONG depth_minus_w = -1;   /* (-1: the game has not said) */
+/* The game's mode, before it has made its device too: the shaders prepared by then are translated for it. With another they draw
+   at a wrong depth: a menu's text gone, holes in the ground. A game whose near is 0 says so in
+   its package (HOS_NVN_DEPTH_ZERO) */
+int nvn_depth_minus_w(void) {
+    if (depth_minus_w < 0) InterlockedCompareExchange(&depth_minus_w, !env_on("HOS_NVN_DEPTH_ZERO"), -1);
+    return depth_minus_w != 0;
+}
 uint64_t nvn_native_proc(const char *name);
 
 NV(nvnDeviceBuilderSetDefaults) { memset(P(0), 0, sizeof(nvn_dev_builder)); }
@@ -322,10 +326,12 @@ NV(nvnDeviceGetWindowOriginMode) { RET(((const nvn_dev *)P(0))->origin); }
 NV(nvnDeviceGetDepthMode) { RET(((const nvn_dev *)P(0))->depth_mode); }
 NV(nvnDeviceSetDepthMode) {
     ((nvn_dev *)P(0))->depth_mode = U32(1);
-    const LONG was = InterlockedExchange(&depth_minus_w, U32(1) == NVN_DEPTH_MODE_NEAR_IS_MINUS_W);
+    const int was = nvn_depth_minus_w();
+    InterlockedExchange(&depth_minus_w, U32(1) == NVN_DEPTH_MODE_NEAR_IS_MINUS_W);
     hos_log("nvn: depth mode %s", U32(1) == NVN_DEPTH_MODE_NEAR_IS_MINUS_W ? "near = -w (GL)" : "near = 0");
-    if (was != (LONG)(depth_minus_w != 0))
-        hos_log("nvn: the depth mode is not the one the prepared shaders were made for: their vertex stages draw wrong");
+    if (was != nvn_depth_minus_w())
+        hos_log("nvn: the depth mode is not the one the prepared shaders were made for: their vertex stages draw wrong "
+                "(HOS_NVN_DEPTH_ZERO=%d in the game's package)", was);
 }
 NV(nvnDeviceFinalizeCommandHandle) {}
 /* (mkw-recomp) GPU time on the CPU's tick clock (31.25 MHz: 32 ns a tick), as on the console: MKW's frame pacer
@@ -3625,8 +3631,8 @@ NV(nvnDlssNetworkBuilderGetOptimalSettings) {   /* (builder, best w, h, most w, 
 NV(nvnDlssNetworkInitialize) {
     const nvn_dlss_builder *b = DLSS_B(1);
     nvn_dlss_network *n = (nvn_dlss_network *)PN(0, sizeof(nvn_dlss_network));
-    *n = (nvn_dlss_network){NVN_MAGIC('D', 'L', 'S', 'S'), b->method, b->preset, b->width, b->height};
-    hos_log("nvn: the game's DLSS: %dx%d, quality level %d, preset %d, flags %#x: its evaluations are scaled copies", b->width,
+    *n = (nvn_dlss_network){NVN_MAGIC('D', 'L', 'S', 'S'), b->method, b->preset, b->width, b->height, (int32_t)b->flags};
+    hos_log("nvn: the game's DLSS: %dx%d, quality level %d, preset %d, flags %#x", b->width,
             b->height, b->method, b->preset, b->flags);
     RET(1);
 }
@@ -3676,10 +3682,17 @@ NV(nvnCommandBufferEvaluateDlss) {   /* (command buffer, network, parameters) */
         dlss_skipped("its part lies outside its textures");
         return;
     }
-    nvn_p_copy_tt *r = REC(CB(P(0)), NOP_COPY_T2T, nvn_p_copy_tt);
-    tex_copy(&r->src, p->input.tex), set_view(&r->sv, &r->has_sv, p->input.view), r->sr = from;
-    tex_copy(&r->dst, p->output.tex), set_view(&r->dv, &r->has_dv, p->output.view), r->dr = to;
-    r->flags = NVN_COPY_FLAGS_LINEAR_FILTER_BIT;
+    nvn_p_dlss *r = REC(CB(P(0)), NOP_EVAL_DLSS, nvn_p_dlss);
+    tex_copy(&r->copy.src, p->input.tex), set_view(&r->copy.sv, &r->copy.has_sv, p->input.view), r->copy.sr = from;
+    tex_copy(&r->copy.dst, p->output.tex), set_view(&r->copy.dv, &r->copy.has_dv, p->output.view), r->copy.dr = to;
+    r->copy.flags = NVN_COPY_FLAGS_LINEAR_FILTER_BIT;
+    tex_copy(&r->motion, p->motion.tex), set_view(&r->mv, &r->has_mv, p->motion.view);
+    tex_copy(&r->depth, p->depth.tex), set_view(&r->dpv, &r->has_dpv, p->depth.view);
+    tex_copy(&r->mask, p->bias.tex), set_view(&r->maskv, &r->has_maskv, p->bias.view);
+    for (int i = 0; i < 2; i++)
+        r->motion_base[i] = p->motion_base[i], r->depth_base[i] = p->depth_base[i], r->mask_base[i] = p->bias_base[i],
+        r->jitter[i] = p->jitter[i], r->motion_scale[i] = p->motion_scale[i];
+    r->reset = p->reset, r->pre_exposure = p->pre_exposure, r->method = n->method, r->flags = n->flags;
 }
 static void clear_tex(Ctx *c, int is_uint) {
     nvn_p_clear_tex *r = REC(CB(P(0)), NOP_CLEAR_TEX, nvn_p_clear_tex);

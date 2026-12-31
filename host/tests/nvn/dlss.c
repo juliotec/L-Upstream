@@ -7,7 +7,7 @@ static int is(const NVNcopyRegion *r, int x, int y, int w, int h) {
     return r->xoffset == x && r->yoffset == y && r->width == w && r->height == h && r->zoffset == 0 && r->depth == 1;
 }
 int main(void) {
-    const nvn_dlss_network n = {0, NVN_DLSS_QUALITY, 0, 1920, 1080};
+    const nvn_dlss_network n = {0, NVN_DLSS_QUALITY, 0, 1920, 1080, 0};
     const int in[2] = {1920, 1080}, out[2] = {1920, 1080};
     NVNcopyRegion a, b;
     nvn_dlss_params p = {0};

@@ -107,6 +107,35 @@ TEST_CASE("DLSS's camera math") {
     camera(0.3f, 1.0f, 2.0f, none, plain);
     dm::unjitter(jittered, jit);
     for (int i = 0; i < 16; i++) CHECK_MESSAGE((near(jittered[i], plain[i], 1e-5f)), "unjitter");
+    // the jitter put on a plain camera is the jittered one, and what it moves by in pixels is where the offset puts a point: a
+    // viewport moved by that much draws the same picture (temporal_view_jitter)
+    {
+        float put[16], px[2], a[4], b[4];
+        const float p[4] = {0.5f, 0.2f, -3.0f, 1.0f};
+        camera(0.3f, 1.0f, 2.0f, jit, jittered), camera(0.3f, 1.0f, 2.0f, none, put);
+        apply(put, p, a);
+        dm::with_jitter(put, jit);
+        for (int i = 0; i < 16; i++) CHECK_MESSAGE((near(put[i], jittered[i], 1e-5f)), "with_jitter");
+        apply(put, p, b);
+        dm::jitter_to_pixels(jit, 1536, 864, px);
+        CHECK_MESSAGE((near((b[0] / b[3] - a[0] / a[3]) * 768.0f, px[0], 1e-3f)), "x, right");
+        CHECK_MESSAGE((near((a[1] / a[3] - b[1] / b[3]) * 432.0f, px[1], 1e-3f)), "y, down");
+    }
+    // a camera with an offset of the game's own: the jitter where the game's code puts it there, none of it where the viewport moves
+    {
+        const float own[2] = {0.0f, 0.18f}, none[2] = {0, 0}, moved[2] = {0.25f, -0.375f};
+        float vp[16], proj[16], jit[2], back[16], px[2];
+        camera(0.3f, 1.0f, 2.0f, own, vp), camera(0.0f, 0.0f, 0.0f, own, proj);
+        dm::camera_jitter(nullptr, 1536, 864, vp, proj, jit);
+        CHECK_MESSAGE((near(jit[0], own[0], 1e-6f) && near(jit[1], own[1], 1e-6f)), "the projection's");
+        dm::camera_jitter(none, 1536, 864, vp, proj, jit);
+        CHECK_MESSAGE((jit[0] == 0.0f && jit[1] == 0.0f), "not the game's own offset");
+        dm::camera_jitter(moved, 1536, 864, vp, proj, jit);
+        dm::jitter_to_pixels(jit, 1536, 864, px);
+        CHECK_MESSAGE((near(px[0], moved[0], 1e-4f) && near(px[1], moved[1], 1e-4f)), "the viewport's pixels");
+        dm::unjitter(vp, jit), camera(0.3f, 1.0f, 2.0f, own, back);
+        for (int i = 0; i < 16; i++) CHECK_MESSAGE((near(vp[i], back[i], 1e-5f)), "the game's camera again");
+    }
     // the motion of a still camera with a different jitter each frame is none, anywhere on the screen
     {
         const float j0[2] = {-0.0009f, 0.0016f}, j1[2] = {0.0012f, -0.0004f};
@@ -176,6 +205,12 @@ TEST_CASE("DLSS's camera math") {
         const float ortho[16] = {0.0984f, 0, 0, 5.78f, 0, 0.1535f, 0, 0.31f, 0, 0, -0.11f, 10.66f, 0, 0, 0, 1};
         CHECK_MESSAGE((dm::reprojection(c, plain, m) && dm::camera_cut(m, p)), "the reverse shot's reprojection");
         CHECK_MESSAGE((!dm::camera_cut(m, ortho, &seen) && seen == 0), "not a perspective projection: no decision");
+        // (a game whose unit is a centimetre: the same step, 0.6 metres, is 60 of them)
+        projection(p);
+        float then[16];
+        camera(yaw, x, z, none, then), camera(yaw, x + 60 * fx, z + 60 * fz, none, c);
+        CHECK_MESSAGE((dm::reprojection(c, then, m) && !dm::camera_cut(m, p, &seen, 100.0f)), "0.6 metres in centimetres: no cut");
+        CHECK_MESSAGE(dm::camera_cut(m, p, &seen), "the same taken for 60 metres: a cut");
     }
     // the jitter as DLSS takes it: render pixels, y down
     float px[2];

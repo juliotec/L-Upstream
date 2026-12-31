@@ -389,6 +389,83 @@ clean. The other engines keep the pass: how they hold up in motion without it ha
 `RX_VK_DLSS_GAME_AA=1` runs the pass under DLSS too; the row's Off holds over it. The row is the game's pass alone: an
 upscaler's own smoothing stays, the FXAA of the gameplay network's stand-in with it (`RX_VK_TAAU_FXAA`).
 
+## In another game
+
+The chain asks nothing of one game but what its package says:
+
+1. **Its upscale** in `shaders.txt`: [`upscaler`](game-shaders.md#the-games-own-passes) for the program that scales the 3D to the
+   picture, one line for each if the size chooses among several; `linear-input` beside it when it takes linear light. Where the
+   game has no upscale at 100 %, `upscaler-full` on the last draw of its anti-aliasing. `aa-weights` for DLSS to leave that out.
+   Where a plain draw puts the 3D into the picture, `upscaler-full` on that one, and on the one below 100 % if it is another
+   ([below](#a-game-that-draws-a-smaller-3d-into-the-same-targets)).
+2. **Its jitter**: hook sites, or `RX_VK_VIEW_JITTER` ([below](#camera-jitter)).
+3. **Its camera**, in the package's `[switches]`: `RX_VK_CAMERA_SLOT` where it is not in the vertex stage's first uniform buffer, and
+   `RX_VK_CAMERA_AT` where that buffer is not the block of Nintendo's own engine: the offset of the view-projection and whether it
+   is kept by columns or by rows (`0x40 columns`), then how many of the game's units a metre is where it is not one (`0x40 columns
+   100`, centimetres: a camera cut is told by distances). A frame dump (`RX_VK_DUMP_FILE`) finds both: it lists every camera its draws
+   are given that has their target's shape (`vk: dump: a camera at uniform buffer ...`), with its field of view and planes. Take
+   the one the draws of the scene's size share; dumped while the camera turns, the frame before's is a second one beside it.
+4. **Its textures**, where it gives its materials no LOD bias for its own upscale: `RX_VK_UPSCALE_LOD_ALL` there too.
+5. **Its Render resolution**: the row has to move the 3D's size (`hos_fixed_scale_bits`).
+6. **What moves by itself.** The characters need nothing: once the camera is named, a scene draw with the numbers of bones among its
+   vertex inputs gets its own motion, whatever program draws it (`skinned_inputs.h`). What moves without bones (hair in the wind,
+   water) is listed by program: [`motion-capture`](game-shaders.md) and its like. Don't list a character's programs: another place
+   or another light draws it with others. `RX_VK_DLSS_DEBUG=motion:<file>` shows the result, and the log says
+   how many draws were captured (`motion capture: 4800 draws captured in the last 600 frames`).
+
+The scene's camera and the skinned models' motion are read from the uniform blocks of Nintendo's own engine
+(`temporal_note_scene_draw`, `skin_check`), which its games share. The log says `the first gameplay upscale, ...` when an engine
+draws, and `no scene camera this frame` when it found none, with `camera not taken: ...` for the first draws it looked at.
+
+### A game that draws a smaller 3D into the same targets
+
+Many engines keep their targets at the picture's size, draw less than all of them (the viewport), and stretch that part into the
+picture in one draw, into an 8-bit sRGB target. Such a game asks for the list above and no code. With `RX_VK_CAMERA_AT` set:
+
+- The scene's size is the viewport of the draws that have the camera, and any draw with it that tests the depth tells, a
+  G-buffer's too. One that tests none covers the picture (a light, the tone map), the last object's camera often still bound.
+- The status line in the log (every 600 frames) says how many frames the upscaler drew, and `the upscale left to the game's draw
+  N times` with the reason. Look at it in several places, near things and far: 600 of 600 is right, a picture alone proves nothing.
+- `whole_scene` (`vk_temporal.cpp`) cuts that part of the colour and the depth out of their targets and turns a reversed depth
+  round, and `camera_block::plain_depth` gives the camera's matrices the same depth, for a clip space of 0 to 1 too. What follows
+  is the same for every upscaler and every game.
+- The stretch may read linear light, or an 8-bit copy of the picture whose top left holds the scene: that part is then read as
+  sRGB, so both are `linear-input`. A game may use one program at 100 % and another below: each gets the role. Dump a frame at
+  both. A program that makes other copies too is safe to name: an 8-bit input counts only while the scene is a part of it.
+- The stretch (`upscaler-full`) is left out, and the upscaler's picture, encoded and sharpened by the Sharpness row, takes its
+  place (`temporal_full_draw`, `put_encoded`). MAKO Scaler too. With Off, and at 100 % without an engine, the game's own draw runs.
+- With `RX_VK_VIEW_JITTER`, only draws that test the depth are moved: a deferred game lights its scene in full-screen draws over
+  the same depth, and those cover the picture, not something in the scene. A frame dump's `dump-st` lines say which test it (`dt1`).
+
+The mods' world layer, World roots and depth effects are left out in such a game: they read the depth texture as it is.
+
+### A game that calls the console's DLSS
+
+Such a game hands each evaluation all an upscaler needs, so none of the list above but the Render resolution is asked of its
+package. `host/nvn_native.c` records the evaluation (`NOP_EVAL_DLSS`: colour, depth, motion, jitter, their sizes and scale), and
+the replay gives it to the chosen engine (`temporal_given`, `vk_temporal.cpp`) with the game's own motion and jitter in place of
+the chain's. An exposure texture is not taken, and with linear HDR colour or motion at the output's size the evaluation is the copy.
+
+- **Where it draws.** In place of the evaluation, or, where the game only smooths by it and enlarges the picture with a network
+  of its own after, in place of that network (`temporal_given_upscale`), from the inputs of the evaluation. The colour is copied
+  at the evaluation, since the game may write that texture again before its network.
+- **Encoding.** The colour goes in as its bytes are, encoded for the screen, and comes out so into the network's picture. Where
+  the colour is read as sRGB and the output holds light (RGBA16F), the evaluation's own result is made linear, the copy's too
+  (`temporal_given_scaled`): DLSS hands on light, and the game encodes it again. The copy, and an engine's picture, go by the
+  format the texels are in now: an image keeps the one it was first made for, and a game told to turn to HDR while it runs
+  puts another picture at the same address.
+- **Its mask.** A game can say where this frame is to be trusted over the ones before (`SetBiasCurrentColorMask`): what the camera
+  has just uncovered, a panel drawn on the picture. NVIDIA DLSS, FSR 3.1 and GSR 2 take it; FSR 4 and XeSS are given none.
+- **What the game draws on the finished picture**, such as a flying game's sight, has the motion of what is behind it, and the game
+  does not mask it. DLSS keeps it, FSR 3.1 made it fade as soon as it moved. So for FSR 3.1 and GSR 2 the colour is copied before the
+  first blended draw on it (`temporal_given_blended`), and where the two differ goes into the mask.
+- **With no engine** (Off, MAKO Scaler) the colour is scaled in place of the network. With the game's own, the evaluation is a
+  scaled copy of the colour, without smoothing, and the network runs.
+- The log says `... draws the game's own DLSS: 2560x1440 -> 3840x2160, with the game's motion and jitter, and its mask`; a frame dump
+  (`RX_VK_DUMP`) has a line of each evaluation.
+- `render::upscaler_draws()` (`host-sys`) tells a package whether something of the PC's takes the place of the game's upscale, for
+  a hook site that moves the 3D's size only then.
+
 ## Camera jitter
 
 The jitter is applied in the game's code (the hook sites `jitter.view*`, the core's engine callbacks in games/oot/crates/game-core/src/engine.rs): the scene's projection gets a Halton (2, 3)
@@ -401,6 +478,11 @@ sub-pixel offset in its uniform buffers only, so shadows and culling see the unj
    [`host/rx_backend.c`](../../../host/rx_backend.c)) and caches it for every view of that frame. The chain's sample wins;
    FSR 3.1's own-inputs sample is the fallback.
 3. The renderer reads the applied offset back from the camera's uniform buffer, so the host only has to pick offsets.
+
+A game whose code has no such hook sites needs none: with `RX_VK_VIEW_JITTER=1` in its package's `[switches]` the renderer moves the
+viewport of the draws into the scene's depth that read its camera by the frame's offset (`temporal_view_jitter`), and gives the
+chain that camera as if its projection had the offset, so everything that takes the jitter off is the same. The other passes that
+read the camera (the ambient occlusion, the fog) see it without the jitter, by half a pixel at most. Ocarina keeps its hook sites.
 
 Use the batch callback, not three scalar option queries: a resize between them gives an incoherent sample.
 `RX_VK_DLSS_JITTER=0` and `RX_VK_FSR_JITTER=0` turn the jitter off.
@@ -855,7 +937,7 @@ All switches are in [`switches.def`](../../../gpu/vk/switches.def) and [switches
 | `RX_VK_DLSS_PRESET` | A DLSS preset letter (or `0`) over the DLSS model row ([models](#dlss-models)) |
 | `RX_VK_DLSS_LOG=1` | NGX's own lines in the game's log ([which are harmless](#dlsss-log-and-memory)) |
 | `RX_VK_DLSS_DIR`, `RX_VK_FSR_DIR`, `RX_VK_XESS_DIR` | A folder looked in first for the vendor's runtime ([vendor files](#vendor-files)) |
-| `RX_VK_DLSS_DEBUG` | `motion` shows the motion vectors; `alternate` shows the game's upscale every other frame |
+| `RX_VK_DLSS_DEBUG` | `motion` shows the motion vectors, `motion:<file>` only while that file is there; `alternate` shows the game's upscale every other frame |
 | `RX_VK_DLSS_JITTER=0`, `RX_VK_FSR_JITTER=0` | No camera jitter for the temporal engines, or for FSR 3.1 |
 | `RX_VK_UPSCALE_LOD_BIAS=0`, `RX_VK_DLSS_LOD_OFFSET=<steps>` | No upscaler texture bias, or the DLSS / FSR offset ([texture LOD bias](#texture-lod-bias)) |
 | `RX_VK_FSR4_HDR=0`, `RX_VK_XESS_HDR=0` | FSR 4 and XeSS on their LDR contexts with native HDR |

@@ -12,7 +12,8 @@
 //    the motion of what is behind it, until vk_dlss.cpp's actor motion draws the skinned draws' own over it (dlss_actor.vert). pc.flags bit 0: motion (none on the first frame);
 //    bit 1: the motion shown as the colour instead (RX_VK_DLSS_DEBUG=motion); bit 2: only that, from the motion image as it is
 //    then (after vk_dlss.cpp's actor motion drew into it: dlss_actor.vert); bit 3 (longshot): the depth reversed, 1 - d, as
-//    AMD FSR 3.1's passes take it (vk_fsr3.cpp on this chain: fsr3_math.h flip_depth). A NaN in the colour is taken as black
+//    AMD FSR 3.1's passes take it (vk_fsr3.cpp on this chain: fsr3_math.h flip_depth). bit 4 (longshot): the input is linear light (a game whose
+//    upscale has no encoding of its own: game_shaders::Role::LinearInput), its square root taken first. A NaN in the colour is taken as black
 //    (fsr3_prep.comp's rule: one NaN spreads through an upscaler's history)
 // The game's clip space: depth from -1 to 1 (NVN's default), y up, the picture's rows top down.
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -45,6 +46,7 @@ void main() {
     }
     vec3 e = textureLod(scene, uv, 0.0).rgb;
     e = max(mix(e, vec3(0.0), isnan(e)), vec3(0.0));   // (a NaN taken as black first: max(NaN, 0) is undefined)
+    if ((pc.flags & 16) != 0) e = sqrt(e);
     const vec3 c = kSquare ? e * e : e;
     imageStore(color, g, vec4(min(c, vec3(kColorMax)), 1.0));
     const float d = textureLod(scene_depth, uv, 0.0).r;

@@ -24,6 +24,7 @@ layout(binding = 1, r11f_g11f_b10f) uniform writeonly image2D dst;
 layout(push_constant) uniform P {
     ivec2 size;        // the output's
     float sharpness;   // the Sharpness row, 0 to 1
+    int linear;        // 1: the input is linear light, its square root taken as it is read
 } pc;
 
 float luma(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
@@ -78,8 +79,9 @@ vec3 mako_resolve(vec3 reconstructed, vec3 center00, vec3 center10, vec3 center0
 }
 
 vec3 clean(vec3 c) { return any(isnan(c)) ? vec3(0.0) : clamp(c, vec3(0.0), vec3(65000.0)); }
-vec3 texel(ivec2 at) { return clean(texelFetch(src, clamp(at, ivec2(0), textureSize(src, 0) - 1), 0).rgb); }
-vec3 filtered(float x, float y) { return textureLod(src, vec2(x, y), 0.0).rgb; }
+vec3 encoded(vec3 c) { return pc.linear != 0 ? sqrt(max(c, vec3(0.0))) : c; }
+vec3 texel(ivec2 at) { return clean(encoded(texelFetch(src, clamp(at, ivec2(0), textureSize(src, 0) - 1), 0).rgb)); }
+vec3 filtered(float x, float y) { return encoded(textureLod(src, vec2(x, y), 0.0).rgb); }
 
 void main() {
     const ivec2 g = ivec2(gl_GlobalInvocationID.xy);

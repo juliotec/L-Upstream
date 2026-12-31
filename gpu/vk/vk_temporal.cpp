@@ -49,7 +49,7 @@
 // MAKO Scaler is the other spatial choice: the same dispatches and the same rules, its shader (shaders/mako_scale.comp) in
 // the linear stretch's place, sharpening by the Sharpness row itself.
 // RX_VK_DLSS_DEBUG=motion: the motion vectors shown instead of the picture (|x|, |y| over 16 px as red and green, the actors'
-// in it); =alternate: every other frame the game's own upscale (a test's reference beside the engine's). (The names are
+// in it); =motion:<file>: the same while that file is there; =alternate: every other frame the game's own upscale (a test's reference beside the engine's). (The names are
 // DLSS's from before FSR came: they apply to every engine of the chain, FSR 3.1 on it too.)
 #include "vk_temporal.h"
 #include "jitter_tie_bias.h"   // (scene_key: the jittered scene depth for vk_draw.cpp tie_bias_wanted)
@@ -62,9 +62,11 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -73,6 +75,8 @@
 #include "dlss_actor.h"
 #include "longshot_env.h"
 #include "dlss_checks.h"
+#include "camera_block.h"
+#include "skinned_inputs.h"
 #include "dlss_math.h"
 #include "vk_game_renderer.h"
 #include "dlss_meshcap.h"   // (longshot, #1449: the mesh capture)
@@ -115,6 +119,8 @@
 #include "shaders/dlss_flow_vert_spv.h"
 #include "shaders/dlss_scroll_frag_spv.h"
 #include "shaders/dlss_scroll_vert_spv.h"
+#include "shaders/dlss_given_comp_spv.h"
+#include "shaders/scene_depth_comp_spv.h"
 #include "shaders/dlss_meshcap_count_comp_spv.h"
 #include "shaders/dlss_meshcap_frag_spv.h"
 #include "shaders/dlss_meshcap_vert_spv.h"
@@ -129,10 +135,12 @@
 #include "shaders/mako_scale_rgba_comp_spv.h"
 #include "reshade/fx_runtime.h"
 #include "vk_gprof.h"   // (RX_VK_PASS_TIMING=1: GPU timestamps for the temporal chain's passes)
+#include "reactive_policy.h"   // (what a game blends on the picture it hands its own DLSS)
 #include "vk_reactive.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace lsvk {
+extern std::atomic<bool> present_native_pq;   // (vk_replay.cpp do_present: the game presents its own HDR10 picture, Native)
 
 namespace ur = upscaler_rows;
 void checkpoint_mark(VkCommandBuffer cmd, uint64_t key, char kind);   // (vk_draw.cpp, RX_VK_CHECKPOINTS)
@@ -256,7 +264,18 @@ struct Camera {
     uint64_t frame = 0;       // (texture_frame_no when taken)
     VkFormat scene_format = VK_FORMAT_UNDEFINED;
     const Texture* color = nullptr;   // (longshot: the scene's colour target, for DLAA before the bloom: temporal_pre_bloom)
+    // (a camera the game's package names the place of, camera_block::place: width and height are then the part of the targets, at
+    // their top left, that the draw's viewport covers. Its matrices are kept as the chain takes them, camera_block::plain_depth;
+    // flip: the depth texture has it the other way round. whole_scene makes what the chain reads of both)
+    bool placed = false, flip = false;
+    VkImageView whole_depth = VK_NULL_HANDLE;   // (whole_scene's depth, in GENERAL: read in place of the texture)
     bool valid = false;
+};
+
+/// The scene's depth as the chain's passes sample it: the game's own, or whole_scene's
+struct DepthRead {
+    VkImageView view = VK_NULL_HANDLE;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
 };
 
 struct SceneDepth {
@@ -304,6 +323,31 @@ struct State {
     VkPipelineLayout prep_packed_layout = VK_NULL_HANDLE;
     VkPipeline prep_packed = VK_NULL_HANDLE;
     bool prep_packed_tried = false;
+    // (a game's own DLSS, temporal_given: dlss_given.comp, what it handed over this frame, and how the frames before went)
+    VkDescriptorSetLayout given_set = VK_NULL_HANDLE;
+    VkPipelineLayout given_layout = VK_NULL_HANDLE;
+    VkPipeline given_pipe = VK_NULL_HANDLE;
+    TemporalGiven given;
+    Image given_mask;      // (its mask, as the engines take it)
+    Image under;           // (its colour before what the game blended on it: temporal_given_blended)
+    uint32_t under_id = 0;
+    uint64_t under_frame = 0;
+    reactive_policy::Run under_run;
+    Image given_scaled;    // (the same as what a blit reads it as: temporal_given_scaled)
+    Image given_output;    // (the picture for an output whose image is of another format: put_given)
+    Image given_color;   // (its colour as it was handed over: the game may write that texture again before it enlarges the picture)
+    bool given_kept = false;
+    uint64_t given_frame = 0, given_gen = 0;
+    int given_alone = 0;   // (evaluations since the game last enlarged one's picture)
+    // (a scene that is a part of its targets, or whose depth goes the other way: whole_scene. And a picture the game's upscale
+    // draws encoded: put_encoded)
+    VkDescriptorSetLayout scene_depth_set = VK_NULL_HANDLE;
+    VkPipelineLayout scene_depth_layout = VK_NULL_HANDLE;
+    VkPipeline scene_depth_pipe = VK_NULL_HANDLE;
+    Image scene_color, scene_depth, encoded;
+    VkDescriptorSetLayout encode_set[2]{};      // ([1]: from linear light, [0]: from its square root)
+    VkPipelineLayout encode_layout[2]{};
+    VkPipeline encode[2]{};
     VkDescriptorSetLayout out_rgba_set = VK_NULL_HANDLE;
     VkPipelineLayout out_rgba_layout = VK_NULL_HANDLE;
     VkPipeline out_rgba = VK_NULL_HANDLE;
@@ -339,6 +383,7 @@ struct State {
     float last_jitter[2]{};   // (its camera's jitter: the frame before's, for the next one)
     float last_vp[16]{};      // (its camera's view-projection: the frame before's)
     TemporalJitter jitter;    // (one completed scene size, sequence and frame)
+    std::atomic<uint64_t> view_depth{0};   // (its scene's depth, by id: the draws temporal_view_jitter moves)
     std::unordered_map<VkImage, VkImageView> depth_views;
     uint64_t depth_views_gen = 0;
     // (longshot) DLAA before the bloom (temporal_pre_bloom, pre_bloom.h): this frame's passes, the place learned from the frame
@@ -507,6 +552,9 @@ struct State {
     uint64_t status_draws = 0, status_frames = 0;   // (actor_draws and _frames at the last status line: temporal_status)
     uint64_t status_drawn = 0, status_passed = 0;   // (since the last status line: frames an engine drew, and frames a network
                                                     // of the upscale's shape ran without it (its scene not this frame's))
+    uint64_t full_left = 0;     // (draws with the upscaler-full role left to the game since it, why the last was, its camera's size and what it read)
+    const char* full_why = "";
+    uint32_t full_sizes[4]{};
     uint64_t engines_made = 0;  // (prepare's new histories: a feature or context made again, each a stall in play)
     float status_jitter[2]{};   // (the last evaluation's jitter, in render pixels, and whether it had motion)
     bool status_motion = false;
@@ -585,13 +633,20 @@ void drop_image(Image& im) {
     im = {};
 }
 
+/// Whether im can stay for what is asked of it now: two of the chain's ways to a picture may ask for the same one, each for its uses
+bool image_does(const Image& im, VkFormat format, uint32_t w, uint32_t h, VkImageUsageFlags extra) {
+    return im.image && im.format == format && im.width == w && im.height == h && (im.usage & extra) == extra;
+}
+
 bool make_image(VkCommandBuffer cmd, Image& im, VkFormat format, uint32_t w, uint32_t h, VkImageUsageFlags extra = 0) {
-    if (im.image && im.format == format && im.width == w && im.height == h) return true;
+    if (image_does(im, format, w, h, extra)) return true;
+    extra |= im.usage & (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);   // (made once for both, not in turns)
     drop_image(im);
     VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ic.imageType = VK_IMAGE_TYPE_2D, ic.format = format, ic.extent = {w, h, 1}, ic.mipLevels = 1, ic.arrayLayers = 1;
     ic.samples = VK_SAMPLE_COUNT_1_BIT, ic.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ic.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | extra;
+    ic.usage = VK_IMAGE_USAGE_SAMPLED_BIT | extra;
+    if (format != VK_FORMAT_R8G8B8A8_SRGB) ic.usage |= VK_IMAGE_USAGE_STORAGE_BIT;   // (no storage in sRGB)
     const uint32_t both_families[2] = {dev.queue_family, g_dlss_async_family};   // (async DLSS: used on both queues)
     if (dlss_async_on())
         ic.sharingMode = VK_SHARING_MODE_CONCURRENT, ic.queueFamilyIndexCount = 2, ic.pQueueFamilyIndices = both_families;
@@ -616,6 +671,20 @@ bool make_image(VkCommandBuffer cmd, Image& im, VkFormat format, uint32_t w, uin
     return true;
 }
 
+/// Whether the renderer jitters the scene itself, by its draws' viewport (temporal_view_jitter), and not the game's code
+bool view_jitter_on() {
+    static const bool on = env_on("RX_VK_VIEW_JITTER");
+    return on;
+}
+
+/// RX_VK_DLSS_DEBUG=motion: the motion in place of the picture; motion:<file>: while that file is there (looked for at each upscale)
+bool motion_shown() {
+    static const std::string_view how = [] { const char* e = getenv("RX_VK_DLSS_DEBUG"); return std::string_view(e ? e : ""); }();
+    if (!how.starts_with("motion")) return false;
+    std::error_code ec;
+    return how.size() < 7 || std::filesystem::exists(how.substr(7), ec);
+}
+
 /// One compute pipeline with push descriptors (spec: its specialization constants, or none); what it made is destroyed
 /// again when a step fails
 bool make_pipeline(const uint32_t* code, size_t size, const VkDescriptorType* types, uint32_t n, uint32_t push,
@@ -627,7 +696,8 @@ bool make_pipeline(const uint32_t* code, size_t size, const VkDescriptorType* ty
         set = VK_NULL_HANDLE, layout = VK_NULL_HANDLE, pipe = VK_NULL_HANDLE;
         return false;
     };
-    VkDescriptorSetLayoutBinding b[8]{};
+    VkDescriptorSetLayoutBinding b[12]{};
+    if (n > std::size(b)) return false;
     for (uint32_t i = 0; i < n; i++) b[i] = {i, types[i], 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
@@ -718,14 +788,26 @@ bool make_rgba_stretch() {
                          s.stretch_rgba_set, s.stretch_rgba_layout, s.stretch_rgba);
 }
 
+/// dlss_out.comp for a picture the game draws encoded (put_encoded), from an engine's linear light or its square root
+bool make_encode(bool linear) {
+    State& s = st();
+    if (s.encode[linear]) return true;
+    const VkDescriptorType types[2] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+    const VkBool32 data[2] = {!linear, VK_TRUE};
+    static const VkSpecializationMapEntry entries[2] = {{0, 0, sizeof(VkBool32)}, {1, sizeof(VkBool32), sizeof(VkBool32)}};
+    const VkSpecializationInfo spec{2, entries, sizeof data, data};
+    return make_pipeline(BUILTIN_SPV_ARGS(DLSS_OUT_RGBA_COMP_SPV), types, 2, 8, s.encode_set[linear], s.encode_layout[linear],
+                         s.encode[linear], &spec);
+}
+
 /// MAKO Scaler's pipeline for a format of picture; false: it was not made (once tried, not again)
 bool make_mako(bool rgba) {
     State& s = st();
     if (!s.mako_tried[rgba]) {
         s.mako_tried[rgba] = true;
         const VkDescriptorType types[2] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
-        if (rgba) make_pipeline(BUILTIN_SPV_ARGS(MAKO_SCALE_RGBA_COMP_SPV), types, 2, 12, s.mako_set[1], s.mako_layout[1], s.mako[1]);
-        else make_pipeline(BUILTIN_SPV_ARGS(MAKO_SCALE_COMP_SPV), types, 2, 12, s.mako_set[0], s.mako_layout[0], s.mako[0]);
+        if (rgba) make_pipeline(BUILTIN_SPV_ARGS(MAKO_SCALE_RGBA_COMP_SPV), types, 2, 16, s.mako_set[1], s.mako_layout[1], s.mako[1]);
+        else make_pipeline(BUILTIN_SPV_ARGS(MAKO_SCALE_COMP_SPV), types, 2, 16, s.mako_set[0], s.mako_layout[0], s.mako[0]);
         if (!s.mako[rgba]) logf("vk: upscaler: MAKO: its %s shader was not made: the input is stretched linearly",
                                 rgba ? "RGBA16F" : "packed");
     }
@@ -1027,7 +1109,7 @@ uint64_t actor_gather(VkCommandBuffer cmd, const SpanRef& s, const char* what) {
 /// before: the frame before's camera without its jitter. history:
 /// the engine has the frame before. last: the frame the poses to pair with were kept at (the engine's last frame, or frame
 /// generation's inputs' last: fg_inputs), a pose of any other frame not paired. Returns the draws drawn
-int actor_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, uint32_t rw, uint32_t rh, VkImageView dview,
+int actor_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, uint32_t rw, uint32_t rh, DepthRead dview,
                  bool history, uint64_t last) {
     State& s = st();
     struct Timed {
@@ -1244,7 +1326,7 @@ int actor_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, ui
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
     const VkDescriptorBufferInfo bi{u.buffer, 0, dlss_actor::kHeadWords * 4};
-    const VkDescriptorImageInfo ii{s.point, dview, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo ii{s.point, dview.view, dview.layout};
     VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
     w[0].dstBinding = 0, w[0].descriptorCount = 1, w[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, w[0].pBufferInfo = &bi;
     w[1].dstBinding = 1, w[1].descriptorCount = 1, w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -1271,7 +1353,7 @@ struct CapturePush {
     uint64_t now = 0, then = 0;   // (the two frames' clip positions)
     float jitter_then[2]{};
     uint32_t tolerance = 0;
-    uint32_t pad = 0;
+    uint32_t flip = 0;   // (the scene's depth was turned round: whole_scene)
 };
 static_assert(sizeof(CapturePush) == 32 && sizeof(CapturePush) <= sizeof(ActorPush), "dlss_capture.vert's push constants");
 
@@ -1431,7 +1513,7 @@ static bool capture_taken_already(bool none_waiting, int kept_arena, uint64_t ke
 /// camera's and the actors' motion: each pixel where the draw is what the scene shows (cam's depth) gets the move of its
 /// corners from the frame before's clip positions to this frame's, each frame's own jitter taken off. This frame's captures
 /// are kept for the next. With the chain's lock held, after actor_motion. Returns the draws drawn
-int capture_motion(VkCommandBuffer cmd, const Camera& cam, uint32_t rw, uint32_t rh, VkImageView dview, bool history, uint64_t last) {
+int capture_motion(VkCommandBuffer cmd, const Camera& cam, uint32_t rw, uint32_t rh, DepthRead dview, bool history, uint64_t last) {
     State& s = st();
     // (captures of an earlier frame that no upscale took: temporal_capture_take drops them at the frame's first listed
     // draw, and a frame with no listed draw has none. Kept, they would be drawn as this frame's)
@@ -1446,7 +1528,10 @@ int capture_motion(VkCommandBuffer cmd, const Camera& cam, uint32_t rw, uint32_t
     now.captures = std::move(s.captures);
     s.captures.clear();
     now.arena = s.arena_at, now.frame = texture_frame_no();
-    now.jitter[0] = cam.jitter[0], now.jitter[1] = cam.jitter[1];
+    // (where the viewport moves instead, the vertex stage's corners hold no jitter: the pass below moves its own the same way)
+    float shift[2]{};
+    if (view_jitter_on()) dlss_math::jitter_to_pixels(cam.jitter, rw, rh, shift);
+    else now.jitter[0] = cam.jitter[0], now.jitter[1] = cam.jitter[1];
     s.arena_at = (s.arena_at + 1) % 3, s.arena_used = 0;
     State::CaptureFrame then = std::move(s.captures_then);
     s.captures_then = now;
@@ -1542,7 +1627,7 @@ int capture_motion(VkCommandBuffer cmd, const Camera& cam, uint32_t rw, uint32_t
         CapturePush p;
         p.now = at_now, p.then = at_then;
         p.jitter_then[0] = then.jitter[0], p.jitter_then[1] = then.jitter[1];
-        p.tolerance = tolerance;
+        p.tolerance = tolerance, p.flip = cam.flip && cam.whole_depth;
         draws.push_back(p);
         counts.push_back(c.corners);
     }
@@ -1572,12 +1657,12 @@ int capture_motion(VkCommandBuffer cmd, const Camera& cam, uint32_t rw, uint32_t
     ri.renderArea = {{0, 0}, {rw, rh}}, ri.layerCount = 1, ri.colorAttachmentCount = 1, ri.pColorAttachments = &ca;
     vkCmdBeginRendering(cmd, &ri);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.capture);
-    const VkViewport viewport{0, 0, (float)rw, (float)rh, 0.0f, 1.0f};
+    const VkViewport viewport{shift[0], shift[1], (float)rw, (float)rh, 0.0f, 1.0f};
     const VkRect2D scissor{{0, 0}, {rw, rh}};
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
     const VkDescriptorBufferInfo bi{u.buffer, 0, dlss_actor::kHeadWords * 4};
-    const VkDescriptorImageInfo ii{s.point, dview, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo ii{s.point, dview.view, dview.layout};
     VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
     w[0].dstBinding = 0, w[0].descriptorCount = 1, w[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, w[0].pBufferInfo = &bi;
     w[1].dstBinding = 1, w[1].descriptorCount = 1, w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -1627,11 +1712,12 @@ int capture_motion(VkCommandBuffer cmd, const Camera& cam, uint32_t rw, uint32_t
 
 /// The game's own rendering draws into the motion image (game_renderer.h), over what is there. before: the frame before's
 /// camera without its jitter; last: the frame the engine's history is of, 0 none. With the chain's lock held
-bool package_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, uint32_t rw, uint32_t rh, VkImageView dview, uint64_t last) {
+bool package_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, uint32_t rw, uint32_t rh, DepthRead dview, uint64_t last) {
     // (actor motion's gate: the depth's steps a redraw may be off by)
     static const uint32_t tolerance =
         settings_start().dlss_actor_tolerance > 0 ? (uint32_t)(settings_start().dlss_actor_tolerance - 1) : 64u;
-    const LsMotionTarget target{st().motion.view, dview, st().point, cam.current, before, cam.jitter, rw, rh};
+    if (dview.layout != VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL) return false;   // (the layout a package samples it in)
+    const LsMotionTarget target{st().motion.view, dview.view, st().point, cam.current, before, cam.jitter, rw, rh};
     return game_renderer::motion(cmd, target, {reinterpret_cast<uint64_t>(cam.depth), (uint64_t)texture_frame_no(), last, tolerance});
 }
 
@@ -1787,7 +1873,7 @@ static void meshcap_clear(VkCommandBuffer cmd, State& s, int i) {
 /// without its jitter). Then every arena used is cleared for its next frame. history: the engine has the frame before;
 /// last: the frame it is from (run B's constants are the frame just before's: dlss_meshcap::history_fits).
 /// With the chain's lock held, after package_motion. Returns the arenas drawn
-int meshcap_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, uint32_t rw, uint32_t rh, VkImageView dview, bool history,
+int meshcap_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, uint32_t rw, uint32_t rh, DepthRead dview, bool history,
                    uint64_t last) {
     State& s = st();
     if (!s.meshcap_ready) return 0;
@@ -1875,7 +1961,7 @@ int meshcap_motion(VkCommandBuffer cmd, const Camera& cam, const float* before, 
             vkCmdSetViewport(cmd, 0, 1, &viewport);
             vkCmdSetScissor(cmd, 0, 1, &scissor);
             const VkDescriptorBufferInfo bi{u.buffer, 0, dlss_actor::kHeadWords * 4};
-            const VkDescriptorImageInfo ii{s.point, dview, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+            const VkDescriptorImageInfo ii{s.point, dview.view, dview.layout};
             VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
             w[0].dstBinding = 0, w[0].descriptorCount = 1, w[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, w[0].pBufferInfo = &bi;
             w[1].dstBinding = 1, w[1].descriptorCount = 1, w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -1976,8 +2062,9 @@ uint32_t bones_used(const SkinnedDraw& k) {
 /// The chain's images and buffers let go (the engine's own: its release)
 void drop_all() {
     State& s = st();
-    for (Image* im : {&s.color, &s.depth, &s.motion, &s.output, &s.flow_under, &s.flow_over,
+    for (Image* im : {&s.color, &s.given_color, &s.given_mask, &s.under, &s.given_scaled, &s.given_output, &s.scene_color, &s.scene_depth, &s.encoded, &s.depth, &s.motion, &s.output, &s.flow_under, &s.flow_over,
                       &s.alt_color, &s.alt_depth, &s.alt_motion, &s.alt_output}) drop_image(*im);
+    s.given_kept = false;
     s.tail_depth = {}, s.tail_depth_frame = 0;
     s.vrs_in = {}, s.vrs_rw = 0, s.vrs_rh = 0, s.vrs_frame = 0;
     for (auto& pb : s.pose_buffers)   // (the actor motion's poses and cameras)
@@ -2033,19 +2120,38 @@ bool temporal_sharpen_pair(VkFormat input, VkFormat output) {
            (input == VK_FORMAT_R16G16B16A16_SFLOAT && output == VK_FORMAT_R16G16B16A16_SFLOAT && scene_rgba16f());
 }
 
+void temporal_camera_jitter(const Texture* depth, uint32_t width, uint32_t height, float current[16], float projection[16],
+                            float jitter[2]) {
+    float px[2]{};
+    if (view_jitter_on()) temporal_view_jitter(depth, px);
+    dlss_math::camera_jitter(view_jitter_on() ? px : nullptr, width, height, current, projection, jitter);
+}
+
+/// The first draws of the scene's size and format whose camera was not taken, and why: a game that keeps its camera elsewhere is
+/// told apart from one with no 3D this frame (docs/dev/reference/upscalers.md)
+static void camera_refused(const char* why, uint32_t width, uint32_t height, uint64_t size, const float seen[6]) {
+    static std::atomic<int> told{0};
+    if (told.fetch_add(1, std::memory_order_relaxed) >= 4) return;
+    logf("vk: upscaler: a %ux%u draw's camera (%llu bytes) not taken: %s; %s %g %g %g %g %g %g", width, height,
+         (unsigned long long)size, why, camera_block::place().named ? "it begins" : "at 0x120 and 0xa0", seen[0], seen[1], seen[2],
+         seen[3], seen[4], seen[5]);
+}
+
 void temporal_note_scene_draw(const Texture* color0, uint32_t width, uint32_t height, Texture* depth, uint64_t camera,
                               uint64_t camera_size) {
     // (only a size the gameplay upscale's output can come from: 1 to 3 times smaller. A smaller target with a camera (the
     // pause screen's model views, a reflection) is never the scene; one this size that is not either is left by the checks
     // below: the format, the camera's own size and perspective, the largest in the frame, and the upscale's input)
-    if (!color0 || !depth || !camera || camera_size < 0x230 || !temporal_scene_size(width, height)) return;
+    if (!color0 || !depth || !camera || camera_size < camera_block::place().bytes() || !temporal_scene_size(width, height)) return;
     // (with the Upscaler Off too: its stretch takes the fixed shares' networks only with the frame's scene as their input)
     // (and with no engine, for frame generation's inputs: temporal_fg_inputs)
     // (and for the mods' World roots' depth test: temporal_world_depth; and their world layer: temporal_world_scene)
     // (and for the mods' screen effects that sample the depth: temporal_scene_depth)
     // (and for the Sharpness row and the world layer alone: a scene only they take (the RGBA16F scene with the game's own
     //  upscaler), whose camera nothing else is given)
-    const bool sharpen_only = !temporal_scene_format(color0->format);
+    // (a camera the package names: any draw with it tells, a G-buffer's too, whatever its first colour's format)
+    const bool placed = camera_block::place().named;
+    const bool sharpen_only = !placed && !temporal_scene_format(color0->format);
     if (sharpen_only && ((!sharpen_depth_wanted() && !world_layer_any() && !framegen_on()) ||
                          !temporal_sharpen_pair(color0->format, color0->format)))
         return;
@@ -2063,20 +2169,19 @@ void temporal_note_scene_draw(const Texture* color0, uint32_t width, uint32_t he
     const bool world = !(s.world_cam.valid && s.world_cam.frame == now &&
                          (uint64_t)width * height <= (uint64_t)s.world_cam.width * s.world_cam.height);
     if (sharpen_only && !world) return;
-    float c[0x230 / 4];
-    if (!memory_read_as_submitted(camera, c, sizeof c)) return;
-    // (the target's size at 0x120; the projection at 0x70, its w row (0, 0, -1, 0) at 0xa0)
-    if (c[0x120 / 4] != (float)width || c[0x124 / 4] != (float)height || c[0xa0 / 4] != 0.0f || c[0xa4 / 4] != 0.0f ||
-        c[0xa8 / 4] != -1.0f || c[0xac / 4] != 0.0f)
-        return;
+    camera_block::Camera block;
+    float seen[6]{};
+    if (const char* why = camera_block::scene(camera_block::place(), camera, camera_size, width, height, memory_read_as_submitted,
+                                              block, seen))
+        return camera_refused(why, width, height, camera_size, seen);
+    const bool flip = placed && camera_block::plain_depth(block, host->depth_minus_w() != 0);
     Camera& k = sharpen_only ? s.world_cam : s.cam;
-    std::memcpy(k.current, c + 0x30 / 4, sizeof k.current);
-    std::memcpy(k.projection, c + 0x70 / 4, sizeof k.projection);   // (the block's projection, after the view-projection)
-    // (the offset sead's projection gave the frustum, in its third column: 2 * offset, which moves the picture by -that)
-    k.jitter[0] = -c[0x78 / 4], k.jitter[1] = -c[0x88 / 4];
+    std::memcpy(k.current, block.view_projection, sizeof k.current);
+    std::memcpy(k.projection, block.projection, sizeof k.projection);
+    temporal_camera_jitter(depth, width, height, k.current, k.projection, k.jitter);
     // (its planes and field of view, for an engine that wants them (FSR's depth heuristics): an OpenGL-style projection, depth
     // -1 to 1, P[2][2] = -(f + n) / (f - n) and P[2][3] = -2fn / (f - n); 0 when they do not read as one)
-    const float p11 = c[0x84 / 4], p22 = c[0x98 / 4], p23 = c[0x9c / 4];
+    const float p11 = block.projection[5], p22 = block.projection[10], p23 = block.projection[11];
     const float n = p23 / (p22 - 1.0f), f = p23 / (p22 + 1.0f);
     const bool plain = std::isfinite(n) && n > 0.0f && p11 > 0.0f && (!std::isfinite(f) || f > n);
     k.near_z = plain ? n : 0.0f, k.far_z = plain ? (std::isfinite(f) ? f : 1e9f) : 0.0f;
@@ -2084,6 +2189,7 @@ void temporal_note_scene_draw(const Texture* color0, uint32_t width, uint32_t he
     k.width = width, k.height = height, k.depth = depth, k.depth_id = depth ? depth->id : 0, k.depth_gen = texture_destroy_generation(), k.frame = now;
     k.scene_format = color0->format;
     k.color = color0;
+    k.placed = placed, k.flip = flip, k.whole_depth = VK_NULL_HANDLE;
     k.valid = true;
     if (sharpen_only) return;
     s.cam_takes++;   // (longshot: the tie bias's publish asks whether this draw took it, temporal_note_tie_scene)
@@ -2092,7 +2198,7 @@ void temporal_note_scene_draw(const Texture* color0, uint32_t width, uint32_t he
         s.reshade_depth = {depth, width, height, k.depth_gen, now};
     // (longshot) DLAA before the bloom: the scene at the output's size (as last seen: a frame that changed it runs DLAA at the
     // network), and this frame's pass list started (temporal_pre_bloom)
-    const bool pre = pre_bloom_wanted(temporal_mode()) && width == s.out_w.load(std::memory_order_relaxed) &&
+    const bool pre = !placed && pre_bloom_wanted(temporal_mode()) && width == s.out_w.load(std::memory_order_relaxed) &&
                      height == s.out_h.load(std::memory_order_relaxed);
     if (s.pre_frame != now) s.pre = {}, s.pre_frame = now;
     s.pre_scene_frame.store(pre ? now : 0, std::memory_order_relaxed);
@@ -2122,6 +2228,24 @@ LsVkJitter temporal_jitter_sample() {
     return s.jitter.read(texture_frame_no());
 }
 
+bool temporal_view_jitter(const Texture* depth, float px[2]) {
+    if (!view_jitter_on() || !depth) return false;
+    // (asked by every draw: the frame's answer kept, so that a frame's draws all move the same, those before the upscale's
+    // first one too)
+    struct Frame { uint64_t frame = ~0ull, depth = 0; float px[2]{}; };
+    static thread_local Frame f;
+    if (const uint64_t now = texture_frame_no(); f.frame != now) {
+        f = {now, 0, {}};
+        if (const LsVkJitter j = temporal_jitter_sample(); j.phases) {
+            f.depth = st().view_depth.load(std::memory_order_relaxed);
+            dlss_jitter_pixels((unsigned)now, (int)j.phases, f.px);
+        }
+    }
+    if (!f.depth || depth->id != f.depth) return false;
+    px[0] = f.px[0], px[1] = f.px[1];
+    return true;
+}
+
 uint32_t temporal_jitter_size(int axis) {
     const LsVkJitter sample = temporal_jitter_sample();
     return axis == 2 ? sample.phases : axis ? sample.height : sample.width;
@@ -2131,8 +2255,14 @@ int temporal_status(char* b, size_t n) {
     State& s = st();
     const uint64_t last = s.last_frame.load(std::memory_order_relaxed);
     const int mode = temporal_mode();
-    if (mode == ur::GAME || !last || texture_frame_no() - last > 30) return 0;
+    if (mode == ur::GAME) return 0;
     std::lock_guard lk(s.mu);
+    char left[176] = "";   // (temporal_full_draw)
+    if (s.full_left)
+        snprintf(left, sizeof left, "; the upscale left to the game's draw %llu times, the last: %s (camera %ux%u, picture read %ux%u)",
+                 (unsigned long long)s.full_left, s.full_why, s.full_sizes[0], s.full_sizes[1], s.full_sizes[2], s.full_sizes[3]);
+    s.full_left = 0;
+    if (!last || texture_frame_no() - last > 30) return snprintf(b, n, "%s", left), 0;
     const Engine& k = engine_of(mode);
     if (k.failed || !k.e) return 0;
     // (the chain's own video memory: the images and buffers it made here, and what the engine says it holds, when it says)
@@ -2152,11 +2282,11 @@ int temporal_status(char* b, size_t n) {
     char pre[64] = "";   // (longshot: DLAA before the game's bloom and tone map, temporal_pre_bloom)
     if (s.status_pre) snprintf(pre, sizeof pre, " (%llu before the bloom)", (unsigned long long)s.status_pre);
     snprintf(b, n, "; %s: %llu frames drawn%s%s, %llu made, jitter %+.3f %+.3f px%s, actor motion %llu draws in %llu "
-             "frames (%.3f ms CPU a frame; poses %llu read at the draw, %llu copied later), its images %llu MB%s",
+             "frames (%.3f ms CPU a frame; poses %llu read at the draw, %llu copied later), its images %llu MB%s%s",
              name_of(mode, s.drawn_native_aa), (unsigned long long)s.status_drawn, pre, passed, (unsigned long long)s.engines_made,
              s.status_jitter[0], s.status_jitter[1], s.status_motion ? "" : " (no motion)",
              (unsigned long long)draws, (unsigned long long)frames, frames ? s.actor_ns / 1e6 / (double)frames : 0.0,
-             (unsigned long long)s.poses_read, (unsigned long long)s.poses_copied, (unsigned long long)(own >> 20), feature);
+             (unsigned long long)s.poses_read, (unsigned long long)s.poses_copied, (unsigned long long)(own >> 20), feature, left);
     s.status_draws = s.actor_draws, s.status_frames = s.actor_frames, s.actor_ns = 0, s.status_drawn = s.status_passed = s.status_pre = 0;
     s.poses_read = s.poses_copied = 0;
     return mode;
@@ -2194,7 +2324,7 @@ bool temporal_note_scene_upscale(bool known, const Texture* in, const Texture* o
 bool temporal_camera_cut(const float reproject[16], const float projection[16]) {
     static const bool on = env_switch("RX_VK_DLSS_CUT") != 0;
     int seen = 0;
-    if (!on || !dlss_math::camera_cut(reproject, projection, &seen)) return false;
+    if (!on || !dlss_math::camera_cut(reproject, projection, &seen, camera_block::place().metre)) return false;
     // (the chain and FSR 3.1's own inputs ask in the same frame: one line for both)
     static std::atomic<uint64_t> told{0}, cuts{0};
     const uint64_t now = texture_frame_no();
@@ -2551,6 +2681,12 @@ const CapturedPrograms& capture_list() {
         captured_programs("motion capture", "RX_VK_DLSS_CAPTURE", {Role::MotionCapture, Role::FlowWater, Role::UvScroll});
     return l;
 }
+/// Whether skinned models are captured by their vertex inputs: not where skin_check reads them, nor where RX_VK_DLSS_CAPTURE says
+/// what alone to capture
+bool capture_skinned() {
+    static const char* const list = getenv("RX_VK_DLSS_CAPTURE");
+    return !list && camera_block::place().named;
+}
 State::Capture capture_taken;   // (the last take's, for temporal_capture_drop: under the lock, one draw at a time)
 bool capture_open = false;
 } // namespace
@@ -2564,12 +2700,20 @@ static bool capture_device_fit(bool xfb, bool addresses, bool int64) {
 }
 
 bool temporal_capture_on() {
-    return !capture_list().empty() && (temporal_wanted() || temporal_fg_inputs()) &&
+    return (!capture_list().empty() || capture_skinned()) && (temporal_wanted() || temporal_fg_inputs()) &&
            capture_device_fit(rt::xfb_available(), dev.vk12.bufferDeviceAddress, dev.features.shaderInt64);
 }
 
 bool temporal_capture_program(uint64_t program) {
     return captured(capture_list(), program);
+}
+
+bool temporal_capture_skinned(const Program& p) {
+    if (!capture_skinned()) return false;
+    for (const Stage& st : p.stages)
+        if (st.nvn_stage == 0)
+            return skinned_inputs::by_number(st.info.constant_buffer_mask, st.info.constant_buffer_used_sizes);
+    return false;
 }
 
 /// Whether the device blits `from` into the light's pictures (RGBA16F) with a linear filter: asked once a format
@@ -2840,18 +2984,22 @@ bool stretch_record_gfx(VkCommandBuffer cmd, VkImageView in_view, VkImageLayout 
     return true;
 }
 
+/// Whether the upscale `key` takes linear light: from here on its square root is what an engine gets, as from the others
+bool linear_input(uint64_t key) { return game_shaders::table().find(game_shaders::Role::LinearInput, key); }
+
 /// The network's input (in_view: square-root encoded) into its output (out, ow x oh), squared back to linear colour and
-/// stretched with a linear filter, at the same size a copy (shaders/dlss_out.comp). The Upscaler's Off (stretch), and the network
+/// stretched with a linear filter, at the same size a copy (shaders/dlss_out.comp). linear: the input is linear light already
+/// (game_shaders::Role::LinearInput). The Upscaler's Off (stretch), and the network
 /// after DLAA ran before the bloom (temporal_upscale). mako (the row's MAKO Scaler): its shader in the linear filter's place,
 /// set false when it was not made and the linear one drew. With the chain's lock held; false: no shader was made
 bool stretch_record(VkCommandBuffer cmd, VkImageView in_view, VkImageLayout in_layout, Texture* out, VkImageView out_view,
-                    uint32_t ow, uint32_t oh, bool* mako = nullptr) {
+                    uint32_t ow, uint32_t oh, bool linear, bool* mako = nullptr) {
     State& s = st();
     const bool rgba = out->format == VK_FORMAT_R16G16B16A16_SFLOAT;
     if (!make_pipelines()) return false;
     const bool scaler = mako && *mako && make_mako(rgba);
     if (mako) *mako = scaler;
-    if (!scaler && rgba && !make_rgba_stretch()) return false;
+    if (!scaler && rgba && !(linear ? make_rgba_output() : make_rgba_stretch())) return false;
     struct Disturbed {   // (the program's descriptor pushes are gone from the bind point and are pushed again)
         ~Disturbed() { descriptors_disturbed(); }
     } disturbed;
@@ -2863,7 +3011,8 @@ bool stretch_record(VkCommandBuffer cmd, VkImageView in_view, VkImageLayout in_l
     struct {
         int32_t size[2];
         float sharpness;
-    } pc{{(int32_t)ow, (int32_t)oh}, scaler ? (float)std::clamp(settings_now().sharpness, 0, 100) / 100.0f : 0.0f};
+        int32_t linear;
+    } pc{{(int32_t)ow, (int32_t)oh}, scaler ? (float)std::clamp(settings_now().sharpness, 0, 100) / 100.0f : 0.0f, linear};
     const VkDescriptorImageInfo info[2] = {{s.linear, in_view, in_layout},
                                            {VK_NULL_HANDLE, out_view, VK_IMAGE_LAYOUT_GENERAL}};
     VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
@@ -2871,8 +3020,12 @@ bool stretch_record(VkCommandBuffer cmd, VkImageView in_view, VkImageLayout in_l
     w[0].pImageInfo = &info[0];
     w[1].dstBinding = 1, w[1].descriptorCount = 1, w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     w[1].pImageInfo = &info[1];
-    const VkPipeline pipe = scaler ? s.mako[rgba] : rgba ? s.stretch_rgba : s.out;
-    const VkPipelineLayout layout = scaler ? s.mako_layout[rgba] : rgba ? s.stretch_rgba_layout : s.out_layout;
+    // (out_hdr, out_rgba: the same shader, written as it is read)
+    const VkPipeline pipe = scaler ? s.mako[rgba] : linear ? (rgba ? s.out_rgba : s.out_hdr) : rgba ? s.stretch_rgba : s.out;
+    const VkPipelineLayout layout = scaler   ? s.mako_layout[rgba]
+                                    : linear ? (rgba ? s.out_rgba_layout : s.out_hdr_layout)
+                                    : rgba   ? s.stretch_rgba_layout
+                                             : s.out_layout;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
     vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 2, w);
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, scaler ? sizeof pc : sizeof pc.size, &pc);
@@ -2922,12 +3075,13 @@ bool stretch(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImage
     }
     const VkImageLayout in_layout =
         (is_dcc_color_texture(in) && !in_shadow) ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
-    const bool gfx_done = !mako && out_level == 0 && in != out && is_dcc_color_texture(out) &&
+    const bool linear = linear_input(key);   // (the one-triangle pass writes as it reads: the compute one takes these)
+    const bool gfx_done = !mako && !linear && out_level == 0 && in != out && is_dcc_color_texture(out) &&
                           out_attach_view != VK_NULL_HANDLE &&
                           stretch_record_gfx(cmd, in_view, in_layout, out, out_attach_view, ow, oh);
     if (!gfx_done) {
         if (!out_view || out_view == out_attach_view) return false;
-        if (!stretch_record(cmd, in_view, in_layout, out, out_view, ow, oh, &mako)) {
+        if (!stretch_record(cmd, in_view, in_layout, out, out_view, ow, oh, linear, &mako)) {
             static bool told = false;
             if (!told) told = true, logf("vk: upscaler: %s: its shader was not made: the game's upscale runs", name);
             return false;
@@ -2950,6 +3104,72 @@ bool stretch(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImage
     return true;
 }
 
+struct GivenPush {
+    int32_t size[2], depth_base[2], motion_base[2];
+    float motion_scale[2];
+    int32_t flags;
+    float most;
+    int32_t mask_base[2];
+    float trust;
+};
+
+bool make_given() {
+    State& s = st();
+    if (s.given_pipe) return true;
+    const VkDescriptorType S = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, I = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    const VkDescriptorType types[9] = {S, S, S, I, I, I, S, I, S};
+    return make_pipeline(BUILTIN_SPV_ARGS(DLSS_GIVEN_COMP_SPV), types, 9, sizeof(GivenPush), s.given_set, s.given_layout,
+                         s.given_pipe);
+}
+
+/// AMD FSR's frame interpolation's inputs from a depth and a motion at the scene's size, by the pass that reads what a game hands
+/// over (dlss_given.comp), into images of theirs. of: the texture of a depth read in a texture's own layout. projection: without
+/// the jitter. With the chain's lock held
+void fsr_fg_frame(VkCommandBuffer cmd, Texture* of, DepthRead depth, VkImageView motion, const GivenPush& pc, const float projection[16],
+                  const float jitter[2], bool reset) {
+    State& s = st();
+    if (!make_pipelines() || !make_given()) return;
+    const uint32_t w = (uint32_t)pc.size[0], h = (uint32_t)pc.size[1];
+    fsr3_inputs::prepare_given(cmd, w, h, projection, jitter, reset, [&](VkImageView color, VkImageView to_depth, VkImageView to_motion) {
+        struct Disturbed {
+            ~Disturbed() { descriptors_disturbed(); }
+        } disturbed;
+        full_barrier(cmd);   // (the depth and the motion, written before)
+        if (depth.layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL) texture_transition_layout(cmd, of, depth.layout);
+        // (its colour is the present's: the motion stands in for one)
+        const VkImageView views[9] = {motion, depth.view, motion, color, to_depth, to_motion, motion, to_depth, motion};
+        VkDescriptorImageInfo info[9];
+        VkWriteDescriptorSet wr[9]{};
+        for (uint32_t i = 0; i < 9; i++) {
+            const bool read = i < 3 || i == 6 || i == 8;
+            info[i] = {read ? s.point : VK_NULL_HANDLE, views[i], i == 1 ? depth.layout : VK_IMAGE_LAYOUT_GENERAL};
+            wr[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            wr[i].dstBinding = i, wr[i].descriptorCount = 1, wr[i].pImageInfo = &info[i];
+            wr[i].descriptorType = read ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        }
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.given_pipe);
+        vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.given_layout, 0, 9, wr);
+        vkCmdPushConstants(cmd, s.given_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+        vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
+        full_barrier(cmd);
+    });
+}
+
+/// The same from the chain's own depth and motion of this frame, for a camera the package names: FSR's own inputs read the camera
+/// of Nintendo's engine and the whole of its targets. reversed: the chain's depth is 1 at the near plane
+void chain_fg_frame(VkCommandBuffer cmd, const Camera& cam, uint32_t rw, uint32_t rh, bool reversed, bool reset) {
+    State& s = st();
+    float projection[16], jitter[2];
+    std::memcpy(projection, cam.projection, sizeof projection);
+    dlss_math::unjitter(projection, cam.jitter);
+    dlss_math::jitter_to_pixels(cam.jitter, rw, rh, jitter);
+    const GivenPush pc{{(int32_t)rw, (int32_t)rh}, {0, 0}, {0, 0}, {1.0f, 1.0f}, reversed ? 0 : 2, 1.0f, {0, 0}, 0.0f};
+    fsr_fg_frame(cmd, nullptr, {s.depth.view, VK_IMAGE_LAYOUT_GENERAL}, s.motion.view, pc, projection, jitter, reset);
+}
+
+VkImageView whole_scene(VkCommandBuffer cmd, State& s, Camera& cam, const Texture* in, VkImageView in_view, Texture& scene,
+                        bool with_depth = true);   // (below)
+
 /// (longshot) Frame generation's inputs with no engine drawing (temporal_fg_inputs: the game's own upscaler, or the Upscaler's
 /// Off, with AMD FSR 3.1's frame interpolation asked for): the chain's motion, the camera's and the skinned draws' own
 /// (actor_motion), made as an engine's would be and handed to FSR's (vk_fsr3_inputs.h take_motion), whose own is the
@@ -2959,25 +3179,34 @@ bool stretch(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImage
 void fg_inputs(VkCommandBuffer cmd, bool known, Texture* in, VkImageView in_view, Texture* out, uint32_t out_level) {
     State& s = st();
     std::lock_guard lk(s.mu);
-    if (!in || !in_view || !out || !temporal_colour_pair(in->format, out->format)) return;
+    if (!in || !in_view || !out || (!s.cam.placed && !temporal_colour_pair(in->format, out->format))) return;
     if (!known && (out->width >> out_level) <= in->width) return;
     note_output(out, out_level);   // (the scene sizes the camera and the skinned draws are taken at follow from it)
-    const Camera cam = s.cam;
+    Camera cam = s.cam;
+    // (the program that draws the scene out draws other pictures too: once a frame, or the frame before is this one)
+    if (cam.placed && s.fg_last_frame == texture_frame_no()) return;
     if (!temporal_spatial()) s.cam.valid = false;   // (each frame's own camera; with Off, the stretch after this takes it)
     struct SkinsDone {   // (the skinned draws, each frame's own: actor_motion takes them, or they go here)
         State& s;
         ~SkinsDone() { s.skins.clear(); }
     } skins_done{s};
     const uint64_t now = texture_frame_no();
+    Texture scene{};
+    if (cam.placed) {
+        in_view = whole_scene(cmd, s, cam, in, in_view, scene);
+        if (!in_view || !camera_block::same_shape(cam.width, cam.height, out->width, out->height)) return;
+        in = &scene;
+        s.asked_frame.store(now, std::memory_order_relaxed);   // (a 3D scene this frame: temporal_scene_now)
+    }
     if (!cam.valid || now - cam.frame > 1 || in->width != cam.width || in->height != cam.height) return;
     if (!texture_still_resolved(cam.depth_id, cam.depth_gen, texture_destroy_generation()) || !temporal_scene_format(cam.scene_format)) return;
     const uint32_t rw = in->width, rh = in->height;
-    if (cam.depth->width != rw || cam.depth->height != rh || !(cam.depth->usage & VK_IMAGE_USAGE_SAMPLED_BIT) ||
+    if ((!cam.whole_depth && (cam.depth->width != rw || cam.depth->height != rh)) || !(cam.depth->usage & VK_IMAGE_USAGE_SAMPLED_BIT) ||
         cam.depth->samples != VK_SAMPLE_COUNT_1_BIT || !(cam.depth->aspect & VK_IMAGE_ASPECT_DEPTH_BIT))
         return;
     if (!make_pipelines()) return;
-    const VkImageView dview = depth_view(cam.depth);
-    if (!dview) return;
+    const DepthRead dview = cam.whole_depth ? DepthRead{cam.whole_depth, VK_IMAGE_LAYOUT_GENERAL} : DepthRead{depth_view(cam.depth)};
+    if (!dview.view) return;
     free_dead(false);
     s.asked = now, s.holding = true;   // (temporal_idle lets them go 120 frames after the last)
     struct Disturbed {   // (from here commands are recorded: the program's descriptor pushes are pushed again after)
@@ -3024,11 +3253,11 @@ void fg_inputs(VkCommandBuffer cmd, bool known, Texture* in, VkImageView in_view
             fg_in_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         }
     }
-    texture_transition_layout(cmd, cam.depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+    if (!cam.whole_depth) texture_transition_layout(cmd, cam.depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     {
         GprofSpan gp(cmd, "dlss_prep");
         const VkDescriptorImageInfo info[5] = {{s.point, in_view, fg_in_layout},
-                                               {s.point, dview, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+                                               {s.point, dview.view, dview.layout},
                                                {VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, s.depth.view, VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, s.motion.view, VK_IMAGE_LAYOUT_GENERAL}};
@@ -3051,7 +3280,8 @@ void fg_inputs(VkCommandBuffer cmd, bool known, Texture* in, VkImageView in_view
     const bool own = package_motion(cmd, cam, previous, rw, rh, dview, motion ? fg_last : 0);
     const int meshed = meshcap_motion(cmd, cam, previous, rw, rh, dview, motion, fg_last);   // (longshot, #1449: the short blades)
     if (actors || captured || own || meshed) full_barrier(cmd);
-    const bool taken = motion && fsr3_inputs::take_motion(cmd, s.motion.image, rw, rh);
+    const bool taken = !cam.placed && motion && fsr3_inputs::take_motion(cmd, s.motion.image, rw, rh);
+    if (cam.placed) chain_fg_frame(cmd, cam, rw, rh, false, !motion);
     s.vrs_in = {s.color.view, motion ? s.motion.view : VK_NULL_HANDLE, s.color.width, s.color.height, true, !motion};
     s.vrs_rw = rw, s.vrs_rh = rh, s.vrs_frame = now;
     if (!s.fg_told && taken) {
@@ -3129,8 +3359,21 @@ void dlss_drew_upscale(std::atomic<uint64_t>& frame, int mode, bool pre, uint64_
     if (!pre && mode == ur::DLSS) frame.store(now + 1, std::memory_order_relaxed);
 }
 
+/// The engine that draws from now on: another than the one before, that one's state let go, and a new history
+void take_engine(State& s, const Engine& engine) {
+    if (s.drawing != engine.e) {
+        if (s.drawing) {
+            logf("vk: upscaler: %s in place of %s (frame %llu)", engine.e->name, s.drawing->name,
+                 (unsigned long long)texture_frame_no());
+            s.drawing->release();
+        }
+        s.drawing = engine.e;
+        s.last_frame = 0;
+    }
+}
+
 bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uint64_t key, bool pre, const Texture* in,
-                 VkImageView in_view, const Texture* out, VkImageView out_view, uint32_t out_level) {
+                 VkImageView in_view, const Texture* out, VkImageView out_view, uint32_t out_level, bool encoded = false) {
     const auto no = [pre](const char* why) { return pre ? pre_fail(why) : fail(why); };
     Engine& engine = engine_of(mode);
     if (!engine.e || engine.failed) return no("it failed earlier");
@@ -3146,10 +3389,11 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     const uint32_t rw = in->width, rh = in->height;
     const uint32_t ow = std::max(1u, out->width >> out_level), oh = std::max(1u, out->height >> out_level);
     if (rw != cam.width || rh != cam.height) return no("the input is not the scene's size");
-    if (cam.depth->width != rw || cam.depth->height != rh || !(cam.depth->usage & VK_IMAGE_USAGE_SAMPLED_BIT) ||
+    if ((!cam.whole_depth && (cam.depth->width != rw || cam.depth->height != rh)) || !(cam.depth->usage & VK_IMAGE_USAGE_SAMPLED_BIT) ||
         cam.depth->samples != VK_SAMPLE_COUNT_1_BIT || !(cam.depth->aspect & VK_IMAGE_ASPECT_DEPTH_BIT))
         return no("unexpected scene depth");
-    if (!temporal_colour_pair(in->format, out->format) || !dlss_checks::scene_size_fits(rw, rh, ow, oh))
+    if (!(encoded ? temporal_scene_format(in->format) : temporal_colour_pair(in->format, out->format)) ||
+        !dlss_checks::scene_size_fits(rw, rh, ow, oh))
         return no("unexpected output");
     if (!engine.started) engine.started = true, engine.ok = engine.e->start();
     if (!engine.ok) {
@@ -3160,8 +3404,8 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
         engine.failed = true;
         return no("its shaders were not made");
     }
-    const VkImageView dview = depth_view(cam.depth);
-    if (!dview) return no("no view of the scene depth");
+    const DepthRead dview = cam.whole_depth ? DepthRead{cam.whole_depth, VK_IMAGE_LAYOUT_GENERAL} : DepthRead{depth_view(cam.depth)};
+    if (!dview.view) return no("no view of the scene depth");
     // Give queued small scenes three frames to reach the requested native size.
     // Some games keep a smaller scene even at full scale: then use native AA at that size.
     // Creating DLAA for that queued scene would replace the feature twice in successive frames.
@@ -3181,15 +3425,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
              name_of(mode, true), rw, rh, ow, oh);
     const bool waiting_for_native = queued_native && !wait_expired;
     if (!waiting_for_native) s.dlaa_waiting = false;
-    if (s.drawing != engine.e) {   // (another engine than the one before: that one's state let go, and a new history)
-        if (s.drawing) {
-            logf("vk: upscaler: %s in place of %s (frame %llu)", engine.e->name, s.drawing->name,
-                 (unsigned long long)texture_frame_no());
-            s.drawing->release();
-        }
-        s.drawing = engine.e;
-        s.last_frame = 0;
-    }
+    take_engine(s, engine);
     // (Fixed 100% Native AA: the engine at the render size, anti-aliasing alone; its picture then scaled to the output's by
     // dlss_out.comp)
     const bool native = fixed_native_aa && !waiting_for_native;
@@ -3285,7 +3521,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
         int32_t size[2];
         int32_t flags;
     } pc{};
-    static const bool show_motion = getenv("RX_VK_DLSS_DEBUG") && !strcmp(getenv("RX_VK_DLSS_DEBUG"), "motion");
+    const bool show_motion = motion_shown();
     // (the motion without the jitter: from this frame's jittered clip space to the frame before's without its jitter.
     // A jitter moves clip x by jitter * w: taken off the previous matrix's first two rows)
     // (the frame before's camera as the engine last drew it: the buffer's own slot for it, 0x180, holds zeros in this version)
@@ -3301,14 +3537,15 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     if (!motion) reset = true;   // (without a valid reprojection, prior history has no mapping to this camera)
     pc.jitter[0] = cam.jitter[0], pc.jitter[1] = cam.jitter[1];
     pc.size[0] = (int32_t)rw, pc.size[1] = (int32_t)rh;
-    pc.flags = (motion ? 1 : 0) | (show_motion ? 2 : 0) | (fsr_flip ? 8 : 0);
+    pc.flags = (motion ? 1 : 0) | (show_motion ? 2 : 0) | (fsr_flip ? 8 : 0) | (!pre && linear_input(key) ? 16 : 0);
     // The network receives perceptual colour after the scene pass: decode it even when its storage is RGBA16F.
     if (rgba && !make_rgba_output()) return no("the RGBA16F output shader was not made");
     // (longshot) the scene before its tone map is linear light already: taken as it is (prep_lin), and given back as it is
     const VkPipeline prep_pipe = pre ? s.prep_lin : hdr ? s.prep_hdr : s.prep;
-    const VkPipeline out_pipe = rgba ? s.out_rgba : hdr ? s.out_hdr : s.out;
+    if (encoded && !make_encode(hdr)) return no("the shader that encodes its picture was not made");
+    const VkPipeline out_pipe = encoded ? s.encode[hdr] : rgba ? s.out_rgba : hdr ? s.out_hdr : s.out;
     const VkPipelineLayout prep_layout = pre ? s.prep_lin_layout : hdr ? s.prep_hdr_layout : s.prep_layout;
-    const VkPipelineLayout out_layout = rgba ? s.out_rgba_layout : hdr ? s.out_hdr_layout : s.out_layout;
+    const VkPipelineLayout out_layout = encoded ? s.encode_layout[hdr] : rgba ? s.out_rgba_layout : hdr ? s.out_hdr_layout : s.out_layout;
 
     const auto prep = [&] {
         GprofSpan gp(cmd, "dlss_prep");
@@ -3324,7 +3561,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
             }
         }
         const VkDescriptorImageInfo info[5] = {{s.point, in_view, prep_in_layout},
-                                               {s.point, dview, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+                                               {s.point, dview.view, dview.layout},
                                                {VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, s.depth.view, VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, s.motion.view, VK_IMAGE_LAYOUT_GENERAL}};
@@ -3350,7 +3587,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
                       VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                   VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT |
                       VK_ACCESS_2_TRANSFER_READ_BIT);   // (the scene's colour, depth, and actor buffers, written before)
-    texture_transition_layout(cmd, cam.depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+    if (!cam.whole_depth) texture_transition_layout(cmd, cam.depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     // (longshot, issue 2205) markers of their own for the chain's passes, the evaluate and the output: in a device-lost
     // report they read as the network's draw (key) otherwise, its marker the last one before them
     checkpoint_mark(cmd, key, 'p');
@@ -3408,6 +3645,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     const bool engine_async_ok = dlss_async_ok || fsr3_async_ok;
     if (dlss_async_on() && (engine_async_ok || dlss_async_sent())) {   // (another engine: behind the jobs so far, shared images)
         const char* why = !engine_async_ok ? "another upscaler draws"
+                        : encoded ? "the game draws its upscale encoded"
                         : pre ? "DLAA before the bloom"
                         : framegen_on() || dlssg_loaded() ? "frame generation"
                         : (fsr3_async_ok && dlss_nr_running()) ? "DLSS 5"
@@ -3430,7 +3668,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     }
     // sharpen_run and world_layer_run execute after temporal_upscale in finish_upscale_picture on linearized `out`
     // (after record_pass's COMPUTE_WRITE -> COMPUTE_READ|WRITE barrier), so fusing is safe for both.
-    const bool fuse_out = !pre && !hdr && !native && !async_moved && engine.e->fuses_output && !dlss_nr_running() &&
+    const bool fuse_out = !pre && !hdr && !native && !encoded && !async_moved && engine.e->fuses_output && !dlss_nr_running() &&
                           (out->usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0 &&
                           (out->format == VK_FORMAT_R16G16B16A16_SFLOAT ||
                            out->format == VK_FORMAT_B10G11R11_UFLOAT_PACK32);
@@ -3486,7 +3724,8 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     // (longshot) and AMD FSR 3.1's frame interpolation: this motion, the skinned draws' own in it, over the camera's alone that
     // its own inputs made at this dispatch (vk_fsr3_inputs.h take_motion). Nothing unless it is asked for
     const bool fsr_wanted = framegen_route::fg_needs_scene_inputs([] { return fsr3fi::frames_wanted() != 0; }, fsr4_fg_wanted);
-    const bool fsr_took = motion && fsr_wanted && fsr3_inputs::take_motion(cmd, f.motion.image, rw, rh);
+    const bool fsr_took = !cam.placed && motion && fsr_wanted && fsr3_inputs::take_motion(cmd, f.motion.image, rw, rh);
+    if (cam.placed && fsr_wanted) chain_fg_frame(cmd, cam, rw, rh, f.depth_reversed, reset);
     if (placed) place_told(name_of(mode, native), pre, now, ready == 2, moved, motion, actors, fsr_wanted, fsr_took);
     // (longshot) and NVIDIA DLSS Frame Generation through Streamline (vk_dlssg.cpp): the same inputs. Nothing without it
     dlssg_inputs(cmd, f, cam.projection, cam.current, cam.jitter, motion);
@@ -3501,6 +3740,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
 
     std::memcpy(s.last_vp, cam.current, sizeof s.last_vp);
     s.jitter.publish(rw, rh, (uint32_t)dlss_jitter_phases(rw, rh, dw, dh), now);
+    s.view_depth.store(cam.depth ? cam.depth->id : 0, std::memory_order_relaxed);
     if (pre) {   // (longshot: the network copies its input this frame, temporal_upscale)
         s.pre_drawn = now, s.status_pre++;
         if (s.pre_reason) logf("vk: NVIDIA DLAA runs before the bloom again (frame %llu)", (unsigned long long)now);
@@ -3523,7 +3763,412 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     route_drawn(upscale_route::Route::Engine, mode, rw, rh, ow, oh, native);
     return true;
 }
+
+// ---- a game's own DLSS (temporal_given): the engines from the inputs the game hands over ----
+
+/// A picture w x h at the top left of from into out's w2 x h2 at base, both in GENERAL, scaled with a linear filter where they differ
+/// A game's colour target may be kept compressed (color_dcc.h), in a layout of its own: from here on it can be copied, written by a
+/// copy and sampled as any other. Outside a pass; the next draw into it sets its layout again
+void in_general(VkCommandBuffer cmd, const Texture* t) {
+    if (is_dcc_color_texture(t)) texture_transition_layout(cmd, const_cast<Texture*>(t), VK_IMAGE_LAYOUT_GENERAL);
+}
+
+void given_blit(VkCommandBuffer cmd, VkImage from, const int32_t at[2], uint32_t w, uint32_t h, VkImage out,
+                const int32_t base[2], uint32_t w2, uint32_t h2) {
+    VkImageBlit b{};
+    b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    b.srcOffsets[0] = {at[0], at[1], 0}, b.srcOffsets[1] = {at[0] + (int32_t)w, at[1] + (int32_t)h, 1};
+    b.dstOffsets[0] = {base[0], base[1], 0}, b.dstOffsets[1] = {base[0] + (int32_t)w2, base[1] + (int32_t)h2, 1};
+    vkCmdBlitImage(cmd, from, VK_IMAGE_LAYOUT_GENERAL, out, VK_IMAGE_LAYOUT_GENERAL, 1, &b,
+                   w == w2 && h == h2 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+}
+
+/// The colour of g into an image of the chain's own, its texels as they are, read as `format`, whatever its image was made for (a
+/// blit would convert from that)
+bool keep_given(VkCommandBuffer cmd, Image& to, VkFormat format, const TemporalGiven& g) {
+    if (!make_image(cmd, to, format, g.render_w, g.render_h, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
+        return false;
+    full_barrier(cmd);
+    in_general(cmd, g.color);
+    VkImageCopy copy{};
+    copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.srcOffset = {g.color_base[0], g.color_base[1], 0}, copy.extent = {g.render_w, g.render_h, 1};
+    vkCmdCopyImage(cmd, g.color->image, VK_IMAGE_LAYOUT_GENERAL, to.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+    full_barrier(cmd);
+    return true;
+}
+
+/// A colour that can be copied before the game blends on it: whole, one level, and its texels no other size than now
+bool plain_scene(const Texture& t) {
+    return t.image && t.type == VK_IMAGE_TYPE_2D && t.samples == VK_SAMPLE_COUNT_1_BIT && t.levels == 1 && t.layers == 1 &&
+           (t.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) && t.width && t.height;
+}
+
+/// The formats a picture's texels are in: a blit writes each into an image of the chain's own, where the target's was made for another
+bool picture_format(VkFormat f) {
+    return f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_R16G16B16A16_SFLOAT || f == VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+}
+
+/// A picture of w x h into out's w2 x h2 at base, whose texels are to be `as`: straight there, or by an image of that format where
+/// out's own was made for another (a blit would convert to that)
+bool put_given(VkCommandBuffer cmd, State& s, VkImage from, uint32_t w, uint32_t h, const Texture* out, VkFormat as,
+               const int32_t base[2], uint32_t w2, uint32_t h2) {
+    const int32_t origin[2]{};
+    in_general(cmd, out);
+    if (as == out->format || !picture_format(as)) return given_blit(cmd, from, origin, w, h, out->image, base, w2, h2), true;
+    if (!make_image(cmd, s.given_output, as, w2, h2, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) return false;
+    given_blit(cmd, from, origin, w, h, s.given_output.image, origin, w2, h2);
+    full_barrier(cmd);
+    VkImageCopy copy{};
+    copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.dstOffset = {base[0], base[1], 0}, copy.extent = {w2, h2, 1};
+    vkCmdCopyImage(cmd, s.given_output.image, VK_IMAGE_LAYOUT_GENERAL, out->image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+    return true;
+}
+
+/// The engine's picture of g's inputs into out's w x h at base, with the chain's lock held, outside a pass, as linear light where
+/// linear asks. false: not this frame (fail says why)
+bool draw_given(VkCommandBuffer cmd, State& s, int mode, const TemporalGiven& g, Texture* out, VkFormat as,
+                const int32_t base[2], uint32_t w, uint32_t h, bool linear) {
+    Engine& engine = engine_of(mode);
+    if (!engine.e || engine.failed) return fail("it failed earlier");
+    s.asked = texture_frame_no(), s.holding = true;
+    if (g.hdr) return fail("the game hands its DLSS linear light past 1");
+    const uint32_t rw = g.render_w, rh = g.render_h;
+    if (w < rw || h < rh) return fail("the game's own DLSS makes its picture smaller");
+    if (!engine.started) engine.started = true, engine.ok = engine.e->start();
+    if (!engine.ok) return engine.failed = true, fail("not available");
+    if (!make_pipelines() || !make_given()) return engine.failed = true, fail("its shaders were not made");
+    const VkImageView color = s.given_color.view, depth = depth_view(g.depth);
+    if (!color || !depth) return fail("no view of what the game hands over");
+    take_engine(s, engine);
+    struct Disturbed {
+        ~Disturbed() { descriptors_disturbed(); }
+    } disturbed;
+    // (at 100 %, and with the native anti-aliasing chosen, the engine at the render size)
+    const bool native = effective_fixed_native_aa() || (rw == w && rh == h);
+    const uint32_t dw = native ? rw : w, dh = native ? rh : h;
+    uint32_t iw = rw, ih = rh;
+    const char* why = nullptr;
+    const int ready = engine.e->prepare(cmd, rw, rh, dw, dh, native, &iw, &ih, &why);
+    if (ready < 0) return engine.failed = true, fail(why ? why : "it could not be made");
+    if (ready == 0) return fail(why ? why : "not this frame");
+    if (ready == 2) s.engines_made++, s.last_frame = 0;
+    const bool hdr = engine.e->hdr && engine.e->hdr();
+    const VkImageUsageFlags copied = VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    constexpr VkFormat kColor = VK_FORMAT_R16G16B16A16_SFLOAT;
+    if (!make_image(cmd, s.color, kColor, iw, ih) || !make_image(cmd, s.depth, VK_FORMAT_R32_SFLOAT, iw, ih, copied) ||
+        !make_image(cmd, s.motion, VK_FORMAT_R16G16_SFLOAT, iw, ih, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | copied) ||
+        !make_image(cmd, s.output, kColor, dw, dh, VK_IMAGE_USAGE_TRANSFER_DST_BIT | copied))
+        return fail("its images were not made");
+    const bool over = s.under_frame == texture_frame_no() && s.under_id == g.color->id && s.under.image &&
+                      s.under.format == g.color_as && !g.color_base[0] && !g.color_base[1] && s.under.width == rw && s.under.height == rh;
+    const bool masked = (g.mask_view || over) && make_image(cmd, s.given_mask, VK_FORMAT_R32_SFLOAT, iw, ih);
+    const uint64_t now = texture_frame_no(), last = s.last_frame;
+    TemporalFrame f;
+    if (masked) f.mask = s.given_mask.shown();
+    f.color = s.color.shown(), f.depth = s.depth.shown(), f.motion = s.motion.shown(), f.output = s.output.shown();
+    f.render_w = rw, f.render_h = rh;
+    f.jitter[0] = g.jitter[0], f.jitter[1] = g.jitter[1];
+    f.jitter_phases = (uint32_t)dlss_jitter_phases(rw, rh, dw, dh);
+    f.reset = g.reset || !last || now - last > 2 || s.async_moved;
+    f.depth_reversed = engine.e->fsr_depth;
+    // (the game does not hand its camera over: a perspective one with the defaults' angle and near plane and no far plane, for
+    // the engines that turn the depth into distances)
+    f.projection[5] = 1.0f / std::tan(f.fov_y * 0.5f), f.projection[0] = f.projection[5] * (float)rh / (float)rw;
+    f.projection[10] = f.projection[14] = -1.0f, f.projection[11] = -2.0f * f.near_z;
+    // (the game's own HDR: its picture, still encoded, goes past the white's 1. 4 is over what the brightest display needs)
+    const float most = present_native_pq.load(std::memory_order_relaxed) && g.color_as != VK_FORMAT_R8G8B8A8_UNORM ? 4.0f : 1.0f;
+    const auto pass = [&](int32_t flags, const Image& picture, uint32_t pw, uint32_t ph) {
+        GivenPush pc{{(int32_t)pw, (int32_t)ph}, {g.depth_base[0], g.depth_base[1]},
+                     {g.motion_base[0], g.motion_base[1]}, {g.motion_scale[0], g.motion_scale[1]}, flags, most,
+                     {g.mask_base[0], g.mask_base[1]}, mode == ur::DLSS ? 1.0f : 0.9f};
+        const VkDescriptorImageInfo info[9] = {{s.point, color, VK_IMAGE_LAYOUT_GENERAL},
+                                               {s.point, depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+                                               {s.point, g.motion_view, VK_IMAGE_LAYOUT_GENERAL},
+                                               {VK_NULL_HANDLE, picture.view, VK_IMAGE_LAYOUT_GENERAL},
+                                               {VK_NULL_HANDLE, s.depth.view, VK_IMAGE_LAYOUT_GENERAL},
+                                               {VK_NULL_HANDLE, s.motion.view, VK_IMAGE_LAYOUT_GENERAL},
+                                               {s.point, masked && g.mask_view ? g.mask_view : color, VK_IMAGE_LAYOUT_GENERAL},
+                                               {VK_NULL_HANDLE, masked ? s.given_mask.view : s.depth.view, VK_IMAGE_LAYOUT_GENERAL},
+                                               {s.point, over ? s.under.view : color, VK_IMAGE_LAYOUT_GENERAL}};
+        VkWriteDescriptorSet wr[9]{};
+        for (uint32_t i = 0; i < 9; i++) {
+            wr[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            wr[i].dstBinding = i, wr[i].descriptorCount = 1, wr[i].pImageInfo = &info[i];
+            wr[i].descriptorType = i < 3 || i == 6 || i == 8 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        }
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.given_pipe);
+        vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.given_layout, 0, 9, wr);
+        vkCmdPushConstants(cmd, s.given_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+        vkCmdDispatch(cmd, (pw + 7) / 8, (ph + 7) / 8, 1);
+        full_barrier(cmd);
+    };
+    full_barrier(cmd);   // (the scene, its depth and its motion, written before)
+    texture_transition_layout(cmd, g.depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+    in_general(cmd, g.motion), in_general(cmd, g.mask);
+    pass((hdr ? 1 : 0) | (g.depth_reversed != f.depth_reversed ? 2 : 0) | (masked && g.mask_view ? 32 : 0) | (over ? 64 : 0), s.color, rw, rh);
+    if (dlss_async_on() && dlss_async_sent())   // (behind the jobs so far)
+        (void)dlss_async_submit_move(engine.e->short_name, "the game hands its own inputs over", false, {});
+    s.async_moved = false;
+    if (!engine.e->evaluate(cmd, f)) {
+        s.last_frame = 0;
+        if (!(engine.e->retry || (engine.e->retry_evaluation && engine.e->retry_evaluation()))) engine.failed = true;
+        return fail("its evaluation failed");
+    }
+    full_barrier(cmd);
+    if (hdr) pass(4, s.output, dw, dh);
+    if (sharpen_encoded(cmd, s.output.image, s.output.view, dw, dh)) full_barrier(cmd);
+    if (linear) pass(8, s.output, dw, dh);
+    if (most != 1.0f) pass(16, s.output, dw, dh);
+    if (!put_given(cmd, s, s.output.image, dw, dh, out, as, base, w, h)) return fail("its images were not made");
+    full_barrier(cmd);
+    s.last_frame = now;
+    s.drawn_engine = temporal_active().engine, s.drawn_native_aa = native;
+    dlss_drew_upscale(s.dlss_frame, mode, false, now);
+    s.status_jitter[0] = f.jitter[0], s.status_jitter[1] = f.jitter[1], s.status_motion = true;
+    s.status_drawn++;
+    if (s.reason) logf("vk: %s draws the upscale again (frame %llu)", engine.e->name, (unsigned long long)now);
+    s.reason = nullptr;
+    static uint64_t told = 0;
+    const uint64_t what = (uint64_t)rw << 48 | (uint64_t)rh << 34 | (uint64_t)w << 20 | (uint64_t)h << 6 | (uint64_t)mode;
+    if (told != what)
+        told = what, logf("vk: %s draws the game's own DLSS: %ux%u -> %ux%u, with the game's motion and jitter%s",
+                          name_of(mode, native), rw, rh, w, h, masked ? ", and its mask" : "");
+    route_drawn(upscale_route::Route::Engine, mode, rw, rh, w, h, native);
+    return true;
+}
 }  // namespace
+
+/// The colours lately handed over to an engine that takes a mask and needs one of what is blended on them (0: none). A game
+/// draws in turns on a few textures
+std::atomic<uint32_t> given_ids[4]{};
+
+bool temporal_given_target(uint32_t id) {
+    for (const auto& k : given_ids)
+        if (k.load(std::memory_order_relaxed) == id) return true;
+    return false;
+}
+
+/// (NVIDIA DLSS follows such things without; FSR 4 and XeSS are given no mask)
+static void note_given_target(int mode, uint32_t id) {
+    static uint32_t next = 0;
+    if (mode != ur::FSR3 && mode != ur::SGSR2) {
+        for (auto& k : given_ids) k.store(0, std::memory_order_relaxed);
+    } else if (!temporal_given_target(id)) {
+        given_ids[next++ % 4].store(id, std::memory_order_relaxed);
+    }
+}
+
+void temporal_given_blended(VkCommandBuffer cmd, Texture* color, bool blends) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    if (!reactive_policy::copy_before(s.under_run, texture_frame_no(), color->id,
+                                      blends ? reactive_policy::kTransparent : reactive_policy::kOpaque)) return;
+    s.under_frame = 0;
+    // (a game that turned to HDR just now: texels of another size are not copied as the last ones were)
+    constexpr VkFormat kWide = VK_FORMAT_R16G16B16A16_SFLOAT;
+    if (!plain_scene(*color) || (color->format == kWide) != (s.given.color_as == kWide)) return;
+    end_pass(cmd);   // (a copy cannot be made in a pass)
+    TemporalGiven g;
+    g.color = color, g.render_w = color->width, g.render_h = color->height;
+    if (!keep_given(cmd, s.under, s.given.color_as, g)) return;
+    s.under_id = color->id, s.under_frame = texture_frame_no();
+}
+
+bool temporal_mask(VkCommandBuffer cmd, const TemporalFrame& f, reactive::Mask& out) {
+    if (!f.mask.image) return reactive::mask(cmd, f.render_w, f.render_h, f.color.width, f.color.height, f.color.view, out);
+    out = {f.mask.image, f.mask.view, f.mask.format, f.mask.width, f.mask.height};
+    return true;
+}
+
+/// The same from what the game hands its own DLSS, whatever draws the upscale
+static void given_fg_inputs(VkCommandBuffer cmd, const TemporalGiven& g) {
+    if (!framegen_route::fg_needs_scene_inputs([] { return fsr3fi::frames_wanted() != 0; }, fsr4_fg_wanted)) return;
+    const VkImageView depth = depth_view(g.depth);
+    if (!depth || !g.motion_view || !g.render_w || !g.render_h) return;
+    // (the camera draw_given stands in too: the game names none)
+    TemporalFrame f;
+    f.projection[5] = 1.0f / std::tan(f.fov_y * 0.5f), f.projection[0] = f.projection[5] * (float)g.render_h / (float)g.render_w;
+    f.projection[10] = f.projection[14] = -1.0f, f.projection[11] = -2.0f * f.near_z;
+    const GivenPush pc{{(int32_t)g.render_w, (int32_t)g.render_h}, {g.depth_base[0], g.depth_base[1]},
+                       {g.motion_base[0], g.motion_base[1]}, {g.motion_scale[0], g.motion_scale[1]}, g.depth_reversed ? 0 : 2, 1.0f,
+                       {0, 0}, 0.0f};
+    fsr_fg_frame(cmd, g.depth, {depth}, g.motion_view, pc, f.projection, g.jitter, g.reset);
+}
+bool temporal_given(VkCommandBuffer cmd, const TemporalGiven& g) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    s.given = g, s.given_frame = texture_frame_no(), s.given_gen = texture_destroy_generation();
+    const int mode = temporal_mode();
+    note_given_target(mode, g.color->id);
+    s.given_kept = false;
+    given_fg_inputs(cmd, g);
+    if (mode == ur::GAME && !temporal_spatial()) return false;
+    s.asked_frame.store(texture_frame_no(), std::memory_order_relaxed);
+    free_dead(false);
+    if (!keep_given(cmd, s.given_color, g.color_as, g)) return false;
+    s.given_kept = true;
+    if (mode == ur::GAME) return false;   // (Off and MAKO: where the game enlarges it)
+    // (enlarged after: the engine draws there. A few evaluations tell: an engine made for the one and then for the other
+    // would be made twice)
+    constexpr int kAlone = 4;
+    const bool enlarges = g.out_w > g.render_w || g.out_h > g.render_h;
+    if (!enlarges && s.given_alone < kAlone) return s.given_alone++, false;
+    if (!g.output_takes) return false;
+    return draw_given(cmd, s, mode, g, g.output, g.output_as, g.output_base, g.out_w, g.out_h, g.linear_output);
+}
+
+bool temporal_given_scaled(VkCommandBuffer cmd, const TemporalGiven& g) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    free_dead(false);
+    if (!keep_given(cmd, s.given_scaled, g.linear_output ? VK_FORMAT_R8G8B8A8_SRGB : g.color_as, g)) return false;
+    if (!put_given(cmd, s, s.given_scaled.image, g.render_w, g.render_h, g.output, g.output_as, g.output_base,
+                   g.out_w, g.out_h)) return false;
+    full_barrier(cmd);
+    return true;
+}
+
+namespace {
+/// The scene of a camera the package names, as the chain takes one: `in` and the camera's depth cut to the part of their targets
+/// that is drawn, a texel for a texel, and the depth 0 at the near plane. Where both already are so, nothing is made. With the
+/// chain's lock held, outside a pass. scene: `in`, or the cut picture; null view: not this frame. An 8-bit part, sRGB as the
+/// game's draw reads it, is read so here too: the chain gets linear light, and `scene` names a format that holds it
+VkImageView whole_scene(VkCommandBuffer cmd, State& s, Camera& cam, const Texture* in, VkImageView in_view, Texture& scene,
+                        bool with_depth) {
+    scene.width = in->width, scene.height = in->height, scene.format = in->format, scene.usage = in->usage;
+    if (!cam.valid || !cam.depth || texture_frame_no() - cam.frame > 1 ||
+        !texture_still_resolved(cam.depth_id, cam.depth_gen, texture_destroy_generation()) || in->width < cam.width ||
+        in->height < cam.height || cam.depth->width < cam.width || cam.depth->height < cam.height)
+        return VK_NULL_HANDLE;
+    const bool srgb = in->format == VK_FORMAT_R8G8B8A8_UNORM;
+    if (srgb) scene.format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    cam.scene_format = scene.format;   // (what is upscaled: the camera's own draws may write a G-buffer)
+    if (in->width != cam.width || in->height != cam.height) {
+        if (!plain_scene(*in)) return VK_NULL_HANDLE;
+        TemporalGiven g;
+        g.color = const_cast<Texture*>(in), g.render_w = cam.width, g.render_h = cam.height;
+        if (!keep_given(cmd, s.scene_color, srgb ? VK_FORMAT_R8G8B8A8_SRGB : in->format, g)) return VK_NULL_HANDLE;
+        in_view = s.scene_color.view;
+        scene.width = cam.width, scene.height = cam.height;
+    } else {
+        in_general(cmd, in);   // (`scene` stands for it from here, a plain picture)
+    }
+    if (!with_depth || (!cam.flip && cam.depth->width == cam.width && cam.depth->height == cam.height)) return in_view;
+    if (!(cam.depth->usage & VK_IMAGE_USAGE_SAMPLED_BIT) || cam.depth->samples != VK_SAMPLE_COUNT_1_BIT ||
+        !(cam.depth->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) || !make_pipelines())
+        return VK_NULL_HANDLE;
+    const VkDescriptorType types[2] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+    if (!s.scene_depth_pipe && !make_pipeline(BUILTIN_SPV_ARGS(SCENE_DEPTH_COMP_SPV), types, 2, 12, s.scene_depth_set,
+                                              s.scene_depth_layout, s.scene_depth_pipe))
+        return VK_NULL_HANDLE;
+    const VkImageView from = depth_view(cam.depth);
+    if (!from || !make_image(cmd, s.scene_depth, VK_FORMAT_R32_SFLOAT, cam.width, cam.height)) return VK_NULL_HANDLE;
+    full_barrier(cmd);   // (the scene's depth, written before)
+    texture_transition_layout(cmd, cam.depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+    const VkDescriptorImageInfo info[2] = {{s.point, from, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+                                           {VK_NULL_HANDLE, s.scene_depth.view, VK_IMAGE_LAYOUT_GENERAL}};
+    VkWriteDescriptorSet w[2]{};
+    for (uint32_t i = 0; i < 2; i++) {
+        w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w[i].dstBinding = i, w[i].descriptorCount = 1, w[i].pImageInfo = &info[i], w[i].descriptorType = types[i];
+    }
+    const int32_t pc[3] = {(int32_t)cam.width, (int32_t)cam.height, cam.flip};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.scene_depth_pipe);
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.scene_depth_layout, 0, 2, w);
+    vkCmdPushConstants(cmd, s.scene_depth_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+    vkCmdDispatch(cmd, (cam.width + 7) / 8, (cam.height + 7) / 8, 1);
+    descriptors_disturbed();
+    full_barrier(cmd);
+    cam.whole_depth = s.scene_depth.view;
+    return in_view;
+}
+
+/// The encoded picture (s.encoded) into the game's 8-bit one, sharpened by the Sharpness row unless what made it did so
+bool put_encoded(VkCommandBuffer cmd, State& s, const Texture* out, bool sharpened) {
+    full_barrier(cmd);
+    if (!sharpened && sharpen_encoded(cmd, s.encoded.image, s.encoded.view, out->width, out->height)) full_barrier(cmd);
+    const int32_t origin[2]{};
+    const bool put = put_given(cmd, s, s.encoded.image, out->width, out->height, out, VK_FORMAT_R8G8B8A8_UNORM, origin,
+                               out->width, out->height);
+    full_barrier(cmd);
+    return put;
+}
+
+/// MAKO Scaler in place of a draw that enlarges the scene into the encoded picture: it scales colour as it is seen, so the
+/// scene's part is encoded first
+bool mako_encoded(VkCommandBuffer cmd, State& s, const Camera& cam, uint64_t key, VkImageView scene, const Texture* out) {
+    const bool linear = linear_input(key);
+    if (!make_pipelines() || !make_encode(linear) ||
+        !make_image(cmd, s.color, VK_FORMAT_R16G16B16A16_SFLOAT, cam.width, cam.height))
+        return false;
+    full_barrier(cmd);
+    const VkDescriptorImageInfo info[2] = {{s.point, scene, VK_IMAGE_LAYOUT_GENERAL}, {VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL}};
+    VkWriteDescriptorSet w[2]{};
+    for (uint32_t i = 0; i < 2; i++) {
+        w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w[i].dstBinding = i, w[i].descriptorCount = 1, w[i].pImageInfo = &info[i];
+        w[i].descriptorType = i ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    }
+    const int32_t size[2] = {(int32_t)cam.width, (int32_t)cam.height};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.encode[linear]);
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.encode_layout[linear], 0, 2, w);
+    vkCmdPushConstants(cmd, s.encode_layout[linear], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof size, size);
+    vkCmdDispatch(cmd, (cam.width + 7) / 8, (cam.height + 7) / 8, 1);
+    descriptors_disturbed();
+    Texture to{};
+    to.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    bool mako = true;
+    if (!stretch_record(cmd, s.color.view, VK_IMAGE_LAYOUT_GENERAL, &to, s.encoded.view, out->width, out->height, true, &mako) || !mako) return false;
+    static uint64_t told = 0;
+    if (const uint64_t what = (uint64_t)cam.width << 48 | (uint64_t)cam.height << 32 | (uint64_t)out->width << 16 | out->height; told != what)
+        told = what, logf("vk: upscaler: MAKO draws the game's upscale: %ux%u -> %ux%u", cam.width, cam.height, out->width, out->height);
+    route_drawn(upscale_route::Route::Stretch, ur::MAKO, cam.width, cam.height, out->width, out->height);
+    return true;
+}
+}  // namespace
+
+bool temporal_was_given(const Texture* in) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    // (a game may copy the picture back over the one it handed over, and enlarge that)
+    return in && (s.given.output == in || s.given.color == in) && s.given_frame == texture_frame_no() && s.given_gen == texture_destroy_generation();
+}
+
+bool temporal_given_upscale(VkCommandBuffer cmd, uint64_t key, const Texture* in, Texture* out, VkFormat as) {
+    if (!out || out->samples != VK_SAMPLE_COUNT_1_BIT || !temporal_was_given(in)) return false;
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    const TemporalGiven& g = s.given;
+    const int32_t origin[2]{};
+    if (!s.given_kept || out->width < g.out_w || out->height < g.out_h) return false;
+    s.given_alone = 0;
+    const int mode = temporal_mode();
+    // (an engine that misses a frame leaves it to the stretch below: the game's network may not be one for this size)
+    if (mode != ur::GAME && draw_given(cmd, s, mode, g, out, as, origin, out->width, out->height, false)) return true;
+    bool mako = temporal_row() == ur::MAKO;
+    full_barrier(cmd);
+    if (mako) {   // (into an image of the chain's own: the game's may be in a format its shader does not write)
+        mako = make_image(cmd, s.output, VK_FORMAT_R16G16B16A16_SFLOAT, out->width, out->height,
+                                  VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        Texture to{};
+        to.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+        if (mako && !stretch_record(cmd, s.given_color.view, VK_IMAGE_LAYOUT_GENERAL, &to, s.output.view, out->width, out->height, true, &mako)) mako = false;
+    }
+    if (!(mako ? put_given(cmd, s, s.output.image, out->width, out->height, out, as, origin, out->width, out->height)
+               : put_given(cmd, s, s.given_color.image, g.render_w, g.render_h, out, as, origin, out->width, out->height)))
+        return false;
+    full_barrier(cmd);
+    static uint64_t told = 0;
+    const uint64_t what = (uint64_t)g.out_w << 48 | (uint64_t)out->width << 32 | (uint64_t)mako << 1 | 1;
+    if (told != what)
+        told = what, logf("vk: upscaler: %s: network %016llx left out, the game's picture %s (%ux%u -> %ux%u)", mako ? "MAKO" : mode != ur::GAME ? "not this frame" : "Off",
+                          (unsigned long long)key, mako ? "scaled by MAKO's shader" : "stretched linearly", g.out_w, g.out_h,
+                          out->width, out->height);
+    route_drawn(upscale_route::Route::Stretch, mako ? ur::MAKO : ur::OFF, g.out_w, g.out_h, out->width, out->height);
+    return true;
+}
 
 bool temporal_fg_inputs() {
     return temporal_mode() == ur::GAME &&
@@ -3539,7 +4184,7 @@ void temporal_world_depth(VkCommandBuffer cmd, bool known, const Texture* in, co
     note_output(out, out_level);   // (the scene sizes temporal_note_scene_draw takes follow from it, with no engine too)
     const Camera& c = s.cam;
     if (!c.valid || texture_frame_no() - c.frame > 1 || in->width != c.width || in->height != c.height || !c.depth ||
-        !texture_still_resolved(c.depth_id, c.depth_gen, texture_destroy_generation()))
+        !texture_still_resolved(c.depth_id, c.depth_gen, texture_destroy_generation()) || c.placed)
         return;
     world_depth_record(cmd, c.depth->image, c.depth->format, c.depth->aspect, c.depth->samples, c.depth->width,
                        c.depth->height, c.width, c.height, c.projection);
@@ -3555,7 +4200,7 @@ bool temporal_world_scene(TemporalScene& out) {
     std::lock_guard lk(s.mu);
     const Camera& c = s.world_cam;   // (not cam: the upscaler that drew this frame's upscale took it, before the world layer)
     if (!c.valid || texture_frame_no() - c.frame > 1 || !c.depth || !texture_still_resolved(c.depth_id, c.depth_gen, texture_destroy_generation()) || !c.width ||
-        !c.height)
+        !c.height || c.placed)   // (placed: its depth texture is not as these matrices say)
         return false;
     std::memcpy(out.view_projection, c.current, sizeof out.view_projection);
     std::memcpy(out.projection, c.projection, sizeof out.projection);
@@ -3570,7 +4215,7 @@ bool temporal_scene_depth(const Texture* in, TemporalScene& out) {
     std::lock_guard lk(s.mu);
     const Camera& c = s.cam;   // (the camera of the scene the upscale is about to take: as temporal_world_depth's)
     if (!c.valid || texture_frame_no() - c.frame > 1 || in->width != c.width || in->height != c.height || !c.depth ||
-        !texture_still_resolved(c.depth_id, c.depth_gen, texture_destroy_generation()))
+        !texture_still_resolved(c.depth_id, c.depth_gen, texture_destroy_generation()) || c.placed)
         return false;
     std::memcpy(out.view_projection, c.current, sizeof out.view_projection);
     std::memcpy(out.projection, c.projection, sizeof out.projection);
@@ -3622,7 +4267,7 @@ VkImageView temporal_tail_depth(uint32_t width, uint32_t height, bool* reversed)
 }
 
 bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImageView in_view, Texture* out,
-                      VkImageView out_view, uint32_t out_level, VkImageView out_attach_view) {
+                      VkImageView out_view, uint32_t out_level, VkImageView out_attach_view, bool encoded) {
     const int mode = temporal_mode();
     // (longshot) no engine, and AMD FSR 3.1's frame interpolation asked for: the chain's motion for it all the same, the
     // network (or Off's stretch) drawing the picture as before
@@ -3650,8 +4295,8 @@ bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in
     // (the game's gameplay upscale, asked for: a 3D scene this frame, whether or not an engine then draws it)
     s.asked_frame.store(texture_frame_no(), std::memory_order_relaxed);
     free_dead(false);
-    if (known && in && out && temporal_colour_pair(in->format, out->format)) note_output(out, out_level);
-    const Camera cam = s.cam;
+    if (known && in && out && (encoded || temporal_colour_pair(in->format, out->format))) note_output(out, out_level);
+    Camera cam = s.cam;
     s.cam.valid = false;   // (each frame's own camera)
     struct SkinsDone {     // (the skinned draws, each frame's own too: actor_motion takes them, or they go here)
         State& s;
@@ -3673,7 +4318,7 @@ bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in
         else if (is_dcc_color_texture(in)) texture_transition_layout(cmd, in, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         const VkImageLayout in_layout =
             (is_dcc_color_texture(in) && !in_shadow) ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
-        if (!stretch_record(cmd, in_view, in_layout, out, out_view, ow, oh))
+        if (!stretch_record(cmd, in_view, in_layout, out, out_view, ow, oh, linear_input(key)))
             return fail("DLAA ran before the bloom, and the network's input could not be copied");
         static std::atomic<uint64_t> told{0};
         if (told.exchange(key) != key)
@@ -3681,7 +4326,74 @@ bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in
                  (unsigned long long)key, ow, oh);
         return true;
     }
-    return draw_engine(cmd, s, mode, cam, key, false, in, in_view, out, out_view, out_level);
+    Texture scene{};
+    if (cam.placed && in && in_view) {
+        in_view = whole_scene(cmd, s, cam, in, in_view, scene);
+        if (!in_view) return fail("no scene of this frame in what the game's upscale reads");
+        in = &scene;
+    }
+    return draw_engine(cmd, s, mode, cam, key, false, in, in_view, out, out_view, out_level, encoded);
+}
+
+/// A draw with the upscaler-full role left to the game, and why: for the status line, so that a game whose upscaler draws now and
+/// then, or only from some places, is not taken for one whose upscaler draws
+static bool full_draw_left(State& s, const char* why, const Texture* in) {
+    s.full_left++, s.full_why = why;
+    s.full_sizes[0] = s.cam.width, s.full_sizes[1] = s.cam.height, s.full_sizes[2] = in->width, s.full_sizes[3] = in->height;
+    return false;
+}
+
+bool temporal_full_draw(VkCommandBuffer cmd, uint64_t key, Texture* in, VkImageView in_view, Texture* out, bool encoded) {
+    // (not a picture smaller than the one shown: the game's upscale follows that one)
+    if (!in || !out || prewarm_present.load(std::memory_order_relaxed) != ((uint64_t)out->width << 32 | out->height)) return false;
+    if (in->width != out->width || in->height != out->height || out->samples != VK_SAMPLE_COUNT_1_BIT) return false;
+    if (!encoded) texture_ensure_color_storage(out);   // (kept compressed: made again as one that can be stored into, once)
+    if (!encoded && !(out->usage & VK_IMAGE_USAGE_STORAGE_BIT)) return false;
+    State& s = st();
+    VkImageView out_view = VK_NULL_HANDLE;
+    if (encoded && temporal_fg_inputs()) {
+        end_pass(cmd);
+        fg_inputs(cmd, true, in, in_view, out, 0);
+        if (!temporal_spatial()) return false;   // (the game's own draw enlarges it)
+    }
+    if (encoded) {   // (by a picture of the chain's own: an engine and MAKO make more than 8 bits, and sharpening comes before them)
+        std::lock_guard lk(s.mu);
+        note_output(out, 0);
+        const Camera& c = s.cam;
+        if (!c.valid || !c.placed || texture_frame_no() - c.frame > 1) return full_draw_left(s, "no camera seen in the frame", in);
+        if (!camera_block::same_shape(c.width, c.height, out->width, out->height))
+            return full_draw_left(s, "the camera's scene has another shape than the picture", in);
+        // (an 8-bit input is the picture itself, copied to be enlarged: with the scene in all of it the draw is any other copy)
+        const bool part = c.width < in->width || c.height < in->height;
+        if (!temporal_scene_format(in->format) && !(part && in->format == VK_FORMAT_R8G8B8A8_UNORM))
+            return full_draw_left(s, "the camera's scene is as large as the picture already", in);
+        const bool mako = temporal_row() == ur::MAKO && !temporal_wanted();
+        if (!temporal_wanted() && (!mako || (c.width >= out->width && c.height >= out->height))) return false;
+        end_pass(cmd);
+        if (!make_image(cmd, s.encoded, VK_FORMAT_R16G16B16A16_SFLOAT, out->width, out->height,
+                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+            return false;
+        if (mako) {
+            s.asked_frame.store(texture_frame_no(), std::memory_order_relaxed);
+            free_dead(false);
+            Camera cam = s.cam;
+            s.cam.valid = false;   // (each frame's own camera)
+            Texture scene{};
+            const VkImageView from = whole_scene(cmd, s, cam, in, in_view, scene, false);   // (it takes no depth)
+            return from && mako_encoded(cmd, s, cam, key, from, out) && put_encoded(cmd, s, out, true);
+        }
+        out_view = s.encoded.view;
+    } else {
+        std::lock_guard lk(s.mu);
+        out_view = color_view(out);
+    }
+    if (!out_view) return false;
+    end_pass(cmd);
+    const bool drew = temporal_upscale(cmd, key, true, in, in_view, out, out_view, 0, VK_NULL_HANDLE, encoded);
+    full_barrier(cmd);
+    if (!drew || !encoded) return drew;
+    std::lock_guard lk(s.mu);
+    return put_encoded(cmd, s, out, false);
 }
 
 bool temporal_pre_bloom(VkCommandBuffer cmd, uint64_t key, const std::vector<const Texture*>& sampled, Texture* const* colors,

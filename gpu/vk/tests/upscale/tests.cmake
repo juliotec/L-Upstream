@@ -5,7 +5,11 @@ ls_test(fsr3_drs_resize SOURCES fsr3_drs_resize.cpp CUTS fsr3_drs_pipeline fsr3_
         FLAGS -Wno-missing-field-initializers WARN)
 ls_test(async_fsr3 SOURCES async_fsr3.cpp CUTS fsr3_drs_image fsr3_ret_backend async_upscale_scheduler
         INCLUDES "${REPO}/gpu/vk" NEEDS vulkan_headers FLAGS -Wno-missing-field-initializers -Wno-unused-function WARN)
+ls_test(dlss_copy_light SOURCES dlss_copy_light.cpp CUTS dlss_eval NEEDS vulkan_headers FLAGS -Wno-missing-field-initializers WARN)
+ls_test(dlss_put_given SOURCES dlss_put_given.cpp CUTS dlss_put_given NEEDS vulkan_headers FLAGS -Wno-missing-field-initializers WARN)
 ls_test(drs SOURCES drs.cpp WARN)
+ls_test(camera_block SOURCES camera_block.cpp WARN)
+ls_test(skinned_inputs SOURCES skinned_inputs.cpp WARN)
 ls_test(fsr3_math SOURCES fsr3_math.cpp WARN)
 ls_test(fsr3_release_frees SOURCES fsr3_release_frees.cpp CUTS fsr3_drs_pipeline fsr3_drs_image fsr3_drs_state fsr3_release_helpers
         fsr3_release_fn NEEDS vulkan_headers FLAGS -Wno-unused-function WARN)
@@ -73,3 +77,9 @@ ls_test(fsr3fi_made_failure SOURCES fsr3fi_made_failure.cpp
 ls_test(game_upscale_policy SOURCES game_upscale_policy.cpp CUTS game_upscale_key_file game_upscale_translate_save game_upscale_seed_commit game_upscale_note_loaded WARN)
 # (#1606: upscalers check saved depth/color textures by per-ID destruction)
 ls_test(per_id_tombstone SOURCES per_id_tombstone.cpp CUTS tomb_gone_note tomb_still_resolved tomb_fsr3_save tomb_fsr3_guard WARN)
+
+# (upscale_output: the stand-in's destination when the package names it (upscale-output slot=): the blit's, the typed
+# fallback's, the fixed share's, the movie's and route_publish's identity, the unbound named slot; each case its own process)
+ls_test(upscale_output SOURCES upscale_output.cpp NO_DOCTEST CUTS upout_stub
+        FLAGS "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" -Wno-unused-function -Wno-unused-parameter
+        -Wno-unused-variable)

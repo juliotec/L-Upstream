@@ -816,3 +816,12 @@ between = ["        case NOP_DISPATCH: case NOP_DISPATCH_INDIRECT:", "        de
 [[render_enable_walk_dispatch.mutant]]
 name = "dry pass dispatch gated on s.render_enabled"
 replace = [["pass = false;", "if (s.render_enabled) pass = false;"]]
+
+# (texture_admit: an operation's textures admitted before it is recorded)
+[texture_admit_fn]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "void texture_admit("}]
+
+[[texture_admit_fn.mutant]]
+name = "only a copy's two textures admitted"
+replace = [["BufferDemand d[5];", "BufferDemand d[2];"]]

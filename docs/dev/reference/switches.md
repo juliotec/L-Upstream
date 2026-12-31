@@ -211,6 +211,7 @@ Upscaler switches are in [upscalers](upscalers.md#switches).
 | `HOS_GAME_ARGS=<text>` | The program's arguments, as the console's loader would give them (`-name` words, split at spaces). Some engines choose between two ways of their own by them |
 | `HOS_JOYCON_MOUSE=1` | The game plays with a Joy-Con 2 as a mouse, which the PC's mouse is ([how](input.md#the-mouse-as-a-joy-con-2)). For a package's `[switches]` |
 | `HOS_KEYBOARD_TEXT=<text>` | Answers every text a game asks for with this one, and no player ([the software keyboard](input.md#the-software-keyboard)) |
+| `HOS_NVN_DEPTH_ZERO=1` | The game's depth range has near at 0 (D3D's), not at -w (GL's). The game says it when it makes its device, but the shaders prepared before the title are translated earlier, and for the wrong range they draw at a wrong depth. For a package's `[switches]`: the log says when it is needed (`nvn: the depth mode is not the one the prepared shaders were made for`) |
 | `HOS_LANGUAGE=<code>` | The game's language for this run |
 | `HOS_DISPLAY_MODES=<w>x<h>,...` | Pretend the screen has these modes, to check the size rows for a screen you lack |
 | `HOS_NO_SDL=1` | No SDL controller thread: no SDL pads |

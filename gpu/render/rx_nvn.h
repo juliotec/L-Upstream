@@ -172,6 +172,7 @@ enum {
     NOP_CLEAR_BUF,                              /* (longshot: nvnCommandBufferClearBuffer) */
     NOP_DISCARD,                                /* (longshot, PerfInstr: nvnCommandBufferDiscard*, recorded only with RX_VK_PERF_LINES; counted, nothing done) */
     NOP_FENCE_SYNC,                             /* (nvnCommandBufferFenceSync: the submit reads it, nothing for the replay to do) */
+    NOP_EVAL_DLSS,                              /* (nvnCommandBufferEvaluateDlss: the game's own upscale, with all it hands over) */
     NOP_COUNT_
 };
 /* (longshot) A submitted recording that calls others by reference reaches the replay unfilled: a buffer of its whole size that
@@ -240,6 +241,18 @@ typedef struct { int32_t x, y, z, pad; } nvn_p_dispatch;
 typedef struct { const nvn_dpool *pool; } nvn_p_set_pool;
 typedef struct { uint64_t buf; const nvn_tex *tex; nvn_view view; uint8_t has_view; NVNcopyRegion r; int32_t flags; } nvn_p_copy_bt;   /* buffer <-> texture */
 typedef struct { const nvn_tex *src, *dst; nvn_view sv, dv; uint8_t has_sv, has_dv; NVNcopyRegion sr, dr; int32_t flags; } nvn_p_copy_tt;
+/* An evaluation of the console's DLSS (host/nvn_dlss.h). copy: its picture as a scaled copy, what is drawn when no upscaler of
+   the PC's takes it. motion: from each pixel to where it was in the frame before, times motion_scale in pixels of the input;
+   depth: the scene's; mask: where to trust this frame over the ones before (0 to 1, none: null); jitter: in pixels of the input. The regions' sizes are the copy's source region's */
+typedef struct {
+    nvn_p_copy_tt copy;
+    const nvn_tex *motion, *depth, *mask;
+    nvn_view mv, dpv, maskv;
+    uint8_t has_mv, has_dpv, has_maskv, reset;
+    int32_t motion_base[2], depth_base[2], mask_base[2];
+    float jitter[2], motion_scale[2], pre_exposure;
+    int32_t method, flags;
+} nvn_p_dlss;
 typedef struct { const nvn_tex *tex; nvn_view view; uint8_t has_view, is_uint; NVNcopyRegion r; int32_t mask; union { float f[4]; uint32_t u[4]; } c; } nvn_p_clear_tex;
 typedef struct { int64_t stride; } nvn_p_copy_stride;
 typedef struct { float rgba[4]; } nvn_p_blend_color;

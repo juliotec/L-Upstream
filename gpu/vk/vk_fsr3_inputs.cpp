@@ -18,7 +18,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "camera_block.h"
 #include "dlss_math.h"
+#include "given_frame.h"
 #include "framegen_route.h"
 #include "temporal_jitter.h"
 #include "upscaler_rows.h"
@@ -72,6 +74,7 @@ struct State {
     VkDescriptorSetLayout set = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipeline pipe = VK_NULL_HANDLE;
+    given_frame::Last given;    // (prepare_given's last)
     VkSampler point = VK_NULL_HANDLE;
     bool tried = false;
     std::unordered_map<VkImage, VkImageView> depth_views;
@@ -248,24 +251,19 @@ bool colour_pair(VkFormat input, VkFormat output) {
 
 void note_scene_draw(const Texture* color0, uint32_t width, uint32_t height, Texture* depth, uint64_t camera,
                      uint64_t camera_size) {
-    if (!color0 || !depth || !camera || camera_size < 0x230 || width < 640 || height < 360) return;
+    if (!color0 || !depth || !camera || camera_size < camera_block::place().bytes() || width < 640 || height < 360) return;
     if (!scene_format(color0->format) || !wanted()) return;
     State& s = st();
     std::lock_guard lk(s.mu);
     const uint64_t now = texture_frame_no();
     if (s.cam.valid && s.cam.frame == now && (uint64_t)width * height <= (uint64_t)s.cam.width * s.cam.height)
         return;   // (the largest one of the frame wins)
-    float c[0x230 / 4];
-    if (!memory_read_as_submitted(camera, c, sizeof c)) return;
-    // (the target's size at 0x120; the projection at 0x70, its w row (0, 0, -1, 0) at 0xa0)
-    if (c[0x120 / 4] != (float)width || c[0x124 / 4] != (float)height || c[0xa0 / 4] != 0.0f || c[0xa4 / 4] != 0.0f ||
-        c[0xa8 / 4] != -1.0f || c[0xac / 4] != 0.0f)
-        return;
+    camera_block::Camera block;
+    if (camera_block::scene(camera_block::place(), camera, camera_size, width, height, memory_read_as_submitted, block)) return;
     Camera& k = s.cam;
-    std::memcpy(k.current, c + 0x30 / 4, sizeof k.current);
-    std::memcpy(k.projection, c + 0x70 / 4, sizeof k.projection);
-    // (the offset sead's projection gave the frustum, in its third column: 2 * offset, which moves the picture by -that)
-    k.jitter[0] = -c[0x78 / 4], k.jitter[1] = -c[0x88 / 4];
+    std::memcpy(k.current, block.view_projection, sizeof k.current);
+    std::memcpy(k.projection, block.projection, sizeof k.projection);
+    temporal_camera_jitter(depth, width, height, k.current, k.projection, k.jitter);
     k.width = width, k.height = height, k.depth = depth, k.depth_id = depth ? depth->id : 0, k.depth_gen = texture_destroy_generation(), k.frame = now;
     k.valid = true;
     s.cam_takes++;   // (longshot: the tie bias's publish asks whether this draw took it, note_tie_scene)
@@ -420,6 +418,41 @@ bool prepare(VkCommandBuffer cmd, Texture* in, VkImageView in_view, Frame& out) 
              "reversed for FSR" : "reversed already", projection[10], projection[11], f.jitter[0], f.jitter[1]);
     }
     out = f;
+    return true;
+}
+
+bool prepare_given(VkCommandBuffer cmd, uint32_t width, uint32_t height, const float projection[16], const float jitter[2], bool reset,
+                   const std::function<void(VkImageView, VkImageView, VkImageView)>& write) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    const uint64_t now = texture_frame_no();
+    const double at = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const given_frame::Choice choice = given_frame::choose(s.given, now, width, height, reset, at);
+    if (!choice.take) return false;
+    free_dead();
+    fsr3_math::Camera camera;
+    if (!fsr3_math::camera_from_projection(projection, camera)) return fail("the scene's projection is not one FSR takes");
+    if (!make_image(cmd, s.color, VK_FORMAT_R16G16B16A16_SFLOAT, width, height) ||
+        !make_image(cmd, s.depth, VK_FORMAT_R32_SFLOAT, width, height) ||
+        !make_image(cmd, s.motion, VK_FORMAT_R16G16_SFLOAT, width, height))
+        return fail("its images were not made");
+    write(s.color.view, s.depth.view, s.motion.view);
+    Frame f;
+    f.color = s.color.view, f.depth = s.depth.view, f.motion = s.motion.view;
+    f.depth_image = s.depth.image, f.motion_image = s.motion.image;
+    f.width = width, f.height = height;
+    f.jitter[0] = jitter[0], f.jitter[1] = jitter[1];
+    f.camera = camera;
+    f.reset = choice.reset, f.frame_ms = choice.frame_ms;
+    f.frame = now;
+    s.frame = f, s.have_frame = true;
+    s.given = {true, now, width, height, at};
+    if (s.reason) logf("vk: fsr3 inputs: made again (frame %llu)", (unsigned long long)now);
+    s.reason = nullptr;
+    if (!s.told) {
+        s.told = true;
+        logf("vk: fsr3 inputs: %ux%u, the depth and the motion the game hands its own upscaler", width, height);
+    }
     return true;
 }
 

@@ -128,8 +128,8 @@ TEST_CASE("the present: held with the queue's lock let go, then told to Streamli
     CHECK_MESSAGE((src_has(engine, "const VkImageUsageFlags copied = VK_IMAGE_USAGE_TRANSFER_SRC_BIT;") && src_has(engine, "iw, ih, copied)") &&
                    src_has(engine, "| copied)")),
                   "draw_engine: the depth and the motion cannot be copied by Streamline (TRANSFER_SRC)");
-    CHECK_MESSAGE(src_has(src_block(temporal, "void temporal_note_scene_draw("), "std::memcpy(k.projection, c + 0x70 / 4"),
-                  "temporal_note_scene_draw: the scene camera's projection (0x70) is not kept for DLSS Frame Generation");
+    CHECK_MESSAGE(src_has(src_block(temporal, "void temporal_note_scene_draw("), "std::memcpy(k.projection, block.projection, sizeof k.projection);"),
+                  "temporal_note_scene_draw: the scene camera's projection is not kept for DLSS Frame Generation");
     // (no invalid motion value of 0, which marked every pixel that did not move as invalid)
     CHECK_MESSAGE(!std::regex_search(src_block(sl, "void dlssg_inputs("), std::regex(R"(motionVectorsInvalidValue\s*=)")),
                   "dlssg_inputs: motionVectorsInvalidValue set (0 marked every still pixel invalid)");

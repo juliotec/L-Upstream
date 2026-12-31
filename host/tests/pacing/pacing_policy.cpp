@@ -57,6 +57,7 @@ uint32_t guest32;
 volatile uint64_t hos_res_module;
 volatile int hos_fixed_resolution, hos_dynres_runs, hos_scene_rgba16f, hos_scene_rgba16f_wanted;
 volatile uint32_t hos_fixed_scale_bits;
+volatile int hos_upscaler_draws;
 int64_t movie_seen_ns;
 int64_t game_movie_seen_ns() { return movie_seen_ns; }
 int menu_up_now;   // (game/game.h game_menu_up: the title and file select, the pause menu or game over)

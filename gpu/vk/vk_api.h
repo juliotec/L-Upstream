@@ -580,6 +580,9 @@ typedef struct LsVkRenderer {
     void (*nvn_vmap_changing)(uint64_t gpu, uint64_t size);
     /* a texture initialized (its storage: whether the CPU's reads of a range may need a texture's texels) */
     void (*nvn_texture_created)(const nvn_tex *t);
+    /* (longshot) a texture the game keeps letters in, as pictures of their coverage and nothing else, by its serial: the
+       programs of the role `letters` (game_shaders.h) draw them with an edge of the screen's own sharpness. Any thread */
+    void (*nvn_texture_letters)(uint64_t serial);
     /* (longshot) the game's texture heap compaction copies a texture's storage next, n bytes from src to dst (guest addresses). Any thread */
     void (*nvn_storage_copying)(uint64_t src, uint64_t dst, uint64_t n);
     /* (longshot) the game's texture heap compaction has copied a round's textures and gives them their new addresses next. Any

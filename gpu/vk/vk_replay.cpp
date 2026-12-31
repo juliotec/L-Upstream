@@ -3358,10 +3358,10 @@ void op_admit(VkCommandBuffer& cmd, std::initializer_list<BufferDemand> d) { op_
 /// op_admit admits it. Known before the copy is recorded
 void texture_admit(VkCommandBuffer& cmd, std::initializer_list<const nvn_tex*> textures) {
     if (!memory_admission_on()) return;
-    BufferDemand d[2];
+    BufferDemand d[5];   // (the most one operation has: a game's own DLSS)
     size_t n = 0;
     for (const nvn_tex* t : textures)
-        if (n < 2 && texture_unswizzle_source(t, &d[n].gpu, &d[n].size)) d[n++].cls = DemandClass::Storage;
+        if (n < std::size(d) && texture_unswizzle_source(t, &d[n].gpu, &d[n].size)) d[n++].cls = DemandClass::Storage;
     if (n) op_admit(cmd, d, n);
 }
 /// (RX_VK_FALLBACK_OVERLAP, fallback_overlap.h) The ops a batch of the mesh fallback's draws goes on through: state that each
@@ -3826,6 +3826,13 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const SubmitSna
             copy_t2t(cmd, s, c);
             break;
         }
+        case NOP_EVAL_DLSS: {   // (the game's own upscale, the console's DLSS: an upscaler of the PC's in its place, or its scaled copy)
+            const auto e = payload<nvn_p_dlss>(a, avail);
+            if (e.copy.dst) glass_before_target(cmd, e.copy.dst);
+            texture_admit(cmd, {e.copy.src, e.copy.dst, e.motion, e.depth, e.mask});
+            eval_dlss(cmd, s, e);
+            break;
+        }
         case NOP_CLEAR_TEX: {
             const auto c = payload<nvn_p_clear_tex>(a, avail);
             if (c.tex) glass_before_target(cmd, c.tex);
@@ -4214,7 +4221,7 @@ void plan_run(PartPlan& plan, const NvnState& s0, const uint64_t* ubo_gen0, cons
         case NOP_BEGIN: case NOP_JUMP: case NOP_CALL: break;
         case NOP_WAIT_EVENT: plan.stop = p; return;   // (the replay may stop here: walked again from after it)
         case NOP_SIGNAL_EVENT: case NOP_COPY_B2B: case NOP_COPY_B2T: case NOP_COPY_T2B: case NOP_COPY_T2T:
-        case NOP_CLEAR_TEX: case NOP_BARRIER:
+        case NOP_EVAL_DLSS: case NOP_CLEAR_TEX: case NOP_BARRIER:
             pass = false;
             break;
         case NOP_REPORT_COUNTER:
@@ -7924,7 +7931,7 @@ void status_tick() {
         told_unknown = true;
         logf("vk: status: the driver gives no video-memory budget (VK_EXT_memory_budget): only the game's own allocations are known");
     }
-    char dlss[320] = "";
+    char dlss[512] = "";
     const bool line = frames % sl::kEvery == 0;
     const int mode = line ? temporal_status(dlss, sizeof dlss) : temporal_mode();   // (temporal_status: since the last line, so only for one)
     static bool over = false;
@@ -13384,6 +13391,7 @@ void fill_replay_table(LsVkRenderer& t) {
     t.guest_imported = memory_guest_imported;
     t.nvn_vmap_changing = vmap_changing;
     t.nvn_texture_created = texture_created_of;
+    t.nvn_texture_letters = texture_letters;
     t.nvn_storage_copying = storage_copying_of;
     t.nvn_storage_moves = storage_moves_of;
     t.nvn_storage_moving = storage_moving_of;

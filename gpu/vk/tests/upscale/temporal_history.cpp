@@ -21,6 +21,7 @@ struct Decision { bool reset, motion, vrs_reset = false; };
 float game_projection[16] = {2.41421f / (16.0f / 9.0f), 0, 0, 0, 0, 2.41421f, 0, 0, 0, 0, -1000.1f / 999.9f, -200.0f / 999.9f, 0, 0, -1, 0};
 bool cut_switch = true;   // (RX_VK_DLSS_CUT)
 bool temporal_camera_cut(const float reproject[16], const float projection[16]) { return cut_switch && dlss_math::camera_cut(reproject, projection); }
+bool motion_shown() { return false; }   // (RX_VK_DLSS_DEBUG=motion: off)
 enum Engine { DLSS, FSR4, XESS };
 Decision temporal(State& s, const Camera& cam, uint64_t now, Engine engine) {
   const uint64_t last = s.last_frame, moved = s.moved;

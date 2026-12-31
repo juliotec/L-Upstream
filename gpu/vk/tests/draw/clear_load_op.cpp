@@ -255,11 +255,13 @@ template <class T> static void perf_pass_begins(VkCommandBuffer, const T&, const
 static void gprof_end(VkCommandBuffer, const char*, int) {}
 static bool gprof_on() { return false; }
 static bool dump_on() { return false; }
+[[maybe_unused]] int dump_seq() { return 0; }
+[[maybe_unused]] bool env_on(const char*) { return false; }
 static bool probe_on() { return false; }
 static bool pass_trace_on() { return false; }
 static void probe_image(VkCommandBuffer, Texture*, uint32_t, uint32_t, uint64_t, char, int = -1) {}
 static void trace_line(const char*, ...) {}
-static void dump_image(VkCommandBuffer, Texture*, uint32_t, uint32_t, const char*) {}
+static void dump_image(VkCommandBuffer, Texture*, uint32_t, uint32_t, const char*, bool = false) {}
 static void dump_buffer(VkCommandBuffer, VkBuffer, VkDeviceSize, VkDeviceSize, const char*) {}
 static void texture_log_guest(Texture*) {}
 static BufferRef gpu_buffer_bind(uint64_t, uint64_t, bool) { return {}; }

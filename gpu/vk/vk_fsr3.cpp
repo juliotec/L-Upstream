@@ -1134,8 +1134,7 @@ bool chain_evaluate_impl(VkCommandBuffer cmd, const TemporalFrame& f, bool async
     // (what the scene's transparent draws changed, when RX_VK_REACTIVE asks for it and there were any: vk_reactive.h. The
     // same mask DLSS gets on this chain, as large as the chain's inputs; without one FSR's default reactivity, as before)
     if (!async_compute) {
-        if (reactive::Mask m; reactive::mask(cmd, f.render_w, f.render_h, f.color.width, f.color.height, f.color.view, m))
-            ai.reactive = m.view;
+        if (reactive::Mask m; temporal_mask(cmd, f, m)) ai.reactive = m.view;
     }
     if (!fsr3::upscale(cmd, ai)) return false;
     if (!direct_out) {

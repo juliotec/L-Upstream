@@ -6,6 +6,8 @@
 #include "std_all.h"
 #include <cstddef>
 #include <limits>
+#include "gpu/vk/camera_block.h"
+namespace camera_block = lsvk::camera_block;
 #include "gpu/vk/upscaler_rows.h"
 #include "gpu/vk/framegen_route.h"
 #include "gpu/vk/fsr4_models.h"
@@ -61,6 +63,7 @@ static bool memory_read_as_submitted(uint64_t, float* c, size_t n) {
     memset(c, 0, n), c[0x120 / 4] = 1280, c[0x124 / 4] = 720, c[0xa8 / 4] = -1;
     return true;
 }
+static void temporal_camera_jitter(const Texture*, uint32_t, uint32_t, float*, float*, float* jitter) { jitter[0] = jitter[1] = 0; }
 template <class... T> void logf(T...) {}
 #include "cut/rs_camera.inc"
 ;

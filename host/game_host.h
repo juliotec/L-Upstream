@@ -678,6 +678,10 @@ int pg_prepare_startup(const uint8_t *geometry, size_t size, const int *bind, Pg
    game's UI binds) once made; 0 when it cannot be (no texture pool yet, a slot or a size out of range, no guest
    memory). A slot made again keeps its id while the game's pool does; its texture before is released. */
 uint32_t hos_ui_texture_make(uint32_t slot, uint32_t format, uint32_t width, uint32_t height, const uint8_t *pixels);
+/* The game keeps letters in this texture (its NVNtexture's guest address), as pictures of their coverage and nothing else:
+   the programs its package gives the role `letters` draw them sharp at any size. To be said once the texture is made, and as
+   often as the game writes into it: the renderer may start later. An address of no texture is nothing. Any thread. */
+void hos_texture_letters(uint64_t texture);
 /* The game's texture heap compaction copies a texture's storage next, `size` bytes from `src` to `dst`. Any thread. */
 void hos_texture_storage_copying(uint64_t src, uint64_t dst, uint64_t size);
 /* The game's texture heap compaction has copied a round's textures and gives them their new addresses next. Any thread. */
@@ -721,6 +725,8 @@ extern volatile int hos_scene_rgba16f;
 extern volatile int hos_scene_rgba16f_wanted;
 /* The fixed resolution path held by the host (`dynres.fixedPath`, `render.fixedScale*`). */
 extern volatile int hos_fixed_resolution;
+/* An upscaler of the PC's, or a plain stretch, draws in place of the game's own upscale (the Insert menu's Upscaler). */
+extern volatile int hos_upscaler_draws;
 /* The dynamic path's frames so far (`dynres.dynamicFrame` counts them; the host holds the fixed path from 30). */
 extern volatile int hos_dynres_runs;
 /* The fixed path's scale, a float's bits (the Insert menu's Resolution; 1.0 as shipped). */

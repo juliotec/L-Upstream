@@ -72,6 +72,7 @@ between = ["constexpr size_t kNgxKept", "namespace fs = std::filesystem;"]
 source = "gpu/vk/vk_draw.cpp"
 parts = [
   { block = "[[gnu::noinline]] static void game_aa_clear_color(" },
+  { block = "static bool game_aa_unwanted(" },
   { block = "static bool game_aa_left_out(" },
 ]
 
@@ -181,11 +182,16 @@ between = ["SkinnedDraw skinned;", "temporal_note_skinned_draw(skinned);"]
 source = "gpu/vk/vk_dlssg.cpp"
 block = "std::vector<std::wstring> dlss_runtime_folders(const std::wstring& game)"
 
+[temporal_take_engine]
+source = "gpu/vk/vk_temporal.cpp"
+block = "void take_engine(State& s, const Engine& engine)"
+
 [temporal_dispatch]
 source = "gpu/vk/vk_temporal.cpp"
-between = ["if (!dview) return no(\"no view of the scene depth\");", "    if (ready < 0)"]
+between = ["if (!dview.view) return no(\"no view of the scene depth\");", "    if (ready < 0)"]
+end_first = true
 replace = [
-  ["if (!dview) return no(\"no view of the scene depth\");", ""],
+  ["if (!dview.view) return no(\"no view of the scene depth\");", ""],
 ]
 
 [fg_close]

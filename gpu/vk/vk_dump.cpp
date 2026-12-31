@@ -33,7 +33,7 @@ struct Item {
     uint32_t w = 0, h = 0, src_w = 0, src_h = 0;
     Kind kind = KIND_FLOAT;
     bool rgb9e5 = false;   // (longshot, RX_VK_DUMP_9E5: an R11G11B10 image's words read as RGB9E5)
-    int depth_bytes = 0;   // (a depth image: copied as it is, w x h = the level's; 2 = D16, 4 = D32F or D24 in 32 bits)
+    int depth_bytes = 0;   // (a depth image: copied as it is, w x h = the level's; 1 = its stencil, 2 = D16, 4 = D32F or D24 in 32 bits)
     bool depth_float = false;
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint64_t gpu = 0;
@@ -119,7 +119,8 @@ void depth_to_float(Item& it, std::vector<float>& out) {
                 o[2] = (float)((word >> 18) & 0x1ff) * scale;
                 continue;
             }
-            if (it.depth_bytes == 2) v = ((const uint16_t*)it.map)[at] / 65535.0f;
+            if (it.depth_bytes == 1) v = ((const uint8_t*)it.map)[at] / 255.0f;
+            else if (it.depth_bytes == 2) v = ((const uint16_t*)it.map)[at] / 65535.0f;
             else if (it.depth_float) std::memcpy(&v, (const uint8_t*)it.map + at * 4, 4);
             else v = (((const uint32_t*)it.map)[at] & 0xFFFFFF) / 16777215.0f;
             float* o = &out[((size_t)y * w + x) * 4];
@@ -336,7 +337,7 @@ bool step_wanted(int step, const char* what) {
     return step >= lo && step <= hi;
 }
 
-void dump_image(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, const char* what) {
+void dump_image(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, const char* what, bool stencil) {
     if (!dump_armed || !tex || !tex->image || tex->samples != VK_SAMPLE_COUNT_1_BIT) return;
     if (!step_wanted(seq, what)) return void(seq++);
     // (RX_VK_DUMP_DEPTH_ONLY=1: the passes' colour targets left out, depth only (per-draw dumps of big targets fit))
@@ -369,7 +370,7 @@ void dump_image(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t laye
         it.what = std::string(what) + " #" + std::to_string(tex->id);
         level = std::min(level, tex->levels - 1);
         it.src_w = it.w = std::max(1u, tex->width >> level), it.src_h = it.h = std::max(1u, tex->height >> level);
-        it.depth_bytes = tex->format == VK_FORMAT_D16_UNORM || tex->format == VK_FORMAT_D16_UNORM_S8_UINT ? 2 : 4;
+        it.depth_bytes = stencil ? 1 : tex->format == VK_FORMAT_D16_UNORM || tex->format == VK_FORMAT_D16_UNORM_S8_UINT ? 2 : 4;
         it.depth_float = tex->format == VK_FORMAT_D32_SFLOAT || tex->format == VK_FORMAT_D32_SFLOAT_S8_UINT;
         if (!create_buffer((uint64_t)it.w * it.h * it.depth_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, it.buffer,
                            it.buffer_alloc, &it.map))
@@ -378,8 +379,8 @@ void dump_image(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t laye
         const VkImageLayout src_layout =
             !raw_9e5 && is_tracked_layout_texture(tex) ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
         if (!raw_9e5) texture_transition_layout(cmd, tex, src_layout);
-        const VkBufferImageCopy c{0, 0, 0, {(VkImageAspectFlags)(raw_9e5 ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT), level,
-                                            std::min(layer, tex->layers - 1), 1}, {0, 0, 0},
+        const VkImageAspectFlags aspect = raw_9e5 ? VK_IMAGE_ASPECT_COLOR_BIT : stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
+        const VkBufferImageCopy c{0, 0, 0, {aspect, level, std::min(layer, tex->layers - 1), 1}, {0, 0, 0},
                                   {it.w, it.h, 1}};
         vkCmdCopyImageToBuffer(cmd, tex->image, src_layout, it.buffer, 1, &c);
         host_read_barrier(cmd);

@@ -37,11 +37,15 @@ struct State {
     std::mutex mu;
     Camera cam;
     int stretch_rgba = 0, stretch_rgba_set = 0, stretch_rgba_layout = 0, out = 11, out_layout = 12, linear = 13;
+    int out_hdr = 61, out_hdr_layout = 62, out_rgba = 63, out_rgba_layout = 64;
     int mako[2] = {41, 42}, mako_layout[2] = {51, 52};
     const Texture* mako_picture = nullptr;
     uint64_t mako_frame = 0;
 } state;
 static State& st() { return state; }
+static bool encoded = true, mako_linear = false;
+static bool linear_input(uint64_t) { return !encoded; }
+static bool make_rgba_output() { return true; }
 static bool mako_makes = true, tone = true, pipelines = true, rgba_pipeline = true;
 static bool make_mako(bool) { return mako_makes; }
 static int mode = ur::OFF, enabled = -1;
@@ -80,7 +84,8 @@ static void vkCmdPushDescriptorSetKHR(int, int, int layout, int, int, const VkWr
 }
 static void vkCmdPushConstants(int, int layout, int, int, size_t size, const void* data) {
     CHECK(layout == bound_layout);
-    pushed_size = size, pushed_sharpness = size == 12 ? ((const float*)data)[2] : -1;
+    pushed_size = size, pushed_sharpness = size == 16 ? ((const float*)data)[2] : -1;
+    mako_linear = size == 16 && ((const int*)data)[3];
 }
 static void vkCmdDispatch(int, uint32_t x, uint32_t y, int) { ++dispatches, groups_x = x, groups_y = y; }
 namespace stereo {
@@ -140,7 +145,7 @@ TEST_CASE("Off's and MAKO's stretch with the RGBA16F scene") {
     CHECK_FALSE(temporal_mako_drew(&out));   // (Off's picture is sharpened by the Sharpness pass, not MAKO's)
     mode = ur::MAKO, settings.sharpness = 80;
     CHECK(run(in, out));
-    CHECK((bound_pipe == 41 && bound_layout == 51 && pushed_size == 12 && pushed_sharpness > 0.79f && pushed_sharpness < 0.81f));
+    CHECK((bound_pipe == 41 && bound_layout == 51 && pushed_size == 16 && !mako_linear && pushed_sharpness > 0.79f && pushed_sharpness < 0.81f));
     CHECK((!temporal_mako_drew(&in) && temporal_mako_drew(&out) && !temporal_mako_drew(&out)));   // (once, that picture)
     in.format = out.format = 97;
     CHECK(run(in, out));
@@ -148,6 +153,13 @@ TEST_CASE("Off's and MAKO's stretch with the RGBA16F scene") {
     mako_makes = false, in.format = out.format = 122;   // (MAKO's shader not made: the linear stretch, still sharpened)
     CHECK(run(in, out));
     CHECK((bound_pipe == 11 && pushed_size == 8 && !temporal_mako_drew(&out)));
+    encoded = false;   // (a game whose upscale takes linear light: written as it is read, or told to MAKO)
+    CHECK(run(in, out));
+    CHECK((bound_pipe == 61 && bound_layout == 62));
+    mako_makes = true;
+    CHECK(run(in, out));
+    CHECK((bound_pipe == 41 && mako_linear));
+    encoded = true;
     // F4: when graphics stretch fails/declines, stretch() MUST NOT fall back to compute stretch_record with an
     // attachment-only view (out_view == 0 or out_view == out_attach_view), and MUST preserve state.cam.valid for retry.
     mode = ur::OFF;

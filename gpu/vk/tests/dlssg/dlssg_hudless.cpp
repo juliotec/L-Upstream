@@ -311,7 +311,7 @@ Texture picture;   // (the gameplay upscale's output, 2560x1440: the presented p
 // (one present: the gameplay upscale's picture copied first unless with_copy is false (a menu, a movie), then the present;
 // DLSS-G's inputs for it taken (vk_temporal.cpp dlss_fg_inputs); the three sets free again, no display thread here)
 bool present(bool with_copy = true, bool pq = false) {
-    if (with_copy) framegen_hud_before(cmd, &picture, 0);
+    if (with_copy) framegen_hud_before(cmd, &picture, 0, false);
     fgs().inputs++;
     clock_ns += 16666667;
     frame_no++;
@@ -487,7 +487,7 @@ static int run_case(const char* name) {
     for (const auto& [now, most] : {std::pair{1, 3}, std::pair{2, 0}}) {
         fg_now = now, fg_most = most;
         const size_t c = copies.size(), p = passes.size();
-        framegen_hud_before(cmd, &picture, 0);
+        framegen_hud_before(cmd, &picture, 0, false);
         hud_source_at(cmd, 0, 2560, 1440, 0, 0, 2560, 1440, false);
         EXPECT(copies.size() == c && passes.size() == p,
                "the HUD copies are made with neither FSR 3.1 nor DLSS FG making the frames: memory and GPU time for none");
@@ -496,7 +496,7 @@ static int run_case(const char* name) {
     fg_now = 2, fg_most = 0, fsr3fi::wanted = false, fsr4_wanted = true;
     {
         const size_t c = copies.size(), p = passes.size();
-        framegen_hud_before(cmd, &picture, 0);
+        framegen_hud_before(cmd, &picture, 0, false);
         EXPECT(hud_source_at(cmd, 0, 2560, 1440, 0, 0, 2560, 1440, false) && copies.size() > c && passes.size() > p &&
                    hud.layered,
                "with FSR 4 FG alone (FSR 3.1 and DLSS FG off), no HUD-less copy/layer was made for FSR 4 FG");
@@ -561,7 +561,7 @@ static int run_case(const char* name) {
         // (a frame of play: the gameplay upscale's picture, then its present)
         auto before = picture_copies();
         frame_no++;
-        framegen_hud_before(cmd, &picture, 0);
+        framegen_hud_before(cmd, &picture, 0, false);
         const auto after_copy = picture_copies();
         const size_t p0 = passes.size(), s0 = scales.size(), h0 = hdrs.size(), b0 = blits.size();
         const SlOut o = sl_hudless(cmd, false, true, full, 2560, 1440, swap);
@@ -605,7 +605,7 @@ static int run_case(const char* name) {
         // (DLSS-G paused (no inputs) or not asked: nothing copied, none made)
         for (const int making : {0, 2}) {
             sl_making = making, before = picture_copies(), frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             EXPECT(picture_copies() == before && !sl_hudless(cmd, false, true, full, 2560, 1440, swap).made,
                    "Streamline's DLSS-G not making the frames: the picture still copied for a HUD-less picture");
         }
@@ -613,7 +613,7 @@ static int run_case(const char* name) {
         if (!sl_off) {
             // (bars beside the picture: the image black there and the picture at its place, as the swapchain image)
             frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             const size_t c0 = clears.size();
             const SlOut b = sl_hudless(cmd, false, true, PresentRect{320, 0, 1920, 1080}, 2560, 1080, swap);
             const Made_img* bb = image_of(b.view);
@@ -625,7 +625,7 @@ static int run_case(const char* name) {
             // (no scale pass (allow_scale false: SDR at the window's size, the filter Off, the usual case): the HUD-less
             // copy blitted into place as the picture is)
             frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             const size_t sc = scales.size();
             const SlOut d = sl_hudless(cmd, false, false, full, 2560, 1440, swap);
             const Made_img* copy = image_of(last_mask()->views[4]);
@@ -634,20 +634,20 @@ static int run_case(const char* name) {
                    "Streamline, no scale pass: the HUD-less copy is not blitted into place as the picture is");
             // (a mod's output effect on: none, as the effect would run twice a frame)
             fx_on = true, frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             const size_t pp = passes.size();
             EXPECT(!sl_hudless(cmd, false, true, full, 2560, 1440, swap).made && passes.size() == pp,
                    "Streamline: a HUD-less picture made while a mod's output effect is on (it would run twice a frame)");
             fx_on = false;
             // (the effect off again: that present's copy not made (it could not use one), nor taken by the next present)
             before = picture_copies(), frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             EXPECT(picture_copies() == before && !sl_hudless(cmd, false, true, full, 2560, 1440, swap).made,
                    "Streamline: the picture copied before the HUD for a present with a mod's output effect on (it cannot use "
                    "it), or that copy taken by a later present");
             // (Expanded HDR: the HDR pass after the scale pass, as the picture's, into the HDR10 swapchain's format)
             dev.hdr = true, frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             const SlOut x = sl_hudless(cmd, false, true, full, 2560, 1440, swap10);
             const Made_img* xb = image_of(x.view);
             EXPECT(x.made && hdrs.back().src == scales.back().out_view && !hdrs.back().pq && hdrs.back().dw == 2560 &&
@@ -656,7 +656,7 @@ static int run_case(const char* name) {
                    "as the picture does");
             // (Expanded HDR without the scale pass: the HDR pass reads the HUD-less copy itself)
             frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             const SlOut xn = sl_hudless(cmd, false, false, full, 2560, 1440, swap10);
             EXPECT(xn.made && hdrs.back().src == last_mask()->views[4] && hdrs.back().sw == 2560 && hdrs.back().sh == 1440 &&
                        hdrs.back().dw == 2560 && blits.back().src == hdrs.back().out && blits.back().dst == xn.image,
@@ -665,7 +665,7 @@ static int run_case(const char* name) {
             // (Native HDR: a 10-bit copy of the frame, the scene under the HUD encoded as HDR10 (hudless_pq), then the
             // 10-bit scale pass and the HDR pass, as the picture's)
             picture.format = VK_FORMAT_R16G16B16A16_SFLOAT, frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             const SlOut n = sl_hudless(cmd, true, true, full, 2560, 1440, swap10);
             const Pass* nmask = last_mask();
             const Pass* pq = last_pq(hud);
@@ -678,7 +678,7 @@ static int run_case(const char* name) {
                    "scaled and through the HDR pass as the picture is");
             // (the encode's pass not made: none, not the linear copy)
             refuse_pq(hud), frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             EXPECT(!sl_hudless(cmd, true, true, full, 2560, 1440, swap10).made,
                    "Streamline, Native HDR: the linear copy is given as HUD-less when its encode was not made");
             dev.hdr = false, picture.format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
@@ -688,22 +688,22 @@ static int run_case(const char* name) {
             // (no view of the picture (an sRGB one, present_image_with_trial): none; no copy made then for the presents
             // that cannot use it, and the copy from before not taken by a later present; then back)
             frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             EXPECT(!sl_hudless(cmd, false, false, full, 2560, 1440, swap, VK_NULL_HANDLE).made,
                    "Streamline: a HUD-less picture made with no view of the picture");
             before = picture_copies(), frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             EXPECT(picture_copies() == before && !sl_hudless(cmd, false, false, full, 2560, 1440, swap).made,
                    "Streamline: the picture copied before the HUD while the present cannot use it, or that copy taken later");
             frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             EXPECT(sl_hudless(cmd, false, false, full, 2560, 1440, swap).made,
                    "Streamline: no HUD-less picture once the present can use the copy again");
             // (a crop of the picture at an offset: the frame copy and the HUD mask at the crop's place)
             const int crop_box[4] = {16, 8, 2528, 1424};
             const PresentSourceRect cs = present_source_rect(2560, 1440, crop_box);
             frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             const size_t pc0 = passes.size();
             const SlOut cr = sl_hudless(cmd, false, false, PresentRect{0, 0, cs.w, cs.h}, cs.w, cs.h, swap, src, crop_box);
             bool at_crop = false;
@@ -716,14 +716,14 @@ static int run_case(const char* name) {
                    "Streamline, a crop of the picture: the frame copy or the HUD mask is not at the crop's place");
             // (the Insert menu open: DLSS-G off under it, so nothing copied and none made)
             menu_open = true, before = picture_copies(), frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             EXPECT(picture_copies() == before && !sl_hudless(cmd, false, false, full, 2560, 1440, swap).made,
                    "Streamline: the picture copied before the HUD, or a HUD-less picture made, with the Insert menu open");
             menu_open = false;
             // (the menu opened between a frame's copy and its present, then closed on a frame with no copy (a movie): the
             // copy from before the menu is not taken as that frame's)
             frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             menu_open = true;
             EXPECT(!sl_hudless(cmd, false, false, full, 2560, 1440, swap).made,
                    "Streamline: a HUD-less picture made with the Insert menu open");
@@ -733,35 +733,35 @@ static int run_case(const char* name) {
             // (a reduced Output resolution: the copy is not the presented picture's size, so none, and no copies made for
             // the presents that cannot use them, as for NGX)
             frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             EXPECT(!sl_hudless(cmd, false, false, PresentRect{0, 0, 2560, 1440}, 2560, 1440, swap, src, nullptr, 3840, 2160)
                         .made,
                    "Streamline: a HUD-less picture made from a copy that is not the presented picture's size");
             before = picture_copies(), frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             EXPECT(picture_copies() == before,
                    "Streamline, a reduced Output resolution: the picture still copied before the HUD, never used");
             (void)sl_hudless(cmd, false, false, full, 2560, 1440, swap);   // (back at the picture's size: copies again)
             frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             EXPECT(sl_hudless(cmd, false, false, full, 2560, 1440, swap).made,
                    "Streamline: no HUD-less picture once the copy is the presented picture's size again");
             // (the picture's size changed while nothing was copied (a mod's output effect on), then the effect off: the new
             // size is seen, and the copies and the HUD-less picture come again)
             fx_on = true, frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             (void)sl_hudless(cmd, false, false, full, 2560, 1440, swap);
             picture.width = 3840, picture.height = 2160;
             const PresentRect big{0, 0, 3840, 2160};
             frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             EXPECT(!sl_hudless(cmd, false, false, big, 3840, 2160, swap, src, nullptr, 3840, 2160).made,
                    "Streamline: a HUD-less picture made while a mod's output effect is on (it would run twice a frame)");
             fx_on = false, frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             (void)sl_hudless(cmd, false, false, big, 3840, 2160, swap, src, nullptr, 3840, 2160);   // (no copy since)
             before = picture_copies(), frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             const bool copied_big = picture_copies() == before + 1;
             const SlOut g = sl_hudless(cmd, false, false, big, 3840, 2160, swap, src, nullptr, 3840, 2160);
             const Made_img* gb = image_of(g.view);
@@ -772,22 +772,22 @@ static int run_case(const char* name) {
                    "ever again once it is off (the copy's old size is taken as a reduced Output resolution)");
             picture.width = 2560, picture.height = 1440;
             frame_no++;   // (that size's present: copies again)
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             (void)sl_hudless(cmd, false, false, full, 2560, 1440, swap);
             frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             FX_CHECK(sl_hudless(cmd, false, false, full, 2560, 1440, swap).made);
             // (a reduced Output resolution: the gameplay upscale's picture smaller than the presented one, so none; then the
             // setting back: the picture's own size again, and the copies and the HUD-less picture come again)
             picture.width = 2048, picture.height = 1152, frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             EXPECT(!sl_hudless(cmd, false, false, full, 2560, 1440, swap).made,
                    "Streamline: a HUD-less picture made from a copy that is not the presented picture's size");
             picture.width = 2560, picture.height = 1440, frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             (void)sl_hudless(cmd, false, false, full, 2560, 1440, swap);   // (no copy since)
             before = picture_copies(), frame_no++;
-            framegen_hud_before(cmd, &picture, 0);
+            framegen_hud_before(cmd, &picture, 0, false);
             const bool copied_back = picture_copies() == before + 1;
             EXPECT(copied_back && sl_hudless(cmd, false, false, full, 2560, 1440, swap).made,
                    "Streamline: a reduced Output resolution turned off, and no HUD-less picture ever again (the copy's "

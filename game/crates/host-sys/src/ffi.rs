@@ -587,6 +587,10 @@ unsafe extern "C" {
     /// game's UI binds) once made; 0 when it cannot be (no texture pool yet, a slot or a size out of range, no guest
     /// memory). A slot made again keeps its id while the game's pool does; its texture before is released.
     pub fn hos_ui_texture_make(slot: u32, format: u32, width: u32, height: u32, pixels: *const u8) -> u32;
+    /// The game keeps letters in this texture (its NVNtexture's guest address), as pictures of their coverage and nothing else:
+    /// the programs its package gives the role `letters` draw them sharp at any size. To be said once the texture is made, and as
+    /// often as the game writes into it: the renderer may start later. An address of no texture is nothing. Any thread.
+    pub fn hos_texture_letters(texture: u64);
     /// The game's texture heap compaction copies a texture's storage next, `size` bytes from `src` to `dst`. Any thread.
     pub fn hos_texture_storage_copying(src: u64, dst: u64, size: u64);
     /// The game's texture heap compaction has copied a round's textures and gives them their new addresses next. Any thread.
@@ -629,6 +633,8 @@ unsafe extern "C" {
     pub static hos_scene_rgba16f_wanted: AtomicI32;
     /// The fixed resolution path held by the host (`dynres.fixedPath`, `render.fixedScale*`).
     pub static hos_fixed_resolution: AtomicI32;
+    /// An upscaler of the PC's, or a plain stretch, draws in place of the game's own upscale (the Insert menu's Upscaler).
+    pub static hos_upscaler_draws: AtomicI32;
     /// The dynamic path's frames so far (`dynres.dynamicFrame` counts them; the host holds the fixed path from 30).
     pub static hos_dynres_runs: AtomicI32;
     /// The fixed path's scale, a float's bits (the Insert menu's Resolution; 1.0 as shipped).
@@ -970,6 +976,7 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_prompts_font_entry(_: u32) -> u32 { 0 }
     pub unsafe extern "C" fn pg_prepare_startup(_: *const u8, _: usize, _: *const c_int, _: *mut PgStartupPlacement, _: *const *mut u8, _: *const usize, _: *const c_int) -> c_int { 0 }
     pub unsafe extern "C" fn hos_ui_texture_make(_: u32, _: u32, _: u32, _: u32, _: *const u8) -> u32 { 0 }
+    pub unsafe extern "C" fn hos_texture_letters(_: u64) {}
     pub unsafe extern "C" fn hos_texture_storage_copying(_: u64, _: u64, _: u64) {}
     pub unsafe extern "C" fn hos_texture_storage_moves() {}
     pub unsafe extern "C" fn hos_texture_storage_moving(_: u64, _: u64, _: u64, _: c_int) {}

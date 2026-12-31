@@ -57,6 +57,8 @@ struct Pass { uint32_t wm_or = 0, wm_n = 0; } ps;
 Pass& pass() { return ps; }
 bool dump_on() { return false; }
 uint32_t unseen_of(const NvnState&, const Targets&) { return 0; }   // (unseen_rows.cpp's)
+static ViewShift moved;
+ViewShift view_shift(const NvnState&, const Targets&) { return moved; }
 #define LSVK_IN_VK_DRAW   // (the draw path's own: it notes the generations)
 #include "cut/sun_gen_hit.inc"
 int gen_hits = 0;
@@ -118,6 +120,12 @@ static int run_case(const char* c) {
     const int n = bias_calls;
     draw(s, sun_map(), wall);
     NEED(biased() && bias_calls == n);   // (the fast path keeps it)
+    moved.px[0] = 0.25f;                 // (the same packed state, its viewport moved: set again)
+    draw(s, sun_map(), wall);
+    NEED(cb.dyn_fast.shift == moved);
+    moved = {};
+    draw(s, sun_map(), wall);
+    NEED(cb.dyn_fast.shift == moved);
     draw(s, sun_map(), leaves);
     NEED(unbiased());                    // (the same packed state, a cut-out caster: taken back)
     draw(s, sun_map(), wall);
@@ -157,6 +165,13 @@ static int run_case(const char* c) {
     dyn_gen = 7;                         // (from here the state's generation stands: the fast path that packs nothing)
     draw(s, sun_map(), wall);
     NEED(biased() && gen_hits == 0);
+    draw(s, sun_map(), wall);
+    NEED(biased() && gen_hits == 1);
+    moved.px[1] = 0.25f;                 // (the viewport's shift alone changed: not a hit, then one)
+    draw(s, sun_map(), wall);
+    NEED(gen_hits == 1 && cb.dyn_fast.shift == moved);
+    moved = {}, gen_hits = 0;
+    draw(s, sun_map(), wall);
     draw(s, sun_map(), wall);
     NEED(biased() && gen_hits == 1);
     draw(s, sun_map(), leaves);

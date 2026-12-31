@@ -36,9 +36,9 @@ struct Push {
     float jitter[2];
     int32_t size[2];
     float amount, sky;
-    int32_t deep;
+    int32_t deep, encoded;
 };
-static_assert(sizeof(Push) == 44);
+static_assert(sizeof(Push) == 48);
 
 struct Dead {
     uint64_t frame, value;
@@ -202,6 +202,12 @@ const char* not_sharpened(const Texture* t) {
     return nullptr;
 }
 
+/// Not this frame: why, logged when it changes
+bool not_now(State& s, const char* why) {
+    if (s.told != why) s.told = why, logf("vk: sharpness: not drawn now: %s", why);
+    return false;
+}
+
 /// The scene's depth for the shader: its view and what the shader needs of it. Null when the frame has none to take
 /// (in: the upscale's input. A network that takes another picture than the scene is not sharpened by the scene's depth)
 VkImageView scene_depth(VkCommandBuffer cmd, const Texture* in, Push& pc, VkImageLayout& layout) {
@@ -244,40 +250,31 @@ bool sharpen_depth_wanted() {
     return !off && sharpen_on();
 }
 
-bool sharpen_run(VkCommandBuffer cmd, Texture* picture, const Texture* in) {
-    const int row = std::clamp(settings_now().sharpness, 0, 100);
-    if (!row) return false;
-    texture_ensure_color_storage(picture);
-    State& s = st();
-    std::lock_guard lk(s.mu);
-    const char* why = not_sharpened(picture);
-    const bool rgba = picture && picture->format == VK_FORMAT_R16G16B16A16_SFLOAT;
-    if (!why && !rgba && !packed_stores()) why = "the device does not store into B10G11R11";
-    if (!why && !make_format(s, rgba)) why = "its shader was not made";
-    const VkImageView view = why ? VK_NULL_HANDLE : picture_view(s, picture);
-    if (!why && !view) why = "no view of the picture";
-    if (!why) end_pass(cmd);
-    if (!why && !make_copy(cmd, s, picture->width, picture->height, picture->format)) why = "no room for its copy";
-    if (why) {
-        if (s.told != why) s.told = why, logf("vk: sharpness: not drawn now: %s", why);
-        return false;
-    }
+namespace {
+/// The picture (image, w x h, in GENERAL, its view to store into) sharpened in place; in: the upscale's input, for its depth;
+/// encoded: the picture is encoded for the screen, not linear light; eyes: its layers. With s.mu held, outside a pass
+bool sharpen(VkCommandBuffer cmd, State& s, VkImage image, VkImageView view, uint32_t w, uint32_t h, VkFormat format,
+             const Texture* in, bool encoded, uint32_t eyes, int row) {
+    const bool rgba = format == VK_FORMAT_R16G16B16A16_SFLOAT;
+    const char* why = nullptr;
+    if (!view) why = "no view of the picture";
+    if (!why && !make_copy(cmd, s, w, h, format)) why = "no room for its copy";
+    if (why) return not_now(s, why);
     s.told = nullptr;
     struct Disturbed {   // (the draw path's pushes and bindings are gone: they are made again)
         ~Disturbed() { draw_state_disturbed(); }
     } disturbed;
     GprofSpan span(cmd, "m sharpen");
-    const uint32_t w = picture->width, h = picture->height;
     Push pc{};
     pc.size[0] = (int32_t)w, pc.size[1] = (int32_t)h;
     pc.amount = (float)row / 100.0f;
+    pc.encoded = encoded;
     full_barrier(cmd, "sharpness: the picture as the upscaler wrote it");
     VkImageLayout depth_layout = VK_IMAGE_LAYOUT_GENERAL;
     const VkImageView depth = scene_depth(cmd, in, pc, depth_layout);
-    const uint32_t eyes = stereo::drawn_once() ? 1 : picture->eyes;
     for (uint32_t eye = 0; eye < eyes; eye++) {   // (a picture for each eye, vk_stereo.h: one after the other)
         const VkImageCopy copy{{VK_IMAGE_ASPECT_COLOR_BIT, 0, eye, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {w, h, 1}};
-        vkCmdCopyImage(cmd, picture->image, VK_IMAGE_LAYOUT_GENERAL, s.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+        vkCmdCopyImage(cmd, image, VK_IMAGE_LAYOUT_GENERAL, s.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
         full_barrier(cmd, "sharpness: its copy");
         // (with no depth its binding is given the copy, which the shader does not read there)
         const VkImageView of = !depth ? s.view : eye ? stereo::right_view(depth) : depth;
@@ -297,7 +294,6 @@ bool sharpen_run(VkCommandBuffer cmd, Texture* picture, const Texture* in) {
         vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
         full_barrier(cmd, "sharpness: the picture sharpened");
     }
-    texture_written(picture);
     s.ran = texture_frame_no();
     const int how = row * 4 + (depth ? 2 : 0) + (rgba ? 1 : 0);
     if (s.told_how != how) {
@@ -307,6 +303,35 @@ bool sharpen_run(VkCommandBuffer cmd, Texture* picture, const Texture* in) {
         logf("vk: sharpness: %d%% on the 3D scene before the HUD, %ux%u, %s, %s", row, w, h, rgba ? "RGBA16F" : "B10G11R11", by);
     }
     return true;
+}
+} // namespace
+
+bool sharpen_run(VkCommandBuffer cmd, Texture* picture, const Texture* in) {
+    const int row = std::clamp(settings_now().sharpness, 0, 100);
+    if (!row) return false;
+    texture_ensure_color_storage(picture);
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    const char* why = not_sharpened(picture);
+    const bool rgba = picture && picture->format == VK_FORMAT_R16G16B16A16_SFLOAT;
+    if (!why && !rgba && !packed_stores()) why = "the device does not store into B10G11R11";
+    if (!why && !make_format(s, rgba)) why = "its shader was not made";
+    if (why) return not_now(s, why);
+    end_pass(cmd);
+    const uint32_t eyes = stereo::drawn_once() ? 1 : picture->eyes;
+    if (!sharpen(cmd, s, picture->image, picture_view(s, picture), picture->width, picture->height, picture->format, in, false, eyes, row))
+        return false;
+    texture_written(picture);
+    return true;
+}
+
+bool sharpen_encoded(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h) {
+    const int row = std::clamp(settings_now().sharpness, 0, 100);
+    if (!row) return false;
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    if (!make_format(s, true)) return not_now(s, "its shader was not made");
+    return sharpen(cmd, s, image, view, w, h, VK_FORMAT_R16G16B16A16_SFLOAT, nullptr, true, 1, row);
 }
 
 void sharpen_poll() {

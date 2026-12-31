@@ -1,6 +1,6 @@
 /* The console's own DLSS as NVN2 gives it to a game (nvnDlss*, nvnCommandBufferEvaluateDlss): the objects a game keeps and what
-   an evaluation covers. No network runs here: nvn_native.c records an evaluation as a scaled copy of the picture, and the
-   motion, the depth and the jitter are kept with the parameters for an upscaler of the PC's.
+   an evaluation covers. No network runs here: nvn_native.c records an evaluation (NOP_EVAL_DLSS) with its motion, its depth and
+   its jitter, for the renderer to give an upscaler of the PC's, and as a scaled copy of the picture for when none draws.
    The builder and the parameters have NVN2's own layout, as code compiled with its inline setters writes them. */
 #ifndef HOS_NVN_DLSS_H
 #define HOS_NVN_DLSS_H
@@ -16,7 +16,7 @@ typedef struct {
     uint32_t flags;
     int32_t method, preset, width, height, entries;
 } nvn_dlss_builder;
-typedef struct { uint32_t magic; int32_t method, preset, width, height; } nvn_dlss_network;
+typedef struct { uint32_t magic; int32_t method, preset, width, height, flags; } nvn_dlss_network;
 
 typedef struct { uint64_t tex, view; } nvn_dlss_image;   /* guest addresses: a texture and its view, 0 none */
 typedef struct {

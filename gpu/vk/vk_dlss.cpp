@@ -1611,7 +1611,7 @@ bool evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
     // DLSS's mask of where to lean on this frame's colour, as large as the chain's inputs. Without one the parameter stays
     // null, as before)
     LsNgxResource bias{};
-    if (reactive::Mask m; reactive::mask(cmd, f.render_w, f.render_h, f.color.width, f.color.height, f.color.view, m)) {
+    if (reactive::Mask m; temporal_mask(cmd, f, m)) {
         bias = ngx_image(m.view, m.image, m.format, m.image_width, m.image_height, false);
         ep.bias = &bias;
     }

@@ -82,7 +82,8 @@ void copy_to(VkBuffer b,size_t n) {
     if(n!=a->gpu.size()||payload.size()!=n){std::fprintf(stderr,"bad copy range\n");std::exit(8);}
     a->gpu=payload;a->copied=true;a->host=implicit_host;work_epoch++;
 }
-void vkCmdCopyImageToBuffer(VkCommandBuffer,VkImage,VkImageLayout,VkBuffer b,uint32_t,const VkBufferImageCopy*){copy_to(b,payload.size());}
+VkImageAspectFlags copied_aspect=0;
+void vkCmdCopyImageToBuffer(VkCommandBuffer,VkImage,VkImageLayout,VkBuffer b,uint32_t,const VkBufferImageCopy* c){copied_aspect=c->imageSubresource.aspectMask;copy_to(b,payload.size());}
 void vkCmdCopyBuffer(VkCommandBuffer,VkBuffer,VkBuffer b,uint32_t,const VkBufferCopy* c){copy_to(b,c->size);}
 void vkCmdBlitImage(VkCommandBuffer,VkImage,VkImageLayout,VkImage,VkImageLayout,uint32_t,const VkImageBlit*,VkFilter){work_epoch++;}
 void wait_value(uint64_t) {
@@ -187,13 +188,18 @@ static int run_one(const std::string& which,bool coh,bool imp) {
                 const uint8_t x=(uint8_t)std::lround(v*255.f);
                 expected.insert(expected.end(),{x,x,x,255});
             }
+        } else if(which=="stencil") {   // (a D24S8's stencil, a byte a pixel)
+            t.aspect=VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT;
+            t.width=4;t.format=VK_FORMAT_D24_UNORM_S8_UINT;
+            upload(std::vector<uint8_t>{0,1,0x42,255});
+            expected={0,0,0,255,1,1,1,255,0x42,0x42,0x42,255,255,255,255,255};
         } else if(which=="rgb9e5") {
             t.format=VK_FORMAT_B10G11R11_UFLOAT_PACK32;
             upload(std::vector<uint32_t>{(16u<<27)|(256u<<18)|(128u<<9)|64u,
                                         (16u<<27)|(64u<<18)|(256u<<9)|128u});
             expected={64,128,255,255,128,255,64,255};
         } else upload(floats);
-        dump_image(cmd,&t,0,0,which.c_str());
+        dump_image(cmd,&t,0,0,which.c_str(),which=="stencil");
     }
     require(dump_pending() && allocations.size()==1,"producer queues copy");
     consume_dump(true);
@@ -219,6 +225,7 @@ static int run_one(const std::string& which,bool coh,bool imp) {
         }
     } else {
         require(png==expected,"actual typed dump output");
+        if(which=="stencil")require(copied_aspect==VK_IMAGE_ASPECT_STENCIL_BIT,"the stencil is what is copied");
         if(which=="nan-inf")require(lines[0].find("NaN 1, Inf 1 of 3")!=std::string::npos,"NaN/Inf statistics");
         if(which=="raw") {
             std::ifstream f;
@@ -246,7 +253,7 @@ static int run_case(const char* name) {
 }
 
 TEST_CASE("dump readback: typed output, cache and domain controls, wait and cleanup") {
-    const char* cases[] = {"float", "uint", "sint", "nan-inf", "d16", "d24", "d32", "depth-scaled", "rgb9e5", "ssbo",
+    const char* cases[] = {"float", "uint", "sint", "nan-inf", "d16", "d24", "stencil", "d32", "depth-scaled", "rgb9e5", "ssbo",
                            "ssbo-tail", "raw", "stats", "empty", "long-path-fit", "long-path-over", "long-path-utf8",
                            "long-path-at", "long-path-cut", "long-path-raw"};
     for (const char* c : cases)

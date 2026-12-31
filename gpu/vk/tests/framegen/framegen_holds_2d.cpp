@@ -1,6 +1,7 @@
 // Frame generation holds on 2D menus and loads (no 3D scene this frame) for every maker and mode, and stays on for every
 // 3D route (the game's own, FSR 3.1, temporal, TAAU, DLSS): vk_temporal.cpp's scene notes, vk_draw.cpp's stand-ins and
 // vk_framegen.cpp's framegen_record run together; and dispatch's stamping order.
+#include "gpu/vk/camera_block.h"
 #include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "check.h"
 #include "game_shaders_given.h"
@@ -69,6 +70,8 @@ struct Camera {
     uint64_t frame = 0;
     VkFormat scene_format = VK_FORMAT_UNDEFINED;
     const Texture* color = nullptr;
+    bool placed = false, flip = false;
+    VkImageView whole_depth = VK_NULL_HANDLE;
     bool valid = false;
 };
 struct SceneDepth {
@@ -161,7 +164,10 @@ static void note_output(const Texture* out, uint32_t level) {
 }
 static void free_dead(bool) {}
 static void pre_learn(TemporalState&) {}
-static bool stretch_record(VkCommandBuffer, VkImageView, VkImageLayout, Texture*, VkImageView, uint32_t, uint32_t, bool* = nullptr) { return true; }
+static bool stretch_record(VkCommandBuffer, VkImageView, VkImageLayout, Texture*, VkImageView, uint32_t, uint32_t, bool, bool* = nullptr) { return true; }
+static bool linear_input(uint64_t) { return false; }
+static void camera_refused(const char*, uint32_t, uint32_t, uint64_t, const float*) {}
+static void temporal_camera_jitter(const Texture*, uint32_t, uint32_t, float*, float*, float* jitter) { jitter[0] = jitter[1] = 0; }
 static bool fail(const char*) { return false; }
 template <class... T> static void logf(const char*, T...) {}
 static int g_draw_engine_calls = 0;
@@ -187,8 +193,15 @@ static bool stretch(VkCommandBuffer, uint64_t, bool known, Texture* in, VkImageV
     ++g_stretch_calls;
     return true;
 }
+struct HostStub { int (*depth_minus_w)() = [] { return 1; }; };
+static const HostStub host_stub;
+static const HostStub* const host = &host_stub;
+static VkImageView whole_scene(VkCommandBuffer, TemporalState&, Camera&, const Texture*, VkImageView view, Texture&) { return view; }
+bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImageView in_view, Texture* out,
+                      VkImageView out_view, uint32_t out_level, VkImageView out_attach_view = VK_NULL_HANDLE,
+                      bool encoded = false);
 static bool draw_engine(VkCommandBuffer, TemporalState&, int, const Camera&, uint64_t, bool, Texture*, VkImageView,
-                        Texture*, VkImageView, uint32_t) {
+                        Texture*, VkImageView, uint32_t, bool) {
     ++g_draw_engine_calls;
     g_dlss_fg_inputs_ready = 1;
     return true;
@@ -270,8 +283,6 @@ static PFN_vkCmdPushDescriptorSetKHR vkCmdPushDescriptorSetKHR = &push_desc_stub
 static void vkCmdPushConstants(VkCommandBuffer, VkPipelineLayout, VkShaderStageFlags, uint32_t, uint32_t, const void*) {}
 static void vkCmdDispatch(VkCommandBuffer, uint32_t, uint32_t, uint32_t) {}
 static void full_barrier(VkCommandBuffer) {}
-static bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImageView in_view, Texture* out,
-                             VkImageView out_view, uint32_t out_level, VkImageView out_attach_view = VK_NULL_HANDLE);
 #define State TemporalState
 #include "cut/fg_h2d_temporal.inc"
 #include "cut/fg_h2d_fsr3.inc"
@@ -324,6 +335,11 @@ static bool typed_upscale(VkCommandBuffer, VkImageView, VkImageView, Texture*, u
 }
 static void route_publish(upscale_route::Route, bool, const Texture*, const Texture*, uint32_t, int = 0, bool = false) {}
 static const GameShadersGiven given("upscaler fd029a317a9a4b94");
+[[maybe_unused]] static VkFormat last_view_format = VK_FORMAT_UNDEFINED;
+// (no game's own DLSS here: vk_temporal.cpp)
+[[maybe_unused]] static bool temporal_was_given(const Texture*) { return false; }
+[[maybe_unused]] static bool temporal_given_upscale(VkCommandBuffer, uint64_t, const Texture*, Texture*, VkFormat) { return false; }
+[[maybe_unused]] static void texture_written(Texture*) {}
 static void temporal_stand_in_out_tex(uint32_t out_handle, VkFormat storage_fmt, Texture** out, uint32_t* level) {
     texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, storage_fmt, out, level);
 }
