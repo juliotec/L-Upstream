@@ -929,7 +929,10 @@ struct ImageMove {
 /// vram_compact::kept_only); false without the pool
 bool textures_pool_usage(uint64_t* block_bytes, uint64_t* free_bytes, uint64_t* kept_bytes = nullptr,
                          uint64_t* reserved_bytes = nullptr);
+/// Per-pool returnable free bytes for VRAM compaction backoff (0: large texture_pool, 1: texture_small_pool).
+bool textures_pool_split_returnable(uint64_t* large_ret, uint64_t* small_ret);
 bool image_compact_begin(uint64_t max_bytes_a_pass, uint32_t max_moves_a_pass);
+bool image_compact_begin_pool(uint64_t max_bytes_a_pass, uint32_t max_moves_a_pass, int force_pool);
 bool image_compact_active();
 /// A pass begun: the moves VMA asks for. False: nothing left to move, the compaction is over (then *freed_bytes and
 /// *freed_blocks say what went back to the driver in all)

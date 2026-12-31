@@ -8919,12 +8919,31 @@ struct Compact {
     uint64_t next_check = 0;               // (the present from which another compaction may start)
     uint64_t moved = 0, moved_bytes = 0, ignored = 0, passes = 0;   // (of the compaction under way)
     uint64_t runs = 0, all_moved = 0, all_freed = 0;
+    vram_compact::NoopBackoff backoff;     // (per-pool backoff after 0-block-freed runs while unpressed)
+    int active_pool = 0;                   // (pool compacted by the current run: 0 large, 1 small)
+    std::unordered_map<VmaAllocation, Texture*> by_allocation;   // (reused across passes; render thread only)
     // (the driver's count over 90% of what it allows, texture_frame's look every 10 presents: vram_compact.h)
     bool pressed = false;
+    bool urgent = false;   // (pressed, Windows commit pressure, or driver OOM: bypasses per-pool no-op backoff)
 } compact;
+bool smooth_evict_on() {
+    static const bool on = env_on_or("RX_VK_SMOOTH_EVICT", 1);
+    return on;
+}
 const Texture* present_source = nullptr;   // (what the present shows this frame: do_present holds its image and view)
 void compact_step(uint64_t completed) {
     if (!compact_on()) return;
+    const auto finish_compaction = [&](uint32_t freed_blocks) {
+        compact.by_allocation.clear();
+        uint64_t lg_ret = 0, sm_ret = 0;
+        const bool have_split = textures_pool_split_returnable(&lg_ret, &sm_ret);
+        const uint64_t cur_ret = have_split ? (compact.active_pool == 1 ? sm_ret : lg_ret) : 0;
+        const uint64_t wait_presents =
+            smooth_evict_on()
+                ? compact.backoff.finish(compact.active_pool, freed_blocks, cur_ret, frame_no, compact.urgent)
+                : vram_compact::rest(compact.pressed);
+        compact.next_check = frame_no + wait_presents;
+    };
     if (compact.in_pass) {
         if (compact.value > completed) return;   // (the GPU has not run the copies yet)
         {
@@ -8943,7 +8962,7 @@ void compact_step(uint64_t completed) {
                  (unsigned long long)(compact.moved_bytes >> 20), (unsigned long long)compact.passes,
                  (unsigned long long)compact.ignored, blocks, (unsigned long long)(freed >> 20),
                  (unsigned long long)(compact.all_freed >> 20));
-            compact.next_check = frame_no + vram_compact::rest(compact.pressed);
+            finish_compaction(blocks);
         }
         return;   // (the images the GPU is done with are freed now, before the next pass opens)
     }
@@ -8964,7 +8983,15 @@ void compact_step(uint64_t completed) {
         if (!textures_pool_usage(&block_bytes, &free_bytes, &kept) ||
             vram_compact::returnable(block_bytes, free_bytes, kept) < vram_compact::run_from(min_free, compact.pressed))
             return;
-        if (!image_compact_begin(64ull << 20, 12)) return;
+        int pool = -1;
+        uint64_t lg_ret = 0, sm_ret = 0;
+        const bool have_split = textures_pool_split_returnable(&lg_ret, &sm_ret);
+        if (smooth_evict_on() && have_split) {
+            pool = compact.backoff.pick_pool(frame_no, lg_ret, sm_ret, compact.urgent);
+            if (pool < 0) return;
+        }
+        if (!image_compact_begin_pool(64ull << 20, 12, pool)) return;
+        compact.active_pool = pool >= 0 ? pool : (have_split && sm_ret > lg_ret ? 1 : 0);
         compact.runs++, compact.moved = compact.moved_bytes = compact.ignored = compact.passes = 0;
         logf("vk: VRAM compaction %llu begins: the textures' blocks hold %llu MB, %llu MB of it free space",
              (unsigned long long)compact.runs, (unsigned long long)(block_bytes >> 20), (unsigned long long)(free_bytes >> 20));
@@ -8982,10 +9009,11 @@ void compact_step(uint64_t completed) {
              (unsigned long long)compact.moved, (unsigned long long)(compact.moved_bytes >> 20), (unsigned long long)compact.passes,
              (unsigned long long)compact.ignored, blocks_now, (unsigned long long)(freed_now >> 20),
              (unsigned long long)(compact.all_freed >> 20));
-        compact.next_check = frame_no + vram_compact::rest(compact.pressed);
+        finish_compaction(blocks_now);
         return;
     }
-    std::unordered_map<VmaAllocation, Texture*> by_allocation;
+    auto& by_allocation = compact.by_allocation;
+    by_allocation.clear();
     by_allocation.reserve(textures.size());
     for (auto& kv : textures)
         if (kv.second->allocation) by_allocation[kv.second->allocation] = kv.second.get();
@@ -9070,7 +9098,7 @@ void compact_step(uint64_t completed) {
                  (unsigned long long)(compact.moved_bytes >> 20), (unsigned long long)compact.passes,
                  (unsigned long long)compact.ignored, blocks, (unsigned long long)(freed >> 20),
                  (unsigned long long)(compact.all_freed >> 20));
-            compact.next_check = frame_no + vram_compact::rest(compact.pressed);
+            finish_compaction(blocks);
         }
         return;
     }
@@ -9648,9 +9676,11 @@ void texture_frame(uint64_t completed) {
     rewrites_frame();   // (RX_VK_LOG_REWRITES)
     reuse_retire_frame();
     pack_frame();   // (longshot: texture packs' decoded images, and the unused ones past the budget)
+    static bool submit_refused_pending = false;
     bool submit_refused = false;
     if (memory_refused.exchange(false, std::memory_order_acquire)) {   // (#1879: a submit refused for want of memory since the last)
         submit_refused = true;
+        submit_refused_pending = true;
         linux_entered_pressure = true;   // (every idle arena below)
         pool_emergency = true;
         const uint64_t freed = reap_now(UINT64_MAX, true) + reap_now(UINT64_MAX, false);
@@ -9665,6 +9695,14 @@ void texture_frame(uint64_t completed) {
     const bool pipeline_refused = pool_refusals != pool_refusals_seen;
     pool_refusals_seen = pool_refusals;
     if (pipeline_refused) pool_emergency = true;
+    if (submit_refused || pipeline_refused) {
+        compact.urgent = true;
+        if (smooth_evict_on()) {
+            compact.backoff.set_urgent(true);
+            if (compact.next_check > frame_no + vram_compact::rest(true))
+                compact.next_check = frame_no + vram_compact::rest(true);
+        }
+    }
 #if defined(__APPLE__)
     unified_memory_watch();   // (longshot, macOS: the unified memory allowance asked again as the GPU's memory moves: vk_vma.cpp)
 #endif
@@ -9883,7 +9921,9 @@ void texture_frame(uint64_t completed) {
     // may have (other programs use the GPU too). The least recently used go first, down to 7/8 of it; nothing the
     // last 8 presents used, nothing recorded work may still read.
     static uint64_t own = 0;
-    if (!dead_targets::pass_due(frame_no)) {
+    static vram_compact::DrainState evict_drain;
+    const bool pass_due = dead_targets::pass_due(frame_no);
+    if (!pass_due && !evict_drain.active()) {
         // (longshot) the dead transient targets on the presents between the passes (dead_targets.h)
         static const bool evicting = !env_on("RX_VK_NO_EVICT");
         if (dead_targets::sweep_due(frame_no, dead_every_presents(), evicting)) dead_targets_sweep(completed);
@@ -9895,7 +9935,7 @@ void texture_frame(uint64_t completed) {
     // RX_VK_EVICT_BY_PRESENTS=1: none, so an age is the presents unused whatever the frame rate, as before
     static vram_compact::AgeClock ages;
     static const bool by_presents = env_on("RX_VK_EVICT_BY_PRESENTS");
-    if (!by_presents)
+    if (!by_presents && pass_due)
         ages.mark(frame_no, std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
     // (longshot) the texture_budget_mb setting (RX_VK_VRAM_MB=<MB>) for a test, else the one rule by what the driver allows at
     // the first look: texture_budget.h. No menu row or Quality preset sets it
@@ -9992,24 +10032,42 @@ void texture_frame(uint64_t completed) {
     // of the allowance, level 1, the 90% rule's below and the target pool's "halve"; the count past 97% of it, level 2, the
     // pool's "flush". At level 0, a card with room, nothing more happens here than before)
     static mem_account::Arbiter arbiter;
-    const mem_account::Ask asked = arbiter.look(pressure, used, known ? allowed : 0);
-    pool_pressure = (uint8_t)asked.level;   // (target pool: halve at >90%, cap at >97% within allowance, 0 on emergency)
+    const bool submit_refused_now = submit_refused_pending;
+    submit_refused_pending = false;
     pool_linux_cap = false;
-    pool_emergency = submit_refused || pipeline_refused || target_pool::emergency_vram(known, used, allowed);
-    pool_vram_short = asked.level > 0;
+    pool_emergency = submit_refused_now || pipeline_refused || target_pool::emergency_vram(known, used, allowed);
     compact.pressed = known && vram_compact::pressed(used, allowed);   // (longshot, RX_VK_COMPACT: by the driver's own count)
-    // (and near the allowance the pools that keep memory only to use it again are asked for it, in their order, before the
-    // textures: what they let go of comes off the excess the 90% rule takes from the cache, so a texture the game is using
-    // stays while a spare buffer or a pooled image can go in its place. Not off the 97% rule's: there the driver is about to
-    // page, and space freed inside a block is not yet the driver's)
-    const uint64_t given_back = asked.level ? account_ask(asked, used, allowed) : 0;
-    if (pool_emergency || pool_pressure > 0) pool_trim();
     const uint64_t size_budget = budget;   // (the budget as a size, before the rules that take an excess off it: rule_target)
     ahead_budget_bytes = size_budget;      // (and what textures prepared ahead stay under: texture_ahead_run)
-    if (known && pressure > allowed / 10 * 9) {
-        const uint64_t over = pressure - allowed / 10 * 9;
-        if (const uint64_t left = over - std::min(over, given_back)) {
-            const uint64_t damped_over = policy_rule::squeeze_damped(allowed) ? (left / 4) : left;   // (device_policy.h: under 8 GB allowed)
+    // (longshot) on consecutive-present smooth-drain frames (!pass_due), keep the arbiter look and pool ask
+    // at their 10-present cadence so Arbiter::kCalmLooks is not accelerated 10x and reap_now is not called
+    // synchronously on the render thread mid-drain
+    if (pass_due) {
+        const mem_account::Ask asked = arbiter.look(pressure, used, known ? allowed : 0);
+        pool_pressure = (uint8_t)asked.level;   // (target pool: halve at >90%, cap at >97% within allowance, 0 on emergency)
+        pool_vram_short = asked.level > 0;
+        // (and near the allowance the pools that keep memory only to use it again are asked for it, in their order, before the
+        // textures: what they let go of comes off the excess the 90% rule takes from the cache, so a texture the game is using
+        // stays while a spare buffer or a pooled image can go in its place. Not off the 97% rule's: there the driver is about to
+        // page, and space freed inside a block is not yet the driver's)
+        const uint64_t given_back = asked.level ? account_ask(asked, used, allowed) : 0;
+        if (pool_emergency || pool_pressure > 0) pool_trim();
+        if (known && pressure > allowed / 10 * 9) {
+            const uint64_t over = pressure - allowed / 10 * 9;
+            if (const uint64_t left = over - std::min(over, given_back)) {
+                const uint64_t damped_over = policy_rule::squeeze_damped(allowed) ? (left / 4) : left;   // (device_policy.h: under 8 GB allowed)
+                uint64_t cut = total_bytes > damped_over ? total_bytes - damped_over : 0;
+                if (active_floor && cut < active_floor) cut = active_floor;
+                budget = std::min(budget, cut);
+            }
+        }
+    } else {
+        if (pool_emergency) pool_trim();
+        // (longshot) apply the 90% pressure cut on intermediate smooth-drain frames (!pass_due) too so
+        // newly crossed memory pressure between scheduled passes is never missed or throttled
+        if (known && pressure > allowed / 10 * 9) {
+            const uint64_t over = pressure - allowed / 10 * 9;
+            const uint64_t damped_over = policy_rule::squeeze_damped(allowed) ? (over / 4) : over;
             uint64_t cut = total_bytes > damped_over ? total_bytes - damped_over : 0;
             if (active_floor && cut < active_floor) cut = active_floor;
             budget = std::min(budget, cut);
@@ -10063,7 +10121,8 @@ void texture_frame(uint64_t completed) {
     // whatever the count said
     static int64_t refusals_seen = 0;
     const int64_t refusals = st_driver_out_of_memory.load(std::memory_order_relaxed);
-    if (refusals != refusals_seen && known && !kept_only) {
+    const bool driver_refused = refusals != refusals_seen;
+    if (driver_refused && known && !kept_only) {
         const uint64_t over = vram_compact::short_excess(used, count_line);
         budget = std::min(budget, total_bytes > over ? total_bytes - over : 0);
         rule_budget = std::min(rule_budget, total_bytes > over ? total_bytes - over : 0);
@@ -10073,7 +10132,7 @@ void texture_frame(uint64_t completed) {
                  (long long)(refusals - refusals_seen), (unsigned long long)(used >> 20), (unsigned long long)(allowed >> 20),
                  (unsigned long long)(over >> 20));
     }
-    if (refusals != pool_refusals_seen) {
+    if (driver_refused || refusals != pool_refusals_seen) {
         pool_refusals_seen = refusals;
         pool_emergency = true;
         pool_trim();
@@ -10085,10 +10144,12 @@ void texture_frame(uint64_t completed) {
     // 33.9 GB of its own, a guest commit failed while an area loaded, and the game's next write there crashed it. Below the reserve
     // the shortfall comes off the textures' budget, as the driver's limit's excess does above; the eviction and the compaction
     // then give blocks back. RX_VK_COMMIT_RESERVE_MB=<MB> (default 2560; 0: off)
+    bool commit_pressed = false;
     {
         uint64_t commit_free = 0;
         const uint64_t reserve = commit_reserve();
         if (reserve && commit_headroom(&commit_free) && commit_free < reserve) {
+            commit_pressed = true;
             const uint64_t over = reserve - commit_free;
             budget = std::min(budget, total_bytes > over ? total_bytes - over : 0);
             rule_budget = std::min(rule_budget, total_bytes > over ? total_bytes - over : 0);
@@ -10184,8 +10245,21 @@ void texture_frame(uint64_t completed) {
             }
         }
     }
+    static const bool no_evict = env_on("RX_VK_NO_EVICT");   // (an experiment: nothing evicted)
+    const bool smooth_evict = smooth_evict_on();
+    compact.urgent = compact.pressed || commit_pressed || pool_emergency;
+    if (smooth_evict) {
+        compact.backoff.set_urgent(compact.urgent);
+        if (compact.urgent && compact.next_check > frame_no + vram_compact::rest(true))
+            compact.next_check = frame_no + vram_compact::rest(true);
+    }
+    const bool evict_emergency = vram_compact::evict_emergency_now(
+        pool_emergency, linux_pressed, integrated, commit_pressed, known, used, count_line, total_bytes, size_budget,
+        rule_budget < size_budget || pool_pressure > 0);
+    const uint64_t evict_drain_target = evict_drain.prepare(total_bytes, size_budget, smooth_evict && !no_evict, evict_emergency);
     // (longshot) the 90% rule and the driver's limit let go of their excess, not of an eighth of the cache: vram_compact.h
-    const uint64_t rule_to = vram_compact::rule_target(total_bytes, size_budget, rule_budget);
+    uint64_t rule_to = vram_compact::rule_target(total_bytes, size_budget, rule_budget);
+    if (evict_drain_target) rule_to = std::min(rule_to, evict_drain_target);
     // (longshot, RX_VK_COMPACT: the driver's limit asks for more than the reserve does: a pass over the budget, to 7/8 of it, as
     // before. Rare once the reserve is set: its line is 17 points under the limit's and counts the textures' free space out, so
     // this takes more than that share of the allowance free in their pool. Otherwise the pass is the hold's, and what the
@@ -10312,9 +10386,8 @@ void texture_frame(uint64_t completed) {
         logf("vk: verify %ux%u: %d textures, %d changed since uploaded, %d of them unnoticed", verify_dim().first,
              verify_dim().second, checked, changed, missed);
     }
-    static const bool no_evict = env_on("RX_VK_NO_EVICT");   // (an experiment: nothing evicted)
     // (longshot) under the budget, every 600 presents: the render targets drawn over since (below), unused for 120
-    const bool sweep = total_bytes <= budget;
+    const bool sweep = !evict_drain_target && total_bytes <= budget;
     // (longshot-amd) and every 60 presents for the render targets drawn over by one at another start (below): the game makes a frame's
     // transient targets (768 x 432 RGBA16F, 1536 x 864) in a scratch heap whose offsets shift with what came before them in the
     // frame, so turning the camera made new ones each frame ~1.2 MB from the last, each a new image. Left for the 600-present
@@ -10325,6 +10398,27 @@ void texture_frame(uint64_t completed) {
     // destroyed, and the next frames made new ones (target_pool.h). The choice is cheap: 1930 textures ordered in 0.3 ms, 251
     // chosen in 0.2 (RTX 5070, Ryzen 7 9800X3D). This pass itself runs at every tenth present only (dead_targets.h): on the
     // presents between, dead_targets_sweep above lets them go
+    static bool drain_evicted = false;
+    // (over the budget, what goes has gone unused for evict_min_unused frames, 60 by default; it was 8. On an
+    // 8 GB laptop card the VRAM sits at the driver's limit, the budget shrinks and this runs every 10 frames: with 8,
+    // ~300 textures in a few minutes of Kokiri Forest were evicted and made again, all of them within 60 frames (200
+    // within 10), uploaded and decoded again each time; and a 260 x 260 one the GPU renders and the game samples every
+    // 40 frames came back empty each time (22 times; the lit ground black for a frame, a tiled pattern over the ground).
+    // With 60: 2. The textures that are really done with still go, 52 frames later)
+    static const uint64_t min_unused =
+        settings_start().evict_min_unused > 0 ? (uint64_t)settings_start().evict_min_unused : 60;   // (0 Auto)
+    auto decay_cold_survivors = [&]() {
+        // (longshot) SIEVE second-chance decay: clear visited on surviving cold textures once a budget eviction
+        // pass (or multi-present smooth drain) finishes so textures from previous areas do not stay pinned.
+        for (auto& kv : textures) {
+            Texture* tex = kv.second.get();
+            if (frame_no - tex->last_frame >= min_unused) sieve_evict::decay_survivor(tex->sieve_visited, false);
+        }
+    };
+    if (drain_evicted && !evict_drain.active()) {
+        drain_evicted = false;
+        decay_cold_survivors();
+    }
     static const uint64_t dead_every = dead_every_presents();
     if (no_evict || (sweep && frame_no % dead_every)) return;
     std::vector<std::pair<uint64_t, Texture*>> order;
@@ -10343,14 +10437,6 @@ void texture_frame(uint64_t completed) {
     uint64_t longest = 0;
     for (const Texture* t : by_start) longest = std::max(longest, t->guest_size);
     std::unordered_set<Texture*> gone;
-    // (over the budget, what goes has gone unused for evict_min_unused frames, 60 by default; it was 8. On an
-    // 8 GB laptop card the VRAM sits at the driver's limit, the budget shrinks and this runs every 10 frames: with 8,
-    // ~300 textures in a few minutes of Kokiri Forest were evicted and made again, all of them within 60 frames (200
-    // within 10), uploaded and decoded again each time; and a 260 x 260 one the GPU renders and the game samples every
-    // 40 frames came back empty each time (22 times; the lit ground black for a frame, a tiled pattern over the ground).
-    // With 60: 2. The textures that are really done with still go, 52 frames later)
-    static const uint64_t min_unused =
-        settings_start().evict_min_unused > 0 ? (uint64_t)settings_start().evict_min_unused : 60;   // (0 Auto)
     // (longshot) a render target another image has since been drawn over (same storage, another size or format:
     // The game's dynamic resolution makes a new set at each size in the same pool memory) holds nothing any more: it
     // goes like any other. Kept, they were 3.6 GB of 4.5 GB rendered, VRAM near the driver's limit, and the
@@ -10463,19 +10549,22 @@ void texture_frame(uint64_t completed) {
     // does, all of them, and of live textures only for the excess left after those, and only of ones long unused: vram_compact.h's
     // hold_met and hold_target. So it does not stop at the first texture past the excess: what the dead targets hold is counted first
     const bool by_hold = evict_to != 0 && !sweep;
-    uint64_t hold_dead = 0, hold_live = 0;   // (what the dead targets hold; the live textures chosen so far)
+    uint64_t hold_dead = 0, hold_live = retiring_bytes;   // (what the dead targets hold; pending + chosen live retirements)
     if (by_hold)
         for (auto& [last, tex] : order) {
             if (frame_no - last < need_dead) continue;   // (SIEVE orders unvisited ahead of older visited: never early-break on age)
-            if (tex->last_value > completed) continue;
+            if (tex->last_value > completed || tex->retiring) continue;
             const bool shifted = drawn_over_shifted(tex);
             if (frame_no - last < need_unused && !shifted) continue;
             if (shifted || drawn_over(tex)) hold_dead += tex->bytes + tex->pad;
         }
+    const uint64_t evict_stop_at = vram_compact::evict_stop_target(budget, evict_drain_target);
+    uint64_t evict_live_bytes = 0;
+    size_t evict_live_n = 0;
     for (auto& [last, tex] : order) {
         // (total_bytes can have drifted below the textures' sum (destroy_later clamps it): the chosen ones' bytes past it mean the
         // budget is met, not a wrapped difference that never is)
-        if (!sweep && !by_hold && (pending_bytes >= total_bytes || total_bytes - pending_bytes <= budget / 8 * 7))
+        if (!sweep && !by_hold && (pending_bytes >= total_bytes || total_bytes - pending_bytes <= evict_stop_at))
             break;
         if (frame_no - last < need_dead) continue;   // (SIEVE orders young unvisited textures before older visited victims)
         const bool shifted = drawn_over_shifted(tex);
@@ -10500,6 +10589,9 @@ void texture_frame(uint64_t completed) {
         // texels (texture_touch). Within the budget the pass is a sweep that lets go of nothing the GPU did not draw over, and these
         // were never drawn over by a target: the game's own writes to the memory they stood in would keep every one for good
         const bool obsolete = !overwritten && finalized_obsolete(*tex);
+        if (!overwritten && !obsolete && evict_drain_target &&
+            vram_compact::evict_step_capped(evict_live_bytes, evict_live_n, evict_emergency))
+            continue;
         if (by_hold && !overwritten && !obsolete) {
             const uint64_t to = vram_compact::hold_target(age, need_unused, rule_to, hold_to, evict_to);
             if (to == UINT64_MAX || vram_compact::hold_met(total_bytes, hold_live, hold_dead, to)) continue;
@@ -10549,6 +10641,10 @@ void texture_frame(uint64_t completed) {
         // tiled pattern over the Deku Tree's planks and Hyrule Field's path)
         evict.push_back({tex, !overwritten && tex->gpu_written && !tex->released && flushable(*tex), shifted, overwritten || obsolete});
         pending_bytes += tex->bytes + tex->pad;
+        if (!overwritten && !obsolete) {
+            evict_live_bytes += tex->bytes + tex->pad;
+            evict_live_n++;
+        }
         if (by_hold && !overwritten && !obsolete) hold_live += tex->bytes + tex->pad;
     }
     {   // (longshot) nor one whose storage another image was drawn into after its own last drawing (evict_reason.h's
@@ -10603,9 +10699,14 @@ void texture_frame(uint64_t completed) {
         }
         run();
     }
+    size_t live_progressed = 0;
     for (const Evict& e : evict) {   // (and each one's bookkeeping and its end, as before)
         Texture* tex = e.tex;
-        if (flush_later.count(tex)) continue;
+        if (flush_later.count(tex)) {
+            if (!e.overwritten && tex->retiring) live_progressed++;
+            continue;
+        }
+        if (!e.overwritten) live_progressed++;
         if (e.shifted) n_dead++, b_dead += tex->bytes;
         {   // (longshot) why it goes, and whether its texels go with it (evict_reason.h). The flush above can fail: then they did
             const bool lost = evict_reason::texels_lost(tex->gpu_written, e.overwritten, e.flush && flushed_ok.count(tex));
@@ -10640,13 +10741,11 @@ void texture_frame(uint64_t completed) {
         if (gone.erase(it->second.get())) it = textures.erase(it);
         else ++it;
     }
-    if (!sweep && !evict.empty()) {
-        // (longshot) SIEVE second-chance decay: clear visited on surviving cold textures after a budget eviction pass
-        // so textures from previous areas do not stay permanently pinned once no longer sampled.
-        for (auto& kv : textures) {
-            Texture* tex = kv.second.get();
-            if (frame_no - tex->last_frame >= min_unused) sieve_evict::decay_survivor(tex->sieve_visited, false);
-        }
+    if (!sweep && !evict.empty() && evict_drain.active()) drain_evicted = true;
+    evict_drain.finish(total_bytes, evict_retire::pending(retiring_bytes, total_bytes), live_progressed, evict_emergency);
+    if (!evict_drain.active() && ((!sweep && !evict.empty()) || drain_evicted)) {
+        drain_evicted = false;
+        decay_cold_survivors();
     }
     if (n_dead && frame_no >= dead_logged_at + 600) {   // (the dead transient targets let go so far, every 600 presents)
         dead_logged_at = frame_no;

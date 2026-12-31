@@ -875,7 +875,7 @@ replace = [["if (count_heat && s0.heat_ptr) add_read_span_heat(", "if (s0.heat_p
 
 [textures_pool_usage]
 source = "gpu/vk/vk_vma.cpp"
-block = "bool textures_pool_usage("
+parts = [{block = "bool textures_pool_usage("}, {block = "bool textures_pool_split_returnable("}]
 
 [[textures_pool_usage.mutant]]
 name = "the small pool's textures not kept: the large pool's kept free space counted returnable (#2810)"

@@ -55,5 +55,11 @@ TEST_CASE("the compaction's returnable space is each textures' pool's own") {
         if (!c[2]) CHECK(kept == 0);
         // (the 97% rule's guard: down to the large pool's blocks made at the start, the small pool's blocks counted too)
         CHECK(vram_compact::kept_only(blocks, reserved) == (c[2] && c[0] + c[3] <= c[2]));
+        // (per-pool split returnable matches combined returnable and separates large vs small pools cleanly)
+        uint64_t lg_ret = 0, sm_ret = 0;
+        REQUIRE(textures_pool_split_returnable(&lg_ret, &sm_ret));
+        CHECK(lg_ret == vram_compact::returnable(c[0] * mb, c[1] * mb, c[2] * mb));
+        CHECK(sm_ret == c[4] * mb);
+        CHECK(lg_ret + sm_ret == vram_compact::returnable(blocks, free_bytes, kept));
     }
 }

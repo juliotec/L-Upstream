@@ -7,6 +7,8 @@
 #include "std_all.h"
 #include "gpu/vk/sieve_evict.h"
 #include "gpu/vk/evict_reason.h"
+#include "gpu/vk/evict_retire.h"
+#include "gpu/vk/vram_compact.h"
 
 typedef struct VmaAllocation_T* VmaAllocation;
 static int objs[8];
@@ -50,7 +52,7 @@ struct Texture {
              sparse_tl = 0;
     uint32_t id = 7, width = 64, height = 64, depth = 1, layers = 1;
     int nvn_format = 0x25;
-    bool gpu_written = true, released = false, uploaded = true;
+    bool gpu_written = true, released = false, uploaded = true, retiring = false;
     std::atomic<uint8_t> sieve_visited{0};
     std::vector<VkDeviceMemory> sparse_chunks;
     std::unordered_map<uint64_t, VkImageView> views;
@@ -99,11 +101,17 @@ void dead_list(uint64_t completed) {
 #include "cut/rb_flush_textures.inc"
 }
 
+static vram_compact::DrainState evict_drain;
+static uint64_t retiring_bytes = 0;
+static bool evict_emergency = false;
+static bool drain_evicted = false;
+static auto decay_cold_survivors = []() {};
 static void reset() {
     rb_pool = VK_NULL_HANDLE, rb_pending = rb_lost = false;
     pending = fence_signaled = lost = alloc_fails = false, gpu_finishes = true;
     violations = long_waits = calls_after_lost = pools_made = 0;
-    destroyed.clear(), written.clear(), dead.clear();
+    destroyed.clear(), written.clear(), dead.clear(), evict_drain = {}, retiring_bytes = 0, evict_emergency = false,
+        drain_evicted = false;
 }
 
 // ---- texture_frame's eviction, from its write-backs to the textures' removal (RX_VK_EVICT_WRITEBACK_WAIT=1's path) ----

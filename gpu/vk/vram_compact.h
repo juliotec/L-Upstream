@@ -9,6 +9,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <cstdlib>
@@ -242,6 +243,7 @@ inline uint64_t rule_target(uint64_t total, uint64_t rule_budget) { return total
 /// none. So for them what goes is the excess and kExcessSlack more, so that not every pass is one; the budget's size still asks
 /// for its 7/8
 inline constexpr uint64_t kExcessSlack = 64ull << 20;
+
 inline uint64_t rule_target(uint64_t total, uint64_t size_budget, uint64_t rule_budget) {
     uint64_t to = rule_target(total, size_budget);
     if (rule_budget < size_budget && total > rule_budget) to = std::min(to, rule_budget - std::min(rule_budget, kExcessSlack));
@@ -272,5 +274,155 @@ inline bool hold_met(uint64_t total, uint64_t live, uint64_t dead, uint64_t evic
     const uint64_t going = live + dead;
     return going >= total || total - going <= evict_to;
 }
+
+/// Whether smooth size-budget eviction must yield immediately to unbounded 7/8 emergency eviction:
+/// driver OOM/refusal, Windows commit-limit pressure, Linux memory pressure on an integrated GPU (where
+/// textures occupy system RAM), VRAM usage past count_line, or a sustained streaming overrun past size_budget
+/// by at least max(size_budget / 8, kEvictOverrunFloor) so consecutive-present pacing cannot drift unboundedly.
+inline constexpr uint64_t kEvictOverrunFloor = 256ull << 20;
+inline bool evict_emergency_now(bool pool_emergency, bool linux_pressed, bool integrated, bool commit_pressed,
+                                bool known, uint64_t used, uint64_t count_line, uint64_t total_bytes,
+                                uint64_t size_budget, bool pressure_cut = false) {
+    if (pool_emergency || commit_pressed || pressure_cut || (linux_pressed && integrated) ||
+        (known && count_line && used > count_line))
+        return true;
+    const uint64_t overrun = std::max(size_budget / 8, kEvictOverrunFloor);
+    return size_budget && total_bytes > size_budget && total_bytes - size_budget >= overrun;
+}
+
+/// Soft per-present pacing cap for non-emergency live texture eviction (RX_VK_SMOOTH_EVICT): limits live texture
+/// retirements per present so a 7/8 eviction cliff drains smoothly across consecutive presents instead of stalling
+/// one frame for 1,000+ evictions and flooding the image reaper. Checked before adding each candidate (so one large
+/// candidate may overshoot the byte cap once, guaranteeing forward progress). Dead/overwritten targets, obsolete
+/// finalized targets, and emergency pressure are never capped.
+inline constexpr uint64_t kEvictStepBytes = 64ull << 20;
+inline constexpr size_t kEvictStepCount = 128;
+inline bool evict_step_capped(uint64_t chosen_live_bytes, size_t chosen_live_count, bool emergency) {
+    if (emergency || chosen_live_count == 0) return false;
+    return chosen_live_bytes >= kEvictStepBytes || chosen_live_count >= kEvictStepCount;
+}
+
+/// Consecutive-present drain state for smooth size-budget eviction (RX_VK_SMOOTH_EVICT):
+/// when total_bytes crosses size_budget outside emergency pressure, arms target = size_budget / 8 * 7
+/// (preserving legacy 7/8 headroom so UMA compaction still reclaims blocks before area loads) and lets
+/// texture_frame run one capped step (kEvictStepBytes / kEvictStepCount) on consecutive presents until
+/// total_bytes reaches target, no eligible live texture can be retired, or emergency pressure takes over.
+struct DrainState {
+    uint64_t target = 0;
+
+    bool active() const { return target != 0; }
+    void clear() { target = 0; }
+
+    /// Update drain state before eviction selection; returns active stop target (0 when not draining).
+    uint64_t prepare(uint64_t total_bytes, uint64_t size_budget, bool smooth, bool emergency) {
+        if (!smooth || emergency || !size_budget) {
+            target = 0;
+            return 0;
+        }
+        const uint64_t eighth = size_budget / 8 * 7;
+        if (total_bytes > size_budget) {
+            target = target ? std::min(target, eighth) : eighth;
+        } else if (target && total_bytes <= target) {
+            target = 0;
+        }
+        return target;
+    }
+
+    /// Update drain state after retirements are applied: clears once target is met, no live texture
+    /// made progress (prevents per-present spinning on pinned/young working sets), or emergency fired.
+    void finish(uint64_t post_total_bytes, uint64_t post_retiring_bytes, size_t live_progressed, bool emergency) {
+        if (!target) return;
+        if (emergency || live_progressed == 0 || post_retiring_bytes >= post_total_bytes ||
+            post_total_bytes - post_retiring_bytes <= target)
+            target = 0;
+    }
+};
+
+/// Effective stop target for non-hold eviction: honours an active DrainState target even after
+/// total_bytes drops back below budget mid-drain, else legacy 7/8 of budget.
+inline uint64_t evict_stop_target(uint64_t budget, uint64_t drain_target) {
+    const uint64_t eighth = budget / 8 * 7;
+    return drain_target ? std::min(eighth, drain_target) : eighth;
+}
+
+/// Backoff rules after a VRAM compaction run finishes with 0 device-memory blocks freed (fragmented free
+/// space that VMA cannot coalesce into a whole empty block). Tracked per pool (0: large texture_pool,
+/// 1: texture_small_pool): while unpressed, suppress retries on a pool until its returnable free space grows
+/// by at least one 32 MB texture block (ratcheting down if free space shrinks), and exponentially back off
+/// the rest period up to kNoopBackoffMax presents so compaction does not loop every 600 presents on idle pools.
+inline constexpr uint64_t kNoopGrowthBytes = 32ull << 20;
+inline constexpr uint32_t kNoopMaxShift = 3u;
+inline constexpr uint64_t kNoopBackoffMax = 4800;
+inline bool noop_skip(uint64_t returnable_bytes, uint64_t noop_returnable, bool is_pressed) {
+    if (is_pressed || noop_returnable == 0) return false;
+    const uint64_t next_line = noop_returnable <= UINT64_MAX - kNoopGrowthBytes ? noop_returnable + kNoopGrowthBytes : UINT64_MAX;
+    return returnable_bytes < next_line;
+}
+inline uint64_t rest_after(bool is_pressed, uint32_t noop_streak) {
+    const uint64_t base = rest(is_pressed);
+    if (is_pressed || !noop_streak) return base;
+    const uint32_t shift = std::min<uint32_t>(noop_streak, kNoopMaxShift);
+    return std::min<uint64_t>(base << shift, kNoopBackoffMax);
+}
+
+struct NoopBackoff {
+    uint64_t returnable[2] = {0, 0};      // (0: large pool, 1: small pool)
+    bool has_baseline[2] = {false, false}; // (true when returnable[p] holds a valid backoff baseline, including 0)
+    uint64_t next_check[2] = {0, 0};      // (per-pool earliest present for next unpressed retry after 0-block runs)
+    uint32_t streak[2] = {0, 0};
+    bool was_urgent = false;
+
+    void set_urgent(bool urgent) {
+        if (urgent && !was_urgent) {
+            returnable[0] = returnable[1] = 0;
+            has_baseline[0] = has_baseline[1] = false;
+            next_check[0] = next_check[1] = 0;
+            streak[0] = streak[1] = 0;
+        }
+        was_urgent = urgent;
+    }
+    bool pool_skipped(int pool, uint64_t cur_ret, uint64_t now_frame) {
+        const int p = pool == 1 ? 1 : 0;
+        if (has_baseline[p] && cur_ret < returnable[p]) returnable[p] = cur_ret;
+        if (next_check[p]) {
+            if (now_frame >= next_check[p]) return false;   // bounded retry once backoff expires
+            if (!has_baseline[p]) return true;
+            const uint64_t next_line = returnable[p] <= UINT64_MAX - kNoopGrowthBytes ? returnable[p] + kNoopGrowthBytes : UINT64_MAX;
+            return cur_ret < next_line;
+        }
+        if (!has_baseline[p]) return false;
+        const uint64_t next_line = returnable[p] <= UINT64_MAX - kNoopGrowthBytes ? returnable[p] + kNoopGrowthBytes : UINT64_MAX;
+        return cur_ret < next_line;
+    }
+    /// Pick which pool to compact (0: large, 1: small, -1: skip both while unpressed).
+    int pick_pool(uint64_t now_frame, uint64_t lg_ret, uint64_t sm_ret, bool urgent) {
+        if (urgent) return sm_ret > lg_ret ? 1 : 0;
+        const bool lg_skip = pool_skipped(0, lg_ret, now_frame);
+        const bool sm_skip = pool_skipped(1, sm_ret, now_frame);
+        const bool lg_ok = !lg_skip && (lg_ret >= kNoopGrowthBytes || !sm_skip);
+        const bool sm_ok = sm_ret > 0 && !sm_skip && (sm_ret >= kNoopGrowthBytes || !lg_skip);
+        if (lg_ok && sm_ok) return sm_ret > lg_ret ? 1 : 0;
+        if (lg_ok) return 0;
+        if (sm_ok) return 1;
+        return -1;
+    }
+    /// Record run completion (using fresh post-run returnable bytes for that pool) and return base rest presents.
+    /// Per-pool backoff beyond rest(false) is tracked in next_check[p] so backing off one pool never stalls the other.
+    uint64_t finish(int pool, uint32_t freed_blocks, uint64_t cur_ret, uint64_t now_frame, bool urgent) {
+        const int p = pool == 1 ? 1 : 0;
+        if (freed_blocks > 0) {
+            returnable[p] = 0;
+            has_baseline[p] = false;
+            next_check[p] = 0;
+            streak[p] = 0;
+        } else if (!urgent) {
+            if (streak[p] < kNoopMaxShift) streak[p]++;
+            returnable[p] = cur_ret;
+            has_baseline[p] = true;
+            next_check[p] = now_frame + rest_after(false, streak[p]);
+        }
+        return rest(urgent);
+    }
+};
 
 }   // namespace vram_compact

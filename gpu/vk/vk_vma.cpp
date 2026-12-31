@@ -307,6 +307,21 @@ bool textures_pool_usage(uint64_t* block_bytes, uint64_t* free_bytes, uint64_t* 
     if (reserved_bytes) *reserved_bytes = texture_pool_kept;
     return true;
 }
+bool textures_pool_split_returnable(uint64_t* large_ret, uint64_t* small_ret) {
+    if (!texture_pool) return false;
+    VmaStatistics lg{};
+    vmaGetPoolStatistics(vma, texture_pool, &lg);
+    const uint64_t lg_free = lg.blockBytes - std::min(lg.blockBytes, lg.allocationBytes);
+    *large_ret = vram_compact::returnable(lg.blockBytes, lg_free, texture_pool_kept);
+    uint64_t sm_r = 0;
+    if (texture_small_pool) {
+        VmaStatistics sm{};
+        vmaGetPoolStatistics(vma, texture_small_pool, &sm);
+        sm_r = sm.blockBytes - std::min(sm.blockBytes, sm.allocationBytes);
+    }
+    *small_ret = sm_r;
+    return true;
+}
 
 // ---- the textures' pool compacted: VMA's defragmentation context and its open pass ----
 namespace {
@@ -328,10 +343,13 @@ bool compact_over(uint64_t* freed_bytes, uint32_t* freed_blocks) {
     return false;
 }
 }
-bool image_compact_begin(uint64_t max_bytes_a_pass, uint32_t max_moves_a_pass) {
+bool image_compact_begin_pool(uint64_t max_bytes_a_pass, uint32_t max_moves_a_pass, int force_pool) {
     if (compact_ctx || !texture_pool) return false;
     VmaPool target_pool = texture_pool;
-    if (texture_small_pool) {
+    if (force_pool == 1) {
+        if (!texture_small_pool) return false;
+        target_pool = texture_small_pool;
+    } else if (force_pool < 0 && texture_small_pool) {
         VmaStatistics lg{}, sm{};
         vmaGetPoolStatistics(vma, texture_pool, &lg);
         vmaGetPoolStatistics(vma, texture_small_pool, &sm);
@@ -345,6 +363,9 @@ bool image_compact_begin(uint64_t max_bytes_a_pass, uint32_t max_moves_a_pass) {
     di.maxBytesPerPass = max_bytes_a_pass;
     di.maxAllocationsPerPass = max_moves_a_pass;
     return vmaBeginDefragmentation(vma, &di, &compact_ctx) == VK_SUCCESS;
+}
+bool image_compact_begin(uint64_t max_bytes_a_pass, uint32_t max_moves_a_pass) {
+    return image_compact_begin_pool(max_bytes_a_pass, max_moves_a_pass, -1);
 }
 bool image_compact_active() { return compact_ctx != VK_NULL_HANDLE; }
 bool image_compact_pass(std::vector<ImageMove>& moves, uint64_t* freed_bytes, uint32_t* freed_blocks) {

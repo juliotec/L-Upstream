@@ -182,4 +182,175 @@ TEST_CASE("the compaction's rules") {
     // and the rules then see the count past it: no room in the blocks, the squeeze's line crossed
     CHECK((!room_in_blocks(5940 * MB, past_allowance(5940 * MB, 5940 * MB), 746 * MB, false)));
     CHECK((room_in_blocks(5940 * MB, 5940 * MB, 746 * MB, false)));               // (what the rule did with the driver's word)
+
+    // smooth consecutive-present 7/8 drain state (RX_VK_SMOOTH_EVICT): preserves full 7/8 headroom so
+    // UMA compaction frees blocks before area transitions, while pacing each present to 64 MB / 128 live textures
+    CHECK((evict_stop_target(2532 * MB, 0) == 2532 * MB / 8 * 7));
+    CHECK((evict_stop_target(2532 * MB, 2200 * MB) == 2200 * MB));
+    CHECK((evict_stop_target(2400 * MB, 2200 * MB) == 2400 * MB / 8 * 7));        // (lower budget wins)
+    DrainState ds;
+    CHECK((!ds.active()));
+    CHECK((ds.prepare(2500 * MB, 0, true, false) == 0 && !ds.active()));          // (zero budget: never arms)
+    CHECK((ds.prepare(2500 * MB, 2500 * MB, true, false) == 0));                  // (at budget: does not arm)
+    CHECK((ds.prepare(2560 * MB, 2500 * MB, false, false) == 0));                 // (smooth off: does not arm)
+    CHECK((ds.prepare(2560 * MB, 2500 * MB, true, true) == 0));                   // (emergency: does not arm)
+    const uint64_t want78 = 2500 * MB / 8 * 7;
+    CHECK((ds.prepare(2560 * MB, 2500 * MB, true, false) == want78));             // (over size_budget: arms 7/8)
+    CHECK((ds.active()));
+    CHECK((ds.prepare(2560 * MB, 2000 * MB, true, false) == 2000 * MB / 8 * 7));  // (smaller size_budget ratchets down)
+    CHECK((ds.prepare(1750 * MB, 2000 * MB, true, false) == 0 && !ds.active()));  // (dropped to target between presents)
+    CHECK((ds.prepare(2560 * MB, 2500 * MB, true, false) == want78));
+    ds.finish(2496 * MB, 0, 16, false);                                           // (dropped below budget, still > 7/8)
+    CHECK((ds.active()));
+    CHECK((ds.prepare(2496 * MB, 2500 * MB, true, false) == want78));             // (stays armed mid-drain)
+    ds.finish(2496 * MB, 0, 0, false);                                            // (0 live progress: clears to prevent spin)
+    CHECK((!ds.active()));
+    CHECK((ds.prepare(2560 * MB, 2500 * MB, true, false) == want78));
+    ds.finish(2200 * MB, 20 * MB, 10, false);                                     // (2200 - 20 = 2180 <= 2187.5 MB: done!)
+    CHECK((!ds.active()));
+    CHECK((ds.prepare(2560 * MB, 2500 * MB, true, false) == want78));
+    ds.finish(100 * MB, 200 * MB, 10, false);                                     // (underflow guard: retiring >= total)
+    CHECK((!ds.active()));
+    CHECK((ds.prepare(2560 * MB, 2500 * MB, true, false) == want78));
+    ds.finish(2496 * MB, 0, 16, true);                                            // (finish with emergency clears)
+    CHECK((!ds.active()));
+    CHECK((ds.prepare(2560 * MB, 2500 * MB, true, false) == want78));
+    CHECK((ds.prepare(2560 * MB, 2500 * MB, true, true) == 0 && !ds.active()));   // (emergency clears immediately)
+
+    // emergency bypass rules: Windows commit pressure, iGPU Linux pressure (NOT discrete Linux), VRAM > count_line,
+    // driver OOM, and sustained streaming overrun past size_budget
+    CHECK((!evict_emergency_now(false, false, true, false, true, 3000 * MB, 4500 * MB, 2550 * MB, 2500 * MB)));
+    CHECK((!evict_emergency_now(false, false, true, false, true, 3000 * MB, 0, 2550 * MB, 2500 * MB)));            // (count_line=0 safe)
+    CHECK((evict_emergency_now(true, false, true, false, true, 3000 * MB, 4500 * MB, 2550 * MB, 2500 * MB)));
+    CHECK((evict_emergency_now(false, false, false, true, true, 3000 * MB, 4500 * MB, 2550 * MB, 2500 * MB)));     // (Windows commit)
+    CHECK((evict_emergency_now(false, true, true, false, true, 3000 * MB, 4500 * MB, 2550 * MB, 2500 * MB)));      // (Linux iGPU)
+    CHECK((!evict_emergency_now(false, true, false, false, true, 3000 * MB, 4500 * MB, 2550 * MB, 2500 * MB)));    // (Linux dGPU: not cut)
+    CHECK((evict_emergency_now(false, false, true, false, true, 4501 * MB, 4500 * MB, 2550 * MB, 2500 * MB)));     // (VRAM > count_line)
+    CHECK((!evict_emergency_now(false, false, true, false, true, 3000 * MB, 4500 * MB, 2500 * MB + 312 * MB, 2500 * MB)));
+    CHECK((evict_emergency_now(false, false, true, false, true, 3000 * MB, 4500 * MB, 2500 * MB + 313 * MB, 2500 * MB)));   // (> budget/8 overrun)
+    CHECK((!evict_emergency_now(false, false, true, false, true, 500 * MB, 4500 * MB, 1024 * MB + 255 * MB, 1024 * MB)));
+    CHECK((evict_emergency_now(false, false, true, false, true, 500 * MB, 4500 * MB, 1024 * MB + 256 * MB, 1024 * MB)));    // (floor 256 MB overrun)
+
+    // non-emergency per-pass live eviction pacing cap: always allows >= 1 texture, stops at 64 MB or 128 textures,
+    // and never caps emergency pressure
+    CHECK((!evict_step_capped(0, 0, false)));
+    CHECK((!evict_step_capped(200 * MB, 0, false)));                              // (0 chosen: guarantees forward progress)
+    CHECK((!evict_step_capped(63 * MB, 127, false)));
+    CHECK((evict_step_capped(64 * MB, 1, false)));
+    CHECK((evict_step_capped(10 * MB, 128, false)));
+    CHECK((!evict_step_capped(512 * MB, 2000, true)));                            // (emergency lifts the cap)
+
+    // no-op compaction backoff: primitive checks + full per-pool NoopBackoff state machine
+    CHECK((!noop_skip(122 * MB, 0, false)));                                      // (no prior no-op)
+    CHECK((noop_skip(122 * MB, 122 * MB, false)));                                // (same fragmented 122 MB: skip)
+    CHECK((noop_skip(153 * MB, 122 * MB, false)));                                // (+31 MB: still under 1 block)
+    CHECK((!noop_skip(154 * MB, 122 * MB, false)));                               // (+32 MB: retry)
+    CHECK((!noop_skip(122 * MB, 122 * MB, true)));                                // (VRAM pressed: never skip)
+    CHECK((rest_after(false, 0) == 600));
+    CHECK((rest_after(false, 1) == 1200));
+    CHECK((rest_after(false, 2) == 2400));
+    CHECK((rest_after(false, 3) == 4800));
+    CHECK((rest_after(false, 10) == kNoopBackoffMax));
+    CHECK((rest_after(true, 5) == 120));                                          // (pressed ignores backoff)
+
+    NoopBackoff b;
+    uint64_t now = 1000;
+    CHECK((b.pick_pool(now, 80 * MB, 122 * MB, false) == 1));                     // (small pool larger: picked first)
+    CHECK((b.finish(1, 0, 122 * MB, now, false) == 600));                         // (base rest 600; pool 1 backed off to now+1200)
+    CHECK((b.next_check[1] == now + 1200 && b.next_check[0] == 0));
+    now += 600;                                                                   // (base rest elapsed; pool 1 still backed off)
+    CHECK((b.pick_pool(now, 80 * MB, 122 * MB, false) == 0));                     // (pool 0 >= 32 MB still runs immediately!)
+    CHECK((b.finish(0, 0, 80 * MB, now, false) == 600));                          // (pool 0 also 0 blocks: backed off to now+1200)
+    now += 599;                                                                   // (1000+1199: pool 0 & pool 1 both in next_check)
+    CHECK((b.pick_pool(now, 80 * MB, 122 * MB, false) == -1));
+    now += 1;                                                                     // (1000+1200: pool 1 backoff expired -> bounded retry!)
+    CHECK((b.pick_pool(now, 80 * MB, 122 * MB, false) == 1));                     // (F3: retries with unchanged returnable bytes)
+    CHECK((b.finish(1, 0, 122 * MB, now, false) == 600));                         // (streak 2 -> next_check now+2400)
+    now += 600;                                                                   // (pool 0 expired; pool 1 still in 2400 backoff)
+    CHECK((b.pick_pool(now, 112 * MB, 112 * MB, false) == 0));                    // (pool 0 grew +32 MB even as pool 1 shrank -10 MB)
+    CHECK((b.returnable[1] == 112 * MB));                                         // (pool 1 ratcheted down to 112 MB)
+    CHECK((b.pick_pool(now, 111 * MB, 144 * MB, false) == 1));                    // (pool 1 grew +32 MB from 112 -> 144 MB -> early retry!)
+    CHECK((b.finish(1, 2, 80 * MB, now, false) == 600));                          // (freed blocks: clears pool 1 backoff)
+    CHECK((b.returnable[1] == 0 && b.streak[1] == 0 && b.next_check[1] == 0));
+    // Independent rest windows: pool 1 backed off to 4800 presents never blocks pool 0 gaining 300 MB 600 presents later
+    NoopBackoff b_ind;
+    b_ind.finish(1, 0, 122 * MB, 1000, false);
+    b_ind.finish(1, 0, 154 * MB, 2200, false);
+    b_ind.finish(1, 0, 186 * MB, 4600, false);
+    CHECK((b_ind.streak[1] == 3 && b_ind.next_check[1] == 4600 + 4800));
+    CHECK((b_ind.pick_pool(4600 + 600, 300 * MB, 186 * MB, false) == 0));         // (pool 0 runs at +600, not blocked 4800)
+    // Single-pool / tiny-other-pool case: does not churn a < 32 MB secondary pool during backoff, and retries pool 1 when backoff expires
+    NoopBackoff b2;
+    CHECK((b2.finish(1, 0, 122 * MB, 1000, false) == 600));
+    CHECK((b2.pick_pool(1000 + 600, 4 * MB, 122 * MB, false) == -1));
+    CHECK((b2.pick_pool(1000 + 1200, 4 * MB, 122 * MB, false) == 1));
+    // F1: 90% pressure cut forces emergency (disables size-budget pacing cap) even when below 97% count_line
+    CHECK(evict_emergency_now(false, false, false, false, true, 7200 * MB, 7760 * MB, 2200 * MB, 2000 * MB, true));
+    // F2: consecutive hold pass with pending write-back retirements counts retiring_bytes once (no over-eviction)
+    {
+        const uint64_t total = 2256 * MB;
+        const uint64_t target = 2187 * MB + 512 * 1024;   // 2187.5 MB drain target
+        const uint64_t retiring = 64 * MB;                // 64 MB already retiring from previous present
+        uint64_t hold_live = retiring;
+        CHECK(!hold_met(total, hold_live, 0, target));    // 2256 - 64 = 2192 > 2187.5: 4.5 MB still needed
+        hold_live += 4 * MB;
+        CHECK(!hold_met(total, hold_live, 0, target));    // 2256 - 68 = 2188 > 2187.5: 0.5 MB still needed
+        hold_live += 1 * MB;
+        CHECK(hold_met(total, hold_live, 0, target));     // 2256 - 69 = 2187 <= 2187.5: stops at 5 MB, not 64 MB
+    }
+    // Urgent transition (pressed, Windows commit pressure, or OOM) clears backoff and never inflates unpressed streak
+    CHECK((b2.finish(1, 0, 154 * MB, 2200, false) == 600));
+    CHECK((b2.streak[1] == 2 && b2.next_check[1] == 2200 + 2400));
+    b2.set_urgent(true);
+    CHECK((b2.returnable[1] == 0 && b2.streak[1] == 0 && b2.next_check[1] == 0));
+    CHECK((b2.finish(1, 0, 154 * MB, 2300, true) == 120));
+    CHECK((b2.streak[1] == 0 && b2.returnable[1] == 0 && b2.next_check[1] == 0)); // (urgent no-op does not inflate unpressed backoff)
+    b2.set_urgent(false);
+    CHECK((b2.finish(1, 0, 154 * MB, 2500, false) == 600));
+    CHECK((b2.next_check[1] == 2500 + 1200));                                     // (starts cleanly at 1200, not 4800)
+    // Cooldown trough ratchets returnable baseline down even before next_check expires (including a trough of 0)
+    NoopBackoff b_trough;
+    b_trough.finish(1, 0, 122 * MB, 1000, false);
+    CHECK((b_trough.pick_pool(1000 + 600, 0, 80 * MB, false) == -1));             // (in cooldown, but records 80 MB trough)
+    CHECK((b_trough.returnable[1] == 80 * MB));
+    CHECK((b_trough.pick_pool(1000 + 1200, 0, 112 * MB, false) == 1));            // (+32 MB above trough -> retries!)
+    NoopBackoff b_zero;
+    b_zero.finish(0, 0, 100 * MB, 1000, false);
+    CHECK((b_zero.pick_pool(1000 + 600, 0, 64 * MB, false) == 1));                // (pool 0 touches 0; baseline ratchets to 0)
+    CHECK((b_zero.has_baseline[0] && b_zero.returnable[0] == 0));
+    CHECK((b_zero.pick_pool(1000 + 700, 500 * MB, 64 * MB, false) == 0));         // (+500 MB >= +32 MB -> early retry!)
+}
+
+TEST_CASE("smooth eviction and no-op compaction backoff are wired in vk_texture.cpp") {
+    const std::string tex = read_repo_file("gpu/vk/vk_texture.cpp");
+    const std::string vma = read_repo_file("gpu/vk/vk_vma.cpp");
+    const std::string sw = read_repo_file("gpu/vk/switches.def");
+    CHECK(src_has(sw, "SW(RX_VK_SMOOTH_EVICT,"));
+    const std::string cs = src_block(tex, "void compact_step(uint64_t completed)");
+    CHECK(src_has(cs, "compact.backoff.pick_pool("));
+    CHECK(src_has(cs, "compact.backoff.finish("));
+    CHECK(src_has(cs, "image_compact_begin_pool("));
+    const std::string bp = src_block(vma, "bool image_compact_begin_pool(");
+    CHECK(src_has(bp, "if (!texture_small_pool) return false;"));
+    const std::string tf = src_block(tex, "void texture_frame(uint64_t completed)");
+    CHECK(src_has(tf, "submit_refused_pending = true;"));
+    CHECK(src_has(tf, "const bool driver_refused = refusals != refusals_seen;"));
+    CHECK(src_has(tf, "if (!pass_due && !evict_drain.active())"));
+    CHECK(src_has(tf, "if (!by_presents && pass_due)"));
+    CHECK(src_has(tf, "if (pass_due) {"));
+    CHECK(src_has(tf, "uint64_t hold_dead = 0, hold_live = retiring_bytes;"));
+    CHECK(src_has(tf, "commit_pressed = true;"));
+    CHECK(src_has(tf, "vram_compact::evict_emergency_now("));
+    CHECK(src_has(tf, "evict_drain.prepare("));
+    CHECK(src_has(tf, "if (evict_drain_target) rule_to = std::min(rule_to, evict_drain_target);"));
+    CHECK(src_has(tf, "const bool sweep = !evict_drain_target && total_bytes <= budget;"));
+    CHECK(src_has(tf, "vram_compact::evict_stop_target(budget, evict_drain_target)"));
+    CHECK(src_has(tf, "if (!overwritten && !obsolete && evict_drain_target &&"));
+    CHECK(src_has(tf, "vram_compact::evict_step_capped(evict_live_bytes, evict_live_n, evict_emergency)"));
+    CHECK(src_has(tf, "if (!e.overwritten && tex->retiring) live_progressed++;"));
+    CHECK(src_has(tf, "if (!e.overwritten) live_progressed++;"));
+    CHECK(src_has(tf, "evict_drain.finish("));
+    CHECK(src_has(tf, "if (!evict_drain.active() && ((!sweep && !evict.empty()) || drain_evicted))"));
+    CHECK(src_has(tf, "compact.urgent = compact.pressed || commit_pressed || pool_emergency;"));
+    CHECK(src_has(tf, "compact.backoff.set_urgent(compact.urgent);"));
 }
