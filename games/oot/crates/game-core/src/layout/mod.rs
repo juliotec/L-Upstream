@@ -40,6 +40,7 @@ pub mod render;
 pub mod rewards;
 pub mod rules;
 pub mod session;
+pub mod shake;
 pub mod skip_prompt;
 pub mod skips;
 pub mod songs;

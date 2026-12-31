@@ -183,6 +183,39 @@ today.
   ([hiding a part of a model](actors.md#hiding-a-part-of-a-model)). A small `near` (about 0.2 m) keeps the inside of the
   head out of view.
 
+## The camera shake (camera.shake)
+
+`CameraGame::shake`, this game's in `game_core::call::shake` (build e0f3ccfa; the locations `shake.manager`, `shake.start` and `shake.stopNode`, the layout
+`game_core::layout::shake`). The game's shake manager (the slot `shake.manager`) holds eight shakes (slot pointers at
++0x200, each with its generation at +0x7c and an in-use byte at +0x8c; flags +0x250 bit 13 = it takes new shakes). A
+flow's shake request node fills a 0x3c-byte request on its stack and calls the manager's start (`shake.start`,
+`(manager, &request, _)`, the third argument unread): apply type +0x00 (0, along the direction), from-an-event +0x04,
+the direction +0x10, the position +0x1c and range +0x28 (read only with falloff), power +0x2c (a float), loops +0x30,
+pattern +0x34 (0 to 16, `PATTERN_COUNT`), until-stopped +0x38, falloff +0x39, rumble +0x3a. It answers generation × 10
++ slot, or -1. The stop node (`shake.stopNode`) reads the id and the ease-out frames (a float) through its input
+pointers and calls the manager's stop, which leaves an id whose slot moved on alone; the binding calls the node with a
+node record of its own, as `game_core::call::Caller` (the interface this binding calls through) passes integer
+arguments only. Both take the manager's mutex (+0x2c8) for the slot search only: the API calls them on the main thread,
+from a frame's callback only, and refuses them (`ContextError`) inside a mod's serial hook listener
+(`game_sites::phase::in_place_now`), where the game code it interrupted may hold that mutex. A request from outside an event (+0x04 = 0) is also refused while the
+game's state says so. The enable bit gates only a start: `running` and a stop read the slots whatever it says, so a
+shake started before it cleared is still seen and still stopped.
+
+`running(id)` reads the slot's in-use byte and generation with the checked readers, without the manager's mutex: an
+unmapped slot reads as not running, and a read can only be this id's slot at this id's generation (both must match). A shake easing out after a stop keeps its slot in use until it has settled, so it
+reads as running.
+
+Every shake a mod starts is its live effect, with an entry in the camera service (`CameraService::shakes`). A
+`stopShake` is made only for a shake whose entry is the calling mod's (another mod's id, or one already dropped, is
+false and calls nothing), and it leaves the entry: entries are dropped, their live effects ended without a stop, once
+the shake is seen to have ended (its ease-out done), checked at each of the mod's shake calls (no per-frame work). So a
+mod that stops while a shake of its is still active, one easing out included, stops it at once, and says so in the game's
+log (`mods: <mod>: its camera shake <id> stopped with it (running after: false)`). A pattern may run past its loops: in
+the game (kokiri-start, power 1, 1 loop) pattern 8 was still running 90 frames on, while the others ended within 1 to 60.
+
+`rumble` needs `input.write` besides `camera.write` (as an action's `consume`): a PermissionError without it. The
+pattern is a number, the manager's own; the API names none of them. The power is 0.001 to 10, so its f32 is never 0.
+
 ## Pause and the HUD
 
 Both are asked for and given back on the game's main thread at the acquire phase, counted over all mods (32 pauses and

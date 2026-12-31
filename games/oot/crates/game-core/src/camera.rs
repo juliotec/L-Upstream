@@ -25,7 +25,7 @@
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering, fence};
 
 use game_api::CameraGame;
-use game_api::camera::{Camera, FOLLOW_GONE, LIVE_NS, Last, Look, NEAR_RANGE, View};
+use game_api::camera::{Camera, FOLLOW_GONE, LIVE_NS, Last, Look, NEAR_RANGE, Shake, View};
 
 use crate::layout::camera as layout;
 
@@ -633,6 +633,21 @@ impl CameraGame for crate::Game {
     }
     fn set_fov_scale(&self, scale: f32) {
         lens::set_scale(scale);
+    }
+    fn shake(&self, shake: Shake) -> Option<i32> {
+        crate::call::shake::start(&mut crate::call::OwnThread, shake).unwrap_or_else(|e| {
+            host_sys::log::warn(&format!("mods: the camera shake's start failed: {e}"));
+            None
+        })
+    }
+    fn stop_shake(&self, id: i32, frames: f32) -> bool {
+        crate::call::shake::stop(&mut crate::call::OwnThread, id, frames).unwrap_or_else(|e| {
+            host_sys::log::warn(&format!("mods: the camera shake {id}'s stop failed: {e}"));
+            false
+        })
+    }
+    fn shake_running(&self, id: i32) -> bool {
+        crate::call::shake::running(id)
     }
 }
 

@@ -120,6 +120,16 @@ static PHASES_STATE: Phases = Phases {
 thread_local! {
     /// Whether this thread lends a token now: inside a phase's run, or inside an [`in_place`] visit.
     static LENDING: Cell<bool> = const { Cell::new(false) };
+    /// Whether this thread is inside an [`in_place`] visit now: a mod's listener at a game hook, the game's own code
+    /// stopped part-way under it.
+    static IN_PLACE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the caller runs inside an [`in_place`] visit (a mod's serial hook listener), where the game's code it
+/// interrupted may hold its own locks: a call into the game's code that may take them must wait for a phase's run.
+#[must_use]
+pub fn in_place_now() -> bool {
+    IN_PLACE.with(Cell::get)
 }
 
 /// This thread's lending set for the guard's life, put back as it was when it goes.
@@ -237,14 +247,39 @@ pub fn in_place<R>(f: impl FnOnce(&MainThread) -> R) -> Option<R> {
         return None;
     }
     let _lending = Lending::enter();
+    let _visit = Visiting(IN_PLACE.with(|v| v.replace(true)));
     let token = MainThread::new();
     Some(f(&token))
+}
+
+/// This thread's in-place visit set for the guard's life, put back as it was when it goes (a panic included).
+struct Visiting(bool);
+
+impl Drop for Visiting {
+    fn drop(&mut self) {
+        let was = self.0;
+        IN_PLACE.with(|v| v.set(was));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Mutex as StdMutex;
+
+    #[test]
+    fn only_an_in_place_visit_is_in_place() {
+        let _turn = crate::turn();
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let s = Arc::clone(&seen);
+        let h = add(Phase::Acquire, 0, Arc::new(move |_: &MainThread, _| s.lock().unwrap().push(in_place_now())));
+        run(Phase::Acquire, 1);
+        remove(h);
+        assert_eq!(*seen.lock().unwrap(), [false], "a phase's run is not a hook's visit");
+        assert!(!in_place_now());
+        assert_eq!(in_place(|_| in_place_now()), Some(true));
+        assert!(!in_place_now(), "put back after the visit");
+    }
 
     #[test]
     fn callbacks_run_by_order_then_by_when_added_and_stop_after_removal() {

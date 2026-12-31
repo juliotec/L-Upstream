@@ -1989,6 +1989,8 @@ mod tests {
     #[test]
     fn a_serial_site_a_call_reaches_is_missed_and_changes_nothing() {
         let _one = CALLS_INTO_A_SITE.lock().unwrap_or_else(PoisonError::into_inner);
+        // (the acquire phase's thread set below and relied on until the visit: no other such test between)
+        let _turn = super::super::ACQUIRE_THREAD_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let main = MainThread::for_tests();
         let (mut s, id) = started(&main, "\"hooks.unsafe\", \"hooks.call\"", "");
         let in_place = Arc::new(RuntimeInUse(AtomicU32::new(0)));
@@ -2034,6 +2036,8 @@ mod tests {
     #[test]
     fn an_allow_site_a_call_reaches_is_missed_and_leaves_the_games_test() {
         let _one = CALLS_INTO_A_SITE.lock().unwrap_or_else(PoisonError::into_inner);
+        // (the acquire phase's thread set below and relied on until the visit: no other such test between)
+        let _turn = super::super::ACQUIRE_THREAD_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let main = MainThread::for_tests();
         let (mut s, id) = started(&main, "\"hooks.unsafe\", \"hooks.call\"", "");
         let in_place = Arc::new(RuntimeInUse(AtomicU32::new(0)));

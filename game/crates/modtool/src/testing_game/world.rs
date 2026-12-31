@@ -2716,6 +2716,8 @@ impl World {
         let ns = (dt.clamp(0.0, 3600.0) * 1e9).round();
         self.ns = self.ns.saturating_add(ns as i64);
         host_sys::fake::advance(ns as i64);
+        // (what the game's own code counts by the frame: its camera shakes)
+        game_code::testing("frame", &serde_json::Value::Null);
         if self.link_here && self.mode != Mode::Paused {
             game_core::player::seen(self.link);
             // (his update makes a block of his lock-on the mods hold, then the attention system's frame reads it)

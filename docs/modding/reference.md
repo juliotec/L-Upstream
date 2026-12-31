@@ -2765,7 +2765,7 @@ import camera from "longshot/camera";
 
 The camera the game draws with: read it each frame, and set a view in its place under the claim `camera` (one mod at a time: a first-person mod and a photo mode cannot both own it). Since 0.1.
 
-Exports: `state`, `override`, `setFovScale`, `setAutoTurn`, `setLockOnMode`, `follow`, and `default`.
+Exports: `state`, `override`, `setFovScale`, `setAutoTurn`, `setLockOnMode`, `shake`, `stopShake`, `shakeRunning`, `follow`, and `default`.
 
 ### state()
 
@@ -2852,6 +2852,61 @@ Keeps the ordinary follow camera, turned by the stick and the mouse, while Link 
 | Since | 0.1 |
 | Feature | `camera.setLockOnMode` |
 | `mode` | [LockOnCamera](#lockoncamera-enum): `free`: the follow camera stays. `game`: this mod asks nothing (the start). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### shake()
+
+```
+shake(options?: CameraShakeOptions) -> int?
+```
+
+Shakes the camera with the game's own shake, the one its cutscenes and falling rocks play, optionally with the controller rumbling: its id, for `stopShake` and `shakeRunning`. The game holds eight shakes at once, the game's own included. In play only: null elsewhere, and null when the game refuses it (all eight active, or a moment it takes none). It shakes the game's camera, so a mod's `override` view does not shake. The shake is the mod's until it ends: every one still active when the mod stops (turned off, reloaded, stopped for faults) is stopped at once. An ArgumentError for a pattern, a power or a loop count out of range; a PermissionError for `rumble` without `input.write`; a ContextError from a `longshot/hooks` listener running in place at a serial hook site (the game's code is stopped part-way there: call it from a frame's callback).
+
+| | |
+|---|---|
+| Permission | `camera.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `camera.shake` |
+| `options` | [CameraShakeOptions](#camerashakeoptions-record): Its pattern, power, loops, rumble. |
+| Returns | `int`?: The shake's id, or null when none was started. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### stopShake()
+
+```
+stopShake(shake: int, options?: CameraStopShakeOptions) -> bool
+```
+
+Stops a shake this mod started, at once or eased out over `frames`; while it eases out it is still active (`shakeRunning` true). False, with nothing stopped, for a shake that has ended or that another mod started. Every shake a mod started that is still active, one easing out included, is stopped at once when the mod stops. A ContextError from a `longshot/hooks` listener running in place at a serial hook site, as `shake`.
+
+| | |
+|---|---|
+| Permission | `camera.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `camera.stopShake` |
+| `shake` | `int`: The id `shake` gave. |
+| `options` | [CameraStopShakeOptions](#camerastopshakeoptions-record): How fast it stops. |
+| Returns | `bool`: True when it was this mod's and active. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### shakeRunning()
+
+```
+shakeRunning(shake: int) -> bool
+```
+
+Whether the shake `id` is still active: true while it plays and while a stop eases it out, false once it has ended (its loops done and its motion settled, or stopped at once). Any shake's id, this mod's or another's.
+
+| | |
+|---|---|
+| Permission | `state.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `camera.shakeRunning` |
+| `shake` | `int`: The id `shake` gave. |
+| Returns | `bool`: True while it is active. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### follow()
@@ -11046,6 +11101,26 @@ A record. What a skip prompt's `skipped` carries. Since 0.1.
 |---|---|---|---|
 | `frame` | `int` | The game frame it happened in (`Frame.frame`). |  |
 
+### CameraShakeOptions (record)
+
+An options record: every field may be left out. How `camera.shake` shakes: each field left out takes its default. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `pattern` | `int` | Which of the game's 17 shake motions, 0 to 16: 1 when left out. The game's cutscenes use 1 (most often), 2, 4, 7 and 11. Each ends by itself after its loops, but not all as soon: in a game run (power 1, 1 loop) 8 was still active 90 frames on, where the others had ended within 60. |  |
+| `power` | `number` | How strong, 0.001 to 10 (the game reads a 32-bit float, so none rounds to 0): the game's flows use 0.05 to 3; 1 when left out. |  |
+| `loops` | `int` | How many times the pattern plays, 1 to 100: 1 when left out. |  |
+| `endless` | `bool` | Until `stopShake` (or the mod stopping) instead of `loops` times: false when left out. |  |
+| `rumble` | `bool` | The controller rumbles with it (needs `input.write`): false when left out. |  |
+
+### CameraStopShakeOptions (record)
+
+An options record: every field may be left out. How `camera.stopShake` stops. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `frames` | `number` | Eased out over this many game frames, 0 to 600: 0 (at once) when left out. |  |
+
 ### EffectInfo (record)
 
 A record. A screen effect as the renderer last reported it, read at the frame's serial point. Since 0.1.
@@ -12019,8 +12094,11 @@ A field's feature is the path of the function returning its record (or a list of
 | `camera.setAutoTurn` | function |
 | `camera.setFovScale` | function |
 | `camera.setLockOnMode` | function |
+| `camera.shake` | function |
+| `camera.shakeRunning` | function |
 | `camera.state` | function |
 | `camera.state.fov` | field |
+| `camera.stopShake` | function |
 | `content` | namespace |
 | `content.actor` | function |
 | `content.actor.character` | option |

@@ -1023,6 +1023,11 @@ impl ModJournal<'_> {
     }
 }
 
+/// The acquire phase's thread is one marker for the whole process: the tests that run the phase and then rely on it
+/// (a hook's visit in place) take this, one at a time.
+#[cfg(test)]
+pub(crate) static ACQUIRE_THREAD_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;

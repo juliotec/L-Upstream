@@ -218,7 +218,26 @@ pub fn rolled(axes: [[f64; 3]; 3], roll: f64) -> [[f64; 3]; 3] {
     [right, up, b]
 }
 
-/// A game's camera. Any thread, but for [`CameraGame::set`] and [`CameraGame::reach_ray`]: the main one's.
+/// How many shake patterns `camera.shake` takes: 0 to one less.
+pub const SHAKE_PATTERNS: u32 = 17;
+
+/// A shake of the game's camera (`camera.shake`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shake {
+    /// The pattern, below [`SHAKE_PATTERNS`].
+    pub pattern: u32,
+    /// How strong (1: the game's default).
+    pub power: f32,
+    /// How many times the pattern plays (at least 1).
+    pub loops: u32,
+    /// Until stopped instead of `loops` times.
+    pub enduring: bool,
+    /// The controller rumbles with it.
+    pub rumble: bool,
+}
+
+/// A game's camera. Any thread, but for [`CameraGame::set`], [`CameraGame::reach_ray`], [`CameraGame::shake`] and
+/// [`CameraGame::stop_shake`]: the main one's.
 pub trait CameraGame: Send + Sync {
     /// Records the views the game builds, or stops.
     fn watch(&self, _on: bool) {}
@@ -243,6 +262,18 @@ pub trait CameraGame: Send + Sync {
     }
     /// The factor on the view's vertical angle from now on (finite, above 0; 1: the game's own).
     fn set_fov_scale(&self, _scale: f32) {}
+    /// Starts a shake: its id, `None` when the game refuses it. Not from inside a hook's in-place visit.
+    fn shake(&self, _shake: Shake) -> Option<i32> {
+        None
+    }
+    /// Stops the shake `id`, eased out over `frames` (0: at once): whether it was active. Where [`CameraGame::shake`] is.
+    fn stop_shake(&self, _id: i32, _frames: f32) -> bool {
+        false
+    }
+    /// Whether the shake `id` is still active, an ease-out included.
+    fn shake_running(&self, _id: i32) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

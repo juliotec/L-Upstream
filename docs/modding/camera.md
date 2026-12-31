@@ -7,8 +7,9 @@ member; [`photo-mode`](examples/photo-mode) is a worked example. How it works in
 
 | Permission | Allows |
 |---|---|
-| `state.read` | `camera.state()` |
-| `camera.write` | `camera.override()` and its handle's setters, `camera.setFovScale()`, `camera.setAutoTurn()`, `camera.setLockOnMode()`, `game.pause()`, `longshot/ui`'s `hideGameHud()` |
+| `state.read` | `camera.state()`, `camera.shakeRunning()` |
+| `camera.write` | `camera.override()` and its handle's setters, `camera.setFovScale()`, `camera.setAutoTurn()`, `camera.setLockOnMode()`, `camera.shake()`, `camera.stopShake()`, `game.pause()`, `longshot/ui`'s `hideGameHud()` |
+| `input.write` (with `camera.write`) | `camera.shake({ rumble: true })`: the controller rumbling with the shake |
 
 ## Reading the camera
 
@@ -289,6 +290,44 @@ does `hideGameHud()` (Longshot gives both only on the game build whose pause and
 [docs/dev/reference/camera.md](../dev/reference/camera.md)). Guard them as above, as the example does, and the photo mode
 works there too, flying over a world that goes on.
 
+## Shaking the camera: camera.shake
+
+```js
+import { has } from "longshot";
+import camera from "longshot/camera";
+import { state, update } from "longshot/game";
+let quake = null;
+let frames = 0;
+update.on(() => {
+  if (!has("camera.shake")) return;                            // a build without it: no shake, no error
+  if (state().mode !== "play") return;                         // shakes start in play only
+  frames += 1;
+  if (frames === 1) {
+    camera.shake({ pattern: 1, power: 0.5 });                   // a jolt, as a rock landing
+    quake = camera.shake({ pattern: 4, power: 0.2, endless: true });
+  }
+  if (frames === 300 && quake !== null) {                      // null when the game refused it
+    camera.stopShake(quake, { frames: 30 });                    // eased out over half a second
+  }
+});
+```
+
+- It is the game's own shake, the one its cutscenes and falling rocks play, with one of its 17 motions (`pattern`, 0 to
+  16; its cutscenes use 1, 2, 4, 7 and 11), a `power` (0.001 to 10; its cutscenes use 0.05 to 3), `loops`, and the
+  controller's rumble if `rumble` (which also needs `input.write`). Not every motion is a shake: 3, 5 and 6 are slow
+  moves (after a moment the camera rises a little and settles back), as the game plays them in its own code.
+- It answers the shake's id, for `stopShake` and `shakeRunning`; null when the game is not in play or refuses it, so
+  check before you stop it. The game holds eight shakes at once, its own included. An `endless` shake runs until
+  `stopShake`. A stop eased over `frames` leaves the shake active (`shakeRunning` true) until it has settled.
+- A mod stops only its own shakes: `stopShake` with another mod's id is false and stops nothing. Every shake the mod
+  started that is still active, one easing out included, is stopped at once when the mod stops: a pattern may run on
+  past its `loops` (in a game run, pattern 8 did).
+- It shakes the game's camera: a mod's `override` view does not shake. No claim: shakes add up.
+- `has("camera.shake")` says whether this build has it; on one without it, `shake` and `stopShake` throw
+  `NotAvailableError`, so guard them as the example does.
+- Call them from a frame's callback (`update`, a timer, an event), not from a `longshot/hooks` listener running in place
+  at a serial hook site: there the game's code is stopped part-way, and both throw `ContextError`.
+
 ## Testing a camera mod in the fake game
 
 ```js
@@ -304,6 +343,8 @@ works there too, flying over a world that goes on.
 `game.camera.set(view)` is the game's camera from then on (`null`: none), `game.camera.view` the view the game would draw
 (its `fov` after the mods' `setFovScale`, as the game's lens draws it). `game.camera.autoTurn` and `game.camera.lockOnMode`
 say what the game's camera is asked now (`setAutoTurn`, `setLockOnMode`), every mod's together.
+In the fake game a shake that is not `endless` ends after 30 frames a loop (in the game each pattern takes its own
+time), and `shake` answers null out of play.
 `game.claimHeldBy("camera", "other/mod")` makes another mod hold the camera. `game.paused` and `game.hudHidden` say
 whether the mod holds the game still and its HUD hidden; the fake game, like the game, can do both, and
 `game.allowPause(false)` and `game.allowHideHud(false)` make it a game build that cannot (or `new FakeGame({ pausable:

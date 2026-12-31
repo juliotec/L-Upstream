@@ -104,9 +104,16 @@ fn testing(op: &str, args: &serde_json::Value) -> super::Answer {
             game_core::skip_prompt::testing::set_skip_cinematics(false);
             Null
         }
+        // (a frame of the fake game: its camera shakes count down)
+        "frame" => {
+            game_core::call::shake::fake_frame();
+            Null
+        }
         "world" => {
             game_core::skip_prompt::testing::make();
             game_core::events::fake_request();
+            // (the camera shake manager, no shake running)
+            game_core::call::shake::fake_manager(true);
             Null
         }
         "musicStopped" => game_core::call::music::suspended().into(),

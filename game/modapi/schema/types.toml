@@ -1851,6 +1851,28 @@ fields = [
   { name = "frame", type = "int", doc = "The game frame it happened in (`Frame.frame`)." },
 ]
 
+[[record]]
+name = "CameraShakeOptions"
+since = "0.1"
+options = true
+doc = "How `camera.shake` shakes: each field left out takes its default."
+fields = [
+  { name = "pattern", type = "int", doc = """Which of the game's 17 shake motions, 0 to 16: 1 when left out. The game's cutscenes use 1 (most often), 2, 4, 7 and 11. Each ends by itself after its loops, but not all as soon: in a game run (power 1, 1 loop) 8 was still active 90 frames on, where the others had ended within 60.""" },
+  { name = "power", type = "number", doc = "How strong, 0.001 to 10 (the game reads a 32-bit float, so none rounds to 0): the game's flows use 0.05 to 3; 1 when left out." },
+  { name = "loops", type = "int", doc = "How many times the pattern plays, 1 to 100: 1 when left out." },
+  { name = "endless", type = "bool", doc = "Until `stopShake` (or the mod stopping) instead of `loops` times: false when left out." },
+  { name = "rumble", type = "bool", doc = "The controller rumbles with it (needs `input.write`): false when left out." },
+]
+
+[[record]]
+name = "CameraStopShakeOptions"
+since = "0.1"
+options = true
+doc = "How `camera.stopShake` stops."
+fields = [
+  { name = "frames", type = "number", doc = "Eased out over this many game frames, 0 to 600: 0 (at once) when left out." },
+]
+
 # ---- handles a call gives that the mod releases (the grammar: the handles above) ----
 
 [[handle]]

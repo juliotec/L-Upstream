@@ -399,7 +399,7 @@ The API is a few modules, each imported by name. *From the schema:*
 | `longshot/i18n` | A mod's translations: `t`, its `strings/<lang>.json` texts in the menu's language, with an English fallback. | `t`, `tGame`, `gameLang`, `lang`, `langs` | `none` | [longshot/i18n](reference.md#longshoti18n) |
 | `longshot/time` | Real-time timers: `after` and `every`, in seconds of the clock on the wall, menus and loading included. | `after`, `every`, `now`, `gameStarted` | `none` | [longshot/time](reference.md#longshottime) |
 | `longshot/input` | The controller (spec 9.9): the mod's actions from its keybind settings, the pad as the game reads it, a filter on what the game reads, timed presses, rumble, and the mouse for a mod's own window. | `action`, `press`, `rumble`, `pad`, `pointer` | `input.read`, `input.write`, `none` | [longshot/input](reference.md#longshotinput) |
-| `longshot/camera` | The camera (spec 9.10): its view each frame, and a view a mod sets in its place under the claim `camera`. | `state`, `override`, `setFovScale`, `setAutoTurn`, `setLockOnMode`, `follow` | `camera.write`, `state.read` | [longshot/camera](reference.md#longshotcamera) |
+| `longshot/camera` | The camera (spec 9.10): its view each frame, and a view a mod sets in its place under the claim `camera`. | `state`, `override`, `setFovScale`, `setAutoTurn`, `setLockOnMode`, `shake`, `stopShake`, `shakeRunning`, `follow` | `camera.write`, `state.read` | [longshot/camera](reference.md#longshotcamera) |
 | `longshot/actors` | The game's live actors (spec 9.3): a frozen list each frame, handles, their events (spawned, removed, died, damaged, lifted, thrown, dropped), writes to them, actors a mod spawns or attaches to another's bone, and answers to their behaviour's questions. | `animSlots`, `list`, `info`, `alive`, `damage`, `setLife`, `setPosition`, `setRotation`, `setVelocity`, `setVisible`, `light`, `spawn`, `remove`, `despawn`, `attach`, `detach`, `attached`, `pose`, `poseBone`, `setPose`, `clearPose`, `freeze`, `direct`, `letGo`, `materials`, `setMaterialVisible`, `animation`, `faceNames`, `sounds`, `playSound`, `play`, `stopAnimation`, `expression`, `setAnimRate`, `clearAnimRate`, `setAnimVar`, `setAnimationRules`, `clearAnimationRules`, `answer`, `removed`, `spawned`, `died`, `damaged`, `guarded`, `lifted`, `thrown`, `dropped`, `animated` | `actors.animate`, `actors.pose`, `actors.read`, `actors.remove`, `actors.sound`, `actors.spawn`, `actors.write`, `none` | [longshot/actors](reference.md#longshotactors) |
 | `longshot/world` | The game's world (spec 9): a ray against its own collision, answered after the game's next physics step. | `ray`, `rayAll`, `cast`, `overlap`, `destinations`, `travel`, `states`, `state`, `setState` | `state.read`, `state.write` | [longshot/world](reference.md#longshotworld) |
 | `longshot/nav` | The game's navmesh, where its characters walk: the closest point on it to a position, answered after the game's next navmesh update (docs/modding/nav.md). | `closest`, `path` | `state.read` | [longshot/nav](reference.md#longshotnav) |
@@ -1002,8 +1002,11 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `camera.setAutoTurn`,
 `camera.setFovScale`,
 `camera.setLockOnMode`,
+`camera.shake`,
+`camera.shakeRunning`,
 `camera.state`,
 `camera.state.fov`,
+`camera.stopShake`,
 `content`,
 `content.actor`,
 `content.actor.character`,

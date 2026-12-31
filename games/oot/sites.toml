@@ -5460,6 +5460,17 @@ builds.e0f3ccfa = { fn = "f_8034c860" }
 name = "present.framework"        # (the slot of the game's framework, whose +0xd8 is its graphics: the preview's swap)
 builds.e0f3ccfa = { data = 0x84ea2de0 }
 
+# the camera shake (game_core::call::shake: the start and stop a flow's shake steps reach, the main thread may call both)
+[[location]]
+name = "shake.manager"            # (the slot of the camera shake manager)
+builds.e0f3ccfa = { data = 0x84e40c08 }
+[[location]]
+name = "shake.start"              # (the manager's start: (manager, &request, _) -> id, -1 when refused)
+builds.e0f3ccfa = { fn = "f_82bad190" }
+[[location]]
+name = "shake.stopNode"           # (the stop node's main: (node), the manager's stop with the node's id and frames)
+builds.e0f3ccfa = { fn = "f_828ff830" }
+
 [[location]]
 name = "camera.gyroActorManager"
 builds.e0f3ccfa = { data = 0x84c9e0d0 }

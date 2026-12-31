@@ -382,6 +382,14 @@ locations! {
     /// The box query's destructor.
     shapes_boxFree = "shapes.boxFree",
 
+    // ---- the camera shake (crate::call::shake) ----
+    /// The slot of the camera shake manager.
+    shake_manager = "shake.manager",
+    /// The manager's start: `(manager, &request, _)`, the shake's id or -1.
+    shake_start = "shake.start",
+    /// The stop node's main: `(node)`, the manager's stop with the node's id and ease-out frames.
+    shake_stopNode = "shake.stopNode",
+
     // ---- the player camera's mouse look (crate::camera::mouse) ----
     /// The guest word holding the object the player camera's inputs are in (what it eases to is made from): an input
     /// recording keeps them and a replay holds them to it.

@@ -7,6 +7,7 @@
 //! journal: a stopped mod's are taken back.
 
 use game_api::actors::wrap180;
+use game_api::camera::Shake;
 use game_api::camera::{FOLLOW_GONE, Last, Look, NEAR_RANGE, placed, taller};
 use game_api::hud::{Direction, Element};
 use game_api::state::Mode;
@@ -14,8 +15,8 @@ use game_api::{CameraGame, GameParts, HudGame};
 use game_sites::MainThread;
 
 use crate::bindings::{
-    CameraAngles, CameraApi, CameraAttach, CameraLens, CameraLook, CameraOverrideApi, CameraRig, CameraState, Feature,
-    GameMode, GamePauseApi, HandleType, LockOnCamera, Vec3,
+    CameraAngles, CameraApi, CameraAttach, CameraLens, CameraLook, CameraOverrideApi, CameraRig, CameraShakeOptions,
+    CameraState, CameraStopShakeOptions, Feature, GameMode, GamePauseApi, HandleType, LockOnCamera, Permission, Vec3,
 };
 use crate::call::{CallCx, ModId};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -324,6 +325,8 @@ pub(crate) struct CameraService {
     turned_ns: i64,
     /// The mods' field-of-view factors (`setFovScale`), in the order they were first set, each a live effect.
     fov_scales: Vec<(ModId, f64, LiveKey)>,
+    /// The mods' shakes (camera.shake) not yet seen to end: stopped when the mod stops.
+    shakes: Vec<(ModId, i32, LiveKey)>,
     /// The mods' asks of the follow camera (`setAutoTurn`, `setLockOnMode`).
     pub(super) turn: CameraTurn,
 }
@@ -344,6 +347,7 @@ impl Default for CameraService {
             proj_frame: -1,
             turned_ns: 0,
             fov_scales: Vec::new(),
+            shakes: Vec::new(),
             turn: CameraTurn::default(),
         }
     }
@@ -892,11 +896,130 @@ impl Services {
     }
 }
 
+/// The strongest shake a mod may ask for (the game's flows use up to 3) and the weakest (they use 0.05; below this a
+/// shake is not seen), its most loops, and the longest stop.
+const SHAKE_POWER_MAX: f64 = 10.0;
+const SHAKE_POWER_MIN: f64 = 0.001;
+const SHAKE_LOOPS_MAX: i64 = 100;
+const SHAKE_STOP_FRAMES_MAX: f64 = 600.0;
+
+/// `ContextError` inside a mod's serial hook listener: the game's code it stopped part-way may hold the shake
+/// manager's lock, which starting or stopping a shake takes. A frame's callbacks (`update`, timers, events) may.
+fn shake_outside_hooks(what: &str) -> ApiResult<()> {
+    if game_sites::phase::in_place_now() {
+        return Err(ApiError::context(format!(
+            "camera.{what} is not made from a hook's listener (the game's code is stopped part-way there): \
+             call it from a frame's callback, such as update"
+        )));
+    }
+    Ok(())
+}
+
+impl Services {
+    /// Drops the mods' shake entries whose shake has ended (its ease-out done too), ending their live effects: on each
+    /// shake call, so no frame's work is spent while none is made; a mod's stop undoes the rest.
+    fn shakes_prune(&self) {
+        let ended: Vec<LiveKey> = {
+            let mut c = self.camera.borrow_mut();
+            let mut ended = Vec::new();
+            c.shakes.retain(|(_, id, key)| {
+                let running = self.game.camera.shake_running(*id);
+                if !running {
+                    ended.push(*key);
+                }
+                running
+            });
+            ended
+        };
+        for key in ended {
+            self.live_end(key);
+        }
+    }
+}
+
 impl CameraApi for Services {
     fn follow(&self, cx: &mut CallCx<'_>, view: Handle, actor: Handle) -> ApiResult<bool> {
         let main = cx.main()?;
         let a = self.actor(main, actor);
         self.follow_actor(cx.mod_id, view, a.as_ref())
+    }
+
+    fn shake(&self, cx: &mut CallCx<'_>, options: &CameraShakeOptions) -> ApiResult<Option<i64>> {
+        let main = cx.main()?;
+        shake_outside_hooks("shake")?;
+        let power = options.power.unwrap_or(1.0);
+        // (the game reads an f32: from the least, none narrows to 0 or below it)
+        if !(SHAKE_POWER_MIN..=SHAKE_POWER_MAX).contains(&power) {
+            return Err(ApiError::argument(format!(
+                "a shake's power is {SHAKE_POWER_MIN} to {SHAKE_POWER_MAX}, given {power}"
+            )));
+        }
+        let loops = options.loops.unwrap_or(1);
+        if !(1..=SHAKE_LOOPS_MAX).contains(&loops) {
+            return Err(ApiError::argument(format!("a shake's loops are 1 to {SHAKE_LOOPS_MAX}, given {loops}")));
+        }
+        let pattern = options.pattern.unwrap_or(1);
+        let patterns = i64::from(game_api::camera::SHAKE_PATTERNS);
+        if !(0..patterns).contains(&pattern) {
+            return Err(ApiError::argument(format!("a shake's pattern is 0 to {}, given {pattern}", patterns - 1)));
+        }
+        let rumble = options.rumble.unwrap_or(false);
+        if rumble && !self.holds_p(cx.mod_id, Permission::InputWrite) {
+            return Err(ApiError::permission("input.write").with_field(0, "input.write"));
+        }
+        if self.game_mode() != GameMode::Play {
+            return Ok(None);
+        }
+        let endless = options.endless.unwrap_or(false);
+        let s = Shake { pattern: pattern as u32, power: power as f32, loops: loops as u32, enduring: endless, rumble };
+        let Some(shake) = self.game.camera.shake(s) else {
+            return Ok(None);
+        };
+        // Every shake is the mod's until it ends, its ease-out included: a pattern may loop on past its loops (pattern
+        // 8 does), so any shake still active when the mod stops is stopped. Entries of shakes that ended are dropped
+        // first.
+        self.shakes_prune();
+        let owner = cx.mod_id.clone();
+        let what = if endless { "an endless camera shake" } else { "a camera shake" };
+        let by = owner.clone();
+        let key = self.live_add(main, &owner, format!("{what} (camera.shake, id {shake})"), move |s, _| {
+            s.camera.borrow_mut().shakes.retain(|(_, id, _)| *id != shake);
+            // (at once, an ease-out a stop began included; said when it was still active, in the game's log)
+            if s.game.camera.stop_shake(shake, 0.0) {
+                let after = s.game.camera.shake_running(shake);
+                host_sys::log::info(&format!(
+                    "mods: {by}: its camera shake {shake} stopped with it (running after: {after})"
+                ));
+            }
+        });
+        self.camera.borrow_mut().shakes.push((owner, shake, key));
+        Ok(Some(i64::from(shake)))
+    }
+
+    fn stop_shake(&self, cx: &mut CallCx<'_>, shake: i64, options: &CameraStopShakeOptions) -> ApiResult<bool> {
+        cx.main()?;
+        shake_outside_hooks("stopShake")?;
+        let frames = options.frames.unwrap_or(0.0);
+        if !(0.0..=SHAKE_STOP_FRAMES_MAX).contains(&frames) {
+            return Err(ApiError::argument(format!(
+                "a shake stops over 0 to {SHAKE_STOP_FRAMES_MAX} frames, given {frames}"
+            )));
+        }
+        let Ok(id) = i32::try_from(shake) else { return Ok(false) };
+        // (only a shake this mod started and still holds: another mod's, or one that ended, is not stopped)
+        if !self.camera.borrow().shakes.iter().any(|(m, s, _)| *s == id && m == cx.mod_id) {
+            return Ok(false);
+        }
+        // (its entry and live effect stay until the shake has ended, an ease-out included: a mod stopping before
+        // then ends it at once)
+        let stopped = self.game.camera.stop_shake(id, frames as f32);
+        self.shakes_prune();
+        Ok(stopped)
+    }
+
+    fn shake_running(&self, cx: &mut CallCx<'_>, shake: i64) -> ApiResult<bool> {
+        cx.main()?;
+        Ok(i32::try_from(shake).is_ok_and(|id| self.game.camera.shake_running(id)))
     }
 
     fn set_fov_scale(&self, cx: &mut CallCx<'_>, scale: f64) -> ApiResult<()> {
@@ -1294,6 +1417,35 @@ mod tests {
         assert!(s.camera.borrow().fov_scales.is_empty());
         s.mod_stopped(&main, &a);
         assert_eq!(game_core::camera::lens::scale(), 1.0);
+    }
+
+    #[test]
+    fn a_hook_listener_cannot_start_or_stop_a_shake() {
+        use game_sites::phase::{self, Phase};
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(Arc::new(MemDisk::new()));
+        let a = ModId::new("a/x");
+        let json = "{\"id\":\"a/x\",\"name\":\"X\",\"version\":\"1.0.0\",\"permissions\":[\"camera.write\"]}";
+        let m = Arc::new(parse(json.as_bytes(), Reader::Player).unwrap());
+        s.mod_starting(&main, &a, &m, &Grants::from_names(["camera.write"]), true);
+        let mut h = TestHost::default();
+        // (the acquire phase's thread, as a serial site's listener is: then a visit in place; no other test sets the
+        // phase's thread between)
+        let _turn = super::super::ACQUIRE_THREAD_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let added = phase::add(Phase::Acquire, 0, Arc::new(|_: &MainThread, _| {}));
+        phase::run(Phase::Acquire, 1);
+        let answers = phase::in_place(|lent| {
+            let mut cx = CallCx::on_main(lent, &a, &mut h);
+            let started = CameraApi::shake(&s, &mut cx, &CameraShakeOptions::default());
+            let stopped = CameraApi::stop_shake(&s, &mut cx, 10, &CameraStopShakeOptions::default());
+            (started, stopped)
+        });
+        phase::remove(added);
+        let (started, stopped) = answers.expect("a visit on the acquire phase's thread");
+        assert_eq!(started.expect_err("refused in a listener").class, ErrorClass::Context);
+        assert_eq!(stopped.expect_err("refused in a listener").class, ErrorClass::Context);
+        assert!(s.camera.borrow().shakes.is_empty());
+        s.mod_stopped(&main, &a);
     }
 
     #[test]

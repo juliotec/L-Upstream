@@ -272,6 +272,7 @@ pub fn has(name: &str) -> bool {
         "camera.setAutoTurn" | "camera.setLockOnMode" => sites.iter().all(|s| placed(s)),
         "camera.override.drivePlayerFacing" => placed("camera.view"),
         "camera.override.collide" => crate::rays::features() & crate::rays::ON != 0,
+        "camera.shake" | "camera.stopShake" | "camera.shakeRunning" => crate::call::shake::available(),
         "camera.follow" => actors_have(Actors::LIST),
         "nav" | "nav.closest" => nav::features() & nav::CLOSEST != 0,
         "nav.path" => nav::features() & nav::PATH != 0,
