@@ -64,7 +64,7 @@ export const BADGES = [
   { test: /\bshown while the FPS counter is on\b/i, label: 'While the FPS counter is on', shown: true },
   { test: /\bshown while Enable cheats is on\b/i, label: 'While Enable cheats is on', shown: true },
   { test: /while HDR is on/i, label: 'While HDR is on', shown: true },
-  { test: /\bwith HDR set to Native\b/i, label: 'With HDR on Native', shown: true },
+  { test: /\bwith HDR set to Native\b/i, label: 'With HDR on Native or Auto', shown: true },
   { test: /\bwith User selected\b/i, label: 'With User selected', shown: true },
   { test: /only in builds with/i, label: 'Depends on GPU and build', shown: true },
   { test: /\bonly once a benchmark has run\b/i, label: 'After a benchmark has run', shown: true },

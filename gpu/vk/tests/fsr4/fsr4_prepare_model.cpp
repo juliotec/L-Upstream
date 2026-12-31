@@ -3,6 +3,7 @@
 #include "check.h"
 #include <condition_variable>
 #include "std_all.h"
+#include "gpu/vk/hdr_row.h"
 #include "gpu/vk/vk_fsr4.h"
 namespace lsvk {
 struct Context {};
@@ -41,9 +42,9 @@ template <class... A> static std::shared_ptr<Context> record(A... a) {
 #undef make_context
 }  // namespace lsvk
 using namespace lsvk;
-TEST_CASE("the picked model warmed, SDR and Native HDR, Auto and Lite") {
+TEST_CASE("the picked model warmed, SDR and Native HDR (its row or Auto), models Auto and Lite") {
     for (Fsr4Model model : {FSR4_MODEL_AUTO, FSR4_MODEL_LITE})
-        for (auto [hdr, env, contexts] : {std::tuple{0, -1, 1}, {2, -1, 2}, {2, 0, 1}}) {
+        for (auto [hdr, env, contexts] : {std::tuple{0, -1, 1}, {1, -1, 1}, {2, -1, 2}, {2, 0, 1}, {3, -1, 2}}) {
             CAPTURE(model);
             CAPTURE(hdr);
             CAPTURE(env);

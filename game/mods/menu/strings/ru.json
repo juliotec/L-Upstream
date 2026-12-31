@@ -321,7 +321,7 @@
   "HDR paper white": "Уровень белого HDR",
   "HDR peak brightness": "Пиковая яркость HDR",
   "HDR tone mapper": "Тонмаппер HDR",
-  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak. Native: the game's own HDR, told the display's peak and paper white.": "Вывод HDR10 на HDR-дисплей (Windows: включите «Использовать HDR» в параметрах дисплея). «Расширенный»: SDR-картинка игры, белый на уровне белого, блики до пиковой яркости. «Нативно»: собственный HDR игры, которому сообщаются пиковая яркость и уровень белого дисплея.",
+  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Auto: the game's own HDR where it has one, else Expanded. Native: the game's own HDR, told the display's peak and paper white. Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak.": "Вывод HDR10 на HDR-дисплей (Windows: включите «Использовать HDR» в параметрах дисплея). Авто: собственный HDR игры, если он есть, иначе Расширенный. «Нативно»: собственный HDR игры, которому сообщаются пиковая яркость и уровень белого дисплея. «Расширенный»: SDR-картинка игры, белый на уровне белого, блики до пиковой яркости.",
   "HUD layout": "Расположение HUD",
   "Handheld": "Портативный",
   "Headphone volume": "Громкость наушников",
@@ -1536,5 +1536,7 @@
   "In Third person: which way the left stick's forward moves Link.": "От третьего лица: куда левый стик вперёд двигает Линка.",
   "Reset panel": "Сбросить панель",
   "Puts the menu's panel in the headset back to its first place and size.": "Возвращает панели меню в гарнитуре исходное место и размер.",
-  "Stereo 3D": "Стерео 3D"
+  "Stereo 3D": "Стерео 3D",
+  "Shown now: Native, the game's own HDR.": "Сейчас на экране: Нативно, HDR самой игры.",
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "Сейчас на экране: Расширенный. Своей картинки HDR игра не выводит."
 }

@@ -1670,7 +1670,7 @@ void fsr4_prepare_shaders() {
     const auto [width, height] = shown_output();
     if (!width || !height) return;
     // Native HDR can still present SDR scenes. Warm both SDK contexts when that mode is selected.
-    const bool native_hdr = opts.hdr == 2 && env_switch("RX_VK_FSR4_HDR") != 0;
+    const bool native_hdr = hdr_row::may_be_native(opts.hdr) && env_switch("RX_VK_FSR4_HDR") != 0;
     for (int mode = 0; mode <= (int)native_hdr; mode++) {
         prepare_compiled();
         const char* label = mode ? "Native HDR" : "SDR";

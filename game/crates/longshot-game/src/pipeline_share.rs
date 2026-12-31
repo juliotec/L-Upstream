@@ -210,6 +210,7 @@ fn framegen_hdr_text(framegen: i32, hdr: i32) -> String {
     let hdr = match hdr {
         1 => "Expanded",
         2 => "Native (the game's)",
+        3 => "Auto",
         _ => "Off",
     };
     format!("{framegen} / {hdr}")

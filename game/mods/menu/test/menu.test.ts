@@ -4186,18 +4186,18 @@ export default {
     await started(game, [
       { page: "", kind: "tab", key: "graphics", label: "Graphics", opens: "" },
       { page: "graphics", kind: "toggle", key: "vsync", label: "VSync", opens: "" },
-      { page: "graphics", kind: "toggle", key: "hdr", label: "HDR", opens: "" },
+      { page: "graphics", kind: "toggle", key: "fullscreen", label: "Fullscreen", opens: "" },
       { page: "graphics", kind: "slider", key: "scale", label: "Scale", opens: "", lo: 0, hi: 2, step: 1 },
     ]);
     await showTabOf(game, "graphics");
     await game.frames(2, { dt: 0 });
     const commits = game.ui.commits;
-    game.menu.setRow("hdr", { value: 1 });
+    game.menu.setRow("fullscreen", { value: 1 });
     await reread(game);
     assert.equal(game.ui.commits, commits + 1, "one UI batch");
-    assert.equal(input(game, "hdr").props.selected, true, "the row drawn with its value");
+    assert.equal(input(game, "fullscreen").props.selected, true, "the row drawn with its value");
     // (every op of the batch is on the changed row's input or under it)
-    const row = input(game, "hdr");
+    const row = input(game, "fullscreen");
     const under = new Set<number>();
     const walk = (n: Node) => { under.add(n.id); for (const c of n.children ?? []) walk(c); };
     walk(row);
@@ -4245,13 +4245,13 @@ export default {
     await started(game, [
       { page: "", kind: "tab", key: "display", label: "Display", opens: "" },
       { page: "display", kind: "toggle", key: "vsync", label: "VSync", opens: "" },
-      { page: "display", kind: "toggle", key: "hdr", label: "HDR", opens: "" },
+      { page: "display", kind: "toggle", key: "fullscreen", label: "Fullscreen", opens: "" },
       { page: "", kind: "tab", key: "audio", label: "Audio", opens: "" },
       { page: "audio", kind: "slider", key: "volume", label: "Volume", opens: "", lo: 0, hi: 2, step: 1 },
       { page: "audio", kind: "toggle", key: "mute_in_background", label: "Mute in background", opens: "" },
     ]);
     const before = drawnKeys(game);
-    assert.deepEqual(before, ["vsync", "hdr"]);
+    assert.deepEqual(before, ["vsync", "fullscreen"]);
     // (the Controller speaker link goes after Audio output, which this test has not: at the top's end, where the
     //  layout's own lines come before the rows of the same order)
     const after = ["controller_speaker", "volume", "mute_in_background"];

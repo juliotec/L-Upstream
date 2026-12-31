@@ -35,7 +35,7 @@ TEST_CASE("the game's share and the builder's agree, with the menu's names") {
                     "upscaler_legacy_codec.rs has no LEGACY_RESOLUTION_TO_TWELFTH");
     CHECK_MESSAGE(numbers(cm[1]) == builder_twelfths, "the Render resolution's legacy shares differ");
     CHECK(src_has(read_repo_file("gpu/vk/scale_twelfth.h"), "percent_of_twelfth"));
-    const std::string graphics = read_repo_file("game/mods/graphics/mod.toml"), hdr = read_repo_file("games/oot/mods/hdr/mod.toml");
+    const std::string graphics = read_repo_file("game/mods/graphics/mod.toml"), hdr = read_repo_file("game/mods/hdr/mod.toml");
     std::vector<std::string> fg = toml_options(mod_setting(graphics, "frame_generation"));
     const std::string mult = mod_setting(graphics, "frame_generation_multiplier");
     REQUIRE(fg.size() == 3);
@@ -43,7 +43,12 @@ TEST_CASE("the game's share and the builder's agree, with the menu's names") {
     fg.pop_back();
     for (int n = std::stoi(toml_line(mult, "min")); n <= std::stoi(toml_line(mult, "max")); n++) fg.push_back(std::to_string(n) + "x");
     CHECK(fg == toml_strings(rust_const(theirs, "FRAMEGEN")));
-    CHECK(toml_options(mod_setting(hdr, "hdr")) == toml_strings(rust_const(theirs, "HDR")));
+    // (the HDR row lists its choices in an order of its own: the builder's names are by value)
+    const std::string hdr_row = mod_setting(hdr, "hdr");
+    const auto hdr_names = toml_strings(rust_const(theirs, "HDR"));
+    CHECK(toml_options(hdr_row).size() == hdr_names.size());
+    for (size_t i = 0; i < hdr_names.size(); i++)
+        CHECK_MESSAGE(src_has(hdr_row, "{ label = \"" + hdr_names[i] + "\", value = " + std::to_string(i) + " }"), hdr_names[i]);
     const std::string output = read_repo_file("game/crates/api/src/services/output.rs");
     auto outputs = numbers(rust_const(output, "GAME"));   // (the game's size, then the ones offered before)
     for (const auto& n : numbers(rust_const(output, "BEFORE"))) outputs.push_back(n);

@@ -39,7 +39,6 @@ pages = [
     "cheats",
     "controller_speaker",
     "fog_settings",
-    "hdr_custom",
     "hud_custom",
     "nfc",
     "ray_tracing_settings",
@@ -136,4 +135,5 @@ settings = [
     "system/graphics:sim_turf_actor_preset",
     "system/graphics:sim_turf_actor_reach",
     "system/graphics:sim_turf_actor_renderer",
+    "system/hdr:hdr_tone_mapper",
 ]

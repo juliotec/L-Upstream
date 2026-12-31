@@ -11,7 +11,7 @@
 //! **HDR tone mapper** (`hdr_tone_mapper`): with HDR on Native and an HDR display (the renderer's `hdr`), PsychoV35.
 //! The mod puts it in the game's scene mapping programs as a curve patch (`gfx.programs.patchCurve`, [`psychov35`]):
 //! the renderer finds them by their Narkowicz fit's constants and channels and emits the curve in place of the fit,
-//! knowing neither. And it asks for the scene buffer in RGBA16F (`game_core::render::want_scene_rgba16f`, the hook site
+//! knowing neither. And it asks for the scene buffer in RGBA16F (`host_sys::render::want_scene_rgba16f`, the hook site
 //! `render.sceneFormat`), for the curve's highlights past 1; the host takes it with Native HDR alone, and the
 //! upscalers take that scene. Vanilla keeps the game's own fit and its R11G11B10F scene.
 
@@ -31,6 +31,8 @@ pub const HDR: &str = "hdr";
 pub const TONE_MAPPER: &str = "hdr_tone_mapper";
 /// HDR's Native.
 pub const NATIVE: i64 = 2;
+/// The HDR setting's Auto: the game's own HDR where it presents one, else its SDR picture expanded.
+pub const AUTO: i64 = 3;
 /// The tone mapper's PsychoV35.
 pub const PSYCHOV35: i64 = 1;
 
@@ -45,10 +47,12 @@ pub struct Plan {
 
 impl Plan {
     /// The plan for HDR `hdr`, the tone mapper `tone`, and whether the display is HDR (`display_hdr`: the renderer's
-    /// HDR10 swapchain; without one, Native shows the game's SDR picture and its fit stays).
+    /// HDR10 swapchain; without one, Native shows the game's SDR picture and its fit stays). With Auto, once the picture
+    /// on it is the game's own HDR (`native_hdr`): an expanded one keeps the game's own fit.
     #[must_use]
-    pub fn of(hdr: i64, tone: i64, display_hdr: bool) -> Plan {
-        let on = hdr == NATIVE && tone == PSYCHOV35 && display_hdr;
+    pub fn of(hdr: i64, tone: i64, display_hdr: bool, native_hdr: bool) -> Plan {
+        let own = hdr == NATIVE || (hdr == AUTO && native_hdr);
+        let on = own && tone == PSYCHOV35 && display_hdr;
         Plan { curve: on, rgba16f_scene: on }
     }
 }
@@ -69,7 +73,7 @@ fn setting_i64(cx: &mut ModCx<'_>, key: &str) -> i64 {
 
 /// Says the scene buffer is wanted RGBA16F, or no more (the host's word: `game_core::render`).
 fn want_scene(on: bool) {
-    game_core::render::want_scene_rgba16f(on);
+    host_sys::render::want_scene_rgba16f(on);
 }
 
 impl Hdr {
@@ -81,8 +85,8 @@ impl Hdr {
 
     /// The plan of the settings and the renderer now, applied when it changed.
     fn follow(&mut self, cx: &mut ModCx<'_>) {
-        let display_hdr = cx.api.gfx().renderer().hdr;
-        let plan = Plan::of(self.hdr, self.tone, display_hdr);
+        let now = cx.api.gfx().renderer();
+        let plan = Plan::of(self.hdr, self.tone, now.hdr, now.native_hdr);
         if self.applied == Some(plan) {
             return;
         }
@@ -163,12 +167,13 @@ mod tests {
 
     #[test]
     fn each_setting_has_its_plan() {
-        for hdr in 0..=2 {
+        for hdr in 0..=3 {
             for tone in 0..=1 {
-                for display in [false, true] {
-                    let p = Plan::of(hdr, tone, display);
-                    let on = hdr == 2 && tone == 1 && display;
-                    assert_eq!(p, Plan { curve: on, rgba16f_scene: on }, "hdr {hdr}, tone {tone}, display {display}");
+                for (display, native) in [(false, false), (true, false), (true, true)] {
+                    let p = Plan::of(hdr, tone, display, native);
+                    let on = tone == 1 && display && (hdr == 2 || (hdr == 3 && native));
+                    let said = format!("hdr {hdr}, tone {tone}, display {display}, native {native}");
+                    assert_eq!(p, Plan { curve: on, rgba16f_scene: on }, "{said}");
                 }
             }
         }

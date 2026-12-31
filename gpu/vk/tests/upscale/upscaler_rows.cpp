@@ -33,7 +33,7 @@ TEST_CASE("the scaling rows: declared, placed in the picture's order, saved unde
     CHECK(toml_line(setting("dlss_model"), "needs") == "\"dlss\"");
     CHECK(toml_line(setting("nvidia_reflex"), "needs") == "\"reflex\"");
     CHECK(toml_line(setting("amd_anti-lag_2"), "needs") == "\"antiLag\"");
-    const std::string hdr = read_repo_file("games/oot/mods/hdr/mod.toml");
+    const std::string hdr = read_repo_file("game/mods/hdr/mod.toml");
     for (const char* k : {"hdr_paper_white", "hdr_peak_brightness", "hdr_contrast"}) CHECK(toml_line(mod_setting(hdr, k), "shownIf") == "\"hdr\"");
     CHECK(toml_line(setting("dlss_model"), "presetExempt") == "true");
     CHECK((toml_line(setting("dlss_model"), "restart").empty() || toml_line(setting("dlss_model"), "restart") == "false"));

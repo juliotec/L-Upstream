@@ -158,6 +158,12 @@ shaped right usually reads a texture that was never filled. `RX_VK_VALIDATION=1`
 game sets up (voices, mixes, splitters, effects), and `HOS_AUDIO_STATS=1` logs each second which mixes carry a signal: find
 the mix that has one and whose destination does not. `HOS_AUDIO_DUMP=<file>` writes the output as a WAV.
 
+**HDR** ([how it works](reference/hdr.md)). A game with its own needs nothing: with the HDR row on Native or Auto it is told its
+display has HDR10 (`QueryDisplayHdrStatus`, `QueryDisplayHdrPaperWhite`) and presents PQ in 10 bits, which the log says (`the
+game's PQ picture (Native)`). `RX_VK_OFFSCREEN_HDR=1` shows it [without an HDR screen](developing.md). Look at how bright white
+and the HUD are beside the paper white, whether anything is brighter, whether black is 0, and turn the row and its page's rows
+while it runs. A game without one has Expanded, by Auto too.
+
 Keep three rules, since other games run the same code:
 
 - **Fix the cause for every game.** What the console does is right for all of them. No `if this game` in `host/`, `gpu/` or

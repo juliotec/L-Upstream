@@ -303,11 +303,26 @@ fn reflex_under_streamline_says_it_is_kept_on_and_its_limit_while_frames_are_mad
 }
 
 #[test]
+fn hdr_lists_auto_first_after_off_and_its_values_stay() {
+    // (the values are the saved ones, and gpu/vk/hdr_row.h's: 1 Expanded, 2 Native, 3 Auto)
+    assert_eq!(declared()["hdr"].shown_order, [0, 3, 2, 1], "Off, Auto, Native, Expanded");
+}
+
+#[test]
 fn hdr_says_why_the_picture_stays_sdr() {
     let d = declared();
     let mut a = At::new();
     assert_eq!(a.hint(&d, "hdr", 1), None, "HDR runs");
-    a.s.hdr_sdr_why = 2;
+    (a.s.hdr_shown, a.s.hdr_sdr_why) = (2, 0);
+    assert_eq!(a.hint(&d, "hdr", 3), Some(t("Shown now: Native, the game's own HDR.")));
+    assert_eq!(a.hint(&d, "hdr", 2), None, "Native, as chosen");
+    a.s.hdr_shown = 1;
+    assert_eq!(a.hint(&d, "hdr", 1), None, "Expanded, as chosen");
+    for own in [2, 3] {
+        let said = a.hint(&d, "hdr", own);
+        assert_eq!(said, Some(t("Shown now: Expanded. The game presents no HDR picture of its own.")), "{own}");
+    }
+    (a.s.hdr_shown, a.s.hdr_sdr_why) = (0, 2);
     assert_eq!(a.hint(&d, "hdr", 0), None, "HDR is off");
     assert_eq!(
         a.hint(&d, "hdr", 1),

@@ -690,11 +690,11 @@ started with one.
 
 ## HDR
 
-The HDR row's three settings (the hdr system mod, `games/oot/mods/hdr`) and what the parts see:
+The [HDR row](hdr.md)'s settings (the hdr system mod, `game/mods/hdr`) and what the parts see:
 
 - **Off** and **Expanded** keep the game's scene buffer, B10G11R11. Expanded changes only what is done with the finished
   picture at the present (its white at the paper white, its highlights up to the peak): nothing a part reads or writes.
-- **Native**, with the PsychoV35 tone mapper and an HDR display, makes the scene buffer RGBA16F ([architecture](architecture.md),
+- **Native**, or **Auto** while the game shows its own HDR, with the PsychoV35 tone mapper and an HDR display, makes the scene buffer RGBA16F ([architecture](architecture.md),
   "The scene buffer's format is the host's"; `settings/options.h scene_rgba16f`). The curve patch changes only the game's scene
   mapping programs, which run after every part: the scene holds the same linear light either way, past 1 included (B10G11R11
   holds up to 65000 too). Nothing a part keeps is clamped to 1: the kept pictures are RGBA16F under their own ceilings (a

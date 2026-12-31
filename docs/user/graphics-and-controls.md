@@ -62,7 +62,7 @@ Keep **Game frame rate cap** at 60 on every PC.
   in the middle or place each part yourself). Movies keep their 16:9 shape with bars; **Fill title screen** zooms the
   title screen's. **Ultrawide menus** chooses how the game's own menus fill a wide screen. **Lens of Truth eye** chooses
   whether the Lens's purple eye fills a wide screen or stays as wide as what it reveals.
-- **HDR:** turn on **HDR** (Expanded or Native), then set **HDR peak brightness** to your monitor's.
+- **HDR:** turn on **HDR** (Auto, Native or Expanded), then set **HDR peak brightness** to your monitor's.
 
 ## Every setting
 
@@ -76,7 +76,7 @@ preset.
 | | Fullscreen monitor | Auto (current monitor), or a named connected screen. While windowed, chooses the next fullscreen destination; while fullscreen, moves the game. An unavailable choice is retained with a temporary fallback. | Auto (current monitor) |
 | | Fullscreen mode | Auto (the graphics driver chooses, as before), Borderless (always drawn through the desktop: smooth streaming with Sunshine and capture with OBS), Exclusive (the game takes the screen while fullscreen and in front). Windows only; changes at once. | Auto |
 | | V-Sync | Auto, On, Off | Auto |
-| | HDR | Off, Expanded, Native (the game's) | Off |
+| | HDR | Off, Auto (the game's own where it has one, else Expanded), Native (the game's), Expanded | Off |
 | | Customize HDR | Opens the Customize HDR page: HDR paper white, HDR peak brightness, HDR contrast, HDR tone mapper and HDR overlay brightness (shown while HDR is on) | — |
 | | Aspect ratio | Game's 16:9, your monitor's shape ("21:9 (monitor's)"), or the other shapes of Output resolution's sizes (4:3, 16:10, 21:9, 32:9, ...). Moves Output resolution with it at the same height (with the Handheld profile, Game's 16:9 or your monitor's shape alone, leaving Output resolution as is; after a restart; [details](#about-some-settings)) | Your monitor's |
 | | Lens of Truth eye | Match the reveal, Fill the screen: on a screen that is not 16:9, Match the reveal keeps the purple eye as wide as the area the Lens of Truth reveals (which the game sizes for 16:9); Fill the screen stretches it with the screen, as the game draws it at 16:9, so on a wider screen hidden things show only in its middle, and on 16:10 and 4:3 the eye is a little narrower than what the Lens reveals (after a restart) | Match the reveal |
@@ -103,7 +103,7 @@ preset.
 | | HDR paper white | 80 to 400 nits, in steps of 10 (while HDR is on) | 200 nits |
 | | HDR peak brightness | 400 to 4000 nits, in steps of 100 (while HDR is on) | 1000 nits |
 | | HDR contrast | 50% to 200% around mid grey, in steps of 5 (while HDR is on) | 100% |
-| | HDR tone mapper | Vanilla (the game's curve), PsychoV35 (RenoDX's; with HDR set to Native). Compatible DLSS/DLAA, FSR 4/native AA, shared-chain FSR 3.1 and Snapdragon GSR 2 upscaling run automatically. Off, MAKO Scaler and the spatial/FXAA TAAU replacement support PsychoV35 directly. FSR 3.1 FG remains separately opt-in and 2x only; legacy own-input FSR upscaling remains unsupported | Vanilla |
+| | HDR tone mapper | Vanilla (the game's curve), PsychoV35 (RenoDX's; with HDR set to Native or Auto). Compatible DLSS/DLAA, FSR 4/native AA, shared-chain FSR 3.1 and Snapdragon GSR 2 upscaling run automatically. Off, MAKO Scaler and the spatial/FXAA TAAU replacement support PsychoV35 directly. FSR 3.1 FG remains separately opt-in and 2x only; legacy own-input FSR upscaling remains unsupported | Vanilla |
 | | HDR overlay brightness | 40% to 100%, in steps of 5 (while HDR is on): dims Longshot's own overlays (Insert menu, mod panels, FPS counter) relative to HDR paper white without changing the game picture | 100% |
 | Graphics | Quality preset | Custom, Minimum (4GB), Low (6GB), Balanced (8GB), High (12GB), Ultra (16GB+), Auto (this PC) | Auto (this PC) on a first start; Custom in an options file from before it |
 | | Profile | Docked, Handheld: the console's handheld size (1536x864), at the Aspect ratio's Game's 16:9 or your monitor's shape; the Output resolution is docked only (after a restart) | Docked; a quality preset sets it (Minimum: Handheld) |
@@ -578,7 +578,8 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
 - **V-Sync:** Auto is mailbox where the driver has it (no tearing, no wait), else On, or Off on Windows. With NVIDIA's
   driver on Linux Auto is On: mailbox there made the game stutter now and then (`RX_VK_VSYNC_AUTO_FIFO=0` gives Auto's
   mailbox back). On waits for each refresh; Off shows each frame at once and can tear.
-- **HDR:** Expanded expands the game's SDR picture; Native is the game's own HDR, with the **HDR tone mapper** row.
+- **HDR:** Auto takes the game's own HDR where it has one and Expanded elsewhere; Native is always the game's own, both with
+  the **HDR tone mapper** row. Expanded expands the game's SDR picture.
   With PsychoV35 the game's scene is also drawn at higher precision, so skies and the sun's glow have no bands (with frame
   generation on, its frames keep them until its own 10-bit fix).
   On Windows, if the game stays SDR, the HDR row's help says why ([HDR stays SDR](common-issues.md#windows-hdr-is-on-but-the-game-stays-sdr)).

@@ -46,7 +46,7 @@ TEST_CASE("PQ and the highlight expansion") {
 
 TEST_CASE("the contrast row's grading") {
     using glsl::grade, glsl::shoulder, glsl::pc;
-    const std::string decl = mod_setting(read_repo_file("games/oot/mods/hdr/mod.toml"), "hdr_contrast");
+    const std::string decl = mod_setting(read_repo_file("game/mods/hdr/mod.toml"), "hdr_contrast");
     CHECK(toml_line(decl, "type") == "\"slider\"");
     CHECK(toml_line(decl, "min") == "50");
     CHECK(toml_line(decl, "max") == "200");

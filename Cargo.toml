@@ -77,7 +77,7 @@ members = [
     # (the native system mods with code: one crate each, game/mods/<name>; the TypeScript ones and the declarations alone
     # beside them are no crates)
     "games/oot/mods/cheats",
-    "games/oot/mods/hdr",
+    "game/mods/hdr",
     "games/oot/mods/detail",
     "games/oot/mods/heart-alert",
     "games/oot/mods/grass",
@@ -178,7 +178,7 @@ game-ui = { path = "game/crates/ui" }
 # (the native system mods, for longshot-game's list)
 sysmod-camera-centering = { path = "games/oot/mods/camera-centering" }
 sysmod-cheats = { path = "games/oot/mods/cheats" }
-sysmod-hdr = { path = "games/oot/mods/hdr" }
+sysmod-hdr = { path = "game/mods/hdr" }
 sysmod-detail = { path = "games/oot/mods/detail" }
 sysmod-heart-alert = { path = "games/oot/mods/heart-alert" }
 sysmod-grass = { path = "games/oot/mods/grass" }

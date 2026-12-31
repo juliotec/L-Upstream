@@ -320,7 +320,7 @@
   "HDR paper white": "HDR纸白亮度",
   "HDR peak brightness": "HDR峰值亮度",
   "HDR tone mapper": "HDR色调映射",
-  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak. Native: the game's own HDR, told the display's peak and paper white.": "在HDR显示器上输出HDR10（Windows：在显示设置中开启“使用HDR”）。扩展：游戏的SDR画面，白色为纸白亮度，高光最高可达峰值亮度。原生：游戏自身的HDR，并告知其显示器的峰值亮度和纸白亮度。",
+  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Auto: the game's own HDR where it has one, else Expanded. Native: the game's own HDR, told the display's peak and paper white. Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak.": "在HDR显示器上输出HDR10（Windows：在显示设置中开启“使用HDR”）。自动：游戏有自带 HDR 时使用它，否则使用扩展。原生：游戏自身的HDR，并告知其显示器的峰值亮度和纸白亮度。扩展：游戏的SDR画面，白色为纸白亮度，高光最高可达峰值亮度。",
   "HUD layout": "HUD 布局",
   "Handheld": "掌机模式",
   "Headphone volume": "耳机音量",
@@ -1532,5 +1532,7 @@
   "In Third person: which way the left stick's forward moves Link.": "第三人称时：左摇杆向前推让林克朝哪个方向移动。",
   "Reset panel": "重置面板",
   "Puts the menu's panel in the headset back to its first place and size.": "将头显中的菜单面板恢复到最初的位置和大小。",
-  "Stereo 3D": "立体 3D"
+  "Stereo 3D": "立体 3D",
+  "Shown now: Native, the game's own HDR.": "当前显示：原生，即游戏自带的 HDR。",
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "当前显示：扩展。游戏没有输出自带的 HDR 画面。"
 }

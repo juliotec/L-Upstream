@@ -290,7 +290,7 @@ pub fn publish(hooks: &[ProgramHook]) {
 // The builder has no frames in which to start the HDR mod. Use its own plan and the same validated
 // curve as patch_curve. As for scene targets, prepare for an HDR display and keep SDR available.
 fn preparation_curve(hdr: i32, tone: i32) -> Option<ProgramHook> {
-    if !sysmod_hdr::Plan::of(i64::from(hdr), i64::from(tone), true).curve {
+    if !sysmod_hdr::Plan::of(i64::from(hdr), i64::from(tone), true, true).curve {
         return None;
     }
     let kind = api::services::gfx_programs::curve_hook(&sysmod_hdr::psychov35::patch()).ok()?;

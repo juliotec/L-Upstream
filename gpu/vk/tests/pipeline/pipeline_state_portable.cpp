@@ -7,6 +7,8 @@
 #include "check.h"
 #include "gpu/render/nvn_api.h"
 #include "gpu/vk/draw_key.h"
+#include "gpu/vk/hdr_row.h"
+namespace hdr_row = lsvk::hdr_row;
 #include "std_all.h"
 #include <iterator>
 #include "gpu/vk/compat/longshot_env.h"
@@ -147,7 +149,8 @@ TEST_CASE("lists of each version through the reader") {
     TempDir tmp;
     const std::string dir = tmp.path.string();
     const struct { const char* env; int hdr, tone; bool promoted; } runs[] = {{nullptr, 2, 1, true}, {"on", 2, 1, true}, {"0", 2, 1, false},
-        {"false", 2, 1, false}, {" OFF ", 2, 1, false}, {"no", 2, 1, false}, {nullptr, 1, 1, false}, {nullptr, 2, 0, false}};
+        {"false", 2, 1, false}, {" OFF ", 2, 1, false}, {"no", 2, 1, false}, {nullptr, 1, 1, false}, {nullptr, 2, 0, false},
+        {nullptr, 3, 1, true}, {"0", 3, 1, false}, {nullptr, 3, 0, false}, {nullptr, 0, 1, false}};   // (3: Auto)
     for (const auto& [env, hdr, tone, promoted] : runs) {
     CAPTURE(env);
     CAPTURE(hdr);

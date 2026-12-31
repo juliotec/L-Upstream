@@ -8,7 +8,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_CAPS_LAYOUT 30u   /* moves on with any change below: a mirror of another is refused */
+#define LS_CAPS_LAYOUT 31u   /* moves on with any change below: a mirror of another is refused */
 
 /* (each a bit of LsCapabilities.has, in api::settings::decl::CAPABILITIES' order) */
 enum {
@@ -167,7 +167,7 @@ typedef struct LsRendererStatus {
     uint8_t memory_tier;      /* the tier the settings go by, 1 Minimum ... 5 Ultra, 0 not known (memory_tier_now) */
     uint8_t measured_tier;    /* Auto (this PC) measured in play, 0 not yet (auto_tune_measure) */
     uint8_t render_thread;    /* Threaded rendering as this run resolved it: bit 0 the render thread, bit 1 the recorder's */
-    uint8_t hdr_native;       /* the game presents in native HDR now: an HDR display, HDR set to Native (host/nn_vi.c) */
+    uint8_t hdr_native;       /* the game is told of an HDR10 display: the output is one, HDR set to Native or Auto (host/nn_vi.c) */
     uint8_t vibration;        /* what plays the controller used last (menu_vibration_status_option) */
     uint8_t menu_open;
     uint8_t input_held;       /* the Insert menu or the mods' UI holds the game's input: the host's presses go nowhere */
@@ -208,6 +208,7 @@ typedef struct LsRendererStatus {
                                  2 Frame generation's Auto, 3 an Upscaler Streamline is not started with, 4 the choice) */
     uint16_t picture_size[2]; /* the picture's whole output size (w, h), from which Rust facts.rs computes fixed twelfth
                                  and Dynamic res. min. render sizes */
+    uint8_t hdr_shown;        /* what the picture on the screen is: gpu/vk/hdr_row.h Shown (0 SDR, 1 expanded, 2 the game's HDR) */
 } LsRendererStatus;
 /* (LsRendererStatus.fg_bits) */
 enum {
@@ -398,7 +399,7 @@ LS_CAPS_ASSERT(sizeof(LsCapabilities) == 33880, "LsCapabilities");
 LS_CAPS_ASSERT(offsetof(LsCapabilities, sizes) == 44, "LsCapabilities.sizes");
 LS_CAPS_ASSERT(offsetof(LsCapabilities, nfc_tags) == 19528, "LsCapabilities.nfc_tags");
 LS_CAPS_ASSERT(offsetof(LsCapabilities, auto_fingerprint) == 21576, "LsCapabilities.auto_fingerprint");
-LS_CAPS_ASSERT(sizeof(LsRendererStatus) == 360, "LsRendererStatus");
+LS_CAPS_ASSERT(sizeof(LsRendererStatus) == 364, "LsRendererStatus");
 LS_CAPS_ASSERT(offsetof(LsRendererStatus, mic_levels) == 48, "LsRendererStatus.mic_levels");
 LS_CAPS_ASSERT(offsetof(LsRendererStatus, nfc_scan_name) == 89, "LsRendererStatus.nfc_scan_name");
 LS_CAPS_ASSERT(sizeof(LsRendererAction) == 32, "LsRendererAction (64-bit targets alone)");

@@ -118,13 +118,13 @@ test('the Bindings card keeps the anchor it had as Controls and Button mapping',
 });
 
 test('HDR Native condition accepts current prose but remains required', () => {
-  for (const wording of ['with HDR set to Native', 'shown only with HDR set to Native']) {
-    const text = page.replaceAll('with HDR set to Native)', `${wording})`);
+  for (const wording of ['with HDR set to Native or Auto', 'shown only with HDR set to Native or Auto']) {
+    const text = page.replaceAll('with HDR set to Native or Auto)', `${wording})`);
     const setting = readGraphicsSettings(text, menu).flatMap(group => group.settings)
       .find(setting => setting.name === 'HDR tone mapper');
-    assert(setting.badges.includes('With HDR on Native'));
+    assert(setting.badges.includes('With HDR on Native or Auto'));
   }
-  assert.throws(() => readGraphicsSettings(page.replaceAll('with HDR set to Native)', 'alternative curve)'), menu),
+  assert.throws(() => readGraphicsSettings(page.replaceAll('with HDR set to Native or Auto)', 'alternative curve)'), menu),
     /no condition for HDR tone mapper/);
 });
 
@@ -296,7 +296,7 @@ test('cards take the menu\'s help, the source restart flag and the table\'s cond
   assert.deepEqual(find('Customize FPS Counter').badges, ['While the FPS counter is on']);
   assert(find('Customize HDR').badges.includes('While HDR is on'));
   assert.deepEqual(find('NVIDIA Reflex').badges, ['NVIDIA GPUs only']);
-  assert.deepEqual(find('HDR tone mapper').badges, ['With HDR on Native']);
+  assert.deepEqual(find('HDR tone mapper').badges, ['With HDR on Native or Auto']);
   assert(find('HDR contrast').badges.includes('While HDR is on'));
   assert(find('Sharpness').badges.includes('Set by quality presets'));
   assert(!settings.some(setting => setting.name === 'Restart' || setting.name === 'Descriptor reuse'));

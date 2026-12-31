@@ -36,7 +36,7 @@ pub const FIELDS: [&str; 8] = [
 const UPSCALERS_TOML: &str = include_str!("../../../../game/upscalers.toml");
 const LEGACY_RES_TO_TWELFTH: [u32; 10] = [0, 12, 9, 8, 6, 7, 4, 5, 10, 11];
 const FRAMEGEN: [&str; 9] = ["Off", "Auto", "2x", "3x", "4x", "5x", "6x", "7x", "8x"];
-const HDR: [&str; 3] = ["Off", "Expanded", "Native (the game's)"];
+const HDR: [&str; 4] = ["Off", "Expanded", "Native (the game's)", "Auto"];
 const OUTPUTS: [(u32, u32); 6] = [(2048, 1152), (2560, 1440), (3840, 2160), (1920, 1080), (5120, 1440), (5120, 2880)];
 const HANDHELD: (u32, u32) = (1536, 864);
 
@@ -116,7 +116,7 @@ fn options_file(folder: &Path, log: &[String]) -> PathBuf {
 /// The built-in mods' manifests whose settings the share reads: settings.toml keeps a choice by its label's name
 /// (game/crates/longshot-game/src/settings_file.rs `name_of`), their lists give each its number back.
 const MANIFESTS: [&str; 2] =
-    [include_str!("../../../../game/mods/graphics/mod.toml"), include_str!("../../../../games/oot/mods/hdr/mod.toml")];
+    [include_str!("../../../../game/mods/graphics/mod.toml"), include_str!("../../../../game/mods/hdr/mod.toml")];
 
 /// A choice's label as settings.toml names it (settings_file.rs `name_of`).
 fn name_of(label: &str) -> String {

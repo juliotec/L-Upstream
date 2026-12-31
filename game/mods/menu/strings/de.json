@@ -320,7 +320,7 @@
   "HDR paper white": "HDR-Papierweiß",
   "HDR peak brightness": "HDR-Spitzenhelligkeit",
   "HDR tone mapper": "HDR-Tonemapper",
-  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak. Native: the game's own HDR, told the display's peak and paper white.": "HDR10-Ausgabe auf einem HDR-Display (Windows: HDR verwenden in den Anzeigeeinstellungen einschalten). Erweitert: das SDR-Bild des Spiels, sein Weiß beim Papierweiß und seine Spitzlichter bis zur Spitze. Nativ: das eigene HDR des Spiels, mit Spitze und Papierweiß des Displays.",
+  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Auto: the game's own HDR where it has one, else Expanded. Native: the game's own HDR, told the display's peak and paper white. Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak.": "HDR10-Ausgabe auf einem HDR-Display (Windows: HDR verwenden in den Anzeigeeinstellungen einschalten). Auto: das eigene HDR des Spiels, wo es eines hat, sonst Erweitert. Nativ: das eigene HDR des Spiels, mit Spitze und Papierweiß des Displays. Erweitert: das SDR-Bild des Spiels, sein Weiß beim Papierweiß und seine Spitzlichter bis zur Spitze.",
   "HUD layout": "HUD-Anordnung",
   "Headphone volume": "Kopfhörer-Lautstärke",
   "Controller headphones": "Kopfhörer am Controller",
@@ -1523,5 +1523,7 @@
   "In Third person: which way the left stick's forward moves Link.": "In Third-Person: in welche Richtung der linke Stick nach vorn Link bewegt.",
   "Reset panel": "Panel zurücksetzen",
   "Puts the menu's panel in the headset back to its first place and size.": "Setzt das Menüpanel im Headset auf Anfangsplatz und -größe zurück.",
-  "Stereo 3D": "Stereo-3D"
+  "Stereo 3D": "Stereo-3D",
+  "Shown now: Native, the game's own HDR.": "Jetzt zu sehen: Nativ, das eigene HDR des Spiels.",
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "Jetzt zu sehen: Erweitert. Das Spiel gibt kein eigenes HDR-Bild aus."
 }

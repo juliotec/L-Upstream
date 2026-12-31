@@ -89,6 +89,7 @@ namespace ur = upscaler_rows;
 int64_t slot_wait_ns();      // (vk_replay.cpp: the replay's waits for a recording slot so far)
 int display_refresh_mhz();   // (vk_main.cpp: the window's display, asked once a second at most)
 HWND app_window();
+extern std::atomic<bool> hdr_told;   // (vk_replay.cpp: the game was told of an HDR10 display)
 extern std::atomic<bool> present_native_pq;   // (vk_replay.cpp: the presented picture is Native HDR)
 const char* framegen_maker_name();   // (vk_stats.cpp)
 bool mfg_unlocker_loaded();          // (vk_stats.cpp, Windows: MFG Unlocker beside the game's program; asked once)

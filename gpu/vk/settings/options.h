@@ -27,7 +27,7 @@ struct Options {
                           // An options file's 0 from before was Auto, DLSS FG where it runs: the same default
     int vsync = 0;        // (longshot) V-Sync, the swapchain's present mode (vk_main.cpp create_swapchain, made again at once): 0 Auto
                           // (mailbox where the driver has it), 1 On (FIFO), 2 Off (immediate)
-    int hdr = 0;          // (longshot) HDR10 out (vk_framegen.cpp framegen_hdr): 0 off, 1 the SDR picture expanded, 2 the game's own (native) HDR; when the display has it (the swapchain made again at once)
+    int hdr = 0;          // (longshot) HDR10 out (vk_framegen.cpp framegen_hdr): 0 off, 1 the SDR picture expanded, 2 the game's own (native) HDR, 3 that where the game presents one, else 1 (hdr_row.h); when the display has it (the swapchain made again at once)
     int resolution = 0;   // the 3D's (Render resolution): 0 Auto (the game's dynamic resolution), else a share of the output,
                           // 1..6 = 100%, 75%, 67%, 50%, 58%, 33% (upscaler_rows.h; the hook sites dynres.*, render.fixedScale*)
     int drs_min_scale = 2; // (longshot) Dynamic resolution minimum floor: 0 33%, 1 42%, 2 50% (default), 3 58%, 4 67%, 5 75% (drs.h)

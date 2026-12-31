@@ -1521,8 +1521,9 @@ fn scene_preparation_mode(
         )
     });
     let mode = |hdr: i64, tone: i64| match (hdr, tone, enabled) {
-        (2, 1, true) => PreparationMode::CurveRgba16f,
-        (2, 1, false) => PreparationMode::Curve,
+        // (Native, and Auto, which may show the game's own HDR: gpu/vk/hdr_row.h may_be_native)
+        (2 | 3, 1, true) => PreparationMode::CurveRgba16f,
+        (2 | 3, 1, false) => PreparationMode::Curve,
         _ => PreparationMode::Standard,
     };
     // (#2434: the settings folder's settings.toml, the game's, its hdr system mod's table; while it holds none, the older file
@@ -1553,6 +1554,7 @@ fn scene_preparation_mode(
                         "off" => 0,
                         "expanded" => 1,
                         "native-the-game-s" => 2,
+                        "auto" => 3,
                         v => v.parse().unwrap_or(0),
                     },
                 ),
@@ -1583,7 +1585,7 @@ fn scene_preparation_mode(
             }
             let Some(eq) = line.iter().position(|b| *b == b'=') else { continue };
             let (setting, max) = match &line[..eq] {
-                b"hdr" => (&mut hdr, 2),
+                b"hdr" => (&mut hdr, 3),
                 b"hdr_tone_mapper" => (&mut tone, 1),
                 _ => continue,
             };
@@ -2241,7 +2243,20 @@ mod tests {
         .unwrap();
         assert_eq!(mode(&|_| None), Some(CurveRgba16f));
         assert_eq!(mode(&|k| (k == "HOS_SCENE_RGBA16F").then(|| "0".into())), Some(Curve));
+        for (hdr, tone, want) in [
+            ("auto", "psychov35", CurveRgba16f),
+            ("3", "psychov35", CurveRgba16f),
+            ("auto", "vanilla", Standard),
+            ("expanded", "psychov35", Standard),
+            ("off", "psychov35", Standard),
+        ] {
+            let text = format!("[\"system/hdr\"]\nhdr = \"{hdr}\"\nhdr_tone_mapper = \"{tone}\"\n");
+            std::fs::write(profile.join("settings/settings.toml"), text).unwrap();
+            assert_eq!(mode(&|_| None), Some(want), "{hdr}, {tone}");
+        }
         std::fs::remove_file(profile.join("settings/settings.toml")).unwrap();
+        std::fs::write(profile.join("settings/settings.ini"), "hdr=3\nhdr_tone_mapper=1\n").unwrap();
+        assert_eq!(mode(&|_| None), Some(CurveRgba16f), "Auto");
         std::fs::write(profile.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
         std::fs::write(profile.join("longshot_env.txt"), "HOS_SCENE_RGBA16F=off # disabled\n").unwrap();
         assert_eq!(mode(&|_| None), Some(Curve));

@@ -6793,7 +6793,6 @@ name = "sysmod-hdr"
 version = "0.1.0"
 dependencies = [
  "api",
- "game-core",
  "host-sys",
 ]
 

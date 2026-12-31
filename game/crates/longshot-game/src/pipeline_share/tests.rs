@@ -46,6 +46,7 @@ fn the_template_lines() {
     assert_eq!(output_text(3840, 2160, false, false, false), "3840x2160");
     assert_eq!(framegen_hdr_text(0, 0), "Off / Off");
     assert_eq!(framegen_hdr_text(3, 2), "Fixed / Native (the game's)");
+    assert_eq!(framegen_hdr_text(1, 3), "Auto / Auto");
 }
 
 /// Under the Handheld profile the report says Ultrawide on by the picture the run started with (the saved Aspect

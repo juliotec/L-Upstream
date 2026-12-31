@@ -18,6 +18,10 @@ void renderer_option_set(int id, int value) {
         memory_game_paused(value != 0);
         return;
     }
+    if (id == HOS_OPT_HDR_TOLD) {   // (longshot: what the game was told of its display, host/nn_vi.c)
+        hdr_told.store(value != 0, std::memory_order_relaxed);
+        return;
+    }
     // (the mouse's sensitivity is the game's setting, mouse_sensitivity, which the host reads from its snapshot: nothing here)
 }
 

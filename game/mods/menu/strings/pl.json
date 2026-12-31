@@ -320,7 +320,7 @@
   "HDR paper white": "Poziom bieli HDR",
   "HDR peak brightness": "Szczyt jasności HDR",
   "HDR tone mapper": "Mapowanie tonów HDR",
-  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak. Native: the game's own HDR, told the display's peak and paper white.": "Wyjście HDR10 na ekranie HDR (Windows: włącz Użyj HDR w ustawieniach ekranu). Rozszerzony: obraz SDR gry, z bielą na poziomie bieli i jasnymi miejscami aż do szczytu. Natywny: własny HDR gry, który zna szczyt jasności i poziom bieli ekranu.",
+  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Auto: the game's own HDR where it has one, else Expanded. Native: the game's own HDR, told the display's peak and paper white. Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak.": "Wyjście HDR10 na ekranie HDR (Windows: włącz Użyj HDR w ustawieniach ekranu). Auto: własny HDR gry, jeśli go ma, w przeciwnym razie Rozszerzony. Natywny: własny HDR gry, który zna szczyt jasności i poziom bieli ekranu. Rozszerzony: obraz SDR gry, z bielą na poziomie bieli i jasnymi miejscami aż do szczytu.",
   "HUD layout": "Układ HUD",
   "Handheld": "Przenośny",
   "Headphone volume": "Głośność słuchawek",
@@ -1523,5 +1523,7 @@
   "In Third person: which way the left stick's forward moves Link.": "W trzeciej osobie: w którą stronę lewa gałka do przodu porusza Linkiem.",
   "Reset panel": "Resetuj panel",
   "Puts the menu's panel in the headset back to its first place and size.": "Przywraca panelowi menu w goglach początkowe miejsce i rozmiar.",
-  "Stereo 3D": "Stereoskopowe 3D"
+  "Stereo 3D": "Stereoskopowe 3D",
+  "Shown now: Native, the game's own HDR.": "Teraz na ekranie: Natywny, własny HDR gry.",
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "Teraz na ekranie: Rozszerzony. Gra nie wyświetla własnego obrazu HDR."
 }

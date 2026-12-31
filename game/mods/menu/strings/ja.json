@@ -320,7 +320,7 @@
   "HDR paper white": "HDRペーパーホワイト",
   "HDR peak brightness": "HDRピーク輝度",
   "HDR tone mapper": "HDRトーンマッパー",
-  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak. Native: the game's own HDR, told the display's peak and paper white.": "HDRディスプレイにHDR10で出力します（Windowsでは、ディスプレイの設定で「HDRを使用する」をオンにしてください）。拡張：ゲームのSDR映像を、白をペーパーホワイトに合わせ、ハイライトをピーク輝度まで広げて表示します。ネイティブ：ディスプレイのピーク輝度とペーパーホワイトを伝えたうえで、ゲーム本来のHDRを使います。",
+  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Auto: the game's own HDR where it has one, else Expanded. Native: the game's own HDR, told the display's peak and paper white. Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak.": "HDRディスプレイにHDR10で出力します（Windowsでは、ディスプレイの設定で「HDRを使用する」をオンにしてください）。自動: ゲーム独自のHDRがあればそれを、なければ拡張を使います。ネイティブ：ディスプレイのピーク輝度とペーパーホワイトを伝えたうえで、ゲーム本来のHDRを使います。拡張：ゲームのSDR映像を、白をペーパーホワイトに合わせ、ハイライトをピーク輝度まで広げて表示します。",
   "HUD layout": "HUDの配置",
   "Handheld": "携帯モード",
   "Headphone volume": "ヘッドホン音量",
@@ -1532,5 +1532,7 @@
   "In Third person: which way the left stick's forward moves Link.": "三人称で、左スティックを前に倒したときにリンクが動く方向。",
   "Reset panel": "パネルをリセット",
   "Puts the menu's panel in the headset back to its first place and size.": "ヘッドセット内のメニューのパネルを最初の位置と大きさに戻します。",
-  "Stereo 3D": "3D立体視"
+  "Stereo 3D": "3D立体視",
+  "Shown now: Native, the game's own HDR.": "現在の表示: ネイティブ（ゲーム独自のHDR）。",
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "現在の表示: 拡張。このゲームは独自のHDR映像を出力していません。"
 }

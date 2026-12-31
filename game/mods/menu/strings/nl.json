@@ -318,7 +318,7 @@
   "HDR paper white": "HDR-papierwit",
   "HDR peak brightness": "HDR-piekhelderheid",
   "HDR tone mapper": "HDR-tonemapper",
-  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak. Native: the game's own HDR, told the display's peak and paper white.": "HDR10-uitvoer op een HDR-scherm (Windows: zet HDR gebruiken aan in de beeldscherminstellingen). Uitgebreid: het SDR-beeld van het spel, het wit op het papierwit en de hooglichten tot de piek. Native: de eigen HDR van het spel, met de piek en het papierwit van het scherm.",
+  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Auto: the game's own HDR where it has one, else Expanded. Native: the game's own HDR, told the display's peak and paper white. Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak.": "HDR10-uitvoer op een HDR-scherm (Windows: zet HDR gebruiken aan in de beeldscherminstellingen). Auto: de eigen HDR van het spel als het die heeft, anders Uitgebreid. Native: de eigen HDR van het spel, met de piek en het papierwit van het scherm. Uitgebreid: het SDR-beeld van het spel, het wit op het papierwit en de hooglichten tot de piek.",
   "HUD layout": "HUD-indeling",
   "Headphone volume": "Koptelefoonvolume",
   "Controller headphones": "Koptelefoon op controller",
@@ -1516,5 +1516,7 @@
   "In Third person: which way the left stick's forward moves Link.": "In derde persoon: welke kant de linkerstick naar voren Link op beweegt.",
   "Reset panel": "Paneel herstellen",
   "Puts the menu's panel in the headset back to its first place and size.": "Zet het menupaneel in de headset terug op de eerste plaats en grootte.",
-  "Stereo 3D": "Stereo-3D"
+  "Stereo 3D": "Stereo-3D",
+  "Shown now: Native, the game's own HDR.": "Nu te zien: Native, de eigen HDR van het spel.",
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "Nu te zien: Uitgebreid. Het spel geeft zelf geen HDR-beeld."
 }

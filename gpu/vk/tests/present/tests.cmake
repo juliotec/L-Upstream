@@ -2,6 +2,7 @@
 ls_test(antilag SOURCES antilag.cpp CUTS present_antilag_menu present_antilag_struct present_antilag NEEDS vulkan_headers
         FLAGS -Wno-missing-field-initializers WARN)
 ls_test(output_trial SOURCES output_trial.cpp CUTS output_trial output_trial_probe FLAGS -Wno-unused-function WARN)
+ls_test(hdr_row SOURCES hdr_row.cpp WARN)
 ls_test(hdr_sdr_why SOURCES hdr_sdr_why.cpp CUTS hdr_sdr_enum hdr_sdr_pick DEFINES _CRT_SECURE_NO_WARNINGS WARN)
 ls_test(hdr_system_on SOURCES hdr_system_on.cpp NO_DOCTEST CUTS hdr_system_on LIBS user32 NEEDS windows WARN)
 # (batch 17-18: the present pacer and present ahead, ...)

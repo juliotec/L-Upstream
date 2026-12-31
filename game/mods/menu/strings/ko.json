@@ -321,7 +321,7 @@
   "HDR paper white": "HDR 페이퍼 화이트",
   "HDR peak brightness": "HDR 최대 밝기",
   "HDR tone mapper": "HDR 톤 매퍼",
-  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak. Native: the game's own HDR, told the display's peak and paper white.": "HDR 디스플레이에 HDR10으로 출력합니다(Windows: 디스플레이 설정에서 HDR 사용을 켜세요). 확장: 게임의 SDR 화면을 쓰며, 흰색은 페이퍼 화이트에, 하이라이트는 최대 밝기까지 맞춥니다. 네이티브: 게임 자체 HDR을 쓰며, 디스플레이의 최대 밝기와 페이퍼 화이트를 전달합니다.",
+  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Auto: the game's own HDR where it has one, else Expanded. Native: the game's own HDR, told the display's peak and paper white. Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak.": "HDR 디스플레이에 HDR10으로 출력합니다(Windows: 디스플레이 설정에서 HDR 사용을 켜세요). 자동: 게임 자체 HDR이 있으면 그것을, 없으면 확장을 사용합니다. 네이티브: 게임 자체 HDR을 쓰며, 디스플레이의 최대 밝기와 페이퍼 화이트를 전달합니다. 확장: 게임의 SDR 화면을 쓰며, 흰색은 페이퍼 화이트에, 하이라이트는 최대 밝기까지 맞춥니다.",
   "HUD layout": "HUD 배치",
   "Handheld": "휴대 모드",
   "Headphone volume": "헤드폰 음량",
@@ -1535,5 +1535,7 @@
   "In Third person: which way the left stick's forward moves Link.": "3인칭에서 왼쪽 스틱을 앞으로 밀 때 링크가 움직이는 방향.",
   "Reset panel": "패널 초기화",
   "Puts the menu's panel in the headset back to its first place and size.": "헤드셋 속 메뉴 패널을 처음 위치와 크기로 되돌립니다.",
-  "Stereo 3D": "입체 3D"
+  "Stereo 3D": "입체 3D",
+  "Shown now: Native, the game's own HDR.": "현재 표시: 네이티브, 게임 자체 HDR.",
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "현재 표시: 확장. 이 게임은 자체 HDR 화면을 출력하지 않습니다."
 }

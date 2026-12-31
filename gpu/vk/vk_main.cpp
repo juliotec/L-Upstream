@@ -1900,8 +1900,9 @@ bool create_swapchain(uint32_t width, uint32_t height) {
     dev.hdr_sdr_why = hdr_sdr_none;
     static int told = -1;   // (the HdrSdrWhy last said, hdr_sdr_none an HDR10 surface; -1 nothing yet, or HDR off since)
     static std::string told_display;
-    if (!opts.hdr) told = -1;
-    if (opts.hdr) {
+    const int hdr_row_now = hdr_out_row();   // (Off a moment later while the game's HDR10 pictures still come)
+    if (!hdr_row_now) told = -1;
+    if (hdr_row_now) {
         const bool headset_on = headset::on();   // (its picture is the game's SDR one)
         // (A2B10G10R10 when it is listed, in any order: gamescope's WSI layer lists A2R10G10B10 too, but makes a swapchain
         // only in a format the driver has, and NVIDIA's has A2B10G10R10 alone, so A2R10G10B10 was refused (#1682). The HDR
@@ -2929,7 +2930,8 @@ int start(void* hwnd) {
         dev.offscreen = true;
         dev.swap_extent = {1920, 1080};
         dev.swap_format = VK_FORMAT_R8G8B8A8_UNORM;
-        logf("vk: no window: presents render offscreen (%ux%u)", dev.swap_extent.width, dev.swap_extent.height);
+        dev.hdr = offscreen_hdr();
+        logf("vk: no window: presents render offscreen (%ux%u%s)", dev.swap_extent.width, dev.swap_extent.height, dev.hdr ? ", as for an HDR10 display" : "");
         if (!started_up()) return 0;
         pipeline_cache_play();   // (play begins: what is made from now on goes into the play files)
         return 1;

@@ -7,6 +7,7 @@
 #include "game_shaders_given.h"
 #include "self_run.h"
 #include "std_all.h"
+#include "gpu/vk/hdr_row.h"
 #include <cassert>
 using VkCommandBuffer = uintptr_t;
 using VkImage = uintptr_t;
@@ -90,6 +91,8 @@ struct {
 struct {
     int hdr = 0;
 } opts;
+namespace hdr_row = lsvk::hdr_row;
+std::atomic<bool> present_native_pq{false};
 void cs_slot_counts(const NvnState &, uint32_t *t, uint32_t *i, uint32_t *sep = nullptr) {
     *t = with_buffer ? 2 : 1, *i = with_buffer ? 3 : with_sheet ? 2 : 1;
     if (sep) *sep = 0;

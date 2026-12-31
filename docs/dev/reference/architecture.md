@@ -1035,7 +1035,7 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
    FMA, the channels by their weights, target 0 under a peak of the exposure's bank) and emits the curve there, or
    leaves the program as it is and logs why. A change of the curves (the table's `curves_hash`) drops the programs
    picked before it. The renderer knows no fit and no curve: the hdr system mod's PsychoV35 is one
-   (`games/oot/mods/hdr`). A *world* entry (`GAME_HOOK_WORLD`) is not a mod's hook: the game side ends every list with the
+   (`game/mods/hdr`). A *world* entry (`GAME_HOOK_WORLD`) is not a mod's hook: the game side ends every list with the
    key of the world's lighting composite (`system/scene`'s `WORLD`), and the ray tracing parts ask
    `program_is_world_composite` where the opaque world is lit and the fog goes over it.
    A *base colour* hook (`GAME_HOOK_BASE_COLOUR`, `baseColour`) tints bands of a lit program's base colour before the
@@ -1052,7 +1052,7 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
    first does not fit (a metal whose colour comes from a texture).
    `RX_VK_RECOLOUR` gives a program the twelve numbers by hand; `gpu/vk/tests/base_colour_spirv.cpp` runs the patch.
    Which programs are Link's is the tunic-colours system mod's to know (its README lists the keys).
-5. **The scene buffer's format is the host's.** A mod asks for the RGBA16F scene (`game_core::render::want_scene_rgba16f`);
+5. **The scene buffer's format is the host's.** A mod asks for the RGBA16F scene (`host_sys::render::want_scene_rgba16f`);
    the host takes it with Native HDR alone (`hos_scene_rgba16f`, the site `render.sceneFormat`), and the renderer asks
    the host (`LsVkHost.scene_rgba16f`, version 73) where the upscalers decide which scene they take
    (`settings/options.h scene_rgba16f`), and where the ray tracing parts do (`rt::scene_format`,

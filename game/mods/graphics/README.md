@@ -17,4 +17,4 @@ continue with (`"choicesFrom"`), how its line is written (`"codec"`, `"first"`) 
 A Rust system mod with no code and no permission. Its settings' effects are the renderer's and the host's, which read
 the generated snapshot (`game/settings_abi.h`, made by `schema-gen` from the area mods' `mod.toml`).
 
-The HDR settings are the hdr system mod's (`games/oot/mods/hdr`), with the same keys.
+The HDR settings are the hdr system mod's (`game/mods/hdr`), with the same keys.

@@ -46,6 +46,8 @@ pub(crate) enum Fact {
     DlssWhy,
     /// Why the picture is SDR with HDR on.
     HdrSdrWhy,
+    /// What the picture on the screen is: SDR, expanded, the game's own HDR (`hdr_row.h` `Shown`).
+    HdrShown,
     /// The NFC scan's state.
     NfcScan,
     /// The NFC scan's saved name (hashed).
@@ -106,6 +108,7 @@ fn fact_of(name: &str) -> Option<Fact> {
         "status.fgThrough" => FgThrough,
         "status.dlssWhy" => DlssWhy,
         "status.hdrSdrWhy" => HdrSdrWhy,
+        "status.hdrShown" => HdrShown,
         "status.nfcScan" => NfcScan,
         "status.nfcScanName" => NfcScanName,
         "status.rowBits" | "missing" => RowBits,
@@ -339,6 +342,7 @@ const ALL: [Fact; FACTS] = {
         FgThrough,
         DlssWhy,
         HdrSdrWhy,
+        HdrShown,
         NfcScan,
         NfcScanName,
         RowBits,
@@ -376,6 +380,7 @@ pub(crate) fn status_facts(s: Option<&host_sys::settings_link::LsRendererStatus>
     put(FgThrough, i64::from(s.fg_through));
     put(DlssWhy, i64::from(s.dlss_why));
     put(HdrSdrWhy, i64::from(s.hdr_sdr_why));
+    put(HdrShown, i64::from(s.hdr_shown));
     put(NfcScan, i64::from(s.nfc_scan));
     put(NfcScanName, {
         use std::hash::{Hash, Hasher};
@@ -480,6 +485,7 @@ mod tests {
                 fg_bits: b(Fact::FgBits),
                 fg_skip: b(Fact::FgSkip),
                 hdr_sdr_why: b(Fact::HdrSdrWhy),
+                hdr_shown: b(Fact::HdrShown),
                 ..Default::default()
             };
             let setting = |k: &str| self.rows.iter().find(|r| r.key == k).map(int);
@@ -644,7 +650,7 @@ mod tests {
     fn a_rows_dependencies_come_from_its_data() {
         let d = |k: &str| row_deps(&row(k, 0));
         assert_eq!(d("vsync"), RowDeps::default(), "no data: its own setting alone");
-        assert_eq!(d("hdr").facts, [Fact::HdrSdrWhy]);
+        assert_eq!(d("hdr").facts, [Fact::HdrSdrWhy, Fact::HdrShown]);
         assert!(d("frame_generation_by").keys.contains(&"frame_generation".to_owned()), "through fg.running");
         assert!(d("frame_generation_by").facts.contains(&Fact::DlssWhy));
         assert_eq!(d("sharpness").keys, ["dlss"]);

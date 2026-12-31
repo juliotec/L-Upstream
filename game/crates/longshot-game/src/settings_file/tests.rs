@@ -468,3 +468,17 @@ fn gpu_performance_default_and_run_values() {
         assert_eq!(decode(d, &Value::String(old.into())).unwrap(), value);
     }
 }
+
+#[test]
+fn a_saved_hdr_choice_reads_as_itself_in_whatever_order_the_menu_lists_them() {
+    let s = schema();
+    let (_, owner) = s.find("system/hdr", "hdr").expect("HDR");
+    let d = owner.decl.as_ref().expect("native setting");
+    assert_eq!(d.default, api::settings::decl::SettingValue::Int(0), "Off");
+    for (name, value) in [("off", "0"), ("expanded", "1"), ("native-the-game-s", "2"), ("auto", "3")] {
+        let read = read(&format!("[\"system/hdr\"]\nhdr = \"{name}\"\n"), &s).expect("TOML");
+        assert_eq!(read.doc.value_text("hdr"), Some(value), "{name}: {:?}", read.dropped);
+        let text = write(&lines(&format!("hdr={value}\n")), &s, &BTreeMap::new());
+        assert_eq!(text.contains(&format!("hdr = \"{name}\"")), value != "0", "{text}");
+    }
+}

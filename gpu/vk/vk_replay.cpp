@@ -7426,6 +7426,19 @@ static bool write_png_file(const char* path, const uint8_t* rgba, uint32_t w, ui
 // feature is made for HDR colour while it is)
 std::atomic<bool> present_native_pq{false};
 
+// (the HDR row, hdr_row.h: what the game was told of its display, the host's HOS_OPT_HDR_TOLD; and whether the HDR10 output
+// stays for the game's last HDR10 pictures though the row is Off, which do_present decides and create_swapchain reads)
+std::atomic<bool> hdr_told{false};
+static std::atomic<bool> hdr_leaving{false};
+int hdr_out_row() {
+    return opts.hdr ? opts.hdr : hdr_leaving.load(std::memory_order_relaxed) ? (int)hdr_row::automatic : (int)hdr_row::off;
+}
+
+bool offscreen_hdr() {
+    static const bool asked = env_on("RX_VK_OFFSCREEN_HDR");
+    return asked && hdr_out_row();
+}
+
 bool write_png(const char* path, const uint8_t* rgba, uint32_t w, uint32_t h) {
     return write_png_file(path, rgba, w, h, nullptr);
 }
@@ -8695,13 +8708,24 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         // would be a view of an RGBA8 image and take the SDR expansion, a flat, grey picture. The image's format is not asked as well:
         // an image first made as RGB10A2 under an RGBA8 picture would take an SDR picture for PQ)
         const VkFormat shown_format = t ? vk_format(t->d.format).format : VK_FORMAT_UNDEFINED;
-        present_native_pq.store(tex && dev.hdr && opts.hdr == 2 && shown_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32,
-                                std::memory_order_relaxed);
+        if (tex) {
+            static hdr_row::GamePicture game_picture;
+            static hdr_row::Leaving leaving;
+            const bool pq = game_picture.presented(opts.hdr, shown_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+                                                   hdr_told.load(std::memory_order_relaxed));
+            hdr_leaving.store(leaving.hold(opts.hdr, pq, dev.hdr), std::memory_order_relaxed);
+            if (dev.offscreen) dev.hdr = offscreen_hdr();   // (the row changed: a window makes its swapchain again)
+            present_native_pq.store(dev.hdr && pq, std::memory_order_relaxed);
+        } else {
+            present_native_pq.store(false, std::memory_order_relaxed);
+        }
         {   // (the presented picture's format, the game's and its image's, and the HDR path it takes, said when any of them
             // changes: what an HDR report needs)
             static int64_t said = -1;
             const int64_t now =
-                tex ? ((int64_t)tex->format * 4096 + (int64_t)shown_format) * 8 + (dev.hdr ? 4 : 0) + opts.hdr : -2;
+                tex ? ((int64_t)tex->format * 4096 + (int64_t)shown_format) * 16 +
+                          (present_native_pq.load(std::memory_order_relaxed) ? 8 : 0) + (dev.hdr ? 4 : 0) + opts.hdr
+                    : -2;
             if (now != said) {
                 said = now;
                 logf("vk: present: %ux%u, format %d (its image's %d); the Insert menu's HDR %d, HDR10 swapchain %s: %s",
@@ -8815,7 +8839,13 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
                                                                        src, sw, sh, crop, kShotW, kShotH,
                                                                        present_native_pq.load(std::memory_order_relaxed))
                                                         : VK_NULL_HANDLE;
-                if (fx_img) full_barrier(r.cmd), blit_crop(r.cmd, fx_img, kShotW, kShotH, nullptr, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);
+                // (RX_VK_OFFSCREEN_HDR=1: what an HDR10 window would be given, its PQ codes)
+                const bool shot_pq = present_native_pq.load(std::memory_order_relaxed);
+                const VkImage hdr_img = !(dev.offscreen && dev.hdr && tex) ? VK_NULL_HANDLE
+                    : fx_img ? framegen_hdr(r.cmd, framegen_scaled_view(), kShotW, kShotH, nullptr, kShotW, kShotH, shot_pq)
+                             : framegen_hdr(r.cmd, texture_view(tex, t, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample), sw, sh, crop, kShotW, kShotH, shot_pq);
+                if (hdr_img) full_barrier(r.cmd), blit_crop(r.cmd, hdr_img, kShotW, kShotH, nullptr, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);
+                else if (fx_img) full_barrier(r.cmd), blit_crop(r.cmd, fx_img, kShotW, kShotH, nullptr, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);
                 else blit_crop(r.cmd, src, sw, sh, crop, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);
                 if (shot_menu && dev.offscreen)   // (headless: the window's overlays over the shot, as present_image's record_overlays)
                     record_overlays_image(r.cmd, shot_image, shot_view, kShotW, kShotH, overlay_colour_vision());
@@ -10045,9 +10075,10 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
 #endif
     std::lock_guard lk(present_image_mu);
     if (dev.closing.load(std::memory_order_acquire)) return;   // (the close retired the swapchain on purpose: making one again would take the window from under the compositor's final frames)
-    static int hdr_was = -1;   // (the Insert menu's HDR as the swapchain was made for it; -1: not yet looked at)
-    const bool hdr_changed = hdr_was >= 0 && hdr_was != opts.hdr;   // (turned on or off: the swapchain's format)
-    if (hdr_was < 0) hdr_was = opts.hdr;
+    static int hdr_was = -1;   // (whether the swapchain was made for the Insert menu's HDR; -1: not yet looked at)
+    const int hdr_now = hdr_out_row() != 0;
+    const bool hdr_changed = hdr_was >= 0 && hdr_was != hdr_now;   // (turned on or off: the swapchain's format)
+    if (hdr_was < 0) hdr_was = hdr_now;
     static int vsync_was = -1;   // (the V-Sync row as the swapchain was made for it: its present mode)
     // (and frame generation's multiplier, swapchain_framegen: a spare image a frame; and swapchain_dlssg: FIFO under V-Sync
     // Auto with DLSS Frame Generation making the frames. It turns to no once, when NGX's answer at the first present is a no
@@ -10082,7 +10113,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
                                                    std::memory_order_release, std::memory_order_relaxed);
             return;   // (the old swapchain may already be retired; do not acquire or reset a frame fence)
         }
-        hdr_was = opts.hdr, vsync_was = vsync_now;
+        hdr_was = hdr_now, vsync_was = vsync_now;
     }
     // Resize or surface recovery can replace the chain after the display thread chose present-ahead.
     // A deferred pair needs two spare images before either one can be presented.
@@ -13234,7 +13265,9 @@ void fill_replay_table(LsVkRenderer& t) {
     t.renderer_status = [](LsRendererStatus* out) -> int {   // (the menu's, and what the frame's code alone knows)
         if (!fill_renderer_status(out)) return 0;
         out->input_held = ui_modal() || ui_captures_input();
-        out->hdr_native = dev.hdr && opts.hdr == 2;
+        out->hdr_native = hdr_row::tells_hdr10(opts.hdr, dev.hdr);
+        out->hdr_shown = (uint8_t)(!dev.hdr ? hdr_row::shown_sdr
+                                   : present_native_pq.load(std::memory_order_relaxed) ? hdr_row::shown_native : hdr_row::shown_expanded);
         out->dynres = effective_resolution_auto();
         out->dynres_scale = effective_resolution_scale();
         out->native_zstd = (uint8_t)std::clamp(native_zstd_default.load(std::memory_order_acquire), 0, 255);

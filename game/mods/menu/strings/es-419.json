@@ -322,7 +322,7 @@
   "HDR paper white": "Blanco de papel HDR",
   "HDR peak brightness": "Brillo máximo HDR",
   "HDR tone mapper": "Mapeo de tonos HDR",
-  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak. Native: the game's own HDR, told the display's peak and paper white.": "Salida HDR10 en una pantalla HDR (Windows: activa Usar HDR en la configuración de pantalla). Expandido: la imagen SDR del juego, con su blanco en el blanco de papel y sus luces hasta el brillo máximo. Nativo: el HDR propio del juego, que recibe el brillo máximo y el blanco de papel de la pantalla.",
+  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Auto: the game's own HDR where it has one, else Expanded. Native: the game's own HDR, told the display's peak and paper white. Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak.": "Salida HDR10 en una pantalla HDR (Windows: activa Usar HDR en la configuración de pantalla). Automático: el HDR propio del juego si lo tiene; si no, Expandido. Nativo: el HDR propio del juego, que recibe el brillo máximo y el blanco de papel de la pantalla. Expandido: la imagen SDR del juego, con su blanco en el blanco de papel y sus luces hasta el brillo máximo.",
   "HUD layout": "Posición del HUD",
   "Handheld": "Portátil",
   "Headphone volume": "Volumen de los audífonos",
@@ -1530,5 +1530,7 @@
   "In Third person: which way the left stick's forward moves Link.": "En tercera persona: hacia dónde mueve a Link la palanca izquierda hacia adelante.",
   "Reset panel": "Restablecer panel",
   "Puts the menu's panel in the headset back to its first place and size.": "Devuelve el panel del menú en el visor a su lugar y tamaño iniciales.",
-  "Stereo 3D": "3D estereoscópico"
+  "Stereo 3D": "3D estereoscópico",
+  "Shown now: Native, the game's own HDR.": "En pantalla ahora: Nativo, el HDR propio del juego.",
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "En pantalla ahora: Expandido. El juego no presenta una imagen HDR propia."
 }

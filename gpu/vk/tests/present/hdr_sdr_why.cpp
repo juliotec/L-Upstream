@@ -15,6 +15,7 @@ struct VkSurfaceFormatKHR { VkFormat format; VkColorSpaceKHR colorSpace; };
 ;
 struct Device { bool swapchain_colorspace = true, hdr = false; HdrSdrWhy hdr_sdr_why = hdr_sdr_none; } dev;
 struct Options { int hdr = 1; } opts;
+int hdr_out_row() { return opts.hdr; }   // (vk_replay.cpp: the row, while no picture is on its way out)
 namespace headset { bool is = false; bool on() { return is; } }   // (vk_headset.h)
 int windows_says = -1;   // (system_hdr_on's answer: 1 on, 0 off, -1 not known)
 const char* windows_display = "Screen A";   // (and the display it names)

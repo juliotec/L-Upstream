@@ -4160,14 +4160,15 @@ bool state_v2_resolve(const StateRec2& v, StateRec& r) {
     std::memcpy(r.answers, v.answers, sizeof r.answers), std::memcpy(r.questions, v.questions, sizeof r.questions);
     return formats_ok(r.n, r.color_format, r.has_depth, r.depth_format);
 }
-/// Whether play makes the game's R11G11B10F render targets RGBX16F (host/scene_format.h, nvn_native.c made_desc): HDR Native with
-/// the hdr system mod's tone mapper that asks for the RGBA16F scene in play (games/oot/mods/hdr: hdr 2, hdr_tone_mapper 1),
+/// Whether play makes the game's R11G11B10F render targets RGBX16F (host/scene_format.h, nvn_native.c made_desc): HDR Native, or
+/// Auto, with the hdr system mod's tone mapper that asks for the RGBA16F scene in play (game/mods/hdr: hdr 2 or 3, hdr_tone_mapper 1),
 /// unless HOS_SCENE_RGBA16F=0. The shader preparation then builds a list's pipelines for both formats
 bool scene_targets_rgba16f() {
     // (the settings as the run started, not the mod's ask in play: the Builder's preparation has no swapchain to say the
-    // display is HDR, nor a frame for the mod to ask in; on an SDR display the extra pipelines are only unused)
+    // display is HDR, nor a frame for the mod to ask in; on an SDR display, or where Auto shows the
+    // picture expanded, the extra pipelines are only unused)
     const LsSettings& s = settings_start();
-    return env_on_or("HOS_SCENE_RGBA16F", 1) && s.hdr == 2 && s.hdr_tone_mapper == 1;
+    return env_on_or("HOS_SCENE_RGBA16F", 1) && hdr_row::may_be_native(s.hdr) && s.hdr_tone_mapper == 1;
 }
 /// The records of a state list of either version, each resolved for this device (none when it is not one). *version: the file's
 /// (0: not a list). Only its pipelines: the compute programs it names (StateRec2::kCompute) have nothing to resolve and are read by
@@ -21926,7 +21927,7 @@ static void finish_upscale_picture(VkCommandBuffer cmd, Texture* picture, uint32
     if (picture && takes && !level && dev.vrs_attach) vrs_debug_overlay(cmd, picture, in);
     if (others) {
         if (picture && reshade::enabled.load(std::memory_order_relaxed) &&
-            reshade::record(cmd, picture, level, dev.hdr && opts.hdr == 2)) bound().reset();
+            reshade::record(cmd, picture, level, dev.hdr && (opts.hdr == hdr_row::native || present_native_pq.load(std::memory_order_relaxed)))) bound().reset();
         framegen_hud_before(cmd, picture, level);
     }
     // HUD pixels must stay out of frame generation's HUD-less reference, even on a made frame.

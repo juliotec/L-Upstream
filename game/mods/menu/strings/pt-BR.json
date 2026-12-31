@@ -320,7 +320,7 @@
   "HDR paper white": "Branco de papel HDR",
   "HDR peak brightness": "Brilho máximo HDR",
   "HDR tone mapper": "Mapeamento de tons HDR",
-  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak. Native: the game's own HDR, told the display's peak and paper white.": "Saída HDR10 numa tela HDR (Windows: ative Usar HDR nas configurações de tela). Expandido: a imagem SDR do jogo, com o branco no branco de papel e os realces até o pico. Nativo: o HDR do próprio jogo, informado do pico e do branco de papel da tela.",
+  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Auto: the game's own HDR where it has one, else Expanded. Native: the game's own HDR, told the display's peak and paper white. Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak.": "Saída HDR10 numa tela HDR (Windows: ative Usar HDR nas configurações de tela). Automático: o HDR do próprio jogo, se houver; senão, Expandido. Nativo: o HDR do próprio jogo, informado do pico e do branco de papel da tela. Expandido: a imagem SDR do jogo, com o branco no branco de papel e os realces até o pico.",
   "HUD layout": "Posição da HUD",
   "Handheld": "Portátil",
   "Headphone volume": "Volume do fone",
@@ -1524,5 +1524,7 @@
   "In Third person: which way the left stick's forward moves Link.": "Em terceira pessoa: para onde o analógico esquerdo para frente move o Link.",
   "Reset panel": "Redefinir painel",
   "Puts the menu's panel in the headset back to its first place and size.": "Devolve o painel do menu no headset ao lugar e tamanho iniciais.",
-  "Stereo 3D": "3D estereoscópico"
+  "Stereo 3D": "3D estereoscópico",
+  "Shown now: Native, the game's own HDR.": "Em uso agora: Nativo, o HDR do próprio jogo.",
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "Em uso agora: Expandido. O jogo não apresenta uma imagem HDR própria."
 }

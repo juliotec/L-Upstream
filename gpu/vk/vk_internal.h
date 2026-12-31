@@ -17,6 +17,7 @@
 #include "device_policy.h"
 #include "mac_paths.h"
 #include "gpu_choice.h"
+#include "hdr_row.h"
 #include "tex_move.h"   // (RX_VK_TEX_MOVES: memory_move_close)
 
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
@@ -1132,6 +1133,12 @@ struct NvnState;
 const uint64_t* state_ubo_gen(const NvnState& s);
 /// Runtime A/B switch RX_VK_CMD_FAST (read at draw_begin_recording): descriptor update templates, push-constant dedup, pass target serials, and vertex state slice.
 bool cmd_fast_on();
+/// RX_VK_OFFSCREEN_HDR and the HDR row on: a run without a window renders as for an HDR10 display.
+bool offscreen_hdr();
+/// The HDR row the output is made for: the setting (opts.hdr), or Auto for a moment after Off while the game's HDR10 pictures still
+/// come (hdr_row.h Leaving).
+int hdr_out_row();
+extern std::atomic<bool> present_native_pq;   // (vk_replay.cpp do_present: the picture on the screen is the game's own HDR10 one)
 
 } // namespace lsvk
 

@@ -11,6 +11,8 @@
 #include "gpu/vk/compat/longshot_env.h"
 #include "gpu/render/nvn_api.h"
 #include "settings_stand_in.h"
+#include "gpu/vk/hdr_row.h"
+namespace hdr_row = lsvk::hdr_row;
 #include <type_traits>
 constexpr uint32_t VK_PRIMITIVE_TOPOLOGY_PATCH_LIST = 10;   // (vulkan_core.h)
 enum VkFormat : uint32_t { VK_FORMAT_UNDEFINED = 0 };

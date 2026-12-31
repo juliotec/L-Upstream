@@ -319,7 +319,7 @@
   "HDR paper white": "Bianco carta HDR",
   "HDR peak brightness": "Picco luminosità HDR",
   "HDR tone mapper": "Tone mapper HDR",
-  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak. Native: the game's own HDR, told the display's peak and paper white.": "Uscita HDR10 su uno schermo HDR (Windows: attiva Usa HDR nelle impostazioni dello schermo). Espanso: l'immagine SDR del gioco, con il bianco al bianco carta e le luci fino al picco. Nativo: l'HDR del gioco stesso, che riceve il picco e il bianco carta dello schermo.",
+  "HDR10 out on an HDR display (Windows: Use HDR on in the display settings). Auto: the game's own HDR where it has one, else Expanded. Native: the game's own HDR, told the display's peak and paper white. Expanded: the game's SDR picture, its white at the paper white and its highlights up to the peak.": "Uscita HDR10 su uno schermo HDR (Windows: attiva Usa HDR nelle impostazioni dello schermo). Auto: l'HDR del gioco se ne ha uno, altrimenti Espanso. Nativo: l'HDR del gioco stesso, che riceve il picco e il bianco carta dello schermo. Espanso: l'immagine SDR del gioco, con il bianco al bianco carta e le luci fino al picco.",
   "HUD layout": "Disposizione HUD",
   "Handheld": "Portatile",
   "Headphone volume": "Volume delle cuffie",
@@ -1524,5 +1524,7 @@
   "In Third person: which way the left stick's forward moves Link.": "In terza persona: dove la levetta sinistra in avanti muove Link.",
   "Reset panel": "Ripristina pannello",
   "Puts the menu's panel in the headset back to its first place and size.": "Riporta il pannello del menu nel visore alla posizione e alla dimensione iniziali.",
-  "Stereo 3D": "3D stereoscopico"
+  "Stereo 3D": "3D stereoscopico",
+  "Shown now: Native, the game's own HDR.": "Ora in uso: Nativo, l'HDR del gioco.",
+  "Shown now: Expanded. The game presents no HDR picture of its own.": "Ora in uso: Espanso. Il gioco non presenta un'immagine HDR propria."
 }

@@ -104,7 +104,7 @@ HLE(_ZN2nn2vi20GetDisplayVsyncEventEPNS_2os15SystemEventTypeEPNS0_7DisplayE) {
 }
 
 /* nn::vi::QueryDisplayHdrStatus(bool* on, HdrOutputFormat*, unsigned short* max nits, Display const*) -> Result */
-/* (longshot) the Insert menu's HDR set to Native on an HDR10 swapchain: an HDR10 display (format 1, which makes the game present PQ
+/* (longshot) the Insert menu's HDR set to Native or Auto on an HDR10 swapchain: an HDR10 display (format 1, which makes the game present PQ
    codes in 10 bits) of the menu's peak; otherwise SDR, as a desktop window is */
 HLE(_ZN2nn2vi21QueryDisplayHdrStatusEPbPNS0_15HdrOutputFormatEPtPKNS0_7DisplayE) {
     const LsRendererStatus *st = rx_status();   /* (#2434: the renderer's status; SDR with none) */
@@ -113,7 +113,11 @@ HLE(_ZN2nn2vi21QueryDisplayHdrStatusEPbPNS0_15HdrOutputFormatEPtPKNS0_7DisplayE)
     if (ARG(1)) G32(ARG(1)) = native ? 1 : 0;
     if (ARG(2)) *(uint16_t *)GP(ARG(2)) = native ? (uint16_t)hos_setting_clamp(HOS_SETTING(hdr_peak_brightness, 1000), 400, 4000) : 0;
     static int logged = -1;
-    if (logged != native) logged = native, hos_log("vi: QueryDisplayHdrStatus -> %s", native ? "HDR10 (the game's native HDR)" : "SDR");
+    if (logged != native) {   /* (the renderer tells the game's HDR10 pictures from its SDR ones by it: gpu/vk/hdr_row.h) */
+        logged = native;
+        rx_option_set(HOS_OPT_HDR_TOLD, native);
+        hos_log("vi: QueryDisplayHdrStatus -> %s", native ? "HDR10 (the game's native HDR)" : "SDR");
+    }
     RET(0);
 }
 /* nn::vi::QueryDisplayHdrPaperWhite(unsigned short*, Display const*) -> Result */
@@ -440,7 +444,7 @@ volatile uint32_t hos_fixed_scale_bits = 0x3f800000;   /* (HOS_RES_SCALE: the fi
 volatile int hos_dynres_runs = 0;   /* (the dynamic path's frames: it fills fields the 3D reads, +8 +16 +168) */
 volatile int hos_scene_rgba16f = 0;   /* (the scene buffer RGBA16F, not R11G11B10F, f_80672260: the hook site render.sceneFormat; a
                                          mod asked for it (hos_scene_rgba16f_wanted: the hdr system mod's tone mapper) and
-                                         HDR is Native. The renderer asks for it, LsVkHost.scene_rgba16f) */
+                                         the game is told of an HDR10 display. The renderer asks for it, LsVkHost.scene_rgba16f) */
 volatile int hos_scene_rgba16f_wanted = 0;   /* (set by the game side: games/oot/crates/game-core's render::want_scene_rgba16f) */
 volatile uint64_t hos_step_probe = 0;   /* (f_80706be0's object, set by the lifted code when the frame-time hook is in this build; its
                                             +0xd58 is the game clock in 1/60 s: the site frame.stepProbe, games/oot/sites.toml) */
