@@ -895,6 +895,7 @@ SW(RX_VK_WB_OBSERVE, diag, bool, "off", "Measures and logs actual mirror/shadow 
 SW(RX_VK_WB_SPANS, kill, bool, "on", "=0 has a CPU read of GPU results wait for every write-back over its 4 KB pages again, not only those over its own bytes.")
 SW(RX_VK_WORKER_CACHES, kill, bool, "on for MoltenVK: each preparation worker compiles into a pipeline cache of its own, merged after", "0 uses one shared pipeline cache.")
 SW(RX_VK_WORLD, kill, bool, "on: the shapes script mods draw in the world (gfx.world) are drawn", "=0 draws none of them (their mods still run), for an A/B.")
+SW(RX_VK_WORLD_DRAW_TIMING, diag, bool, "off: the models' parts timed together (RX_VK_PASS_TIMING)", "=1 with RX_VK_PASS_TIMING times each draw of the mods' models by itself, named by its part (triangles, alpha mode, texture size, maps).")
 SW(RX_VK_XESS, player, enum, "unset: the Insert menu's Upscaler row chooses", "0 keeps XeSS out for the run (library not loaded), 1 forces Intel XeSS over the row (runs XeSS Native AA when saved Render resolution is 100%, since 100% on XeSS is Native AA), 2 forces its Native AA.")
 SW(RX_VK_XESS_DIR, attempt, string, "libxess.dll is looked for beside the executable, then in the game folder", "Names a folder searched first for Intel's libxess.dll.")
 SW(RX_VK_XESS_HDR, kill, bool, "on: XeSS gets an HDR context when the game presents native HDR", "=0 makes XeSS use the LDR context and clamped colour even with native HDR.")

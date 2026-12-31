@@ -30,7 +30,8 @@ constexpr uint32_t kTextures = 64;             // a mesh's textures
 constexpr uint32_t kSide = 4096;               // a texture's side
 constexpr uint32_t kModels = 16384;            // models a list
 constexpr uint64_t kTriangles = 4000000;       // triangles a list draws, every model together
-constexpr int kFloats = 8;                     // a vertex: position, normal, uv
+constexpr int kFloats = 16;                    // a vertex: position, normal, uv, colour (COLOR_0, linear; white without),
+                                               // tangent and handedness
 
 struct Part {
     uint32_t first = 0, count = 0;
@@ -38,9 +39,15 @@ struct Part {
     int32_t texture = -1;
     uint32_t alpha = GAME_MODEL_OPAQUE;
     float cutoff = 0.5f;
+    // (its maps: normal, metallic-roughness, emissive, occlusion; -1 none)
+    int32_t maps[4] = {-1, -1, -1, -1};
+    float normal_scale = 1, metallic = 1, roughness = 1, occlusion_strength = 1;
+    float emissive[3]{};
+    bool shiny = false;
 };
 struct Texture {
     uint32_t w = 0, h = 0;
+    bool linear = false;   // (data: a normal, metallic-roughness or occlusion map; else sRGB colour)
     std::vector<uint8_t> rgba;
 };
 /// A mesh as the renderer keeps it: its copy (let go by the renderer once uploaded: `uploaded`), its counts
@@ -86,6 +93,8 @@ inline const char* bad_mesh(const GameModelMesh& m) {
         if (p.first % 3 || p.count % 3 || p.first > m.index_count || p.count > m.index_count - p.first)
             return "a part past its indices";
         if (p.texture >= 0 && (uint32_t)p.texture >= m.texture_count) return "a part's texture past its textures";
+        for (int32_t t : {p.normal, p.metal_rough, p.emissive, p.occlusion})
+            if (t >= 0 && (uint32_t)t >= m.texture_count) return "a part's map past its textures";
     }
     for (uint32_t i = 0; i < m.texture_count; i++) {
         const GameModelTexture& t = m.textures[i];
@@ -109,16 +118,49 @@ inline Mesh copy(const GameModelMesh& m) {
         q.alpha = p.alpha <= (uint32_t)GAME_MODEL_BLEND ? p.alpha : (uint32_t)GAME_MODEL_OPAQUE;
         q.cutoff = std::isfinite(p.cutoff) ? p.cutoff : 0.5f;
         for (int k = 0; k < 4; k++) q.color[k] = std::isfinite(p.color[k]) ? std::fmin(std::fmax(p.color[k], 0.0f), 1.0f) : 1.0f;
+        q.maps[0] = p.normal, q.maps[1] = p.metal_rough, q.maps[2] = p.emissive, q.maps[3] = p.occlusion;
+        const auto unit = [](float v, float lo, float hi, float d) { return std::isfinite(v) ? std::fmin(std::fmax(v, lo), hi) : d; };
+        q.normal_scale = unit(p.normal_scale, -8, 8, 1), q.metallic = unit(p.metallic, 0, 1, 1);
+        q.roughness = unit(p.roughness, 0, 1, 1), q.occlusion_strength = unit(p.occlusion_strength, 0, 1, 1);
+        for (int k = 0; k < 3; k++) q.emissive[k] = unit(p.emissive_factor[k], 0, 64, 0);
+        q.shiny = p.shiny != 0;
         if (q.count) out.parts.push_back(q);
     }
     for (uint32_t i = 0; i < m.texture_count; i++) {
         const GameModelTexture& t = m.textures[i];
         Texture x;
-        x.w = t.width, x.h = t.height;
+        x.w = t.width, x.h = t.height, x.linear = t.linear != 0;
         x.rgba.assign(t.rgba, t.rgba + (size_t)t.width * t.height * 4);
         out.textures.push_back(std::move(x));
     }
     return out;
+}
+
+/// A piece of a mesh's geometry to upload: `bytes` of its vertices or of its indices from `from`, to `at` in its buffer (the
+/// vertices, then the indices)
+struct Piece {
+    bool indices = false;
+    uint64_t from = 0, at = 0, bytes = 0;
+};
+/// The next piece, `sent` bytes of it up already, of at most `room` bytes (none left, or no room: 0 bytes). A mesh of more
+/// than a frame's uploads goes up over several frames: 600,000 vertices of 64 bytes are 38 MB
+inline Piece next_piece(uint64_t vertex_bytes, uint64_t index_bytes, uint64_t sent, uint64_t room) {
+    Piece p;
+    p.at = sent, p.indices = sent >= vertex_bytes;
+    p.from = p.indices ? sent - vertex_bytes : sent;
+    const uint64_t whole = p.indices ? index_bytes : vertex_bytes, left = p.from < whole ? whole - p.from : 0;
+    p.bytes = (left < room ? left : room) & ~3ull;   // (whole numbers: a copy's offsets are multiples of 4)
+    return p;
+}
+
+/// Whether part `a` of mesh `x` is drawn before part `b` of mesh `y`: parts of one mesh and one set of textures together. By
+/// their numbers, never by an address, so of two faces in one place the same one shows each time the game runs
+inline bool before(uint64_t x, const Part& a, uint64_t y, const Part& b) {
+    if (x != y) return x < y;
+    if (a.texture != b.texture) return a.texture < b.texture;
+    for (int k = 0; k < 4; k++)
+        if (a.maps[k] != b.maps[k]) return a.maps[k] < b.maps[k];
+    return false;
 }
 
 /// The triangles a mesh draws: its parts' together

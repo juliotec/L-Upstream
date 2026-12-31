@@ -22,6 +22,28 @@
 
 namespace world_layer {
 
+/// The camera's place in the world from its view-projection `vp` (row-major, clip = vp * (x, y, z, 1)): the point whose
+/// clip x, y and w are 0 (rows 0, 1 and 3 solved). False (out untouched) for a matrix with no such single point
+inline bool eye_of(const float vp[16], float out[3]) {
+    const float* a = vp;       // (row 0)
+    const float* b = vp + 4;   // (row 1)
+    const float* c = vp + 12;  // (row 3)
+    const double det = (double)a[0] * ((double)b[1] * c[2] - (double)b[2] * c[1]) - (double)a[1] * ((double)b[0] * c[2] - (double)b[2] * c[0]) +
+                       (double)a[2] * ((double)b[0] * c[1] - (double)b[1] * c[0]);
+    if (!(std::fabs(det) > 1e-12)) return false;
+    const double r[3] = {-(double)a[3], -(double)b[3], -(double)c[3]};
+    // (Cramer's rule)
+    const auto d3 = [](double m00, double m01, double m02, double m10, double m11, double m12, double m20, double m21, double m22) {
+        return m00 * (m11 * m22 - m12 * m21) - m01 * (m10 * m22 - m12 * m20) + m02 * (m10 * m21 - m11 * m20);
+    };
+    const double x = d3(r[0], a[1], a[2], r[1], b[1], b[2], r[2], c[1], c[2]) / det;
+    const double y = d3(a[0], r[0], a[2], b[0], r[1], b[2], c[0], r[2], c[2]) / det;
+    const double z = d3(a[0], a[1], r[0], b[0], b[1], r[1], c[0], c[1], r[2]) / det;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
+    out[0] = (float)x, out[1] = (float)y, out[2] = (float)z;
+    return true;
+}
+
 /// One quad as the shaders read it (std430, 80 bytes)
 struct Quad {
     float a[4];       // xyz: a line's from, a billboard's point; w: a line's width (px at 1080 lines), a billboard's scale

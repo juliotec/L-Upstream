@@ -6,12 +6,16 @@
 struct V {
     vec4 a;   // position xyz, normal x
     vec4 b;   // normal yz, uv
+    vec4 c;   // its colour (COLOR_0, linear: a light baked into the mesh; white without)
+    vec4 t;   // its tangent (along +u) and handedness
 };
 struct D {
     vec4 r0, r1, r2;   // the world from the model's space: 3 rows of 4, rotation and scale, then the position
     vec4 base;         // the part's base colour factor (linear)
     vec4 d;            // far, fade, the mask's cutoff
-    uvec4 e;           // tint 0xRRGGBBAA (sRGB), flags (occlude 0-1, alpha mode 2-3, textured 4)
+    uvec4 e;           // tint 0xRRGGBBAA (sRGB), flags (occlude 0-1, alpha mode 2-3, textured 4, its maps 5-8, shiny 9)
+    vec4 m;            // its normal map's scale, metallic, roughness, the occlusion's strength (model.frag)
+    vec4 glow;         // its own light (model.frag)
 };
 layout(std430, set = 0, binding = 0) readonly buffer Verts { V verts[]; };
 layout(std430, set = 0, binding = 3) readonly buffer Draws { D draws[]; };
@@ -21,13 +25,18 @@ layout(push_constant) uniform P {
     vec4 proj;                   // p00, p11, the depth model's a and b (world_depth.h)
     vec4 scene;                  // the scene's depth size (texels), the picture's lines / 1080
     uint draw;                   // this draw's index in draws
+    float eye[3];                // the camera's place (model.frag)
 } pc;
-layout(location = 0) out vec4 v_color;   // tint times base colour (linear), the tint's alpha times the fade
+layout(location = 0) out vec4 v_color;   // tint times base colour times the vertex's (linear), the tint's alpha times the fade
+                                         // and the vertex's alpha
 layout(location = 1) out vec2 v_uv;
 layout(location = 2) out float v_dist;
 layout(location = 3) out vec3 v_normal;
 layout(location = 4) flat out uint v_flags;
 layout(location = 5) flat out vec2 v_alpha;   // the base colour's alpha, the mask's cutoff
+layout(location = 6) out vec3 v_world;        // its point in the world (the way to the camera)
+layout(location = 7) out vec4 v_tangent;      // its tangent in the world and handedness (a normal map's frame)
+layout(location = 8) out float v_vertex_a;    // the vertex colour's alpha: the material's, before its alpha mode
 
 const float kNear = 0.05;
 
@@ -48,9 +57,12 @@ void main() {
     const uint rgba = d.e.x;
     const vec3 tint = vec3(srgb_linear(float(rgba >> 24) / 255.0), srgb_linear(float((rgba >> 16) & 255u) / 255.0),
                            srgb_linear(float((rgba >> 8) & 255u) / 255.0));
-    v_color = vec4(tint * d.base.rgb, float(rgba & 255u) / 255.0 * fade);
+    v_color = vec4(tint * d.base.rgb * v.c.rgb, float(rgba & 255u) / 255.0 * fade);
+    v_vertex_a = v.c.a;
     v_uv = v.b.zw;
     v_dist = dist;
     v_flags = d.e.y;
     v_alpha = vec2(d.base.a, d.d.z);
+    v_world = w;
+    v_tangent = vec4(dot(d.r0.xyz, v.t.xyz), dot(d.r1.xyz, v.t.xyz), dot(d.r2.xyz, v.t.xyz), v.t.w);
 }

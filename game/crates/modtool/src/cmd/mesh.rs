@@ -22,17 +22,20 @@ use crate::error::{Error, Result};
 use crate::out::Out;
 
 /// What a model is read within: an author's own file on their own PC, so more than a mod's model in the game. Its
-/// files together at most 256 MiB, and once read at most 544 MiB: eight textures of the largest side (64 MiB each)
-/// beside the most geometry.
+/// files together at most 256 MiB, and once read at most 560 MiB: eight textures of the largest side (64 MiB each)
+/// beside the most geometry (a read vertex is 64 bytes); an `.lsmesh` has neither maps nor
+/// vertex colours, so none is read.
 const LIMITS: gltf::Limits = gltf::Limits {
     file_bytes: 256 << 20,
     triangles: 200_000,
     vertices: 600_000,
     textures: 64,
+    maps: false,
     side: lsmesh::MAX_SIDE,
     nodes: 4096,
     parts: 1024,
-    bytes: 544 << 20,
+    bytes: 560 << 20,
+    map_bytes: 0,
 };
 
 fn number(a: &Args, option: &str, what: &str) -> Result<Option<f32>> {

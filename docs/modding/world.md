@@ -94,8 +94,28 @@ What is drawn of the file:
   **rest pose**: skins, animations and morph targets are not read yet. glTF's axes are the game's: +y up, metres, its
   front +z.
 - Each material's **base colour**: its `baseColorFactor` and its `baseColorTexture`, a **PNG** (a JPEG is refused: save
-  the textures as PNG), repeated and filtered linearly; `alphaMode` opaque, masked at its `alphaCutoff`, or blended.
-  Metallic, roughness, normal maps, occlusion, emissive and vertex colours are not read.
+  the textures as PNG), repeated and filtered linearly, with mips the game makes from it (from a map too): a surface far
+  away stays calm, and an atlas needs a few pixels of margin round each tile, or its neighbours' colours show at a
+  distance; `alphaMode` opaque, masked at its `alphaCutoff`, or blended.
+- Each material's **maps** besides its base colour, read with the base colour's texture coordinates: `normalTexture`
+  (and its `scale`: the faces' small bumps catch the light; tangents worked out from the texture coordinates, a
+  two-channel map's z made again), `occlusionTexture` (red: how much of the light from everywhere reaches it),
+  `emissiveTexture` and `emissiveFactor` (its own light, with `KHR_materials_emissive_strength` for more than 1: lava,
+  embers, a lit window), and `metallicFactor`, `roughnessFactor` and `metallicRoughnessTexture` (green roughness, blue
+  metallic). A material that says any of the last three **shines**: highlights of its light, and a reflection of a sky
+  made of the light's colours (not of the scene: there is no reflection of the world around it); one that says none is
+  matte, as before. Blender's exporter writes `metallicFactor` 0 for a material that is not metal. A `game:` map works
+  as the base colour's does: the game's `_Nrm`, `_Rgh`, `_AO` and `_Emc` textures beside its `_Alb` (a game `_Rgh` as
+  `metallicRoughnessTexture` is the game's roughness alone, no metal: `roughnessFactor` multiplies it, so 1 keeps the
+  game's own, and less makes the surface glossier than the game's, wet-looking; its metal is `metallicFactor`'s, none
+  when it says none), halved to 256 pixels a side when it is read as data (a colour to 512). Every part's shape and base
+  colour is read first and the maps take what the limits below have left. A map that cannot be read or does not fit (a
+  JPEG, a missing file, one the player's game does not have) is left out, never the model, and the log says so; a bad
+  base colour still refuses the model.
+- Each vertex's **colour** (`COLOR_0`: RGB or RGBA, floats or normalised integers), multiplying its part's base colour:
+  a light baked into the mesh (in Blender, a colour attribute baked with Cycles: Bake > Diffuse or Ambient Occlusion,
+  Output > Active Color Attribute; the glTF exporter writes it with Data > Mesh > Vertex Colors on). A mesh without one,
+  or with one that cannot be read (integers that are not normalised), is white. The models' light lights it on top.
 - **The game's own textures, by name**: an image whose `uri` is `game:<name>` (`"images": [{ "uri":
   "game:CmnTex_Rock_Goron_Block_T_Alb" }]`) is the game's `Tex/<name>.bntx.zs` as the player's game has it (a texture
   pack's replacement included), read when the model is and halved to 512 pixels a side at most (the game's are 1024
@@ -175,7 +195,7 @@ To look like part of the game, a thing has to be a game actor.
 | A mod's billboard images, decoded (4 bytes a pixel, each image once) | 256 MB, while a billboard shows them | `LimitError` |
 | Primitives of every mod together, a frame | 65,536 | the rest not drawn, the log says so |
 | A model's file and the files it names | 64 MB | `ArgumentError` |
-| A model | 200,000 triangles, 600,000 vertices, 16 textures of at most 2048 pixels a side, 1,024 parts, 4,096 nodes | `ArgumentError` |
+| A model | 200,000 triangles, 600,000 vertices, 64 textures of at most 2048 pixels a side, 1,024 parts, 4,096 nodes | `ArgumentError` |
 | A mod's models, once read (meshes and textures) | 64 MB, while a handle or a shape holds them | `LimitError` |
 | A mod's models being read at once | 4 | `LimitError` |
 | Triangles a mod's model shapes draw together | 200,000 | `LimitError` |

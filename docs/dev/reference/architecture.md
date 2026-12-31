@@ -1267,14 +1267,17 @@ the shapes, the mods' glTF models (rule 8).
    (`world_models::make`) and checks it again (every index below its vertices, every part inside its indices, every
    texture's size: nothing the GPU reads is out of range whatever the list says; a bad mesh is kept as bad, never
    checked again, never drawn), and lets go of the meshes no list names, their buffers and textures on the GPU timeline.
-   A mesh is uploaded once through the recording's stream into a buffer of its own (its vertices, 32 bytes each, then its
-   indices) and its textures into images (RGBA8 sRGB, the 32 MB a frame the images share); the renderer's copies are let
-   go once it is up. `draw_models` draws them before the shapes in a pass of its own, with a second pipeline of the
-   renderer's (`shaders/model.vert`, `model.frag`: vertices pulled from the mesh's buffer by the index buffer, one draw
-   a part, the parts' records in the stream) and a depth image of the picture's size (D32F, else D16), cleared each
-   frame: opaque and masked parts first, writing it, then blended ones, testing it only; both sides of each face, lit by
-   one light from above. Each fragment is tested against the scene's depth as rule 4 says. Caps: 16,384 models and
-   4,000,000 triangles a list (`world_models.h`; the rest left out); the game side's are 200,000 triangles a mod.
+   A mesh is uploaded once through the recording's stream, in pieces over as many frames as it takes, into a buffer of its
+   own (its vertices, 64 bytes each: position, normal, coordinate, colour, tangent; then its indices) and its textures into images with their mips (RGBA8, sRGB for
+   a colour and as it is for a map's data; the images and meshes share 32 MB a frame; the mips are blits on the GPU, no bytes
+   of that); the renderer's copies are let go once it is up. `draw_models` draws them before the shapes in a pass of its
+   own, with a second pipeline of the renderer's (`shaders/model.vert`, `model.frag`: vertices pulled from the mesh's
+   buffer by the index buffer, one draw a part; the parts' records copied from the stream into a buffer of the GPU's own
+   memory) and a depth image of the picture's size (D32F, else D16), cleared each frame: opaque and masked parts first,
+   writing it, then blended ones, testing it only; both sides of each face, lit by one light from above, its normal,
+   metallic-roughness, occlusion and emissive maps read. Each fragment is tested against the scene's depth as rule 4
+   says. Caps: 16,384 models and 4,000,000 triangles a list (`world_models.h`; the rest left out); the game side's are
+   200,000 triangles a mod.
 
 ## Render-target recipes
 

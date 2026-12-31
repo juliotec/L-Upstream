@@ -27,6 +27,19 @@ TEST_CASE("world_layer") {
     const float none[2] = {0, 0};
     const float W = 1920, H = 1080;
 
+    // ---- the eye's place from the view-projection (the shiny models' highlights) ----
+    {
+        // (the camera moved to (3, 4, 5): vp = m * translate(-eye))
+        const float e[3] = {3, 4, 5};
+        float vp[16];
+        std::memcpy(vp, m, sizeof vp);
+        for (int r = 0; r < 4; r++) vp[r * 4 + 3] = m[r * 4 + 3] - (m[r * 4] * e[0] + m[r * 4 + 1] * e[1] + m[r * 4 + 2] * e[2]);
+        float got[3] = {0, 0, 0};
+        check(wl::eye_of(vp, got) && near(got[0], 3, 1e-3) && near(got[1], 4, 1e-3) && near(got[2], 5, 1e-3), "eye_of: the camera's place");
+        float flat[16]{};
+        check(!wl::eye_of(flat, got) && near(got[0], 3, 1e-3), "eye_of: no single point, out untouched");
+    }
+
     // ---- projection and jitter ----
     {
         const float p[3] = {1, 2, -10};

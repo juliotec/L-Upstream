@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "vk_draw.h"
+#include "vk_gprof.h"
 #include "vk_temporal.h"
 #include "vk_texture.h"
 #include "world_depth.h"
@@ -63,15 +64,19 @@ namespace {
 namespace wl = world_layer;
 
 constexpr int kFontPx = 48;                 // (the font baked at this line height: a billboard's text is scaled from it)
-constexpr uint64_t kUploadBytes = 32ull << 20;   // (images uploaded in one frame at most; the rest the next)
+constexpr uint64_t kUploadBytes = 32ull << 20;   // (images and meshes uploaded in one frame at most; the rest the next)
+constexpr uint64_t kPieceBytes = 4ull << 20;     // (a mesh's piece at most: each takes room in the recording's stream)
 constexpr uint32_t kPushBytes = 112;
-constexpr uint32_t kModelPushBytes = kPushBytes + 4;   // (the world layer's, then the draw's index: model.vert's P)
+constexpr uint32_t kModelPushBytes = kPushBytes + 16;   // (the world layer's, then the draw's index and the eye's place:
+                                                         // model.vert's P)
+static_assert(kModelPushBytes <= 128, "the push constants every device has room for");
 
 struct Img {
     VkImage image = VK_NULL_HANDLE;
     VmaAllocation memory = nullptr;
     VkImageView view = VK_NULL_HANDLE;
     uint32_t w = 0, h = 0;
+    uint32_t levels = 1;     // (a model's texture: its whole mip chain, made from the first by blits at its upload)
     bool ready = false;      // (uploaded: its layout SHADER_READ_ONLY_OPTIMAL)
     bool failed = false;
 };
@@ -86,18 +91,21 @@ struct GpuMesh {
     VkBuffer buffer = VK_NULL_HANDLE;
     VmaAllocation memory = nullptr;
     uint64_t vertex_bytes = 0, index_offset = 0;
+    uint64_t sent = 0;   // (the bytes of them copied so far)
     std::vector<Img> tex;
     bool copied = false, ready = false, failed = false;
 };
 
-/// One part of one model as model.vert reads it (its D: 96 bytes, std430)
+/// One part of one model as model.vert reads it (its D, std430)
 struct ModelDraw {
     float r[12];      // the world from the model's space, 3 rows of 4
     float base[4];    // the part's base colour factor
     float d[4];       // far, fade, the mask's cutoff, unused
-    uint32_t e[4];    // tint 0xRRGGBBAA, flags (occlude, alpha mode << 2, textured 16), unused
+    uint32_t e[4];    // tint 0xRRGGBBAA, flags (occlude, alpha mode << 2, textured 16, its maps 32 to 256, shiny 512), unused
+    float m[4];       // its normal map's scale, metallic, roughness, the occlusion's strength
+    float glow[4];    // its own light (emissive, linear), unused
 };
-static_assert(sizeof(ModelDraw) == 96, "model.vert's D");
+static_assert(sizeof(ModelDraw) == 128, "model.vert's and model.frag's D");
 
 struct State {
     std::mutex mu;
@@ -158,6 +166,9 @@ struct State {
     Img depth;
     VkFormat depth_format = VK_FORMAT_UNDEFINED;
     std::vector<ModelDraw> mdraws;      // (this frame's; their room kept)
+    VkBuffer draws_gpu = VK_NULL_HANDLE;   // (their copy in the GPU's own memory, read by every vertex and fragment)
+    VmaAllocation draws_mem = nullptr;
+    uint64_t draws_room = 0;
     bool models_drew_once = false;
     std::vector<Img> atlas_gone;        // (let go by the thread that presents: dropped at the next poll, on the replay's
                                         // thread, which knows the timeline's value past their last use)
@@ -338,30 +349,42 @@ bool bake_font(State& s) {
     return true;
 }
 
-bool make_img(Img& im, uint32_t w, uint32_t h, VkFormat format) {
+/// (mips: its whole chain, where the format can be blitted with a linear filter, for a model's texture: drawn far smaller
+/// than it is on the ground and the walls far away, where without them each pixel reads texels far apart: shimmer)
+bool make_img(Img& im, uint32_t w, uint32_t h, VkFormat format, bool mips = false) {
+    uint32_t levels = 1;
+    if (mips) {
+        VkFormatProperties fp{};
+        vkGetPhysicalDeviceFormatProperties(dev.physical, format, &fp);
+        const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
+                                          VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        if ((fp.optimalTilingFeatures & need) == need)
+            while ((std::max(w, h) >> levels) > 0) levels++;
+    }
     VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    ic.imageType = VK_IMAGE_TYPE_2D, ic.format = format, ic.extent = {w, h, 1}, ic.mipLevels = 1, ic.arrayLayers = 1;
+    ic.imageType = VK_IMAGE_TYPE_2D, ic.format = format, ic.extent = {w, h, 1}, ic.mipLevels = levels, ic.arrayLayers = 1;
     ic.samples = VK_SAMPLE_COUNT_1_BIT, ic.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ic.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    ic.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | (levels > 1 ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
     if (!create_image(ic, im.image, im.memory)) return im = {}, im.failed = true, false;
     VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vc.image = im.image, vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = format;
-    vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, levels, 0, 1};
     if (vkCreateImageView(dev.device, &vc, nullptr, &im.view) != VK_SUCCESS) {
         destroy_image(im.image, im.memory);
         return im = {}, im.failed = true, false;
     }
-    im.w = w, im.h = h;
+    im.w = w, im.h = h, im.levels = levels;
     return true;
 }
 
-void image_barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to) {
+void image_barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to, uint32_t level = 0,
+                   uint32_t count = VK_REMAINING_MIP_LEVELS) {
     VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT, b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
     b.oldLayout = from, b.newLayout = to;
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    b.image = image, b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    b.image = image, b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, count, 0, 1};
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &b;
     vkCmdPipelineBarrier2(cmd, &di);
@@ -381,7 +404,18 @@ bool upload(VkCommandBuffer cmd, Img& im, const void* pixels, uint32_t bpp, uint
     r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     r.imageExtent = {im.w, im.h, 1};
     vkCmdCopyBufferToImage(cmd, src.buffer, im.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
-    image_barrier(cmd, im.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    // (its mips: each level a linear blit of the one above, that one then read only)
+    for (uint32_t l = 1; l < im.levels; l++) {
+        image_barrier(cmd, im.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, l - 1, 1);
+        VkImageBlit b{};
+        b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l - 1, 0, 1}, b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1};
+        b.srcOffsets[1] = {(int32_t)std::max(im.w >> (l - 1), 1u), (int32_t)std::max(im.h >> (l - 1), 1u), 1};
+        b.dstOffsets[1] = {(int32_t)std::max(im.w >> l, 1u), (int32_t)std::max(im.h >> l, 1u), 1};
+        vkCmdBlitImage(cmd, im.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, im.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
+                       VK_FILTER_LINEAR);
+        image_barrier(cmd, im.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, l - 1, 1);
+    }
+    image_barrier(cmd, im.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, im.levels - 1, 1);
     im.ready = true;
     return true;
 }
@@ -463,14 +497,16 @@ bool make_models_shared(State& s) {
     if (s.mmade) return true;
     if (s.mmake_failed) return false;
     s.mmake_failed = true;
-    VkDescriptorSetLayoutBinding b[4]{};
+    VkDescriptorSetLayoutBinding b[8]{};
     b[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
     b[1] = {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
     b[2] = {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-    b[3] = {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
+    b[3] = {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    for (uint32_t k = 4; k < 8; k++)   // (a part's maps: normal, metallic-roughness, emissive, occlusion)
+        b[k] = {k, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-    li.bindingCount = 4, li.pBindings = b;
+    li.bindingCount = 8, li.pBindings = b;
     if (vkCreateDescriptorSetLayout(dev.device, &li, nullptr, &s.mset) != VK_SUCCESS) return s.mset = VK_NULL_HANDLE, false;
     const VkPushConstantRange pr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kModelPushBytes};
     VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -484,6 +520,7 @@ bool make_models_shared(State& s) {
     }
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;   // (glTF's default: repeat; the model's own samplers are not read)
+    si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR, si.maxLod = VK_LOD_CLAMP_NONE;   // (its textures' mips: make_img)
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     if (vkCreateSampler(dev.device, &si, nullptr, &s.repeat) != VK_SUCCESS) return s.repeat = VK_NULL_HANDLE, false;
     // (the depth the models share: 32-bit float where it can be drawn into, else 16-bit, which every device has)
@@ -581,23 +618,26 @@ bool upload_meshes(State& s, VkCommandBuffer cmd, uint64_t* budget) {
             continue;
         }
         g.vertex_bytes = vbytes, g.index_offset = vbytes;
-        if (!g.copied && vbytes + ibytes <= *budget && m.vertices.size() * 4 == vbytes && m.indices.size() * 4 == ibytes) {
-            const BufferRef v = stream_copy(m.vertices.data(), vbytes);
-            const BufferRef i = v ? stream_copy(m.indices.data(), ibytes) : BufferRef{};
-            if (v && i) {
-                const VkBufferCopy r[2] = {{v.offset, 0, vbytes}, {i.offset, vbytes, ibytes}};
-                vkCmdCopyBuffer(cmd, v.buffer, g.buffer, 1, &r[0]);
-                vkCmdCopyBuffer(cmd, i.buffer, g.buffer, 1, &r[1]);
-                *budget -= vbytes + ibytes;
-                g.copied = true;
-            }
+        // (in pieces, over as many frames as they take: a mesh may be larger than a frame's uploads)
+        while (!g.copied && m.vertices.size() * 4 == vbytes && m.indices.size() * 4 == ibytes) {
+            const world_models::Piece p = world_models::next_piece(vbytes, ibytes, g.sent, std::min(*budget, kPieceBytes));
+            if (!p.bytes) break;
+            const uint8_t* from = p.indices ? (const uint8_t*)m.indices.data() : (const uint8_t*)m.vertices.data();
+            const BufferRef b = stream_copy(from + p.from, p.bytes);
+            if (!b) break;
+            const VkBufferCopy r{b.offset, p.at, p.bytes};
+            vkCmdCopyBuffer(cmd, b.buffer, g.buffer, 1, &r);
+            *budget -= p.bytes, g.sent += p.bytes;
+            g.copied = g.sent == vbytes + ibytes;
         }
         g.tex.resize(m.textures.size());
         bool textures = true;
         for (size_t k = 0; k < m.textures.size(); k++) {
             Img& t = g.tex[k];
             const world_models::Texture& src = m.textures[k];
-            if (!t.image && !t.failed) make_img(t, src.w, src.h, VK_FORMAT_R8G8B8A8_SRGB);   // (sampled as linear colour)
+            // (a colour sampled as linear colour; a map's data as it is)
+            if (!t.image && !t.failed)
+                make_img(t, src.w, src.h, src.linear ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB, true);
             if (t.image && !t.ready && !src.rgba.empty()) upload(cmd, t, src.rgba.data(), 4, budget);
             textures &= t.ready || t.failed;
         }
@@ -651,6 +691,7 @@ bool draw_models(State& s, VkCommandBuffer cmd, const Texture* picture, VkImageV
     if (!s.depth.ready) return false;
     // (each part of each model whose mesh is up: the opaque and masked ones, then the blended ones)
     struct Item {
+        uint64_t mesh;
         const GpuMesh* g;
         const world_models::Part* part;
         uint32_t draw;
@@ -667,14 +708,50 @@ bool draw_models(State& s, VkCommandBuffer cmd, const Texture* picture, VkImageV
             std::memcpy(d.base, p.color, sizeof d.base);
             d.d[0] = in.far_m, d.d[1] = in.fade_m, d.d[2] = p.cutoff;
             const bool textured = p.texture >= 0 && (size_t)p.texture < gi->second.tex.size() && gi->second.tex[(size_t)p.texture].ready;
-            d.e[0] = in.color, d.e[1] = (uint32_t)in.occlude | p.alpha << 2 | (textured ? 16u : 0u);
-            items[p.alpha == GAME_MODEL_BLEND ? 1 : 0].push_back({&gi->second, &p, (uint32_t)s.mdraws.size()});
+            // (flags: occlude 0-1, alpha 2-3, textured 16; its maps 32 normal, 64 metallic-roughness, 128 emissive, 256
+            // occlusion; 512 shiny)
+            uint32_t maps = 0;
+            for (int k = 0; k < 4; k++)
+                if (p.maps[k] >= 0 && (size_t)p.maps[k] < gi->second.tex.size() && gi->second.tex[(size_t)p.maps[k]].ready)
+                    maps |= 32u << k;
+            d.e[0] = in.color, d.e[1] = (uint32_t)in.occlude | p.alpha << 2 | (textured ? 16u : 0u) | maps | (p.shiny ? 512u : 0u);
+            d.m[0] = p.normal_scale, d.m[1] = p.metallic, d.m[2] = p.roughness, d.m[3] = p.occlusion_strength;
+            // (the glow is its factor times its map: a map named but not ready yet glows nowhere, not the factor over
+            // the whole part)
+            const float glows = p.maps[2] >= 0 && !(maps & 128u) ? 0.0f : 1.0f;
+            d.glow[0] = p.emissive[0] * glows, d.glow[1] = p.emissive[1] * glows, d.glow[2] = p.emissive[2] * glows;
+            items[p.alpha == GAME_MODEL_BLEND ? 1 : 0].push_back({in.mesh, &gi->second, &p, (uint32_t)s.mdraws.size()});
             s.mdraws.push_back(d);
         }
     }
     if (s.mdraws.empty()) return false;
-    const BufferRef draws = stream_copy(s.mdraws.data(), (uint64_t)s.mdraws.size() * sizeof(ModelDraw));
-    if (!draws) return false;
+    const uint64_t draw_bytes = (uint64_t)s.mdraws.size() * sizeof(ModelDraw);
+    const BufferRef stream = stream_copy(s.mdraws.data(), draw_bytes);
+    if (!stream) return false;
+    // (the records copied into the GPU's own memory, not read from the recording's stream: every vertex and every
+    // fragment reads its part's record)
+    if (draw_bytes > s.draws_room) {
+        if (s.draws_gpu) {
+            const VkBuffer b = s.draws_gpu;
+            VmaAllocation m = s.draws_mem;
+            later(s, [b, m] { destroy_buffer(b, m); });
+            s.draws_gpu = VK_NULL_HANDLE, s.draws_mem = nullptr, s.draws_room = 0;
+        }
+        const uint64_t room = std::max<uint64_t>(draw_bytes * 2, 64 * sizeof(ModelDraw));
+        if (!create_buffer(room, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, s.draws_gpu,
+                           s.draws_mem, nullptr))
+            s.draws_gpu = VK_NULL_HANDLE, s.draws_mem = nullptr;
+        else
+            s.draws_room = room;
+    }
+    BufferRef draws = stream;
+    if (s.draws_gpu) {
+        full_barrier(cmd, "mods' world layer: the models' records, read before");
+        const VkBufferCopy r{stream.offset, 0, draw_bytes};
+        vkCmdCopyBuffer(cmd, stream.buffer, s.draws_gpu, 1, &r);
+        full_barrier(cmd, "mods' world layer: the models' records, copied");
+        draws = {s.draws_gpu, 0, draw_bytes, 0};
+    }
     if (!s.models_drew_once)
         s.models_drew_once = true, logf("vk: mods' world layer: models drawn (%zu models, %zu parts, %llu triangles; depth %s, %ux%u)",
                                         s.mlist.items.size(), s.mdraws.size(), (unsigned long long)s.mlist.triangles,
@@ -696,32 +773,85 @@ bool draw_models(State& s, VkCommandBuffer cmd, const Texture* picture, VkImageV
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
     vkCmdPushConstants(cmd, s.mlayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes, pc);
+    float eye[3] = {0, 0, 0};   // (the camera's place: the shiny parts' highlights and reflection)
+    wl::eye_of(pc, eye);
+    vkCmdPushConstants(cmd, s.mlayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, kPushBytes + 4, sizeof eye, eye);
     const VkDescriptorImageInfo di{s.point, scene_depth, VK_IMAGE_LAYOUT_GENERAL};
-    const VkDescriptorBufferInfo dbi{draws.buffer, draws.offset, draws.size};
+    const VkDescriptorBufferInfo dbi{draws.buffer, draws.offset, draw_bytes};
     for (int pass = 0; pass < 2; pass++) {
         if (items[pass].empty()) continue;
+        // (RX_VK_PASS_TIMING: each kind of part by itself, the frame's spans of the world layer next to them)
+        // (RX_VK_WORLD_DRAW_TIMING=1: each draw its own span instead, named by its part, a probe)
+        static const bool each = getenv("RX_VK_WORLD_DRAW_TIMING") && atoi(getenv("RX_VK_WORLD_DRAW_TIMING")) != 0;
+        GprofSpan span(each ? VK_NULL_HANDLE : cmd, pass == 0 ? "mods' world layer: the models' opaque and masked parts"
+                                                            : "mods' world layer: the models' blended parts");
+        span.items = 0;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pass == 0 ? opaque : blended);
+        // (the parts by their mesh and textures, their descriptors pushed only when those change: each push of new
+        // textures cost the GPU some 20 us whatever the part's size (RX_VK_PASS_TIMING: 5.4 ms a frame for 240 draws,
+        // as much at 1280x720 as at 2560x1440). The opaque and masked parts by number (their depth sorts
+        // them; the same order each time); the blended ones kept as they come)
+        const auto tex_of = [&](const Item& it, int k) -> VkImageView {   // (k -1: the base colour, else a map)
+            const GpuMesh& g = *it.g;
+            const int32_t m = k < 0 ? it.part->texture : it.part->maps[k];
+            return m >= 0 && (size_t)m < g.tex.size() && g.tex[(size_t)m].ready ? g.tex[(size_t)m].view : s.white.view;
+        };
+        const auto same = [&](const Item& a, const Item& b) {
+            if (a.g != b.g) return false;
+            for (int k = -1; k < 4; k++)
+                if (tex_of(a, k) != tex_of(b, k)) return false;
+            return true;
+        };
+        if (pass == 0)
+            std::stable_sort(items[0].begin(), items[0].end(), [&](const Item& a, const Item& b) {
+                return world_models::before(a.mesh, *a.part, b.mesh, *b.part);
+            });
+        const Item* pushed = nullptr;
         for (const Item& it : items[pass]) {
             const GpuMesh& g = *it.g;
-            const Img* t = it.part->texture >= 0 && (size_t)it.part->texture < g.tex.size() && g.tex[(size_t)it.part->texture].ready
-                               ? &g.tex[(size_t)it.part->texture]
-                               : &s.white;
-            const VkDescriptorBufferInfo vbi{g.buffer, 0, g.vertex_bytes};
-            const VkDescriptorImageInfo ti{s.repeat, t->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-            VkWriteDescriptorSet wr[4]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET},
-                                       {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
-            wr[0].dstBinding = 0, wr[0].descriptorCount = 1, wr[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            wr[0].pBufferInfo = &vbi;
-            wr[1].dstBinding = 1, wr[1].descriptorCount = 1, wr[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            wr[1].pImageInfo = &ti;
-            wr[2].dstBinding = 2, wr[2].descriptorCount = 1, wr[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            wr[2].pImageInfo = &di;
-            wr[3].dstBinding = 3, wr[3].descriptorCount = 1, wr[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            wr[3].pBufferInfo = &dbi;
-            vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.mlayout, 0, 4, wr);
+            if (!pushed || !same(*pushed, it)) {
+                pushed = &it;
+                const Img* t = it.part->texture >= 0 && (size_t)it.part->texture < g.tex.size() && g.tex[(size_t)it.part->texture].ready
+                                   ? &g.tex[(size_t)it.part->texture]
+                                   : &s.white;
+                const VkDescriptorBufferInfo vbi{g.buffer, 0, g.vertex_bytes};
+                const VkDescriptorImageInfo ti{s.repeat, t->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                VkDescriptorImageInfo mi[4];
+                for (int k = 0; k < 4; k++) {
+                    const int32_t m = it.part->maps[k];
+                    const Img* x = m >= 0 && (size_t)m < g.tex.size() && g.tex[(size_t)m].ready ? &g.tex[(size_t)m] : &s.white;
+                    mi[k] = {s.repeat, x->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                }
+                VkWriteDescriptorSet wr[8];
+                for (VkWriteDescriptorSet& w : wr) w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                for (int k = 0; k < 4; k++) {
+                    wr[4 + k].dstBinding = (uint32_t)(4 + k), wr[4 + k].descriptorCount = 1;
+                    wr[4 + k].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, wr[4 + k].pImageInfo = &mi[k];
+                }
+                wr[0].dstBinding = 0, wr[0].descriptorCount = 1, wr[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                wr[0].pBufferInfo = &vbi;
+                wr[1].dstBinding = 1, wr[1].descriptorCount = 1, wr[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                wr[1].pImageInfo = &ti;
+                wr[2].dstBinding = 2, wr[2].descriptorCount = 1, wr[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                wr[2].pImageInfo = &di;
+                wr[3].dstBinding = 3, wr[3].descriptorCount = 1, wr[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                wr[3].pBufferInfo = &dbi;
+                vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.mlayout, 0, 8, wr);
+                vkCmdBindIndexBuffer(cmd, g.buffer, g.index_offset, VK_INDEX_TYPE_UINT32);
+                span.items++;   // (the report's items: the pushes)
+            }
             vkCmdPushConstants(cmd, s.mlayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, kPushBytes, 4, &it.draw);
-            vkCmdBindIndexBuffer(cmd, g.buffer, g.index_offset, VK_INDEX_TYPE_UINT32);
+            const bool timed = each && gprof_on() && gprof_begin(cmd);
             vkCmdDrawIndexed(cmd, it.part->count, 1, it.part->first, 0, 0);
+            if (timed) {
+                const int32_t ti = it.part->texture;
+                char label[160];
+                snprintf(label, sizeof label, "mods' world layer: a part, %u triangles, alpha %u, texture %ux%u, maps %d%d%d%d, draw %u",
+                         it.part->count / 3, it.part->alpha, ti >= 0 && (size_t)ti < g.tex.size() ? g.tex[(size_t)ti].w : 0,
+                         ti >= 0 && (size_t)ti < g.tex.size() ? g.tex[(size_t)ti].h : 0, it.part->maps[0] >= 0,
+                         it.part->maps[1] >= 0, it.part->maps[2] >= 0, it.part->maps[3] >= 0, it.draw);
+                gprof_end(cmd, label);
+            }
         }
     }
     vkCmdEndRendering(cmd);

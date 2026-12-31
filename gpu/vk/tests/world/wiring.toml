@@ -9,3 +9,45 @@ why = "RX_VK_WORLD has a row"
 file = "host/rx_backend.c"
 has = [".game_world_draws = game_world_draws,", ".game_world_models = game_world_models,"]
 why = "vk_host hands the renderer the game side's world lists"
+
+[[rule]]
+file = "gpu/vk/vk_world_layer.cpp"
+has = [
+    "std::stable_sort(items[0].begin(), items[0].end()",
+    "return world_models::before(a.mesh, *a.part, b.mesh, *b.part);",
+    "if (!pushed || !same(*pushed, it)) {",
+    "vkCmdCopyBuffer(cmd, stream.buffer, s.draws_gpu, 1, &r);",
+]
+why = """the opaque parts sorted by mesh and textures (by their numbers, never an address), their descriptors pushed only when those change, the records in \
+the GPU's own memory"""
+
+[[rule]]
+file = "gpu/vk/shaders/model.frag"
+has = ["float lobe(float c, float power) { return c > 0.0 ? pow(c, power) : 0.0; }"]
+lacks = ["pow(max(dot(n, normalize("]
+why = """the highlights' lobe is none at or past 90 degrees, never pow(0, power), which is NaN on the GPU and left black specks under blended parts"""
+
+[[rule]]
+file = "gpu/vk/vk_world_layer.cpp"
+has = [
+    "make_img(t, src.w, src.h, src.linear ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB, true)",
+    "vkCmdBlitImage(",
+    "si.maxLod = VK_LOD_CLAMP_NONE",
+]
+why = "the models' textures have mips (linear blits), which the repeating sampler reads"
+
+[[rule]]
+file = "gpu/vk/vk_world_layer.cpp"
+has = ["world_models::next_piece(vbytes, ibytes, g.sent, std::min(*budget, kPieceBytes))"]
+lacks = ["vbytes + ibytes <= *budget"]
+why = "a mesh larger than a frame's uploads goes up in pieces, never waiting for a budget it can't fit in"
+
+[[rule]]
+file = "gpu/vk/shaders/model.frag"
+has = [
+    "if ((f & 32u) != 0u) bump = texture(normal_map, v_uv).rg;",
+    "const vec3 tn = vec3(xy * dm.x, sqrt(max(1.0 - dot(xy, xy), 0.0)));",
+]
+lacks = ["(texture(normal_map, v_uv).rg * 2.0 - 1.0) * dm.x"]
+why = """the normal map read by every pixel of the part (its mip is chosen from the pixels beside), and its z made from x and \
+y before the scale, which glTF puts on x and y alone"""

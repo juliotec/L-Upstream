@@ -2276,7 +2276,7 @@ doc = "A loaded model's size, as `gfx.model` read it."
 fields = [
   { name = "triangles", type = "int", doc = "Its triangles (what each `world.model` of it counts against the 200,000 a mod may draw)." },
   { name = "vertices", type = "int", doc = "Its vertices." },
-  { name = "textures", type = "int", doc = "Its base colour textures." },
+  { name = "textures", type = "int", doc = "Its textures: its base colours' and its maps'." },
   { name = "bytes", type = "int", doc = "What it holds once read, its meshes and textures (against the 64 MB a mod's models may hold)." },
   { name = "min", type = "Vec3", doc = "The least corner of its bounds, in its own metres." },
   { name = "max", type = "Vec3", doc = "The greatest corner." },

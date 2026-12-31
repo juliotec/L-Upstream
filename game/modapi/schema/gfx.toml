@@ -182,10 +182,13 @@ contexts = ["mod"]
 doc = """Reads one of the mod's glTF 2.0 models, a `.glb` or a `.gltf` (with its `.bin` and images beside it, in the mod's \
 folder), off the game's thread, for `gfx.world.model` to draw. What is drawn is its default scene's triangles with each \
 node's transform, in each material's base colour (its colour and its PNG texture, or one of the game's own named by \
-an image whose `uri` is `game:<name>`; alpha opaque, masked or blended); \
-skins, animations, morph targets, the other PBR inputs, vertex colours and JPEG textures are not read (a JPEG is \
-refused: save PNG). A file that requires an extension, or is not glTF, is refused with ArgumentError saying why; a \
-missing one is NotFoundError. Limits: 200,000 triangles and 16 textures of at most 2048 pixels a side a model, its \
+an image whose `uri` is `game:<name>`; alpha opaque, masked or blended), \
+its normal, metallic-roughness, emissive and occlusion maps, and the vertices' colours (docs/modding/world.md); \
+skins, animations, morph targets and JPEG textures are not read (a JPEG base colour is refused: save PNG). A map \
+beside the base colour that can't be read or doesn't fit (a JPEG, a side over 2048, a missing file, past the bytes \
+below) is left out, said in the log, and the model drawn without it. A file that requires an extension, or is not \
+glTF, is refused with ArgumentError saying why; a missing one is NotFoundError. Limits: 200,000 triangles and 64 \
+textures of at most 2048 pixels a side a model, its \
 files 64 MB; the mod's models together hold at most 64 MB once read, and 4 load at once (LimitError)."""
 params = [{ name = "path", type = "string", doc = "The model, relative to the mod's folder with `/` between folders: `models/hat.glb`." }]
 returns = { type = "Model", async = true, doc = "The model, read." }

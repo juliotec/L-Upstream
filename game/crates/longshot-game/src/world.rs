@@ -74,6 +74,19 @@ pub struct GameModelPart {
     texture: i32,
     alpha: u32,
     cutoff: f32,
+    /// Its maps' textures (-1: none): normal, metallic-roughness, emissive, occlusion.
+    normal: i32,
+    metal_rough: i32,
+    emissive: i32,
+    occlusion: i32,
+    /// The normal map's scale, metallic, roughness, the occlusion's strength.
+    normal_scale: f32,
+    metallic: f32,
+    roughness: f32,
+    occlusion_strength: f32,
+    /// Its own light (linear RGB), and 1 when it shines (highlights, the sky's reflection), else 0.
+    emissive_factor: [f32; 3],
+    shiny: u32,
 }
 
 /// `GameModelTexture` of `game.h`.
@@ -83,6 +96,8 @@ pub struct GameModelTexture {
     width: u32,
     height: u32,
     rgba: *const u8,
+    /// 1: read as data (a normal, metallic-roughness or occlusion map), not sRGB colour.
+    linear: u32,
 }
 
 /// `GameModelMesh` of `game.h`.
@@ -132,6 +147,7 @@ struct Mesh {
 
 fn mesh_of(m: &Arc<WorldMesh>) -> Mesh {
     let md = &m.model;
+    let tex = |t: Option<u32>| t.and_then(|t| i32::try_from(t).ok()).unwrap_or(-1);
     let parts: Vec<GameModelPart> = md
         .parts
         .iter()
@@ -146,12 +162,28 @@ fn mesh_of(m: &Arc<WorldMesh>) -> Mesh {
                 AlphaMode::Blend => GAME_MODEL_BLEND,
             },
             cutoff: p.cutoff,
+            normal: tex(p.maps.normal),
+            metal_rough: tex(p.maps.metal_rough),
+            emissive: tex(p.maps.emissive),
+            occlusion: tex(p.maps.occlusion),
+            normal_scale: p.maps.normal_scale,
+            metallic: p.maps.metallic,
+            roughness: p.maps.roughness,
+            occlusion_strength: p.maps.occlusion_strength,
+            emissive_factor: p.maps.emissive_factor,
+            shiny: u32::from(p.maps.shiny),
         })
         .collect();
     let textures: Vec<GameModelTexture> = md
         .textures
         .iter()
-        .map(|t| GameModelTexture { width: t.width, height: t.height, rgba: t.rgba.as_ptr() })
+        .enumerate()
+        .map(|(k, t)| GameModelTexture {
+            width: t.width,
+            height: t.height,
+            rgba: t.rgba.as_ptr(),
+            linear: u32::from(md.linear.get(k).copied().unwrap_or(false)),
+        })
         .collect();
     let n = |x: usize| u32::try_from(x).unwrap_or(0);
     let c = Box::new(GameModelMesh {
@@ -160,7 +192,7 @@ fn mesh_of(m: &Arc<WorldMesh>) -> Mesh {
         index_count: n(md.indices.len()),
         part_count: n(parts.len()),
         texture_count: n(textures.len()),
-        // (a Vertex is 8 floats, repr(C): position, normal, uv)
+        // (a Vertex is 16 floats, repr(C): position, normal, uv, colour, tangent)
         vertices: md.vertices.as_ptr().cast::<f32>(),
         indices: md.indices.as_ptr(),
         parts: parts.as_ptr(),
@@ -169,7 +201,7 @@ fn mesh_of(m: &Arc<WorldMesh>) -> Mesh {
     Mesh { c, _parts: parts, _textures: textures, _held: Arc::clone(m) }
 }
 
-const _: () = assert!(size_of::<Vertex>() == 32, "game.h's GameModelMesh: 8 floats a vertex");
+const _: () = assert!(size_of::<Vertex>() == 64, "game.h's GameModelMesh: 16 floats a vertex");
 
 struct Published {
     list: GameWorldList,
@@ -334,8 +366,8 @@ mod tests {
         assert_eq!(offset_of!(GameWorldDraw, text), 96);
         assert_eq!(offset_of!(GameWorldDraw, image_id), 120);
         assert_eq!(size_of::<GameWorldList>(), 24);
-        assert_eq!(size_of::<GameModelPart>(), 36);
-        assert_eq!(size_of::<GameModelTexture>(), 16);
+        assert_eq!(size_of::<GameModelPart>(), 84);
+        assert_eq!(size_of::<GameModelTexture>(), 24);
         assert_eq!(size_of::<GameModelMesh>(), 56);
         assert_eq!(offset_of!(GameModelMesh, vertices), 24);
         assert_eq!(size_of::<GameWorldModel>(), 96);
@@ -360,6 +392,7 @@ mod tests {
                 texture: Some(0),
                 alpha: AlphaMode::Blend,
                 cutoff: 0.5,
+                maps: content::assets::gltf::Maps::default(),
             }],
             textures: vec![content::assets::png::Image { width: 1, height: 1, rgba: vec![255, 0, 0, 255] }],
             ..Model::default()

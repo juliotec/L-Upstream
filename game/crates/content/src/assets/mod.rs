@@ -322,7 +322,7 @@ pub fn skin(
 pub fn gltf_mesh(data: &[u8]) -> Result<bfres::Mesh, String> {
     let mut none =
         |uri: &str, _: usize| -> Result<Vec<u8>, String> { Err(format!("{uri}: a mesh's glTF holds its buffers")) };
-    let limits = gltf::Limits { textures: 0, side: 1, ..gltf::Limits::default() };
+    let limits = gltf::Limits { textures: 0, maps: false, side: 1, ..gltf::Limits::default() };
     let m = gltf::read(data, &mut none, &limits).map_err(|e| e.0)?;
     let tris: Vec<[usize; 3]> = m.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).collect();
     let corner = |i: usize| (m.vertices[i].position, m.vertices[i].normal, m.vertices[i].uv);

@@ -737,6 +737,19 @@ typedef struct GameModelPart {
     int32_t texture;
     uint32_t alpha;
     float cutoff;
+    // Its maps' textures (-1: none): normal, metallic-roughness, emissive, occlusion.
+    int32_t normal;
+    int32_t metal_rough;
+    int32_t emissive;
+    int32_t occlusion;
+    // The normal map's scale, metallic, roughness, the occlusion's strength.
+    float normal_scale;
+    float metallic;
+    float roughness;
+    float occlusion_strength;
+    // Its own light (linear RGB), and 1 when it shines (highlights, the sky's reflection), else 0.
+    float emissive_factor[3];
+    uint32_t shiny;
 } GameModelPart;
 
 // `GameModelTexture` of `game.h`.
@@ -744,6 +757,8 @@ typedef struct GameModelTexture {
     uint32_t width;
     uint32_t height;
     const uint8_t *rgba;
+    // 1: read as data (a normal, metallic-roughness or occlusion map), not sRGB colour.
+    uint32_t linear;
 } GameModelTexture;
 
 // `GameModelMesh` of `game.h`.

@@ -33,8 +33,8 @@ fn packed(c: [f32; 4]) -> u32 {
 }
 
 impl FakeWorld {
-    /// What the renderer draws now: `[{ kind: "line" | "quad" | "text", a, b?, color, size, occlude, maxDistance,
-    /// fade, text?, image?, background?, pixels?, shape }]`.
+    /// What the renderer draws now: `[{ kind: "line" | "quad" | "text" | "model", a, b?, color, size, occlude,
+    /// maxDistance, fade, text?, image?, background?, pixels?, shape }]`.
     pub fn items(&self) -> J {
         let shapes = self.shapes.lock().unwrap_or_else(PoisonError::into_inner);
         let mut out = Vec::new();

@@ -815,14 +815,18 @@ fn assets(m: &ModDir, shipped: &[Shipped], content: &BTreeSet<String>, report: &
             (Err(e), _) => {
                 report.error("asset.gltf", Some(&f.rel), format!("{e} (a model as the world layer reads it)"));
             }
-            (Ok(_), Err(e)) if sources.iter().any(|(_, s)| quotes(s, &f.rel)) => {
-                report.warning(
-                    "asset.gltf",
-                    Some(&f.rel),
-                    format!("{e} (content.model would refuse it; gfx.model can)"),
-                );
+            (Ok(model), mesh) => {
+                for why in &model.left_out {
+                    let why = format!("{why}: left out, the model drawn without it");
+                    report.warning("asset.gltf", Some(&f.rel), why);
+                }
+                if let Err(e) = mesh
+                    && sources.iter().any(|(_, s)| quotes(s, &f.rel))
+                {
+                    let why = format!("{e} (content.model would refuse it; gfx.model can)");
+                    report.warning("asset.gltf", Some(&f.rel), why);
+                }
             }
-            _ => {}
         }
     }
 }

@@ -458,7 +458,7 @@ fn tangents(verts: &[Corner], indices: &[u32]) -> Vec<[f32; 4]> {
 }
 
 /// [`tangents`] over any vertices: `count` of them, `corner(i)` the i-th's position, normal and texture coordinate,
-/// `tris` its triangles by those numbers (a glTF model's too, `super::gltf_mesh`).
+/// `tris` its triangles by those numbers (a glTF model's too, `super::gltf_mesh` and `super::gltf`).
 pub(crate) fn tangents_by(
     count: usize,
     corner: impl Fn(usize) -> ([f32; 3], [f32; 3], [f32; 2]),
@@ -508,7 +508,7 @@ mod tests {
     use super::*;
 
     fn vertex(p: [f32; 3], uv: [f32; 2]) -> Vertex {
-        Vertex { position: p, normal: [0.0, 0.0, 1.0], uv }
+        Vertex { position: p, normal: [0.0, 0.0, 1.0], uv, ..Vertex::default() }
     }
 
     /// A quad facing +Z, 2 m wide and 1 m high, its lower left at (-3, 5, 0): `uv` its corners' coordinates.
@@ -518,7 +518,9 @@ mod tests {
             vertices: (0..4).map(|i| vertex(p[i], uv[i])).collect(),
             indices: vec![0, 1, 2, 0, 2, 3],
             parts,
+            linear: vec![false; textures.len()],
             textures,
+            left_out: Vec::new(),
             min: [-3.0, 5.0, 0.0],
             max: [-1.0, 6.0, 0.0],
             skipped: 0,
@@ -526,7 +528,7 @@ mod tests {
     }
 
     fn part(first: u32, count: u32, color: [f32; 4], texture: Option<u32>) -> Part {
-        Part { first, count, color, texture, alpha: AlphaMode::Opaque, cutoff: 0.5 }
+        Part { first, count, color, texture, alpha: AlphaMode::Opaque, cutoff: 0.5, maps: Default::default() }
     }
 
     const UNIT: [[f32; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];

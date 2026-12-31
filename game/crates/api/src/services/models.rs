@@ -114,6 +114,13 @@ fn beside(model: &str, uri: &str) -> Result<String, String> {
         .map_err(|e| format!("not a file beside the model in the mod's folder ({})", e.message))
 }
 
+/// What a model of `owner`'s is read within: its maps take only what the mod's models leave of [`MODELS_BYTES`], so a map
+/// past it is left out, never the model.
+fn limits_of(ledger: &Ledger, owner: &ModId) -> gltf::Limits {
+    let held = lock(ledger).get(owner).map_or(0, |h| h.bytes);
+    gltf::Limits { map_bytes: MODELS_BYTES.saturating_sub(held), ..gltf::Limits::default() }
+}
+
 /// The read itself, on the reader thread.
 fn run(disk: &dyn Disk, ledger: &Ledger, j: Job) {
     static NEXT_MESH: AtomicU64 = AtomicU64::new(1);
@@ -121,7 +128,7 @@ fn run(disk: &dyn Disk, ledger: &Ledger, j: Job) {
         let _ = j.read.set(None);
         j.promise.reject(e);
     };
-    let limits = gltf::Limits::default();
+    let limits = limits_of(ledger, &j.owner);
     let data = match disk.read_inside(&j.root, &j.rel, limits.file_bytes) {
         Ok(d) => d,
         Err(e) => {
@@ -177,6 +184,10 @@ fn run(disk: &dyn Disk, ledger: &Ledger, j: Job) {
             String::new()
         }
     ));
+    // (a map or colours that can't be read or don't fit: the model drawn without them, said)
+    for why in &model.left_out {
+        host_sys::log::warn(&format!("mod runtime: {}: model {}: left out: {why}", j.owner, j.rel));
+    }
     let mesh = Arc::new(WorldMesh { id, model, charge: Some(charge) });
     // (held before the Promise settles: the script sees the handle only with its model there)
     let _ = j.read.set(Some(mesh));
@@ -324,6 +335,17 @@ mod tests {
         assert!(beside("models/hat.gltf", "/etc/passwd").is_err());
         assert!(beside("models/hat.gltf", "C:/x.bin").is_err());
         assert!(is_model("a/B.GLB") && is_model("x.gltf") && !is_model("x.obj"));
+    }
+
+    #[test]
+    fn a_models_maps_have_what_the_mods_models_leave() {
+        let l = Ledger::default();
+        let id = ModId::new("me/mod");
+        assert_eq!(limits_of(&l, &id), gltf::Limits::default(), "a mod with none: all of it");
+        lock(&l).entry(id.clone()).or_default().bytes = MODELS_BYTES - 100;
+        let limits = limits_of(&l, &id);
+        assert_eq!((limits.map_bytes, limits.bytes), (100, MODELS_BYTES), "the maps' share alone");
+        assert_eq!(limits_of(&l, &ModId::new("me/other")).map_bytes, MODELS_BYTES, "another mod's is its own");
     }
 
     #[test]

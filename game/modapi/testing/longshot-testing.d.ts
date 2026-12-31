@@ -493,11 +493,16 @@ declare module "longshot/testing" {
     readonly visible: boolean;
     /** The actor it follows, or null. */
     readonly follow: { readonly id: number; readonly generation: number } | null;
+    /** A model's yaw, pitch and roll in degrees (from the actor's facing while it follows one); null for another shape. */
+    readonly rotation: { readonly yaw: number; readonly pitch: number; readonly roll: number } | null;
+    /** A model's scale; null for another shape. */
+    readonly scale: number | null;
   }
 
   /** A primitive the host would hand the renderer this frame (a box is its 12 edges, a circle its 48). */
   export interface FakeWorldItem {
-    readonly kind: "line" | "quad" | "text";
+    readonly kind: "line" | "quad" | "text" | "model";
+    /** A line's from, a quad's or a text's point, a model's origin. */
     readonly a: Vec3;
     readonly b?: Vec3;
     readonly color: number;

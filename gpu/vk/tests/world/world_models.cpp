@@ -7,7 +7,7 @@
 #include <cstddef>
 
 #if UINTPTR_MAX == 0xFFFFFFFFFFFFFFFFu
-static_assert(sizeof(GameModelPart) == 36 && sizeof(GameModelTexture) == 16 && sizeof(GameModelMesh) == 56 &&
+static_assert(sizeof(GameModelPart) == 84 && sizeof(GameModelTexture) == 24 && sizeof(GameModelMesh) == 56 &&
                   offsetof(GameModelMesh, vertices) == 24 && sizeof(GameWorldModel) == 96 &&
                   offsetof(GameWorldModel, transform) == 16 && offsetof(GameWorldModel, color) == 64 &&
                   offsetof(GameWorldModel, occlude) == 80 && sizeof(GameWorldModelList) == 24,
@@ -20,8 +20,8 @@ struct Fixture {
     std::vector<float> vertices = std::vector<float>(3 * world_models::kFloats, 0.5f);
     std::vector<uint32_t> indices{0, 1, 2};
     std::vector<uint8_t> pixels{255, 0, 0, 255};
-    GameModelTexture tex{1, 1, nullptr};
-    GameModelPart part{0, 3, {1, 0.5f, 0, 1}, 0, GAME_MODEL_MASK, 0.25f};
+    GameModelTexture tex{1, 1, nullptr, 0};
+    GameModelPart part{0, 3, {1, 0.5f, 0, 1}, 0, GAME_MODEL_MASK, 0.25f, -1, -1, -1, -1, 1, 1, 1, 1, {0, 0, 0}, 0};
     GameModelMesh mesh{};
     Fixture(uint64_t id) {
         tex.rgba = pixels.data();
@@ -81,6 +81,58 @@ TEST_CASE("world_models") {
     check(out.items.size() == 1 && out.dropped == 1, "a model with a transform that is not finite left out");
     v[1].transform[5] = 1;
 
+    // ---- a part's maps and its textures read as data: copied; a map past the textures refuses the mesh ----
+    {
+        Fixture b(21);
+        b.part.normal = 0, b.part.occlusion = 0, b.part.metallic = 0, b.part.roughness = 0.4f, b.part.shiny = 1;
+        b.part.emissive_factor[0] = 2, b.part.normal_scale = NAN, b.tex.linear = 1;
+        GameWorldModel w = model_of(&b.mesh, 9);
+        GameWorldModelList one{2, 1, &w};
+        world_models::Store st;
+        world_models::List o;
+        world_models::make(&one, st, o);
+        const world_models::Part& p = st.meshes[21].parts[0];
+        check(p.maps[0] == 0 && p.maps[1] == -1 && p.maps[3] == 0 && p.metallic == 0 && p.roughness == 0.4f && p.shiny &&
+                  p.emissive[0] == 2 && p.normal_scale == 1,
+              "a part's maps, factors and glow copied (a scale that is not finite: 1)");
+        check(st.meshes[21].textures[0].linear, "a map's texture read as data");
+        Fixture c(22);
+        c.part.emissive = 3;
+        GameWorldModel wc = model_of(&c.mesh, 10);
+        GameWorldModelList two{3, 1, &wc};
+        world_models::make(&two, st, o);
+        check(st.meshes[22].bad && o.items.empty(), "a map past its textures: the mesh refused");
+    }
+
+    // ---- the largest mesh a mod may have, uploaded 32 MB a frame: whole after two frames, each byte once, in order ----
+    {
+        const uint64_t v = 600000ull * world_models::kFloats * 4, i = 600000ull * 4, all = v + i;
+        uint64_t sent = 0;
+        int frames = 0;
+        bool in_order = true;
+        while (sent < all && frames < 10) {
+            frames++;
+            for (uint64_t budget = 32ull << 20; budget;) {
+                const world_models::Piece p = world_models::next_piece(v, i, sent, std::min<uint64_t>(budget, 4ull << 20));
+                if (!p.bytes) break;
+                in_order &= p.at == sent && p.indices == (sent >= v) && p.from == (p.indices ? sent - v : sent) &&
+                            p.from + p.bytes <= (p.indices ? i : v) && p.bytes % 4 == 0;
+                sent += p.bytes, budget -= p.bytes;
+            }
+        }
+        check(all > (32ull << 20) && sent == all && frames == 2 && in_order, "a mesh over a frame's uploads goes up in pieces");
+        check(!world_models::next_piece(v, i, all, 100).bytes && !world_models::next_piece(v, i, 0, 3).bytes, "none left, or no room: no piece");
+    }
+
+    // ---- the opaque parts' order: by mesh and textures, the same wherever they lie in memory ----
+    {
+        world_models::Part p[3];
+        p[0].texture = 1, p[1].texture = 0, p[1].maps[2] = 4, p[2].texture = 0, p[2].maps[2] = 3;
+        check(world_models::before(1, p[0], 2, p[1]) && !world_models::before(2, p[1], 1, p[0]), "before: the mesh first");
+        check(world_models::before(1, p[1], 1, p[0]) && world_models::before(1, p[2], 1, p[1]) && !world_models::before(1, p[1], 1, p[1]),
+              "before: then its textures, then its maps");
+    }
+
     // ---- bad meshes refused, never checked again, never drawn ----
     Fixture b(8);
     b.indices[2] = 3;   // (past its 3 vertices)
@@ -108,7 +160,7 @@ TEST_CASE("world_models") {
     // ---- the triangles' cap ----
     std::vector<uint32_t> many(3 * 1500000u, 0);
     std::vector<float> verts(world_models::kFloats, 0.0f);
-    GameModelPart all{0, (uint32_t)many.size(), {1, 1, 1, 1}, -1, GAME_MODEL_OPAQUE, 0.5f};
+    GameModelPart all{0, (uint32_t)many.size(), {1, 1, 1, 1}, -1, GAME_MODEL_OPAQUE, 0.5f, -1, -1, -1, -1, 1, 1, 1, 1, {0, 0, 0}, 0};
     GameModelMesh big{};
     big.id = 20, big.vertex_count = 1, big.index_count = (uint32_t)many.size(), big.part_count = 1;
     big.vertices = verts.data(), big.indices = many.data(), big.parts = &all;

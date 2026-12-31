@@ -363,7 +363,7 @@ A glTF you exported made a static mesh (`.lsmesh`) and its base colour image, fo
 metres, `--scale`d or `--height` metres tall, turned `--yaw` degrees about Y. Several materials, or a texture that
 repeats, make one atlas of `--atlas` pixels a side (2048; at most 4096). It refuses an output that is the glTF, a file
 the glTF reads, or the other output. The glTF and its files are at most 256 MiB, its textures at most 4096 pixels a
-side and 64 of them, and the whole at most 544 MiB once read (eight textures of the largest size and the geometry).
+side and 64 of them, and the whole at most 560 MiB once read (eight textures of the largest size and the geometry).
 
 Result: `{"mesh", "image", "vertices", "triangles", "size": [x, y, z], "tiles", "notes"}`.
 

@@ -629,7 +629,8 @@ fn params_json(info: &ShaderInfo, block: &[u8]) -> serde_json::Value {
 impl Services {
     /// A mod's world shapes as it set them, in their order (a shape that follows an actor with its points as offsets
     /// from it): for a fake game's `game.gfx.world.shapes` (`Longshot.exe mod test`). Each `{ id, kind, a, b, radius,
-    /// color, width, occlude, maxDistance, fade, image, text, background, size, pixels, visible, follow }`; `id` is
+    /// color, width, occlude, maxDistance, fade, image, text, background, size, pixels, visible, follow, rotation, scale }`;
+    /// a model's `rotation` (degrees) and `scale` as set, null for another shape; `id` is
     /// the handle's number, which the drawn shape's id carries in its high 32 bits.
     pub fn world_shapes_of(&self, id: &ModId) -> serde_json::Value {
         use serde_json::json;
@@ -665,6 +666,11 @@ impl Services {
                 "pixels": (s.kind == Kind::Billboard && s.pixels).then_some(s.size),
                 "visible": s.visible,
                 "follow": s.follow.map(|f| json!({ "id": f.id, "generation": f.generation })),
+                "rotation": (s.kind == Kind::Model)
+                    .then(|| game_api::actors::rotation_to_angles(&s.rot))
+                    .flatten()
+                    .map(|r| json!({ "yaw": r.yaw, "pitch": r.pitch, "roll": r.roll })),
+                "scale": (s.kind == Kind::Model).then_some(s.scale),
             })
         });
         serde_json::Value::Array(list.collect())
