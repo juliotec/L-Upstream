@@ -31,6 +31,10 @@ pub const GAME_HOOK_SKIP_DRAWS: u32 = 7;
 pub const GAME_HOOK_MATERIAL: u32 = 8;
 /// Prepare a material variant without replacing the shader on any draws.
 pub const GAME_HOOK_MATERIAL_PRELOAD: u32 = 9;
+/// A lit program's base colour tinted where a band of its colours is (twelve numbers: gpu/vk/base_colour_spirv.h);
+/// up to four on one program are its layers, in list order (a colour's red below 0: the layer off). A hook with a
+/// `base_colour_draw` is a layer of only the program's draws of that many indices, which take no other hook's.
+pub const GAME_HOOK_BASE_COLOUR: u32 = 10;
 /// A `GameTargetShape` field that matches anything.
 pub const GAME_HOOK_ANY: u32 = 0xFFFF_FFFF;
 
@@ -122,6 +126,8 @@ pub struct GameProgramHook {
     material_flags: u32,
     material_hash: u64,
     material_params: [f32; 32],
+    base_colour: [f32; 12],
+    base_colour_draw: u32,
     owner: *const c_char,
 }
 
@@ -182,10 +188,15 @@ fn entry(h: &ProgramHook, owner: *const c_char) -> GameProgramHook {
         material_flags: 0,
         material_hash: 0,
         material_params: [0.0; 32],
+        base_colour: [0.0; 12],
+        base_colour_draw: 0,
         owner,
     };
     match &h.kind {
         ProgramHookKind::Watch { program } => (e.kind, e.program) = (GAME_HOOK_WATCH, *program),
+        ProgramHookKind::BaseColour { program, tint, draw } => {
+            (e.kind, e.program, e.base_colour, e.base_colour_draw) = (GAME_HOOK_BASE_COLOUR, *program, *tint, *draw);
+        }
         ProgramHookKind::Material { program, material: m } => {
             (e.kind, e.program) = (GAME_HOOK_MATERIAL, *program);
             e.material_spirv = m.spirv.as_ptr();
@@ -459,13 +470,14 @@ mod tests {
                 ),
                 hook(4, ProgramHookKind::Constant { program: 9, buffer: 3, word: 46, factor: 2.0, power: -1 }),
                 hook(5, ProgramHookKind::SkipDraws { program: 10 }),
+                hook(6, ProgramHookKind::BaseColour { program: 11, tint: [0.25; 12], draw: 7 }),
             ],
             0,
         );
         assert_eq!(p.list.generation, 3);
-        assert_eq!(p.list.count, 5);
-        // SAFETY: five entries, as made.
-        let e = unsafe { core::slice::from_raw_parts(p.list.hooks, 5) };
+        assert_eq!(p.list.count, 6);
+        // SAFETY: six entries, as made.
+        let e = unsafe { core::slice::from_raw_parts(p.list.hooks, 6) };
         assert_eq!((e[0].kind, e[0].program), (GAME_HOOK_WATCH, 7));
         assert_eq!(
             (e[1].kind, e[1].by_shape, e[1].shape.colors, e[1].shape.depth, e[1].shape.square),
@@ -476,6 +488,8 @@ mod tests {
         assert_eq!((e[2].curve_weights, e[2].curve_ops, e[2].curve_op_count), ([0.3, 0.6, 0.1], ops.as_ptr(), 3));
         assert_eq!((e[3].kind, e[3].buffer, e[3].word, e[3].factor, e[3].power), (GAME_HOOK_CONSTANT, 3, 46, 2.0, -1));
         assert_eq!((e[4].kind, e[4].program), (GAME_HOOK_SKIP_DRAWS, 10));
+        assert_eq!((e[5].kind, e[5].program, e[5].base_colour), (GAME_HOOK_BASE_COLOUR, 11, [0.25; 12]));
+        assert_eq!(e[5].base_colour_draw, 7);
     }
 
     #[test]

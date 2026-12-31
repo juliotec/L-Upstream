@@ -2,6 +2,7 @@
 // Exercise the real material builder, module guard, pipeline gate and fault file with a fake driver.
 #include "check.h"
 #include "std_all.h"
+#include "gpu/vk/base_colour_push.h"
 #include "gpu/vk/driver_faults.h"
 #include "gpu/vk/material_keys.h"
 
@@ -54,7 +55,8 @@ struct Stage {
 };
 struct Program {
     uint64_t key = 123, variant = 5;
-    bool failed = false, compute = false, mesh = false, fallback = false, rt_gi = false, refractive = false;
+    bool failed = false, compute = false, mesh = false, fallback = false, rt_gi = false, refractive = false, base_colour = false;
+    uint64_t base_colour_shape = 0, plain_variant = 0;
     int rt_refl = 0, coat_set = 0, layout = 1;
     std::atomic<bool> ready{false};
     std::vector<Stage> stages{{VK_SHADER_STAGE_VERTEX_BIT}, {VK_SHADER_STAGE_FRAGMENT_BIT}};
@@ -68,13 +70,17 @@ using Code = std::vector<uint32_t>;
 bool program_cache_stage_code(const Program&, size_t, Code& out) { out = {1}; return true; }
 namespace material_spirv { bool prepare(Code&, Code&) { return true; } }
 constexpr int kCoat = 4;
-uint64_t lit_mark(int bits) { return uint64_t(bits) << 48; }
+uint64_t lit_mark(int bits, uint64_t shape = 0) { return uint64_t(bits) << 48 ^ shape; }
 bool gi_patch_fragment(Code&) { return true; }
 int refl_patch_fragment(Code&, bool) { return 0; }
 namespace coat {
 bool patch_fragment(Code&, bool) { return false; }
 bool patched_set(Code&, uint32_t) { return false; }
 }
+struct TintPlace {   // (where a tint goes, vk_rt_lit.cpp: found in any program here)
+    explicit TintPlace(const Code&) {}
+    bool patch(Code&, const BaseColour&, uint64_t) { return true; }
+};
 #include "cut/material_fault_variant.inc"
 
 struct NvnState { struct { int dt, dw, df; } ds; };
@@ -107,8 +113,19 @@ bool pipeline_keep_ready(uint64_t, VkPipeline) { return true; }
 auto replacement(const Program& plain, uint32_t shader) {
     const Code words{shader};
     std::unordered_set<uint64_t> used;
-    Replacement m{words, material_keys::claim({plain.key, plain.variant, shader, {}}, used, lit_mark)};
+    Replacement m{words, material_keys::claim({plain.key, plain.variant, shader, {}}, used, [](int bits) { return lit_mark(bits); })};
     return make(plain, 0, &m);
+}
+
+TEST_CASE("a fault's log line names the game's program, and which variant of it") {
+    Program p;
+    CHECK(material_keys::fault_note(p).empty());
+    p.base_colour = true, p.variant = 9;
+    char key[17];
+    std::snprintf(key, sizeof key, "%016llx", (unsigned long long)material_keys::fault_key(p));
+    CHECK(material_keys::fault_note(p) == std::string(", its tint variant (on record as ") + key + ")");
+    p.base_colour = false, p.refractive = true;
+    CHECK(material_keys::fault_note(p).find("its material variant") != std::string::npos);
 }
 
 TEST_CASE("a material keeps vertex bindings and tint metadata without the old fragment resources") {
@@ -194,6 +211,25 @@ TEST_CASE("a driver fault quarantines only the material after release and restar
         CHECK(replacement(plain, 17));
         enabled = true;
     }
+}
+
+TEST_CASE("a driver fault in a tint's shader takes away the tint alone") {
+    TempDir tmp;
+    path = (tmp.path / "faults.txt").string();
+    quarantine = std::make_unique<driver_faults::Quarantine>();
+    enabled = true;
+    module_calls = 0, fail_module = 2;
+    const float red[12] = {1, 0, 0, 0.5f};
+    BaseColour tint;
+    REQUIRE(tint.add(red));
+    Program plain;
+    CHECK_FALSE(make(plain, 8, nullptr, &tint));
+    CHECK(module_calls == 2);
+    fail_module = 0;
+    CHECK_FALSE(make(plain, 8, nullptr, &tint));
+    CHECK(module_calls == 2);
+    CHECK(make_module({1}, plain.key, nullptr));
+    CHECK(make(plain, 1));
 }
 
 TEST_CASE("ordinary pipelines and lighting variants still honor the game program's quarantine") {

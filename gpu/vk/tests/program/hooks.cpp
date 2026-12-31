@@ -4,6 +4,7 @@
 #include "source_text.h"
 #include <cmath>
 #include <filesystem>
+#include <map>
 #include <regex>
 #include <set>
 #include "gpu/vk/program_hooks.h"
@@ -58,6 +59,90 @@ std::shared_ptr<const program_hooks::Table> table(const std::vector<GameProgramH
 TEST_CASE("no list is an empty table") {
     T(program_hooks::take(nullptr)->empty());
     T(table({})->empty());
+}
+
+TEST_CASE("base colours are copied, a program's hooks are its layers, four at most, and a bad tint is refused") {
+    auto h = hook(GAME_HOOK_BASE_COLOUR, 12);
+    h.base_colour[0] = 0.5f, h.base_colour[11] = 0.75f;
+    auto second = hook(GAME_HOOK_BASE_COLOUR, 12);
+    second.base_colour[0] = 0.25f;
+    const auto t = table({h, second});
+    T(!t->empty() && t->base_colour(12, 0) && t->base_colour(12, 0)->layers == 2);
+    T(t->base_colour(12, 0)->shape[0][8] == 0.75f && t->base_colour(12, 0)->colour[0] == 0.5f && t->base_colour(12, 0)->colour[3] == 0.25f);
+    T(t->base_colour(12, 0)->colour[6] < 0);   // (a layer not made is off)
+    T(!t->base_colour(13, 0));
+    T(table({h, h, h, h, h})->refused.size() == 1 && table({h, h, h, h, h})->base_colour(12, 0)->layers == 4);
+    // (a hook that names a draw count: those draws take its layers alone, the program's others the rest)
+    auto hammer = hook(GAME_HOOK_BASE_COLOUR, 12);
+    hammer.base_colour[0] = 0.125f, hammer.base_colour_draw = 900;
+    const auto d = table({h, h, h, h, hammer});
+    T(d->refused.empty() && d->base_colour(12, 900)->layers == 1 && d->base_colour(12, 900)->colour[0] == 0.125f);
+    T(d->base_colour(12, 36)->layers == 4 && d->base_colour(12, 0)->layers == 4 && d->has_colour(12) && !d->has_colour(13));
+    T(table({hammer})->base_colour(12, 900) && !table({hammer})->base_colour(12, 36));
+    h.base_colour[11] = INFINITY;
+    T(table({h, hook(GAME_HOOK_BASE_COLOUR, 0)})->refused.size() == 2);
+}
+
+TEST_CASE("a program or model whose layers are all cleared is drawn as the game draws it") {
+    auto off = hook(GAME_HOOK_BASE_COLOUR, 12);
+    off.base_colour[0] = -1;
+    auto on = hook(GAME_HOOK_BASE_COLOUR, 12);
+    on.base_colour[0] = 0.5f;
+    T(!table({off, off})->base_colour(12, 0));
+    T(table({off, on})->base_colour(12, 0)->layers == 2);   // (one of them on: all go, each at its own place)
+    // (a cleared model takes no other hook's layers, and a cleared program leaves a model its own)
+    auto model = off;
+    model.base_colour_draw = 900;
+    T(!table({on, model})->base_colour(12, 900) && table({on, model})->base_colour(12, 36));
+    model.base_colour[0] = 0.25f;
+    T(table({off, model})->base_colour(12, 900) && !table({off, model})->base_colour(12, 36));
+    T(table({off})->has_colour(12));   // (still hooked: its draws are named in the log)
+}
+
+TEST_CASE("a colour that changes on every present makes its variant once") {
+    auto a = hook(GAME_HOOK_BASE_COLOUR, 12), b = hook(GAME_HOOK_BASE_COLOUR, 5), off = hook(GAME_HOOK_BASE_COLOUR, 20);
+    a.base_colour[0] = b.base_colour[0] = 0.5f, off.base_colour[0] = -1;
+    std::map<uint64_t, int> asked;
+    bool loaded = false;   // (whether program 5 is: until it is, its variant cannot be made)
+    program_hooks::WarmList warm;
+    const auto present = [&](const std::shared_ptr<const program_hooks::Table>& t) {
+        warm.take(t.get());
+        warm.step(*t, [&](const program_hooks::Table::Colour& c) { return asked[c.program]++, c.program != 5 || loaded; });
+    };
+    for (int i = 0; i < 60; i++) a.base_colour[0] = 0.01f * (i + 1), present(table({a, b, off}));
+    T(asked[12] == 1);   // (made at the first look, and never asked for again)
+    T(asked[5] == 2);    // (not to be had yet: a look every 30 presents)
+    T(!asked.count(20));   // (nothing to show)
+    loaded = true;
+    for (int i = 0; i < 60; i++) present(table({a, b, off}));
+    T(asked[5] == 3);
+    a.base_colour[3] += 0.1f;   // (another band: another shape, looked for at once)
+    present(table({a, b, off}));
+    T(asked[12] == 2);
+    warm.take(nullptr);
+    present(table({a}));
+    T(asked[12] == 3);
+}
+
+TEST_CASE("many colour programs, listed out of order, are each found with their own layers") {
+    // (the table is searched by program: a list of several programs in any order, each program's draws apart)
+    std::vector<GameProgramHook> hooks;
+    for (uint64_t program : {900u, 5u, 70000u, 12u, 3u}) {
+        auto h = hook(GAME_HOOK_BASE_COLOUR, program);
+        h.base_colour[0] = float(program) / 100000.0f;
+        hooks.push_back(h);
+        h.base_colour_draw = 77;
+        h.base_colour[0] = float(program) / 100000.0f + 0.5f;
+        hooks.push_back(h);
+    }
+    const auto t = table(hooks);
+    for (uint64_t program : {900u, 5u, 70000u, 12u, 3u}) {
+        T(t->has_colour(program));
+        T(t->base_colour(program, 0)->layers == 1 && t->base_colour(program, 0)->colour[0] == float(program) / 100000.0f);
+        T(t->base_colour(program, 77)->colour[0] == float(program) / 100000.0f + 0.5f);
+        T(t->base_colour(program, 78)->colour[0] == float(program) / 100000.0f);
+    }
+    for (uint64_t other : {0u, 4u, 13u, 901u, 70001u}) T(!t->has_colour(other) && !t->base_colour(other, 0));
 }
 
 // Tiny constant material. The renderer must own validated bytes even if

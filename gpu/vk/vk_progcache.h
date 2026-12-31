@@ -110,6 +110,15 @@ VkShaderModule make_module(const std::vector<uint32_t>& spirv, uint64_t program 
 /// (a program translated in this run) where it was saved. false: not to be had. The lit variants of the ray tracing rows
 /// are made from it (vk_rt_lit.cpp)
 bool program_cache_stage_code(const Program& prog, size_t stage, std::vector<uint32_t>& spirv);
+/// Whether a program (by key) is one whose code is wanted again though no file or store entry can give it back (null: none is):
+/// then program_cache_save keeps its code in memory, for program_cache_stage_code. Set by the mods' program hooks (vk_program_hooks.cpp)
+/// to the programs a colour hook names; the cache itself knows no hook
+extern std::atomic<bool (*)(uint64_t)> program_cache_keeps_code;
+/// Called when the hooks change: the kept code of programs program_cache_keeps_code no longer names is kept a while (a hook
+/// added again for one, with another band, makes its variant from it), the oldest let go past vk_progcache.cpp's
+/// kKeptReleasedBytes. program_cache_keeps_code's function may be called from any thread: it must not read what the hooks
+/// free (vk_program_hooks.cpp keeps its own list of keys)
+void program_cache_forget_unkept();
 uint64_t answers_hash(const Program& p);
 bool answers_fit(const Program& p, const std::vector<Program::Answer>& answers);
 void program_note_loaded(const Program& p);

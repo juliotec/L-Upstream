@@ -523,6 +523,9 @@ declare module "longshot/testing" {
     setRenderer(state: { tier?: number | null; hdr?: boolean; nativeHdr?: boolean; menuOpen?: boolean }): this;
     /** The ReShade before/after line the renderer was last given by gfx.setReShadeSplit (null: none). */
     readonly reshadeSplit: number | null;
+    /** The base colour hooks (gfx.programs.baseColour) as the renderer was last given them, every mod's, in their order:
+     *  the tint's twelve numbers, and the draw count its band names (0: every other draw). */
+    readonly baseColours: { owner: string; program: string; tint: number[]; draw: number }[];
     /** The program hooks' scaled words (gfx.programs.scaleConstant) as the renderer was last given them, every mod's. */
     readonly constants: { owner: string; program: string; buffer: number; word: number; factor: number; reciprocal: boolean }[];
     /** The coat (gfx.coat) as the renderer was last given it: how much lies now, faded, and its colour, linear. */

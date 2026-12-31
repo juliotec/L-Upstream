@@ -5070,6 +5070,27 @@ export default {
 }
 
 #[test]
+fn a_players_mod_may_not_tint_a_program_itself() {
+    let s = a_mod(
+        "base-colour-refused",
+        r##"import gfx from "longshot/gfx";
+import log from "longshot/log";
+try { gfx.programs.baseColour("cc6dea46ab9f8aa3", "#ff0000"); } catch (e) { log.info(e.name + ": " + e.message); }"##,
+        r#"export default {
+  "refused, with the permission held": async (game, assert) => {
+    await game.frames(2);
+    assert.match(game.logs.map(l => l.text).join(), /PermissionError.*tunic-colours/, "it names the library to use");
+    assert.equal(game.gfx.baseColours.length, 0);
+  },
+};"#,
+    );
+    let manifest = MANIFEST.replace(r#"["state.read", "ui.hud"]"#, r#"["gfx.constants"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "refused, with the permission held").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
 fn pause_permission_allows_updating_only_an_existing_body_while_suspended() {
     let s = a_mod(
         "pause-suspended",

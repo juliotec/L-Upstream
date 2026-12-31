@@ -353,6 +353,55 @@ inline float zeros3(const std::vector<Node>& nodes, uint32_t i, bool* known) {
 
 // ---------------------------------------------------------------- the whole analysis
 
+/// whether a value is made of a texture's colour: the red, green and blue of one sample (a mask is read in one channel or two)
+inline bool reads_texture_colour(const std::vector<Node>& nodes, uint32_t from) {
+    std::vector<uint32_t> todo{from};
+    std::vector<bool> seen(nodes.size());
+    std::unordered_map<uint32_t, uint32_t> channels;   // (sample: a bit for each channel read)
+    while (!todo.empty()) {
+        const uint32_t i = todo.back();
+        todo.pop_back();
+        if (i == kNone || seen[i]) continue;
+        seen[i] = true;
+        const Node& n = nodes[i];
+        if (n.kind == Kind::kSample && ((channels[n.word] |= 1u << n.comp) & 7) == 7) return true;
+        if (n.kind == Kind::kOp) todo.insert(todo.end(), {n.a, n.b, n.c});
+    }
+    return false;
+}
+
+// A metal can have zero diffuse colour. Look for three material mixes multiplied by the same
+// (1 - texture sample). Tint the mixes so both the diffuse and reflected light see the new colour.
+// In water the mask is the products' first factor, and the mix a choice (the wet branches meet) kept as an integer word:
+// the products read a bit-cast of it and the reflection another, so the word is what to tint.
+// The choice must be of the draw's own colours: one of a texture's colour keeps the diffuse tint, on land and in water alike.
+inline void material_colour(const Mod& fm, Roles& r) {
+    const auto is_mask = [&](uint32_t node) {   // (1 - a texture sample)
+        const Node& factor = r.nodes[node];
+        if (factor.kind != Kind::kOp || factor.op != Op::kAdd) return false;
+        const Node& neg = r.nodes[factor.a];
+        const Node& one = r.nodes[factor.b];
+        return one.kind == Kind::kLit && one.word == as_bits(1.0f) && neg.op == Op::kNeg && r.nodes[neg.a].kind == Kind::kSample;
+    };
+    uint32_t ids[3], mask = 0;
+    for (int c = 0; c < 3; ++c) {
+        const auto* mul = fm.is(r.albedo_id[c], OpFMul);
+        if (!mul || mul[0] >> 16 != 5) return;
+        const Node& product = r.nodes[r.albedo[c]];
+        if (product.op != Op::kMul) return;
+        const bool mask_first = is_mask(product.a);
+        if (!mask_first && !is_mask(product.b)) return;
+        const uint32_t mix = mask_first ? product.b : product.a;
+        if (r.nodes[mix].op != Op::kFma && (r.nodes[mix].op != Op::kSelect || reads_texture_colour(r.nodes, mix))) return;
+        const uint32_t own_mask = mul[mask_first ? 3 : 4];
+        if (c && own_mask != mask) return;
+        mask = own_mask;
+        ids[c] = mul[mask_first ? 4 : 3];
+        if (const auto* copy = fm.is(ids[c], OpBitcast)) ids[c] = copy[3];
+    }
+    std::copy_n(ids, 3, r.material_id);
+}
+
 struct Analysis {
     Roles& r;
     const Mod& fm;
@@ -411,6 +460,7 @@ struct Analysis {
         }
         product_scale(t);
         if (!t.ordered) order_by_samples();
+        if (r.channels_known) material_colour(fm, r);
         return true;
     }
     /// the channels' order when the sun's colour words did not tell it: the colour channels of the samples each channel's tree reads (the

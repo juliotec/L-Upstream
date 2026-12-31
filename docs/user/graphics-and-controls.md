@@ -183,6 +183,16 @@ preset.
 | | Show what chests hold | Off (a chest shows by its place alone, in all that Progress shows), On (with what it holds in the original game) | On |
 | | Labels over chests and Skulltulas | Off, On (a label floating over each chest, Piece of Heart and Gold Skulltula you can get now, near you; paler behind a wall) | Off |
 | | Label distance | 10 to 100 m (how far from the camera those labels show; shown while Labels over chests and Skulltulas is On) | 40 m |
+| | Kokiri tunic | Changes the colour of the green cloth of Link's Kokiri tunic and cap, young and adult, and of the Kokiri hood's trim (the leather keeps its own) before the game lights it, keeping its shading: Original, Crimson, Azure, Gold, Violet, White or Custom (a `#rrggbb` colour typed in the row below, shown while Custom is chosen); the first change may take a moment | Original |
+| | Kokiri tunic hex | The `#rrggbb` colour for the Kokiri tunic (shown while its row above is Custom; for example `#ff8000`) | #ff8000 |
+| | Goron tunic | Changes the colour of the adult Goron tunic's cloth: torso, hood, sleeves and skirt (its gold trim and the leather keep theirs; the young Link has no Goron tunic to colour) before the game lights it, keeping its shading: Original, Crimson, Azure, Gold, Violet, White or Custom (a `#rrggbb` colour typed in the row below, shown while Custom is chosen); the first change may take a moment | Original |
+| | Goron tunic hex | The `#rrggbb` colour for the Goron tunic (shown while its row above is Custom; for example `#ff8000`) | #ff8000 |
+| | Zora tunic | Changes the colour of the adult Zora tunic's cloth: torso, hood, sleeves and skirt (its gold trim and the leather keep theirs; the young Link has no Zora tunic to colour) before the game lights it, keeping its shading: Original, Crimson, Azure, Gold, Violet, White or Custom (a `#rrggbb` colour typed in the row below, shown while Custom is chosen); the first change may take a moment | Original |
+| | Zora tunic hex | The `#rrggbb` colour for the Zora tunic (shown while its row above is Custom; for example `#ff8000`) | #ff8000 |
+| | Leather | Changes the colour of the brown leather of Link's belts, strap, pouch, bracers and boots before the game lights it, keeping its shading: Original, Crimson, Azure, Gold, Violet, White or Custom (a `#rrggbb` colour typed in the row below, shown while Custom is chosen); the first change may take a moment | Original |
+| | Leather hex | The `#rrggbb` colour for leather (shown while its row above is Custom; for example `#ff8000`) | #ff8000 |
+| | Hair | Changes the colour of Link's hair before the game lights it, keeping its shading: Original, Crimson, Azure, Gold, Violet, White or Custom (a `#rrggbb` colour typed in the row below, shown while Custom is chosen); the first change may take a moment | Original |
+| | Hair hex | The `#rrggbb` colour for hair (shown while its row above is Custom; for example `#ff8000`) | #ff8000 |
 | | Hearts and magic X | From −15% to +15% of the picture's width (used with HUD layout set to Custom; listed from Middle 16:9 on) | 0% |
 | | Hearts and magic Y | From −15% to +15% of the picture's height (used with HUD layout set to Custom; listed from Middle 16:9 on) | 0% |
 | | Hearts and magic size | From 75% to 125% (used with HUD layout set to Custom; listed from Middle 16:9 on) | 100% |

@@ -4299,6 +4299,26 @@ Puts the mod's curve in place of a tone map fit in every fragment program of the
 | Returns | [ProgramHook](#programhook-handle): The hook, live until it is released or the mod stops. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
+### programs.baseColour()
+
+```
+programs.baseColour(program: string, colour: string, band?: BaseColourBand) -> ProgramHook
+```
+
+Tints a lit fragment program's base colour before lighting, where a band of its colours is: one part of a material (a tunic's cloth, not its trim), each pixel at its own brightness, so the game's shading stays. Up to four hooks on one key are its layers, each part its own band and colour, applied in the order they were made (a fifth is left out). Unsupported programs stay unchanged. Call setTint to change the colour on a later frame, clearTint to show the game's own. For Longshot's own system mods only (a PermissionError for any other): another mod colours Link's parts with `setColour` of `system/tunic-colours`.
+
+| | |
+|---|---|
+| Permission | `gfx.constants` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `gfx.programs.baseColour` |
+| `program` | `string`: The program's nonzero key, 16 hex digits. |
+| `colour` | `string`: The colour the part takes, `#rrggbb`. |
+| `band` | [BaseColourBand](#basecolourband-record): Which of the program's colours are the part; left out, the default band: every coloured pixel (greys are left out). |
+| Returns | [ProgramHook](#programhook-handle): The hook, live until it is released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
 ### programs.scaleConstant()
 
 ```
@@ -8058,6 +8078,36 @@ Gives the effects back: the game's own from the next frame, as far as no other h
 
 A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A hook of the mod's on one of the game's graphics programs (`gfx.programs`): applied from the next frame until it is released or the mod stops. Since 0.1.
 
+#### ProgramHook.setTint()
+
+```
+setTint(colour: string, band: BaseColourBand) -> void
+```
+
+Changes a baseColour hook's colour and band from the next frame: a colour with no new shader, another band with a new one, built once on a worker (the game's colours show until it is there). A call with no band resets the band, and its `draw`, to the defaults. An ArgumentError for any other hook or an invalid colour or band.
+
+| | |
+|---|---|
+| Permission | `gfx.constants` |
+| Since | 0.1 |
+| `colour` | `string`: The colour the part takes, `#rrggbb`. |
+| `band` | [BaseColourBand](#basecolourband-record): Which of the program's colours are the part; left out, the default band: every coloured pixel (greys are left out). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `StaleHandleError` |
+
+#### ProgramHook.clearTint()
+
+```
+clearTint() -> void
+```
+
+A baseColour hook's part shows the game's own colour from the next frame, with no new shader, the hook kept: setTint gives it a colour again. The other layers of its program stay as they are. An ArgumentError for any other hook.
+
+| | |
+|---|---|
+| Permission | `gfx.constants` |
+| Since | 0.1 |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `StaleHandleError` |
+
 #### ProgramHook.setFactor()
 
 ```
@@ -10303,6 +10353,21 @@ An options record: every field may be left out. One rule of `setAnimationRules`:
 | `blend` | `number` | The play's cross-fade in game frames, 0 to 600. |  |
 | `rate` | `number` | The slot's speed as the play starts it, 0 to 16: written once as the play starts; the game puts it back at Link's next update (his first five slots, unless below 0.1) and leaves it for other actors; `setAnimRate` holds one. |  |
 
+### BaseColourBand (record)
+
+An options record: every field may be left out. Which colours of a lit program are one part, for `gfx.programs.baseColour`: a pixel is in the part as far as its hue is near `hue`, it is colourful enough and its lightness is in the window (each weight fades, never cuts). Measured on the base colour in sRGB, as ootrr's part table measures its textures. Never null: leave a field out. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `hue` | `number` | The part's hue in degrees (0 red, 120 green, 240 blue, on the sRGB colour hexagon); left out, every hue. |  |
+| `width` | `number` | How far from `hue` a pixel is fully in, in degrees (1 to 180; fading out by one and a half times that); left out, 45. |  |
+| `chromaFloor` | `number` | The chroma (0 to 255, sRGB) below which a pixel is out: greys; left out, 3. |  |
+| `chromaFull` | `number` | The chroma from which a pixel is fully in (above `chromaFloor`); left out, 12. |  |
+| `lightLow` | `number` | The lightness (0 to 1) below which a pixel is out; left out, none. |  |
+| `lightHigh` | `number` | The lightness (0 to 1) above which a pixel is out; left out, none. |  |
+| `brightness` | `number` | The part's own mean brightness (linear luma, above 0 to 1): a pixel this bright takes the colour as it is, a darker one a darker shade; left out, 0.1. |  |
+| `draw` | `number` | Only the program's draws of this many indices (or vertices), a whole number from 1: the part is one model of several the program draws. Those draws take the layers of the hooks that name their count, and none of the program's others, so each model has four layers of its own; the log's `vk: base colour <program>: a draw of <n> indices` lines say the counts. Left out, every draw of the program but those. |  |
+
 ### DespawnOptions (record)
 
 An options record: every field may be left out. How `despawn` takes an actor away: at once or fading, and whether the game is to bring it back, each as the game's own event actions ask it. Since 0.1.
@@ -11876,6 +11941,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `gfx.particles.replace` | function |
 | `gfx.programs` | namespace |
 | `gfx.programs.afterDraw` | function |
+| `gfx.programs.baseColour` | function |
 | `gfx.programs.blendHistory` | function |
 | `gfx.programs.overridePipeline` | function |
 | `gfx.programs.patchCurve` | function |

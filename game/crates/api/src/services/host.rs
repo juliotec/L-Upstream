@@ -486,6 +486,15 @@ pub enum ProgramHookKind {
         /// Its key.
         program: u64,
     },
+    /// Tint a lit program's base colour before lighting, where a band of its colours is.
+    BaseColour {
+        /// Its key.
+        program: u64,
+        /// The renderer's twelve numbers (`gfx_programs::base_colour_tint`, gpu/vk/base_colour_spirv.h).
+        tint: [f32; 12],
+        /// Only its draws of this many indices (`BaseColourBand::draw`); 0 every other draw.
+        draw: u32,
+    },
     /// A replacement fragment shader on matching indexed draws.
     Material {
         /// Graphics program, or zero for a geometry-only match.

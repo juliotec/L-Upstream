@@ -133,12 +133,14 @@ function wantKeys(page: string): string[] {
       continue;   // (the banner's power menu's)
     if (typeof e === "string" && (isRecording(e) || isPicked(e) || e === "dlss5" || e === "dlss_fg_through"
       || e === "dlss_pre_bloom" || e === "custom_output_size" || e === "headset_aim_hand" || e === "headset_view"
-      || e === "headset_stereo" || e === "headset_move" || e === "headset_menu_reset" || declOf(e)?.hideWhen === "motion_style != 1"
+      || e === "headset_stereo" || e === "headset_move" || e === "headset_menu_reset" || e.endsWith("_colour_hex")
+      || declOf(e)?.hideWhen === "motion_style != 1"
       || (e === "keyboard_layout" && !keyboardRow))) {
       // (DLSS 5 and DLSS FG through are hidden where they cannot run, as in the fake; Custom output size is drawn by
       //  the Output resolution's row while it is Custom; Aim hand, View, Move direction and Reset panel are shown with the
       //  VR Headset on, off in the fake; the Custom gyro rows are hidden with Motion style at its default Original: their own tests;
-      //  the Keyboard layout is hidden off Windows, and drawn, so expected, on it)
+      //  the Keyboard layout is hidden off Windows, and drawn, so expected, on it; a colour's hex row is drawn while its
+      //  choice is Custom)
       continue;
     } else if (typeof e !== "string" && "own" in e && e.own === "no_recordings") {
       out.push(e.own);
@@ -165,7 +167,7 @@ function wantSections(page: string): string[] {
     // (as wantKeys: DLSS 5's rows, and a link shown with a row on, are not drawn in the fake: Neural Rendering is not)
     const hidden = typeof e === "string" ? e === "dlss5" || e === "dlss_fg_through" || e === "dlss_pre_bloom" || e === "drs_min_scale"
       || e === "headset_aim_hand" || e === "headset_view" || e === "headset_stereo" || e === "headset_move" || e === "headset_menu_reset"
-      || (e === "keyboard_layout" && !keyboardRow)
+      || e.endsWith("_colour_hex") || (e === "keyboard_layout" && !keyboardRow)
       : "link" in e && !!e.shownWith && !e.whateverValue;
     if (pending && !hidden && (typeof e !== "string" || declOf(e))) {
       out.push(pending);
@@ -497,6 +499,9 @@ const PLACED: Record<string, readonly string[]> = {
     "skip_opening", "> discord_settings", "> seasonal_events_page", "bug_report", "save",
     "restart", "quit", "# progress", "progress_open", "progress_corner", "progress_corner_scroll", "progress_corner_page",
     "progress_corner_toggle", "progress_page", "progress_contents", "progress_marks", "progress_marks_distance",
+    "# tunic_colours", "kokiri_tunic_colour", "kokiri_tunic_colour_hex", "goron_tunic_colour",
+    "goron_tunic_colour_hex", "zora_tunic_colour", "zora_tunic_colour_hex", "leather_colour", "leather_colour_hex",
+    "hair_colour", "hair_colour_hex",
   ],
   // (system/seasonal-events's page: a heading an event: its switch, then its mod's rows)
   seasonal_events_page: [
@@ -735,7 +740,7 @@ export default {
           || d.key === "dlss_pre_bloom" || d.key === "custom_output_size" || d.key === "headset_aim_hand"
           || d.key === "headset_view" || d.key === "headset_stereo" || d.key === "headset_move" || d.key === "headset_menu_reset"
           || (d.key === "keyboard_layout" && !keyboardRow)
-          || d.key === "save" || d.key === "restart" || d.key === "quit")
+          || d.key.endsWith("_colour_hex") || d.key === "save" || d.key === "restart" || d.key === "quit")
           continue;   // (Save, Restart and Quit: the banner's power menu's; Custom output size only while Custom; Aim
                       //  hand, View, Move direction and Reset panel only with the VR Headset on; Keyboard layout only on
                       //  Windows, where it is checked like the others)
@@ -1011,7 +1016,8 @@ export default {
     assert.equal(out.find((d) => d.key === "late")?.section, "accessibility",
       "a section the page has not: the page's end");
     assert.deepEqual(keys("gameplay"), ["area_name_banner", "fps_counter_size", "hud",
-      "hud_custom", "interface", "general", "discord_settings", "seasonal_events_page", "progress"],
+      "hud_custom", "interface", "general", "discord_settings", "seasonal_events_page", "progress",
+      "tunic_colours"],
       "an anchor not on the page: none (each link at its section's end: Customize HUD Placement's, after HUD " +
       "layout; Discord status's and Seasonal events', before Bug report; the Progress heading after)");
     assert.ok(!out.some((d) => d.key === "lost"), "a page the menu has not: not shown");

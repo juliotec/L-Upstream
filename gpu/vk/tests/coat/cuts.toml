@@ -2,4 +2,36 @@
 
 [lit_choice]
 source = "gpu/vk/vk_rt_lit.cpp"
-between = ["Program* lit_variant(const Program& plain, bool coated, bool ask) {", "void lit_present() {"]
+between = ["Program* lit_variant(const Program& plain, bool coated, const BaseColour* colour, bool ask, bool wait) {", "void lit_present() {"]
+
+[[lit_choice.mutant]]
+name = "a program's colour shapes have no limit"
+replace = [["if (!found && shape && shapes() >= kColourShapes &&", "if (false && !found && shape && shapes() >= kColourShapes &&"]]
+
+[[lit_choice.mutant]]
+name = "a shape the program has counts against the limit with another row"
+replace = [["[shape](const Slot& o) { return o.shape == shape; }", "[](const Slot&) { return false; }"]]
+
+[[lit_choice.mutant]]
+name = "a program whose code is not saved yet is tried at each draw"
+replace = [["if (s.made == Made::None && std::chrono::steady_clock::now() < s.retry_at) return nullptr;", ""]]
+
+[[lit_choice.mutant]]
+name = "a draw waits for the variant of a colour just set"
+replace = [["if (s.late) wait = false;", ""]]
+
+[[lit_choice.mutant]]
+name = "a draw makes a tint's shader again beside the one prepared"
+replace = [["if (s.made == Made::None && it != t->made.end()) {", "if (false) {"]]
+
+[[lit_choice.mutant]]
+name = "a prepared tint is published before its layout is made"
+replace = [["const bool laid = lay_out(*own);", "const bool laid = true;"]]
+
+[[lit_choice.mutant]]
+name = "a tint a draw had made is published without its layout"
+replace = [["const bool laid = !v || !(bits & kColour) || lay_out(*v);", "const bool laid = true;"]]
+
+[tint_state]
+source = "gpu/vk/vk_rt_lit.cpp"
+parts = [{between = ["struct Tint {", "std::vector<Program*> coming;"]}]

@@ -40,6 +40,9 @@ bool pipe_note_at(FILE* f, int64_t at, PipeNote* out);
 VkPipeline pipeline_from_caches(const Program& p, const PipeNote& n, bool* cold);
 /// Warm a replacement's graphics pipeline from the original program's scene state.
 bool prepare_glass_pipeline(const Program& plain, const Program& material);
+/// Worker path: a tint variant's pipelines for every state noted of its program, plain, kept for the draws that ask (vk_rt_lit.cpp
+/// tint_prepare). How many
+int prepare_tint_pipelines(const Program& plain, const Program& tint);
 /// A compute program's pipeline the same way
 VkPipeline compute_pipeline_from_caches(const Program& p);
 /// The same for a program read without its code (no module): by its module's identifier. Null: no cache has it

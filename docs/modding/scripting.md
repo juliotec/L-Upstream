@@ -1133,6 +1133,7 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `gfx.particles.replace`,
 `gfx.programs`,
 `gfx.programs.afterDraw`,
+`gfx.programs.baseColour`,
 `gfx.programs.blendHistory`,
 `gfx.programs.overridePipeline`,
 `gfx.programs.patchCurve`,

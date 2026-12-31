@@ -338,6 +338,7 @@ frame. A mod has at most 256 hooks.
 | `afterDraw(program, { shader, params? })` | `gfx.afterdraw` (medium), and `gfx.shader` | an effect (as `gfx.effect`'s, the same template) run on the program's first colour target after each of its draws; an `Effect`, at `afterDraw` |
 | `blendHistory(program, { weight, radius?, channels? })` | `gfx.afterdraw` (medium) | the program's first colour target, when RGBA8, blended with its own last result after each of its draws: `weight` of the last (above 0, at most 0.95), bounded by the pixel's (2r+1)² neighbourhood with `radius` (1 to 4), in `channels` (some of `"rgba"`; the others kept as drawn) |
 | `overridePipeline({ program \| target, depthBias, replace? })` | `gfx.pipeline` (low) | a depth bias on a program's draws, or on every draw into targets of a shape (`{ colors, depth, square, minSide, maxSide }`), added to the game's or in its place |
+| `baseColour(program, colour, band?)` | `gfx.constants` (Longshot's own system mods only; another mod: [Colouring Link](#colouring-link)) | a lit program's base colour tinted `colour` (`#rrggbb`) before lighting, in the pixels of `band` (a hue, a chroma and a lightness range: below); `ProgramHook.setTint` changes it. Up to four hooks on a program (and draw) are its layers, below. A program the renderer cannot tint keeps its original shading |
 | `scaleConstant(program, { buffer, word, factor, reciprocal? })` | `gfx.constants` (medium: the GPU's work it scales is not capped) | one float word of the program's uniform buffer `c<buffer>` (3 to 18) multiplied by `factor` (divided with `reciprocal`) where it is positive, in the copy the GPU reads; `ProgramHook.setFactor` changes it |
 | `patchCurve({ find, weights, curve })` | `gfx.curve` (low) | a curve of the mod's in place of a tone map fit, in every fragment program of the fit's shape whose code holds each of `find` (matched by content, not by key; below) |
 
@@ -346,6 +347,48 @@ import gfx from "longshot/gfx";
 // (the program and the word are the mod's to know: here, a made-up compute program's radius, 4 times as far)
 const radius = gfx.programs.scaleConstant("0123456789abcdef", { buffer: 3, word: 75, factor: 4 });
 radius.setFactor(2);
+```
+
+**Base colour** (for Longshot's own system mods) tints one part of a material where the game's lighting meets it, so its shading, shadows, fog and time
+of day stay the game's own. A pixel is in the part as far as it is in `band` (each edge fades): its hue near `hue`
+(degrees on the sRGB colour hexagon: 0 red, 120 green, 240 blue) within `width` (default 45, fading out by one and a
+half times that), its chroma (0 to 255) above `chromaFloor` (default 3) and fully from `chromaFull` (default 12), its
+lightness (0 to 1) between `lightLow` and `lightHigh` (left out, both are open: a `lightLow` of 0 or below, or a `lightHigh` of 1
+or above, is no edge, so no pixel fades there). Left out, `hue` takes every hue, but the chroma ramp still applies (a grey
+pixel, chroma under 3, is not in the part): `chromaFloor: -2, chromaFull: -1` takes greys too. The call refuses a band with
+`width` outside 1 to 180 (with no `hue`, `width` is not read), `brightness` outside above 0 to 1, `chromaFull` not above `chromaFloor` or `lightHigh` not above `lightLow`. A pixel in the part takes
+`colour` at its own brightness against the part's: `brightness` is the part's mean (linear luma, default 0.1), so a
+pixel that bright takes `colour` as it is and a darker one a darker shade. The selection is ootrr's part table's (its
+cosmetics recolour the files once; here it runs live). Up to four hooks on one program (and draw) are its layers, each part of the
+material its own band and colour, applied in the order they were made, whatever hook slot each took. Each layer in turn moves
+the pixel's base colour toward its colour by the pixel's weight in its band (a band's weight is read on the game's own colour,
+not on what an earlier layer made of it), so where two bands meet the later layer takes its share of what the earlier left, not
+all of it; a layer cleared with `clearTint()` is skipped. A fifth hook is left out and logged. The renderer builds the program's variant in the background and a draw waits for it on first use (below);
+a new colour after that is no new shader, a new band or another layer is. `setTint` with no band resets the band and its `draw` to the defaults. `clearTint()` shows the game's own colour for
+the hook's part with no new shader, keeping the hook; `setTint` gives it a colour again. With all of a draw's layers cleared the
+game's own shader draws it. The light traced by the Ray tracing rows (its bounces and reflections) keeps the game's own colours. Every draw of the program is
+affected, including other models that share it, unless `band.draw` names one: a whole number, the indices (or vertices)
+of the program's draws the hook is for. A model has a count for each of its levels of detail, near to far: a hook for each
+(`Longshot.exe mod shapes` lists them). A draw of that count takes only the layers of the hooks that name it, and the
+program's other draws only the hooks that name none, so each model of a program has four layers of its own (the Megaton Hammer and the bow's
+grip are draws of the program of Link's scabbard). The counts are in the log, once each, for a program with a base
+colour hook. The log adds `(tinted)` or `(original)` after `vk: base colour <program>: a draw of <n> indices`
+to show which shader the first draw selected. `vk: base colour <program>: patched` ends with `a guess` when the program's
+code does not tell its red, green and blue apart: it is tinted all the same, so check that colour in the game. The first time a band is set on a
+program, the renderer builds its tint shader and pipelines on a worker, and the game's colours show until they are there. After that a
+direct draw waits only for a pipeline state this PC has not drawn the program with before, which can briefly pause the game.
+An indirect or mesh draw's count is unknown, so it takes the hooks that name no draw. On macOS only, a draw whose descriptors are
+in pieces (a memory layout the renderer splits there, and nowhere else) is drawn in the game's colours, and the log says so. A program's
+variants are never freed: at most eight band shapes a program are made in a session, and past them the game's colour
+shows, so a band changed live (not just its colour) should settle on few shapes.
+The fake game's `game.gfx.baseColours` lists the published hooks as `{ owner, program, tint, draw }`
+(`tint`: the renderer's twelve numbers, its red -1 while cleared; `draw`: 0 for every other draw).
+
+```ts
+// The Kokiri tunic's green cloth red, its trim and leather as they were; then blue, then the game's own.
+const hook = gfx.programs.baseColour(key, "#dc1634", { hue: 100, width: 45, brightness: 0.07 });
+hook.setTint("#1685ff", { hue: 100, width: 45, brightness: 0.07 });
+hook.release();
 ```
 
 A **curve patch** finds the programs that tone map with a fit: each channel of the scene times an exposure (a uniform
@@ -362,7 +405,7 @@ within the current generation of the hook list.
 An `afterDraw` effect is drawn only on a target that is one plain 2D image in B10G11R11 or RGBA16F the renderer can
 store into. On other targets, `info()` explains why the renderer skipped it.
 
-`preloadMaterial` and `replaceMaterial` are available only to script mods. A system mod (Rust) can use
+`preloadMaterial`, `replaceMaterial` and `baseColour` are script calls (`baseColour` a system mod's alone). A system mod (Rust) can use
 the other program hooks through `ModApi::gfx()`. Try [Material Bands](examples/material-bands) to switch
 an existing pickup between its original shader and the bands below, or test a preload on its own.
 
@@ -536,6 +579,29 @@ Clearing a target invalidates its copy. Each capture interrupts a render pass an
 Additional targets, conflicting views and unsupported passes can fall back to the game material.
 This hook has no screen-effect timer or automatic GPU time cutoff. Keep the shader inexpensive and
 check it with many matching objects in view.
+
+### Colouring Link
+
+A mod that only wants Link's clothes or hair another colour does not use program keys: it calls the system mod
+`system/tunic-colours` ([system mods as libraries](system-mods.md#system-mods-as-libraries)), which keeps the renderer's
+programs and each part's band.
+
+```ts
+import { parts, setColour } from "mod:system/tunic-colours";   // dependencies = ["system/tunic-colours"]
+await parts();                              // ["kokiri_tunic", "goron_tunic", ..., "mirror_shield"]
+await setColour("kokiri_tunic", "#dc1634"); // { shown: true }
+await setColour("kokiri_tunic", null);      // the game's colour again
+```
+
+One colour a part a mod; of several mods the latest call shows, and a mod that stops loses its colours. The player's own
+pick in the menu (Gameplay → Tunic colours) always wins; `shown` says only that no other pick outranks this call's colour (the player's menu pick, or a later call of another mod); it does not say the part is drawn, or that the renderer could tint its program. The caller
+needs no `gfx` permission. The parts: the Kokiri, Goron and Zora tunics, the hoods' trim (the Kokiri hood's takes the
+tunic's colour until it has its own), the leather, the hair, the Master Sword's hilt and scabbard, the Kokiri
+Sword's hilt, the Deku Shield, the Hylian Shield's field and crest, the Mirror Shield, the Bow (its limbs, its grip and wraps), its arrow, the Hookshot, the Megaton Hammer,
+the Iron and Hover Boots, the Lens of Truth and the eight masks (Keaton, Skull, Spooky, Bunny Hood, Goron, Zora, Gerudo
+and Truth); the parts with no menu row are for mods only. Several parts of one material (a tunic's cloth and its trim) are layers of one program, up to four: the
+first colour of a part may rebuild that program's shader. Examples: [tunic-cycle](examples/tunic-cycle/), one part from a key, and
+[link-colours](examples/link-colours/), every part from its settings.
 
 ## A coat
 

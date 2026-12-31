@@ -1,0 +1,8 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "test/caller-b"
+name = "Caller b"
+version = "1.0.0"
+api = "0.1"
+runtime = "js"
+entry = "main.js"
+dependencies = ["system/tunic-colours"]

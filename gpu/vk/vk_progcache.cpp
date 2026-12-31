@@ -950,6 +950,14 @@ namespace {
 struct SavedCode { int64_t at; uint64_t ha, hb, words; };
 std::mutex saved_code_mu;
 std::unordered_map<uint64_t, SavedCode> saved_code;   // (by key, variant and stage number)
+// (`released`: 0 while a hook names its program, else the order its program's last hook went in: a hook added again finds the
+// code a while, program_cache_forget_unkept letting the oldest released go past kKeptReleasedBytes)
+struct KeptCode { uint64_t program; std::vector<uint32_t> code; uint64_t released = 0; };
+uint64_t kept_releases = 0;   // (saved_code_mu)
+/// The kept code of programs no hook names any more held at most (the oldest released let go first): a hook added again for
+/// one, with another band, still finds the code its new variant is made from
+constexpr size_t kKeptReleasedBytes = 32u << 20;
+std::unordered_map<uint64_t, KeptCode> kept_code;   // (a colour hook's program's stage that no file or store entry gives back, by saved_key)
 uint64_t saved_key(uint64_t key, uint64_t variant, uint64_t stage) { return ((key * 0x9e3779b97f4a7c15ull ^ variant) * 0xff51afd7ed558ccdull) ^ (stage + 1); }
 }   // namespace
 
@@ -1041,6 +1049,50 @@ bool record_repeats(Reader r, uint64_t stages, const Program& p, const std::vect
 std::atomic<int64_t> st_cache_repeats{0};   // (records passed over by record_repeats)
 }   // namespace
 
+std::atomic<bool (*)(uint64_t)> program_cache_keeps_code{nullptr};
+namespace {
+/// (longshot) A stage that nothing can give back (no cache on, a record not written, a store entry not made) of a program whose code
+/// is wanted again (program_cache_keeps_code: a colour hook's, whose tint variant is made from it): kept here, for
+/// program_cache_stage_code. Any other program's is let go, as before. The stages `reachable` marks are not kept. Runs as
+/// program_cache_save ends, however it ends
+struct KeepUnread {
+    const Program& p;
+    const std::vector<std::vector<uint32_t>>& spirv;
+    std::vector<char> reachable;
+    ~KeepUnread() {
+        if (spirv.size() != p.stages.size() || p.seg.hash != 0) return;
+        std::lock_guard sk(saved_code_mu);   // (held across wanted: program_cache_forget_unkept drops what it no longer names)
+        const auto wanted = program_cache_keeps_code.load(std::memory_order_acquire);
+        if (!wanted || !wanted(p.key)) return;
+        for (size_t k = 0; k < spirv.size(); k++)
+            if (!reachable[k] && !spirv[k].empty()) kept_code[saved_key(p.key, p.variant, (uint64_t)k)] = {p.key, spirv[k]};
+    }
+};
+}   // namespace
+
+void program_cache_forget_unkept() {
+    std::lock_guard sk(saved_code_mu);
+    const auto wanted = program_cache_keeps_code.load(std::memory_order_acquire);
+    kept_releases++;
+    size_t released_bytes = 0;
+    std::vector<std::pair<uint64_t, uint64_t>> released;   // (when, its key)
+    for (auto& [id, k] : kept_code) {
+        if (wanted && wanted(k.program)) {
+            k.released = 0;
+            continue;
+        }
+        if (!k.released) k.released = kept_releases;
+        released_bytes += k.code.size() * 4;
+        released.push_back({k.released, id});
+    }
+    std::sort(released.begin(), released.end());
+    for (const auto& [when, id] : released) {
+        if (released_bytes <= kKeptReleasedBytes) break;
+        released_bytes -= kept_code[id].code.size() * 4;
+        kept_code.erase(id);
+    }
+}
+
 void program_cache_save(const Program& p, const std::vector<std::vector<uint32_t>>& spirv) {
     // (each stage's phis, for fallback_compute_pipelines, and whether it reads a storage buffer's length, for layout_pushes: the
     // SPIR-V is not kept after this. Before the program is published, so before its layout is made)
@@ -1060,6 +1112,7 @@ void program_cache_save(const Program& p, const std::vector<std::vector<uint32_t
     // #1449: translated in this run it is not in the file yet, and its capturing vertex stage is made from this SPIR-V)
     rt::scene_program_translated(p, spirv);
     disk_init();
+    KeepUnread keep{p, spirv, std::vector<char>(p.stages.size(), 0)};
     // (longshot) a segmented variant (Program::seg) is made for one draw's memory layout, with the plain variant's descriptors in
     // pieces: never kept, so the file holds plain variants only. Its phis above are still noted: the fallback's pipelines read them
     if (!disk_on || spirv.size() != p.stages.size() || p.seg.hash != 0) return;
@@ -1068,6 +1121,7 @@ void program_cache_save(const Program& p, const std::vector<std::vector<uint32_t
     put_head(o, p);
     put(o, (uint64_t)p.stages.size());
     uint64_t id = kept_id_head(p);
+    std::vector<bool> inline_code(p.stages.size());   // (a stage whose code is in the record: no store entry to read it from)
     for (size_t k = 0; k < p.stages.size(); k++) {
         const Stage& st = p.stages[k];
         put(o, st.nvn_stage);
@@ -1079,10 +1133,11 @@ void program_cache_save(const Program& p, const std::vector<std::vector<uint32_t
         if (at > 0) {   // (where a stage of this run's translation can be read again: program_cache_stage_code)
             std::lock_guard sk(saved_code_mu);
             saved_code[saved_key(p.key, p.variant, (uint64_t)k)] = {at, h.a, h.b, (uint64_t)spirv[k].size()};
+            keep.reachable[k] = 1;
         }
         id = kept_id_stage(id, st, h);
         if (at > 0) put(o, (uint64_t)spirv[k].size() | kStoreWords), put(o, at), put(o, h.a), put(o, h.b);
-        else put_list(o, spirv[k]);
+        else put_list(o, spirv[k]), inline_code[k] = !spirv[k].empty();
         put_list(o, st.c1);
         put_info(o, st.info);
     }
@@ -1126,13 +1181,55 @@ void program_cache_save(const Program& p, const std::vector<std::vector<uint32_t
         const bool idx_ok = fwrite(e.data(), 1, e.size(), disk_idx) == e.size();
         if (fflush(disk_idx) != 0 || !idx_ok) fclose(disk_idx), disk_idx = nullptr;
     }
+    // (a stage kept in the record only: program_cache_stage_code reads it from there, as a program read from the file)
+    for (size_t k = 0; k < p.stages.size(); k++)
+        if (inline_code[k] && stored <= UINT32_MAX)
+            p.stages[k].packed_at = at + (int64_t)head_size, p.stages[k].packed_size = (uint32_t)stored, p.stages[k].packed_kind = kind,
+            keep.reachable[k] = 1;
     // (the precompile's: nothing holds them but the file, and the game starts on them at once)
     if (disk_listing) disk_records[p.key].push_back({at + (int64_t)head_size, (size_t)stored, kind});
 }
 
+namespace {
+/// Stage `stage` of prog's code from its compressed record (Stage::packed_at): the record read again, unpacked and walked
+/// to that stage, as program_cache_read reads it
+bool packed_code(const Program& prog, size_t stage, const Stage& st, std::vector<uint32_t>& spirv) {
+    if (disk_path.empty()) return false;
+    const size_t head_size = disk_zstd ? kZstdHead : 16;
+    std::vector<uint8_t> data(head_size + st.packed_size);
+    FILE* in = fopen(disk_path.c_str(), "rb");
+    const bool read = in && _fseeki64(in, st.packed_at - (int64_t)head_size, SEEK_SET) == 0 &&
+                      fread(data.data(), 1, data.size(), in) == data.size();
+    if (in) fclose(in);
+    uint64_t head[2];
+    if (!read || (std::memcpy(head, data.data(), 16), head[0] != prog.key || head[1] != st.packed_size)) return false;
+    std::vector<uint8_t> plain;
+    const uint8_t* payload = nullptr;
+    size_t payload_size = 0;
+    if (!program_cache_payload(data.data() + head_size, st.packed_size, st.packed_kind, plain, &payload, &payload_size)) return false;
+    Reader r{payload, payload + payload_size};
+    Program head_of;
+    get_head(r, head_of);
+    const uint64_t n = r.count(1);
+    for (uint64_t k = 0; k < n && k <= stage && !r.bad; k++) {
+        Stage s;
+        s.nvn_stage = r.get<int>();
+        s.vk_stage = r.get<VkShaderStageFlagBits>();
+        int64_t store_at = 0;
+        std::vector<uint32_t> code;
+        if (!get_code(r, code, &store_at) || code.empty()) return false;
+        if (k == stage) return spirv.swap(code), s.vk_stage == st.vk_stage;
+        r.list(s.c1);
+        get_info(r, s.info);
+    }
+    return false;
+}
+}   // namespace
+
 bool program_cache_stage_code(const Program& prog, size_t stage, std::vector<uint32_t>& spirv) {
     if (stage >= prog.stages.size()) return false;
     const Stage& st = prog.stages[stage];
+    if (!st.code_at && st.packed_at) return packed_code(prog, stage, st, spirv);
     if (st.code_words && st.code_at) {   // (a program read from the cache: its stage's place in the file or the store)
         spirv.resize((size_t)st.code_words);
         if (st.code_at & kInStore) return read_code(nullptr, nullptr, st.code_at, st, spirv);
@@ -1144,8 +1241,12 @@ bool program_cache_stage_code(const Program& prog, size_t stage, std::vector<uin
     SavedCode saved{};
     {
         std::lock_guard sk(saved_code_mu);
-        const auto it = saved_code.find(saved_key(prog.key, prog.variant, (uint64_t)stage));
-        if (it == saved_code.end()) return false;
+        const uint64_t id = saved_key(prog.key, prog.variant, (uint64_t)stage);
+        const auto it = saved_code.find(id);
+        if (it == saved_code.end()) {
+            const auto kept = kept_code.find(id);
+            return kept != kept_code.end() && (spirv = kept->second.code, true);
+        }
         saved = it->second;
     }
     Stage where;   // (read_code takes the hash of the words from the stage)
@@ -1252,6 +1353,8 @@ void program_cache_read(FILE* in, std::mutex* mu, uint64_t key, const std::vecto
                 st.code_at = store_at ? store_at : d.at + (int64_t)(code_p + 8 - payload);
                 st.code_words = spirv.size();
                 st.record_at = d.at, st.record_size = d.size;
+            } else if (code_ok && !spirv.empty() && d.size <= UINT32_MAX) {   // (compressed: unpacked again when asked)
+                st.packed_at = d.at, st.packed_size = (uint32_t)d.size, st.packed_kind = d.kind;
             }
             r.list(st.c1);
             get_info(r, st.info);

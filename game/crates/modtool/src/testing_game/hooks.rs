@@ -1610,6 +1610,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         }
         "gfxRenderer" => g.post.set_renderer(a).map(|()| J::Null),
         "gfxReshadeSplit" => Ok(json!(g.post.reshade_split_now())),
+        "gfxBaseColours" => Ok(g.programs.base_colours()),
         "gfxConstants" => Ok(g.programs.constants()),
         "gfxCoat" => Ok(g.coat.now()),
         "gfxPost" => {

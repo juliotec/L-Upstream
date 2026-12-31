@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <iterator>
@@ -166,6 +167,8 @@ struct Roles {
     // with the module's ids they were lifted from, and the other invariant factors of those accumulators (their product, a node)
     uint32_t albedo[3] = {kNone, kNone, kNone};
     uint32_t albedo_id[3] = {0, 0, 0};
+    // Colour before the diffuse term loses the metal's share. Only tinting uses this, not the diffuse lighting recipe.
+    uint32_t material_id[3] = {};
     uint32_t scale = kNone;
     uint32_t scale_ids = 0;                    // (how many invariant factors besides the literals make `scale`)
     bool pi_factor = false;                    // (the accumulators had the 1/pi factor: the best sign that this is the diffuse term)

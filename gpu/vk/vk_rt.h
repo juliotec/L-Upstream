@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstdlib>
 
+#include "base_colour_push.h"
 #include "rt_scene_format.h"
 #include "vk_draw.h"
 #include "vk_internal.h"
@@ -309,24 +310,40 @@ int refl_state();
 /// now, made on a worker (behind the game's own builds) the first time a draw asks, kept for the session. null: no row wants one, the program takes no patch,
 /// or it is not made yet (a later draw asks again). The caller draws with it only when its pipelines are made (its graphics
 /// pipeline, and on the mesh fallback its compute pipelines), each on a worker behind the game's own builds: the program's own
-/// is drawn with until then, so a row switched on shows no gap and no draw waits
+/// is drawn with until then, so a row switched on shows no gap and no draw waits, but for a tint's
 /// `coated`: the draw takes a mod's coat (vk_coat.h coat::takes), whose patch is a bit of the variant beside the rows'.
-/// `ask` false: only a variant drawn with before, none made
-Program* lit_variant(const Program& plain, bool coated, bool ask = true);
+/// `colour`: the program's base colour layers (base_colour_spirv.h), null none; a variant is made for their shapes
+/// (BaseColour::shape_hash), and again when they change. `ask` false: only a variant drawn with before, none made.
+/// `wait`: one with a tint and no coat is made before this returns, but for one first asked for while its tint is prepared (tint_prepare)
+Program* lit_variant(const Program& plain, bool coated, const BaseColour* colour, bool ask = true, bool wait = true);
 /// What a draw tries, nth 0 to 2, the first whose pipelines are made: the variant wanted (asked for); while that one is being made, the
 /// one with the coat last drawn with, whatever rows it has (a row switched changes the light, never takes the coat away: a row's set
-/// is neutral while the row is off); else the rows' own (a coat coming takes no traced light away). null: none in that place
-Program* lit_choice(const Program& plain, bool coated, bool rows, int nth);
+/// is neutral while the row is off), for a draw with no tint; else the one with no coat, the rows' own (a coat coming takes no traced
+/// light away) or the tint's (asked for and waited for: nor does it take a tint away). null: none in that place
+Program* lit_choice(const Program& plain, bool coated, bool rows, const BaseColour* colour, int nth);
+/// Makes the colour variant of plain for layers ahead of its first draw (a program the game draws only now and then, the water's
+/// when Link swims), on a worker, and waits for nothing. Its pipelines still wait for the first draw, which knows the state.
+/// True: the variant is made. False: not yet, or not to be had (the caller asks again later: one that cannot be made costs a lookup)
+bool lit_warm(const Program& plain, const BaseColour& colour);
+/// A colour of a program asked for (its layers' shape, once a session): a worker makes the variant from the program cache, loaded by
+/// the game or not, and its pipelines in every state noted of the program (vk_draw.cpp prepare_tint_pipelines), so that no frame
+/// stops for them: neither the one the colour is set in nor the first in water. Before the hooks' table is published
+void tint_prepare(uint64_t program, const BaseColour& layers);
+/// Whether that is still on its way: draws take the game's colours meanwhile and wait for nothing
+bool tint_preparing(uint64_t program, uint64_t shape);
 /// A variant of plain drawn with (the render thread's). One with the coat comes in from its first draw, or goes on where the one before
 /// it was
 void lit_drawn(const Program& plain, Program& variant);
 /// Once a present: the variants of the coat drawn with for the first time lately come in a step (Program::coat_fade)
 void lit_present();
-/// The variant numbers of a program's lit variants: the plain program's XOR this, bits as lit_variant() makes them
-/// (0 to 7: XORed in, not OR'ed, as the mark's own bits lie where theirs go: two variants of one number would share their pipelines)
-constexpr uint64_t lit_mark(int bits) { return 0x5254000000004c49ull ^ static_cast<uint64_t>(bits) << 48; }
+/// The variant numbers of a program's lit variants: the plain program's XOR this, bits as lit_variant() makes them, and the tint's
+/// shapes (0 with none)
+/// (0 to 15: XORed in, not OR'ed, as the mark's own bits lie where theirs go: two variants of one number would share their pipelines)
+constexpr uint64_t lit_mark(int bits, uint64_t shape = 0) {
+    return 0x5254000000004c49ull ^ static_cast<uint64_t>(bits) << 48 ^ shape * 0x9e3779b97f4a7c15ull;
+}
 static_assert([] {
-    for (int a = 0; a < 8; a++)
+    for (int a = 0; a < 16; a++)
         for (int b = 0; b < a; b++)
             if (lit_mark(a) == lit_mark(b)) return false;
     return true;

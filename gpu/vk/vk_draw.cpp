@@ -74,6 +74,7 @@
 #include "flat_map.h"
 #include "settings/options.h"          // (opts.anisotropy: the Anisotropic filtering row; resolution_scale)
 #include "settings/settings.h"         // (settings_now().game_aa: the Anti-aliasing row)
+#include "base_colour_push.h"
 #include "vk_program_hooks.h"   // (longshot: the mods' program hooks, gfx.programs)
 #include "material_keys.h"
 #include "upscaler_rows.h"    // (upscale_lod_bias: which upscalers draw the 3D smaller)
@@ -1490,8 +1491,9 @@ void ensure_layout(Program& p) {
     vkCreateDescriptorSetLayout(dev.device, &li, nullptr, &p.set_layout);
     VkShaderStageFlags stages = 0;
     for (const Stage& st : p.stages) stages |= st.vk_stage;
+    static_assert(kPushSize == base_colour_push::rest && Shader::Backend::SPIRV::GUEST_PAGES_PUSH_OFFSET == base_colour_push::first + 16);
     // (SegBind: and the presence words NullShader's stages read, at PRESENCE_PUSH_OFFSET = kPushSize; 0 off Apple: as before)
-    const VkPushConstantRange range{stages, 0, kPushSize + 4u * p.presence_words};
+    const VkPushConstantRange range{stages, 0, p.base_colour ? base_colour_push::end : kPushSize + 4u * p.presence_words};
     VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pi.setLayoutCount = 1;
     pi.pSetLayouts = &p.set_layout;
@@ -1553,7 +1555,7 @@ void ensure_layout(Program& p) {
     }
     p.push_stages = stages;
     for (const Stage& st : p.stages) p.uses_render_area |= st.info.uses_render_area;
-    p.uses_push = p.uses_render_area;
+    p.uses_push = p.uses_render_area || p.base_colour;
     for (const Stage& st : p.stages) p.uses_push |= st.info.uses_rescaling_uniform;
     // (the page table: compute, and (EvilOOT) the graphics stages, which follow global memory as the fallback)
     for (const Stage& st : p.stages) p.uses_push |= st.info.uses_global_memory;
@@ -2743,6 +2745,7 @@ struct PipeEntry {
     std::atomic<VkPipeline> pipeline{VK_NULL_HANDLE};   // (a fast-linked one first, the worker's full build over it)
     std::atomic<uint8_t> how{0};   // (the census: how play made it, UseCounters::made_how; 0: before play, or not made)
     std::atomic<uint8_t> quick{0};   // (longshot: quick_pipeline's, before the full build: quick_pipe.h's kNone, kMaking, kTried)
+    std::atomic<bool> tint_late{false};   // (a tint's, first asked for while the tint was being prepared: no draw waits for it)
     std::atomic<uint8_t> fan_drawn{0};   // (longshot, FanKey's census on MoltenVK: drawn by a fan 1, by another triangle draw 2)
 };
 std::unordered_map<uint64_t, std::unique_ptr<PipeEntry>> pipelines;   // (the replay thread's)
@@ -5256,9 +5259,10 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
         // Keep a linked pipeline if one was already usable; otherwise null means the completed build failed.
         job->e->ready.store(true, std::memory_order_release);
     };
-    // (a draw that waits for it runs it at once if it is still queued: jobs_wait. A lit variant's, which no draw waits for, behind
-    // every build of the game's own: vk_rt_lit.cpp)
-    if (p.lit_made()) jobs_push_late(std::move(build), &e->ready, std::move(failed));
+    // (a draw that waits for it runs it at once if it is still queued: jobs_wait. A tint's is waited for, ahead of the others; any other
+    // lit variant's, which no draw waits for, behind every build of the game's own: vk_rt_lit.cpp)
+    if (p.tint_waited()) jobs_push(std::move(build), true, &e->ready, std::move(failed));
+    else if (p.lit_made()) jobs_push_late(std::move(build), &e->ready, std::move(failed));
     else jobs_push(std::move(build), false, &e->ready, std::move(failed));
     return remember(e);
 }
@@ -5503,8 +5507,8 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
         if (gate == driver_faults::Quarantine::kFaulted) {
             static std::atomic<int> told{0};
             if (told++ < 10)
-                logf("vk: a pipeline of %016llx left out: the driver faulted on that program (%s)", (unsigned long long)fault_key,
-                     driver_faults_path().c_str());
+                logf("vk: a pipeline of %016llx%s left out: the driver faulted on that program (%s)", (unsigned long long)p.key,
+                     material_keys::fault_note(p).c_str(), driver_faults_path().c_str());
             return VK_NULL_HANDLE;
         }
     }
@@ -5527,8 +5531,8 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
     }
     build_graphics_result = r;
     if (gated && fault_quarantine().end(fault_key, r == kDriverFault)) {
-        logf("vk: the driver faulted building a pipeline of %016llx: that program is not asked of it again (%s)",
-             (unsigned long long)fault_key, driver_faults_path().c_str());
+        logf("vk: the driver faulted building a pipeline of %016llx%s: that program is not asked of it again (%s)",
+             (unsigned long long)p.key, material_keys::fault_note(p).c_str(), driver_faults_path().c_str());
         driver_fault_note(fault_key);
     }
     if (cold && r == VK_PIPELINE_COMPILE_REQUIRED) return *cold = true, VK_NULL_HANDLE;
@@ -9788,7 +9792,7 @@ struct CmdBound {
                                           // the program's own descriptors, not another program's layout)
     VkPipelineLayout push_layout = VK_NULL_HANDLE;
     VkShaderStageFlags push_stages = 0;
-    uint8_t push_data[kPushSize]{};
+    uint8_t push_data[base_colour_push::end]{};
     bool push_valid = false;
     /// Commands recorded by something else bound a pipeline and set state of their own, but no index buffer (a masked
     /// clear): the next draw binds its pipeline, vertex streams and descriptors and sets its dynamic state again
@@ -9839,7 +9843,7 @@ void push_presence(VkCommandBuffer cmd, const Program& p) {
     vkCmdPushConstants(cmd, p.layout, p.push_stages, Shader::Backend::SPIRV::PRESENCE_PUSH_OFFSET, 4u * p.presence_words, data.data());
 }
 
-void push_constants(VkCommandBuffer cmd, const Program& p, const Targets* at, uint32_t fallback_first = 0) {
+void push_constants(VkCommandBuffer cmd, const Program& p, const Targets* at, uint32_t fallback_first = 0, const float* colour = nullptr) {
     checkpoint(cmd, p, at ? 'd' : 'c');
     {   // (frame overlap, vk_replay.cpp: each draw and dispatch counted here, where every one comes by whatever it pushes.
         // A dispatch, the mesh fallback's compute stages, and a draw whose program follows pointers through the page table
@@ -9853,7 +9857,7 @@ void push_constants(VkCommandBuffer cmd, const Program& p, const Targets* at, ui
         for (const Stage& st : p.stages)
             if (st.info.uses_global_memory) memory_tail_in_place(TAIL_POINTERS, p.key, 0);
     if (!p.uses_push) return;   // (most programs read none: a push a draw was ~5% of the replay's commands)
-    uint8_t data[kPushSize]{};
+    uint8_t data[base_colour_push::end]{};
     const float one = 1.0f;
     std::memcpy(data + Shader::Backend::SPIRV::RESCALING_LAYOUT_DOWN_FACTOR_OFFSET, &one, 4);
     {   // (guest memory's page table, for the pointers compute, task and mesh stages follow)
@@ -9884,17 +9888,19 @@ void push_constants(VkCommandBuffer cmd, const Program& p, const Targets* at, ui
         const float ra[4] = {(float)at->width, (float)at->height, 0.0f, 0.0f};
         std::memcpy(data + Shader::Backend::SPIRV::RENDERAREA_LAYOUT_OFFSET, ra, sizeof ra);
     }
+    const uint32_t size = p.base_colour ? base_colour_push::end : kPushSize;
+    if (p.base_colour && colour) base_colour_push::write(data, colour);
     if (p.presence_words) push_presence(cmd, p);   // (TexelDesc: its own range past the block, whatever the cache below)
     CmdBound& cb = bound();
     if (cmd_fast_on() && cb.push_valid && cb.push_layout == p.layout && cb.push_stages == p.push_stages &&
-        std::memcmp(cb.push_data, data, kPushSize) == 0)
+        std::memcmp(cb.push_data, data, size) == 0)
         return;
     FINE_N(FC_PUSHC, 1);
-    vkCmdPushConstants(cmd, p.layout, p.push_stages, 0, kPushSize, data);
+    vkCmdPushConstants(cmd, p.layout, p.push_stages, 0, size, data);
     if (cmd_fast_on()) {
         cb.push_layout = p.layout;
         cb.push_stages = p.push_stages;
-        std::memcpy(cb.push_data, data, kPushSize);
+        std::memcpy(cb.push_data, data, size);
         cb.push_valid = true;
     } else {
         cb.push_valid = false;
@@ -17924,6 +17930,19 @@ static void record_under_game_hud(VkCommandBuffer cmd, Texture* picture) {
 static bool scene_takers_no_engine() {
     return world_layer_any() || world_depth_wanted() || fx_depth_wanted() || material_depth_wanted() || sharpen_depth_wanted();
 }
+/// (once each) The count of a draw of a program with a base colour hook, for the log: what a hook's band.draw names to
+/// colour that model alone
+static void base_colour_draw_note(uint64_t program, uint32_t count, bool tinted) {
+    const uint64_t k = program ^ ((uint64_t)count * 0x9e3779b97f4a7c15ull);
+    thread_local std::unordered_set<uint64_t> seen_here;
+    if (seen_here.size() >= 1024 || !seen_here.insert(k).second) return;
+    static std::mutex mu;
+    static std::unordered_set<uint64_t> told;
+    std::lock_guard lk(mu);
+    if (told.size() < 256 && told.insert(k).second)
+        logf("vk: base colour %016llx: a draw of %u indices (%s)", (unsigned long long)program, count, tinted ? "tinted" : "original");
+}
+
 // ---- (RX_VK_PROG_MEMO) Per-thread 512x4-way program lookup memo (~160 KiB entries alone, plus vattr_cold, compiled
 // answers, 64 KiB FastSlotAns, and 1-slot ProgFastMru); all cold miss/slow-validate logic is split out into noinline
 // cold helpers so the hit fast path stays compact in .text.hot with zero AST/CFG perturbation in draw() and dispatch().
@@ -19611,7 +19630,17 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     // (the Ray tracing rows that change the game's own lighting, global illumination and reflections: a lit program's variant,
     // vk_rt_lit.cpp, drawn with once everything it needs is made on a worker, its full pipeline and, for the mesh fallback, its
     // compute pipelines; the program's own until then, so a row switched on shows no gap and the draw never waits for it. And a
-    // mod's coat over what faces the sky, vk_coat.h: a variant as well, for the draws that take it)
+    // mod's coat over what faces the sky, vk_coat.h: a variant as well, for the draws that take it. A mod's base colour too, which is
+    // waited for: a change of material, such as water entry, must keep the tint on the first draw)
+    static const bool has_diagnostic_colour = std::getenv("RX_VK_RECOLOUR") != nullptr;
+    const BaseColour* colour = has_diagnostic_colour ? diagnostic_recolour(cp->key) : nullptr;
+    uint32_t colour_note_count = 0;
+    if (!colour && material_hooks && !material_hooks->colours.empty()) {
+        // (a direct draw's count names its model, gfx.programs.baseColour's band.draw: an indirect one's is not known here)
+        const uint32_t count = d.indirect || d.mesh ? 0 : (uint32_t)d.count;
+        colour = material_hooks->base_colour(cp->key, count);
+        if (count && material_hooks->has_colour(cp->key)) colour_note_count = count;
+    }
     const Program* const unlit = cp;   // (the game's own: what is asked of its code is asked of this one, a variant is in no program cache)
     PipeEntry* lit_pipe = nullptr;   // (the variant's pipeline, found here: not looked up again below)
     VkPrimitiveTopology lit_topo = topo;
@@ -19728,24 +19757,30 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     const bool coated = coat::wanted() && coat::takes(s, at.n, at.color_format[0], at.width, at.height);
     const bool rows = rt::on() && (rt::mode() & (rt::kGI | rt::kRefl));
-    if (!glass && (coated || rows) && !rt_capture_only && !cp->compute) {
+    if (!glass && (coated || rows || colour) && !rt_capture_only && !cp->compute) {
         for (int nth = 0; nth < 3 && !lit_pipe; nth++) {
-            Program* variant = rt::lit_choice(*unlit, coated, rows, nth);
+            Program* variant = rt::lit_choice(*unlit, coated, rows, colour, nth);
             if (!variant || (variant->coat_set && !coat::drawable())) continue;
             if (!variant->layout) ensure_layout(*variant);
             // (failed: no layout for its sets, ensure_layout; the program's own is drawn with)
             if (variant->failed) continue;
             lit_topo = pipeline_topology(*variant, topo);
             PipeEntry* pipe = graphics_pipeline(*variant, s, at, lit_topo, types);
-            const auto made = [](const PipeEntry* e) {
+            const auto made = [&](PipeEntry* e) {
+                if (e && variant->tint_waited() && !e->ready.load(std::memory_order_acquire)) {
+                    // (a colour just set: its pipelines are on their way, and the game's colours stay until they are there)
+                    if (colour && rt::tint_preparing(unlit->key, colour->shape_hash)) e->tint_late = true;
+                    if (!e->tint_late) wait_for(e->ready);
+                }
                 return e && e->ready.load(std::memory_order_acquire) && e->pipeline.load(std::memory_order_acquire);
             };
-            // (a draw that may go as a list of its triangles, ProvokingFirst below, has the list's pipeline made as well: neither is waited for)
+            // (a draw that may go as a list of its triangles, ProvokingFirst below, has the list's pipeline made as well: neither is waited for, but for a tint's)
             if (made(pipe) && (!provoking_may(*variant, d, lit_topo) || made(graphics_pipeline(*variant, s, at, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, types))) &&
                 (!variant->fallback || fallback_pipelines_made_late(*variant)))
                 cp = variant, lit_pipe = pipe, rt::lit_drawn(*unlit, *variant);
         }
     }
+    if (colour_note_count) base_colour_draw_note(cp->key, colour_note_count, cp->base_colour);
     // (the program for the bound state; after the seam, p: it, or its segmented variant, SegBind)
     Program& plain = const_cast<Program&>(*cp);
     if (plain.fallback_task && !d.indirect) {
@@ -19863,7 +19898,12 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         const SegSig sig = seg_sig_of(s, plain, &refused);
         if (refused) SKIP_HERE();
         if (sig.hash != 0) {
-            const Program* sp = program_segmented(s, *unlit, sig, types);   // (of a lit variant's draw too: the game's own light, no snow)
+            if (plain.base_colour) {   // (its pieces are the game's own code: no tint, which is only in the variant's)
+                static std::atomic<int> told{0};
+                if (told++ < 3)
+                    logf("vk: base colour %016llx: a draw with descriptors in pieces is drawn in the game's colours", (unsigned long long)plain.key);
+            }
+            const Program* sp = program_segmented(s, *unlit, sig, types);   // (of a lit variant's draw too: the game's own light, no snow, no tint)
             if (!sp) {
                 seg_variant_lost(plain, sig);
                 SKIP_HERE();
@@ -20532,7 +20572,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     if (glass) [[unlikely]] glass_bind(cmd, p, glass, *material, glass_mesh, d.count, (s.color.blend_en & 1) != 0);
     {
         FINE_SCOPE(FT_PUSHC);
-        push_constants(cmd, p, &at);
+        push_constants(cmd, p, &at, 0, colour ? colour->colour : nullptr);
     }
     if (watched(p.key)) {   // (RX_VK_WATCH_PROG: the draw's state, 80 lines)
         static std::atomic<int> n{0};
@@ -25824,6 +25864,21 @@ VkPipeline pipeline_from_caches(const Program& p, const PipeNote& n, bool* cold)
     const VkPipeline pl = build_graphics(p, n.s, note_targets(n), (VkPrimitiveTopology)n.topo, -1, cold);
     ask_start_first = false;
     return pl;
+}
+int prepare_tint_pipelines(const Program& plain, const Program& tint) {
+    int made = 0;
+    auto note = std::make_unique<PipeNote>();
+    programs_find_note(plain, *note, [&](const PipeNote& n) {
+        const auto topo = VkPrimitiveTopology(n.topo);
+        const uint64_t key = pipeline_key(tint, n.s, note_targets(n), topo);
+        if (!key || key == n.key) return false;
+        bool cold = false;
+        VkPipeline pl = pipeline_from_caches(tint, n, &cold);
+        if (!pl) pl = build_graphics(tint, n.s, note_targets(n), topo);
+        made += pl && pipeline_keep_ready(key, pl);
+        return false;   // (every note)
+    });
+    return made;
 }
 // Worker path. Only the original program has a saved note. Its target and
 // vertex state also describe the replacement, but the variant key is new.

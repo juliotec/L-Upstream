@@ -395,18 +395,23 @@ VkPipeline programs_retry_deferred(const Program& p, uint64_t key, const NvnStat
     return VK_NULL_HANDLE;
 }
 
-bool programs_material_note(const Program& plain, PipeNote& out) {
+bool programs_find_note(const Program& plain, PipeNote& out, const std::function<bool(const PipeNote&)>& take) {
     if (!index_ready.load(std::memory_order_acquire)) return false;
     const auto it = index_notes.find(plain.key);
     if (it == index_notes.end()) return false;
     for (const auto& ref : it->second) {
         if (ref.variant != plain.variant || !pipe_note_at(own_handle(pipe_notes_file(), 1), ref.at, &out)) continue;
-        if (out.prog == plain.key && out.variant == plain.variant && out.key == ref.key && out.n == 1 &&
-            out.has_depth && out.depth_format == VK_FORMAT_D32_SFLOAT && out.samples == VK_SAMPLE_COUNT_1_BIT &&
-            out.topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && temporal_scene_format(VkFormat(out.color_format[0])) &&
-            note_key_holds(plain, out)) return true;
+        if (out.prog == plain.key && out.variant == plain.variant && out.key == ref.key && note_key_holds(plain, out) && take(out))
+            return true;
     }
     return false;
+}
+
+bool programs_material_note(const Program& plain, PipeNote& out) {
+    return programs_find_note(plain, out, [](const PipeNote& n) {
+        return n.n == 1 && n.has_depth && n.depth_format == VK_FORMAT_D32_SFLOAT && n.samples == VK_SAMPLE_COUNT_1_BIT &&
+               n.topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && temporal_scene_format(VkFormat(n.color_format[0]));
+    });
 }
 
 /// RX_VK_LOAD, or the default (load_default.h): create where no earlier session's first uses waited too long for loads (with

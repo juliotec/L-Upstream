@@ -11,7 +11,7 @@ why = "vk_host fills version 66's, 72's and 73's members"
 file = "game/game.h"
 has = ["#define GAME_HOOK_WATCH 1\n", "#define GAME_HOOK_PIPELINE 2\n", "#define GAME_HOOK_CURVE 3\n", "#define GAME_HOOK_CONSTANT 4\n",
        "#define GAME_HOOK_HISTORY 5\n", "#define GAME_HOOK_WORLD 6\n", "#define GAME_HOOK_SKIP_DRAWS 7\n",
-       "#define GAME_HOOK_MATERIAL 8\n", "#define GAME_HOOK_MATERIAL_PRELOAD 9\n",
+       "#define GAME_HOOK_MATERIAL 8\n", "#define GAME_HOOK_MATERIAL_PRELOAD 9\n", "#define GAME_HOOK_BASE_COLOUR 10\n",
        "#define GAME_PASS_AFTER_DRAW 4\n", "const struct GameProgramHookList *game_program_hooks(void);"]
 why = "the hooks' kinds and list as the mods' ABI numbers them"
 
@@ -19,7 +19,7 @@ why = "the hooks' kinds and list as the mods' ABI numbers them"
 file = "gpu/vk/vk_draw.cpp"
 has = ["hooks->patch(ub_prog_key, index, cur->mapped + at, n,", "hooks->bias(p.key,", "fx_run_after(cmd, key, tex)", "ht->history(p.key)",
        "history_blend(cmd, tex, level, layer, hk)", "cb.dyn_fast.hooks_gen == hooks_gen",
-       "hooks->skips_draws(cp->key)) return;"]
+       "material_hooks->skips_draws(cp->key)) return;", "material_hooks->base_colour(cp->key, count)"]
 why = "a draw asks the hooks if it should be skipped and for its constants, bias, effects after it and history; the fast path follows the hooks' generation"
 
 [[rule]]

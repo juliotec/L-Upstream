@@ -8,6 +8,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cmath>
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include "../../game/game.h"
+#include "base_colour_push.h"
 #include "fx_spirv.h"
 
 namespace program_hooks {
@@ -213,6 +215,30 @@ struct Table {
     std::vector<uint64_t> watched;   // (sorted, no repeats)
     std::vector<uint64_t> skipped_draws;   // (sorted, no repeats)
     std::vector<Pipeline> pipelines;
+    struct Colour {
+        uint64_t program;
+        uint32_t draw;   // (only the program's draws of this many indices; 0 its others)
+        BaseColour layers;   // (each base colour hook of the program and draw a layer, in the list's order: base_colour_push.h)
+    };
+    std::vector<Colour> colours;   // (sorted by program, then draw: a draw's lookup is a binary search, whatever the list's length)
+    /// The layers of program key's draw of count indices: those of the hooks that name the count, else the program's
+    /// others (a model of several the program draws has four layers of its own). Null too when they are all cleared: the game's own
+    /// program draws it, and no variant is made or waited for
+    const BaseColour* base_colour(uint64_t key, uint32_t count) const {
+        const BaseColour* all = nullptr;
+        for (auto c = first_colour(key); c != colours.end() && c->program == key; ++c) {
+            if (c->draw == count && count) return c->layers.on() ? &c->layers : nullptr;
+            if (!c->draw) all = &c->layers;
+        }
+        return all && all->on() ? all : nullptr;
+    }
+    bool has_colour(uint64_t key) const {
+        const auto c = first_colour(key);
+        return c != colours.end() && c->program == key;
+    }
+    std::vector<Colour>::const_iterator first_colour(uint64_t key) const {
+        return std::lower_bound(colours.begin(), colours.end(), key, [](const Colour& c, uint64_t k) { return c.program < k; });
+    }
     std::vector<Constant> constants;   // (sorted by program, then buffer, then word)
     std::vector<std::shared_ptr<const Curve>> curves;   // (shared: a program being translated keeps its own)
     uint64_t curves_hash = 0;   // (of every curve's: 0 none; a change drops the programs picked before it)
@@ -224,7 +250,7 @@ struct Table {
     std::vector<const char*> refused;   // (a reason for each hook left out, for the log)
 
     bool empty() const {
-        return watched.empty() && skipped_draws.empty() && pipelines.empty() && constants.empty() && curves.empty() &&
+        return watched.empty() && skipped_draws.empty() && pipelines.empty() && colours.empty() && constants.empty() && curves.empty() &&
                histories.empty() && materials.empty();
     }
 
@@ -306,6 +332,50 @@ struct Table {
             if (c->may_take(words)) return c;
         return nullptr;
     }
+};
+
+/// The colour hooks' variants to make ready ahead of their first draw (vk_program_hooks.cpp warm_colours): one for each program and
+/// layers' shape with a colour on. Each new table is taken whole, and one made stays made while the shape is the same: a colour that
+/// changes on every present (a new table each time) asks for nothing again
+class WarmList {
+public:
+    void take(const Table* now) {
+        std::vector<One> next;
+        bool fresh = false;
+        for (size_t i = 0; now && i < now->colours.size(); i++) {
+            const Table::Colour& c = now->colours[i];
+            if (!c.layers.on()) continue;
+            const One* was = find(c.program, c.layers.shape_hash);
+            fresh |= !was;
+            next.push_back({c.program, c.layers.shape_hash, i, was && was->made});
+        }
+        list = std::move(next);
+        if (fresh) tick = 0;
+    }
+
+    /// Once a present: every 30, and at once for a new shape, make(colour) for each not made yet; true once it is
+    template <class Make>
+    void step(const Table& now, Make&& make) {
+        if (tick++ % 30) return;
+        for (One& one : list)
+            if (!one.made) one.made = make(now.colours[one.index]);
+    }
+
+private:
+    struct One {
+        uint64_t program, shape;
+        size_t index;   // (in the table's colours)
+        bool made;
+    };
+    /// (in the program's order, as the table's colours are)
+    const One* find(uint64_t program, uint64_t shape) const {
+        auto one = std::lower_bound(list.begin(), list.end(), program, [](const One& o, uint64_t p) { return o.program < p; });
+        for (; one != list.end() && one->program == program; ++one)
+            if (one->shape == shape) return &*one;
+        return nullptr;
+    }
+    std::vector<One> list;
+    uint32_t tick = 0;
 };
 
 template<class Read>
@@ -479,6 +549,11 @@ inline bool matches_indices(const Material& m, uint64_t address, Read read) {
 /// Why hook h is left out (null: it is taken)
 inline const char* refuse(const GameProgramHook& h) {
     switch (h.kind) {
+    case GAME_HOOK_BASE_COLOUR:
+        if (!h.program) return "it names no program";
+        for (float f : h.base_colour)
+            if (!std::isfinite(f)) return "its base colour tint has a non-finite value";
+        return nullptr;
     case GAME_HOOK_WATCH:
     case GAME_HOOK_SKIP_DRAWS:
         return h.program ? nullptr : "it names no program";
@@ -550,6 +625,13 @@ inline std::shared_ptr<const Table> take(const GameProgramHookList* l, const Tab
             continue;
         }
         switch (h.kind) {
+        case GAME_HOOK_BASE_COLOUR: {   // (the program's (and draw's) layers, up to four: a fifth is left out)
+            auto c = std::find_if(t->colours.begin(), t->colours.end(),
+                                  [&](const Table::Colour& c) { return c.program == h.program && c.draw == h.base_colour_draw; });
+            if (c == t->colours.end()) c = t->colours.insert(t->colours.end(), {h.program, h.base_colour_draw, {}});
+            if (!c->layers.add(h.base_colour)) t->refused.push_back("its program has four base colour layers already");
+            break;
+        }
         case GAME_HOOK_WATCH: t->watched.push_back(h.program); break;
         case GAME_HOOK_SKIP_DRAWS: t->skipped_draws.push_back(h.program); break;
         case GAME_HOOK_PIPELINE:
@@ -641,6 +723,9 @@ inline std::shared_ptr<const Table> take(const GameProgramHookList* l, const Tab
     t->watched.erase(std::unique(t->watched.begin(), t->watched.end()), t->watched.end());
     std::sort(t->skipped_draws.begin(), t->skipped_draws.end());
     t->skipped_draws.erase(std::unique(t->skipped_draws.begin(), t->skipped_draws.end()), t->skipped_draws.end());
+    std::sort(t->colours.begin(), t->colours.end(), [](const Table::Colour& a, const Table::Colour& b) {
+        return a.program != b.program ? a.program < b.program : a.draw < b.draw;
+    });
     // (stable: two hooks on one word both apply, in the list's order)
     std::stable_sort(t->constants.begin(), t->constants.end(), [](const Constant& a, const Constant& b) {
         return a.program != b.program ? a.program < b.program : a.buffer != b.buffer ? a.buffer < b.buffer : a.word < b.word;

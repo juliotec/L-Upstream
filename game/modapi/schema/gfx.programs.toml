@@ -227,6 +227,24 @@ returns = { type = "ProgramHook", doc = "The hook, live until it is released or 
 throws = ["LimitError"]
 
 [[function]]
+name = "baseColour"
+since = "0.1"
+permission = "gfx.constants"
+contexts = ["mod"]
+doc = """Tints a lit fragment program's base colour before lighting, where a band of its colours is: one part of a \
+material (a tunic's cloth, not its trim), each pixel at its own brightness, so the game's shading stays. Up to four hooks \
+on one key are its layers, each part its own band and colour, applied in the order they were made (a fifth is left out). \
+Unsupported programs stay unchanged. Call setTint to change the colour on a later frame, clearTint to show the game's own. For Longshot's own system mods only (a PermissionError for any other): another mod colours Link's parts with `setColour` of `system/tunic-colours`."""
+ts = "baseColour(program: string, colour: string, band?: BaseColourBand): ProgramHook"
+params = [
+  { name = "program", type = "string", doc = "The program's nonzero key, 16 hex digits." },
+  { name = "colour", type = "string", doc = "The colour the part takes, `#rrggbb`." },
+  { name = "band", type = "BaseColourBand", optional = true, doc = "Which of the program's colours are the part; left out, the default band: every coloured pixel (greys are left out)." },
+]
+returns = { type = "ProgramHook", doc = "The hook, live until it is released or the mod stops." }
+throws = ["LimitError"]
+
+[[function]]
 name = "scaleConstant"
 since = "0.1"
 permission = "gfx.constants"

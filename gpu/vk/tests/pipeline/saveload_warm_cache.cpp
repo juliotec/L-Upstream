@@ -45,7 +45,8 @@ struct Program {
     bool refractive = false;
     uint8_t rt_refl = 0;
     uint8_t coat_set = 0;     // (a mod's coat, vk_coat.h)
-    bool lit_made() const { return rt_gi || rt_refl || coat_set || refractive; }
+    bool lit_made() const { return rt_gi || rt_refl || coat_set || base_colour || refractive; }
+    bool tint_waited() const { return base_colour && !coat_set; }
     bool modules_dropped = false;
     bool mesh = false;
     struct StageStub {
@@ -59,6 +60,7 @@ struct Program {
         } info{};
     };
     std::vector<StageStub> stages{};
+    bool base_colour = false;
 };
 
 struct NvnState {

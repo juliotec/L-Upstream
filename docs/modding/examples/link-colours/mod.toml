@@ -1,0 +1,397 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "local/link-colours"
+name = "Link Colours"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.tsx"
+permissions = ["ui.settings"]
+dependencies = ["system/tunic-colours"]
+
+[game]
+builds = ["*"]
+
+[[settings]]
+id = "cycle"
+type = "toggle"
+label = "Cycle colours"
+default = false
+help = "On: every part of Link fades smoothly from colour to random colour, a new one every 2 seconds, whatever its own switch says. Off: your colours come back."
+
+[[settings]]
+id = "kokiri_tunic_on"
+type = "toggle"
+label = "Kokiri tunic: my colour"
+default = false
+help = "On: the Kokiri tunic takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "kokiri_tunic"
+type = "color"
+label = "Kokiri tunic colour"
+default = "#dc1634"
+
+[[settings]]
+id = "goron_tunic_on"
+type = "toggle"
+label = "Goron tunic: my colour"
+default = false
+help = "On: the Goron tunic takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "goron_tunic"
+type = "color"
+label = "Goron tunic colour"
+default = "#1685ff"
+
+[[settings]]
+id = "zora_tunic_on"
+type = "toggle"
+label = "Zora tunic: my colour"
+default = false
+help = "On: the Zora tunic takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "zora_tunic"
+type = "color"
+label = "Zora tunic colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "hat_trim_on"
+type = "toggle"
+label = "Hood trim: my colour"
+default = false
+help = "On: the hood's trim and embroidery (adult; the Kokiri hood's takes the tunic's colour while this is off) takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "hat_trim"
+type = "color"
+label = "Hood trim colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "leather_on"
+type = "toggle"
+label = "Leather: my colour"
+default = false
+help = "On: Link's leather takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "leather"
+type = "color"
+label = "Leather colour"
+default = "#202020"
+
+[[settings]]
+id = "hair_on"
+type = "toggle"
+label = "Hair: my colour"
+default = false
+help = "On: Link's hair takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "hair"
+type = "color"
+label = "Hair colour"
+default = "#ffffff"
+
+[[settings]]
+id = "master_sword_on"
+type = "toggle"
+label = "Master Sword hilt: my colour"
+default = false
+help = "On: the Master Sword's grip wrap, guard and pommel take the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "master_sword"
+type = "color"
+label = "Master Sword hilt colour"
+default = "#dc1634"
+
+[[settings]]
+id = "master_sheath_on"
+type = "toggle"
+label = "Master Sword scabbard: my colour"
+default = false
+help = "On: the Master Sword's scabbard takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "master_sheath"
+type = "color"
+label = "Master Sword scabbard colour"
+default = "#dc1634"
+
+[[settings]]
+id = "kokiri_sword_on"
+type = "toggle"
+label = "Kokiri Sword hilt: my colour"
+default = false
+help = "On: the Kokiri Sword's wooden hilt takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "kokiri_sword"
+type = "color"
+label = "Kokiri Sword hilt colour"
+default = "#1685ff"
+
+[[settings]]
+id = "deku_shield_on"
+type = "toggle"
+label = "Deku Shield: my colour"
+default = false
+help = "On: the Deku Shield's spiral takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "deku_shield"
+type = "color"
+label = "Deku Shield colour"
+default = "#1685ff"
+
+[[settings]]
+id = "hylian_shield_on"
+type = "toggle"
+label = "Hylian Shield: my colour"
+default = false
+help = "On: the Hylian Shield's blue field takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "hylian_shield"
+type = "color"
+label = "Hylian Shield colour"
+default = "#a248ff"
+
+[[settings]]
+id = "hylian_crest_on"
+type = "toggle"
+label = "Hylian Shield crest: my colour"
+default = false
+help = "On: the Hylian Shield's red bird takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "hylian_crest"
+type = "color"
+label = "Hylian Shield crest colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "mirror_shield_on"
+type = "toggle"
+label = "Mirror Shield: my colour"
+default = false
+help = "On: the Mirror Shield's frame and mirror takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "mirror_shield"
+type = "color"
+label = "Mirror Shield colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "bow_on"
+type = "toggle"
+label = "Bow: my colour"
+default = false
+help = "On: the Fairy Bow takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "bow"
+type = "color"
+label = "Bow colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "arrow_on"
+type = "toggle"
+label = "Arrow: my colour"
+default = false
+help = "On: the arrow takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "arrow"
+type = "color"
+label = "Arrow colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "hookshot_on"
+type = "toggle"
+label = "Hookshot: my colour"
+default = false
+help = "On: the Hookshot and Longshot takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "hookshot"
+type = "color"
+label = "Hookshot colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "bow_grip_on"
+type = "toggle"
+label = "Bow grip: my colour"
+default = false
+help = "On: the Fairy Bow's grip and wraps takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "bow_grip"
+type = "color"
+label = "Bow grip colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "hammer_on"
+type = "toggle"
+label = "Megaton Hammer: my colour"
+default = false
+help = "On: the Megaton Hammer takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "hammer"
+type = "color"
+label = "Megaton Hammer colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "iron_boots_on"
+type = "toggle"
+label = "Iron Boots: my colour"
+default = false
+help = "On: the Iron Boots takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "iron_boots"
+type = "color"
+label = "Iron Boots colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "hover_boots_on"
+type = "toggle"
+label = "Hover Boots: my colour"
+default = false
+help = "On: the Hover Boots takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "hover_boots"
+type = "color"
+label = "Hover Boots colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "lens_of_truth_on"
+type = "toggle"
+label = "Lens of Truth: my colour"
+default = false
+help = "On: the Lens of Truth's goggles takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "lens_of_truth"
+type = "color"
+label = "Lens of Truth colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "keaton_mask_on"
+type = "toggle"
+label = "Keaton Mask: my colour"
+default = false
+help = "On: the Keaton Mask takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "keaton_mask"
+type = "color"
+label = "Keaton Mask colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "skull_mask_on"
+type = "toggle"
+label = "Skull Mask: my colour"
+default = false
+help = "On: the Skull Mask takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "skull_mask"
+type = "color"
+label = "Skull Mask colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "spooky_mask_on"
+type = "toggle"
+label = "Spooky Mask: my colour"
+default = false
+help = "On: the Spooky Mask takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "spooky_mask"
+type = "color"
+label = "Spooky Mask colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "bunny_hood_on"
+type = "toggle"
+label = "Bunny Hood: my colour"
+default = false
+help = "On: the Bunny Hood takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "bunny_hood"
+type = "color"
+label = "Bunny Hood colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "goron_mask_on"
+type = "toggle"
+label = "Goron Mask: my colour"
+default = false
+help = "On: the Goron Mask takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "goron_mask"
+type = "color"
+label = "Goron Mask colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "zora_mask_on"
+type = "toggle"
+label = "Zora Mask: my colour"
+default = false
+help = "On: the Zora Mask takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "zora_mask"
+type = "color"
+label = "Zora Mask colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "gerudo_mask_on"
+type = "toggle"
+label = "Gerudo Mask: my colour"
+default = false
+help = "On: the Gerudo Mask takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "gerudo_mask"
+type = "color"
+label = "Gerudo Mask colour"
+default = "#ffcb28"
+
+[[settings]]
+id = "mask_of_truth_on"
+type = "toggle"
+label = "Mask of Truth: my colour"
+default = false
+help = "On: the Mask of Truth takes the colour below. Off: the game's own colour."
+
+[[settings]]
+id = "mask_of_truth"
+type = "color"
+label = "Mask of Truth colour"
+default = "#ffcb28"

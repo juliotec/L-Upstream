@@ -49,6 +49,16 @@ replace = [
 ]
 output = "pending glass inspected stages before publication"
 
+[[draw_readiness.mutant]]
+name = "first wet draw falls back to original colours"
+replace = [
+  ["if (e && variant->tint_waited() && !e->ready.load(std::memory_order_acquire))", "if (false)"],
+]
+
+[[draw_readiness.mutant]]
+name = "a colour just set stops the frame for each pipeline"
+replace = [["if (!e->tint_late) wait_for(e->ready);", "wait_for(e->ready);"]]
+
 [stats_meta]
 source = "gpu/vk/vk_draw.cpp"
 block = "struct StatsMeta {"

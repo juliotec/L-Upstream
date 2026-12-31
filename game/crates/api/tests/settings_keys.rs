@@ -29,6 +29,16 @@ const FROZEN: &[(&str, &str)] = &[
     ("benchmark_preset", "game:BENCHMARK"),      // (#2501: the Benchmark system mod's settings for Run benchmark)
     ("button_prompts", "&opts.prompts"),
     ("camera_speed", "&opts.camera_speed"),
+    ("kokiri_tunic_colour", "game:TUNIC_COLOURS"),
+    ("kokiri_tunic_colour_hex", "game:TUNIC_COLOURS"),
+    ("goron_tunic_colour", "game:TUNIC_COLOURS"),
+    ("goron_tunic_colour_hex", "game:TUNIC_COLOURS"),
+    ("zora_tunic_colour", "game:TUNIC_COLOURS"),
+    ("zora_tunic_colour_hex", "game:TUNIC_COLOURS"),
+    ("leather_colour", "game:TUNIC_COLOURS"),
+    ("leather_colour_hex", "game:TUNIC_COLOURS"),
+    ("hair_colour", "game:TUNIC_COLOURS"),
+    ("hair_colour_hex", "game:TUNIC_COLOURS"),
     ("fall_snow", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
     ("lie_snow", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
     ("lights_editor", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)

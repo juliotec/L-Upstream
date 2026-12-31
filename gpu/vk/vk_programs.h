@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <unordered_set>
 #include <vector>
 
@@ -45,6 +46,8 @@ void programs_frames_note();
 void programs_index(std::vector<NoteRef> notes, const std::unordered_set<uint64_t>& compute_keys);
 /// A deferred draw missed with its live blend state. Ask the caches with the prepared note, as at program creation.
 VkPipeline programs_retry_deferred(const Program& p, uint64_t key, const NvnState& s);
+/// The first verified note of this exact source variant that take accepts, read into out; false: none, or no index yet. Any thread
+bool programs_find_note(const Program& plain, PipeNote& out, const std::function<bool(const PipeNote&)>& take);
 /// A verified scene note for this exact source variant when the index is ready.
 bool programs_material_note(const Program& plain, PipeNote& out);
 /// (program_cache_load, shader_mu held) a load queued for that program key is run here if no worker has begun it, or waited for,

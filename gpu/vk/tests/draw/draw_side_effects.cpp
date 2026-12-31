@@ -4,6 +4,7 @@
 // wait; a non-number ignored); RX_VK_PIPE_SKIP=0 waits for every pipeline, 2 restores the old skip; and the quick path
 // (RX_VK_PIPE_WAIT_MS's brief wait). The switches are read once into statics: each combination a process of its own.
 #include "std_all.h"
+#include "gpu/vk/base_colour_push.h"
 #include "gpu/vk/translate_wait.h"
 #include "gpu/vk/quick_pipe.h"
 #include "self_run.h"
@@ -38,11 +39,15 @@ struct Stages {
     }
     auto end() const { return values.end(); }
 };
+void base_colour_draw_note(uint64_t, uint32_t, bool) {}
+const BaseColour* diagnostic_recolour(uint64_t) { return nullptr; }
 struct Program {
     uint64_t key = 1;
+    bool base_colour = false;
     std::atomic<bool> ready{false};
     bool failed = false, fallback = false, fallback_task = false, compute = false;
     int coat_set = 0;   // (a lit variant's: none here)
+    bool tint_waited() const { return base_colour && !coat_set; }
     int layout = 1, fallback_topology = 0;
     Stages stages{&ready, {}};
 };
@@ -50,6 +55,7 @@ struct PipeEntry {
     std::atomic<bool> ready{false};
     std::atomic<VkPipeline> pipeline{0};
     std::atomic<unsigned char> how{0}, quick{0};
+    std::atomic<bool> tint_late{false};
 };
 // (the census's first-use report, gpu/vk/vk_programs.h: off here)
 struct { bool on = false; void skipped() {} void pipeline(bool, bool) {} void pipeline_made(unsigned char) {} } use;
@@ -71,7 +77,10 @@ struct DrawArgs {
 };
 // A pending glass draw watches for later color writes to its target.
 struct Hooks {
-    std::vector<int> materials{1};
+    std::vector<int> materials{1}, colours;
+    BaseColour tint{};
+    const BaseColour* base_colour(uint64_t, uint32_t) const { return &tint; }
+    bool has_colour(uint64_t) const { return false; }
     bool skips_draws(uint64_t) const { return false; }
     bool material(uint64_t, uint32_t) const { return false; }
 } hooks;
@@ -86,7 +95,7 @@ struct {
     bool begins_bloom(const Targets&) const { return bloom; }
     bool can_use_scene_depth(const NvnState&, const Targets&, uint64_t) const { return false; }
 } glass_batch;
-const Hooks* program_hooks_now() { return glass_batch.draws.empty() ? nullptr : &hooks; }
+const Hooks* program_hooks_now() { return glass_batch.draws.empty() && hooks.colours.empty() ? nullptr : &hooks; }
 bool program_is_world_composite(uint64_t) { return false; }
 bool program_world_composite_told() { return glass_batch.bloom; }
 bool captured_scene = false, checked_scene = false;
@@ -114,8 +123,19 @@ namespace rt {
 enum : int { kGI = 4, kRefl = 8 };
 inline bool on() { return false; }
 inline int mode() { return 0; }
-inline Program* lit_choice(const Program&, bool, bool, int) { std::abort(); }
-inline void lit_drawn(const Program&, Program&) { std::abort(); }
+Program tinted;
+// (a variant not built yet, `cold`: the draw's own call builds it, as lit_variant's wait does, and gets it back)
+bool cold = false;
+int builds = 0;
+inline Program* lit_choice(const Program&, bool, bool, const BaseColour*, int nth) {
+    if (nth) return nullptr;
+    if (cold) cold = false, ++builds, tinted.ready.store(true, std::memory_order_release);
+    return &tinted;
+}
+inline void lit_drawn(const Program&, Program&) {}
+// (the tint's pipelines being built ahead on a worker, vk_rt_lit.cpp)
+bool preparing = false;
+[[maybe_unused]] inline bool tint_preparing(uint64_t, uint64_t) { return preparing; }
 }
 // (a mod's coat, vk_coat.h: none here)
 namespace coat {
@@ -125,7 +145,9 @@ inline bool takes(const NvnState&, int, int, int, int) { std::abort(); }
 }
 bool fallback_pipelines_made_late(Program&) { std::abort(); }
 Program* current;
-PipeEntry pipe_entry;
+PipeEntry pipe_entry, tint_pipe;
+bool tint_has_pipe;   // (the tint variant's pipeline is its own, apart from the game's)
+int tint_waits;
 int effect;
 Stage shader_stage(int kind) {
     Stage s;
@@ -162,6 +184,7 @@ void seg_variant_lost(const Program&, const SegSig&) { ++seg_lost_logs; }
 bool jobs_wait(const std::atomic<bool>& ready) {
     if (&ready == &current->ready) { ++translation_waits; publish(); }
     else if (&ready == &seg_pipe.ready) { ++seg_waits; seg_pipe.pipeline.store(3); seg_pipe.ready.store(true, std::memory_order_release); }
+    else if (&ready == &tint_pipe.ready) { ++tint_waits; tint_pipe.pipeline.store(5); tint_pipe.ready.store(true, std::memory_order_release); }
     else { ++pipeline_waits; pipe_entry.pipeline.store(1); pipe_entry.ready.store(true, std::memory_order_release); }
     return true;
 }
@@ -205,6 +228,7 @@ bool provoking_may(const Program&, const DrawArgs&, int) { return false; }
 struct ProvokingRoom { explicit operator bool() const { return false; } };
 ProvokingRoom provoking_room(int, const DrawArgs&) { std::abort(); }
 PipeEntry* graphics_pipeline(const Program& p, NvnState&, const Targets&, int, const unsigned char*) {
+    if (tint_has_pipe && &p == &rt::tinted) return &tint_pipe;
     return &p == &seg_program ? &seg_pipe : &pipe_entry;
 }
 // (longshot: the operation's admission seam, vk_internal.h memory_admit, on as on macOS: counted, the buffers not modeled. A
@@ -234,11 +258,13 @@ template <class Cmd, class Cb> inline void bind_vb(Cmd, Cb&, Pkt&) {}
 [[maybe_unused]] static ah::Pkt *ahk = nullptr, *ahc = nullptr;
 [[maybe_unused]] static const bool ahu = false;
 #include "cut/draw_writes_memory.inc"
+int tinted_draws;
 void decision(const Program* cp, const Targets& at) {
     NvnState s; DrawArgs d; int cmd = 0, topo = 0; unsigned char types[8]{};
     void* glass = VK_NULL_HANDLE;   // No replacement descriptors in this readiness check.
 #include "cut/draw_readiness.inc"
     // Fake draw/consumer witness only: not actual GPU shader execution or resource binding.
+    if (!hooks.colours.empty() && &p == &rt::tinted) ++tinted_draws;
     ++draws;
     if (effect) output = 42;
 }
@@ -286,6 +312,37 @@ void scenario(int kind, bool translated, bool pipeline_hot, bool persistent, boo
                 draws, st_pending_skips, scans, translation_waits, pipeline_waits);
 }
 static int run_case(const char*) {
+    // The dry material was already tinted. On entry into water the wet variant has its own cold pipeline.
+    hooks.colours.push_back(1);
+    rt::tinted.base_colour = true;
+    rt::tinted.ready = false;
+    rt::cold = true;   // (the wet material's tint shader is not built when its first draw comes)
+    scenario(0, true, false, false, true, false);
+    fx_check(rt::builds == 1 && !rt::cold, "the first wet draw asks for the tint shader to be built");
+    fx_check(tinted_draws == 1, "the first wet draw uses the tint even with a cold shader and a cold pipeline");
+    tinted_draws = 0;
+    scenario(0, true, true, false, true, false);
+    fx_check(tinted_draws == 1 && !pipeline_waits, "the next draw keeps the tint without waiting");
+    // A colour just set: its pipelines are being built, and no frame stops for one of them, then or after.
+    tint_has_pipe = rt::preparing = true, tinted_draws = 0;
+    scenario(0, true, true, false, true, false);
+    fx_check(draws == 1 && !tinted_draws && !tint_waits, "a draw waited for a tint's pipeline while the tint is prepared");
+    rt::preparing = false;
+    scenario(0, true, true, false, true, false);
+    fx_check(draws == 1 && !tinted_draws && !tint_waits, "a pipeline first asked for while the tint was prepared is waited for later");
+    tint_pipe.pipeline = 5, tint_pipe.ready = true;
+    scenario(0, true, true, false, true, false);
+    fx_check(tinted_draws == 1 && !tint_waits, "the tint shows once its pipeline is built");
+    tint_has_pipe = false;
+    rt::tinted.failed = true;
+    tinted_draws = 0;
+    scenario(0, true, true, false, true, false);
+    fx_check(draws == 1 && !tinted_draws, "a failed tint layout still draws the original");
+    rt::tinted.failed = false;
+    rt::tinted.base_colour = false;
+    scenario(0, true, false, false, true, false);
+    fx_check(draws == 1 && !tinted_draws, "a ray tracing variant without the tint still builds in the background");
+    hooks.colours.clear();
     for (int kind = 0; kind <= 4; ++kind)
         for (bool translated : {false, true})
             for (bool hot : {false, true}) scenario(kind, translated, hot, true);

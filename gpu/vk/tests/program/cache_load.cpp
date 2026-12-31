@@ -281,6 +281,43 @@ static int cleanup(const std::string& c) {   // a record failing part way lets g
     return 0;
 }
 
+// A colour hook's program's code no file or store entry gives back (program_cache_keeps_code): kept while a hook names it, still
+// kept once its last hook went (a hook added again with another band makes its variant from it), the oldest released let go
+// past kKeptReleasedBytes
+static uint64_t kept_wanted = 0;
+static size_t released_bytes() {
+    size_t n = 0;
+    for (const auto& [id, k] : kept_code) n += k.released ? k.code.size() * 4 : 0;
+    return n;
+}
+static int kept() {
+    program_cache_keeps_code.store(+[](uint64_t key) { return key == kept_wanted; });
+    kept_wanted = 77;
+    Program p;
+    p.key = 77;
+    p.stages.emplace_back();
+    p.stages[0].nvn_stage = 0, p.stages[0].vk_stage = VK_SHADER_STAGE_VERTEX_BIT;
+    const std::vector<std::vector<uint32_t>> code{std::vector<uint32_t>{0x07230203, 5}};
+    disk_on = false;   // (the cache off: no record gives it back, F30's case)
+    program_cache_save(p, code);
+    const uint64_t id = saved_key(77, p.variant, 0);
+    NEED(kept_code.count(id) == 1 && kept_code.at(id).code.size() == 2);
+    kept_wanted = 0;   // (its last hook released)
+    program_cache_forget_unkept();
+    NEED(kept_code.count(id) == 1 && kept_code.at(id).released != 0);
+    kept_wanted = 77;   // (a hook added again: its code is there for the new band's variant)
+    program_cache_forget_unkept();
+    NEED(kept_code.count(id) == 1 && kept_code.at(id).released == 0);
+    kept_wanted = 0;
+    program_cache_forget_unkept();
+    // (more released code than kept: the oldest goes first, the rest stays under the cap)
+    for (uint64_t k = 1; k <= 40; k++) kept_code[saved_key(1000 + k, 0, 0)] = {1000 + k, std::vector<uint32_t>(1u << 18, 1)};
+    program_cache_forget_unkept();
+    NEED(released_bytes() <= kKeptReleasedBytes && released_bytes() > kKeptReleasedBytes - (1u << 20));
+    NEED(kept_code.count(id) == 0);
+    program_cache_keeps_code.store(nullptr);
+    return 0;
+}
 static int run_case(const char* name) {   // "<case>" or "<case>+store"
     std::string c = name;
     const bool with_store = src_has(c, "+store");
@@ -294,7 +331,7 @@ static int run_case(const char* name) {   // "<case>" or "<case>+store"
     }
     disk_in = disk_out = std::tmpfile();
     NEED(disk_in);
-    return c == "whole" || c == "light" ? one_variant() : c == "repeated" ? repeated() : cleanup(c);
+    return c == "whole" || c == "light" ? one_variant() : c == "repeated" ? repeated() : c == "kept" ? kept() : cleanup(c);
 }
 
 TEST_CASE("a record that fails part way lets go of its modules") {
@@ -304,6 +341,10 @@ TEST_CASE("a record that fails part way lets go of its modules") {
             CAPTURE(store);
             CHECK(run_self(std::string(c) + store).status == 0);
         }
+}
+
+TEST_CASE("a colour hook's program's code is kept past its release, up to a cap") {
+    CHECK(run_self("kept").status == 0);
 }
 
 TEST_CASE("a program is kept once and made once") {

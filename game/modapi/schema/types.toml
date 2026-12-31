@@ -1036,6 +1036,24 @@ fields = [
 ]
 
 [[record]]
+name = "BaseColourBand"
+since = "0.1"
+options = true
+doc = """Which colours of a lit program are one part, for `gfx.programs.baseColour`: a pixel is in the part as far as \
+its hue is near `hue`, it is colourful enough and its lightness is in the window (each weight fades, never cuts). \
+Measured on the base colour in sRGB, as ootrr's part table measures its textures. Never null: leave a field out."""
+fields = [
+  { name = "hue", type = "number", doc = "The part's hue in degrees (0 red, 120 green, 240 blue, on the sRGB colour hexagon); left out, every hue." },
+  { name = "width", type = "number", doc = "How far from `hue` a pixel is fully in, in degrees (1 to 180; fading out by one and a half times that); left out, 45." },
+  { name = "chromaFloor", type = "number", doc = "The chroma (0 to 255, sRGB) below which a pixel is out: greys; left out, 3." },
+  { name = "chromaFull", type = "number", doc = "The chroma from which a pixel is fully in (above `chromaFloor`); left out, 12." },
+  { name = "lightLow", type = "number", doc = "The lightness (0 to 1) below which a pixel is out; left out, none." },
+  { name = "lightHigh", type = "number", doc = "The lightness (0 to 1) above which a pixel is out; left out, none." },
+  { name = "brightness", type = "number", doc = "The part's own mean brightness (linear luma, above 0 to 1): a pixel this bright takes the colour as it is, a darker one a darker shade; left out, 0.1." },
+  { name = "draw", type = "number", doc = "Only the program's draws of this many indices (or vertices), a whole number from 1: the part is one model of several the program draws. Those draws take the layers of the hooks that name their count, and none of the program's others, so each model has four layers of its own; the log's `vk: base colour <program>: a draw of <n> indices` lines say the counts. Left out, every draw of the program but those." },
+]
+
+[[record]]
 name = "DespawnOptions"
 since = "0.1"
 options = true
@@ -2151,6 +2169,29 @@ name = "ProgramHook"
 since = "0.1"
 release = "release"
 doc = """A hook of the mod's on one of the game's graphics programs (`gfx.programs`): applied from the next frame until it is released or the mod stops."""
+
+[[handle.function]]
+name = "setTint"
+since = "0.1"
+permission = "gfx.constants"
+contexts = ["mod"]
+doc = """Changes a baseColour hook's colour and band from the next frame: a colour with no new shader, another band with \
+a new one, built once on a worker (the game's colours show until it is there). A call with no band resets the band, and its `draw`, to the defaults. An ArgumentError for any other hook or an invalid colour or band."""
+ts = "setTint(colour: string, band?: BaseColourBand): void"
+params = [
+  { name = "colour", type = "string", doc = "The colour the part takes, `#rrggbb`." },
+  { name = "band", type = "BaseColourBand", optional = true, doc = "Which of the program's colours are the part; left out, the default band: every coloured pixel (greys are left out)." },
+]
+
+[[handle.function]]
+name = "clearTint"
+since = "0.1"
+permission = "gfx.constants"
+contexts = ["mod"]
+doc = """A baseColour hook's part shows the game's own colour from the next frame, with no new shader, the hook kept: \
+setTint gives it a colour again. The other layers of its program stay as they are. An ArgumentError for any other hook."""
+ts = "clearTint(): void"
+params = []
 
 [[handle.function]]
 name = "setFactor"

@@ -4871,7 +4871,11 @@ void scene_program_translated(const Program& p, const std::vector<std::vector<ui
     }
 }
 
-VkShaderModule scene_xfb_module(const Program& p) { return scene_xfb_module_of(p.key, p.variant); }
+VkShaderModule scene_xfb_module(const Program& p) {
+    // (a variant made at run time (vk_rt_lit.cpp) is in no program cache: the capturing copy is its plain program's)
+    const VkShaderModule m = scene_xfb_module_of(p.key, p.variant);
+    return m || !p.plain_variant ? m : scene_xfb_module_of(p.key, p.plain_variant);
+}
 
 VkShaderModule scene_xfb_module_of(uint64_t key, uint64_t variant, int extra) {
     State& S = st();

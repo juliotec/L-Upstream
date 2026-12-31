@@ -35,4 +35,8 @@ bool program_is_world_composite(uint64_t key);
 /// Whether the game side has told which program that is (RX_VK_RT_LOG's status: no key, or a scene without the composite)
 bool program_world_composite_told();
 
+/// RX_VK_RECOLOUR's layers for a program, or null (a diagnostic: it is here and not in vk_shader.cpp, whose text is the program
+/// cache's stamp)
+const BaseColour* diagnostic_recolour(uint64_t program);
+
 } // namespace lsvk

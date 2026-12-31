@@ -757,6 +757,7 @@ name = "gfx.constants"
 risk = "medium"
 told = "Can change numbers the game's graphics programs read (draw distances)"
 since = "0.1"
+# (gfx.programs.baseColour is under it too, for Longshot's own system mods alone, which are not prompted for.)
 # (gfx.programs.scaleConstant.) One float word of a program's uniform buffer scaled, in the copy the GPU reads, where it
 # is positive, by a checked factor; never the game's memory. Medium (#4048: a low one is granted without asking), as
 # gfx.shader: a distance, a radius or a count scaled by up to 1024 can multiply the GPU's work, and unlike a mod's own

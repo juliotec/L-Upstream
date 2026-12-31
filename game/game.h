@@ -232,6 +232,11 @@ struct LsUiOutput;
 // Prepare a material variant without replacing the shader on any draws.
 #define GAME_HOOK_MATERIAL_PRELOAD 9
 
+// A lit program's base colour tinted where a band of its colours is (twelve numbers: gpu/vk/base_colour_spirv.h);
+// up to four on one program are its layers, in list order (a colour's red below 0: the layer off). A hook with a
+// `base_colour_draw` is a layer of only the program's draws of that many indices, which take no other hook's.
+#define GAME_HOOK_BASE_COLOUR 10
+
 // A `GameTargetShape` field that matches anything.
 #define GAME_HOOK_ANY 4294967295
 
@@ -579,6 +584,8 @@ typedef struct GameProgramHook {
     uint32_t material_flags;
     uint64_t material_hash;
     float material_params[32];
+    float base_colour[12];
+    uint32_t base_colour_draw;
     const char *owner;
 } GameProgramHook;
 

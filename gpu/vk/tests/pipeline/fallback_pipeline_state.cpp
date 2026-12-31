@@ -7,6 +7,7 @@
 #include "settings_stand_in.h"
 #include <vulkan/vulkan.h>
 #include "std_all.h"
+#include "gpu/vk/base_colour_push.h"
 #include <utility>
 #include "compat/longshot_env.h"
 #include "gpu/vk/material_keys.h"
@@ -33,8 +34,8 @@ struct Program {
     std::vector<Stage> stages;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkShaderStageFlags push_stages = 0;
+    bool base_colour = false;
 };
-constexpr uint32_t kPushSize = 128;   // (vk_draw.cpp's is the SPIR-V back end's: no push is made here)
 bool cmd_fast_on() { return true; }   // (RX_VK_CMD_FAST, as shipped)
 bool program_modules_dropped(const Program&) { return false; }
 // Plain fields model the state consumed below; NVN's packed command ABI is not under test.

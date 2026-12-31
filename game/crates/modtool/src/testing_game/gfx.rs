@@ -161,6 +161,18 @@ impl FakeCoat {
 }
 
 impl FakePrograms {
+    /// Base colour hooks last published, in hook order.
+    pub fn base_colours(&self) -> J {
+        let hooks = self.hooks.lock().unwrap_or_else(PoisonError::into_inner);
+        let list = hooks.iter().filter_map(|h| match h.kind {
+            api::services::host::ProgramHookKind::BaseColour { program, tint, draw } => {
+                Some(json!({ "owner": h.owner, "program": format!("{program:016x}"), "tint": tint, "draw": draw }))
+            }
+            _ => None,
+        });
+        J::Array(list.collect())
+    }
+
     /// The constant hooks last published, in their order: `{ owner, program, buffer, word, factor, reciprocal }`, the
     /// program as its 16 hex digits.
     pub fn constants(&self) -> J {

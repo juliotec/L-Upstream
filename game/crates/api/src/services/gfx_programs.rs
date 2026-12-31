@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use game_sites::MainThread;
 
-use crate::bindings::{EffectPoint, GfxProgramsApi, HandleType, Permission, ProgramHookApi};
+use crate::bindings::{BaseColourBand, EffectPoint, GfxProgramsApi, HandleType, Permission, ProgramHookApi};
 use crate::call::{CallCx, ModId};
 use crate::error::{ApiError, ApiResult};
 use crate::journal::LiveKey;
@@ -236,6 +236,78 @@ pub fn curve_of(v: &serde_json::Value) -> ApiResult<CurvePatch> {
     Ok(CurvePatch { find, weights, ops })
 }
 
+/// A base colour layer's red while it is off (`clearTint`): the renderer leaves its part as the game draws it
+/// (gpu/vk/base_colour_push.h).
+pub const BASE_COLOUR_OFF: f32 = -1.0;
+
+/// `baseColour`'s colour and band as the renderer's twelve numbers (gpu/vk/base_colour_spirv.h): the colour in linear
+/// light, the part's brightness, the band's hue direction and the cosines of its full and zero-weight half-widths, the
+/// chroma ramp in 0..1 sRGB units and the lightness window (open ends past 0 and 1, so no pixel fades there).
+pub fn base_colour_tint(colour: &str, band: &BaseColourBand) -> ApiResult<[f32; 12]> {
+    let hex = colour.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    let hex = hex.ok_or_else(|| ApiError::argument("colour is #rrggbb"))?;
+    let linear = |i: usize| {
+        let s = f32::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0)) / 255.0;
+        if s <= 0.040_45 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    let number = |v: Option<f64>, name: &str, default: f64, ok: &dyn Fn(f64) -> bool| -> ApiResult<f32> {
+        let v = v.unwrap_or(default);
+        if v.is_finite() && ok(v) {
+            Ok(v as f32)
+        } else {
+            Err(ApiError::argument(format!("band.{name} is out of range")))
+        }
+    };
+    let brightness = number(band.brightness, "brightness", 0.1, &|v| v > 0.0 && v <= 1.0)?;
+    let floor = number(band.chroma_floor, "chromaFloor", 3.0, &|v| (-255.0..=255.0).contains(&v))?;
+    let full = number(band.chroma_full, "chromaFull", 12.0, &|v| (-255.0..=255.0).contains(&v))?;
+    if full <= floor {
+        return Err(ApiError::argument("band.chromaFull is above band.chromaFloor"));
+    }
+    let low = number(band.light_low, "lightLow", -1.0, &|v| v <= 1.0)?;
+    let high = number(band.light_high, "lightHigh", 2.0, &|v| v >= 0.0)?;
+    if high <= low {
+        return Err(ApiError::argument("band.lightHigh is above band.lightLow"));
+    }
+    let (low, high) = (if low <= 0.0 { -1.0 } else { low }, if high >= 1.0 { 2.0 } else { high });
+    let ([dx, dy], full_cos, zero_cos) = match band.hue {
+        None => ([1.0, 0.0], -1.5, -2.0), // (every hue fully in)
+        Some(hue) => {
+            let hue = number(Some(hue), "hue", 0.0, &|v| (-360.0..=720.0).contains(&v))?.to_radians();
+            let width = number(band.width, "width", 45.0, &|v| (1.0..=180.0).contains(&v))?;
+            let zero = (width * 1.5).min(180.0);
+            (
+                [hue.cos(), hue.sin()],
+                width.to_radians().cos(),
+                zero.to_radians().cos().min(width.to_radians().cos() - 1e-3),
+            )
+        }
+    };
+    Ok([
+        linear(0),
+        linear(2),
+        linear(4),
+        brightness,
+        dx,
+        dy,
+        full_cos,
+        zero_cos,
+        floor / 255.0,
+        full / 255.0,
+        low,
+        high,
+    ])
+}
+
+/// `band.draw`, the draw count a base colour hook is for: 0 when it is left out (every other draw of the program).
+pub fn base_colour_draw(band: &BaseColourBand) -> ApiResult<u32> {
+    match band.draw {
+        None => Ok(0),
+        Some(n) if n.fract() == 0.0 && (1.0..=f64::from(u32::MAX)).contains(&n) => Ok(n as u32),
+        Some(_) => Err(ApiError::argument("band.draw is a whole number of indices, from 1")),
+    }
+}
+
 fn shader_path(o: &serde_json::Map<String, serde_json::Value>) -> ApiResult<&str> {
     o.get("shader")
         .and_then(serde_json::Value::as_str)
@@ -355,6 +427,20 @@ pub fn history_of(program: u64, v: &serde_json::Value) -> ApiResult<ProgramHookK
 }
 
 impl ProgramsService {
+    /// The hooks to publish, in the order they were made, not their slots': a slot freed and used again is no earlier
+    /// layer (base colour layers stack in the list's order). A handle's generation counts up with each hook made.
+    fn listed(&self) -> Vec<ProgramHook> {
+        let mut made: Vec<_> = self.hooks.iter().collect();
+        made.sort_by_key(|(h, _, _)| h.generation);
+        made.into_iter()
+            .map(|(h, owner, k)| ProgramHook {
+                id: u64::from(h.id) << 32 | u64::from(h.generation),
+                owner: owner.to_string(),
+                kind: k.kind.clone(),
+            })
+            .collect()
+    }
+
     // A preload and a replacement have independent budgets. Every handle counts, even when
     // several requests share one shader. Only a replacement reserves a draw selector.
     fn material_available(&self, id: &ModId, selector: Option<(u64, u32)>) -> ApiResult<()> {
@@ -656,15 +742,7 @@ impl Services {
         }
         g.dirty = false;
         g.prune_material_cache();
-        let out: Vec<ProgramHook> = g
-            .hooks
-            .iter()
-            .map(|(h, owner, k)| ProgramHook {
-                id: u64::from(h.id) << 32 | u64::from(h.generation),
-                owner: owner.to_string(),
-                kind: k.kind.clone(),
-            })
-            .collect();
+        let out = g.listed();
         if out.is_empty() && !g.published {
             return;
         }
@@ -713,6 +791,34 @@ impl GfxProgramsApi for Services {
         self.program_curve(main, cx.mod_id, &patch)
     }
 
+    fn base_colour(
+        &self,
+        cx: &mut CallCx<'_>,
+        program: &str,
+        colour: &str,
+        band: &BaseColourBand,
+    ) -> ApiResult<Handle> {
+        // A player's mod names a part of Link, not a program (system/tunic-colours' setColour): how a part is coloured can
+        // then change under it (#4217's texture recolour).
+        if !self.is_system(cx.mod_id) {
+            return Err(ApiError::permission(
+                "baseColour (a system mod's only: setColour of system/tunic-colours colours a part of Link)",
+            ));
+        }
+        let main = cx.main()?;
+        self.sink_ok()?;
+        let program = program_key(program)?;
+        if program == 0 {
+            return Err(ApiError::argument("baseColour needs a nonzero program key"));
+        }
+        let kind = ProgramHookKind::BaseColour {
+            program,
+            tint: base_colour_tint(colour, band)?,
+            draw: base_colour_draw(band)?,
+        };
+        self.program_hook_add(main, cx.mod_id, kind, format!("program {program:016x} recoloured"))
+    }
+
     fn preload_material(&self, cx: &mut CallCx<'_>, program: &str, options: &Json) -> ApiResult<Handle> {
         if !self.holds_p(cx.mod_id, Permission::GfxShader) {
             return Err(ApiError::permission("gfx.shader"));
@@ -751,6 +857,33 @@ impl GfxProgramsApi for Services {
 }
 
 impl ProgramHookApi for Services {
+    fn set_tint(&self, cx: &mut CallCx<'_>, this: Handle, colour: &str, band: &BaseColourBand) -> ApiResult<()> {
+        let mut g = self.programs.borrow_mut();
+        let k = g.hooks.get_mut(cx.mod_id, this).ok_or_else(|| ApiError::stale("program hook"))?;
+        let ProgramHookKind::BaseColour { tint: old, draw: old_draw, .. } = &mut k.kind else {
+            return Err(ApiError::argument("setTint needs a baseColour hook"));
+        };
+        let (new, draw) = (base_colour_tint(colour, band)?, base_colour_draw(band)?);
+        if *old != new || *old_draw != draw {
+            (*old, *old_draw) = (new, draw);
+            g.dirty = true;
+        }
+        Ok(())
+    }
+
+    fn clear_tint(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
+        let mut g = self.programs.borrow_mut();
+        let k = g.hooks.get_mut(cx.mod_id, this).ok_or_else(|| ApiError::stale("program hook"))?;
+        let ProgramHookKind::BaseColour { tint, .. } = &mut k.kind else {
+            return Err(ApiError::argument("clearTint needs a baseColour hook"));
+        };
+        if tint[0] >= 0.0 {
+            tint[..3].fill(BASE_COLOUR_OFF);
+            g.dirty = true;
+        }
+        Ok(())
+    }
+
     fn set_factor(&self, cx: &mut CallCx<'_>, this: Handle, factor: f64) -> ApiResult<()> {
         self.program_factor_set(cx.mod_id, this, factor)
     }
@@ -765,6 +898,32 @@ impl ProgramHookApi for Services {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_colour_and_band_are_the_renderers_twelve_numbers() {
+        let all = base_colour_tint("#ff0000", &BaseColourBand::default()).unwrap();
+        assert_eq!(all[..4], [1.0, 0.0, 0.0, 0.1], "linear red, brightness 0.1");
+        assert_eq!(all[6..8], [-1.5, -2.0], "no hue: every hue fully in");
+        assert_eq!(all[10..], [-1.0, 2.0], "no window: no fade at black or white");
+        let green = BaseColourBand { hue: Some(120.0), width: Some(40.0), ..Default::default() };
+        let t = base_colour_tint("#808080", &green).unwrap();
+        assert!((t[0] - 0.2158605).abs() < 1e-5, "sRGB 128 in linear light");
+        assert!((t[4] + 0.5).abs() < 1e-5 && (t[5] - 0.8660254).abs() < 1e-5, "120 degrees");
+        assert!((t[6] - 40f32.to_radians().cos()).abs() < 1e-5 && (t[7] - 60f32.to_radians().cos()).abs() < 1e-5);
+        assert!((t[8] - 3.0 / 255.0).abs() < 1e-7 && (t[9] - 12.0 / 255.0).abs() < 1e-7);
+        for bad in ["red", "#12345", "#1234567", "#gg0000", "ff0000"] {
+            assert!(base_colour_tint(bad, &BaseColourBand::default()).is_err(), "{bad}");
+        }
+        for band in [
+            BaseColourBand { brightness: Some(0.0), ..Default::default() },
+            BaseColourBand { brightness: Some(f64::NAN), ..Default::default() },
+            BaseColourBand { hue: Some(10.0), width: Some(0.0), ..Default::default() },
+            BaseColourBand { chroma_floor: Some(12.0), chroma_full: Some(3.0), ..Default::default() },
+            BaseColourBand { light_low: Some(0.6), light_high: Some(0.4), ..Default::default() },
+        ] {
+            assert!(base_colour_tint("#ff0000", &band).is_err(), "{band:?}");
+        }
+    }
 
     #[test]
     fn a_material_preload_only_takes_an_exact_key_and_shader_path() {
@@ -828,6 +987,30 @@ mod tests {
         assert_eq!(g.hooks.remove_owner(&owner).len(), 16);
         g.prune_material_cache();
         assert!(g.material_cache.is_empty());
+    }
+
+    #[test]
+    fn hooks_are_listed_in_the_order_they_were_made_though_a_slot_is_used_again() {
+        let mut g = ProgramsService::default();
+        let mut journal = crate::journal::Journal::new();
+        let owner = ModId::new("test/layers");
+        let mut add = |g: &mut ProgramsService, program| {
+            g.hooks.insert(&owner, Hook { kind: ProgramHookKind::Watch { program }, live: journal.live_key() }).unwrap()
+        };
+        let a = add(&mut g, 1);
+        add(&mut g, 2);
+        g.hooks.remove(&owner, a).unwrap();
+        let c = add(&mut g, 3);
+        assert_eq!(c.id, a.id, "the slot let go is the one used again, or this checks nothing");
+        let programs: Vec<u64> = g
+            .listed()
+            .iter()
+            .map(|h| match h.kind {
+                ProgramHookKind::Watch { program } => program,
+                _ => unreachable!("only watches were made"),
+            })
+            .collect();
+        assert_eq!(programs, [2, 3]);
     }
 
     #[test]

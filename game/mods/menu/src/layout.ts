@@ -123,6 +123,7 @@ export const TABS: readonly Panel[] = [
       help: "Opens the Seasonal events page: each event's switch and settings, under its name." },
     // (the Progress window's settings, under their own heading at the tab's end, as Controls groups its own)
     { heading: "progress", label: "Progress" },
+    { heading: "tunic_colours", label: "Tunic colours" },
   ] },
   { key: "audio", label: "Audio", entries: [
     { link: "controller_speaker", opens: "controller_speaker", label: "Controller speaker", after: "audio_output",

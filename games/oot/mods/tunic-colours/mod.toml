@@ -1,0 +1,132 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/tunic-colours"
+name = "Tunic colours"
+version = "1.4.0"
+description = "Changes the colour of parts of Link's clothing and hair before lighting."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.ts"
+requires = ["gfx.programs.baseColour"]
+exports = ["setColour", "parts"]
+permissions = ["gfx.constants"]
+system = { enabled = "always" }
+
+[game]
+builds = ["*"]
+
+[[settings]]
+id = "kokiri_tunic_colour"
+type = "choice"
+label = "Kokiri tunic"
+help = "Choose a colour or select Custom and enter a hex colour below. Original restores the game's colours. The first change may take a moment."
+options = ["Original", "Crimson", "Azure", "Gold", "Violet", "White", "Custom"]
+default = 0
+place = { tab = "gameplay", section = "tunic_colours", order = 0 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "kokiri_tunic_colour_hex"
+type = "text"
+maxLength = 7
+label = "Kokiri tunic hex"
+help = "Select Custom above to use this colour. Enter #rrggbb, for example #ff8000 for orange."
+default = "#ff8000"
+hideWhen = "kokiri_tunic_colour != 6"
+place = { tab = "gameplay", section = "tunic_colours", order = 1 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "goron_tunic_colour"
+type = "choice"
+label = "Goron tunic"
+help = "Choose a colour or select Custom and enter a hex colour below. Original restores the game's colours. The first change may take a moment."
+options = ["Original", "Crimson", "Azure", "Gold", "Violet", "White", "Custom"]
+default = 0
+place = { tab = "gameplay", section = "tunic_colours", order = 2 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "goron_tunic_colour_hex"
+type = "text"
+maxLength = 7
+label = "Goron tunic hex"
+help = "Select Custom above to use this colour. Enter #rrggbb, for example #ff8000 for orange."
+default = "#ff8000"
+hideWhen = "goron_tunic_colour != 6"
+place = { tab = "gameplay", section = "tunic_colours", order = 3 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "zora_tunic_colour"
+type = "choice"
+label = "Zora tunic"
+help = "Choose a colour or select Custom and enter a hex colour below. Original restores the game's colours. The first change may take a moment."
+options = ["Original", "Crimson", "Azure", "Gold", "Violet", "White", "Custom"]
+default = 0
+place = { tab = "gameplay", section = "tunic_colours", order = 4 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "zora_tunic_colour_hex"
+type = "text"
+maxLength = 7
+label = "Zora tunic hex"
+help = "Select Custom above to use this colour. Enter #rrggbb, for example #ff8000 for orange."
+default = "#ff8000"
+hideWhen = "zora_tunic_colour != 6"
+place = { tab = "gameplay", section = "tunic_colours", order = 5 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "leather_colour"
+type = "choice"
+label = "Leather"
+help = "Choose a colour or select Custom and enter a hex colour below. Original restores the game's colours. The first change may take a moment."
+options = ["Original", "Crimson", "Azure", "Gold", "Violet", "White", "Custom"]
+default = 0
+place = { tab = "gameplay", section = "tunic_colours", order = 6 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "leather_colour_hex"
+type = "text"
+maxLength = 7
+label = "Leather hex"
+help = "Select Custom above to use this colour. Enter #rrggbb, for example #ff8000 for orange."
+default = "#ff8000"
+hideWhen = "leather_colour != 6"
+place = { tab = "gameplay", section = "tunic_colours", order = 7 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "hair_colour"
+type = "choice"
+label = "Hair"
+help = "Choose a colour or select Custom and enter a hex colour below. Original restores the game's colours. The first change may take a moment."
+options = ["Original", "Crimson", "Azure", "Gold", "Violet", "White", "Custom"]
+default = 0
+place = { tab = "gameplay", section = "tunic_colours", order = 8 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "hair_colour_hex"
+type = "text"
+maxLength = 7
+label = "Hair hex"
+help = "Select Custom above to use this colour. Enter #rrggbb, for example #ff8000 for orange."
+default = "#ff8000"
+hideWhen = "hair_colour != 6"
+place = { tab = "gameplay", section = "tunic_colours", order = 9 }
+store = "options"
+presetExempt = true

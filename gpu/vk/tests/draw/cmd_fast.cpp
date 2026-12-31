@@ -4,6 +4,7 @@
 #include "check.h"
 #include "gpu/vk/draw_box.h"
 #include "std_all.h"
+#include "gpu/vk/base_colour_push.h"
 #include <iterator>
 #include <array>
 #include <vulkan/vulkan_core.h>
@@ -35,6 +36,7 @@ struct Program {
     bool draw_base = false;
     uint32_t presence_words = 0;   // (TexelDesc: no presence range here)
     std::vector<Stage> stages;
+    bool base_colour = false;
 };
 static void push_presence(VkCommandBuffer, const Program&) {}   // (TexelDesc)
 struct NvnState { uint64_t rt_serial = 1; };
@@ -101,7 +103,7 @@ struct DescWriter {
 struct CmdBound {
     VkPipelineLayout push_layout = VK_NULL_HANDLE;
     VkShaderStageFlags push_stages = 0;
-    uint8_t push_data[kPushSize]{};
+    uint8_t push_data[base_colour_push::end]{};
     bool push_valid = false;
     void reset_keeping_index() {
         push_valid = false, push_layout = VK_NULL_HANDLE, push_stages = 0;

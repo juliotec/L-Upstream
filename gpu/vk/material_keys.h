@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <iterator>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -199,13 +201,24 @@ uint64_t claim(const Key& k, std::unordered_set<uint64_t>& used, Mark mark) {
 
 // A material keeps the game's key for draw hooks and cache lookup. Only the
 // driver quarantine and preparation journal use this identity, shared by
-// both modules and all pipelines of the shader variant claimed above.
+// both modules and all pipelines of the shader variant claimed above. A base
+// colour's variant has one too: its fault only takes the tint away.
 template<class Program>
 uint64_t fault_key(const Program& p) {
-    if (!p.refractive) return p.key;
+    if (!p.refractive && !p.base_colour) return p.key;
     uint64_t key = mix(p.key + mix(p.variant));
     while (!key || key == p.key) ++key; // zero asks make_module for the current translation
     return key;
+}
+
+// What a log line says after the game's key of a program with an identity of its own: which variant, and the key it is on record by
+template<class Program>
+std::string fault_note(const Program& p) {
+    const uint64_t key = fault_key(p);
+    if (key == p.key) return {};
+    char note[80];
+    std::snprintf(note, sizeof note, ", its %s variant (on record as %016llx)", p.refractive ? "material" : "tint", (unsigned long long)key);
+    return note;
 }
 
 } // namespace lsvk::material_keys

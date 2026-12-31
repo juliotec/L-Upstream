@@ -52,7 +52,7 @@ manifest's permissions](manifest.md#permissions)).
 | `gfx.afterdraw` | Can run its own graphics effects on the game's images while it draws | medium | 0.1 | `programs.afterDraw()` (`longshot/gfx`), `programs.blendHistory()` (`longshot/gfx`) |
 | `gfx.pipeline` | Can change how the game's graphics are drawn (depth bias) | low | 0.1 | `programs.overridePipeline()` (`longshot/gfx`) |
 | `gfx.curve` | Can change the colours of the game's picture (its tone map) | low | 0.1 | `programs.patchCurve()` (`longshot/gfx`) |
-| `gfx.constants` | Can change numbers the game's graphics programs read (draw distances) | medium | 0.1 | `programs.scaleConstant()` (`longshot/gfx`), [`ProgramHook`](reference.md#programhook-handle)`.setFactor()` |
+| `gfx.constants` | Can change numbers the game's graphics programs read (draw distances) | medium | 0.1 | `programs.baseColour()` (`longshot/gfx`), `programs.scaleConstant()` (`longshot/gfx`), [`ProgramHook`](reference.md#programhook-handle)`.setTint()`, [`ProgramHook`](reference.md#programhook-handle)`.clearTint()`, [`ProgramHook`](reference.md#programhook-handle)`.setFactor()` |
 | `gfx.post` | Can soften or turn off the game's own screen effects (vignette, blur, the dark that closes in on defeat) | low | 0.1 | `setPost()` (`longshot/gfx`), [`PostEffects`](reference.md#posteffects-handle)`.set()` |
 | `net:<origin>` | Can talk to <origin> | medium | 0.1 | `longshot/net` ([net.md](net.md)) |
 | `net:*` | Can talk to any server on the internet | high | 0.1 | `longshot/net` ([net.md](net.md)) |

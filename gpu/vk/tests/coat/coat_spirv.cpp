@@ -3,6 +3,7 @@
 // without one of them is left as it was, with why.
 #include "std_all.h"
 
+#include "base_colour_spirv.h"
 #include "coat_spirv.h"
 #include "rt_gi_spirv.h"
 #include "source_text.h"
@@ -384,6 +385,46 @@ TEST_CASE("the traced light goes in after the coat, and the coat's set is number
         CHECK(sets[0] == 1);   // (the program's own)
         CHECK(sets[1] == 2);   // (the light's two images)
         CHECK(sets[2] == coat_spirv::kBindings);
+    }
+}
+
+TEST_CASE("a tint goes in under the coat and the traced light, by the ids of the module before them") {
+    TempDir dir;
+    for (const bool phi : {false, true}) {
+        CAPTURE(phi);
+        Options k;
+        k.phi = phi, k.sampled = true;
+        Lit made;
+        const std::vector<uint32_t> in = made.made(k);
+        BaseColour layers;
+        const float band[12] = {1, 0, 0, 0.5f, 1, 0, 0.9f, 0.8f, 0.1f, 0.2f, 0, 1};
+        REQUIRE(layers.add(band));
+        std::vector<uint32_t> coat, lit, all;
+        REQUIRE(coat_spirv::patch(in, coat, 0xffff, {}));
+        REQUIRE(rt_gi_spirv::patch(coat, lit));
+        const char* why = "";
+        const bool tinted = base_colour_spirv::patch(lit, made.colour, layers, all, &why);
+        CAPTURE(why);
+        REQUIRE(tinted);
+        coat_spirv::set_number(all, 0xffff, 2);
+        CHECK(spirv_valid(write_words(dir / "all.spv", all), kLayout));
+        // (where the function first reaches the tint's push constants, and the coat's block, the variable at set 2, binding 0)
+        std::map<uint32_t, uint32_t> set, binding;
+        uint32_t push = 0;
+        size_t tint_at = 0, coat_at = 0;
+        for (size_t at = 5; at < all.size(); at += all[at] >> 16) {
+            const uint32_t op = all[at] & 0xffff;
+            if (op == 71 && all[at + 2] == 34) set[all[at + 1]] = all[at + 3];
+            if (op == 71 && all[at + 2] == 33) binding[all[at + 1]] = all[at + 3];
+            if (op == 59 && all[at + 3] == 9) push = all[at + 2];
+            if (op != 61 && op != 65) continue;   // (the tint loads its block whole; the coat reads its own by access chains)
+            const uint32_t of = all[at + 3];
+            if (of == push && !tint_at) tint_at = at;
+            if (set.count(of) && set[of] == 2 && binding[of] == coat_spirv::kBlock && !coat_at) coat_at = at;
+        }
+        REQUIRE(tint_at);
+        REQUIRE(coat_at);
+        CHECK(tint_at < coat_at);
     }
 }
 

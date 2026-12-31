@@ -1038,6 +1038,20 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
    (`games/oot/mods/hdr`). A *world* entry (`GAME_HOOK_WORLD`) is not a mod's hook: the game side ends every list with the
    key of the world's lighting composite (`system/scene`'s `WORLD`), and the ray tracing parts ask
    `program_is_world_composite` where the opaque world is lit and the fog goes over it.
+   A *base colour* hook (`GAME_HOOK_BASE_COLOUR`, `baseColour`) tints bands of a lit program's base colour before the
+   lighting. Twelve numbers a hook: the colour (its red below 0: cleared), then the band. The hooks of one program and draw
+   count are its layers, four at most, in the list's order. `rt_roles_spirv.h` finds where the base colour is made and
+   `base_colour_spirv.h` puts the tint there, the bands as constants and the colours as push constants
+   (`base_colour_push.h`), so a new colour is no new shader. The variant is one of `vk_rt_lit.cpp`'s, by the bands' hash
+   (`shape_hash`), eight a program; `tint_prepare` makes it on a worker when a table first names the shape, with its pipelines in
+   every state noted of the program (loaded or not: the water's are not until Link swims). Its draws take the game's colours
+   and wait for nothing until that is done, and `lit_variant` takes that same variant for them (its shader is made once); after it a
+   direct draw waits for a state no note had. `warm_colours` has the loaded program's variant ready before its first draw. A draw whose layers are all cleared takes the game's own program. A program the patch does not fit stays the
+   game's, and the log says why. The guard and pommel of a sword are the case of a metal: the patch takes the material's
+   colour before the shader multiplies it by the diffuse part (1 - metal), on land and in water, and after it only when the
+   first does not fit (a metal whose colour comes from a texture).
+   `RX_VK_RECOLOUR` gives a program the twelve numbers by hand; `gpu/vk/tests/base_colour_spirv.cpp` runs the patch.
+   Which programs are Link's is the tunic-colours system mod's to know (its README lists the keys).
 5. **The scene buffer's format is the host's.** A mod asks for the RGBA16F scene (`game_core::render::want_scene_rgba16f`);
    the host takes it with Native HDR alone (`hos_scene_rgba16f`, the site `render.sceneFormat`), and the renderer asks
    the host (`LsVkHost.scene_rgba16f`, version 73) where the upscalers decide which scene they take

@@ -1513,6 +1513,7 @@
           get reshadeSplit() { return call("gfxReshadeSplit"); },
           /** the program hooks' constants as the renderer was last given them (gfx.programs.scaleConstant) */
           get constants() { return call("gfxConstants"); },
+          get baseColours() { return call("gfxBaseColours"); },
           /** the coat as the renderer was last given it (gfx.coat): `{ amount, color }`, the colour linear */
           get coat() { return call("gfxCoat"); },
           /** how much of each of the game's own screen effects is left, by every mod together (gfx.setPost) */

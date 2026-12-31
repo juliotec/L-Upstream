@@ -44,6 +44,10 @@ struct Stage {
     // again (program_cache_complete_graphics). Here and not in Program, whose size is part of the translator's stamp
     int64_t record_at = 0;
     uint64_t record_size = 0;
+    // (longshot) a stage whose code is in a compressed record (no code_at): the record's payload position, stored size and
+    // kind, so its code can be unpacked again for a lit or base colour variant (program_cache_stage_code)
+    mutable int64_t packed_at = 0;   // (mutable: noted when the record is written, program_cache_save)
+    mutable uint32_t packed_size = 0, packed_kind = 0;
     // (longshot) whether its SPIR-V has nothing that depends on the subgroup it runs in (fallback_lanes.h), noted with the phis
     mutable bool lane_free = false;
     // (longshot) whether its SPIR-V reads a storage buffer's length (OpArrayLength: spirv_lengths.h), noted with phis
@@ -135,16 +139,22 @@ struct Program {
     // its fragment module has global illumination's term (vk_rt.h gi_patch_fragment): its layout has a set 1
     bool rt_gi = false;
     uint8_t rt_refl = 0;   // (the descriptor set of the traced reflection lookup, 0 none; not written to the program cache)
+    bool base_colour = false;
+    uint64_t base_colour_shape = 0;   // (its base colour layers' BaseColour::shape_hash, with base_colour)
+    uint64_t plain_variant = 0;   // (the unpatched vertex module for scene capture)
     // (the descriptor set of a mod's coat, vk_coat.h, 0 none; and how far a variant with it has come in since it was first drawn
     // with, coat_view.h kFades steps. Not written to the program cache; in the padding: sizeof(Program) unchanged)
     uint8_t coat_set = 0, coat_fade = 0;
-    bool lit_made() const { return rt_gi || rt_refl || coat_set || refractive; }   // (a lit variant, vk_rt_lit.cpp)
+    bool lit_made() const { return rt_gi || rt_refl || coat_set || base_colour || refractive; }   // (a lit variant, vk_rt_lit.cpp)
+    // (a draw waits for a variant with a tint and its pipelines, or a part flashes the game's colours; never for a coat)
+    bool tint_waited() const { return base_colour && !coat_set; }
     bool mesh_cap = false;   // (longshot, #1449: the mesh capture's patched copy, its set 1 vk_temporal.h's; not cached)
     bool wmma16_software = false;   // (kept network whose WMMA16 fit failed during translation: remembered on save, not serialized)
     bool refractive = false;   // (a mod material variant, independent of the lighting rows)
-    std::atomic<uint8_t> lit_none{0};   // (the lit variants it cannot have, a bit for each set of them: not asked for again)
-    // (its lit variants once made, by rows wanted (vk_rt_lit.cpp; 0: the last one with a mod's coat): a draw finds one without the variants' lock and table)
-    std::atomic<Program*> rt_lit[4]{};
+    std::atomic<uint8_t> lit_none{0};   // (the lit variants with no tint it cannot have, a bit for each set of them: not asked for again)
+    // (its lit variants once made, by rows wanted (vk_rt_lit.cpp; 0: the last one with a mod's coat; 4 on: a tint's): a draw finds one
+    // without the variants' lock and table)
+    std::atomic<Program*> rt_lit[8]{};
     // (longshot) the GPU has no mesh shaders: the task and mesh stages are compute pipelines, and a generated vertex
     // stage reads the records they write. Its stages are (task,) mesh, vertex, fragment.
     bool fallback = false;
