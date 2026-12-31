@@ -197,7 +197,8 @@ replace = [['#include "vk_loader.h"', '#include "cut/rec_loader.inc"'], ['#inclu
 [[rec_echo_recorder.mutant]]
 name = "the ring's room does not look at the held ranges"
 replace = [["        if (held_n) r = std::min(r, held[held_first].from);\n", ""]]
-output = "one let go before its echo has run"
+# (on a busy PC the recorder thread can read a range already written over in an earlier case, and stops the program itself)
+output = "one let go before its echo has run|unexpected fast_pod op"
 
 [[rec_echo_recorder.mutant]]
 name = "a range as long as the ring is waited for"
