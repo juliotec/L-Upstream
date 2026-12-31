@@ -51,6 +51,9 @@ jobs:
           if not check.TITLE.match(title):
               print("::error::the title must be a Conventional Commit, type(scope): description, with the type one of %s "
                     "(docs/dev/standards.md, Titles): %r" % (", ".join(check.TYPES), title))
+              with open(os.environ.get("GITHUB_STEP_SUMMARY") or os.devnull, "a", encoding="utf-8") as f:
+                  f.write("### ❌ The title is not a Conventional Commit\n\n`type(scope): description`, the type one of %s\n"
+                          % ", ".join(check.TYPES))
               sys.exit(1)
           print("ok: %s" % title)
           PY

@@ -265,6 +265,7 @@ class Workflow(unittest.TestCase):
 
     def test_the_rust_job(self):
         rust, quick = job("rust"), job("quick")
+        rust = rust.replace('"${report[@]}" ', "")   # (nextest runs under ci_report.py, for the job's summary)
         for n in ('git diff --name-only --no-renames -z "$merge_base" HEAD', "scripts/ci_merge_base.sh",
                   "AFFECTED: ${{ github.event_name == 'pull_request' && needs.plan.outputs.tier == 'full' }}",
                   "python3 -I scripts/ci_rust_affected.py --files-from", "steps.affected.outputs.cloth == 'true'",

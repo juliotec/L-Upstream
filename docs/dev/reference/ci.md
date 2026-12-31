@@ -59,6 +59,23 @@ branch tries what only `main` runs; it writes no cache.
 | `tests-extra` | Main | after `build`, beside `tests-cpp` and `tests-py`: every check's must-fail variants (`tests/test.py --mutants --strict`) and the C/C++ coverage report (`--coverage`, the artifact `coverage-<commit>`, 14 days); reads `tests-cpp`' compiler cache, writes none |
 | `Fast`, `Full` | every run | the summaries, `main`'s [required checks](#required-checks) |
 
+### Job summaries
+
+A failed check says why above its job's log, so the log need not be searched:
+[`scripts/ci_report.py`](../../../scripts/ci_report.py) runs each check, passes its output and exit code through, and
+on failure writes the lines worth reading (compiler errors, failed tests, pre-commit's failed hooks, rustfmt's diff) to
+the job's summary, with the command to run on your PC where there is one. `Rust 1/2` and `2/2` also list each failed
+test from nextest's report, and the slowest tests. `Fast` and `Full` show a table of their jobs.
+
+A new check goes through it too:
+
+```sh
+python3 -I scripts/ci_report.py run --title 'My check' --kind generic -- <command>
+```
+
+The summary holds 200 lines at most; the log has everything. Summaries need Forgejo 17 and Forgejo Runner 13.2: an
+older runner just shows the log.
+
 ### Gating: WIP, Fast and Full
 
 A pull request whose title starts with `WIP:` or `[WIP]` (in any case, after any leading spaces: the prefixes of

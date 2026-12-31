@@ -199,13 +199,16 @@ jobs:
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$PWD"
+          precommit() {
+            python3 -I scripts/ci_report.py run --title pre-commit --kind precommit --fix 'mise run lint' -- pre-commit run --show-diff-on-failure "$@"
+          }
           if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ] &&
             git fetch -q --depth=1 "$ORIGIN" "$BASE"; then
             mapfile -d '' files < <(git diff -z --name-only --diff-filter=d "$BASE" HEAD)
             echo "${#files[@]} files changed since ${BASE:0:12}"
-            if [ ${#files[@]} -gt 0 ]; then pre-commit run --show-diff-on-failure --files "${files[@]}"; fi
+            if [ ${#files[@]} -gt 0 ]; then precommit --files "${files[@]}"; fi
           else
-            pre-commit run --show-diff-on-failure --all-files
+            precommit --all-files
           fi
       - name: ShellCheck (scripts/)
         if: ${{ !cancelled() }}
@@ -213,12 +216,12 @@ jobs:
           set -euo pipefail
           mapfile -d '' files < <(find scripts -type f -name '*.sh' -print0)
           shellcheck --version
-          if [ ${#files[@]} -gt 0 ]; then shellcheck -S error "${files[@]}"; fi
+          if [ ${#files[@]} -gt 0 ]; then python3 -I scripts/ci_report.py run --title ShellCheck --fix 'shellcheck -S error <file>' -- shellcheck -S error "${files[@]}"; fi
       - name: actionlint (the workflows)
         if: ${{ !cancelled() }}
         run: |
           actionlint -version
-          actionlint -color -config-file .forgejo/actionlint.yaml .forgejo/workflows/*.yml
+          python3 -I scripts/ci_report.py run --title actionlint --fix 'mise run lint' -- actionlint -color -config-file .forgejo/actionlint.yaml .forgejo/workflows/*.yml
 
   # (scripts/check_third_party.py: every part as its notes say, and the pull request's changes to them; the guide
   # screenshots' integrity and their UI sources' review, with the checker's own tests. Python's standard library only:
@@ -237,18 +240,18 @@ jobs:
           filter: blob:none   # (history without file contents: the server sends commits and trees only; files come when read)
           persist-credentials: false
       - name: Every third-party part
-        run: python3 -I scripts/check_third_party.py
+        run: python3 -I scripts/ci_report.py run --title 'Third-party parts' -- python3 -I scripts/check_third_party.py
       - name: The pull request's changes to them
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: |
           git fetch -q origin "${{ github.base_ref }}"
-          python3 -I scripts/check_third_party.py --base FETCH_HEAD
+          python3 -I scripts/ci_report.py run --title "The pull request's third-party changes" -- python3 -I scripts/check_third_party.py --base FETCH_HEAD
       - name: Guide images, integrity and local UI drift (external Launcher review remains separate)
         if: ${{ !cancelled() }}
-        run: python3 -I -B scripts/check_guide_screenshots.py --review-sources
+        run: python3 -I scripts/ci_report.py run --title 'Guide screenshots' -- python3 -I -B scripts/check_guide_screenshots.py --review-sources
       - name: The guide screenshots' checker and the capture's isolation, regression tests
         if: ${{ !cancelled() }}
-        run: python3 -B -m unittest tests.py.test_guide_screenshots tests.py.test_launcher_capture
+        run: python3 -I scripts/ci_report.py run --title "The guide screenshots' tests" --kind unittest -- python3 -B -m unittest tests.py.test_guide_screenshots tests.py.test_launcher_capture
 
   # (on every change, not only website/ ones: the site reads docs/ and the repository's files, so other changes can break
   # it. No secrets here. A pull request's built site (dist/) is kept as the artifact website-dist-<head commit>, which
@@ -289,7 +292,7 @@ jobs:
         if: needs.plan.outputs.lite_ready != 'true'
         run: scripts/linux/ci_setup.sh --github-env --image lite
       - name: Build and check
-        run: scripts/website_check.sh
+        run: python3 -I scripts/ci_report.py run --title 'Website build and checks' --fix 'scripts/website_check.sh' -- scripts/website_check.sh
       - name: Upload website-dist-${{ github.event.pull_request.head.sha }}
         if: github.event_name == 'pull_request' && hashFiles('website/dist/index.html') != ''
         uses: https://data.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e   # v4 (4.3.1 with the GHES check off; Forgejo's: GitHub's v4 and later refuse a server that is not github.com)
@@ -343,7 +346,9 @@ jobs:
         run: scripts/linux/ci_setup.sh --github-env --image checks
       - name: rustfmt
         # (the games' own code after it: cargo fmt finds no module behind an include!)
-        run: cargo fmt --all --check && rustfmt --check --edition 2024 games/*/src/lib.rs
+        run: |
+          python3 -I scripts/ci_report.py run --title rustfmt --kind rustfmt --fix 'cargo fmt --all' -- cargo fmt --all --check
+          python3 -I scripts/ci_report.py run --title "rustfmt (the games' code)" --kind rustfmt --fix 'rustfmt --edition 2024 games/*/src/lib.rs' -- rustfmt --check --edition 2024 games/*/src/lib.rs
       # (a pull request: what its files can affect, from the merge base, before any cache is restored (cargo's metadata
       # --no-deps: nothing downloaded; as much as the full metadata selects, or more). The workspace's clippy when any
       # package but modtool is affected (whole=true or packages named), modtool's when modtool is. main, a run by hand,
@@ -415,7 +420,7 @@ jobs:
             cargo-registry-
       - name: The Rust crates' licence notices
         if: ${{ !cancelled() }}
-        run: python3 -I scripts/rust_notices.py
+        run: python3 -I scripts/ci_report.py run --title 'Rust licence notices' -- python3 -I scripts/rust_notices.py
       # (no clippy, but the Python tools' tests, which build longshot-builder and the ReShade preprocessor: the
       # programs' cargo cache, read only, as tests-py's)
       - name: Restore the programs' cargo cache (the Python tools' tests)
@@ -465,10 +470,10 @@ jobs:
           fi
           failed=0
           if [ "$CLIPPY" = true ]; then
-            cargo clippy --workspace --exclude modtool --all-targets --locked -- -D warnings || failed=1
+            python3 -I scripts/ci_report.py run --title clippy --kind cargo --fix 'mise run rust' -- cargo clippy --workspace --exclude modtool --all-targets --locked -- -D warnings || failed=1
           fi
           if [ "$MODTOOL" = true ]; then
-            cargo clippy -p modtool --all-targets --locked -- -D warnings || failed=1
+            python3 -I scripts/ci_report.py run --title 'clippy (modtool)' --kind cargo --fix 'mise run rust' -- cargo clippy -p modtool --all-targets --locked -- -D warnings || failed=1
           fi
           if [ "$PY" = true ]; then
             py=0
@@ -476,7 +481,10 @@ jobs:
             echo "::group::The Python tools' tests"
             cat "$py_log"
             echo "::endgroup::"
-            if [ "$py" != 0 ]; then echo "::error::the Python tools' tests failed (the group above)"; failed=1; fi
+            if [ "$py" != 0 ]; then
+              python3 -I scripts/ci_report.py log --title "The Python tools' tests" --kind unittest --fix 'mise run test -- py' "$py_log"
+              echo "::error::the Python tools' tests failed (the group above)"; failed=1
+            fi
           fi
           exit "$failed"
       - name: The shared build cache's statistics (sccache)
@@ -806,8 +814,8 @@ jobs:
       - name: The generated files
         if: ${{ !cancelled() && matrix.part == 1 }}
         run: |
-          cargo run -q -p schema-gen --locked -- --check
-          cargo run -q -p ffi-gen --locked -- --check
+          python3 -I scripts/ci_report.py run --title 'Generated files: schema-gen' -- cargo run -q -p schema-gen --locked -- --check
+          python3 -I scripts/ci_report.py run --title 'Generated files: ffi-gen' -- cargo run -q -p ffi-gen --locked -- --check
       # (each test in a process of its own, the crates' tests at once; nextest runs no doc test, so cargo test --doc
       # does. modtool apart, as quick's clippy: part 2's. A pull request's packages are a filterset over the whole workspace's
       # build, not `-p`: the build is the one main cached (the same features unified over the same packages), so the
@@ -826,15 +834,16 @@ jobs:
           # (the part's JUnit report kept, failed or not; none from a cached build's last run: a run that writes none
           # leaves none)
           name=$([ "$PART" = 1 ] && echo workspace || echo modtool)
+          report=(python3 -I scripts/ci_report.py run --title "cargo nextest ($name)" --kind cargo --)
           rm -f target/nextest/ci/junit.xml
           trap 'mv target/nextest/ci/junit.xml "$RUNNER_TEMP/logs/junit-$name.xml" 2>/dev/null || true' EXIT
           if [ "$PART" = 2 ]; then
-            if [ "$MODTOOL" = true ]; then cargo nextest run --profile ci -p modtool --locked --no-fail-fast
+            if [ "$MODTOOL" = true ]; then "${report[@]}" cargo nextest run --profile ci -p modtool --locked --no-fail-fast
             else echo "modtool is not affected"; fi
           elif [ "$WHOLE" = true ]; then
-            cargo nextest run --profile ci --workspace --exclude modtool --locked --no-fail-fast
+            "${report[@]}" cargo nextest run --profile ci --workspace --exclude modtool --locked --no-fail-fast
           elif [ -n "$FILTER" ]; then
-            cargo nextest run --profile ci --workspace --exclude modtool --locked --no-fail-fast --no-tests=warn -E "$FILTER"
+            "${report[@]}" cargo nextest run --profile ci --workspace --exclude modtool --locked --no-fail-fast --no-tests=warn -E "$FILTER"
           else
             echo "no package but modtool's to test"
           fi
@@ -842,7 +851,7 @@ jobs:
       # and `-p` would unify the features anew and compile again what main's cache has)
       - name: Doc tests
         if: ${{ !cancelled() && matrix.part == 1 && steps.affected.outcome == 'success' && (steps.affected.outputs.whole == 'true' || steps.affected.outputs.filter != '') }}
-        run: cargo test --doc --workspace --exclude modtool --locked
+        run: python3 -I scripts/ci_report.py run --title 'Doc tests' --kind cargo -- cargo test --doc --workspace --exclude modtool --locked
       # (the content library alone, as longshot-game's build script uses it: no runtime feature, so a runtime-only
       # import in it fails here, #3762 / #3769; tests/test.py's Rust part runs the same)
       - name: The content library without its runtime
@@ -869,6 +878,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           python3 -I scripts/ci_slowest_tests.py "$RUNNER_TEMP"/logs/junit*.xml | tee "$RUNNER_TEMP/logs/slowest.txt" || true
+          python3 -I scripts/ci_report.py junit "$RUNNER_TEMP"/logs/junit*.xml
+          python3 -I scripts/ci_report.py text --title 'The slowest tests' "$RUNNER_TEMP/logs/slowest.txt"
       # (the job's output, its slowest tests and its JUnit reports, kept on every run: the forge's API gives no job log)
       - name: The logs
         if: ${{ !cancelled() && steps.idle.outputs.idle != 'true' }}
@@ -1028,11 +1039,12 @@ jobs:
       # (modtool apart, as rust's: its crates on host-sys's fake host)
       - name: cargo nextest, release
         run: |
-          cargo nextest run --release --workspace --exclude modtool --locked --no-fail-fast
-          cargo nextest run --release -p modtool --locked --no-fail-fast
+          report=(python3 -I scripts/ci_report.py run --title 'cargo nextest, release' --kind cargo --)
+          "${report[@]}" cargo nextest run --release --workspace --exclude modtool --locked --no-fail-fast
+          "${report[@]}" cargo nextest run --release -p modtool --locked --no-fail-fast
       - name: Doc tests, release
         if: ${{ !cancelled() }}
-        run: cargo test --release --doc --workspace --exclude modtool --locked
+        run: python3 -I scripts/ci_report.py run --title 'Doc tests, release' --kind cargo -- cargo test --release --doc --workspace --exclude modtool --locked
       - name: The shared build cache's statistics (sccache)
         if: ${{ !cancelled() }}
         run: scripts/ci_cache.sh stats
@@ -1178,7 +1190,7 @@ jobs:
           RX_MARCH: x86-64-v3
         run: |
           ccache -z > /dev/null
-          LONGSHOT_HEADERS="$RUNNER_TEMP/win-tools/tools/headers" LONGSHOT_FFMPEG="$RUNNER_TEMP/win-tools/tools/ffmpeg" python3 -I scripts/check_host_compile.py \
+          LONGSHOT_HEADERS="$RUNNER_TEMP/win-tools/tools/headers" LONGSHOT_FFMPEG="$RUNNER_TEMP/win-tools/tools/ffmpeg" python3 -I scripts/ci_report.py run --title 'Windows compile check' --kind testpy -- python3 -I scripts/check_host_compile.py \
             --work "$GITHUB_WORKSPACE/.windows-compile" --jobs "$(nproc)" --launcher ccache --dirs host,game,gpu
           ccache --show-stats
       - name: Save the compiler cache
@@ -1289,7 +1301,7 @@ jobs:
           compile() {   # <work name> <module> [--upscaler fsr4]
             local work="$RUNNER_TEMP/vk-$1" module=$2
             shift 2
-            if ! "$BUILDER" dev compile --only renderer --work "$work" --root "$PWD" --store "$STORE" --jobs "$(nproc)" "$@" | tee "$work.log"; then
+            if ! python3 -I scripts/ci_report.py run --title "Renderer compile ($(basename "$work"))" --kind testpy -- "$BUILDER" dev compile --only renderer --work "$work" --root "$PWD" --store "$STORE" --jobs "$(nproc)" "$@" | tee "$work.log"; then
               echo "::error::the renderer's compile ($(basename "$work")) failed"
               return 1
             fi
@@ -1337,7 +1349,7 @@ jobs:
           compile() {   # <work name> <module> [--upscaler fsr4]
             local work="$RUNNER_TEMP/vk-$1" module=$2
             shift 2
-            if ! "$BUILDER" dev compile --only renderer --work "$work" --root "$PWD" --store "$STORE" --jobs "$(nproc)" "$@" | tee "$work.log"; then
+            if ! python3 -I scripts/ci_report.py run --title "Renderer compile ($(basename "$work"))" --kind testpy -- "$BUILDER" dev compile --only renderer --work "$work" --root "$PWD" --store "$STORE" --jobs "$(nproc)" "$@" | tee "$work.log"; then
               echo "::error::the renderer's compile ($(basename "$work")) failed"
               return 1
             fi
@@ -1511,7 +1523,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/logs"
-          python3 -I -B tests/test.py cpp --strict --junit "$RUNNER_TEMP/junit.xml" 2>&1 | tee "$RUNNER_TEMP/logs/test.log"
+          python3 -I scripts/ci_report.py run --title 'C/C++ checks' --kind testpy --fix 'mise run test -- cpp' -- python3 -I -B tests/test.py cpp --strict --junit "$RUNNER_TEMP/junit.xml" 2>&1 | tee "$RUNNER_TEMP/logs/test.log"
       # (the repo-wide rules (doc anchors, switches, third party) read the whole checkout, docs too: they run on every
       # ready pull request here, whatever it changed, since the rust job's code gate and affected filter skip a change
       # of docs alone. A small crate: serde, toml and regex)
@@ -1520,7 +1532,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/logs"
-          cargo test -p repo-checks --locked 2>&1 | tee "$RUNNER_TEMP/logs/repo-checks.log"
+          python3 -I scripts/ci_report.py run --title 'Repo-wide rules' --kind cargo -- cargo test -p repo-checks --locked 2>&1 | tee "$RUNNER_TEMP/logs/repo-checks.log"
       - name: The shared build cache's statistics (sccache)
         if: ${{ !cancelled() }}
         run: scripts/ci_cache.sh stats
@@ -1648,7 +1660,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/logs"
-          python3 -I -B tests/test.py py --strict 2>&1 | tee "$RUNNER_TEMP/logs/test.log"
+          python3 -I scripts/ci_report.py run --title 'Python checks' --kind testpy --fix 'mise run test -- py' -- python3 -I -B tests/test.py py --strict 2>&1 | tee "$RUNNER_TEMP/logs/test.log"
       - name: The shared build cache's statistics (sccache)
         if: ${{ !cancelled() }}
         run: scripts/ci_cache.sh stats
@@ -1741,10 +1753,10 @@ jobs:
           key: ${{ steps.ccache.outputs.key }}
           restore-keys: ${{ steps.ccache.outputs.prefix }}
       - name: The must-fail variants
-        run: python3 -I -B tests/test.py --mutants --strict
+        run: python3 -I scripts/ci_report.py run --title 'Must-fail variants' --kind testpy -- python3 -I -B tests/test.py --mutants --strict
       - name: The C/C++ checks' coverage
         if: ${{ !cancelled() }}
-        run: python3 -I -B tests/test.py cpp --coverage
+        run: python3 -I scripts/ci_report.py run --title 'C/C++ coverage' --kind testpy -- python3 -I -B tests/test.py cpp --coverage
       - name: Keep the coverage report
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -1786,11 +1798,15 @@ jobs:
             exit 0
           fi
           failed=0
+          table=$'### Fast\n\n| Job | Result |\n|---|---|'
           for r in $RESULTS; do
             echo "$r"
+            case "${r#*=}" in success) mark=✅ ;; skipped) mark=⏭️ ;; *) mark=❌ ;; esac
+            table+=$'\n'"| ${r%%=*} | $mark ${r#*=} |"
             [ "${r#*=}" = success ] || failed=1
           done
-          if [ "$failed" = 1 ]; then echo "::error::a Fast job failed or was cancelled"; fi
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$table" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "$failed" = 1 ]; then echo "::error::a Fast job failed or was cancelled (open it: its summary says why)"; fi
           exit "$failed"
 
   # (fails when a Full job failed or was cancelled, or was skipped though the plan wanted it, or the plan failed; a WIP
@@ -1825,15 +1841,21 @@ jobs:
             exit 0
           fi
           failed=0
+          table=$'### Full\n\n| Job | Result |\n|---|---|'
           for r in $RESULTS; do
             IFS='=' read -r job result wanted <<< "$r"
             echo "$job: $result"
+            note="$result"
             case $result in
-              success) ;;
-              skipped) [ "$wanted" = true ] && { echo "::error::$job was skipped"; failed=1; } ;;
-              *) echo "::error::$job: $result"; failed=1 ;;
+              success) mark=✅ ;;
+              skipped)
+                if [ "$wanted" = true ]; then mark=❌; note="skipped, but this change needs it"; echo "::error::$job was skipped"; failed=1
+                else mark=⏭️; note="not needed for this change"; fi ;;
+              *) mark=❌; echo "::error::$job: $result"; failed=1 ;;
             esac
+            table+=$'\n'"| $job | $mark $note |"
           done
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$table" >> "$GITHUB_STEP_SUMMARY"; fi
           exit "$failed"
       # (Fast and Full both ran in full here and passed: Fast's jobs all succeeded (the Fast summary, not passed
       # through) and the step above found every job the plan wanted a success; and the plan found the pull request still

@@ -488,6 +488,11 @@ def main(argv=None):
     print("The description is not complete (.forgejo/pull_request_template.md):")
     for f in found:
         print("::error::" + f)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:   # (shown above the job's log)
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write("### ❌ The description is not complete\n\nAgainst `.forgejo/pull_request_template.md`:\n\n%s\n"
+                    % "\n".join("- " + x.replace("<", "&lt;") for x in found))
     return 1
 
 
