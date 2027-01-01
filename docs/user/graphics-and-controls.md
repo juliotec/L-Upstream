@@ -243,7 +243,7 @@ preset.
 | | Touchpad opens Map and Pause | Off, On | Off |
 | | Hookshot: squeeze to fire | Off, On | Off |
 | | Hookshot: let go to cancel | Off, On | Off |
-| | Motion | Opens the Motion page: Motion controls (Off, On; On), Motion sensitivity X (10% to 600%) and Y (10% to 300%, in steps of 10; 100%), Invert motion X and Y (Off, On; Off), Motion deadzone (Low, Standard, High; Standard), Recalibrate gyro, and Motion style (Original, Custom; Original) | |
+| | Motion | Opens the Motion page: Motion controls (Off, On; On), Gyro server (Off, Auto, Address; Auto) and Gyro server address, Motion sensitivity X (10% to 600%) and Y (10% to 300%, in steps of 10; 100%), Invert motion X and Y (Off, On; Off), Motion deadzone (Low, Standard, High; Standard), Recalibrate gyro, and Motion style (Original, Custom; Original) | |
 | | DualSense: accent each note | Off, On | On |
 | | Lift weak rumble | 0% to 100%, in steps of 5 | 0% |
 | | Xbox direct rumble | Off, On | Off |
@@ -307,6 +307,16 @@ Use Recalibrate gyro in either style. Set the controller down until the row says
 controller's touchpad: when motion comes from the HID fallback and SDL has no matching controller with touch data for it,
 touching the touchpad does not pause the gyro. That is expected on a Steam Deck started from Steam: its built-in gyro
 comes through the HID fallback, and Steam keeps SDL from opening the Deck's own controls, so its trackpads do not pause it.
+
+**Gyro server** takes the gyroscope and accelerometer from a DSU (cemuhook) server instead of the controller: for a pad
+whose sensors another program reads. **Auto** uses a server on this PC at its usual port, 26760; **Address** takes one
+by its IPv4 address (and port, if not 26760), on this PC or your own network only: names and internet addresses are not
+accepted. While the server sends motion it stands for every connected controller's own sensors; without it, each uses
+its own. A controller must still be connected, and only the server's motion is read, never its buttons. Set **Motion
+controls** to On.
+It needs Longshot to be reading your controllers, which takes SDL3 ([what Longshot does for the game](advanced.md)).
+If `longshot_log.txt` says `no SDL3 beside the builder or the game`, the setting does nothing: on Linux install your
+system's SDL3, or put `libSDL3.so.0` beside Longshot (on NixOS, `steam-run` does not provide it).
 
 The menu opens on the **Display** tab: the **Screen** (with **HDR**, its tuning on the **Customize HDR** page, shown
 while HDR is on), the **Output** (with NVIDIA Reflex and AMD Anti-Lag 2), **Frame generation**, the CRT filter,

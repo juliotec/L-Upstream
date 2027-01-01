@@ -607,7 +607,11 @@ impl DocOptions {
         // (the overrides' lock let go first: a binding's edit takes the bindings', then the overrides')
         drop(overrides);
         let faces = self.with_binds(binds::Table::faces);
-        options_store::snapshot(&values, self.generation.fetch_add(1, Ordering::Relaxed).wrapping_add(1), faces)
+        let mut s =
+            options_store::snapshot(&values, self.generation.fetch_add(1, Ordering::Relaxed).wrapping_add(1), faces);
+        // (a text read natively: its line, which read_values leaves as it is)
+        s.set_id("gyro_server_address", doc.value_text("gyro_server_address").unwrap_or(""));
+        s
     }
 
     /// The lines as the renderer and the host read them (never the run's values over them).
@@ -2384,6 +2388,19 @@ mod tests {
         let d = DocOptions::from_text(text, None, options_store::area_decls(), None, overrides);
         d.keyboard_layout();
         d
+    }
+
+    /// The Gyro server's address reaches the native sides as its text, and is kept through a write of the file.
+    #[test]
+    fn the_snapshot_carries_the_gyro_servers_address() {
+        let d = doc("gyro_server=2\ngyro_server_address=192.168.1.20:26760\n", &[]);
+        for d in [next_start(&d), d] {
+            let s = d.snapshot();
+            assert_eq!(s.gyro_server, 2);
+            assert_eq!(&s.gyro_server_address[..19], b"192.168.1.20:26760\0");
+        }
+        let s = doc("", &[]).snapshot();
+        assert_eq!((s.gyro_server, s.gyro_server_address[0]), (1, 0), "Auto, and no address");
     }
 
     /// `settings.toml` as `d` would write it, read back as the next start reads it.

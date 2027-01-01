@@ -71,6 +71,8 @@ pub struct State {
     pub battery: u32,
     /// The first finger on its first touchpad: how far across (0 the left edge to 1000) plus 1; 0 none.
     pub touch: u32,
+    /// The DSU server and slot its motion is from ([`crate::dsu::Sample::source`]); 0 its own sensors.
+    pub motion_source: u32,
 }
 
 impl State {
@@ -103,7 +105,7 @@ impl State {
         let n = cut(&self.name, 127);
         name[..n.len()].copy_from_slice(n.as_bytes());
         out.extend_from_slice(&name);
-        for v in [self.battery, self.touch] {
+        for v in [self.battery, self.touch, self.motion_source] {
             out.extend_from_slice(&v.to_le_bytes());
         }
         debug_assert_eq!(out.len() - start, STATE_BYTES);
@@ -358,6 +360,9 @@ impl Source {
     }
 }
 
+/// A DSU server's accelerometer and gyroscope (SDL's frame and units), and its source ([`crate::dsu::Sample::source`]).
+type DsuMotion = ([f32; 3], [f32; 3], u32);
+
 /// The pads' devices: SDL3 ([`Sdl`]) or a test's.
 pub trait Devices {
     /// Whether their library is there at all (SDL3 found): without it the pads' greeting says the builder serves no
@@ -403,6 +408,12 @@ pub trait Devices {
         let _ = (want, now_ms);
         None
     }
+    /// The motion a DSU server sends (accelerometer, gyroscope; SDL's frame and units) at `now_ms`, `setting` naming
+    /// it ([`crate::dsu::server_address`]): `None` without a server or fresh data of it. None by default.
+    fn dsu(&self, setting: &str, now_ms: u64) -> Option<DsuMotion> {
+        let _ = (setting, now_ms);
+        None
+    }
     /// Its HID node's id ([`crate::hid_imu::node_id`] of its path), to tell the controller the reader reads among the
     /// pads: `None` where SDL gives no path. None by default.
     fn node(&self, pad: usize) -> Option<u32> {
@@ -413,6 +424,7 @@ pub trait Devices {
     /// be (a moment at most).
     fn motion_end(&self) {
         self.motion(crate::hid_imu::Want::default(), 0);
+        self.dsu("", 0);
     }
     /// SDL's effect call: whether its driver took it. None by default.
     fn effect(&self, pad: usize, data: &[u8]) -> bool {
@@ -524,6 +536,11 @@ pub struct Session<'a, D: Devices> {
     /// haptics are checked against it).
     current: [Kind; PADS_MAX],
     enabled: [u32; PADS_MAX],
+    /// The sensors the game asked on, whether or not SDL turned them on: a DSU server's are these.
+    wanted: [u32; PADS_MAX],
+    /// The pads a DSU server has stood in for, and when what SDL refused them was last asked again.
+    stood_in: [bool; PADS_MAX],
+    retried: [u64; PADS_MAX],
     virtual_pad: [bool; PADS_MAX],
     scan: Option<u64>,
     open_failures: OpenFailures,
@@ -546,6 +563,9 @@ impl<'a, D: Devices> Session<'a, D> {
             kinds: [Kind::default(); PADS_MAX],
             current: [Kind::default(); PADS_MAX],
             enabled: [0; PADS_MAX],
+            wanted: [0; PADS_MAX],
+            stood_in: [false; PADS_MAX],
+            retried: [0; PADS_MAX],
             virtual_pad: [false; PADS_MAX],
             scan: None,
             open_failures: OpenFailures::default(),
@@ -591,6 +611,9 @@ impl<'a, D: Devices> Session<'a, D> {
                 Self::let_go(dev, p);
                 self.pads[i] = None;
                 self.enabled[i] = 0;
+                self.wanted[i] = 0;
+                self.stood_in[i] = false;
+                self.retried[i] = 0;
             }
         }
         if self.scan.is_none_or(|s| now_ms.saturating_sub(s) >= 1000) {
@@ -626,6 +649,8 @@ impl<'a, D: Devices> Session<'a, D> {
                 }
             }
         }
+        // (a DSU server's motion stands for every pad's own while it is fresh)
+        let dsu = dev.dsu(req.dsu.as_str(), now_ms);
         let mut out = Vec::new();
         for i in 0..PADS_MAX {
             let Some(p) = self.pads[i] else { continue };
@@ -637,7 +662,11 @@ impl<'a, D: Devices> Session<'a, D> {
                 }
                 for t in 1..=2 {
                     let bit = 1u32 << (t - 1);
-                    if c.flags & (bit << 2) != 0 && dev.sensor_enable(p, t, c.enabled & bit != 0) {
+                    if c.flags & (bit << 2) == 0 {
+                        continue;
+                    }
+                    self.wanted[i] = self.wanted[i] & !bit | c.enabled & bit;
+                    if dev.sensor_enable(p, t, c.enabled & bit != 0) {
                         if c.enabled & bit != 0 {
                             self.enabled[i] |= bit;
                         } else {
@@ -675,11 +704,37 @@ impl<'a, D: Devices> Session<'a, D> {
                     s.sensors |= bit;
                 }
             }
+            // (the game believes what it asked on while a DSU server stood in; what SDL refused then is asked of it
+            // again once the server goes, every two seconds till it takes)
+            self.stood_in[i] |= dsu.is_some();
+            let refused = self.wanted[i] & !self.enabled[i] & s.sensors;
+            if dsu.is_none() && self.stood_in[i] && refused != 0 && now_ms.saturating_sub(self.retried[i]) >= 2000 {
+                self.retried[i] = now_ms;
+                for t in 1..=2 {
+                    let bit = 1u32 << (t - 1);
+                    if refused & bit != 0 && dev.sensor_enable(p, t, true) {
+                        self.enabled[i] |= bit;
+                    }
+                }
+            }
             // (only what it has can be on)
             s.enabled = self.enabled[i] & s.sensors;
+            if let Some((accel, gyro, source)) = dsu {
+                s.motion_source = source;
+                // (both sensors, on as the game asked, whether or not the pad has its own)
+                s.sensors = 3;
+                s.enabled = self.wanted[i];
+                for (t, v) in [accel, gyro].into_iter().enumerate() {
+                    if s.enabled & (1 << t) != 0 {
+                        s.motion[t * 3..t * 3 + 3].copy_from_slice(&v);
+                        s.valid |= 1 << t;
+                    }
+                }
+            }
             for t in 1..=2usize {
                 let bit = 1u32 << (t - 1);
-                if s.enabled & bit != 0
+                if dsu.is_none()
+                    && s.enabled & bit != 0
                     && let Some(v) = dev.sensor(p, t as i32)
                     && v.iter().all(|x| x.is_finite())
                 {
@@ -689,7 +744,9 @@ impl<'a, D: Devices> Session<'a, D> {
             }
             out.push(s);
         }
-        let mut motion = dev.motion(req.motion, now_ms).filter(|m| m.m.iter().all(|x| x.is_finite()));
+        // (no controller's own sensors read beside a DSU server's: the reader stops)
+        let want = if dsu.is_some() { crate::hid_imu::Want::default() } else { req.motion };
+        let mut motion = dev.motion(want, now_ms).filter(|m| m.m.iter().all(|x| x.is_finite()));
         // (the controller the reader reads, when SDL opened it too: the pad on its node. Two controllers of one kind are
         // told apart by their nodes, never by their kind: host/hid_imu.h hid_imu_over_pad)
         if let Some(m) = motion.as_mut() {
@@ -931,7 +988,7 @@ pub(crate) fn sdl_message_box(title: &str, text: &str) -> bool {
 
 #[allow(unsafe_code)]
 mod sdl {
-    use super::{AXES, BUTTONS, Devices, Info, Source};
+    use super::{AXES, BUTTONS, Devices, DsuMotion, Info, Source};
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
 
     /// The library's file name.
@@ -1321,6 +1378,8 @@ mod sdl {
         virt: Option<Virtual>,
         started: std::sync::OnceLock<bool>,
         switches: Vec<(String, String)>,
+        /// The DSU server's client (the Motion page's Gyro server).
+        dsu: std::sync::Mutex<crate::dsu::Client>,
         /// A controller's own sensors, read beside SDL from its HID device (SDL opens only Steam Input's stand-in pad
         /// under Steam, and keeps the Deck's controls ignored), on a thread of the reader's own: a request never waits
         /// on a device.
@@ -1354,6 +1413,7 @@ mod sdl {
                 virt,
                 started: std::sync::OnceLock::new(),
                 switches,
+                dsu: std::sync::Mutex::default(),
                 #[cfg(any(target_os = "linux", windows))]
                 hid_imu: crate::hid_imu::Background::new(crate::hid_imu::Reader::new(crate::hid_imu::Sys)),
                 #[cfg(any(target_os = "linux", windows))]
@@ -1706,6 +1766,11 @@ mod sdl {
         fn node(&self, pad: usize) -> Option<u32> {
             Some(crate::hid_imu::node_id(self.path_of(pad)?.to_str().ok()?))
         }
+        fn dsu(&self, setting: &str, now_ms: u64) -> Option<DsuMotion> {
+            let mut client = self.dsu.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let sample = client.poll_setting(setting, now_ms)?;
+            Some((sample.accel, sample.gyro, sample.source))
+        }
         #[cfg(any(target_os = "linux", windows))]
         fn motion(&self, want: crate::hid_imu::Want, _now_ms: u64) -> Option<crate::hid_imu::Motion> {
             // (the reader's clock the builder's life's, as the reader is: a run's own clock starts at its start)
@@ -1713,6 +1778,7 @@ mod sdl {
         }
         #[cfg(any(target_os = "linux", windows))]
         fn motion_end(&self) {
+            self.dsu("", 0); // (the server's socket closed, its sample forgotten)
             // (a Deck's setting put back before the session's end returns: the builder may exit soon after)
             self.hid_imu.end(std::time::Duration::from_millis(500));
         }
@@ -1756,11 +1822,13 @@ mod tests {
 
     /// A request's bytes, as the game's side (game/crates/longshot-game/src/builder_link/pads.rs) pins them too.
     const REQUEST_WIRE: &[&str] = &[
-        "040000000300000001000000e8030000d00700003200000000000000090000000c000000000000000000000000000000",
+        "050000000300000001000000e8030000d00700003200000000000000090000000c000000000000000000000000000000",
         "030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
         "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
         "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
         "0000000007000000010000000512de28",
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "00000000000000000000000000000000",
     ];
 
     /// A snapshot of one pad and no motion, as the game's side pins it too.
@@ -1769,8 +1837,8 @@ mod tests {
         "010000000200000001000000030000000100000003000000000000000000003f000080bf000000400000803e00000000",
         "000000bf4475616c53656e73650000000000000000000000000000000000000000000000000000000000000000000000",
         "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-        "000000000000000000000000000000000000000000000000000000000000000000000000330000000000000000000000",
-        "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000000000000000000000000000000000330000000000000044332211",
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
     ];
 
     /// The bytes of a request and of a snapshot, pinned: both sides of the wire hold the same.
@@ -1799,6 +1867,7 @@ mod tests {
             name: "DualSense".into(),
             battery: 51,
             touch: 0,
+            motion_source: 0x1122_3344,
         };
         assert_eq!(snapshot(&[pad], None), unhex(SNAPSHOT_WIRE));
     }
@@ -1807,6 +1876,148 @@ mod tests {
     fn serial() -> std::sync::MutexGuard<'static, ()> {
         static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Each pad's sensors, valid, enabled and six readings in a snapshot.
+    fn motion_of(b: &[u8]) -> Vec<(u32, u32, u32, [f32; 6])> {
+        (0..count(b) as usize)
+            .map(|i| {
+                let at = 4 + i * STATE_BYTES;
+                let m = std::array::from_fn(|k| f32::from_bits(u(b, at + 72 + 4 * k)));
+                (u(b, at + 56), u(b, at + 60), u(b, at + 64), m)
+            })
+            .collect()
+    }
+
+    /// Both sensors asked on for wire ids 1 (SDL's pad 0, with sensors of its own) and 2 (pad 1, with none).
+    fn both_on() -> Request {
+        let mut r = Request { dsu: wire::pads::DsuServer::new("auto"), ..Request::default() };
+        for (c, id) in r.pads.iter_mut().zip([1, 2]) {
+            *c = Command { id, flags: 12, enabled: 3, ..Command::default() };
+        }
+        r
+    }
+
+    const DSU: super::DsuMotion = ([7.0, 8.0, 9.0], [0.1, 0.2, 0.3], 0x0a0b_0c0d);
+    const DSU_SIX: [f32; 6] = [7.0, 8.0, 9.0, 0.1, 0.2, 0.3];
+
+    #[test]
+    fn a_dsu_server_stands_for_every_pads_sensors() {
+        let _one = serial();
+        let fake = Fake::default();
+        *fake.present.borrow_mut() = vec![0, 1];
+        *fake.enable_ok.borrow_mut() = true;
+        *fake.dsu_data.borrow_mut() = Some(DSU);
+        let mut s = Session::new(&fake);
+        let (code, b) = s.serve(&both_on().bytes(), 1);
+        assert_eq!(code, OK);
+        assert_eq!(motion_of(&b), [(3, 3, 3, DSU_SIX), (3, 3, 3, DSU_SIX)], "its own sensors, or none");
+        assert_eq!(fake.dsu_asks.borrow().last().unwrap(), "auto");
+    }
+
+    // (which source each state's motion is: the game's filter starts over on another)
+    #[test]
+    fn a_state_names_the_dsu_source_of_its_motion() {
+        let _one = serial();
+        let fake = Fake::default();
+        *fake.present.borrow_mut() = vec![0, 1];
+        *fake.dsu_data.borrow_mut() = Some(DSU);
+        let mut s = Session::new(&fake);
+        let sources = |b: &[u8]| {
+            (0..count(b) as usize)
+                .map(|i| u32::from_le_bytes(b[4 + i * STATE_BYTES + 232..][..4].try_into().unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let (_, b) = s.serve(&both_on().bytes(), 1);
+        assert_eq!(sources(&b), [0x0a0b_0c0d, 0x0a0b_0c0d]);
+        *fake.dsu_data.borrow_mut() = None;
+        let (_, b) = s.serve(&both_on().bytes(), 2);
+        assert_eq!(sources(&b), [0, 0], "the pads' own");
+    }
+
+    #[test]
+    fn without_dsu_data_the_pads_own_sensors_are_used_again() {
+        let _one = serial();
+        let fake = Fake::default();
+        *fake.present.borrow_mut() = vec![0, 1];
+        *fake.enable_ok.borrow_mut() = true;
+        *fake.dsu_data.borrow_mut() = Some(DSU);
+        let mut s = Session::new(&fake);
+        s.serve(&both_on().bytes(), 1);
+        *fake.dsu_data.borrow_mut() = None;
+        let (_, b) = s.serve(&Request { dsu: both_on().dsu, ..Request::default() }.bytes(), 2);
+        assert_eq!(motion_of(&b), [(3, 3, 3, [1.0, 2.0, 3.0, 2.0, 2.0, 3.0]), (0, 0, 0, [0.0; 6])]);
+    }
+
+    #[test]
+    fn auto_with_no_server_ever_leaves_the_pads_as_off_does() {
+        let _one = serial();
+        let run = |setting: &str| {
+            let fake = Fake::default();
+            *fake.present.borrow_mut() = vec![0, 1];
+            *fake.enable_ok.borrow_mut() = true;
+            let mut s = Session::new(&fake);
+            let r = Request { dsu: wire::pads::DsuServer::new(setting), ..both_on() };
+            let (_, first) = s.serve(&r.bytes(), 1);
+            let (_, later) = s.serve(&r.bytes(), 5000);
+            (motion_of(&first), motion_of(&later), *fake.sensors_on.borrow())
+        };
+        let auto = run("auto");
+        assert_eq!(auto.0, [(3, 3, 3, [1.0, 2.0, 3.0, 2.0, 2.0, 3.0]), (0, 0, 0, [0.0; 6])], "the pad's own");
+        assert_eq!(auto, run(""));
+    }
+
+    #[test]
+    fn a_dsu_server_appearing_later_finds_the_sensors_the_game_asked_on() {
+        let _one = serial();
+        let fake = Fake::default();
+        *fake.present.borrow_mut() = vec![1];
+        let mut s = Session::new(&fake);
+        let (_, b) = s.serve(&both_on().bytes(), 1);
+        assert_eq!(motion_of(&b), [(0, 0, 0, [0.0; 6])]);
+        *fake.dsu_data.borrow_mut() = Some(DSU);
+        let (_, b) = s.serve(&Request { dsu: both_on().dsu, ..Request::default() }.bytes(), 2);
+        assert_eq!(motion_of(&b), [(3, 3, 3, DSU_SIX)]);
+    }
+
+    #[test]
+    fn a_sensor_sdl_refused_under_a_dsu_server_is_asked_again_once_it_goes() {
+        let _one = serial();
+        let fake = Fake::default();
+        *fake.present.borrow_mut() = vec![0];
+        *fake.dsu_data.borrow_mut() = Some(DSU);
+        let mut s = Session::new(&fake);
+        s.serve(&both_on().bytes(), 1); // (SDL refuses: a pad still starting)
+        let quiet = Request { dsu: both_on().dsu, ..Request::default() }.bytes();
+        *fake.dsu_data.borrow_mut() = None;
+        *fake.enable_ok.borrow_mut() = true;
+        let (_, b) = s.serve(&quiet, 3000);
+        assert_eq!(motion_of(&b), [(3, 3, 3, [1.0, 2.0, 3.0, 2.0, 2.0, 3.0])]);
+        assert_eq!(*fake.sensors_on.borrow(), 3);
+    }
+
+    #[test]
+    fn a_dsu_server_stops_the_hid_reader() {
+        let _one = serial();
+        let fake = Fake::default();
+        *fake.dsu_data.borrow_mut() = Some(DSU);
+        let want = crate::hid_imu::Want { families: 7, options: 1, prefer: 0 };
+        let mut s = Session::new(&fake);
+        let (_, b) = s.serve(&Request { motion: want, ..both_on() }.bytes(), 1);
+        assert_eq!(&b[4..], &[0u8; MOTION_BYTES][..]);
+        assert_eq!(*fake.motion_asks.borrow(), [crate::hid_imu::Want::default()]);
+    }
+
+    #[test]
+    fn the_request_carries_the_dsu_server() {
+        for text in ["", "auto", "192.168.100.100:26760"] {
+            let r = Request { dsu: wire::pads::DsuServer::new(text), ..Request::default() };
+            assert_eq!(Request::parse(&r.bytes()).unwrap().dsu.as_str(), text);
+        }
+        assert_eq!(wire::pads::DsuServer::new(&"9".repeat(64)).as_str(), "", "too long: none");
+        let mut unended = Request::default().bytes();
+        unended[208..].fill(b'1');
+        assert!(Request::parse(&unended).is_none());
     }
 
     #[derive(Default)]
@@ -1819,6 +2030,9 @@ mod tests {
         sensors_on: RefCell<u32>,
         enable_ok: RefCell<bool>,
         motion_asks: RefCell<Vec<crate::hid_imu::Want>>,
+        /// The DSU server's motion, and the settings it was asked with.
+        dsu_data: RefCell<Option<DsuMotion>>,
+        dsu_asks: RefCell<Vec<String>>,
         no_sdl: bool,
         /// Each pad's kind, by SDL's id.
         kinds: RefCell<std::collections::HashMap<u32, Kind>>,
@@ -1890,6 +2104,10 @@ mod tests {
         }
         fn available(&self) -> bool {
             !self.no_sdl
+        }
+        fn dsu(&self, setting: &str, _: u64) -> Option<DsuMotion> {
+            self.dsu_asks.borrow_mut().push(setting.to_owned());
+            *self.dsu_data.borrow()
         }
         fn motion(&self, want: crate::hid_imu::Want, _: u64) -> Option<crate::hid_imu::Motion> {
             self.motion_asks.borrow_mut().push(want);
@@ -2002,7 +2220,7 @@ mod tests {
             ..Request::default()
         };
         assert_eq!(Request::parse(&r.bytes()), Some(r), "every family, the option, any stand-in");
-        assert_eq!(&r.bytes()[196..], &[7, 0, 0, 0, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);
+        assert_eq!(&r.bytes()[196..208], &[7, 0, 0, 0, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);
         for bad in [
             Command { id: 1, flags: 2, ..Command::default() },
             Command { id: 0, flags: 1, ..Command::default() },

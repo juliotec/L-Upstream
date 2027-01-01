@@ -156,6 +156,8 @@ pub enum Codec {
     /// `resolution` at external load/save boundaries so legacy `2/5/8` and `"nvidia-dlaa"` / `"amd-fsr-4-native-aa"` /
     /// `"intel-xess-native-aa"` round-trip losslessly.
     Upscaler,
+    /// A text a native side reads: its line as written, the snapshot's field its bytes.
+    Text,
 }
 
 named_enum::named_enum!(Codec {
@@ -174,6 +176,7 @@ named_enum::named_enum!(Codec {
     Preset => "preset",
     Resolution => "resolution",
     Upscaler => "upscaler",
+    Text => "text",
 });
 
 impl Codec {

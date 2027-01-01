@@ -20,6 +20,26 @@ replace = [["now >= pads[i].motion_rearm_ns", "now >= pads[0].motion_rearm_ns"]]
 name = "the frozen-sensor cooldown also blocks turning the sensors off"
 replace = [["(theirs == 0 || now >= pads[i].motion_rearm_ns)", "now >= pads[i].motion_rearm_ns"]]
 
+[pads_motion_dsu]
+source = "host/pad_sdl.c"
+block = "static void motion_dsu("
+
+[[pads_motion_dsu.mutant]]
+name = "Motion controls off leaves the server asked"
+replace = [["want ? HOS_SETTING(gyro_server, 0) : 0", "HOS_SETTING(gyro_server, 0)"]]
+
+[[pads_motion_dsu.mutant]]
+name = "a server's sensors never found on a pad that opened without"
+replace = [["            pads[i].motion = has, ", "            "]]
+
+[[pads_motion_dsu.mutant]]
+name = "the last source's learned bias kept"
+replace = [["pads[i].has_bias = 0, pads[i].serial", "pads[i].serial"]]
+
+[[pads_motion_dsu.mutant]]
+name = "the filter not started over on another source"
+replace = [["has_bias = 0, pads[i].serial = ++pads_opened;", "has_bias = 0;"]]
+
 [pads_touchpad]
 source = "gpu/vk/vk_api.h"
 between = ["enum { HOS_PAD_TOUCHPAD", "\n"]

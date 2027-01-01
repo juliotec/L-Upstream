@@ -5,13 +5,13 @@
 //! [`game_builder_pads_remote`] says so.
 //!
 //! The wire (fixed width, little-endian, no padding; the request's codec is wire::pads's, both sides', the state's
-//! build_core::pads `State`): a request is `u32 version` (4), eight commands of `u32 id, flags, low, high, ms,
+//! build_core::pads `State`): a request is `u32 version` (5), eight commands of `u32 id, flags, low, high, ms,
 //! enabled` (flags: 1 the ordinary motors, 4 the accelerometer's enable, 8 the gyroscope's; `enabled` bit 0
 //! accelerometer, bit 1 gyroscope), then the motion read from a controller's HID device ([`MotionWant`]): `u32
 //! motion` the families wanted (bit 0 the Steam Deck, 1 the Steam Controller, 2 the DualSense; 0 none, the builder's
 //! reader stopped), `u32 options` (bit 0: a Steam Controller's
 //! sensors may be turned on), `u32 prefer` (the Steam Input stand-in pad used last, `vendor << 16 | product`, or 0),
-//! 208 bytes. A reply's data is `u32 count`, that many states of 232 bytes ([`STATE_BYTES`]): `u32 id, buttons`, six
+//! then the DSU server's 64 NUL-ended bytes ([`wire::pads::DsuServer`]): 272 bytes. A reply's data is `u32 count`, that many states of 236 bytes ([`STATE_BYTES`]): `u32 id, buttons`, six
 //! `i32` axes, `u32 type, vendor, product`, `i32 wireless`, the Steam handle's two `u32`, `u32 sensors, valid,
 //! enabled, virtual`, six `f32` (accelerometer, gyroscope), a 128-byte NUL-ended name, `u32` battery (its percent
 //! plus 1 while on it, else 0), `u32` touch (the first finger across the touchpad, 0 to 1000, plus 1, else 0); then the
@@ -45,8 +45,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use wire::pads::{
-    Command, FAMILIES_ALL, MOTION_BYTES, MotionWant, NAME_BYTES, OPTIONS_ALL, OUT_DATA_MAX, OUT_HEADER, OUT_VERSION,
-    PADS_MAX, REQUEST_BYTES, Request, STATE_BYTES, op,
+    Command, DsuServer, FAMILIES_ALL, MOTION_BYTES, MotionWant, NAME_BYTES, OPTIONS_ALL, OUT_DATA_MAX, OUT_HEADER,
+    OUT_VERSION, PADS_MAX, REQUEST_BYTES, Request, STATE_BYTES, op,
 };
 
 /// One pad's state (the wire's).
@@ -84,6 +84,8 @@ pub struct Pad {
     pub battery: u32,
     /// The first finger across its touchpad, 0 to 1000, plus 1; 0 none.
     pub touch: u32,
+    /// The DSU server and slot its motion is from; 0 its own sensors.
+    pub motion_source: u32,
 }
 
 impl Pad {
@@ -105,6 +107,7 @@ impl Pad {
         name: [0; NAME_BYTES],
         battery: 0,
         touch: 0,
+        motion_source: 0,
     };
 
     /// One state's bytes (exactly [`STATE_BYTES`]) read: `None` when it breaks the rules (an id 0, an axis past
@@ -125,7 +128,7 @@ impl Pad {
             *v = f32::from_bits(u(72 + 4 * m));
         }
         p.name.copy_from_slice(&b[96..96 + NAME_BYTES]);
-        (p.battery, p.touch) = (u(224), u(228));
+        (p.battery, p.touch, p.motion_source) = (u(224), u(228), u(232));
         let ok = virtual_pad <= 1
             && p.id != 0
             && p.name.contains(&0)
@@ -247,6 +250,8 @@ pub struct Client<X> {
     pending: Request,
     /// The motion wanted of the builder's HID reader, asked again each poll until [`Client::hid_imu`] says otherwise.
     motion_wanted: MotionWant,
+    /// The DSU server wanted, sent each poll until [`Client::dsu`] says otherwise.
+    dsu_wanted: DsuServer,
 }
 
 impl<X: Exchange> Client<X> {
@@ -258,6 +263,7 @@ impl<X: Exchange> Client<X> {
             handles: [Pad::NONE; PADS_MAX],
             pending: Request::NONE,
             motion_wanted: MotionWant { families: 0, options: 0, prefer: 0 },
+            dsu_wanted: DsuServer::NONE,
         }
     }
 
@@ -270,11 +276,17 @@ impl<X: Exchange> Client<X> {
         if self.motion_wanted.families != 0 { self.latest.motion } else { None }
     }
 
+    /// The DSU server the motion is wanted from, from the next poll on (empty: none).
+    pub fn dsu(&mut self, server: &str) {
+        self.dsu_wanted = DsuServer::new(server);
+    }
+
     /// The poll: the commands since the last sent, the builder's snapshot taken. None (a lost connection): no pads,
     /// and the handles' input neutral; a new session can reuse SDL's ids, but not their sensors' state.
     pub fn update(&mut self) {
         let mut got = Snapshot::EMPTY;
         self.pending.motion = self.motion_wanted;
+        self.pending.dsu = self.dsu_wanted;
         if !self.x.exchange(&self.pending, &mut got) {
             got = Snapshot::EMPTY;
             self.handles = [Pad::NONE; PADS_MAX];
@@ -347,6 +359,10 @@ impl<X: Exchange> Client<X> {
     /// Button `button` of the pad in `slot`.
     pub fn button(&self, slot: usize, button: c_int) -> bool {
         (0..26).contains(&button) && self.pad(slot).is_some_and(|h| h.buttons & (1 << button) != 0)
+    }
+
+    fn motion_source(&self, slot: usize) -> u32 {
+        self.pad(slot).map_or(0, |h| h.motion_source)
     }
 
     /// Whether the pad in `slot` has sensor `ty` (1 accelerometer, 2 gyroscope).
@@ -757,6 +773,12 @@ pub extern "C" fn game_builder_pad_has_sensor(pad: *mut c_void, ty: c_int) -> c_
     c_int::from(slot_of(pad).is_some_and(|s| client().has_sensor(s, ty)))
 }
 
+/// game/game.h `game_builder_pad_motion_source`: the DSU server and slot the pad's motion is from, 0 its own.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_builder_pad_motion_source(pad: *mut c_void) -> u32 {
+    slot_of(pad).map_or(0, |s| client().motion_source(s))
+}
+
 /// game/game.h `game_builder_pad_sensor_enable`.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_builder_pad_sensor_enable(pad: *mut c_void, ty: c_int, on: c_int) -> c_int {
@@ -982,6 +1004,20 @@ pub extern "C" fn game_builder_pad_touch(pad: *mut c_void) -> c_int {
     field(pad, |p| p.touch as c_int - 1)
 }
 
+/// game/game.h `game_builder_dsu`: the DSU server the pads' motion is wanted from, from the next poll on (`auto`, an
+/// address, `address:port`; empty or null: none). The poll thread.
+///
+/// # Safety
+///
+/// `server` is null or a NUL-ended string.
+#[unsafe(no_mangle)]
+#[allow(unsafe_code)]
+pub unsafe extern "C" fn game_builder_dsu(server: *const std::ffi::c_char) {
+    // SAFETY: the caller's contract: a NUL-ended string, or null.
+    let text = (!server.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(server) });
+    client().dsu(text.and_then(|t| t.to_str().ok()).unwrap_or(""));
+}
+
 /// game/game.h `game_builder_hid_imu`: a controller's own sensors wanted of the builder from the next poll on, read
 /// from its HID device (`families`: bit 0 the Steam Deck's built-in controls, 1 the Steam Controller, 2 the
 /// DualSense, 0 none, which stops the builder's reader: a Deck's setting put back, a Steam Controller's sensors left
@@ -1042,11 +1078,13 @@ mod tests {
 
     /// A request's bytes, as the builder's side (build_core::pads) pins them too.
     const REQUEST_WIRE: &[&str] = &[
-        "040000000300000001000000e8030000d00700003200000000000000090000000c000000000000000000000000000000",
+        "050000000300000001000000e8030000d00700003200000000000000090000000c000000000000000000000000000000",
         "030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
         "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
         "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
         "0000000007000000010000000512de28",
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "00000000000000000000000000000000",
     ];
 
     /// A snapshot of one pad and no motion, as the builder's side pins it too.
@@ -1055,8 +1093,8 @@ mod tests {
         "010000000200000001000000030000000100000003000000000000000000003f000080bf000000400000803e00000000",
         "000000bf4475616c53656e73650000000000000000000000000000000000000000000000000000000000000000000000",
         "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-        "000000000000000000000000000000000000000000000000000000000000000000000000330000000000000000000000",
-        "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000000000000000000000000000000000330000000000000044332211",
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
     ];
 
     /// The bytes of a request and of a snapshot, pinned: both sides of the wire hold the same.
@@ -1077,6 +1115,7 @@ mod tests {
         assert_eq!((p.sensors, p.valid, p.enabled, p.virtual_pad), (3, 1, 3, false));
         assert_eq!((p.motion, p.battery, p.touch), ([0.5, -1.0, 2.0, 0.25, 0.0, -0.5], 51, 0));
         assert!(p.name.starts_with(b"DualSense\0"));
+        assert_eq!(p.motion_source, 0x1122_3344);
     }
 
     /// The builder's side, scripted: the pads it shows, whether it answers and takes sensor commands, the motor
@@ -1170,7 +1209,7 @@ mod tests {
                 b.extend_from_slice(&m.to_le_bytes());
             }
             b.extend_from_slice(&p.name);
-            for v in [p.battery, p.touch] {
+            for v in [p.battery, p.touch, p.motion_source] {
                 b.extend_from_slice(&v.to_le_bytes());
             }
         }
@@ -1190,6 +1229,7 @@ mod tests {
         s.pads[0].steam = 0x1234_5678_9abc;
         s.pads[1].wireless = -1;
         (s.pads[0].battery, s.pads[0].touch) = (21, 1001);
+        s.pads[1].motion_source = 0xdead_beef;
         let mut got = Snapshot::EMPTY;
         assert!(got.read(&wire(&s)) && got == s, "both pads, every field");
         assert_eq!(wire(&pads_of(1)).len(), 4 + STATE_BYTES + MOTION_BYTES);
@@ -1273,16 +1313,32 @@ mod tests {
         m: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
     };
 
+    /// The DSU server goes with every poll while it is wanted, and an empty one once it is not.
     #[test]
-    fn a_request_is_208_bytes_in_order() {
+    fn the_dsu_server_is_sent_each_poll() {
+        let mut c = Client::new(Script { shown: Some(pads_of(0)), ..Script::default() });
+        c.update();
+        assert_eq!(c.x.asked.dsu.as_str(), "", "none before it is wanted");
+        c.dsu("auto");
+        c.update();
+        c.update();
+        assert_eq!(c.x.asked.dsu.as_str(), "auto");
+        c.dsu("");
+        c.update();
+        assert_eq!(c.x.asked.dsu.as_str(), "");
+    }
+
+    #[test]
+    fn a_request_is_272_bytes_in_order() {
         let motion = MotionWant { families: 7, options: 1, prefer: 0x28de_1302 };
         let mut r = Request { motion, ..Request::default() };
         r.pads[7] = Command { id: 9, flags: 1, low: 2, high: 3, ms: 4, enabled: 5 };
         let mut b = [0u8; REQUEST_BYTES];
         r.put(&mut b);
-        assert_eq!(&b[..4], &[4, 0, 0, 0]);
+        assert_eq!(&b[..4], &[5, 0, 0, 0]);
         assert_eq!(&b[4 + 7 * 24..196], &[9, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0]);
-        assert_eq!(&b[196..], &[7, 0, 0, 0, 1, 0, 0, 0, 0x02, 0x13, 0xde, 0x28], "the families, options, stand-in");
+        assert_eq!(&b[196..208], &[7, 0, 0, 0, 1, 0, 0, 0, 0x02, 0x13, 0xde, 0x28], "the families, options, stand-in");
+        assert_eq!(&b[208..], &[0; 64], "no DSU server");
     }
 
     /// A controller's own sensors: asked for each poll while wanted, the bits the builder doesn't know dropped (it would

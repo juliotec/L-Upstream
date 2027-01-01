@@ -1,6 +1,7 @@
 //! The pads' connection's records (build_core::pads serves them, the game's builder_link::pads asks): a poll's
 //! request, a pad's state on the wire, a pad output's header. Little-endian throughout.
 //!
+//! A request ends with the DSU server's [`DSU_BYTES`] ([`DsuServer`]), after what follows here.
 //! A request is [`REQUEST_BYTES`]: `u32` [`VERSION`], [`PADS_MAX`] commands of six `u32` (the pad's wire id, its
 //! flags, the low and high motors, the ms, the sensors wanted on), then the motion read from a controller's HID device
 //! (build_core::hid_imu): `u32` the families wanted (bit 0 the Deck, 1 the Steam Controller, 2 the DualSense; 0 none,
@@ -10,11 +11,11 @@
 /// The most pads a snapshot holds, and a request's commands.
 pub const PADS_MAX: usize = 8;
 /// A pad's state on the wire.
-pub const STATE_BYTES: usize = 232;
+pub const STATE_BYTES: usize = 236;
 /// A request on the wire.
-pub const REQUEST_BYTES: usize = 208;
+pub const REQUEST_BYTES: usize = 272;
 /// The request's version.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 /// The snapshot's trailer: `u32` 1 when a controller's own sensors were read this poll, its family, the reader's
 /// serial, the ms since its own buttons or sticks last changed (`u32::MAX` never), the device's id (the same while it
 /// stays plugged in, never 0), the wire id of the pad SDL opened on the same node (the same controller, SDL reading it
@@ -25,6 +26,8 @@ pub const FAMILIES_ALL: u32 = 7;
 /// [`MotionWant::options`]: a Steam Controller whose reports carry no motion may have its sensors turned on
 /// (`HOS_STEAM_CONTROLLER_IMU_ON`).
 pub const OPTION_TRITON_ON: u32 = 1;
+/// The bytes of the request's DSU server ([`DsuServer`]), its NUL included.
+pub const DSU_BYTES: usize = 64;
 /// The options the reader takes ([`MotionWant::options`]).
 pub const OPTIONS_ALL: u32 = OPTION_TRITON_ON;
 /// A pad's name's bytes in its state, its NUL included.
@@ -94,6 +97,39 @@ pub struct MotionWant {
     pub prefer: u32,
 }
 
+/// The DSU server the motion is wanted from, as the player gave it (`auto`, an address, `address:port`; empty none):
+/// NUL-ended. The builder alone says which of these it takes (build_core::dsu).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DsuServer([u8; DSU_BYTES]);
+
+impl Default for DsuServer {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+impl DsuServer {
+    /// No server.
+    pub const NONE: DsuServer = DsuServer([0; DSU_BYTES]);
+
+    /// `text`'s server: none when it is too long to be one.
+    #[must_use]
+    pub fn new(text: &str) -> Self {
+        let mut s = Self::NONE;
+        if text.len() < DSU_BYTES {
+            s.0[..text.len()].copy_from_slice(text.as_bytes());
+        }
+        s
+    }
+
+    /// Its text: empty when it is not UTF-8.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        let end = self.0.iter().position(|&b| b == 0).unwrap_or(DSU_BYTES);
+        std::str::from_utf8(&self.0[..end]).unwrap_or("")
+    }
+}
+
 /// A poll's request: the commands since the last.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Request {
@@ -101,6 +137,8 @@ pub struct Request {
     pub pads: [Command; PADS_MAX],
     /// What is wanted of the motion read from a controller's HID device.
     pub motion: MotionWant,
+    /// The DSU server the pads' motion is wanted from.
+    pub dsu: DsuServer,
 }
 
 impl Request {
@@ -108,6 +146,7 @@ impl Request {
     pub const NONE: Request = Request {
         pads: [Command { id: 0, flags: 0, low: 0, high: 0, ms: 0, enabled: 0 }; PADS_MAX],
         motion: MotionWant { families: 0, options: 0, prefer: 0 },
+        dsu: DsuServer::NONE,
     };
 
     /// Its bytes into `out` (at least [`REQUEST_BYTES`]), [`VERSION`] first.
@@ -122,6 +161,7 @@ impl Request {
         for (k, v) in [self.motion.families, self.motion.options, self.motion.prefer].into_iter().enumerate() {
             out[196 + 4 * k..200 + 4 * k].copy_from_slice(&v.to_le_bytes());
         }
+        out[208..REQUEST_BYTES].copy_from_slice(&self.dsu.0);
     }
 
     /// A request's bytes read and checked whole before anything is done (`broker_pad_request_valid`): `None` when
@@ -158,6 +198,10 @@ impl Request {
             }
         }
         r.motion = MotionWant { families: u(196), options: u(200), prefer: u(204) };
+        r.dsu.0.copy_from_slice(&b[208..]);
+        if r.dsu.0[DSU_BYTES - 1] != 0 {
+            return None;
+        }
         Some(r)
     }
 }

@@ -589,6 +589,36 @@ abi = ["host"]
 place = { tab = "motion", order = 10 }
 
 [[settings]]
+id = "gyro_server"
+type = "choice"
+options = [
+  { label = "Off", hint = "The controller's own gyroscope." },
+  { label = "Auto", hint = "A DSU (cemuhook) server on this PC, on its usual port, 26760. Until one sends motion, the controller's own gyroscope." },
+  { label = "Address", hint = "The DSU server at the address below." },
+]
+default = 1
+label = "Gyro server"
+help = "Takes the gyroscope from a DSU (cemuhook) server instead of the controller, with Motion controls on. A controller must still be connected. Linux and Windows."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "motion", order = 12 }
+
+[[settings]]
+id = "gyro_server_address"
+hideWhen = "gyro_server != 2"
+type = "text"
+codec = "text"
+maxLength = 63
+default = ""
+label = "Gyro server address"
+help = "The DSU server's IPv4 address, with its port if not 26760: 192.168.1.20 or 192.168.1.20:26760. Only this PC and your own network."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "motion", order = 14 }
+
+[[settings]]
 id = "motion_sensitivity_x"
 hideWhen = "motion_style == 1 && gyro_active == 0"
 type = "slider"

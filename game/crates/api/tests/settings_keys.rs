@@ -39,6 +39,8 @@ const FROZEN: &[(&str, &str)] = &[
     ("leather_colour_hex", "game:TUNIC_COLOURS"),
     ("hair_colour", "game:TUNIC_COLOURS"),
     ("hair_colour_hex", "game:TUNIC_COLOURS"),
+    ("gyro_server", "&opts.gyro_server"), // (new with the DSU gyro server's rows)
+    ("gyro_server_address", "&opts.gyro_server_address"),
     ("fall_snow", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
     ("lie_snow", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
     ("lights_editor", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
@@ -727,7 +729,7 @@ const BINDINGS: [&str; 38] = [
     "act_talk",
     "act_pick_up",
 ];
-const CODECS: [&str; 14] = [
+const CODECS: [&str; 15] = [
     "int",
     "size",
     "device",
@@ -742,6 +744,7 @@ const CODECS: [&str; 14] = [
     "theme",
     "resolution",
     "upscaler",
+    "text",
 ];
 /// (keys of FROZEN that are views of another row's value, never a line of their own: kept as the run's)
 const VIEWS: [&str; 1] = ["dynamic_resolution"]; // (frame_generation_multiplier is a line of its own since OPTIONS_VERSION 9)

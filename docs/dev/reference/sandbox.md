@@ -499,6 +499,13 @@ the builder then trusts: each op holds what it is given to its own rule.
   a thread of the connection's; an empty type 15 asks for its answer (`BUSY` until it comes, then the controller's
   bytes, or `FAILED` with 1 when there is no controller, 2 when it did not answer). One command at a time; nothing is
   ever written to a tag.
+- **A DSU server's motion** (the Motion page's Gyro server): the game, which may have no network, names the server in
+  each pads request, and the builder asks it (`build_core::dsu`). The builder takes only a literal IPv4 address that is
+  loopback, private or link-local (no names, so no DNS), sends only the protocol's one "every pad's data" request, and
+  passes back six numbers of a reply, in a controller's range. It sends at most one request a second, however often the
+  game names another server. So a game taken over can make it send that 28-byte request, once a second, to any address
+  and port of this PC or its network, and hear from a program there that answers in this form: a slow channel to a
+  cooperating program on the network, and nothing else.
 - **A controller's own sensors behind Steam Input** (Linux and Windows): started from Steam, SDL opens only Steam
   Input's stand-in pad, which has none, and keeps the Deck's controls on Steam's ignore list. While the game asks (its
   Motion controls on; the families whose switch is on: `HOS_DECK_IMU`, `HOS_STEAM_CONTROLLER_IMU`,

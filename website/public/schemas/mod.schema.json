@@ -2238,7 +2238,8 @@
               "preset",
               "theme",
               "resolution",
-              "upscaler"
+              "upscaler",
+              "text"
             ]
           },
           "commitOnRelease": {

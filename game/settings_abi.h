@@ -61,6 +61,8 @@ typedef struct LsSettings {
     int32_t xbox_rumble_accents;             /* xbox_rumble_accents (controls: host) */
     int32_t xbox_trigger_mix;                /* xbox_trigger_mix (controls: host) */
     int32_t motion_controls;                 /* motion_controls (controls: host) */
+    int32_t gyro_server;                     /* gyro_server (controls: host) */
+    char gyro_server_address[LS_SETTINGS_ID_BYTES]; /* gyro_server_address (controls: host) */
     int32_t motion_sensitivity_x;            /* motion_sensitivity_x (controls: host) */
     int32_t motion_sensitivity_y;            /* motion_sensitivity_y (controls: host) */
     int32_t invert_motion_x;                 /* invert_motion_x (controls: host) */
@@ -417,6 +419,8 @@ typedef struct LsSettings {
     "xbox_rumble_accents int32_t 0\n" \
     "xbox_trigger_mix int32_t 0\n" \
     "motion_controls int32_t 0\n" \
+    "gyro_server int32_t 0\n" \
+    "gyro_server_address char 512\n" \
     "motion_sensitivity_x int32_t 0\n" \
     "motion_sensitivity_y int32_t 0\n" \
     "invert_motion_x int32_t 0\n" \
@@ -787,6 +791,7 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(xbox_rumble_accents, "xbox_rumble_accents") \
     X(xbox_trigger_mix, "xbox_trigger_mix") \
     X(motion_controls, "motion_controls") \
+    X(gyro_server, "gyro_server") \
     X(motion_sensitivity_x, "motion_sensitivity_x") \
     X(motion_sensitivity_y, "motion_sensitivity_y") \
     X(invert_motion_x, "invert_motion_x") \

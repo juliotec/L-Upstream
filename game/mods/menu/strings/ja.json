@@ -1567,5 +1567,13 @@
   "Controls of their own": "専用の操作設定",
   "Off: the same as player 1's, their changes too. On: starts as a copy of them, to change for this player alone. Turning it off again forgets the changes.": "オフ：プレイヤー1と同じ（変更も反映）。オン：そのコピーから始まり、このプレイヤーだけの設定に変更できます。もう一度オフにすると変更は失われます。",
   "Puts this player's bindings back to the defaults.": "このプレイヤーの割り当てを初期設定に戻します。",
-  "Put this player's bindings back to the defaults?": "このプレイヤーの割り当てを初期設定に戻しますか？"
+  "Put this player's bindings back to the defaults?": "このプレイヤーの割り当てを初期設定に戻しますか？",
+  "Gyro server": "ジャイロサーバー",
+  "Gyro server address": "ジャイロサーバーのアドレス",
+  "Address": "アドレス",
+  "The controller's own gyroscope.": "コントローラー本体のジャイロを使います。",
+  "A DSU (cemuhook) server on this PC, on its usual port, 26760. Until one sends motion, the controller's own gyroscope.": "このPCのDSU（cemuhook）サーバー（通常のポート26760）を使います。動きが届くまではコントローラー本体のジャイロを使います。",
+  "The DSU server at the address below.": "下のアドレスのDSUサーバーを使います。",
+  "Takes the gyroscope from a DSU (cemuhook) server instead of the controller, with Motion controls on. A controller must still be connected. Linux and Windows.": "モーション操作がオンのとき、コントローラーの代わりにDSU（cemuhook）サーバーのジャイロを使います。コントローラーの接続は必要です。LinuxとWindows。",
+  "The DSU server's IPv4 address, with its port if not 26760: 192.168.1.20 or 192.168.1.20:26760. Only this PC and your own network.": "DSUサーバーのIPv4アドレス。ポートが26760でなければ併せて指定します：192.168.1.20 または 192.168.1.20:26760。このPCと自分のネットワーク内のみ。"
 }

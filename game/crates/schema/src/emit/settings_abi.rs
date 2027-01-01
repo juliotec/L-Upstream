@@ -56,6 +56,8 @@ impl Field {
             "device" | "monitor" | "mic" | "gpu" => {
                 vec![(self.name.clone(), "int32_t", 0), (format!("{}_id", self.name), "char", ID_BYTES)]
             }
+            // (a text read natively: the line itself)
+            "text" => vec![(self.name.clone(), "char", ID_BYTES)],
             // (the chord's bits as the int32_t's: the touchpad's, 1 << 31, is its sign)
             "keybind" => vec![(self.name.clone(), "int32_t", 0), (format!("{}_pad", self.name), "int32_t", 0)],
             _ => vec![(self.name.clone(), "int32_t", 0)],
@@ -316,7 +318,7 @@ pub fn rust(fields: &[Field]) -> String {
          pub fn set_int(&mut self, key: &str, v: i32) -> bool {\n        match key {\n",
     );
     for f in fields {
-        if f.codec != "size" {
+        if f.codec != "size" && f.codec != "text" {
             let _ = writeln!(o, "            {:?} => self.{} = v,", f.key, f.name);
         }
     }
@@ -326,7 +328,7 @@ pub fn rust(fields: &[Field]) -> String {
          pub fn int(&self, key: &str) -> Option<i32> {\n        Some(match key {\n",
     );
     for f in fields {
-        if f.codec != "size" {
+        if f.codec != "size" && f.codec != "text" {
             let _ = writeln!(o, "            {:?} => self.{},", f.key, f.name);
         }
     }
@@ -344,8 +346,9 @@ pub fn rust(fields: &[Field]) -> String {
          /// another id. False: no id of that key.\n    \
          pub fn set_id(&mut self, key: &str, id: &str) -> bool {\n        let field = match key {\n",
     );
-    for f in fields.iter().filter(|f| matches!(f.codec.as_str(), "device" | "monitor" | "mic" | "gpu")) {
-        let _ = writeln!(o, "            {:?} => &mut self.{}_id,", f.key, f.name);
+    for f in fields.iter().filter(|f| matches!(f.codec.as_str(), "device" | "monitor" | "mic" | "gpu" | "text")) {
+        let id = if f.codec == "text" { "" } else { "_id" };
+        let _ = writeln!(o, "            {:?} => &mut self.{}{id},", f.key, f.name);
     }
     o.push_str(
         "            _ => return false,\n        };\n        *field = [0; ID_BYTES];\n        \

@@ -1,5 +1,6 @@
 # The host's controllers (tests/README.md; host/pad_sdl.c and its neighbours): motion, speaker, headphones, the menu's hold.
 ls_test(pads_motion_policy SOURCES motion_policy.c NO_DOCTEST CUTS pads_motion_policy FLAGS -std=c11 WARN)
+ls_test(pads_motion_dsu SOURCES motion_dsu.c NO_DOCTEST CUTS pads_motion_dsu FLAGS -std=c11 WARN)
 set(pads_c NO_DOCTEST FLAGS -std=c11 -Wno-unused-function WARN)
 ls_test(pads_headphones SOURCES headphones.c CUTS pads_headphones ${pads_c})
 ls_test(pads_appcontainer_win SOURCES appcontainer.c CUTS pads_start DEFINES TEST_WINDOWS=1 ${pads_c})

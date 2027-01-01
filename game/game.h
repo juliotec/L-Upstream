@@ -1069,6 +1069,9 @@ int game_builder_pad_button(void *pad, int button);
 // game/game.h `game_builder_pad_has_sensor`.
 int game_builder_pad_has_sensor(void *pad, int ty);
 
+// game/game.h `game_builder_pad_motion_source`: the DSU server and slot the pad's motion is from, 0 its own.
+uint32_t game_builder_pad_motion_source(void *pad);
+
 // game/game.h `game_builder_pad_sensor_enable`.
 int game_builder_pad_sensor_enable(void *pad, int ty, int on);
 
@@ -1152,6 +1155,14 @@ int game_builder_pad_battery(void *pad);
 
 // game/game.h `game_builder_pad_touch`: the first finger across the touchpad, 0 to 1000, or -1.
 int game_builder_pad_touch(void *pad);
+
+// game/game.h `game_builder_dsu`: the DSU server the pads' motion is wanted from, from the next poll on (`auto`, an
+// address, `address:port`; empty or null: none). The poll thread.
+//
+// # Safety
+//
+// `server` is null or a NUL-ended string.
+void game_builder_dsu(const char *server);
 
 // game/game.h `game_builder_hid_imu`: a controller's own sensors wanted of the builder from the next poll on, read
 // from its HID device (`families`: bit 0 the Steam Deck's built-in controls, 1 the Steam Controller, 2 the

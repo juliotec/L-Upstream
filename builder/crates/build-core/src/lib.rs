@@ -22,6 +22,7 @@ pub mod curl;
 pub mod cursor_clip;
 pub mod deck_haptics;
 pub mod driver_caches;
+pub mod dsu;
 pub mod env_line;
 pub mod env_own;
 #[cfg(target_os = "linux")]

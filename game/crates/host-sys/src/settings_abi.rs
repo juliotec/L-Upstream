@@ -54,6 +54,8 @@ pub const LAYOUT_TEXT: &str = concat!(
     "xbox_rumble_accents int32_t 0\n",
     "xbox_trigger_mix int32_t 0\n",
     "motion_controls int32_t 0\n",
+    "gyro_server int32_t 0\n",
+    "gyro_server_address char 512\n",
     "motion_sensitivity_x int32_t 0\n",
     "motion_sensitivity_y int32_t 0\n",
     "invert_motion_x int32_t 0\n",
@@ -432,6 +434,8 @@ pub struct LsSettings {
     pub xbox_rumble_accents: i32,
     pub xbox_trigger_mix: i32,
     pub motion_controls: i32,
+    pub gyro_server: i32,
+    pub gyro_server_address: [u8; 512],
     pub motion_sensitivity_x: i32,
     pub motion_sensitivity_y: i32,
     pub invert_motion_x: i32,
@@ -738,7 +742,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 342] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 344] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -785,6 +789,8 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 342] = [
     ("xbox_rumble_accents", "int", &["host"], false),
     ("xbox_trigger_mix", "int", &["host"], false),
     ("motion_controls", "int", &["host"], false),
+    ("gyro_server", "int", &["host"], false),
+    ("gyro_server_address", "text", &["host"], false),
     ("motion_sensitivity_x", "int", &["host"], false),
     ("motion_sensitivity_y", "int", &["host"], false),
     ("invert_motion_x", "int", &["host"], false),
@@ -1140,6 +1146,8 @@ impl LsSettings {
             xbox_rumble_accents: 0,
             xbox_trigger_mix: 0,
             motion_controls: 0,
+            gyro_server: 0,
+            gyro_server_address: [0; 512],
             motion_sensitivity_x: 0,
             motion_sensitivity_y: 0,
             invert_motion_x: 0,
@@ -1496,6 +1504,7 @@ impl LsSettings {
             "xbox_rumble_accents" => self.xbox_rumble_accents = v,
             "xbox_trigger_mix" => self.xbox_trigger_mix = v,
             "motion_controls" => self.motion_controls = v,
+            "gyro_server" => self.gyro_server = v,
             "motion_sensitivity_x" => self.motion_sensitivity_x = v,
             "motion_sensitivity_y" => self.motion_sensitivity_y = v,
             "invert_motion_x" => self.invert_motion_x = v,
@@ -1846,6 +1855,7 @@ impl LsSettings {
             "xbox_rumble_accents" => self.xbox_rumble_accents,
             "xbox_trigger_mix" => self.xbox_trigger_mix,
             "motion_controls" => self.motion_controls,
+            "gyro_server" => self.gyro_server,
             "motion_sensitivity_x" => self.motion_sensitivity_x,
             "motion_sensitivity_y" => self.motion_sensitivity_y,
             "invert_motion_x" => self.invert_motion_x,
@@ -2160,6 +2170,7 @@ impl LsSettings {
         let field = match key {
             "output_device" => &mut self.output_device_id,
             "microphone" => &mut self.microphone_id,
+            "gyro_server_address" => &mut self.gyro_server_address,
             "fullscreen_monitor" => &mut self.fullscreen_monitor_id,
             "gpu_device" => &mut self.gpu_device_id,
             _ => return false,

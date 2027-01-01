@@ -100,6 +100,7 @@ static struct {
     uint32_t serial;
     float bias[3], bias_t;
     int has_bias;
+    uint32_t source;   /* (longshot) its motion's: a DSU server and slot, 0 its own sensors */
     uint16_t vendor;      /* (longshot) its USB vendor and product, and its Steam Input handle: not 0 for a Steam stand-in pad */
     uint16_t product;     /* (longshot) its USB product id (host/vibration.h: a Steam Controller (2026); the Deck's built-in controls, host/steam_pads.h) */
     uint64_t steam;
@@ -525,6 +526,26 @@ static float motion_threshold(void) {
     return zone[z < 0 ? 0 : z > 2 ? 2 : z];
 }
 
+/* (longshot) The Motion page's Gyro server, asked of the builder, whose pads these are (none with Motion controls off); a
+   server gives a pad sensors it did not open with, and takes them back, so each pad's are read again every poll */
+static void motion_dsu(int want) {
+    if (!game_builder_pads_remote()) return;
+    const int server = want ? HOS_SETTING(gyro_server, 0) : 0;
+    game_builder_dsu(server == 1 ? "auto" : server == 2 ? HOS_SETTING(gyro_server_address, "") : "");
+    for (int i = 0; i < MAX_PADS; i++) {
+        if (!pads[i].gc) continue;
+        const int has = hos_sdl_pad_has_sensor(pads[i].gc, HOS_SDL_SENSOR_GYRO) &&
+                        hos_sdl_pad_has_sensor(pads[i].gc, HOS_SDL_SENSOR_ACCEL);
+        if (has != pads[i].motion)
+            pads[i].motion = has, pads[i].motion_on = pads[i].motion_enabled = 0, pads[i].motion_retry_ns = 0;
+        /* (motion from another source, a server or back to the pad's own: a new serial, so the filter starts over and
+           an active calibration is interrupted; the last one's bias is not this one's) */
+        const uint32_t source = game_builder_pad_motion_source(pads[i].gc);
+        if (want && source != pads[i].source)
+            pads[i].source = source, pads[i].has_bias = 0, pads[i].serial = ++pads_opened;
+    }
+}
+
 /* (motion) the sensors on while Motion controls is on (motion_controls, on without the game's settings), off otherwise; the pad with
    them that was used last read into the filter. count: the pads open */
 static void motion_poll(int64_t now, int count) {
@@ -537,6 +558,7 @@ static void motion_poll(int64_t now, int count) {
     static int debug = -1;   /* (HOS_MOTION_DEBUG, read once) */
     if (debug < 0) debug = env_on("HOS_MOTION_DEBUG");
     const int want = HOS_SETTING(motion_controls, 1) != 0;
+    motion_dsu(want);
     int pick = -1, any = 0;
     for (int i = 0; i < MAX_PADS; i++) {
         if (!pads[i].gc || !pads[i].motion) continue;

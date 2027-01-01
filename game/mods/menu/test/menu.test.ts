@@ -134,11 +134,12 @@ function wantKeys(page: string): string[] {
     if (typeof e === "string" && (isRecording(e) || isPicked(e) || e === "dlss5" || e === "dlss_fg_through"
       || e === "dlss_pre_bloom" || e === "custom_output_size" || e === "headset_aim_hand" || e === "headset_view"
       || e === "headset_stereo" || e === "headset_move" || e === "headset_menu_reset" || e.endsWith("_colour_hex")
-      || declOf(e)?.hideWhen === "motion_style != 1"
+      || declOf(e)?.hideWhen === "motion_style != 1" || declOf(e)?.hideWhen === "gyro_server != 2"
       || (e === "keyboard_layout" && !keyboardRow))) {
       // (DLSS 5 and DLSS FG through are hidden where they cannot run, as in the fake; Custom output size is drawn by
       //  the Output resolution's row while it is Custom; Aim hand, View, Move direction and Reset panel are shown with the
       //  VR Headset on, off in the fake; the Custom gyro rows are hidden with Motion style at its default Original: their own tests;
+      //  the Gyro server's address is shown with Address alone, Auto by default;
       //  the Keyboard layout is hidden off Windows, and drawn, so expected, on it; a colour's hex row is drawn while its
       //  choice is Custom)
       continue;
@@ -575,7 +576,7 @@ const PLACED: Record<string, readonly string[]> = {
     "# other", "inv_stone_of_agony", "inv_gerudos_card", "inv_skulltula_tokens",
   ],
   motion: [
-    "motion_controls", "motion_sensitivity_x", "motion_sensitivity_y", "invert_motion_x", "invert_motion_y",
+    "motion_controls", "gyro_server", "gyro_server_address", "motion_sensitivity_x", "motion_sensitivity_y", "invert_motion_x", "invert_motion_y",
     "motion_deadzone", "recalibrate_gyro", "motion_style", "gyro_active", "gyro_space",
     "horizontal_sensitivity", "vertical_sensitivity", "gyro_dead_zone", "gyro_tightening", "touchpad_pauses_gyro",
   ],
@@ -1353,6 +1354,20 @@ export default {
       if (via)
         await press(game, "@back");   // (Back goes to the page that linked it, then to the tab)
       assert.equal(game.ui.findAll({ kind: "Tabs" }).length, 1, `Back from ${p.key}: the tabs again`);
+    }
+  },
+
+  "motion: the Gyro server's address row is drawn with Address alone": async (game: Game, assert: Assert) => {
+    await started(game, menuDecls(game));
+    const link = links().find((l) => l.opens === "motion")!;
+    await showTab(game, tabAt(game, link.from));
+    await press(game, link.link);
+    const address = () => drawnKeys(game).includes("gyro_server_address");
+    assert.ok(drawnKeys(game).includes("gyro_server") && !address(), "Auto: no address");
+    for (const [value, shown] of [[0, false], [2, true], [1, false]] as const) {
+      game.menu.setRow("gyro_server", { value });
+      await reread(game);
+      assert.equal(address(), shown, `gyro_server ${value}`);
     }
   },
 

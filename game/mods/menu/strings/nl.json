@@ -1551,5 +1551,13 @@
   "Controls of their own": "Eigen besturing",
   "Off: the same as player 1's, their changes too. On: starts as a copy of them, to change for this player alone. Turning it off again forgets the changes.": "Uit: dezelfde als die van speler 1, ook wijzigingen daarin. Aan: begint als een kopie daarvan, alleen voor deze speler te wijzigen. Weer uitzetten vergeet de wijzigingen.",
   "Puts this player's bindings back to the defaults.": "Zet de toewijzingen van deze speler terug naar de standaard.",
-  "Put this player's bindings back to the defaults?": "De toewijzingen van deze speler terugzetten naar de standaard?"
+  "Put this player's bindings back to the defaults?": "De toewijzingen van deze speler terugzetten naar de standaard?",
+  "Gyro server": "Gyroserver",
+  "Gyro server address": "Adres van de gyroserver",
+  "Address": "Adres",
+  "The controller's own gyroscope.": "De gyroscoop van de controller zelf.",
+  "A DSU (cemuhook) server on this PC, on its usual port, 26760. Until one sends motion, the controller's own gyroscope.": "Een DSU-server (cemuhook) op deze pc, op de gebruikelijke poort 26760. Tot er een beweging stuurt, de gyroscoop van de controller zelf.",
+  "The DSU server at the address below.": "De DSU-server op het adres hieronder.",
+  "Takes the gyroscope from a DSU (cemuhook) server instead of the controller, with Motion controls on. A controller must still be connected. Linux and Windows.": "Neemt de gyroscoop van een DSU-server (cemuhook) in plaats van de controller, met bewegingsbesturing aan. Er moet nog steeds een controller verbonden zijn. Linux en Windows.",
+  "The DSU server's IPv4 address, with its port if not 26760: 192.168.1.20 or 192.168.1.20:26760. Only this PC and your own network.": "Het IPv4-adres van de DSU-server, met de poort als die niet 26760 is: 192.168.1.20 of 192.168.1.20:26760. Alleen deze pc en je eigen netwerk."
 }

@@ -1559,5 +1559,13 @@
   "Controls of their own": "Comandi propri",
   "Off: the same as player 1's, their changes too. On: starts as a copy of them, to change for this player alone. Turning it off again forgets the changes.": "No: gli stessi del giocatore 1, anche le sue modifiche. Sì: parte da una loro copia, da cambiare solo per questo giocatore. Disattivandolo di nuovo le modifiche vanno perse.",
   "Puts this player's bindings back to the defaults.": "Riporta le assegnazioni di questo giocatore ai valori predefiniti.",
-  "Put this player's bindings back to the defaults?": "Riportare le assegnazioni di questo giocatore ai valori predefiniti?"
+  "Put this player's bindings back to the defaults?": "Riportare le assegnazioni di questo giocatore ai valori predefiniti?",
+  "Gyro server": "Server giroscopio",
+  "Gyro server address": "Indirizzo del server giroscopio",
+  "Address": "Indirizzo",
+  "The controller's own gyroscope.": "Il giroscopio del controller.",
+  "A DSU (cemuhook) server on this PC, on its usual port, 26760. Until one sends motion, the controller's own gyroscope.": "Un server DSU (cemuhook) su questo PC, sulla sua porta abituale, 26760. Finché nessuno invia movimento, il giroscopio del controller.",
+  "The DSU server at the address below.": "Il server DSU all'indirizzo qui sotto.",
+  "Takes the gyroscope from a DSU (cemuhook) server instead of the controller, with Motion controls on. A controller must still be connected. Linux and Windows.": "Prende il giroscopio da un server DSU (cemuhook) invece che dal controller, con i comandi di movimento attivi. Serve comunque un controller collegato. Linux e Windows.",
+  "The DSU server's IPv4 address, with its port if not 26760: 192.168.1.20 or 192.168.1.20:26760. Only this PC and your own network.": "L'indirizzo IPv4 del server DSU, con la porta se non è la 26760: 192.168.1.20 o 192.168.1.20:26760. Solo questo PC e la tua rete."
 }

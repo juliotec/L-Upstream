@@ -1567,5 +1567,13 @@
   "Controls of their own": "独立的操作设置",
   "Off: the same as player 1's, their changes too. On: starts as a copy of them, to change for this player alone. Turning it off again forgets the changes.": "关：与玩家 1 相同，其更改也会同步。开：从其副本开始，仅为此玩家更改。再次关闭会丢弃这些更改。",
   "Puts this player's bindings back to the defaults.": "将此玩家的按键绑定恢复为默认值。",
-  "Put this player's bindings back to the defaults?": "要将此玩家的按键绑定恢复为默认值吗？"
+  "Put this player's bindings back to the defaults?": "要将此玩家的按键绑定恢复为默认值吗？",
+  "Gyro server": "陀螺仪服务器",
+  "Gyro server address": "陀螺仪服务器地址",
+  "Address": "地址",
+  "The controller's own gyroscope.": "使用手柄自身的陀螺仪。",
+  "A DSU (cemuhook) server on this PC, on its usual port, 26760. Until one sends motion, the controller's own gyroscope.": "本机上的 DSU（cemuhook）服务器，使用常用端口 26760。在收到动作数据之前，使用手柄自身的陀螺仪。",
+  "The DSU server at the address below.": "使用下方地址的 DSU 服务器。",
+  "Takes the gyroscope from a DSU (cemuhook) server instead of the controller, with Motion controls on. A controller must still be connected. Linux and Windows.": "开启体感控制时，陀螺仪数据来自 DSU（cemuhook）服务器而不是手柄。仍需连接手柄。适用于 Linux 和 Windows。",
+  "The DSU server's IPv4 address, with its port if not 26760: 192.168.1.20 or 192.168.1.20:26760. Only this PC and your own network.": "DSU 服务器的 IPv4 地址，端口不是 26760 时一并填写：192.168.1.20 或 192.168.1.20:26760。仅限本机和你自己的网络。"
 }
