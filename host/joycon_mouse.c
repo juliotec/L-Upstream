@@ -23,9 +23,13 @@
    and the mouse is the camera's or the right stick's, as before.
 
    A game may instead read it as a mouse of its own, nn::hid's Nmouse calls: the same sensor as a pointer in a rectangle of the
-   game's size, with buttons. The layout is the SDK's own (what its GetNmouseStates copies out of the console's memory); that the
-   pairs after the pointer are its motion and the wheel, and that the first two of the button's table are the shoulder buttons,
-   is read from how the older nn::hid mouse is laid out and from the table a game gives.
+   game's size, with buttons. The layout is Recompia's finding (GPL-3.0-or-later, its hid_mouse_sw2.md), checked against
+   such a game's own code, which adds up the wheel and counts the frames the mouse is on its surface. That the first two of the
+   button's table are the shoulder buttons is read from the table a game gives.
+
+   A game that plays as well without one asks for it itself: its own code lends it the mouse (hos_joycon_mouse_lend) while the
+   player wants the pointer. Meanwhile the mouse is on its surface whatever else is used, turns no camera, and its left and
+   right buttons are the Joy-Con's R and ZR (nn_hid.c). At any other time that game has no sensor.
 
    JcmsState's layout and what a game reads of it are SpaceAnimalsRecomp's findings (its docs/DEV-NOTES.md, "Mouse mode",
    GPL-3.0; the code is our own), checked against what a game that plays with it reads. */
@@ -56,13 +60,13 @@ _Static_assert(sizeof(JcmsState) == 0x20, "nn::hid::JcmsState");
 /* nn::hid::NmouseState */
 typedef struct {
     int64_t time, n;
-    int32_t x, y, dx, dy, wheel, tilt;
+    int32_t x, y, range[2], wheel[2];   /* (the wheel: 120 a notch, across and along; none from here) */
     uint32_t buttons, attributes;
 } NmouseState;
 _Static_assert(sizeof(NmouseState) == 0x30, "nn::hid::NmouseState");
 enum { JCMS_THERE = 1, JCMS_LAID = 2 };
 enum { NMOUSE_MERGED = 1, NMOUSE_LEFT_JOYCON = 2, NMOUSE_RIGHT_JOYCON = 4 };   /* nn::hid::NmouseType's bits */
-enum { NMOUSE_OVER = 1, NMOUSE_CONNECTED = 2 };
+enum { NMOUSE_ON_SURFACE = 2 };
 enum { JCMS_RIGHT = 1 };        /* nn::hid::JcmsType: 0 the left Joy-Con's */
 #define JCMS_HISTORY 16         /* the states a console keeps */
 #define LAY_COUNTS 4            /* a read's motion that lays it down: a knock of the desk does not */
@@ -94,14 +98,24 @@ int hos_joycon_mouse_game(void) {
     if (env < 0) env = env_on("HOS_JOYCON_MOUSE");
     return env;
 }
+/* The game's own code lends it the mouse, as a pointer over a picture of width by height, or takes it back (0, 0) */
+static volatile LONG64 lent;
+int hos_joycon_mouse_lent(void) { return lent != 0; }
+void hos_joycon_mouse_lend(int width, int height) {
+    const LONG64 size = width > 0 && height > 0 ? (LONG64)width << 32 | height : 0;
+    if (InterlockedExchange64(&lent, size) || !size) return;
+    AcquireSRWLockExclusive(&lock);
+    for (int i = 0; i < 2; i++) sensors[0].at[i] = pointer_range[i] / 2;
+    ReleaseSRWLockExclusive(&lock);
+}
 /* Whether there is one now: the mouse, or the gyroscope */
-int hos_joycon_mouse_on(void) { return hos_joycon_mouse_game() && (HOS_SETTING(mouse_aiming, 1) || hos_gyro_aim_on()); }
+int hos_joycon_mouse_on(void) { return hos_joycon_mouse_lent() || (hos_joycon_mouse_game() && (HOS_SETTING(mouse_aiming, 1) || hos_gyro_aim_on())); }
 
 /* Whether the player keeps the mouse out of the game, so it is never captured (the windows' mouse_capture) */
 int hos_mouse_off(void) { return hos_joycon_mouse_game() ? !HOS_SETTING(mouse_aiming, 1) : HOS_SETTING(mouse_camera, 0) == 2; }
 
 /* (game_host.h) Whether the right Joy-Con lies on its side: its motion sensor says so too (nn_hid.c) */
-int hos_joycon_mouse_laid(void) { return hos_joycon_mouse_on() && __atomic_load_n(&sensors[0].laid, __ATOMIC_RELAXED); }
+int hos_joycon_mouse_laid(void) { return hos_joycon_mouse_game() && hos_joycon_mouse_on() && __atomic_load_n(&sensors[0].laid, __ATOMIC_RELAXED); }
 int hos_joycon_mouse_laid_of(int player) { return hos_joycon_mouse_game() && __atomic_load_n(&sensors[player].laid, __ATOMIC_RELAXED); }
 
 /* A sensor's next state: whether it lies there, and the motion since the last one */
@@ -166,15 +180,16 @@ void hos_joycon_mouse_read(int pad, int flies) {
     int32_t dx, dy;
     (void)hos_mouse_cam_take(&dx, &dy);
     if (hos_mouse_off()) dx = dy = 0;
-    double turn[2];
-    int gyro = hos_gyro_aim_take(turn);
+    const int pointer = hos_joycon_mouse_lent();   /* (the gyroscope and the inversions are the camera's then) */
+    double turn[2] = {0, 0};
+    int gyro = pointer ? 0 : hos_gyro_aim_take(turn);
     if (flies) gyro = 0, turn[0] = turn[1] = 0;
     const double k = hos_mouse_sensitivity();
-    const double by[2] = {(HOS_SETTING(invert_mouse_horizontal, 0) ? -dx : dx) * k + turn[0] * COUNTS_PER_DEGREE,
-                          (HOS_SETTING(invert_mouse_vertical, 0) ? -dy : dy) * k - turn[1] * COUNTS_PER_DEGREE};
+    const double by[2] = {(!pointer && HOS_SETTING(invert_mouse_horizontal, 0) ? -dx : dx) * k + turn[0] * COUNTS_PER_DEGREE,
+                          (!pointer && HOS_SETTING(invert_mouse_vertical, 0) ? -dy : dy) * k - turn[1] * COUNTS_PER_DEGREE};
     log_moved(dx, dy, turn, gyro);
     AcquireSRWLockExclusive(&lock);
-    const int was = sensors[0].laid, now = pad && !gyro ? 0 : was || fabs(by[0]) + fabs(by[1]) >= LAY_COUNTS;
+    const int was = sensors[0].laid, now = pointer ? 1 : pad && !gyro ? 0 : was || fabs(by[0]) + fabs(by[1]) >= LAY_COUNTS;
     moved(&sensors[0], now, by, __atomic_load_n(&hos_hid_given, __ATOMIC_RELAXED));
     ReleaseSRWLockExclusive(&lock);
     if (now != was) hos_log("hid: the Joy-Con 2 mouse is %s", now ? "laid down: the mouse or the gyroscope moved" : "lifted: a controller is used");
@@ -270,14 +285,18 @@ static int nmouse_states(uint64_t out, int most, uint64_t handle) {
     if (npad < 0 || count < 1 || !hos_guest_range(out, (uint64_t)count * sizeof(NmouseState))) return -1;
     NmouseState *to = (NmouseState *)GP(out);
     const Sensor *of = &sensors[npad];
+    const LONG64 size = lent;   /* (the picture the pointer is over, else the game's own rectangle) */
+    const int32_t over[2] = {size ? (int32_t)(size >> 32) : pointer_range[0], size ? (int32_t)size : pointer_range[1]};
     int n = 0;
     AcquireSRWLockShared(&lock);
     for (; n < count && n < of->newest; n++) {
         const int64_t i = (of->newest - n) % JCMS_HISTORY;
         const JcmsState *j = &of->states[i];
-        to[n] = (NmouseState){.time = j->time, .n = j->n, .x = of->pointer[i].at[0], .y = of->pointer[i].at[1], .dx = j->dx, .dy = j->dy,
+        to[n] = (NmouseState){.time = j->time, .n = j->n, .range = {pointer_range[0], pointer_range[1]},
+                              .x = (int32_t)((int64_t)of->pointer[i].at[0] * over[0] / pointer_range[0]),
+                              .y = (int32_t)((int64_t)of->pointer[i].at[1] * over[1] / pointer_range[1]),
                               .buttons = of->pointer[i].buttons,
-                              .attributes = NMOUSE_CONNECTED | (j->attributes & JCMS_LAID ? NMOUSE_OVER : 0)};
+                              .attributes = j->attributes & JCMS_LAID ? NMOUSE_ON_SURFACE : 0};
     }
     ReleaseSRWLockShared(&lock);
     HOS_WRITTEN(to, (size_t)n * sizeof *to);

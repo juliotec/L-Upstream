@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 #endif
 #include "hos.h"
+#include "own_fiber_step.h"
 #include "../game/game.h"   /* (game_clock_read: the game side's look at who reads the clock) */
 #include "game_settings.h"   /* (HOS_SETTING_START: the thread settings as the run started) */
 #include "hos_crash_record.h"
@@ -118,6 +119,10 @@ struct HosThread {
        switched to a guest fiber */
     Ctx *volatile run_ctx;
     void *host_fiber;
+    /* (longshot) a change of stack of the game's own (hos_own_fiber_switch): the sp the thread's own context was left with (0: it
+       is not left so) and where it goes on; and, while a switch is under way, the flag of the fiber it leaves (own_away) */
+    uint64_t own_sp, own_lr;
+    int *own_from;
 };
 
 /* The SDK's own mutexes (InternalCriticalSection) tag a lock word with the owner's handle, read from
@@ -824,6 +829,26 @@ void hos_thread_dump(void) {
     }
     ReleaseSRWLockShared(&threads_lock);
     fiber_dump();
+}
+
+void hos_thread_waits(void (*each)(void *to, const char *name, int runs, const uint64_t *calls, int n), void *to) {
+    AcquireSRWLockShared(&threads_lock);
+    for (int i = 0; i < nthreads; i++) {
+        const HosThread *t = threads[i];
+        if (!t->started) continue;
+        const Ctx *run = t->run_ctx, *c = run ? run : &t->ctx;
+        uint64_t calls[12] = {c->x[30]}, fp = c->x[29];
+        int n = 1;
+        for (MEMORY_BASIC_INFORMATION mbi; n < 12 && fp && !(fp & 15) && fp < HOS_GUEST_SPACE; n++) {
+            if (!VirtualQuery(GP(fp), &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) break;
+            calls[n] = G64(fp + 8);
+            const uint64_t next = G64(fp);
+            if (next <= fp) { n++; break; }
+            fp = next;
+        }
+        each(to, t->name, hos_vcores_on() && t->vc_held, calls, n);
+    }
+    ReleaseSRWLockShared(&threads_lock);
 }
 
 /* One guest thread's place in the game, logged for a wait that does not end (hos_sync_native_stuck): its id, which tells
@@ -2353,6 +2378,10 @@ typedef struct HosFiber {
     uint64_t ft, fn, arg, stack, size;
     void *host;
     int started, done;
+    /* left by a change of stack of the game's own (one of its own stacks has no FiberType: ft 0): the sp then, 0 when it is not
+       left so, where it goes on, and whether the host is off its stack */
+    uint64_t own_sp, own_lr;
+    int own_away;
     struct HosFiber *next;
 #ifdef TRACY_ENABLE
     char tracy_name[32];   /* (LONGSHOT_TRACY: the fiber's row in a capture; Tracy keeps the pointer) */
@@ -2441,8 +2470,8 @@ static void fiber_switch(Ctx *from, HosFiber *to) {
     dst->tpidrro_el0 = t->ctx.tpidrro_el0;
     dst->thread = t->ctx.thread;
     if (from->poll) dst->poll = 1;   /* (a pending virtual-core request follows the thread) */
-    if (from != &t->ctx) fiber_state(((HosFiber *)from)->ft, FIBER_READY);   /* (a fiber's context is its first member) */
-    if (to) fiber_state(to->ft, FIBER_RUNS);
+    if (from != &t->ctx && ((HosFiber *)from)->ft) fiber_state(((HosFiber *)from)->ft, FIBER_READY);   /* (a fiber's context is its first member) */
+    if (to && to->ft) fiber_state(to->ft, FIBER_RUNS);
     t->run_ctx = to ? &to->ctx : NULL;
 #ifdef TRACY_ENABLE
     /* (the zones from here on are the fiber's, or the thread's own again: a fiber's open zones follow it to the thread
@@ -2494,6 +2523,110 @@ HLE(_ZN2nn2os15GetCurrentFiberEv) {
     RET(f ? f->ft : 0);
 }
 
+/* ---- a change of stack of the game's own ----------------------------------------------------------------------------
+   An engine may change between its fibers with a function of its own instead of nn::os: it keeps the registers a call gives
+   back and sp, takes another stack's, and returns into that stack's code. Lifted code returns by the host's stack, so the
+   change would never arrive. The builder finds the function by its shape (builder/crates/image/src/own_fibers.rs) and calls
+   this in its place. Each stack is a host fiber with a context of its own, known by the sp it was left with; a stack never
+   left before starts where its registers, as the game laid them out, return to. The function's own loads and stores are
+   followed for that (own_fiber_step.h), so any layout will do. */
+/* the running thread, read again after a change of fiber: a fiber goes on on any thread */
+static __attribute__((noinline)) HosThread *self_after_switch(void) {
+    HosThread *t = cur;
+    __asm__ volatile("" : "+r"(t));
+    return t;
+}
+/* The one that switched here is off its stack: whoever waits to go on with it may (own_fiber_take) */
+static void own_fiber_arrived(void) {
+    HosThread *t = self_after_switch();
+    if (t->own_from) __atomic_store_n(t->own_from, 1, __ATOMIC_RELEASE);
+    t->own_from = NULL;
+}
+static void WINAPI own_fiber_main(void *p) {
+    HosFiber *f = (HosFiber *)p;
+    own_fiber_arrived();
+    if (hos_fp_native) a64_fpn_mxcsr(f->ctx.fpcr);
+    hos_game_icall(&f->ctx, f->fn);
+    hos_fatal(&f->ctx, "the stack %#llx of the game's own returned from its first function (%#llx)", (unsigned long long)f->stack,
+              (unsigned long long)f->fn);
+}
+/* The stack left with sp, taken; NULL for one never left */
+static HosFiber *own_fiber_take(uint64_t sp) {
+    AcquireSRWLockExclusive(&fibers_lock);
+    HosFiber *f = fibers;
+    while (f && f->own_sp != sp) f = f->next;
+    if (f) f->own_sp = 0;
+    ReleaseSRWLockExclusive(&fibers_lock);
+    if (!f) return NULL;
+    /* (left on another thread this moment: the game may name it as soon as its sp is written, before the host is off it) */
+    while (!__atomic_load_n(&f->own_away, __ATOMIC_ACQUIRE)) SwitchToThread();
+    return f;
+}
+/* A stack never left before, to start at `entry` with the registers r; old: the one left at the same place that would go on
+   elsewhere, which the game has set up again */
+static HosFiber *own_fiber_new(Ctx *c, const Ctx *r, uint64_t sp, uint64_t entry, HosFiber *old) {
+    /* (a stack left in the middle of a function that is not known: a thread's own, which only that thread can go on with) */
+    if (!hos_game_lookup(entry))
+        hos_fatal(c, "a stack of the game's own (sp %#llx) goes on at %#llx, which is no function: is it another thread's?",
+                  (unsigned long long)sp, (unsigned long long)entry);
+    HosFiber *f = old ? old : (HosFiber *)calloc(1, sizeof *f);
+    if (old) { DeleteFiber(old->host); hos_setjmp_forget(&old->ctx); }
+    f->ctx = *r;
+    f->fn = entry, f->started = 1;
+    f->ctx.excl_valid = 0;
+    /* (its size is not known: a walk of its frames, which checks the memory itself, needs only that they lie in it) */
+    f->stack = sp > 1 << 20 ? sp - (1 << 20) : 0, f->size = r->x[31] - f->stack;
+#ifdef TRACY_ENABLE
+    snprintf(f->tracy_name, sizeof f->tracy_name, "stack %llx", (unsigned long long)sp);
+#endif
+    f->host = CreateFiberEx(64 << 10, 64 << 20, FIBER_FLAG_FLOAT_SWITCH, own_fiber_main, f);
+    if (!f->host) hos_fatal(c, "CreateFiberEx failed (%lu)", GetLastError());
+    if (!old) {
+        AcquireSRWLockExclusive(&fibers_lock);
+        f->next = fibers, fibers = f;
+        ReleaseSRWLockExclusive(&fibers_lock);
+    }
+    static volatile LONG logged;
+    if (InterlockedIncrement(&logged) <= 8 || hos_trace)
+        hos_log("a stack of the game's own: sp %#llx, starts at %#llx", (unsigned long long)sp, (unsigned long long)entry);
+    return f;
+}
+/* Whether a stack left with the registers `left` has been set up again since: the ones a call gives back, as the change has
+   just taken them from it (now), are others. One left in the middle of a function is not, whatever is written there */
+static int own_fiber_set_up_again(const Ctx *left, const Ctx *now, uint64_t entry) {
+    int same = 1;
+    for (int i = 19; i < 30; i++) same &= left->x[i] == now->x[i];   /* (X30, where it goes on: own_lr) */
+    for (int i = 8; i < 16; i++) same &= left->vreg[i][0] == now->vreg[i][0];
+    return !same && hos_game_lookup(entry) != NULL;
+}
+void hos_own_fiber_switch(Ctx *c, uint64_t at) {
+    HosThread *t = cur;
+    HosFiber *const from = c == &t->ctx ? NULL : (HosFiber *)c;
+    /* (its place first, with nothing stored: known before the game can name this stack to another thread) */
+    Ctx r = *c;
+    uint64_t left = 0;
+    if (!own_leave(&r, at, 0, &left)) hos_fatal(c, "the game's change of stack at %#llx cannot be followed", (unsigned long long)at);
+    uint64_t *const my_sp = from ? &from->own_sp : &t->own_sp;
+    AcquireSRWLockExclusive(&fibers_lock);
+    *my_sp = left;
+    if (from) from->own_lr = c->x[30], from->own_away = 0;
+    else t->own_lr = c->x[30];
+    ReleaseSRWLockExclusive(&fibers_lock);
+    r = *c;
+    const uint64_t rest = own_leave(&r, at, 1, &left), sp = r.x[31], entry = own_arrive(&r, rest);
+    if (!entry) hos_fatal(c, "the game's change of stack at %#llx cannot be followed", (unsigned long long)at);
+    if (sp == left) { *my_sp = 0; memcpy(c->x, r.x, 19 * sizeof r.x[0]); return; }   /* (to itself) */
+    HosFiber *to = NULL;
+    if (from && t->own_sp == sp && t->own_lr == entry) t->own_sp = 0;   /* (back to the thread's own) */
+    else if (!(to = own_fiber_take(sp)) || to->own_lr != entry || own_fiber_set_up_again(&to->ctx, &r, entry))
+        to = own_fiber_new(c, &r, sp, entry, to && !to->ft ? to : NULL);
+    /* (what the call itself hands over: X0 to X18; the rest is the other context's own already) */
+    memcpy(to ? to->ctx.x : t->ctx.x, r.x, 19 * sizeof r.x[0]);
+    t->own_from = from ? &from->own_away : NULL;
+    fiber_switch(c, to);
+    own_fiber_arrived();
+}
+
 /* (hos_thread_dump) the fibers that have run and are not on a thread now: what a job that never ends waits in */
 static int fiber_runs(const HosFiber *f) {
     int runs = 0;
@@ -2508,7 +2641,7 @@ static void fiber_dump(void) {
         if (!f->started || f->done || fiber_runs(f)) continue;
         char bt[400];
         guest_calls(&f->ctx, bt, sizeof bt);
-        hos_log("stats: fiber %#llx, suspended: lr %#llx:%s", (unsigned long long)f->ft, (unsigned long long)f->ctx.x[30], bt);
+        hos_log("stats: fiber %#llx, suspended: lr %#llx:%s", (unsigned long long)(f->ft ? f->ft : f->own_sp), (unsigned long long)f->ctx.x[30], bt);
     }
     ReleaseSRWLockShared(&fibers_lock);
 }

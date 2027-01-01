@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 
+use api::services::output::{HANDHELD, line_size_for};
 use api::settings::{Codec, SettingDecl, SettingKind, Store};
 use host_sys::settings_abi::LsSettings;
 
@@ -735,6 +736,45 @@ fn move_old(
     {
         set(values, "ultrawide", 1);
     }
+}
+
+/// The Output resolution's line before the Handheld profile's size took its place, kept while the Profile is Handheld:
+/// [`KEPT`] where the size is the player's own, `none` where there was no line. A Handheld with no such line is an older
+/// Longshot's, which drew [`HANDHELD`] whatever the Output resolution.
+pub const BEFORE_HANDHELD: &str = "output_before_handheld";
+const KEPT: &str = "kept";
+const NONE: &str = "none";
+
+/// The Output resolution that goes with the document's Profile: true when a line changed. With Handheld and `take` (an
+/// older file's, the Minimum preset's) it is [`HANDHELD`], the line there was remembered, unless that is no larger. With
+/// Docked the one remembered comes back, unless the player has chosen another since.
+pub fn handheld_size(doc: &mut OptionsDoc, take: bool) -> bool {
+    let own = format!("{}x{}", HANDHELD.0, HANDHELD.1);
+    let line = |k: &str| doc.value_text(k).map(str::to_owned);
+    let (size, before) = (line("output_res"), line(BEFORE_HANDHELD));
+    if line("handheld_profile").is_some_and(|t| atoi(&t) != 0) {
+        let pixels = |(w, h): (u32, u32)| u64::from(w) * u64::from(h);
+        let larger = size.as_deref().is_none_or(|t| pixels(line_size_for(t, false)) > pixels(HANDHELD));
+        if take && larger {
+            doc.set("output_res", &own);
+            doc.set(BEFORE_HANDHELD, size.as_deref().unwrap_or(NONE));
+        } else if before.is_none() {
+            doc.set(BEFORE_HANDHELD, KEPT);
+        } else {
+            return false;
+        }
+        return true;
+    }
+    let Some(before) = before else { return false };
+    doc.remove(BEFORE_HANDHELD);
+    if before != KEPT && size.as_deref() == Some(own.as_str()) {
+        if before == NONE {
+            doc.remove("output_res");
+        } else {
+            doc.set("output_res", &before);
+        }
+    }
+    true
 }
 
 /// The snapshot of the values: each natively read setting's field (`host_sys::settings_abi`), as the file holds it. A

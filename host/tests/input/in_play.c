@@ -22,7 +22,7 @@ static void binds_fresh(void) {}
 static unsigned char held[256];
 static int key(int vk) { return held[vk]; }
 static int mouse_vk_slot(int vk) { (void)vk; return -1; }
-static int mouse_counts[5], pause_space_reserved, used;
+static int mouse_counts[5], pause_space_reserved, mouse_is_pointer, used;
 static void player_used(void) { used++; }
 static LONG row_play_keys[256];
 static uint64_t row_play_pads;

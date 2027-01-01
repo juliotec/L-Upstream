@@ -62,6 +62,8 @@ pub struct Rows {
     pub get: fn(&str) -> i32,
     /// Sets one, from the game's next frame on.
     pub set: fn(&str, i32),
+    /// Whether a keybind's key, or its controller's button or chord, is down now, for the game.
+    pub held: fn(&str) -> bool,
 }
 
 /// Rows of the controls that play a button of the game's themselves while it waits for just those buttons

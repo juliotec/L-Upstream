@@ -28,6 +28,7 @@ pub const CODE: GameCode = GameCode {
     longshot_chain: Some(grapple_reach::chain),
     pad: Some(pad::read),
     row_play: Some(pad::NOTES),
+    shipped_pool: Some(game_core::output::shipped_pool),
     #[cfg(any(test, feature = "fake"))]
     testing: Some(testing),
     ..GameCode::NONE

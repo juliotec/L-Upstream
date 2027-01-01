@@ -35,6 +35,7 @@ pub mod capture;
 pub mod chain;
 pub mod cost;
 mod ffi;
+pub mod hdr;
 pub mod lane;
 pub mod modsite;
 pub mod phase;

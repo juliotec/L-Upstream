@@ -28,6 +28,7 @@ const STYLE: made::Style = made::Style {
     cell: (48, 48),
     icon: (46, 40),
     line: 2,
+    line_grey: 0,
     line_alpha: 77,
     body: 247,
     mark: 120,
@@ -63,7 +64,7 @@ fn file_of(path: &str, bytes: Vec<u8>) -> made::File {
         widths: Some(WIDTHS + 3 * i),
         controls: controls.to_vec(),
     });
-    made::File { path: path.into(), archive: 0, style: 0, cells: cells.collect(), bytes }
+    made::File { path: path.into(), archive: Some(0), style: 0, cells: cells.collect(), bytes }
 }
 
 fn all(m: &mut Making<'_>) -> build_base::Result<()> {
@@ -297,7 +298,7 @@ fn drawn(m: &mut Making<'_>) -> build_base::Result<()> {
         let texture = Texture { format: 0, width: PIXELS.0, height: PIXELS.1, gobs: 8, data: DATA };
         let cell = made::Cell { texture, at: (828, 176), up: false, widths: None, controls: vec![0] };
         let bytes = m.read(DRAWN)?;
-        let files = vec![made::File { path: DRAWN.into(), archive: 0, style: 0, cells: vec![cell], bytes }];
+        let files = vec![made::File { path: DRAWN.into(), archive: Some(0), style: 0, cells: vec![cell], bytes }];
         let own = vec![made::own_icons(&files[0], &style)];
         let look = Look { body: (140, 80), button: (70, 60), mark: 180, lit: [250, 180, 30], lit_mark: 30, line: 3 };
         let none = Image::rgba(PIXELS.0, PIXELS.1);
@@ -374,4 +375,69 @@ fn a_label_with_no_icon_follows_its_button_and_another_controller_is_always_draw
     assert_eq!(at(0, &[], 6, other), [0x100, 0x300], "and with no icon in the file at all");
     assert_eq!(at(0, &cells, 0, other), [0x100, 0x200]);
     assert_eq!(at(1, &cells, 6, l), [0x100, 0x200], "another controller, its buttons the same");
+}
+
+/// A texture of BC7 blocks alone, which the game reads out of a file of its own, with A in it.
+const ALONE: &str = "a texture alone";
+
+fn alone_bytes() -> Vec<u8> {
+    (0..256 * 256u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 11) as u8).collect()
+}
+
+fn alone(m: &mut Making<'_>) -> build_base::Result<()> {
+    m.pictures("alone", &[], |_| {
+        let style = made::Style { unit: made::Unit::Bc7, line_grey: 51, font: false, ..STYLE };
+        let texture = Texture { format: 0, width: 256, height: 256, gobs: 8, data: 0 };
+        let cell = made::Cell { texture, at: (40, 80), up: false, widths: None, controls: vec![0] };
+        let files =
+            vec![made::File { path: ALONE.into(), archive: None, style: 0, cells: vec![cell], bytes: alone_bytes() }];
+        Ok(Ok(made::Pictures {
+            files,
+            styles: vec![style],
+            own: vec![vec![None; 16]],
+            label: None,
+            guides: Vec::new(),
+        }))
+    })
+}
+
+#[test]
+fn a_texture_alone_is_written_where_the_game_says_it_read_it() {
+    let dir = std::env::temp_dir().join(format!("prompt-files-alone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let romfs = build_assets::romfs::Folder::empty();
+    let sources = Sources::in_checkout(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."), "test");
+    let cache = build_assets::cache::Cache::open(&dir.join("work"));
+    let report = Reporter::to(Format::Text, Box::new(Vec::new()));
+    let options = Options { dump: None, jobs: 6 };
+    make(&Prompts::Pictures(alone), &romfs, &sources, &dir.join("prompts"), &cache, &options, &report).unwrap();
+    let mut p = Pictures::read(&dir.join("prompts")).unwrap();
+    let (game, xbox) = (alone_bytes(), Shown::of(1, &binds(1)));
+    let size = game.len() as u64;
+    fake::reset();
+    fake::map(POOL, 0x20000);
+    assert!(!p.loaded(POOL, size), "another texture of its size");
+    fake::write(POOL, &game);
+    assert!(!p.loaded(POOL, size - 16) && p.loaded(POOL, size));
+    p.show(&xbox);
+    let now = || fake::read(POOL, game.len());
+    // (the cell's blocks and no others, each one that is read)
+    let changed: Vec<usize> = (0..game.len() / 16).filter(|b| now()[b * 16..][..16] != game[b * 16..][..16]).collect();
+    let cell = |x: u32, y: u32| gob_offset((40 / 4 + x) * 16, 80 / 4 + y, 8, 16) as usize / 16;
+    let mut want: Vec<usize> = (0..12 * 12).map(|i| cell(i % 12, i / 12)).collect();
+    want.sort_unstable();
+    assert_eq!(changed, want);
+    let middle = cell(6, 6) * 16;
+    assert!(content::assets::bc7::decode(now()[middle..middle + 16].try_into().unwrap()).is_some());
+    p.show(&Shown::of(0, &binds(0)));
+    assert!(now() == game, "the game's own again");
+    // (other bytes there since: nothing is written)
+    let mut other = game.clone();
+    let sample = p.files[0].base.sample(0) as usize;
+    other[sample] ^= 1;
+    fake::write(POOL, &other);
+    p.show(&xbox);
+    assert!(now() == other && p.files[0].region.base == 0);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

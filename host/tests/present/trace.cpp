@@ -90,6 +90,8 @@ static void hos_log(const char*, ...) {}
 static uint64_t hos_ticks(void) { return 0; }
 #include "cut/trace_pacing_type.inc"
 static ViPacing fps_refresh(void) { return {60, 0, 0, 0, 0, 0}; }
+static int display_rate_follows(void) { return 0; }
+#include "cut/present_shown_at.inc"
 static void hos_slow_stretch_present(int, int) {}   // (host/slow_stretch.c)
 static void hos_vi_game_pause_notice(void) {}   // (the renderer told the game's pause: no renderer here)
 #define fflush(f) (writes_presenting += presenting, writer_gate(), fflush(f))

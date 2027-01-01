@@ -20,11 +20,21 @@ fn output() -> (u32, u32) {
 
 /// The frame's size for the Output resolution `size`: the widescreen picture's (`wide`, 0 x 0 for none) where a size is
 /// `chosen`, as a 16:9 size with the Aspect ratio at the monitor's shape draws that shape (2560 x 1440 on a 32:9 monitor:
-/// 5120 x 1440). At its 16:9 size the frame was stretched across to the picture's shape. The game's own size and the
-/// Handheld profile keep their frame.
+/// 5120 x 1440). At its 16:9 size the frame was stretched across to the picture's shape. The game's own size keeps
+/// its frame.
 #[must_use]
 pub fn frame_size(size: (u32, u32), wide: (u32, u32), chosen: bool) -> (u32, u32) {
     if chosen && wide.0 != 0 && wide.1 != 0 { wide } else { size }
+}
+
+/// The site where the render targets' pool is made.
+const RT_POOL: &str = "output.rtPool";
+
+/// The render targets' pool the running game ships with, in bytes; `None` for a game whose pool the host does not size
+/// (its package places no `output.rtPool`).
+#[must_use]
+pub fn shipped_pool() -> Option<u64> {
+    game_sites::placed(RT_POOL).then_some(layout::POOL)
 }
 
 /// How much the pool grows by for this output (wrapping as the patch's 64-bit subtract did).
@@ -90,7 +100,7 @@ fn on_window_size(cx: &mut SiteCx<'_, '_>) -> i32 {
 }
 
 /// `output.displayList` (after f_810a7b70 keeps its config): the docked size list's first entry the output's, when it
-/// is the shipped 2560 wide and the output differs.
+/// is the shipped 2560 wide and the output differs, and the handheld one's the same size as the docked.
 fn on_display_list(cx: &mut SiteCx<'_, '_>) -> i32 {
     let out = output();
     let config = cx.guest().x(layout::DISPLAY_CONFIG_REG);
@@ -98,18 +108,34 @@ fn on_display_list(cx: &mut SiteCx<'_, '_>) -> i32 {
         let _ = layout::DISPLAY_FIRST_WIDTH.write(config, out.0);
         let _ = layout::DISPLAY_FIRST_HEIGHT.write(config, out.1);
     }
+    if layout::HANDHELD_FIRST.read(config) == Some(layout::HANDHELD_SHIPPED) {
+        let _ = layout::HANDHELD_FIRST.write(config, window_size(out));
+    }
     0
+}
+
+/// `output.displayMost` (after the ldp of the display's size): the console's own screen's is the docked display's.
+fn on_display_most(cx: &mut SiteCx<'_, '_>) -> i32 {
+    let g = cx.guest();
+    if window_size((g.w(layout::MOST_WIDTH_REG), g.w(layout::MOST_HEIGHT_REG))) == layout::HANDHELD_SHIPPED {
+        g.set_w(layout::MOST_WIDTH_REG, layout::DOCKED_MOST.0);
+        g.set_w(layout::MOST_HEIGHT_REG, layout::DOCKED_MOST.1);
+    }
+    0
+}
+
+/// The 3D's largest size in a mode's parameters made the output's: the handheld one's (the console's screen) is the docked one's.
+fn scene_size(size: (u32, u32), out: (u32, u32)) -> (u32, u32) {
+    let (w, h) = if window_size(size) == layout::HANDHELD_SHIPPED { layout::SHIPPED } else { size };
+    if resized(out) { (scaled(w, out.0, layout::SHIPPED.0), scaled(h, out.1, layout::SHIPPED.1)) } else { (w, h) }
 }
 
 /// `output.sceneSize` (after the ldp of BaseResolution): the 3D's largest size scaled with the output.
 fn on_scene_size(cx: &mut SiteCx<'_, '_>) -> i32 {
-    let out = output();
-    if resized(out) {
-        let g = cx.guest();
-        let (w, h) = (g.w(layout::SCENE_WIDTH_REG), g.w(layout::SCENE_HEIGHT_REG));
-        g.set_x(layout::SCENE_WIDTH_REG, u64::from(scaled(w, out.0, layout::SHIPPED.0)));
-        g.set_x(layout::SCENE_HEIGHT_REG, u64::from(scaled(h, out.1, layout::SHIPPED.1)));
-    }
+    let g = cx.guest();
+    let (w, h) = scene_size((g.w(layout::SCENE_WIDTH_REG), g.w(layout::SCENE_HEIGHT_REG)), output());
+    g.set_x(layout::SCENE_WIDTH_REG, u64::from(w));
+    g.set_x(layout::SCENE_HEIGHT_REG, u64::from(h));
     0
 }
 
@@ -167,10 +193,11 @@ fn on_after_graphics_heap(cx: &mut SiteCx<'_, '_>) -> i32 {
 pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[
     ("output.windowSize", on_window_size),
     ("output.displayList", on_display_list),
+    ("output.displayMost", on_display_most),
     ("output.sceneSize", on_scene_size),
     ("output.sceneWidth", on_scene_width),
     ("output.sceneHeight", on_scene_height),
-    ("output.rtPool", on_rt_pool),
+    (RT_POOL, on_rt_pool),
     ("output.graphicsHeap", on_graphics_heap),
     ("output.graphicsHeapUse", on_graphics_heap_use),
     ("output.afterGraphicsHeap", on_after_graphics_heap),
@@ -179,6 +206,16 @@ pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_the_hands_the_3d_may_be_as_large_as_docked() {
+        for size in [(1920, 1080), layout::SHIPPED] {
+            assert_eq!(scene_size(size, layout::SHIPPED), layout::SHIPPED);
+            assert_eq!(scene_size(size, (3840, 2160)), (3840, 2160));
+            assert_eq!(scene_size(size, (1536, 864)), (1536, 864));
+        }
+        assert_eq!(scene_size((1280, 720), layout::SHIPPED), (1280, 720), "any other as the game has it");
+    }
 
     #[test]
     fn the_shipped_output_changes_nothing() {
@@ -223,11 +260,20 @@ mod tests {
     }
 
     #[test]
+    fn only_a_game_whose_package_places_the_pool_s_site_has_one_to_size() {
+        host_sys::fake::reset();
+        host_sys::fake::set_build("fake", crate::layout::queries::BUILD);
+        assert_eq!(shipped_pool(), Some(0x1310_0000));
+        host_sys::fake::set_build("fake", "another build");
+        assert_eq!(shipped_pool(), None);
+    }
+
+    #[test]
     fn a_chosen_16_9_size_draws_the_monitors_shape() {
         assert_eq!(frame_size((2560, 1440), (5120, 1440), true), (5120, 1440), "32:9");
         assert_eq!(frame_size((1920, 1080), (2584, 1080), true), (2584, 1080), "21:9");
         assert_eq!(frame_size((2560, 1440), (0, 0), true), (2560, 1440), "a 16:9 picture");
-        assert_eq!(frame_size((2560, 1440), (5120, 1440), false), (2560, 1440), "the Handheld profile's frame");
+        assert_eq!(frame_size((2560, 1440), (5120, 1440), false), (2560, 1440), "the game's own size");
     }
 
     #[test]

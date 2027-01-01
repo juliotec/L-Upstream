@@ -6,9 +6,10 @@
 //!
 //! ```text
 //! pictures.bin: "HPPC", u32 version, u32 files, each: u32 length and its path in the RomFS, u64 a hash of the file it was
-//!     made from, u32 where its texture archive starts, u32 the look its buttons have, u32 cells, each: u32 where its texture's
-//!     data is in the file, u32 its GOBs a block, u32 its GOBs a row, u32 x, u32 y (the cell's first unit), u32 1 when its rows
-//!     go up, u32 its widths' place in the file (0 none), u32 controls (1, or 2 to 4 shown together), u32 each
+//!     made from, u32 where its texture archive starts (NONE: the file is one texture's data alone, and its path a name:
+//!     [`loaded`]), u32 the look its buttons have, u32 cells, each: u32 where its texture's data is in the file, u32 its GOBs a
+//!     block, u32 its GOBs a row, u32 x, u32 y (the cell's first unit), u32 1 when its rows go up, u32 its widths' place in the
+//!     file (0 none), u32 controls (1, or 2 to 4 shown together), u32 each
 //! pictures/<file>.base: the game's bytes under all that may be written ([`crate::base`])
 //! <face>/pictures.bin: "HPPF", u32 version, u32 for each of the 16 buttons the input the game's own picture is right for
 //!     ([`NONE`]: none), u32 looks, each: u32 the bytes of a unit (a pixel, or an encoded block), u32 w, u32 h (a cell's
@@ -280,6 +281,7 @@ struct File {
     path: String,
     /// The hash of the game's file it was made from.
     from: u64,
+    /// Where its texture archive starts ([`NONE`]: it is a texture's data alone).
     archive: u32,
     look: u32,
     base: Arc<Base>,
@@ -398,7 +400,7 @@ impl Pictures {
 
     /// [`pool`].
     fn pool(&mut self, mem: u64, size: u64) {
-        for f in self.files.iter_mut().filter(|f| f.region.base == 0) {
+        for f in self.files.iter_mut().filter(|f| f.region.base == 0 && f.archive != NONE) {
             let Some(at) = f.data.as_ref().and_then(|d| d.file_of(mem, size)) else { continue };
             f.region.base = at;
             f.region.lo = mem;
@@ -416,6 +418,24 @@ impl Pictures {
         }
     }
 
+    /// [`loaded`].
+    fn loaded(&mut self, at: u64, size: u64) -> bool {
+        let Some(end) = at.checked_add(size) else { return false };
+        let is = |f: &File| f.archive == NONE && f.base.size == size;
+        for f in self.files.iter_mut().filter(|f| is(f)) {
+            if f.data.is_none() {
+                f.data = Data::alone(&f.base, &[]);
+            }
+            if !f.data.as_ref().is_some_and(|d| d.is_at(at, at, end)) {
+                continue;
+            }
+            f.region = Region { src: Some(Arc::clone(&f.base)), base: at, lo: at, hi: end, ..Region::default() };
+            f.now = None;
+            return true;
+        }
+        false
+    }
+
     /// [`pool_gone`].
     fn pool_gone(&mut self, mem: u64) {
         for f in self.files.iter_mut().filter(|f| f.region.base != 0) {
@@ -431,6 +451,13 @@ impl Pictures {
     fn show(&mut self, shown: &Shown) {
         for i in 0..self.files.len() {
             if self.files[i].region.base == 0 || self.files[i].now == Some(*shown) {
+                continue;
+            }
+            // (a texture alone has no pool of its own to tell when the game puts something else there)
+            let f = &mut self.files[i];
+            let (at, end) = (f.region.lo, f.region.hi);
+            if f.archive == NONE && !f.data.as_ref().is_some_and(|d| d.is_at(at, at, end)) {
+                f.region.base = 0;
                 continue;
             }
             let runs = self.runs(i, shown);
@@ -494,6 +521,12 @@ pub fn pool(mem: u64, size: u64) {
     if let Some(mut p) = pictures(None) {
         p.pool(mem, size);
     }
+}
+
+/// The game has read `size` bytes of a texture into the memory at `at`: whether they are one of the files that are a texture's
+/// data alone. Its buttons are shown there from now on ([`show`]), as long as its bytes are there.
+pub fn loaded(at: u64, size: u64) -> bool {
+    pictures(None).is_some_and(|mut p| p.loaded(at, size))
 }
 
 /// The game finalized the memory pool at `mem`: nothing is written there any more.

@@ -170,7 +170,7 @@ why = "the preparation's stages (seed_translate's key) know the eye's scale as a
 [[rule]]
 file = "gpu/vk/vk_shader.cpp"
 has = ["if (const game_shaders::Entry* role = letters_role(p)) {",
-       "letters = letters_of(s, p, read, p.stages.size());\n                    Shader::Optimization::LettersPass(fs->program, *letters, (uint32_t)role->values[0]);",
+       "letters = letters_of(s, p, read, p.stages.size());\n                    Shader::Optimization::LettersPass(fs->program, *letters, (uint32_t)role->values[0], role->values[1] != 0);",
        "if (letters) record_letters(p, p.stages.size() - 1, *letters);",
        "if (texture_holds_letters((int)id)) a.texture |= kLettersAnswer;"]
 why = "a fragment program of the role `letters` takes the filter at the textures that hold letters, and its variants go by them"

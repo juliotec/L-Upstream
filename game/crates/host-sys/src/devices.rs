@@ -342,6 +342,13 @@ pub fn prompts_face() -> i32 {
     unsafe { crate::host::hos_prompts_face() }
 }
 
+/// The picture with buttons in it that the game just read into memory (prompt-files' `pictures::loaded`) shown with the
+/// player's controls, before this returns.
+pub fn prompts_picture_loaded() {
+    // SAFETY: any thread's.
+    unsafe { crate::host::hos_prompts_picture_loaded() }
+}
+
 /// The window told to let the mouse go or take it back; `false` with no window yet.
 pub fn menu_mouse(free: bool, esc_opened: bool) -> bool {
     // SAFETY: a value call, any thread's.

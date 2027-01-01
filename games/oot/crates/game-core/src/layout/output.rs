@@ -22,6 +22,17 @@ pub const DISPLAY_CONFIG_REG: usize = 20;
 pub const DISPLAY_FIRST_WIDTH: Field<u32> = Field::new(8);
 /// ... and +12 (height).
 pub const DISPLAY_FIRST_HEIGHT: Field<u32> = Field::new(12);
+/// The first entry of the list for the console in the hands, width | height << 32 ...
+pub const HANDHELD_FIRST: Field<u64> = Field::new(72);
+/// ... which the game ships smaller, the console's screen.
+pub const HANDHELD_SHIPPED: u64 = 1920 | 1080 << 32;
+
+/// `output.displayMost` (after the ldp of the most the display takes): its width in w8 ...
+pub const MOST_WIDTH_REG: usize = 8;
+/// ... and height in w9.
+pub const MOST_HEIGHT_REG: usize = 9;
+/// The most of the display docked.
+pub const DOCKED_MOST: (u32, u32) = (3840, 2160);
 
 /// `output.sceneSize` (after the ldp of BaseResolution): the 3D's largest width in w24 ...
 pub const SCENE_WIDTH_REG: usize = 24;

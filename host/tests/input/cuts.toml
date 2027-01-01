@@ -442,11 +442,11 @@ replace = [["last[player] && t - last[player] < 100000000 ?", "last[player] ?"]]
 
 [[joycon_mouse_c.mutant]]
 name = "the Joy-Con stays laid down while a controller is used"
-replace = [["now = pad && !gyro ? 0 : was", "now = was"]]
+replace = [["pad && !gyro ? 0 : was", "was"]]
 
 [[joycon_mouse_c.mutant]]
 name = "a controller's sticks lift the Joy-Con while its gyroscope aims"
-replace = [["now = pad && !gyro ? 0 : was", "now = pad ? 0 : was"]]
+replace = [["pad && !gyro ? 0 : was", "pad ? 0 : was"]]
 
 [[joycon_mouse_c.mutant]]
 name = "a slow mouse loses the parts of a count"

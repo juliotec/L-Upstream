@@ -563,6 +563,7 @@ dependencies = [
  "ab_glyph_rasterizer",
  "build-base",
  "build-core",
+ "content",
  "crc32fast",
  "flate2",
  "game-files",
@@ -2118,6 +2119,7 @@ dependencies = [
  "build-assets",
  "build-base",
  "build-core",
+ "flate2",
  "host-sys",
 ]
 
@@ -5363,6 +5365,7 @@ dependencies = [
  "build-assets",
  "build-base",
  "build-core",
+ "content",
  "guest",
  "host-sys",
 ]

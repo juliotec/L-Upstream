@@ -530,8 +530,7 @@ static int host_screen_size(int *width, int *height) {
     return hos_sdl_desktop_size(width, height);
 #endif
 }
-/* (LsVkHost.output_picture) the picture the run started with: the Handheld profile's 1536 x 864 (its frame: at another
-   shape only its cameras take it, and the presenter fits the frame to that shape, hos_main.c); the game's own
+/* (LsVkHost.output_picture) the picture the run started with: the game's own
    2048 x 1152, which keeps its 16:9 for a screen (hos_main.c); else the widescreen picture hos_main.c made where an output
    is chosen or for a headset (hos_wide_reported), or the Output resolution's size widened here where it made none: not
    run yet (--prepare-shaders), or the picture is 16:9 and this leaves it so. The shape is the start's: HOS_ASPECT's
@@ -540,10 +539,6 @@ static void host_output_picture(uint32_t *width, uint32_t *height) {
     extern volatile uint64_t hos_wide_out;
     int hos_output_chosen(void);   /* nn_applet.c */
     const uint64_t wide = hos_wide_out;
-    if (HOS_SETTING_START(handheld_profile, 0) != 0) {
-        *width = 1536, *height = 864;
-        return;
-    }
     const int chosen = hos_output_chosen(), headset = HOS_SETTING_START(headset, 0) != 0;
     if (hos_wide_reported(chosen, headset, (unsigned)wide, (unsigned)(wide >> 32))) {
         *width = (uint32_t)wide, *height = (uint32_t)(wide >> 32);

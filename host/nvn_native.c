@@ -808,7 +808,9 @@ NV(nvnTextureBuilderGetStorageAlignment) {
     if (L.bpb && shadow_slot_layout(&made, &slot) && slot.align > L.align) L.align = slot.align;
     RET(L.align);
 }
-NV(nvnTextureBuilderGetZCullStorageSize) { RET(0); }   /* no ZCull: nothing to store */
+/* no ZCull: nothing to store. A page all the same: a game makes a buffer of this size, and one of none fails */
+#define ZCULL_STORAGE 0x1000
+NV(nvnTextureBuilderGetZCullStorageSize) { RET(ZCULL_STORAGE); }
 NV(nvnTextureBuilderGetTarget) { RET((uint32_t)CTB(P(0))->d.target); }
 NV(nvnTextureBuilderGetWidth) { RET(CTB(P(0))->d.width); }
 NV(nvnTextureBuilderGetHeight) { RET(CTB(P(0))->d.height); }
@@ -1045,7 +1047,7 @@ NV(nvnTextureGetSamples) { RET((uint32_t)CTX(P(0))->d.samples); }
 NV(nvnTextureGetTarget) { RET((uint32_t)CTX(P(0))->d.target); }
 NV(nvnTextureGetStride) { RET(CTX(P(0))->d.stride); }
 NV(nvnTextureGetStorageSize) { RET(CTX(P(0))->L.size); }
-NV(nvnTextureGetZCullStorageSize) { RET(0); }
+NV(nvnTextureGetZCullStorageSize) { RET(ZCULL_STORAGE); }
 NV(nvnTextureGetTextureAddress) { RET(CTX(P(0))->gpu); }
 NV(nvnTextureGetMemoryOffset) { RET((uint64_t)CTX(P(0))->off); }
 NV(nvnTextureGetDebugID) { RET(CTX(P(0))->serial); }

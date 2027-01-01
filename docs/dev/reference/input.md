@@ -433,6 +433,10 @@ the camera is the game's own, its follow too, until the mouse moves. The item wh
 camera centering, the follow camera keeps the aim's view when an aim ends, whatever turned it and whatever Mouse camera is. `HOS_MOUSE_DEBUG=1` logs whose the mouse is,
 the lock-on node's mode, the aims' starts and the follow camera after each aim.
 
+Another game's own code turns its cameras the same way, at its own sites: `host_sys::mouse::camera`'s `look_ran` keeps the
+motion for it whatever buttons are held (L and R take the stick in Ocarina alone), and `game_menu` lets the mouse go while no
+camera turns.
+
 ## The custom gyro
 
 With Motion style on Custom, [`host/gyro_aim.c`](../../../host/gyro_aim.c) gathers the controller's turn in degrees. It
@@ -469,6 +473,11 @@ sensor: a game with no package that reads one has a line about it in its `compat
   is used, as the sticks fly while the gyroscope aims. A game's rules can tell what the controllers press from what the
   keyboard, the mouse and scripts do (`PadRead`'s `pads` and `rest`), to keep a controller's buttons as they are there.
 - Mouse aiming (`system/controls:mouse_aiming`) off: the mouse is never captured, and there is no sensor but for the gyroscope. Mouse camera has no part here.
+
+- A game that plays as well without one is lent the mouse by its own code (`host_sys::mouse::lend_pointer`), with no switch,
+  for a mouse mode of its own. It is a pointer over a
+  picture of the size given, on its surface whatever else is used; it turns no camera, and the mouse's left and right buttons
+  are the Joy-Con's R and ZR in place of what they are bound to.
 
 ## Input recordings
 

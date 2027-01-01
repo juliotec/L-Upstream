@@ -28,14 +28,18 @@ pub type Size = (u32, u32);
 
 /// The game's own reduced size: the Output resolution's choice 0.
 pub const GAME: Size = (2048, 1152);
+/// The size the Handheld profile drew before the Output resolution counted there too: what it goes with now
+/// (longshot-game's `options_store::handheld_size`).
+pub const HANDHELD: Size = (1536, 864);
 /// The most sizes listed after the game's own: with it and Custom, the menu's 64 choices (`CAPS_SIZES` holds them and
 /// Custom). A size past them is the player's own (Custom) when it is the one chosen.
 const LISTED: usize = CAPS_SIZES - 2;
 /// The sizes offered where the screen's modes are not known.
 const BEFORE: [Size; 5] = [(2560, 1440), (3840, 2160), (1920, 1080), (5120, 1440), (5120, 2880)];
 /// Common sizes of each shape, beyond what a screen lists.
-const COMMON: [Size; 28] = [
+const COMMON: [Size; 29] = [
     (1280, 720),
+    HANDHELD,
     (1920, 1080),
     (2560, 1440),
     (3200, 1800),
@@ -348,10 +352,6 @@ pub struct Screens {
 /// How the run was started.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Start {
-    /// The Profile is Handheld: the game's handheld size, whatever the Output resolution (docked only), its picture
-    /// the game's 16:9 or the monitor's shape by the Aspect ratio's line (`ultrawide != 0`, host/hos_main.c), or
-    /// `HOS_ASPECT`'s.
-    pub handheld: bool,
     /// The VR Headset row is on: the picture may be narrower than 5:4, an eye's shape (`wide_size::picture`).
     pub headset: bool,
     /// The saved Aspect ratio follows the monitor (`ultrawide` not 0: 1, or a shape's 2 on, the host's same picture).
@@ -494,7 +494,7 @@ impl Output {
     /// 16:9, as for a screen: the closed row asks [`Output::widened_picture`] with the row's value now. `None` otherwise.
     fn eye(&self) -> Option<Ratio> {
         let eye = self.widened_ratio();
-        (self.start.headset && !self.start.aspect_set && !self.start.handheld && only_a_headsets(eye)).then_some(eye)
+        (self.start.headset && !self.start.aspect_set && only_a_headsets(eye)).then_some(eye)
     }
 
     /// The picture `size` draws at a headset's `eye` ([`Output::eye`]), as the start makes it (host/hos_main.c): the
@@ -519,10 +519,10 @@ impl Output {
     /// The picture a 16:9 Output resolution `size` draws with the Aspect ratio at the monitor's shape: the host's
     /// widening to the widened-to monitor ([`monitor_size`]: 2584x1080 from 1920x1080 on a 21:9 monitor); `None` where
     /// it draws itself (a size of its own shape, the game's own 2048x1152, a 16:9 monitor or one not known) or something
-    /// else chooses the picture (the Handheld profile, which leaves the Output resolution; `HOS_ASPECT`'s shape).
+    /// else chooses the picture (`HOS_ASPECT`'s shape).
     #[must_use]
     pub fn widened_picture(&self, size: Size) -> Option<Size> {
-        if own_shape(size) || self.start.handheld || self.start.aspect_set {
+        if own_shape(size) || self.start.aspect_set {
             return None;
         }
         let (max, set) = self.budget();
@@ -638,14 +638,8 @@ impl Output {
     /// Each is the shape of a size that draws one of its own ([`Output::pick_of`]): a size the monitor's choice draws
     /// is left out by the same test the move makes (a 7680x1080 triple screen's 5760x1080 is its 48:9, not a third
     /// shape), so a value picked is the value shown.
-    /// None under the Handheld profile: it draws its own size whatever the Output resolution, the game's 16:9 or the
-    /// monitor's shape, so a saved shape (`ultrawide=2` on, which the host reads as `!= 0`) shows as the monitor's
-    /// ([`Output::aspect_value`] none: the line's, 1 at most, `settings::service`'s `options_value`).
     #[must_use]
     pub fn aspect_shapes(&self) -> Vec<String> {
-        if self.start.handheld {
-            return Vec::new();
-        }
         let mut v: Vec<(String, f64)> = Vec::new();
         for s in self.all() {
             if let Pick::Shape(name) = self.pick_of(s)
@@ -694,8 +688,7 @@ impl Output {
     }
 
     /// The Aspect ratio's value an Output resolution of `size` shows: a size of a shape of its own (neither 16:9 nor
-    /// the monitor's) its shape's, 2 on ([`Output::aspect_shapes`]); `None` for another size, and for every size under
-    /// the Handheld profile, whose saved value shows (`ultrawide=`, 0 or 1).
+    /// the monitor's) its shape's, 2 on ([`Output::aspect_shapes`]); `None` for another size.
     #[must_use]
     pub fn aspect_value(&self, size: Size) -> Option<i64> {
         let Pick::Shape(name) = self.pick_of(size) else { return None };
@@ -854,16 +847,12 @@ impl Output {
     /// The picture a listed size makes, and whether it is the window's monitor's own size: a size of a shape of its own
     /// that shape, a 16:9 one itself (the Aspect ratio's monitor's shape is a size of its own, [`Output::aspect_output`]).
     fn picture(&self, size: Size) -> (Size, bool) {
-        let mut out = size;
-        if !self.start.handheld {
-            // (a size of a shape of its own draws that shape: `wide_size::picture`, the host's start's. A 16:9 size
-            // names itself, for a headset at an eye's shape too: what it draws follows the Aspect ratio, which the
-            // closed row shows ([`Output::widened_picture`]), as for a screen's widening)
-            let chosen = self.start.max_pixels.is_some();
-            out = wide_size::picture(Ratio::NONE, out, self.max_pixels(), chosen, self.start.headset).unwrap_or(out);
-        }
-        let native =
-            !self.start.handheld && self.screens.window.or(self.screens.main).is_some_and(|s| out == rounded(s));
+        // (a size of a shape of its own draws that shape: `wide_size::picture`, the host's start's. A 16:9 size names
+        // itself, for a headset at an eye's shape too: what it draws follows the Aspect ratio, which the closed row
+        // shows ([`Output::widened_picture`]), as for a screen's widening)
+        let chosen = self.start.max_pixels.is_some();
+        let out = wide_size::picture(Ratio::NONE, size, self.max_pixels(), chosen, self.start.headset).unwrap_or(size);
+        let native = self.screens.window.or(self.screens.main).is_some_and(|s| out == rounded(s));
         (out, native)
     }
 
@@ -914,7 +903,7 @@ impl Output {
         // says so, the picture the host widened it to)
         let boot = default_size(self.main());
         // (a default of a shape of its own, a 16:10 main screen's 1280x800, draws itself: the host started it as it is)
-        let boot = (self.start.ultrawide && !self.start.handheld && !self.start.aspect_set && !own_shape(boot))
+        let boot = (self.start.ultrawide && !self.start.aspect_set && !own_shape(boot))
             .then(|| self.aspect_output(boot, 1))
             .flatten()
             .unwrap_or(boot);

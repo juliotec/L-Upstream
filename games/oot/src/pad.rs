@@ -266,7 +266,7 @@ mod tests {
         ROWS.with(|r| r.borrow_mut().insert(key.to_owned(), value));
     }
 
-    const FAKE_ROWS: Rows = Rows { get: row, set: set_row };
+    const FAKE_ROWS: Rows = Rows { get: row, set: set_row, held: |_| false };
 
     const LINK: u64 = 0x8000_0000;
     const COMPONENTS: u64 = 0x8001_0000;

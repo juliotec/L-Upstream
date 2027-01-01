@@ -13,19 +13,17 @@
 //!
 //! Not asked, and the Output resolution as the player has it, as before: the row off, the View Screen in the room, an
 //! `output_res` the run sets
-//! itself (`--set`, `LONGSHOT_SET`, a benchmark preset's), the Handheld profile (the Output resolution is docked
-//! only), and the builder's shader preparation (`LONGSHOT_PREPARE_ONLY`, no game). Nor held when no headset answers.
+//! itself (`--set`, `LONGSHOT_SET`, a benchmark preset's), and the builder's shader preparation (`LONGSHOT_PREPARE_ONLY`, no game). Nor held when no headset answers.
 
 use wide_size::Size;
 
-/// What the start does with the headset's eye size (`headset` the VR Headset row, `third_person` its View Third person
-/// and `handheld` the Handheld profile, each as the run has it, as the start's snapshot gives them to the host;
+/// What the start does with the headset's eye size (`headset` the VR Headset row, `third_person` its View Third person,
+/// each as the run has it, as the start's snapshot gives them to the host;
 /// `run_sets_output` whether the run sets `output_res` itself; `prepare_only` the builder's shader preparation). `eye`
 /// asks the runtime: called only when the start would take its answer.
 pub fn for_run(
     headset: bool,
     third_person: bool,
-    handheld: bool,
     run_sets_output: bool,
     prepare_only: bool,
     eye: impl FnOnce() -> Option<Size>,
@@ -35,9 +33,6 @@ pub fn for_run(
     }
     if !third_person {
         return Decision::ScreenInTheRoom;
-    }
-    if handheld {
-        return Decision::Handheld;
     }
     if run_sets_output {
         return Decision::RunSetsOutput;
@@ -56,8 +51,6 @@ pub enum Decision {
     /// The View Screen in the room: the picture is a screen in front of the player, at the Output resolution the run has
     /// otherwise (the saved one, or the run's own `output_res`).
     ScreenInTheRoom,
-    /// The Handheld profile: the Output resolution is docked only.
-    Handheld,
     /// The run sets `output_res` itself: that size holds.
     RunSetsOutput,
     /// No loader, runtime or headset answered (the host's log says which).
@@ -91,9 +84,6 @@ impl Decision {
             Decision::ScreenInTheRoom => {
                 "the VR Headset row is on with the View Screen in the room: the Output resolution as saved".to_owned()
             }
-            Decision::Handheld => {
-                "the VR Headset row is on with the Handheld profile: the Output resolution as saved".to_owned()
-            }
             Decision::RunSetsOutput => {
                 "the VR Headset row is on and the run sets output_res: that size, not the headset's".to_owned()
             }
@@ -117,21 +107,20 @@ mod tests {
 
     /// The start as a test gives it, the View Third person: the two rows as the run has them, and whether the eye was
     /// asked.
-    fn start(headset: bool, handheld: bool, run_sets: bool, prepare: bool, eye: Option<Size>) -> (Decision, bool) {
-        start_in(true, headset, handheld, run_sets, prepare, eye)
+    fn start(headset: bool, run_sets: bool, prepare: bool, eye: Option<Size>) -> (Decision, bool) {
+        start_in(true, headset, run_sets, prepare, eye)
     }
 
     /// The same with the View as the test gives it (`third_person` false: Screen in the room).
     fn start_in(
         third_person: bool,
         headset: bool,
-        handheld: bool,
         run_sets: bool,
         prepare: bool,
         eye: Option<Size>,
     ) -> (Decision, bool) {
         let mut asked = false;
-        let d = for_run(headset, third_person, handheld, run_sets, prepare, || {
+        let d = for_run(headset, third_person, run_sets, prepare, || {
             asked = true;
             eye
         });
@@ -142,35 +131,35 @@ mod tests {
     /// log says why, and nothing is held for the run. The same start in Third person holds the eye's size.
     #[test]
     fn only_third_person_takes_the_eyes_size() {
-        let (d, asked) = start_in(false, true, false, false, false, Some((2064, 2208)));
+        let (d, asked) = start_in(false, true, false, false, Some((2064, 2208)));
         assert!(!asked, "Screen in the room: expected the runtime not opened, seen it asked");
         assert_eq!((d, d.line()), (Decision::ScreenInTheRoom, None), "Screen in the room: expected nothing held");
         assert_eq!(
             d.said().as_deref(),
             Some("game: the VR Headset row is on with the View Screen in the room: the Output resolution as saved")
         );
-        let (d, asked) = start_in(true, true, false, false, false, Some((2064, 2208)));
+        let (d, asked) = start_in(true, true, false, false, Some((2064, 2208)));
         assert!(asked, "Third person: expected the runtime asked");
         assert_eq!(d.line().as_deref(), Some("2064x2208"), "Third person: expected the eye's size held, seen {d:?}");
-        let (d, asked) = start_in(false, false, false, false, false, Some((2064, 2208)));
+        let (d, asked) = start_in(false, false, false, false, Some((2064, 2208)));
         assert!(!asked && d == Decision::NotAsked, "the row off: nothing asked or said whatever the View, seen {d:?}");
     }
 
     #[test]
     fn with_the_headset_row_on_its_eye_size_is_the_runs_output_resolution() {
-        let (d, asked) = start(true, false, false, false, Some((2064, 2208)));
+        let (d, asked) = start(true, false, false, Some((2064, 2208)));
         assert!(asked, "the runtime is asked");
         assert_eq!(d, Decision::Hold { eye: (2064, 2208), size: (2064, 2208) });
         assert_eq!(d.line().as_deref(), Some("2064x2208"), "the line held for the run");
-        let (d, _) = start(true, false, false, false, Some((1601, 1603)));
+        let (d, _) = start(true, false, false, Some((1601, 1603)));
         assert_eq!(d.line().as_deref(), Some("1600x1600"), "each side down to a multiple of 8");
     }
 
     #[test]
     fn with_the_headset_row_off_the_runtime_is_never_asked() {
-        for (run_sets, handheld) in [(false, false), (true, false), (false, true)] {
-            let (d, asked) = start(false, handheld, run_sets, false, Some((2064, 2208)));
-            assert!(!asked, "the row off (run sets {run_sets}, handheld {handheld}): the runtime is not opened");
+        for run_sets in [false, true] {
+            let (d, asked) = start(false, run_sets, false, Some((2064, 2208)));
+            assert!(!asked, "the row off (run sets {run_sets}): the runtime is not opened");
             assert_eq!(d, Decision::NotAsked);
             assert_eq!(d.said(), None, "and nothing is said");
         }
@@ -178,30 +167,23 @@ mod tests {
 
     #[test]
     fn the_shader_preparation_never_asks() {
-        let (d, asked) = start(true, false, false, true, Some((2064, 2208)));
+        let (d, asked) = start(true, false, true, Some((2064, 2208)));
         assert!(!asked && d == Decision::NotAsked, "seen {d:?}, asked {asked}");
     }
 
     #[test]
     fn a_size_the_run_sets_holds_over_the_headsets() {
-        let (d, asked) = start(true, false, true, false, Some((2064, 2208)));
+        let (d, asked) = start(true, true, false, Some((2064, 2208)));
         assert!(!asked, "the runtime is not opened for it");
         assert_eq!((d, d.line()), (Decision::RunSetsOutput, None));
     }
 
     #[test]
-    fn the_handheld_profile_keeps_its_own_size() {
-        let (d, asked) = start(true, true, false, false, Some((2064, 2208)));
-        assert!(!asked);
-        assert_eq!((d, d.line()), (Decision::Handheld, None));
-    }
-
-    #[test]
     fn no_answer_or_no_usable_size_holds_nothing() {
-        let (d, asked) = start(true, false, false, false, None);
+        let (d, asked) = start(true, false, false, None);
         assert!(asked);
         assert_eq!((d, d.line()), (Decision::NoAnswer, None), "no headset: the Output resolution as saved");
-        let (d, _) = start(true, false, false, false, Some((320, 240)));
+        let (d, _) = start(true, false, false, Some((320, 240)));
         assert_eq!((d, d.line()), (Decision::NoSize((320, 240)), None), "under 640x360: as saved");
     }
 
@@ -214,6 +196,5 @@ mod tests {
         );
         assert!(said(Decision::NoAnswer).contains("as saved"));
         assert!(said(Decision::RunSetsOutput).contains("the run sets output_res"));
-        assert!(said(Decision::Handheld).contains("Handheld"));
     }
 }

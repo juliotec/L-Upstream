@@ -43,7 +43,7 @@ namespace lsvk::game_shaders {
     R(NewPass, "new-pass", "", false)                                                                               \
     R(Unoptimized, "unoptimized", "", false)                                                                        \
     R(InlineLoads, "inline-loads", "", true)                                                                        \
-    R(Letters, "letters", "coverage", true)                                                                         \
+    R(Letters, "letters", "coverage border", true)                                                                  \
     R(MeshNoCull, "mesh-no-cull", "", true)                                                                         \
     R(Own, "own", "", true)                                                                                           \
     R(FogTemporal, "fog-temporal", "", false)

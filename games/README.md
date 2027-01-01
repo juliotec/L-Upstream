@@ -41,7 +41,7 @@ have, each optional and found by its folder:
 | `sites.toml` | The game's hook sites, named locations and data rules' values, in the [site tables](../docs/dev/reference/hooks.md)' format, placed in its builds alone |
 | `shaders.txt` | Its shader programs the renderer does something for, each with its [role](../docs/dev/reference/game-shaders.md): the game's own upscaler, flowing water, a program one driver builds wrongly |
 | `mods/<name>/` | The game's own [system mods](../docs/modding/system-mods.md), as in [`game/mods/`](../game/mods). They load in no other game, and a name is one mod's in the whole tree |
-| `texts.toml` | The strings of its text archives that name the console, and their wording for a PC ([how each is told](../builder/crates/build-assets/src/texts.rs)) |
+| `texts.toml` | The strings of its text archives that name the console, and their wording for a PC ([how each is told](../builder/crates/build-assets/src/texts.rs)). None: they go on naming it |
 | `modapi/schema/` | The game's [own part of the mod API](../docs/modding/api-schema.md#a-games-own-part): modules no other game has, their code in `src/` |
 | `guest.profile.xz` | Its [guest profile](../docs/dev/reference/builder.md): how often its functions ran, which its builds compile with. None: compiled without one |
 | `pipeline_states/` | The [pipeline state lists](../docs/dev/reference/pipeline-states.md) its builds ship, prepared at the first start (with the finish step `pipelines`) |

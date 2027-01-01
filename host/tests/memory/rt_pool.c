@@ -49,6 +49,12 @@ uint32_t game_shadow_res_wide(uint32_t w, uint32_t h) {
     for (unsigned i = 0; i < sizeof k / sizeof *k; i++) if (k[i][0] == w && k[i][1] == h) return k[i][2];
     return 4096;
 }
+/* (the running game's pool, 0 where its package places no output.rtPool) */
+static uint64_t shipped_pool = 305 * MIB;
+uint64_t game_rt_pool(void) { return shipped_pool; }
+/* (what a game's own code grew its heaps by for the picture) */
+static uint64_t picture_memory;
+uint64_t game_picture_memory(void) { return picture_memory; }
 #define getenv fixture_env
 #include "cut/memory_rt_pool.inc"
 #include "cut/memory_hos_mem_init.inc"
@@ -166,9 +172,24 @@ int main(void) {
     CHECK(hos_total_memory == (9809 + 474 + 14) * MIB);
     hos_mem_grow_total(0);
     CHECK(hos_total_memory == (9809 + 474 + 14) * MIB);
+    /* (a game whose pool the host does not size: no room for it, whatever the output) */
+    output_width = 5120, output_height = 2880;
+    CHECK(boot_total_memory() == (9809 + 320) * MIB);
+    shipped_pool = 0;
+    CHECK(boot_total_memory() == 9809 * MIB);
     setting_memory_mb = 9809;
     CHECK(boot_total_memory() == 9809 * MIB);
     hos_mem_grow_total(13824000);
     CHECK(hos_total_memory == 9809 * MIB);
+    setting_memory_mb = 0;
+    /* (a game that grows its own heaps for the picture: that much over the console's, a memory_mb's too, in steps of 2 MiB) */
+    picture_memory = 365 * MIB - 5;
+    CHECK(boot_total_memory() == (9809 + 366) * MIB);
+    setting_memory_mb = 10000;
+    CHECK(boot_total_memory() == (10000 + 366) * MIB);
+    setting_memory_mb = 0, picture_memory = 200000 * MIB;   /* (past the heap's end) */
+    CHECK(boot_total_memory() == 9809 * MIB);
+    picture_memory = UINT64_MAX;
+    CHECK(boot_total_memory() == 9809 * MIB);
     return LS_DONE();
 }

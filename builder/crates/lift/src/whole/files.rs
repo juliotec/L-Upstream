@@ -252,6 +252,14 @@ pub fn imports_c(image: &Image, host: &Host) -> (String, usize, usize) {
         if host.implemented.contains(&h.name) {
             continue;
         }
+        if h.sym == image::own_fibers::SYMBOL {
+            let _ = writeln!(
+                s,
+                "void hos_own_fiber_switch(Ctx *c, uint64_t at);\nvoid {}(Ctx *c) {{ hos_own_fiber_switch(c, {:#x}ULL); }}",
+                h.name, h.addr
+            );
+            continue;
+        }
         match nvn_proc_name(&h.sym) {
             Some(proc) => {
                 if nvn.insert(h.name.clone()) {
@@ -442,6 +450,20 @@ mod tests {
             build_id: String::new(),
             segments: vec![seg(".text", text), seg(".rodata", ro), seg(".data", data)],
         }
+    }
+
+    #[test]
+    fn a_change_of_stack_of_the_games_own_goes_to_the_host_with_its_address() {
+        use image::own_fibers::SYMBOL;
+        let hook = image::Hook { addr: 0x8000_0040, name: image::build::c_ident(SYMBOL), sym: SYMBOL.into() };
+        let image = Image::new(0x8000_0000, vec![0; 0x100], vec![]).unwrap().with_tables(
+            vec![hook],
+            Default::default(),
+            vec![],
+        );
+        let (text, stubs, nvn) = imports_c(&image, &Host::default());
+        let thunk = format!("void imp_{SYMBOL}(Ctx *c) {{ hos_own_fiber_switch(c, 0x80000040ULL); }}");
+        assert!(text.contains(&thunk) && (stubs, nvn) == (0, 0), "{text}");
     }
 
     #[test]

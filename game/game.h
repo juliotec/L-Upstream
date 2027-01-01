@@ -2112,6 +2112,15 @@ int game_shadow_res_switch(const char *text);
 // (host/shadow_res.h): the Shadows mod's [`sysmod_shadows::wide::res_wide`].
 uint32_t game_shadow_res_wide(uint32_t w, uint32_t h);
 
+// The size in bytes of the render targets' pool the running game ships with, 0 for a game whose pool the host does not
+// size (`game_code::shipped_pool`): the start makes room for that pool grown to the output. Any thread, once the
+// game module is loaded.
+uint64_t game_rt_pool(void);
+
+// How much more memory than the console's the running game needs for the picture [`game_wide_picture`] made, in bytes
+// (`game_code::picture_memory`): 0 for none. Once, at the start, after it.
+uint64_t game_picture_memory(void);
+
 // The picture for a screen of shape `want_w` : `want_h` (a monitor's width and height, or `HOS_ASPECT`'s `a:b`; 0 : 0
 // none known) at the Output resolution `output_w` x `output_h`, at most `HOS_WIDE_MAX_PX` pixels: 1 with `*out`
 // filled and the widescreen sites given it, 0 for 16:9 (the game's own picture). Once, at the start, before the game

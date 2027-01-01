@@ -335,7 +335,6 @@ fn put(field: &mut [u8], name: &str) {
 fn output_start(at_start: &LsSettings) -> output::Start {
     let side = |v: i32| u32::try_from(v).unwrap_or(0);
     output::Start {
-        handheld: at_start.handheld_profile != 0,
         headset: at_start.headset != 0,
         ultrawide: at_start.ultrawide > 0,
         size: (side(at_start.output_res_w), side(at_start.output_res_h)),

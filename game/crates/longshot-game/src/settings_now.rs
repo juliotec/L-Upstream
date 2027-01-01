@@ -65,6 +65,16 @@ fn controller_preset() -> i64 {
     preset_of(host_sys::input::pad_device())
 }
 
+/// What Auto (this PC) chose for this PC, as the game that runs can take it.
+fn auto_choice(caps: &host_sys::settings_link::LsCapabilities) -> AutoChoice {
+    AutoChoice {
+        tier: i64::from(caps.auto_tier),
+        upscaler: i64::from(caps.auto_upscaler),
+        resolution: i64::from(caps.auto_resolution),
+    }
+    .with_upscaler_row(!games::running().is_without("dlss"))
+}
+
 /// The Layout preset a controller's own labels ask for.
 fn preset_of(device: host_sys::input::Device) -> i64 {
     use host_sys::input::Device;
@@ -322,6 +332,7 @@ impl DocOptions {
         let mut doc = Self::open_file(path, decls, aspect, overrides, pack.is_some());
         doc.pack = pack.map(api::settings::pack::PackSettings::open);
         doc.read_launcher();
+        doc.move_handheld();
         doc.load_binds();
         doc.keyboard_layout();
         doc
@@ -334,12 +345,10 @@ impl DocOptions {
     /// (a size of the monitor's shape, the game's own never widened) it is the run's start, no restart asked
     /// ([`PAIR_HANDED`]); else the change applies after a restart, as the player's would. A 16:9 size with the
     /// monitor's shape is left as it is: it follows the monitor each run starts on, and so is any 16:9 size, the game's
-    /// own too, for a headset at an eye's shape (it draws the eye's picture). Not under the Handheld profile or
+    /// own too, for a headset at an eye's shape (it draws the eye's picture). Not under
     /// `HOS_ASPECT`, nor for a line the run sets. True when a line changed.
     fn pair_aspect_output(&self, r: api::services::output::Ratio) -> bool {
-        let handheld = self.line("handheld_profile").is_some_and(|t| options_store::atoi(&t) != 0);
-        if handheld
-            || host_sys::paths::switch("HOS_ASPECT").is_some()
+        if host_sys::paths::switch("HOS_ASPECT").is_some()
             || self.set_by_run("output_res")
             || self.set_by_run("ultrawide")
         {
@@ -370,6 +379,17 @@ impl DocOptions {
             if on { "the monitor's shape" } else { "the game's 16:9" }
         ));
         true
+    }
+
+    /// An older Longshot's Handheld (a launcher's too), once: it drew its own size whatever the Output resolution, which
+    /// is that size from now on ([`options_store::handheld_size`]).
+    fn move_handheld(&self) {
+        let mut doc = self.doc();
+        if doc.value_text(options_store::BEFORE_HANDHELD).is_none() && options_store::handheld_size(&mut doc, true) {
+            self.dirty.store(true, Ordering::Release);
+            let size = doc.value_text("output_res").unwrap_or("none").to_owned();
+            host_sys::log::info(&format!("game: the Handheld profile takes the Output resolution now: {size}"));
+        }
     }
 
     /// A launcher's settings ([`settings_file::LAUNCHER_FILE`], beside the file) set over the file's: each line of a
@@ -852,11 +872,7 @@ impl DocOptions {
         let Some(caps) = host_sys::settings_link::capabilities() else { return };
         let int = |k: &str| self.line(k).map_or(0, |t| options_store::atoi(&t));
         let has = |n: &str| caps.has(n);
-        let auto = AutoChoice {
-            tier: i64::from(caps.auto_tier),
-            upscaler: i64::from(caps.auto_upscaler),
-            resolution: i64::from(caps.auto_resolution),
-        };
+        let auto = auto_choice(&caps);
         let mut changed = false;
         // (a new install's Output resolution, as soon as the capabilities are there; a file's pair once the monitor
         // the host widened to is known too)
@@ -944,6 +960,7 @@ impl DocOptions {
             for (k, v) in engine_rules::low_spec_lines(int("dlss"), |n| caps.has(n)) {
                 changed |= self.put(k, &v.to_string());
             }
+            changed |= options_store::handheld_size(&mut self.doc(), true);
             let (k, v) = engine_rules::SHADOW_RESOLUTION;
             crate::menu::set(k, v);
         }
@@ -976,18 +993,19 @@ impl DocOptions {
     fn output_fact(&self, caps: &host_sys::settings_link::LsCapabilities) -> Option<bool> {
         let mut changed = false;
         // (a new install's Output resolution: the size the host started at, the game's 2560x1440 or the screen's where
-        // smaller, kept from now on so the two never part; the start's, not a change for the restart question. Not
-        // handheld, nor with a size the run sets; HOS_HANDHELD sets the Handheld profile for a run)
-        let handheld = started_handheld();
-        let chosen = self.output_chosen || self.set_by_run("output_res");
-        if !chosen && !handheld && caps.boot_output_w > 0 && caps.boot_output_h > 0 {
+        // smaller, kept from now on so the two never part; the start's, not a change for the restart question. Not with
+        // a size the run sets, nor the one an older Handheld got at this start)
+        let chosen = self.output_chosen
+            || self.set_by_run("output_res")
+            || self.file_line(options_store::BEFORE_HANDHELD).is_some();
+        if !chosen && caps.boot_output_w > 0 && caps.boot_output_h > 0 {
             let (w, h) = (caps.boot_output_w, caps.boot_output_h);
             let _ = OUTPUT_HANDED.set((i32::try_from(w).unwrap_or(0), i32::try_from(h).unwrap_or(0)));
             changed |= self.put("output_res", &format!("{w}x{h}"));
             host_sys::log::info(&format!(
                 "game: the Output resolution: none chosen, {w}x{h} (the game's 2560x1440, or the screen's where smaller)"
             ));
-        } else if !chosen_by_run(self) && !handheld {
+        } else if !chosen_by_run(self) {
             // (a file's pair made one picture, at the monitor the menu and the host widen to)
             if !api::services::devices::output_made() {
                 return None;
@@ -1553,11 +1571,7 @@ impl DocOptions {
         if key == "quality_preset" {
             let caps = host_sys::settings_link::capabilities();
             let has = |n: &str| caps.as_ref().is_some_and(|c| c.has(n));
-            let auto = caps.as_ref().map_or_else(AutoChoice::default, |c| AutoChoice {
-                tier: i64::from(c.auto_tier),
-                upscaler: i64::from(c.auto_upscaler),
-                resolution: i64::from(c.auto_resolution),
-            });
+            let auto = caps.as_ref().map_or_else(AutoChoice::default, auto_choice);
             let preset = int("quality_preset");
             let lines = engine_rules::preset_lines(preset, int("dlss"), has, auto);
             let tier = lines.iter().any(|(k, _)| *k == "resolution");
@@ -1597,6 +1611,7 @@ impl DocOptions {
                 let held = self.decl(k).and_then(|d| held_text(d, &text)).unwrap_or(text);
                 self.put(k, &held);
             }
+            options_store::handheld_size(&mut self.doc(), preset == 1);
             if tier {
                 let (k, v) = engine_rules::SHADOW_RESOLUTION;
                 crate::menu::set(k, v);
@@ -1635,6 +1650,9 @@ impl DocOptions {
                 self.put(k, &v);
             }
             return;
+        }
+        if key == "handheld_profile" {
+            options_store::handheld_size(&mut self.doc(), false);
         }
         // (a row a preset sets, changed: Custom, the preset it came from kept in memory_budget)
         if self.decl(key).is_some_and(|d| d.store == Store::Options && !d.preset_exempt) && int("quality_preset") != 0 {
@@ -1909,12 +1927,11 @@ impl DocOptions {
         prepare_only: bool,
         eye: impl FnOnce() -> Option<wide_size::Size>,
     ) -> crate::headset_size::Decision {
-        // (the two rows as the start's snapshot gives them to the host: HOS_SETTING_START(headset), (handheld_profile))
+        // (the row as the start's snapshot gives it to the host: HOS_SETTING_START(headset))
         let start = self.snapshot();
         let decision = crate::headset_size::for_run(
             start.headset != 0,
             start.headset_view == 1,
-            start.handheld_profile != 0,
             self.set_by_run("output_res"),
             prepare_only,
             eye,
@@ -2132,23 +2149,6 @@ fn listed(start: &LsSettings, now: &LsSettings) -> LsSettings {
     }
 }
 
-/// Whether the run started with the Handheld profile.
-fn started_handheld() -> bool {
-    // (one start for the whole process: a test that hangs on it has its own)
-    #[cfg(test)]
-    if let Some(handheld) = TEST_HANDHELD.get() {
-        return handheld;
-    }
-    AT_START.get().is_some_and(|s| s.handheld_profile != 0)
-}
-
-#[cfg(test)]
-thread_local! {
-    /// The start [`started_handheld`] says on this thread, a test's own: the process's is the first test's that
-    /// changed a setting.
-    static TEST_HANDHELD: core::cell::Cell<Option<bool>> = const { core::cell::Cell::new(None) };
-}
-
 /// Auto (this PC)'s sets this run ([`api::services::host::SettingsAtStart::auto_count`]).
 static AUTO_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// The options file's lines as the run started with them (a mod's setting that is no field of the snapshot: Skip title
@@ -2318,9 +2318,7 @@ impl api::services::host::SettingsAtStart for AtStart {
     }
 
     fn preview_held(&self) -> bool {
-        let handheld = started_handheld();
-        let env = opened().is_some_and(|d| lock(&d.overrides).contains_key("output_res"));
-        handheld || env
+        opened().is_some_and(|d| lock(&d.overrides).contains_key("output_res"))
     }
 }
 
@@ -2456,7 +2454,6 @@ mod tests {
     #[test]
     fn a_new_install_started_in_the_headset_saves_no_output_resolution() {
         let _one = lock(&FAKE_LINK);
-        TEST_HANDHELD.set(Some(false));
         use host_sys::settings_link::{LsCapabilities, fake_set};
         let caps = LsCapabilities { boot_output_w: 2064, boot_output_h: 2208, ..Default::default() };
         fake_set(Some(caps), None);
@@ -2464,7 +2461,6 @@ mod tests {
         d.hold_headset_size(false, || Some((2064, 2208)));
         d.take_facts();
         assert!(d.file_line("output_res").is_none(), "no output_res saved: {}", d.file_text());
-        TEST_HANDHELD.set(None);
     }
 
     /// A row the command line sets keeps the command line's reason.
@@ -3076,10 +3072,94 @@ fullscreen = true
         fake_set(None, None);
     }
 
+    /// An older file with the Handheld profile on, which drew 1536x864 whatever the Output resolution: that size from now on,
+    /// once, and the size it was with Docked again.
+    #[test]
+    fn an_older_handheld_keeps_its_size_and_docked_gives_the_other_back() {
+        let dir = std::env::temp_dir().join(format!("ls-handheld-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("made");
+        let file = dir.join("settings.toml");
+        let open = |text: &str| {
+            std::fs::write(&file, text).expect("written");
+            DocOptions::open(Some(file.clone()), options_store::area_decls(), None, &[])
+        };
+        let of =
+            |d: &DocOptions| (d.file_line("output_res"), d.file_line("ultrawide"), d.file_line("handheld_profile"));
+        let some = |t: &str| Some(t.to_owned());
+        let old = "[\"system/graphics\"]\nhandheld_profile = \"handheld\"\n";
+        let d = open(&format!("{old}output_res = \"2560x1440\"\nultrawide = 0\n"));
+        let moved = of(&d);
+        assert_eq!((&moved.0, &moved.2), (&some("1536x864"), &some("1")), "{}", d.file_text());
+        assert_eq!(moved.1.as_deref().map(options_store::atoi), Some(0), "the shape chosen is kept");
+        // (what is written, read again: by the next start nothing moves, by an older Longshot it is Handheld at that size)
+        let text = d.file_text();
+        assert!(
+            text.contains("output_res = \"1536x864\"") && text.contains("handheld_profile = \"handheld\""),
+            "{text}"
+        );
+        let again = open(&text);
+        assert_eq!(of(&again), moved);
+        // (a larger size chosen with Handheld on is the player's: never moved again, nor taken back by Docked)
+        again.set_line("output_res", "3840x2160");
+        let larger = open(&again.file_text());
+        assert_eq!(of(&larger).0, some("3840x2160"));
+        larger.set_line("handheld_profile", "0");
+        assert_eq!(of(&larger).0, some("3840x2160"));
+        // (untouched, Docked gives the size back)
+        d.set_line("handheld_profile", "0");
+        assert_eq!(of(&d).0, some("2560x1440"));
+        assert_eq!(d.file_line(options_store::BEFORE_HANDHELD), None);
+        // (Minimum's Handheld, which its file does not say)
+        let minimum = open("[\"system/graphics\"]\nquality_preset = \"minimum-4gb\"\noutput_res = \"2560x1440\"\n");
+        assert_eq!((of(&minimum).0, of(&minimum).2), (some("1536x864"), some("1")), "{}", minimum.file_text());
+        assert_eq!(of(&open(&minimum.file_text())).0, some("1536x864"));
+        // (none chosen: none again. A size no larger stays)
+        let none = open(old);
+        assert_eq!(of(&none).0, some("1536x864"));
+        none.set_line("handheld_profile", "0");
+        assert_eq!(of(&none).0, None);
+        assert_eq!(of(&open(&format!("{old}output_res = \"1280x800\"\n"))).0, some("1280x800"));
+        // (docked: nothing to move, no line of it; Handheld chosen from now on keeps the size)
+        let docked = open("[\"system/graphics\"]\noutput_res = \"2560x1440\"\n");
+        assert_eq!(docked.file_line(options_store::BEFORE_HANDHELD), None);
+        docked.set_line("handheld_profile", "1");
+        assert_eq!(of(&open(&docked.file_text())).0, some("2560x1440"));
+        // (the Handheld a launcher's file sets)
+        std::fs::write(dir.join(settings_file::LAUNCHER_FILE), "handheld_profile=1\n").expect("written");
+        assert_eq!(of(&open("[\"system/graphics\"]\noutput_res = \"2560x1440\"\n")).0, some("1536x864"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn minimum_takes_the_handheld_size_and_another_preset_gives_it_back() {
+        let _one = lock(&FAKE_LINK);
+        let d = doc("output_res=2560x1440\noptions_version=10\n", &[]);
+        let size = |d: &DocOptions| d.file_line("output_res").unwrap_or_default();
+        d.set_line("quality_preset", "1");
+        assert_eq!((size(&d).as_str(), d.file_line("handheld_profile").as_deref()), ("1536x864", Some("1")));
+        d.set_line("quality_preset", "4");
+        assert_eq!((size(&d).as_str(), d.file_line("handheld_profile").as_deref()), ("2560x1440", Some("0")));
+        // (a size the player chose after Minimum is theirs)
+        d.set_line("quality_preset", "1");
+        d.set_line("output_res", "1920x1080");
+        d.set_line("quality_preset", "4");
+        assert_eq!(size(&d), "1920x1080");
+        // (never a larger one: a Steam Deck's own)
+        let deck = doc("output_res=1280x800\noptions_version=10\n", &[]);
+        deck.set_line("quality_preset", "1");
+        assert_eq!(size(&deck), "1280x800");
+        deck.set_line("quality_preset", "4");
+        assert_eq!(size(&deck), "1280x800");
+        // (over a size the run sets, the file's alone)
+        let run =
+            doc("output_res=2560x1440\noptions_version=10\n", &[("output_res".to_owned(), "1920x1080".to_owned())]);
+        run.set_line("quality_preset", "1");
+        assert_eq!((size(&run).as_str(), run.snapshot().output_res_w), ("1536x864", 1920));
+    }
+
     #[test]
     fn a_new_installs_output_resolution_is_the_size_the_run_started_at() {
         let _one = lock(&FAKE_LINK);
-        TEST_HANDHELD.set(Some(false));
         use host_sys::settings_link::{LsCapabilities, fake_set};
         let caps = LsCapabilities {
             vendor: 0x10de,
@@ -3096,11 +3176,6 @@ fullscreen = true
         let chosen = doc("output_res=1920x1080\n", &[]);
         chosen.take_facts();
         assert!(has_line(&chosen, "output_res=1920x1080"), "a size chosen is kept: {}", chosen.text());
-        TEST_HANDHELD.set(Some(true));
-        let handheld = doc("", &[]);
-        handheld.take_facts();
-        assert!(!has_line(&handheld, "output_res=2560x1440"), "a handheld start's is left: {}", handheld.text());
-        TEST_HANDHELD.set(None);
         fake_set(None, None);
     }
 

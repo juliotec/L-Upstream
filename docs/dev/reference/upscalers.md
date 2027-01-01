@@ -389,6 +389,10 @@ clean. The other engines keep the pass: how they hold up in motion without it ha
 `RX_VK_DLSS_GAME_AA=1` runs the pass under DLSS too; the row's Off holds over it. The row is the game's pass alone: an
 upscaler's own smoothing stays, the FXAA of the gameplay network's stand-in with it (`RX_VK_TAAU_FXAA`).
 
+A game's smoothing can also sit in the draw that puts the 3D into the 8-bit picture (the package's `upscaler-full` role): an
+upscaler takes that draw's input, and with none and the row Off the same input is encoded a texel for a texel
+(`encode_as_seen` in `vk_temporal.cpp`).
+
 ## In another game
 
 The chain asks nothing of one game but what its package says:

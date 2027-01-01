@@ -158,7 +158,7 @@ impl Data {
     #[must_use]
     pub fn of(base: &Base, archive: u64, runs: &[Run<'_>]) -> Option<Data> {
         let (mut h, mut blk) = ([0u8; 0x38], [0u8; 16]);
-        if !base.at(archive, &mut h) || &h[..4] != b"BNTX" || (base.samples() as usize) < SAMPLES {
+        if !base.at(archive, &mut h) || &h[..4] != b"BNTX" {
             return None;
         }
         // (the NX block's pointer to the BRTD block, as the file has it: an offset)
@@ -167,14 +167,38 @@ impl Data {
             return None;
         }
         let len = u64::from_le_bytes(blk[8..16].try_into().ok()?).checked_sub(16).filter(|&n| n > 0)?;
-        let mut d = Data { archive, off: brtd + 16, len, sample: [0; SAMPLES], want: [[0; SAMPLE_LEN]; SAMPLES] };
-        for (s, (at, want)) in d.sample.iter_mut().zip(&mut d.want).enumerate() {
+        Data { archive, off: brtd + 16, len, sample: [0; SAMPLES], want: [[0; SAMPLE_LEN]; SAMPLES] }
+            .sampled(base, runs)
+    }
+
+    /// A file that is a texture's data and nothing else, with `runs` over it; `None`: its samples are not whole.
+    #[must_use]
+    pub fn alone(base: &Base, runs: &[Run<'_>]) -> Option<Data> {
+        Data { archive: 0, off: 0, len: base.size, sample: [0; SAMPLES], want: [[0; SAMPLE_LEN]; SAMPLES] }
+            .sampled(base, runs)
+    }
+
+    fn sampled(mut self, base: &Base, runs: &[Run<'_>]) -> Option<Data> {
+        if (base.samples() as usize) < SAMPLES {
+            return None;
+        }
+        for (s, (at, want)) in self.sample.iter_mut().zip(&mut self.want).enumerate() {
             *at = base.sample(s as u32);
             if in_runs(*at, SAMPLE_LEN as u64, runs) || !base.at(*at, want) {
                 return None;
             }
         }
-        Some(d)
+        Some(self)
+    }
+
+    /// Whether the file's bytes are at `file`, by the samples: all in `[lo, hi)`.
+    #[must_use]
+    pub fn is_at(&self, file: u64, lo: u64, hi: u64) -> bool {
+        self.sample.iter().zip(&self.want).all(|(&at, want)| {
+            let a = file.wrapping_add(at);
+            let inside = a >= lo && a.checked_add(SAMPLE_LEN as u64).is_some_and(|z| z <= hi);
+            inside && guest_read(a, SAMPLE_LEN as u64).is_some_and(|q| q[..] == want[..])
+        })
     }
 
     /// The guest address of the file's offset 0, when the pool of `size` bytes at `mem` is over this data (from its start, or
@@ -186,16 +210,7 @@ impl Data {
         }
         let head = guest_read(mem, 4)?;
         let file = mem.wrapping_sub(if head == b"BNTX" { self.archive } else { self.off });
-        let end = mem.checked_add(size)?;
-        self.sample
-            .iter()
-            .zip(&self.want)
-            .all(|(&at, want)| {
-                let a = file.wrapping_add(at);
-                let inside = a >= mem && a.checked_add(SAMPLE_LEN as u64).is_some_and(|z| z <= end);
-                inside && guest_read(a, SAMPLE_LEN as u64).is_some_and(|q| q[..] == want[..])
-            })
-            .then_some(file)
+        self.is_at(file, mem, mem.checked_add(size)?).then_some(file)
     }
 }
 

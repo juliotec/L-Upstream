@@ -270,6 +270,7 @@ int hos_regions(uint64_t (*out)[2], int cap);   /* the regions: {start, end}, at
 void hos_mem_init(uint64_t image_end);
 void hos_mem_fit_rt_pool(uint64_t pool);
 void hos_mem_grow_total(uint64_t bytes);
+void hos_mem_add_for_picture(uint64_t more);
 uint64_t hos_rt_pool_planned(uint64_t game);
 int hos_output_page_change_begin(uint64_t addr, uint64_t size);
 void hos_output_page_change_end(void);
@@ -330,6 +331,9 @@ int hos_vcore_yield(void);   /* 0: the calling thread held no virtual core to of
 int hos_cv_sleep(void *cv, void *srw_lock, unsigned ms);   /* SleepConditionVariableSRW (exclusive) for guest threads */
 void hos_thread_boost(int level);
 void hos_thread_stack(HosThread *t, uint64_t *addr, uint64_t *size);
+void hos_no_picture_watch(void);   /* no_picture.c: a game that has shown nothing for a while says what it waits in */
+/* each guest thread: its name, whether it holds a core, and the return addresses of its calls, the last first */
+void hos_thread_waits(void (*each)(void *to, const char *name, int runs, const uint64_t *calls, int n), void *to);
 void hos_ctx_stack(Ctx *c, uint64_t *addr, uint64_t *size);   /* the guest stack c runs on (an nn::os fiber's own) */
 uint64_t *hos_tls_slots(HosThread *t);                     /* nn::os TLS slot values */
 #define HOS_TLS_SLOTS 32

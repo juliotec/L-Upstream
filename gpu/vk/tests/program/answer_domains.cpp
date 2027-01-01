@@ -171,6 +171,25 @@ TEST_CASE("a texture of letters is an answer to the program that draws letters, 
     }
 }
 
+TEST_CASE("a list from before a program drew letters does not hide them") {
+    const std::vector<Program::Answer> none;   // (what it recorded: a program that asks nothing of its textures)
+    const uint8_t picture = (uint8_t)Shader::TextureType::Color2D;
+    unbind();
+    auto p = sampled(false), other = sampled(false);
+    p->key = 0xaa, other->key = 0xbb;
+    for (auto* q : {p.get(), other.get()}) q->stages[0].info.texture_descriptors[0].type = Shader::TextureType::Color2D;
+    answers_in = &none;
+    record(*p), record(*other);
+    answers_in = nullptr;
+    CHECK((p->answers.size() == 1 && other->answers.empty()));
+    bind(), answers[1] = picture;
+    CHECK(still_valid(s, *p));   // (a picture: the variant made)
+    answers[1] = picture | kLettersAnswer;
+    CHECK_FALSE(still_valid(s, *p));
+    CHECK(still_valid(s, *other));
+    unbind();
+}
+
 TEST_CASE("other answers stay exact") {
     for (auto fmt : {ImageFormat::Typeless, ImageFormat::R8_SINT, ImageFormat::R16_SINT})
         for (bool integer : {false, true}) {

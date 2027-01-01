@@ -1082,6 +1082,16 @@ static void live_pictures(void) {
     game_pictures_show(face, bind);
 }
 
+/* game_host.h: such a picture, not one of the game's files, is in memory: shown with the controls now, before it is drawn */
+void hos_prompts_picture_loaded(void) {
+    char dir[MAX_PATH];
+    int face, bind[BINDS];
+    if (!pictures() || !setup(dir, sizeof dir, &face)) return;
+    hos_prompts_current_binds(face, bind);
+    live_start(face, bind);
+    live_pictures();
+}
+
 /* nn_hid.c, as the game reads its controller (every frame; looked at every 100 ms): the face or the controls changed, or a
    part found since that still shows what was before? */
 static int live_parts(void);

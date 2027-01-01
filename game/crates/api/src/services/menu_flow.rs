@@ -59,15 +59,11 @@ pub struct MenuFlow {
 }
 
 impl MenuFlow {
-    /// Whether a change to `size` is asked as a preview: the one size from the one the game runs at, handheld off,
-    /// the size not the environment's, and no preview under way.
+    /// Whether a change to `size` is asked as a preview: the one size from the one the game runs at, the size
+    /// not the environment's, and no preview under way.
     #[must_use]
-    pub fn wants_preview(&self, size: (u32, u32), started: (u32, u32), handheld: bool, env_held: bool) -> bool {
-        self.preview.is_none()
-            && size == PREVIEW_SIZE
-            && self.running(started) == PREVIEW_FROM
-            && !handheld
-            && !env_held
+    pub fn wants_preview(&self, size: (u32, u32), started: (u32, u32), env_held: bool) -> bool {
+        self.preview.is_none() && size == PREVIEW_SIZE && self.running(started) == PREVIEW_FROM && !env_held
     }
 
     /// The output size the game runs at: a kept preview's, else the start's.
@@ -188,7 +184,7 @@ mod tests {
 
     fn previewing() -> MenuFlow {
         let mut f = MenuFlow::default();
-        assert!(f.wants_preview(PREVIEW_SIZE, PREVIEW_FROM, false, false));
+        assert!(f.wants_preview(PREVIEW_SIZE, PREVIEW_FROM, false));
         f.start(Target::Row(4), PREVIEW_SIZE);
         f
     }
@@ -214,12 +210,11 @@ mod tests {
     #[test]
     fn only_the_one_size_from_the_one_size_is_previewed() {
         let f = MenuFlow::default();
-        assert!(!f.wants_preview((1920, 1080), PREVIEW_FROM, false, false), "another size: a restart's");
-        assert!(!f.wants_preview(PREVIEW_SIZE, (2048, 1152), false, false), "from another size");
-        assert!(!f.wants_preview(PREVIEW_SIZE, PREVIEW_FROM, true, false), "handheld");
-        assert!(!f.wants_preview(PREVIEW_SIZE, PREVIEW_FROM, false, true), "the environment's size");
+        assert!(!f.wants_preview((1920, 1080), PREVIEW_FROM, false), "another size: a restart's");
+        assert!(!f.wants_preview(PREVIEW_SIZE, (2048, 1152), false), "from another size");
+        assert!(!f.wants_preview(PREVIEW_SIZE, PREVIEW_FROM, true), "the environment's size");
         let f = previewing();
-        assert!(!f.wants_preview(PREVIEW_SIZE, PREVIEW_FROM, false, false), "one at a time");
+        assert!(!f.wants_preview(PREVIEW_SIZE, PREVIEW_FROM, false), "one at a time");
     }
 
     #[test]
@@ -233,7 +228,7 @@ mod tests {
         assert!(!f.previewing());
         f.kept(PREVIEW_SIZE);
         assert_eq!(f.running(PREVIEW_FROM), PREVIEW_SIZE, "the size runs now: no preview back from it");
-        assert!(!f.wants_preview(PREVIEW_SIZE, PREVIEW_FROM, false, false));
+        assert!(!f.wants_preview(PREVIEW_SIZE, PREVIEW_FROM, false));
         let mut f = previewing();
         f.poll(5, true);
         assert_eq!(f.answer(false, false, &[]), Some(Effect::Revert), "No");

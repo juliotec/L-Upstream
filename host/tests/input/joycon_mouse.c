@@ -74,14 +74,14 @@ static void as_a_mouse(void) {
     Ctx set = {{HOS_HEAP_BASE + CONFIG}};
     imp__ZN2nn3hid33SetNmouseButtonConfigJoyRightJcmsERKNS0_30NmouseButtonConfigJoyRightJcmsE(&set);
     read_moved(20, -10, 0);
-    CHECK(points(mouse, 1) == 1 && pointer()->x == 120 && pointer()->y == 40 && pointer()->dx == 20 && pointer()->dy == -10);
-    CHECK(!pointer()->buttons && pointer()->attributes == (NMOUSE_CONNECTED | NMOUSE_OVER));
+    CHECK(points(mouse, 1) == 1 && pointer()->x == 120 && pointer()->y == 40 && pointer()->range[0] == 200 && !pointer()->wheel[1]);
+    CHECK(!pointer()->buttons && pointer()->attributes == NMOUSE_ON_SURFACE);
     hos_hid_given = 1u << NPAD_R | 1u << NPAD_ZR;
     read_moved(500, 0, 0);              /* it stops at the edge, its motion goes on */
-    CHECK(points(mouse, 2) == 2 && pointer()->x == 199 && pointer()->dx == 500 && pointer()->buttons == (1u << 1 | 1u << 4));
+    CHECK(points(mouse, 2) == 2 && pointer()->x == 199 && pointer()->buttons == (1u << 1 | 1u << 4));
     CHECK(pointer()[1].x == 120 && !pointer()[1].buttons && pointer()->n == pointer()[1].n + 1);
     read_moved(0, 0, 1);                /* a controller: lifted, and its buttons are no mouse's */
-    CHECK(points(mouse, 1) == 1 && !pointer()->buttons && pointer()->attributes == NMOUSE_CONNECTED && pointer()->x == 199);
+    CHECK(points(mouse, 1) == 1 && !pointer()->buttons && !pointer()->attributes && pointer()->x == 199);
     hos_hid_given = 0;
     Ctx merged = {{HOS_HEAP_BASE + NMOUSE}}, types = {{NMOUSE_LEFT_JOYCON}};
     imp__ZN2nn3hid21GetMergedNmouseHandleEPNS0_12NmouseHandleE(&merged);
@@ -95,6 +95,15 @@ static void as_a_mouse(void) {
     CHECK(merged.x[0] == 1 && all != mouse && points(all, 1) == 1 && pointer()->x == 199);
     aiming = 0;                         /* Mouse aiming off: no mouse */
     CHECK(!nmouse(0) && points(mouse, 1) == -1);
+    /* lent by the game's own code: a pointer over a picture of another size, from its middle */
+    hos_joycon_mouse_lend(400, 300), invert_x = camera = aiming = 1;
+    CHECK(hos_joycon_mouse_lent() && nmouse(0) == mouse);
+    read_moved(10, 0, 1);               /* on its surface whatever else is used, and the camera's inversion is not its own */
+    CHECK(points(mouse, 1) == 1 && pointer()->x == 220 && pointer()->y == 150 && pointer()->attributes == NMOUSE_ON_SURFACE);
+    hos_joycon_mouse_lend(800, 600);    /* the picture's size changed: the pointer stays where it is over it */
+    CHECK(points(mouse, 1) == 1 && pointer()->x == 440 && pointer()->y == 300 && pointer()->range[0] == 200);
+    hos_joycon_mouse_lend(0, 0), invert_x = camera = aiming = 0;
+    CHECK(!hos_joycon_mouse_lent() && !nmouse(0));
     aiming = 1;
 }
 

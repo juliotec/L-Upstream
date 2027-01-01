@@ -239,7 +239,7 @@ fn the_rows_translations_test_ts_checks_are_the_sources() {
         "Start test",
         "Unavailable",
         "Custom output size",
-        "An Output resolution of your own, typed as width x height: your monitor's size, such as 3440x1440, 2560x1080 or 2560x1600. Each side is rounded down to a multiple of 8; a size the Output resolution offers is chosen there. Empty: none. Docked only. Applies after a restart.",
+        "An Output resolution of your own, typed as width x height: your monitor's size, such as 3440x1440, 2560x1080 or 2560x1600. Each side is rounded down to a multiple of 8; a size the Output resolution offers is chosen there. Empty: none. Applies after a restart.",
         "Type the width, an x, then the height: 3440x1440.",
         "Not a size the game can draw: at least 640x360, at most 7680x2160's pixels, from 5:4 to 48:9 in shape.",
         "None",

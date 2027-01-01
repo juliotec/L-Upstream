@@ -23,6 +23,7 @@
 //! module's init array (relocated), the exported functions, and the entries discovery starts at beyond the modules'
 //! tables (`entries`: the targets of the mod modules' BLs written as B, [`take_modules`]).
 
+use crate::own_fibers;
 use build_base::{Error, IoContext, Result};
 use game_files::modules::TOTAL_MAX;
 use game_files::nso::{DT_FINI, DT_INIT, MODULE_ORDER, Nso, RelocKind};
@@ -81,6 +82,8 @@ pub struct Image {
     pub exports: Vec<(String, u64)>,
     /// What the ExeFS patches did.
     pub patched: Applied,
+    /// The game's own changes of stack: a single clear one is a hook.
+    pub own_fibers: own_fibers::Found,
 }
 
 /// A symbol's host function name: `imp_` and its letters, digits and underscores, any other character an underscore.
@@ -311,6 +314,7 @@ impl Image {
             init_arrays: Vec::new(),
             exports: Vec::new(),
             patched,
+            own_fibers: own_fibers::Found::default(),
         };
         // (the first definition of each name, over the modules in load order)
         let mut defined: HashMap<&str, (usize, usize)> = HashMap::new();
@@ -339,6 +343,16 @@ impl Image {
                 img.hooks.insert(a, name.clone());
                 img.hook_syms.insert(name, sym.clone());
             }
+        }
+        img.own_fibers = own_fibers::find(img.modules.iter().map(|p| {
+            let text = &p.nso.segments[0];
+            let code = p.nso.image.get(text.offset as usize..(text.offset + text.size) as usize).unwrap_or_default();
+            (p.nso.name.as_str(), p.base + text.offset, code)
+        }));
+        if let Some(a) = img.own_fibers.one() {
+            let name = c_ident(own_fibers::SYMBOL);
+            img.hooks.insert(a, name.clone());
+            img.hook_syms.insert(name, own_fibers::SYMBOL.into());
         }
         img.relocate(&exports, &opts.hle)?;
         for mi in 0..img.modules.len() {
@@ -702,6 +716,25 @@ pub(crate) mod tests {
         assert!(back.in_code(CODE_39BIT + 0x1000) && !back.in_code(CODE_39BIT + 0x1100));
         assert_eq!(back.hooks().len(), 2);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_change_of_stack_of_the_games_own_is_a_hook_and_no_other_image_differs() {
+        let change = crate::own_fibers::tests::bytes(&crate::own_fibers::tests::change());
+        let with = |name: &str| {
+            let mut m = module(name);
+            // (its code is 0x100 bytes: the change after the export)
+            m.image.splice(0x44..0x44, change.iter().copied());
+            m.image.truncate(0x400);
+            m.segments[0].size = 0x44 + change.len() as u64;
+            m.relocs.clear();
+            m
+        };
+        let build = |name: &str| Image::build(vec![with(name)], &[], &Options::default());
+        let hooks = |img: &Image| img.hooks.clone().into_iter().collect::<Vec<_>>();
+        let name = c_ident(own_fibers::SYMBOL);
+        assert_eq!(hooks(&build("main").unwrap()), [(CODE_39BIT + 0x44, name)]);
+        assert_eq!(hooks(&build("sdk").unwrap()), []);
     }
 
     #[test]

@@ -151,7 +151,7 @@ static int key(int vk) {
 
 int hos_mouse_take(int32_t *dx, int32_t *dy);   /* display.c */
 int hos_joycon_mouse_game(void), hos_joycon_mouse_on(void), hos_joycon_mouse_laid(void);   /* joycon_mouse.c */
-int hos_joycon_mouse_laid_of(int player);
+int hos_joycon_mouse_laid_of(int player), hos_joycon_mouse_lent(void);
 void hos_joycon_mouse_read(int pad, int flies), hos_joycon_mouse_player(int player, const int32_t stick[4], int aims);
 static int mice_only(void);
 
@@ -1415,6 +1415,9 @@ static void mouse_buttons_arm_screen(int captured, int menu, int screen, uint32_
 static void mouse_buttons_arm(int captured, int menu) { mouse_buttons_arm_screen(captured, menu, 0, 0, 0); }
 /* The pause reorder chord reserves Space even for the HUD shortcut, which normally owns its bindings. */
 static int pause_space_reserved;
+/* (the mouse lent to the game as a Joy-Con 2's pointer: its left and right buttons are that Joy-Con's R and ZR, and no
+   control's meanwhile. Once a read) */
+static int mouse_is_pointer;
 /* whether a control's key is down: a key always (kmap_down: not Enter with Alt), a mouse button only with mouse (after
    mouse_buttons_arm, when it counts) */
 static int bound_down(int i, int mouse) {
@@ -1427,7 +1430,7 @@ static int bound_down(int i, int mouse) {
             continue;
         if (i < HOS_SW_N && act_taken_keys[vk]) continue;   /* (an In play control's press) */
         const int m = mouse_vk_slot(vk);
-        if (m >= 0 ? mouse && mouse_counts[m] : kmap_down(vk, key)) return 1;
+        if (m >= 0 ? mouse && mouse_counts[m] && !(mouse_is_pointer && m < 2) : kmap_down(vk, key)) return 1;
     }
     return 0;
 }
@@ -1781,7 +1784,8 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
        stick; also the stick while the game does not give the camera free control (a menu, a lock-on, the pause menu,
        other cameras: mouse_native.c) and while a button it takes the stick for is held: ZR (the bow's aim), L (the
        item wheel) or R, where the mouse points as it does in As the stick */
-    const int joycon = hos_joycon_mouse_game();   /* (the game plays with a Joy-Con 2 as a mouse: joycon_mouse.c) */
+    mouse_is_pointer = hos_joycon_mouse_lent();
+    const int joycon = hos_joycon_mouse_game() || mouse_is_pointer;   /* (the game plays with a Joy-Con 2 as a mouse: joycon_mouse.c) */
     const int mode = joycon ? (hos_joycon_mouse_on() ? 1 : 2) : HOS_SETTING(mouse_camera, 0);   /* (2: Off, the mouse never captured) */
     /* (longshot) The Deck's built-in controls expose a mouse as well as a pad, and Steam's Desktop layout drives it
        with their right stick too, so while those controls give gameplay input the mouse's motion must steer nothing:
@@ -1839,6 +1843,8 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
     hud_shortcut(!hos_input_held(), 1);   /* (as for the other controls: the held presses decide, mouse_counts) */
     for (int i = 0; i < HOS_SW_N; i++)   /* (captured or not: a press held as the capture ended still counts) */
         if (bound_down(i, 1)) *buttons |= 1ULL << i, rest_word |= 1ULL << i;
+    for (int m = 0; m < 2 && mouse_is_pointer; m++)
+        if (mouse_counts[m]) *buttons |= 1ULL << (m ? B_ZR : B_R), rest_word |= 1ULL << (m ? B_ZR : B_R);
     last_buttons = *buttons;   /* (the mouse's bound buttons included: the next read's native camera gate) */
     /* (the item carousel: the motion only from a mouse captured here, not the Deck's own or one a mod holds) */
     int hos_mouse_item_choice(void);

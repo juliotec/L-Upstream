@@ -25,7 +25,7 @@ foreach(v "" "_strict" "_capture1")
   endif()
   ls_test(program_answer_domains${v} SOURCES answer_domains.cpp CUTS program_answers LIBS ls_recompiler_ir
           NEEDS vulkan_headers spirv_headers INCLUDES "${REPO}/gpu/vk" $<$<NOT:$<PLATFORM_ID:Windows>>:${REPO}/host/posix> DEFINES NDEBUG VK_NO_PROTOTYPES ${d}
-          ENV ${e} "LONGSHOT_GAME_SHADERS=letters 00000000000000aa coverage=3")
+          ENV ${e} "LONGSHOT_GAME_SHADERS=letters 00000000000000aa coverage=3 border=0")
 endforeach()
 ls_test(letter_marks SOURCES letter_marks.cpp CUTS letter_marks WARN)
 # (batch 21: the shader store, with the renderer's zstd)

@@ -346,3 +346,20 @@ block = "static void dec_acquire(Ctx *c) {"
 source = "host/hos_setjmp.c"
 parts = [{between = ["#define DEPTH", "/* Darwin arm64's assembly"]}, {between = ["void **recomp_sj_push(", "void recomp_sj_pop("]},
          {block = "void recomp_sj_pop("}]
+
+# (own_fiber: a change of stack of the game's own, from its helpers to the change itself)
+[own_fiber]
+source = "host/hos_thread.c"
+between = ["static __attribute__((noinline)) HosThread *self_after_switch(void) {", "/* (hos_thread_dump) the fibers that have run"]
+
+[[own_fiber.mutant]]
+name = "a stack set up again goes on where the old one was"
+replace = [[" || to->own_lr != entry", ""]]
+
+[[own_fiber.mutant]]
+name = "one set up again with the same first function goes on with the old frame"
+replace = [[" || own_fiber_set_up_again(&to->ctx, &r, entry))", ")"]]
+
+[[own_fiber.mutant]]
+name = "what the call hands over is lost"
+replace = [["    memcpy(to ? to->ctx.x : t->ctx.x, r.x, 19 * sizeof r.x[0]);\n", ""]]

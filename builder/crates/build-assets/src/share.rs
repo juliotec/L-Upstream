@@ -30,7 +30,7 @@ pub const FIELDS: [&str; 8] = [
     "Upscaler + render resolution",
     "Frame generation / HDR",
     "Mods or texture packs",
-    "Where you played (areas, dungeons, age, night/rain, ...)",
+    "Where you played (areas, levels, time of day, weather, ...)",
     "Pipelines",
 ];
 const UPSCALERS_TOML: &str = include_str!("../../../../game/upscalers.toml");
@@ -38,7 +38,6 @@ const LEGACY_RES_TO_TWELFTH: [u32; 10] = [0, 12, 9, 8, 6, 7, 4, 5, 10, 11];
 const FRAMEGEN: [&str; 9] = ["Off", "Auto", "2x", "3x", "4x", "5x", "6x", "7x", "8x"];
 const HDR: [&str; 4] = ["Off", "Expanded", "Native (the game's)", "Auto"];
 const OUTPUTS: [(u32, u32); 6] = [(2048, 1152), (2560, 1440), (3840, 2160), (1920, 1080), (5120, 1440), (5120, 2880)];
-const HANDHELD: (u32, u32) = (1536, 864);
 
 #[derive(serde::Deserialize)]
 struct UpscalersFile {
@@ -216,9 +215,6 @@ fn int(values: &BTreeMap<String, String>, key: &str) -> i64 {
 
 /// The game's output as the options set it: (width, height, words).
 fn output_size(values: &BTreeMap<String, String>) -> (u32, u32, &'static str) {
-    if int(values, "handheld_profile") != 0 {
-        return (HANDHELD.0, HANDHELD.1, "Handheld profile");
-    }
     let own = |(w, h): (u32, u32)| (w, h, if (w, h) == OUTPUTS[0] { "the game's own" } else { "" });
     let text = values.get("output_res").map_or("", String::as_str).trim_start();
     let digits = |s: &str| s.chars().take_while(char::is_ascii_digit).collect::<String>();
@@ -243,8 +239,11 @@ fn output_size(values: &BTreeMap<String, String>) -> (u32, u32, &'static str) {
 fn output_text(values: &BTreeMap<String, String>) -> String {
     let (w, h, words) = output_size(values);
     let mut extra: Vec<&str> = if words.is_empty() { vec![] } else { vec![words] };
-    if int(values, "ultrawide") != 0 && words != "Handheld profile" {
+    if int(values, "ultrawide") != 0 {
         extra.push("Ultrawide on");
+    }
+    if int(values, "handheld_profile") != 0 {
+        extra.push("Handheld profile");
     }
     if extra.is_empty() { format!("{w}x{h}") } else { format!("{w}x{h} ({})", extra.join(", ")) }
 }
@@ -648,7 +647,7 @@ mod tests {
     fn the_settings_as_the_menu_names_them() {
         assert_eq!(output_text(&ini(&[])), "2048x1152 (the game's own)");
         assert_eq!(output_text(&ini(&[("output_res", "2560x1440"), ("ultrawide", "1")])), "2560x1440 (Ultrawide on)");
-        assert_eq!(output_text(&ini(&[("handheld_profile", "1")])), "1536x864 (Handheld profile)");
+        assert_eq!(output_text(&ini(&[("handheld_profile", "1")])), "2048x1152 (the game's own, Handheld profile)");
         assert_eq!(
             upscaler_text(&ini(&[("dlss", "1"), ("resolution", "3"), ("output_res", "2")])),
             "NVIDIA DLSS, Quality 67% (2560x1440)"

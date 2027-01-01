@@ -85,6 +85,12 @@ pub struct GameCode {
     pub row_play: Option<RowPlay>,
     /// Where the control bridge's `teleport` goes.
     pub travel: Option<Travel>,
+    /// How much more memory than the console's the game needs for the picture it is to draw (`wide_size::shown::picture`),
+    /// in bytes: what its hook sites add to its heaps. Asked once at the start, before the game's first instruction.
+    pub picture_memory: Option<fn() -> u64>,
+    /// The size in bytes of the render targets' pool the game ships with, which the host grows for a larger picture; `None`
+    /// where the running version has none it can. Any thread, once the game's module is loaded.
+    pub shipped_pool: Option<fn() -> Option<u64>>,
     /// The game's screens that are up, by its own names with a space between: what a tool looks at before it presses
     /// anything. Any thread; empty while none is known.
     pub screen: Option<fn() -> String>,
@@ -107,6 +113,8 @@ impl GameCode {
         pad: None,
         row_play: None,
         travel: None,
+        picture_memory: None,
+        shipped_pool: None,
         screen: None,
         pad_of: None,
         #[cfg(any(test, feature = "fake"))]
@@ -161,6 +169,18 @@ pub fn pad_of(player: usize, buttons: &mut u64, stick: &mut [i32; 4]) {
     if let Some(f) = running().and_then(|g| g.pad_of) {
         f(player, buttons, stick);
     }
+}
+
+/// The running game's [`GameCode::picture_memory`]; 0 for a game that says none.
+#[must_use]
+pub fn picture_memory() -> u64 {
+    running().and_then(|g| g.picture_memory).map_or(0, |f| f())
+}
+
+/// The running game's [`GameCode::shipped_pool`]; 0 for a game whose pool the host does not size.
+#[must_use]
+pub fn shipped_pool() -> u64 {
+    running().and_then(|g| g.shipped_pool).and_then(|f| f()).unwrap_or(0)
 }
 
 /// The running game's [`GameCode::parts`]: none of them without its own.

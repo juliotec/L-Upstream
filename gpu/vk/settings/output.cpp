@@ -10,7 +10,6 @@
 namespace lsvk {
 
 Out shown_output() {
-    if (settings_start().handheld_profile) return Out{1536, 864};
     Out o{2048, 1152};   // (a host with no picture size to give: the game's own)
     if (host && host->output_picture) host->output_picture(&o.w, &o.h);
     return o;

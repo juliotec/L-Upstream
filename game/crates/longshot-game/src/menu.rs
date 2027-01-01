@@ -484,6 +484,14 @@ pub fn get(key: &str) -> Option<i32> {
     row_of(&snapshot(), key).map(row_int)
 }
 
+/// A keybind's key and its controller's button or chord now, by its key; `None` for no such setting.
+pub fn keybind(key: &str) -> Option<(Option<String>, Option<String>)> {
+    match &row_of(&snapshot(), key)?.value {
+        SettingValue::Keybind { key, pad } => Some((key.clone(), pad.clone())),
+        _ => None,
+    }
+}
+
 /// How many rows.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_setting_count() -> c_int {

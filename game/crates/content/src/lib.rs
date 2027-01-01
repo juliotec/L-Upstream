@@ -36,6 +36,9 @@
 //! - [`phive`]: a map's collision (its static compounds) following the patches of its placements.
 //! - [`plan`]: the content stage: a mod's declarations checked and named, and the patches, pack specs and files made of them.
 
+// (parts of the formats that only what reaches the host uses)
+#![cfg_attr(not(feature = "runtime"), allow(dead_code))]
+
 pub mod ainb;
 /// A mod's package read and unpacked (the `mod-archive` crate, which the builder reads packages with too).
 pub use mod_archive as archive;

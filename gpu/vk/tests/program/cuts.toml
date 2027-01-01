@@ -60,6 +60,10 @@ replace = [["(type & ~kLettersAnswer)) | letters);", "(type & ~kLettersAnswer)))
 name = "a prepared variant's letters asked of what is bound"
 replace = [["        if (answers_in) {\n            for (const Program::Answer& g : given)\n                if (g.stage == stage", "        if (false) {\n            for (const Program::Answer& g : given)\n                if (g.stage == stage"]]
 
+[[program_answers.mutant]]
+name = "letters hidden by a list from before the program had the role"
+replace = [["if (letters_role(p) && std::none_of(", "if (false && std::none_of("]]
+
 [letter_marks]
 source = "gpu/vk/vk_bank.cpp"
 parts = [{block = "void texture_letters(uint64_t serial) {"}, {block = "bool texture_holds_letters(int id) {"}, {block = "void texture_released(uint64_t serial) {"}]

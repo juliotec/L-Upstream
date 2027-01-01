@@ -79,19 +79,24 @@ fn texture_data(file: &[u8], archive: usize) -> Option<std::ops::Range<usize>> {
     Some(brtd + 16..brtd.checked_add(u64_at(file, brtd + 8)?)?.min(file.len()))
 }
 
-/// The base of `file` under `ranges`, its texture archive at `archive`, with what [`textures_base`]'s has: `None` when there is
-/// no such archive, or nothing in it to know its memory by. The samples are bytes that differ (an icon sheet is mostly
+/// The textures' data in `file`: all of it when it has no `archive`.
+fn data_of(file: &[u8], archive: Option<usize>) -> Option<std::ops::Range<usize>> {
+    archive.map_or(Some(0..file.len()), |at| texture_data(file, at))
+}
+
+/// The base of `file` under `ranges`, its texture archive at `archive` (`None`: it is a texture's data alone), with what
+/// [`textures_base`]'s has: `None` when there is no such archive, or nothing in it to know its memory by. The samples are bytes that differ (an icon sheet is mostly
 /// empty, and an empty sample would be found in any memory), and that none of the `others` (a file, its archive's place) has
 /// where this one has them: two pictures of one controller are the same but for a few places.
 pub fn archive_base(
     file: &[u8],
-    archive: usize,
+    archive: Option<usize>,
     ranges: &[(usize, usize)],
-    others: &[(&[u8], usize)],
+    others: &[(&[u8], Option<usize>)],
 ) -> Option<Vec<u8>> {
-    let data = texture_data(file, archive)?;
-    let (start, brtd) = (data.start, data.start - 16);
-    let others: Vec<&[u8]> = others.iter().filter_map(|&(f, at)| f.get(texture_data(f, at)?)).collect();
+    let data = data_of(file, archive)?;
+    let start = data.start;
+    let others: Vec<&[u8]> = others.iter().filter_map(|&(f, at)| f.get(data_of(f, at)?)).collect();
     let mut sorted = ranges.to_vec();
     sorted.sort_unstable();
     let mut next = 0;
@@ -111,7 +116,9 @@ pub fn archive_base(
     let samples: Vec<u64> = (1..=3).filter_map(|s| places.get(places.len() / 4 * s).copied()).collect();
     (places.len() >= 4).then_some(())?;
     let mut all = ranges.to_vec();
-    all.extend([(archive, 0x38), (brtd, 16)]);
+    if let Some(archive) = archive {
+        all.extend([(archive, 0x38), (start - 16, 16)]);
+    }
     Some(base(file, &all, &samples))
 }
 

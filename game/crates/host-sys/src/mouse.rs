@@ -106,6 +106,15 @@ pub mod camera {
         }
     }
 
+    /// A camera of a game's own code took the mouse now, whatever buttons are held: the controller's read keeps the motion
+    /// for it. ([`turn_ran`] leaves it to the stick while L or R is held, as Ocarina's do.)
+    pub fn look_ran() {
+        // SAFETY: a value call.
+        unsafe {
+            crate::host::hos_mouse_cam_look_ran();
+        }
+    }
+
     /// The menu's Mouse aim sensitivity, as a factor of the camera's (1 the same).
     #[must_use]
     pub fn aim_scale() -> f64 {
@@ -136,6 +145,17 @@ pub fn game_menu() {
 pub fn joycon_laid() -> bool {
     // SAFETY: a value call.
     unsafe { crate::host::hos_joycon_mouse_laid() != 0 }
+}
+
+/// Lends the game the mouse as a Joy-Con 2's laid down, a pointer over a picture of this width and height, or takes it back
+/// (`None`): for a game that has a use for one beside its other controls. Meanwhile the mouse turns no camera, and its left
+/// and right buttons are that Joy-Con's R and ZR.
+pub fn lend_pointer(over: Option<(i32, i32)>) {
+    let (width, height) = over.unwrap_or_default();
+    // SAFETY: a value call.
+    unsafe {
+        crate::host::hos_joycon_mouse_lend(width, height);
+    }
 }
 
 /// The item carousel ran a frame: meanwhile the captured mouse's motion is no right stick, which held over it ran its

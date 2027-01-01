@@ -149,6 +149,25 @@ void hos_mem_fit_rt_pool(uint64_t pool) {
     if (pool > cap) hos_mem_grow_total(pool - cap);
 }
 
+/* (longshot) A game whose heaps are made larger for the picture (game/game.h game_picture_memory) gets that much more than the
+   console's total, a memory_mb of the player's included: it says what the game has beside its picture. Rounded up to 2 MB as
+   above, before the game's first instruction. */
+void hos_mem_add_for_picture(uint64_t more) {
+#ifndef A64_MEM_ZERO
+    const uint64_t top = HOS_SPACE_END < 0x3000000000ULL ? HOS_SPACE_END : 0x3000000000ULL;   /* (as hos_mem_fit_rt_pool) */
+    const uint64_t max_total = top > HOS_HEAP_BASE ? top - HOS_HEAP_BASE : 0, step = 0x1FFFFFULL;
+    if (!more) return;
+    if (more > max_total || hos_total_memory + step >= max_total - more) {
+        hos_log("memory: no room for the %llu MB more the picture's size takes", (unsigned long long)(more >> 20));
+        return;
+    }
+    hos_total_memory += (more + step) & ~step;
+    hos_log("memory: %llu MB more for the game, for the picture's size", (unsigned long long)(more >> 20));
+#else
+    (void)more;
+#endif
+}
+
 uint64_t hos_region_floor(void) { return region_floor; }
 
 /* (longshot, the control bridge: host/control.c) Whether [addr, addr + size) is wholly inside memory the runtime has

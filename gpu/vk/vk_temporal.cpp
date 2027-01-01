@@ -4096,27 +4096,33 @@ bool put_encoded(VkCommandBuffer cmd, State& s, const Texture* out, bool sharpen
     return put;
 }
 
+/// A picture encoded as it is seen, a texel for a texel, into an image of w x h
+bool encode_as_seen(VkCommandBuffer cmd, State& s, uint64_t key, VkImageView scene, VkImageView to, uint32_t w, uint32_t h) {
+    const bool linear = linear_input(key);
+    if (!make_pipelines() || !make_encode(linear)) return false;
+    full_barrier(cmd);
+    const VkDescriptorImageInfo info[2] = {{s.point, scene, VK_IMAGE_LAYOUT_GENERAL}, {VK_NULL_HANDLE, to, VK_IMAGE_LAYOUT_GENERAL}};
+    VkWriteDescriptorSet wr[2]{};
+    for (uint32_t i = 0; i < 2; i++) {
+        wr[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        wr[i].dstBinding = i, wr[i].descriptorCount = 1, wr[i].pImageInfo = &info[i];
+        wr[i].descriptorType = i ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    }
+    const int32_t size[2] = {(int32_t)w, (int32_t)h};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.encode[linear]);
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.encode_layout[linear], 0, 2, wr);
+    vkCmdPushConstants(cmd, s.encode_layout[linear], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof size, size);
+    vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
+    descriptors_disturbed();
+    return true;
+}
+
 /// MAKO Scaler in place of a draw that enlarges the scene into the encoded picture: it scales colour as it is seen, so the
 /// scene's part is encoded first
 bool mako_encoded(VkCommandBuffer cmd, State& s, const Camera& cam, uint64_t key, VkImageView scene, const Texture* out) {
-    const bool linear = linear_input(key);
-    if (!make_pipelines() || !make_encode(linear) ||
-        !make_image(cmd, s.color, VK_FORMAT_R16G16B16A16_SFLOAT, cam.width, cam.height))
+    if (!make_image(cmd, s.color, VK_FORMAT_R16G16B16A16_SFLOAT, cam.width, cam.height) ||
+        !encode_as_seen(cmd, s, key, scene, s.color.view, cam.width, cam.height))
         return false;
-    full_barrier(cmd);
-    const VkDescriptorImageInfo info[2] = {{s.point, scene, VK_IMAGE_LAYOUT_GENERAL}, {VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL}};
-    VkWriteDescriptorSet w[2]{};
-    for (uint32_t i = 0; i < 2; i++) {
-        w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        w[i].dstBinding = i, w[i].descriptorCount = 1, w[i].pImageInfo = &info[i];
-        w[i].descriptorType = i ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    }
-    const int32_t size[2] = {(int32_t)cam.width, (int32_t)cam.height};
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.encode[linear]);
-    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.encode_layout[linear], 0, 2, w);
-    vkCmdPushConstants(cmd, s.encode_layout[linear], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof size, size);
-    vkCmdDispatch(cmd, (cam.width + 7) / 8, (cam.height + 7) / 8, 1);
-    descriptors_disturbed();
     Texture to{};
     to.format = VK_FORMAT_R16G16B16A16_SFLOAT;
     bool mako = true;
@@ -4354,12 +4360,20 @@ bool temporal_full_draw(VkCommandBuffer cmd, uint64_t key, Texture* in, VkImageV
     if (encoded && temporal_fg_inputs()) {
         end_pass(cmd);
         fg_inputs(cmd, true, in, in_view, out, 0);
-        if (!temporal_spatial()) return false;   // (the game's own draw enlarges it)
+        if (!temporal_spatial() && settings_now().game_aa == 0) return false;   // (the game's own draw enlarges it)
     }
     if (encoded) {   // (by a picture of the chain's own: an engine and MAKO make more than 8 bits, and sharpening comes before them)
         std::lock_guard lk(s.mu);
         note_output(out, 0);
         const Camera& c = s.cam;
+        const bool enlarged = temporal_row() == ur::MAKO && c.valid && (c.width < out->width || c.height < out->height);
+        if (settings_now().game_aa != 0 && !temporal_wanted() && !enlarged && temporal_scene_format(in->format)) {
+            // (the Anti-aliasing row's Off, for a game whose smoothing is in this draw: its picture without it)
+            end_pass(cmd);
+            return make_image(cmd, s.encoded, VK_FORMAT_R16G16B16A16_SFLOAT, out->width, out->height,
+                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) &&
+                   encode_as_seen(cmd, s, key, in_view, s.encoded.view, out->width, out->height) && put_encoded(cmd, s, out, true);
+        }
         if (!c.valid || !c.placed || texture_frame_no() - c.frame > 1) return full_draw_left(s, "no camera seen in the frame", in);
         if (!camera_block::same_shape(c.width, c.height, out->width, out->height))
             return full_draw_left(s, "the camera's scene has another shape than the picture", in);

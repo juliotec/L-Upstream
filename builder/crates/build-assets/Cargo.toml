@@ -12,6 +12,8 @@ matroska-demuxer.workspace = true
 ab_glyph_rasterizer.workspace = true
 build-base.workspace = true
 build-core.workspace = true
+# (the formats alone, no host-sys: BC7 blocks)
+content = { path = "../../../game/crates/content", default-features = false }
 crc32fast.workspace = true
 flate2.workspace = true
 game-files.workspace = true

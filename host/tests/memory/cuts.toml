@@ -128,13 +128,29 @@ replace = [["(bytes + 0x1FFFFFULL) & ~0x1FFFFFULL", "bytes"]]
 name = "a total the player chose grown too"
 replace = [["HOS_SETTING_START(memory_mb, 0) <= 0 && ", ""]]
 
+[[memory_hos_mem_init.mutant]]
+name = "a picture's memory past the heap's end is added"
+replace = [["    if (more > max_total || hos_total_memory + step >= max_total - more) {", "    if (0) {"]]
+
+[[memory_hos_mem_init.mutant]]
+name = "a picture's memory not rounded up to 2 MB"
+replace = [["hos_total_memory += (more + step) & ~step;", "hos_total_memory += more;"]]
+
 [memory_boot_total]
 source = "host/hos_main.c"
 between = ["            hos_aspect_ratio = hos_wide_ratio;\n        }\n    }\n", "    if (hos_game_module_path())"]
 
 [[memory_boot_total.mutant]]
 name = "boot skips growing console total for render-target pool"
-replace = [["    hos_mem_fit_rt_pool(hos_rt_pool_planned", "    if (0) hos_mem_fit_rt_pool(hos_rt_pool_planned"]]
+replace = [["if (rt_pool) hos_mem_fit_rt_pool(", "if (0) hos_mem_fit_rt_pool("]]
+
+[[memory_boot_total.mutant]]
+name = "a game whose pool the host does not size gets room for one"
+replace = [["game_rt_pool();\n    if (rt_pool)", "305ULL << 20;\n    if (rt_pool)"]]
+
+[[memory_boot_total.mutant]]
+name = "a game's larger heaps get no memory"
+replace = [["    hos_mem_add_for_picture(game_picture_memory());\n", ""]]
 
 # (udmabuf: hos_main.c's /dev/udmabuf start-up check, issue 1135)
 [udmabuf_check]

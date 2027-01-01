@@ -69,7 +69,17 @@ const ROWS: Rows = Rows {
     set: |key, value| {
         crate::menu::set(key, value);
     },
+    held: |key| crate::menu::keybind(key).is_some_and(|(key, pad)| keybind_held(key.as_deref(), pad.as_deref())),
 };
+
+/// Whether a keybind's key or its controller's chord is down, for the game.
+fn keybind_held(key: Option<&str>, pad: Option<&str>) -> bool {
+    key.and_then(host_sys::input::key_down) == Some(true)
+        || !host_sys::input::pads_taken()
+            && pad
+                .and_then(|p| binds::chord::parse(p, host_sys::bindings::faces()))
+                .is_some_and(|c| !c.is_empty() && c.held(host_sys::devices::pad_raw()))
+}
 
 /// The running game's own rules for the controller (`games/<id>/src`, `GameCode::pad`), at each read the game makes of it;
 /// null in place of a read where a replay gives the game its own. A game with none gets the read as it is. The thread that
@@ -107,7 +117,6 @@ pub unsafe extern "C" fn game_pad(pad: *mut GamePad) {
     game_code::pad(Some(&mut read), ROWS);
     (pad.buttons, pad.stick) = (read.buttons, read.stick);
     (pad.flight, pad.camera, pad.camera_height) = (read.flight, read.camera, read.camera_height);
-    pad.own_menu = u8::from(read.own_menu);
 }
 
 /// The rows of the controls that play a button of the game's themselves while it waits for just those buttons: `n` of them,

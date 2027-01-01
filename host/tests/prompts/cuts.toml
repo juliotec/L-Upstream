@@ -497,6 +497,7 @@ replace = [["hos_prompts_type_of_pad(sdl, hos_sdl_pad_type(pads[i].gc), pads[i].
 [prompts_pictures]
 source = "host/prompts.c"
 parts = [{block = "static int pictures(void) {"}, {block = "static int picture_file("}, {block = "static void live_pictures(void) {"},
+         {block = "void hos_prompts_picture_loaded(void) {"},
          {block = "static int live_parts(void) {"}, {block = "void hos_prompts_live(void) {"}, {block = "int hos_prompts_romfs("}]
 
 [[prompts_pictures.mutant]]

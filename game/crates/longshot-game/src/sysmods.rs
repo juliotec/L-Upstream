@@ -114,6 +114,21 @@ pub extern "C" fn game_shadow_res_wide(w: u32, h: u32) -> u32 {
     sysmod_shadows::wide::res_wide(w, h)
 }
 
+/// The size in bytes of the render targets' pool the running game ships with, 0 for a game whose pool the host does not
+/// size (`game_code::shipped_pool`): the start makes room for that pool grown to the output. Any thread, once the
+/// game module is loaded.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_rt_pool() -> u64 {
+    game_code::shipped_pool()
+}
+
+/// How much more memory than the console's the running game needs for the picture [`game_wide_picture`] made, in bytes
+/// (`game_code::picture_memory`): 0 for none. Once, at the start, after it.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_picture_memory() -> u64 {
+    game_code::picture_memory()
+}
+
 /// The picture for a screen of shape `want_w` : `want_h` (a monitor's width and height, or `HOS_ASPECT`'s `a:b`; 0 : 0
 /// none known) at the Output resolution `output_w` x `output_h`, at most `HOS_WIDE_MAX_PX` pixels: 1 with `*out`
 /// filled and the widescreen sites given it, 0 for 16:9 (the game's own picture). Once, at the start, before the game

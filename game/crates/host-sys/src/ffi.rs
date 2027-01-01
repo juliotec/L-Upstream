@@ -115,6 +115,8 @@ unsafe extern "C" {
     pub fn hos_mouse_cam_aim_ran();
     /// host/mouse_native.c: a turn function, the locked-on aim or Z-targeting ran now (likewise).
     pub fn hos_mouse_cam_turn_ran();
+    /// host/mouse_native.c: a camera of a game's own code took the mouse now, whatever buttons are held (likewise).
+    pub fn hos_mouse_cam_look_ran();
     /// host/mouse_native.c: the menu's Mouse aim sensitivity as a factor of the camera's (1 the same).
     pub fn hos_mouse_cam_aim_scale() -> c_double;
     /// host/mouse_native.c: 1 with `HOS_MOUSE_DEBUG` on.
@@ -139,8 +141,10 @@ unsafe extern "C" {
     pub fn hos_mod_screenshot_state(ticket: i64) -> c_int;
     /// host/nn_applet.c: the Output resolution's width (`height` 0) or height (1); 2560 x 1440 as the game ships.
     pub fn hos_output_size(height: c_int) -> u32;
-    /// host/nn_applet.c: 1 where the run has an Output resolution of its own, 0 for the game's own size (2048 x 1152, the
-    /// Handheld profile's frame).
+    /// host/nn_applet.c: the size a game is told its display has, the picture's; 3840 x 2160 while no Output resolution is
+    /// chosen at 16:9.
+    pub fn hos_display_size(w: *mut u32, h: *mut u32);
+    /// host/nn_applet.c: 1 where the run has an Output resolution of its own, 0 for the game's own size (2048 x 1152).
     pub fn hos_output_chosen() -> c_int;
     /// host/nn_applet.c: the render targets' GPU pool for this output, from the game's `game` bytes (with the sun
     /// shadows' room it grants, `hos_shadow_res_granted`).
@@ -568,6 +572,9 @@ unsafe extern "C" {
     /// The button prompts' file for a RomFS path by its key (lower case, '/'), written into `out` (`cap` bytes, UTF-8,
     /// NUL-ended): 1 with one, 0 none. `mod_file`: a mod's file for the path (UTF-8), or null.
     pub fn hos_prompts_romfs(key: *const c_char, mod_file: *const c_char, out: *mut c_char, cap: usize) -> c_int;
+    /// A game's code found a picture with buttons in the memory the game read it into (prompt-files' `pictures::loaded`): shown
+    /// with the player's controls before this returns, and again as they change.
+    pub fn hos_prompts_picture_loaded();
     /// The launch's accepted Guide resource, if this exact RomFS key belongs to it.
     pub fn hos_prompts_startup_file(key: *const c_char, out: *mut c_char, cap: usize) -> c_int;
     /// The entry the button prompts' font needs in a size table whose entry for the game's font is `entry`: `entry`
@@ -605,6 +612,9 @@ unsafe extern "C" {
     pub fn hos_mouse_item_wheel(notches: c_int);
     /// 1 while the PC's mouse or a gyroscope aims as a Joy-Con 2 laid down, in a game that plays with one (host/joycon_mouse.c)
     pub fn hos_joycon_mouse_laid() -> c_int;
+    /// (host/joycon_mouse.c) the game's own code lends the game the mouse as a Joy-Con 2's, a pointer over a picture of width by
+    /// height, or takes it back (0, 0)
+    pub fn hos_joycon_mouse_lend(width: c_int, height: c_int);
 
     // ---- the mouse in the game's own menus (host/display.c; on Linux host/posix/display_sdl.c, which has no pointing in them: only a game screen up or gone). The rest is Windows only, as the game's menus' pointing is (game-core's menus.rs MOUSE_MENUS). ----
     /// One of the game's menus is open this frame: the free mouse is its (Windows: its pointer; Linux: a mod window's clicks,
@@ -814,6 +824,7 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_mouse_cam_nodes_free() -> c_int { 0 }
     pub unsafe extern "C" fn hos_mouse_cam_aim_ran() {}
     pub unsafe extern "C" fn hos_mouse_cam_turn_ran() {}
+    pub unsafe extern "C" fn hos_mouse_cam_look_ran() {}
     pub unsafe extern "C" fn hos_mouse_cam_aim_scale() -> c_double { 0.0 }
     pub unsafe extern "C" fn hos_mouse_cam_debug() -> c_int { 0 }
     pub unsafe extern "C" fn hos_gyro_cam_counts() -> c_int { 0 }
@@ -824,6 +835,7 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_mod_screenshot(_: *const c_char) -> i64 { 0 }
     pub unsafe extern "C" fn hos_mod_screenshot_state(_: i64) -> c_int { 0 }
     pub unsafe extern "C" fn hos_output_size(_: c_int) -> u32 { 0 }
+    pub unsafe extern "C" fn hos_display_size(_: *mut u32, _: *mut u32) {}
     pub unsafe extern "C" fn hos_output_chosen() -> c_int { 0 }
     pub unsafe extern "C" fn hos_rt_pool_size(_: u64) -> u64 { 0 }
     pub unsafe extern "C" fn hos_zstd_stream(_: *mut Ctx) -> c_int { 0 }
@@ -972,6 +984,7 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_fs_romfs_rel(_: *const c_char) -> *const c_char { core::ptr::null() }
     pub unsafe extern "C" fn hos_fs_resolve_read(_: *const c_char, _: *mut c_char, _: usize) -> c_int { 0 }
     pub unsafe extern "C" fn hos_prompts_romfs(_: *const c_char, _: *const c_char, _: *mut c_char, _: usize) -> c_int { 0 }
+    pub unsafe extern "C" fn hos_prompts_picture_loaded() {}
     pub unsafe extern "C" fn hos_prompts_startup_file(_: *const c_char, _: *mut c_char, _: usize) -> c_int { 0 }
     pub unsafe extern "C" fn hos_prompts_font_entry(_: u32) -> u32 { 0 }
     pub unsafe extern "C" fn pg_prepare_startup(_: *const u8, _: usize, _: *const c_int, _: *mut PgStartupPlacement, _: *const *mut u8, _: *const usize, _: *const c_int) -> c_int { 0 }
@@ -983,6 +996,7 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn hos_mouse_item_choice_shown() {}
     pub unsafe extern "C" fn hos_mouse_item_wheel(_: c_int) {}
     pub unsafe extern "C" fn hos_joycon_mouse_laid() -> c_int { 0 }
+    pub unsafe extern "C" fn hos_joycon_mouse_lend(_: c_int, _: c_int) {}
     pub unsafe extern "C" fn hos_mouse_game_menu() {}
     pub unsafe extern "C" fn hos_mouse_game_menu_gone() {}
     #[cfg(windows)] pub unsafe extern "C" fn hos_mouse_wheel_take() -> c_int { 0 }

@@ -133,7 +133,7 @@ HLE(_ZN2nn2vi24QueryDisplayVrrSupportedEPbPKNS0_7DisplayE) {
 }
 HLE(_ZN2nn2vi23SetDisplayVrrCapabilityEPNS0_7DisplayEb) { RET(0); }
 /* ListDisplays(DisplayInfo*, int) -> how many: {char name[64]; bool limited; s64 layers, width, height}. A game sizes its
-   window by the largest layer: one of no size showed a single pixel over the screen */
+   window by the largest layer: one of no size showed a single pixel over the screen. It is the picture's size */
 HLE(_ZN2nn2vi12ListDisplaysEPNS0_11DisplayInfoEi) {
     if ((int)ARG(1) < 1) { RET(0); return; }
     const uint64_t info = ARG(0);
@@ -141,14 +141,14 @@ HLE(_ZN2nn2vi12ListDisplaysEPNS0_11DisplayInfoEi) {
     hos_guest_copy(info, "Default", 8);
     *(uint8_t *)GP(info + 0x40) = 1;
     G64(info + 0x48) = 1;
-    G64(info + 0x50) = 3840;
-    G64(info + 0x58) = 2160;
+    uint32_t w, h;
+    hos_display_size(&w, &h);
+    G64(info + 0x50) = w;
+    G64(info + 0x58) = h;
     RET(1);
 }
 /* the largest buffer the screen takes: 3, 3840x2160 (2: 2560x1440, 1: 1920x1080, 0: 1280x720) */
 HLE(_ZN2nn2vi31QueryDisplayBufferMaxResolutionEPNS0_19BufferMaxResolutionEPKNS0_7DisplayE) { G32(ARG(0)) = 3; RET(0); }
-/* (longshot) RefreshRate: Hz. The console's 60, which the game times itself by; the PC's display has its own */
-HLE(_ZN2nn2vi30QueryDisplayCurrentRefreshRateEPNS0_11RefreshRateEPKNS0_7DisplayE) { G32(ARG(0)) = 60; RET(0); }
 /* (Layer *, u16, u16): the brightness of the next frame's content, for the console's screen to map its tones by. Not read here: the picture is shown by the menu's settings */
 HLE(_ZN2nn2vi52SetLayerNextHdrStandardContentLuminanceRangeMetadataEPNS0_5LayerEtt) { RET(0); }
 HLE(_ZN2nn2vi52SetLayerNextHdrExtendedContentLuminanceRangeMetadataEPNS0_5LayerEtt) { RET(0); }
@@ -214,6 +214,12 @@ static int64_t present_period(int cap, int interval, int movie, int menu, int lo
    waited a whole period after each late frame would lose those updates, and pictures with them (issue #73). 0 otherwise:
    no burst) */
 static int64_t present_slack(int64_t period, int movie) { return movie ? 4 * period : 0; }
+/* Whether the game takes any rate its display has and times its frames by it (a game's package) */
+static int display_rate_follows(void) {
+    static int follow = -1;
+    if (follow < 0) follow = env_on("HOS_DISPLAY_RATE");
+    return follow;
+}
 static int fps_of(int want) { return want < 30 ? 60 : want > FPS_UNCAPPED ? FPS_UNCAPPED : want; }
 static ViPacing fps_refresh(void) {
     /* (stable frame_rate_cap= values, starting at -2 for 45 and -1 for 30, 7 Custom (frame_rate_cap_custom=30..240),
@@ -321,6 +327,7 @@ static int fps_max(void) {
 }
 static int64_t next_frame_at, window_start, frames_in_window;
 static volatile LONG64 presents;
+int64_t hos_presents(void) { return __atomic_load_n(&presents, __ATOMIC_RELAXED); }   /* (no_picture.c) */
 int hos_vi_native_interval(Ctx *c, int requested) {
     (void)c;
     /* (longshot) the game's frame-rate controller asks for 2, 3 or 4 vsyncs a frame whenever one runs long (480 changes a minute
@@ -620,7 +627,7 @@ void hos_vi_native_presented(const int64_t phases[4]) {
     int64_t shown;
     {   /* (the display queue: this frame is shown one interval after the last, or now when the display waits) */
         const int64_t n = shown_count, last = n ? shown_at[(n - 1) & 15] : 0;
-        shown = shown_at[n & 15] = last + period > now - slack ? last + period : now - slack;
+        shown = shown_at[n & 15] = frame_shown_at(last, period, now, slack, display_rate_follows());
         presented_at[n & 15] = now;
         __atomic_store_n(&shown_count, n + 1, __ATOMIC_RELEASE);
     }
@@ -669,6 +676,16 @@ void hos_vi_native_presented(const int64_t phases[4]) {
         memset(hist, 0, sizeof hist);
         window_start = now, frames_in_window = 0;
     }
+}
+/* nn::vi::QueryDisplayCurrentRefreshRate(RefreshRate*, Display const*) -> Result: Hz. The console's 60, unless the game takes any
+   rate its display has and times its frames by it (HOS_DISPLAY_RATE=1, a game's package): then the rate its presents are paced
+   at, the Insert menu's Game frame rate cap. Such a game asks again as it runs */
+HLE(_ZN2nn2vi30QueryDisplayCurrentRefreshRateEPNS0_11RefreshRateEPKNS0_7DisplayE) {
+    static int told;
+    const int hz = display_rate_follows() ? fps_max() : 60;
+    if (__atomic_exchange_n(&told, hz, __ATOMIC_RELAXED) != hz) hos_log("vi: the game is told its display is at %d Hz", hz);
+    G32(ARG(0)) = (uint32_t)hz;
+    RET(0);
 }
 /* nn::vi::GetLatestFrameNumber(u64*, Layer const*) -> Result, and nn::vi::ListFrameHistory(FrameInfo*, int, Layer const*) -> how
    many, or with no list how many there may be: when each frame was shown. An engine that paces itself places its next frame by

@@ -11,6 +11,7 @@ rust-version.workspace = true
 build-assets.workspace = true
 build-base.workspace = true
 build-core.workspace = true
+flate2.workspace = true
 
 [dev-dependencies]
 # (a dependency reaches the host's functions, which a test has not: the stand-in, as the game's own crates' tests take)

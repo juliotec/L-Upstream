@@ -65,6 +65,10 @@ replace = [["game_menu_up() && !game_title_up() && !game_loading()", "game_menu_
 name = "every present sends it, not a change"
 replace = [["if (paused == sent) return;", ""]]
 
+[present_shown_at]
+source = "host/vi_history.h"
+block = "static inline int64_t frame_shown_at("
+
 # (frames_alone: the frames made in the game's place, and the sleep and the wait that make them)
 [frames_alone]
 source = "host/nvn_native.c"

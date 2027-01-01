@@ -22868,7 +22868,7 @@ static bool game_aa_left_out(VkCommandBuffer cmd, const NvnState& s, const Progr
     if (program_roles(p) & bit(Role::AaWeights)) return game_aa_unwanted();
     // (a draw into an 8-bit sRGB picture: temporal_full_draw's encoded, which the spatial scaler takes too)
     const bool encoded = camera_block::place().named && at.color_format[0] == VK_FORMAT_R8G8B8A8_SRGB;
-    if ((!temporal_wanted() && !(encoded && (temporal_spatial() || temporal_fg_inputs()))) || at.n != 1 || !at.color[0] || at.color_level[0] || at.color_layer[0]) return false;
+    if ((!temporal_wanted() && !(encoded && (temporal_spatial() || temporal_fg_inputs() || settings_now().game_aa != 0))) || at.n != 1 || !at.color[0] || at.color_level[0] || at.color_layer[0]) return false;
     for (const Stage& st : p.stages) {
         if (st.vk_stage != VK_SHADER_STAGE_FRAGMENT_BIT || st.info.texture_descriptors.empty()) continue;
         Texture* in = nullptr;

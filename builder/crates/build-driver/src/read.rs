@@ -189,6 +189,12 @@ impl GameFiles for ReadStage {
             built.hooks.len(),
             built.unresolved.len()
         ));
+        if let Some(at) = built.own_fibers.one() {
+            r.log(format!("the game changes stacks by itself at {at:#x}: the host does it there"));
+        }
+        if let Some(text) = image::own_fibers::warning(&built.own_fibers) {
+            r.log(text);
+        }
         Ok(())
     }
 

@@ -401,6 +401,21 @@ it twice gives the same bytes. One instruction of one function changed (as an Ex
 written again, 11 MB. One site's table entry changed: the one unit of its function. A lowering detail changed in the IR
 writer: every unit lifted, only the units whose text changed written.
 
+### A game's own change of stack
+
+A game changes between its fibers by `nn::os`, which the host does; an engine may have a function of its own instead. It stores the
+registers a call gives back and sp, loads another stack's, and returns, into that stack's code. Lifted code returns by the host's
+stack, so such a change would never arrive. `image::own_fibers` finds the function while the image is made: straight from its
+start to its return, X19 to X30 and V8 to V15 all stored and all loaded, sp set once from a register other than X29, the old one
+stored outside its own stack. Exactly one such function in the game's modules, and no other place that takes all of these from
+another stack, makes it a hook (`longshot_own_fiber_switch`); its thunk in `gen/imports.c` calls the host's `hos_own_fiber_switch`
+(`host/hos_thread.c`) with its address. Otherwise nothing is changed and the build says what it saw. A game with none has the same
+image and the same lifted code as without the search.
+
+The host follows the function's own loads and stores (`host/own_fiber_step.h`), so any order or place of the registers will do, and gives
+each stack a host fiber with a context of its own. A stack is known by the sp it was left with; one never left, or set up again
+at the same place, starts where its registers return to.
+
 ### Smaller lifted code
 
 `LONGSHOT_SLIM` ([build](build.md#the-lift-switches); on by default, `0` turns it off) has the IR writer (`llvm::Slim`) write ten things

@@ -216,6 +216,8 @@ static int capture_gone;   /* (host/display.c: let go since mouse_stick's last t
 /* (a game that plays with a Joy-Con 2 as a mouse, joycon_mouse.c: none here) */
 int hos_joycon_mouse_game(void) { return 0; }
 int hos_joycon_mouse_on(void) { return 0; }
+int hos_joycon_mouse_lent(void) { return 0; }
+static int mouse_is_pointer;
 void hos_joycon_mouse_read(int pad, int flies) { (void)pad, (void)flies; }
 static int mice_only(void) { return 0; }
 static void right_joycon(uint64_t *buttons, int32_t stick[4], int laid) { (void)buttons, (void)stick, (void)laid; }

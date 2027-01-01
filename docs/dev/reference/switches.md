@@ -210,6 +210,7 @@ Upscaler switches are in [upscalers](upscalers.md#switches).
 | `HOS_FIXED_TIME=<POSIX seconds>` | The game's clock starts there, so runs compare |
 | `HOS_GAME_ARGS=<text>` | The program's arguments, as the console's loader would give them (`-name` words, split at spaces). Some engines choose between two ways of their own by them |
 | `HOS_JOYCON_MOUSE=1` | The game plays with a Joy-Con 2 as a mouse, which the PC's mouse is ([how](input.md#the-mouse-as-a-joy-con-2)). For a package's `[switches]` |
+| `HOS_DISPLAY_RATE=1` | The game is told its display runs at the Game frame rate cap (`nn::vi::QueryDisplayCurrentRefreshRate`), not at the console's 60 Hz. For a game that takes any rate, asks for it again as it runs, and times its frames by it: its package sets it. Its frame history keeps the display's beat: a frame up to half a period late is told as shown on its own refresh, or each one's lateness would slow the next |
 | `HOS_KEYBOARD_TEXT=<text>` | Answers every text a game asks for with this one, and no player ([the software keyboard](input.md#the-software-keyboard)) |
 | `HOS_NVN_DEPTH_ZERO=1` | The game's depth range has near at 0 (D3D's), not at -w (GL's). The game says it when it makes its device, but the shaders prepared before the title are translated earlier, and for the wrong range they draw at a wrong depth. For a package's `[switches]`: the log says when it is needed (`nvn: the depth mode is not the one the prepared shaders were made for`) |
 | `HOS_LANGUAGE=<code>` | The game's language for this run |

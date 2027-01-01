@@ -12,6 +12,7 @@ use crate::raster::{Filter, Image};
 use crate::texture::{Texture, astc, gob_offset};
 use build_base::key::{Key, sha1_hex};
 use build_base::{Error, Result, fsx};
+use content::assets::bc7;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -37,20 +38,31 @@ pub enum Unit {
     Pixel,
     /// ASTC 4x4 blocks (sRGB).
     Block,
+    /// BC7 blocks (sRGB).
+    Bc7,
 }
 
 impl Unit {
     fn side(self) -> usize {
         match self {
             Unit::Pixel => 1,
-            Unit::Block => 4,
+            Unit::Block | Unit::Bc7 => 4,
         }
     }
 
     fn bytes(self) -> usize {
         match self {
             Unit::Pixel => 4,
-            Unit::Block => 16,
+            Unit::Block | Unit::Bc7 => 16,
+        }
+    }
+
+    /// The pixels of one, row by row; `None` when it is a block this does not read.
+    fn read(self, unit: &[u8]) -> Option<Vec<[u8; 4]>> {
+        match self {
+            Unit::Pixel => Some(vec![unit.try_into().ok()?]),
+            Unit::Block => Some(astc::decode_block(unit.try_into().ok()?, 4, 4, true)),
+            Unit::Bc7 => Some(bc7::decode(unit.try_into().ok()?)?.to_vec()),
         }
     }
 }
@@ -66,7 +78,9 @@ pub struct Style {
     pub icon: (usize, usize),
     /// The line's width.
     pub line: usize,
-    /// The line's darkness (its alpha; it is black).
+    /// The line's grey.
+    pub line_grey: u8,
+    /// Its alpha.
     pub line_alpha: u8,
     /// The button's grey.
     pub body: u8,
@@ -93,12 +107,13 @@ pub struct Cell {
 
 /// One of the game's files.
 pub struct File {
-    /// Its path under the romfs.
+    /// Its path under the romfs; for a texture alone, its name.
     pub path: String,
     /// Its bytes, unpacked.
     pub bytes: Vec<u8>,
-    /// Where its texture archive starts.
-    pub archive: usize,
+    /// Where its texture archive starts; `None`: it is one texture's data alone, out of a file the game reads in its own way,
+    /// which the game's code tells the game side of once it is in memory.
+    pub archive: Option<usize>,
     /// Which of the styles its buttons have.
     pub style: usize,
     /// Its places.
@@ -191,7 +206,9 @@ impl Style {
                 let (body, mark) = (part(&shape), part(&holes).min(part(&shape)));
                 let round = (1.0 - body) * part(&line) * f64::from(self.line_alpha) / 255.0;
                 let alpha = body + round;
-                let light = (body - mark) * f64::from(self.body) + mark * f64::from(self.mark);
+                let light = (body - mark) * f64::from(self.body)
+                    + mark * f64::from(self.mark)
+                    + round * f64::from(self.line_grey);
                 let v = if alpha > 0.0 { (light / alpha).round() as u8 } else { 0 };
                 picture.px_mut(x, y).copy_from_slice(&[v, v, v, (alpha * 255.0).round() as u8]);
             }
@@ -236,9 +253,11 @@ impl Style {
                 let round = (1.0 - body) * (a / line).min(1.0) * f64::from(self.line_alpha) / 255.0;
                 let alpha = body + round;
                 if alpha > 0.0 {
-                    let v = if body > 0.0 { (f64::from(light.at(x, y)) / body).min(255.0) } else { 0.0 };
-                    let v = if body > 0.0 { grey(v).max(0.0) } else { 0.0 };
-                    let v = (v * body / alpha).round() as u8;
+                    // (what the line gives, taken off: the button's own grey)
+                    let edge = (1.0 - body) * (a / line).min(1.0) * line / 255.0 * f64::from(of.line_grey);
+                    let own = f64::from(light.at(x, y)) - edge;
+                    let v = if body > 0.0 { grey((own / body).min(255.0)).max(0.0) } else { 0.0 };
+                    let v = ((v * body + round * f64::from(self.line_grey)) / alpha).round() as u8;
                     out.px_mut(x, y).copy_from_slice(&[v, v, v, (alpha * 255.0).round() as u8]);
                 }
             }
@@ -265,7 +284,10 @@ impl Style {
             for bx in 0..image.width / 4 {
                 let texels: [[u8; 4]; 16] =
                     std::array::from_fn(|k| image.px(bx * 4 + k % 4, by * 4 + k / 4).try_into().expect("RGBA"));
-                out.extend(astc::encode_block(&texels, true));
+                out.extend(match self.unit {
+                    Unit::Bc7 => bc7::block(texels.as_flattened().try_into().expect("16 pixels"), true),
+                    _ => astc::encode_block(&texels, true),
+                });
             }
         }
         out
@@ -292,7 +314,7 @@ fn places(files: &[File], styles: &[Style]) -> Vec<u8> {
         out.extend(f.path.as_bytes());
         // (which file of the game's: its SHA-1's first 16 digits)
         out.extend(u64::from_str_radix(&sha1_hex(&f.bytes)[..16], 16).unwrap_or_default().to_le_bytes());
-        put(&mut out, f.archive);
+        put(&mut out, f.archive.map_or(NONE, |at| at as u32));
         put(&mut out, f.style);
         put(&mut out, f.cells.len());
         for c in &f.cells {
@@ -426,16 +448,22 @@ fn face_file(face: &str, icons: Option<&Icons>, of: &Pictures, dump: Option<&std
 
 /// The game's own icons of the Switch's buttons in `file`: what each cell that shows one of them has now.
 pub fn own_icons(file: &File, style: &Style) -> Vec<Option<Drawn>> {
+    let (side, bytes) = (style.unit.side(), style.unit.bytes());
     (0..faces::SW.len() as u32)
         .map(|b| {
-            let c = file.cells.iter().find(|c| c.controls == [b]).filter(|_| style.unit == Unit::Pixel)?;
+            let c = file.cells.iter().find(|c| c.controls == [b])?;
             let mut cell = Image::rgba(style.cell.0, style.cell.1);
-            for y in 0..cell.height {
-                for x in 0..cell.width {
-                    let ty = if c.up { c.at.1 + cell.height - 1 - y } else { c.at.1 + y };
-                    let at = gob_offset((c.at.0 + x) * 4, ty, c.texture.gobs, row(&c.texture, style.unit));
+            for y in 0..cell.height / side {
+                for x in 0..cell.width / side {
+                    let ty = c.at.1 / side + if c.up { cell.height / side - 1 - y } else { y };
+                    let at = gob_offset((c.at.0 / side + x) * bytes, ty, c.texture.gobs, row(&c.texture, style.unit));
                     let at = c.texture.data.checked_add(at)?;
-                    cell.px_mut(x, y).copy_from_slice(file.bytes.get(at..at + 4)?);
+                    for (k, px) in style.unit.read(file.bytes.get(at..at + bytes)?)?.iter().enumerate() {
+                        // (a block's pixel nothing shows of may have any colour)
+                        if px[3] > 0 || side == 1 {
+                            cell.px_mut(x * side + k % side, y * side + k / side).copy_from_slice(px);
+                        }
+                    }
                 }
             }
             let (_, _, x1, _) = cell.bbox()?;
@@ -545,6 +573,7 @@ mod tests {
             cell: (96, 84),
             icon: (92, 80),
             line: 4,
+            line_grey: 0,
             line_alpha: 191,
             body: 247,
             mark: 33,
@@ -555,6 +584,9 @@ mod tests {
         let block: [u8; 16] = style.encoded(&Image::rgba(4, 4)).try_into().unwrap();
         assert!(astc::decode_block(&block, 4, 4, true).iter().all(|p| p[3] == 0));
         assert_eq!(astc::decode_block(&[0; 16], 4, 4, true)[0], [255, 0, 255, 255], "why it is not zeros");
+        style.unit = Unit::Bc7;
+        let block = style.encoded(&Image::rgba(4, 4));
+        assert!(style.unit.read(&block).unwrap().iter().all(|p| p[3] == 0));
         // (the parts of a cell, in whole blocks)
         assert_eq!((style.part(2, 1).cell, style.part(3, 2).cell), ((48, 48), (32, 32)));
     }

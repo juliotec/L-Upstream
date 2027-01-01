@@ -27,14 +27,23 @@ int main(void) {
     CHECK(vi_frame_history(f, 3, presented, shown, 2, start + 9 * (int64_t)PERIOD, ticks, TICK) == 2);
     CHECK(f[0].number == 2 && f[1].number == 1);
     CHECK(vi_frame_history(f, -1, presented, shown, 20, now, ticks, TICK) == 0);
+    /* a game that starts each frame when the last was shown, and hands it over a little late: a display's beat holds the cap */
+    enum { LATE = 400000 };
+    for (int on_beat = 0; on_beat < 2; on_beat++) {
+        int64_t at = start;
+        for (int i = 0; i < 100; i++) at = frame_shown_at(at, PERIOD, at + PERIOD + LATE, 0, on_beat);
+        CHECK(at == start + 100 * (int64_t)(PERIOD + (on_beat ? 0 : LATE)));
+    }
+    CHECK(frame_shown_at(start, PERIOD, start + 1, 0, 1) == start + PERIOD);                                /* early: it waits */
+    CHECK(frame_shown_at(start, PERIOD, start + PERIOD + PERIOD / 2, 0, 1) == start + PERIOD + PERIOD / 2); /* half a period late: a beat of its own */
+    CHECK(frame_shown_at(start, PERIOD, start + 3 * PERIOD, 4 * PERIOD, 1) == start + PERIOD);              /* a movie's slack stays */
     {   /* a film's frame after a stall: its place in the queue lies the pacing's slack before its present */
         const int64_t slack = 12000000, late = start + 40 * (int64_t)PERIOD;
         presented[4] = late, shown[4] = late - slack;           /* frame 20 */
         presented[5] = late + 1000000, shown[5] = shown[4] + PERIOD;   /* the next, still behind its present */
         CHECK(vi_frame_history(f, 2, presented, shown, 22, late + 2000000, ticks, TICK) == 2);
         for (int k = 0; k < 2; k++) CHECK(f[k].state == VI_FRAME_SHOWN && f[k].shown == f[k].presented && f[k].shown_again == f[k].shown);
-        CHECK(f[0].presented - f[1].presented == 1000000 / TICK);
-        CHECK(shown[4] == late - slack);   /* (the pacing's own is as it was) */
+        CHECK(f[0].shown - f[1].shown == PERIOD / TICK);   /* (the beat stays: what a game that paces itself goes by) */
     }
     return bad != 0;
 }

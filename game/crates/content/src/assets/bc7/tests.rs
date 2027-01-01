@@ -4,95 +4,42 @@
 
 use super::*;
 
-/// A BC7 block of the modes the encoder makes (1, 5, 6, 7) read back: its mode and its 16 pixels.
+/// A block read back: its mode, one of those the encoder makes, and its 16 pixels.
 fn decode(block: [u8; 16]) -> (usize, [Quad; 16]) {
-    let bits = u128::from_le_bytes(block);
-    let mode = bits.trailing_zeros() as usize;
+    let mode = u128::from_le_bytes(block).trailing_zeros() as usize;
     assert!(matches!(mode, 1 | 5 | 6 | 7), "mode {mode} is not one the encoder makes");
-    let mut at = mode as u32 + 1;
-    let mut take = |n: u32| -> u32 {
-        let v = ((bits >> at) & ((1u128 << n) - 1)) as u32;
-        at += n;
-        v
-    };
-    let subsets = NUM_SUBSETS[mode];
-    let rotation = if mode == 5 { take(2) } else { 0 };
-    let partition = if PARTITION_BITS[mode] > 0 { take(PARTITION_BITS[mode]) as usize } else { 0 };
-    let has_alpha = ALPHA_PRECISION[mode] > 0;
-    let mut e = [[0u32; 4]; 4];
-    let comps = if has_alpha { 4 } else { 3 };
-    for c in 0..comps {
-        let n = if c == 3 { ALPHA_PRECISION[mode] } else { COLOR_PRECISION[mode] };
-        for ep in e.iter_mut().take(2 * subsets) {
-            ep[c] = take(n);
-        }
+    (mode, super::decode(&block).expect("a mode it reads"))
+}
+
+/// The modes only other encoders make, by blocks laid out by hand.
+#[test]
+fn other_encoders_modes_are_read() {
+    fn of(fields: &[(u32, u32)]) -> [u8; 16] {
+        let mut bits = Bits::default();
+        fields.iter().for_each(|&(v, n)| bits.put(v, n));
+        bits.bits.to_le_bytes()
     }
-    let mut p = [0u32; 4];
-    if HAS_PBITS[mode] {
-        if SHARED_PBITS[mode] {
-            for s in 0..subsets {
-                let b = take(1);
-                p[2 * s] = b;
-                p[2 * s + 1] = b;
-            }
-        } else {
-            for pb in p.iter_mut().take(2 * subsets) {
-                *pb = take(1);
-            }
-        }
-    }
-    let unquantize = |v: u32, bits: u32, pb: Option<u32>| -> u32 {
-        let (v, n) = match pb {
-            Some(pb) => ((v << 1) | pb, bits + 1),
-            None => (v, bits),
-        };
-        let v = v << (8 - n);
-        v | (v >> n)
+    // (mode 4: red and alpha swapped, colour in the 2-bit indices, all at the first end but the second pixel; then the
+    // colour in the 3-bit ones)
+    let mode4 = |by_three: u32| {
+        let ends = [(31, 5), (0, 5), (0, 5), (31, 5), (0, 5), (0, 5), (63, 6), (0, 6)];
+        of(&[&[(16, 5), (1, 2), (by_three, 1)][..], &ends, &[(0, 1), (3, 2), (0, 28), (0, 2), (7, 3)]].concat())
     };
-    let mut ends = [[255u32; 4]; 4];
-    for ep in 0..2 * subsets {
-        for c in 0..4 {
-            if c == 3 && !has_alpha {
-                continue;
-            }
-            let n = if c == 3 { ALPHA_PRECISION[mode] } else { COLOR_PRECISION[mode] };
-            ends[ep][c] = unquantize(e[ep][c], n, HAS_PBITS[mode].then_some(p[ep]));
-        }
-    }
-    let part: [u8; 16] = if subsets == 1 { [0; 16] } else { PARTITION2[partition] };
-    let anchor = |i: usize| i == 0 || (subsets == 2 && i == usize::from(ANCHOR_SECOND_SUBSET[partition]));
-    let cbits = COLOR_INDEX_BITS[mode];
-    let color_idx: [u32; 16] = core::array::from_fn(|i| take(cbits - u32::from(anchor(i))));
-    let separate = mode == 5;
-    let abits = ALPHA_INDEX_BITS[mode];
-    let alpha_idx: [u32; 16] =
-        if separate { core::array::from_fn(|i| take(abits - u32::from(i == 0))) } else { color_idx };
-    assert_eq!(at, 128, "every bit read");
-    let weights = |bits: u32| -> &'static [u32] {
-        match bits {
-            2 => &WEIGHTS2,
-            3 => &WEIGHTS3,
-            _ => &WEIGHTS4,
-        }
-    };
-    let pixels = core::array::from_fn(|i| {
-        let s = usize::from(part[i]);
-        let (lo, hi) = (ends[2 * s], ends[2 * s + 1]);
-        let wc = weights(cbits)[color_idx[i] as usize];
-        let wa = weights(if separate { abits } else { cbits })[alpha_idx[i] as usize];
-        let mut px: Quad = core::array::from_fn(|c| {
-            let w = if c == 3 { wa } else { wc };
-            (((64 - w) * lo[c] + w * hi[c] + 32) >> 6) as u8
-        });
-        match rotation {
-            1 => px.swap(0, 3),
-            2 => px.swap(1, 3),
-            3 => px.swap(2, 3),
-            _ => {}
-        }
-        px
-    });
-    (mode, pixels)
+    let two = decode_any(mode4(0));
+    assert_eq!((two[0], two[1], two[2]), ([255, 0, 0, 255], [0, 255, 0, 0], [255, 0, 0, 255]));
+    let three = decode_any(mode4(1));
+    assert_eq!((three[0], three[1], three[2]), ([255, 0, 0, 255], [0, 255, 0, 0], [255, 0, 0, 255]));
+    // (mode 3, partition 0, two columns each: white with its low bits, black without)
+    let ends = [127, 127, 0, 0].repeat(3).into_iter().map(|v| (v, 7)).collect::<Vec<_>>();
+    let block = of(&[&[(8, 4), (0, 6)][..], &ends, &[(1, 1), (1, 1)]].concat());
+    let px = decode_any(block);
+    assert_eq!((px[0], px[1], px[2], px[3], px[12]), ([255; 4], [255; 4], [0, 0, 0, 255], [0, 0, 0, 255], [255; 4]));
+    assert_eq!(super::decode(&[1; 16]), None, "three subsets");
+    assert_eq!(super::decode(&[0; 16]), None, "no mode");
+}
+
+fn decode_any(block: [u8; 16]) -> [Quad; 16] {
+    super::decode(&block).expect("a mode it reads")
 }
 
 /// The mode-6 encoder that stood in for the port (`host_sys::image::bc7_block`, removed with it), kept to compare.

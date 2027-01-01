@@ -278,6 +278,75 @@ impl Default for Params {
     }
 }
 
+/// A block's 16 pixels, rows top first; `None` for a block of three subsets (modes 0 and 2, for opaque pixels alone) or of no
+/// mode.
+#[must_use]
+pub fn decode(block: &[u8; 16]) -> Option<[Quad; 16]> {
+    let bits = u128::from_le_bytes(*block);
+    let mode = bits.trailing_zeros() as usize;
+    if !matches!(mode, 1 | 3..=7) {
+        return None;
+    }
+    let mut at = mode as u32 + 1;
+    let mut take = |n: u32| -> u32 {
+        let v = ((bits >> at) & ((1u128 << n) - 1)) as u32;
+        at += n;
+        v
+    };
+    let subsets = NUM_SUBSETS[mode];
+    // (modes 4 and 5: the alpha's own indices, and which channel is kept as it; mode 4: which indices are the colour's)
+    let separate = matches!(mode, 4 | 5);
+    let rotation = if separate { take(2) } else { 0 };
+    let swapped = mode == 4 && take(1) == 1;
+    let partition = take(PARTITION_BITS[mode]) as usize;
+    let precision = |c: usize| if c == 3 { ALPHA_PRECISION[mode] } else { COLOR_PRECISION[mode] };
+    let mut ends = [[0u32; 4]; 4];
+    for c in 0..4 {
+        for end in ends.iter_mut().take(2 * subsets) {
+            end[c] = take(precision(c));
+        }
+    }
+    let low: Option<[u32; 4]> = HAS_PBITS[mode].then(|| {
+        if SHARED_PBITS[mode] {
+            let (a, b) = (take(1), take(1));
+            [a, a, b, b]
+        } else {
+            core::array::from_fn(|i| if i < 2 * subsets { take(1) } else { 0 })
+        }
+    });
+    for (i, end) in ends.iter_mut().enumerate() {
+        for c in 0..4 {
+            let n = precision(c) + u32::from(low.is_some());
+            let v = low.map_or(end[c], |low| end[c] << 1 | low[i]) << (8 - n);
+            end[c] = if precision(c) == 0 { 255 } else { v | v >> n };
+        }
+    }
+    let part = if subsets == 1 { [0; 16] } else { PARTITION2[partition] };
+    let anchor = |i: usize| i == 0 || (subsets == 2 && i == usize::from(ANCHOR_SECOND_SUBSET[partition]));
+    let mut indices = |n: u32| -> [u32; 16] { core::array::from_fn(|i| take(n - u32::from(anchor(i)))) };
+    let weights = |n: u32, index: [u32; 16]| -> [u32; 16] {
+        index.map(|i| match n {
+            2 => WEIGHTS2[i as usize],
+            3 => WEIGHTS3[i as usize],
+            _ => WEIGHTS4[i as usize],
+        })
+    };
+    let colour = weights(COLOR_INDEX_BITS[mode], indices(COLOR_INDEX_BITS[mode]));
+    let alpha = if separate { weights(ALPHA_INDEX_BITS[mode], indices(ALPHA_INDEX_BITS[mode])) } else { colour };
+    let (colour, alpha) = if swapped { (alpha, colour) } else { (colour, alpha) };
+    Some(core::array::from_fn(|i| {
+        let s = 2 * usize::from(part[i]);
+        let mut px: Quad = core::array::from_fn(|c| {
+            let w = if c == 3 { alpha[i] } else { colour[i] };
+            (((64 - w) * ends[s][c] + w * ends[s + 1][c] + 32) >> 6) as u8
+        });
+        if rotation > 0 {
+            px.swap(rotation as usize - 1, 3);
+        }
+        px
+    }))
+}
+
 /// One 4x4 block of RGBA8 pixels (rows top first, R first in each) as a BC7 block, with the texture writer's settings
 /// ([`Params::for_texture`]): perceptual for an sRGB texture, linear for data.
 #[must_use]

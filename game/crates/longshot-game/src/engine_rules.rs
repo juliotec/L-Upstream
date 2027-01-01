@@ -127,6 +127,15 @@ pub struct AutoChoice {
     pub resolution: i64,
 }
 
+impl AutoChoice {
+    /// The choice for a game whose menu has the Upscaler row or not (`games::Game::without`): with none there is nothing to
+    /// draw a smaller 3D up, so it stays on the game's own at the tier's Render resolution.
+    #[must_use]
+    pub fn with_upscaler_row(self, row: bool) -> Self {
+        if row { self } else { Self { upscaler: up::GAME, resolution: 0, ..self } }
+    }
+}
+
 /// Render resolution a preset tier's target maps to on `running`: caps `12` (100%) to `11` (92%) on engines whose
 /// `100%` stop is full-scale Native AA (DLSS, FSR 4, XeSS), preserving `main`'s 92% ceiling on Balanced/High/Ultra.
 fn preset_resolution_for(running: i64, target: i64) -> i64 {
@@ -667,6 +676,14 @@ mod tests {
         let tiers = c_array(&repo_file("gpu/vk/auto_settings.h"), "kTierResolution");
         assert_eq!(tiers[0], 0);
         assert_eq!(tiers[1..], PRESETS.map(|r| r[0]));
+    }
+
+    #[test]
+    fn auto_leaves_the_3d_whole_in_a_game_without_the_upscaler_row() {
+        let high = AutoChoice { tier: 4, upscaler: up::DLSS, resolution: 8 };
+        let lines = preset_lines(AUTO_PRESET, 0, |_| true, high.with_upscaler_row(false));
+        assert!(lines.contains(&("dlss", up::GAME)) && lines.contains(&("resolution", 12)), "{lines:?}");
+        assert_eq!(high.with_upscaler_row(true), high);
     }
 
     #[test]

@@ -25,7 +25,7 @@ replace = [["FPS_MOVIE = 240", "FPS_MOVIE = 60"]]
 [pp_host_present]
 source = "host/nn_vi.c"
 parts = [{block = "/* (cap: the rate this present was paced at"}, {block = "void hos_vi_native_presented("},
-         {block = "HLE(_ZN2nn2vi24QueryDisplayVrrSupported"}]
+         {block = "HLE(_ZN2nn2vi24QueryDisplayVrrSupported"}, {block = "HLE(_ZN2nn2vi30QueryDisplayCurrentRefreshRateEPNS0_11RefreshRateEPKNS0_7DisplayE"}]
 
 [pp_rows]
 source = "gpu/vk/settings/settings.cpp"
@@ -60,3 +60,7 @@ replace = [["#ifdef _WIN32", "#if TEST_WINDOWS"]]
 [pacing_fps_of]
 source = "host/nn_vi.c"
 block = "static int fps_of(int want) {"
+
+[pacing_shown_at]
+source = "host/vi_history.h"
+block = "static inline int64_t frame_shown_at("

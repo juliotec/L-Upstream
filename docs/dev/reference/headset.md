@@ -66,7 +66,7 @@ multiple of 8, as narrow as 3:4 (narrower keeps its width with fewer rows), past
 picture takes by default) fewer with the shape kept. An output of a shape of its own draws that shape, so the picture
 is the eye's size and shape, on the monitor's window too. The row's lock says the headset set it (`SET_BY_HEADSET`).
 Not asked: the row off, the View Screen in the room (`game: the VR Headset row is on with the View Screen in the room:
-the Output resolution as saved`), a run that sets `output_res` itself, the Handheld profile, the builder's shader
+the Output resolution as saved`), a run that sets `output_res` itself, the builder's shader
 preparation. The View is the start's: a change takes the picture's shape at the next start.
 The log has a `headset: asking ...` line, then `headset: the eye size WxH ...` or `headset: no eye size (why)`. No
 loader, runtime or headset answering, or a size under 640 x 360: the Output resolution as the player has it. The

@@ -125,6 +125,7 @@ const LsSettings& settings_now() {
     now_settings.frame_rate_cap_custom = opts.fps_cap_custom;
     return now_settings;
 }
+#include "cut/pacing_shown_at.inc"
 #include "cut/pp_host_pacing.inc"
 #include "cut/pp_host_present.inc"
 #include "cut/pp_rows.inc"
@@ -165,6 +166,8 @@ static const HostRow kHostRows[] = {   // (movie age -1: no player has updated)
     {"custom default 45", 7, 0, -1, 45, 45, 1, nullptr, nullptr}, {"40 preset", 8, 0, -1, 40, 40, 1, nullptr, nullptr},
     {"48 preset, Per frame", 9, 1, -1, 48, 48, 1, nullptr, nullptr}, {"72 preset", 11, 0, -1, 72, 72, 1, nullptr, nullptr},
     {"180 preset", 14, 0, -1, 180, 180, 1, nullptr, nullptr}, {"unknown cap row", 15, 0, -1, 60, 60, 1, nullptr, nullptr},
+    {"120, a game that follows the display", 2, 0, -1, 120, 120, 1, "HOS_DISPLAY_RATE", "1"},
+    {"uncapped, a game that follows the display", 6, 0, -1, 1000, 0, 1, "HOS_DISPLAY_RATE", "1"},
     {"120, menus at refresh", 2, 0, -1, 120, 120, 1, "HOS_MENU_CAP", "0"}, {"30 movie, menus at refresh", -1, 1, 0, 240, 30, 2, "HOS_MENU_CAP", "0"}};
 
 void host_row(const HostRow& r) {
@@ -198,6 +201,12 @@ void host_row(const HostRow& r) {
     guest_result = -1;
     _ZN2nn2vi24QueryDisplayVrrSupportedEPbPKNS0_7DisplayE();
     expect(guest[0] == 0 && guest_result == 0, name, "guest QueryDisplayVrrSupported");
+    // (the console's 60 to a game that does not follow the display; to one that does, the rate it is paced at)
+    const auto told = [&](int hz, const char* what) {
+        _ZN2nn2vi30QueryDisplayCurrentRefreshRateEPNS0_11RefreshRateEPKNS0_7DisplayE();
+        expect(guest32 == (uint32_t)(r.env && !std::strcmp(r.env, "HOS_DISPLAY_RATE") ? hz : 60) && guest_result == 0, name, what);
+    };
+    told(host_cap, "the display's rate");
 
     if (movie_age_ns < 0) {
         loading_now = 1;
@@ -230,6 +239,7 @@ void host_row(const HostRow& r) {
                                   : !menu_mhz ? host_cap : movie_raised && hz < 240 ? 240 : hz;
                 present();   // (the first present with the menu up: its refresh, schedule and game step)
                 expect(fps_max() == limit && presented_cap == (uint32_t)limit, name, "the game's rate in a menu");
+                told(limit, "the display's rate in a menu");
                 slept_ns = 0;
                 hos_vi_native_acquire(1);
                 const int64_t want = menu_mhz ? 1000000000000LL / menu_mhz

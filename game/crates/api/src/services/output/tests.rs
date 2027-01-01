@@ -30,94 +30,76 @@ fn line(o: &Output) -> String {
     s + &format!("; boot: {}x{}", c.boot_output_w, c.boot_output_h)
 }
 
-fn run(modes: &str, window: Size, main: Size, handheld: bool, ultrawide: bool, size: Size) -> Output {
+fn run(modes: &str, window: Size, main: Size, ultrawide: bool, size: Size) -> Output {
     let known = |s: Size| (s.0 > 0).then_some(s);
-    let start = Start { handheld, ultrawide, size, ..Start::default() };
+    let start = Start { ultrawide, size, ..Start::default() };
     Output::new(start, Screens { modes: parse_list(modes), window: known(window), main: known(main) })
 }
 
 #[test]
 fn the_sizes_pictures_and_shapes_are_the_renderers_before() {
-    let cases: [(&str, Size, Size, bool, bool, Size, &str); 11] = [
+    let cases: [(&str, Size, Size, bool, Size, &str); 10] = [
         (
             "",
             (1920, 1080),
             (1920, 1080),
-            false,
             true,
             (2560, 1440),
-            "sizes: 1280x720>1280x720 1920x1080>1920x1080n 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880; aspects: 16:9* 21:9 32:9; boot: 1920x1080",
+            "sizes: 1280x720>1280x720 1536x864>1536x864 1920x1080>1920x1080n 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880; aspects: 16:9* 21:9 32:9; boot: 1920x1080",
         ),
         (
             "",
             (3440, 1440),
             (3440, 1440),
-            false,
             true,
             (3440, 1440),
-            "sizes: 1280x720>1280x720 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440n 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880; aspects: 21:9* 32:9; boot: 3440x1440",
+            "sizes: 1280x720>1280x720 1536x864>1536x864 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440n 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880; aspects: 21:9* 32:9; boot: 3440x1440",
         ),
         (
             "1920x1080,2560x1440,5120x1440,3840x1080",
             (5120, 1440),
             (5120, 1440),
-            false,
             true,
             (0, 0),
-            "sizes: 1280x720>1280x720 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440n 5120x2160>5120x2160 5120x2880>5120x2880; aspects: 32:9* 21:9; boot: 5120x1440",
+            "sizes: 1280x720>1280x720 1536x864>1536x864 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440n 5120x2160>5120x2160 5120x2880>5120x2880; aspects: 32:9* 21:9; boot: 5120x1440",
         ),
         (
             "",
             (0, 0),
             (0, 0),
-            false,
             true,
             (1360, 768),
             // (no screen and no modes: the sizes offered before, 16:9 ones too, and the common ones)
-            "sizes: 1280x720>1280x720 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880 1360x768c; aspects: ?* 21:9 32:9; boot: 2560x1440",
+            "sizes: 1280x720>1280x720 1536x864>1536x864 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880 1360x768c; aspects: ?* 21:9 32:9; boot: 2560x1440",
         ),
         (
             "",
             (1280, 800),
             (1280, 800),
-            false,
             true,
             (1280, 800),
-            "sizes: 1280x720>1280x720 1280x800>1280x800n 1920x1080>1920x1080 1920x1200>1920x1200 2560x1080>2560x1080 2560x1440>2560x1440 2560x1600>2560x1600 2880x1800>2880x1800 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 3840x2400>3840x2400 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880; aspects: 16:10* 21:9 32:9; boot: 1280x800",
+            "sizes: 1280x720>1280x720 1280x800>1280x800n 1536x864>1536x864 1920x1080>1920x1080 1920x1200>1920x1200 2560x1080>2560x1080 2560x1440>2560x1440 2560x1600>2560x1600 2880x1800>2880x1800 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 3840x2400>3840x2400 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880; aspects: 16:10* 21:9 32:9; boot: 1280x800",
         ),
         (
             "",
             (2560, 1440),
             (5120, 1440),
             false,
-            false,
             (1920, 1080),
-            "sizes: 1280x720>1280x720 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440n 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880; aspects: 16:9* 21:9 32:9; boot: 2560x1440",
+            "sizes: 1280x720>1280x720 1536x864>1536x864 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440n 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880; aspects: 16:9* 21:9 32:9; boot: 2560x1440",
         ),
         (
             "1280x720,1920x1080,2560x1440,3840x2160,7680x4320",
             (3840, 2160),
             (3840, 2160),
-            false,
             true,
             (3000, 1200),
-            "sizes: 1280x720>1280x720 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160n 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880 3000x1200c; aspects: 16:9* 21:9 5:2 32:9; boot: 2560x1440",
-        ),
-        (
-            "",
-            (5120, 1440),
-            (5120, 1440),
-            true,
-            true,
-            (3840, 2160),
-            // (the Handheld profile: the game's 16:9 and the monitor's shape alone, its own size whatever the size)
-            "sizes: 1280x720>1280x720 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880; aspects: 32:9*; boot: 2560x1440",
+            "sizes: 1280x720>1280x720 1536x864>1536x864 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160n 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880 3000x1200c; aspects: 16:9* 21:9 5:2 32:9; boot: 2560x1440",
         ),
         (
             "1920x1200,2560x1600,3840x2400",
             (2560, 1600),
             (2560, 1600),
-            false,
             true,
             (3840, 2160),
             "sizes: 1280x800>1280x800 1920x1200>1920x1200 2560x1080>2560x1080 2560x1600>2560x1600n 2880x1800>2880x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2400>3840x2400 5120x1440>5120x1440 5120x2160>5120x2160 3840x2160c; aspects: 16:10* 21:9 32:9; boot: 2304x1440",
@@ -126,23 +108,21 @@ fn the_sizes_pictures_and_shapes_are_the_renderers_before() {
             "",
             (3440, 1440),
             (3440, 1440),
-            false,
             true,
             (1920, 1200),
-            "sizes: 1280x720>1280x720 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440n 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880 1920x1200c; aspects: 21:9* 16:10 32:9; boot: 3440x1440",
+            "sizes: 1280x720>1280x720 1536x864>1536x864 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440n 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880 1920x1200c; aspects: 21:9* 16:10 32:9; boot: 3440x1440",
         ),
         (
             "",
             (1080, 1920),
             (1080, 1920),
-            false,
             true,
             (0, 0),
-            "sizes: 1280x720>1280x720 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880; aspects: ?* 21:9 32:9; boot: 2560x1440",
+            "sizes: 1280x720>1280x720 1536x864>1536x864 1920x1080>1920x1080 2560x1080>2560x1080 2560x1440>2560x1440 3200x1800>3200x1800 3440x1440>3440x1440 3840x1080>3840x1080 3840x1600>3840x1600 3840x2160>3840x2160 5120x1440>5120x1440 5120x2160>5120x2160 5120x2880>5120x2880; aspects: ?* 21:9 32:9; boot: 2560x1440",
         ),
     ];
-    for (modes, window, main, handheld, ultrawide, size, want) in cases {
-        let got = line(&run(modes, window, main, handheld, ultrawide, size));
+    for (modes, window, main, ultrawide, size, want) in cases {
+        let got = line(&run(modes, window, main, ultrawide, size));
         assert_eq!(got, want, "modes {modes:?}, window {window:?}, size {size:?}");
     }
 }
@@ -181,7 +161,7 @@ fn the_default_is_the_games_or_a_smaller_screens_own() {
 
 #[test]
 fn another_monitors_shapes_are_offered_and_the_sizes_stay() {
-    let mut o = run("", (1920, 1080), (1920, 1080), false, true, (0, 0));
+    let mut o = run("", (1920, 1080), (1920, 1080), true, (0, 0));
     let (mut before, mut after) = (LsCapabilities::default(), LsCapabilities::default());
     o.capabilities(&mut before);
     o.follow(Screens { modes: Vec::new(), window: Some((3440, 1440)), main: Some((1920, 1080)) });
@@ -209,14 +189,14 @@ fn the_aspect_ratios_monitor_is_the_one_the_host_widened_to() {
     };
     let at = |w: u32, h: u32| Screens { modes: Vec::new(), window: Some((w, h)), main: Some((1920, 1080)) };
     // (Fullscreen saved on a 21:9 monitor beside a 16:9 main one: the host widens to 21:9)
-    let mut o = run("", (3440, 1440), (1920, 1080), false, true, (0, 0));
+    let mut o = run("", (3440, 1440), (1920, 1080), true, (0, 0));
     assert_eq!(shape(&o), [("21:9".to_owned(), true)]);
     // (the window there, then moved to the 16:9 main monitor: the picture is still the one widened at the start)
     o.relist(at(3440, 1440));
     o.follow(at(1920, 1080));
     assert_eq!(shape(&o), [("21:9".to_owned(), true)], "the window moved");
     // (windowed on the 16:9 main monitor, moved to the 21:9: still 16:9)
-    let mut o = run("", (1920, 1080), (1920, 1080), false, true, (0, 0));
+    let mut o = run("", (1920, 1080), (1920, 1080), true, (0, 0));
     o.relist(at(1920, 1080));
     o.follow(at(3440, 1440));
     assert_eq!(shape(&o), [("16:9".to_owned(), true)], "the window moved to the 21:9 monitor");
@@ -251,7 +231,7 @@ fn custom_is_last_empty_or_the_players_own_size() {
         assert_eq!(c.sizes().iter().filter(|z| z.custom == 1).count(), 1, "one Custom");
         (u32::from(last.w), u32::from(last.h))
     };
-    let mut o = run("", (1920, 1080), (1920, 1080), false, true, (0, 0));
+    let mut o = run("", (1920, 1080), (1920, 1080), true, (0, 0));
     assert_eq!(custom(&o), (0, 0), "none of the player's own: empty");
     o.chose((2560, 1440));
     assert_eq!(custom(&o), (0, 0), "a listed size is not Custom");
@@ -260,7 +240,7 @@ fn custom_is_last_empty_or_the_players_own_size() {
     o.chose((1920, 1200));
     assert_eq!(custom(&o), (1920, 1200), "the next one typed");
     assert!(o.summary().contains("21:9"), "the one before kept for its shape: {}", o.summary());
-    let started = run("", (1920, 1080), (1920, 1080), false, true, (3000, 1250));
+    let started = run("", (1920, 1080), (1920, 1080), true, (3000, 1250));
     assert_eq!(custom(&started), (3000, 1248), "the size started with, rounded down to 8");
 }
 
@@ -279,10 +259,10 @@ fn a_monitor_followed_leaves_custom_as_it_was() {
         window: Some((3440, 1440)),
         main: Some((1920, 1080)),
     };
-    let mut set = run("", (1920, 1080), (1920, 1080), false, true, (3000, 1250));
+    let mut set = run("", (1920, 1080), (1920, 1080), true, (3000, 1250));
     set.follow(other());
     assert_eq!(custom(&set), (3000, 1248), "a size of the player's own keeps its size");
-    let mut empty = run("", (1920, 1080), (1920, 1080), false, true, (0, 0));
+    let mut empty = run("", (1920, 1080), (1920, 1080), true, (0, 0));
     empty.follow(other());
     assert_eq!(custom(&empty), (0, 0), "an empty Custom stays empty");
     let mut c = LsCapabilities::default();
@@ -334,7 +314,7 @@ fn a_screens_modes_become_the_sizes_the_game_takes() {
     assert_eq!(shapes(&offered(&modes)), ["5:4", "4:3", "16:10", "16:9", "21:9", "32:9"]);
     assert_eq!(
         text(&with_common(&offered(&parse_list("1024x768,1280x720,1920x1080")))),
-        "1024x768 1280x720 1280x960 1440x1080 1600x1200 1920x1080 1920x1440 2048x1536 2560x1080 2560x1440 2880x2160 \
+        "1024x768 1280x720 1280x960 1440x1080 1536x864 1600x1200 1920x1080 1920x1440 2048x1536 2560x1080 2560x1440 2880x2160 \
          3200x1800 3440x1440 3840x1080 3840x1600 3840x2160 5120x1440 5120x2160 5120x2880",
         "the screen's shapes' common sizes, and the ultrawide ones whatever the screen"
     );
@@ -354,10 +334,10 @@ fn a_screens_modes_become_the_sizes_the_game_takes() {
 
 #[test]
 fn ultrawide_on_is_the_screens_shape_as_the_aspect_ratio_has_it() {
-    let o = run("1920x1080,2560x1080", (1920, 1080), (1920, 1080), false, false, (0, 0));
+    let o = run("1920x1080,2560x1080", (1920, 1080), (1920, 1080), false, (0, 0));
     assert!(o.follows_screen((0, 0), false), "16:9 on a 16:9 screen");
     assert!(!o.follows_screen((2560, 1080), true), "21:9 chosen on a 16:9 screen");
-    let o = run("1920x1080,3440x1440", (3440, 1440), (3440, 1440), false, false, (0, 0));
+    let o = run("1920x1080,3440x1440", (3440, 1440), (3440, 1440), false, (0, 0));
     assert!(!o.follows_screen((1920, 1080), false), "16:9 chosen on a 21:9 screen");
     assert!(o.follows_screen((1920, 1080), true));
     assert!(o.follows_screen((3440, 1440), false));
@@ -725,7 +705,7 @@ fn every_shape_offered_is_one_the_moves_reach_and_a_tall_size_comes_back() {
 /// No screen and no modes: the sizes offered before, the 16:9 ones among them, then the common wider ones (F1).
 #[test]
 fn no_screen_known_offers_the_sizes_before_with_their_16_9_ones() {
-    let o = run("", (0, 0), (0, 0), false, true, (0, 0));
+    let o = run("", (0, 0), (0, 0), true, (0, 0));
     let all = o.all();
     for s in [(1920, 1080), (2560, 1440), (3840, 2160), (2560, 1080), (5120, 1440)] {
         assert!(all.contains(&s), "{s:?} in {all:?}");
@@ -736,40 +716,15 @@ fn no_screen_known_offers_the_sizes_before_with_their_16_9_ones() {
 /// monitor (F4): widened on a 21:9 monitor, itself on a 16:9 one, and a size of its own shape or the game's own as is.
 #[test]
 fn a_16_9_size_with_the_monitors_shape_draws_the_widened_picture() {
-    let o = run("", (3440, 1440), (3440, 1440), false, true, (1920, 1080));
+    let o = run("", (3440, 1440), (3440, 1440), true, (1920, 1080));
     assert_eq!(o.widened_picture((1920, 1080)), Some((2584, 1080)));
     assert_eq!(o.widened_picture((2560, 1080)), None, "its own shape");
     assert_eq!(o.widened_picture(GAME), None, "the game's own, never widened");
-    let tv = run("", (1920, 1080), (1920, 1080), false, true, (1920, 1080));
+    let tv = run("", (1920, 1080), (1920, 1080), true, (1920, 1080));
     assert_eq!(tv.widened_picture((1920, 1080)), None, "a 16:9 monitor");
     let screens = || Screens { modes: Vec::new(), window: Some((3440, 1440)), main: Some((3440, 1440)) };
-    for (start, why) in [
-        (Start { handheld: true, ultrawide: true, ..Start::default() }, "the Handheld profile: docked only"),
-        (Start { aspect_set: true, ultrawide: true, ..Start::default() }, "HOS_ASPECT's shape"),
-    ] {
-        assert_eq!(Output::new(start, screens()).widened_picture((1920, 1080)), None, "{why}");
-    }
-}
-
-/// Under the Handheld profile the Aspect ratio is the game's 16:9 or the monitor's shape, at the handheld size whatever
-/// the Output resolution (docked only, as v4.1.0 drew it): no other shapes are offered, a size of a shape of its own
-/// shows the saved line (1 at most: a saved shape, `ultrawide=2` on, is the monitor's shape the host draws), and the
-/// Output resolution's sizes and pictures are the docked ones.
-#[test]
-fn the_handheld_profile_offers_the_games_16_9_and_the_monitors_shape_alone() {
-    let at = |handheld: bool| run("", (3440, 1440), (3440, 1440), handheld, true, (1920, 1080));
-    let (handheld, docked) = (at(true), at(false));
-    assert!(handheld.aspect_shapes().is_empty(), "{:?}", handheld.aspect_shapes());
-    assert!(!docked.aspect_shapes().is_empty(), "docked: the other shapes");
-    let mut c = LsCapabilities::default();
-    handheld.capabilities(&mut c);
-    assert_eq!(c.aspects(), [("21:9".to_owned(), true)], "the monitor's shape alone past the game's 16:9");
-    assert_eq!(handheld.aspect_value((5120, 1440)), None, "a 32:9 size: the saved line shows");
-    assert_eq!(docked.aspect_value((5120, 1440)), Some(2), "docked: its own shape, 32:9");
-    // (no value past the monitor's shape moves anything: none is offered)
-    assert_eq!(handheld.aspect_output((1920, 1080), 2), None);
-    assert_eq!(pictures(&handheld).len(), pictures(&docked).len(), "the Output resolution's list as docked");
-    assert_eq!(handheld.widened_picture((1920, 1080)), None, "the Output resolution: docked only");
+    let start = Start { aspect_set: true, ultrawide: true, ..Start::default() };
+    assert_eq!(Output::new(start, screens()).widened_picture((1920, 1080)), None, "HOS_ASPECT's shape");
 }
 
 /// A size offered and its picture.

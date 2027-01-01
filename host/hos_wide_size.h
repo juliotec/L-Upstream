@@ -70,11 +70,9 @@ static inline int hos_wide_eye(int headset, unsigned w, unsigned h) {
 /* Whether the start's picture keeps the game's 16:9 though the run asks for a shape w x h (a screen's, HOS_ASPECT's;
    0 x 0 none): the game's own size (no Output resolution chosen) for a screen, whose frame a wider or narrower camera
    was only squeezed into (host/hos_main.c). Not with an output chosen (its picture is drawn at that shape), not at a
-   headset's eye (hos_wide_eye), and not under the Handheld profile (handheld, as the run started): handheld takes the
-   Aspect ratio as v4.1.0 did, its own frame (1536 x 864) with the cameras at the shape, which the presenter fits to it
-   (hos_aspect_ratio). */
-static inline int hos_wide_keeps_16_9(int chosen, int handheld, int headset, unsigned w, unsigned h) {
-    return h && !chosen && !handheld && !hos_wide_eye(headset, w, h);
+   headset's eye (hos_wide_eye). */
+static inline int hos_wide_keeps_16_9(int chosen, int headset, unsigned w, unsigned h) {
+    return h && !chosen && !hos_wide_eye(headset, w, h);
 }
 
 /* The shape the start's picture takes (host/hos_main.c): HOS_ASPECT's (aspect_set, its shape an x ad: 0 x 0 none, "0")

@@ -70,7 +70,7 @@ static volatile LONG stick_held;        /* (nn_hid.c: the camera's keys or a pad
 /* (the other nodes: the aiming node's update, or a turn function, the locked-on aim or Z-targeting, took the mouse then
    (hos_mouse_cam_aim_ran, hos_mouse_cam_turn_ran); ZR, the aim, and L, the item wheel, as nn_hid.c reads them, and when
    ZR went down) */
-static volatile LONG64 aim_hook_ns, turn_hook_ns, zr_down_ns;
+static volatile LONG64 aim_hook_ns, turn_hook_ns, look_hook_ns, zr_down_ns;
 static volatile LONG zr_held, wheel_held;
 #define AIM_WAIT_NS 250000000LL   /* (after ZR goes down the motion waits this long for the aiming node's first update) */
 
@@ -117,6 +117,9 @@ static int aim_live(void) {
 static int turn_live(void) {
     return nodes_free() && hos_now_ns() - InterlockedCompareExchange64(&turn_hook_ns, 0, 0) < LIVE_NS;
 }
+
+/* Whether a game's own look (hos_mouse_cam_look_ran) takes it: whatever is held, as L and R are Ocarina's alone */
+static int look_live(void) { return hos_now_ns() - InterlockedCompareExchange64(&look_hook_ns, 0, 0) < LIVE_NS; }
 
 /* nn_hid.c, with each read of the controller: 1 while the game leaves the camera to the player, 0 while it takes the
    right stick for its own use (L, the item wheel; R) */
@@ -184,6 +187,9 @@ int hos_mouse_cam_nodes_free(void) { return nodes_free(); }
 void hos_mouse_cam_aim_ran(void) { InterlockedExchange64(&aim_hook_ns, hos_now_ns()); }
 void hos_mouse_cam_turn_ran(void) { InterlockedExchange64(&turn_hook_ns, hos_now_ns()); }
 
+/* A camera of a game's own code took the mouse now, one that no button takes the right stick from (look_live) */
+void hos_mouse_cam_look_ran(void) { InterlockedExchange64(&look_hook_ns, hos_now_ns()); }
+
 /* The aims' turn against the camera's: the menu's Mouse aim sensitivity, 25 to 400 percent of the Mouse sensitivity,
    read at each turn; 1 (the camera's own) outside its range */
 double hos_mouse_cam_aim_scale(void) {
@@ -202,9 +208,9 @@ int hos_mouse_native(void) {
     static int64_t live_ns;   /* (a camera took the mouse then) */
     if (!said) said = 1, hos_log("mouse native: on (the menu's Mouse camera)");
     const int64_t now = hos_now_ns();
-    if (aim_live() || turn_live() || free_look()) {
+    if (look_live() || aim_live() || turn_live() || free_look()) {
         waited = 0, live_ns = now;
-        debug_owner(aim_live() ? "the aiming camera's" : turn_live() ? "another camera's (riding, an event, a lock-on)"
+        debug_owner(look_live() ? "the game's own camera's" : aim_live() ? "the aiming camera's" : turn_live() ? "another camera's (riding, an event, a lock-on)"
                                                                        : "the camera's that follows Link");
     } else {
         /* ZR is held and a camera had the mouse a moment ago, or ZR just went down: the aiming node's first update is a

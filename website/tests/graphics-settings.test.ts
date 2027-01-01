@@ -287,7 +287,7 @@ test('the menu\'s rows are the declarations as the menu lays them out, each hidd
 test('cards take the menu\'s help, the source restart flag and the table\'s conditions', () => {
   const settings = readGraphicsSettings(page, menu).flatMap(group => group.settings);
   const find = name => settings.find(setting => setting.name === name);
-  assert.equal(find('Profile').summary, 'Runs the game as the console docked or handheld.');
+  assert.equal(find('Profile').summary, 'Tells the game the console is docked or in the hands. The Output resolution sets the picture\'s size in both.');
   assert(settings.every(setting => setting.summary), 'every card has the menu\'s description');
   assert(!settings.some(setting => /Applies after/.test(setting.summary)));
   assert.deepEqual(settings.filter(setting => setting.restart).map(setting => setting.name),
@@ -337,7 +337,7 @@ test('cards retain markup, stable anchors, conditions and a readable no-JS fallb
   assert(result.includes('data-settings-filters hidden'));
   assert(result.includes('<li class="graphics-badge-restart">After a restart</li>'));
   assert(result.includes('<li>With HUD layout set to Custom</li>'));
-  assert(result.includes('<p class="graphics-summary">Runs the game as the console docked or handheld.</p>'));
+  assert(result.includes('<p class="graphics-summary">Tells the game the console is docked or in the hands.'));
   // (a row of links, one a tab, to that tab's heading; each Graphics section keeps its anchor)
   const nav = result.match(/<nav class="graphics-tabs"[\s\S]*?<\/nav>/)[0];
   assert.deepEqual([...nav.matchAll(/<a href="#([^"]+)">([^<]+)<\/a>/g)].map(m => [m[1], m[2]]),

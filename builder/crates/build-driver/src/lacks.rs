@@ -83,7 +83,8 @@ pub fn note(game: &games::Game, image: &Path, root: &Path, r: &Reporter) -> buil
             return Ok(());
         }
     };
-    let said: Vec<String> = summary(&all).into_iter().chain(mouse.then(|| MOUSE.into())).collect();
+    let said: Vec<String> =
+        summary(&all).into_iter().chain(own_fibers(image)).chain(mouse.then(|| MOUSE.into())).collect();
     for line in &said {
         r.log(line.clone());
     }
@@ -93,6 +94,16 @@ pub fn note(game: &games::Game, image: &Path, root: &Path, r: &Reporter) -> buil
     Ok(())
 }
 
+/// The warning of a game that changes stacks in a way of its own the host does not do.
+fn own_fibers(image: &Path) -> Option<String> {
+    let image = image::Image::load(image).ok()?;
+    let modules = image.modules().iter().filter_map(|m| {
+        let text = m.text()?;
+        Some((m.name.as_str(), text.start, image.read(text.start, (text.end - text.start) as usize)?))
+    });
+    image::own_fibers::warning(&image::own_fibers::find(modules))
+}
+
 /// What a run of the game ran into that Longshot does not have, by its log: each thing once, in the order it came.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Met {
@@ -100,6 +111,8 @@ pub struct Met {
     pub functions: Vec<(String, String)>,
     /// Its shader programs that could not be translated, as the log says each.
     pub programs: Vec<String>,
+    /// That it showed no picture, and what its threads waited in (host/no_picture.c).
+    pub no_picture: Option<String>,
 }
 
 impl Met {
@@ -117,6 +130,8 @@ impl Met {
                 .find_map(|said| line.split_once(said)?.1.split_once(" is not implemented"))
             {
                 met.function("nvn", name);
+            } else if let Some((_, rest)) = line.split_once("] no picture after ") {
+                met.no_picture = Some(format!("It showed no picture after {}", rest.trim()));
             } else if let Some((_, rest)) = line.split_once("program ")
                 && let Some((key, why)) = rest.split_once(" not translated: ")
                 && key.len() == 16
@@ -143,6 +158,7 @@ impl Met {
         } else {
             format!("The game stopped by itself or was ended (status {status}).")
         }];
+        out.extend(self.no_picture.clone());
         if self.functions.is_empty() && self.programs.is_empty() {
             out.push("It ran into nothing that Longshot is known to lack.".into());
             return out;
@@ -197,7 +213,8 @@ const MOUSE_READS: [&str; 2] = [
 
 /// [`missing`], and whether the game reads a Joy-Con 2's mouse sensor.
 fn of_image(image: &Path, host: &Path) -> Result<(Vec<Missing>, bool), String> {
-    let sdk = Host::read(host).map_err(|e| e.to_string())?.implemented;
+    let mut sdk = Host::read(host).map_err(|e| e.to_string())?.implemented;
+    sdk.insert(image::build::c_ident(image::own_fibers::SYMBOL)); // (no import: the host has it whatever its sources say)
     let table = host.join("nvn_native.c");
     let nvn = std::fs::read_to_string(&table)
         .map_err(|e| format!("{}: {e}: --host names a checkout's host/", table.display()))?;
@@ -272,7 +289,8 @@ mod tests {
             [hos b] nvn: nvnFoo is not implemented: answered 0 (x0 0x1 x1 0x2 x2 0x3, lr 0x5)\n\
             \xff not text\n\
             [hos host] vk: program 00112233445566ff not translated: TXD.LC\n\
-            [hos host] vk: not translated: 1 program (named above)\n";
+            [hos host] vk: not translated: 1 program (named above)\n\
+            [hos host] no picture after 30 s. Its threads are in: MainThread: nn::os::WaitEvent\n";
         let met = Met::read(&log[..]);
         assert_eq!(
             met.functions,
@@ -282,6 +300,10 @@ mod tests {
         let text = met.report(0).join("\n");
         assert!(text.contains("called 2 functions") && text.contains("the picture:\n  nvnFoo"), "{text}");
         assert!(!text.contains("0x"), "{text}");
+        assert_eq!(
+            text.lines().nth(1),
+            Some("It showed no picture after 30 s. Its threads are in: MainThread: nn::os::WaitEvent")
+        );
         assert_eq!(Met::default().report(1).len(), 2);
     }
 

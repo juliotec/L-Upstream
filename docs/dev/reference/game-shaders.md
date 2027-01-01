@@ -67,7 +67,7 @@ Characters are not listed here: their programs change with the place, and the re
 
 | Role | The program | What the renderer does |
 |---|---|---|
-| `letters` | One that draws letters from a texture that keeps them as pictures of their coverage. `coverage`: the channel it is in, 0 to 3 | Gives a letter drawn larger than it is kept an edge one pixel wide ([letters](#letters)) |
+| `letters` | One that draws letters from a texture that keeps them as pictures of their coverage. `coverage`: the channel it is in, 0 to 3; `border`: 1 when that channel holds each letter with its border, the border in its lower half and the letter in its upper one, else 0 | Gives a letter drawn larger than it is kept an edge one pixel wide ([letters](#letters)) |
 
 ### Programs a driver gets wrong
 
@@ -96,7 +96,13 @@ stay the game's, and at 1:1 and below the picture is the game's own. `RX_VK_LETT
 
 The program is not enough: an interface's program draws pictures as well. The package says which texture holds letters **and nothing
 else**, with `host_sys::textures::letters` at a hook site where the game writes into it; a
-texture nobody named is drawn as before. The key is the program's own, not a stage's.
+texture nobody named is drawn as before. The key is the program's own, not a stage's. The texture may be a 2D one or an array of
+them, sampled plainly (no bias, offset or level given by the program).
+
+How to find it: dump a frame with text (`RX_VK_DUMP_ARGS=1`, and `RX_VK_DUMP_SAMPLED` for the pictures a program samples). The
+program that draws the letters samples one texture with many small letters in it; its translation (`RX_VK_IR=<key>`) says which
+channel is read and what is done with it. A program that compares the value with a half and draws something else below it has the
+border there: `border=1`. Then find where the game makes or fills that texture, for the hook site.
 
 A game that makes its letters from outlines at the size it draws them, or keeps distances in place of coverage, needs none of this.
 

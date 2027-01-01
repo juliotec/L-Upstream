@@ -42,6 +42,7 @@ void hos_mouse_native_held(int zr, int wheel);
 int hos_mouse_cam_nodes_free(void);
 void hos_mouse_cam_aim_ran(void);
 void hos_mouse_cam_turn_ran(void);
+void hos_mouse_cam_look_ran(void);
 double hos_mouse_cam_aim_scale(void);
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
@@ -124,6 +125,12 @@ int main(void) {
     CHECK(hos_mouse_native() == 1);
     clock_ns += 200000000LL;
     CHECK(hos_mouse_native() == -1);
+    hos_mouse_native_free(0), hos_mouse_native_held(0, 1);   /* another game's camera: L and R are buttons like the others */
+    hos_mouse_cam_look_ran(), move_x = 6;
+    CHECK(hos_mouse_native() == 1 && move_x == 6);
+    clock_ns += 200000000LL;
+    CHECK(hos_mouse_native() == -1);
+    hos_mouse_native_free(1), hos_mouse_native_held(0, 0), move_x = 0;
     /* the menu's Mouse aim sensitivity: 25 to 400 percent of the camera's; outside it, the camera's */
     CHECK(hos_mouse_cam_aim_scale() == 1.0);
     aim_percent = 200; CHECK(hos_mouse_cam_aim_scale() == 2.0);

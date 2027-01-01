@@ -8,6 +8,7 @@
 
 pub mod build;
 pub mod fits;
+pub mod own_fibers;
 
 use serde::Deserialize;
 use std::collections::BTreeMap;

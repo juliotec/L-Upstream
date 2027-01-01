@@ -1028,7 +1028,7 @@ pub trait SettingsAtStart: Send + Sync {
     fn output_sizes(&self) -> Option<((u32, u32), (u32, u32))> {
         None
     }
-    /// Whether the Output resolution takes no live preview this run: handheld at the start, or the size the
+    /// Whether the Output resolution takes no live preview this run: the size is the
     /// run's (`LONGSHOT_SET`).
     fn preview_held(&self) -> bool {
         true

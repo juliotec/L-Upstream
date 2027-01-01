@@ -1368,10 +1368,11 @@ const game_shaders::Entry* letters_role(const Program& p) {
                ? game_shaders::table().find(game_shaders::Role::Letters, p.key) : nullptr;
 }
 /// (longshot) The letters' bit of a texture descriptor's answer, where the program and the descriptor go by it: a program of the
-/// role `letters` (game_shaders.h), at a plain 2D texture. Everywhere else it is no answer: the same variant for any texture
+/// role `letters` (game_shaders.h), at a plain 2D texture or its layers. Everywhere else it is no answer: the same variant for any texture
 uint8_t letters_answer(const Program& p, const Shader::TextureDescriptor& d, uint8_t type) {
     if (!(type & kLettersAnswer) || !letters_role(p) || !letters_on()) return 0;
-    return d.type == Shader::TextureType::Color2D && !d.is_depth && !d.is_integer && d.count == 1 ? kLettersAnswer : 0;
+    const bool flat = d.type == Shader::TextureType::Color2D || d.type == Shader::TextureType::ColorArray2D;
+    return flat && !d.is_depth && !d.is_integer && d.count == 1 ? kLettersAnswer : 0;
 }
 // Only ignore an answer bit when the translated module already has the corresponding type.
 // Keep the entries themselves: handle/version tracking and binding-stage masks still use them.
@@ -1520,6 +1521,14 @@ void record_answers(Program& p, const NvnState& s, bool textures, const std::vec
     if (answers_in && answers_fit(p, here)) {
         for (const Program::Answer& a : here)
             if (!is_texel(a)) p.answers.push_back(a);
+        // (a list from before the program had the role `letters` says it asks nothing of its textures: a variant with no answer
+        // would be taken for any texture, and the letters never drawn as such)
+        const auto asked = [](const Program::Answer& a) { return !is_texel(a) && !a.image; };
+        if (letters_role(p) && std::none_of(p.answers.begin(), p.answers.end(), asked))
+            for (size_t k = 0; k < p.stages.size(); k++)
+                for (size_t i = 0; i < p.stages[k].info.texture_descriptors.size(); i++)
+                    if (p.stages[k].info.texture_descriptors[i].count == 1)
+                        p.answers.push_back({(uint16_t)k, (uint16_t)i, declared_answer(p, k, i, false)});
         for (Program::Answer a : texel) {
             a.type = canonical_answer(p, a, a.type);
             p.answers.push_back(a);
@@ -2596,7 +2605,7 @@ void translate_into(Program& p, const NvnState& s, const Code* vsc, const Code* 
                     Stage read;   // (the stage as descriptor_handle asks for it)
                     read.nvn_stage = 1, read.info = fs->program.info, read.c1 = fsc->c1;
                     letters = letters_of(s, p, read, p.stages.size());
-                    Shader::Optimization::LettersPass(fs->program, *letters, (uint32_t)role->values[0]);
+                    Shader::Optimization::LettersPass(fs->program, *letters, (uint32_t)role->values[0], role->values[1] != 0);
                     questions++;   // (its variants go by the texture: the answers are recorded)
                 }
                 if (Shader::Backend::SPIRV::frag_nan_guard) {   // (RX_VK_NAN_GUARD=0: off, vk_coopmat.cpp coopmat_init)

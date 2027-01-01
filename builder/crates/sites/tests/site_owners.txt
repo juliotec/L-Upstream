@@ -308,6 +308,7 @@ pool.eventFlags	game/oot
 output.nativeRebuild	game/oot
 output.windowSize	game/oot
 output.displayList	game/oot
+output.displayMost	game/oot
 output.sceneSize	game/oot
 output.sceneWidth	game/oot
 output.sceneHeight	game/oot

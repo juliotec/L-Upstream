@@ -88,6 +88,12 @@ int main(void) {
     hos_prompts_live();
     if (shows != 1 || shown_face != 5 || shown_bind != 0x46 || live_face_now != 5) return bad("a change is not written");
     if (hos_prompts_romfs(SIZES_PATH "x.rsizetable.zs", NULL, out, sizeof out)) return bad("a size table of ours served");
+    chosen_binding = 9;
+    hos_prompts_picture_loaded();
+    if (shows != 2 || shown_bind != 9) return bad("a picture the game read by itself is not shown with the controls");
+    live_face_now = -1;
+    hos_prompts_picture_loaded();
+    if (live_face_now != 5 || shows != 3) return bad("the first one does not start the changes");
     if (others) return bad("a part this game has not was looked for");
     puts("ok");
     return 0;

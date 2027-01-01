@@ -860,8 +860,8 @@ fn unavailable_turf_shows_the_original_fallback_and_locks_the_choice() {
 
 /// The Aspect ratio is locked only where something else chooses the picture (`HOS_ASPECT`). An Output resolution of any
 /// shape, on any monitor (a 16:9 one too), leaves the choice to the player: the two rows move each other (a third
-/// shape's size shows that shape, `settings::service`'s `options_value`). The Handheld profile takes it too, as v4.1.0
-/// did: the game's 16:9 or the monitor's shape at the handheld size.
+/// shape's size shows that shape, `settings::service`'s `options_value`). The Handheld profile
+/// takes it as docked.
 #[test]
 fn the_aspect_ratio_is_locked_only_where_something_else_chooses_the_picture() {
     use crate::services::output::{Output, Screens, Start};

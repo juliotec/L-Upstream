@@ -9,7 +9,7 @@ struct Out {
     uint32_t w, h;
 };
 
-// (the picture the run shows: the host's, the Handheld profile's 1536x864; and the 3D's size at a share of it, in its
+// (the picture the run shows: the host's; and the 3D's size at a share of it, in its
 // twelfths)
 Out shown_output();
 int twelfths(float scale);

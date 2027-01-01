@@ -196,6 +196,8 @@ int hos_mouse_cam_nodes_free(void);
 void hos_mouse_cam_aim_ran(void);
 /* host/mouse_native.c: a turn function, the locked-on aim or Z-targeting ran now (likewise). */
 void hos_mouse_cam_turn_ran(void);
+/* host/mouse_native.c: a camera of a game's own code took the mouse now, whatever buttons are held (likewise). */
+void hos_mouse_cam_look_ran(void);
 /* host/mouse_native.c: the menu's Mouse aim sensitivity as a factor of the camera's (1 the same). */
 double hos_mouse_cam_aim_scale(void);
 /* host/mouse_native.c: 1 with `HOS_MOUSE_DEBUG` on. */
@@ -220,8 +222,10 @@ int64_t hos_mod_screenshot(const char *path);
 int hos_mod_screenshot_state(int64_t ticket);
 /* host/nn_applet.c: the Output resolution's width (`height` 0) or height (1); 2560 x 1440 as the game ships. */
 uint32_t hos_output_size(int height);
-/* host/nn_applet.c: 1 where the run has an Output resolution of its own, 0 for the game's own size (2048 x 1152, the
-   Handheld profile's frame). */
+/* host/nn_applet.c: the size a game is told its display has, the picture's; 3840 x 2160 while no Output resolution is
+   chosen at 16:9. */
+void hos_display_size(uint32_t *w, uint32_t *h);
+/* host/nn_applet.c: 1 where the run has an Output resolution of its own, 0 for the game's own size (2048 x 1152). */
 int hos_output_chosen(void);
 /* host/nn_applet.c: the render targets' GPU pool for this output, from the game's `game` bytes (with the sun
    shadows' room it grants, `hos_shadow_res_granted`). */
@@ -656,6 +660,9 @@ int hos_fs_resolve_read(const char *guest, char *out, size_t cap);
 /* The button prompts' file for a RomFS path by its key (lower case, '/'), written into `out` (`cap` bytes, UTF-8,
    NUL-ended): 1 with one, 0 none. `mod_file`: a mod's file for the path (UTF-8), or null. */
 int hos_prompts_romfs(const char *key, const char *mod_file, char *out, size_t cap);
+/* A game's code found a picture with buttons in the memory the game read it into (prompt-files' `pictures::loaded`): shown
+   with the player's controls before this returns, and again as they change. */
+void hos_prompts_picture_loaded(void);
 /* The launch's accepted Guide resource, if this exact RomFS key belongs to it. */
 int hos_prompts_startup_file(const char *key, char *out, size_t cap);
 /* The entry the button prompts' font needs in a size table whose entry for the game's font is `entry`: `entry`
@@ -698,6 +705,9 @@ void hos_mouse_item_wheel(int notches);
 
 /* 1 while the PC's mouse or a gyroscope aims as a Joy-Con 2 laid down, in a game that plays with one (host/joycon_mouse.c) */
 int hos_joycon_mouse_laid(void);
+/* (host/joycon_mouse.c) the game's own code lends the game the mouse as a Joy-Con 2's, a pointer over a picture of width by
+   height, or takes it back (0, 0) */
+void hos_joycon_mouse_lend(int width, int height);
 
 /* ---- the mouse in the game's own menus (host/display.c; on Linux host/posix/display_sdl.c, which has no pointing in
    them: only a game screen up or gone). The rest is Windows only, as the game's menus' pointing is (game-core's

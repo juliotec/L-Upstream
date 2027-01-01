@@ -2359,20 +2359,14 @@ impl Settings {
         self.fire_with(main, storage, || running.to_vec())
     }
 
-    /// The Profile saved is Handheld (`handheld_profile`'s line, as the next start reads it).
-    fn handheld_saved(&self) -> bool {
-        self.options.line("handheld_profile").and_then(|t| leading_int(&t)).unwrap_or(0) != 0
-    }
-
     /// The Aspect ratio and the Output resolution kept one picture (`services::output`): the player's change of one
     /// (`key`, from the menu, its Reset or the control bridge alike) moves the other, as the player's change too. The
     /// Aspect ratio moves the Output resolution to the same height at its shape (the game's 16:9, the monitor's, or
     /// another: 4:3 from 1920x1080 is 1440x1080; typed as Custom's where the list has no such size; the game's own
     /// 2048x1152 back by its own value; a shape with no size the game takes there sets the Aspect ratio back to the
     /// picture the Output resolution draws); an Output resolution chosen sets the Aspect ratio to the shape it draws (a
-    /// shape of its own shows as itself: `options_value`). Not under the Handheld profile (saved), whose Output
-    /// resolution is docked only and stays as it is (a shape past the monitor's saves as the monitor's: `fire_with`),
-    /// nor under `HOS_ASPECT`, which chooses the picture itself, nor into a row the run sets or its mod locked.
+    /// shape of its own shows as itself: `options_value`). Not under
+    /// `HOS_ASPECT`, which chooses the picture itself, nor into a row the run sets or its mod locked.
     fn pair_follows(&mut self, storage: &mut Storage, id: &str, key: &str) {
         use crate::services::{devices, output};
         let line = |k: &str| self.options.line(k);
@@ -2380,8 +2374,7 @@ impl Settings {
             // (the player's own Output resolution: the way back no longer returns a size they moved from)
             devices::forget_move();
         }
-        let handheld = line("handheld_profile").and_then(|t| leading_int(&t)).unwrap_or(0) != 0;
-        if handheld || host_sys::paths::switch("HOS_ASPECT").is_some() {
+        if host_sys::paths::switch("HOS_ASPECT").is_some() {
             return;
         }
         let headset = headset_run(&*self.options);
@@ -2470,22 +2463,6 @@ impl Settings {
         {
             return;
         }
-        // (the Handheld profile (saved) draws the game's 16:9 or the monitor's shape: a shape past the monitor's
-        // (from the docked list while a change to Handheld waits for the restart, or the control bridge's) is the
-        // monitor's shape before it is compared or written, the one already shown too; a value past the list is
-        // left for the codec to refuse)
-        let clamped = SettingValue::Int(1);
-        let v = match v {
-            Some(&SettingValue::Int(shape))
-                if id == "system/graphics"
-                    && key == "ultrawide"
-                    && self.handheld_saved()
-                    && (2..=aspect_last(sampled)).contains(&shape) =>
-            {
-                Some(&clamped)
-            }
-            v => v,
-        };
         let (s, ver, kept) = (n.specs[i].clone(), n.ver, Kept::of(n.decls[i].store));
         // (a preset: its mod's settings, Custom's values remembered or put back first and its rows filled in after)
         let preset = Self::is_preset(&n.specs, key).then(|| n.specs.clone());
@@ -3252,116 +3229,6 @@ mod tests {
         devices::set_output_for_tests(Some(started(false)));
         assert_eq!(shown("0"), Some(J::from(0)), "a screen's run: the game's 16:9, as saved");
         assert_eq!(shown("1"), Some(J::from(0)), "the row turned on for the next start: still the game's 16:9");
-        devices::set_output_for_tests(None);
-        host_sys::settings_link::fake_set(None, None);
-    }
-
-    /// Under the Handheld profile the Aspect ratio is the game's 16:9 or the monitor's shape, drawn at the handheld
-    /// size whatever the Output resolution (docked only): a saved shape (`ultrawide=2` on, which the host reads as
-    /// `!= 0`) and an Output resolution of a shape of its own show the line, 1 at most; a value past the two is
-    /// refused; and a choice leaves the saved Output resolution as it is.
-    #[test]
-    fn under_the_handheld_profile_the_aspect_ratio_is_two_pictures_and_leaves_the_output_resolution() {
-        let _one =
-            crate::services::settings_host::FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        use crate::services::{devices, output};
-        host_sys::fake::reset();
-        let screen = (3440, 1440);
-        let modes = vec![screen, (1440, 1080), (2560, 1080), (1920, 1080), (5120, 1440)];
-        let o = output::Output::new(
-            output::Start { handheld: true, ultrawide: true, size: (1440, 1080), ..output::Start::default() },
-            output::Screens { modes, window: Some(screen), main: Some(screen) },
-        );
-        let mut caps = host_sys::settings_link::LsCapabilities::default();
-        o.capabilities(&mut caps);
-        host_sys::settings_link::fake_set(Some(caps.clone()), None);
-        devices::set_output_for_tests(Some(o));
-        devices::forget_move();
-
-        let path = format!("{}/../../mods/graphics/mod.toml", env!("CARGO_MANIFEST_DIR"));
-        let man =
-            crate::manifest::parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("graphics");
-        let spec = man.settings.iter().find(|s| s.id == "ultrawide").expect("the Aspect ratio");
-        for (size, line, value) in [
-            ("1440x1080", "0", 0),
-            ("1440x1080", "1", 1),
-            ("1440x1080", "3", 1),
-            ("5120x1440", "2", 1),
-            ("1920x1080", "4", 1),
-            ("2560x1080", "0", 0),
-        ] {
-            let opts = MemOptions::with(&[("ultrawide", line), ("output_res", size), ("handheld_profile", "1")]);
-            assert_eq!(options_value(&opts, spec), Some(J::from(value)), "{size}, ultrawide={line}");
-        }
-        for (v, ok) in [(0, true), (1, true), (2, false)] {
-            assert_eq!(options_lines(spec, &J::from(v), Some(&caps)).is_ok(), ok, "{v}");
-        }
-
-        let decls: Vec<SettingDecl> = man.settings.iter().map(crate::settings::decl::decl_of).collect();
-        let main = MainThread::for_tests();
-        let mut st = storage();
-        let opts =
-            Arc::new(MemOptions::with(&[("output_res", "1440x1080"), ("ultrawide", "0"), ("handheld_profile", "1")]));
-        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
-        s.declare_native("system/graphics", Version::new(1, 0, 0), &decls);
-        s.fire(&main, &mut st, &[]);
-        let mut pick = |v: i64| {
-            s.menu().set("system/graphics", "ultrawide", SettingValue::Int(v));
-            s.fire(&main, &mut st, &[]);
-            (opts.line("output_res").unwrap_or_default(), opts.line("ultrawide").unwrap_or_default())
-        };
-        assert_eq!(pick(1), ("1440x1080".into(), "1".into()), "the monitor's shape: the docked size stays");
-        assert_eq!(pick(0), ("1440x1080".into(), "0".into()), "the game's 16:9: the docked size stays");
-        devices::set_output_for_tests(None);
-        host_sys::settings_link::fake_set(None, None);
-    }
-
-    /// A docked run with the Profile changed to Handheld, waiting for its restart, still lists the docked shapes: one
-    /// picked saves as the monitor's shape, the picture the Handheld profile draws, and the docked Output resolution
-    /// stays as it is (no `ultrawide=3` left for the next docked run to widen 1920x1080 by), the shape already shown
-    /// too.
-    #[test]
-    fn a_shape_picked_while_the_handheld_profile_waits_for_the_restart_saves_as_the_monitors_shape() {
-        let _one =
-            crate::services::settings_host::FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        use crate::services::{devices, output};
-        host_sys::fake::reset();
-        let screen = (3440, 1440);
-        let modes = vec![screen, (1440, 1080), (2560, 1080), (1920, 1080), (5120, 1440)];
-        let o = output::Output::new(
-            output::Start { ultrawide: true, size: (1920, 1080), ..output::Start::default() },
-            output::Screens { modes, window: Some(screen), main: Some(screen) },
-        );
-        let four_three = 2 + i64::try_from(o.aspect_shapes().iter().position(|s| s == "4:3").expect("4:3")).unwrap();
-        let mut caps = host_sys::settings_link::LsCapabilities::default();
-        o.capabilities(&mut caps);
-        host_sys::settings_link::fake_set(Some(caps), None);
-        devices::set_output_for_tests(Some(o));
-        devices::forget_move();
-
-        let path = format!("{}/../../mods/graphics/mod.toml", env!("CARGO_MANIFEST_DIR"));
-        let man =
-            crate::manifest::parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("graphics");
-        let decls: Vec<SettingDecl> = man.settings.iter().map(crate::settings::decl::decl_of).collect();
-        let main = MainThread::for_tests();
-        let mut st = storage();
-        let opts =
-            Arc::new(MemOptions::with(&[("output_res", "1920x1080"), ("ultrawide", "1"), ("handheld_profile", "1")]));
-        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
-        s.declare_native("system/graphics", Version::new(1, 0, 0), &decls);
-        s.fire(&main, &mut st, &[]);
-        let mut pick = |v: i64| {
-            s.menu().set("system/graphics", "ultrawide", SettingValue::Int(v));
-            s.fire(&main, &mut st, &[]);
-            (opts.line("output_res").unwrap_or_default(), opts.line("ultrawide").unwrap_or_default())
-        };
-        assert_eq!(pick(3), ("1920x1080".into(), "1".into()), "a shape: the monitor's, the docked size stays");
-        assert_eq!(pick(0), ("1920x1080".into(), "0".into()), "the game's 16:9: the docked size stays");
-        assert_eq!(pick(999), ("1920x1080".into(), "0".into()), "a value past the list: refused, nothing changes");
-        // (1440x1080 shows its own 4:3: picking the 4:3 already shown saves the monitor's shape too)
-        opts.set_line("output_res", "1440x1080");
-        opts.set_line("ultrawide", "1");
-        assert_eq!(pick(four_three), ("1440x1080".into(), "1".into()), "the shape already shown: the monitor's");
         devices::set_output_for_tests(None);
         host_sys::settings_link::fake_set(None, None);
     }

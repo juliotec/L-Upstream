@@ -67,3 +67,6 @@ ls_test(vcore_video_acquire SOURCES vcore_video_acquire.cpp NO_DOCTEST CUTS vc_v
 foreach(c threads deep refused)
   ls_test(setjmp_context_${c} SOURCES setjmp_context.c NO_DOCTEST CUTS threads_setjmp ARGS ${c} FLAGS -std=c11 WARN NEEDS unix)
 endforeach()
+# (a change of stack of the game's own, done by the host's fibers; and the line a game with no picture leaves)
+ls_test(own_fiber SOURCES own_fiber.c NO_DOCTEST CUTS own_fiber INCLUDES "${REPO}/host" FLAGS -std=gnu11 WARN NEEDS linux)
+ls_test(no_picture SOURCES no_picture.c NO_DOCTEST INCLUDES "${REPO}/host" FLAGS -std=gnu11 WARN)

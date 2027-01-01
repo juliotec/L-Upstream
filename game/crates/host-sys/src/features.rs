@@ -6,8 +6,8 @@ pub fn output_size() -> (u32, u32) {
     unsafe { (crate::host::hos_output_size(0), crate::host::hos_output_size(1)) }
 }
 
-/// Whether the run has an Output resolution of its own (`hos_output_chosen`): not the game's own size, nor the
-/// Handheld profile's frame. Under the stand-in host, not.
+/// Whether the run has an Output resolution of its own (`hos_output_chosen`): not the game's own size. Under the
+/// stand-in host, not.
 #[must_use]
 pub fn output_chosen() -> bool {
     // SAFETY: a value call; the host reads its own settings.

@@ -3246,6 +3246,18 @@ signature = "910b5015 aa0103f4"   # (add x21, x0, #0x2d4; mov x20, x1)
 builds.e0f3ccfa = { fn = "f_810a7b70", offset = 0x1c }
 
 [[site]]
+name = "output.displayMost"
+engine = "hos_site_output_display_most"
+doc = "The most the display takes has been read (w8 its width, w9 its height), before the frame's size is cut to it: in the hands the console's screen, 1920 x 1080"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["w8:u32:width", "w9:u32:height"]
+signature_offset = 0x2f8
+signature = "1e380016 94000000/fc000000 297f27a8 910043e1 aa1303e0 6b0802bf"   # (fcvtzs w22, s0; bl; ldp w8, w9, [x29, #-8]; add x1, sp, #0x10; mov x0, x19; cmp w21, w8)
+builds.e0f3ccfa = { fn = "f_806702e0", offset = 0x300 }
+
+[[site]]
 name = "output.sceneSize"
 engine = "hos_site_output_scene_size"
 doc = "The 3D's largest size, ResolutionParam's BaseResolution (3/4 of 2560 x 1440), was loaded into w24 and w25: scaled with the output"

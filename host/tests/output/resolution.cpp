@@ -1,5 +1,5 @@
 // The host's output size (host/nn_applet.c): output_res as a size, the numbers saved before, a size of the player's own,
-// the handheld profile, a run's override, the render-target pool each makes (and the sun's shadow room, issue 2274), what
+// the Handheld profile (the same sizes), a run's override, the render-target pool each makes (and the sun's shadow room, issue 2274), what
 // the game saves; none chosen, hos_output_default: the game's 2560x1440, the screen's own size below it.
 #define _CRT_SECURE_NO_WARNINGS
 #include <cstring>
@@ -85,8 +85,9 @@ TEST_CASE("the output size from the options file and the run") {
         {"5", 0, nullptr, 5, 5120, 2880, 1220, "5120x2880"},   // (#1670's 5K, #4278: scaled past 900 MB)
         {"6", 0, nullptr, 0, 2560, 1440, 512, "2048x1152"},
         {"1", 0, "3", 1, 1920, 1080, 512, "1920x1080"},
-        {"3", 1, "3", 0, 2560, 1440, 512, "2048x1152"},   // (handheld: the game's own)
-        {"4", 1, nullptr, 0, 2560, 1440, 512, "2048x1152"},
+        {"3", 1, "3", 1, 1920, 1080, 512, "1920x1080"},   // (handheld: as docked)
+        {"4", 1, nullptr, 4, 5120, 1440, 610, "5120x1440"},
+        {"1536x864", 1, nullptr, 6, 1536, 864, 512, "1536x864"},
         {"2048x1152", 0, nullptr, 0, 2560, 1440, 512, "2048x1152"},   // (sizes)
         {"1920x1080", 0, nullptr, 1, 1920, 1080, 512, "1920x1080"},
         {"3840x2160", 0, nullptr, 3, 3840, 2160, 687, "3840x2160"},
@@ -109,9 +110,9 @@ TEST_CASE("the output size from the options file and the run") {
         {"7688x1440", 0, nullptr, 0, 2560, 1440, 512, "2048x1152"},   // (wider than 48:9)
         {"3840 x 2160", 0, nullptr, 0, 2560, 1440, 512, "2048x1152"},   // (not a size)
         {"abc", 0, nullptr, 0, 2560, 1440, 512, "2048x1152"},
-        {"5120x2880", 1, nullptr, 0, 2560, 1440, 512, "2048x1152"},
+        {"5120x2880", 1, nullptr, 5, 5120, 2880, 1220, "5120x2880"},
         {nullptr, 0, nullptr, 2, 2560, 1440, 512, "2560x1440"},   // (none chosen: the game's 2560x1440)
-        {nullptr, 1, nullptr, 0, 2560, 1440, 512, "2048x1152"},
+        {nullptr, 1, nullptr, 2, 2560, 1440, 512, "2560x1440"},
         {nullptr, 0, "2048x1152", 0, 2560, 1440, 512, "2048x1152"}};
     TempDir t;
     const std::string ini = t / "longshot_options.ini";
@@ -251,15 +252,13 @@ TEST_CASE("the renderer is told the picture made where an output is chosen, and 
     CHECK(!hos_wide_eye(1, 3440, 1440));
     CHECK(!hos_wide_eye(0, 1296, 1440));
     CHECK(!hos_wide_eye(1, 0, 0));
-    // (hos_wide_keeps_16_9: the game's own size on a 21:9 screen keeps its 16:9; the Handheld profile takes the shape,
-    // as v4.1.0 drew it, and so does a size chosen or a headset's eye; no shape asked for: nothing to keep)
-    CHECK(hos_wide_keeps_16_9(0, 0, 0, 3440, 1440));
-    CHECK(!hos_wide_keeps_16_9(0, 1, 0, 3440, 1440));
-    CHECK(!hos_wide_keeps_16_9(0, 1, 0, 1280, 800));
-    CHECK(!hos_wide_keeps_16_9(1, 0, 0, 3440, 1440));
-    CHECK(!hos_wide_keeps_16_9(0, 0, 1, 1296, 1440));
-    CHECK(hos_wide_keeps_16_9(0, 0, 1, 3440, 1440));
-    CHECK(!hos_wide_keeps_16_9(0, 0, 0, 0, 0));
+    // (hos_wide_keeps_16_9: the game's own size on a 21:9 screen keeps its 16:9, with the Handheld profile too; a
+    // size chosen takes the shape, and so does a headset's eye; no shape asked for: nothing to keep)
+    CHECK(hos_wide_keeps_16_9(0, 0, 3440, 1440));
+    CHECK(!hos_wide_keeps_16_9(1, 0, 3440, 1440));
+    CHECK(!hos_wide_keeps_16_9(0, 1, 1296, 1440));
+    CHECK(hos_wide_keeps_16_9(0, 1, 3440, 1440));
+    CHECK(!hos_wide_keeps_16_9(0, 0, 0, 0));
     // (hos_wide_start_shape: the renderer's shape is the start's. HOS_ASPECT's whatever the Aspect ratio says, so a
     // headset at a 1296 x 1440 display with HOS_ASPECT=21:9 keeps the game's own 16:9, as the start does; else the
     // screen's where the Aspect ratio follows it)

@@ -153,8 +153,9 @@ HLE(_ZN2nn2oe18GetDesiredLanguageEv) {
     memcpy(&v, desired_language(), strlen(desired_language()));
     RET(v);
 }
-/* The Handheld profile (system/graphics:handheld_profile; HOS_HANDHELD=1 sets it for a run): handheld (the 1080p screen: 1080p output and the game's handheld resolutions) instead of docked
-   (MKW docked composes 3840 x 2160) */
+/* The Handheld profile (system/graphics:handheld_profile; HOS_HANDHELD=1 sets it for a run): the game is told it is in the
+   hands, so it takes its lighter detail. The picture's size is not part of it: the Output resolution and the Aspect ratio
+   make it as docked, and a game that has other sizes for the hands is given the docked ones by its package's sites */
 /* (longshot) The Output resolution's line as the run has it (output_res=, the run's LONGSHOT_SET over the file's): whether
    there is one. A line, not the snapshot's size: "0x0", the game's own chosen, is no new install's none */
 static int ini_text(const char *key, char *out, size_t size) {
@@ -166,7 +167,7 @@ static int handheld(void) {
     if (v < 0) v = HOS_SETTING_START(handheld_profile, 0) != 0;   /* (HOS_HANDHELD=1 sets it for a run) */
     return v;
 }
-/* (longshot) The Insert menu's Output resolution (output_res=, the run's LONGSHOT_SET over it), docked only: a size, "<width>x<height>",
+/* (longshot) The Insert menu's Output resolution (output_res=, the run's LONGSHOT_SET over it), docked and handheld: a size, "<width>x<height>",
    each side a multiple of 8 (rounded down to one), at least 640 x 360, at most 7680 x 2160's pixels (a 32:9 monitor's native
    size; hos_rt_pool_size scales the render targets' pool with it and hos_mem_fit_rt_pool grows the console's total past 900 MB) and between 5:4 and 48:9 in
    shape (host/hos_main.c's screen shapes), from 3:4 with the VR Headset row on as the run started (a headset's eye size,
@@ -205,19 +206,21 @@ int hos_output_parse(const char *text, uint32_t *w, uint32_t *h) {   /* (an expl
     return 1;
 }
 static uint32_t output_w, output_h;   /* (the explicit size; 0: the game's own) */
+static int output_none_chosen;       /* (a new install's: the size is the one the menu starts at) */
 static int output_mode(void) {   /* (an explicit size: 1; the game's own: 0) */
     static int read;
     if (!read) {
         read = 1;
         char text[80] = "";
         const int chosen = ini_text("output_res", text, sizeof text);   /* (the run's value over the file's: LONGSHOT_SET) */
-        if (!handheld() && chosen) hos_output_parse(text, &output_w, &output_h);
+        if (chosen) hos_output_parse(text, &output_w, &output_h);
         /* (none chosen, a new install: the game's 2560 x 1440, or the screen's size where that has fewer pixels,
            hos_output_default; the menu's first start saves the same. A 2048 x 1152 screen: the game's own reduced size, as
            hos_output_parse reads what the menu saves for it. The window's thread made the window before the game's thread
            starts: the screen is known) */
         const int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
-        const int fresh = !handheld() && !chosen;
+        const int fresh = !chosen;
+        output_none_chosen = fresh;
         if (fresh) hos_output_default(sw > 0 ? (uint32_t)sw : 0, sh > 0 ? (uint32_t)sh : 0, &output_w, &output_h);
         if (output_w == 2048 && output_h == 1152) output_w = output_h = 0;
         if (output_w)
@@ -233,6 +236,15 @@ int hos_output_chosen(void) { return output_mode(); }
 uint32_t hos_output_size(int height) {
     if (!output_mode()) return height ? 1440 : 2560;
     return height ? output_h : output_w;
+}
+/* The size a game is told its display has (nn::vi), which some make their window by: the picture's, the Output resolution at
+   the Aspect ratio. The console's docked 3840 x 2160 while none is chosen at 16:9 */
+void hos_display_size(uint32_t *w, uint32_t *h) {
+    extern volatile uint64_t hos_wide_out;
+    const uint64_t wide = hos_wide_out;
+    *w = 3840, *h = 2160;
+    if (wide) *w = (uint32_t)wide, *h = (uint32_t)(wide >> 32);
+    else if (output_mode() && !output_none_chosen) *w = output_w, *h = output_h;
 }
 /* (longshot) The render targets' GPU pool (the site output.rtPool, games/oot/crates/game-core/src/output.rs), 0x13100000 bytes as shipped, for 2560 x 1440: a 3840x2160 3D at
    the 4K output ran out of it. Scaled with the output's pixels, or the widescreen picture's when it has more (host/hos_main.c:
@@ -361,9 +373,9 @@ HLE(_ZN2nn4time26StandardNetworkSystemClock14GetCurrentTimeEPNS0_9PosixTimeE) { 
 /* StandardSteadyClock::now() -> time_point (std::chrono, rep int64, period seconds): one register, x0.
    (longshot) It was a 24-byte SteadyClockTimePoint written through x8; the game reads x0 and leaves x8 unset (it was 0:
    the write faulted at guest 0). MKW does not import it. */
-HLE(_ZN2nn4time19StandardSteadyClock3nowEv) { RET((uint64_t)(hos_now_ns() / 1000000000LL)); }
 /* (a time_point, like the steady clock's: seconds in x0) */
 HLE(_ZN2nn4time26StandardNetworkSystemClock3nowEv) { RET(now_posix()); }
+HLE(_ZN2nn4time19StandardSteadyClock3nowEv) { RET((uint64_t)(hos_now_ns() / 1000000000LL)); }
 
 /* (longshot) nn::socket::detail::Poll(pollfd* fds, unsigned long n, int timeout_ms): offline, no descriptor but an event's
    (nn_socket.c) is ever ready. The game's gRPC poll engine (nn.npln.GrpcDispatcher) calls it through a function pointer, past the socket
@@ -550,7 +562,7 @@ HLE(_ZN2nn2oe23GetCurrentGraphicsScaleEv) {
     uint32_t bits;
     memcpy(&bits, &one, 4);
     c->vreg[0][0] = bits, c->vreg[0][1] = 0;
-    c->x[0] = output_mode() ? 0 : 1;   /* (the tier, w0: 0 for a size chosen or the default, 1 for 2048x1152 and the handheld profile) */
+    c->x[0] = output_mode() ? 0 : 1;   /* (the tier, w0: 0 for a size chosen or the default, 1 for 2048x1152) */
 }
 HLE(_ZN2nn2oe42SetGraphicsScaleChangedNotificationEnabledEb) {}
 HLE(_ZN2nn2oe31EnterExitRequestHandlingSectionEv) {}

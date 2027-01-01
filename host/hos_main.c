@@ -997,9 +997,7 @@ static int game_main(int argc, char **argv) {
         /* (a headset's picture at an eye's shape, narrower than 5:4, takes it at the game's own size too: hos_wide_eye,
            rx_backend.c hos_wide_reported) */
         const int headset = HOS_SETTING_START(headset, 0) != 0;
-        /* (the Handheld profile takes the shape: its own frame, the cameras at the shape, as v4.1.0 drew it) */
-        const int handheld = HOS_SETTING_START(handheld_profile, 0) != 0;
-        if (hos_wide_keeps_16_9(hos_output_chosen(), handheld, headset, want_w, want_h)) {
+        if (hos_wide_keeps_16_9(hos_output_chosen(), headset, want_w, want_h)) {
             hos_log("boot: widescreen: the game's own size keeps its 16:9 (the %s's %.4f is for a chosen size)",
                     e ? "HOS_ASPECT" : "Aspect ratio", (double)want_w / (double)want_h);
             want_w = want_h = 0;
@@ -1016,7 +1014,9 @@ static int game_main(int argc, char **argv) {
         }
     }
 #ifndef A64_MEM_ZERO
-    hos_mem_fit_rt_pool(hos_rt_pool_planned(0x13100000ULL));
+    const uint64_t rt_pool = game_rt_pool();
+    if (rt_pool) hos_mem_fit_rt_pool(hos_rt_pool_planned(rt_pool));
+    hos_mem_add_for_picture(game_picture_memory());
 #endif
     hos_log("boot: image %zu MB at %#llx, %llu MB of memory for the game", n >> 20, IMAGE_BASE,
             (unsigned long long)(hos_total_memory >> 20));
@@ -1075,6 +1075,7 @@ static int game_main(int argc, char **argv) {
         call_guest(c, im->module_init[i], sp, what);
     }
     hos_start_mark("module_init");   /* (nnMain entered next) */
+    hos_no_picture_watch();
     call_guest(c, im->entry_nnMain, sp, "nnMain");
     /* (longshot) the game is over: RenHDrum's backends stop and let go of the pads (host/rumble_renhdrum.c) */
     void hos_sdl_vibration_shutdown(void);

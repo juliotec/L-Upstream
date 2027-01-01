@@ -65,8 +65,23 @@ pub mod menus {
 
 /// The picture's width over a 16:9 one's of its height, an f32's bits.
 static WIDER: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+/// The picture's width, its height in the high half.
+static PICTURE: AtomicU64 = AtomicU64::new(0);
 /// The sides set: the bits of `x0` or `y0`, `side` over them (2 bits), `possible` over that, whether it is `y0` over that.
 static SIDES: AtomicU64 = AtomicU64::new(0);
+
+/// The room a game needs for its render targets in a picture `size`, when it has `bytes` for one of `game`: as many times as
+/// the pixels, up to a whole MB; never less than its own.
+#[must_use]
+pub fn for_pixels(bytes: u64, game: Size, size: Size) -> u64 {
+    const MB: u64 = 1 << 20;
+    let pixels = |(w, h): Size| u64::from(w) * u64::from(h);
+    let (of, to) = (pixels(game), pixels(size));
+    if of == 0 || to <= of {
+        return bytes;
+    }
+    bytes.saturating_mul(to).div_ceil(of).next_multiple_of(MB)
+}
 
 /// How much of the canvas, made for 16:9, shows across and up on a picture `k` times as wide as 16:9 when the 2D keeps its
 /// shape: more across on a wider one, more up and down on a narrower one. (The 2D's projection is divided by them.)
@@ -81,6 +96,16 @@ pub fn canvas(k: f32) -> [f32; 2] {
     }
 }
 
+/// A camera's vertical angle, degrees, for the game's `degrees` on a picture `k` times as wide as 16:9: a wider one keeps
+/// it and shows more at the sides; a narrower one is opened up and down, so its sides show what they do at 16:9.
+#[must_use]
+pub fn angle(degrees: f32, k: f32) -> f32 {
+    if k <= 0.0 || k >= 1.0 {
+        return degrees;
+    }
+    (((degrees.to_radians() / 2.0).tan() / k).atan() * 2.0).to_degrees()
+}
+
 /// The picture the game draws, from its start.
 #[allow(clippy::cast_possible_truncation, reason = "a ratio of two sizes")]
 pub fn set_picture(size: Size) {
@@ -89,6 +114,15 @@ pub fn set_picture(size: Size) {
     // (16:9 to a rounding of its sides to 8 pixels)
     let k = if (k - 1.0).abs() > 0.01 { k } else { 1.0 };
     WIDER.store((k as f32).to_bits(), Ordering::Relaxed);
+    PICTURE.store(u64::from(size.0) | u64::from(size.1) << 32, Ordering::Relaxed);
+}
+
+/// The picture's size; 0 either way: the game's own.
+#[must_use]
+pub fn picture() -> Size {
+    let s = PICTURE.load(Ordering::Relaxed);
+    let low = |v: u64| u32::try_from(v & 0xffff_ffff).unwrap_or(0);
+    (low(s), low(s >> 32))
 }
 
 /// How many times as wide as 16:9 the picture is: 1 for the game's own, under 1 for a narrower one.
@@ -138,6 +172,15 @@ mod tests {
     }
 
     #[test]
+    fn a_larger_picture_needs_more_room() {
+        const MB: u64 = 1 << 20;
+        let of = |bytes, size| for_pixels(bytes, (2560, 1440), size);
+        assert_eq!([of(100 * MB, (3840, 2160)), of(MB + 1, (3840, 2160))], [225 * MB, 3 * MB]);
+        assert_eq!([(2560, 1440), (1920, 1080), (0, 0)].map(|s| of(MB + 1, s)), [MB + 1; 3], "never less");
+        assert_eq!(for_pixels(MB, (0, 0), (3840, 2160)), MB);
+    }
+
+    #[test]
     fn the_centred_menus_have_sides() {
         assert_eq!([0, menus::BLURRED, menus::BLACK, menus::EXTENDED, 9].map(menus::side), [0, 1, 2, 0, 0]);
     }
@@ -145,6 +188,13 @@ mod tests {
     #[test]
     fn the_whole_canvas_shows_on_any_shape() {
         assert_eq!([2.0, 1.0, 0.75, 0.0].map(canvas), [[2.0, 1.0], [1.0, 1.0], [1.0, 1.0 / 0.75], [1.0, 1.0]]);
+    }
+
+    #[test]
+    fn a_narrow_picture_is_opened_up_and_down() {
+        assert_eq!([angle(50.0, 2.0), angle(50.0, 1.0), angle(50.0, 0.0)], [50.0; 3]);
+        let taller = angle(60.0, 0.75);
+        assert!(((taller.to_radians() / 2.0).tan() * 0.75 - 30f32.to_radians().tan()).abs() < 1e-5, "{taller}");
     }
 
     #[test]
