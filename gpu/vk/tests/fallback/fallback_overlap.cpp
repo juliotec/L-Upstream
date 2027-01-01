@@ -2,6 +2,7 @@
 // draws take one; and the stride shift's wiring through the stages, the pushes and the batch's end.
 #include "check.h"
 #include "gpu/vk/fallback_overlap.h"
+#include "gpu/vk/mesh_area.h"
 #include "std_all.h"
 
 TEST_CASE("the batches' slices, their room and the draws that take one") {
@@ -476,4 +477,43 @@ TEST_CASE("fallback_batch_room early peek fit/refusal check and fallback_dropped
     fallback_dropped(reinterpret_cast<VkCommandBuffer>(0x1));
     CHECK(g_last_logged_dropped == 15ull);
     slots.slot.clear(), slots.used.clear(), fallback_buffers().clear();
+}
+
+TEST_CASE("packed4 layout is compatible with RX_VK_FALLBACK_OVERLAP and keeps 16-byte vec4 alignment") {
+    using namespace fallback_overlap;
+    const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
+    const std::string able = fn_text(draw, "bool fallback_overlap_able() {");
+    CHECK(!able.empty());
+    CHECK(able.find("all_fallback") != std::string::npos);
+    CHECK(able.find("mesh_fallback_layout() != 2") == std::string::npos);
+
+    // Packed4 vec4 record accesses (emit_spirv_mesh.cpp WritePackedRecords/EmitFallbackVertex) read/write
+    // MESH_FALLBACK_HEADER_WORDS (16 words = 64 B) + 4*g*fit + 4*r words = 64 + 16*g*fit + 16*r bytes from slice base:
+    // verify 16-byte alignment and in-bounds end across 32 MiB, non-Po2 scaled low-VRAM (2560 MiB), and 128 MiB areas.
+    constexpr uint32_t kHdr = 16;
+    const uint32_t mid_area = (uint32_t)::mesh_area::first_words(2560ull << 20, false);
+    for (uint32_t area : {8u << 20, mid_area, 32u << 20}) {
+        for (uint32_t shift = 0; shift <= kMaxShift; shift++) {
+            const uint64_t sb = slice_bytes(kHdr, area, shift);
+            CHECK(sb % 16 == 0);
+            CHECK((sb << shift) <= (uint64_t)(kHdr + area) * 4 + 4096);
+            const uint64_t slice_w = area >> shift;
+            for (uint32_t vlines : {4u, 7u, 8u, 12u, 21u, 26u}) {
+                const uint64_t fit = slice_w / vlines;
+                const uint32_t groups = vlines / 4;
+                for (uint32_t g = 0; g < groups; g++) {
+                    const uint64_t col_words = kHdr + 4ull * g * fit;
+                    CHECK((col_words * 4) % 16 == 0);
+                }
+                CHECK((kHdr + fit * vlines) * 4 <= sb);
+            }
+        }
+        for (uint32_t shift = 1; shift <= kMaxIndirectShift; shift++) {
+            const uint64_t aw = indirect_slice_area_words(area, shift);
+            CHECK((aw * 4) % 16 == 0);
+            for (uint32_t slot = 0; slot < (1u << shift); slot++) {
+                CHECK(indirect_slice_offset(slot, kHdr, aw) % 16 == 0);
+            }
+        }
+    }
 }

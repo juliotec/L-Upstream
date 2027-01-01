@@ -16490,8 +16490,10 @@ bool fallback_record(VkCommandBuffer cmd, Program& p, const DrawArgs& d) {
 /// (longshot) RX_VK_FALLBACK_OVERLAP (fallback_overlap.h): whether the fallback's draws can go in batches at all. Only where
 /// every task and mesh draw takes the fallback (no mesh shaders in use), whatever the switch asks: where some draw natively,
 /// a native draw between two batched ones would go before the batch's. Not with the shared warp's or the attribute pool's
-/// counters (Intel's ANV, some of AMD's Windows drivers), whose fills fallback_record makes and a batch does not, nor with the
-/// Packed4 layout, whose stride is not shifted.
+/// counters (Intel's ANV, some of AMD's Windows drivers), whose fills fallback_record makes and a batch does not. Packed4
+/// (`mesh_fallback_layout() == 2`) is compatible: `emit_spirv_mesh.cpp` (`WritePackedRecords`/`EmitFallbackVertex`) computes
+/// `fit = FallbackFit(ctx, vertex_lines)` from each slice's `MESH_FALLBACK_AREA_WORD` and accesses 16-byte `vec4` groups at
+/// `MESH_FALLBACK_HEADER_WORDS (16) + 4*g*fit + 4*r` words (`64 + 16*g*fit + 16*r` bytes) from each 16-byte-aligned slice base.
 /// (longshot, the macOS branch) Nor on MoltenVK: there the fallback draws through ProvokingFirst's rotation lists, the header
 /// a cmd_update_buffer copy from the stream, and MeshBatch's runs; the Apple path stays as it was, one draw at a time
 bool fallback_overlap_able() {
@@ -16499,7 +16501,7 @@ bool fallback_overlap_able() {
         const bool all_fallback = !dev.mesh_shader && dev.mesh_fallback;
         const bool counters = Shader::Backend::SPIRV::MeshFallbackCounters() || Shader::Backend::SPIRV::mesh_fallback_global_attributes;
         const bool moltenvk = dev.policy.mesh_batch;
-        const bool ok = all_fallback && !counters && mesh_fallback_layout() != 2 && !moltenvk;
+        const bool ok = all_fallback && !counters && !moltenvk;
         const int asked = fallback_overlap_asked();
         if (ok && asked >= 2)
             logf("vk: the mesh fallback's draws in batches of up to %u, their compute side by side (RX_VK_FALLBACK_OVERLAP=0: one by one)",
@@ -16507,7 +16509,7 @@ bool fallback_overlap_able() {
         else if (all_fallback && moltenvk)
             logf("vk: RX_VK_FALLBACK_OVERLAP off on MoltenVK: the fallback's draws go one by one");
         else if (all_fallback && !ok)
-            logf("vk: RX_VK_FALLBACK_OVERLAP off: the fallback's warp or attribute counters, or the packed4 layout, are on");
+            logf("vk: RX_VK_FALLBACK_OVERLAP off: the fallback's warp or attribute counters are on");
         return ok;
     }();
     return able;

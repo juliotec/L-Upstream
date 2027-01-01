@@ -273,7 +273,7 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
   within the 18 MB budget (a payload refusal is remembered per slot for 600 frames so refused programs are not prepared
   twice). Any other draw flushes the batch first and goes alone, and a draw the batch took has its after-draw work (a mod's
   history blend or effects) run once, when it is drawn. Not where some mesh draws are native, nor with the fallback's warp or
-  attribute counters (Mesa's Intel driver, some of AMD's Windows drivers) or the packed4 layout, nor with ray tracing on
+  attribute counters (Mesa's Intel driver, some of AMD's Windows drivers), nor with ray tracing on
   (its scene captures each draw's records as they are made): those draw one by one whatever the switch says. A slot's
   payload is retired, then destroyed once its last recording completed, when it is outgrown or its thread ends. On an RX 580 (RADV) in Zora's River, the switch on against off within each run: the fallback
   went from 10.3 to about 4.7 ms a frame, +14.9 % fps at 1080p and +20 % at 1440p upscaled from 1080p.
