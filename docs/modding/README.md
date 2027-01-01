@@ -27,7 +27,9 @@ Most mods are script mods, often with some files of their own.
    checker, is optional.
 2. **[Using the Longshot API](api-guide.md)**: the modules, and the ideas they share: events, handles, features,
    filters, data rules, claims, the frame's order, budgets, permissions, multiplayer.
-3. **[The example mods](examples.md)**: forty-eight small mods, nearly all with their tests, from
+3. **[Your first campaign](first-campaign.md)**: a story of your own from plain files, with no code: a folder that
+   already plays, then a part for each thing you can add.
+4. **[The example mods](examples.md)**: forty-nine small mods, nearly all with their tests, from
    [`first-mod`](examples/first-mod) (the tutorial's) and [`heart-log`](examples/heart-log) to a
    library and a mod that calls it, a WebSocket client, a worker, a chest randomizer, a photo mode, a new enemy, a skin,
    and test mods that break every rule.

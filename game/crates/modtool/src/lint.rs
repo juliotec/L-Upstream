@@ -762,6 +762,10 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
         let Ok(scan) = Scan::read(&src, &f.rel) else { continue };
         possibly_used.extend(permissions_reached(&scan));
     }
+    // (its map files need no code)
+    if !api::loader::stage::map_files(&api::disk::OsDisk, &m.dir).is_empty() {
+        possibly_used.insert(Permission::ContentAdd.name());
+    }
     for (perm, wheres) in &used {
         // (a hooks tier is held by itself or a tier above it)
         let tiers = Permission::by_name(perm).map_or(&[][..], permission::held_by);
@@ -1025,6 +1029,19 @@ selectPausePage(inspectPause().pages[0].key);"#,
         );
         let findings = lint_of(s.path());
         assert!(!findings.iter().any(|f| f.contains("does not seem to use")), "{findings:?}");
+    }
+
+    #[test]
+    fn a_map_file_beside_a_script_uses_the_permission_of_its_map() {
+        let of = |file: &str| {
+            let files = &[("maps/cave.json", file), ("main.js", "const pots = 5;\n")];
+            let manifest = json!({"permissions": ["content.add"], "multiplayer": "all"});
+            lint_of(test_mod("lint-map-file", manifest, files).path())
+        };
+        let unused = ["declares content.add, which the code does not seem to use"];
+        let (map, list) = (of(r#"{"id": "Cave", "like": "Market_Child"}"#), of(r#"{"pot": 5}"#));
+        assert!(!has(&map, &unused), "{map:#?}");
+        assert!(has(&list, &unused), "{list:#?}");
     }
 
     #[test]

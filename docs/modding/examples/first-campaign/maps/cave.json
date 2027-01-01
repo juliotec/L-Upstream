@@ -1,0 +1,86 @@
+{
+  "$schema": "https://longshot.magicbean.dev/schemas/map.schema.json",
+  "id": "Cave",
+  "like": "BottomOfTheWell",
+  "collision": {"model": "maps/cave/ground.glb", "materials": {"Stone": "stone", "Stone walls": "stone", "Wood": "wood"}},
+  "models": [
+    {"id": "Look15b5f6b1d7e4095b", "gltf": "maps/cave/look-Stone--1_0.glb", "from": "Land_LakeHrl_Rock_B.Land_LakeHrl_Rock_B_01", "wears": "Land_LakeHrl_Rock_B_Alb", "skin": {"Land_LakeHrl_Rock_B_Alb": "maps/cave/flat-7c7973.png", "Land_LakeHrl_Rock_B_Nrm": "maps/cave/flat-nrm.png", "Land_LakeHrl_Rock_B_Rgh": "maps/cave/flat-rgh-229.png"}},
+    {"id": "Lookd2527d9a84f965c3", "gltf": "maps/cave/look-Stone-0_-1.glb", "from": "Land_LakeHrl_Rock_B.Land_LakeHrl_Rock_B_01", "wears": "Land_LakeHrl_Rock_B_Alb", "skin": {"Land_LakeHrl_Rock_B_Alb": "maps/cave/flat-7c7973.png", "Land_LakeHrl_Rock_B_Nrm": "maps/cave/flat-nrm.png", "Land_LakeHrl_Rock_B_Rgh": "maps/cave/flat-rgh-229.png"}},
+    {"id": "Look175c5f7e2f24faa3", "gltf": "maps/cave/look-Stonewalls-64012f73--1_-1.glb", "from": "Land_LakeHrl_Rock_B.Land_LakeHrl_Rock_B_01", "wears": "Land_LakeHrl_Rock_B_Alb", "skin": {"Land_LakeHrl_Rock_B_Alb": "maps/cave/flat-65615d.png", "Land_LakeHrl_Rock_B_Nrm": "maps/cave/flat-nrm.png", "Land_LakeHrl_Rock_B_Rgh": "maps/cave/flat-rgh-229.png"}},
+    {"id": "Looke5605cf30e5c0f2e", "gltf": "maps/cave/look-Stonewalls-64012f73--1_0.glb", "from": "Land_LakeHrl_Rock_B.Land_LakeHrl_Rock_B_01", "wears": "Land_LakeHrl_Rock_B_Alb", "skin": {"Land_LakeHrl_Rock_B_Alb": "maps/cave/flat-65615d.png", "Land_LakeHrl_Rock_B_Nrm": "maps/cave/flat-nrm.png", "Land_LakeHrl_Rock_B_Rgh": "maps/cave/flat-rgh-229.png"}},
+    {"id": "Look76e4ba808dc1c5a4", "gltf": "maps/cave/look-Stonewalls-64012f73-0_-1.glb", "from": "Land_LakeHrl_Rock_B.Land_LakeHrl_Rock_B_01", "wears": "Land_LakeHrl_Rock_B_Alb", "skin": {"Land_LakeHrl_Rock_B_Alb": "maps/cave/flat-65615d.png", "Land_LakeHrl_Rock_B_Nrm": "maps/cave/flat-nrm.png", "Land_LakeHrl_Rock_B_Rgh": "maps/cave/flat-rgh-229.png"}},
+    {"id": "Look9ccb9135c6e0f1a4", "gltf": "maps/cave/look-Stonewalls-64012f73-0_0.glb", "from": "Land_LakeHrl_Rock_B.Land_LakeHrl_Rock_B_01", "wears": "Land_LakeHrl_Rock_B_Alb", "skin": {"Land_LakeHrl_Rock_B_Alb": "maps/cave/flat-65615d.png", "Land_LakeHrl_Rock_B_Nrm": "maps/cave/flat-nrm.png", "Land_LakeHrl_Rock_B_Rgh": "maps/cave/flat-rgh-229.png"}},
+    {"id": "Look77c9330c06ee835c", "gltf": "maps/cave/look-Wood--1_0.glb", "from": "Land_LakeHrl_Rock_B.Land_LakeHrl_Rock_B_01", "wears": "Land_LakeHrl_Rock_B_Alb", "skin": {"Land_LakeHrl_Rock_B_Alb": "maps/cave/flat-81613f.png", "Land_LakeHrl_Rock_B_Nrm": "maps/cave/flat-nrm.png", "Land_LakeHrl_Rock_B_Rgh": "maps/cave/flat-rgh-229.png"}}
+  ],
+  "places": [
+    {"id": "Torch", "age": "none", "actor": "Obj_CandleStick_A_01", "position": [3.5, 0, -3.5]},
+    {"id": "WickHere", "age": "none", "actor": "Wick", "position": [2, 0, -2]},
+    {"id": "Look15b5f6b1d7e4095b", "age": "none", "layer": "static", "actor": "Look15b5f6b1d7e4095b", "position": [-8, 0, -8]},
+    {"id": "Lookd2527d9a84f965c3", "age": "none", "layer": "static", "actor": "Lookd2527d9a84f965c3", "position": [8, 0, 8]},
+    {"id": "Look175c5f7e2f24faa3", "age": "none", "layer": "static", "actor": "Look175c5f7e2f24faa3", "position": [-8, 0, 8]},
+    {"id": "Looke5605cf30e5c0f2e", "age": "none", "layer": "static", "actor": "Looke5605cf30e5c0f2e", "position": [-8, 0, -8]},
+    {"id": "Look76e4ba808dc1c5a4", "age": "none", "layer": "static", "actor": "Look76e4ba808dc1c5a4", "position": [8, 0, 8]},
+    {"id": "Look9ccb9135c6e0f1a4", "age": "none", "layer": "static", "actor": "Look9ccb9135c6e0f1a4", "position": [8, 0, -8]},
+    {"id": "Look77c9330c06ee835c", "age": "none", "layer": "static", "actor": "Look77c9330c06ee835c", "position": [-8, 0, -8]}
+  ],
+  "lights": [
+    {"id": "Torchlight", "age": "none", "position": [3.5, 1.9, -3.5], "intensity": 19.8944, "color": "#ffce95", "radius": 0.01}
+  ],
+  "entrances": [
+    {"id": "Mouth", "age": "none", "position": [0, 0, 3], "face": 180},
+    {"id": "Forest", "map": "KokiriForest", "age": "child", "position": [-74, 117, -8.5], "face": 0, "listed": false}
+  ],
+  "exits": [
+    {"id": "Out", "age": "none", "center": [0, 1, 4.5], "size": [2, 2, 1], "face": 0, "to": ":Forest"},
+    {"id": "In", "map": "KokiriForest", "age": "child", "center": [-74, 118, -11.5], "size": [2, 3, 2], "to": "Mouth"}
+  ],
+  "plants": [],
+  "grottoes": [],
+  "made": {
+    "by": "Longshot.exe mod map",
+    "sources": {
+      "cave.blend": {
+        "sha256": "4d597a8e66a3e2712e2f22c9b5a2301cbc3f0aa92ae7e8b580f71e5dc05ba2d5",
+        "files": {
+          "maps/cave/flat-65615d.png": "f73692e38daca53e963b2c0a0fb94bb099681fa73033cea0ab626658646a7d71",
+          "maps/cave/flat-7c7973.png": "231cac674653feffc4b6cc6b6c0bedc3a8ff17a05be9670ff5ac311ead1f3abf",
+          "maps/cave/flat-81613f.png": "78d55ebe71490a1a5f6d772070ae3b35ec4ae15f12fcccc4de18eb2bdffa855f",
+          "maps/cave/flat-nrm.png": "08ef524f26eacac75b755fbadb607cd4deb058491f7187bd9c08fa3bd9341d9f",
+          "maps/cave/flat-rgh-229.png": "3b8f8b88058f51cb88816cb4432b535f9469be8f1c36bb3ab5662c236c0c22c3",
+          "maps/cave/ground.glb": "5c719d54aa3ad70f320492dafbaa057935bd392f3e623b6742871f7a9479f550",
+          "maps/cave/look-Stone--1_0.glb": "9db8f44fdf5c0476b7543102100fcee234bb9cf90b618f47d87420269bf22510",
+          "maps/cave/look-Stone-0_-1.glb": "8943b6654662a794b20103a89a6248153406cebb82336c32b8e093895f9f1775",
+          "maps/cave/look-Stonewalls-64012f73--1_-1.glb": "92be61ed35b64b26d23853757b63fc3a4ea844ade3b4c5754b312438988a2641",
+          "maps/cave/look-Stonewalls-64012f73--1_0.glb": "8f02feb7629f62464b958be34c473445e2c51aa1f110ea86686cd1df8dd7fd37",
+          "maps/cave/look-Stonewalls-64012f73-0_-1.glb": "56d05dcc4ff10d4d58b139fc23b2813c8d0fa82cde9823ca208d71b91c4342b8",
+          "maps/cave/look-Stonewalls-64012f73-0_0.glb": "ac189e2a527999366188abf9773b1be17a9219f9301c10fe0dcb095f7fd9a5bd",
+          "maps/cave/look-Wood--1_0.glb": "f91eb77aaf0b0e2471a2b0f287662c48ea36d8ed8712bd5757adad4b60bde2df"
+        },
+        "entries": {
+          "id": "f24f47197da15709",
+          "like": "f20281f62e9f68f0",
+          "collision": "66629546a60f04a1",
+          "models/Look15b5f6b1d7e4095b": "77ee33e69e5f9ee8",
+          "models/Lookd2527d9a84f965c3": "774137f276dade70",
+          "models/Look175c5f7e2f24faa3": "d457fb243a8a6f2a",
+          "models/Looke5605cf30e5c0f2e": "34b0f31fde6af8c9",
+          "models/Look76e4ba808dc1c5a4": "dc04caffc824a4ae",
+          "models/Look9ccb9135c6e0f1a4": "3d09b718c8eea8ba",
+          "models/Look77c9330c06ee835c": "63a283c4f2a3f2bd",
+          "places/Torch": "585c21578beb3dc6",
+          "places/WickHere": "ecf0fefce6b29fdc",
+          "places/Look15b5f6b1d7e4095b": "21d3943b53e96ff3",
+          "places/Lookd2527d9a84f965c3": "8bd00bc04af15e27",
+          "places/Look175c5f7e2f24faa3": "cd723bc6381576b5",
+          "places/Looke5605cf30e5c0f2e": "ba0339c2ff147118",
+          "places/Look76e4ba808dc1c5a4": "be8a78a9538fbd70",
+          "places/Look9ccb9135c6e0f1a4": "d3b3883404d7ad31",
+          "places/Look77c9330c06ee835c": "177d52607107d87c",
+          "lights/Torchlight": "46c2a9b4971f82e5",
+          "entrances/Mouth": "88bd2b38ea9ddb29",
+          "exits/Out": "76bf779b93184443"
+        }
+      }
+    }
+  }
+}

@@ -42,6 +42,7 @@ use crate::storage::{Scope, Storage, StorageConfig};
 use crate::value::Value;
 
 pub mod actors;
+mod adventure;
 pub mod animations;
 pub mod audio;
 pub mod audio_mix;
@@ -225,6 +226,7 @@ pub struct Services {
     input: RefCell<input::InputService>,
     items: RefCell<items::ItemsService>,
     actors: RefCell<actors::ActorsService>,
+    adventure: RefCell<adventure::AdventureService>,
     world: RefCell<world::WorldService>,
     nav: RefCell<nav::NavService>,
     pause_menu: RefCell<pause_menu::PauseMenuService>,
@@ -353,6 +355,7 @@ impl Services {
             input: RefCell::default(),
             items: RefCell::new(items::ItemsService::with_path(items_file)),
             actors: RefCell::default(),
+            adventure: RefCell::default(),
             world: RefCell::default(),
             nav: RefCell::default(),
             pause_menu: RefCell::default(),
@@ -579,6 +582,7 @@ impl Services {
         let order = Rc::make_mut(self.load_order.get_mut());
         order.retain(|o| o != id);
         order.push(id.clone());
+        self.places_publish();
     }
 
     /// The game's own services told that a mod's grants moved.
@@ -617,6 +621,7 @@ impl Services {
         self.settings.get_mut().detach(id.as_str());
         self.running.get_mut().remove(id);
         Rc::make_mut(self.load_order.get_mut()).retain(|o| o != id);
+        self.places_publish();
         self.log.get_mut().gone(id);
         self.writes.get_mut().gone(id);
         self.timers.get_mut().gone(id);
@@ -645,10 +650,17 @@ impl Services {
     }
 
     /// At the acquire phase, before the mods' frame event: the save's moments (the journal follows them), and the
-    /// stores' writes handed over. `on_title`: the game's state says the title screen (`None`: it cannot tell).
+    /// stores' writes handed over. `on_title`: the game's state says the title screen (`None`: it cannot tell). With
+    /// another save's data in, the last one's travels are given up.
     pub fn save_frame(&mut self, main: &MainThread, now_ns: i64, on_title: Option<bool>) {
+        self.arrivals_settle(main);
         game_core::quick_select::invalidate_candidates();
-        self.storage.get_mut().frame(main, now_ns, on_title, self.journal.get_mut());
+        let storage = self.storage.get_mut();
+        let save = storage.save_serial();
+        storage.frame(main, now_ns, on_title, self.journal.get_mut());
+        if storage.save_serial() != save {
+            self.arrivals_drop();
+        }
         self.check_travel();
         self.sync_grant_slots(main);
     }

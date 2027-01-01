@@ -7,15 +7,14 @@ catalog shows. (An empty with `actor` is one too.) With a catalog the game's mod
 on the material: objects, meshes, materials and pictures marked `longshot_catalog`, as the catalog's files are, and as
 runtime data, which Blender writes in no file it saves.
 
-`mod catalog --open` runs this file itself; another tool imports it and calls `start`. Python because Blender's scripts
-can be nothing else; what can be decided without Blender is in Rust."""
+`mod catalog --open` shows it, in one tab with a map's settings (open.py); another tool imports it and calls `start`. Python
+because Blender's scripts can be nothing else; what can be decided without Blender is in Rust."""
 
 import contextlib
 import hashlib
 import json
 import os
 import re
-import sys
 import time
 
 import bpy
@@ -40,7 +39,7 @@ KEPT = ("objects", "collections", "meshes", "armatures", "actions", "materials",
 CORNERS = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
 FACES = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
 # (`hidden`: the author asked for the boxes alone; a file nothing is shown in yet is not that)
-CATALOG = {"folder": "", "of": None, "files": ({}, {}), "hidden": False}
+CATALOG = {"folder": "", "of": None, "files": ({}, {}), "hidden": False, "note": ()}
 
 
 # ---- the catalog
@@ -646,6 +645,8 @@ class LONGSHOT_PT_catalog(bpy.types.Panel):
     def draw(self, _):
         col = self.layout.column(align=True)
         col.operator("longshot.stand_in", icon="ADD")
+        for line in CATALOG["note"]:
+            col.label(text=line)
         col.operator("longshot.hide" if shown() else "longshot.show", icon="HIDE_ON" if shown() else "HIDE_OFF")
         if SAVED["left"]:
             col = self.layout.column(align=True)
@@ -658,9 +659,10 @@ class LONGSHOT_PT_catalog(bpy.types.Panel):
             col.label(text="Put one of your own in its place")
 
 
-def start(folder):
-    """The panel, the saves and the files opened from now on, with the catalog in `folder`: shown at once if there."""
-    CATALOG["folder"] = folder
+def start(folder, note=()):
+    """The panel, the saves and the files opened from now on, with the catalog in `folder`: shown at once if there. `note`:
+    lines for the panel, why the boxes stay boxes."""
+    CATALOG["folder"], CATALOG["note"] = folder, note
     for c in (LONGSHOT_OT_stand_in, LONGSHOT_OT_show, LONGSHOT_OT_hide, LONGSHOT_PT_catalog):
         bpy.utils.register_class(c)
     on = bpy.app.handlers
@@ -671,8 +673,3 @@ def start(folder):
     on.undo_post.append(keep_out)
     on.redo_post.append(keep_out)
     after_load()
-
-
-if __name__ == "__main__":
-    with open(sys.argv[-1], encoding="utf-8") as ask:
-        start(json.load(ask)["catalog"])

@@ -15,7 +15,7 @@
 mod beside;
 mod camera;
 pub mod campaign_check;
-mod content;
+pub(crate) mod content;
 mod cpu_ref;
 mod disk;
 mod fade;

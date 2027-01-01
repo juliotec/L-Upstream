@@ -64,7 +64,7 @@ def source(tour, a):
         transient = any(w in why for w in ("event is playing", "map is loading", "in progress", "not there yet"))
         assert not (permanent == transient), "a teleport refusal neither asked again nor given up on, or both: %r" % why
     assert re.search(r'if \(!strncmp\(line, "!cheat ", 7\)\) game_live_cheat\(atoi\(line \+ 7\)\)', hid), "host/nn_hid.c's live input no longer reads \"!cheat <action>\""
-    assert not ("TELEPORT_ACTION + i32::try_from(game_core::travel::menu_destination(i as usize)" not in cheats or a["teleport"] != 1000), "the cheats mod's Teleport and TELEPORT_ACTION (%d) differ" % a["teleport"]
+    assert not ("TELEPORT_ACTION + i32::try_from(game_core::travel::menu_destination(i)?)" not in cheats or a["teleport"] != 1000), "the cheats mod's Teleport and TELEPORT_ACTION (%d) differ" % a["teleport"]
     assert not ("SWITCH_AGE => AGE_ACTION" not in cheats or a["age"] != 999), "the cheats mod's Switch age and AGE_ACTION (%d) differ" % a["age"]
     entries = [(re.search(r'"([^"]+)"', e).group(1), child) for e, (child, _) in zip(route.destinations(travel), route.bancs(travel))]
     assert not ([label for label, _ in entries] != [name for name, _ in a["teleports"]]), ("the teleport names and games/oot/crates/game-core's travel.rs DESTINATIONS differ:\n%s\n%s" % (

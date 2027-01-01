@@ -4160,6 +4160,11 @@ impl crate::script::ContentRunner for Declares {
                     let item = crate::value::Json::parse(&item.to_string()).map_err(|e| e.message)?;
                     ContentApi::item(services, &mut cx, &item).map(drop)
                 }
+                "map" => ContentApi::map(services, &mut cx, &def).map(drop),
+                "entrance" => ContentApi::entrance(services, &mut cx, &def).map(drop),
+                "exit" => ContentApi::exit(services, &mut cx, &def).map(drop),
+                "place" => ContentApi::place(services, &mut cx, &def).map(drop),
+                "plants" => ContentApi::plants(services, &mut cx, &def).map(drop),
                 _ => return Err(format!("no kind {kind}")),
             };
             r.map_err(|e| e.message)?;
@@ -4384,6 +4389,36 @@ fn a_content_item_with_no_icon_is_served_its_game_items() {
     );
 }
 
+#[test]
+fn a_content_mod_s_made_zs_files_are_written_as_zstd_frames() {
+    // (the merge reads a served .zs as a zstd frame: a made file written as plain bytes is one it cannot read, and
+    // every patch onto it is dropped, as a mod's own map's entrances were in the game)
+    let disk = Arc::new(MemDisk::new());
+    content_mod(&disk, "mooki/cave", "map {\"id\": \"Cave\", \"like\": \"Market_Child\"}", "\"content.add\"");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"mooki/cave\",\"granted\":[\"content.add\"]}]}");
+    let mut rom = boots_game(&disk);
+    rom.game.insert("RSDB/GameBancInfo.Product.100.rstbl.byml.zs".to_owned(), table(&["Market_Child"]));
+    let params = {
+        use content::byml::{Dict, Document, Node};
+        let mut root = Dict::new();
+        root.insert("AreaIndex", Node::Int(5));
+        Document { big_endian: false, version: 7, root: Some(Node::Dict(root)) }.write().unwrap()
+    };
+    rom.game.insert("Banc/GameBancParam/Market_Child.game__banc__GameBancParam.bgyml".to_owned(), params);
+    let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+    let zs = rom.zs.lock().unwrap();
+    let framed = |end: &str| zs.iter().any(|p| p.to_string_lossy().replace('\\', "/").ends_with(end));
+    for layer in ["Static", "Dynamic"] {
+        let file = format!("_Cave_{layer}.bcett.byml.zs");
+        assert!(framed(&file), "a made .zs is written as a zstd frame: {file} not in {zs:?}");
+    }
+    assert!(!framed(".bgyml") && !framed("plan.json"), "a file not .zs is written as it is: {zs:?}");
+}
+
 /// A WAV file of 16-bit mono PCM at `rate`: `frames` samples of a ramp.
 fn wav(rate: u32, frames: usize) -> Vec<u8> {
     let data: Vec<u8> = (0..frames).flat_map(|i| ((i as i16).wrapping_mul(64)).to_le_bytes()).collect();
@@ -4452,7 +4487,8 @@ fn alias_start_two(
     let mut stage = Services::for_tests(Arc::clone(disk) as Arc<dyn Disk>);
     let mut l = Loader::new(config(disk, &[]));
     l.scan();
-    assert_eq!(l.content_stage(&mut stage, run, rom.stage()), 1);
+    let made = l.content_stage(&mut stage, run, rom.stage());
+    assert_eq!(made, 1, "{:?}", host_sys::fake::log_lines());
     let layers = content::layers::Layers::new();
     l.publish_layers(&layers, Some(rom), None);
     let out = l.rows()[l.row("mooki/alias").unwrap()].content_out.clone().unwrap();
@@ -5346,6 +5382,284 @@ fn a_library_s_content_module_reads_the_campaign_s_data_and_follows_its_changes(
     let i = l.row("mooki/items").unwrap();
     let m = l.manifest("mooki/items").unwrap();
     assert_eq!(l.anchored_root(i, &m), Some(None), "a link: not served");
+}
+
+/// content's notes on a map's ground are found as its collision is made, after the rest: they are kept with the others,
+/// and said again at the next start.
+#[test]
+fn what_is_wrong_on_a_maps_ground_is_kept_and_said_again() {
+    let disk = Arc::new(MemDisk::new());
+    let cave = r#"{"id": "Cave", "like": "Market_Child", "collision": {"model": "cave.glb"}}"#;
+    let map = content::plan::Content::new("a/cave", "").declare("map", cave.as_bytes()).unwrap();
+    let here = format!("\"map\": \"{map}\", \"age\": \"none\"");
+    let module = [
+        format!("map {cave}"),
+        format!(r#"entrance {{"id": "In", {here}, "position": [2, 0, 2]}}"#),
+        format!(r#"entrance {{"id": "Off", {here}, "position": [50, 0, 2]}}"#),
+        format!(r#"exit {{"id": "Out", {here}, "center": [2, 1, 2], "size": [1, 3, 1], "to": ":Off"}}"#),
+    ];
+    content_mod(&disk, "a/cave", &module.join("\n"), "\"content.add\"");
+    disk.put("/p/mods/a/cave/cave.glb", content::collision::testkit::glb());
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/cave\",\"granted\":[\"content.add\"]}]}");
+    let mut rom = boots_game(&disk);
+    rom.game.insert("RSDB/GameBancInfo.Product.100.rstbl.byml.zs".to_owned(), table(&["Market_Child"]));
+    let root = Some(content::byml::Node::Dict(content::byml::Dict::new()));
+    let params = content::byml::Document { big_endian: false, version: 7, root }.write().unwrap();
+    rom.game.insert("Banc/GameBancParam/Market_Child.game__banc__GameBancParam.bgyml".to_owned(), params);
+    rom.game.insert(content::collision::TEMPLATE.to_owned(), content::collision::testkit::small().to_bytes());
+    rom.game.insert(content::collision::WALK_TEMPLATE.to_owned(), content::collision::testkit::shape().to_bytes());
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut start = || {
+        host_sys::fake::reset();
+        let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        let mut l = Loader::new(config(&disk, &[]));
+        assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1, "{:?}", host_sys::fake::log_lines());
+        let said = |what: &str| host_sys::fake::log_lines().iter().filter(|(_, l)| l.contains(what)).count();
+        let found = ["the entrance In is inside its box", "no ground under the entrance Off"].map(said);
+        (l.rows()[l.row("a/cave").unwrap()].content_out.clone().unwrap(), found)
+    };
+    let (out, found) = start();
+    assert_eq!(found, [1, 1], "said as it is made");
+    let notes = String::from_utf8(disk.get(out.join("notes.txt")).expect("the notes beside the outputs")).unwrap();
+    assert!(notes.contains("content.exit Out: ") && notes.contains("content.map Cave: "), "{notes}");
+    assert_eq!(start(), (out.clone(), [1, 1]), "and as it is found made");
+    // (a game whose own compound is another: made again)
+    let mut other = content::collision::testkit::small();
+    other.sections[5] = vec![8; 48];
+    rom.game.insert(content::collision::TEMPLATE.to_owned(), other.to_bytes());
+    host_sys::fake::reset();
+    let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut l = Loader::new(config(&disk, &[]));
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+    assert_ne!(l.rows()[l.row("a/cave").unwrap()].content_out.clone().unwrap(), out);
+}
+
+/// A mod with map files and no code adds its maps: one that is wrong is said with its file and costs only its own map, and a
+/// JSON that is no map's is the mod's data. The plan is kept once every file is right, and is not without the permission.
+#[test]
+fn a_mods_map_files_are_its_maps_with_no_code() {
+    let cave = |id: &str, ground: &str| {
+        format!(r#"{{"id": "{id}", "like": "Market_Child", "collision": {{"model": "maps/{ground}.glb"}}}}"#)
+    };
+    let disk = Arc::new(MemDisk::new());
+    let mut rom = boots_game(&disk);
+    rom.game.insert("RSDB/GameBancInfo.Product.100.rstbl.byml.zs".to_owned(), table(&["Market_Child"]));
+    let root = Some(content::byml::Node::Dict(content::byml::Dict::new()));
+    let params = content::byml::Document { big_endian: false, version: 7, root }.write().unwrap();
+    rom.game.insert("Banc/GameBancParam/Market_Child.game__banc__GameBancParam.bgyml".to_owned(), params);
+    rom.game.insert(content::collision::TEMPLATE.to_owned(), content::collision::testkit::small().to_bytes());
+    rom.game.insert(content::collision::WALK_TEMPLATE.to_owned(), content::collision::testkit::shape().to_bytes());
+    let manifest = |perms: &str| {
+        let head = "id = \"a/caves\"\nname = \"Caves\"\nversion = \"1.0.0\"\napi = \"0.3\"\nmultiplayer = \"all\"\n";
+        disk.put("/p/mods/a/caves/mod.toml", format!("{head}permissions = [{perms}]\n"));
+    };
+    manifest("\"content.add\"");
+    disk.put("/p/mods/a/caves/maps/cave.glb", content::collision::testkit::glb());
+    disk.put("/p/mods/a/caves/maps/cave.json", cave("Cave", "cave"));
+    disk.put("/p/mods/a/caves/maps/den.json", cave("Den", "den"));
+    disk.put("/p/mods/a/caves/maps/prices.json", r#"{"pot": 5}"#);
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/caves\",\"granted\":[\"content.add\"]}]}");
+    // (which of the two are made, and what is said)
+    let start = || {
+        host_sys::fake::reset();
+        let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+        let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        let mut l = Loader::new(config(&disk, &[]));
+        l.content_stage(&mut stage, &mut run, rom.stage());
+        assert!(run.ran.is_empty(), "{:?}", run.ran);
+        let out = l.rows()[l.row("a/caves").unwrap()].content_out.clone();
+        let made = ["Cave", "Den"].map(|id| {
+            let map = content::plan::Content::new("a/caves", "").declare("map", cave(id, "x").as_bytes()).unwrap();
+            let ground = format!("romfs/Phive/StaticCompoundBody/{map}/{map}.Nin_Ounce_NVN2.bphsc.zs");
+            out.as_ref().is_some_and(|o| disk.get(o.join(ground)).is_some())
+        });
+        (made, host_sys::fake::log_lines().iter().map(|(_, l)| l.clone()).collect::<Vec<_>>().join("\n"))
+    };
+    let (made, said) = start();
+    assert_eq!(made, [true, false], "{said}");
+    assert!(said.contains("maps/den.json: ") && said.contains("maps/den.glb, and the mod has no such file"), "{said}");
+    assert!(said.contains("its plan is not kept until its maps are right") && !said.contains("prices"), "{said}");
+    disk.put("/p/mods/a/caves/maps/den.glb", content::collision::testkit::glb());
+    let (made, said) = start();
+    assert!(made == [true, true] && said.contains("its maps read"), "{said}");
+    let (made, said) = start();
+    assert!(made == [true, true] && said.contains("the plan kept"), "{said}");
+    manifest("");
+    let (made, said) = start();
+    assert_eq!(made, [false, false], "{said}");
+}
+
+/// The game's objects placed in a mod's map are in its ground, by the shapes of the player's game: all but one that says it is
+/// not solid, which makes the ground again; one whose shape cannot be read is said, and the ground is made.
+#[test]
+fn the_games_objects_are_in_the_ground_of_a_mods_map() {
+    let cave = r#"{"id": "Cave", "like": "Market_Child", "collision": {"model": "cave.glb"}}"#;
+    let map = content::plan::Content::new("a/cave", "").declare("map", cave.as_bytes()).unwrap();
+    let disk = Arc::new(MemDisk::new());
+    let mut rom = boots_game(&disk);
+    rom.game.insert("RSDB/GameBancInfo.Product.100.rstbl.byml.zs".to_owned(), table(&["Market_Child"]));
+    let root = Some(content::byml::Node::Dict(content::byml::Dict::new()));
+    let params = content::byml::Document { big_endian: false, version: 7, root }.write().unwrap();
+    rom.game.insert("Banc/GameBancParam/Market_Child.game__banc__GameBancParam.bgyml".to_owned(), params);
+    rom.game.insert(content::collision::TEMPLATE.to_owned(), content::collision::testkit::small().to_bytes());
+    rom.game.insert(content::collision::WALK_TEMPLATE.to_owned(), content::collision::testkit::shape().to_bytes());
+    rom.game.extend(content::collision::testkit::game_with(&[("Land_Shed", "Wood"), ("Land_Odd", "Cheese")]));
+    let start = |more: &str| {
+        let place = format!(r#"{{"id": "Shed", "map": "{map}", "age": "none", "position": [1, 0, 1]{more}}}"#);
+        content_mod(&disk, "a/cave", &format!("map {cave}\nplace {place}"), "\"content.add\"");
+        disk.put("/p/mods/a/cave/cave.glb", content::collision::testkit::glb());
+        disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/cave\",\"granted\":[\"content.add\"]}]}");
+        host_sys::fake::reset();
+        let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+        let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        let mut l = Loader::new(config(&disk, &[]));
+        assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1, "{:?}", host_sys::fake::log_lines());
+        let out = l.rows()[l.row("a/cave").unwrap()].content_out.clone().unwrap();
+        let ground = format!("romfs/Phive/StaticCompoundBody/{map}/{map}.Nin_Ounce_NVN2.bphsc.zs");
+        let said = host_sys::fake::log_lines().iter().filter(|(_, l)| l.contains("is not solid")).count();
+        (disk.get(out.join(ground)).expect("the ground is made"), said)
+    };
+    let (walked, said) = start(r#", "actor": "Land_Shed", "solid": false"#);
+    assert_eq!(said, 0);
+    let (solid, said) = start(r#", "actor": "Land_Shed""#);
+    assert!(solid.len() > walked.len() && said == 0, "{} then {}", walked.len(), solid.len());
+    assert!(start(r#", "actor": "Land_Shed", "solid": false"#) == (walked.clone(), 0), "and out of it again");
+    assert!(start(r#", "actor": "Land_Odd""#) == (walked, 1), "the ground alone, and said");
+}
+
+/// #3804 review 8558: a map whose ground cannot be made is one Link falls through, so nothing the mod declares is served:
+/// a game with no compound to make it of, a model that is not there, and a file the game reads that is not there.
+#[test]
+fn a_map_without_its_ground_is_not_served() {
+    let start = |ground: &str, template: bool, files: &[&str]| {
+        let disk = Arc::new(MemDisk::new());
+        let module = format!(r#"map {{"id": "Cave", "like": "Market_Child", "collision": "{ground}"}}"#);
+        content_mod(&disk, "a/cave", &module, "\"content.add\"");
+        for f in files {
+            // (a file the game reads by itself: the compound of a game, or what `cut` makes of one)
+            let small = content::collision::testkit::small().to_bytes();
+            let data = match *f {
+                "cut.bphsc" => small[..small.len() - 1].to_vec(),
+                "shape.bphsc" => content::collision::testkit::shape().to_bytes(),
+                f if f.ends_with(".glb") => content::collision::testkit::glb(),
+                _ => small,
+            };
+            disk.put(format!("/p/mods/a/cave/{f}"), data);
+        }
+        disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/cave\",\"granted\":[\"content.add\"]}]}");
+        let mut rom = boots_game(&disk);
+        rom.game.insert("RSDB/GameBancInfo.Product.100.rstbl.byml.zs".to_owned(), table(&["Market_Child"]));
+        let root = Some(content::byml::Node::Dict(content::byml::Dict::new()));
+        let params = content::byml::Document { big_endian: false, version: 7, root }.write().unwrap();
+        rom.game.insert("Banc/GameBancParam/Market_Child.game__banc__GameBancParam.bgyml".to_owned(), params);
+        if template {
+            let small = content::collision::testkit::small().to_bytes();
+            rom.game.insert(content::collision::TEMPLATE.to_owned(), small);
+            let shape = content::collision::testkit::shape().to_bytes();
+            rom.game.insert(content::collision::WALK_TEMPLATE.to_owned(), shape);
+        }
+        host_sys::fake::reset();
+        let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+        let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        let mut l = Loader::new(config(&disk, &[]));
+        let made = l.content_stage(&mut stage, &mut run, rom.stage());
+        let said = host_sys::fake::log_lines().iter().any(|(_, l)| l.contains("nothing of its content is added"));
+        (made, l.rows()[l.row("a/cave").unwrap()].content_out.is_some(), said)
+    };
+    assert_eq!(start("cave.glb", true, &["cave.glb"]), (1, true, false));
+    assert_eq!(start("cave.glb", false, &["cave.glb"]), (0, false, true), "no compound of the game's");
+    assert_eq!(start("cave.glb", true, &[]), (0, false, true), "no model");
+    assert_eq!(start("cave.bphsc", true, &["cave.bphsc"]), (1, true, false));
+    assert_eq!(start("cave.bphsc", true, &["Cave.bphsc"]), (0, false, true), "a file of another name");
+    for wrong in ["cut.bphsc", "shape.bphsc"] {
+        assert_eq!(start(wrong, true, &[wrong]), (0, false, true), "{wrong}: never given to the game");
+    }
+}
+
+/// #3284 review 8551: a map's baked light is the game's files: looked at by the game's build and their sizes at a start,
+/// and read only as the copy is made.
+#[test]
+fn a_games_file_a_copy_is_made_of_is_read_once() {
+    const FROM: &str = "Made/Source.bin";
+    const TO: &str = "Made/Copy.bin";
+    let disk = Arc::new(MemDisk::new());
+    alias_mod(&disk, &[(FROM, TO)]);
+    let mut rom = boots_game(&disk);
+    rom.build = "aaaa".to_owned();
+    rom.game.insert(FROM.to_owned(), b"abc".to_vec());
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let (made, out) = alias_start(&disk, &rom, &mut run, TO);
+    assert_eq!(made.as_deref(), Some(&b"abc"[..]));
+    // (the bytes changed under one build and size, which no game does: the copy that is there is served, none read)
+    rom.game.insert(FROM.to_owned(), b"xyz".to_vec());
+    assert_eq!(alias_start(&disk, &rom, &mut run, TO), (Some(b"abc".to_vec()), out));
+    rom.build = "bbbb".to_owned();
+    assert_eq!(alias_start(&disk, &rom, &mut run, TO).0.as_deref(), Some(&b"xyz"[..]), "a game update");
+}
+
+/// A map's list of plants is up to 28 MB: made of the game's once, and served as it is at the starts after; again when the
+/// plants or the game change. One that cannot be placed is said, and the others are there.
+#[test]
+fn a_maps_plants_are_made_once() {
+    use content::byml::{Dict, Document, Node};
+    use content::foliage::Foliage;
+    const TURF: &str = "Foliage/Placement/Scene/Village/Village_Child.Green.Turf.flnt.zs";
+    let doc = |rows: Vec<(&str, Node)>| {
+        let mut d = Dict::new();
+        for (k, v) in rows {
+            d.insert(k, v);
+        }
+        Document { big_endian: false, version: 7, root: Some(Node::Dict(d)) }.write().unwrap()
+    };
+    let turf = |plant: u8| {
+        let mut f = Foliage::default();
+        f.cells.insert([127, 140, 127, 0], vec![[1, 1, 1, 1, 2, plant, 0, 255, 51, 0, 0, 4]]);
+        f.write()
+    };
+    let disk = Arc::new(MemDisk::new());
+    let plants = |x: u32| {
+        let of = |id: &str, plant: u32| {
+            format!(
+                r#"plants {{"id": "{id}", "map": "Village", "age": "child", "kind": "turf", "plant": {plant}, "points": [[{x}, 53, 1]]}}"#
+            )
+        };
+        content_mod(&disk, "mooki/alias", &format!("{}\n{}", of("Lawn", 0), of("Odd", 9)), "\"content.add\"");
+    };
+    plants(1);
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"mooki/alias\",\"granted\":[\"content.add\"]}]}");
+    let mut rom = boots_game(&disk);
+    rom.build = "aaaa".to_owned();
+    let mut banc = Dict::new();
+    banc.insert("Main", Node::string("Work/Banc/Scene/Village/Village_Child.bcett.json"));
+    let scene = "Work/Foliage/ResFoliageScene/Green.game__foliage__ResFoliageScene.gyml";
+    rom.game.insert(
+        "Banc/GameBancParam/Village_Child.game__banc__GameBancParam.bgyml".to_owned(),
+        doc(vec![("Banc", Node::Dict(banc)), ("FoliageScene", Node::string(scene))]),
+    );
+    rom.game.insert(
+        "Foliage/ResFoliageScene/Green.game__foliage__ResFoliageScene.bgyml".to_owned(),
+        doc(vec![("IsEnableTurf", Node::Bool(true))]),
+    );
+    rom.game.insert(TURF.to_owned(), turf(0));
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut start = |rom: &DiskRom| {
+        host_sys::fake::reset();
+        let (made, out) = alias_start(&disk, rom, &mut run, TURF);
+        let said = host_sys::fake::log_lines().iter().any(|(_, l)| l.contains("has no turf of plant 9: it has {0}"));
+        (Foliage::read(&made.unwrap()).unwrap(), out, said)
+    };
+    let (first, out, said) = start(&rom);
+    assert_eq!((first.records_of(0).len(), said), (2, true), "the game's and the mod's");
+    // (the bytes changed under one build and size, which no game does: the one that is there is served)
+    rom.game.insert(TURF.to_owned(), turf(3));
+    assert_eq!(start(&rom), (first.clone(), out.clone(), true), "and what is wrong is said at each start");
+    plants(2);
+    rom.game.insert(TURF.to_owned(), turf(0));
+    let (moved, other, _) = start(&rom);
+    assert_eq!(moved.records_of(0).len(), 2);
+    assert!(moved != first && other != out, "a point moved");
+    rom.build = "bbbb".to_owned();
+    assert_ne!(start(&rom).1, other, "a game update");
 }
 
 #[test]
@@ -6431,6 +6745,7 @@ fn a_file_changed_after_a_map_load_is_noted_and_takes_no_one_to_a_map() {
     services.map_event(&main, &mut s, MapEvent::Loaded { map: "Woods".into(), from: "Field".into() }, 2);
     assert!(!NOTE.due(), "nothing changed yet");
     // (the game's map changes are asked of one queue, each ask one ticket: two of the test's own in a row mean no other)
+    game_core::travel::fake::alone();
     let before = game_core::travel::ask_teleport(0).expect("a ticket");
     disk.put("/p/mods/a/romfs/UI/kept.bin", "three");
     assert_eq!(l.hot_layers(&mut services, &[PathBuf::from("/p/mods/a")]), Some(1));
@@ -9241,6 +9556,36 @@ fn an_added_mod_that_a_start_must_make_waits_for_one_and_says_why() {
     changed_now(&mut l, &main, &mut services, &mut s);
     assert!(l.rows().is_empty());
     assert_eq!(l.changed(), 0);
+}
+
+#[test]
+fn a_script_that_may_add_content_joins_a_running_game_and_a_mod_with_a_map_waits_for_a_start() {
+    let disk = Arc::new(MemDisk::new());
+    profile(&disk, &[]);
+    disk.put("/p/mods/readme.txt", "x");
+    let (main, mut services, mut l, mut s) = running_looks(&disk);
+    for id in ["a/script", "a/map", "a/deep"] {
+        let toml = format!("{}multiplayer = \"all\"\n", script_mod(id, "\"content.add\""));
+        disk.put(format!("/p/mods/{id}/mod.toml"), toml);
+        disk.put(format!("/p/mods/{id}/main.js"), "");
+    }
+    disk.put("/p/mods/a/map/maps/cave.json", "{\"like\": \"Field\"}");
+    // (a map's own files, which are no maps)
+    disk.put("/p/mods/a/deep/maps/cave/floor.json", "{}");
+    let on = |id: &str| format!("{{\"id\":\"{id}\",\"on\":true,\"granted\":[\"content.add\"]}}");
+    let list = [on("a/script"), on("a/map"), on("a/deep")].join(",");
+    disk.put("/p/profile.json", format!("{{\"mods\":[{list}]}}"));
+    changed_now(&mut l, &main, &mut services, &mut s);
+    let held = row(&l, "a/map");
+    assert_eq!(held.state, State::Held, "{}", held.why);
+    assert!(note(&l, "a/map").contains("it changes the game's files"), "{}", note(&l, "a/map"));
+    for id in ["a/script", "a/deep"] {
+        assert_eq!(row(&l, id).state, State::Running, "{id}: {}", note(&l, id));
+    }
+    // (seen before its map's file was there: read again, and it waits for a start)
+    disk.put("/p/mods/a/script/maps/late.json", "{\"like\": \"Field\"}");
+    changed_now(&mut l, &main, &mut services, &mut s);
+    assert_eq!(row(&l, "a/script").state, State::Held, "{}", note(&l, "a/script"));
 }
 
 #[test]

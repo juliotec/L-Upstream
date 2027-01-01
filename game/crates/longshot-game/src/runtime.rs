@@ -605,6 +605,7 @@ fn make(main: &MainThread, start: Start) -> Option<Runtime> {
     // A power menu save needs a receipt even when no mod has opened a store.
     services.storage.borrow().watch(main);
     crate::save_notes::set(services.storage.borrow().notes());
+    crate::save_return::set(services.storage.borrow().slot_data());
     let loader = start.loader;
     // (the mods' last lines: one set of rings, fed by the main thread's log, the workers' and the engine's faults)
     let rings = api::services::inspect::LogRings::new(mod_tests());

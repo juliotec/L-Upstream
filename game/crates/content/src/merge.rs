@@ -2872,14 +2872,17 @@ impl Step<'_, '_, '_> {
     /// it had, and what the patch sets in it after that, made for the new actor, goes too, up to the patch's next change
     /// of that placement's actor (a later declaration's), which applies as it is. The content stage's changes of one map
     /// file are one patch here, however many files they are in ([`changes_stem`]). And a mod's rows of a game's actor
-    /// whose changes of it are not made.
+    /// whose changes of it are not made. What names a placement taken out goes with it: the links to it, and the AI
+    /// groups it plays a part in (a door's logic with a lock missing would keep the door shut for good).
     fn withhold(&self, reads: &mut [Read], parts: &Parts) {
         if self.unmade.is_empty() && self.refused.is_empty() {
             return;
         }
         // (the placements whose last change of actor was taken out, in the patch or the stage's changes `last`)
         let (mut left, mut last) = (BTreeSet::<u64>::new(), None);
-        for r in reads {
+        // (the placements not added, by their map's file)
+        let mut gone = BTreeSet::<(String, u64)>::new();
+        for r in reads.iter_mut() {
             let file = &parts.patches[r.file];
             // (the parts follow each other: the reads are in their targets', layers' and names' order)
             let this = changes_stem(&file.name).map(|stem| (file.layer, stem));
@@ -2898,6 +2901,8 @@ impl Step<'_, '_, '_> {
                     out.push(name.to_owned());
                     if swap {
                         left.insert(op.hash);
+                    } else if kind == PatchKind::Placements && op.op == OpKind::Add {
+                        gone.insert((r.patch.target.clone(), op.hash));
                     }
                     return false;
                 }
@@ -2909,6 +2914,12 @@ impl Step<'_, '_, '_> {
             // (the made file's key: what was taken out, as the same text makes another file)
             for name in out {
                 r.text.extend_from_slice(format!("\nwithheld {name}").as_bytes());
+            }
+        }
+        for r in reads.iter_mut().filter(|r| !gone.is_empty() && r.patch.kind == PatchKind::Placements) {
+            let target = r.patch.target.clone();
+            for hash in r.patch.without_placements(|h| gone.contains(&(target.clone(), h))) {
+                r.text.extend_from_slice(format!("\nwithheld with a placement 0x{hash:016x}").as_bytes());
             }
         }
     }
@@ -8724,6 +8735,68 @@ mod tests {
             .collect();
         assert_eq!(names, ["Obj_A"], "the actor without its model is not placed; the others are");
         assert_eq!(served[1], None, "nor is its pack made");
+    }
+
+    /// #3807 review: a door whose lock could not be made: with the lock go the door's link to it and the AI group it plays
+    /// a part in, or the door would wait for a lock that is not there. What names other placements stays.
+    #[test]
+    fn what_names_a_placement_not_added_goes_with_it() {
+        let mut rom = actor_game();
+        let map = "Banc/m.bcett.byml";
+        let list = || Node::Array(vec![]);
+        rom.game.insert(map.into(), byml(&[("Actors", list()), ("AiGroups", list())]));
+        let spec = "longshot content pack 1\nname Obj_N\nfrom Obj_A\nskin-model M_W\nskin-mesh models/n.glb\n";
+        rom.put("/g/stage/packs/n.txt", spec.as_bytes());
+        let mut parts = Parts {
+            packs: vec![NewPack { layer: 1, spec: "/g/stage/packs/n.txt".into(), dir: "/g/stage".into() }],
+            ..Parts::default()
+        };
+        let place = |hash: u32, actor: &str, links: &[u32]| {
+            let links: Vec<String> = links
+                .iter()
+                .map(|to| {
+                    format!(r#"{{"Dst": "0x{to:x}", "Gyaml": "Reference", "Name": "Reference", "Src": "0x{hash:x}"}}"#)
+                })
+                .collect();
+            format!(
+                r#"{{"op": "add", "hash": "0x{hash:x}", "value": {{"Gyaml": "{actor}", "Translate": [0, 0, 0], "SRTHash": 1, "Links": [{}]}}}}"#,
+                links.join(", ")
+            )
+        };
+        let group = |hash: u32, refs: [u32; 2]| {
+            let refs = refs.map(|r| format!(r#"{{"Id": "P{r}", "Path": "P{r}", "Reference": "0x{r:x}"}}"#));
+            format!(
+                r#"{{"op": "add", "hash": "0x{hash:x}", "group": true, "value": {{"Logic": "L", "References": [{}]}}}}"#,
+                refs.join(", ")
+            )
+        };
+        // (1 the lock that is not made; 2 the door; 3 a lamp. The group of the door and its lock, then one of others)
+        let ops = [
+            place(1, "Obj_N", &[]),
+            place(2, "Obj_A", &[1, 3]),
+            place(3, "Obj_A", &[]),
+            group(0xA1, [2, 1]),
+            group(0xA2, [2, 3]),
+        ];
+        let text = format!(r#"{{"target": "{map}", "placements": [{}]}}"#, ops.join(", "));
+        patch(&rom, &mut parts, 1, "patches/place-0.json", &text);
+        let served = run(&rom, &parts, &[], &[map]);
+        let served = served[0].as_ref().expect("the map is patched");
+        let hashes = |key: &str| -> Vec<Option<Node>> {
+            field(served, key).as_array().unwrap().iter().map(|a| a.get("Hash").cloned()).collect()
+        };
+        let h = |n: u64| Some(Node::UInt64(n));
+        assert_eq!(hashes("Actors"), [h(2), h(3)]);
+        assert_eq!(hashes("AiGroups"), [h(0xA2)], "the group of the lock is not made, the other is");
+        let actors = field(served, "Actors");
+        let links = actors.as_array().unwrap()[0].get("Links").and_then(Node::as_array).unwrap();
+        let to: Vec<_> = links.iter().map(|l| l.get("Dst").cloned()).collect();
+        assert_eq!(to, [h(3)], "the door's link to the lock too");
+        assert_eq!(
+            links.iter().map(|l| l.get("Src").cloned()).collect::<Vec<_>>(),
+            [h(2)],
+            "numbers, as the game's are"
+        );
     }
 
     #[test]

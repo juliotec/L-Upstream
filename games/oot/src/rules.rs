@@ -150,6 +150,7 @@ struct Kept {
     rules: Slots<Entry>,
     added: u64,
     dirty: Vec<Kind>,
+    adventure_skips: &'static [&'static str],
     published: Vec<Kind>,
     gifts_published: bool,
     map_published: bool,
@@ -175,6 +176,7 @@ impl Default for Kept {
             rules: Slots::new(HandleType::Rule, cap),
             added: 0,
             dirty: Vec::new(),
+            adventure_skips: &[],
             published: Vec::new(),
             gifts_published: false,
             map_published: false,
@@ -505,6 +507,10 @@ impl Rules {
         let order = Rc::clone(&services.load_order.borrow());
         let r = self.0.borrow();
         let mut out = Vec::new();
+        if kind == Kind::Skip {
+            // (the opening goes first, even when the script rules fill the table)
+            out.extend(r.adventure_skips.iter().map(|n| Rule::Skip((*n).to_owned())));
+        }
         for id in order.iter() {
             let mut mine: Vec<&Entry> =
                 r.rules.iter().filter(|(_, o, e)| *o == id && e.rule.kind() == kind).map(|(_, _, e)| e).collect();
@@ -519,6 +525,11 @@ impl Rules {
     fn publish(&self, services: &Services, main: &MainThread) {
         {
             let mut r = self.0.borrow_mut();
+            let skips = services.adventure_skips();
+            if r.adventure_skips != skips {
+                r.adventure_skips = skips;
+                r.mark(Kind::Skip);
+            }
             if r.published.contains(&Kind::Reward) && game_core::rewards::given() != r.rewards_told {
                 r.rewards_told = game_core::rewards::given();
                 host_sys::log::info(&format!("script runtime: {} placements' drops rewarded so far", r.rewards_told));

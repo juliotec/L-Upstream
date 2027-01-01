@@ -12,7 +12,8 @@
 //!
 //! Which entities are baked: the static ones the game's own maps bake, a body of no `MotionType` (a moving one's
 //! actor makes its own: a box, a pot, a rock to break), on a layer that hits (not `NoHit`: a navmesh cut), with the
-//! default hit mask (grass hits only small objects and the camera; some props only the camera's fade). A `Land_` prop
+//! default hit mask (grass hits only small objects and the camera; some props only the camera's fade). One who walks (a
+//! `PathCharacterController`: people, foes, animals) has none, whatever its shapes. A `Land_` prop
 //! names its entities in a parent outside its pack (`Ptm_FldObjStatic_*`): its shapes are all baked, but its sensors'.
 //!
 //! Each part keeps its own [`Surface`], as the game's compounds keep it: a primitive's from its `MaterialPresets`
@@ -20,6 +21,8 @@
 //! by the mesh's tag table). A tree's canopy hits only the camera, its trunk the player too: baked as ground, its
 //! canopy is a ledge Link climbs (measured in the game: Kakariko's trees and Hyrule Castle's `Obj_Tree_A_01` in
 //! their compounds have exactly these properties).
+
+use std::collections::HashMap;
 
 use crate::byml::{Document, Node};
 
@@ -167,14 +170,33 @@ impl Config {
     }
 }
 
-/// The static bodies of one of the game's actors, read from the player's game (`read`: a file by its RomFS path,
-/// decompressed): its pack's Physics component. None for an actor of no pack (an anchor's name the game knows
-/// otherwise) or of no Physics component.
-pub fn actor_bodies(actor: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<Body>, String> {
-    let Some(pack) = read(&format!("Pack/Actor/{actor}.pack.zs")) else { return Ok(Vec::new()) };
-    let Ok((doc, _)) = crate::pack::component(&pack, actor, "Physics") else { return Ok(Vec::new()) };
-    let Some(root) = doc.root.as_ref() else { return Ok(Vec::new()) };
-    bodies(root, &Config::of_game(read)?, read)
+/// The static bodies of the game's actors, read from the player's game (`read`: a file by its RomFS path, decompressed),
+/// each actor's once, and the game's physics settings once, for the first actor that needs them.
+pub struct Reader<'a> {
+    read: &'a dyn Fn(&str) -> Option<Vec<u8>>,
+    config: Option<Result<Config, String>>,
+    known: HashMap<String, Result<Vec<Body>, String>>,
+}
+
+impl<'a> Reader<'a> {
+    /// One that has read nothing yet.
+    #[must_use]
+    pub fn new(read: &'a dyn Fn(&str) -> Option<Vec<u8>>) -> Reader<'a> {
+        Reader { read, config: None, known: HashMap::new() }
+    }
+
+    /// An actor's static bodies, from its pack's Physics component. None for an actor of no pack (an anchor's name the
+    /// game knows otherwise) or of no Physics component. Or why they cannot be read.
+    pub fn bodies(&mut self, actor: &str) -> &Result<Vec<Body>, String> {
+        let (read, config) = (self.read, &mut self.config);
+        self.known.entry(actor.to_owned()).or_insert_with(|| {
+            let Some(pack) = read(&format!("Pack/Actor/{actor}.pack.zs")) else { return Ok(Vec::new()) };
+            let Ok((doc, _)) = crate::pack::component(&pack, actor, "Physics") else { return Ok(Vec::new()) };
+            let Some(root) = doc.root.as_ref() else { return Ok(Vec::new()) };
+            let config = config.get_or_insert_with(|| Config::of_game(read));
+            bodies(root, config.as_ref().map_err(Clone::clone)?, read)
+        })
+    }
 }
 
 /// The bodies of an actor, from its Physics component as [`crate::pack::component`] gives it (its controller set and
@@ -182,6 +204,11 @@ pub fn actor_bodies(actor: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Resu
 /// RomFS path, decompressed. Empty for an actor of no static body.
 pub fn bodies(physics: &Node, config: &Config, mesh: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<Body>, String> {
     let Some(set) = physics.get("ControllerSetPath").filter(|s| s.as_dict().is_some()) else { return Ok(Vec::new()) };
+    // (who walks, a person, a foe or an animal, is never the ground: its shapes are its own body's, standing, sitting
+    //  and lying down)
+    if set.get("PathCharacterController").is_some_and(|c| c.text().is_none_or(|path| !path.is_empty())) {
+        return Ok(Vec::new());
+    }
     let named = |key: &str| -> Vec<(String, &Node)> {
         set.get(key)
             .and_then(Node::as_array)
@@ -195,13 +222,20 @@ pub fn bodies(physics: &Node, config: &Config, mesh: &dyn Fn(&str) -> Option<Vec
     let shape = |name: &str| shapes.iter().find(|(n, _)| n == name).map(|(_, s)| *s);
     // (a body its actor's controller drives, as a tree's that shakes: the game's compounds write it so)
     let driven = !named("ControllerEntityNamePathAry").is_empty();
+    // (a stair with both: its ramp and its steps are each on a layer of its own, as Kakariko's are)
+    let stair = [RAMP, STEPS].iter().all(|n| shape(n).is_some());
+    let outside = |name: &str| match name {
+        RAMP if stair => RAMP_LAYER,
+        STEPS if stair => STEPS_LAYER,
+        _ => PROP_LAYER,
+    };
     // (each shape chosen, on its entity's layer; a prop's entities outside its pack on the ground's, as Kakariko's)
     let mut chosen: Vec<(&Node, u8)> = Vec::new();
     if set.get("RigidBodyEntityNamePathAry").is_some() {
         for (name, entity) in named("RigidBodyEntityNamePathAry") {
             // (an entity's file outside the pack stays its path: a shared static one, its shape by its own name)
             let Some(param) = entity.as_dict().map(|_| entity) else {
-                chosen.extend(shape(&name).map(|s| (s, PROP_LAYER)));
+                chosen.extend(shape(&name).map(|s| (s, outside(&name))));
                 continue;
             };
             let text = |k: &str| param.get(k).and_then(Node::text);
@@ -220,7 +254,7 @@ pub fn bodies(physics: &Node, config: &Config, mesh: &dyn Fn(&str) -> Option<Vec
             .iter()
             .filter_map(|(_, s)| s.get("ShapeName").and_then(Node::text))
             .collect();
-        chosen.extend(shapes.iter().filter(|(n, _)| !sensors.contains(&n.as_str())).map(|(_, s)| (*s, PROP_LAYER)));
+        chosen.extend(shapes.iter().filter(|(n, _)| !sensors.contains(&n.as_str())).map(|(n, s)| (*s, outside(n))));
     }
     let mut out: Vec<Body> = Vec::new();
     for (s, layer) in chosen {
@@ -234,6 +268,15 @@ pub fn bodies(physics: &Node, config: &Config, mesh: &dyn Fn(&str) -> Option<Vec
     }
     Ok(out)
 }
+
+/// What the game names the two shapes of a stair: the ramp over its steps, and the steps.
+const RAMP: &str = "StairSlope";
+const STEPS: &str = "StairStep";
+/// Their layers, `GroundHighResSmooth` and `GroundHighResRough`: who walks goes up the ramp, and his feet are put on the
+/// steps.
+pub const RAMP_LAYER: u8 = 7;
+/// See [`RAMP_LAYER`].
+pub const STEPS_LAYER: u8 = 8;
 
 /// The layer of a prop's bodies and of an entity of no layer: `GroundHighRes`, as the game's compounds write a
 /// `Land_` prop's.
@@ -305,9 +348,10 @@ fn shape_parts(
 }
 
 /// A mesh's file as the RomFS has it: `"Work/Phive/Shape/Dcc/X.phsh"` to
-/// `"Phive/Shape/Dcc/X.Nin_Ounce_NVN2.bphsh.zs"`.
+/// `"Phive/Shape/Dcc/X.Nin_Ounce_NVN2.bphsh.zs"` (and so `X.phsh.usd`, as a few of the game's are named).
 fn mesh_path(work: &str) -> Option<String> {
-    let stem = work.strip_prefix("Work/")?.strip_suffix(".phsh")?;
+    let stem = work.strip_prefix("Work/")?;
+    let stem = stem.strip_suffix(".usd").unwrap_or(stem).strip_suffix(".phsh")?;
     (!stem.contains("..") && stem.len() < 300).then(|| format!("{stem}.Nin_Ounce_NVN2.bphsh.zs"))
 }
 

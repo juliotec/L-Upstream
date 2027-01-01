@@ -355,6 +355,9 @@ pub struct PatchOp {
     pub rail: Option<u64>,
     /// A placements set's `"link"`: the placement of the file this one is linked to from now on.
     pub link: Option<u64>,
+    /// A placements add's `"group": true`: an AI group of the file (its `AiGroups`: a logic module and the placements
+    /// that play its parts), the hash the group's, not a placement.
+    pub group: bool,
     /// A row add's row copied; a keys add's path copied.
     pub from: Option<String>,
     /// A keyed set's or remove's `"where"`: the rows, placements or rails it changes, found as it is applied. Its key
@@ -405,6 +408,7 @@ impl PatchOp {
             hash: 0,
             rail: None,
             link: None,
+            group: false,
             from: None,
             select: None,
             relative: None,
@@ -502,6 +506,38 @@ impl Patch {
             None => true,
         });
         absent
+    }
+
+    /// Takes out what names a placement the file does not get (`gone`): the AI groups with it in a part, the ops that
+    /// link a placement to it, and the added placements' links to it. The hashes of what was changed or taken out.
+    pub(crate) fn without_placements(&mut self, gone: impl Fn(u64) -> bool) -> Vec<u64> {
+        let names = |v: &value::Value, key: &str| {
+            v.get(key).and_then(value::Value::as_str).and_then(parse::hash_text).is_some_and(&gone)
+        };
+        let mut out = Vec::new();
+        self.ops.retain_mut(|op| {
+            let in_part =
+                |v: &value::Value| matches!(v, value::Value::Arr(l) if l.iter().any(|r| names(r, "Reference")));
+            if op.link.is_some_and(&gone)
+                || (op.group && op.raw.as_ref().and_then(|v| v.get("References")).is_some_and(in_part))
+            {
+                out.push(op.hash);
+                return false;
+            }
+            if op.op == OpKind::Add
+                && !op.group
+                && let Some(value::Value::Obj(members)) = op.raw.as_mut().map(Arc::make_mut)
+                && let Some((_, value::Value::Arr(links))) = members.iter_mut().find(|(k, _)| k == "Links")
+            {
+                let had = links.len();
+                links.retain(|l| !names(l, "Dst") && !names(l, "Src"));
+                if links.len() < had {
+                    out.push(op.hash);
+                }
+            }
+            true
+        });
+        out
     }
 }
 
@@ -707,8 +743,11 @@ fn conflicts_in_up_to(
                     if list || same {
                         continue;
                     }
-                    let first = items.is_some() || both_add && read.is_some();
-                    let (loser, winner) = if first { (j, i) } else { (i, j) };
+                    // (two groups of one hash: the file keeps the first added and refuses the later, so the later loses; each
+                    // is made whole as it is read, so the first is added unless the file has that hash already, when both are
+                    // refused)
+                    let first_stays = items.is_some() || (both_add && read.is_some()) || (oa.group && ob.group);
+                    let (loser, winner) = if first_stays { (j, i) } else { (i, j) };
                     let path = if oa.parts.len() <= ob.parts.len() { &oa.path } else { &ob.path };
                     if out.iter().any(|c| c.loser == loser && c.winner == winner && &c.path == path) {
                         continue;
@@ -1221,6 +1260,24 @@ mod tests {
         assert_eq!(p.touches("A/B/C"), Some(0));
         assert_eq!(p.touches("C"), Some(1));
         assert_eq!(p.touches("AB"), None);
+    }
+
+    /// #3807 review: of two mods' groups of one hash the file keeps the first added, so the later mod's is the one named as
+    /// not used.
+    #[test]
+    fn the_later_of_two_groups_of_one_hash_loses() {
+        let of = |logic: &str| {
+            patch(&format!(
+                r#"{{"target": "m.bcett.byml", "placements": [{{"op": "add", "hash": "0xa1", "group": true, "value": {{"Logic": "{logic}", "References": []}}}}]}}"#
+            ))
+        };
+        let (a, b) = (of("L1"), of("L2"));
+        let uses = [PatchUse { patch: &a, layer: 0 }, PatchUse { patch: &b, layer: 1 }];
+        let said = conflicts(&uses);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!((said[0].loser, said[0].winner), (1, 0));
+        let same = [PatchUse { patch: &a, layer: 0 }, PatchUse { patch: &a, layer: 1 }];
+        assert!(conflicts(&same).is_empty(), "the same group twice");
     }
 
     #[test]

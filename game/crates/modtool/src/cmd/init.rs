@@ -112,7 +112,7 @@ fn default_id(dir: &Path) -> Result<String> {
 }
 
 /// The name a person reads, of the id's name: `heart-log` is `Heart Log`.
-fn title_of(name: &str) -> String {
+pub(crate) fn title_of(name: &str) -> String {
     name.split(['-', '.', '_'])
         .filter(|w| !w.is_empty())
         .map(|w| {

@@ -267,8 +267,9 @@ export type ContentPlace = {
   readonly scale?: readonly [number, number, number];
   /** The placement's own parameters (its `Dynamic`): `{ Drop__DropActor: "Obj_Rupee_Blue" }`. */
   readonly params?: { readonly [key: string]: Value };
-  /** Which of the map's two versions: "child", "adult" or "both" (when left out). */
-  readonly age?: "child" | "adult" | "both";
+  /** Which of the map's two versions: "child", "adult" or "both" (when left out); "none" for a map of no age (a
+   *  dungeon, an interior, one of `map()`'s): its name is the map's own then, with its folder where that is another. */
+  readonly age?: "child" | "adult" | "both" | "none";
   /** The map's file of dynamic placements (when left out) or of static ones. */
   readonly layer?: "dynamic" | "static";
   /** The map's baked light (its `Bake/Scene` light maps, which name placements by their id) is looked up for it, as
@@ -276,8 +277,174 @@ export type ContentPlace = {
    *  placement (`place` returns the child's): to bake both, place each age on its own. Require
    *  content.place.bakeable in the manifest: a Longshot without it refuses the field. */
   readonly bakeable?: boolean;
+  /** In a map of the mod's own (`map()`'s, declared before it): `false` has Link walk through it, `true` gives it the
+   *  game's own shape of its actor. Left out, it has that shape as in the game, but for a placement with `when` (its
+   *  shape would stay once it is gone) and an actor of the mod's with a model of its own. Require content.place.solid
+   *  in the manifest: a Longshot without it refuses the field. */
+  readonly solid?: boolean;
+  /** In a map of the mod's own: its word in the map's walking mesh, which is of few triangles. Left out, its shape there is
+   *  made as plain as it takes, where that costs the fewest places to walk; `"whole"` keeps it as it is, and the others
+   *  are made plainer for it; `"none"` leaves it out, and characters walk into it. Require content.place.navmesh in the
+   *  manifest: a Longshot without it refuses the field. */
+  readonly navmesh?: "whole" | "none";
+  /** Its own name in the map, by which the game's events find it. */
+  readonly name?: string;
+  /** It is there only while a bool flag is set (`not`: clear): the game's by its name, this mod's by its id (`":Id"`). */
+  readonly when?: { readonly flag: string; readonly not?: boolean };
   /** How much farther from the player than others of its actor it is made, in the map's units (0 to 2000). */
   readonly createRange?: number;
+  /** Its links to other placements of the same map, age and layer, at most 64: the mod's (`place()`'s results, declared
+   *  before it) or the game's (their ids in `content.read.placements`). The game's `Reference` links, as a dungeon's door
+   *  has to its locks; or, as an object, of another `name` and `kind` (both "Reference" when left out). */
+  readonly links?: readonly (string | { readonly to: string; readonly name?: string; readonly kind?: string })[];
+  /** The game's logic module it plays a part in, which ties it to the others (a door, its locks): the module's name
+   *  (`DungeonDoorSingleWithChainLockSet_de9c`), this placement's part in it (`as`) and the others', each a placement as
+   *  in `links` (left out: a module of one part). A module inside it has its parts by a path (`_44cc/Door_1111`). The map
+   *  file's AI group: `layer: "static"`, as the game's are (refused in the other). Checked as the game starts: the module
+   *  is the player's game's, and each of its parts has a placement. */
+  readonly logic?: {
+    readonly module: string;
+    readonly as: string;
+    readonly parts?: { readonly [part: string]: string };
+  };
+};
+/** What a ground is: its steps' sound and dust. */
+export type ContentGround =
+  "stone" | "dirt" | "grass" | "sand" | "snow" | "metal" | "wood" | "ice";
+/** A map's collision, made of a model on the player's PC (docs/modding/content.md#collision). */
+export type ContentCollision = {
+  /** The model: a `.glb` with its data in it, in metres, y up. Its textures are not read. */
+  readonly model: string;
+  /** What the parts not named in `materials` are; `"stone"` when left out. */
+  readonly ground?: ContentGround;
+  /** What the model's parts are, by their materials' names; `"none"`: not solid. */
+  readonly materials?: { readonly [material: string]: ContentGround | "none" };
+  /** Water Link swims in, at most 64 boxes, each drawn by the game's water. */
+  readonly water?: readonly {
+    /** The middle of its surface. */
+    readonly top: readonly [number, number, number];
+    /** Across (x), deep, across (z). */
+    readonly size: readonly [number, number, number];
+    /** The way it is turned, in degrees about y. */
+    readonly face?: number;
+    readonly kind?: "water" | "lava" | "bog";
+    /** The game's actor that draws its surface, flat and 10 m a side at scale 1: `Obj_WaterPlane_A_01` for water when left
+     *  out, none for lava and bog; `false`: you draw it. */
+    readonly surface?: string | false;
+  }[];
+};
+export type ContentMap = {
+  /** The mod's own name for it: a letter, then letters and digits, at most 24. */
+  readonly id: string;
+  /** What it starts from: `"outside"` (a plain map under the sky, when left out), `"inside"` (a plain room), `"nothing"`
+   *  (only what the game gives a map that says nothing: you say the rest), or one of the game's maps, whose sky, light and
+   *  rules it has (`Market_Child`). Its layouts start empty. Each setting below is over it: left out, it is the base's.
+   *  Whatever it is, Link keeps the age he comes in with.
+   *  For the three words and the settings, require content.map.settings in the manifest: a Longshot without them refuses
+   *  the map. */
+  readonly like?: "outside" | "inside" | "nothing" | (string & {});
+  /** The game's map whose sky it has (`HyruleField_Child`): its sky, clouds and air, its
+   *  sun and moon, and the light of each hour. Require content.map.sky in the
+   *  manifest: a Longshot without it refuses the field. */
+  readonly sky?: string;
+  /** The game's map whose sounds it has (`KokiriForest_Child`). */
+  readonly sound?: string;
+  /** How far the camera falls behind Link as he runs: as under the game's sky (`"wide"`), or
+   *  as in its rooms (`"near"`). */
+  readonly camera?: "wide" | "near";
+  /** Its collision: a model of the mod's (`.glb`), all of it stone; what its parts are; or a static compound body the
+   *  game reads (`.bphsc`, or `.bphsc.zs` compressed). Left out: the map has no ground. */
+  readonly collision?: string | ContentCollision;
+  /** Where the game's characters walk by themselves, made by the game as the map loads: of the collision's model (when left
+   *  out), of a plainer model of the mod's (`.glb`), or none (`false`). The game takes 8,192 triangles: one of more is made
+   *  plainer. */
+  readonly navmesh?: boolean | string;
+  /** Paths in its parameters and their values, last over everything else: what a setting above says is not said here
+   *  otherwise. */
+  readonly params?: { readonly [path: string]: Value };
+  /** The baked light of the game's map it is like (when left out); the bases of our own have none. */
+  readonly bake?: boolean;
+  /** What the player reads: its entrances with no `title` are listed by it. One line, or one for each language
+   *  (`{ en: "The Cave", fr: "La grotte" }`). */
+  readonly name?: string | { readonly [language: string]: string };
+  /** What is in it, each entry what the list's own call takes, and declared as that call does: all of them, or (when one
+   *  is refused) none of the map. */
+  readonly entrances?: readonly ContentInMap<ContentEntrance>[];
+  /** A part of its look: a model, and the actor made to wear it, by the same id (`actor`, the game's it is made from: a
+   *  plain piece of its scenery when left out). A place of that id puts it there. */
+  readonly models?: readonly (ContentModelGltf & { readonly actor?: string })[];
+  /** An `actor` of `models` or of this mod's by its id, or the game's. `links` may name an earlier place by its id. */
+  readonly places?: readonly ContentInMap<ContentPlace>[];
+  readonly lights?: readonly ContentInMap<ContentLight>[];
+  /** `to` may be an entrance of this mod's by its id alone. */
+  readonly exits?: readonly ContentInMap<ContentExit>[];
+  readonly plants?: readonly ContentInMap<ContentPlants>[];
+  readonly grottoes?: readonly ContentInMap<ContentGrotto>[];
+};
+/** An entry of a map's list: in that map, of no age, when it has no `map` of its own. */
+export type ContentInMap<T extends { readonly map: string }> = Omit<T, "map"> & { readonly map?: string };
+export type ContentAdventure = {
+  /** The mod's own name for it: a letter, then letters and digits, at most 24. */
+  readonly id: string;
+  /** Where a new game begins: `entrance()`'s result. */
+  readonly start: string;
+  /** The game's opening is not played (`"skip"`, when left out), or is (`"play"`). */
+  readonly opening?: "skip" | "play";
+  /** Link is kept in its maps (when left out): those of `map()`, those this mod has an entrance or an exit in, and `also`. */
+  readonly stays?: boolean;
+  /** More of the game's maps Link may be in, at most 64, each by its name in the game's map table (`KakarikoVillage_Child`; Lake Hylia
+   *  is a part of `HyruleField_Child`, not a map). */
+  readonly also?: readonly string[];
+};
+export type ContentEntrance = {
+  /** The mod's own name for it: a letter, then letters and digits, at most 24. */
+  readonly id: string;
+  readonly map: string;
+  /** As a placement's. */
+  readonly age?: "child" | "adult" | "both" | "none";
+  /** Where Link arrives. */
+  readonly position: readonly [number, number, number];
+  /** The way he faces, in degrees about y. */
+  readonly face?: number;
+  /** Where he walks to as he leaves the map by it (13.6 m behind where he arrives when left out). */
+  readonly leave?: readonly [number, number, number];
+  /** The event that plays as he arrives (`Dm_SY_BancChangeArrive` when left out). */
+  readonly boot?: string;
+  /** It is there at every time, for an exit of the game's that leads to it. At most four such near each other: the game
+   *  holds about five, and an arrival at a later one never starts. Left out: there as `world.travelTo` and exits need it. */
+  readonly always?: boolean;
+  /** Its name in the Teleport list of the Cheats tab, under "Places from mods" (its `id` when left out). */
+  readonly title?: string;
+  /** False leaves it out of that list (a secret, the back of a door). */
+  readonly listed?: boolean;
+};
+export type ContentPlants = {
+  /** The mod's own name for them: a letter, then letters and digits, at most 24. */
+  readonly id: string;
+  readonly map: string;
+  /** Which of the map's two versions; "none" for a map of no age. */
+  readonly age: "child" | "adult" | "none";
+  /** The kind of the game's foliage. */
+  readonly kind: "turf" | "moss" | "stone" | "undergrowth4" | "undergrowth8";
+  /** Which of the kind's list: one the map has already (a map of the mod's: the map it is like). */
+  readonly plant: number;
+  /** Where, each on the ground: 1 to 4096 places (several declarations for more). */
+  readonly points: readonly (readonly [number, number, number])[];
+};
+export type ContentExit = {
+  /** The mod's own name for it: a letter, then letters and digits, at most 24. */
+  readonly id: string;
+  readonly map: string;
+  /** As a placement's. */
+  readonly age?: "child" | "adult" | "both" | "none";
+  /** The middle of its box, its sides, and the way it is turned, in degrees about y. */
+  readonly center: readonly [number, number, number];
+  readonly size: readonly [number, number, number];
+  readonly face?: number;
+  /** Where it leads: `entrance()`'s result, or another mod's entrance (`"owner/name:Gate"`). */
+  readonly to: string;
+  /** It takes Link only while a bool flag is set (`not`: clear), as a placement's `when`: a way that opens. */
+  readonly when?: { readonly flag: string; readonly not?: boolean };
 };
 export type ContentLight = {
   /** The mod's own name for it: a letter, then letters and digits, at most 24. */
@@ -329,8 +496,9 @@ export type ContentPath = {
   readonly id: string;
   /** The map: `KakarikoVillage` (Banc/<map>/). */
   readonly map: string;
-  /** Which of the map's two versions: "child", "adult" or "both" (when left out). A path a patrol walks is of one. */
-  readonly age?: "child" | "adult" | "both";
+  /** Which of the map's two versions: "child", "adult" or "both" (when left out); "none" for a map of no age. A path a
+   *  patrol walks is of one. */
+  readonly age?: "child" | "adult" | "both" | "none";
   /** Its points in the order they are walked, 2 to 64 (a closed path 3 or more), each at least 0.65 from the next. */
   readonly points: readonly ContentPathPoint[];
   /** A circuit: its last point leads back to its first. An open path (when left out) ends at its last point. */
@@ -338,6 +506,38 @@ export type ContentPath = {
   /** `"smooth"` (when left out): a curve through the points, each rounded by its neighbours. `"straight"`: straight
    *  from point to point, every point a corner. */
   readonly curve?: "smooth" | "straight";
+};
+export type ContentGrotto = {
+  /** The mod's own name for it: a letter, then letters and digits, at most 24. */
+  readonly id: string;
+  /** The map the hole and the cave under it are in: `HyruleField` (Banc/<map>/). */
+  readonly map: string;
+  /** Which of the map's versions: "child", "adult" or "both" (when left out), or "none" (a map of no age). */
+  readonly age?: "child" | "adult" | "both" | "none";
+  /** The middle of the hole, at the height of the ground around it. */
+  readonly hole: readonly [number, number, number];
+  /** The height (y) of the cave's floor straight under the hole, 8 to 200 m below it. */
+  readonly floor: number;
+  /** The way Link faces as he arrives and as he jumps out, in degrees about y. */
+  readonly face?: number;
+  /** How far under the ground he is taken in (1.9 when left out, as he falls into the hole; 0: as he steps there), at
+   *  most 5.4 m less than the cave is deep. */
+  readonly depth?: number;
+  /** Where he lands as he jumps out (2 m ahead of the hole when left out). */
+  readonly out?: readonly [number, number, number];
+  /** Where his horse waits (3.52 m ahead of the hole when left out). */
+  readonly horse?: readonly [number, number, number];
+};
+/** A map's file, `maps/<name>.json` (docs/modding/content.md#a-map-by-its-json): in the game with no code, written by hand,
+ *  by `Longshot.exe mod map`, or both. `map()` takes it too. */
+export type ContentMapFile = ContentMap & {
+  /** An editor's help with the file. */
+  readonly $schema?: string;
+  /** The mod's adventure, when it begins in this map: its `start` an entrance of the mod's by its id, its `id` the map's
+   *  when left out. */
+  readonly adventure?: Omit<ContentAdventure, "id"> & { readonly id?: string };
+  /** What the tools made of it, for the next export: not read by the game. */
+  readonly made?: unknown;
 };
 export type ContentPatrol = {
   /** The path walked: `path()`'s result, of one age. */
@@ -404,8 +604,8 @@ export type ContentSchedule = {
   readonly placement: string;
   /** The map: `KakarikoVillage`. */
   readonly map: string;
-  /** Which of the map's two versions the placement is in. */
-  readonly age: "child" | "adult";
+  /** Which of the map's two versions the placement is in; "none" for a map of no age. */
+  readonly age: "child" | "adult" | "none";
   /** Its day: 1 to 10 actions. Left out (with `states`): the actor's own days stay, but for the states. */
   readonly actions?: readonly ContentScheduleAction[];
   /** Its days while flags are set, at most 8: of those whose flag holds, the last is its day. */
@@ -498,8 +698,10 @@ export type ContentFlag = {
   /** What Longshot keeps the flag set to, at the moment the game knows it, for the game's own event flows to branch on
    *  (a `bool` only): `"ocarina.sung"` is set when the ocarina recognises a song, before the event flow goes on with it,
    *  true when it was heard (the microphone) and false when it was played on the note buttons
-   *  (docs/modding/game-events.md#songs). Left out, only the game and the mod change it. */
-  readonly bind?: "ocarina.sung";
+   *  (docs/modding/game-events.md#songs). `{ hours: [20, 6] }` is set while the game's clock is in those hours, over
+   *  midnight where the second is the earlier (followed for a mod that runs a script). Left out, only the game and the mod
+   *  change it. */
+  readonly bind?: "ocarina.sung" | { readonly hours: readonly [number, number] };
 };
 export type ContentText = {
   /** The message file in each language's text archive: `ActorMsg/PouchContent.msbt` (or one of `messages`). */
@@ -627,6 +829,8 @@ export type ContentPatchPlacementOp = {
   readonly rail?: string;
   /** On a `set`, in place of `path` and `value`: the hash of another placement of the file this one is linked to. */
   readonly link?: string;
+  /** On an `add`: `value` is one of the map's AI groups, not a placement (docs/modding/files.md). */
+  readonly group?: true;
 };
 /** A rail of a map's file (a path its actors follow), by its hash: `add` gives the rail (its `Points`, each with its
  *  own `Hash`), `set` a value inside it, `remove` takes it out (docs/modding/files.md). */
@@ -804,7 +1008,7 @@ returns = { type = "string", doc = "The prop's game name, an actor's (`Obj_M1a2b
 
 [[function]]
 name = "place"
-features = ["content.place.bakeable"]
+features = ["content.place.bakeable", "content.place.when", "content.place.name", "content.place.links", "content.place.logic", "content.place.solid", "content.place.navmesh"]
 since = "0.1"
 permission = "content.add"
 contexts = ["content"]
@@ -812,7 +1016,7 @@ doc = """An actor placed in a map: the game's own or the mod's, at a position, w
 parameters, under a placement id made of the mod's id. A check (`items.checked`) of it names that id."""
 params = [
   { name = "def", type = "value", doc = """The placement: `{ id, map, actor, position, rotation?, scale?, params?, age?, \
-layer?, createRange?, bakeable? }` (docs/modding/content.md#placements)""" },
+layer?, name?, when?, createRange?, links?, logic?, bakeable?, solid?, navmesh? }` (docs/modding/content.md#placements)""" },
 ]
 ts = "place(def: ContentPlace): string"
 returns = { type = "string", doc = "The placement id, `0x` and 16 hex digits (the child's, when it is placed for both ages)." }
@@ -1028,6 +1232,23 @@ ts = "path(def: ContentPath): string"
 returns = { type = "string", doc = "The path's id, its rail's: `0x` and 16 hex digits (the child's, when it is for both ages)." }
 
 [[function]]
+name = "grotto"
+since = "0.1"
+permission = "content.add"
+contexts = ["content"]
+doc = """A hole in the ground and the way out of the cave under it, as the game makes its own: Link falls in, the screen fades \
+and he is in the cave; standing on its bean leaf he rises up the shaft and jumps out beside the hole. A grotto is no map of its \
+own in this game: its cave is in the same map, straight under the hole. The call makes the two ways and nothing you see but \
+the leaf: the hole and the cave are models of yours, or of the game's placed with `place` \
+(docs/modding/content.md#grottoes). **Preview**: seen in the game once, in Kakariko; `depth`, the horse and an adult Link \
+not yet."""
+params = [
+  { name = "def", type = "value", doc = "The grotto: `{ id, map, hole, floor, age?, face?, depth?, out?, horse? }` (docs/modding/content.md#grottoes)" },
+]
+ts = "grotto(def: ContentGrotto): string"
+returns = { type = "string", doc = "The grotto's name: the mod's word and its id." }
+
+[[function]]
 name = "patrol"
 since = "0.1"
 permission = "content.add"
@@ -1073,6 +1294,69 @@ ts = "schedule(def: ContentSchedule): string"
 returns = { type = "string", doc = "The placement's id, `0x` and 16 hex digits." }
 
 [[function]]
+name = "map"
+since = "0.1"
+permission = "content.add"
+contexts = ["content"]
+doc = """A map of the mod's own: a base it starts from (a plain one, or one of the game's maps, with its sky, light and \
+rules), settings over it, empty layouts `place()` fills, and \
+the mod's collision, made of its model (docs/modding/content.md#maps). **Preview**: a game run has travelled to a map made by this call, stood Link in it and taken him out by its exit; its `params`, its settings and other `like` maps are yet to be seen."""
+features = ["content.map.sky", "content.map.settings"]
+params = [{ name = "def", type = "value", doc = "The map: `{ id, like?, sky?, sound?, camera?, name?, collision?, navmesh?, params?, bake? }`, and its lists: `entrances`, `exits`, `models`, `places`, `lights`, `plants`, `grottoes`" }]
+ts = "map(def: ContentMap): string"
+returns = { type = "string", doc = "The map's game name, for `place` and the others (`age: \"none\"`)." }
+
+[[function]]
+name = "entrance"
+since = "0.1"
+permission = "content.add"
+contexts = ["content"]
+doc = """A place Link may arrive at, in a map of the game's or of the mod's: `world.travelTo(":Id")` takes him there, as does \
+an `exit` (docs/modding/content.md#entrances-and-exits). **Preview**: made from reading the game's own entrances; a game \
+run has taken Link to entrances of a map made by `map()`, by `travelTo` and by an exit, and to one in a map of the game's."""
+params = [{ name = "def", type = "value", doc = "The entrance: `{ id, map, age?, position, face?, leave?, boot?, always?, title?, listed? }`" }]
+ts = "entrance(def: ContentEntrance): string"
+returns = { type = "string", doc = "The entrance's name, the start position's." }
+
+[[function]]
+name = "exit"
+since = "0.1"
+permission = "content.add"
+contexts = ["content"]
+doc = """A box in a map that takes Link to an entrance as he walks into it: asked once each time he steps in, and again \
+2 s later while he stays in it when the travel was not taken (another in progress, a map loading). He is in it when \
+the point 0.1 m above his feet is, so a box resting on the floor holds him standing there. While the mod's script \
+runs, or always for a mod with a content module alone (docs/modding/content.md#entrances-and-exits)."""
+params = [{ name = "def", type = "value", doc = "The exit: `{ id, map, age?, center, size, face?, to, when? }`" }]
+ts = "exit(def: ContentExit): string"
+returns = { type = "string", doc = "The exit's name." }
+
+[[function]]
+name = "plants"
+since = "0.1"
+permission = "content.add"
+contexts = ["content"]
+doc = """The game's own grass, moss, stones and undergrowth, placed by the mod, in a map of the game's (added to its own) or \
+of the mod's: its foliage, which sways in the wind and parts for Link (docs/modding/content.md#plants). **Preview**: files \
+made by these rules by hand have been seen in the game; made by this call, a game run has drawn turf in a map of the game's and in one of the mod's (other kinds have not been seen)."""
+params = [{ name = "def", type = "value", doc = "The plants: `{ id, map, age, kind, plant, points }`" }]
+ts = "plants(def: ContentPlants): string"
+returns = { type = "string", doc = "Their name." }
+
+[[function]]
+name = "adventure"
+since = "0.1"
+permission = "content.add"
+contexts = ["content"]
+doc = """A new game of the mod's own: a save begun with the mod on goes to the mod's entrance in place of the game's opening, \
+and stays in the mod's maps (docs/modding/content.md#adventures). For a mod that plays in saves of its own \
+(`saves = "separate"` in mod.toml; without it nothing is done, and the log says so): the player's own saves are never \
+touched. One a mod, and one at a time: of several mods', the first's. **Preview**: a game run has yet to confirm it."""
+params = [{ name = "def", type = "value", doc = "The adventure: `{ id, start, opening?, stays?, also? }`" }]
+ts = "adventure(def: ContentAdventure): string"
+returns = { type = "string", doc = "Its name." }
+
+[[function]]
 name = "patch"
 features = [
   "content.patch.flagItem",
@@ -1087,7 +1371,7 @@ since = "0.1"
 permission = "content.patch"
 contexts = ["content"]
 doc = """A typed patch of a file the game reads, as a call: the JSON of a file of the mod's `patches/` folder \
-(docs/modding/files.md: keys of a parameter file, rows of a table, placements and rails of a map, texts of a message \
+(docs/modding/files.md: keys of a parameter file, rows of a table, placements, AI groups and rails of a map, texts of a message \
 file, new flags, new events of an event flow), which the content stage writes as such a file, so it applies, \
 conflicts and is logged exactly as that file \
 would be. Its ops may name rows, placements and rails by `where` (`{ actor: "Obj_Pot*" }`) and set a number by \

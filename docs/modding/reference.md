@@ -164,7 +164,7 @@ import game from "longshot/game";
 
 The game as a whole: what it is doing, its flags, and the events of its frame. Since 0.1.
 
-Exports: `state`, `skipsCutscenes`, `after`, `fadeOut`, `fadeIn`, `fadeState`, `closeMessage`, `messageShown`, `pause`, `holdMap`, `playEvent`, `skipPrompt`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `eventStarted`, `eventEnded`, `flowStep`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
+Exports: `state`, `skipsCutscenes`, `after`, `fadeOut`, `fadeIn`, `fadeState`, `closeMessage`, `messageShown`, `pause`, `holdMap`, `playEvent`, `skipPrompt`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `eventStarted`, `eventEnded`, `flowStep`, `hourPassed`, `textShown`, `flags`, `pauseMenu`, `titleMenu`, and `default`.
 
 ### state()
 
@@ -597,6 +597,23 @@ An [event](#event). A step of an event flow ran: an action (the actor does somet
 | Permission | `state.read` |
 | Feature | `game.flowStep` |
 | Payload | [FlowStep](#flowstep-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
+
+### hourPassed
+
+```
+hourPassed.on(listener: (e: HourPassed) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). A whole hour of the game's clock passed: each of them, in order, when several did at once (the Sun's Song, a load that took time, a time set), `jumped` then. The clock is looked at once a frame; nothing is told while a map loads, and what passed meanwhile is told after it. A mod is told the hours that passed between two frames it listened at: its first frame listening, and the first after the title screen, tell it nothing (the time then is `state().timeOfDay`'s), even on a frame that crosses an hour. A clock set back by less than an hour (07:02 to 07:00) tells nothing; set back further, the day is taken to go round to it, so each hour from the next on is told, `jumped` (07:30 to 06:24: 8 up to 23, then 0 up to 6). A save loaded from the pause menu is told so too: count on `state().timeOfDay`, not on how many hours were told. A content flag bound to the hours (`bind: { hours }`) is already as the new hour has it when this is told.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #57 in its order |
+| Permission | `state.read` |
+| Feature | `game.hourPassed` |
+| Payload | [HourPassed](#hourpassed-record) |
 | Since | 0.1 |
 | on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
 
@@ -4065,7 +4082,7 @@ import world from "longshot/world";
 
 The game's world: rays and shapes against its own collision, and travel to its maps. Since 0.1.
 
-Exports: `ray`, `rayAll`, `cast`, `overlap`, `destinations`, `travel`, `states`, `state`, `setState`, and `default`.
+Exports: `ray`, `rayAll`, `cast`, `overlap`, `destinations`, `travel`, `travelTo`, `setTime`, `holdTime`, `setTimeScale`, `timeScale`, `states`, `state`, `setState`, and `default`.
 
 ### ray()
 
@@ -4189,6 +4206,96 @@ Takes Link to another map, through the game's own map change (the event request 
 | Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError` |
 
+### travelTo()
+
+```
+travelTo(entrance: string) -> Promise<value>
+```
+
+Takes Link to a mod's entrance (`content.entrance`): a place of any map, the game's or a mod's own, facing the way it says. Asked and taken as `travel` is (one at a time, one every 8 s, at Link's next update in play). The entrance is put there for it by its own flag, and the map's other entrances are put away (in the map Link is in, but the one he stands at); a travel not taken puts the flags back.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `world.travelTo` |
+| `entrance` | `string`: The entrance: `entrance()`'s result or its id, `":Gate"`, of this mod's; `"owner/name:Gate"` another's. |
+| Returns | a Promise of [`value`](#values): `{ done, map, why }`: `done` true once the game took it (`map` the map it loads), false with `why` when it did not. The game may answer late, so this can take some seconds. |
+| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### setTime()
+
+```
+setTime(hours: Hours) -> bool
+```
+
+Sets the time of day, as the game's own events set it: the sky, the people's schedules and the shops follow. In play only: elsewhere nothing is set and it answers false. So it is while the story holds the clock, at 6:00 until Link first comes to Hyrule Field and at 20:00 on his first night as an adult: the game would drop the time, and this call never lets that hold go.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `world.setTime` |
+| `hours` | [Hours](#hours-unit): The time of day: 6.5 is half past six. |
+| Returns | `bool`: True when set; false, with nothing set, when the game is not in play now, has no clock here, or the story holds the clock. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### holdTime()
+
+```
+holdTime(hold: bool) -> bool
+```
+
+Holds the clock where it is (`true`), or lets it go (`false`, or the mod's stop): while any mod holds it, the time of day does not run (its speed is 0, whatever `setTimeScale` says), from the next frame. The game's own sets of it (the Sun's Song, a story's place) and `setTime` still move it, and it stays where they put it.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `world.holdTime` |
+| `hold` | `bool`: Held, or let go. |
+| Returns | `bool`: True: held or let go. In a build that cannot hold the clock the call throws `NotAvailableError` (`has("world.holdTime")` is false). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### setTimeScale()
+
+```
+setTimeScale(scale: number) -> bool
+```
+
+Sets how fast the time of day runs, from the next frame: 1 the game's own speed (a day and night in about 12 minutes of play), 0.2 a day 5 times as long, 2 twice as fast, 0 stopped. Only the clock: Link, the people, the enemies and the story keep the game's speed, and what the game counts from the clock's step goes at its speed with it. At any frame rate cap and Game speed, as the game's own clock does. Each mod sets its own speed, and the clock runs at the product of the running mods' (one at 0.5 and one at 0.4: 0.2), at most 60; a hold (`holdTime`) stops it whatever the speeds. A mod's speed goes with its stop, or once the player takes its permission back. The game's own sets of the time (the Sun's Song, a story's place, `setTime`) are not slowed: they set it at once. The player's cheats come on top: Day speed multiplies with the mods' speeds (60 at most in all), and Freeze day passage stops the clock whatever they are.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `world.setTimeScale` |
+| `scale` | `number`: The speed: 0 (stopped) up to 60; 1 the game's own. |
+| Returns | `bool`: True: the speed is set. In a build that cannot change the clock's speed the call throws `NotAvailableError` (`has("world.setTimeScale")` is false). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### timeScale()
+
+```
+timeScale() -> number
+```
+
+How fast the running mods let the time of day run now, all their speeds and holds together (`setTimeScale`): 1 the game's own, 0 held or stopped. The player's own cheats, Day speed and Freeze day passage, are not in it.
+
+| | |
+|---|---|
+| Permission | `state.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `world.timeScale` |
+| Returns | `number`: The mods' speed of the clock: 0 up to 60. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
 ### states()
 
 ```
@@ -4279,7 +4386,7 @@ The point on the game's navmesh closest to `position`, looked for within `option
 path(from: Vec3, to: Vec3, options?: NavOptions) -> Promise<value>
 ```
 
-The way along the game's navmesh from `from` to `to`, as its own characters' paths are found (Havok's path search, hkaiPathfindingUtil::findPath, which the game's path requests run): its points from the start to the end, each end first brought to the navmesh's closest point within `options.radius` metres of it (left out, 2). `complete` says whether it reaches the goal; a search that could not (a goal past a cut, or too far: it opens 10,000 of the navmesh's faces at most) ends as near as it came. Made on the navmesh update's own thread as `closest` is, at most 4 an update across all mods, and no more once they have taken 1 ms: the others wait their turn, and the Promise settles at a later frame. Null when either end has no navmesh within the radius, when no way joins them, when the game has none now (the title screen, a load, a map with no navmesh), or when no path was answered for 4 frames (a pause, a load). The navmesh is the map's first character type's, with every cut the game has made in it. At most 4 paths a frame a mod and 8 waiting, and 64 queries a frame, `closest`'s and `path`'s together: one past any is a LimitError.
+The way along the game's navmesh from `from` to `to`, as its own characters' paths are found (Havok's path search, hkaiPathfindingUtil::findPath, which the game's path requests run): its points from the start to the end, each end first brought to the navmesh's closest point within `options.radius` metres of it (left out, 2). `complete` says whether it reaches the goal; a search that could not (a goal past a cut, or too far: it opens 10,000 of the navmesh's faces at most) ends as near as it came. It asks for no walker's width: a complete path does not say that a wide character fits. Made on the navmesh update's own thread as `closest` is, at most 4 an update across all mods, and no more once they have taken 1 ms: the others wait their turn, and the Promise settles at a later frame. Null when either end has no navmesh within the radius, when no way joins them, when the game has none now (the title screen, a load, a map with no navmesh), or when no path was answered for 4 frames (a pause, a load). The navmesh is the map's first character type's, with every cut the game has made in it. At most 4 paths a frame a mod and 8 waiting, and 64 queries a frame, `closest`'s and `path`'s together: one past any is a LimitError.
 
 | | |
 |---|---|
@@ -5082,7 +5189,7 @@ import content from "longshot/content";
 
 What a mod adds to the game: new items, actors, models, placements in maps, paths and patrols, texts and flags, declared once by the mod's `content` module while the game starts (before its first file is read) and made into the game's own kinds of files on this PC. Every new thing has a mod-owned id (`owner/name:local`) and a game name made of it that no other mod and no game file has, the same at every start. The declarations are callable only from the content module, which has no game and no frames; a mod's entry imports this module for `read` (the game's data, `content.read`). Since 0.1.
 
-Exports: `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `light`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `serve`, `animationFile`, `path`, `patrol`, `schedule`, `patch`, `particleLimit`, `read`, and `default`.
+Exports: `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `light`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `serve`, `animationFile`, `path`, `grotto`, `patrol`, `schedule`, `map`, `entrance`, `exit`, `plants`, `adventure`, `patch`, `particleLimit`, `read`, and `default`.
 
 ### item()
 
@@ -5188,7 +5295,7 @@ An actor placed in a map: the game's own or the mod's, at a position, with a rot
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.place` |
-| `def` | [`value`](#values): The placement: `{ id, map, actor, position, rotation?, scale?, params?, age?, layer?, createRange?, bakeable? }` (docs/modding/content.md#placements) |
+| `def` | [`value`](#values): The placement: `{ id, map, actor, position, rotation?, scale?, params?, age?, layer?, name?, when?, createRange?, links?, logic?, bakeable?, solid?, navmesh? }` (docs/modding/content.md#placements) |
 | Returns | `string`: The placement id, `0x` and 16 hex digits (the child's, when it is placed for both ages). |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -5408,6 +5515,24 @@ A path through one of the game's maps, from points of the mod's: the game's own 
 | Returns | `string`: The path's id, its rail's: `0x` and 16 hex digits (the child's, when it is for both ages). |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
+### grotto()
+
+```
+grotto(def: value) -> string
+```
+
+A hole in the ground and the way out of the cave under it, as the game makes its own: Link falls in, the screen fades and he is in the cave; standing on its bean leaf he rises up the shaft and jumps out beside the hole. A grotto is no map of its own in this game: its cave is in the same map, straight under the hole. The call makes the two ways and nothing you see but the leaf: the hole and the cave are models of yours, or of the game's placed with `place` (docs/modding/content.md#grottoes). **Preview**: seen in the game once, in Kakariko; `depth`, the horse and an adult Link not yet.
+
+| | |
+|---|---|
+| Permission | `content.add` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `content.grotto` |
+| `def` | [`value`](#values): The grotto: `{ id, map, hole, floor, age?, face?, depth?, out?, horse? }` (docs/modding/content.md#grottoes) |
+| Returns | `string`: The grotto's name: the mod's word and its id. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
 ### patrol()
 
 ```
@@ -5444,13 +5569,103 @@ A placed character's day, by the hour: a list of actions, each a path walked (`w
 | Returns | `string`: The placement's id, `0x` and 16 hex digits. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
+### map()
+
+```
+map(def: value) -> string
+```
+
+A map of the mod's own: a base it starts from (a plain one, or one of the game's maps, with its sky, light and rules), settings over it, empty layouts `place()` fills, and the mod's collision, made of its model (docs/modding/content.md#maps). **Preview**: a game run has travelled to a map made by this call, stood Link in it and taken him out by its exit; its `params`, its settings and other `like` maps are yet to be seen.
+
+| | |
+|---|---|
+| Permission | `content.add` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `content.map` |
+| `def` | [`value`](#values): The map: `{ id, like?, sky?, sound?, camera?, name?, collision?, navmesh?, params?, bake? }`, and its lists: `entrances`, `exits`, `models`, `places`, `lights`, `plants`, `grottoes` |
+| Returns | `string`: The map's game name, for `place` and the others (`age: "none"`). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### entrance()
+
+```
+entrance(def: value) -> string
+```
+
+A place Link may arrive at, in a map of the game's or of the mod's: `world.travelTo(":Id")` takes him there, as does an `exit` (docs/modding/content.md#entrances-and-exits). **Preview**: made from reading the game's own entrances; a game run has taken Link to entrances of a map made by `map()`, by `travelTo` and by an exit, and to one in a map of the game's.
+
+| | |
+|---|---|
+| Permission | `content.add` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `content.entrance` |
+| `def` | [`value`](#values): The entrance: `{ id, map, age?, position, face?, leave?, boot?, always?, title?, listed? }` |
+| Returns | `string`: The entrance's name, the start position's. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### exit()
+
+```
+exit(def: value) -> string
+```
+
+A box in a map that takes Link to an entrance as he walks into it: asked once each time he steps in, and again 2 s later while he stays in it when the travel was not taken (another in progress, a map loading). He is in it when the point 0.1 m above his feet is, so a box resting on the floor holds him standing there. While the mod's script runs, or always for a mod with a content module alone (docs/modding/content.md#entrances-and-exits).
+
+| | |
+|---|---|
+| Permission | `content.add` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `content.exit` |
+| `def` | [`value`](#values): The exit: `{ id, map, age?, center, size, face?, to, when? }` |
+| Returns | `string`: The exit's name. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### plants()
+
+```
+plants(def: value) -> string
+```
+
+The game's own grass, moss, stones and undergrowth, placed by the mod, in a map of the game's (added to its own) or of the mod's: its foliage, which sways in the wind and parts for Link (docs/modding/content.md#plants). **Preview**: files made by these rules by hand have been seen in the game; made by this call, a game run has drawn turf in a map of the game's and in one of the mod's (other kinds have not been seen).
+
+| | |
+|---|---|
+| Permission | `content.add` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `content.plants` |
+| `def` | [`value`](#values): The plants: `{ id, map, age, kind, plant, points }` |
+| Returns | `string`: Their name. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### adventure()
+
+```
+adventure(def: value) -> string
+```
+
+A new game of the mod's own: a save begun with the mod on goes to the mod's entrance in place of the game's opening, and stays in the mod's maps (docs/modding/content.md#adventures). For a mod that plays in saves of its own (`saves = "separate"` in mod.toml; without it nothing is done, and the log says so): the player's own saves are never touched. One a mod, and one at a time: of several mods', the first's. **Preview**: a game run has yet to confirm it.
+
+| | |
+|---|---|
+| Permission | `content.add` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `content.adventure` |
+| `def` | [`value`](#values): The adventure: `{ id, start, opening?, stays?, also? }` |
+| Returns | `string`: Its name. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
 ### patch()
 
 ```
 patch(def: value) -> void
 ```
 
-A typed patch of a file the game reads, as a call: the JSON of a file of the mod's `patches/` folder (docs/modding/files.md: keys of a parameter file, rows of a table, placements and rails of a map, texts of a message file, new flags, new events of an event flow), which the content stage writes as such a file, so it applies, conflicts and is logged exactly as that file would be. Its ops may name rows, placements and rails by `where` (`{ actor: "Obj_Pot*" }`) and set a number by `{ $add: n }`, `{ $mul: n }` or `{ $atLeast: n }`, resolved on the player's file as the mods above left it, so a patch need not read the game's data first (docs/modding/files.md#deferred-ops-where-and-relative-values). A patch the file's rules refuse is refused here, with the same reason, and the mod's content is not added; an op that does not apply to the player's file (a path or key it lacks) is left out and logged at the start, as the file's would be. For a patch made at the start from the mod's settings marked `restart` or its own files; what the entry read in an earlier session (`read`) reaches it only through a setting marked `restart` the entry set, of scope `profile` or `global` (one of scope `save` reads its default there, as no save is loaded) and of a type that holds the value (a `text` setting holds up to the `maxLength` it declares, 256 bytes when it declares none, 4096 at most). The content module cannot import `longshot/storage`: reading data an earlier session stored is not in the API yet. A flow patch's param may be a vector, `[x, y, z]` (the game's `WorldPos`, `PosOffset`): `has("content.patch.vector")` (docs/modding/files.md#event-flows).
+A typed patch of a file the game reads, as a call: the JSON of a file of the mod's `patches/` folder (docs/modding/files.md: keys of a parameter file, rows of a table, placements, AI groups and rails of a map, texts of a message file, new flags, new events of an event flow), which the content stage writes as such a file, so it applies, conflicts and is logged exactly as that file would be. Its ops may name rows, placements and rails by `where` (`{ actor: "Obj_Pot*" }`) and set a number by `{ $add: n }`, `{ $mul: n }` or `{ $atLeast: n }`, resolved on the player's file as the mods above left it, so a patch need not read the game's data first (docs/modding/files.md#deferred-ops-where-and-relative-values). A patch the file's rules refuse is refused here, with the same reason, and the mod's content is not added; an op that does not apply to the player's file (a path or key it lacks) is left out and logged at the start, as the file's would be. For a patch made at the start from the mod's settings marked `restart` or its own files; what the entry read in an earlier session (`read`) reaches it only through a setting marked `restart` the entry set, of scope `profile` or `global` (one of scope `save` reads its default there, as no save is loaded) and of a type that holds the value (a `text` setting holds up to the `maxLength` it declares, 256 bytes when it declares none, 4096 at most). The content module cannot import `longshot/storage`: reading data an earlier session stored is not in the API yet. A flow patch's param may be a vector, `[x, y, z]` (the game's `WorldPos`, `PosOffset`): `has("content.patch.vector")` (docs/modding/files.md#event-flows).
 
 | | |
 |---|---|
@@ -10918,6 +11133,16 @@ A record. What `paused` carries: the game was paused, or runs again. Since 0.1.
 | `game` | `bool` | The game's own pause: its pause menu (and the screens inside it) or its game over screen. |  |
 | `mod` | `bool` | A mod's `pause()` holds the game (this mod's or another's). |  |
 
+### HourPassed (record)
+
+A record. What `hourPassed` carries: a whole hour of the game's clock passed. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `frame` | `int` | The game frame it was seen at (`Frame.frame`). |  |
+| `hour` | `int` | The hour: 0 to 23. |  |
+| `jumped` | `bool` | One of several that passed at once: a `setTime` over a single hour is told as that hour alone. |  |
+
 ### FlagChange (record)
 
 A record. What `flagChanged` carries: one watched flag's value changed. Since 0.1.
@@ -12815,7 +13040,7 @@ subscribed mod in load order, one callback at a time.
 
 | Phase | Thread | Events | Where |
 |---|---|---|---|
-| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `playersHost.changed`, `storage.save.flagChanged`, `settings.pressed`, `game.songbookPreview`, `items.equipmentConfirmed`, `skipPrompt.skipped`, `keyboardHost.changed`, `game.eventStarted`, `game.eventEnded`, `game.flowStep` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
+| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed`, `game.titleMenu.entryFocusChanged`, `game.titleMenu.entryPressed`, `playersHost.changed`, `storage.save.flagChanged`, `settings.pressed`, `game.songbookPreview`, `items.equipmentConfirmed`, `skipPrompt.skipped`, `keyboardHost.changed`, `game.eventStarted`, `game.eventEnded`, `game.flowStep`, `game.hourPassed` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
 
 ## Features
 
@@ -12924,6 +13149,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `content.actor.gameParams` | option |
 | `content.actor.madeAnimations` | option |
 | `content.actor.talk` | option |
+| `content.adventure` | function |
 | `content.alias` | function |
 | `content.animationFile` | function |
 | `content.change` | function |
@@ -12931,13 +13157,19 @@ A field's feature is the path of the function returning its record (or a list of
 | `content.changeActor.commands` | option |
 | `content.changeActor.gameParams` | option |
 | `content.changeActor.sounds` | option |
+| `content.entrance` | function |
+| `content.exit` | function |
 | `content.flag` | function |
 | `content.flag.saved` | option |
+| `content.grotto` | function |
 | `content.item` | function |
 | `content.item.gameParams` | option |
 | `content.item.independentSlot` | option |
 | `content.item.lateName` | option |
 | `content.light` | function |
+| `content.map` | function |
+| `content.map.settings` | option |
+| `content.map.sky` | option |
 | `content.messages` | function |
 | `content.model` | function |
 | `content.modelOf` | function |
@@ -12954,6 +13186,13 @@ A field's feature is the path of the function returning its record (or a list of
 | `content.patrol` | function |
 | `content.place` | function |
 | `content.place.bakeable` | option |
+| `content.place.links` | option |
+| `content.place.logic` | option |
+| `content.place.name` | option |
+| `content.place.navmesh` | option |
+| `content.place.solid` | option |
+| `content.place.when` | option |
+| `content.plants` | function |
 | `content.prop` | function |
 | `content.read` | namespace |
 | `content.read.actorName` | function |
@@ -13022,6 +13261,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `game.flowStep` | event |
 | `game.frame` | event |
 | `game.holdMap` | function |
+| `game.hourPassed` | event |
 | `game.mapLoaded` | event |
 | `game.mapLoading` | event |
 | `game.messageShown` | function |
@@ -13394,15 +13634,20 @@ A field's feature is the path of the function returning its record (or a list of
 | `world` | namespace |
 | `world.cast` | function |
 | `world.destinations` | function |
+| `world.holdTime` | function |
 | `world.overlap` | function |
 | `world.ray` | function |
 | `world.rayAll` | function |
 | `world.setState` | function |
+| `world.setTime` | function |
+| `world.setTimeScale` | function |
 | `world.state` | function |
 | `world.states` | function |
+| `world.timeScale` | function |
 | `world.travel` | function |
 | `world.travel.starter` | option |
 | `world.travel.whileHere` | option |
+| `world.travelTo` | function |
 
 ## Reserved modules
 

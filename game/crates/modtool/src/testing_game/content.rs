@@ -11,6 +11,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use api::ModId;
+use api::disk::OsDisk;
+use api::loader::stage::{MapsRead, map_files};
+use api::manifest::ModManifest;
 use api::script::{ContentModule, ContentRunner};
 use api::services::Services;
 use api::services::host::{ContentReader, ReaderStage, StageReader};
@@ -23,6 +26,7 @@ struct Romfs {
     actor_info: &'static str,
     game_actor_info: &'static str,
     pouch_actor_info: &'static str,
+    maps: &'static str,
     flags: &'static str,
     sound_links: &'static str,
     sound_lists: &'static str,
@@ -33,6 +37,7 @@ const ROMFS: Romfs = Romfs {
     actor_info: "RSDB/ActorInfo.Product.100.rstbl.byml.zs",
     game_actor_info: "RSDB/GameActorInfo.Product.100.rstbl.byml.zs",
     pouch_actor_info: "RSDB/PouchActorInfo.Product.100.rstbl.byml.zs",
+    maps: "RSDB/GameBancInfo.Product.100.rstbl.byml.zs",
     flags: "GameData/GameDataList.Product.100.byml.zs",
     sound_links: "SLink2/slink2.Product.100.bslnk.zs",
     sound_lists: "Sound/ResourceListPack/BarslistPack.Product.100.byml.zs",
@@ -77,32 +82,74 @@ fn failed(why: &str) -> J {
 }
 
 /// One mod's content stage: its module run (its grants started by the caller, as the loader checks them), its
-/// declarations kept in `services` for its scripts, and its outputs made. `reader` answers its sync reads.
+/// declarations kept in `services` for its scripts, and its outputs made. `reader` answers its sync reads. Its map files
+/// (`maps/*.json`) are declared after its module, `maps` saying whether it has any of its own (an anchored mod has not);
+/// what is wrong with one is among the `problems`, and costs its map alone.
 #[allow(clippy::too_many_arguments)]
 pub fn stage(
     services: &Services,
     reader: Arc<dyn ContentReader>,
     id: &ModId,
     root: &Path,
-    module: &str,
+    module: Option<&str>,
     lang: &str,
     allow_saved: bool,
     actors: Option<&[String]>,
+    maps: bool,
 ) -> J {
     services.content_begin(id, lang, allow_saved);
     // (the module's sync reads answer from the test's data, as the entry's reads do: no mod is above it here)
     services.content_reads(Some(Rc::new(ReaderStage(reader)) as Rc<dyn StageReader>));
     let mut runner = script::ContentModules::new(script::NATIVES);
-    if let Err(why) = runner.run(services, &ContentModule { id, root, module, system: false }) {
+    if let Some(module) = module
+        && let Err(why) = runner.run(services, &ContentModule { id, root, module, system: false })
+    {
         services.content_abort();
         return failed(&why);
     }
+    let read = if maps { map_files(&OsDisk, root) } else { MapsRead::default() };
+    let mut wrong = read.wrong;
+    wrong.extend(services.content_map_files(&read.files).unwrap_or_default().wrong);
     let Some(c) = services.content_end() else { return failed("the content stage ended with nothing") };
-    let result = report(&c, id, root, actors);
+    let mut result = report(&c, id, root, actors);
+    if let Some(problems) = result["problems"].as_array_mut() {
+        problems.extend(wrong.into_iter().map(|why| J::String(format!("{}: {why}", id.as_str()))));
+    }
     if result["error"].is_null() {
         services.content_added(id, c);
     }
     result
+}
+
+/// What is wrong with a mod's map files (`maps/*.json`), in the game's own words: `mod check`'s. Its content module, when
+/// it has one, is run first, as a file may name what it declares; `Err` when it does not run here (it reads the game's
+/// data, say), with why: then only the files by themselves are looked at, and those of them that fit together are not known.
+/// Between them, what to say of the rest: what its module puts in no map ([`Content::map_notes`]).
+pub fn maps_wrong(root: &Path, m: &ModManifest) -> (Vec<String>, Vec<String>, Result<(), String>) {
+    let mut read = map_files(&OsDisk, root);
+    if read.files.is_empty() {
+        return (read.wrong, Vec::new(), Ok(()));
+    }
+    let id = ModId::new(m.id.as_str());
+    let mut config = Services::config_for_tests(Arc::new(OsDisk));
+    config.game.has = |_| true;
+    let mut services = Services::new(config);
+    services.set_mod_root(&id, Some(root.to_path_buf()));
+    services.set_manifest(&id, Some(Arc::new(m.clone())));
+    services.perms.get_mut().started(id.as_str(), m.permissions.iter().cloned().collect());
+    let lang = m.default_language.clone().unwrap_or_default();
+    services.content_begin(&id, &lang, true);
+    let mut runner = script::ContentModules::new(script::NATIVES);
+    let ran = m
+        .content
+        .as_deref()
+        .map_or(Ok(()), |module| runner.run(&services, &ContentModule { id: &id, root, module, system: false }));
+    if ran.is_ok() {
+        read.wrong.extend(services.content_map_files(&read.files).unwrap_or_default().wrong);
+    }
+    let made = services.content_end();
+    let notes = made.filter(|_| ran.is_ok()).map(|c| c.map_notes(None)).unwrap_or_default();
+    (read.wrong, notes, ran)
 }
 
 fn report(c: &Content, id: &ModId, root: &Path, actors: Option<&[String]>) -> J {
@@ -120,6 +167,7 @@ fn report(c: &Content, id: &ModId, root: &Path, actors: Option<&[String]>) -> J 
         actor_info: Some(ROMFS.actor_info),
         game_actor_info: Some(ROMFS.game_actor_info),
         pouch_actor_info: Some(ROMFS.pouch_actor_info),
+        banc_info: Some(ROMFS.maps),
         game_data_list: Some(ROMFS.flags),
         pouch_table: Some(POUCH_TABLE),
         sound_links: Some(ROMFS.sound_links),

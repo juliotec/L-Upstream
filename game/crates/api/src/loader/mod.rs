@@ -2434,13 +2434,17 @@ impl Loader {
             self.list_grants(services, i, system);
             services.set_manifest(&ModId::new(id.as_str()), self.manifest(&id));
         }
-        // (the content stage's declarations, made at game_init on its own services: the session's names)
+        // (the content stage's declarations, made at game_init on its own services: the session's names, and the
+        // resolved load order, mods with a content module alone in it too)
         for (id, c) in &self.content_kept {
             services.content_added(id, c.clone());
         }
         services.content_not_added(self.not_added.clone());
         self.show_campaign_title_screen(services);
         self.ask_held(services);
+        let mut order: Vec<usize> = (0..self.rows.len()).filter(|&i| self.rows[i].chosen.is_some()).collect();
+        order.sort_by_key(|&i| self.rows[i].load_order);
+        services.content_order(order.into_iter().map(|i| ModId::new(self.rows[i].id.as_str())).collect());
         let mut pending: Vec<usize> = (0..self.rows.len())
             .filter(|&i| self.rows[i].state == State::Pending && self.rows[i].chosen.is_some())
             .collect();
@@ -4270,7 +4274,7 @@ impl Loader {
             && !["exefs", "native", "cheats"].iter().any(|d| self.has_folder(r, d))
             && m.runtime.is_none()
             && m.entry.is_none()
-            && m.content.is_none()
+            && !m.adds_content()
             && m.permissions.iter().chain(&m.optional_permissions).all(picture)
             && m.settings.is_empty()
             && m.save_flags.is_empty()
@@ -4299,7 +4303,7 @@ impl Loader {
             RowKind::Files { romfs, .. } => romfs,
             // (a script mod's or a content module's files are the start's and hot reload's)
             RowKind::Manifest { .. } => {
-                self.row_manifest(r).is_some_and(|m| !m.has_script() && m.content.is_none())
+                self.row_manifest(r).is_some_and(|m| !m.has_script() && !self.row_adds_content(r, &m))
                     && ROMFS_PARTS.iter().chain(&["patches"]).any(|d| self.has_folder(r, d))
             }
             RowKind::NativeSystem(_) | RowKind::ScriptSystem => false,
@@ -4326,6 +4330,29 @@ impl Loader {
         self.cfg.packages.open(&f.path).is_ok_and(|p| p.names().iter().any(|n| n == name))
     }
 
+    /// Whether the row's mod adds content: a content module, or a map file (`maps/*.json`) with the permission for it. Its
+    /// manifest alone says only that it may ([`ModManifest::adds_content`]): a script may ask for `content.add` too.
+    pub(super) fn row_adds_content(&self, r: &Row, m: &ModManifest) -> bool {
+        m.content.is_some() || (m.adds_content() && self.has_map_file(r))
+    }
+
+    /// Whether the row's mod holds a map's JSON, in its folder or its package.
+    fn has_map_file(&self, r: &Row) -> bool {
+        let found = r.chosen.map(|c| &self.found[c]).or_else(|| self.found.iter().find(|f| f.id == r.id));
+        let Some(f) = found else { return false };
+        if !f.package {
+            return self.map_file_in(&f.path);
+        }
+        let map = |n: &str| n.strip_prefix("maps/").is_some_and(|n| n.ends_with(".json") && !n.contains('/'));
+        self.cfg.packages.open(&f.path).is_ok_and(|p| p.names().iter().any(|n| map(n)))
+    }
+
+    /// Whether the mod folder `dir` holds a map's JSON.
+    fn map_file_in(&self, dir: &Path) -> bool {
+        let files = self.cfg.disk.list(&dir.join("maps")).unwrap_or_default();
+        files.iter().any(|e| e.kind == EntryKind::File && e.name.as_deref().is_some_and(|n| n.ends_with(".json")))
+    }
+
     /// Whether the row's mod holds the folder `name`, in its folder or its package.
     fn has_folder(&self, r: &Row, name: &str) -> bool {
         let found = r.chosen.map(|c| &self.found[c]).or_else(|| self.found.iter().find(|f| f.id == r.id));
@@ -4341,7 +4368,7 @@ impl Loader {
     fn can_start(&mut self, services: &mut Services, i: usize) -> bool {
         let r = &self.rows[i];
         let m = self.manifest_of(i);
-        if !r.system && m.entry.as_deref().is_none_or(str::is_empty) && m.content.is_none() {
+        if !r.system && m.entry.as_deref().is_none_or(str::is_empty) && !self.row_adds_content(r, &m) {
             self.rows[i].set(State::Cannot, "mod.toml names no \"entry\" module");
             return false;
         }
@@ -4481,10 +4508,13 @@ impl Loader {
                 if m.entry.is_none() && self.found[c].native.is_none() {
                     // (a content module and no script: its content is added, its files served, nothing runs)
                     log(&format!(
-                        "mods: {} {}: loads (its content module only: {})",
+                        "mods: {} {}: loads ({})",
                         self.rows[i].id,
                         m.version,
-                        m.content.as_deref().unwrap_or("")
+                        m.content.as_ref().map_or_else(
+                            || "its map files only: maps/*.json".to_owned(),
+                            |module| format!("its content module only: {module}")
+                        )
                     ));
                     self.rows[i].set(State::Content, "");
                     return true;
@@ -4995,7 +5025,7 @@ impl Loader {
                 continue;
             }
             let package = r.chosen.is_some_and(|c| self.found[c].package);
-            let module = self.manifest(&r.id).is_some_and(|m| m.content.is_some());
+            let module = self.manifest(&r.id).is_some_and(|m| m.adds_content());
             if !package && !self.pinned(&r.path) && (r.files || switched || module) {
                 self.watch.content(&r.path, module);
             }
@@ -5602,6 +5632,8 @@ impl Loader {
         }
         if m.content.is_some() {
             has.push("a content module".to_owned());
+        } else if self.row_adds_content(r, m) {
+            has.push("maps".to_owned());
         }
         if r.reshade {
             has.push("ReShade presets".to_owned());
@@ -5874,8 +5906,8 @@ impl Loader {
                 (false, false, true) => "On: its themes are in the Menu theme row (Gameplay, Interface).",
                 _ => "On: its presets are in the ReShade preset row (Graphics, Post-processing).",
             }
-        } else if manifest.is_some_and(|m| m.content.is_some()) {
-            "On: its content module's files are served from their next load."
+        } else if manifest.is_some_and(|m| self.row_adds_content(r, &m)) {
+            "On: the files of its content are served from their next load."
         } else {
             "On: its files are served from their next load."
         }

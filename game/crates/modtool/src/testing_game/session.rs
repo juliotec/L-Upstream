@@ -760,15 +760,14 @@ impl Session {
             .filter(|(key, json)| !self.services.start_setting(&self.main, id.as_str(), key, Some(json.as_str())))
             .collect();
         // (a start that waits for a grant keeps no plan)
-        let key =
-            manifest.content.as_ref().filter(|_| waits.is_none()).map(|_| self.content_key(&id, &manifest, &grants));
+        let key = (manifest.adds_content() && waits.is_none()).then(|| self.content_key(&id, &manifest, &grants));
         let stage = {
             let g = self.game.borrow();
             g.content.is_none() || (new_game && (key.is_none() || g.content_key != key))
         };
-        if let Some(module) = manifest.content.clone()
-            && stage
-        {
+        let maps = manifest.anchor.is_none();
+        if stage && (manifest.content.is_some() || (maps && manifest.adds_content() && root.join("maps").is_dir())) {
+            let module = manifest.content.as_deref();
             // (what an earlier stage declared is let go first: a stage that fails or is refused leaves none of it)
             self.services.content_forget(&id);
             let report = if waits.is_none() {
@@ -777,8 +776,17 @@ impl Session {
                 let saved = grants.holds(api::bindings::Permission::SaveFlags);
                 let actors = self.game.borrow().romfs_actors.clone();
                 let reader = Arc::clone(&self.game.borrow().reader) as Arc<dyn api::services::host::ContentReader>;
-                let r =
-                    super::content::stage(&self.services, reader, &id, &root, &module, &lang, saved, actors.as_deref());
+                let r = super::content::stage(
+                    &self.services,
+                    reader,
+                    &id,
+                    &root,
+                    module,
+                    &lang,
+                    saved,
+                    actors.as_deref(),
+                    maps,
+                );
                 self.services.perms.get_mut().gone(id.as_str());
                 r
             } else {
@@ -996,13 +1004,16 @@ impl Session {
             self.services.set_files_root(id, anchored);
         }
         // (its content stage, as the loader runs every mod's at the game's start: what it declares is in the game)
-        if let Some(module) = m.content.clone() {
+        let maps = m.anchor.is_none();
+        if m.content.is_some() || (maps && m.adds_content() && root.join("maps").is_dir()) {
+            let module = m.content.as_deref();
             self.services.perms.get_mut().started(id.as_str(), Grants::from_names(names.iter().copied()));
             let lang = m.default_language.clone().unwrap_or_default();
             let saved = grants.contains("save.flags");
             let actors = self.game.borrow().romfs_actors.clone();
             let reader = Arc::clone(&self.game.borrow().reader) as Arc<dyn api::services::host::ContentReader>;
-            let r = super::content::stage(&self.services, reader, id, &root, &module, &lang, saved, actors.as_deref());
+            let r =
+                super::content::stage(&self.services, reader, id, &root, module, &lang, saved, actors.as_deref(), maps);
             self.services.perms.get_mut().gone(id.as_str());
             self.game.borrow().reader.staged(&r["outputs"]);
             if let Some(a) = self.game.borrow_mut().added.iter_mut().find(|a| a.id == id.as_str()) {

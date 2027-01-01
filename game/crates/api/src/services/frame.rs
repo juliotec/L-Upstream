@@ -19,7 +19,7 @@ impl Services {
     /// and every event, in the events' order (`frame` 0, `storage.save.loaded` 1, `update` 2, the items' and actors'
     /// 3 to 11, `settings.changed` 12, `settings.readChanged` 13, `permissions.changed` 14, the actions' and the pointer's 15 to 17,
     /// the game's
-    /// moments 20 to 24, the system modules' 25 to 27, the save flags' changes 48), the filters at their points, the together step (calls between mods, their events and
+    /// moments 20 to 24, the system modules' 25 to 27, the save flags' changes 48, `game.hourPassed` 57), the filters at their points, the together step (calls between mods, their events and
     /// registries, the network's and the workers' deliveries), the writes asked this frame, and the frame's end (the
     /// rules' tables, the world's answers,
     /// the placed sounds, the passes and the world layer published). `dt`: the frame's seconds. The loader's own
@@ -128,6 +128,8 @@ impl Services {
         game_sites::cost_step!("services.keyboard_host", self.keyboard_host_step(main, scripts));
         // (game.eventStarted, eventEnded and flowStep at 54 to 56: after the frame's other events)
         game_sites::cost_step!("services.event_flows", self.event_flows_step(main, scripts));
+        // (the flags bound to the clock's hours set, then game.hourPassed at 57)
+        game_sites::cost_step!("services.hours", self.hours_step(main, scripts));
         // (the calls between mods, their answers, events and registries, the network's and the workers' deliveries)
         game_sites::cost_step!("services.together", self.together_step(main, scripts));
         // (each mod's requestFlush once, in load order, after the together step)

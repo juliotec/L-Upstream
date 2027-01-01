@@ -92,6 +92,7 @@ pub fn has(name: &str) -> bool {
         | "game.songPlayed"
         | "game.state"
         | "game.state.timeOfDay"
+        | "game.hourPassed"
         | "game.saveWriting"
         | "game.mapLoading"
         | "game.mapLoaded" => true,
@@ -184,10 +185,13 @@ pub fn has(name: &str) -> bool {
                 && Location::state_eventMgr.addr() != 0
                 && player_has(crate::player::field::PRESENT)
         }
+        "world.setTime" => crate::debug::clock_settable(),
+        "world.holdTime" | "world.setTimeScale" | "world.timeScale" => crate::video::clock_rate_settable(),
         "player.setAge"
         | "world"
         | "world.destinations"
         | "world.travel"
+        | "world.travelTo"
         | "world.travel.starter"
         | "world.states"
         | "world.state"

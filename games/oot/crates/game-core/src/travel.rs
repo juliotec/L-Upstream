@@ -17,7 +17,7 @@
 //! ([`ticket_state`]).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 
 use guest::GuestCtx;
 use host_sys::log;
@@ -633,6 +633,50 @@ pub fn dropped(
     current != wanted
 }
 
+/// What became of a request the event manager answered 0 ([`late`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Late {
+    /// Not known yet: looked at again.
+    Waiting,
+    /// The game takes Link to the map asked for, or has.
+    Taken,
+    /// It does not.
+    NotTaken,
+}
+
+/// The game as a look at such a request finds it.
+#[derive(Debug, Clone, Copy)]
+pub struct Look<'a> {
+    /// The map reserved (`Sequence_ReservedNextBanc`), "" none.
+    pub reserved: &'a str,
+    /// The map Link is in.
+    pub current: &'a str,
+    /// An event plays, or a map loads.
+    pub busy: bool,
+    /// The follow-up's time has come ([`TELEPORT_CHECK_NS`] after the request, or after the last look).
+    pub due: bool,
+}
+
+/// What became of a request to `wanted` that the event manager answered 0, by the age switch's rule: such a request is
+/// sometimes only slow, so Link's entrance there has to stay until the game is known to have dropped it.
+///
+/// Taken: the map asked for is reserved (and none was when it was asked: `reserved_before`), or Link is in it and came
+/// from another (`from`). Another map reserved or loading, or an event playing, says nothing yet (a door of the game's, a
+/// cutscene): it is looked at again. With nothing under way at the follow-up's time it was dropped. How long ago it was
+/// sent says nothing: the game stands still in the pause menu. (A door of the game's to the same map reads as taken, as it
+/// does for an age switch; a travel within a map, its reservation not seen, as not taken.)
+#[must_use]
+pub fn late(look: &Look<'_>, wanted: Option<&str>, from: &str, reserved_before: bool) -> Late {
+    let Some(wanted) = wanted.filter(|w| !w.is_empty()) else { return Late::NotTaken };
+    if (look.reserved == wanted && !reserved_before) || (look.current == wanted && from != wanted) {
+        Late::Taken
+    } else if !look.due || look.busy || !look.reserved.is_empty() {
+        Late::Waiting
+    } else {
+        Late::NotTaken
+    }
+}
+
 /// An age switch whose map change the game answered 0: Link's age waits until the game takes it, so that no save made
 /// meanwhile holds the new age of a change the game drops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -720,10 +764,37 @@ pub(crate) fn arrival_pending() -> bool {
     ARRIVING.load(Ordering::Acquire)
 }
 
-/// One replacement for the destination's normal start, preserved on retry.
-enum Start {
-    Entrance(Entrance),
-    Player(ArrivalPoint),
+/// Where a request goes, as it is sent: the follow-up sends the same one again.
+#[derive(Debug, Clone)]
+struct Trip {
+    /// The map (`NextBanc`).
+    map: &'static str,
+    /// The start position in it (`NextStartPos`).
+    start: String,
+    /// The event that plays on arrival (`BootEventName`), "" none.
+    boot: &'static str,
+    /// Link is put where he stood before he left, in place of the start position.
+    point: Option<ArrivalPoint>,
+    /// Whose it is, for the log.
+    label: &'static str,
+}
+
+/// When the last request was sent (`host_sys::time::now_ns`), 0 none: [`under_way`] reads it off Link's update.
+static LAST_SENT_NS: AtomicI64 = AtomicI64::new(0);
+
+/// Why a travel whose flags are changed before the game takes it (a mod's entrance's) should not be asked now: a
+/// request sent within the game's 8 s guard (a next one is refused, and the last one's map change may be under way,
+/// reading the flags), or a map loading. `None`: none under way.
+#[must_use]
+pub fn under_way() -> Option<&'static str> {
+    let at = LAST_SENT_NS.load(Ordering::Relaxed);
+    if at != 0 && host_sys::time::now_ns() - at < TELEPORT_GAP_NS {
+        return Some("a travel is under way (the game takes one each 8 s)");
+    }
+    if GameData::current().and_then(|m| m.bool(layout::SEQ_IS_LOADING_BANC)) == Some(true) {
+        return Some("a map is loading");
+    }
+    None
 }
 
 /// The last request's state, for the 8 s guard and the follow-up.
@@ -731,7 +802,8 @@ enum Start {
 struct Teleport {
     requested_at: i64,
     check_at: i64,
-    destination: usize,
+    /// Where the last request goes.
+    to: Option<Trip>,
     /// The event manager's answer to the last request.
     answer: u64,
     /// The follow-up sent this request again: not a third time.
@@ -744,8 +816,13 @@ struct Teleport {
     start: Option<ArrivalPoint>,
     /// The starter the last request named in place of Link (sent again with it).
     starter: Option<ActorRef>,
-    /// The arrival the last request sent was given (a mod's entrance), which the follow-up sends again with it.
-    arrive: Option<Entrance>,
+    /// The last request was answered 0, and a ticket may wait for what becomes of it ([`late`]).
+    waits: bool,
+    /// The follow-up looked at the last request past the 8 s guard already.
+    late_look: bool,
+    /// The map Link was in when the last request was sent, and whether one was reserved then.
+    from: String,
+    reserved_before: bool,
 }
 
 /// What Link's update keeps for travel: the teleport's state, the guest memory of its strings, and the refreshes'
@@ -789,14 +866,17 @@ impl Traveller {
             last: Teleport {
                 requested_at: 0,
                 check_at: 0,
-                destination: 0,
+                to: None,
                 answer: 0,
                 resent: false,
                 pending: None,
                 age_wait: None,
                 start: None,
                 starter: None,
-                arrive: None,
+                waits: false,
+                late_look: false,
+                from: String::new(),
+                reserved_before: false,
             },
             strings: 0,
             point: 0,
@@ -842,9 +922,10 @@ impl Traveller {
         starter: Option<ActorRef>,
         arrive: Option<Entrance>,
     ) -> Result<Sent, Refusal> {
-        self.send(g, actor, index, child, starter, arrive.map(Start::Entrance))
+        self.send(g, actor, index, child, starter, arrive, None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn send(
         &mut self,
         g: &mut GuestCtx<'_>,
@@ -852,17 +933,82 @@ impl Traveller {
         index: usize,
         child: Option<bool>,
         starter: Option<ActorRef>,
-        start: Option<Start>,
+        arrive: Option<Entrance>,
+        point: Option<ArrivalPoint>,
     ) -> Result<Sent, Refusal> {
-        let (arrive, point) = match start {
-            Some(Start::Entrance(e)) => (Some(e), None),
-            Some(Start::Player(p)) => (None, Some(p)),
-            None => (None, None),
-        };
         let d = DESTINATIONS.get(index).ok_or(Refusal::NoSuchDestination)?;
+        self.request(
+            g,
+            actor,
+            starter,
+            |mgr| {
+                // (a plain teleport with no age known takes the child's map, as before; an entrance is one age's map's
+                // own, so it is not sent on a guess: Link may be the adult, whose map lacks it)
+                let child = match child.or_else(|| child_now(mgr)) {
+                    Some(child) => child,
+                    None if arrive.is_some() => {
+                        log::info(
+                            "cheats: teleport to an entrance refused: Link's age is not known (Sequence_IsChildhood)",
+                        );
+                        return Err(Refusal::AgeUnknown);
+                    }
+                    None => {
+                        log::info("cheats: Sequence_IsChildhood not found, using child maps");
+                        true
+                    }
+                };
+                let label = if child { "child" } else { "adult" };
+                let Some(to) = d.arrival(child) else {
+                    log::info(&format!("cheats: teleport {index} has no {label} map"));
+                    return Err(if child { Refusal::NoChildMap } else { Refusal::NoAdultMap });
+                };
+                // (an entrance is its own map's: Link's age, known now, may go to the other age's map of the
+                // destination)
+                if let Some(e) = &arrive
+                    && e.map != to.map
+                {
+                    log::info(&format!("cheats: teleport to {} refused: the entrance is {}'s", to.map, e.map));
+                    return Err(Refusal::EntranceElsewhere(to.map));
+                }
+                // (a mod's entrance has no event: the destination's belongs to its own start position; nor has a trip
+                // back to where Link stood: the entrance walk would move him away from there)
+                let boot = if arrive.is_some() || point.is_some() { "" } else { to.boot };
+                if let Some(e) = &arrive {
+                    log::info(&format!("cheats: teleport to {} at the asker's entrance \"{}\"", to.map, e.start));
+                }
+                let start = arrive.map_or_else(|| to.start.to_owned(), |e| e.start);
+                Ok(Trip { map: to.map, start, boot, point, label })
+            },
+            false,
+        )
+    }
+
+    /// Sends the event request that takes Link to a place ([`place`]), as [`Traveller::teleport`] sends a destination's.
+    pub fn travel_to(&mut self, g: &mut GuestCtx<'_>, actor: u64, to: Arrival) -> Result<Sent, Refusal> {
+        let Arrival { map, start, boot } = to;
+        let trip = Trip { map, start: start.to_owned(), boot, point: None, label: "a mod's" };
+        self.request(g, actor, None, |_| Ok(trip), false)
+    }
+
+    /// The request itself: `pick` says where, once it may be sent. `resend`: the follow-up's, sending the last one
+    /// again, whose ticket waits on until the follow-up has this one's result ([`BridgeQueue::sent`]).
+    fn request(
+        &mut self,
+        g: &mut GuestCtx<'_>,
+        actor: u64,
+        starter: Option<ActorRef>,
+        pick: impl FnOnce(Option<GameData>) -> Result<Trip, Refusal>,
+        resend: bool,
+    ) -> Result<Sent, Refusal> {
         let now = host_sys::time::now_ns();
         if self.last.requested_at != 0 && now - self.last.requested_at < TELEPORT_GAP_NS {
             log::info("cheats: teleport ignored, a request is still in progress");
+            return Err(Refusal::InProgress);
+        }
+        // (nor, past the guard, beside one answered 0 that a ticket still waits for: the game stood still in the pause
+        //  menu and may take that one yet, so its ticket is not ended by this one, nor two map changes asked for)
+        if !resend && self.last.waits && lock(&BRIDGE).follow != 0 {
+            log::info("cheats: teleport ignored, the game may still take the last request");
             return Err(Refusal::InProgress);
         }
         let events = event_manager();
@@ -879,44 +1025,14 @@ impl Traveller {
             log::info("cheats: teleport ignored while a map loads");
             return Err(Refusal::Loading);
         }
-        // (a plain teleport with no age known takes the child's map, as before; an entrance is one age's map's own, so
-        // it is not sent on a guess: Link may be the adult, whose map lacks it)
-        let child = match child.or_else(|| child_now(mgr)) {
-            Some(child) => child,
-            None if arrive.is_some() => {
-                log::info("cheats: teleport to an entrance refused: Link's age is not known (Sequence_IsChildhood)");
-                return Err(Refusal::AgeUnknown);
-            }
-            None => {
-                log::info("cheats: Sequence_IsChildhood not found, using child maps");
-                true
-            }
-        };
-        let age = if child { "child" } else { "adult" };
-        let Some(to) = d.arrival(child) else {
-            log::info(&format!("cheats: teleport {index} has no {age} map"));
-            return Err(if child { Refusal::NoChildMap } else { Refusal::NoAdultMap });
-        };
-        // (an entrance is its own map's: Link's age, known now, may go to the other age's map of the destination)
-        if let Some(e) = &arrive
-            && e.map != to.map
-        {
-            log::info(&format!("cheats: teleport to {} refused: the entrance is {}'s", to.map, e.map));
-            return Err(Refusal::EntranceElsewhere(to.map));
-        }
-        // (a mod's entrance has no event: the destination's belongs to its own start position. Owned: the arrival is
-        // kept below, and the log at the end says what was sent)
-        let (start, boot) = match &arrive {
-            Some(e) => (e.start.clone(), ""),
-            // The entrance walk would move the player away from the requested point.
-            None if point.is_some() => (to.start.to_owned(), ""),
-            None => (to.start.to_owned(), to.boot),
-        };
+        let to = pick(mgr)?;
         // (a longer name than the request's strings hold: never given (the API and the reader hold them to it), refused
         // before anything is written)
-        if start.len() > ENTRANCE_NAME_MAX {
+        if to.start.len() > ENTRANCE_NAME_MAX {
             return Err(Refusal::NotBuilt);
         }
+        let from = text_of(mgr, layout::SEQ_CURRENT_BANC);
+        let reserved_before = !text_of(mgr, layout::SEQ_RESERVED_NEXT_BANC).is_empty();
 
         // The event reads its string arguments after this request returns, so they live in memory that stays.
         if self.strings == 0 {
@@ -928,11 +1044,8 @@ impl Traveller {
         }
         let _ = mem::write_bytes(strings, 0, &[0u8; layout::STRINGS_SIZE as usize]);
         let _ = mem::write_bytes(strings, 0, &with_nul(to.map));
-        if arrive.is_some() {
-            log::info(&format!("cheats: teleport to {} at the asker's entrance \"{start}\"", to.map));
-        }
-        let _ = mem::write_bytes(strings, layout::STRINGS_START_AT, &with_nul(&start));
-        let _ = mem::write_bytes(strings, layout::STRINGS_BOOT_AT, &with_nul(boot));
+        let _ = mem::write_bytes(strings, layout::STRINGS_START_AT, &with_nul(&to.start));
+        let _ = mem::write_bytes(strings, layout::STRINGS_BOOT_AT, &with_nul(to.boot));
 
         let named = starter.filter(|&r| crate::actors::is_there(r));
         if starter.is_some() && named.is_none() {
@@ -969,26 +1082,34 @@ impl Traveller {
                 )),
             }
         }
+        lock(&BRIDGE).sent(resend);
+        if ok {
+            LAST_SENT_NS.store(now, Ordering::Relaxed);
+        }
         self.last.requested_at = now;
         self.last.check_at = now + TELEPORT_CHECK_NS;
         self.last.resent = false; // (a new request: the follow-up may send it once more)
-        self.last.destination = index;
-        self.last.start = if ok { point } else { None };
+        self.last.start = to.point.filter(|_| ok);
         ARRIVING.store(self.last.start.is_some(), Ordering::Release);
         self.last.pending = ok.then_some(to.map);
         self.last.starter = starter;
         self.last.answer = answer;
         self.last.age_wait = None;
-        self.last.arrive = arrive;
+        self.last.waits = ok && answer == 0;
+        self.last.late_look = false;
+        (self.last.from, self.last.reserved_before) = (from, reserved_before);
         log::info(&format!(
-            "cheats: teleport {age} to {} at {} (boot {}, event {TELEPORT_EVENT}, starter 1{}): request {}, result {answer:#x}",
+            "cheats: teleport {} to {} at {} (boot {}, event {TELEPORT_EVENT}, starter 1{}): request {}, result {answer:#x}",
+            to.label,
             to.map,
-            start,
-            boot,
+            to.start,
+            to.boot,
             if named.is_some() { ", an actor's" } else { "" },
             if ok { "sent" } else { "not built" },
         ));
-        if ok { Ok(Sent { map: to.map, accepted: answer != 0 }) } else { Err(Refusal::NotBuilt) }
+        let map = to.map;
+        self.last.to = Some(to);
+        if ok { Ok(Sent { map, accepted: answer != 0 }) } else { Err(Refusal::NotBuilt) }
     }
 
     /// The age switch (`game_toggle_age`): reloads Link's map for the other age through the teleport, or the Market
@@ -1056,7 +1177,7 @@ impl Traveller {
         } else {
             None
         };
-        let sent = self.send(g, actor, target, Some(!child), None, start.map(Start::Player)).inspect_err(|_| {
+        let sent = self.send(g, actor, target, Some(!child), None, None, start).inspect_err(|_| {
             log::info("cheats: age toggle not made, the map change was not requested");
         })?;
         if sent.accepted {
@@ -1169,6 +1290,10 @@ impl Traveller {
             self.last.age_wait = None;
             self.last.check_at = 0;
             self.forget_point();
+            // (its ticket's word with it: not taken)
+            if std::mem::take(&mut self.last.waits) {
+                lock(&BRIDGE).followed(false);
+            }
             Self::age_kept(Some(wait));
             return;
         }
@@ -1184,37 +1309,78 @@ impl Traveller {
     }
 
     /// The teleport's follow-up (`game_teleport_followup`), 1.5 s after a request: one the game dropped is sent once
-    /// more, the 8 s guard aside, so the control bridge's wait for the map sees it arrive. An age switch's that is not
-    /// sent again, or is dropped again, leaves Link the age he is.
+    /// more, the 8 s guard aside, so the control bridge's wait for the map sees it arrive. One older than that guard is
+    /// not: Link was not updated meanwhile (the pause menu), so its asker may have given it up, or another save been
+    /// loaded. An age switch's that is not sent again, or is dropped again, leaves Link the age he is. While a ticket
+    /// waits for what became of its request ([`late`]), each update looks; at the first one past the guard the game has
+    /// only just gone on, so nothing under way then is no word yet: it is looked at once more.
     pub fn followup(&mut self, g: &mut GuestCtx<'_>, actor: u64) {
         self.age_taken(g);
-        if self.last.check_at == 0 || host_sys::time::now_ns() < self.last.check_at {
+        let now = host_sys::time::now_ns();
+        let due = self.last.check_at != 0 && now >= self.last.check_at;
+        self.last.waits = self.last.waits && lock(&BRIDGE).follow != 0;
+        if !due && !self.last.waits {
             return;
         }
-        self.last.check_at = 0;
         let mgr = GameData::current();
         let next = text_of(mgr, layout::SEQ_RESERVED_NEXT_BANC);
         let current = text_of(mgr, layout::SEQ_CURRENT_BANC);
         let playing = event_playing();
         let loading = mgr.and_then(|m| m.bool(layout::SEQ_IS_LOADING_BANC)).unwrap_or(false);
-        log::info(&format!(
-            "cheats: teleport check: reserved \"{next}\", current \"{current}\", event playing {}",
-            u8::from(playing)
-        ));
+        let age = now - self.last.requested_at;
         let t = &self.last;
-        if dropped(&next, &current, t.pending, playing, loading, t.answer, t.resent) {
-            let pending = t.pending.unwrap_or_default();
+        let resend = due
+            && age < TELEPORT_GAP_NS
+            && dropped(&next, &current, t.pending, playing, loading, t.answer, t.resent)
+            // (one a ticket waits for, a map change of the game's done meanwhile: Link is where that took him)
+            && (t.age_wait.is_some() || !t.waits || current == t.from)
+            && lock(&BRIDGE).resending();
+        if due {
+            self.last.check_at = 0;
+            log::info(&format!(
+                "cheats: teleport check: reserved \"{next}\", current \"{current}\", event playing {}",
+                u8::from(playing)
+            ));
+        }
+        if self.last.waits && !resend {
+            let again = age >= TELEPORT_GAP_NS && !std::mem::replace(&mut self.last.late_look, true);
+            let t = &self.last;
+            let look = Look { reserved: &next, current: &current, busy: playing || loading, due: due && !again };
+            match late(&look, t.pending, &t.from, t.reserved_before) {
+                Late::Waiting if due || again => self.last.check_at = now + TELEPORT_CHECK_NS,
+                Late::Waiting => {}
+                word => {
+                    self.last.waits = false;
+                    lock(&BRIDGE).followed(word == Late::Taken);
+                }
+            }
+        }
+        if !due {
+            return;
+        }
+        if resend {
+            let pending = self.last.pending.unwrap_or_default();
             log::info(&format!(
                 "cheats: teleport to {pending} dropped by the game (answered 0, nothing reserved, no event): \
                  sending it again"
             ));
             self.last.requested_at = 0;
-            let (destination, starter) = (self.last.destination, self.last.starter);
+            // (the same place again: an age switch's is the other age's map already)
+            let Some(to) = self.last.to.clone() else { return };
             let wait = self.last.age_wait.take();
-            // A retry is still the same trip, including its named entrance or departure point.
-            let start = self.last.arrive.take().map(Start::Entrance).or_else(|| self.last.start.map(Start::Player));
-            let sent = self.send(g, actor, destination, wait.map(|w| w.child), starter, start);
-            self.last.resent = true; // (teleport set it for a new request: this one is the same)
+            // (the same trip, its entrance or the point Link left from with it)
+            let start = self.last.start;
+            let starter = self.last.starter;
+            let sent = self.request(g, actor, starter, |_| Ok(Trip { point: start, ..to }), true);
+            self.last.resent = true; // (a request sets it for a new one: this one is the same)
+            // (the resend is the asker's request still: its ticket waited through it, and waits on when it was answered 0
+            // too, as that may only be slow)
+            let word = match &sent {
+                Ok(s) => s.accepted.then_some(true),
+                Err(_) => Some(false),
+            };
+            self.last.waits = word.is_none();
+            lock(&BRIDGE).resent(word);
             match sent {
                 Ok(sent) if sent.accepted => {
                     if let (Some(wait), Some(m)) = (wait, mgr)
@@ -1512,6 +1678,8 @@ pub enum Ask {
     /// A teleport to the destination of that number, its event started by the actor named (`None`: Link).
     /// The optional entrance specifies the arrival on that map.
     Teleport(usize, Option<ActorRef>, Option<Entrance>),
+    /// A travel to a place ([`place`]).
+    Place(Arrival),
     /// The age switch, to the adult (`true`) or the child. The age wanted is checked when it is taken (the asker's
     /// sample of Link's age can be old): Link already that age, nothing is done.
     Age {
@@ -1602,11 +1770,21 @@ struct BridgeQueue {
     /// The ticket taken by Link's update and not done yet (not replaced meanwhile).
     taking: i32,
     done: Option<(i32, Outcome)>,
+    /// The ticket done whose request the event manager answered 0, until the follow-up says what came of it (it may send
+    /// the request once more, and the game take that).
+    follow: i32,
+    /// The last ticket whose request was sent and its outcome, kept apart from `done`: a later ask refused meanwhile (the
+    /// game's 8 s guard) is done after it, before its asker may have read it, and the follow-up's word is still this one's.
+    held: Option<(i32, Outcome)>,
+    /// The follow-up is sending the last request again.
+    resending: bool,
+    /// The asker of the last request gave it up: it is not sent again.
+    given_up: bool,
 }
 
 impl BridgeQueue {
     const fn new() -> Self {
-        Self { asked: None, ticket: 0, taking: 0, done: None }
+        Self { asked: None, ticket: 0, taking: 0, done: None, follow: 0, held: None, resending: false, given_up: false }
     }
 
     fn ask(&mut self, a: Ask, origin: Option<Origin>) -> Ticket {
@@ -1615,9 +1793,19 @@ impl BridgeQueue {
         Ticket(self.ticket)
     }
 
+    /// A ticket's state, and whether it waits for the follow-up ([`ticket_outcome`]).
+    fn outcome(&self, t: Ticket) -> (TicketState, bool) {
+        (self.state(t), t.0 != 0 && self.follow == t.0)
+    }
+
     fn state(&self, t: Ticket) -> TicketState {
         match &self.done {
             Some((done, outcome)) if *done == t.0 => TicketState::Done(outcome.clone()),
+            _ if let Some((held, outcome)) = &self.held
+                && *held == t.0 =>
+            {
+                TicketState::Done(outcome.clone())
+            }
             // (taking 0 is none taken: no ticket is 0)
             _ if (self.taking != 0 && self.taking == t.0) || (self.ticket == t.0 && self.asked.is_some()) => {
                 TicketState::Waiting
@@ -1626,10 +1814,13 @@ impl BridgeQueue {
         }
     }
 
-    fn cancel(&mut self, t: Ticket) {
-        if self.ticket == t.0 {
+    /// Drops the ask if it still waits to be taken: whether it did (one being taken or done is not dropped).
+    fn cancel(&mut self, t: Ticket) -> bool {
+        let queued = self.ticket == t.0 && self.asked.is_some();
+        if queued {
             self.asked = None;
         }
+        queued
     }
 
     fn cancel_if_left(&mut self, ticket: Ticket, here: impl FnOnce() -> Option<Origin>) {
@@ -1650,8 +1841,66 @@ impl BridgeQueue {
     }
 
     fn finish(&mut self, t: Ticket, outcome: Outcome) {
+        // (a request sent clears the wait already, `Traveller::request`; one not sent, refused, leaves the ticket
+        // waiting for the follow-up as it was: the follow-up is that one's still)
+        if let Outcome::Sent { accepted, .. } = &outcome {
+            self.follow = if *accepted { 0 } else { t.0 };
+            self.held = Some((t.0, outcome.clone()));
+        }
         self.done = Some((t.0, outcome));
         self.taking = 0;
+    }
+
+    /// A request sent. A new one is the follow-up's from now on (none is sent while a ticket waits for the last one's,
+    /// [`Traveller::request`]). The follow-up's own resend is that ticket's request still: it waits on until
+    /// [`Self::followed`].
+    fn sent(&mut self, resend: bool) {
+        if !resend {
+            self.followed(false);
+            self.given_up = false;
+        }
+    }
+
+    /// The follow-up is about to send the last request again: whether it may (not one given up).
+    fn resending(&mut self) -> bool {
+        self.resending = !self.given_up;
+        self.resending
+    }
+
+    /// The follow-up sent it: the word on its ticket, `None` when it was answered 0 again (the ticket waits on).
+    fn resent(&mut self, word: Option<bool>) {
+        self.resending = false;
+        if let Some(taken) = word {
+            self.followed(taken);
+        }
+    }
+
+    /// The asker gives up on a ticket: `true` when nothing comes of it any more (its ask dropped, or its request, which
+    /// the game has not taken, not sent again), `false` while it is being taken or sent again, or once it is done: its
+    /// state says which.
+    fn give_up(&mut self, t: Ticket) -> bool {
+        if t.0 == 0 || self.follow != t.0 {
+            return self.cancel(t) || self.state(t) == TicketState::Gone;
+        }
+        if !self.resending {
+            self.followed(false);
+            self.given_up = true;
+        }
+        self.given_up
+    }
+
+    /// The follow-up's word on the ticket it waits for: the game took the request (`true`: its outcome is accepted now)
+    /// or not.
+    fn followed(&mut self, taken: bool) {
+        let t = std::mem::take(&mut self.follow);
+        for slot in [&mut self.done, &mut self.held] {
+            if let Some((done, Outcome::Sent { accepted, .. })) = slot
+                && *done == t
+                && t != 0
+            {
+                *accepted = taken;
+            }
+        }
     }
 }
 
@@ -1683,6 +1932,38 @@ pub fn ask_teleport_by(index: usize, starter: Option<ActorRef>) -> Option<Ticket
 /// entrance, instead of the destination's own). Both go with the ask, so a later ask cannot take them from one taken.
 pub fn ask_teleport_with(index: usize, starter: Option<ActorRef>, arrive: Option<Entrance>) -> Option<Ticket> {
     (index < DESTINATIONS.len()).then(|| ask(Ask::Teleport(index, starter, arrive), None))
+}
+
+/// A place to travel to, by its names, kept for the process (each distinct place once): `None` when a name is empty or
+/// longer than the request's room for it, or there are too many places.
+#[must_use]
+pub fn place(map: &str, start: &str, boot: &str) -> Option<Arrival> {
+    static PLACES: Mutex<Vec<Arrival>> = Mutex::new(Vec::new());
+    let fits = |s: &str| (1..PLACE_NAME).contains(&s.len()) && !s.contains('\0');
+    if ![map, start, boot].into_iter().all(fits) {
+        return None;
+    }
+    let mut places = lock(&PLACES);
+    if let Some(a) = places.iter().find(|a| a.map == map && a.start == start && a.boot == boot) {
+        return Some(*a);
+    }
+    if places.len() >= PLACES_KEPT {
+        return None;
+    }
+    let keep = |s: &str| -> &'static str { Box::leak(s.to_owned().into_boxed_str()) };
+    let a = Arrival { map: keep(map), start: keep(start), boot: keep(boot) };
+    places.push(a);
+    Some(a)
+}
+
+/// Bytes of a place's name, its NUL included: the request's strings are this far apart.
+const PLACE_NAME: usize = ENTRANCE_NAME_MAX + 1;
+/// Distinct places kept.
+const PLACES_KEPT: usize = 4096;
+
+/// Asks for a travel to a place ([`place`]), taken as a teleport is.
+pub fn ask_place(to: Arrival) -> Ticket {
+    ask(Ask::Place(to), None)
 }
 
 /// Asks for the age switch to the adult (`true`) or the child (`hos_game_age_ask`), as a teleport is asked.
@@ -1717,11 +1998,39 @@ pub fn ticket_state(t: Ticket) -> TicketState {
 /// Drops an ask not taken yet (`hos_game_teleport_cancel`: the asker gave up waiting; it is not taken later behind
 /// its back).
 pub fn cancel(t: Ticket) {
+    let _ = withdraw(t);
+}
+
+/// Whether an ask still waits to be taken by Link's update (not taken, done or replaced): [`withdraw`] would drop it.
+#[must_use]
+pub fn queued(t: Ticket) -> bool {
+    let q = lock(&BRIDGE);
+    q.ticket == t.0 && q.asked.is_some()
+}
+
+/// Drops an ask not taken yet, as [`cancel`]: `true` when it was waiting and never will be taken now, `false` when Link's
+/// update took it already (it is being taken, or done) or a later ask replaced it.
+#[must_use]
+pub fn withdraw(t: Ticket) -> bool {
     let mut q = lock(&BRIDGE);
-    q.cancel(t);
+    let dropped = q.cancel(t);
     if q.asked.is_none() {
         BRIDGE_ASKED.store(false, Ordering::Release);
     }
+    dropped
+}
+
+/// Gives up on an ask: one not taken yet is dropped, as [`cancel`], and one whose request the event manager answered 0 is
+/// not sent again by the follow-up. `true` when nothing comes of it any more (what was set up for it can be put back);
+/// `false` while Link's update is taking it or sending it again, or once it is done ([`ticket_outcome`] says which).
+#[must_use]
+pub fn give_up(t: Ticket) -> bool {
+    let mut q = lock(&BRIDGE);
+    let over = q.give_up(t);
+    if q.asked.is_none() {
+        BRIDGE_ASKED.store(false, Ordering::Release);
+    }
+    over
 }
 
 /// The ask waiting, taken (Link's update): it stays "waiting" to the asker until [`finish`].
@@ -1745,6 +2054,70 @@ pub fn fake_answer(outcome: Outcome) -> Option<(Ticket, Ask)> {
     let (ticket, ask) = take()?;
     finish(ticket, outcome);
     Some((ticket, ask))
+}
+
+/// Where an ask is, and whether it is done with a request the event manager answered 0 that waits for the follow-up,
+/// which may send it once more ([`Traveller::followup`]): its outcome may still become accepted. Both read under one
+/// lock, so a word of the follow-up's is never seen half made.
+#[must_use]
+pub fn ticket_outcome(t: Ticket) -> (TicketState, bool) {
+    let found = lock(&BRIDGE).outcome(t);
+    #[cfg(any(test, feature = "fake"))]
+    fake::looked();
+    found
+}
+
+/// For tests of what follows a travel: the queue, and the game's answers without the game.
+#[cfg(any(test, feature = "fake"))]
+pub mod fake {
+    use super::{Mutex, Outcome, Ticket, finish, lock};
+    use std::cell::RefCell;
+    use std::sync::MutexGuard;
+
+    /// The queue to this thread's test alone until it ends: the process has one, and the tests run beside each other.
+    pub fn alone() {
+        static ONE: Mutex<()> = Mutex::new(());
+        thread_local!(static HELD: RefCell<Option<MutexGuard<'static, ()>>> = const { RefCell::new(None) });
+        HELD.with_borrow_mut(|held| {
+            held.get_or_insert_with(|| lock(&ONE));
+        });
+    }
+
+    thread_local!(static AFTER_LOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) });
+
+    thread_local!(static HERE: RefCell<Option<String>> = const { RefCell::new(None) });
+
+    /// Link is in the map `map`, for this thread's test ([`super::current_map`]).
+    pub fn link_in(map: &str) {
+        HERE.set(Some(map.to_owned()));
+    }
+
+    pub(super) fn here() -> Option<String> {
+        HERE.with_borrow(Clone::clone)
+    }
+
+    /// What Link's update does right after the next look at a ticket's outcome, before the one who looked acts on it.
+    pub fn after_look(f: impl FnOnce() + 'static) {
+        AFTER_LOOK.set(Some(Box::new(f)));
+    }
+
+    pub(super) fn looked() {
+        if let Some(f) = AFTER_LOOK.take() {
+            f();
+        }
+    }
+
+    /// Link's update takes the ask that waits, and the game's event manager answers its request for the map `map`: 0,
+    /// when not `accepted`.
+    pub fn taken_and_answered(map: &str, accepted: bool) {
+        let (t, _) = super::take().expect("an ask waits");
+        answered(t, map, accepted);
+    }
+
+    /// The game's event manager answered the ask's request for the map `map`: 0, when not `accepted`.
+    pub fn answered(t: Ticket, map: &str, accepted: bool) {
+        finish(t, Outcome::Sent { map: map.to_owned(), accepted });
+    }
 }
 
 // ---- where Link is: the map lock's ----
@@ -1788,6 +2161,10 @@ const STATS_NONE: Stats = Stats { life: None, max_life: None, rupees: None, toke
 /// The map Link was last seen in (`hos_game_current_map`), `None` before any.
 #[must_use]
 pub fn current_map() -> Option<String> {
+    #[cfg(any(test, feature = "fake"))]
+    if let Some(map) = fake::here() {
+        return Some(map);
+    }
     let w = lock(&WHERE);
     (!w.map.is_empty()).then(|| w.map.clone())
 }
@@ -2626,6 +3003,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_place_is_kept_once_and_its_names_fit_the_request() {
+        let a = place("SomeMap", "Gate", "Dm_SY_BancChangeArrive").unwrap();
+        let b = place("SomeMap", "Gate", "Dm_SY_BancChangeArrive").unwrap();
+        assert!(std::ptr::eq(a.map, b.map), "the same place");
+        assert_eq!(place("", "Gate", "Boot"), None);
+        assert_eq!(place(&"m".repeat(PLACE_NAME), "Gate", "Boot"), None);
+        assert!(place(&"m".repeat(PLACE_NAME - 1), "Gate", "Boot").is_some());
+        assert!((layout::STRINGS_START_AT as usize) >= PLACE_NAME);
+        assert!((layout::STRINGS_BOOT_AT - layout::STRINGS_START_AT) as usize >= PLACE_NAME);
+        assert!((layout::STRINGS_SIZE - layout::STRINGS_BOOT_AT) as usize >= PLACE_NAME);
+    }
+
+    #[test]
     fn the_queue_keeps_one_ask_and_its_outcome() {
         let mut q = BridgeQueue::new();
         let first = q.ask(Ask::Teleport(2, None, None), None);
@@ -2638,7 +3028,9 @@ pub(crate) mod tests {
         let third = q.ask(Ask::Teleport(5, None, None), None);
         q.finish(second, Outcome::AlreadyThatAge);
         assert_eq!(q.state(second), TicketState::Done(Outcome::AlreadyThatAge));
-        q.cancel(third);
+        assert!(q.cancel(third), "waiting: dropped");
+        assert!(!q.cancel(third), "dropped already");
+        assert!(!q.cancel(second), "done: not dropped");
         assert_eq!(q.state(third), TicketState::Gone);
         assert_eq!(q.take(Origin::here), None, "a cancelled ask is not taken");
         assert_eq!(q.state(Ticket(0)), TicketState::Gone);
@@ -2688,6 +3080,88 @@ pub(crate) mod tests {
             assert_eq!(q.take(|| panic!("unguarded")), Some((original, request)));
             q.finish(original, Outcome::AlreadyThatAge);
         }
+    }
+
+    #[test]
+    fn a_later_ask_refused_leaves_the_one_answered_0_waiting_for_its_follow_up() {
+        let mut q = BridgeQueue::new();
+        let t = q.ask(Ask::Teleport(1, None, None), None);
+        q.take(|| None);
+        q.finish(t, Outcome::Sent { map: "Cave".to_owned(), accepted: false });
+        // (another ask, refused by the game's 8 s guard before the follow-up's time)
+        let u = q.ask(Ask::Teleport(2, None, None), None);
+        q.take(|| None);
+        q.finish(u, Outcome::Refused(Refusal::InProgress));
+        assert_eq!(q.follow, t.0, "the follow-up is still the first one's");
+        assert_eq!(q.state(u), TicketState::Done(Outcome::Refused(Refusal::InProgress)));
+        q.followed(true);
+        assert_eq!(
+            q.state(t),
+            TicketState::Done(Outcome::Sent { map: "Cave".to_owned(), accepted: true }),
+            "resent and taken: its word reaches the first ticket, though a later one is done since"
+        );
+        assert_eq!(q.follow, 0);
+    }
+
+    #[test]
+    fn a_resend_keeps_its_ticket_waiting_until_its_result() {
+        let declined = || Outcome::Sent { map: "Cave".to_owned(), accepted: false };
+        let mut q = BridgeQueue::new();
+        let t = q.ask(Ask::Teleport(1, None, None), None);
+        q.take(|| None);
+        q.finish(t, declined());
+        assert_eq!(q.outcome(t), (TicketState::Done(declined()), true), "answered 0: waiting");
+        // (the follow-up sends it again: from its start to its result the ticket reads as waiting, never as done and
+        //  not taken)
+        q.sent(true);
+        assert_eq!(q.outcome(t), (TicketState::Done(declined()), true), "the resend under way: still waiting");
+        q.followed(true);
+        assert_eq!(
+            q.outcome(t),
+            (TicketState::Done(Outcome::Sent { map: "Cave".to_owned(), accepted: true }), false),
+            "the resend taken: done, taken"
+        );
+        // (a new request, not a resend, is the follow-up's from then on: the one before is not taken)
+        let u = q.ask(Ask::Teleport(2, None, None), None);
+        q.take(|| None);
+        q.finish(u, declined());
+        q.sent(false);
+        assert_eq!(q.outcome(u), (TicketState::Done(declined()), false), "a new request sent: its word is in");
+    }
+
+    #[test]
+    fn a_request_answered_0_waits_for_the_follow_up() {
+        let declined = || Outcome::Sent { map: "Cave".to_owned(), accepted: false };
+        let mut q = BridgeQueue::new();
+        let t = q.ask(Ask::Teleport(1, None, None), None);
+        q.take(|| None);
+        q.finish(t, declined());
+        assert_eq!(q.follow, t.0, "answered 0: the follow-up may send it again");
+        q.followed(true);
+        assert_eq!(
+            q.state(t),
+            TicketState::Done(Outcome::Sent { map: "Cave".to_owned(), accepted: true }),
+            "resent, taken"
+        );
+        assert_eq!(q.follow, 0);
+        let u = q.ask(Ask::Teleport(1, None, None), None);
+        q.take(|| None);
+        q.finish(u, declined());
+        q.followed(false);
+        assert_eq!(q.state(u), TicketState::Done(declined()), "dropped again: not taken");
+        assert_eq!(q.follow, 0);
+        let v = q.ask(Ask::Teleport(2, None, None), None);
+        q.take(|| None);
+        q.finish(v, Outcome::Sent { map: "Cave".to_owned(), accepted: true });
+        assert_eq!(q.follow, 0, "taken at once: nothing to wait for");
+        q.followed(false);
+        let taken = TicketState::Done(Outcome::Sent { map: "Cave".to_owned(), accepted: true });
+        assert_eq!(q.state(v), taken, "untouched");
+        // (another ask refused before its asker read it: still taken, not replaced)
+        let w = q.ask(Ask::Teleport(1, None, None), None);
+        q.take(|| None);
+        q.finish(w, Outcome::Refused(Refusal::InProgress));
+        assert_eq!(q.state(v), taken);
     }
 
     #[test]
@@ -2806,6 +3280,7 @@ pub(crate) mod tests {
 
     impl AgeGame {
         pub(crate) const SP: u64 = 0x8400_8000;
+        const EVENTS: u64 = 0x8004_0000;
         const VALUE: u64 = 0x16;
         const SAVED: u64 = 0x17;
         const TEXTS: u64 = 0x8006_0000;
@@ -2815,7 +3290,8 @@ pub(crate) mod tests {
             const TABLE: u64 = 0x8001_0000;
             const ENTRIES: u64 = 0x8002_0000;
             const HOLDERS: u64 = 0x8003_0000;
-            const EVENTS: u64 = 0x8004_0000;
+            const EVENTS: u64 = AgeGame::EVENTS;
+            super::fake::alone();
             fake::reset();
             crate::locations::fake::reset();
             for at in [MGR, TABLE, ENTRIES, HOLDERS, EVENTS, Self::TEXTS] {
@@ -2898,6 +3374,40 @@ pub(crate) mod tests {
             for (i, text) in [current, reserved].into_iter().enumerate() {
                 fake::write(Self::TEXTS + 0x1000 + i as u64 * 0x100, &[0; 64]);
                 fake::write(Self::TEXTS + 0x1000 + i as u64 * 0x100, text.as_bytes());
+            }
+        }
+
+        /// Whether an event plays.
+        fn event(&self, playing: bool) {
+            fake::write_u64(Self::EVENTS + layout::EVENT_PLAYING.offset(), u64::from(playing));
+        }
+
+        /// A mod's travel from the field to `map`, asked through the queue and taken by Link's update; the game answers 0.
+        fn travel(&self, t: &mut Traveller, map: &str) -> Ticket {
+            self.travel_from(t, "Field", "", map)
+        }
+
+        /// [`Self::travel`], from a map, one reserved already or none.
+        fn travel_from(&self, t: &mut Traveller, from: &str, reserved: &str, map: &str) -> Ticket {
+            self.maps(from, reserved);
+            self.event(false);
+            self.answer.set(0);
+            let ticket = ask_place(place(map, "Gate", "Walk").expect("a place"));
+            let Some((taken, Ask::Place(to))) = take() else { panic!("the ask waits") };
+            assert_eq!(taken, ticket);
+            let mut raw = guest::Ctx::zeroed();
+            raw.x[31] = Self::SP;
+            finish(ticket, Outcome::of(t.travel_to(&mut GuestCtx::new(&mut raw), 0, to)));
+            assert_eq!(Self::word(ticket), None, "answered 0: not known yet");
+            ticket
+        }
+
+        /// The word on a ticket whose request was answered 0: whether the game took it, `None` not known yet.
+        fn word(ticket: Ticket) -> Option<bool> {
+            match ticket_outcome(ticket) {
+                (_, true) => None,
+                (TicketState::Done(Outcome::Sent { accepted, .. }), false) => Some(accepted),
+                other => panic!("{other:?}"),
             }
         }
 
@@ -3038,6 +3548,215 @@ pub(crate) mod tests {
         travel.last.start = Some(start);
         fake::advance(45_000_000_001);
         assert_eq!(travel.arrival_point(arriving, true), None);
+    }
+
+    #[test]
+    fn what_became_of_a_request_answered_0() {
+        let look = Look { reserved: "", current: "Field", busy: false, due: true };
+        let says = |look: Look<'_>| late(&look, Some("Cave"), "Field", false);
+        assert_eq!(says(look), Late::NotTaken, "nothing under way at the follow-up's time: dropped");
+        assert_eq!(says(Look { due: false, ..look }), Late::Waiting, "before its time (a resend's too): perhaps slow");
+        assert_eq!(says(Look { busy: true, ..look }), Late::Waiting, "an event plays or a map loads: perhaps its own");
+        assert_eq!(says(Look { reserved: "Town", ..look }), Late::Waiting, "a door of the game's: not its own");
+        assert_eq!(says(Look { current: "Town", ..look }), Late::NotTaken, "that door's map loaded");
+        assert_eq!(says(Look { reserved: "Cave", due: false, ..look }), Late::Taken, "its map is reserved");
+        assert_eq!(says(Look { current: "Cave", due: false, ..look }), Late::Taken, "the load ended before the look");
+        // (within the map Link is in: being there says nothing, nor does a reservation from before it was asked)
+        let here = Look { current: "Cave", ..look };
+        assert_eq!(late(&here, Some("Cave"), "Cave", false), Late::NotTaken);
+        let before = Look { reserved: "Cave", ..here };
+        assert_eq!(late(&before, Some("Cave"), "Cave", true), Late::Waiting);
+        assert_eq!(late(&before, Some("Cave"), "Cave", false), Late::Taken);
+        assert_eq!(late(&look, None, "Field", false), Late::NotTaken, "nothing was sent");
+    }
+
+    #[test]
+    fn a_travel_answered_0_waits_until_the_game_took_or_dropped_it() {
+        // (sent again, and answered 0 again: only slow)
+        let game = AgeGame::new(true, false, true);
+        let mut t = Traveller::new();
+        let ticket = game.travel(&mut t, "Cave");
+        game.follow(&mut t);
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (2, None), "sent again: not known yet");
+        game.maps("Field", "Cave");
+        game.frame(&mut t);
+        assert_eq!(AgeGame::word(ticket), Some(true), "its map is reserved");
+
+        // (dropped both times)
+        let game = AgeGame::new(true, false, true);
+        let mut t = Traveller::new();
+        let ticket = game.travel(&mut t, "Cave");
+        game.follow(&mut t);
+        game.follow(&mut t);
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (2, Some(false)));
+
+        // (sent again, and answered)
+        let game = AgeGame::new(true, false, true);
+        let mut t = Traveller::new();
+        let ticket = game.travel(&mut t, "Cave");
+        game.answer.set(1);
+        game.follow(&mut t);
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (2, Some(true)));
+
+        // (its event plays at the follow-up's time, and nothing is reserved yet)
+        let game = AgeGame::new(true, false, true);
+        let mut t = Traveller::new();
+        let ticket = game.travel(&mut t, "Cave");
+        game.event(true);
+        game.follow(&mut t);
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (1, None));
+        game.maps("Field", "Cave");
+        game.frame(&mut t);
+        assert_eq!(AgeGame::word(ticket), Some(true));
+
+        // (its map loaded before the follow-up's time: Link is not updated during the load)
+        let game = AgeGame::new(true, false, true);
+        let mut t = Traveller::new();
+        let ticket = game.travel(&mut t, "Cave");
+        game.maps("Cave", "");
+        game.follow(&mut t);
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (1, Some(true)), "arrived");
+
+        // (Link went through a door of the game's meanwhile)
+        let game = AgeGame::new(true, false, true);
+        let mut t = Traveller::new();
+        let ticket = game.travel(&mut t, "Cave");
+        game.maps("Field", "Town");
+        game.follow(&mut t);
+        assert_eq!(AgeGame::word(ticket), None, "another map is reserved");
+        game.maps("Town", "");
+        game.follow(&mut t);
+        assert_eq!(
+            (game.requests.get(), AgeGame::word(ticket)),
+            (1, Some(false)),
+            "not taken, and not sent from there"
+        );
+
+        // (that door's load over before the follow-up's time: no look saw it)
+        let game = AgeGame::new(true, false, true);
+        let mut t = Traveller::new();
+        let ticket = game.travel(&mut t, "Cave");
+        game.maps("Town", "");
+        game.follow(&mut t);
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (1, Some(false)));
+
+        // (a map was reserved already when it was asked: one reserved is no word on it)
+        let game = AgeGame::new(true, false, true);
+        let mut t = Traveller::new();
+        let ticket = game.travel_from(&mut t, "Field", "Cave", "Cave");
+        game.follow(&mut t);
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (1, None));
+        game.maps("Field", "");
+        game.follow(&mut t);
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (2, None), "dropped: sent again");
+    }
+
+    #[test]
+    fn a_travel_paused_past_the_guard_is_looked_at_once_more() {
+        // (the pause menu opened at once, for longer than the guard: the game stood still, so its event is still to come)
+        let game = AgeGame::new(true, false, true);
+        let mut t = Traveller::new();
+        let ticket = game.travel(&mut t, "Cave");
+        fake::advance(TELEPORT_GAP_NS);
+        game.frame(&mut t);
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (1, None), "the first update: no word yet");
+        game.event(true);
+        game.follow(&mut t);
+        game.follow(&mut t);
+        assert_eq!(AgeGame::word(ticket), None, "its event plays");
+        game.maps("Field", "Cave");
+        game.frame(&mut t);
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (1, Some(true)), "its map is reserved");
+        // (another travel asked for before its word: refused, as the game may take this one yet; sent once it is known)
+        let game = AgeGame::new(true, false, true);
+        let mut t = Traveller::new();
+        let ticket = game.travel(&mut t, "Cave");
+        fake::advance(TELEPORT_GAP_NS);
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[31] = AgeGame::SP;
+        for first in [true, false] {
+            let sent = t.teleport(&mut GuestCtx::new(&mut raw), 0, 0);
+            assert_eq!(sent, Err(Refusal::InProgress), "before the first update's look: {first}");
+            game.frame(&mut t);
+        }
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (1, None));
+        game.follow(&mut t);
+        assert_eq!(AgeGame::word(ticket), Some(false), "dropped");
+        game.answer.set(1);
+        assert!(t.teleport(&mut GuestCtx::new(&mut raw), 0, 0).is_ok_and(|s| s.accepted));
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (2, Some(false)));
+        // (paused after the follow-up looked: the same)
+        let game = AgeGame::new(true, false, true);
+        let mut t = Traveller::new();
+        let ticket = game.travel(&mut t, "Cave");
+        game.event(true);
+        game.follow(&mut t);
+        game.event(false);
+        fake::advance(TELEPORT_GAP_NS);
+        game.frame(&mut t);
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (1, None));
+        game.maps("Field", "Cave");
+        game.frame(&mut t);
+        assert_eq!(AgeGame::word(ticket), Some(true));
+        // (an age switch's ends there, as its age does)
+        let game = AgeGame::new(true, false, true);
+        game.answer.set(0);
+        let mut t = Traveller::new();
+        let ticket = ask_age(true);
+        let _ = take();
+        finish(ticket, Outcome::of(game.switch(&mut t)));
+        fake::advance(TELEPORT_GAP_NS);
+        game.frame(&mut t);
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (1, Some(false)));
+    }
+
+    #[test]
+    fn a_travel_given_up_or_past_the_guard_is_not_sent_again() {
+        // (the pause menu open past the guard: Link was not updated)
+        let game = AgeGame::new(true, false, true);
+        let mut t = Traveller::new();
+        let ticket = game.travel(&mut t, "Cave");
+        fake::advance(TELEPORT_GAP_NS);
+        game.frame(&mut t);
+        game.follow(&mut t);
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (1, Some(false)));
+        // (a teleport nobody waits for, the same)
+        let game = AgeGame::new(true, false, true);
+        game.maps("Field", "");
+        game.answer.set(0);
+        let mut t = Traveller::new();
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[31] = AgeGame::SP;
+        t.teleport(&mut GuestCtx::new(&mut raw), 0, 0).expect("sent");
+        fake::advance(TELEPORT_GAP_NS);
+        game.frame(&mut t);
+        assert_eq!(game.requests.get(), 1);
+
+        // (given up before the follow-up's time: not sent again, and the next travel is)
+        let game = AgeGame::new(true, false, true);
+        let mut t = Traveller::new();
+        let ticket = game.travel(&mut t, "Cave");
+        assert!(give_up(ticket), "nothing comes of it any more");
+        assert_eq!(AgeGame::word(ticket), Some(false));
+        game.follow(&mut t);
+        assert_eq!(game.requests.get(), 1);
+        fake::advance(TELEPORT_GAP_NS);
+        let ticket = game.travel(&mut t, "Cave");
+        game.follow(&mut t);
+        assert_eq!((game.requests.get(), AgeGame::word(ticket)), (3, None));
+
+        // (an ask not taken yet is dropped; one being taken or sent again is not given up, nor is one taken)
+        let mut q = BridgeQueue::new();
+        let t = q.ask(Ask::Teleport(0, None, None), None);
+        assert!(q.give_up(t) && q.state(t) == TicketState::Gone);
+        let t = q.ask(Ask::Teleport(0, None, None), None);
+        let _ = q.take(|| None);
+        assert!(!q.give_up(t), "Link's update has it");
+        q.sent(false);
+        q.finish(t, Outcome::Sent { map: "Cave".into(), accepted: false });
+        assert!(q.resending() && !q.give_up(t), "being sent again");
+        q.resent(Some(true));
+        assert!(!q.give_up(t) && q.state(t) == TicketState::Done(Outcome::Sent { map: "Cave".into(), accepted: true }));
     }
 
     #[test]

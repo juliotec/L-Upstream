@@ -22,10 +22,10 @@ that takes a mod's folder takes it as its first argument (default: the folder yo
 | Command | What it does |
 |---|---|
 | `Longshot.exe mod init [folder] [--id OWNER/NAME] [--test]` | A new mod: `mod.toml`, `src/main.ts` (it logs Link's hearts), `tsconfig.json`, the API's types, a `.gitignore` and a README; `--test`: a starter test too, `test/main.test.ts`, which `mod test` runs |
-| `Longshot.exe mod types [folder]` | The API's types written again: `types/longshot.d.ts`, `types/longshot-testing.d.ts`, `types/longshot-env.d.ts`, `types/mod.schema.json` |
+| `Longshot.exe mod types [folder]` | The API's types written again: `types/longshot.d.ts`, `types/longshot-testing.d.ts`, `types/longshot-env.d.ts`, `types/mod.schema.json`, `types/map.schema.json` |
 | `Longshot.exe mod check [folder] [--types]` | The mod as the game would take it: its manifest and the lint rules, its modules compiled and linked, its assets and sites; `--types`: TypeScript 7's type check too (tsgo) |
 | `Longshot.exe mod format [folder] [--check]` | Its sources formatted |
-| `Longshot.exe mod schema` | `mod.toml`'s JSON Schema (`init` and `types` write it to `types/mod.schema.json`; `mod.toml`'s first line, `#:schema`, names it) |
+| `Longshot.exe mod schema [map]` | `mod.toml`'s JSON Schema, or a map's file's (`init` and `types` write it to `types/mod.schema.json`; `mod.toml`'s first line, `#:schema`, names it) |
 | `Longshot.exe mod test [folder] [--filter TEXT] [--echo]` | Its tests, headless, on the game's engine over a fake game: seconds, no game run |
 | `Longshot.exe mod run [folder] [-- game arguments]` | The game played with the mod's folder linked in, in dev mode, reloaded when a file changes |
 | `Longshot.exe mod pack [folder] [--out FILE]` | The mod in one file, an `.lsmod`: to hand to a player or host as a release file (a mod shared from git needs none: [Your first mod](getting-started.md#9-check-and-share-it)) |

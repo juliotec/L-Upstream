@@ -1,0 +1,19 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "local/walk-check"
+name = "Walk Check"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.ts"
+permissions = ["state.read", "input.read", "gfx.world"]
+requires = ["input.action"]
+
+[game]
+builds = ["*"]
+
+[[settings]]
+id = "walk"
+type = "keybind"
+label = "Check the ground around Link"
+default = "G"

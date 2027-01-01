@@ -24,7 +24,8 @@
 //! **The outputs** ([`Content::outputs`]), in the stage's folder (`modcache/content/<key>/`):
 //!
 //! - `patches/rows-<table>.json`, `patches/texts-<code>-<n>.json`, `patches/place-<n>.json`,
-//!   `patches/change-<n>.json`, `patches/rails-<n>.json` (each map file's new rails) (these four
+//!   `patches/change-<n>.json`, `patches/rails-<n>.json` (each map file's new rails) (these four, and
+//!   `patches/grotto-<n>-<rails or places>.json`, each map file's grottoes,
 //!   `<name>-<part>.json` when a file's ops need several patches),
 //!   `patches/flags.json`, `patches/patch-<n>.json` (each content.patch's text as given),
 //!   `patches/pouch.json` (the pause menu's slots), `patches/light-<n>-scene.json` (with `-0001` and on for more than one
@@ -36,6 +37,8 @@
 //! - `packs/<name>.txt` and `packs/<name>/<ref>.json`: each new or changed actor's pack spec and its component patches
 //!   (the format [`crate::pack`] reads);
 //! - `trees/<name>.json`: each tree's changes;
+//! - `patches/entrance-<n>.json`, `patches/starts.json`, `patches/rows-GameBancInfo.json` and `romfs/Banc/...`: the entrances,
+//!   the start positions and the mod's maps ([`maps`]);
 //! - `skins/...`, `romfs/...`: the mod's own files copied, or made on the player's PC by a recipe
 //!   (`bntx:<format>:<png>`, `bwav:<loop>:<file>`, `zs:<file>`); an animation file's clips copied out of the player's
 //!   own game files ([`crate::assets::clips`]), with the file of their events;
@@ -43,18 +46,30 @@
 //!   the files its sync reads read ([`Content::reads`]: each RomFS path and the hash of what it was read from), which
 //!   the loader checks before it takes the plan.
 
+pub mod adventure;
 mod curve;
 mod declare;
+mod grotto;
+pub mod ground;
+mod lights;
+mod logic;
+mod maps;
 mod outputs;
+pub mod plants;
 pub mod prop;
 mod raw;
+pub mod settings;
+mod sky;
 #[cfg(test)]
 mod vectors;
+mod ways;
+pub mod whole;
+mod world;
 
-mod lights;
-
+pub use adventure::Adventure;
 pub(crate) use declare::romfs_path_ok;
 pub use declare::{game_name_ok, is_zs, names_a_word, new_path_ok};
+pub use maps::{Arrival, Exit};
 pub use outputs::{
     GAME_ICON, Game, GameAction, GameFiles, GameModel, GameSchedule, Output, OutputError, OutputFile, RUN_CLIPS,
     WAIT_CLIPS, WALK_CLIPS, animation_events_path, animation_path,
@@ -95,6 +110,9 @@ pub fn link_tmp(part: &str) -> bool {
 /// may carry there and in `romfs/` alone (`mod check`), and which count as replacing the game's.
 pub const VARIANTS: &str = "variants/";
 
+/// Bytes of a `plants` declaration's JSON, at most: its 4,096 points of ordinary three-decimal coordinates are some
+/// 150 KB.
+pub const PLANTS_DEF_MAX: usize = 256 << 10;
 /// Files a plan keeps as read by its module's sync reads, at most.
 pub const READS: usize = 8192;
 /// Points of one path, at most.
@@ -158,10 +176,22 @@ pub enum Kind {
     AnimationFile,
     /// `content.serve`: a file of the mod's own (in [`VARIANTS`]) served at a RomFS path.
     Serve,
+    /// `content.map`: a map of the mod's.
+    Map,
+    /// `content.entrance`: a place Link arrives at.
+    Entrance,
+    /// `content.exit`: a box that takes Link to an entrance.
+    Exit,
+    /// `content.plants`: the game's plants placed.
+    Plants,
+    /// `content.adventure`: a new game of the mod's own.
+    Adventure,
+    /// `content.grotto`: a hole in the ground and the way out of the cave under it.
+    Grotto,
 }
 
 impl Kind {
-    const ALL: &'static [Kind] = &[
+    const ALL: &[Kind] = &[
         Kind::Item,
         Kind::Actor,
         Kind::Model,
@@ -182,6 +212,12 @@ impl Kind {
         Kind::Alias,
         Kind::AnimationFile,
         Kind::Serve,
+        Kind::Map,
+        Kind::Entrance,
+        Kind::Exit,
+        Kind::Plants,
+        Kind::Adventure,
+        Kind::Grotto,
     ];
 
     /// Its name as the content module and the plan write it ("item", "changeActor" ...).
@@ -208,6 +244,12 @@ impl Kind {
             Kind::Alias => "alias",
             Kind::AnimationFile => "animationFile",
             Kind::Serve => "serve",
+            Kind::Map => "map",
+            Kind::Entrance => "entrance",
+            Kind::Exit => "exit",
+            Kind::Plants => "plants",
+            Kind::Adventure => "adventure",
+            Kind::Grotto => "grotto",
         }
     }
 
@@ -268,7 +310,7 @@ pub enum DeclareError {
     #[error("a mod declares at most {DECLS} things")]
     TooMany,
     /// The declaration's JSON is longer than [`DEF_MAX`].
-    #[error("a declaration is at most {DEF_MAX} bytes as JSON")]
+    #[error("a declaration is at most {DEF_MAX} bytes as JSON ({PLANTS_DEF_MAX} for plants)")]
     TooLarge,
     /// The declarations together are longer than [`DEF_TOTAL`].
     #[error("a mod's declarations are at most {} MiB as JSON together", DEF_TOTAL >> 20)]
@@ -350,6 +392,8 @@ struct Decl {
     /// A prop's declaration as the mod gave it (`content.prop`, which the plan keeps): `def` is then the actor it is
     /// made as ([`prop`]).
     given: Option<String>,
+    /// Made by the stage for another declaration (a map's carrier): not in the plan, whose reader makes it again.
+    made: bool,
 }
 
 impl Decl {
@@ -437,7 +481,13 @@ impl Content {
         if self.decls.len() >= DECLS {
             return Err(DeclareError::TooMany);
         }
-        if def.len() > DEF_MAX {
+        if k == Kind::Map && def.len() <= whole::FILE_MAX {
+            let d = json::parse_sized(def, DECLS, whole::FILE_MAX).map_err(DeclareError::NotJson)?;
+            if whole::is_whole(&d) {
+                return self.declare_whole(d);
+            }
+        }
+        if def.len() > if k == Kind::Plants { PLANTS_DEF_MAX } else { DEF_MAX } {
             return Err(DeclareError::TooLarge);
         }
         if self.def_bytes + def.len() > DEF_TOTAL {
@@ -470,15 +520,46 @@ impl Content {
             let spans = raw::spans(actor.as_bytes()).unwrap_or_default();
             // (by the text the mod gave, which the plan keeps and declares again)
             self.def_bytes += text.len();
-            self.decls.push(Decl { kind: k, id, name: name.clone(), def: actor, json, spans, given: Some(text) });
+            self.decls.push(Decl {
+                kind: k,
+                id,
+                name: name.clone(),
+                def: actor,
+                json,
+                spans,
+                given: Some(text),
+                made: false,
+            });
             return Ok(name);
         }
         let checked = declare::check(self, k, raw::Src { text: &text, json: &d, spans: &spans })?;
         let id = if k.has_id() { id.unwrap_or_default().to_owned() } else { checked.own_id };
         let name = checked.name.clone();
         self.def_bytes += text.len();
-        self.decls.push(Decl { kind: k, id, name: checked.name, def: text, json: d, spans, given: None });
+        let (d, spans) = if k == Kind::Plants { (plants::slim(d), raw::Span::default()) } else { (d, spans) };
+        let carrier = (k == Kind::Map).then(|| maps::carrier(&d, &name)).flatten();
+        self.decls.push(Decl { kind: k, id, name: checked.name, def: text, json: d, spans, given: None, made: false });
+        if let Some(def) = carrier
+            && let Err(e) = self.declare_made(&def)
+        {
+            self.def_bytes -= self.decls.pop().map_or(0, |d| d.def.len());
+            return Err(e);
+        }
         Ok(name)
+    }
+
+    /// An actor the stage itself needs, its id one no mod may give.
+    fn declare_made(&mut self, def: &str) -> Result<(), DeclareError> {
+        if self.decls.len() >= DECLS {
+            return Err(DeclareError::TooMany);
+        }
+        let json = json::parse(def.as_bytes()).map_err(DeclareError::NotJson)?;
+        let spans = raw::spans(def.as_bytes()).unwrap_or_default();
+        let checked = declare::check(self, Kind::Actor, raw::Src { text: def, json: &json, spans: &spans })?;
+        let id = str_field(&json, "id").unwrap_or_default().to_owned();
+        let def = def.to_owned();
+        self.decls.push(Decl { kind: Kind::Actor, id, name: checked.name, def, json, spans, given: None, made: true });
+        Ok(())
     }
 
     /// Several declarations of `kind` as one: all of them, or none when one is refused.
@@ -511,7 +592,7 @@ impl Content {
             b.push_str("\n]");
         }
         b.push_str(", \"decls\": [");
-        for (i, e) in self.decls.iter().enumerate() {
+        for (i, e) in self.decls.iter().filter(|e| !e.made).enumerate() {
             b.push_str(if i > 0 { "," } else { "" });
             b.push_str("\n  {\"kind\": \"");
             b.push_str(if e.given.is_some() { "prop" } else { e.kind.name() });
@@ -628,6 +709,15 @@ impl Content {
             .filter_map(|e| e.json.get("bind").and_then(Json::as_str).map(|b| (e.name.as_str(), b)))
     }
 
+    /// The flags bound to the hours of the game's clock (`content.flag`'s `bind: { hours: [from, to] }`): each one's game
+    /// name and its hours.
+    pub fn hour_binds(&self) -> impl Iterator<Item = (&str, [f64; 2])> {
+        self.decls
+            .iter()
+            .filter(|e| e.kind == Kind::Flag)
+            .filter_map(|e| Some((e.name.as_str(), declare::hours_of(e.json.get("bind")?)?)))
+    }
+
     /// Saved flags (content.flag's `"saved": true`, a patch's bool64 flags) change what the game saves: allowed (a new
     /// `Content`'s), or refused at their declaration (a mod that lacks the permission save.flags). The mod's items
     /// get flags, which the pouch knows them by, only when allowed: a plan read back is told anew.
@@ -669,6 +759,14 @@ impl Content {
 #[must_use]
 pub fn word(mod_id: &str) -> String {
     format!("M{:08x}", fnv::hash32(mod_id.as_bytes()))
+}
+
+/// The mod's word a name begins with (`M37444242_Cave`), if it is one a mod's own thing has.
+#[must_use]
+pub fn word_of(name: &str) -> Option<&str> {
+    let word = name.split_once('_')?.0;
+    let is = word.len() == 9 && word.starts_with('M') && word[1..].bytes().all(|b| b.is_ascii_hexdigit());
+    is.then_some(word)
 }
 
 /// A placement's id: the FNV-1a 64 of "longshot content place", the mod's id, the map's file and the id, each with a

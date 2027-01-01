@@ -18,6 +18,8 @@
 //!   (owned.horseWait; the load that waited for ever after child Link registered young Epona).
 //! - [`sound_queue`]: the sound stop queue's adder run under the queue's own mutex, which the game's adder leaves
 //!   out (sound.stopQueueAdd, a wrap; the crash entering adult Lost Woods).
+//! - [`navmesh_place`]: a dynamic navmesh takes its actor's place even when the actor was placed before the navmesh
+//!   was added (nav.transformUnadded; a mod's map's walking mesh that answered no query for a session).
 //! - [`text_flags`]: the list of a frame's text flag changes made longer (flags.textSetUp, flags.update; the crash after
 //!   the Trial of the Hero).
 //! - [`screens_pool`]: the pool the game makes its screens in made larger by the map markers' room and a spare
@@ -32,6 +34,7 @@ pub mod box_light;
 pub mod damaged_files;
 pub mod heap_retry;
 pub mod high_fps;
+pub mod navmesh_place;
 pub mod ocb_hold;
 pub mod owned_horse;
 pub mod screens_pool;

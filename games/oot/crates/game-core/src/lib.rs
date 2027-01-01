@@ -73,6 +73,7 @@ pub mod rewards;
 pub mod roll;
 pub mod rules;
 pub mod save_now;
+pub mod save_place;
 pub mod save_start;
 pub mod session;
 pub mod skip_prompt;

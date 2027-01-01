@@ -30,7 +30,8 @@ default = ["runtime"]
 # (the parts that reach the host through host-sys: layers, merge, restbl, texts; without it, the formats alone:
 # longshot-game's build script resizes the branding marks with assets::png, and a build script has no C host to link)
 runtime = ["dep:host-sys"]
-# (the model files laid out by hand that its tests read, for other crates' tests: modtool's mod skeleton)
+# (the model files and the collision template laid out by hand that its tests read, for other crates' tests: modtool's mod
+# skeleton, the content stage's)
 testkit = []
 
 [dev-dependencies]

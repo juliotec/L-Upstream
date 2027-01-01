@@ -49,7 +49,7 @@ impl Loader {
             Some("it adds a game language")
         } else if self.data_only(r, &m) {
             None
-        } else if r.files || m.content.is_some() || super::ROMFS_PARTS.into_iter().any(has) || has("patches") {
+        } else if r.files || self.row_adds_content(r, &m) || super::ROMFS_PARTS.into_iter().any(has) || has("patches") {
             Some("it changes the game's files")
         } else if m.lists(Permission::GfxTextures) && self.has_recipe(r) {
             Some("its recipe sizes what the game's start makes")
@@ -146,6 +146,8 @@ impl Loader {
         for p in PARTS {
             mix(&[u8::from(disk.kind(&path.join(p)).is_some())]);
         }
+        // (a map's file, not its folder alone, which a copy makes first)
+        mix(&[u8::from(self.map_file_in(path))]);
         h
     }
 

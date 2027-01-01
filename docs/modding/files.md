@@ -382,6 +382,26 @@ Its `Links` leads to that placement, in place of its link to a placement of the 
 of each kind) or added when it has none, and its `MoveRadius` reaches it. A content module's
 [`schedule`](content.md#a-schedule) writes these.
 
+An `add` with `"group": true` adds an **AI group** to the file (a static file's `AiGroups`): a logic module of the
+game's and the placements that play its parts, as a dungeon's locked door and its locks.
+
+```json
+{ "op": "add", "hash": "0x5a7e00c3d1f2a4b6", "group": true,
+  "value": { "Logic": "Logic/Module/DungeonDoorSingleWithChainLockSet/DungeonDoorSingleWithChainLockSet_de9c.logic.module.ain",
+             "References": [ { "Id": "DoorLocator_Dungeon_2733", "Path": "DoorLocator_Dungeon_2733",
+                               "Reference": "0x1234567890abcdef" } ] } }
+```
+
+Its `Hash` is the op's (a hash the file has a group of already does not add) and each reference's `Reference` names a
+placement by its hash; the rest is written as given. This is the shape of the game's own groups of one module: `Logic`
+and `References`, each reference's `Id` and `Path` the part's name in the module; most carry no `InstanceName` (the
+locked door's set does not). A placement's `Links` (`Dst`, `Src`: hashes) are written with it, in its `add`'s value. A
+content module's [`place`](content.md#placements) writes these, with its `logic` and `links`, and so does its
+[`grotto`](content.md#grottoes).
+
+In every placements `add`, a `Links` entry's `Dst` and `Src` and a `Rails` entry's `Dst` written as hash text (`"0x"` and up
+to 16 hex digits) are made the uint64 the game's files have, as a group's `Reference` is; a number stays as it is.
+
 **Rails of a map** (`"rails"`): a map's static file also lists its rails, the lines its actors move along (a walker's
 path, a moving platform's), each named by its 64-bit `Hash`.
 
@@ -772,6 +792,74 @@ To see a flow's events and their names, read your own copy of the file with any 
 [evfl](https://github.com/leoetlino/evfl) library prints them). The patched flow is written by Longshot's own writer,
 keeping every byte of the game's file as it is and adding the new events (and an event's new params) after it
 (`game/crates/content/src/evfl.rs` has how).
+
+#### Travelling to another map from a flow
+
+Every way the game has of leaving a map by magic ends in the same action, `GameSystemActor`'s `EventReserveBancChange`:
+the map (`NextBanc`), a start position of it (`NextStartPos`) and the event Link arrives with (`BootEventName`). So a flow
+patch sends him anywhere, a start position of a mod's own included.
+
+**A start position of your own** is an entry of the game's list of them, under the map's name. The list is what counts: a
+`StartPos` actor placed in the map is not looked at, and a name the list does not have puts him at the map's default place.
+
+```json
+{ "target": "Banc/BancBasedResource/StartPos.byml.zs",
+  "ops": [ { "op": "add", "path": "KakarikoVillage_Child/MyGate",
+             "value": { "Rot": [0, 1.5708, 0], "Trans": [-109.93, 97.6, 58.69] } } ] }
+```
+
+`Trans` is where he stands, `Rot` the way he faces, in radians. Give the name your mod's own word, so that no other mod has it.
+
+Seen in a game run: the two ops below that call `OcarinaWarp` and `EventReserveBancChange`, each in a flow of a mod's
+own started with [`playEvent`](game-events.md#starting-an-event-of-the-game-playevent), took young Link to those very
+places. The first asked the game's own question before it. The Minuet's own event with its place changed by `params`, as below,
+took him to a start position added as above.
+
+**A warp song.** `Dm_SY_Ocarina` does the six songs through one entry point of its own, `OcarinaWarp`: it asks, Link
+vanishes, and he arrives as after a warp song. A song's event only names the place, so `params` moves it:
+
+```json
+{ "target": "Event/EventFlow/Dm_SY_Ocarina.bfevfl.zs",
+  "flow": [
+    { "op": "params", "event": "Event77",
+      "set": { "ChildBanc": "KokiriForest_Child", "AdultBanc": "KokiriForest_Adult", "NextStartPos": "WarpFromDekuTree" } } ] }
+```
+
+| Song | Its event |
+|---|---|
+| Minuet of Forest | `Event77` |
+| Bolero of Fire | `Event15` |
+| Serenade of Water | `Event16` |
+| Requiem of Spirit | `Event17` |
+| Nocturne of Shadow | `Event18` |
+| Prelude of Light | `Event20` |
+
+The question still names the game's place (`Warp to the Sacred Grove?`): `MessageId` is the text it asks with, and a
+[text patch](#rows-placements-texts-flags-and-rails) changes it. Playing the song on the ocarina to start it was not part of
+the run: the event was started with `playEvent`. To move a song only sometimes, leave its event as it is and put a `branch` with a
+flag before it, whose `then` is a `subflow` that calls `OcarinaWarp` with the other place. Any flow may call it so, not
+only a song:
+
+```json
+{ "op": "subflow", "id": "Away", "flowchart": "Dm_SY_Ocarina", "entry": "OcarinaWarp",
+  "params": { "ChildBanc": "KokiriForest_Child", "AdultBanc": "KokiriForest_Adult", "NextStartPos": "WarpFromDekuTree",
+              "MessageId": "EventFlowMsg/Dm_SY_Ocarina:Talk_02" } }
+```
+
+**After a boss.** The blue crystal (`Obj_WarpPoint_A_01`) is a placement, and what it does is the event of its dungeon.
+An event of a mod's own goes where it likes with the action itself:
+
+```json
+{ "op": "action", "id": "Go", "actor": "GameSystemActor", "action": "EventReserveBancChange",
+  "params": { "NextBanc": "KakarikoVillage_Child", "NextStartPos": "FromMountainTrail", "BootEventName": "FaroreWindArrive",
+              "NextPosition": [0, 0, 0], "NextStartRot": [0, 0, 0], "EventStarterName": "", "FadePattern": 2,
+              "IsItemWarp": false, "IsStartOnEvent": false, "IsWaitEnd": true } }
+```
+
+Such an event is a flow of the mod's own (`from`, above) and an EventSetting row that names it, copied from one of the
+game's, `KokiriForest_WarpFromInsideTheDekuTree` say, with its own `EntryPointName` and `FlowchartFileName`. The game run's
+events also had a row of their own name in `RSDB/GameAnalyzedEventInfo.Product.111.rstbl.byml.zs`, a copy of
+`FaroreWindArrive`'s.
 
 ### Sound sets
 

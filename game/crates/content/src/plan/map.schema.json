@@ -1,0 +1,1107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://longshot.magicbean.dev/schemas/map.schema.json",
+  "title": "Map",
+  "description": "A map of a Longshot mod's own, whole, in maps/<name>.json: no code is needed (docs/modding/content.md#a-map-by-its-json)",
+  "type": "object",
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "Id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9]{0,23}$",
+      "description": "The mod's own name for it: a letter, then letters and digits, at most 24"
+    },
+    "Position": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3,
+      "description": "x, y and z in metres, y up: as Blender shows x, z and -y"
+    },
+    "Line": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "description": "One line the player reads"
+    },
+    "Color": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}$",
+      "description": "#rrggbb"
+    },
+    "GameMap": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_]{1,62}$",
+      "x-refers-to": "GameMap",
+      "description": "The name of one of the game's maps, as the game writes it (KakarikoVillage_Child)"
+    },
+    "When": {
+      "title": "When",
+      "type": "object",
+      "description": "The flag a thing is there by: without it, it is always there",
+      "required": [
+        "flag"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "flag": {
+          "type": "string",
+          "x-refers-to": "Flag",
+          "description": "The game's flag by its name, or the mod's own (\":Id\"): one that is set or clear"
+        },
+        "not": {
+          "type": "boolean",
+          "default": false,
+          "description": "There while the flag is clear"
+        }
+      },
+      "examples": [
+        {
+          "flag": ":DoorOpen",
+          "not": true
+        }
+      ]
+    },
+    "Collision": {
+      "title": "Collision",
+      "type": "object",
+      "description": "What is solid in the map: a model, and what each of its parts sounds and feels like",
+      "required": [
+        "model"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "string",
+          "x-refers-to": "File",
+          "description": "The model, in the mod's folder (.glb): every triangle of it is solid"
+        },
+        "ground": {
+          "type": "string",
+          "enum": [
+            "stone",
+            "dirt",
+            "grass",
+            "sand",
+            "snow",
+            "metal",
+            "wood",
+            "ice"
+          ],
+          "default": "stone",
+          "description": "What the parts with no material of their own are"
+        },
+        "materials": {
+          "type": "object",
+          "description": "What the parts are, by the names of the model's materials: their steps, dust and sounds. none: drawn and not solid",
+          "maxProperties": 256,
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "stone",
+              "dirt",
+              "grass",
+              "sand",
+              "snow",
+              "metal",
+              "wood",
+              "ice",
+              "none"
+            ]
+          },
+          "examples": [
+            {
+              "Floor": "wood",
+              "Curtain": "none"
+            }
+          ]
+        },
+        "water": {
+          "type": "array",
+          "description": "The water in it",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/Water"
+          }
+        }
+      },
+      "examples": [
+        {
+          "model": "maps/cave/ground.glb",
+          "materials": {
+            "Floor": "wood"
+          }
+        }
+      ]
+    },
+    "Water": {
+      "title": "Water",
+      "type": "object",
+      "description": "A box of water, lava or bog",
+      "required": [
+        "top",
+        "size"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "top": {
+          "$ref": "#/$defs/Position",
+          "description": "The middle of its surface"
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Its sides: across, deep, across, each above 0"
+        },
+        "face": {
+          "type": "number",
+          "minimum": -360,
+          "maximum": 360,
+          "default": 0,
+          "description": "The way it is turned, in degrees about y"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "water",
+            "lava",
+            "bog"
+          ],
+          "default": "water",
+          "description": "water: Link swims in it. lava: it takes a heart and puts him back where he was. bog: he sinks"
+        },
+        "surface": {
+          "description": "The game's actor that draws its surface, flat and 10 m a side (water's own plane when left out; none for lava and bog), or false: you draw it",
+          "anyOf": [
+            {
+              "type": "string",
+              "x-refers-to": "Actor"
+            },
+            {
+              "const": false
+            }
+          ]
+        }
+      },
+      "examples": [
+        {
+          "top": [
+            0,
+            2,
+            0
+          ],
+          "size": [
+            20,
+            4,
+            12
+          ],
+          "kind": "water"
+        }
+      ]
+    },
+    "Entrance": {
+      "title": "Entrance",
+      "type": "object",
+      "description": "A place Link arrives at",
+      "required": [
+        "id",
+        "position"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id",
+          "description": "Its name in the mod, for what names it"
+        },
+        "map": {
+          "type": "string",
+          "x-refers-to": "Map",
+          "description": "The map it is in, when it is another than this file's: one of the mod's by its id, or the game's by its name (KakarikoVillage)"
+        },
+        "age": {
+          "type": "string",
+          "enum": [
+            "child",
+            "adult",
+            "both",
+            "none"
+          ],
+          "description": "For a map of the game's: whose version of it. Left out in this map, which is one for both ages (none)"
+        },
+        "position": {
+          "$ref": "#/$defs/Position",
+          "description": "Where he arrives"
+        },
+        "face": {
+          "type": "number",
+          "minimum": -360,
+          "maximum": 360,
+          "default": 0,
+          "description": "The way he faces as he arrives, in degrees about y"
+        },
+        "leave": {
+          "$ref": "#/$defs/Position",
+          "description": "Where he walks to as he leaves by it"
+        },
+        "boot": {
+          "type": "string",
+          "x-refers-to": "Event",
+          "default": "Dm_SY_BancChangeArrive",
+          "description": "The game's event that plays as he arrives"
+        },
+        "always": {
+          "type": "boolean",
+          "default": false,
+          "description": "There at every time, for an exit of the game's that leads to it"
+        },
+        "title": {
+          "$ref": "#/$defs/Line",
+          "description": "Its name in the Teleport list (the map's name when left out)"
+        },
+        "listed": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether it is in the Teleport list"
+        }
+      },
+      "examples": [
+        {
+          "id": "Mouth",
+          "position": [
+            0,
+            0,
+            3
+          ],
+          "face": 180
+        }
+      ]
+    },
+    "Exit": {
+      "title": "Exit",
+      "type": "object",
+      "description": "A box that takes Link away as he walks in",
+      "required": [
+        "id",
+        "center",
+        "size",
+        "to"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id",
+          "description": "Its name in the mod, for what names it"
+        },
+        "map": {
+          "type": "string",
+          "x-refers-to": "Map",
+          "description": "The map it is in, when it is another than this file's: one of the mod's by its id, or the game's by its name (KakarikoVillage)"
+        },
+        "age": {
+          "type": "string",
+          "enum": [
+            "child",
+            "adult",
+            "both",
+            "none"
+          ],
+          "description": "For a map of the game's: whose version of it. Left out in this map, which is one for both ages (none)"
+        },
+        "center": {
+          "$ref": "#/$defs/Position",
+          "description": "The middle of its box"
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Its box's sides, each above 0"
+        },
+        "face": {
+          "type": "number",
+          "minimum": -360,
+          "maximum": 360,
+          "default": 0,
+          "description": "The way its box is turned, in degrees about y"
+        },
+        "to": {
+          "type": "string",
+          "x-refers-to": "Entrance",
+          "description": "The entrance it leads to: one of the mod's by its id, or another mod's (owner/name:Id)"
+        },
+        "when": {
+          "$ref": "#/$defs/When"
+        }
+      },
+      "examples": [
+        {
+          "id": "Out",
+          "center": [
+            0,
+            1,
+            4.5
+          ],
+          "size": [
+            2,
+            2,
+            1
+          ],
+          "to": "Forest"
+        }
+      ]
+    },
+    "Model": {
+      "title": "Model",
+      "type": "object",
+      "description": "A part of the map's look: a model, and an actor of the same id that wears it",
+      "required": [
+        "id",
+        "gltf",
+        "from"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id",
+          "description": "Its name, and that of the actor a placement names"
+        },
+        "actor": {
+          "type": "string",
+          "x-refers-to": "Actor",
+          "description": "The game's actor it is worn by (a plain piece of scenery when left out)"
+        },
+        "gltf": {
+          "type": "string",
+          "x-refers-to": "File",
+          "description": "The model, in the mod's folder (.glb or .gltf)"
+        },
+        "from": {
+          "type": "string",
+          "x-refers-to": "GameModel",
+          "description": "The game's model whose material it is drawn in: an actor's name, or <project>.<fmdb>"
+        },
+        "wears": {
+          "type": "string",
+          "x-refers-to": "GameTexture",
+          "description": "The texture of that model's its own takes the place of"
+        },
+        "gameTextures": {
+          "type": "object",
+          "description": "For textures of that model's, the game's textures in their place",
+          "minProperties": 1,
+          "maxProperties": 32,
+          "additionalProperties": {
+            "type": "string",
+            "x-refers-to": "GameTexture"
+          }
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$",
+          "description": "Its vertices' colour: #rrggbb, or #rrggbbaa"
+        },
+        "skin": {
+          "type": "object",
+          "description": "For textures of that model's, pictures of the mod's in their place",
+          "minProperties": 1,
+          "maxProperties": 32,
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "x-refers-to": "File",
+                "description": "A .png in the mod's folder"
+              },
+              {
+                "title": "SkinTexture",
+                "type": "object",
+                "description": "A picture, and how it is kept",
+                "required": [
+                  "file"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "x-refers-to": "File",
+                    "description": "A .png in the mod's folder"
+                  },
+                  "format": {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "bc7",
+                      "rgba8"
+                    ],
+                    "default": "auto",
+                    "description": "How it is kept: small (bc7), exact (rgba8), or as fits (auto)"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "examples": [
+        {
+          "id": "Walls",
+          "gltf": "maps/cave/walls.glb",
+          "from": "Land_LakeHrl_Rock_B.Land_LakeHrl_Rock_B_01"
+        }
+      ]
+    },
+    "Link": {
+      "description": "A placement this one works with: an earlier one of this list by its id, or the game's by its id of 16 hex digits",
+      "anyOf": [
+        {
+          "type": "string",
+          "x-refers-to": "Place",
+          "description": "The placement"
+        },
+        {
+          "title": "PlaceLink",
+          "type": "object",
+          "description": "A placement, and what it is for this one",
+          "required": [
+            "to"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "to": {
+              "type": "string",
+              "x-refers-to": "Place",
+              "description": "The placement"
+            },
+            "name": {
+              "type": "string",
+              "default": "Reference",
+              "description": "What the game calls the tie"
+            },
+            "kind": {
+              "type": "string",
+              "default": "Reference",
+              "description": "The game's word for what it is"
+            }
+          }
+        }
+      ],
+      "examples": [
+        "Switch",
+        {
+          "to": "Switch",
+          "name": "Reference"
+        }
+      ]
+    },
+    "Logic": {
+      "title": "Logic",
+      "type": "object",
+      "description": "One of the game's logic modules (a locked door, a row of torches) and the part this placement has in it",
+      "required": [
+        "module",
+        "as"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "module": {
+          "type": "string",
+          "x-refers-to": "GameLogic",
+          "description": "The module's name, ending in _ and 4 hex digits"
+        },
+        "as": {
+          "type": "string",
+          "description": "This placement's part in it"
+        },
+        "parts": {
+          "type": "object",
+          "description": "Its other parts, each an earlier placement of this list by its id, or the game's",
+          "maxProperties": 256,
+          "additionalProperties": {
+            "type": "string",
+            "x-refers-to": "Place"
+          }
+        }
+      },
+      "examples": [
+        {
+          "module": "SomeDoorSet_de9c",
+          "as": "DoorLocator_Dungeon_2733",
+          "parts": {
+            "ChainLockLocator_Door_48e3": "Lock"
+          }
+        }
+      ]
+    },
+    "Place": {
+      "title": "Place",
+      "type": "object",
+      "description": "A thing in the map: an actor, and where it stands",
+      "required": [
+        "id",
+        "actor",
+        "position"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id",
+          "description": "Its name in the mod, for what names it"
+        },
+        "map": {
+          "type": "string",
+          "x-refers-to": "Map",
+          "description": "The map it is in, when it is another than this file's: one of the mod's by its id, or the game's by its name (KakarikoVillage)"
+        },
+        "age": {
+          "type": "string",
+          "enum": [
+            "child",
+            "adult",
+            "both",
+            "none"
+          ],
+          "description": "For a map of the game's: whose version of it. Left out in this map, which is one for both ages (none)"
+        },
+        "actor": {
+          "type": "string",
+          "x-refers-to": "Actor",
+          "description": "What it is: the game's actor by its name, one of the mod's by its id, or one of models"
+        },
+        "position": {
+          "$ref": "#/$defs/Position",
+          "description": "Where it stands"
+        },
+        "rotation": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "description": "How it is turned, in degrees about x, y and z"
+        },
+        "scale": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [
+            1,
+            1,
+            1
+          ],
+          "description": "Its size, 1 as the game has it"
+        },
+        "params": {
+          "type": "object",
+          "description": "What the placement tells its actor: what a chest holds, which way a door locks"
+        },
+        "layer": {
+          "type": "string",
+          "enum": [
+            "dynamic",
+            "static"
+          ],
+          "default": "dynamic",
+          "description": "static: it never moves, and is there as long as the map is"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_]{1,62}$",
+          "description": "Its own name in the map, for the game's events"
+        },
+        "when": {
+          "$ref": "#/$defs/When"
+        },
+        "createRange": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2000,
+          "description": "How much farther away it is made, in metres"
+        },
+        "bakeable": {
+          "type": "boolean",
+          "default": false,
+          "description": "The map's baked light has it"
+        },
+        "links": {
+          "type": "array",
+          "description": "The placements it works with",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/Link"
+          }
+        },
+        "logic": {
+          "$ref": "#/$defs/Logic"
+        },
+        "solid": {
+          "type": "boolean",
+          "description": "false: Link walks through it. true: solid by the game's own shape also where that is left out by itself (with `when`, or a model of the mod's). The mod's `requires` then has content.place.solid"
+        },
+        "navmesh": {
+          "type": "string",
+          "enum": [
+            "whole",
+            "none"
+          ],
+          "description": "Where characters walk. Left out: its shape there is made as plain as it takes, where that costs the fewest places to walk. whole: it stays as it is, and the others are made plainer for it. none: it is left out, and characters walk into it. The mod's `requires` then has content.place.navmesh"
+        }
+      },
+      "examples": [
+        {
+          "id": "Torch",
+          "actor": "Obj_CandleStick_A_01",
+          "position": [
+            3.5,
+            0,
+            -3.5
+          ]
+        }
+      ]
+    },
+    "Light": {
+      "title": "Light",
+      "type": "object",
+      "description": "A lamp",
+      "required": [
+        "id",
+        "position"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id",
+          "description": "Its name in the mod, for what names it"
+        },
+        "map": {
+          "type": "string",
+          "x-refers-to": "Map",
+          "description": "The map it is in, when it is another than this file's: one of the mod's by its id, or the game's by its name (KakarikoVillage)"
+        },
+        "age": {
+          "type": "string",
+          "enum": [
+            "child",
+            "adult",
+            "both",
+            "none"
+          ],
+          "description": "For a map of the game's: whose version of it. Left out in this map, which is one for both ages (none)"
+        },
+        "position": {
+          "$ref": "#/$defs/Position",
+          "description": "Where it is"
+        },
+        "intensity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "How strong it is: a door's highlight is 3, a torch 10, a lava pool 500"
+        },
+        "color": {
+          "$ref": "#/$defs/Color",
+          "description": "Its colour (#rrggbb): this or its temperature"
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": 1000,
+          "maximum": 20000,
+          "description": "Its colour in kelvins: a fire 2000, daylight 6500"
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 50,
+          "default": 0.2,
+          "description": "The size of what shines, in metres: a large one has soft shadows"
+        },
+        "flicker": {
+          "type": "boolean",
+          "default": false,
+          "description": "It flickers as a flame"
+        }
+      },
+      "not": {
+        "required": [
+          "color",
+          "temperature"
+        ]
+      },
+      "examples": [
+        {
+          "id": "Fire",
+          "position": [
+            3.5,
+            1.9,
+            -3.5
+          ],
+          "intensity": 20,
+          "temperature": 2000,
+          "flicker": true
+        }
+      ]
+    },
+    "Plants": {
+      "title": "Plants",
+      "type": "object",
+      "description": "Grass, moss or stones the game draws, many at once",
+      "required": [
+        "id",
+        "kind",
+        "plant",
+        "points"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id",
+          "description": "Its name in the mod, for what names it"
+        },
+        "map": {
+          "type": "string",
+          "x-refers-to": "Map",
+          "description": "The map it is in, when it is another than this file's: one of the mod's by its id, or the game's by its name (KakarikoVillage)"
+        },
+        "age": {
+          "type": "string",
+          "enum": [
+            "child",
+            "adult",
+            "both",
+            "none"
+          ],
+          "description": "For a map of the game's: whose version of it. Left out in this map, which is one for both ages (none)"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "turf",
+            "moss",
+            "stone",
+            "undergrowth4",
+            "undergrowth8"
+          ],
+          "description": "What they are"
+        },
+        "plant": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "Which of the kind's list: 0 is turf's and moss's commonest"
+        },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4096,
+          "items": {
+            "$ref": "#/$defs/Position"
+          },
+          "description": "Where each is, on the ground"
+        }
+      }
+    },
+    "Grotto": {
+      "title": "Grotto",
+      "type": "object",
+      "description": "A hole Link drops into over a cave, with its way out",
+      "required": [
+        "id",
+        "hole",
+        "floor"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id",
+          "description": "Its name in the mod, for what names it"
+        },
+        "map": {
+          "type": "string",
+          "x-refers-to": "Map",
+          "description": "The map it is in, when it is another than this file's: one of the mod's by its id, or the game's by its name (KakarikoVillage)"
+        },
+        "age": {
+          "type": "string",
+          "enum": [
+            "child",
+            "adult",
+            "both",
+            "none"
+          ],
+          "description": "For a map of the game's: whose version of it. Left out in this map, which is one for both ages (none)"
+        },
+        "hole": {
+          "$ref": "#/$defs/Position",
+          "description": "The middle of the hole, at the height of the ground around it"
+        },
+        "floor": {
+          "type": "number",
+          "description": "The height of the cave's floor straight under it, 8 to 200 m lower"
+        },
+        "face": {
+          "type": "number",
+          "minimum": -360,
+          "maximum": 360,
+          "default": 0,
+          "description": "The way Link faces as he arrives and as he jumps out, in degrees about y"
+        },
+        "depth": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1.9,
+          "description": "How far under the ground he is taken in"
+        },
+        "out": {
+          "$ref": "#/$defs/Position",
+          "description": "Where he lands as he jumps out"
+        },
+        "horse": {
+          "$ref": "#/$defs/Position",
+          "description": "Where his horse waits"
+        }
+      },
+      "examples": [
+        {
+          "id": "Den",
+          "hole": [
+            12,
+            0,
+            4
+          ],
+          "floor": -20
+        }
+      ]
+    },
+    "Adventure": {
+      "title": "Adventure",
+      "type": "object",
+      "description": "The mod's adventure: a game of its own in the game (docs/modding/content.md#adventures)",
+      "required": [
+        "start"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id",
+          "description": "Its name (the map's when left out)"
+        },
+        "start": {
+          "type": "string",
+          "x-refers-to": "Entrance",
+          "description": "Where a new game begins: an entrance of the mod's by its id, not the adult's alone"
+        },
+        "opening": {
+          "type": "string",
+          "enum": [
+            "skip",
+            "play"
+          ],
+          "default": "skip",
+          "description": "Whether the game's opening is played"
+        },
+        "stays": {
+          "type": "boolean",
+          "default": true,
+          "description": "Link is kept in the mod's maps"
+        },
+        "also": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/GameMap"
+          },
+          "description": "More of the game's maps he may be in"
+        }
+      },
+      "examples": [
+        {
+          "start": "Mouth"
+        }
+      ]
+    }
+  },
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "This definition, for editors; Longshot ignores it. types/map.schema.json is a copy for an editor with no network"
+    },
+    "id": {
+      "$ref": "#/$defs/Id",
+      "description": "The mod's own name for the map: what its entrances' and placements' `map` say"
+    },
+    "like": {
+      "description": "What the map starts from; every other setting is over it. outside: a plain map under the sky, with a day and a night. inside: a plain room, with one light at every hour. nothing: only what the game gives a map that says nothing: an even white light and a grey sky. Or one of the game's maps, whose sky, light and rules it has (KakarikoVillage_Child). For one of the three words, the mod's `requires` has content.map.settings",
+      "default": "outside",
+      "anyOf": [
+        {
+          "enum": [
+            "outside",
+            "inside",
+            "nothing"
+          ]
+        },
+        {
+          "$ref": "#/$defs/GameMap"
+        }
+      ]
+    },
+    "sky": {
+      "$ref": "#/$defs/GameMap",
+      "description": "The game's map whose sky, sun and light of each hour it has. Left out, it is that of its `like`. The mod's `requires` then has content.map.sky"
+    },
+    "sound": {
+      "$ref": "#/$defs/GameMap",
+      "description": "The game's map whose sounds it has. Left out, it is that of its `like`. The mod's `requires` then has content.map.settings"
+    },
+    "camera": {
+      "type": "string",
+      "enum": [
+        "wide",
+        "near"
+      ],
+      "description": "How far the camera falls behind Link as he runs: as under the game's sky (wide), or as in its rooms (near). Left out, it is that of its `like`. The mod's `requires` then has content.map.settings"
+    },
+    "name": {
+      "description": "Its name as the player reads it: a line, or one for each language",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Line"
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/Line"
+          }
+        }
+      ],
+      "examples": [
+        "The Cave",
+        {
+          "en": "The Cave",
+          "fr": "La grotte"
+        }
+      ]
+    },
+    "collision": {
+      "description": "What is solid in it: a model (.glb), all of it stone; a model and what its parts are; or a compound body the game reads (.bphsc). Left out, there is no ground",
+      "anyOf": [
+        {
+          "type": "string",
+          "x-refers-to": "File",
+          "description": "The model, or the body"
+        },
+        {
+          "$ref": "#/$defs/Collision"
+        }
+      ]
+    },
+    "navmesh": {
+      "description": "Where the game's characters walk by themselves: on the ground (when left out), on a plainer model (.glb), or nowhere (false)",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string",
+          "x-refers-to": "File",
+          "description": "The model"
+        }
+      ]
+    },
+    "bake": {
+      "type": "boolean",
+      "description": "Whether it has the baked light of the game's map it is like: it has when left out, and none for outside, inside and nothing"
+    },
+    "params": {
+      "type": "object",
+      "maxProperties": 64,
+      "examples": [
+        {
+          "IsHideAllMapIcon": true
+        }
+      ],
+      "description": "The game's own parameters of a map, by their paths: set last, over everything else here"
+    },
+    "entrances": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Entrance"
+      },
+      "description": "Where Link may arrive"
+    },
+    "exits": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Exit"
+      },
+      "description": "What takes Link away as he walks in"
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Model"
+      },
+      "description": "The parts of its look"
+    },
+    "places": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Place"
+      },
+      "description": "The things in it"
+    },
+    "lights": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Light"
+      },
+      "description": "Its lamps"
+    },
+    "plants": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Plants"
+      },
+      "description": "The grass, moss and stones in it"
+    },
+    "grottoes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Grotto"
+      },
+      "description": "The holes over its caves"
+    },
+    "adventure": {
+      "$ref": "#/$defs/Adventure",
+      "description": "The mod's adventure, in the file of the map it begins in"
+    },
+    "made": {
+      "type": "object",
+      "description": "What Longshot's tools wrote in this file: how they know it from what you wrote"
+    }
+  }
+}

@@ -60,7 +60,13 @@ pub(super) fn check(c: &Content, k: Kind, src: Src<'_>) -> Result<Checked, Decla
         Kind::Schedule => schedule_ok(c, d),
         Kind::Alias => alias_ok(c, d),
         Kind::Serve => serve_ok(c, d),
+        Kind::Grotto => super::grotto::grotto_ok(c, d),
         Kind::AnimationFile => animation_file_ok(c, d),
+        Kind::Map => super::maps::map_ok(c, d),
+        Kind::Entrance => super::maps::entrance_ok(c, d),
+        Kind::Exit => super::maps::exit_ok(c, d),
+        Kind::Plants => super::plants::plants_ok(c, d),
+        Kind::Adventure => super::adventure::adventure_ok(c, d),
     };
     name.map(|name| Checked { name, own_id }).map_err(|why| DeclareError::Invalid { why })
 }
@@ -147,6 +153,14 @@ pub(super) fn only(obj: &Json, known: &[&str], what: &str) -> R {
         }
     }
     Ok(())
+}
+
+/// [`only`] for what a map's file holds: what is refused is said with all that is taken, for who writes the file by hand.
+pub(super) fn one_of(obj: &Json, known: &[&str], what: &str) -> R {
+    only(obj, known, what).map_err(|e| match e.strip_suffix("which it does not take") {
+        Some(said) => format!("{said}which is not one of {}", known.join(", ")),
+        None => e,
+    })
 }
 
 /// `d`'s `key` read by `read`: `Some(None)` when `d` has none, `None` when it has one `read` does not take (of the
@@ -985,7 +999,7 @@ fn model_ok(c: &Content, d: &Json) -> R<String> {
 /// `skin` the images in place of that model's textures.
 fn gltf_model_ok(c: &Content, d: &Json) -> R<String> {
     let what = "a glTF model";
-    only(d, &["id", "gltf", "from", "wears", "gameTextures", "skin", "color"], what)?;
+    one_of(d, &["id", "gltf", "from", "wears", "gameTextures", "skin", "color"], what)?;
     if d.get("color").is_some() && str_field(d, "color").and_then(hex_color).is_none() {
         bail!("a glTF model's \"color\" is its vertices' colour, \"#rrggbb\" or \"#rrggbbaa\" (\"#dbc7a3\")");
     }
@@ -1229,20 +1243,64 @@ pub(super) fn number_list(v: Option<&Json>, n: usize) -> bool {
         .is_some_and(|a| a.len() == n && a.iter().all(|m| m.as_f64().is_some_and(|x| (-1e7..=1e7).contains(&x))))
 }
 
+/// A map's name as a declaration gives it: the game's word for it (`SomeVillage`, its two ages' maps), and for a map of no
+/// age its name, with its folder where that is another (`DreamWorld/SomeStage`).
+pub(super) fn map_name_ok(map: &str, age: Option<&str>) -> bool {
+    match map.split_once('/') {
+        None => game_name_ok(map),
+        Some((folder, name)) => age == Some("none") && game_name_ok(folder) && game_name_ok(name),
+    }
+}
+
+/// The files of a map's placements a declaration is in, a child's first: `age` child, adult, both (when left out), or
+/// none (a map of no age has one).
+pub(super) fn map_files(map: &str, age: Option<&str>, layer: Option<&str>) -> Vec<String> {
+    if age == Some("none") {
+        let (folder, name) = map.split_once('/').unwrap_or((map, map));
+        let layer = if layer == Some("static") { "Static" } else { "Dynamic" };
+        return vec![format!("Banc/{folder}/{name}_{layer}.bcett.byml.zs")];
+    }
+    let of = |adult: bool| place_file(map, adult, layer);
+    match age {
+        Some("child") => vec![of(false)],
+        Some("adult") => vec![of(true)],
+        _ => vec![of(false), of(true)],
+    }
+}
+
 /// The map file a placement goes into, for its age (`adult`) and layer.
-pub(super) fn place_file(map: &str, adult: bool, layer: Option<&str>) -> String {
+fn place_file(map: &str, adult: bool, layer: Option<&str>) -> String {
     let age = if adult { "Adult" } else { "Child" };
     let layer = if layer == Some("static") { "Static" } else { "Dynamic" };
     format!("Banc/{map}/{map}_{age}_{layer}.bcett.byml.zs")
 }
 
 fn place_ok(c: &Content, d: &Json) -> R<String> {
-    const KNOWN: &[&str] =
-        &["id", "map", "actor", "position", "rotation", "scale", "params", "age", "layer", "createRange", "bakeable"];
-    only(d, KNOWN, "a placement")?;
-    let Some(map) = str_field(d, "map").filter(|m| game_name_ok(m)) else {
+    const KNOWN: &[&str] = &[
+        "id",
+        "map",
+        "actor",
+        "position",
+        "rotation",
+        "scale",
+        "params",
+        "age",
+        "layer",
+        "name",
+        "when",
+        "createRange",
+        "bakeable",
+        "links",
+        "logic",
+        "solid",
+        "navmesh",
+    ];
+    one_of(d, KNOWN, "a placement")?;
+    let (age, layer) = (str_field(d, "age"), str_field(d, "layer"));
+    let Some(map) = str_field(d, "map").filter(|m| map_name_ok(m, age)) else {
         bail!("a placement's \"map\" is a map's name (SomeField)");
     };
+    super::maps::own_map_age_ok(c, d, "a placement")?;
     let Some(actor) = str_field(d, "actor").filter(|a| game_name_ok(a)) else {
         bail!("a placement's \"actor\" is an actor's game name");
     };
@@ -1269,25 +1327,172 @@ fn place_ok(c: &Content, d: &Json) -> R<String> {
     if d.get("params").is_some_and(|p| p.as_object().is_none()) {
         bail!("a placement's \"params\" is an object (its Dynamic)");
     }
-    let Some(age) = opt_enum(d, "age", &["child", "adult", "both"]) else {
-        bail!("a placement's \"age\" is \"child\", \"adult\" or \"both\"");
-    };
-    let Some(layer) = opt_enum(d, "layer", &["dynamic", "static"]) else {
+    if d.get("age").is_some() && !matches!(age, Some("child" | "adult" | "both" | "none")) {
+        bail!("a placement's \"age\" is \"child\", \"adult\" or \"both\", or \"none\" (a map of no age)");
+    }
+    if d.get("layer").is_some() && !matches!(layer, Some("dynamic" | "static")) {
         bail!("a placement's \"layer\" is \"dynamic\" or \"static\"");
-    };
+    }
     if d.get("createRange").is_some_and(|n| !n.as_f64().is_some_and(|n| (0.0..=RANGE_MAX).contains(&n))) {
         bail!("a placement's \"createRange\" is how much farther away it is made, 0 to {RANGE_MAX}");
     }
     if d.get("bakeable").is_some_and(|b| b.as_bool().is_none()) {
         bail!("a placement's \"bakeable\" is true (the map's baked light has it, by its placement id) or false");
     }
-    let file = place_file(map, age == Some("adult"), layer);
-    Ok(format!("0x{:016x}", place_hash(&c.mod_id, &file, str_field(d, "id").unwrap_or_default())))
+    if let Some(s) = d.get("solid") {
+        if s.as_bool().is_none() {
+            bail!("a placement's \"solid\" is false (Link walks through it) or true (the game's own shape of it)");
+        }
+        if !c.decls.iter().any(|e| e.kind == Kind::Map && e.name == map) {
+            bail!("a placement's \"solid\" is for a map of the mod's own, made with map() before it");
+        }
+    }
+    if let Some(n) = d.get("navmesh") {
+        if n.as_str().and_then(crate::collision::scenery::Word::of).is_none() {
+            bail!(
+                "a placement's \"navmesh\" is \"whole\" (characters have its shape as it is) or \"none\" (they do not know \
+                 of it)"
+            );
+        }
+        if !c.decls.iter().any(|e| e.kind == Kind::Map && e.name == map) {
+            bail!("a placement's \"navmesh\" is for a map of the mod's own, made with map() before it");
+        }
+        if d.get("solid").and_then(Json::as_bool) == Some(false) {
+            bail!("a placement that is not solid has no \"navmesh\": it is in nobody's way");
+        }
+    }
+    if d.get("name").is_some_and(|n| !n.as_str().is_some_and(game_name_ok)) {
+        bail!("a placement's \"name\" is its own name in the map (letters, digits and _)");
+    }
+    when_ok(c, d, "a placement's \"when\"")?;
+    let files = map_files(map, age, layer);
+    // (a link or a logic module's part: a placement of this mod's declared before, in the same files, or one of the
+    // game's, looked for in the player's game as the outputs are made: super::logic)
+    let beside = |v: &Json, what: &str| -> R {
+        let Some(id) = v.as_str().filter(|s| placement_id(s).is_some()) else {
+            bail!("{what} is a placement: place()'s result, or one of the game's by its id (content.read.placements)");
+        };
+        let Some(own) = own_place(c, id) else { return Ok(()) };
+        let (a, l) = (str_field(&own.json, "age"), str_field(&own.json, "layer"));
+        if map_files(str_field(&own.json, "map").unwrap_or_default(), a, l) != files {
+            bail!("{what} is in the same map, age and layer as the placement");
+        }
+        Ok(())
+    };
+    if let Some(ls) = d.get("links") {
+        let what = "a placement's \"links\"";
+        let Some(ls) = ls.as_array().filter(|l| (1..=LINKS).contains(&l.len())) else {
+            bail!("{what} is a list of 1 to {LINKS} placements");
+        };
+        for l in ls {
+            if l.as_object().is_some() {
+                one_of(l, &["to", "name", "kind"], "a placement's link")?;
+                for key in ["name", "kind"] {
+                    if l.get(key).is_some() && !str_field(l, key).is_some_and(game_name_ok) {
+                        bail!("a placement's link: \"{key}\" is a word of the game's (\"Reference\" when left out)");
+                    }
+                }
+            }
+            beside(link_to(l), &format!("each of {what}"))?;
+        }
+        let one = |l: &Json| {
+            let name = l.get("name").and_then(Json::as_str).unwrap_or("Reference");
+            (link_to(l).as_str().and_then(placement_id), name.to_owned())
+        };
+        if ls.iter().enumerate().any(|(i, l)| ls[..i].iter().any(|b| one(b) == one(l))) {
+            bail!("{what} has one placement twice (none of the game's does)");
+        }
+    }
+    if let Some(g) = d.get("logic") {
+        let what = "a placement's \"logic\"";
+        if g.as_object().is_none() {
+            bail!("{what} is {{ module, as, parts }}");
+        }
+        if layer != Some("static") {
+            bail!("{what} goes with \"layer\": \"static\": a map's AI groups are in its static file");
+        }
+        one_of(g, &["module", "as", "parts"], what)?;
+        if str_field(g, "module").and_then(module_base).is_none() {
+            bail!("{what}: \"module\" is a game logic module's name, ending in _ and 4 hex digits (SomeDoorSet_de9c)");
+        }
+        let Some(part) = str_field(g, "as").filter(|a| part_ok(a)) else {
+            bail!("{what}: \"as\" is the placement's part in the module (DoorLocator_Dungeon_2733)");
+        };
+        let parts = g.get("parts").and_then(Json::as_object);
+        if g.get("parts").is_some() && parts.is_none_or(|p| p.len() > PARTS) {
+            bail!("{what}: \"parts\" is {{ part: placement }}, at most {PARTS} of the module's other parts");
+        }
+        for (k, v) in parts.into_iter().flatten() {
+            if !part_ok(k) || k == part {
+                bail!(
+                    "{what}: a part is the module's name of it (ChainLockLocator_Door_48e3), not the placement's own"
+                );
+            }
+            beside(v, &format!("{what}'s part {}", cut(k, 63)))?;
+            // (none of the game's groups has one placement in two parts: a slip that leaves a part tied to nothing)
+            let id = v.as_str().and_then(placement_id);
+            let same = |o: &Json| o.as_str().and_then(placement_id) == id;
+            if let Some((other, _)) = parts.into_iter().flatten().take_while(|(o, _)| o != k).find(|(_, o)| same(o)) {
+                bail!("{what}: the parts {} and {} are one placement: each is its own", cut(other, 63), cut(k, 63));
+            }
+        }
+    }
+    Ok(format!("0x{:016x}", place_hash(&c.mod_id, &files[0], str_field(d, "id").unwrap_or_default())))
+}
+
+/// The most links a placement has.
+const LINKS: usize = 64;
+/// The most parts a logic module has besides the placement's own (the game's have 142).
+const PARTS: usize = 256;
+
+/// A part's name in a logic module; one of a module inside it by its path (`_44cc/Door_1111`).
+fn part_ok(part: &str) -> bool {
+    part.split('/').all(game_name_ok)
+}
+
+/// The placement a link names: the link itself, or its `to`.
+pub(super) fn link_to(l: &Json) -> &Json {
+    l.get("to").unwrap_or(l)
+}
+
+/// A logic module's folder: its name less its `_` and 4 hex digits (`SomeDoorSet` of `SomeDoorSet_de9c`), `None` when
+/// the name is not one.
+pub(super) fn module_base(m: &str) -> Option<&str> {
+    let (base, tail) = m.rsplit_once('_')?;
+    let hex = tail.len() == 4 && tail.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
+    (hex && game_name_ok(m) && !base.is_empty()).then_some(base)
+}
+
+/// A thing's `when`, the flag it is there by (`{ flag, not }`), when it has one.
+pub(super) fn when_ok(c: &Content, d: &Json, what: &str) -> R {
+    let Some(w) = d.get("when") else { return Ok(()) };
+    if w.as_object().is_none() {
+        bail!("{what} is {{ flag, not }}");
+    }
+    one_of(w, &["flag", "not"], what)?;
+    when_flag_ok(c, w.get("flag"), what)?;
+    if w.get("not").is_some_and(|n| n.as_bool().is_none()) {
+        bail!("{what}: \"not\" is true (there while the flag is clear) or false");
+    }
+    Ok(())
+}
+
+/// A placement's `when` flag: a bool, the game's by its name or one of this mod's declared before it (`":Id"`).
+fn when_flag_ok(c: &Content, v: Option<&Json>, what: &str) -> R {
+    let Some(flag) = v.and_then(Json::as_str).filter(|f| flag_ref_ok(f)) else {
+        bail!("{what}: a flag is a bool: the game's by its name, or a content flag (\":Id\")");
+    };
+    // (another mod's flag is not known here to be a bool: the game's by its name, checked as the game starts, or this
+    // mod's)
+    if flag.split_once(':').is_some_and(|(owner, _)| !owner.is_empty() && owner != c.mod_id) {
+        bail!("{what}: a flag is the game's by its name or this mod's (\":Id\"), not another mod's");
+    }
+    own_flag_ok(c, flag, what)
 }
 
 /// A placement's id as items.checked and content.read.placements give it: 16 hex digits, "0x" before them or not;
 /// `None` when not (or 0).
-fn placement_id(s: &str) -> Option<u64> {
+pub(super) fn placement_id(s: &str) -> Option<u64> {
     let h = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
     if h.len() != 16 || !h.bytes().all(|c| c.is_ascii_hexdigit()) {
         return None;
@@ -1400,14 +1605,7 @@ pub(super) fn path_closed(d: &Json) -> bool {
 /// first.
 pub(super) fn path_files(d: &Json) -> Vec<String> {
     let (map, age) = (str_field(d, "map").unwrap_or_default(), str_field(d, "age"));
-    let mut v = Vec::new();
-    if age != Some("adult") {
-        v.push(place_file(map, false, Some("static")));
-    }
-    if age != Some("child") {
-        v.push(place_file(map, true, Some("static")));
-    }
-    v
+    map_files(map, age, Some("static"))
 }
 
 /// A path through a map (`{ id, map, age, points, closed, curve }`): one of the game's Guide rails, made of the mod's
@@ -1415,12 +1613,13 @@ pub(super) fn path_files(d: &Json) -> Vec<String> {
 fn path_ok(c: &Content, d: &Json) -> R<String> {
     only(d, &["id", "map", "age", "points", "closed", "curve"], "a path")?;
     const POINT: &str = "[x, y, z], or { at: [x, y, z], corner, wait, animation, face }";
-    if !str_field(d, "map").is_some_and(game_name_ok) {
+    if !str_field(d, "map").is_some_and(|m| map_name_ok(m, str_field(d, "age"))) {
         bail!("a path's \"map\" is a map's name (SomeVillage)");
     }
-    if opt_enum(d, "age", &["child", "adult", "both"]).is_none() {
-        bail!("a path's \"age\" is \"child\", \"adult\" or \"both\"");
+    if opt_enum(d, "age", &["child", "adult", "both", "none"]).is_none() {
+        bail!("a path's \"age\" is \"child\", \"adult\" or \"both\", or \"none\" (a map of no age)");
     }
+    super::maps::own_map_age_ok(c, d, "a path")?;
     if opt_bool(d, "closed").is_none() {
         bail!("a path's \"closed\" is true (a circuit: its last point leads back to its first) or false");
     }
@@ -1609,11 +1808,11 @@ pub(super) fn routine_door(d: &Json) -> Option<u64> {
 
 /// The map file a schedule is in: its placement's, its path's and its places'.
 pub(super) fn schedule_file(d: &Json) -> String {
-    place_file(str_field(d, "map").unwrap_or_default(), str_field(d, "age") == Some("adult"), Some("static"))
+    map_files(str_field(d, "map").unwrap_or_default(), str_field(d, "age"), Some("static")).swap_remove(0)
 }
 
 /// Whether an actor's kit names the component `stem` (changed, added or taken away).
-fn kit_names(d: &Json, stem: &str) -> bool {
+pub(super) fn kit_names(d: &Json, stem: &str) -> bool {
     let changed = ["params", "components"]
         .iter()
         .any(|l| d.get(l).and_then(Json::as_object).unwrap_or_default().iter().any(|(k, _)| ref_stem(k) == stem));
@@ -1672,8 +1871,8 @@ fn walker_ok(c: &Content, d: &Json, what: &str, file: &str, kind: Kind) -> R<Str
             bail!("{what}'s placement {name} is this mod's placement of {}, not of {actor}", cut(placed, 63));
         }
         let (age, layer) = (str_field(&p.json, "age"), str_field(&p.json, "layer"));
-        let its = place_file(str_field(&p.json, "map").unwrap_or_default(), age == Some("adult"), layer);
-        if !matches!(age, Some("child" | "adult")) || its != file {
+        let its = map_files(str_field(&p.json, "map").unwrap_or_default(), age, layer);
+        if !matches!(age, Some("child" | "adult" | "none")) || its != [file] {
             bail!(
                 "{what}'s placement {name} is not in the map's file of rails ({file}): a placement that walks is \
                  placed with layer \"static\" and one age"
@@ -1720,10 +1919,10 @@ fn patrol_ok(c: &Content, d: &Json) -> R<String> {
     let Some(path) = path else {
         bail!("a patrol's \"path\" is a path's id that content.path gave, declared before it");
     };
-    if !matches!(str_field(&path.json, "age"), Some("child" | "adult")) {
+    if !matches!(str_field(&path.json, "age"), Some("child" | "adult" | "none")) {
         bail!(
-            "a patrol's path is of one age (\"child\" or \"adult\"): the placement that walks it is in one of the \
-             map's two files"
+            "a patrol's path is of one age (\"child\" or \"adult\"; \"none\" in a map of no age): the placement that \
+             walks it is in one of the map's files"
         );
     }
     if opt_enum(d, "gait", &["walk", "run"]).is_none() {
@@ -1751,12 +1950,16 @@ struct Days<'c> {
 /// it while a flag is set.
 fn schedule_ok(c: &Content, d: &Json) -> R<String> {
     only(d, &["actor", "placement", "map", "age", "actions", "states", "home", "bed"], "a schedule")?;
-    if !str_field(d, "map").is_some_and(game_name_ok) {
+    if !str_field(d, "map").is_some_and(|m| map_name_ok(m, str_field(d, "age"))) {
         bail!("a schedule's \"map\" is a map's name (SomeVillage)");
     }
-    if !matches!(str_field(d, "age"), Some("child" | "adult")) {
-        bail!("a schedule's \"age\" is \"child\" or \"adult\": the placement is in one of the map's two files");
+    if !matches!(str_field(d, "age"), Some("child" | "adult" | "none")) {
+        bail!(
+            "a schedule's \"age\" is \"child\" or \"adult\" (\"none\" in a map of no age): the placement is in one of \
+             the map's files"
+        );
     }
+    super::maps::own_map_age_ok(c, d, "a schedule")?;
     let file = schedule_file(d);
     let mut days = Days::default();
     if d.get("actions").is_some() || d.get("states").is_none() {
@@ -2450,6 +2653,13 @@ pub fn new_path_ok(to: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The hours a flag's `bind: { hours }` is set in.
+pub(super) fn hours_of(bind: &Json) -> Option<[f64; 2]> {
+    let h = bind.get("hours")?.as_array().filter(|h| h.len() == 2)?;
+    let at = |k: usize| h[k].as_f64().filter(|v: &f64| (0.0..=24.0).contains(v));
+    Some([at(0)?, at(1)?])
+}
+
 /// A flag: its op of a flags patch, read by [`crate::patch::check`], so the stage and the patch have one rule.
 fn flag_ok(c: &Content, src: Src<'_>) -> Result<String, DeclareError> {
     let d = src.json;
@@ -2457,7 +2667,16 @@ fn flag_ok(c: &Content, src: Src<'_>) -> Result<String, DeclareError> {
     only(d, &["id", "kind", "default", "values", "reset", "saved", "bind"], "a flag").map_err(invalid)?;
     let id = str_field(d, "id").unwrap_or_default();
     if let Some(bind) = d.get("bind") {
-        if !bind.as_str().is_some_and(|b| super::BINDS.contains(&b)) {
+        if bind.as_object().is_some() {
+            only(bind, &["hours"], "a flag's bind").map_err(invalid)?;
+            if hours_of(bind).is_none() {
+                return Err(invalid(
+                    "a flag's \"bind\": \"hours\" is [from, to], the hours of the game's clock it is set in (0 to 24, \
+                     [20, 6.5] over midnight)"
+                        .to_owned(),
+                ));
+            }
+        } else if !bind.as_str().is_some_and(|b| super::BINDS.contains(&b)) {
             return Err(invalid(format!(
                 "a flag's \"bind\" is one of {} (what Longshot keeps it set to)",
                 super::BINDS.iter().map(|b| format!("\"{b}\"")).collect::<Vec<_>>().join(", ")
@@ -2519,6 +2738,25 @@ pub(super) fn hex_color(c: &str) -> Option<[u8; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A flag's `bind` to the clock's hours: two numbers from 0 to 24, and nothing beside them.
+    #[test]
+    fn a_flag_is_bound_to_two_hours_of_the_day() {
+        let of = |bind: &str| {
+            let flag = format!(r#"{{"id": "Night", "kind": "bool", "bind": {bind}}}"#);
+            Content::new("a/b", "").declare("flag", flag.as_bytes()).map(drop).map_err(|e| e.to_string())
+        };
+        for good in ["[20, 6]", "[0, 24]", "[6.5, 6.5]"] {
+            assert_eq!(of(&format!(r#"{{"hours": {good}}}"#)), Ok(()), "{good}");
+        }
+        for bad in ["[20]", "[20, 6, 7]", "[-1, 6]", "[20, 24.5]", r#"["20", 6]"#, "20"] {
+            let why = of(&format!(r#"{{"hours": {bad}}}"#)).unwrap_err();
+            assert!(why.contains("the hours of the game's clock"), "{bad}: {why}");
+        }
+        let why = of(r#"{"hours": [20, 6], "days": 2}"#).unwrap_err();
+        assert!(why.contains("days"), "{why}");
+        assert!(of(r#""night""#).unwrap_err().contains("ocarina.sung"));
+    }
 
     #[test]
     fn a_text_the_patch_reader_refuses_is_refused_where_it_is_declared() {
@@ -2585,6 +2823,36 @@ mod tests {
         assert!(e.to_string().contains("\"bakeable\" is true"), "{e}");
         let ok = br#"{"id": "Q", "map": "M", "actor": "Obj_A", "position": [0, 0, 0], "bakeable": false}"#;
         assert!(c.declare("place", ok).is_ok());
+    }
+
+    #[test]
+    fn a_placements_solid_is_true_or_false_in_a_map_of_the_mods() {
+        let mut c = Content::new("a/b", "");
+        let map = c.declare("map", br#"{"id": "Cave", "like": "M", "collision": "a.glb"}"#).unwrap();
+        let mut place = |id: &str, map: &str, solid: &str| {
+            let def = format!(
+                r#"{{"id": "{id}", "map": "{map}", "age": "none", "actor": "Obj_A", "position": [0, 0, 0], "solid": {solid}}}"#
+            );
+            c.declare("place", def.as_bytes()).map_err(|e| e.to_string())
+        };
+        assert!(place("A", &map, "false").is_ok() && place("B", &map, "true").is_ok());
+        let e = place("C", &map, "\"wood\"").unwrap_err();
+        assert!(e.contains("\"solid\" is false"), "{e}");
+        let e = place("D", "M", "false").unwrap_err();
+        assert!(e.contains("a map of the mod's own"), "{e}");
+        // (an author's word on it in the walking mesh, in the same maps)
+        assert!(place("E", &map, r#"true, "navmesh": "whole""#).is_ok());
+        assert!(place("F", &map, r#"true, "navmesh": "none""#).is_ok());
+        for (map, more, why) in [
+            (&*map, r#"true, "navmesh": true"#, "\"navmesh\" is \"whole\""),
+            (&*map, r#"false, "navmesh": "whole""#, "not solid"),
+        ] {
+            let e = place("G", map, more).unwrap_err();
+            assert!(e.contains(why), "{e}");
+        }
+        let def = br#"{"id": "H", "map": "M", "actor": "Obj_A", "position": [0, 0, 0], "navmesh": "none"}"#;
+        let e = c.declare("place", def).unwrap_err().to_string();
+        assert!(e.contains("a map of the mod's own"), "{e}");
     }
 
     #[test]
@@ -2664,7 +2932,8 @@ mod tests {
         let other = patrol(&rail, "").replace("Npc_Villager", "Npc_M00000000_Theirs");
         assert!(bad(&mut c, other).contains("is another mod's: a mod schedules its own and the game's"));
         let both = c.declare("path", br#"{"id": "Both", "map": "Village", "points": [[0, 0, 0], [4, 0, 0]]}"#).unwrap();
-        assert!(bad(&mut c, patrol(&both, "")).starts_with("a patrol's path is of one age"));
+        let said = bad(&mut c, patrol(&both, ""));
+        assert!(said.starts_with("a patrol's path is of one age") && said.contains("\"none\""), "{said}");
     }
 
     #[test]

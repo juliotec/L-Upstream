@@ -105,6 +105,7 @@ made of it, which is what the game sees:
 | `place({ id: "LuckyPot1", ... })` | `0x` and 16 hex digits: the placement's id |
 | `flag({ id: "ChestOpened", kind: "bool" })` | `M37444242.ChestOpened` |
 | `light({ id: "Lamp", ... })` | `M37444242_Lamp` |
+| `grotto({ id: "Den", ... })` | `M37444242_Den`, in the log; its parts' placements each have an id of their own |
 
 `M37444242` is your mod's **word**: `M` and the FNV-1a 32 of its id (`local/seven-rupee` here). The first part of an
 actor's name is the one of the actor it copies (`Obj`, `Enemy`, `Npc`...), as the game names its own. A game name is at
@@ -734,9 +735,8 @@ const id = place({
 An actor placed in one of the game's maps (`Banc/<map>/<map>_<Child|Adult>_<Dynamic|Static>.bcett.byml.zs`; `layer:
 "static"` for the static file). `params` is the placement's own parameters (its `Dynamic`: a pot's drop, a chest's
 contents), and `createRange` makes it that much farther from the player than the game would
-([how far away](#how-far-away)). Its id is made of your mod's id, the map's file and your id, so it is the same every session; `items.checked`
-names it as `<map>/<its id without 0x>` when the game saves it as a check. **New maps** are not possible: a map is terrain,
-baked collision and lighting, which Longshot has no tool to make.
+([how far away](#how-far-away)). Its id is made of your mod's id, the map's file and your id, so it is the same every
+session; `items.checked` names it as `<map>/<its id without 0x>` when the game saves it as a check.
 
 **`bakeable: true`** has the map's baked light looked up for the placement, as for the game's own scenery (`Land_`
 pieces): their light maps are kept by placement id in the map's `Bake/Scene` files. It is for a mod that ships a map's bake
@@ -757,6 +757,609 @@ child's id; the adult's is in `content.read.placements` of the adult's map.)
 
 If you set `bakeable`, add `"content.place.bakeable"` to `requires` in your mod manifest: a Longshot without it refuses
 the field, and none of your mod's content would be added.
+
+- **`solid`** is for a [map of your own](#maps), made before the placement. Left out, the game's actor is as solid there as in the game:
+  its own shape, read from the player's game, goes into the map's ground where it stands, turned and scaled as it is. Two have
+  none: one with `when`, whose shape would stay once it is gone, and an actor of yours with a model of its own. `false` has
+  Link walk through it; `true` gives it the game's shape in those two cases as well. An actor that the game gives no shape (a
+  small plant) has none here, nor has anyone who walks: people, foes and animals bring their own body. What cannot be made solid is named in the log, and the map is made without it. Require
+  `"content.place.solid"` in your mod manifest if you set it.
+- **`navmesh`** is for a map of your own too: `"whole"` or `"none"`, its word in
+  [where characters walk](#where-characters-walk-by-themselves).
+
+- **`when: { flag, not? }`**: it is there only while a bool flag is set (or clear): the game's by its name, yours by its id
+  (`":GateOpen"`). The game checks it as the flag changes: a door that gives way, a crowd for one evening.
+- **`age: "none"`**: a map of no age (a dungeon, an interior, one of [your own](#maps)): its name is the map's own,
+  `SageRoom`, with its folder where that is another (`DreamWorld/DinolfosStage`).
+- **`name`**: its own name in the map, by which the game's events find it (`DestinationAnchor`s have one).
+- **`links: [id, ...]`** and **`logic: { module, as, parts }`**: the game's way of tying placements into one thing, a
+  dungeon's locked door and its locks. `links` are its `Reference` links to others of your placements (`place()`'s
+  results, declared before it, in the same map, age and layer); `logic` names the game's logic module that plays them
+  (`DungeonDoorSingleWithChainLockSet_de9c`), this placement's part in it (`as`) and the others' (`parts`). It is the map
+  file's AI group, as the game's are, so place them with `layer: "static"`. The parts' names, where each part stands and
+  what the door's `params` and `name` are come from a dungeon of the game's that has the same set: copy them from its
+  static file. `logic` is refused outside the static layer.
+  - A link or a part may also be **a placement of the game's**, by its id in
+    [`content.read.placements`](#reading-the-games-data): your lever, the game's gate.
+  - A link is a `Reference` unless you say otherwise: `{ to, name, kind }`, as the game's file has them (`Name` and `Gyaml`).
+    A sign's text is asked for over an `EventProxyRequestLink`.
+  - **Every part has a placement.** As the game starts, the module and its parts are read in the player's game: a part it
+    does not have, or one left out, stops your content with the list of its parts. A module of one part takes no `parts`.
+  - **A module inside a module** has its parts by a path (`_d396/Area_32ae`): the number is the last four digits of the
+    `InstanceName` on its `AiGroup` line in the game's map. The inner module's line is written for you.
+  - **Its flags are the module's:** many keep what was done in a flag of the game's own, named in the module. Used a second
+    time, both places share it.
+
+```ts
+const at = { map: temple, age: "none", layer: "static" } as const;
+const lockA = place({ ...at, id: "Lock1a", actor: "Obj_DoorChainLock_A_01", position: [x1, y, z1], rotation: [0, yaw, 0] });
+const lockB = place({ ...at, id: "Lock1b", actor: "Obj_DoorChainLock_A_01", position: [x2, y, z2], rotation: [0, yaw + 180, 0] });
+const push = place({ ...at, id: "Push1", actor: "PushAirWall_DoorFront", position: [x3, y, z3], rotation: [0, yaw, 0],
+  params: { MoveTime: 20, StartPosRate: [0, 0, -1] } });
+place({ ...at, id: "Door1", actor: door, position: [x, y, z], rotation: [0, yaw, 0], name: "DungeonDoor",
+  params: { DefaultDungeonRoomIndex: 0, NomralEvent: "...", OpenChainEvent: "..." },
+  links: [lockA, lockB, push],
+  logic: { module: "DungeonDoorSingleWithChainLockSet_de9c", as: "DoorLocator_Dungeon_2733",
+           parts: { ChainLockLocator_Door_48e3: lockA, ChainLockLocator_Door_d579: lockB, PushAirWall_DoorFront_f87c: push } } });
+```
+
+A sign that can be read, its three placements at one place and turned the same way:
+
+```ts
+const at = { map: "KakarikoVillage", age: "child", layer: "static",
+  position: [-92.1, 97.4, 49.1], rotation: [0, -76, 0] } as const;
+const sign = place({ ...at, id: "Sign", actor: "Obj_SignBoard_A_01",
+  params: { IsUseEventNameInstanceParam: true, EventNameFromInstanceParam: "SomeSignsEvent" } });
+const stand = place({ ...at, id: "Stand", actor: "DestinationAnchor" }); // where Link stands to read it
+place({ ...at, id: "Ask", actor: "EventProxyRequestActor",
+  links: [{ to: sign, name: "EventProxyRequestLink", kind: "EventProxyRequestLink" }, sign, stand],
+  logic: { module: "Obj_SignBoard_A_01_7a79", as: "EventProxyRequestActor_7076", parts: { Obj_SignBoard_A_01_1dc4: sign } } });
+```
+
+## Entrances and exits
+
+The ways in and out of a map: a place where Link may arrive, and a box that takes him to one when he walks in it. A mod needs
+`"content.add"` for them, and no script. In the file of [a map](#a-map-by-its-json):
+
+```json
+"entrances": [
+  { "id": "CaveMouth", "position": [0, 10, 4], "face": 180, "title": "Old Cave" },
+  { "id": "Yard", "map": "SomeVillage", "age": "child", "position": [40, 11, -5] }
+],
+"exits": [
+  { "id": "Out", "center": [0, 11, 6], "size": [3, 2, 1], "to": "Yard" },
+  { "id": "IntoCave", "map": "SomeVillage", "age": "child", "center": [40, 12, -8], "size": [4, 4, 1], "to": "CaveMouth" }
+]
+```
+
+The cave's mouth, and the yard one comes out in; the way out, and the way in, which stands in a map of the game's. To find a
+`position`, stand there in the game: [`mod status --output json`](tools.md#the-running-game) says where Link is (`pos`).
+
+From code:
+
+```ts
+import { entrance, exit } from "longshot/content";
+
+const mouth = entrance({ id: "CaveMouth", map: cave, age: "none", position: [0, 10, 4], face: 180 });
+exit({ id: "IntoCave", map: "SomeVillage", age: "child", center: [40, 12, -8], size: [4, 4, 1], to: mouth });
+```
+
+An **entrance** is a place Link may arrive at, in any map: your script takes him there (`world.travelTo(":CaveMouth")`),
+and an **exit** does, a box he walks into (`face`: the way it is turned; he is in it when the point 0.1 m above his feet
+is, so a box resting on the floor holds him standing on it; while the mod is on, with a script or its content module
+alone; in a map of the mod's own, also once its script has stopped). A way into another mod's map is refused, with a line
+in the log, while that map is not in the game. He arrives facing `face`; `boot` is the event that plays (the
+game's plain arrival when left out). `leave` is where he walks to when he leaves by it, through the door or down
+the path (13.6 m behind where he arrives when left out; the game's own are mostly 6 to 14 m away). The game walks him
+there only when the entrance's own actor starts the leaving (`world.travel`'s `starter`); a travel Link starts, an
+`exit`'s too for now, walks him toward the middle of the map.
+
+The game's own entrances are actors that register as they start, and it holds about five that are near each other: with
+more, an arrival at a later one never starts (a black screen that stays). So yours are there only as they are needed: each
+has a flag of its own, which `travelTo` and the exits set for the one arrived at, clearing the map's others (in the map
+Link is in, the one he stands at stays). With `always: true` one is there at every time, for an exit of the **game's**
+that leads to it (a `change` of its `NextBancParamNameChild` and `NextStartPosName`): keep those to four near each other,
+the game's counted. A save holds Link's map and his spot, not the entrance. The last entrance he came by is kept beside the
+save, and is there again as that save loads.
+
+### A save made in your map
+
+The game cannot load a save whose map is gone: your mod was turned off or removed, or an update renamed the map. Longshot
+then starts that save somewhere else, so the player never loses it:
+
+- **Where.** At the last place in the game's own maps where Link stood before he came into the mods' maps. A save that has none
+  kept, or one of his other age, starts where the game begins for his age: the child in his house, the adult in the Temple of Time.
+- **What the player sees.** A notice says where Link is and why. The save's file is not changed: with your mod on
+  again, it starts in your map, where it was made.
+- **Until the game saves again.** The next save in that slot, an autosave too, keeps Link where he is now, and his place in
+  your map is gone.
+
+An entrance of yours in one of the **game's** maps needs none of this: a save made there loads at its spot with your mod on or off.
+
+Give a mod with maps its [own saves](storage.md#a-mods-own-save-folder) (`saves = "separate"` in `mod.toml`), so that the
+player's ordinary saves never hold such a place, and keep your maps' names between versions. An update that moves the
+ground under a spot where somebody saved is not seen by Longshot: Link starts at that spot, and falls if nothing is there.
+
+`when: { flag: ":GateOpen" }` keeps an exit shut until that flag is set (`not: true`: until it is clear), as a
+[placement's](#placements): a way that a burnt web or an opened gate frees.
+
+An exit asks for its travel once each time Link steps into it. Travels are taken one at a time, one every 8 s and not
+while a map loads: one that is not taken has the flags it changed put back, and the exit asks again 2 s later while he
+stays in it (the log says why it was not taken). Link arriving inside an exit is not taken by it until he has stepped out. Of two mods' exits at one place, the one higher in the list takes him.
+
+An entrance or an exit in a map the game does not have (a name spelled wrong, an age it lacks) stops your content: the log names
+it, and nothing of it is added.
+
+Every entrance of a running mod is in the Cheats tab's **Teleport** list too, under **Places from mods**, after the game's
+own places: by its `title` (`title: "Old Cave"`), or its `id` when it gives none. `listed: false` leaves one out (a secret,
+the back of a door). The list is the running mods': turn a mod off and its places go.
+
+Most of the game's doors lead into a room of the same map; it changes maps where Link walks through an opening, and an exit
+is that. For a door that leads to another map, [place](#placements) one of the game's and put the exit's box behind it, so Link opens
+it and walks in.
+
+**Preview**: a game run has taken Link by `travelTo` to an entrance of a map made by `map()`, and by its exit to its other
+entrance; and from the Teleport list to such an entrance and to one in a map of the game's (Kakariko).
+
+## Maps
+
+A map of your own: a cave, an island, a village, drawn and lit by the game as its own maps are. It is a file, and needs
+no script: [built in Blender](#build-it-in-blender), [written by hand](#a-map-by-its-json), or both. A script can make one
+too ([from code](#advanced-a-map-from-code)).
+
+**Set it up.** A folder with a `mod.toml` and a folder `maps`. This is all of its `mod.toml`:
+
+```toml
+id = "yourname/cave"
+name = "Cave"
+version = "0.1.0"
+license = "CC-BY-4.0"
+permissions = ["content.add"]   # it adds to the game
+multiplayer = "all"
+
+[game]
+builds = ["*"]
+```
+
+**Play it** with [`Longshot.exe mod run`](tools.md#run): the map's [entrances](#entrances-and-exits) are in the Cheats tab's
+**Teleport** list, under **Places from mods**. [`mod check`](tools.md#check) says what is wrong in the file, by its name and
+its place, before you start the game. The [cellar](examples/cellar) is a whole example: a folder to copy.
+
+A map of your own starts from a [base](#what-a-map-starts-from), a plain one under the sky when you say nothing, and has **empty
+layouts**: what is in it is what you place, your models as actors among it. `collision` is [its ground](#collision); without
+one the map has none. It needs an [entrance](#entrances-and-exits) to be reached by.
+
+A map that starts from one of the game's has that map's sky, light and rules, with its baked light. What is of that map's place is
+not in yours: its grass ([plants](#plants) are placed), its lamps' light ([lights](#lights) are placed), its terrain, the
+foes the game puts there by itself, its height fog and its people's paths. A map that takes its rules from another's (an
+adult's village from the child's, a boss's room from its temple) gives yours both, and the place of neither.
+
+The baked light is that of the map it is `like`, at the same coordinates: where your ground is at another height or place
+than that map's, the shade can be wrong, such as walls lit on one side and black on the other. `bake: false` leaves it
+out: the shade is then dark, and the water's light on what is in it, a million at noon for a baked map, is a hundred.
+
+Made from reading the game's own maps (their table rows, parameters and baked light). With the game, a map is refused at
+the content stage when the game has no map table Longshot reads: nothing could travel to it. **Preview**: a game run has
+travelled to maps made by `map()` (`like` Kakariko and Hyrule Field), stood Link in them and taken him out by
+their exits; their `params` are yet to be seen.
+
+**How large**: on a ground 4 km a side, like Kakariko Village's, a script took Link 320 m out from the middle in half-metre
+steps, with nothing wrong in the picture. Arriving 900 m from the middle, he stood in a white haze that hid the ground, and it
+did not clear. Keep the entrances within 300 m of the middle.
+
+**How dark**: a map `like` Kakariko Village, SageRoom or `HyruleField_Child` is lit. One `like` `HyruleField_Adult` is black by day,
+its ground and Link alike: it is that map's sky. Give it another (`"sky": "DeathMountainTrail_Child"`), and it is lit; the rest of
+`HyruleField_Adult` stays.
+
+### A map by its JSON
+
+Each `maps/<name>.json` with an `id` is a map, and is in the game as the mod is:
+
+```json
+{
+  "$schema": "https://longshot.magicbean.dev/schemas/map.schema.json",
+  "id": "Cave",
+  "like": "BottomOfTheWell",
+  "collision": { "model": "maps/cave.glb", "materials": { "Planks": "wood" } },
+  "entrances": [
+    { "id": "CaveMouth", "position": [0, 10, 4], "face": 180, "title": "Old Cave" },
+    { "id": "Yard", "map": "KakarikoVillage", "age": "adult", "position": [-77.84, 96.76, 39.24], "listed": false }
+  ],
+  "exits": [{ "id": "Out", "center": [0, 11, 6], "size": [3, 2, 1], "to": "Yard" }],
+  "places": [{ "id": "Torch", "actor": "Obj_CandleStick_A_01", "position": [2, 10, 1] }],
+  "lights": [{ "id": "TorchLight", "position": [2, 12, 1], "intensity": 10, "flicker": true }]
+}
+```
+
+`id` is your name for it, `like` [what it starts from](#what-a-map-starts-from), which the settings beside it change. The map's own
+fields (`collision`, `navmesh`, `params`, `bake`: [below](#collision)) follow, and seven lists. An entry is what the list's own
+section says:
+
+| List | An entry | |
+|---|---|---|
+| `entrances`, `exits` | where Link arrives, and a box that takes him elsewhere | [Entrances and exits](#entrances-and-exits) |
+| `models` | a part of its look: a model of yours, worn by a plain piece of the game's scenery and drawn within 540 m (`actor` names another, and it is drawn as far away as that one) | [Models](#models) |
+| `places` | an actor of the game's, of your mod's or of `models`, and where it stands | [Placements](#placements) |
+| `lights` | a light | [Lights](#lights) |
+| `plants` | grass, moss, stones | [Plants](#plants) |
+| `grottoes` | a hole and the way up | [Grottoes](#grottoes) |
+
+- An entry needs no `map` and no `age`: it is in this map. With a `map` it is in that one, another of yours by its id or
+  one of the game's (the `Yard` above), and then says its `age` as anywhere else.
+- It names what is yours by its id alone: an exit's `to`, a place's `actor`, the earlier places its `links` lead to. The
+  files of a mod may name each other's maps and entrances.
+- A script puts things in the map too (`place({ map: "Me5acdc83_Village", age: "none", ... })`), and there it says the name the
+  game has for it, not its id: the log says that name when it is the id that was given, and so does `mod check`.
+- A file with a mistake adds nothing of its map. The others are added all the same, and the log and the Mods tab say the
+  file, the entry and why. Two maps of one `id` are such a mistake.
+- An editor that knows JSON Schema (VS Code, Zed) completes the file, lists what each key takes and explains it: that is the
+  `$schema` line. With no network, name the copy `mod init` and `mod types` write: `"$schema": "../types/map.schema.json"`.
+- It works in any mod: one alone, a campaign (the files in the campaign's own `maps/`), a mod inside a campaign. A file in `maps/` with neither
+  an `id` nor a `like` is left alone: it is data of your script's.
+
+### What a map starts from
+
+One word says everything you don't: `like`, the map's **base**.
+
+| `like` | The map you get |
+|---|---|
+| `"outside"`, or left out | a plain map under the sky, with a day and a night |
+| `"inside"` | a plain room, with one light at every hour |
+| one of the game's maps (`"SageRoom"`) | that map's sky, sounds, light and rules |
+| `"nothing"` | only what the game gives a map that says nothing |
+
+Over it, the **settings**. Each one you leave out is the base's, and stays the base's when you pick another:
+
+| Setting | What it takes | In the game |
+|---|---|---|
+| `sky` | a map of the game's | its [sky](#sky-and-hours), its sun, and the light of each hour |
+| `sound` | a map of the game's | its sounds |
+| `camera` | `"wide"`, `"near"` | how far the camera falls behind Link as he runs: as under the game's sky (5.4 m seen), or as in its rooms (4.8 m). Standing still it is the same |
+
+- **Link keeps the age he comes in with**, child or adult, whatever the base is: a map that changed it would change the player's own
+  save, where he stays so. An `age` on a map is refused. (That of an entrance, an exit or an object says which of the game's two
+  maps it stands in.)
+- **In Blender**: `Longshot.exe mod catalog --open maps/cave.blend` opens your file with the **Map** panel (*N* in the 3D view,
+  the *Longshot* tab). It shows what the base says of each setting, until you pick another from its list; *From the base* gives it
+  back. Save, and [`mod map`](tools.md#map) writes what you picked, and only that. By hand they are the scene's custom properties
+  (Scene Properties > Custom Properties).
+- **In the map's JSON**, fields of the map:
+
+  ```json
+  "like": "inside",
+  "sky": "DeathMountainTrail_Child"
+  ```
+
+A mod that uses a base of ours or a setting needs `"content.map.settings"` in `requires` in its manifest (and
+`"content.map.sky"` for `sky`).
+
+**Starting from nothing** is for a map whose every part you choose. This is what such a map still has, as
+seen in the game with a ground and a look and nothing else:
+
+| Still there | To have another |
+|---|---|
+| an even white light with a shadow under Link, and a grey sky | `sky`: with it, the map has that map's sky and light alone |
+| the hour, which goes on | [`world.holdTime`](writes.md#the-clock) from a script |
+| Link as he came in: his age, his hearts, his things | |
+
+**Advanced.** `map()` takes the same fields (`map({ id: "Cave", like: "inside", sky: "DeathMountainTrail_Child" })`). `params` sets any of the game's own
+parameters of a map, last of all; one that says otherwise than a setting does is refused, and the message names both.
+For a horse, that is `params: { IsEnableRide: true }`, as Hyrule Field's own file has it; a map `like` one that has it, as
+`KakarikoVillage_Adult`, gets it too. Riding in a map of a mod's hasn't been tried.
+
+### Build it in Blender
+
+Blender (4.2 or later) is the quickest way to make the ground, the look and the places at once. To begin from
+a map that works already, `Longshot.exe mod blender new map maps/cave.blend` makes [one to
+change](tools.md#starting-files-for-blender). Model the map, put the game's actors in it as empties, and run:
+
+```sh
+Longshot.exe mod map maps/cave.blend
+```
+
+It writes `maps/cave.json`, the [file of the map](#a-map-by-its-json), and the folder `maps/cave/` with its ground and its look.
+Pick its base in the [Map panel](#what-a-map-starts-from), and nothing else is needed: the map is in the game. Its `id` is the `.blend`'s name, or the scene's property `id`. The [cellar](examples/cellar) is made this way.
+
+**Edit the JSON as you like, and export again.** What you wrote or changed in the file is kept: an exit in another map, a
+placement's `links`, a `name`. What Blender made and you left alone follows Blender. When both changed one entry, yours stays,
+and the command says so and how to take Blender's (delete the entry, and export again).
+
+**After saving the `.blend`, export it again**, also when nothing in it changed: the JSON keeps what the `.blend` was. When it is another
+one now, `mod check` warns, and `mod pack` makes no package: your players would get the map of before, and nothing would tell
+them. Without the `.blend` in the mod's folder nothing is compared.
+
+Work in metres, Z up: a Blender unit is a metre, whatever the scene's unit scale. What an object is, its **custom
+properties** say (Object properties > Custom Properties), and its id is its name's letters and digits, or its property `id`.
+An object without rotation faces Blender's front view (-Y), as the game's models do. What is hidden in the viewport is left
+out, and drivers written in Python do not run.
+
+| Property | The object | Its other properties |
+|---|---|---|
+| `actor` = `"Obj_CandleStick_A_01"` | a stand-in (an empty, or a box) where the actor stands, turned and scaled as it is | `params` (an object, or its JSON as text), `name`, `layer`, `when` (`"Flag"`, `"!Flag"`), `createRange`, `bakeable`, `solid`, `navmesh` |
+| `entrance` = `1` | an empty where Link arrives, facing as he does | `title`, `listed`, `always`, `boot`, `leave` (the name of an object) |
+| `exit` = `"CaveMouth"` | a box (an empty shown as a cube, or a mesh): the entrance it leads to, `"owner/name:Gate"` for another mod's | `when` |
+| `water` = `"water"`, `"lava"`, `"bog"` | a box, its top the surface | `surface`: the actor that draws it, or `0` |
+| `grotto` = `1` | an empty at the middle of the hole | `floor` (an object on the cave's floor, or its height), `depth`, `out` and `horse` (objects) |
+| `plants` = `"turf"`... | a mesh: they grow on the upper side of its faces (a Shrinkwrap modifier lays it on the ground) | `plant` (0), `spacing` (0.5 m) |
+| none, a point light | a [light](#lights): its colour or its temperature, its radius; 125 W are a torch's 10 | `intensity` in place of the power, `flicker` |
+| none, a mesh | the ground, and the look | `solid` = `0`: only drawn; `drawn` = `0`: only solid; `navmesh` = `1`: neither, [where characters walk](#where-characters-walk-by-themselves) in place of the ground |
+
+An actor's empty scattered by a particle system or by geometry nodes is placed at each instance, and not where it stands
+itself (its ids are numbered: another scatter gives other ones). The scene's own properties are its
+[settings](#what-a-map-starts-from), `id` and `name`, `ground`, what the ground is where no material says, and `navmesh` = `0` for
+none. A scene with no `like` holds what goes in maps of the game's: its `age` is then theirs.
+
+**The game's own scenery is solid**, by the shape the game itself gives it: a stand-in needs nothing for it, whatever its own
+shape is. `solid` on a stand-in says otherwise:
+
+| `solid` | What Link meets |
+|---|---|
+| left out | the game's shape of the actor; nothing for one with `when` |
+| `0` | nothing: he walks through it |
+| `"game"` | the game's shape, `when` or not |
+| `1`, or a ground (`"wood"`) | the stand-in's own faces, in place of the game's shape |
+
+No wall by hand (`drawn` = `0`) is needed where the game's scenery stands. To have one of your own in its place, give the stand-in
+`solid` = `0`.
+
+**A material** is the ground its property `ground` says, or its name starts with (`wood`, `Grass.001`); `none` is not solid.
+What it looks like is, in this order:
+
+- `game_texture` = `"CmnTex_Map_CityPartsWoodA_Alb"`: that texture of the player's own game, with its bumps and its
+  roughness (`_Nrm`, `_Rgh`). Nothing of it ships.
+- the pictures of its Principled BSDF (Base Color, Normal, Roughness), yours, or the plain colour and roughness it has. A Normal
+  picture is made again in the [game's channels](assets.md#skins) beside the map: export again when you change it.
+
+These two are drawn in the material of a rock of the game's (Lake Hylia's: see [what it does in the shade](assets.md#models-from-gltf)).
+`from` names another model whose material it is drawn in, and `wears` the texture of that model's yours takes the place of;
+with `from` alone it is drawn as that model is. The look is cut in squares of 16 m, each drawn within 540 m, as the game's own
+pieces of that size are.
+
+A [prop](#props)'s mesh is centred by `mod mesh` and stands on its base, so its stand-in goes at its middle, on the ground.
+
+**Not made by it**: `links` and `logic` of a placement (add them in the JSON), paths, and the map's sun, which is that of the
+map it is `like`. **Preview**: a village built and exported this way, with its houses, trees, lamps and pond, has been walked and
+swum in in a game run.
+
+### Sky and hours
+
+The setting `sky` gives a map the sky of any of the game's maps, over its [base](#what-a-map-starts-from)'s.
+
+The map then has that map's sky and clouds, what flies in its air, its sun and moon, and the light of each hour on everything
+in the map, which follows the game's clock by itself. The rest (rules, sounds, baked light) stays that of `like`. Left out, the
+sky is `like`'s. Either way, a map with a `sky` needs `"content.map.sky"` in `requires` in your mod manifest: a Longshot
+without it refuses the field.
+
+A sky shows the hour only when the map it is of has one. A dungeon (`SageRoom` too), Goron City and Death Mountain's Crater have
+one light at every hour: a map like one of them, or `"inside"`, needs a `sky` to have a day. The Lost Woods and the Sacred Forest Meadow have one
+light too, and Kokiri Forest, Zora's Domain and the Haunted Wasteland a day and a night.
+
+A sky's clouds throw shadows that move over the ground. Where your map has no baked light that fits, they are near black: with
+`DeathMountainTrail_Child`'s sky there were none at the hours seen, with Kakariko Village's there were.
+
+**The hour goes on in every map**, a room too. To stop it while Link is in yours, hold it from a script with
+[`world.holdTime`](writes.md#the-clock); `world.setTime` sets it.
+
+**Preview**: a map like `SageRoom` with `DeathMountainTrail_Child`'s sky has been seen in the game at midnight, 6:00, noon and
+18:00, with and without baked light, its `sky` set by `map()` and by the Blender scene. The other skies are read from the
+game's maps.
+
+### Collision
+
+A map's ground is made of your model on the player's PC: a `.glb` (metres, y up, its data in the one file), every triangle of
+it solid. `materials` says what its parts are by the names of the model's materials, and `ground` what the others are:
+
+| | |
+|---|---|
+| `stone` (when left out), `dirt`, `grass`, `sand`, `snow`, `metal`, `wood`, `ice` | the ground's steps, dust and sounds |
+| `none` | not solid: what is only drawn |
+
+A material the model does not have, or a model that cannot be read, is said in the log, and **nothing of your content is
+added**: a map with no ground under Link is not made (`mod check` says it before a player's PC does). The model may be the one you draw, or
+a plainer one of fewer triangles (at most 500,000). Triangles are solid from the side they face (counter-clockwise, as glTF
+has them): give a thin wall both. A triangle over 120 m wide is cut, and corners are kept to a millimetre, within 20 km of
+the map's middle; cut, the model still has at most 500,000 triangles (a ground plane kilometres across is cut into
+thousands: make it of smaller ones).
+
+`water` is what Link swims in: boxes, `top` the middle of the surface, `size` across, deep and across, `face` the way it is
+turned about y. Its `kind` is `"water"` (when left out), `"lava"` or `"bog"`, as the game's own boxes are. A box of water is
+drawn too, by the game's water plane (`Obj_WaterPlane_A_01`) over its top. `surface` names another flat actor of the game's, 10 m
+a side at scale 1 (a dungeon's own water), or is `false` when you draw it yourself. Lava and bog are drawn only when you give one.
+
+It is a compound of the game's own with its ground changed, so it needs nothing but your model. A `.bphsc` (or `.bphsc.zs`) of your own making
+may be given in its place. **No baked light** is made: the light is that of the map it is `like`. **Preview**: grounds made this way by hand have
+been walked, climbed and swum in. One made by `map()` has been walked in game runs, up its steps and into its walls, which
+stop him; he has swum in its water, in boxes turned about y too, sunk in its bog, and lost a heart in its lava, which puts him back where
+he last arrived. **The game's own scenery is solid** in your map as it
+is in the game: the game keeps the shape of what does not move (most of what is named `Land_`) in the actor's own files and puts it
+in each map's ground, and so does Longshot for the actors [placed](#placements) in yours, from the player's own game. Your model is
+the ground round them, and needs no wall where one of them stands. What the game moves or breaks (pots, crates, doors) brings its own.
+**Preview**: in a village made this way, child Link was stopped in a game run by its houses, trees and fences, and walked in by
+their doorways; a foe chased him round a house. Adult Link has yet to walk one. **Climbing** did not work in that run, so no ground is climbable (no ladder
+or vines): a ladder is a placement of the game's own. On each of the eight grounds he has run in a game
+run; their steps' sounds have not been told apart by ear.
+
+### Where characters walk by themselves
+
+The game's characters and foes find their way on a **navigation mesh**, and each of the game's maps has one. Yours is made by the
+game as the map loads, of the same model as its ground: what is `none` in `materials` is left out of it.
+
+The game's scenery placed in the map is in it too, by the shapes Link is stopped by; of a stair that has both in the game, its ramp and
+not its steps. A walking mesh has 8,192 triangles at most: the game makes it as the map loads, and has the memory for no more. While the
+map fits, nothing is changed. A map of more is made plainer, no further than it takes:
+
+1. What nobody who walks comes to is left out: roofs, the inside of rocks, what is in the ground.
+2. Your own ground is made of fewer triangles, nowhere more than about 5 cm from your model.
+3. The scenery is made plainer where that costs the fewest places to walk. For each object, several plainer shapes are tried (within
+   5 to 30 cm of its own, its near corners made one, the box round it), and what each takes away is counted: the places it then stands
+   in, everything behind a doorway that it closes, a floor that is no more where it was. What costs nothing goes first, the nearest to
+   the real shape before the others; what closes a way goes last, the smallest ways first. So a fence or a rock becomes plain before a
+   house loses its door.
+4. If a way closes all the same, it is tried again with your ground within about 10 cm, then 20, and the best of them is taken.
+5. What still does not fit is left out, and characters walk into it.
+
+The same map always gives the same mesh. The log names each object that was changed, and your ground. **If a way is closed, the log says
+where, how much is behind it, and by which objects, the largest first.** An object of 12 triangles or fewer is never changed. Link still
+walks on the real shapes: this is for characters alone.
+
+**How wide a doorway must be.** Each character looks for ways with a radius of its own, so a way is wide enough from twice that, and some
+room to spare: the walking mesh is rounded as it is made.
+
+| Who | Radius | A way of at least | Better |
+|---|---|---|---|
+| Gerudo, Kokiri and other slim villagers | 0.4 m | 0.8 m | 1.1 m |
+| most villagers, ReDeads, Gibdos | 0.5 m | 1.0 m | 1.3 m |
+| Stalchildren, Lizalfos | 0.6 m | 1.2 m | 1.5 m |
+| Moblins, the Stalfos of the child's time | 0.7 m | 1.4 m | 1.7 m |
+| most Gorons | 0.73 m | 1.5 m | 1.8 m |
+| Darunia | 1.05 m | 2.1 m | 2.4 m |
+| Dodongos | 1.25 m | 2.5 m | 2.8 m |
+
+("Better" leaves 15 cm on each side.) The game's own Kakariko houses have doorways of about 1.4 m: a villager goes in, and such a Stalfos may
+stay outside. The build's check of closed ways looks in squares of half a metre and measures no one's width: a way that is not named in
+the log can still be too narrow for a large foe.
+
+**Your word on one object**: `navmesh` on its place, in the JSON or as a property of its stand-in in Blender. With it, `requires` in your
+mod manifest has `"content.place.navmesh"`.
+
+| `navmesh` | Where characters walk |
+|---|---|
+| left out | as plain as it takes, by the rule above |
+| `"whole"` | as it is: the others are made plainer for it |
+| `"none"` | not there: characters walk into it. For what stands where nobody goes |
+
+```json
+{ "id": "Inn", "actor": "Land_Kakariko_House_A_02", "position": [14, 0, 8], "navmesh": "whole" }
+```
+
+**If someone doesn't get up a stair**, or stops at its top and goes round, write `"navmesh": "whole"` on that stair. One the build made
+plainer can turn a character away with nothing in the log.
+
+**A stair of your own** has no ramp in the game's files. Give it one: a slope over its steps, from the foot to the top, as a mesh that is
+solid and not drawn (`drawn` = `0` in Blender). Link walks on it too, and goes up smoothly. (Or a walking mesh of your own, below, with the
+slope in it alone.)
+
+- `navmesh: "maps/cave-walk.glb"`: made of a model of yours instead, and of nothing else: the scenery is not added to it. For a ground
+  that is still too much at 80 cm (there is no walking mesh then, and the log says so), or to keep characters away from a part of the map.
+- `navmesh: false`: none. Characters then walk [paths](#paths-and-patrols) only.
+
+A ground that is too much by itself goes as far as it takes, to 80 cm: hills 900 m wide with a corner every 10 m are then 10 cm off on
+average. `mod check` says how many triangles your ground has of the 8,192 once it takes more than half of them, and how far off it is
+made when it has more. Past 20 cm that is a warning. What helps, for a nearer one: fewer points where nobody walks, or a mesh of your own
+of only where characters go (`navmesh` = `1` in Blender). A ground that is too much even at 80 cm gets no walking mesh, and the warning
+says how many triangles to aim for.
+
+A map whose `collision` is a `.bphsc` has none unless `navmesh` names a model. It is carried by an actor of the game's own, 60 m under
+the map's first entrance, where nobody sees it: `actors.list` names it (its name ends in `_Walk`).
+
+### Advanced: a map from code
+
+A [content module](#the-content-module) makes the same with `map()`, and with a call for each list:
+
+```ts
+import { entrance, map, place } from "longshot/content";
+
+const cave = map({
+  id: "Cave", like: "BottomOfTheWell",
+  collision: { model: "maps/cave.glb", materials: { Planks: "wood", Ivy: "grass", Leaves: "none" } },
+});
+entrance({ id: "CaveMouth", map: cave, age: "none", position: [0, 10, 4], face: 180 });
+place({ id: "Torch", map: cave, age: "none", actor: "Obj_CandleStick_A_01", position: [2, 10, 1] });
+```
+
+`map()` takes the whole object too, lists and all, as the file has it: `map({ ...data, bake: false })`, with `data` a map's JSON
+your module imports. Such a file has no `id` of its own in `maps/`, or stands in another folder: one the code declares already is not
+added twice (the log says so). Code is for what a file can't say: a map made by a rule, a hundred torches on a circle, a
+list read from the game's data.
+
+## Adventures
+
+A game of your own in the game. In the file of the
+[map](#a-map-by-its-json) it begins in, `start` one of your entrances:
+
+```json
+"adventure": { "start": "Shore" }
+```
+
+and in `mod.toml`, so that the player's own saves are never opened:
+
+```toml
+saves = "separate"
+```
+
+Nothing of the game's story is in it: your start, your maps, your people. With
+[`saves = "separate"`](storage.md#a-mods-own-save-folder) the mod plays in a save folder of its own; turning the mod off gives
+the player's saves back as they were.
+
+- **A new game** begins at `start`: the game's opening is skipped (`opening: "play"` plays it), and once Link is in play he is
+  taken there. What he begins with is your script's: a save that has not begun has no data of yours
+  (`if (!save.get("met")) ...` of `longshot/storage`, then [`items.grant`](items.md) and your flags).
+- **He stays** in your maps: those you made with [`map`](#maps), those you have an entrance or an exit in, and `also`. Coming to
+  another (an exit of the game's, an owl, a song) he is taken back to where he last came by. `stays: false` leaves the rest of
+  the game open to him. An adult whose last entrance and `start` are the child's alone is taken to
+  the first of your entrances that has a place for him; with none he is left where he is, and the log says so.
+- **The game's own maps** may be yours: an entrance of yours in one makes it so. What is in it is the game's, with what you
+  [place](#placements) and [change](#changing-the-games-placements).
+
+A save made in one of your maps starts where Link last arrived, as the game's saves do: the [entrance](#entrances-and-exits) he
+came by is kept with the save. Not changed by an adventure: the title screen, the file list, the map and the quest pages of
+the pause menu, and what the game does when he falls in battle (it starts him at his last arrival). **Preview**: a game run has
+begun one with no opening, saved it, and found Link where he was after a second start of the game; sent to Kakariko, he was brought back.
+
+### Advanced: an adventure from code
+
+```ts
+import { adventure, entrance, map } from "longshot/content";
+
+const isle = map({ id: "Isle", like: "KakarikoVillage_Child", collision: "maps/isle.bphsc" });
+const shore = entrance({ id: "Shore", map: isle, age: "none", position: [0, 1, 0] });
+adventure({ id: "Castaway", start: shore });
+```
+
+## Grottoes
+
+A hole Link falls into, with its cave under it, and the way back up. In the file of [a map](#a-map-by-its-json), with the cave's
+floor and walls a part of the map's ground (in Blender: [an empty with `grotto`](#build-it-in-blender)):
+
+```json
+"grottoes": [{ "id": "Den", "hole": [12, 0, -6], "floor": -20, "face": 90 }]
+```
+
+From code:
+
+```ts
+import { grotto, place } from "longshot/content";
+
+grotto({ id: "Den", map: "HyruleField", age: "child", hole: [120, 40, -60], floor: 16, face: 90 });
+```
+
+A **grotto** is a hole Link falls into and the way back up, made of the game's own parts. In this game a grotto is no map
+of its own: its cave is in the same map, straight under the hole. Falling in, Link goes black and arrives over the cave's
+floor; on the bean leaf there he rises up the shaft, and jumps out beside the hole. The call makes these two ways, and
+nothing you see but the leaf: the hole's look and the cave are yours. In a map of yours the cave's floor and walls are part of its
+[ground](#collision), 20 m or so under the rest; in a map of the game's they are [props](#props), whose boxes are solid.
+
+| Key | What it is | When left out |
+|---|---|---|
+| `hole` | the middle of the hole, at the height of the ground around it | needed |
+| `floor` | the height of the cave's floor straight under it, 8 to 200 m down (the game's are 15 to 77) | needed |
+| `age` | `"child"`, `"adult"`, `"both"`, or `"none"` for a map of no age | both |
+| `face` | the way Link faces as he arrives and as he jumps out, in degrees about y | 0 |
+| `depth` | how far under the ground he is taken in as he falls: `0` for ground with no hole in it, where he has to come down on it from a ledge; at most 5.4 m less than the cave is deep | 1.9 m, as the game |
+| `out` | the place he jumps towards as he comes out; he lands about 2 m from the hole, even if it is farther | 2 m ahead of the hole |
+| `horse` | where his horse waits | 3.52 m ahead of the hole |
+
+He arrives on the leaf, which waits until he has stepped off it: it lifts him the next time he stands there.
+
+**A hole that leads to another map** is an [exit](#entrances-and-exits) down in it: a box as wide as the hole, its top 2 m
+under the edge, so that he is taken as he falls, `to` an entrance of yours in the map below. Stand that entrance 3 m over
+the floor and he drops in, as in the game's caves. He comes back by an exit of that map's own.
+
+The game takes him only as he falls. In a map of yours, leave an opening in the ground: he walks in and drops. The game's
+own ground is not cut, and there `depth: 0` takes him when he drops onto it, not when he walks over it; he may come up on the
+spot then, not beside it. **Preview**: seen in the game, by child Link in Kakariko and by adult Link in a map of a mod's and
+in Hyrule Field: in, onto the leaf, up and out. His horse, 165 m away, was not brought to `horse`; one that waits nearer is
+yet to be tried.
 
 ## Changing the game's placements
 
@@ -783,6 +1386,15 @@ the start (the patch says which): the mod's content is not added.
 
 ## Lights
 
+A light where the game has none: a lamp's, a fire's. In the file of [a map](#a-map-by-its-json), or of the same form in one of
+the game's (`"map": "SomeVillage", "age": "child"`); in Blender, a point light:
+
+```json
+"lights": [{ "id": "Lamp", "position": [4, 1.8, 3.5], "intensity": 10, "color": "#ffce95", "flicker": true }]
+```
+
+From code:
+
 ```ts
 import { light } from "longshot/content";
 
@@ -806,12 +1418,13 @@ game draws around it. It is the light alone; what seems to shine (a lamp, a fire
 Many of the game's maps share one scene of lights: a child's version and the adult's, a temple and its bosses' stages. A map
 with a mod's light has a scene of its own, a copy of the one it had, and so has each map that had its lights through it: a
 light for the child is not there for the adult, nor a temple's at its boss's. The lights of every mod's `light()` add up in
-it. A map of the game's that has no such age is refused by name (a temple is `age: "none"`). A mod that gives the map
+it. A map of the game's that has no such age is refused by name (a temple is `age: "none"`), and **none of your content is
+added** until it is right. A mod that gives the map
 another scene, or other parameters, by a patch or a file of its own is not seen by this: one of the two is then kept, and
 the log says which.
 The game lights each part of the picture with so many lights and no more: sixteen that overlap look right, forty leave
-squares on the ground where some are missing. Forty in one place took 1.2 ms of the graphics card's time a frame (an RTX
-laptop, 60 fps held).
+squares on the ground where some are missing. Forty in one place took 1.2 ms more of the graphics card's time a frame (an RTX
+laptop, from 6.4 to 7.6 ms; 60 fps held).
 **Preview**: seen in the game in both Kakarikos, at Zora's Fountain and in the Deku Tree, with `color`, `temperature` and
 `flicker`, on one PC (Linux, NVIDIA).
 
@@ -1131,6 +1744,40 @@ other mod's has it: `<folder>/<name>.msbt` (a folder of letters, digits and `_`,
 data names it (an event flow, a component of an actor), so it is for your own actors and events: **Preview**, as no game
 run has shown the game reading a new one yet.
 
+## Plants
+
+Grass, moss, stones and undergrowth, as thick as the game's own. By hand in the file of [a map](#a-map-by-its-json); from Blender, a mesh
+with `plants` = `"turf"`, and they grow all over it:
+
+```json
+"plants": [{ "id": "Lawn", "kind": "turf", "plant": 0, "points": [[4, 0, 2], [4.4, 0, 2.3], [5, 0, 1.8]] }]
+```
+
+From code:
+
+```ts
+import { plants } from "longshot/content";
+
+plants({ id: "Lawn", map: "SomeVillage", age: "child", kind: "turf", plant: 0,
+  points: [[4, 40.1, 2], [4.4, 40.1, 2.3], [5, 40.1, 1.8]] });
+```
+
+The game's grass, moss, stones and undergrowth are not actors: a map lists each tuft's place, and the renderer draws them
+in their thousands, swaying and parting for Link. `plants` adds to a map's own list, at your `points` (each on the ground:
+they do not fall to it), and gives a [map of yours](#maps) lists of its own. `plant` is which of the kind's it is, one the map has
+(a map of yours: the map it is `like`); the log names those it has. Each takes its size and its colours from one
+of the game's, spread over them. A plant the map has not, or a point too far out, is left out and the
+others are placed: the log says which. **A map without foliage, or with none of that `kind`, stops your content**: there is
+nothing to go by, and none of your items, actors and maps are added.
+
+A file of the game's with your plants in it is served whole: two mods with plants of one kind in one map, the one lower in the list
+wins. A file of the game's that Longshot would not write back byte for byte, your plants apart, is left as it is, without
+your plants (the log says it cannot be read). The file is made at the first start and kept: it is made again when your plants
+or the game change. In a map of yours, plants have `age: "none"`. **Preview**: a game run has drawn turf made by `plants` in a map of the game's and in a map of the mod's, and undergrowth in
+the latter, and there moss and stones too: each map of the game's has only some of the plants, and the log names those the map a mod's is `like` has. A map's name in another case is the same map: its plants are one file.
+A declaration has at most 4,096 points and 256 KB as JSON. A map of yours that has plants makes its own foliage scene: a
+`FoliageScene` in its `params` is refused.
+
 ## Typed patches
 
 ```ts
@@ -1141,7 +1788,7 @@ patch({ target: "Life/LifeParameters/Enemy_Octorok.game__life__LifeParameters.bg
 ```
 
 Any [patch file](files.md#typed-patches-changing-keys-not-whole-files) a mod's `patches/` folder can hold, as a call: keys of a parameter file
-(`ops`), rows of a table (`rows`), placements of a map (`placements`), its rails (`rails`), texts of a message file
+(`ops`), rows of a table (`rows`), placements of a map and its AI groups (`placements`), its rails (`rails`), texts of a message file
 (`texts`, with `file`; `create` for a file the archive lacks), new flags (`flags`), events of an event flow (`flow`);
 and `from`, to make a new file of another. The content stage writes it as such a file of your mod, so
 it applies, conflicts and is logged exactly as the file would be. It needs the permission **`content.patch`** (low: "Can
@@ -1385,6 +2032,21 @@ nothing (`has("game.songPlayed")` is false).
 **Not saved.** A flag of yours lives from the game's start until it quits, the same in every slot: the game never writes
 it into a save. For a value kept with the playthrough, use [`storage.save.flags`](storage.md#save-flags) (kept beside the
 save, the game never reads it), or, for one of your placements, a saved flag (below).
+
+### Flags that follow the clock
+
+```ts
+const night = flag({ id: "Night", kind: "bool", bind: { hours: [20, 6] } });   // true from 20:00 to 6:00
+```
+
+A bool flag with `bind: { hours: [from, to] }` is set by Longshot while the game's clock is in those hours (over midnight
+where the second is the earlier), in play and while a map loads, so a map comes up as the hour has it: an event flow of
+yours branches on it as on `"ocarina.sung"`, with nothing waiting on your script. Longshot looks at the clock once a
+frame and sets the flag's live value then, before `hourPassed` is told: a flow the game runs in the same frame the hour
+turns still reads the hour before, and from the next frame on the new one. Longshot follows the clock for a mod
+that runs a script (its `main`); a mod of content alone has its hour flags left at their default for now. From a script
+the time is `state().timeOfDay`, the hours as they pass `hourPassed` (`longshot/game`), and `world.setTime` and
+`world.holdTime` set and hold it.
 
 ### Saved flags
 
@@ -1783,6 +2445,21 @@ Many placements, changes or paths of one map file, or texts of one message file,
 items of a mod share one patch for each of the game's tables, which holds at most 10,000 ops and stays under 1 MiB: past
 that the content is refused, with an error that says how large the patch would be.
 
+## Your map's ground, checked as it is made
+
+Of a [map of yours](#maps) made of a model, the stage says in the log's `content:` lines, at each start, what its ground has
+wrong: an entrance with no ground under it, or well above it; an exit, a character or a door that cannot be walked
+to from the entrances; and where Link can walk off the ground with nothing below (not at an exit of yours). It walks the
+model in cells of half a metre (larger for a map more than 1,024 m across: up to 1 m, at 2,048), up ledges of at most 2.2 m, down any fall that ends on ground, through
+water, down a slope too steep to stand on (over 60 degrees) and up one no higher than a ledge: an estimate of what Link can do, so read its lines as places to look at. A floor is a triangle facing up, as the
+collision is solid from the side a triangle faces: one your model has facing down (flipped faces) is no floor, and "no
+ground under" or "cannot be walked to" over a floor that is there can mean its faces are the wrong way round. A map more than 2,048 m across, or with too much
+ground to walk, is not checked (the log says so). It says too an exit with an entrance inside its box (Link arrives in it, and it takes him only once he has
+stepped out and in again), and more entrances that are always there, near each other in one map, than the game holds. What is in no map at all is said as well, for any mod: a placement whose `map` is misspelt, or is your
+map's id where a script gives its name, which the line then tells. None of them stops your content. For a map of the game's, and for what a moving thing blocks, the
+[walk-check](examples/walk-check) example walks the ground around Link by the game's own collision as you play, with the same
+slopes and ledges, and draws where he can go.
+
 ## What is not yet
 
 Not made by this Longshot yet (its game side is the Rust rewrite's; the C before it made them):
@@ -1799,7 +2476,7 @@ Not in the game at all yet:
   nodes](behaviour.md#new-nodes) too: each a class of the game's code). A tree reaches your script through your flags
   ([calls and queries](behaviour.md#calling-your-script-from-a-tree)), with one answer for every actor: an answer for
   each actor is not yet ([why](../dev/reference/behaviour-trees.md#calling-a-mods-code-from-a-tree)).
-- New maps, and new scenes.
+- A map's baked light made from your models: `map()` takes the light of a map of the game's.
 - More than one path a schedule ([Paths and patrols](#not-yet-for-paths)).
 - Control tags the game has no tag for (`{pause}`, `{name}`), and colours other than the key-word highlight: the numbered
   form (`{tag:...}`) writes any tag the game's own texts use.

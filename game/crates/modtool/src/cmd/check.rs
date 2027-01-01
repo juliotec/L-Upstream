@@ -23,6 +23,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
+use content::collision::{FEWER, WALK_TRIANGLES};
 use serde_json::json;
 
 use crate::args::Args;
@@ -187,6 +188,10 @@ pub(crate) fn check(m: &ModDir, report: &mut Report) -> Result<()> {
                 );
             }
         }
+    }
+    content_modules.extend(maps(m, report));
+    for (file, what) in super::map::changed_since(&m.dir, &shipped) {
+        report.warning(super::map::CHANGED, Some(&file), what);
     }
     games(m, report);
     listing(m, &shipped, report);
@@ -872,6 +877,46 @@ fn inside(root: &Path, model_dir: &Path, uri: &str) -> Option<PathBuf> {
     Some(root.join(out))
 }
 
+/// The maps that need no code (`maps/*.json`), as the game's start reads them and in its words: their files, which name
+/// models as a content module's sources do.
+fn maps(m: &ModDir, report: &mut Report) -> Vec<String> {
+    let Ok(man) = &m.manifest else { return Vec::new() };
+    let read = api::loader::stage::map_files(&api::disk::OsDisk, &m.dir);
+    if read.is_empty() {
+        return Vec::new();
+    }
+    let files: Vec<String> = read.files.iter().map(|f| f.path.clone()).collect();
+    let mut error = |why: &str| {
+        let (file, why) = why.split_once(": ").unwrap_or(("maps", why));
+        report.error("content.map", Some(file), why);
+    };
+    if man.anchor.is_some() {
+        error(&format!(
+            "{}: a mod with an \"anchor\" adds no maps of its own: they go in the campaign's maps/",
+            "maps"
+        ));
+        return files;
+    }
+    if !man.adds_content() {
+        error("maps: a map's JSON needs \"content.add\" in \"permissions\": nothing of it is in the game");
+        return files;
+    }
+    let (wrong, notes, ran) = crate::testing_game::content::maps_wrong(&m.dir, man);
+    wrong.iter().for_each(|why| error(why));
+    notes.into_iter().for_each(|note| report.warning("content.map", None, note));
+    if let Err(why) = ran {
+        let first = why.lines().next().unwrap_or_default();
+        report.warning(
+            "content.map",
+            Some("maps"),
+            format!(
+                "its maps are not looked at whole: its content module does not run here ({first}); mod test runs it"
+            ),
+        );
+    }
+    files
+}
+
 /// The mod's images and models, as the game reads them. A glTF is a world layer's model (`gfx.model`), or a content one
 /// (`content.model({ gltf })`), whose mesh alone is read: the content module's sources (`content`) say which by a `gltf`
 /// key with the file as its value. A file they name in another way, or in code this does not run, may be either: where
@@ -879,7 +924,12 @@ fn inside(root: &Path, model_dir: &Path, uri: &str) -> Option<PathBuf> {
 /// left to that submod's own check, which has the modules that name it.
 fn assets(m: &ModDir, shipped: &[Shipped], content: &BTreeSet<String>, report: &mut Report) {
     let read = |rel: &String| std::fs::read_to_string(m.dir.join(rel)).ok();
-    let sources: Vec<(&String, String)> = content.iter().filter_map(|f| Some((f, read(f)?))).collect();
+    // (a map's file as a module that holds it: what it names is found the same way)
+    let source = |rel: &String| {
+        let text = read(rel)?;
+        Some(if rel.ends_with(".json") { ("maps.js".to_owned(), format!("({text})")) } else { (rel.clone(), text) })
+    };
+    let sources: Vec<(String, String)> = content.iter().filter_map(source).collect();
     // (a campaign's inline submod names its own files, by paths from its own folder)
     let inline = files::inline_submod_folders(&m.dir);
     let of_inline = |rel: &str| inline.iter().any(|d| rel.starts_with(d.as_str()));
@@ -893,10 +943,29 @@ fn assets(m: &ModDir, shipped: &[Shipped], content: &BTreeSet<String>, report: &
         .filter_map(|(rel, src)| Scan::read(src, rel).ok())
         .flat_map(|s| s.literal_properties("gltf").collect::<Vec<_>>())
         .collect();
+    // (what a map's collision is made of: its triangles alone are read, many more of them than are drawn)
+    let grounds: BTreeSet<String> = sources
+        .iter()
+        .filter_map(|(rel, src)| Scan::read(src, rel).ok())
+        .flat_map(|s| ["collision", "model", "navmesh"].map(|p| s.literal_properties(p).collect::<Vec<_>>()).concat())
+        .filter(|f| f.ends_with(".glb"))
+        .collect();
+    let walked: BTreeSet<String> = sources
+        .iter()
+        .filter_map(|(rel, src)| Scan::read(src, rel).ok())
+        .flat_map(|s| s.literal_properties("navmesh").collect::<Vec<_>>())
+        .collect();
     let quotes = |src: &str, rel: &str| ['"', '\'', '`'].iter().any(|q| src.contains(&format!("{q}{rel}{q}")));
     for f in shipped {
         let lower = f.rel.to_ascii_lowercase();
         let png = lower.ends_with(".png");
+        // (a map's collision the mod brings as the game stores it; one in a zstd frame is looked at as the game starts)
+        if lower.ends_with(".bphsc")
+            && let Ok(bytes) = std::fs::read(&f.path)
+            && let Err(e) = content::collision::compound_file_ok(&bytes)
+        {
+            report.error("asset.collision", Some(&f.rel), format!("{e} (a file as a map's \"collision\" takes it)"));
+        }
         if !png && !lower.ends_with(".gltf") && !lower.ends_with(".glb") {
             continue;
         }
@@ -923,8 +992,45 @@ fn assets(m: &ModDir, shipped: &[Shipped], content: &BTreeSet<String>, report: &
         if !has_mesh {
             continue;
         }
-        let mesh = content::assets::gltf_mesh(&bytes);
         let model = models.contains(&f.rel);
+        let ground = content::collision::model_ok(&bytes);
+        if grounds.contains(&f.rel) {
+            if let Err(e) = &ground {
+                report.error("asset.gltf", Some(&f.rel), format!("{e} (a model as a map's collision reads it)"));
+                continue;
+            }
+            // (a map's walking mesh is made of the model "navmesh" names, or of its collision's where it names none)
+            if walked.contains(&f.rel) || !sources.iter().any(|(_, s)| s.contains("navmesh")) {
+                match content::collision::walk_ok(&bytes) {
+                    Err(e) => report.warning(
+                        "asset.gltf",
+                        Some(&f.rel),
+                        format!("characters will not walk by themselves in it: {e}"),
+                    ),
+                    // (one that fills half of it says so: the scenery is made simpler for what is left)
+                    Ok(walk) if walk.triangles * 2 > WALK_TRIANGLES => {
+                        let has =
+                            format!("{} triangles, of {WALK_TRIANGLES} at most in a walking mesh", walk.triangles);
+                        let off = walk.off.map(|off| {
+                            format!("{has}: characters walk on a plainer make of it, up to {:.0} cm off", off * 100.0)
+                        });
+                        match off {
+                            Some(off) if walk.is_rough() => {
+                                report.warning("asset.gltf", Some(&f.rel), format!("{off}. For a nearer one: {FEWER}"));
+                            }
+                            Some(off) => report.hint("asset.gltf", &f.rel, off),
+                            None => report.hint("asset.gltf", &f.rel, format!("{has}: the map's scenery has the rest")),
+                        }
+                    }
+                    Ok(_) => {}
+                }
+            }
+            // (drawn too, when an actor or another of the mod's scripts names it)
+            if !model && !scripts.iter().any(|s| quotes(s, &f.rel)) {
+                continue;
+            }
+        }
+        let mesh = content::assets::gltf_mesh(&bytes);
         if model {
             if let Err(e) = &mesh {
                 report.error("asset.gltf", Some(&f.rel), format!("{e} (a model as content.model reads it)"));
@@ -952,6 +1058,12 @@ fn assets(m: &ModDir, shipped: &[Shipped], content: &BTreeSet<String>, report: &
         match (content::assets::gltf::read_with_game(&bytes, &mut external, Some(&mut game), &limits), &mesh) {
             (Err(e), Ok(_)) if !content.is_empty() => {
                 let why = format!("{e} (gfx.model would refuse it; content.model reads its mesh alone, and can)");
+                report.warning("asset.gltf", Some(&f.rel), why);
+            }
+            // (a name the content module makes may be a map's collision)
+            (Err(e), Err(_)) if !content.is_empty() && ground.is_ok() => {
+                let why =
+                    format!("{e} (gfx.model would refuse it, content.model too; a map's collision can be made of it)");
                 report.warning("asset.gltf", Some(&f.rel), why);
             }
             (Err(e), _) => {
@@ -1776,6 +1888,90 @@ mod tests {
             let (e, w) = (check_of(&dir), findings_of(&dir, Severity::Warning));
             assert!(!has(&e, &["asset.gltf"]) && !has(&w, &["asset.gltf"]), "{}: {e:#?} {w:#?}", dir.display());
         }
+    }
+
+    #[test]
+    fn a_script_that_gives_a_maps_id_for_its_name_is_told_the_name() {
+        let asks = json!({ "content": "content.js", "permissions": ["content.add"], "multiplayer": "all" });
+        let src = "import { place } from \"longshot/content\";\n\
+                   place({ id: \"Pot\", map: \"Cave\", age: \"none\", actor: \"Obj_Pot\", position: [0, 0, 0] });\n";
+        let map = r#"{"id": "Cave", "like": "SageRoom"}"#;
+        let s = test_mod("check-map-name", asks, &[("content.js", src), ("maps/cave.json", map)]);
+        let w = findings_of(s.path(), Severity::Warning);
+        assert!(has(&w, &["content.map", "place Pot: not in the game", "the mod's own map \"Cave\" is \"M"]), "{w:#?}");
+    }
+
+    /// #3804 review 8558: a map's collision may be of more triangles than are drawn, and of any picture: it is checked as
+    /// the stage reads it.
+    #[test]
+    fn a_maps_collision_is_checked_as_the_content_stage_reads_it() {
+        // (a floor of `n` triangles, each of its own corners, one after another along x)
+        let glb = |n: usize| {
+            let mut bin = Vec::with_capacity(36 * n);
+            for k in 0..n {
+                let x = k as f32 * 0.01;
+                for p in [[x, 0.0, 0.0], [x, 0.0, 1.0], [x + 0.01, 0.0, 0.0]] {
+                    p.iter().for_each(|v: &f32| bin.extend_from_slice(&v.to_le_bytes()));
+                }
+            }
+            let mut doc = format!(
+                r#"{{"asset": {{"version": "2.0"}}, "nodes": [{{"mesh": 0}}],
+                "meshes": [{{"primitives": [{{"attributes": {{"POSITION": 0}}}}]}}],
+                "accessors": [{{"bufferView": 0, "componentType": 5126, "count": {}, "type": "VEC3"}}],
+                "bufferViews": [{{"buffer": 0, "byteLength": {}}}], "buffers": [{{"byteLength": {}}}]}}"#,
+                3 * n,
+                bin.len(),
+                bin.len()
+            )
+            .into_bytes();
+            doc.resize(doc.len().next_multiple_of(4), b' ');
+            let mut out = b"glTF".to_vec();
+            for v in [2, (28 + doc.len() + bin.len()) as u32, doc.len() as u32, 0x4E4F_534A] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            out.extend(doc);
+            for v in [bin.len() as u32, 0x004E_4942] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            out.extend(bin);
+            out
+        };
+        let walked = |slug: &str, named: &str, walk: &str, n: usize| {
+            let asks = json!({ "content": "content.js", "permissions": ["content.add"], "multiplayer": "all" });
+            let src = format!(
+                "import {{ map }} from \"longshot/content\";\nconst dir = \"maps/\";\n\
+                 map({{ id: \"Cave\", like: \"SageRoom\", collision: {named}{walk} }});\n"
+            );
+            let s = test_mod(slug, asks, &[("content.js", &src)]);
+            std::fs::create_dir_all(s.path().join("maps")).unwrap();
+            std::fs::write(s.path().join("maps/cave.glb"), glb(n)).unwrap();
+            let said = [Severity::Warning, Severity::Hint].map(|of| findings_of(s.path(), of)).concat();
+            (check_of(s.path()), said)
+        };
+        let of = |slug: &str, named: &str, n: usize| walked(slug, named, ", navmesh: false", n);
+        // (its characters' walking mesh is of fewer triangles: said, unless the map says it wants none)
+        let (e, w) = walked("check-ground-walk", "\"maps/cave.glb\"", "", 20_000);
+        assert!(!has(&e, &["maps/cave.glb"]) && has(&w, &["maps/cave.glb", "8192 at most"]), "{e:#?} {w:#?}");
+        let (e, w) = walked("check-ground-few", "\"maps/cave.glb\"", "", 200);
+        assert!(!has(&e, &["maps/cave.glb"]) && !has(&w, &["maps/cave.glb"]), "{e:#?} {w:#?}");
+        for (slug, named) in [
+            ("check-ground", "\"maps/cave.glb\""),
+            ("check-ground-of", "{ model: \"maps/cave.glb\", ground: \"grass\" }"),
+        ] {
+            let (e, w) = of(slug, named, 250_000);
+            assert!(!has(&e, &["maps/cave.glb"]) && !has(&w, &["maps/cave.glb"]), "{slug}: {e:#?} {w:#?}");
+        }
+        let (e, w) = of("check-ground-made", "dir + \"cave.glb\"", 250_000);
+        assert!(!has(&e, &["maps/cave.glb"]) && has(&w, &["maps/cave.glb", "a map's collision can"]), "{e:#?} {w:#?}");
+        // (and one the mod brings as the game stores it)
+        let asks = json!({ "content": "content.js", "permissions": ["content.add"], "multiplayer": "all" });
+        let src = "import { map } from \"longshot/content\";\nmap({ id: \"Cave\", like: \"SageRoom\", collision: \"cave.bphsc\" });\n";
+        let s = test_mod("check-ground-own", asks, &[("content.js", src)]);
+        std::fs::write(s.path().join("cave.bphsc"), b"Phive, but no such file").unwrap();
+        let e = check_of(s.path());
+        assert!(has(&e, &["asset.collision cave.bphsc", "not a Phive file"]), "{e:#?}");
+        let (e, _) = of("check-ground-large", "\"maps/cave.glb\"", 500_001);
+        assert!(has(&e, &["asset.gltf maps/cave.glb", "as a map's collision reads it"]), "{e:#?}");
     }
 
     /// Only a `gltf: "..."` in the content module makes a file a content model. One it (or a module it imports) names in

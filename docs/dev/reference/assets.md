@@ -103,8 +103,8 @@ has `IsRetarget` in both and `RetargetModel` in the component only, as the game'
 as the outputs are made: `GameFiles::animations_of` is an actor's list. They are named in the lists and checked as a mod's
 are; nothing of them is copied.
 
-**What is said of a character.** `Content::notes`, as the outputs are made, kept in their folder (`notes.txt`) and said at
-each start: no clip of a walk (`WALK_CLIPS`) for a walker of a routine, none of standing (`WAIT_CLIPS`) for a walker or a
+**What is said of a character.** `Content::notes`, as the outputs are made, kept in their folder (`notes.txt`, with what is
+said of the ways, `Content::way_notes`, and of a map's ground, `plan/ground.rs`) and said at each start: no clip of a walk (`WALK_CLIPS`) for a walker of a routine, none of standing (`WAIT_CLIPS`) for a walker or a
 new actor with a schedule. Of the game's 342 people and animals with a schedule, 18 have no clip of standing and are given
 one by their schedules and talks wherever they are; of the 75 whose schedules walk a rail or go home, one has no walk, a
 poe that floats along (its `MovingAS` is another). So both are said and neither is refused.

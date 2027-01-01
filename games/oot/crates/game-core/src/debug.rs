@@ -14,7 +14,7 @@
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, TryLockError};
 
 use game_sites::SiteCx;
@@ -47,6 +47,9 @@ static BENCHMARK_HEARTS: AtomicBool = AtomicBool::new(false);
 static INVINCIBLE: AtomicBool = AtomicBool::new(false);
 /// Freeze day passage (the Cheats mod's row): the clock takes no step (`frame.wholeTimeOfDay`). Off by default.
 static DAY_FROZEN: AtomicBool = AtomicBool::new(false);
+/// Day speed (the Cheats mod's row) in percent of the game's own: the clock's step is taken at it, times the mods'
+/// speeds (`crate::video`'s `time_of_day_rate`). 100 (as shipped) by default.
+static DAY_SPEED: AtomicU16 = AtomicU16::new(100);
 /// The Debug tab's action waiting for Link's next update (`HOS_OPT_CHEAT_ACTION`'s take), 0 none.
 static MENU_ACTION: AtomicI32 = AtomicI32::new(0);
 /// The live input file's `!cheat <action>` waiting (test runs: `game_live_cheat`), 0 none.
@@ -266,6 +269,18 @@ pub fn set_day_frozen(on: bool) {
 #[must_use]
 pub fn day_frozen() -> bool {
     DAY_FROZEN.load(Ordering::Relaxed)
+}
+
+/// Sets Day speed (default 100): how fast the time of day runs, in percent, times the mods' own speeds
+/// ([`crate::video::set_clock_rate`]). Freeze day passage stops the clock whatever it says.
+pub fn set_day_speed_percent(percent: u16) {
+    DAY_SPEED.store(percent, Ordering::Relaxed);
+}
+
+/// Day speed in percent.
+#[must_use]
+pub fn day_speed_percent() -> u16 {
+    DAY_SPEED.load(Ordering::Relaxed)
 }
 
 /// Sets whether the Debug tools are on (the Cheats mod, as its rows say; off when it stops). Off: the actions waiting
@@ -742,6 +757,8 @@ impl Tools {
         // (a teleport's own arrival, a mod's entrance: moved out with its ask)
         let mut arrive: Option<travel::Entrance> = None;
         let mut keep_position = false;
+        // (a mod's travel to a place of its own has no action code: an input recording has the mod make it again)
+        let mut bridge_place: Option<travel::Arrival> = None;
         if code == 0
             && let Some((ticket, ask)) = travel::take()
         {
@@ -757,6 +774,7 @@ impl Tools {
                     bridge_starter = starter;
                     arrive = at;
                 }
+                Ask::Place(to) => bridge_place = Some(to),
             }
         }
         // (issue 1113) an input recording's playback gives the recording's actions at their frame and takes none of
@@ -772,6 +790,7 @@ impl Tools {
             keep_position = false;
             bridge_starter = None;
             arrive = None;
+            bridge_place = None;
             if let Some(t) = bridge.take() {
                 travel::finish(t, Outcome::Refused(Refusal::RecordingPlays));
             }
@@ -793,6 +812,12 @@ impl Tools {
         self.player_speed(components);
         self.travel.refresh_map(g, now);
         let action = Action::from_code(code);
+        if let Some(to) = bridge_place {
+            let r = self.travel.travel_to(g, actor, to);
+            if let Some(t) = bridge.take() {
+                travel::finish(t, Outcome::of(r));
+            }
+        }
         match action {
             Some(Action::Inventory { item, op }) => {
                 inventory_edit(g, item, op);
@@ -856,8 +881,7 @@ impl Tools {
             return set_time(g, hour); // (it says so)
         }
         let mgr = GameData::current();
-        let step = mgr.and_then(|m| m.number(FlagKind::Enum, layout::DEKU_TREE_STEP));
-        let locks = clock_locks(step, |flag| mgr.and_then(|m| m.bool(flag)));
+        let locks = clock_locks_now(mgr);
         let Some(mgr) = mgr.filter(|_| locks.iter().any(Option::is_some)) else { return set_time(g, hour) };
         for lock in locks.iter().flatten() {
             if let Err(e) = mgr.set_bool_queued(g, lock.flag, lock.free) {
@@ -1634,6 +1658,18 @@ fn clock_locks(step: Option<i64>, flag: impl Fn(u32) -> Option<bool>) -> [Option
     .map(|l| (flag(l.flag) == Some(!l.free)).then_some(l))
 }
 
+/// [`clock_locks`] as the save's flags are now.
+fn clock_locks_now(mgr: Option<GameData>) -> [Option<ClockLock>; 2] {
+    let step = mgr.and_then(|m| m.number(FlagKind::Enum, layout::DEKU_TREE_STEP));
+    clock_locks(step, |flag| mgr.and_then(|m| m.bool(flag)))
+}
+
+/// Whether the story holds the clock now ([`clock_locks`]): the clock's update drops a time asked for while it does.
+#[must_use]
+pub fn clock_held() -> bool {
+    clock_locks_now(GameData::current()).iter().any(Option::is_some)
+}
+
 /// The world, while it has a clock and this game build the call that sets it.
 fn world_with_clock() -> Option<u64> {
     mem::read_ptr(Location::state_world.addr(), 0)
@@ -1641,15 +1677,28 @@ fn world_with_clock() -> Option<u64> {
         .filter(|&w| layout::SET_TIME.exists() && layout::WORLD_CLOCK.read_ptr(w).is_some())
 }
 
+/// Sets the world clock (`ExecuteWmSetTime`'s call), `seconds` since midnight (taken modulo a day): whether it was there
+/// to set. The clock's next update takes it, or drops it while the story holds the clock: ask [`clock_held`] first.
+/// From a guest thread only.
+pub fn set_clock(caller: &mut impl crate::call::Caller, seconds: u64) -> bool {
+    let Some(world) = world_with_clock() else { return false };
+    calls::set_world_time(caller, world, seconds % 86_400).is_ok()
+}
+
+/// Whether this build can set the world clock ([`set_clock`]).
+#[must_use]
+pub fn clock_settable() -> bool {
+    layout::SET_TIME.exists()
+}
+
 /// Sets the world clock to `hour`:00 (`game_set_time`): `ExecuteWmSetTime` passes seconds since midnight to the world
 /// manager.
 pub fn set_time(g: &mut GuestCtx<'_>, hour: u32) {
-    let Some(world) = world_with_clock() else {
+    if set_clock(g, u64::from(hour) * 3600) {
+        log::info(&format!("cheats: requested {hour:02}:00"));
+    } else {
         log::info("cheats: world clock unavailable");
-        return;
-    };
-    let _ = calls::set_world_time(g, world, u64::from(hour) * 3600);
-    log::info(&format!("cheats: requested {hour:02}:00"));
+    }
 }
 
 /// A pouch edit (`game_edit_pouch`): one of [`layout::POUCH_EDIT_ITEMS`] changed by -10 to 10, by its action code.
@@ -2552,6 +2601,18 @@ mod tests {
         assert_eq!(held(Some(true), Some(true)), [None, first_night], "the first adult night");
         assert_eq!(held(Some(true), Some(false)), [None, None], "the clock runs");
         assert_eq!(held(None, None), [None, None], "not read: nothing to let go");
+    }
+
+    #[test]
+    fn the_clock_is_held_while_a_lock_of_the_story_is_on() {
+        for (arrived, night, held) in [(false, false, true), (true, true, true), (true, false, false)] {
+            let (flags, times) = clock_game(arrived, night);
+            assert_eq!(clock_held(), held, "arrived {arrived}, first adult night {night}");
+            assert!(flags.borrow().is_empty() && times.borrow().is_empty(), "asking changes nothing");
+        }
+        clock_game(false, false);
+        crate::locations::fake::set(Location::flags_manager, 0);
+        assert!(!clock_held(), "no save's flags to read");
     }
 
     const ARRIVAL: &[u8] = b"HyruleField_ArriveEntrance";

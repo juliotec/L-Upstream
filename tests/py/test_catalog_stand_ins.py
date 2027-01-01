@@ -100,6 +100,27 @@ class StandIns(unittest.TestCase):
         box[self.script.MADE] = self.script.held(box)
         return box
 
+    def test_one_window_has_the_game_s_objects_and_a_map_s_settings_in_one_tab(self):
+        shown = []
+        bpy = types.ModuleType("bpy")
+        events = ("save_pre", "save_post", "save_post_fail", "load_post", "undo_post", "redo_post")
+        bpy.app = types.SimpleNamespace(handlers=types.SimpleNamespace(persistent=lambda f: f, **{e: [] for e in events}))
+        bpy.types = types.SimpleNamespace(Operator=object, Panel=object, Scene=type("Scene", (), {}))
+        bpy.props = types.SimpleNamespace(StringProperty=lambda **_: None, EnumProperty=lambda **p: p["name"])
+        bpy.utils = types.SimpleNamespace(register_class=shown.append)
+        with mock.patch.dict(sys.modules, {"bpy": bpy}), mock.patch.object(sys, "path", list(sys.path)):
+            window = load(ROOT / "game/crates/modtool/src/cmd/blender/open.py", "window")
+            sys.modules.pop("settings"), sys.modules.pop("stand_ins")
+        sky = {"key": "sky", "shown": "Sky", "about": "", "values": [], "maps": True}
+        with mock.patch.object(window.stand_ins, "after_load") as opened:
+            window.start({"catalog": "there", "note": ["no game"],
+                          "map": {"bases": [], "settings": [sky], "says": {}, "maps": ["Market"], "unknown": ""}})
+        panels = [c for c in shown if hasattr(c, "bl_category")]
+        self.assertEqual([(c.bl_label, c.bl_category) for c in panels], [("The game's objects", "Longshot"), ("Map", "Longshot")])
+        self.assertEqual((bpy.types.Scene.longshot_sky, opened.call_count), ("Sky", 1))
+        self.assertEqual((window.stand_ins.CATALOG["folder"], window.stand_ins.CATALOG["note"]), ("there", ["no game"]))
+        self.assertTrue(all(getattr(bpy.app.handlers, e) for e in events), "the saves are watched")
+
     def test_what_the_catalog_says_is_read_again_only_when_it_changed(self):
         self.assertEqual(self.script.catalog(), ({}, {}), "no catalog")
         pot = {"file": "game/models/Pot.glb", "box": None}

@@ -1268,7 +1268,8 @@ fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, 
     }
     if let Some(v) = f.get("headings") {
         let SettingType::Choice { options } = &spec.kind else { return Err("\"headings\" is for a choice".into()) };
-        n.headings = headings_of(v, options.len())?;
+        // (one may head the list the choices go on with, `choicesFrom`: at the first place past the options)
+        n.headings = headings_of(v, options.len() + usize::from(f.has("choicesFrom")))?;
     }
     n.stops_at_ends = f.flag("stopsAtEnds")?;
     n.wraps = f.flag("wraps")?;

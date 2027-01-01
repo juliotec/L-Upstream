@@ -132,7 +132,7 @@ impl<'a> Needs<'a> {
             dependencies: &m.dependencies,
             min_nightly: m.min_nightly,
             games: m.games.as_deref(),
-            files_only: m.entry.is_none() && m.content.is_none() && m.sites == 0,
+            files_only: m.entry.is_none() && !m.adds_content() && m.sites == 0,
             builds: &m.builds,
             requires: &m.requires,
         }

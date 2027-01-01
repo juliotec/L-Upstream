@@ -44,6 +44,24 @@ pub fn is_old_name(name: &str) -> bool {
     name.eq_ignore_ascii_case(OLD_NAME)
 }
 
+/// The most bytes of an owner or a name in a mod's id.
+const ID_PART: usize = 64;
+
+/// Whether `id` is a mod's id: `"owner/name"`, each part 1 to 64 of a-z 0-9 . _ -, starting and ending with a letter or a
+/// digit, no two of . _ - together.
+#[must_use]
+pub fn is_mod_id(id: &str) -> bool {
+    let plain = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let part = |s: &[u8]| {
+        (1..=ID_PART).contains(&s.len())
+            && plain(s[0])
+            && s.iter()
+                .enumerate()
+                .all(|(i, &c)| plain(c) || (matches!(c, b'-' | b'_' | b'.') && s.get(i + 1).is_some_and(|&n| plain(n))))
+    };
+    id.split_once('/').is_some_and(|(owner, name)| part(owner.as_bytes()) && part(name.as_bytes()))
+}
+
 /// Whether the folder `dir` has a manifest file.
 #[must_use]
 pub fn has(dir: &Path) -> bool {

@@ -10,7 +10,8 @@
 //! **Its data** is the mod's own `debug.json`: `rows`, each inventory row's pouch names (a tiered row's lowest first);
 //! `items`, every pouch name by section with its label and its kind (`have`: Link has it or not; `amount`: a count), in
 //! the order of `game_core::travel::INVENTORY_ITEMS`, as an edit names an item by its place; and the teleport list's
-//! sections over `game_core::travel::DESTINATIONS`, which `mod.toml`'s headings repeat (the tests check all agree).
+//! sections over `game_core::travel::DESTINATIONS`, which `mod.toml`'s headings repeat (the tests check all agree). The
+//! last section, after every destination, is the running mods' places (`api::mod_places`, [`mod_place_of`]).
 
 use std::sync::OnceLock;
 
@@ -60,12 +61,19 @@ pub fn action_of(key: &str, mut choice: impl FnMut(&str) -> i64) -> Option<i32> 
         SET_TIME => HOUR_ACTION + index(choice(CLOCK_HOUR), 24),
         // (the menu's choice in its own order, the action by the destination's number: numbers never move)
         TELEPORT => {
-            let i = index(choice(TELEPORT_TO), game_core::travel::MENU_ORDER.len());
-            TELEPORT_ACTION + i32::try_from(game_core::travel::menu_destination(i as usize).unwrap_or(0)).unwrap_or(0)
+            let i = usize::try_from(choice(TELEPORT_TO)).unwrap_or(0);
+            TELEPORT_ACTION + i32::try_from(game_core::travel::menu_destination(i)?).unwrap_or(0)
         }
         SWITCH_AGE => AGE_ACTION,
         _ => return None,
     })
+}
+
+/// The place of a mod's a value of [`TELEPORT_TO`] stands for, by its number in `api::mod_places`: the list goes on with
+/// them after the game's own. `None` for one of the game's.
+#[must_use]
+pub fn mod_place_of(choice: i64) -> Option<usize> {
+    usize::try_from(choice).ok()?.checked_sub(game_core::travel::MENU_ORDER.len())
 }
 
 /// The actions that set item `item` (an index of [`game_core::travel::INVENTORY_ITEMS`]) from `have` to `want`, at most
@@ -281,7 +289,10 @@ mod tests {
         let places: Vec<String> =
             game_core::travel::MENU_ORDER.iter().map(|&i| game_core::travel::DESTINATIONS[i].name.to_owned()).collect();
         assert_eq!(choices(TELEPORT_TO), places, "the teleport list is the destinations in the menu's order");
-        assert!(d.teleport_sections.iter().all(|s| s.first < places.len()));
+        let (mods, own) = d.teleport_sections.split_last().unwrap();
+        assert!(own.iter().all(|s| s.first < places.len()));
+        assert_eq!(mods.first, places.len(), "the mods' places come after every one of the game's");
+        assert_eq!((mod_place_of(32), mod_place_of(33), mod_place_of(35)), (None, Some(0), Some(2)));
         let m = crate::manifest();
         let headings = m.settings.iter().find(|s| s.key == TELEPORT_TO).map(|s| s.native.headings.clone());
         let want: Vec<(String, i64)> =
@@ -341,6 +352,7 @@ mod tests {
         assert_eq!(action_of(RETURN_TO_MARK, at), Some(3));
         assert_eq!(action_of(SET_TIME, at), Some(107));
         assert_eq!(action_of(TELEPORT, at), Some(1004));
+        assert_eq!(action_of(TELEPORT, |_| 33), None, "a mod's place is none of the game's destinations");
         assert_eq!(action_of(SWITCH_AGE, at), Some(999));
         assert_eq!(action_of(CLOCK_HOUR, at), None, "a choice acts on nothing");
         assert_eq!(action_of(SET_TIME, |_| 99), Some(123), "clamped to the hours");

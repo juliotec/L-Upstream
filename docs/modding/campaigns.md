@@ -256,9 +256,11 @@ Here now, for a campaign and for any mod:
   their own, [lights](content.md#lights), [items](content.md#items) and [models](assets.md#models-from-gltf);
 - [cutscenes](cinematics.md) from files, and [the game's own events](game-events.md#starting-an-event-of-the-game-playevent)
   started by name;
-- [its own title screen](title-menu.md): logo, video and music.
+- [its own title screen](title-menu.md): logo, video and music;
+- [maps](content.md#maps) of its own, from a Blender file and a JSON, with no code ([your first campaign](first-campaign.md)
+  makes one).
 
-Planned next: the same things made from data files alone (a map, a talk, a character, an item, a shop each a file of the
+Planned next: the other things made from data files alone too (a talk, a character, an item, a shop each a file of the
 campaign's folder), so that a campaign needs no code for them; then the editors below.
 
 ### What moves from Zirem's work
@@ -447,7 +449,7 @@ the campaign's without being replaced. The first use is a story told in time:
 
 None of this is for campaigns alone: a mod over the original story extends the game's actors with the same tables.
 What it needs of the engine is schedules that depend on the day or a flag, and an actor event that names its placement
-(the time of day is set from a script now: `game.setTime`).
+(the time of day is set from a script now: [`world.setTime`](writes.md#the-clock)).
 
 ## Checking a campaign's data
 

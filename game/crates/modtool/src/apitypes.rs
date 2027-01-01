@@ -11,13 +11,15 @@
 //!   `longshot/settings`' `get` and `set` take only its ids).
 //!
 //! - `types/mod.schema.json`: the manifest's JSON Schema ([`api::manifest::schema`]), for an editor with no network; the
-//!   manifest names the served copy (its `#:schema` line, [`reference`]).
+//!   manifest names the served copy (its `#:schema` line, [`reference`]);
+//! - `types/map.schema.json`: a map's file's ([`whole::SCHEMA`]), whose `$schema` names the served copy.
 //!
 //! None ships: `types/` is the author's ([`crate::files`]).
 
 use std::path::Path;
 
 use api::manifest::{ModManifest, SettingType, schema};
+use content::plan::whole;
 
 use crate::error::{Error, Result};
 
@@ -105,6 +107,7 @@ pub(crate) fn write(dir: &Path, m: Option<&ModManifest>) -> Result<Vec<(&'static
         (API_FILE, write_if_changed(dir, API_FILE, LONGSHOT_DTS)?),
         (TESTING_FILE, write_if_changed(dir, TESTING_FILE, TESTING_DTS)?),
         (schema::LOCAL_FILE, write_if_changed(dir, schema::LOCAL_FILE, &schema::text())?),
+        (whole::LOCAL_FILE, write_if_changed(dir, whole::LOCAL_FILE, whole::SCHEMA)?),
     ];
     if let Some(m) = m {
         out.push((ENV_FILE, write_if_changed(dir, ENV_FILE, &env_types(m))?));

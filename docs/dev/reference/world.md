@@ -206,15 +206,21 @@ overlap above his head, nothing. Characters, objects and water are still to be t
 
 ## Destinations and travel
 
-`world.destinations()` lists the maps a mod may travel to; `world.travel(map)` and `player.setAge(age)` ask for a map
-change. Both go into the host's one queue of map changes (`game_core::travel::ask_teleport`, `ask_age`), shared with the Debug
-tab, the control bridge and the input movie: one at a time, a later ask replacing one not taken yet, the outcome kept by
-its ticket. At most 8 asks wait at once, all mods together.
+`world.destinations()` lists the maps a mod may travel to; `world.travel(map)`, `world.travelTo(entrance)` (and a mod's
+exits) and `player.setAge(age)` ask for a map change. All go into the host's one queue of map changes
+(`game_core::travel::ask_teleport`, `ask_teleport_by`, `ask_while_here`, `ask_place`, `ask_age`), shared with the Debug tab, the control bridge and the input
+movie: one at a time, a later ask replacing one not taken yet, the outcome kept by its ticket. At most 8 asks wait at
+once, all mods together.
 
 A map change in this game runs only through an event: an entrance actor asks for `Dm_SY_BancChangeGo` with
 `NextBanc`, `NextStartPos` and `BootEventName`, the event calls GameSystemActor's ReserveBancChange, and the map loads
 when the event ends. The teleport sends that same request at Link's next update, on the thread that updates him. A
-request the game answers and then drops (nothing reserved, Link still there) is sent once more 1.5 s later.
+request the game answers 0 and then drops (nothing reserved, Link still there) is sent once more 1.5 s later, unless it
+is past the 8 s guard by then (the pause menu was open) or its asker gave it up (`give_up`). An answer of 0 can also be
+only slow, so what became of such a request is decided by `late`: taken once the map asked for is reserved or Link is in
+it, not taken once nothing is under way at the next look. The game stands still in the pause menu, so at Link's first
+update past the guard nothing is decided by its absence: it is looked at once more, 1.5 s later. `ticket_outcome` says
+whether a ticket still waits for that.
 
 The world step (each frame after `update`, before the Promises settle) settles each travel by its ticket: `{ done,
 map, why }` once sent (with `why` when the event manager did not take it), not done when refused, replaced by a later
@@ -260,6 +266,11 @@ teleport. Not `Dm_Kokiri_0175` (adult, `WarpFromForestTemple`), not `KokiriFores
 every later map change (four resends two seconds apart: `travel-black`), so the game is soft-locked. Neither did an
 event of the child's map sent with the adult (a playtest, 2026-12-07). Why an event never starts is open (perhaps
 `Dm_SY_BancChangeGo` needs a parameter the request lacks), so `world.travel` has no option for it.
+
+A travel to a mod's entrance sets the entrance's flag before it is asked for and puts the flags back when it is not
+taken, so it waits for the word on an answer of 0 (its flags, and `travelTo`'s Promise), the 30 s not counted then: with
+the flag cleared under a travel the game still takes, the arrival never starts. Another save loaded, or the title screen,
+ends the wait (`arrivals_drop`): the travel was the last save's.
 
 ## The world's state
 

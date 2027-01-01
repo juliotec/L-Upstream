@@ -606,7 +606,71 @@ pub(crate) fn on_frame_whole_water(cx: &mut SiteCx<'_, '_>) -> i32 {
     0
 }
 
-/// `frame.wholeTimeOfDay`: `w8`, the game seconds the clock goes on this frame; 0 while Freeze day passage holds it.
+/// The site the time of day's speed is set at.
+const TIME_OF_DAY_SITE: &str = "frame.wholeTimeOfDay";
+
+/// How fast the mods let the time of day run (the mod API's `world.setTimeScale` and `holdTime`): an `f32`'s bits, 1 the
+/// game's own speed, 0 stopped.
+static CLOCK_RATE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+
+/// The fastest the time of day is let run: a day of about 12 minutes of play in 12 seconds.
+pub const CLOCK_RATE_MAX: f32 = game_api::clock::RATE_MAX;
+
+/// Sets how fast the mods let the time of day run from the next frame: 1 the game's own speed, 0 stopped, at most
+/// [`CLOCK_RATE_MAX`] (a value out of range or NaN is clamped, NaN to 1). Any thread.
+pub fn set_clock_rate(rate: f32) {
+    let rate = if rate.is_nan() { 1.0 } else { rate.clamp(0.0, CLOCK_RATE_MAX) };
+    CLOCK_RATE.store(rate.to_bits(), Ordering::Relaxed);
+}
+
+/// How fast the mods let the time of day run now ([`set_clock_rate`]): the player's Day speed and Freeze day passage
+/// (the Cheats page) are not in it.
+#[must_use]
+pub fn clock_rate() -> f32 {
+    f32::from_bits(CLOCK_RATE.load(Ordering::Relaxed))
+}
+
+/// The speed the clock's step is taken at: the mods' ([`clock_rate`]) times the player's Day speed
+/// ([`crate::debug::day_speed_percent`]), at most [`CLOCK_RATE_MAX`].
+fn time_of_day_rate() -> f32 {
+    (clock_rate() * (f32::from(crate::debug::day_speed_percent()) / 100.0)).min(CLOCK_RATE_MAX)
+}
+
+/// Whether this build can change how fast the time of day runs: this build places the site the clock's step is cut at
+/// (a site the shared table declares but the build does not place never runs).
+#[must_use]
+pub fn clock_rate_settable() -> bool {
+    game_sites::placed(TIME_OF_DAY_SITE)
+}
+
+impl game_api::ClockGame for crate::Game {
+    fn set(&self, _main: &game_sites::MainThread, seconds: u64) -> bool {
+        !crate::debug::clock_held() && crate::debug::set_clock(&mut crate::call::OwnThread, seconds)
+    }
+
+    fn rate_settable(&self) -> bool {
+        clock_rate_settable()
+    }
+
+    fn set_rate(&self, rate: f32) {
+        set_clock_rate(rate);
+    }
+
+    fn rate(&self) -> f32 {
+        clock_rate()
+    }
+}
+
+/// The whole game seconds the time of day takes this frame at a speed other than 1: `amount_bits` (the game's
+/// `2 * step`) at `rate`, the fractions always kept, as a slower day's share of a frame is under a second at 60 fps
+/// (0.4 at a fifth), which the game's cut would make 0: the clock would stop. (At 1 the site takes the counters' own
+/// rule, as every `frame.whole*` site, and is counted in `HOS_FPS_LOG`'s line of them; at another speed it is not.)
+fn time_of_day_whole(w: &mut FrameWhole, key: u64, amount_bits: u32, rate: f32) -> u32 {
+    w.whole(key, (f32::from_bits(amount_bits) * rate).to_bits(), true)
+}
+
+/// `frame.wholeTimeOfDay`: `w8`, the game seconds the clock goes on this frame, at the mods' speed and the player's
+/// ([`time_of_day_rate`]); 0 while Freeze day passage holds it, whatever the speeds.
 /// Only the step is stopped, not the clock's update: the same update sets the clock to a time asked for.
 pub(crate) fn on_frame_whole_time_of_day(cx: &mut SiteCx<'_, '_>) -> i32 {
     let g = cx.guest();
@@ -621,7 +685,14 @@ fn time_of_day_step(g: &mut GuestCtx<'_>) {
         return;
     }
     let key = g.x(19).wrapping_add(layout::TIME_OF_DAY);
-    whole_into(g, 8, key);
+    let rate = time_of_day_rate();
+    if rate == 1.0 {
+        whole_into(g, 8, key);
+        return;
+    }
+    let amount = g.vreg_u64(0) as u32;
+    let whole = time_of_day_whole(&mut lock(&WHOLE).counters, key, amount, rate);
+    g.set_w(8, whole);
 }
 
 /// `frame.wholeScarecrowPlay`: `w8`, the song's elapsed frames.
@@ -1664,6 +1735,63 @@ mod tests {
         assert!((239..=240).contains(&got), "a second's 240 substeps: {got}");
     }
 
+    /// The tests that set the process's one clock speed, Day speed or Freeze day passage, one at a time.
+    static CLOCK_RATE_TEST: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn the_time_of_day_runs_at_the_rate_set() {
+        let two = 2.0f32.to_bits(); // (2 * step at 60 fps: 2 game seconds a frame)
+        let mut w = FrameWhole::new();
+        let fifth: u32 = (0..300).map(|_| time_of_day_whole(&mut w, 0x40, two, 0.2)).sum();
+        assert_eq!(fifth, 120, "a day 5 times as long: 0.4 a frame, carried even where the game's cut is kept");
+        let stopped: u32 = (0..300).map(|_| time_of_day_whole(&mut w, 0x40, two, 0.0)).sum();
+        assert_eq!(stopped, 0, "stopped");
+        let thrice: u32 = (0..300).map(|_| time_of_day_whole(&mut w, 0x40, two, 3.0)).sum();
+        assert_eq!(thrice, 1800, "three times as fast");
+        let step144 = (2.0f32 * 60.0 / 144.0).to_bits();
+        let at144: u32 = (0..144).map(|_| time_of_day_whole(&mut w, 0x50, step144, 0.5)).sum();
+        assert!((59..=60).contains(&at144), "half speed at 144 fps: 60 game seconds a second, {at144}");
+    }
+
+    /// The hook as the game runs it: `frame.wholeTimeOfDay`'s callback over a register file holding the clock (`x19`)
+    /// and the frame's `2 * step` (`s0`), its `w8` read at the game's speed, a fifth and stopped.
+    #[test]
+    fn the_time_of_day_site_writes_w8_at_the_speed_set() {
+        let _one = CLOCK_RATE_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let was = clock_rate();
+        let site = game_sites::SiteId::by_name(TIME_OF_DAY_SITE).expect("a site of the table");
+        let hook = game_sites::Handler::Fn(on_frame_whole_time_of_day);
+        // (a clock of the test's own: the counters are keyed by its address)
+        let w8_at = |rate: f32| -> u32 {
+            set_clock_rate(rate);
+            let mut raw = guest::Ctx::zeroed();
+            raw.x[19] = 0x7e57_c000;
+            raw.x[8] = 0xdead_beef_dead_beef;
+            raw.vreg[0] = [u64::from(2.0f32.to_bits()), 0];
+            hook.run_for_test(site, &mut raw);
+            assert_eq!(raw.x[8] >> 32, 0, "a w8 write: the upper half zeroed");
+            raw.x[8] as u32
+        };
+        assert_eq!(w8_at(1.0), 2, "the game's speed: its own 2 game seconds a frame");
+        let fifth: u32 = (0..10).map(|_| w8_at(0.2)).sum();
+        assert_eq!(fifth, 4, "a fifth: 0.4 a frame, its fractions carried");
+        assert_eq!((0..10).map(|_| w8_at(0.0)).sum::<u32>(), 0, "stopped");
+        set_clock_rate(was);
+    }
+
+    #[test]
+    fn the_clock_rate_is_clamped() {
+        let _one = CLOCK_RATE_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let was = clock_rate();
+        set_clock_rate(f32::NAN);
+        assert_eq!(clock_rate(), 1.0);
+        set_clock_rate(-2.0);
+        assert_eq!(clock_rate(), 0.0);
+        set_clock_rate(1e9);
+        assert_eq!(clock_rate(), CLOCK_RATE_MAX);
+        set_clock_rate(was);
+    }
+
     #[test]
     fn whole_seen_logs_every_3000_calls() {
         let mut s = WholeSeen::new();
@@ -1751,21 +1879,68 @@ mod tests {
 
     #[test]
     fn a_frozen_day_takes_no_step_and_goes_on_after() {
-        // (the only test that freezes the day; w8 is what the game adds to the clock)
-        let step = || {
-            let mut raw = guest::Ctx::zeroed();
-            raw.x[8] = 0xdead;
-            raw.x[19] = 0x9000;
-            let mut g = GuestCtx::new(&mut raw);
-            g.set_vreg_u64(0, u64::from(2.0_f32.to_bits()));
-            time_of_day_step(&mut g);
-            g.w(8)
-        };
+        let _one = CLOCK_RATE_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let step = || day_step(0x9000);
         assert_eq!(step(), 2, "the game's own step");
         crate::debug::set_day_frozen(true);
         assert_eq!((step(), step()), (0, 0));
         crate::debug::set_day_frozen(false);
         assert_eq!(step(), 2, "nothing of the frozen frames is made up for");
+    }
+
+    /// What the game adds to the clock (`w8`) at one frame of 2 game seconds, 60 fps's; `clock` a clock of the test's own
+    /// (the counters are keyed by its address).
+    fn day_step(clock: u64) -> u32 {
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[8] = 0xdead;
+        raw.x[19] = clock;
+        let mut g = GuestCtx::new(&mut raw);
+        g.set_vreg_u64(0, u64::from(2.0_f32.to_bits()));
+        time_of_day_step(&mut g);
+        g.w(8)
+    }
+
+    /// The player's Day speed alone, then with a mod's: their product, 60 at most, a mod's hold still stopping the clock;
+    /// two that cancel are the game's own speed exactly.
+    #[test]
+    fn the_players_day_speed_multiplies_with_the_mods() {
+        let _one = CLOCK_RATE_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let set = |(mods, percent): (f32, u16)| {
+            set_clock_rate(mods);
+            crate::debug::set_day_speed_percent(percent);
+        };
+        // (over 10 frames, each with a clock of its own: no fraction of one is carried into the next)
+        let mut clock = 0xa000;
+        let got = [(1.0, 1000), (1.0, 50), (1.0, 25), (3.0, 200), (0.2, 50), (60.0, 1000), (0.0, 1000)].map(|at| {
+            set(at);
+            clock += 0x100;
+            (0..10).map(|_| day_step(clock)).sum::<u32>()
+        });
+        let cancel = [(0.2, 500), (0.5, 200), (4.0, 25), (0.1, 1000)].map(|at| {
+            set(at);
+            time_of_day_rate()
+        });
+        set((1.0, 100));
+        assert_eq!(got, [200, 10, 5, 120, 2, 1200, 0]);
+        assert_eq!(cancel, [1.0; 4]);
+        assert_eq!(day_step(0xb000), 2, "both put back");
+    }
+
+    /// Freeze day passage is the player's: no speed, of theirs or of a mod's, moves a frozen clock.
+    #[test]
+    fn a_frozen_day_stays_frozen_at_any_speed() {
+        let _one = CLOCK_RATE_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::debug::set_day_frozen(true);
+        let steps = [(0.25, 100), (60.0, 100), (1.0, 1000), (3.0, 25)].map(|(mods, percent)| {
+            set_clock_rate(mods);
+            crate::debug::set_day_speed_percent(percent);
+            (0..10).map(|_| day_step(0xc000)).sum::<u32>()
+        });
+        crate::debug::set_day_frozen(false);
+        set_clock_rate(1.0);
+        crate::debug::set_day_speed_percent(100);
+        assert_eq!(steps, [0; 4]);
+        assert_eq!(day_step(0xc000), 2, "nothing of the frozen frames is made up for");
     }
 
     #[test]

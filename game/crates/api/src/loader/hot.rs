@@ -521,7 +521,7 @@ impl Loader {
         self.view_pass = Some(Arc::default());
         for i in first..self.rows.len() {
             let id = self.rows[i].id.clone();
-            if !self.loads(&id) || !self.manifest(&id).is_some_and(|m| m.content.is_some()) {
+            if !self.loads(&id) || !self.manifest(&id).is_some_and(|m| m.adds_content()) {
                 continue;
             }
             let mid = ModId::new(id.as_str());

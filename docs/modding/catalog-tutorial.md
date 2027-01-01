@@ -8,8 +8,9 @@ The file you make never holds anything of the game. It keeps a plain box with a 
 PC shows the real model in the box, out of your own copy of the game. Those models are in a folder on your PC called the
 **catalog**.
 
-It is about working in Blender. Playing your file as a map of its own in the game is another step, and not in Longshot
-yet.
+It is about working in Blender. To walk in the game through what you build, begin with
+[a map of your own](first-campaign.md#3-a-map-of-your-own): it makes you a file with a ground and a place to arrive, in the
+mod's `maps/` folder. Steps 2 to 7 are the same for that file, with `maps/den.blend` in place of `cave.blend`.
 
 **Steps:** [1. Make a mod](#1-make-a-mod) · [2. Find an object](#2-find-an-object) · [3. Take it](#3-take-it) ·
 [4. Open your file](#4-open-your-file) · [5. Add the object](#5-add-the-object) ·
@@ -99,7 +100,8 @@ Blender.
 
 3. With the mouse over the 3D view, press **Z** and choose **Material Preview**. Blender opens in its grey view, which
    shows no colours.
-4. Press **N**. A sidebar opens, with a **Longshot** tab on its edge. Click it.
+4. Press **N**. A sidebar opens, with a **Longshot** tab on its edge. Click it. **The game's objects** is the part used
+   here; **Map** is for [a map of your own](first-campaign.md#3-a-map-of-your-own).
 
 Always open the file this way: opened from Blender itself, it has no Longshot tab and shows the boxes alone.
 
@@ -184,6 +186,7 @@ knows these files by a mark, which is lost when a picture is saved in another fo
 
 ## Where to go next
 
+- [A map of your own](first-campaign.md#3-a-map-of-your-own): a place in the game, made from a Blender file with one command.
 - [Everything the catalog does](tools.md#catalog): whole maps of the game to look at, movements, sounds and effects.
 - [Content](content.md): your own objects and the game's, placed in the game's maps by a mod.
 - [Your first mod](getting-started.md): a mod with a script, tested and shared.

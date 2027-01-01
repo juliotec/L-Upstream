@@ -179,7 +179,7 @@ impl Loader {
                 if !self.joins(r) {
                     continue;
                 }
-                let runs = self.manifest(&r.id).is_some_and(|m| m.has_script() || m.content.is_some());
+                let runs = self.manifest(&r.id).is_some_and(|m| m.has_script() || self.row_adds_content(r, &m));
                 if runs && !r.system && !(self.cfg.confined)() {
                     if !r.confine_wait {
                         let why = self.held_text();

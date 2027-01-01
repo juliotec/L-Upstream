@@ -74,6 +74,15 @@ extern "C" void game_save_repair(const char* path) {
     fclose(f);
   }
 }
+// (what a slot's save reads as instead: none while empty)
+static std::string returned_save;
+static int returned_asked;
+extern "C" int game_save_return(const char*, uint8_t* save, size_t size) {
+  returned_asked++;
+  if (returned_save.size() != size) return 0;
+  memcpy(save, returned_save.data(), size);
+  return 1;
+}
 extern "C" void game_save_slot_deleted(const char* uid, int slot, uint64_t mount) {
   deleted_slot_notes.emplace_back(uid ? uid : "", slot, mount);
 }
@@ -1605,6 +1614,41 @@ TEST_CASE("a linked save folder reports a known staged load and an unknown in-pl
   CHECK(repaired_saves.empty());   // (a linked save folder: a repair's rename would part it)
   direct.unmount();
   direct.call(H_unmount, {alias});
+}
+
+TEST_CASE("a slot whose save is returned elsewhere: the game reads that, and the player's file stays as it is") {
+  Fs f = fresh("returned-save");
+  fs::create_directories(f.c / "slot_50");
+  wr(f.c / "slot_50/progress.sav", "original");
+  wr(f.c / "slot_50/caption.sav", "preview");
+  f.mount();
+  const auto mount = hos_fs_save_mount();
+  returned_save = "another!";
+  returned_asked = 0;
+  file_notes.clear();
+  const auto read = f.open("slot_50/progress.sav", 1);
+  CHECK(f.read(read, 8) == "another!");
+  CHECK(f.read(read, 3) == "ano");
+  f.close(read);
+  CHECK(returned_asked == 1);
+  // (still this slot's load)
+  CHECK(file_notes == std::vector<FileNote>{{1, "slot_50/progress.sav", mount}});
+  f.close(f.open("slot_50/caption.sav", 1));
+  CHECK(returned_asked == 1);
+  CHECK(rd(f.c / "slot_50/progress.sav") == "original");
+  // (its map is there again: the slot's own)
+  returned_save.clear();
+  const auto own = f.open("slot_50/progress.sav", 1);
+  CHECK(f.read(own, 8) == "original");
+  f.close(own);
+  // (a save over it goes to the slot's file)
+  returned_save = "another!";
+  f.replace("slot_50/progress.sav", "save two");
+  f.replace("slot_50/caption.sav", "preview");
+  REQUIRE(f.commit() == 0);
+  returned_save.clear();
+  CHECK(rd(f.c / "slot_50/progress.sav") == "save two");
+  f.unmount();
 }
 
 TEST_CASE("a linked slot is never handed to the game's save repair") {

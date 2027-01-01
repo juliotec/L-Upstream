@@ -222,4 +222,41 @@ mod tests {
             ["catalog/game/models/Obj_Pot_A_01.glb", "catalog/game/textures/Pot_Alb.png", "catalog/index.json"]
         );
     }
+
+    /// A `.blend` of the examples holds no folder of its maker's PC (Blender notes the last one its File Browser showed),
+    /// which can show a user's name.
+    #[test]
+    fn no_example_blend_holds_a_home_folder() {
+        use std::path::PathBuf;
+
+        fn blends(dir: &Path, out: &mut Vec<PathBuf>) {
+            for p in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+                if p.is_dir() {
+                    blends(&p, out);
+                } else if p.extension().is_some_and(|e| e.to_string_lossy().starts_with("blend")) {
+                    out.push(p);
+                }
+            }
+        }
+        let unpacked = |bytes: &[u8]| {
+            let (mut rest, mut all) = (bytes, Vec::new());
+            while let Ok(mut frame) = ruzstd::decoding::StreamingDecoder::new(&mut rest) {
+                frame.read_to_end(&mut all).unwrap();
+            }
+            all
+        };
+        // (also what is left of a path whose start was emptied: the field is saved at its whole length)
+        let home = regex::bytes::Regex::new(r"(?i-u)[/\\\x00](home|users)[/\\]+[^/\\\x00]").unwrap();
+        let paths = [r"/home/a", "/Users/a", r"C:\Users\a", "c:/users/a", "\0home/a", "\0:\\Users\\a"];
+        assert!(paths.iter().all(|p| home.is_match(p.as_bytes())));
+        let mut files = Vec::new();
+        blends(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/modding/examples"), &mut files);
+        assert!(files.len() >= 2, "{files:?}");
+        for p in files {
+            let bytes = std::fs::read(&p).unwrap();
+            let bytes = if bytes.starts_with(&ZSTD) { unpacked(&bytes) } else { bytes };
+            assert!(bytes.starts_with(b"BLENDER"), "{}: not a .blend", p.display());
+            assert!(!home.is_match(&bytes), "{} holds a home folder: clear its File Browser's", p.display());
+        }
+    }
 }

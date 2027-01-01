@@ -129,6 +129,8 @@ pub struct Part {
     pub cutoff: f32,
     /// Its other maps: normal, metallic-roughness, emissive, occlusion.
     pub maps: Maps,
+    /// Its material: an index into [`Model::materials`].
+    pub material: Option<u32>,
 }
 
 /// A part's maps besides its base colour (glTF's material), each texture an index into [`Model::textures`] (read as
@@ -193,6 +195,8 @@ pub struct Model {
     pub min: [f32; 3],
     /// The greatest corner.
     pub max: [f32; 3],
+    /// The names of the materials its parts use ("" for one without), each once ([`Part::material`] is a place in it).
+    pub materials: Vec<String>,
     /// Primitives left out (not triangles).
     pub skipped: usize,
     /// The maps and vertex colours left out, each once with why (a JPEG, a side over the limit, a file missing, past
@@ -207,11 +211,12 @@ impl Model {
         self.indices.len() / 3
     }
 
-    /// The bytes it holds: its vertices, indices and textures' pixels.
+    /// The bytes it holds: its vertices, indices, textures' pixels and materials' names.
     #[must_use]
     pub fn bytes(&self) -> usize {
         let tex: usize = self.textures.iter().map(|t| t.rgba.len()).sum();
-        self.vertices.len() * size_of::<Vertex>() + self.indices.len() * 4 + tex
+        let names: usize = self.materials.iter().map(|n| n.len() + size_of::<String>()).sum();
+        self.vertices.len() * size_of::<Vertex>() + self.indices.len() * 4 + tex + names
     }
 }
 
@@ -1101,6 +1106,25 @@ impl<'a> Reader<'a> {
                 stack.push((c, m));
             }
         }
+        let materials = self.doc.get("materials").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        let name = |m: &Value| m.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
+        // (the names of the materials the parts use, each once: a part's `material` is its place in this list, so a file
+        // of many materials costs no more than its parts)
+        let mut used: Vec<u32> = Vec::new();
+        for part in &mut model.parts {
+            let Some(file) = part.material else { continue };
+            let place = used.iter().position(|u| *u == file).unwrap_or_else(|| {
+                used.push(file);
+                used.len() - 1
+            });
+            part.material = u32::try_from(place).ok();
+        }
+        model.materials = used.iter().map(|&u| materials.get(u as usize).map(name).unwrap_or_default()).collect();
+        // (the names count with the rest: a model of small meshes and long names stays within its bytes)
+        if model.bytes() > self.limits.bytes {
+            return err(format!("more than {} bytes once read", self.limits.bytes));
+        }
+        // (last: they take what is left)
         if self.limits.maps {
             self.maps(external, game, &mut model);
         }
@@ -1149,11 +1173,13 @@ impl<'a> Reader<'a> {
                 alpha: AlphaMode::Opaque,
                 cutoff: 0.5,
                 maps: Maps::default(),
+                material: None,
             };
             let mut uv_set = 0usize;
             let material = index(prim, "material")?;
             if let Some(mi) = material {
                 let mat = self.item("materials", mi)?;
+                part.material = u32::try_from(mi).ok();
                 if let Some(pbr) = mat.get("pbrMetallicRoughness") {
                     if let Some(c) = floats::<4>(pbr, "baseColorFactor")? {
                         part.color = c.map(|v| v.clamp(0.0, 1.0));
@@ -1428,6 +1454,29 @@ mod tests {
             (0, 3, [1.0, 0.5, 0.25, 1.0], AlphaMode::Mask, None)
         );
         assert!((p.cutoff - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_models_material_names_count_in_its_bytes() {
+        let named = |n: usize| {
+            let glb = triangle("", r#","material":0"#);
+            let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+            let json = std::str::from_utf8(&glb[20..20 + json_len]).unwrap().trim_end();
+            let json =
+                json.replacen(r#""alphaCutoff":0.3"#, &format!(r#""alphaCutoff":0.3,"name":"{}""#, "m".repeat(n)), 1);
+            let bin_at = 20 + json_len;
+            let bin_len = u32::from_le_bytes(glb[bin_at..bin_at + 4].try_into().unwrap()) as usize;
+            make_glb(&json, &glb[bin_at + 8..bin_at + 8 + bin_len])
+        };
+        let short = read(&named(1), &mut no_files, &Limits::default()).unwrap();
+        assert_eq!(short.materials, ["m"]);
+        let long = read(&named(4096), &mut no_files, &Limits::default()).unwrap();
+        assert_eq!(long.bytes(), short.bytes() + 4095, "the name's bytes are the model's");
+        let at = Limits { bytes: long.bytes(), ..Limits::default() };
+        assert!(read(&named(4096), &mut no_files, &at).is_ok(), "a model at its bytes is read");
+        let under = Limits { bytes: long.bytes() - 1, ..Limits::default() };
+        let e = read(&named(4096), &mut no_files, &under).unwrap_err().0;
+        assert!(e.contains("bytes once read"), "{e}");
     }
 
     #[test]

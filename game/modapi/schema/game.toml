@@ -213,6 +213,22 @@ two frames). Every flow the game runs is told, events and the flows actors run a
 game's own flows work (which answer of a query means yes, what a parameter does) and for following a cutscene. An \
 action the actor has no handler for (a flow patch's mistake) is told too; the game skips it."""
 
+[[event]]
+name = "hourPassed"
+since = "0.1"
+permission = "state.read"
+phase = "acquire"
+order = 57
+payload = "HourPassed"
+doc = """A whole hour of the game's clock passed: each of them, in order, when several did at once (the Sun's Song, a load that \
+took time, a time set), `jumped` then. The clock is looked at once a frame; nothing is told while a map loads, and what \
+passed meanwhile is told after it. A mod is told the hours that passed between two frames it listened at: its first frame \
+listening, and the first after the title screen, tell it nothing (the time then is `state().timeOfDay`'s), even on a frame \
+that crosses an hour. A clock set back by less than an hour (07:02 to 07:00) tells nothing; set back further, the day is \
+taken to go round to it, so each hour from the next on is told, `jumped` (07:30 to 06:24: 8 up to 23, then 0 up to 6). A \
+save loaded from the pause menu is told so too: count on `state().timeOfDay`, not on how many hours were told. A \
+content flag bound to the hours (`bind: { hours }`) is already as the new hour has it when this is told."""
+
 [[filter]]
 name = "textShown"
 since = "0.1"

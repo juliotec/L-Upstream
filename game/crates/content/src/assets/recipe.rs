@@ -7,6 +7,8 @@
 //! - `bwav:<loop>:<file>`: a sound made the game's stream ([`super::bwav::from_sound`], after the writer decoded the
 //!   mod's Ogg Vorbis or WAV file and read the game's stream's header).
 //! - `zs:<file>`: a plain file of the mod's served as a zstd frame.
+//! - `collision:<spec, in hex>:<file>`: a map's collision, the mod's `.glb` made a static compound ([`crate::collision`])
+//!   by the game's own ([`crate::collision::TEMPLATE`]); the writer stores it as a zstd frame.
 
 use super::{bntx, ktx2, png};
 
@@ -30,6 +32,13 @@ pub enum Recipe<'a> {
         /// `"game"`, `"none"` or the sample its loop starts at.
         how: &'a str,
         /// The mod's sound, its path in the mod's folder.
+        file: &'a str,
+    },
+    /// A map's collision.
+    Collision {
+        /// What the mod says of it (its JSON, in hex: a recipe's parts are parted by colons).
+        spec: &'a str,
+        /// The mod's model, its path in the mod's folder.
         file: &'a str,
     },
     /// A file of the mod's served as a zstd frame.
@@ -62,6 +71,10 @@ impl<'a> Recipe<'a> {
             let (how, file) = rest.split_once(':')?;
             return Some(Recipe::Bwav { how, file });
         }
+        if let Some(rest) = from.strip_prefix("collision:") {
+            let (spec, file) = rest.split_once(':')?;
+            return Some(Recipe::Collision { spec, file });
+        }
         from.strip_prefix("zs:").map(|file| Recipe::Zs { file })
     }
 
@@ -69,7 +82,10 @@ impl<'a> Recipe<'a> {
     #[must_use]
     pub fn file(&self) -> &'a str {
         match *self {
-            Recipe::Bntx { file, .. } | Recipe::Bwav { file, .. } | Recipe::Zs { file } => file,
+            Recipe::Bntx { file, .. }
+            | Recipe::Bwav { file, .. }
+            | Recipe::Collision { file, .. }
+            | Recipe::Zs { file } => file,
         }
     }
 }
@@ -108,9 +124,101 @@ pub fn renamed_bntx(rel: &str, file: &[u8]) -> Option<Vec<u8>> {
     bntx::write_tiled(texture_name(rel), t.format, t.width, t.height, t.levels, t.bh_log2, t.comp, data).ok()
 }
 
+/// A collision's recipe for what the mod says of it (JSON) and its model.
+#[must_use]
+pub fn collision(spec: &str, file: &str) -> String {
+    let hex: String = spec.bytes().map(|b| format!("{b:02x}")).collect();
+    format!("collision:{hex}:{file}")
+}
+
+/// What a collision's recipe says (its `spec`).
+#[must_use]
+pub fn collision_spec(spec: &str) -> Option<crate::json::Json> {
+    let pairs = spec.as_bytes().chunks(2).map(|c| std::str::from_utf8(c).ok());
+    let text: Option<Vec<u8>> = pairs.map(|c| c.and_then(|c| u8::from_str_radix(c, 16).ok())).collect();
+    crate::json::parse(&text?).ok()
+}
+
+/// The map whose ground a `collision:` recipe is, "" when it is none's (a walking mesh, checked for nothing).
+#[must_use]
+pub fn collision_map(from: &str) -> String {
+    let Some(Recipe::Collision { spec, .. }) = Recipe::parse(from) else { return String::new() };
+    let of = collision_spec(spec).filter(|s| crate::collision::walk_at(s).is_none());
+    of.map_or_else(String::new, |s| crate::plan::ground::map_of(&s).to_owned())
+}
+
+/// The game's file a `collision:` recipe is made of: a ground's, or a walking mesh's.
+#[must_use]
+pub fn collision_template(from: &str) -> &'static str {
+    match Recipe::parse(from) {
+        Some(Recipe::Collision { spec, .. }) => {
+            collision_spec(spec).map_or(crate::collision::TEMPLATE, |s| crate::collision::template_of(&s))
+        }
+        _ => crate::collision::TEMPLATE,
+    }
+}
+
+/// What is seen as a `collision:` recipe is made.
+pub enum Seen<'a> {
+    /// The ground, before the compound is made of it.
+    Ground(&'a crate::collision::Shape),
+    /// Something to say of it.
+    Said(String),
+}
+
+/// A map's collision (`collision:` recipe), of the game's compound and the mod's model. Or why not, naming the file. The
+/// model is read once: `looked` is given the spec and what is [`Seen`]. `scenery` adds the game's objects placed in the map
+/// to it, and gives what to say of them ([`crate::plan::Content::add_scenery`]). A spec with a `walk` is a map's
+/// walking mesh ([`crate::collision::walking`]), of the game's shape.
+pub fn make_collision(
+    spec: &str,
+    file: &str,
+    template: &[u8],
+    model: Result<&[u8], String>,
+    scenery: &dyn Fn(&crate::json::Json, &mut crate::collision::Shape) -> Vec<String>,
+    looked: &mut dyn FnMut(&crate::json::Json, Seen<'_>),
+) -> Result<Vec<u8>, String> {
+    let spec = collision_spec(spec).ok_or_else(|| format!("{file}: not a collision's"))?;
+    let shape = model.map_err(crate::collision::CollisionError).and_then(|m| crate::collision::shape(&spec, m));
+    let shape = shape.map(|mut s| {
+        for said in scenery(&spec, &mut s) {
+            looked(&spec, Seen::Said(said));
+        }
+        s
+    });
+    if let Some(at) = crate::collision::walk_at(&spec) {
+        let named = shape.map(|s| s.mesh).map_err(|e| crate::collision::CollisionError(format!("{file}: {e}")));
+        let (made, said) = crate::collision::walking(template, named, at).map_err(|e| format!("{file}: {e}"))?;
+        if let Some(said) = said {
+            looked(&spec, Seen::Said(said));
+        }
+        return Ok(made);
+    }
+    let shape = shape.map_err(|e| format!("{file}: {e}"))?;
+    looked(&spec, Seen::Ground(&shape));
+    crate::collision::build(template, &spec, &shape).map_err(|e| format!("{file}: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_collisions_recipe_says_what_the_mod_says_of_it() {
+        let from = collision(r#"{"map": "M:1"}"#, "maps/a:b.glb");
+        let Some(Recipe::Collision { spec, file }) = Recipe::parse(&from) else { panic!("{from}") };
+        assert_eq!(file, "maps/a:b.glb");
+        let none = |_: &crate::json::Json, _: &mut crate::collision::Shape| Vec::new();
+        assert!(
+            make_collision(spec, file, b"", Ok(b"nope"), &none, &mut |_, _| {})
+                .unwrap_err()
+                .starts_with("maps/a:b.glb: ")
+        );
+        assert_eq!(
+            make_collision("zz", "a.glb", b"", Ok(b""), &none, &mut |_, _| {}).unwrap_err(),
+            "a.glb: not a collision's"
+        );
+    }
 
     #[test]
     fn recipes_parse_and_a_plain_path_is_none() {

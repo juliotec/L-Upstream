@@ -35,6 +35,7 @@ static const char *gstr(uint64_t a) { return (const char *)(uintptr_t)a; }
 /* the thread's virtual core, as hos_vcore_away / hos_vcore_back keep it (host/hos_thread.c) */
 static int held, takes;
 static void game_save_repair(const char *path) { (void)path; }
+static unsigned char *save_returned(HANDLE h, const char *path, uint64_t *size) { (void)h; (void)path; (void)size; return NULL; }
 int hos_vcore_away(void) { if (!held) return 0; held = 0; return 1; }
 void hos_vcore_back(void) { if (!held) held = 1, takes++; }
 
@@ -109,7 +110,7 @@ static HosRomfsFile *hos_romfs_open(const char *rel) {
     return rom_found ? &rom_file : NULL;
 }
 static void hos_romfs_file_close(HosRomfsFile *f) { (void)f; }
-typedef struct { HANDLE h; HosRomfsFile *rom; int writable, aliased, temporary; char path[HOS_FS_PATH]; Save *save; char relative[HOS_FS_PATH]; void *kept; } Handle;
+typedef struct { HANDLE h; HosRomfsFile *rom; int writable, aliased, temporary; char path[HOS_FS_PATH]; Save *save; char relative[HOS_FS_PATH]; void *kept; unsigned char *returned; uint64_t returned_size; } Handle;
 static void save_kept_retry(void) {}
 static void *save_kept_open(Save *s, HANDLE h, const char *relative, const char *path, int aliased) { (void)s; (void)h; (void)relative; (void)path; (void)aliased; return NULL; }
 static uint64_t new_handle(Handle *h) { free(h); return 7; }

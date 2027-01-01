@@ -42,7 +42,7 @@ the FNV-1a 64 of `longshot content place`, the mod's id, the map's file and the 
 placement's SRTHash is not known: the FNV-1a 32 of its scale, rotation and position stands in.
 
 **The outputs**, in the stage's folder (`modcache/content/<key>/`): typed patches (`patches/rows-<table>.json`,
-`texts-<code>-<n>.json`, `place-<n>.json`, `change-<n>.json`, `rails-<n>.json` (these four
+`texts-<code>-<n>.json`, `place-<n>.json`, `change-<n>.json`, `rails-<n>.json`, `grotto-<n>-rails.json` and `-places.json` (these
 `<name>-<part>.json`, the part four digits, when one patch cannot hold a file's ops: `Parts`, `plan/outputs.rs`), `anchors-<n>.json`, `walk-<n>.json`,
 `schedule-<n>.json`, `light-<n>-scene.json` and `light-<n>-map.json` (each lit map's scene and its name in the map),
 `flags.json`, `patch-<n>.json`, `pouch.json`, `sounds-links.json`, `sounds-lists.json`), each new or changed actor's pack spec (`packs/`), behaviour-tree changes (`trees/`), the mod's files copied or made on the player's
@@ -277,6 +277,95 @@ rounds past 2^53), so a `where` compares an integer exactly (`apply::same`) and 
 A path's points are kept at least 0.65 apart: the village tests of the hand-written rails found a walker stalling
 between points closer than its reach of one.
 
+## Collision
+
+A map's collision is a static compound (`Phive/StaticCompoundBody/<map>/<map>.Nin_Ounce_NVN2.bphsc`): a Phive container whose
+section 0 is an info block (0xCAB0 bytes: two tag tables, counts at 0xC000, 64 placements of 0x28 at 0xC020, the map's name at
+0xCA20, at 0xCAA0 the counts of water boxes, cylinders, quadrants and terrain meshes), section 4 the bodies, sections 5 and 6
+the bodies' materials (an entry and a filter, 16 bytes each), section 11 and on a Havok tagfile for each group (a compound
+shape, its instances and their child shapes), then the water and the terrain meshes. `content::collision` makes one of the
+smallest of the game's (`TEMPLATE`): the first instance's mesh shape is made of the mod's model, each of the others a speck of
+2 cm at its instance's own place (in that template over 50 m under the room), the map's name set, the body given the model's
+materials. The first instance must be unturned and its body no other instance's, as they are in the template: a game whose
+template is not so has the collision refused, not made wrong.
+
+A mesh shape (`hknpMeshShape`) is sections of at most 255 primitives and 256 vertices (u16 steps of 1/512 m), each with a tree
+of 8-bit boxes, under a tree of sections. What the rules of it were checked by, on the player's own game (no file of it is
+here): 5,877 shapes' containers, tagfiles and class tables written back byte for byte, and each game mesh laid out again byte
+for byte. **A node of a section's tree is a leaf when its third data byte is greater than its fourth**: the game's walker
+compares those two and nothing else, and a leaf read as an inner node is a freeze. `mesh::check` walks every tree made as the
+game does. A water box is counted by its placement's record as well as at 0xCAA0: one no placement counts is a write out of
+bounds as the map loads.
+
+**The walk** (`content::collision::walk`, asked by `plan/ground.rs`) says whether the ways of a map made of a model can be
+walked to. It lays the ground out in cells of 0.5 m, each with the heights a body stands at there, and spreads from the
+entrances: up `CLIMB` (2.2 m), down any fall that ends on ground, slopes to 60 degrees. Cells grow with the map, to
+1 m at 2,048 m across; wider, or past its memory and work limits (`WORK`), it says that the map was not checked. It
+runs once, as the outputs are made: about 1.5 s for 1,000 m of rolling ground on a laptop, and the notes are kept.
+
+**Seen in a run** (Windows): a ground made by `map()` of a model was stood on (a floor and a platform), and its water was
+detected and floated in. Climbing it did not work (below). The materials' steps and sounds are yet to be heard.
+
+**Read, not proven**: the material ids are those the game's compounds give grounds whose shapes' names say what they are. The
+bit that says climbed (0x1000 of the fourth word) is on every ladder's and ivy's entry, but a model made with it was not
+climbed in the game, so the writer gives no climbable ground. The bits of the second and third words
+are copied from those, not understood. Triangles' interior flags are left 0 (a game mesh with its own cleared runs).
+
+## Arrivals and adventures
+
+A save names a map, a spot and a facing, never an entrance (`progress::place`: what it holds, by field). A mod's entrance is
+there while its flag is set, and the flag is the session's. The host keeps the last arrival with the save, in a store of its own beside the mods' (`longshot/world+host`, `storage.save`: written as the game
+writes its save), and sets that entrance's flag each frame of a load until Link is in play
+(`game/crates/api/src/services/adventure.rs`). An arrival is kept as soon as the game takes the travel (so the save it makes as the map
+changes has it), and again once a map has loaded since and is the entrance's own, in his own map
+too. A travel the game's event manager answered 0 to waits for the game's follow-up 1.5 s later, which sends it once more when
+it was dropped: its ticket says what came of that (`game_core::travel::ticket_outcome`), and the entrance's flags stay until then.
+The travels the game took are kept before the frame's save notes are handled (`Services::save_frame`), so a save it asks
+for as it takes one holds its entrance. A save that loads sets the entrance Link was last taken to, by its maps of both
+ages (the next travel in the map keeps its flag). The arrival stays kept when Link leaves by one of the game's own ways (an
+exit, an owl, a song), and an adventure takes him back to it: a save made later, elsewhere, sets the flag as it loads too,
+and once he has been in play for 5 s in a map that is none of the entrance's it is cleared. A new game has nothing kept:
+the title screen empties the store, and its first save replaces the slot's. `content.adventure` is followed there too, only in the save folder the mod owns (`saves = "separate"` and the run's profile): in a save that has not
+begun it (a key of the same store, by the mod's id and the adventure's) Link is taken to its start, and it has begun once he is
+there; when he comes back he is taken to his last entrance, or to the start when that has no place at his age or is gone.
+
+**A save whose map is gone.** Asked for a map it has not, the game crashes as the save loads (seen on Linux, 2027-01-01, with a save
+made in a mod's map and the mod off). So as the host opens a slot's `progress.sav` to read it (`host/nn_fs.c`), it asks
+`game_save_return`, which puts another place in the bytes the game reads when the save's map has a mod's name (`plan::word_of`) and no layer serves it:
+
+1. The place kept beside the slot (`place` in the same store), when its map is there and it was kept at the save's age. It is where
+   Link last stood on the ground in a map of the game's own, looked at every half second, and kept as he goes into a mod's map;
+   from one mod's map into another it stays.
+2. Else the start the game itself has for the age, read from the player's `StartPos`: `KokiriForest_Child`'s unnamed
+   one (a new game's) or `Market_Adult`'s `LightPrelude` (the Temple of Time).
+
+Only the place's fields are changed (`api::save_place`), in memory: a full or read-only disk can't leave the game with the save it
+crashes on. The player's file is not written. The services then drop `place` from the working data, log the map and its mod,
+and show a notice once Link is in play; the arrival stays kept, as an adventure takes him back to it. A map of the game's own is never doubted.
+
+## Grottoes
+
+Read from the game's files (80 maps, 2026-12-31): a grotto is in the map its hole is in, its cave straight under it. Its
+two ways are AI groups of the map's static file, `EventRequestActor`s asking for the events. The commonest modules are
+`Gimmick_Ocarina_Appearance_01_Common_2983` (30 ways in) and `Gimmick_GetOnMagicBeanLeaf_A_02_Move_65e4` (58 ways out);
+other holes have the same actors under a module of their own. `plan/grotto.rs` writes these two.
+
+| Part | The module's name | Where, in the game's |
+|---|---|---|
+| `DestinationAnchor` `HidingHole_FieldEntranceGo` | `DestinationAnchor_cf5c` | the hole's middle, at the ground's height: the rest is from here (`H`) or the cave's floor under it (`F`) |
+| `Area` (a cylinder, scale 1, 0.5, 1) | `Area_826a` | 1.9 m under `H` |
+| `DestinationAnchor` `HidingHole_HoleEntrance` | `DestinationAnchor_5845` | 3.15 to 3.63 m over `F`, mostly 3.38 |
+| `EventRequestActor`, `HidingHole_Entry_01` | `EventRequestActor_9549` | linked to the two anchors and the leaf |
+| `Obj_Plant_MagicBeanLeaf_A_02` | `..._be6a` | 0.1 m over `F`, on a rail of two points from `F` up to `H` |
+| `Area` (0.75, 1, 0.75) | `Area_6575` | at `F` |
+| `Area` (0.85, the shaft, 0.85) | `Area_c89a` | at `F`; the shaft's scale is 10.07, or about half the depth and 1.5 when that is more |
+| `DestinationAnchor` `HidingHole_FieldExitGo` | `DestinationAnchor_9469` | 0.28 m over the leaf |
+| `DestinationAnchor` `HidingHole_HoleExit` | `DestinationAnchor_bad8` | 0.2 m over `H` |
+| `EventRequestActor`, `HidingHole_Exit_01` | `EventRequestActor_63b5` | linked to these, `HidingHole_HoleExitGo` (about 2 m ahead) and `HidingHole_HoseMovePos` (3.52 m ahead) |
+
+A grotto that leads into another map is not the game's: `HidingHole_Exit_01` always warps Link to the hole of the same
+map.
+
 ## Reading the merged data
 
 `content.read` answers from the game's data as the RomFS serves it, every mod's layer included. A call checks its names
@@ -422,6 +511,19 @@ the list were on.
   (`modtool::testing_game`) the `ContextError` in the entry and the answers from `game.contentData`
   (`api::services::host::ReaderStage`).
 
+## Logic modules
+
+Read from the game's files (80 maps, 2026-12-31): 3,803 `AiGroups`, all in the static files, over 1,651 logic modules; 1,390
+run over one placement, 122 over more than 17, the most over 143. A module is loose in the RomFS
+(`Logic/<name>_<id>.logic.module.ainb`), so any map may use any of them; a map names it
+`Logic/Module/<name>/<name>_<id>.logic.module.ain`. Its nodes name what they drive (`InstanceName`): a part, or another
+module (`<name>_<id>_<number>`), whose own parts then have the path `_<label>/<part>` in the map, with a line
+`_<label>/AiGroup` that gives the inner module's `InstanceName` (what ties the label to the module's node), `Logic` and a
+hash of its own. The label is another at each place in the game's maps; ours is the number. By this rule 3,732 of the 3,760
+groups whose module the game still has come out line for line (up to 4 modules deep); the others name parts their module no
+longer has. `plan/logic.rs` reads the module in the player's game (`Ainb::instances`), checks its parts and gives the lines
+of the modules inside it.
+
 ## What a game run has to confirm
 
 Built from reading the game's files; the feature tests are its only runs in the game. A first run should confirm:
@@ -460,3 +562,5 @@ Built from reading the game's files; the feature tests are its only runs in the 
 - A schedule: the character changes action at each start, walks to a place by itself and stands there as given; whether
   the village's clock moves, and what a `Free` day does before its first start.
 - A mod's own actor and placement: the copy patrols by the schedule in its pack while the game's actor keeps its own.
+- A map's ground made of a model: **seen in a run** (Windows): stood on, its water detected and floated in; climbing did
+  not work, so no ground is made climbable. Yet to be heard: each material's steps and sounds.

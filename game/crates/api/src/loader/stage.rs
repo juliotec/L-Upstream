@@ -43,7 +43,9 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use content::assets::clips;
 pub(super) use content::fnv::{SEED, mix, mix_str};
+use content::json::PLAN_MAX;
 use content::merge::{Rom, put};
+use content::plan::whole::{self, MapFile};
 use content::plan::{
     Content, Game, GameFiles, GameModel, GameSchedule, Output, OutputFile, animation_events_path, animation_path,
 };
@@ -130,8 +132,7 @@ const SCRIPT_MAX: usize = 8 << 20;
 const ASSET_MAX: usize = 64 << 20;
 /// A `bwav:` sound's samples, decoded, at most (128 MiB: about 11 minutes of 48 kHz stereo).
 const SOUND_MAX: usize = 128 << 20;
-/// A kept plan's most bytes.
-const PLAN_MAX: usize = 16 << 20;
+
 /// How deep the mod's folder is walked for the key.
 const WALK_DEPTH: usize = 8;
 /// The pause menu's table (an item's slot).
@@ -159,6 +160,7 @@ pub(super) fn script_module(name: &str) -> bool {
 struct Facts {
     mals: Vec<String>,
     tables: [Option<String>; 3],
+    maps: Option<String>,
     flags: Option<String>,
     pouch: Option<String>,
     sound_links: Option<String>,
@@ -189,6 +191,7 @@ fn facts(rom: &dyn Rom) -> Facts {
     Facts {
         mals,
         tables: prefix.map(|p| last_of(rom, "RSDB", p, ".rstbl.byml.zs")),
+        maps: last_of(rom, "RSDB", "GameBancInfo.Product.", ".rstbl.byml.zs"),
         flags: last_of(rom, "GameData", "GameDataList.Product.", ".byml.zs"),
         pouch: [POUCH_TABLE.to_owned(), format!("{POUCH_TABLE}.zs")].into_iter().find(|p| rom.game_size(p).is_some()),
         sound_links: last_of(rom, "SLink2", "slink2.Product.", ".bslnk.zs"),
@@ -336,10 +339,10 @@ fn recipe_file(from: &str) -> &str {
     if let Some(f) = from.strip_prefix("zs:") {
         return f;
     }
-    if let Some((f, _)) = game_copy(from) {
+    if let Some(f) = game_source(from) {
         return f;
     }
-    for r in ["bntx:", "bwav:"] {
+    for r in ["bntx:", "bwav:", "collision:"] {
         if let Some(rest) = from.strip_prefix(r) {
             return rest.split_once(':').map_or("", |(_, f)| f);
         }
@@ -352,6 +355,11 @@ fn recipe_file(from: &str) -> &str {
 fn game_copy(from: &str) -> Option<(&str, bool)> {
     let icon = from.strip_prefix(content::plan::GAME_ICON).map(|f| (f, true));
     icon.or_else(|| from.strip_prefix("game:").map(|f| (f, false)))
+}
+
+/// The game's file an output is made of, with no file of the mod's: a [`game_copy`], or a map's list of plants.
+fn game_source(from: &str) -> Option<&str> {
+    game_copy(from).map(|(f, _)| f).or_else(|| content::plan::plants::recipe_of(from).map(|(_, f)| f))
 }
 
 /// The files of a mod's own `romfs/` and `romfslite/` (which the layers serve over what its content stage makes there),
@@ -428,8 +436,19 @@ impl Stamp {
     }
 }
 
+/// What a file of the player's game is known by where a copy is made of it: the game's build and the file's size, so that
+/// a map's whole baked light is not read at each start; its bytes, where there is no build to tell a game update by.
+/// `None` for one the game lacks or that cannot be read.
+fn game_key(rom: &dyn Rom, file: &str) -> Option<u64> {
+    let build = rom.game_build();
+    if build.is_empty() {
+        return rom.game(file).map(|d| mix(SEED, &d));
+    }
+    Some(mix(mix_str(SEED, &build), &rom.game_size(file)?.to_le_bytes()))
+}
+
 /// What a file made by a recipe is known by: its recipe, what it is made as (its name goes into it), and the file it is made
-/// of, by its [`Stamp`] in `stamps`, the outputs' key's own (a game file by its bytes' hash, `games`, which the outputs' key took as it read them); a
+/// of, by its [`Stamp`] in `stamps`, the outputs' key's own (a game file by its [`game_key`] in `games`, the outputs' key's own); a
 /// sound by the game's stream it replaces too, whose channels and loop it takes. Asked before any of them is read.
 /// `None` for a file of the mod's as it is, which needs no making, and for one that is not there.
 fn made_key(
@@ -439,6 +458,7 @@ fn made_key(
     root: &Path,
     rel: &str,
     from: &str,
+    c: &content::plan::Content,
 ) -> Option<String> {
     let of = recipe_file(from);
     if of == from {
@@ -446,9 +466,15 @@ fn made_key(
     }
     let key = mix(mix_str(SEED, "longshot content made"), &content::plan::VERSION.to_le_bytes());
     let mut key = mix_str(mix_str(mix_str(key, rel), from), &root.to_string_lossy());
-    // (a game file by its bytes, as the stage's key has it: a game update that changes it, at any size, makes it again)
-    if let Some((file, _)) = game_copy(from) {
+    // (a game file as the stage's key has it: a game update that changes it makes it again)
+    if let Some(file) = game_source(from) {
         return Some(format!("{:016x}", mix(key, &games.get(file)?.to_le_bytes())));
+    }
+    if from.starts_with("collision:") {
+        // (what its ground is checked for: its map's entrances, exits and characters, and the objects solid on it)
+        key = mix_str(key, &c.ground_seen(&content::assets::recipe::collision_map(from)));
+        key = mix(key, &content::collision::WRITER.to_le_bytes());
+        key = mix(key, &game_key(rom, content::assets::recipe::collision_template(from))?.to_le_bytes());
     }
     if from.starts_with("bwav:") {
         key = mix(key, &mix(SEED, &rom.game(game_stream(rel))?).to_le_bytes());
@@ -804,13 +830,60 @@ fn out_ok(rel: &str) -> bool {
         && rel.split('/').all(|p| !p.is_empty() && p != "." && p != ".." && !content::plan::link_tmp(p))
 }
 
+/// A mod's map files as the stage reads them ([`map_files`]).
+#[derive(Debug, Clone, Default)]
+pub struct MapsRead {
+    /// The maps' definitions, by their files' names.
+    pub files: Vec<MapFile>,
+    /// The files that are none, each with why.
+    pub wrong: Vec<String>,
+}
+
+impl MapsRead {
+    /// No file of a map's.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.wrong.is_empty()
+    }
+}
+
+/// The maps of a mod that need no code: each `maps/*.json` of its folder `root` with an `id` or a `like`
+/// (docs/modding/content.md#a-map-by-its-json). The game's start, `mod check` and the fake game read them here.
+#[must_use]
+pub fn map_files(disk: &dyn crate::disk::Disk, root: &Path) -> MapsRead {
+    let mut out = MapsRead::default();
+    let listed = disk.list(&root.join(whole::FOLDER)).unwrap_or_default();
+    let mut names: Vec<String> = listed
+        .into_iter()
+        .filter(|e| e.kind == EntryKind::File)
+        .filter_map(|e| e.name)
+        .filter(|n| !n.starts_with('.') && n.ends_with(".json"))
+        .collect();
+    names.sort_unstable();
+    for name in names {
+        let path = format!("{}/{name}", whole::FOLDER);
+        match disk.read_inside(root, &path, whole::FILE_MAX) {
+            Ok(text) => match MapFile::read(&path, &text) {
+                Some(Ok(f)) => match f.lacks(|file| disk.kind(&root.join(file)) == Some(EntryKind::File)) {
+                    None => out.files.push(f),
+                    Some(why) => out.wrong.push(why),
+                },
+                Some(Err(why)) => out.wrong.push(why),
+                None => {}
+            },
+            Err(e) => out.wrong.push(format!("{path}: cannot be read: {e}")),
+        }
+    }
+    out
+}
+
 impl Loader {
-    /// Whether a loading mod has a content module: the stage has something to run.
+    /// Whether a loading mod adds content (a content module, or map files): the stage has something to run.
     #[must_use]
     pub fn has_content_modules(&self) -> bool {
         self.rows
             .iter()
-            .any(|r| r.is_manifest() && self.loads(&r.id) && self.manifest(&r.id).is_some_and(|m| m.content.is_some()))
+            .any(|r| r.is_manifest() && self.loads(&r.id) && self.manifest(&r.id).is_some_and(|m| m.adds_content()))
     }
 
     /// The content stage (see the module's doc): each loading mod's content module run (or its plan taken from the
@@ -840,8 +913,7 @@ impl Loader {
                 continue;
             }
             let Some(m) = self.manifest(&r.id) else { continue };
-            let Some(module) = m.content.clone() else { continue };
-            if self.stage_one(services, runner, &rom, i, &m, &module) {
+            if m.adds_content() && self.stage_one(services, runner, &rom, i, &m) {
                 added += 1;
             }
         }
@@ -881,10 +953,12 @@ impl Loader {
             return false;
         }
         let Some(m) = self.manifest(id) else { return false };
-        let Some(module) = m.content.clone() else { return false };
+        if !m.adds_content() {
+            return false;
+        }
         // (told here too: a reload's services are new, and an unanswered `hasMod` would be in the plan it keeps)
         self.tell_loading(services);
-        self.stage_one(services, runner, &rom, i, &m, &module)
+        self.stage_one(services, runner, &rom, i, &m)
     }
 
     /// What a content module may use: its mod's [`super::start_grants`].
@@ -1006,8 +1080,11 @@ impl Loader {
         rom: &Arc<dyn Rom>,
         i: usize,
         m: &Arc<ModManifest>,
-        module: &str,
     ) -> bool {
+        // (a script mod that adds what it adds as it plays: no module, no maps)
+        if m.content.is_none() && !self.has_folder(&self.rows[i], whole::FOLDER) {
+            return false;
+        }
         let t0 = host_sys::time::now_ns();
         let id = ModId::new(self.rows[i].id.as_str());
         let system = self.rows[i].system;
@@ -1016,17 +1093,23 @@ impl Loader {
         let grants = match self.stage_grants(services, i, m) {
             Ok(g) => g,
             Err(why) => {
-                warn(&format!("mods: {id}: its content module is not run: {why}"));
+                warn(&format!("mods: {id}: its content is not added: {why}"));
                 return false;
             }
         };
         let root = match self.stage_root(i) {
             Ok(r) => r,
             Err(why) => {
-                warn(&format!("mods: {id}: its content module is not run: {why}"));
+                warn(&format!("mods: {id}: its content is not added: {why}"));
                 return false;
             }
         };
+        let module = m.content.as_deref();
+        // (an anchored mod's files are the campaign's, whose own maps the campaign adds)
+        let maps = if m.anchor.is_none() { map_files(self.cfg.disk.as_ref(), &root) } else { MapsRead::default() };
+        if module.is_none() && maps.is_empty() {
+            return false;
+        }
         services.set_manifest(&id, Some(Arc::clone(m)));
         // (the mods its `reads` names that load in this run: their settings are read by their manifests, whether or not
         // they have a content module of their own; a mod that does not load reads as null, as it does in play)
@@ -1109,7 +1192,8 @@ impl Loader {
             },
             Err(_) => None,
         };
-        let ran = kept.is_none();
+        let (ran, adds) = (kept.is_none(), grants.holds(Permission::ContentAdd));
+        let mut wrong = maps.wrong;
         let c = if let Some(mut c) = kept {
             c.allow_saved(allow_saved);
             services.content_added(&id, c.clone());
@@ -1119,18 +1203,29 @@ impl Loader {
             services.content_begin(&id, &lang, allow_saved);
             let view = view_of(self);
             services.content_reads(Some(Rc::clone(&view) as Rc<dyn crate::services::host::StageReader>));
-            let run = runner.run(services, &ContentModule { id: &id, root: &root, module, system });
+            let run = module
+                .map_or(Ok(()), |module| runner.run(services, &ContentModule { id: &id, root: &root, module, system }));
             services.perms.get_mut().gone(id.as_str());
             if let Err(why) = run {
                 services.content_abort();
                 warn(&format!(
-                    "mods: {id}: its content module ({module}) failed: {why}: nothing of its content is added"
+                    "mods: {id}: its content module ({}) failed: {why}: nothing of its content is added",
+                    module.unwrap_or_default()
                 ));
                 self.rows[i].content_note = format!(
                     "Its content was not added: its content module failed ({}). Please tell the mod's author.",
                     fit(&why, WHY_BYTES)
                 );
                 return false;
+            }
+            if !maps.files.is_empty() && !adds {
+                wrong.push("maps/: its maps need the permission \"content.add\"".to_owned());
+            } else if let Some(said) = services.content_map_files(&maps.files) {
+                said.notes.iter().for_each(|note| log(&format!("mods: {id}: content: {note}")));
+                wrong.extend(said.wrong);
+            }
+            for why in &wrong {
+                warn(&format!("mods: {id}: content: {why}"));
             }
             let Some(mut c) = services.content_end() else { return false };
             let reads = view.take_reads();
@@ -1141,6 +1236,9 @@ impl Loader {
                     "mods: {id}: content: its module read {n} files, more than a plan keeps ({}): it runs again at every start",
                     content::plan::READS
                 ));
+            } else if !wrong.is_empty() {
+                // (said again at the next start: a plan kept would say nothing of what it lacks)
+                log(&format!("mods: {id}: content: its plan is not kept until its maps are right"));
             } else if !(self.cfg.disk.make_dirs(&base.join("plans"))
                 && put(rom.as_ref(), &plan_path, (stamp + &c.plan()).as_bytes(), false))
             {
@@ -1173,7 +1271,11 @@ impl Loader {
         log(&format!(
             "mods: {id}: content: {} ({}, {}), {} ms",
             if said.is_empty() { "nothing declared".to_owned() } else { said.join(", ") },
-            if ran { "its module run" } else { "the plan kept" },
+            match (ran, module) {
+                (false, _) => "the plan kept",
+                (true, Some(_)) => "its module run",
+                (true, None) => "its maps read",
+            },
             match made {
                 Some(0) => "nothing to make",
                 Some(_) => "made now",
@@ -1191,6 +1293,12 @@ impl Loader {
                     e.name
                 ));
             }
+        }
+        if !wrong.is_empty() {
+            self.rows[i].content_note = format!(
+                "Some of its maps were not added ({}). Please tell the mod's author.",
+                fit(&wrong[0], WHY_BYTES)
+            );
         }
         self.rows[i].content_out = Some(dir);
         self.content_kept.retain(|(k, _)| k != &id);
@@ -1221,6 +1329,7 @@ impl Loader {
             actor_info: f.tables[0].as_deref(),
             game_actor_info: f.tables[1].as_deref(),
             pouch_actor_info: f.tables[2].as_deref(),
+            banc_info: f.maps.as_deref(),
             game_data_list: f.flags.as_deref(),
             pouch_table: f.pouch.as_deref(),
             sound_links: f.sound_links.as_deref(),
@@ -1239,11 +1348,13 @@ impl Loader {
         };
         // (the key: the plan's outputs, the mod's files they copy by their stamps)
         let mut key = mix(mix_str(SEED, "longshot content outputs"), &content::plan::VERSION.to_le_bytes());
-        // (each alias's game file read once, here: the made files' keys take its hash)
+        // (each alias's game file looked at once, here: the made files' keys take the same)
         let mut games: BTreeMap<String, u64> = BTreeMap::new();
         // (each file of the mod's looked at once: the made files' keys take the same stamps, so what a folder and a made
         // file say they are made of is one thing, and it is looked at again when they are made)
         let mut stamps: BTreeMap<&str, Option<Stamp>> = BTreeMap::new();
+        // (a folder made before its .zs files were written as frames is made again)
+        key = mix_str(key, "made .zs files framed");
         for o in &outputs {
             key = mix_str(key, &o.path);
             match &o.file {
@@ -1253,12 +1364,11 @@ impl Loader {
                 }
                 OutputFile::Copy { from } => {
                     key = mix_str(key, from);
-                    if let Some((game, _)) = game_copy(from) {
-                        // (an alias's game file by its bytes: a game update that changes it makes the copy again, and
-                        // a file the game lacks, or cannot be read, is not one that is empty)
-                        key = match rom.game(game) {
-                            Some(d) => {
-                                let h = mix(SEED, &d);
+                    if let Some(game) = game_source(from) {
+                        // (a game update that changes an alias's game file makes the copy again ([`game_key`]), and a
+                        // file the game lacks, or cannot be read, is not one that is empty)
+                        key = match game_key(rom, game) {
+                            Some(h) => {
                                 games.insert(game.to_owned(), h);
                                 mix(mix_str(key, "game file"), &h.to_le_bytes())
                             }
@@ -1266,6 +1376,18 @@ impl Loader {
                             None => mix_str(key, "no game file"),
                         };
                         continue;
+                    }
+                    if from.starts_with("collision:") {
+                        // (a collision is made of the game's own template and by the writer: either changing makes it
+                        // again)
+                        key = mix_str(key, "collision writer");
+                        key = mix(key, &content::collision::WRITER.to_le_bytes());
+                        // (and of what stands on it: a placement's `solid` is in no other file)
+                        key = mix_str(key, &c.ground_seen(&content::assets::recipe::collision_map(from)));
+                        key = match game_key(rom, content::assets::recipe::collision_template(from)) {
+                            Some(h) => mix(key, &h.to_le_bytes()),
+                            None => mix_str(key, "no template"),
+                        };
                     }
                     // (a sound takes the channels and loop of the game's stream it replaces: a game update looks at it
                     // again, the made file's key by the stream's own bytes)
@@ -1314,14 +1436,15 @@ impl Loader {
             String::from_utf8_lossy(&notes).lines().for_each(say);
             return Some((dir, None));
         }
-        let mut notes = c.notes(&game);
+        // (its exits and entrances, then its characters; what a map of its own has wrong where Link walks is added as the
+        // map's collision is made)
+        let mut notes = c.way_notes();
+        notes.extend(c.notes(&game));
+        notes.extend(c.map_notes(game.files));
         notes.iter().for_each(|line| say(line));
-        if !notes.is_empty() && !(disk.make_dirs(&dir) && disk.write_atomic(&notes_path, notes.join("\n").as_bytes())) {
-            warn(&format!("mods: {id}: content: {} cannot be written", notes_path.display()));
-        }
         let mut written = 0;
         // (what the clips' making says is known as they are made: the notes are written again before the plan)
-        let mut kept = true;
+        let mut kept = notes.is_empty();
         // (a file not written, or an alias, a mesh or a skin's image not made: its folder is left without its plan, made
         // again at the next start, as a full disk or a locked file may have stopped it; the folder's key is the files'
         // size and last write, which a file unlocked does not change)
@@ -1333,7 +1456,7 @@ impl Loader {
         let keys: Vec<Option<String>> = outputs
             .iter()
             .map(|o| match &o.file {
-                OutputFile::Copy { from } => made_key(rom, &games, &stamps, root, &o.path, from),
+                OutputFile::Copy { from } => made_key(rom, &games, &stamps, root, &o.path, from, c),
                 OutputFile::Clips { picks, .. } => Some(format!("{:016x}", clips_key(rom, &o.path, picks))),
                 OutputFile::Bytes(_) => None,
             })
@@ -1440,9 +1563,11 @@ impl Loader {
                         written += 1;
                         continue;
                     }
+                    let before = notes.len();
                     let made = match &o.file {
                         OutputFile::Bytes(b) => {
-                            path.parent().is_some_and(|p| disk.make_dirs(p)) && put(rom, &path, b, false)
+                            path.parent().is_some_and(|p| disk.make_dirs(p))
+                                && put(rom, &path, b, content::plan::is_zs(&o.path))
                         }
                         OutputFile::Clips { id: of, events, picks } => {
                             let name = o.path.rsplit('/').next().and_then(|f| f.strip_suffix(".anim.bfres.zs"));
@@ -1494,12 +1619,15 @@ impl Loader {
                                 let dirs = path.parent().is_some_and(|p| disk.make_dirs(p));
                                 if dirs && put(rom, &path, &b, true) { Ok(()) } else { Err(NOT_WRITTEN.into()) }
                             }),
-                            None => self.make_copy(root, &o.path, from, &path, rom, decoder),
+                            None => self.make_copy(root, &o.path, from, &path, rom, decoder, c, &mut notes),
                         } {
                             Ok(()) => {
+                                notes[before..].iter().for_each(|line| warn(&format!("mods: {id}: content: {line}")));
+                                kept &= notes.len() == before;
                                 // (kept under its recipe for the next version, where the disk can, and unless the
                                 // file it was made of was saved since)
-                                if let (Some(k), Some(file)) = (key, &made_file)
+                                if notes.len() == before
+                                    && let (Some(k), Some(file)) = (key, &made_file)
                                     && stands(recipe_file(from))
                                     && disk.make_dirs(&made_dir)
                                     && disk.link(&path, file)
@@ -1511,8 +1639,17 @@ impl Loader {
                             Err(why) => {
                                 // (the rest is still made: a missing model leaves the actor with its own)
                                 warn(&format!("mods: {id}: content: {} is not made: {why}", o.path));
+                                // (a map with no ground is one Link falls through: a model it cannot be made of, or a
+                                // file of the mod's that is not there)
+                                if c.is_map_ground(&o.path) {
+                                    warn(&format!(
+                                        "mods: {id}: a map of its content has no ground to stand on: nothing of its \
+                                         content is added"
+                                    ));
+                                    return None;
+                                }
                                 again |= why == NOT_WRITTEN
-                                    || game_copy(from).is_some()
+                                    || game_source(from).is_some()
                                     || o.path.starts_with("meshes/")
                                     || o.path.starts_with("skins/");
                                 continue;
@@ -1641,7 +1778,10 @@ impl Loader {
     /// One copied or made output: one of the player's own game files (`game:<RomFS path>`, an alias, or an
     /// item's icon: [`game_copy`]), a file of the mod's as it is (`<file>`), as a zstd frame (`zs:<file>`), a PNG or KTX2
     /// made a BNTX texture (`bntx:<bc7|rgba8>-<srgb|unorm>:<file>`), or a WAV or Ogg Vorbis sound made the game's
-    /// stream at `rel` (`bwav:<game|none|sample>:<file>`: its channels, and its loop as asked).
+    /// stream at `rel` (`bwav:<game|none|sample>:<file>`: its channels, and its loop as asked), or a model made a map's
+    /// collision (`collision:<spec>:<file>`; what its ground has wrong for the declarations `c` is added to `notes`), or the
+    /// game's list of a map's plants with the mod's in it (`plants:<key>:<RomFS path>`).
+    #[allow(clippy::too_many_arguments)]
     fn make_copy(
         &self,
         root: &Path,
@@ -1650,6 +1790,8 @@ impl Loader {
         path: &Path,
         rom: &dyn Rom,
         decoder: Option<&dyn AudioDecode>,
+        c: &Content,
+        notes: &mut Vec<String>,
     ) -> Result<(), String> {
         let disk = self.cfg.disk.as_ref();
         let read =
@@ -1669,8 +1811,17 @@ impl Loader {
             }
             return if put(rom, path, &data, content::plan::is_zs(game)) { Ok(()) } else { Err(NOT_WRITTEN.into()) };
         }
+        if let Some((key, game)) = content::plan::plants::recipe_of(from) {
+            let source = rom.game(game).ok_or_else(|| format!("the game's {game} cannot be read"))?;
+            let (data, said) = content::plan::plants::made(c, key, &source)?;
+            notes.extend(said);
+            return if put(rom, path, &data, true) { Ok(()) } else { Err(NOT_WRITTEN.into()) };
+        }
         if let Some(file) = from.strip_prefix("zs:") {
             let data = read(file)?;
+            if c.is_map_ground(rel) {
+                content::collision::compound_file_ok(&data).map_err(|e| format!("{file}: {e}"))?;
+            }
             return if put(rom, path, &data, true) { Ok(()) } else { Err(NOT_WRITTEN.into()) };
         }
         match content::assets::recipe::Recipe::parse(from) {
@@ -1690,9 +1841,36 @@ impl Loader {
                         .map_err(|e| format!("{file}: {e}"))?;
                 return if put(rom, path, &bwav, false) { Ok(()) } else { Err(NOT_WRITTEN.into()) };
             }
+            Some(content::assets::recipe::Recipe::Collision { spec, file }) => {
+                let like = content::assets::recipe::collision_template(from);
+                let template = rom.game(like).ok_or_else(|| format!("the game has no {like} for it to be made of"))?;
+                // (the model is read once: what is wrong on the map's ground is said from the same shape the collision is
+                // made of)
+                let mut looked = |spec: &content::json::Json, seen: content::assets::recipe::Seen<'_>| {
+                    let map = content::plan::ground::map_of(spec);
+                    match seen {
+                        content::assets::recipe::Seen::Ground(shape) => notes.extend(c.ground_notes(map, shape)),
+                        content::assets::recipe::Seen::Said(line) => notes.push(format!("content.map {map}: {line}")),
+                    }
+                };
+                let model = read(file);
+                let model = model.as_deref().map_err(Clone::clone);
+                // (the game's objects placed in the map, solid as they are in the game)
+                let scenery = |spec: &content::json::Json, shape: &mut content::collision::Shape| {
+                    c.add_scenery(spec, shape, &|file| rom.game(file))
+                };
+                let made =
+                    content::assets::recipe::make_collision(spec, file, &template, model, &scenery, &mut looked)?;
+                return if put(rom, path, &made, true) { Ok(()) } else { Err(NOT_WRITTEN.into()) };
+            }
             _ => {}
         }
         let data = read(from)?;
+        // (a map's collision the mod brings as it is, a zstd frame: what the game would be given is looked at first)
+        if c.is_map_ground(rel) {
+            let plain = rom.host(&root.join(from), true).ok_or_else(|| format!("{from}: it is no zstd frame"))?;
+            content::collision::compound_file_ok(&plain).map_err(|e| format!("{from}: {e}"))?;
+        }
         if put(rom, path, &data, false) { Ok(()) } else { Err(NOT_WRITTEN.into()) }
     }
 }

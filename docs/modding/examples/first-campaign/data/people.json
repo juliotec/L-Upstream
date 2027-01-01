@@ -1,0 +1,41 @@
+{
+  "people": [
+    {
+      "id": "Mira",
+      "name": { "en": "Mira", "fr": "Mira" },
+      "body": "Npc_Hylia_052_Child",
+      "map": "KokiriForest",
+      "age": "child",
+      "at": [-77, 117, -7],
+      "face": 90,
+      "talk": [
+        { "en": "Oh! A new face.", "fr": "Oh ! Un nouveau visage." },
+        {
+          "ask": { "en": "Did you come for the lantern?", "fr": "Tu viens pour la lanterne ?" },
+          "answers": [
+            {
+              "answer": { "en": "Yes", "fr": "Oui" },
+              "then": [{ "en": "Then look by the water. It was still lit last night.", "fr": "Alors cherche près de l'eau. Elle brillait encore hier soir." }]
+            },
+            {
+              "answer": { "en": "What lantern?", "fr": "Quelle lanterne ?" },
+              "then": [
+                { "en": "You really are new here.", "fr": "Tu es vraiment nouveau ici." },
+                { "en": "Come back when you have seen a light over the water.", "fr": "Reviens quand tu auras vu une lumière sur l'eau." }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Wick",
+      "name": { "en": "Wick", "fr": "Wick" },
+      "body": "Npc_Hylia_035_Child",
+      "talk": [
+        { "en": "You found my cave!", "fr": "Tu as trouvé ma grotte !" },
+        { "en": "Mind the wall behind you: it is the way out.", "fr": "Attention au mur derrière toi : c'est la sortie." }
+      ]
+    }
+  ]
+}

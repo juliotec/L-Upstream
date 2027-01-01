@@ -385,7 +385,7 @@ The API is a few modules, each imported by name. *From the schema:*
 | Module | What it is | Exports | Permission | Reference |
 |---|---|---|---|---|
 | `longshot` | The API itself: its version, `has()`, the error classes, the types the other modules share, and `stopping`, before the player's switch in the Mods tab stops the mod. | `LongshotError`, `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError`, `ClaimError`, `StaleHandleError`, `ModCallError`, `NetError`, `MemoryError`, `NewerDataError`, `QuotaError`, `WriteRefusedError`, `LimitError`, `NotFoundError`, `HostError`, `SettingsHostError`, `ModsHostError`, `version`, `has`, `hasMod`, `ownId`, `stopping` | `none` | [longshot](reference.md#longshot) |
-| `longshot/game` | The game as a whole: its state, its flags, and the events of its frame. | `state`, `skipsCutscenes`, `after`, `fadeOut`, `fadeIn`, `fadeState`, `closeMessage`, `messageShown`, `pause`, `holdMap`, `playEvent`, `skipPrompt`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `eventStarted`, `eventEnded`, `flowStep`, `textShown`, `flags`, `pauseMenu`, `titleMenu` | `camera.write`, `none`, `state.read`, `state.write`, `ui.pausemenu`, `ui.titlemenu` | [longshot/game](reference.md#longshotgame) |
+| `longshot/game` | The game as a whole: its state, its flags, and the events of its frame. | `state`, `skipsCutscenes`, `after`, `fadeOut`, `fadeIn`, `fadeState`, `closeMessage`, `messageShown`, `pause`, `holdMap`, `playEvent`, `skipPrompt`, `frame`, `update`, `mapLoading`, `mapLoaded`, `saveWriting`, `flagChanged`, `paused`, `songPlayed`, `songbookPreview`, `flagsChanged`, `eventStarted`, `eventEnded`, `flowStep`, `hourPassed`, `textShown`, `flags`, `pauseMenu`, `titleMenu` | `camera.write`, `none`, `state.read`, `state.write`, `ui.pausemenu`, `ui.titlemenu` | [longshot/game](reference.md#longshotgame) |
 | `longshot/player` | Link. | `state`, `actor`, `target`, `attention`, `blockLockOn`, `blockLockOnGuard`, `preferTarget`, `clearPreferredTarget`, `magic`, `refillMagic`, `setFullMagicHighlight`, `set`, `setPosition`, `kill`, `resetAirPeak`, `speeds`, `setSpeedRate`, `clearSpeedRate`, `roll`, `setRollRate`, `clearRollRate`, `setAge`, `provideStat` | `actors.read`, `state.read`, `state.write` | [longshot/player](reference.md#longshotplayer) |
 | `longshot/log` | The mod's log. | `debug`, `info`, `warn`, `error` | `none` | [longshot/log](reference.md#longshotlog) |
 | `longshot/ui` | Custom UI (spec 11) includes components and hooks over the game's primitives (Box, Text, Pressable, List, Slider, Window, World, Slot ...), interned styles with state blocks and the player's theme tokens. | [ui.md](ui.md) | (none) | [longshot/ui](reference.md#longshotui) |
@@ -401,13 +401,13 @@ The API is a few modules, each imported by name. *From the schema:*
 | `longshot/input` | The controller (spec 9.9): the mod's actions from its keybind settings, the pad as the game reads it, a filter on what the game reads, timed presses, rumble, and the mouse for a mod's own window. | `action`, `press`, `rumble`, `pad`, `pointer` | `input.read`, `input.write`, `none` | [longshot/input](reference.md#longshotinput) |
 | `longshot/camera` | The camera (spec 9.10): its view each frame, and a view a mod sets in its place under the claim `camera`. | `state`, `override`, `setFovScale`, `setAutoTurn`, `setLockOnMode`, `shake`, `stopShake`, `shakeRunning`, `follow` | `camera.write`, `state.read` | [longshot/camera](reference.md#longshotcamera) |
 | `longshot/actors` | The game's live actors (spec 9.3): a frozen list each frame, handles, their events (spawned, removed, died, damaged, lifted, thrown, dropped), writes to them, actors a mod spawns or attaches to another's bone, and answers to their behaviour's questions. | `animSlots`, `list`, `info`, `alive`, `damage`, `setLife`, `setPosition`, `setRotation`, `setVelocity`, `setVisible`, `light`, `spawn`, `remove`, `despawn`, `attach`, `detach`, `attached`, `pose`, `poseBone`, `setPose`, `clearPose`, `freeze`, `direct`, `letGo`, `materials`, `setMaterialVisible`, `animation`, `faceNames`, `sounds`, `playSound`, `play`, `stopAnimation`, `expression`, `setAnimRate`, `clearAnimRate`, `setAnimVar`, `setAnimationRules`, `clearAnimationRules`, `answer`, `removed`, `spawned`, `died`, `damaged`, `guarded`, `lifted`, `thrown`, `dropped`, `animated` | `actors.animate`, `actors.pose`, `actors.read`, `actors.remove`, `actors.sound`, `actors.spawn`, `actors.write`, `none` | [longshot/actors](reference.md#longshotactors) |
-| `longshot/world` | The game's world (spec 9): a ray against its own collision, answered after the game's next physics step. | `ray`, `rayAll`, `cast`, `overlap`, `destinations`, `travel`, `states`, `state`, `setState` | `state.read`, `state.write` | [longshot/world](reference.md#longshotworld) |
+| `longshot/world` | The game's world (spec 9): a ray against its own collision, answered after the game's next physics step. | `ray`, `rayAll`, `cast`, `overlap`, `destinations`, `travel`, `travelTo`, `setTime`, `holdTime`, `setTimeScale`, `timeScale`, `states`, `state`, `setState` | `state.read`, `state.write` | [longshot/world](reference.md#longshotworld) |
 | `longshot/nav` | The game's navmesh, where its characters walk: the closest point on it to a position, answered after the game's next navmesh update (docs/modding/nav.md). | `closest`, `path` | `state.read` | [longshot/nav](reference.md#longshotnav) |
 | `longshot/gfx` | Graphics of the mod's own (spec 10): screen effects, GLSL fragment shaders run over the picture before or after the upscaler (docs/modding/gfx.md), the world layer, `gfx.world`: lines, boxes, circles and billboards drawn inside the 3D scene (docs/modding/world.md), the game's own particle effects replaced or hidden by name, `gfx.particles`, and its own screen effects (vignette, blurs, the defeat's darkness) softened or turned off, `gfx.setPost`. | `effect`, `outputEffect`, `coat`, `setPost`, `renderer`, `screenshot`, `setReShadeSplit`, `model`, `world`, `programs`, `textures`, `particles` | `gfx.afterdraw`, `gfx.capture`, `gfx.coat`, `gfx.constants`, `gfx.curve`, `gfx.material`, `gfx.particles`, `gfx.pipeline`, `gfx.post`, `gfx.recolour`, `gfx.seen`, `gfx.shader`, `gfx.world`, `none` | [longshot/gfx](reference.md#longshotgfx) |
 | `longshot/memory` | The unsafe tier (spec 8.3, 12.4): the running game's memory by address. | `read`, `write`, `regions` | `memory.read`, `memory.write` | [longshot/memory](reference.md#longshotmemory) |
 | `longshot/romfs` | The game's own files (its RomFS) as the game is served them, the mods' layers included (spec 6.1, 12.5): read by path, with a size cap. | `read`, `size`, `load` | `romfs.read` | [longshot/romfs](reference.md#longshotromfs) |
 | `longshot/hooks` | The unsafe tier's hooks (spec 8.3): the mod's own sites, declared in its `sites.toml` and built into the game by Restart to apply, heard here. | `listen`, `sites`, `publish`, `setRules`, `captures`, `call`, `setValue` | `hooks.call`, `hooks.observe`, `hooks.unsafe` | [longshot/hooks](reference.md#longshothooks) |
-| `longshot/content` | The content stage (spec 6.2): what a mod adds to the game (items, actors, models, placements, texts, flags, behaviour trees), declared once by its `content` module while the game starts; and, from a mod's entry, facts read from the game's data after the mods' changes (`read`). | `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `light`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `serve`, `animationFile`, `path`, `patrol`, `schedule`, `patch`, `particleLimit`, `read` | `content.add`, `content.patch`, `content.read` | [longshot/content](reference.md#longshotcontent) |
+| `longshot/content` | The content stage (spec 6.2): what a mod adds to the game (items, actors, models, placements, texts, flags, behaviour trees), declared once by its `content` module while the game starts; and, from a mod's entry, facts read from the game's data after the mods' changes (`read`). | `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `light`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `serve`, `animationFile`, `path`, `grotto`, `patrol`, `schedule`, `map`, `entrance`, `exit`, `plants`, `adventure`, `patch`, `particleLimit`, `read` | `content.add`, `content.patch`, `content.read` | [longshot/content](reference.md#longshotcontent) |
 | `longshot/audio` | The mod's own sounds: WAV and Ogg Vorbis files of its folder, played over the game's sound, as they are or placed in the world (at a point, or on an actor) and heard from the camera. | `load`, `setGroupVolume`, `duck`, `stopMusic`, `musicStopped`, `play`, `playAt`, `playOn`, `routeToPad` | `audio`, `audio.game`, `audio.pad`, `state.read` | [longshot/audio](reference.md#longshotaudio) |
 | `longshot/files` | The mod's own files, read-only and with no permission: its data beside its scripts (JSON, text, bytes), read off the game's thread, and the files it has (`list`, `exists`, `size`). | `text`, `bytes`, `json`, `textSync`, `bytesSync`, `list`, `exists`, `size`, `campaign` | `none` | [longshot/files](reference.md#longshotfiles) |
 | `longshot/check` | A check module's calls (the manifest's `check`): the mods the campaign checked brings, and the campaign flags the mod's data needs kept. | `brought`, `named` | `none` | [longshot/check](reference.md#longshotcheck) |
@@ -902,6 +902,7 @@ and these events, in the order they fire within a frame, *from the schema:*
 | `eventStarted.on(listener)` | `longshot/game` | at the `acquire` phase | main | 54 | `state.read` | [EventPlaying](reference.md#eventplaying-record) |
 | `eventEnded.on(listener)` | `longshot/game` | at the `acquire` phase | main | 55 | `state.read` | [EventPlaying](reference.md#eventplaying-record) |
 | `flowStep.on(listener)` | `longshot/game` | at the `acquire` phase | main | 56 | `state.read` | [FlowStep](reference.md#flowstep-record) |
+| `hourPassed.on(listener)` | `longshot/game` | at the `acquire` phase | main | 57 | `state.read` | [HourPassed](reference.md#hourpassed-record) |
 <!-- /generated:events -->
 
 What that means for you:
@@ -1027,6 +1028,7 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `content.actor.gameParams`,
 `content.actor.madeAnimations`,
 `content.actor.talk`,
+`content.adventure`,
 `content.alias`,
 `content.animationFile`,
 `content.change`,
@@ -1034,13 +1036,19 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `content.changeActor.commands`,
 `content.changeActor.gameParams`,
 `content.changeActor.sounds`,
+`content.entrance`,
+`content.exit`,
 `content.flag`,
 `content.flag.saved`,
+`content.grotto`,
 `content.item`,
 `content.item.gameParams`,
 `content.item.independentSlot`,
 `content.item.lateName`,
 `content.light`,
+`content.map`,
+`content.map.settings`,
+`content.map.sky`,
 `content.messages`,
 `content.model`,
 `content.modelOf`,
@@ -1057,6 +1065,13 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `content.patrol`,
 `content.place`,
 `content.place.bakeable`,
+`content.place.links`,
+`content.place.logic`,
+`content.place.name`,
+`content.place.navmesh`,
+`content.place.solid`,
+`content.place.when`,
+`content.plants`,
 `content.prop`,
 `content.read`,
 `content.read.actorName`,
@@ -1125,6 +1140,7 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `game.flowStep`,
 `game.frame`,
 `game.holdMap`,
+`game.hourPassed`,
 `game.mapLoaded`,
 `game.mapLoading`,
 `game.messageShown`,
@@ -1497,15 +1513,20 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `world`,
 `world.cast`,
 `world.destinations`,
+`world.holdTime`,
 `world.overlap`,
 `world.ray`,
 `world.rayAll`,
 `world.setState`,
+`world.setTime`,
+`world.setTimeScale`,
 `world.state`,
 `world.states`,
+`world.timeScale`,
 `world.travel`,
 `world.travel.starter`,
-`world.travel.whileHere`
+`world.travel.whileHere`,
+`world.travelTo`
 <!-- /generated:features -->
 
 ```js

@@ -150,6 +150,73 @@ ts = "travel(map: string, options?: TravelOptions): Promise<{ done: boolean; map
 throws = ["UnknownNameError", "ArgumentError", "NotAvailableError"]
 unknown_name = { list = "maps", param = "map" }
 
+[[function]]
+name = "travelTo"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Takes Link to a mod's entrance (`content.entrance`): a place of any map, the game's or a mod's own, facing the way \
+it says. Asked and taken as `travel` is (one at a time, one every 8 s, at Link's next update in play). The entrance is \
+put there for it by its own flag, and the map's other entrances are put away (in the map Link is in, but the one he \
+stands at); a travel not taken puts the flags back."""
+params = [{ name = "entrance", type = "string", doc = "The entrance: `entrance()`'s result or its id, `\":Gate\"`, of this mod's; `\"owner/name:Gate\"` another's." }]
+returns = { type = "value", async = true, doc = "`{ done, map, why }`: `done` true once the game took it (`map` the map it loads), false with `why` when it did not. The game may answer late, so this can take some seconds." }
+ts = "travelTo(entrance: string): Promise<{ done: boolean; map: string | null; why: string | null }>"
+throws = ["ArgumentError"]
+
+# The clock (game_core::debug::set_clock): the game's own set of it. The story's locks on it (clock_held) are left alone.
+[[function]]
+name = "setTime"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Sets the time of day, as the game's own events set it: the sky, the people's schedules and the shops follow. In play \
+only: elsewhere nothing is set and it answers false. So it is while the story holds the clock, at 6:00 until Link first comes \
+to Hyrule Field and at 20:00 on his first night as an adult: the game would drop the time, and this call never lets that \
+hold go."""
+params = [{ name = "hours", type = "Hours", doc = "The time of day: 6.5 is half past six." }]
+returns = { type = "bool", doc = "True when set; false, with nothing set, when the game is not in play now, has no clock here, or the story holds the clock." }
+throws = ["ArgumentError"]
+
+[[function]]
+name = "holdTime"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Holds the clock where it is (`true`), or lets it go (`false`, or the mod's stop): while any mod holds it, the time \
+of day does not run (its speed is 0, whatever `setTimeScale` says), from the next frame. The game's own sets of it (the \
+Sun's Song, a story's place) and `setTime` still move it, and it stays where they put it."""
+params = [{ name = "hold", type = "bool", doc = "Held, or let go." }]
+returns = { type = "bool", doc = "True: held or let go. In a build that cannot hold the clock the call throws `NotAvailableError` (`has(\"world.holdTime\")` is false)." }
+
+# The clock's speed (game_core::video::set_clock_rate): the game's own step of the time of day, at the site
+# frame.wholeTimeOfDay, multiplied, its fractions carried.
+[[function]]
+name = "setTimeScale"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Sets how fast the time of day runs, from the next frame: 1 the game's own speed (a day and night in about 12 \
+minutes of play), 0.2 a day 5 times as long, 2 twice as fast, 0 stopped. Only the clock: Link, the people, the enemies \
+and the story keep the game's speed, and what the game counts from the clock's step goes at its speed with it. At any \
+frame rate cap and Game speed, as the game's own clock does. Each mod sets its own speed, and the clock runs at the \
+product of the running mods' (one at 0.5 and one at 0.4: 0.2), at most 60; a hold (`holdTime`) stops it whatever the \
+speeds. A mod's speed goes with its stop, or once the player takes its permission back. The game's own sets of the time (the Sun's Song, a story's place, `setTime`) \
+are not slowed: they set it at once. The player's cheats come on top: Day speed multiplies with the mods' speeds (60 at most \
+in all), and Freeze day passage stops the clock whatever they are."""
+params = [{ name = "scale", type = "number", doc = "The speed: 0 (stopped) up to 60; 1 the game's own." }]
+returns = { type = "bool", doc = "True: the speed is set. In a build that cannot change the clock's speed the call throws `NotAvailableError` (`has(\"world.setTimeScale\")` is false)." }
+throws = ["ArgumentError"]
+
+[[function]]
+name = "timeScale"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """How fast the running mods let the time of day run now, all their speeds and holds together (`setTimeScale`): 1 the \
+game's own, 0 held or stopped. The player's own cheats, Day speed and Freeze day passage, are not in it."""
+returns = { type = "number", doc = "The mods' speed of the clock: 0 up to 60." }
+
 # The world's state by name (api::services::world over the game's own flags: docs/dev/reference/world.md, "The
 # world's state"): for a randomizer's settings (an open forest, the Door of Time, the card, the gate, the trials, Ganon's
 # boss key). Each name is a few of the game's saved flags, set through the game's setter; names only, no values of the

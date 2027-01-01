@@ -67,6 +67,7 @@ api::native_mod!(
         settings::DOUBLE_TAP_TO_FLY,
         settings::MOVEMENT_SPEED,
         settings::FREE_CAMERA,
+        settings::DAY_SPEED,
         settings::FREEZE_DAY_PASSAGE,
         debug_tab::MARK_POSITION,
         debug_tab::RETURN_TO_MARK,

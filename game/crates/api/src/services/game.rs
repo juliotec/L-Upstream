@@ -17,10 +17,10 @@ use game_sites::MainThread;
 
 use crate::bindings::{
     ActorInfo, Age, AgeSwitchOptions, CloseMessageOptions, EventId, FadeColor, FadeOptions, FadeState, FilterId,
-    FlagChange, FlagsChange, Gait, GameApi, GameFlagKind, GameFlagsApi, GameMode, GamePaused, GameState, MagicMeter,
-    MapLoaded, MapLoading, Permission, PlayEventOptions, PlayerApi, PlayerAttention, PlayerChanges, PlayerSpeeds,
-    PlayerStat, PlayerState, PositionOptions, SaveWriting, Song, SongPlayed, SongSource, SpeedRateOptions, TextShown,
-    Vec3,
+    FlagChange, FlagsChange, Gait, GameApi, GameFlagKind, GameFlagsApi, GameMode, GamePaused, GameState, HourPassed,
+    MagicMeter, MapLoaded, MapLoading, Permission, PlayEventOptions, PlayerApi, PlayerAttention, PlayerChanges,
+    PlayerSpeeds, PlayerStat, PlayerState, PositionOptions, SaveWriting, Song, SongPlayed, SongSource,
+    SpeedRateOptions, TextShown, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -56,6 +56,47 @@ pub(crate) struct GameEvents {
     songbook: Option<(String, u32)>,
     /// The event playing, as `eventStarted` and `eventEnded` follow it.
     pub(super) event_watch: super::event_flows::EventWatch,
+    /// `hourPassed`'s baseline.
+    hours: HourWatch,
+}
+
+/// `game.hourPassed`'s baseline: the clock as last sampled, and the mods that listened at that sample. A mod is told only
+/// the hours that passed between two samples it listened at, so one that starts listening, even on a frame that crosses
+/// an hour or while another mod's batch of hours is told, takes the next sample as its own baseline and is told nothing
+/// before it.
+#[derive(Default)]
+pub(crate) struct HourWatch {
+    /// The clock at the last sample: `None` with no baseline (nothing listened, the title).
+    seen: Option<f64>,
+    /// The mods that listened at that sample, in load order.
+    mods: Vec<ModId>,
+}
+
+impl HourWatch {
+    /// One frame's sample: `listening` the mods listening now (load order, each once), `now` the clock (`None`: not
+    /// readable, or a map loading: the last sample kept, and what passes meanwhile told after it), `title` the title
+    /// screen (another save's clock: no baseline). The hours passed since the last sample, in order, and the mods to
+    /// tell them to.
+    fn sample(&mut self, listening: Vec<ModId>, now: Option<f64>, title: bool) -> (Vec<i64>, Vec<ModId>) {
+        if listening.is_empty() || title {
+            *self = Self::default();
+            return (Vec::new(), Vec::new());
+        }
+        let Some(now) = now else {
+            // (a mod that stopped listening meanwhile loses its baseline; a new one takes the next sample's)
+            self.mods.retain(|m| listening.contains(m));
+            return (Vec::new(), Vec::new());
+        };
+        let passed = self.seen.map(|was| super::world::hours_passed(was, now)).unwrap_or_default();
+        let told = if passed.is_empty() {
+            Vec::new()
+        } else {
+            listening.iter().filter(|m| self.mods.contains(m)).cloned().collect()
+        };
+        self.seen = Some(now);
+        self.mods = listening;
+        (passed, told)
+    }
 }
 
 /// Placements' flags `game.flags.placement` keeps where it found, at most (a read after the first is one entry).
@@ -549,6 +590,39 @@ impl Services {
                 (!changes.is_empty()).then(|| FlagsChange { frame, changes }.to_value())
             };
             scripts.fire_each(main, self, EventId::GameFlagsChanged as u16, &mut each);
+        }
+    }
+
+    /// The clock's moments (order 57, after the event flows' 54 to 56): the flags bound to its hours set first, so a
+    /// listener reads them as the hour has them, then `hourPassed`, each hour passed since the last sample told to the
+    /// mods that listened at both ([`HourWatch`]). While a map loads the last sample is kept: what passed is told after
+    /// the load. With no listener, neither the clock nor the game's mode is read.
+    pub(crate) fn hours_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
+        self.clock_flags_step();
+        let ev = EventId::GameHourPassed;
+        let mut listening: Vec<ModId> = Vec::new();
+        if scripts.listened(ev as u16) {
+            for (id, _) in scripts_subs(&*scripts, ev) {
+                if self.delivers(&id, Permission::StateRead) && !listening.contains(&id) {
+                    listening.push(id);
+                }
+            }
+        }
+        if listening.is_empty() {
+            self.game_events.get_mut().hours = HourWatch::default();
+            return;
+        }
+        let state = self.game.state.read();
+        let mode = self.mode_of(state.as_ref());
+        let now = if matches!(mode, GameMode::Title | GameMode::Loading) { None } else { state.and_then(|s| s.hours) };
+        let (passed, told) = self.game_events.get_mut().hours.sample(listening, now, mode == GameMode::Title);
+        let frame = self.frame_no();
+        let jumped = passed.len() > 1;
+        for hour in passed {
+            let p = HourPassed { frame, hour, jumped }.to_value();
+            for id in &told {
+                scripts.fire(main, self, ev as u16, &p, Some(id));
+            }
         }
     }
 
@@ -1595,6 +1669,31 @@ pub(super) mod tests {
             Vec::new()
         }
         fn fire_handle(&mut self, _: &MainThread, _: &mut Services, _: u16, _: Handle, _: &Value) {}
+    }
+
+    /// `hourPassed`'s baseline is each mod's: a mod that starts listening on the frame the clock crosses an hour is
+    /// told nothing then, while one that listened at both samples is; a map's load keeps the last sample and what passed
+    /// is told after it; the title and a frame with no listener leave no baseline.
+    #[test]
+    fn each_mod_is_told_the_hours_from_its_own_baseline_and_a_load_defers_them() {
+        let (a, b) = (ModId::new("clock/a"), ModId::new("clock/b"));
+        let none = (Vec::<i64>::new(), Vec::<ModId>::new());
+        let mut w = HourWatch::default();
+        assert_eq!(w.sample(vec![a.clone()], Some(6.9), false), none, "a's first sample: its baseline");
+        let both = || vec![a.clone(), b.clone()];
+        assert_eq!(w.sample(both(), Some(7.01), false), (vec![7], vec![a.clone()]), "b starts at 7:00: not told it");
+        assert_eq!(w.sample(both(), Some(8.0), false), (vec![8], both()));
+        assert_eq!(w.sample(both(), Some(8.5), false), none);
+        // (a map loads from 8:30 to past 10:00: nothing told while it loads, both hours after it)
+        assert_eq!(w.sample(both(), None, false), none);
+        assert_eq!(w.sample(vec![a.clone()], None, false), none, "b stops listening while it loads");
+        assert_eq!(w.sample(both(), None, false), none, "and listens again");
+        assert_eq!(w.sample(both(), Some(10.2), false), (vec![9, 10], vec![a.clone()]), "b's baseline: after the load");
+        assert_eq!(w.sample(vec![a.clone()], None, true), none, "the title");
+        assert_eq!(w.sample(vec![a.clone()], Some(15.0), false), none, "no baseline from before the title");
+        assert_eq!(w.sample(vec![], Some(17.0), false), none);
+        assert_eq!(w.sample(vec![a.clone()], Some(18.5), false), none, "no baseline from before no one listened");
+        assert_eq!(w.sample(vec![a.clone()], Some(19.0), false), (vec![19], vec![a.clone()]));
     }
 
     /// The game keeps files across maps, so a map load must not forget which it opened: a later change to one is still

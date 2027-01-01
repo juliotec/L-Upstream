@@ -14,6 +14,7 @@ pub(crate) mod gamebanana;
 pub(crate) mod init;
 pub(crate) mod install;
 pub(crate) mod live;
+pub(crate) mod map;
 pub(crate) mod mesh;
 pub(crate) mod pack;
 pub(crate) mod permissions;

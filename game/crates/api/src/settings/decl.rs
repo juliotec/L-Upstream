@@ -267,6 +267,7 @@ pub const CHOICE_LISTS: &[&str] = &[
     "reshadePresets",
     "menuLanguages",
     "menuThemes",
+    "modPlaces",
     "gameLanguages",
     "nfcTags",
 ];

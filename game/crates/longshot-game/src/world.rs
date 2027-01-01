@@ -393,6 +393,7 @@ mod tests {
                 alpha: AlphaMode::Blend,
                 cutoff: 0.5,
                 maps: content::assets::gltf::Maps::default(),
+                material: None,
             }],
             textures: vec![content::assets::png::Image { width: 1, height: 1, rgba: vec![255, 0, 0, 255] }],
             ..Model::default()

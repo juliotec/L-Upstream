@@ -3,7 +3,7 @@
 A system mod.
 
 The Debug tab's tools (heart protection, no-clip flight, a free camera, movement speed, marking and returning to a
-position, the clock, teleports, switching age, the inventory) and the mods' Atmosphere cheat files.
+position, the clock and its speed, teleports, switching age, the inventory) and the mods' Atmosphere cheat files.
 Each mod that was on at the start may hold `cheats/<build id>.txt`. Its data cheats run in a VM modelled on
 Atmosphere's dmnt (opcodes 0 to A and C0 to C3) at every frame while their switch is on. A cheat that writes the game's
 code is listed as not supported: the code is compiled ahead of time (an ExeFS patch can do it).
@@ -13,8 +13,9 @@ code is listed as not supported: the code is compiled ahead of time (an ExeFS pa
 The Debug tab's Cheats page: `debug_tools` (toggle, off), which the other rows and other mods (`system/damage`) follow;
 Link's `heart_protection` (off), `movement_speed` (1x to 3x, 1x) and `switch_age`; Movement's `no-clip_flight`,
 `double-tap_to_fly` (off: two presses of Jump flip `no-clip_flight`, games/oot/src/pad.rs), `free_camera` (off),
-`mark_position` and `return_to_mark`; World's `set_time`, which picks from `clock_hour`, `freeze_day_passage`
-(off: the clock takes no step while it is on, and `set_time` still sets it) and `teleport`, which picks from `teleport_to` (headed as `debug.json`'s `teleportSections`). While a save is loaded
+`mark_position` and `return_to_mark`; World's `set_time`, which picks from `clock_hour`, `day_speed` (0.25x to
+10x, 1x: the clock's step is multiplied, with the mods' own `world.setTimeScale`, 60 at most in all), `freeze_day_passage`
+(off: the clock takes no step while it is on, whatever the speeds, and `set_time` still sets it) and `teleport`, which picks from `teleport_to` (headed as `debug.json`'s `teleportSections`; the running mods' entrances after the game's places, `api::mod_places`). While a save is loaded
 `clock_hour` follows the world's clock, so Time of day shows it; without one `set_time` is locked.
 
 The story holds the clock at 6:00 until Link first comes to Hyrule Field (`HyruleField_ArriveEntrance`), and at 20:00 on

@@ -101,6 +101,11 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
     mesh <file.glb> [--out FILE.lsmesh] [--image FILE.png] [--height M | --scale S] [--yaw DEG] [--atlas PX]
                                         a glTF made a static mesh (.lsmesh) and its base colour image, for
                                         content.prop or an actor's mesh
+    map <file.blend> [--out DIR] [--blender FILE]
+                                        a map built in Blender as the JSON the content module declares it from, its
+                                        ground and its look
+    blender new map <file.blend> [--like BASE] [--size METRES] [--blender FILE]
+                                        a file to start from in Blender: a map to walk in, and its JSON
     asset <extract|diff|edit|status|to-patch> [path...] [--mod DIR] [--force]
                                         changed game files as asset patches (romfs/<path>.lspatch), edited in
                                         extracted-assets/ (your game's files: never shipped)
@@ -116,8 +121,9 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
     catalog [folder] [--list] [--kinds K,L] [--find WORDS] [--take KIND:NAME,...] [--yes]
                                         everything the game has, by kind: listed, searched, and written when picked
     catalog --for FILE.blend|FOLDER | --open FILE.blend [--blender FILE]
-                                        only what a map or a mod uses, from your own game; --open: then the map
-                                        in your Blender with the game's models in its stand-ins
+                                        only what a map or a mod uses, from your own game; --open: then the file
+                                        in your Blender, with the game's models in its stand-ins and a map's
+                                        settings as lists (the Longshot tab)
     shapes --model <ModelProjectName>.<FmdbName>
                                         a model's shapes and materials from your own game: the parts a mod can
                                         hide (keep the list on this PC)
@@ -241,6 +247,8 @@ fn dispatch(command: &str, rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out)
         "shaders" => cmd::shaders::run(rest, cx, out),
         "anim" => cmd::anim::run(rest, cx, out),
         "mesh" => cmd::mesh::run(rest, cx, out),
+        "map" => cmd::map::run(rest, cx, out),
+        "blender" => cmd::blender::start::run(rest, cx, out),
         "skeleton" => cmd::skeleton::run(rest, cx, out),
         "catalog" => cmd::catalog::run(rest, cx, out),
         "shapes" => cmd::shapes::run(rest, cx, out),

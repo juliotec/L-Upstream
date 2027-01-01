@@ -9,7 +9,7 @@
 //! for every mod, whose lights then add up in it. A map that has its lights through that map's parameters (its
 //! `$parent`) would have the new ones too: it gets a copy of its own of what it had ([`Maps::borrowers`]).
 
-use super::declare::{game_name_ok, hex_color, number_list, only};
+use super::declare::{game_name_ok, hex_color, number_list, one_of};
 use super::outputs::{Game, GameFiles, OutputError, json_str, numbers};
 use super::{Content, Decl, Kind, place_hash, str_field};
 use crate::byml::{Dict, Document, Node};
@@ -29,7 +29,7 @@ const DIR: &str = "System/GameGraphics";
 /// Where the maps' parameters are.
 const PARAMS: &str = "Banc/GameBancParam";
 /// The parameter of a map that names its scene.
-const SCENE: &str = "LocationalLightScenePlacement";
+pub(super) const SCENE: &str = "LocationalLightScenePlacement";
 /// A scene of the game's with no light: what a map with none gets its own from.
 const EMPTY: &str = "HountedWasteland_Child";
 /// A map's parameters and their parents, at most, looked through for its scene.
@@ -43,7 +43,7 @@ const FLICKER: (f64, f64) = (0.2, 0.25);
 /// A light (`{ id, map, age, position, intensity, color, temperature, radius, flicker }`): its name, the mod's word and
 /// its id.
 pub(super) fn light_ok(c: &Content, d: &Json) -> R<String> {
-    only(d, &["id", "map", "age", "position", "intensity", "color", "temperature", "radius", "flicker"], "a light")?;
+    one_of(d, &["id", "map", "age", "position", "intensity", "color", "temperature", "radius", "flicker"], "a light")?;
     if !str_field(d, "map").is_some_and(game_name_ok) {
         bail!("a light's \"map\" is a map's name (SomeVillage)");
     }
@@ -51,6 +51,7 @@ pub(super) fn light_ok(c: &Content, d: &Json) -> R<String> {
     if d.get("age").is_some() && !matches!(age, Some("child" | "adult" | "both" | "none")) {
         bail!("a light's \"age\" is \"child\", \"adult\" or \"both\", or \"none\" (a map of no age)");
     }
+    super::maps::own_map_age_ok(c, d, "a light")?;
     if !number_list(d.get("position"), 3) {
         bail!("a light's \"position\" is [x, y, z]");
     }

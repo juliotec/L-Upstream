@@ -55,6 +55,17 @@ pub(crate) struct ContentService {
     added: BTreeMap<ModId, content::plan::Content>,
     /// The new actors and items the merged files left out, by their game names ([`Services::content_not_added`]).
     not_added: BTreeSet<String>,
+    /// Each added mod's exits, made when its content is added (they are looked at every frame of play).
+    exits: BTreeMap<ModId, Vec<content::plan::Exit>>,
+    /// Each added mod's adventure, made when its content is added (it is read every frame).
+    adventures: BTreeMap<ModId, Rc<content::plan::Adventure>>,
+    /// Whether any of `added` has an entrance: asked each frame.
+    arrivals: bool,
+    /// The mods in the loader's resolved load order, those with a content module alone too ([`Services::content_order`]).
+    order: Vec<ModId>,
+    /// Each added mod's flags bound to the clock's hours (`added`'s, those with any): their game hashes and hours,
+    /// indexed once as the content is added, for the frame's [`Services::content_hour_binds`].
+    hours: BTreeMap<ModId, Vec<(u32, [f64; 2])>>,
     reader: Option<Sender<ReadRequest>>,
     waiting: Arc<Mutex<usize>>,
     /// Longshot's version and the game's build for `read.version`, when the host's are not this thread's to read (the
@@ -63,6 +74,19 @@ pub(crate) struct ContentService {
     /// The game names of the mods' own items and actors by their ids, kept with `added` and shared with the mod's
     /// workers' services ([`Services::content_names`]), so `":Rupee7"` names the same in a worker.
     names: ContentNames,
+}
+
+impl ContentService {
+    /// After `added` changed.
+    fn count_arrivals(&mut self) {
+        self.arrivals = self.added.values().any(|c| c.arrivals().next().is_some());
+    }
+}
+
+/// Each mod's thing in `order` (one not in it last, as it came).
+fn in_load_order<T>(mut all: Vec<(ModId, T)>, order: &[ModId]) -> Vec<(ModId, T)> {
+    all.sort_by_key(|(id, _)| order.iter().position(|o| o == id).unwrap_or(usize::MAX));
+    all
 }
 
 /// The game names of the mods' own items and actors: by mod, by id. Shared between a mod's services and its workers'.
@@ -182,8 +206,25 @@ fn read_one(reader: &dyn ContentReader, gate: &PartGate, job: &ReadJob, promise:
     }
 }
 
+impl ContentService {
+    /// A mod's flags bound to the clock's hours indexed (or its entry let go when it has none).
+    fn index_hours(&mut self, id: &ModId, c: &content::plan::Content) {
+        let binds: Vec<(u32, [f64; 2])> = c.hour_binds().map(|(name, h)| (super::game::flag_hash(name), h)).collect();
+        if binds.is_empty() {
+            self.hours.remove(id);
+        } else {
+            self.hours.insert(id.clone(), binds);
+        }
+    }
+}
+
 fn word_ok(s: &str, max: usize, underscore: bool) -> bool {
     !s.is_empty() && s.len() <= max && s.bytes().all(|c| c.is_ascii_alphanumeric() || (underscore && c == b'_'))
+}
+
+/// The mod whose entrances a caller names with `":id"`: a mod's tests (`tests:<id>`) name their mod's.
+pub(crate) fn mod_tested(caller: &ModId) -> ModId {
+    ModId::new(caller.as_str().strip_prefix("tests:").unwrap_or(caller.as_str()))
 }
 
 impl Services {
@@ -213,6 +254,12 @@ impl Services {
         self.content.borrow_mut().running = Some((id.clone(), c));
     }
 
+    /// The running stage's map files (`maps/*.json`), declared after what its content module declared; what came of them.
+    /// `None` with no stage running.
+    pub fn content_map_files(&self, files: &[content::plan::whole::MapFile]) -> Option<content::plan::whole::MapFiles> {
+        self.content.borrow_mut().running.as_mut().map(|(_, c)| c.declare_files(files))
+    }
+
     /// What the running content module's sync reads (`read.*Sync`) read with, until its stage ends; `None`: they are
     /// not available (NotAvailableError). Set after [`Services::content_begin`].
     pub fn content_reads(&self, reader: Option<Rc<dyn StageReader>>) {
@@ -233,8 +280,13 @@ impl Services {
         let mut s = self.content.borrow_mut();
         s.stage_reader = None;
         let (id, c) = s.running.take()?;
+        s.index_hours(&id, &c);
         s.names.write().unwrap_or_else(PoisonError::into_inner).insert(id.clone(), names_of(&c));
+        s.exits.insert(id.clone(), c.exits().collect());
+        s.adventures.remove(&id);
+        s.adventures.extend(c.adventure().map(|a| (id.clone(), Rc::new(a))));
         s.added.insert(id, c.clone());
+        s.count_arrivals();
         Some(c)
     }
 
@@ -242,9 +294,16 @@ impl Services {
     /// at the first acquire phase, every stage's for the runtime's services).
     pub fn content_added(&self, id: &ModId, c: content::plan::Content) {
         let mut s = self.content.borrow_mut();
+        s.index_hours(id, &c);
         s.names.write().unwrap_or_else(PoisonError::into_inner).insert(id.clone(), names_of(&c));
+        s.exits.insert(id.clone(), c.exits().collect());
+        s.adventures.remove(id);
+        s.adventures.extend(c.adventure().map(|a| (id.clone(), Rc::new(a))));
         s.added.insert(id.clone(), c);
+        s.count_arrivals();
         hand_copies(&s);
+        drop(s);
+        self.places_publish();
     }
 
     /// What a worker's services share with these ([`Services::for_worker`]): the mods' items' and actors' game names
@@ -275,6 +334,53 @@ impl Services {
             .collect()
     }
 
+    /// Whether a mod's content is followed as it is played: the mod runs, or has no script to (its content module or its map files alone).
+    fn content_on(&self, id: &ModId) -> bool {
+        let runs = self.running.borrow().contains_key(id);
+        runs || self.manifest(id.as_str()).is_some_and(|m| m.entry.is_none() && m.adds_content())
+    }
+
+    /// Whether the map `map` (by the game's name) is there, as far as the mods go: one of a mod's own is when that mod's
+    /// content is in the game. Asked for one it has not, the game loads for ever.
+    pub(crate) fn content_map_there(&self, map: &str) -> bool {
+        content::plan::word_of(map).is_none() || self.content.borrow().added.values().any(|c| c.has_map(map))
+    }
+
+    /// Whether a mod's content has an entrance.
+    pub(crate) fn content_has_arrivals(&self) -> bool {
+        self.content.borrow().arrivals
+    }
+
+    /// The mods in the loader's resolved load order, with a script or a content module alone: the order adventures are
+    /// chosen in.
+    pub fn content_order(&self, order: Vec<ModId>) {
+        self.content.borrow_mut().order = order;
+        self.places_publish();
+    }
+
+    /// The running mods' adventures, each with its mod, in the loader's load order ([`Services::content_order`]).
+    pub(crate) fn content_adventures(&self) -> Vec<(ModId, Rc<content::plan::Adventure>)> {
+        let s = self.content.borrow();
+        let on = s.adventures.iter().filter(|(id, _)| self.content_on(id));
+        in_load_order(on.map(|(id, a)| (id.clone(), Rc::clone(a))).collect(), &s.order)
+    }
+
+    /// Each running mod's flag bound to the hours of the clock, to `each` as its game hash and its hours, by mod id. From
+    /// the index made as the mods' content was added: with none, a frame looks at nothing more; with some, nothing is
+    /// parsed, hashed or made.
+    pub(crate) fn content_hour_binds(&self, mut each: impl FnMut(u32, [f64; 2])) {
+        let s = self.content.borrow();
+        if s.hours.is_empty() {
+            return;
+        }
+        let running = self.running.borrow();
+        for (_, binds) in s.hours.iter().filter(|(id, _)| running.contains_key(*id)) {
+            for &(flag, hours) in binds {
+                each(flag, hours);
+            }
+        }
+    }
+
     /// The running stage ends with nothing kept: its module failed.
     pub fn content_abort(&self) {
         let mut s = self.content.borrow_mut();
@@ -285,9 +391,15 @@ impl Services {
     /// A mod's declarations let go: its outputs could not be made, so nothing of its content is in the game.
     pub fn content_forget(&self, id: &ModId) {
         let mut s = self.content.borrow_mut();
+        s.hours.remove(id);
         s.names.write().unwrap_or_else(PoisonError::into_inner).remove(id);
+        s.exits.remove(id);
         s.added.remove(id);
+        s.count_arrivals();
+        s.adventures.remove(id);
         hand_copies(&s);
+        drop(s);
+        self.places_publish();
     }
 
     /// The `[type, component]` pairs of a mod's content declarations (content.actor's `scripts`): each new actor's
@@ -342,6 +454,76 @@ impl Services {
                 c.entries()
                     .any(|e| matches!(e.kind, content::plan::Kind::Item | content::plan::Kind::Actor) && e.name == name)
             })
+    }
+
+    /// A mod's entrance by its id (`"owner/name:id"`, `":id"` the caller's own), or the caller's own by the name
+    /// `entrance()` gave it, as an exit's `to` takes it.
+    pub(crate) fn content_arrival(&self, caller: &ModId, reference: &str) -> Option<content::plan::Arrival> {
+        let caller = mod_tested(caller);
+        let Some((owner, id)) = reference.split_once(':') else {
+            return self.content.borrow().added.get(&caller)?.arrival_named(reference);
+        };
+        let owner = if owner.is_empty() { caller.clone() } else { ModId::new(owner) };
+        // (a mod that is off has no place to arrive at, for another. The save's own, asked by none, is still taken: what
+        // the mod added is in the game until it is started again)
+        if owner != caller && !caller.as_str().is_empty() && !self.content_on(&owner) {
+            return None;
+        }
+        self.content.borrow().added.get(&owner)?.arrival(id)
+    }
+
+    /// The id of the mod's own entrance of the name `entrance()` gave it.
+    pub(crate) fn content_arrival_id(&self, owner: &ModId, name: &str) -> Option<String> {
+        self.content.borrow().added.get(owner)?.arrival_id(name).map(str::to_owned)
+    }
+
+    /// The flags of the mods' entrances in the map `map` (by the game's name), but for `but`: every mod's whose content
+    /// was added, a stopped one's too (its flags stay in the game's data, and one left set holds its entrance there).
+    pub(crate) fn content_arrival_flags(&self, map: &str, but: Option<&str>) -> Vec<String> {
+        let s = self.content.borrow();
+        s.added
+            .values()
+            .flat_map(content::plan::Content::arrivals)
+            .filter(|a| a.maps.iter().flatten().any(|m| m == map))
+            .filter_map(|a| a.flag)
+            .filter(|f| Some(f.as_str()) != but)
+            .collect()
+    }
+
+    /// The Teleport list's places of the mods ([`crate::mod_places`]): the entrances listed of the mods whose content is on
+    /// (running, or content alone: a map needs no script) and whose map is there, in the loader's load order.
+    pub(crate) fn places(&self) -> Vec<crate::mod_places::ModPlace> {
+        let s = self.content.borrow();
+        let on = s.added.iter().filter(|(id, _)| self.content_on(id)).map(|(id, c)| {
+            let there = |(entrance, _): &(String, String)| {
+                c.arrival(entrance).is_some_and(|a| a.maps.iter().flatten().all(|m| self.content_map_there(m)))
+            };
+            let of = |(entrance, name)| crate::mod_places::ModPlace { mod_id: id.as_str().into(), entrance, name };
+            (id.clone(), c.places().filter(there).map(of).collect::<Vec<_>>())
+        });
+        in_load_order(on.collect(), &s.order).into_iter().flat_map(|(_, p)| p).collect()
+    }
+
+    /// The Teleport list goes on with [`Services::places`] from now: told as a mod starts, stops or its content changes.
+    pub(super) fn places_publish(&self) {
+        crate::mod_places::publish(self.places());
+    }
+
+    /// Whether a mod has an exit that may be open ([`Services::content_exits`]).
+    pub(crate) fn content_has_exits(&self) -> bool {
+        self.content.borrow().exits.values().any(|x| !x.is_empty())
+    }
+
+    /// The exits in the map `map` (by the game's name) of the mods whose content is on, each with its mod: from the
+    /// records made when their content was added, in the mods' order: of two at one place, the first's takes him. A map
+    /// of the mod's own keeps its exits when its script has stopped: it stays in the game, and Link may be in it.
+    pub(crate) fn content_exits(&self, map: &str) -> Vec<(ModId, content::plan::Exit)> {
+        let s = self.content.borrow();
+        let own = |id: &ModId| s.added.get(id).is_some_and(|c| c.has_map(map));
+        let on = s.exits.iter().filter(|(id, x)| !x.is_empty() && (self.content_on(id) || own(id)));
+        let here = |e: &&content::plan::Exit| e.maps.iter().flatten().any(|m| m == map);
+        let of = on.flat_map(|(id, x)| x.iter().filter(here).map(move |e| (id.clone(), e.clone())));
+        in_load_order(of.collect(), &s.order)
     }
 
     fn declare(&self, kind: &str, def: &str) -> ApiResult<String> {
@@ -593,6 +775,9 @@ impl ContentApi for Services {
     fn serve(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
         self.declare("serve", def.as_str())
     }
+    fn grotto(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
+        self.declare("grotto", def.as_str())
+    }
     fn animation_file(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
         self.declare("animationFile", def.as_str())
     }
@@ -604,6 +789,21 @@ impl ContentApi for Services {
     }
     fn schedule(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
         self.declare("schedule", def.as_str())
+    }
+    fn map(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
+        self.declare("map", def.as_str())
+    }
+    fn entrance(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
+        self.declare("entrance", def.as_str())
+    }
+    fn exit(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
+        self.declare("exit", def.as_str())
+    }
+    fn plants(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
+        self.declare("plants", def.as_str())
+    }
+    fn adventure(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
+        self.declare("adventure", def.as_str())
     }
     fn patch(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<()> {
         self.declare("patch", def.as_str()).map(|_| ())
@@ -774,6 +974,52 @@ mod tests {
     fn the_read_versions_token_stays_fnv_1a() {
         assert_eq!(read_version("0100aaaa", "1.2.3", "zz", 7), "6a9fb9161b3a2ad1");
     }
+    #[test]
+    fn an_entrance_is_found_by_its_id_and_the_callers_own_by_its_name() {
+        let s = Services::for_tests(Arc::new(MemDisk::new()));
+        let (me, other) = (ModId::new("me/maps"), ModId::new("x/y"));
+        let mut c = content::plan::Content::new("me/maps", "en");
+        let name =
+            c.declare("entrance", br#"{"id": "Gate", "map": "Field", "position": [0, 0, 0]}"#).expect("declared");
+        s.content_added(&me, c);
+        let start = |caller: &ModId, to: &str| s.content_arrival(caller, to).map(|a| a.start);
+        assert_eq!(start(&me, ":Gate"), Some(name.clone()));
+        assert_eq!(start(&me, &name), Some(name.clone()), "what entrance() gave, as an exit's \"to\" takes it");
+        assert_eq!(start(&ModId::new("tests:me/maps"), ":Gate"), Some(name.clone()), "a mod's tests are the mod");
+        assert_eq!(start(&other, "me/maps:Gate"), None, "a mod that is off");
+        assert_eq!(start(&ModId::new(""), "me/maps:Gate"), Some(name.clone()), "but for the save");
+        s.running.borrow_mut().insert(me.clone(), false);
+        assert_eq!(start(&other, "me/maps:Gate"), Some(name.clone()));
+        assert_eq!(start(&other, &name), None, "another mod's is named by its mod");
+        assert_eq!(start(&me, ":Door"), None);
+    }
+
+    /// A map of a mod's own stays in the game when its script stops, and Link may be in it: its exits stay open, and
+    /// those in the game's maps do not.
+    #[test]
+    fn a_stopped_mods_own_map_keeps_its_exits() {
+        let s = Services::for_tests(Arc::new(MemDisk::new()));
+        let me = ModId::new("me/maps");
+        let mut c = content::plan::Content::new("me/maps", "en");
+        let cave = c.declare("map", br#"{"id": "Cave", "like": "Shrine"}"#).expect("a map");
+        let gate = c.declare("entrance", br#"{"id": "Gate", "map": "Field", "position": [0, 0, 0]}"#).expect("a place");
+        for (id, map) in [("Out", cave.as_str()), ("In", "Field")] {
+            let exit = format!(
+                r#"{{"id": "{id}", "map": "{map}", "age": "none", "center": [0, 0, 0], "size": [1, 1, 1], "to": "{gate}"}}"#
+            );
+            c.declare("exit", exit.as_bytes()).expect("an exit");
+        }
+        s.content_added(&me, c);
+        let here = |map: &str| s.content_exits(map).len();
+        s.running.borrow_mut().insert(me.clone(), false);
+        assert_eq!((s.content_has_exits(), here(&cave), here("Field")), (true, 1, 1));
+        s.running.borrow_mut().remove(&me);
+        assert_eq!((s.content_has_exits(), here(&cave), here("Field")), (true, 1, 0), "stopped");
+        assert!(s.content_arrival(&me, &gate).is_some(), "and it leads somewhere");
+        s.content_forget(&me);
+        assert_eq!((s.content_has_exits(), here(&cave)), (false, 0), "its map is not there");
+    }
+
     use std::sync::mpsc::Receiver;
 
     use game_sites::MainThread;
@@ -901,5 +1147,14 @@ mod tests {
         assert!(!word_ok("Actor_Info", 64, false));
         assert!(word_ok("KokiriForest_Child", 63, true));
         assert!(!word_ok("", 63, true));
+    }
+
+    #[test]
+    fn adventures_are_chosen_in_the_loaders_order() {
+        // (as the adventures are kept, by id; the loader's order puts the content-only z/z first)
+        let all = vec![(ModId::new("a/a"), 1), (ModId::new("m/m"), 2), (ModId::new("z/z"), 3)];
+        let order = [ModId::new("z/z"), ModId::new("a/a")];
+        let ids: Vec<_> = in_load_order(all, &order).into_iter().map(|(_, n)| n).collect();
+        assert_eq!(ids, [3, 1, 2], "one not in the order last");
     }
 }

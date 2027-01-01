@@ -46,8 +46,12 @@ other actor using that model keep their textures: only this copy's references ch
 - **The image**: a PNG (any colour type and bit depth, not interlaced), at most 4096 pixels a side; any size, though the
   game texture's own is the one its UVs were painted for. Its alpha is kept.
 - **`format`**: `"auto"` (when left out) or `"bc7"`: BC7, compressed as the game's textures are (a quarter of RGBA8), in
-  the game texture's colour space (sRGB for colour, linear for data). Supply logical RGBA in the PNG, including red and green for normal X and Y. `"rgba8"`: not compressed, exact. Encoding is done once (a 1024x1024 BC7 texture
-  takes about a second at the first start), then kept.
+  the game texture's colour space (sRGB for colour, linear for data). `"rgba8"`: not compressed, exact. Encoding is done once (a
+  1024x1024 BC7 texture takes about a second at the first start), then kept.
+- **A normal map** (`_Nrm`) of a skin, or of a [glTF model's](#models-from-gltf), has the game's channels: X in red (green
+  and blue the same) and **Y in alpha**, the other way up from Blender's and OpenGL's: alpha is 255 less their green. One with
+  no alpha is lit as if it lay on its side: a floor is black at noon. The flat one is 128 in all four. [`mod map`](content.md#build-it-in-blender) makes that form of a Blender material's by itself, and a
+  [prop's](content.md#props) is a plain one, X in red and Y in green.
 - **Not with `model`**, and an actor's id that is also a `content.model`'s id is refused (they would share a name).
 - A skin applies to one actor: of the mod's own (`actor` or `item`), or of the game's through
   [`changeActor`](content.md#changing-the-games-actors). To change a texture for every actor that has it, use a

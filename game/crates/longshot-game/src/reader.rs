@@ -145,6 +145,17 @@ fn served_exists(rel: &str) -> bool {
     content::layers::LAYERS.file(rel).is_some() || host_sys::romfs::stat(rel).is_some()
 }
 
+/// Whether the game has a map of that name now, a mod's included. One it cannot tell of (no RomFS list) is taken to be there:
+/// a save is sent elsewhere only when its map is known to be gone.
+pub(crate) fn map_there(map: &str) -> bool {
+    api::services::served::map_files(&Layered, map).map_or(true, |files| !files.is_empty())
+}
+
+/// A file of the player's own game, decompressed, whatever the mods serve.
+pub(crate) fn own_file(rel: &str) -> Option<Vec<u8>> {
+    host_sys::romfs::read_zs(rel, FILE_MAX)
+}
+
 /// The files of the RomFS folder `dir` ending in `tail`, as `<dir>/<name>`.
 fn listing(dir: &str, tail: &str) -> Vec<String> {
     host_sys::romfs::list(dir)

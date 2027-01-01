@@ -1,0 +1,23 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "local/first-campaign"
+name = "First Campaign"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+content = "src/content.ts"
+defaultLanguage = "USen"
+permissions = ["content.add", "content.patch"]
+multiplayer = "all"
+requires = [
+  "files.campaign", "content.actor", "content.actor.talk", "content.place", "content.map", "content.entrance", "content.exit",
+  "content.light", "content.model", "content.patch.from", "content.patch.flowCalls",
+]
+
+[campaign]
+title = "My first campaign"
+description = "A small story to start from: change its files and make it yours."
+
+[game]
+ids = ["oot"]
+builds = ["*"]

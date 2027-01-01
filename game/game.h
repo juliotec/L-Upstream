@@ -2045,6 +2045,15 @@ void game_save_note(int kind, const char *rel, uint64_t mount);
 // Queue an identified write. The host clock records the phase even if the next frame is late.
 void game_save_write_note(int kind, uint64_t write, int slot, uint64_t mount, int64_t at_ns);
 
+// A slot's `progress.sav` is read from `path`, its bytes in `save`: 1 when the map it was made in is a mod's and is not
+// there, `save` then starting at a place of the game's own. 0: left as it is. The file is never changed.
+//
+// # Safety
+//
+// `path` must point to a NUL-terminated path for the duration of this call, or be null. `save` must be readable and
+// writable for `size` bytes.
+int game_save_return(const char *path, uint8_t *save, size_t size);
+
 // The game's settings as the host reads them: the latest snapshot, NULL before `game_init`. A snapshot handed out stays
 // valid for the run (never freed); read the pointer again for the values now. Any thread.
 const LsSettings *game_settings(void);

@@ -267,6 +267,7 @@ mod tests {
             actor_info: None,
             game_actor_info: None,
             pouch_actor_info: None,
+            banc_info: None,
             game_data_list: None,
             pouch_table: None,
             files: None,

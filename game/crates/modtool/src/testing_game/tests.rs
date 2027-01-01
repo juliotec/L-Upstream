@@ -12782,6 +12782,161 @@ export default { "during autosave": async (game, assert) => {
     assert_eq!(sent, [Note::Request, Note::Written(0)]);
 }
 
+/// `game.hourPassed` from the game's clock to a mod: each hour once, a jump's in order, and a map's load that defers them.
+#[test]
+fn the_hours_of_the_clock_are_told_as_they_pass() {
+    let s = Scratch::new("hour-passed");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/h", "name": "H", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read"], "multiplayer": "all" }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"
+import { hourPassed } from "longshot/game";
+import log from "longshot/log";
+hourPassed.on((e) => log.info(`${e.hour} ${e.jumped}`));
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "as they pass": async (game, assert) => {
+    const at = async (timeOfDay) => {
+      const before = game.logs.length;
+      game.setState({ timeOfDay });
+      await game.frames(2);
+      return game.logs.slice(before).map((l) => l.text);
+    };
+    game.enterMap("test-field");
+    assert.deepEqual(await at(6.9), [], "the baseline");
+    assert.deepEqual(await at(7.1), ["7 false"]);
+    assert.deepEqual(await at(7.5), []);
+    assert.deepEqual(await at(10.2), ["8 true", "9 true", "10 true"]);
+    assert.deepEqual(await at(10), [], "set back a little");
+    game.setState({ mode: "loading" });
+    assert.deepEqual(await at(12.5), [], "a map loads");
+    game.enterMap("test-cave");
+    assert.deepEqual(await at(12.6), ["11 true", "12 true"], "told after the load");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "as they pass");
+    assert_eq!(t.status, Status::Passed, "{r:#?}");
+}
+
+/// `world.setTime`, `holdTime`, `setTimeScale` and `timeScale` from a mod: the clock set in play (`hourPassed` tells the
+/// hours, a flag bound to them already as the new hour has it), refused and left alone while the story holds it, and the
+/// mod's hold and speed gone with its permission and with its stop.
+#[test]
+fn a_mod_sets_holds_and_slows_the_clock() {
+    let s = Scratch::new("clock");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/clock", "name": "Clock", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "content": "src/content.js", "multiplayer": "all",
+  "permissions": ["state.read", "state.write", "content.add"],
+  "settings": [{ "id": "ask", "type": "text", "label": "Ask", "default": "" }] }"#,
+        ),
+    );
+    s.write(
+        "src/content.js",
+        r#"import { flag } from "longshot/content";
+flag({ id: "Night", kind: "bool", bind: { hours: [20, 6] } });"#,
+    );
+    // (the test's calls, through a setting; what each answers in the log)
+    s.write(
+        "src/main.js",
+        r#"import { flags, hourPassed } from "longshot/game";
+import world from "longshot/world";
+import settings, { changed } from "longshot/settings";
+import log from "longshot/log";
+hourPassed.on((e) => log.info(`${e.hour}:00 night ${flags.get(":Night")}`));
+const does = {
+  set: (n) => world.setTime(n),
+  hold: (n) => world.holdTime(n === 1),
+  scale: (n) => world.setTimeScale(n),
+  speed: () => world.timeScale(),
+};
+changed.on(() => {
+  const [what, n] = settings.get("ask").split(" ");
+  if (!does[what]) return;
+  try { log.info(`${what} ${does[what](Number(n))}`); } catch (e) { log.info(`${what} ${e.name}`); }
+});
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"const ask = async (game, what) => {
+  const before = game.logs.length;
+  game.setSetting("ask", what);
+  await game.frames(3);
+  const said = game.logs.slice(before).map((l) => l.text).filter((t) => !t.startsWith("mods:"));
+  game.setSetting("ask", "");
+  await game.frames(1);
+  return said;
+};
+export default {
+  "set": async (game, assert) => {
+    // (the fake game has no flag of the mod's until a test gives it one)
+    game.enterMap("test-field", { timeOfDay: 18.5 }).setFlag(":Night", false, { kind: "bool" });
+    await game.frames(2);
+    assert.deepEqual(await ask(game, "set 20.5"), ["set true", "19:00 night 1", "20:00 night 1"]);
+    assert.equal(game.state().timeOfDay, 20.5);
+    assert.deepEqual(await ask(game, "set 6"), ["set true", ...[21, 22, 23, 0, 1, 2, 3, 4, 5, 6].map((h) => `${h}:00 night 0`)]);
+    assert.deepEqual(await ask(game, "set 24"), ["set ArgumentError"]);
+    game.setState({ mode: "movie" });
+    assert.deepEqual(await ask(game, "set 12"), ["set false"], "not in play");
+    assert.equal(game.state().timeOfDay, 6);
+  },
+  "the story holds the clock": async (game, assert) => {
+    game.enterMap("test-field", { timeOfDay: 6 }).setFlag("HyruleField_ArriveEntrance", false, { kind: "bool" })
+      .setFlag(":Night", false, { kind: "bool" });
+    await game.frames(2);
+    assert.deepEqual(await ask(game, "set 20"), ["set false"], "before Hyrule Field");
+    assert.equal(game.flag("HyruleField_ArriveEntrance"), 0, "its flag is left alone");
+    game.setFlag("HyruleField_ArriveEntrance", true, { kind: "bool" })
+      .setFlag("HrlField_HasEnteredFirstTime_Adult", true, { kind: "bool" });
+    assert.deepEqual(await ask(game, "set 21"), ["set false"], "the first adult night");
+    assert.equal(game.state().timeOfDay, 6);
+    game.setFlag("HrlField_HasEnteredFirstTime_Adult", false, { kind: "bool" });
+    assert.equal((await ask(game, "set 7"))[0], "set true", "the story lets it go");
+    assert.equal(game.state().timeOfDay, 7);
+  },
+  "held and slowed": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    assert.deepEqual(await ask(game, "speed"), ["speed 1"]);
+    assert.deepEqual(await ask(game, "scale 0.25"), ["scale true"]);
+    assert.deepEqual(await ask(game, "speed"), ["speed 0.25"]);
+    assert.deepEqual(await ask(game, "scale 61"), ["scale ArgumentError"]);
+    assert.deepEqual(await ask(game, "hold 1"), ["hold true"]);
+    assert.deepEqual(await ask(game, "speed"), ["speed 0"]);
+    assert.deepEqual(await ask(game, "hold 0"), ["hold true"]);
+    assert.deepEqual(await ask(game, "speed"), ["speed 0.25"], "its speed stands");
+    await ask(game, "hold 1");
+    game.revoke("state.write");
+    await game.frames(2);
+    assert.deepEqual(await ask(game, "speed"), ["speed 1"], "the permission taken back: both let go");
+    game.grant("state.write");
+    await ask(game, "scale 3");
+    await ask(game, "hold 1");
+    await game.turnOff();
+    await game.turnOn();
+    await game.frames(2);
+    assert.deepEqual(await ask(game, "speed"), ["speed 1"], "the mod's stop ends both");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(r.counts(), (3, 0, 0), "{r:#?}");
+}
+
 #[test]
 fn native_hud_actions_restore_unsaved_changes_and_preserve_later_game_state() {
     let s = a_mod(

@@ -460,19 +460,19 @@ fn run_for(a: &Args, cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
         None => super::data::open_game(cx),
     };
     let game = match game {
-        // (no game on this PC: the stand-ins are shown as they are)
+        // (no game on this PC: the stand-ins are shown as they are, and a map's settings can be picked)
         Err(e) if open.is_some() => {
             out.line(format!("nothing taken: {e}"));
             None
         }
         game => Some(game?),
     };
-    if let Some(game) = game {
+    if let Some(game) = &game {
         let reader = super::data::Reader::new(game.romfs.as_ref())?;
         let decoder = Renderer::find(a.value("--renderer").map(Path::new), game.game.as_deref())?;
         let mut read = kind::Game::new(reader, decoder);
         let needs = Needs::of(&path);
-        kind::run(&kind::KINDS, a, Some(&needs), (&id, &game_stamp(&game)), &mut read, &target, out)?;
+        kind::run(&kind::KINDS, a, Some(&needs), (&id, &game_stamp(game)), &mut read, &target, out)?;
     } else if let Ok(index) = std::fs::read(target.join("index.json")) {
         // (what an earlier run took is shown without a game)
         shown::write(&Folder::open(&target)?, &serde_json::from_slice(&index).unwrap_or_default())?;
@@ -480,25 +480,18 @@ fn run_for(a: &Args, cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
     let Some(blender) = blender else { return Ok(()) };
     let scratch =
         crate::download::ScratchDir::new(cx.cache_dir.join("tmp").join(format!("blender-{}", std::process::id())))?;
-    let script = scratch.path().join(super::blender::STAND_INS.0);
-    let ask = scratch.path().join("ask.json");
-    for (file, text) in [(&script, super::blender::STAND_INS.1), (&ask, &json!({"catalog": target}).to_string())] {
-        std::fs::write(file, text).map_err(|e| Error::io(file, e))?;
-    }
-    out.line(format!("{} is open in Blender: N in the 3D view, then the Longshot tab", path.display()));
-    // (what it says goes where our own notes do: the script warns there of what a save should not hold)
-    let ours = || std::process::Stdio::from(std::io::stderr());
-    let mut run = std::process::Command::new(&blender);
-    run.arg(&path).arg("--python").arg(&script).arg("--").arg(&ask).stdout(ours()).stderr(ours());
-    let ended = run.status().map_err(|e| Error::Failed(format!("{}: did not start: {e}", blender.display())))?;
-    if !ended.success() {
-        return Err(Error::Failed(format!(
-            "{}: ended with an error ({ended}): what it said is above",
-            blender.display()
-        )));
-    }
-    Ok(())
+    let map = super::map::panel::said(game.as_ref().map(|g| g.romfs.as_ref()))?;
+    let note = if game.is_none() && !target.join("index.json").is_file() { &WITHOUT[..] } else { &[] };
+    super::blender::open(&blender, &path, &json!({"catalog": target, "note": note, "map": map}), scratch.path(), out)
 }
+
+/// What the tab in Blender says with no game to show, in lines as wide as it.
+const WITHOUT: [&str; 4] = [
+    "The boxes stay boxes: no game",
+    "of yours is built here yet.",
+    "Start Longshot once to build it,",
+    "then open this file again.",
+];
 
 /// Whose catalog the one for `path` is, and the folder it is in: of the mod it is in (`mod catalog`'s own), else of the
 /// file by its name.

@@ -12,12 +12,14 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use game_api::GameParts;
+use game_api::clock::RATE_MAX;
+use game_core::{call::OwnThread, flags, state, travel};
 use game_sites::MainThread;
 
 use crate::bindings::{CastOptions, GameMode, Permission, RayKind, RayOptions, TravelOptions, Vec3, WorldApi, resolve};
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
-use crate::journal::{FlagKind, Write};
+use crate::journal::{FlagKind, LiveKey, Write};
 use crate::value::Json;
 
 use super::Services;
@@ -30,6 +32,8 @@ pub const RAY_FRAMES: i64 = 4;
 pub const TRAVEL_WAIT_FRAMES: i64 = 1800;
 /// How long an event asked for waits to be sent before it is cancelled: 30 s, whatever the frame rate.
 pub const EVENT_WAIT_NS: i64 = 30_000_000_000;
+/// Why one is given up then.
+const NOT_IN_PLAY: &str = "not taken: Link was not in play (a menu, an event, a load) for 30 s";
 /// Asks of travel waiting at once (all mods).
 pub const TRAVELS: usize = 8;
 
@@ -91,11 +95,23 @@ struct TravelScope {
     save: u32,
 }
 
+/// What a travel goes by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TravelKind {
+    /// A map (`world.travel`).
+    Map,
+    /// A mod's entrance (`world.travelTo`): its Promise waits until the game is known to have taken it, as its flags do.
+    Entrance,
+    /// The other age (`player.setAge`).
+    Age,
+}
+
 struct Travel {
     promise: Promise,
-    /// `world.travel`'s or `player.setAge`'s resolver.
+    /// `world.travel`'s, `world.travelTo`'s or `player.setAge`'s resolver.
     settle: fn(Promise, Json),
-    ticket: game_core::travel::Ticket,
+    kind: TravelKind,
+    ticket: travel::Ticket,
     /// Only a guarded trip belongs to the originating mod instance and working save.
     while_here: Option<TravelScope>,
     frames: i64,
@@ -107,7 +123,7 @@ struct Travel {
 #[derive(Default)]
 pub struct TravelStop {
     stopped: Cell<bool>,
-    waiting: Cell<Option<game_core::travel::Ticket>>,
+    waiting: Cell<Option<travel::Ticket>>,
 }
 
 impl TravelStop {
@@ -115,7 +131,7 @@ impl TravelStop {
     pub fn stop(&self) {
         self.stopped.set(true);
         if let Some(ticket) = self.waiting.take() {
-            game_core::travel::cancel(ticket);
+            travel::cancel(ticket);
         }
     }
 }
@@ -138,10 +154,246 @@ pub(crate) struct WorldService {
     travels: Vec<Travel>,
     scripts: BTreeMap<ModId, Rc<TravelStop>>,
     events: Vec<EventWait>,
+    /// What the mods ask of the clock's speed: each mod's hold (`holdTime`) and its speed (`setTimeScale`), one of each a
+    /// mod at most.
+    clock: Vec<ClockAsk>,
+    /// Link and the mods' exits.
+    exit: ExitLatch,
+    /// The travels to mods' entrances asked for and not yet taken (or not).
+    arrivals: Vec<ArrivalAsk>,
+    /// The entrance of a mod's Link was last taken to.
+    pub(super) arrived: Option<Arrived>,
+}
+
+impl WorldService {
+    /// A travel to an entrance is asked for, and not yet taken or given up.
+    pub(super) fn arrivals_asked(&self) -> bool {
+        !self.arrivals.is_empty()
+    }
+
+    /// The entrances asked for, with their mods' names.
+    #[cfg(test)]
+    pub(super) fn arrival_names(&self) -> Vec<&str> {
+        self.arrivals.iter().map(|a| a.name.as_str()).collect()
+    }
+}
+
+/// Whether an exit is open now, by its flag as `read` gives it: a flag that can't be read leaves it shut.
+fn exit_open(e: &content::plan::Exit, read: impl Fn(&str) -> Option<bool>) -> bool {
+    e.when.as_ref().is_none_or(|(flag, set)| read(flag) == Some(*set))
+}
+
+/// Frames before an exit whose travel was not taken is asked for again, Link still in it (2 s at 60).
+const EXIT_AGAIN: i64 = 120;
+
+/// Link and the mods' exits: an exit's travel is asked for once each time he steps into one, and again (after
+/// [`EXIT_AGAIN`]) while he stays in it when that travel was not taken.
+#[derive(Debug, Default)]
+struct ExitLatch {
+    /// He is in an exit whose travel was asked for, or he arrived inside one: none is asked for until he is out of every
+    /// exit.
+    held: bool,
+    /// The frame before which no exit is asked for (the last one's travel was not taken).
+    again_at: i64,
+    /// Why the last ask was not taken, said once while Link stays in the exit.
+    said: Option<String>,
+}
+
+impl ExitLatch {
+    /// A frame in play, Link in an exit or not: whether its travel is asked for now.
+    fn frame(&mut self, inside: bool, frame: i64) -> bool {
+        if !inside {
+            // (out of every exit: the next one he steps into is asked for at once)
+            self.held = false;
+            self.again_at = 0;
+            self.said = None;
+            return false;
+        }
+        if self.held || frame < self.again_at {
+            return false;
+        }
+        self.held = true;
+        true
+    }
+
+    /// A map loads: wherever Link arrives, inside an exit too (an entrance placed in one), it is not taken until he has
+    /// stepped out of it.
+    fn loading(&mut self) {
+        self.held = true;
+    }
+
+    /// The exit's travel was not taken (refused, or Link was not in play long enough): asked for again in a while.
+    fn not_taken(&mut self, frame: i64) {
+        self.held = false;
+        self.again_at = frame + EXIT_AGAIN;
+    }
+
+    /// Whether `why` is said now: once while Link stays in the exit, and again when it changes.
+    fn say(&mut self, why: &str) -> bool {
+        if self.said.as_deref() == Some(why) {
+            return false;
+        }
+        self.said = Some(why.to_owned());
+        true
+    }
+}
+
+/// Link the child, from the game's data now (the travel's status cache, refreshed at most every 250 ms, is a change
+/// behind after an age switch); the cache's when the data cannot be read.
+pub(super) fn child_now(mgr: Option<flags::GameData>) -> bool {
+    mgr.and_then(state::child).or_else(|| travel::situation().map(|s| s.child)).unwrap_or(true)
+}
+
+/// The map Link is in, from the game's data now (the cache is the last map's just after a load); the cache's when the
+/// data cannot be read.
+fn map_now(mgr: Option<flags::GameData>) -> Option<String> {
+    mgr.and_then(state::map).filter(|m| !m.is_empty()).or_else(travel::current_map)
+}
+
+/// The mod's entrance Link was last taken to: its maps (the child's, the adult's: a save loading may be of either age),
+/// and its flag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Arrived {
+    pub(super) maps: [Option<String>; 2],
+    pub(super) flag: Option<String>,
+}
+
+impl Arrived {
+    fn is_in(&self, map: &str) -> bool {
+        self.maps.iter().flatten().any(|m| m == map)
+    }
+}
+
+/// A travel to a mod's entrance asked for, until it is taken or not.
+struct ArrivalAsk {
+    ticket: travel::Ticket,
+    /// The flags it changed: each one's hash, the value it had and the value it was given (put back when not taken).
+    undo: Vec<(u32, bool, bool)>,
+    to: Arrived,
+    /// The map it goes to.
+    map: String,
+    /// The entrance with its mod's name, kept with the save once Link is there.
+    name: String,
+    /// The map asked for is the one Link was in: no load comes between.
+    here: bool,
+    /// An exit's.
+    exit: bool,
+    /// The save data it was asked in ([`crate::storage::Storage::save_serial`]).
+    save: u32,
+    frames: i64,
+}
+
+/// What came of a travel's ticket: `None` while it waits; taken; or not, with why (`None`: a later ask replaced it).
+fn taken(state: &travel::TicketState) -> Option<Result<(), Option<String>>> {
+    use travel::{Outcome, TicketState};
+    match state {
+        TicketState::Waiting => None,
+        TicketState::Done(Outcome::Sent { accepted: true, .. } | Outcome::AlreadyThatAge) => Some(Ok(())),
+        TicketState::Done(Outcome::Sent { accepted: false, .. }) => {
+            Some(Err(Some("the game's event manager did not take the request".to_owned())))
+        }
+        TicketState::Done(Outcome::Refused(why)) => Some(Err(Some(why.to_string()))),
+        TicketState::Gone => Some(Err(None)),
+    }
+}
+
+/// Why a travel to an entrance cannot be asked now, as its flags would change under another travel that may still read
+/// them: an earlier one to an entrance that Link's update took and has not settled (`queued`: whether each earlier one
+/// still waits to be taken; one that waits is replaced, its flags put back first), or a travel the game has under way
+/// (`under_way`: its 8 s guard, a map loading). `None`: it may be asked.
+fn ask_blocked(queued: impl IntoIterator<Item = bool>, under_way: Option<&'static str>) -> Option<&'static str> {
+    if queued.into_iter().any(|q| !q) {
+        return Some("an earlier travel to an entrance is still being taken");
+    }
+    under_way
+}
+
+/// The flags of a map's entrances (`flags`, the target's left out) that a travel into it clears: every one, in a map Link
+/// is not in. In his own (`here`), the entrance he stands at keeps its flag, or the travel is refused: the one he was last
+/// taken to (`arrived`); when that is not known (he came by the game's own way, or a save loaded), every flag set now
+/// (`set`) stays, and from that travel on it is known.
+fn flags_cleared(
+    flags: Vec<String>,
+    map: &str,
+    here: Option<&str>,
+    arrived: Option<&Arrived>,
+    set: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    if here != Some(map) {
+        return flags;
+    }
+    match arrived.filter(|a| a.is_in(map)) {
+        Some(a) => flags.into_iter().filter(|f| a.flag.as_deref() != Some(f.as_str())).collect(),
+        None => flags.into_iter().filter(|f| !set(f)).collect(),
+    }
+}
+
+/// A mod's hold on the clock (`world.holdTime`), or its speed of it (`world.setTimeScale`).
+struct ClockAsk {
+    owner: ModId,
+    /// The speed; `None` the hold: while any mod has one, the clock runs at 0.
+    rate: Option<f64>,
+    live: LiveKey,
 }
 
 fn event_json(played: bool, why: Option<&str>) -> Json {
     Json::from_value(&serde_json::json!({ "played": played, "why": why })).unwrap_or_else(|_| Json::null())
+}
+
+/// The speed the clock runs at for these mods' holds and speeds: 0 while one holds it, else the product of the speeds
+/// (so the order the mods ran in does not matter), at most the game side's cap. A speed of 0 stops it whatever the
+/// others; the others are multiplied as a sum of their logarithms, which no number of fast or slow ones overflows, nor
+/// one too small for a float's full precision.
+fn clock_rate_of(held: bool, rates: &[f64]) -> f64 {
+    if held || rates.iter().any(|&r| r <= 0.0) {
+        return 0.0;
+    }
+    let sum: f64 = rates.iter().map(|r| r.log2()).sum();
+    sum.exp2().min(f64::from(RATE_MAX))
+}
+
+impl ClockAsk {
+    /// Whether it is `id`'s hold (`hold`), or its speed.
+    fn is(&self, id: &ModId, hold: bool) -> bool {
+        &self.owner == id && self.rate.is_none() == hold
+    }
+}
+
+/// What a mod's hold on the clock (`hold`), or its speed of it, is called in the log and the journal.
+fn clock_what(hold: bool) -> &'static str {
+    if hold { "a hold on the clock (world.holdTime)" } else { "a speed of the clock (world.setTimeScale)" }
+}
+
+/// A time of day as the clock takes it: at most the day's last second, so 23.9999 stays in the day.
+fn seconds_of(hours: f64) -> u64 {
+    (hours * 3600.0).round().min(86_399.0) as u64
+}
+
+/// How far it is from `from` on to `to` by the clock, in hours: 0 up to 24.
+fn hours_on(from: f64, to: f64) -> f64 {
+    (to - from).rem_euclid(24.0)
+}
+
+/// Whether `h` is in the hours `[from, to)`, over midnight where `to` is the earlier (the same: the whole day).
+fn in_hours(h: f64, [from, to]: [f64; 2]) -> bool {
+    if from == to {
+        true
+    } else if from < to {
+        (from..to).contains(&h)
+    } else {
+        h >= from || h < to
+    }
+}
+
+/// The whole hours the clock passed from `from` to `to`, in order.
+pub(crate) fn hours_passed(from: f64, to: f64) -> Vec<i64> {
+    let on = hours_on(from, to);
+    // (set back by less than an hour, as a held clock is, is no day gone by)
+    if on > 23.0 {
+        return Vec::new();
+    }
+    let first = from.floor() + 1.0;
+    (0..24).map(|k| first + f64::from(k)).take_while(|h| h - from <= on).map(|h| h.rem_euclid(24.0) as i64).collect()
 }
 
 /// An actor's key (`actors.list`'s `key`: `<id>.<generation>`) as the list's handle.
@@ -257,11 +509,13 @@ impl Services {
         TravelScope { owner, runner, setup, save: self.storage.borrow().save_serial() }
     }
 
-    fn travel_queue(&self, cx: &CallCx<'_>, request: game_core::travel::Ask, while_here: bool, promise: Promise) {
-        use game_core::travel::{self, Ask};
-        let age = matches!(request, Ask::Age { .. } | Ask::AgeAtPlayer { .. });
-        let settle: fn(Promise, Json) =
-            if age { crate::bindings::resolve::player_set_age } else { crate::bindings::resolve::world_travel };
+    fn travel_queue(&self, cx: &CallCx<'_>, request: travel::Ask, while_here: bool, promise: Promise) {
+        use travel::{self, Ask};
+        let (kind, settle): (TravelKind, fn(Promise, Json)) = match request {
+            Ask::Age { .. } | Ask::AgeAtPlayer { .. } => (TravelKind::Age, resolve::player_set_age),
+            Ask::Teleport(..) => (TravelKind::Map, resolve::world_travel),
+            Ask::Place(_) => (TravelKind::Entrance, resolve::world_travel_to),
+        };
         let mut w = self.world.borrow_mut();
         // Asking replaces the game's waiting trip, so check for room before asking.
         if w.travels.len() >= TRAVELS {
@@ -285,6 +539,7 @@ impl Services {
             travel::ask_while_here(request)
         } else {
             match request {
+                Ask::Place(to) => Some(travel::ask_place(to)),
                 Ask::Age { adult } => Some(travel::ask_age(adult)),
                 Ask::AgeAtPlayer { .. } => None,
                 Ask::Teleport(index, starter, arrive) => travel::ask_teleport_with(index, starter, arrive),
@@ -298,11 +553,11 @@ impl Services {
         for s in stops.into_iter().flatten() {
             s.waiting.set(Some(ticket));
         }
-        w.travels.push(Travel { promise, settle, ticket, while_here: scope, frames: 0 });
+        w.travels.push(Travel { promise, settle, kind, ticket, while_here: scope, frames: 0 });
         host_sys::log::info(&format!(
             "travel: {} asked for {} (ticket {})",
             cx.mod_id,
-            if age { "an age switch" } else { "a map change" },
+            if kind == TravelKind::Age { "an age switch" } else { "a map change" },
             ticket.0
         ));
     }
@@ -365,7 +620,7 @@ impl Services {
         keep_position: bool,
         promise: Promise,
     ) -> ApiResult<()> {
-        use game_core::travel::Ask;
+        use travel::Ask;
         if while_here && !self.feature_by_name("player.setAge.whileHere") {
             return Err(ApiError::not_available("player.setAge.whileHere"));
         }
@@ -402,7 +657,7 @@ impl Services {
             if !granted {
                 for t in trips {
                     if t.while_here.as_ref().is_some_and(|scope| scope.owner.as_str() == id && !scope.setup) {
-                        game_core::travel::cancel(t.ticket);
+                        travel::cancel(t.ticket);
                     }
                 }
             }
@@ -425,11 +680,309 @@ impl Services {
                     || (!scope.setup && !self.holds_p(&scope.owner, Permission::StateWrite))
                     || self.perms.borrow().runner_run(scope.owner.as_str()) != scope.runner;
                 if lost {
-                    game_core::travel::cancel(t.ticket);
+                    travel::cancel(t.ticket);
                 } else {
-                    game_core::travel::cancel_if_left(t.ticket);
+                    travel::cancel_if_left(t.ticket);
                 }
             }
+        }
+    }
+
+    /// A travel to a mod's entrance asked for: its flag set, and the flags of the map's other entrances cleared
+    /// ([`flags_cleared`]: in the map Link is in, the entrance he stands at keeps its own). What it changed is put back
+    /// when the travel is not taken ([`Services::arrivals_settle`]). `name`: the entrance with its mod's, kept with the
+    /// save once the travel is taken. Why not, when it cannot be asked for: no flag is changed while another travel
+    /// could still read them ([`ask_blocked`]).
+    pub(crate) fn arrival_ask(
+        &self,
+        name: &str,
+        a: &content::plan::Arrival,
+        exit: bool,
+    ) -> Result<travel::Ticket, &'static str> {
+        let mgr = flags::GameData::current().ok_or("no save is loaded")?;
+        let queued: Vec<bool> = self.world.borrow().arrivals.iter().map(|w| travel::queued(w.ticket)).collect();
+        if let Some(why) = ask_blocked(queued, travel::under_way()) {
+            return Err(why);
+        }
+        let child = child_now(Some(mgr));
+        let map = a.maps[usize::from(!child)].as_deref().ok_or("the entrance has no map for Link's age")?;
+        if !self.content_map_there(map) {
+            return Err(
+                "the entrance is in another mod's map, which is not there (that mod is off, or has no such map)",
+            );
+        }
+        let to = travel::place(map, &a.start, &a.boot).ok_or("the entrance's names are too long")?;
+        // (an earlier travel to an entrance that still waits to be taken is replaced by this one: its flags are put back
+        // first, so this one's are set over the game's own; one Link's update took meanwhile is left to settle)
+        self.arrivals_withdraw();
+        if !self.world.borrow().arrivals.is_empty() {
+            return Err("an earlier travel to an entrance is still being taken");
+        }
+        let had = |flag: &str| {
+            let h = super::game::flag_hash(flag);
+            mgr.bool(h).map(|v| (h, v))
+        };
+        let mut undo = Vec::new();
+        let mut set = |(h, was): (u32, bool), v: bool| {
+            let done = mgr.set_bool(h, v).is_ok();
+            if done && was != v {
+                undo.push((h, was, v));
+            }
+            done
+        };
+        // (the target's first: without it there is nothing to ask, and nothing is changed)
+        if let Some(f) = &a.flag
+            && !had(f).is_some_and(|h| set(h, true))
+        {
+            return Err("the game has no flag of the entrance's (its content was not added)");
+        }
+        let here = map_now(Some(mgr));
+        let arrived = self.world.borrow().arrived.clone();
+        let all = self.content_arrival_flags(map, a.flag.as_deref());
+        let is_set = |f: &str| had(f).is_some_and(|(_, v)| v);
+        for f in flags_cleared(all, map, here.as_deref(), arrived.as_ref(), is_set) {
+            if let Some(h) = had(&f) {
+                set(h, false);
+            }
+        }
+        let ticket = travel::ask_place(to);
+        let mut w = self.world.borrow_mut();
+        let to = Arrived { maps: a.maps.clone(), flag: a.flag.clone() };
+        let (name, here, map) = (name.to_owned(), here.as_deref() == Some(map), map.to_owned());
+        let save = self.storage.borrow().save_serial();
+        w.arrivals.push(ArrivalAsk { ticket, undo, to, map, name, here, exit, save, frames: 0 });
+        Ok(ticket)
+    }
+
+    /// The travels to entrances asked for that still wait to be taken, withdrawn: each one's flags put back (each still as
+    /// it left it) and an exit's asked for again. One Link's update took already is left to settle.
+    fn arrivals_withdraw(&self) {
+        let asks = std::mem::take(&mut self.world.borrow_mut().arrivals);
+        let frame = self.frame_no();
+        for a in asks {
+            if travel::withdraw(a.ticket) {
+                self.arrival_undo(a, frame, "replaced by a later travel");
+            } else {
+                self.world.borrow_mut().arrivals.push(a);
+            }
+        }
+    }
+
+    /// Another save was loaded, or the title screen came: the travels to entrances that wait were the last save's. Each is
+    /// given up, so that Link's next updates neither send it again nor take him for its arrival, and its flags are put
+    /// back. One taken is left to settle, and is no arrival of this save's.
+    pub(super) fn arrivals_drop(&self) {
+        let asks = std::mem::take(&mut self.world.borrow_mut().arrivals);
+        let frame = self.frame_no();
+        for a in asks {
+            if travel::give_up(a.ticket) {
+                self.arrival_undo(a, frame, "another save was loaded");
+            } else {
+                self.world.borrow_mut().arrivals.push(a);
+            }
+        }
+    }
+
+    /// A travel to an entrance not taken: the flags it changed put back (each still as it left it), and an exit's asked
+    /// for again while Link stays in it.
+    fn arrival_undo(&self, a: ArrivalAsk, frame: i64, why: &str) {
+        if let Some(mgr) = flags::GameData::current() {
+            for (h, was, given) in a.undo {
+                if mgr.bool(h) == Some(given) {
+                    let _ = mgr.set_bool(h, was);
+                }
+            }
+        }
+        if a.exit {
+            self.world.borrow_mut().exit.not_taken(frame);
+            let to = a.map;
+            host_sys::log::warn(&format!("travel: an exit's travel to {to} was not taken: {why}; asked again"));
+        }
+    }
+
+    /// The travels to entrances asked for, as they are taken or not: one taken is where Link arrives; one not taken has
+    /// the flags it changed put back (each still as it left it), and an exit's is asked for again while he stays in it.
+    /// One the event manager answered 0 to waits for the game's follow-up, which may send it once more and have it taken
+    /// ([`travel::ticket_outcome`]): its flags stay until then.
+    ///
+    /// Before the save's moments are handled ([`Services::save_frame`]): the game may ask for a save as soon as it took the
+    /// travel, before the next of these frames, and that save names the entrance.
+    pub(super) fn arrivals_settle(&self, main: &MainThread) {
+        if self.world.borrow().arrivals.is_empty() {
+            return;
+        }
+        let asks = std::mem::take(&mut self.world.borrow_mut().arrivals);
+        let frame = self.frame_no();
+        for mut a in asks {
+            // (one the event manager answered 0 to waits for the game's follow-up, which may send it once more and have it
+            // taken: its flags stay until then)
+            let (state, follows) = travel::ticket_outcome(a.ticket);
+            let result = if follows { None } else { taken(&state) };
+            let why = match result {
+                // (withdrawn after 30 s, but only while it still waits for Link's update: one that update took since the
+                // look above, or answered 0, the game may still take, and Link's update or another save's load ends that
+                // wait)
+                None if follows || a.frames < TRAVEL_WAIT_FRAMES || !travel::withdraw(a.ticket) => {
+                    a.frames += i64::from(!follows);
+                    self.world.borrow_mut().arrivals.push(a);
+                    continue;
+                }
+                None => NOT_IN_PLAY.to_owned(),
+                // (taken in the save that was loaded over since: no arrival of this one's)
+                Some(Ok(())) if a.save != self.storage.borrow().save_serial() => continue,
+                Some(Ok(())) => {
+                    self.arrival_asked(main, a.name, &a.map, a.here);
+                    self.world.borrow_mut().arrived = Some(a.to);
+                    continue;
+                }
+                // (another travel replaced it, a map's or an age switch's: it will not be taken)
+                Some(Err(None)) => "replaced by a later travel".to_owned(),
+                Some(Err(Some(why))) => why,
+            };
+            self.arrival_undo(a, frame, &why);
+        }
+    }
+
+    /// The mods' exits: Link in one of them is taken to its entrance.
+    fn exits_step(&self) {
+        // (asked first: with no exit the game's state is not read)
+        if !self.content_has_exits() {
+            return;
+        }
+        let mode = self.game_mode();
+        if mode == GameMode::Loading {
+            self.world.borrow_mut().exit.loading();
+        }
+        if mode != GameMode::Play {
+            return;
+        }
+        let (mgr, p) = (flags::GameData::current(), game_core::player::read());
+        let Some(map) = map_now(mgr) else { return };
+        let Some(at) = p.pos.filter(|_| p.present) else { return };
+        let at = at.map(f64::from);
+        let read = |flag: &str| mgr.and_then(|m| m.bool(super::game::flag_hash(flag)));
+        let inside = self.content_exits(&map).into_iter().find(|(_, e)| e.holds_link(at) && exit_open(e, read));
+        let frame = self.frame_no();
+        if !self.world.borrow_mut().exit.frame(inside.is_some(), frame) {
+            return;
+        }
+        let Some((id, exit)) = inside else { return };
+        let asked = match self.content_arrival(&id, &exit.to) {
+            Some(a) => self.arrival_ask(&self.arrival_name(&id, &exit.to), &a, true).map(|_| ()),
+            None => Err("no such entrance (its mod is off, or has none of that id)"),
+        };
+        match asked {
+            Ok(()) => host_sys::log::info(&format!("travel: {id}: an exit in {map} to {}", exit.to)),
+            Err(why) => {
+                // (not asked: asked again in a while as Link stays in it, as one not taken is; said once)
+                let mut w = self.world.borrow_mut();
+                w.exit.not_taken(frame);
+                if w.exit.say(why) {
+                    host_sys::log::warn(&format!("travel: {id}: an exit in {map} to {}: {why}; asked again", exit.to));
+                }
+            }
+        }
+    }
+
+    /// The Teleport list's place of a mod's, once it was picked ([`crate::mod_places`]): the travel there, as
+    /// `world.travelTo` asks for it.
+    fn place_step(&self) {
+        let Some(p) = crate::mod_places::take() else { return };
+        let to = format!(":{}", p.entrance);
+        let asked = match self.content_arrival(&ModId::new(&*p.mod_id), &to) {
+            Some(a) => self.arrival_ask(&format!("{}{to}", p.mod_id), &a, false).map(|_| ()),
+            None => Err("no such entrance"),
+        };
+        match asked {
+            Ok(()) => host_sys::log::info(&format!("travel: the Teleport list: to {}{to}", p.mod_id)),
+            // (picked before the last travel is done: it goes once it is, as a press that does nothing would be a puzzle)
+            Err(why) if travel::under_way().is_some() || !self.world.borrow().arrivals.is_empty() => {
+                let line = format!("travel: the Teleport list: to {}{to}: {why}", p.mod_id);
+                match crate::mod_places::again(p) {
+                    Some(0) => host_sys::log::info(&format!("{line}; it waits")),
+                    Some(_) => {}
+                    None => host_sys::log::warn(&format!("{line}; let go")),
+                }
+            }
+            Err(why) => host_sys::log::warn(&format!("travel: the Teleport list: to {}{to}: {why}", p.mod_id)),
+        }
+    }
+
+    /// The clock's speed handed to the game side, from the mods' holds and speeds as they are now.
+    fn clock_rate_publish(&self) {
+        let w = self.world.borrow();
+        let rates: Vec<f64> = w.clock.iter().filter_map(|a| a.rate).collect();
+        self.game.clock.set_rate(clock_rate_of(rates.len() < w.clock.len(), &rates) as f32);
+    }
+
+    /// The mod's hold on the clock (`rate` none) or its speed of it taken: a live effect of the mod's, logged as it is
+    /// first taken. One it has already stands, its speed changed.
+    fn clock_take(&self, main: &MainThread, id: &ModId, rate: Option<f64>) {
+        let had = match self.world.borrow_mut().clock.iter_mut().find(|a| a.is(id, rate.is_none())) {
+            Some(a) => {
+                a.rate = rate;
+                true
+            }
+            None => false,
+        };
+        if !had {
+            let (owner, hold) = (id.clone(), rate.is_none());
+            let live = self.live_add(main, id, clock_what(hold).to_owned(), move |s, _| {
+                s.clock_drop(&owner, hold);
+            });
+            self.world.borrow_mut().clock.push(ClockAsk { owner: id.clone(), rate, live });
+            let at = rate.map_or_else(String::new, |r| format!(": {r}x"));
+            host_sys::log::info(&format!("mods: {id}: takes {}{at}", clock_what(hold)));
+        }
+        self.clock_rate_publish();
+    }
+
+    /// The mod's hold on the clock (`hold`) or its speed of it ended, the clock's speed made again without it: its live
+    /// effect's key, if it had one.
+    fn clock_drop(&self, id: &ModId, hold: bool) -> Option<LiveKey> {
+        let gone = {
+            let mut w = self.world.borrow_mut();
+            let i = w.clock.iter().position(|a| a.is(id, hold))?;
+            w.clock.remove(i)
+        };
+        self.clock_rate_publish();
+        host_sys::log::info(&format!("mods: {id}: lets go of {}", clock_what(hold)));
+        Some(gone.live)
+    }
+
+    /// The holds on the clock and speeds of it of the mods the player took `state.write` from let go: a clock never stays
+    /// stopped for a mod that may not stop it. With the permission back, the mod asks again.
+    fn clock_rights_step(&self) {
+        let w = self.world.borrow();
+        let may_not = |a: &&ClockAsk| !self.delivers(&a.owner, Permission::StateWrite);
+        let gone: Vec<(ModId, bool)> =
+            w.clock.iter().filter(may_not).map(|a| (a.owner.clone(), a.rate.is_none())).collect();
+        drop(w);
+        for (id, hold) in gone {
+            self.live_end(self.clock_drop(&id, hold));
+        }
+    }
+
+    /// The running mods' flags bound to the clock's hours set as the clock has them (in play and while a map loads),
+    /// before `hourPassed` is told (`hours_step`): the live value at once, so a listener and the game's next update (a
+    /// map's flow) read the hour's, and the game's own setter too, so the save's copy follows. With no such flag, nothing
+    /// is read (the bindings are indexed as the mods' content is added).
+    pub(crate) fn clock_flags_step(&self) {
+        let mut clock: Option<Option<(f64, flags::GameData)>> = None;
+        let mut changed: Vec<(flags::GameData, u32, bool)> = Vec::new();
+        self.content_hour_binds(|flag, hours| {
+            let at = *clock
+                .get_or_insert_with(|| self.game.state.read().and_then(|s| s.hours).zip(flags::GameData::current()));
+            let Some((now, mgr)) = at else { return };
+            let want = in_hours(now, hours);
+            if mgr.bool(flag).is_some_and(|v| v != want) {
+                changed.push((mgr, flag, want));
+            }
+        });
+        // (the game's setter called with no service borrowed: it is a call into the game)
+        for (mgr, flag, want) in changed {
+            let _ = mgr.set_bool_queued(&mut OwnThread, flag, want);
+            let _ = mgr.set_bool(flag, want);
         }
     }
 
@@ -437,6 +990,11 @@ impl Services {
     /// taken settled.
     pub(crate) fn world_step(&mut self, main: &MainThread) {
         self.check_travel();
+        self.clock_rights_step();
+        self.arrivals_step(main);
+        self.adventure_step(main);
+        self.exits_step();
+        self.place_step();
         let running = !self.running.get_mut().is_empty();
         let frame = self.frame_no();
         let w = self.world.get_mut();
@@ -464,21 +1022,25 @@ impl Services {
         }
         let travels = std::mem::take(&mut w.travels);
         for mut t in travels {
-            use game_core::travel::{Outcome, TicketState};
-            match game_core::travel::ticket_state(t.ticket) {
+            use travel::{Outcome, TicketState};
+            let entrance = t.kind == TravelKind::Entrance;
+            let (state, follows) = travel::ticket_outcome(t.ticket);
+            let follows = entrance && follows;
+            match if follows { TicketState::Waiting } else { state } {
                 TicketState::Waiting => {
-                    t.frames += 1;
-                    if t.frames < TRAVEL_WAIT_FRAMES {
+                    // (as its flags wait: `arrivals_settle`)
+                    t.frames += i64::from(!follows);
+                    if follows || t.frames < TRAVEL_WAIT_FRAMES || !travel::withdraw(t.ticket) {
                         w.travels.push(t);
                         continue;
                     }
-                    game_core::travel::cancel(t.ticket);
-                    let why = "not taken: Link was not in play (a menu, an event, a load) for 30 s";
-                    (t.settle)(t.promise, travel_json(false, None, Some(why)));
+                    (t.settle)(t.promise, travel_json(false, None, Some(NOT_IN_PLAY)));
                 }
                 TicketState::Done(Outcome::Sent { map, accepted }) => {
                     let why = (!accepted).then_some("the game's event manager did not take the request");
-                    (t.settle)(t.promise, travel_json(true, Some(&map), why));
+                    // (an entrance's not taken: its flags are put back, so Link is not on his way)
+                    let done = accepted || !entrance;
+                    (t.settle)(t.promise, travel_json(done, done.then_some(map.as_str()), why));
                 }
                 TicketState::Done(Outcome::AlreadyThatAge) => {
                     (t.settle)(t.promise, travel_json(true, None, None));
@@ -543,7 +1105,7 @@ impl Services {
             if let Some(scope) = &t.while_here
                 && perms.runner_parent(scope.owner.as_str()) == Some(id.as_str())
             {
-                game_core::travel::cancel(t.ticket);
+                travel::cancel(t.ticket);
             }
         }
     }
@@ -555,7 +1117,7 @@ impl Services {
         w.travels.retain(|t| {
             let Some(scope) = &t.while_here else { return true };
             if &scope.owner == id {
-                game_core::travel::cancel(t.ticket);
+                travel::cancel(t.ticket);
                 return false;
             }
             true
@@ -760,9 +1322,7 @@ impl WorldApi for Services {
 
     fn destinations(&self, _cx: &mut CallCx<'_>) -> ApiResult<Json> {
         let list: Vec<serde_json::Value> = (0..)
-            .map_while(|i| {
-                Some((game_core::travel::DESTINATIONS.get(i)?.name, game_core::travel::destination_maps(i)?))
-            })
+            .map_while(|i| Some((travel::DESTINATIONS.get(i)?.name, travel::destination_maps(i)?)))
             .map(|(name, (child, adult))| serde_json::json!({ "name": name, "child": child, "adult": adult }))
             .collect();
         Json::from_value(&serde_json::Value::Array(list))
@@ -772,8 +1332,8 @@ impl WorldApi for Services {
         if options.while_here == Some(true) && !self.feature_by_name("world.travel.whileHere") {
             return Err(ApiError::not_available("world.travel.whileHere"));
         }
-        use game_core::travel::BadTravel;
-        let (i, arrive) = match game_core::travel::request(map, options.entrance.as_deref()) {
+        use travel::BadTravel;
+        let (i, arrive) = match travel::request(map, options.entrance.as_deref()) {
             Ok(to) => to,
             Err(BadTravel::Argument(why)) => return Err(ApiError::argument(why)),
             Err(BadTravel::Unknown(why)) => return Err(ApiError::new(ErrorClass::UnknownName, why)),
@@ -802,13 +1362,77 @@ impl WorldApi for Services {
                 Some(game_api::actors::ActorRef { address: a.address, serial: a.serial })
             }
         };
-        self.travel_queue(
-            cx,
-            game_core::travel::Ask::Teleport(i, starter, arrive),
-            options.while_here.unwrap_or(false),
-            promise,
-        );
+        self.travel_queue(cx, travel::Ask::Teleport(i, starter, arrive), options.while_here.unwrap_or(false), promise);
         Ok(())
+    }
+
+    fn travel_to(&self, cx: &mut CallCx<'_>, entrance: &str, promise: Promise) -> ApiResult<()> {
+        let Some(a) = self.content_arrival(cx.mod_id, entrance) else {
+            let shown: String = entrance.chars().take(80).collect();
+            return Err(ApiError::argument(format!(
+                "{shown:?} is no entrance of a mod's (content.entrance): \":Id\" or entrance()'s result of this one's, \
+                 \"owner/name:Id\" another's"
+            )));
+        };
+        if self.world.borrow().travels.len() >= TRAVELS {
+            resolve::world_travel_to(promise, travel_json(false, None, Some("too many travels waiting")));
+            return Ok(());
+        }
+        match self.arrival_ask(&self.arrival_name(cx.mod_id, entrance), &a, false) {
+            Ok(ticket) => {
+                self.world.borrow_mut().travels.push(Travel {
+                    promise,
+                    settle: resolve::world_travel_to,
+                    kind: TravelKind::Entrance,
+                    ticket,
+                    while_here: None,
+                    frames: 0,
+                });
+            }
+            Err(why) => resolve::world_travel_to(promise, travel_json(false, None, Some(why))),
+        }
+        Ok(())
+    }
+
+    fn set_time(&self, cx: &mut CallCx<'_>, hours: f64) -> ApiResult<bool> {
+        if !(0.0..24.0).contains(&hours) {
+            return Err(ApiError::argument(format!("a time of day is 0 up to 24 hours, not {hours}")));
+        }
+        // (a time asked for while the story holds the clock is dropped by the game, and its lock is a flag of the save's:
+        // the player's Time of day lets it go, a mod's call does not)
+        Ok(self.game_mode() == GameMode::Play && self.game.clock.set(cx.main()?, seconds_of(hours)))
+    }
+
+    fn hold_time(&self, cx: &mut CallCx<'_>, hold: bool) -> ApiResult<bool> {
+        if !self.game.clock.rate_settable() {
+            return Ok(false);
+        }
+        if hold {
+            self.clock_take(cx.main()?, cx.mod_id, None);
+        } else {
+            self.live_end(self.clock_drop(cx.mod_id, true));
+        }
+        Ok(true)
+    }
+
+    fn set_time_scale(&self, cx: &mut CallCx<'_>, scale: f64) -> ApiResult<bool> {
+        let max = f64::from(RATE_MAX);
+        if !(0.0..=max).contains(&scale) {
+            return Err(ApiError::argument(format!("a speed of the clock is 0 up to {max}, not {scale}")));
+        }
+        if !self.game.clock.rate_settable() {
+            return Ok(false);
+        }
+        if scale == 1.0 {
+            self.live_end(self.clock_drop(cx.mod_id, false));
+        } else {
+            self.clock_take(cx.main()?, cx.mod_id, Some(scale));
+        }
+        Ok(true)
+    }
+
+    fn time_scale(&self, _cx: &mut CallCx<'_>) -> ApiResult<f64> {
+        Ok(f64::from(self.game.clock.rate()))
     }
 
     fn states(&self, _cx: &mut CallCx<'_>) -> ApiResult<Vec<String>> {
@@ -817,7 +1441,7 @@ impl WorldApi for Services {
 
     fn state(&self, _cx: &mut CallCx<'_>, name: &str) -> ApiResult<Option<bool>> {
         let s = find_state(name)?;
-        let Some(mgr) = game_core::flags::GameData::current() else { return Ok(None) };
+        let Some(mgr) = flags::GameData::current() else { return Ok(None) };
         let mut on = true;
         for (h, want) in s.flags {
             let Some(v) = mgr.bool(*h) else { return Ok(None) };
@@ -829,8 +1453,8 @@ impl WorldApi for Services {
     fn set_state(&self, cx: &mut CallCx<'_>, name: &str, value: bool) -> ApiResult<bool> {
         let main = cx.main()?;
         let s = find_state(name)?;
-        let Some(mgr) = game_core::flags::GameData::current() else { return Ok(false) };
-        if self.game_mode() != GameMode::Play || game_core::state::loading(mgr) == Some(true) {
+        let Some(mgr) = flags::GameData::current() else { return Ok(false) };
+        if self.game_mode() != GameMode::Play || state::loading(mgr) == Some(true) {
             return Ok(false);
         }
         for (h, _) in s.flags {
@@ -842,7 +1466,7 @@ impl WorldApi for Services {
         for (h, on) in s.flags {
             let was = mgr.bool(*h).unwrap_or(false);
             let to = if value { *on } else { !*on };
-            if mgr.set_bool_queued(&mut game_core::call::OwnThread, *h, to).is_ok() {
+            if mgr.set_bool_queued(&mut OwnThread, *h, to).is_ok() {
                 self.journal.borrow_mut().write(
                     main,
                     cx.mod_id,
@@ -874,18 +1498,429 @@ mod tests {
             &mut self,
             owner: Option<&str>,
             expiring: bool,
-        ) -> (game_core::travel::Ticket, Arc<Settlements>) {
-            let ticket = game_core::travel::ask_age(true);
+        ) -> (travel::Ticket, Arc<Settlements>) {
+            let ticket = travel::ask_age(true);
             let replies = Arc::new(Settlements::default());
             let while_here = owner.map(|id| self.travel_scope(ModId::new(id)));
             self.world.get_mut().travels.push(Travel {
                 ticket,
                 while_here,
+                kind: TravelKind::Age,
                 promise: replies.promise(1),
                 settle: resolve::player_set_age,
                 frames: if expiring { TRAVEL_WAIT_FRAMES - 1 } else { 0 },
             });
             (ticket, replies)
+        }
+    }
+
+    #[test]
+    fn a_travel_to_an_entrance_waits_while_another_could_read_its_flags() {
+        assert_eq!(ask_blocked([], None), None, "none under way");
+        assert_eq!(ask_blocked([true, true], None), None, "earlier ones not taken yet: replaced, their flags put back");
+        assert_eq!(
+            ask_blocked([true, false], None),
+            Some("an earlier travel to an entrance is still being taken"),
+            "one taken by Link's update and not settled: its flags stay as they are"
+        );
+        let busy = Some("a travel is under way (the game takes one each 8 s)");
+        assert_eq!(ask_blocked([], busy), busy, "the game's travel under way: refused before any flag is changed");
+    }
+
+    /// A travel to an entrance in another map, asked for and waiting.
+    fn asked_for_the_cave(s: &mut Services) -> travel::Ticket {
+        let to = travel::place("Cave", "Gate", "Walk").expect("a place");
+        let ticket = travel::ask_place(to);
+        let save = s.storage.get_mut().save_serial();
+        s.world.get_mut().arrivals.push(ArrivalAsk {
+            ticket,
+            undo: Vec::new(),
+            to: Arrived { maps: [Some("Cave".to_owned()), None], flag: None },
+            map: "Cave".to_owned(),
+            name: "a/b:Gate".to_owned(),
+            here: false,
+            exit: false,
+            save,
+            frames: 0,
+        });
+        ticket
+    }
+
+    #[test]
+    fn a_save_asked_for_as_the_game_takes_a_travel_holds_its_arrival() {
+        use super::super::adventure::{ARRIVAL, STORE};
+        use crate::storage::{Note, Scope};
+        travel::fake::alone();
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        s.storage.get_mut().attach(&main, STORE, crate::manifest::Version::default());
+        let notes = s.storage.get_mut().notes();
+        notes.note(Note::Read(0));
+        s.save_frame(&main, 0, None);
+        let ticket = asked_for_the_cave(&mut s);
+        // (between two of the host's frames: the game takes the travel, then asks for its autosave)
+        travel::fake::answered(ticket, "Cave", true);
+        notes.note(Note::Request);
+        s.save_frame(&main, 0, None);
+        notes.note(Note::Written(0));
+        s.save_frame(&main, 0, None);
+        notes.note(Note::Read(0));
+        s.save_frame(&main, 0, None);
+        let kept = s.storage.get_mut().get(&main, STORE, Scope::Save, ARRIVAL).expect("read");
+        assert_eq!(kept.as_deref(), Some("\"a/b:Gate\""), "the autosave's own");
+    }
+
+    #[test]
+    fn a_save_loaded_over_a_waiting_travel_keeps_its_own_arrival() {
+        use super::super::adventure::{ARRIVAL, STORE};
+        use crate::storage::{Note, Scope};
+        travel::fake::alone();
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        s.storage.get_mut().attach(&main, STORE, crate::manifest::Version::default());
+        let notes = s.storage.get_mut().notes();
+        notes.note(Note::Read(0));
+        s.save_frame(&main, 0, None);
+        s.storage.get_mut().set(&main, STORE, Scope::Save, ARRIVAL, "\"a/b:Door\"").expect("kept");
+        notes.note(Note::Request);
+        notes.note(Note::Written(0));
+        s.save_frame(&main, 0, None);
+        // (the travel's flags: the gate's set, another entrance's cleared)
+        let (gate, other) = (0x1111, 0x2222);
+        flags::fake_bools(0x9100_0000, &[(gate, true), (other, false)]);
+        let mgr = flags::GameData::current().expect("the game's data");
+        // (that save is in the gate's map, so Link reads as arrived there; or he does not)
+        for arrived in [true, false] {
+            assert!(mgr.set_bool(gate, true).is_ok() && mgr.set_bool(other, false).is_ok());
+            let ticket = asked_for_the_cave(&mut s);
+            s.world.get_mut().arrivals[0].undo = vec![(gate, false, true), (other, true, false)];
+            travel::fake::answered(ticket, "Cave", false);
+            notes.note(Note::Read(0));
+            s.save_frame(&main, 0, None);
+            assert!(s.world.get_mut().arrivals.is_empty(), "given up as the save loads");
+            assert_eq!((mgr.bool(gate), mgr.bool(other)), (Some(false), Some(true)), "before its own are set");
+            travel::fake::answered(ticket, "Cave", arrived);
+            s.save_frame(&main, 0, None);
+            let kept = s.storage.get_mut().get(&main, STORE, Scope::Save, ARRIVAL).expect("read");
+            assert_eq!(kept.as_deref(), Some("\"a/b:Door\""), "the loaded save's own");
+            assert!(s.world.get_mut().arrived.is_none());
+        }
+    }
+
+    /// The game takes a travel, and another save is loaded before the host's next frame: that save keeps its own arrival,
+    /// though Link is in the map the travel went to.
+    #[test]
+    fn a_save_loaded_as_the_game_takes_a_travel_keeps_its_own_arrival() {
+        use super::super::adventure::{ARRIVAL, STORE};
+        use crate::storage::{Note, Scope};
+        travel::fake::alone();
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        s.arrivals_step(&main);
+        let notes = s.storage.get_mut().notes();
+        notes.note(Note::Read(0));
+        s.save_frame(&main, 0, None);
+        s.storage.get_mut().set(&main, STORE, Scope::Save, ARRIVAL, "\"a/b:Door\"").expect("kept");
+        notes.note(Note::Request);
+        notes.note(Note::Written(0));
+        s.save_frame(&main, 0, None);
+        s.arrivals_step(&main);
+        let kept = |s: &mut Services| s.storage.get_mut().get(&main, STORE, Scope::Save, ARRIVAL).expect("read");
+        travel::fake::link_in("Cave");
+        for load in [true, false] {
+            let ticket = asked_for_the_cave(&mut s);
+            s.world.get_mut().arrivals[0].here = true;
+            travel::fake::answered(ticket, "Cave", true);
+            if load {
+                notes.note(Note::Read(0));
+            }
+            s.save_frame(&main, 0, None);
+            s.arrivals_step(&main);
+            let own = if load { "\"a/b:Door\"" } else { "\"a/b:Gate\"" };
+            assert_eq!(kept(&mut s).as_deref(), Some(own), "a save loaded: {load}");
+        }
+    }
+
+    #[test]
+    fn a_travel_answered_0_keeps_its_flags_until_its_word_or_another_save() {
+        use crate::storage::Note;
+        travel::fake::alone();
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        s.storage.get_mut().watch(&main);
+        let notes = s.storage.get_mut().notes();
+        let ticket = asked_for_the_cave(&mut s);
+        travel::fake::answered(ticket, "Cave", false);
+        s.arrivals_settle(&main);
+        assert_eq!(s.world.get_mut().arrivals.len(), 1, "the follow-up may send it again: its flags stay");
+        s.world.get_mut().arrivals[0].frames = TRAVEL_WAIT_FRAMES;
+        s.save_frame(&main, 0, Some(false));
+        s.arrivals_settle(&main);
+        assert_eq!(
+            s.world.get_mut().arrivals.len(),
+            1,
+            "the pause menu open, however long: the game may take it after"
+        );
+        notes.note(Note::Read(0));
+        s.save_frame(&main, 0, Some(false));
+        assert!(s.world.get_mut().arrivals.is_empty(), "another save loaded: given up");
+        let (state, follows) = travel::ticket_outcome(ticket);
+        assert!(!follows && matches!(taken(&state), Some(Err(_))), "and not sent again behind its back");
+        assert!(s.world.get_mut().arrived.is_none());
+        // (one Link's update has not taken is given up after its 30 s, and by the title screen)
+        for title in [false, true] {
+            let ticket = asked_for_the_cave(&mut s);
+            s.arrivals_settle(&main);
+            assert_eq!(s.world.get_mut().arrivals.len(), 1);
+            s.world.get_mut().arrivals[0].frames = if title { 0 } else { TRAVEL_WAIT_FRAMES };
+            s.save_frame(&main, 0, Some(title));
+            s.arrivals_settle(&main);
+            assert!(s.world.get_mut().arrivals.is_empty());
+            assert_eq!(travel::ticket_state(ticket), travel::TicketState::Gone);
+        }
+    }
+
+    /// Link's update takes the ask between the look at it and its withdrawal after 30 s, and the game answers 0: the travel
+    /// may still come, so its flags and its Promise wait on.
+    #[test]
+    fn a_travel_taken_as_its_time_runs_out_waits_on() {
+        use crate::call::Settlements;
+        use crate::value::Value;
+        use travel::fake;
+        fake::alone();
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        let ticket = asked_for_the_cave(&mut s);
+        s.world.get_mut().arrivals[0].frames = TRAVEL_WAIT_FRAMES;
+        fake::after_look(|| fake::taken_and_answered("Cave", false));
+        s.arrivals_settle(&main);
+        assert_eq!(s.world.get_mut().arrivals.len(), 1, "its flags stay");
+        assert!(travel::ticket_outcome(ticket).1, "and the follow-up looks for its word");
+        s.world.get_mut().arrivals.clear();
+        assert!(travel::give_up(ticket));
+        // (world.travelTo's Promise, the same; and one never taken is answered with why)
+        let settlements = std::sync::Arc::new(Settlements::default());
+        let resolver: fn(Promise, Json) = |p, j| p.resolve(Value::String(j.as_str().to_owned()));
+        for taken in [true, false] {
+            let ticket = asked_for_the_cave(&mut s);
+            let (promise, frames) = (settlements.promise(1), TRAVEL_WAIT_FRAMES);
+            let kind = TravelKind::Entrance;
+            s.world.get_mut().travels.push(Travel {
+                promise,
+                settle: resolver,
+                kind,
+                ticket,
+                while_here: None,
+                frames,
+            });
+            if taken {
+                s.world.get_mut().arrivals.clear();
+                fake::after_look(|| fake::taken_and_answered("Cave", false));
+            }
+            s.world_step(&main);
+            let answers = settlements.take(&main);
+            if taken {
+                assert!(answers.is_empty(), "{answers:?}");
+                assert!(travel::ticket_outcome(ticket).1);
+                s.world.get_mut().travels.clear();
+            } else {
+                assert!(format!("{answers:?}").contains("Link was not in play"), "{answers:?}");
+            }
+        }
+    }
+
+    /// A travel the game took just before another save was loaded is that save's, not the new one's arrival.
+    #[test]
+    fn a_travel_taken_before_another_save_loads_is_no_arrival_of_its() {
+        use crate::storage::Note;
+        travel::fake::alone();
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        s.storage.get_mut().watch(&main);
+        let notes = s.storage.get_mut().notes();
+        s.arrivals_step(&main);
+        for load in [false, true] {
+            asked_for_the_cave(&mut s);
+            travel::fake::taken_and_answered("Cave", true);
+            if load {
+                notes.note(Note::Read(0));
+            }
+            s.save_frame(&main, 0, Some(false));
+            s.arrivals_settle(&main);
+            s.arrivals_step(&main);
+            assert!(s.world.get_mut().arrivals.is_empty());
+            assert_eq!(s.world.get_mut().arrived.take().is_some(), !load, "another save loaded: {load}");
+        }
+        // (taken right after this frame's settle, just before the load: the next frame finds it asked in the last save)
+        asked_for_the_cave(&mut s);
+        travel::fake::taken_and_answered("Cave", true);
+        s.world.get_mut().arrivals[0].save = s.storage.get_mut().save_serial().wrapping_sub(1);
+        s.arrivals_settle(&main);
+        assert!(s.world.get_mut().arrivals.is_empty() && s.world.get_mut().arrived.is_none());
+    }
+
+    #[test]
+    fn travel_to_is_answered_once_the_game_took_the_travel_or_dropped_it() {
+        use crate::call::{Settled, Settlements};
+        use crate::value::Value;
+        use travel::fake;
+        fake::alone();
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        let settlements = std::sync::Arc::new(Settlements::default());
+        let resolver: fn(Promise, Json) = |p, j| p.resolve(Value::String(j.as_str().to_owned()));
+        let to = travel::place("Cave", "Gate", "Walk").expect("a place");
+        let asked = |s: &mut Services, kind| {
+            let ticket = travel::ask_place(to);
+            let promise = settlements.promise(1);
+            s.world.get_mut().travels.push(Travel {
+                promise,
+                settle: resolver,
+                kind,
+                ticket,
+                while_here: None,
+                frames: 0,
+            });
+            fake::answered(ticket, "Cave", false);
+            s.world_step(&main);
+            (ticket, settlements.take(&main))
+        };
+        let said = |answers: &[(u64, Settled)], done: bool| {
+            let [(1, Settled::Whole(Ok(Value::String(json))))] = answers else { return false };
+            serde_json::from_str::<serde_json::Value>(json).is_ok_and(|v| v["done"] == done)
+        };
+        // (a map's: answered as it was sent)
+        let (_, answers) = asked(&mut s, TravelKind::Map);
+        assert!(said(&answers, true), "{answers:?}");
+        // (an entrance's: not before the word, however long the game stands still)
+        let (ticket, answers) = asked(&mut s, TravelKind::Entrance);
+        assert!(answers.is_empty(), "{answers:?}");
+        s.world.get_mut().travels[0].frames = TRAVEL_WAIT_FRAMES;
+        s.world_step(&main);
+        assert!(settlements.take(&main).is_empty());
+        assert!(travel::give_up(ticket));
+        s.world_step(&main);
+        let answers = settlements.take(&main);
+        assert!(said(&answers, false), "{answers:?}");
+        // (and taken)
+        let (ticket, _) = asked(&mut s, TravelKind::Entrance);
+        fake::answered(ticket, "Cave", true);
+        s.world_step(&main);
+        let answers = settlements.take(&main);
+        assert!(said(&answers, true), "{answers:?}");
+    }
+
+    #[test]
+    fn an_exit_is_open_by_its_flag() {
+        let exit = |when: Option<(&str, bool)>| content::plan::Exit {
+            maps: [None, None],
+            center: [0.0; 3],
+            half: [1.0; 3],
+            turn: 0.0,
+            to: ":In".to_owned(),
+            when: when.map(|(f, set)| (f.to_owned(), set)),
+        };
+        let read = |flag: &str| match flag {
+            "Set" => Some(true),
+            "Clear" => Some(false),
+            _ => None,
+        };
+        let open = |when| exit_open(&exit(when), read);
+        assert!(open(None) && open(Some(("Set", true))) && open(Some(("Clear", false))));
+        assert!(!open(Some(("Set", false))) && !open(Some(("Clear", true))));
+        assert!(!open(Some(("Gone", true))) && !open(Some(("Gone", false))), "one that can't be read: shut");
+    }
+
+    #[test]
+    fn an_exit_is_asked_once_as_he_steps_in_and_again_when_not_taken() {
+        let mut l = ExitLatch::default();
+        assert!(!l.frame(false, 1), "outside");
+        assert!(l.frame(true, 2), "stepped in: asked");
+        assert!(!l.frame(true, 3), "still in: not again");
+        l.not_taken(3);
+        assert!(!l.frame(true, 3 + EXIT_AGAIN - 1), "refused: not at once");
+        assert!(l.frame(true, 3 + EXIT_AGAIN), "refused, still in: asked again");
+        assert!(!l.frame(false, 200));
+        assert!(l.frame(true, 201), "out and in again: asked");
+        l.loading();
+        assert!(!l.frame(true, 300), "arrived inside one: not taken");
+        assert!(!l.frame(false, 301));
+        assert!(l.frame(true, 302), "stepped out and in");
+        // (refused, then out of it and into another before the delay ends: that one is asked for at once)
+        l.not_taken(400);
+        assert!(!l.frame(false, 401));
+        assert!(l.frame(true, 402), "the delay is the exit's he stayed in, not the next one's");
+        // (why it was not asked for: said once while he stays, again after he stepped out)
+        assert!(l.say("no map for his age") && !l.say("no map for his age"));
+        assert!(!l.frame(false, 403));
+        assert!(l.say("no map for his age"));
+    }
+
+    #[test]
+    fn a_tickets_outcome_says_taken_or_why_not() {
+        use travel::{Outcome, Refusal, TicketState};
+        assert_eq!(taken(&TicketState::Waiting), None);
+        let sent = |accepted| TicketState::Done(Outcome::Sent { map: "M".to_owned(), accepted });
+        assert_eq!(taken(&sent(true)), Some(Ok(())));
+        assert!(matches!(taken(&sent(false)), Some(Err(Some(_)))));
+        assert_eq!(
+            taken(&TicketState::Done(Outcome::Refused(Refusal::Loading))),
+            Some(Err(Some(Refusal::Loading.to_string())))
+        );
+        assert_eq!(taken(&TicketState::Gone), Some(Err(None)), "replaced: nothing to put back");
+    }
+
+    #[test]
+    fn a_travel_clears_the_maps_other_entrances_but_the_one_he_stands_at() {
+        let flags = || vec!["m.ArriveA".to_owned(), "m.ArriveB".to_owned(), "m.ArriveC".to_owned()];
+        let none = |_: &str| false;
+        assert_eq!(flags_cleared(flags(), "Cave", Some("Field"), None, none), flags(), "another map: all");
+        let at_b = Arrived { maps: [Some("Cave".to_owned()), None], flag: Some("m.ArriveB".to_owned()) };
+        assert_eq!(
+            flags_cleared(flags(), "Cave", Some("Cave"), Some(&at_b), none),
+            ["m.ArriveA", "m.ArriveC"],
+            "his map: all but the one he came by"
+        );
+        // (a save's kept arrival: known whichever age the save loads as)
+        let adults = Arrived { maps: [Some("Field".to_owned()), Some("Cave".to_owned())], flag: at_b.flag.clone() };
+        assert_eq!(
+            flags_cleared(flags(), "Cave", Some("Cave"), Some(&adults), none),
+            ["m.ArriveA", "m.ArriveC"],
+            "the other age's map"
+        );
+        let always = Arrived { maps: [Some("Cave".to_owned()), None], flag: None };
+        assert_eq!(
+            flags_cleared(flags(), "Cave", Some("Cave"), Some(&always), none),
+            flags(),
+            "came by one of no flag"
+        );
+        let elsewhere = Arrived { maps: [Some("Field".to_owned()), None], flag: Some("m.ArriveB".to_owned()) };
+        let set = |f: &str| f == "m.ArriveC";
+        assert_eq!(
+            flags_cleared(flags(), "Cave", Some("Cave"), Some(&elsewhere), set),
+            ["m.ArriveA", "m.ArriveB"],
+            "not known: those set stay"
+        );
+        // (travels within the map one after another: at most the target's and the one he stands at stay set)
+        let mut on: Vec<String> = Vec::new();
+        let mut arrived: Option<Arrived> = None;
+        for to in ["m.ArriveA", "m.ArriveB", "m.ArriveC", "m.ArriveA", "m.ArriveB"] {
+            let others: Vec<String> = flags().into_iter().filter(|f| f != to).collect();
+            let set = |f: &str| on.iter().any(|o| o == f);
+            let cleared = flags_cleared(others, "Cave", Some("Cave"), arrived.as_ref(), set);
+            on.retain(|f| !cleared.contains(f));
+            if !on.iter().any(|f| f == to) {
+                on.push(to.to_owned());
+            }
+            arrived = Some(Arrived { maps: [Some("Cave".to_owned()), None], flag: Some(to.to_owned()) });
+            assert!(on.len() <= 2, "{on:?}");
         }
     }
 
@@ -1007,5 +2042,117 @@ mod tests {
         }
         assert_eq!(said(serde_json::json!({ "kind": "sphere" })), "a sphere's radius is a number");
         assert_eq!(said(serde_json::json!({ "kind": "capsule", "radius": 1.0 })), "a capsule's height is a number");
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    #[test]
+    fn the_hours_passed_go_on_over_midnight_and_by_a_jump() {
+        assert_eq!(hours_passed(5.9, 6.1), [6]);
+        assert_eq!(hours_passed(6.0, 6.5), Vec::<i64>::new());
+        assert_eq!(hours_passed(6.5, 7.0), [7]);
+        assert_eq!(hours_passed(22.5, 1.2), [23, 0, 1]);
+        assert_eq!(hours_passed(7.02, 7.0), Vec::<i64>::new(), "set back a little: no day gone by");
+        assert_eq!(hours_passed(7.5, 6.4).len(), 23, "set to an earlier hour: the day goes by to it");
+        assert_eq!(hours_passed(7.5, 7.5), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn hours_over_midnight() {
+        assert!(in_hours(23.0, [20.0, 6.5]) && in_hours(6.0, [20.0, 6.5]));
+        assert!(!in_hours(6.5, [20.0, 6.5]) && !in_hours(12.0, [20.0, 6.5]));
+        assert!(in_hours(8.0, [8.0, 20.0]) && !in_hours(20.0, [8.0, 20.0]));
+        assert!(in_hours(3.0, [0.0, 0.0]), "the same hour: the whole day");
+        assert_eq!((hours_on(23.0, 1.0), hours_on(1.0, 23.0)), (2.0, 22.0));
+        assert_eq!(seconds_of(6.5), 23_400);
+        assert_eq!(seconds_of(23.9999), 86_399, "the day's last second, not the next day's midnight");
+    }
+
+    #[test]
+    fn the_mods_speeds_multiply_and_a_hold_stops_the_clock() {
+        assert_eq!(clock_rate_of(false, &[]), 1.0);
+        // (as the game side takes it, a float)
+        let rate = |rates: &[f64]| clock_rate_of(false, rates) as f32;
+        assert_eq!(rate(&[0.5, 0.4]), 0.2);
+        assert_eq!(rate(&[3.0, 1.0 / 3.0]), 1.0, "the game's own speed again");
+        for alone in [0.2, 0.25, 1.0, 3.0, 60.0] {
+            assert_eq!(rate(&[alone]), alone as f32);
+        }
+        // (the least an f64 has, and beside a fast one: as good as stopped, not the game's own speed)
+        let least = f64::from_bits(1);
+        assert_eq!(rate(&[least]), 0.0);
+        assert_eq!(rate(&[least, 60.0]), 0.0);
+        assert_eq!(clock_rate_of(true, &[3.0]), 0.0, "held");
+        let max = f64::from(RATE_MAX);
+        assert_eq!(clock_rate_of(false, &[max, max]), max, "capped");
+        // (174 mods at 60 overflow an f64's plain product: a 0 after them still stops the clock, and slower ones after
+        // them still bring it back down)
+        let mut many = vec![60.0; 200];
+        many.push(0.0);
+        assert_eq!(clock_rate_of(false, &many), 0.0, "a 0 after an overflow");
+        many.pop();
+        many.extend([1.0 / 60.0; 200]);
+        assert!((clock_rate_of(false, &many) - 1.0).abs() < 1e-9, "{}", clock_rate_of(false, &many));
+        assert_eq!(clock_rate_of(false, &[1e-3; 400]), 0.0, "underflows to stopped");
+    }
+
+    /// Each mod's hold and its speed are live effects of its own: taken, changed and let go one by one, and gone with
+    /// its stop, the other mods' left as they are.
+    #[test]
+    fn a_mods_hold_and_speed_of_the_clock_end_with_its_stop() {
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        let (a, b) = (ModId::new("local/a"), ModId::new("local/b"));
+        let clock = std::sync::Arc::clone(&s.game.clock);
+        let rate = || clock.rate();
+        clock.set_rate(1.0);
+        s.clock_take(&main, &a, Some(0.5));
+        s.clock_take(&main, &b, Some(3.0));
+        assert_eq!(rate(), 1.5);
+        s.clock_take(&main, &a, Some(0.25));
+        assert_eq!((rate(), s.world.borrow().clock.len()), (0.75, 2), "a's call again changes its speed");
+        s.clock_take(&main, &a, None);
+        s.clock_take(&main, &a, None);
+        assert_eq!((rate(), s.world.borrow().clock.len()), (0.0, 3), "a's hold beside its speed, once");
+        assert!(s.live_end(s.clock_drop(&a, true)), "a lets the clock go");
+        assert!(!s.live_end(s.clock_drop(&a, true)), "it holds it no more");
+        assert_eq!(rate(), 0.75, "a's speed stands");
+        s.clock_take(&main, &a, None);
+        s.mod_stopped(&main, &a);
+        assert_eq!((rate(), s.world.borrow().clock.len()), (3.0, 1), "a's stop ends its hold and its speed, not b's");
+        s.mod_stopped(&main, &b);
+        assert_eq!((rate(), s.world.borrow().clock.len()), (1.0, 0), "the game's own speed again");
+    }
+
+    /// An entrance in another mod's map, which is off, was refused or lost that map: the game would load for ever.
+    #[test]
+    fn a_place_in_another_mods_map_needs_that_mod() {
+        let s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        let (owner, guest) = (ModId::new("a/maps"), ModId::new("b/guest"));
+        let mut maps = content::plan::Content::new("a/maps", "en");
+        let cave = maps.declare("map", br#"{"id": "Cave", "like": "Shrine"}"#).expect("a map");
+        let mut c = content::plan::Content::new("b/guest", "en");
+        let gate = format!(r#"{{"id": "Gate", "map": "{cave}", "age": "none", "position": [0, 0, 0]}}"#);
+        c.declare("entrance", gate.as_bytes()).expect("declared");
+        s.content_added(&guest, c);
+        s.running.borrow_mut().insert(guest.clone(), false);
+        let a = s.content_arrival(&guest, ":Gate").expect("its own");
+        let ask = || s.arrival_ask("b/guest:Gate", &a, false).err();
+        travel::fake::alone();
+        let gone =
+            Some("the entrance is in another mod's map, which is not there (that mod is off, or has no such map)");
+        flags::fake_bools(0x9100_0000, &[(super::super::game::flag_hash(a.flag.as_deref().unwrap()), false)]);
+        assert_eq!((ask(), s.places().len()), (gone, 0));
+        let mgr = flags::GameData::current().expect("the game's data");
+        assert_eq!(mgr.bool(super::super::game::flag_hash(a.flag.as_deref().unwrap())), Some(false), "no flag is set");
+        s.content_added(&owner, maps);
+        assert!(s.content_map_there(&cave) && s.content_map_there("Field"));
+        assert_ne!(ask(), gone);
+        assert_eq!(s.places().len(), 1);
+        s.content_forget(&owner);
+        assert_eq!((ask(), s.places().len()), (gone, 0));
     }
 }

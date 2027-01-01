@@ -42,6 +42,12 @@ pub fn parse_with_members(text: &[u8], members: usize) -> Result<Json, JsonError
     strict_json::parse_bytes(text, Rules { members: Some(members), ..Rules::CONTENT }).map(Json::from)
 }
 
+/// [`parse_with_members`] with another size too than a content file's 1 MiB: the files the tools write themselves.
+pub fn parse_sized(text: &[u8], members: usize, bytes: usize) -> Result<Json, JsonError> {
+    strict_json::parse_bytes(text, Rules { members: Some(members), max_bytes: Some(bytes), ..Rules::CONTENT })
+        .map(Json::from)
+}
+
 impl From<Node> for Json {
     fn from(n: Node) -> Json {
         match n.kind {

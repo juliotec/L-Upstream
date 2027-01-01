@@ -521,6 +521,7 @@ mod tests {
             linear: vec![false; textures.len()],
             textures,
             left_out: Vec::new(),
+            materials: Vec::new(),
             min: [-3.0, 5.0, 0.0],
             max: [-1.0, 6.0, 0.0],
             skipped: 0,
@@ -528,7 +529,16 @@ mod tests {
     }
 
     fn part(first: u32, count: u32, color: [f32; 4], texture: Option<u32>) -> Part {
-        Part { first, count, color, texture, alpha: AlphaMode::Opaque, cutoff: 0.5, maps: Default::default() }
+        Part {
+            first,
+            count,
+            color,
+            texture,
+            alpha: AlphaMode::Opaque,
+            cutoff: 0.5,
+            maps: Default::default(),
+            material: None,
+        }
     }
 
     const UNIT: [[f32; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];

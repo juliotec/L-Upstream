@@ -389,6 +389,16 @@ fields = [
 ]
 
 [[record]]
+name = "HourPassed"
+since = "0.1"
+doc = "What `hourPassed` carries: a whole hour of the game's clock passed."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame it was seen at (`Frame.frame`)." },
+  { name = "hour", type = "int", doc = "The hour: 0 to 23." },
+  { name = "jumped", type = "bool", doc = "One of several that passed at once: a `setTime` over a single hour is told as that hour alone." },
+]
+
+[[record]]
 name = "FlagChange"
 since = "0.1"
 doc = "What `flagChanged` carries: one watched flag's value changed."

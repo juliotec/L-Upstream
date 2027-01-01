@@ -1,6 +1,6 @@
 //! The Debug tab's rows as settings, declared in the mod's `mod.toml`: the Enable cheats switch and the cheat rows under
-//! it, Heart protection, Invincible, No-clip flight, Double-tap to fly, Free camera, Movement speed and Freeze day
-//! passage, shown while Enable cheats is on (the tools that act, Mark position to the inventory, are
+//! it, Heart protection, Invincible, No-clip flight, Double-tap to fly, Free camera, Movement speed, Day speed and
+//! Freeze day passage, shown while Enable cheats is on (the tools that act, Mark position to the inventory, are
 //! [`crate::debug_tab`]'s). Their labels and help are the old menu's.
 //!
 //! **Enable cheats** keeps its key (`debug_tools`, in `game/crates/api/tests/settings_keys.rs`'s FROZEN): the menu saved it, so it
@@ -31,12 +31,23 @@ pub const DOUBLE_TAP_TO_FLY: &str = "double-tap_to_fly";
 pub const FREE_CAMERA: &str = "free_camera";
 /// Movement speed's key.
 pub const MOVEMENT_SPEED: &str = "movement_speed";
+/// Day speed's key: how fast the time of day runs (`game_core::debug::set_day_speed_percent`). It never had an option
+/// number.
+pub const DAY_SPEED: &str = "day_speed";
 /// Freeze day passage's key: the clock takes no step (`game_core::debug::set_day_frozen`). It never had an option number.
 pub const FREEZE_DAY_PASSAGE: &str = "freeze_day_passage";
 
 /// The cheat rows, which hold only for the run.
-pub const PER_RUN: [&str; 7] =
-    [HEART_PROTECTION, INVINCIBLE, NO_CLIP_FLIGHT, DOUBLE_TAP_TO_FLY, MOVEMENT_SPEED, FREE_CAMERA, FREEZE_DAY_PASSAGE];
+pub const PER_RUN: [&str; 8] = [
+    HEART_PROTECTION,
+    INVINCIBLE,
+    NO_CLIP_FLIGHT,
+    DOUBLE_TAP_TO_FLY,
+    MOVEMENT_SPEED,
+    FREE_CAMERA,
+    DAY_SPEED,
+    FREEZE_DAY_PASSAGE,
+];
 
 /// The old option numbers (`HOS_OPT_CHEAT_*` once, now the declarations' `legacyId`s), which input recordings name.
 pub mod legacy {
@@ -60,6 +71,17 @@ pub const SPEED_PERCENT: [u16; 5] = [100, 125, 150, 200, 300];
 pub fn speed_percent(choice: i64) -> u16 {
     let last = SPEED_PERCENT.len() - 1;
     SPEED_PERCENT[usize::try_from(choice).map_or(0, |c| c.min(last))]
+}
+
+/// Day speed's choices in percent of the game's own speed, as the game side reads them.
+pub const DAY_SPEED_PERCENT: [u16; 6] = [25, 50, 100, 200, 500, 1000];
+/// Day speed's choice of the game's own speed (its default).
+pub const DAY_SPEED_OWN: i64 = 2;
+
+/// The percent of Day speed's choice `choice`; the game's own speed for one that is not there.
+#[must_use]
+pub fn day_speed_percent(choice: i64) -> u16 {
+    usize::try_from(choice).ok().and_then(|c| DAY_SPEED_PERCENT.get(c)).copied().unwrap_or(100)
 }
 
 /// Whether `key` is one of the cheat rows that hold only for the run.
@@ -95,6 +117,7 @@ mod tests {
                 ("no-clip_flight".to_owned(), Some(33)),
                 ("double-tap_to_fly".to_owned(), None),
                 ("free_camera".to_owned(), Some(35)),
+                ("day_speed".to_owned(), None),
                 ("freeze_day_passage".to_owned(), None),
             ]
         );
@@ -127,5 +150,18 @@ mod tests {
         assert_eq!(speed_percent(3), 200);
         assert_eq!(speed_percent(9), 300);
         assert_eq!(speed_percent(-1), 100);
+    }
+
+    #[test]
+    fn day_speeds_percents_are_its_choices() {
+        let s = settings();
+        let Some(d) = s.iter().find(|d| d.key == DAY_SPEED) else { panic!("Day speed is a row") };
+        let SettingKind::Choice { choices, .. } = &d.kind else { panic!("Day speed is a choice") };
+        let said: Vec<String> = DAY_SPEED_PERCENT.iter().map(|p| format!("{}x", f32::from(*p) / 100.0)).collect();
+        assert_eq!(choices.iter().map(ToString::to_string).collect::<Vec<_>>(), said, "each choice says its percent");
+        assert_eq!(d.default, api::settings::SettingValue::Int(DAY_SPEED_OWN));
+        assert_eq!(day_speed_percent(DAY_SPEED_OWN), 100, "the game's own speed at first");
+        assert_eq!((day_speed_percent(0), day_speed_percent(5)), (25, 1000));
+        assert_eq!((day_speed_percent(-1), day_speed_percent(6)), (100, 100), "no such choice: the game's own");
     }
 }

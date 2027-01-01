@@ -791,6 +791,23 @@ pub(crate) mod tests {
         m
     }
 
+    /// A logic module's: a node for each of `drives`, with its `InstanceName`.
+    pub(crate) fn logic(drives: &[&str]) -> Vec<u8> {
+        let mut m = sample(&vec!["Drive"; drives.len()]);
+        let key = m.string("InstanceName");
+        for (i, name) in drives.iter().enumerate() {
+            let value = m.string(name);
+            let mut entry = vec![0u8; 12];
+            put_u32(&mut entry, 0, key);
+            put_u32(&mut entry, 8, value);
+            m.imm[3].extend_from_slice(&entry);
+            let body = &mut m.nodes[i].body;
+            put_u32(body, 24, i as u32);
+            put_u32(body, 28, 1);
+        }
+        m.write().unwrap()
+    }
+
     #[test]
     fn writes_and_reads_back_the_same_bytes() {
         let m = sample(&["Root", "Wait"]);

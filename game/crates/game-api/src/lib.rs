@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 pub mod actors;
 pub mod camera;
+pub mod clock;
 pub mod events;
 pub mod fade;
 pub mod flows;
@@ -23,6 +24,7 @@ pub mod usables;
 
 pub use actors::ActorsGame;
 pub use camera::CameraGame;
+pub use clock::ClockGame;
 pub use events::EventsGame;
 pub use fade::FadeGame;
 pub use flows::FlowsGame;
@@ -49,6 +51,8 @@ pub struct GameParts {
     pub actors: Arc<dyn ActorsGame>,
     /// Its camera.
     pub camera: Arc<dyn CameraGame>,
+    /// Its time of day.
+    pub clock: Arc<dyn ClockGame>,
     /// Its screen fade.
     pub fade: Arc<dyn FadeGame>,
     /// Its events, started by name.
@@ -88,6 +92,7 @@ impl Default for GameParts {
             has: |_| false,
             actors: Arc::new(NoGame),
             camera: Arc::new(NoGame),
+            clock: Arc::new(NoGame),
             fade: Arc::new(NoGame),
             events: Arc::new(NoGame),
             flows: Arc::new(NoGame),
@@ -111,6 +116,7 @@ struct NoGame;
 
 impl ActorsGame for NoGame {}
 impl CameraGame for NoGame {}
+impl ClockGame for NoGame {}
 impl FadeGame for NoGame {}
 impl EventsGame for NoGame {}
 impl FlowsGame for NoGame {}

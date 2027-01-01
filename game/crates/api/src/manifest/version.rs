@@ -4,8 +4,6 @@ use std::fmt;
 
 /// The largest part of a version.
 pub const VERSION_PART_MAX: u32 = 65_535;
-/// The most bytes of an owner or a name in a mod's id.
-pub const ID_PART: usize = 64;
 
 /// A version: three whole numbers from 0 to 65535. Ordered part by part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -80,21 +78,8 @@ pub(crate) fn lower_or_digit(c: u8) -> bool {
     c.is_ascii_lowercase() || c.is_ascii_digit()
 }
 
-/// One part of an id: 1 to 64 of a-z 0-9 . _ -, starting and ending with a letter or a digit, no two of . _ - together.
-fn id_part(s: &[u8]) -> bool {
-    if s.is_empty() || s.len() > ID_PART || !lower_or_digit(s[0]) || !lower_or_digit(s[s.len() - 1]) {
-        return false;
-    }
-    s.iter().enumerate().all(|(i, &c)| {
-        lower_or_digit(c) || (matches!(c, b'-' | b'_' | b'.') && s.get(i + 1).is_some_and(|&n| lower_or_digit(n)))
-    })
-}
-
-/// Whether `id` is a mod's id: `"owner/name"`, each part as [`ID_PART`] says.
-#[must_use]
-pub fn id_valid(id: &str) -> bool {
-    id.split_once('/').is_some_and(|(owner, name)| id_part(owner.as_bytes()) && id_part(name.as_bytes()))
-}
+// (a mod's id is checked by one rule, the manifest crate's: the content stage reads references to other mods by it)
+pub use mod_manifest::is_mod_id as id_valid;
 
 /// What a dependency is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

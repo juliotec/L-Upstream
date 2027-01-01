@@ -16,6 +16,7 @@ pub fn parts() -> GameParts {
         has: crate::features::has,
         actors: Arc::new(Game),
         camera: Arc::new(Game),
+        clock: Arc::new(Game),
         fade: Arc::new(Game),
         events: Arc::new(Game),
         flows: Arc::new(Game),

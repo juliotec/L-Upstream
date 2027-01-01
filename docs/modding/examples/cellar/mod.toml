@@ -1,0 +1,13 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "local/cellar"
+name = "Cellar"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+permissions = ["content.add"]
+multiplayer = "all"
+saves = "separate"
+requires = ["content.actor", "content.entrance", "content.exit", "content.light", "content.map", "content.model", "content.place"]
+
+[game]
+builds = ["*"]

@@ -15,9 +15,12 @@ use host_sys::call::CallResult;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use game_core::actors::{Lift, lift_of, lift_value};
-use game_core::flags::{ArrayKind, FlagKind, hash};
-use game_core::layout::{actors as la, flags as lf, player as lp, state as ls};
+use game_core::layout::{actors as la, debug as ld, flags as lf, player as lp, state as ls};
 use game_core::locations::{Location, fake as locations};
+use game_core::{
+    debug::clock_held,
+    flags::{ArrayKind, FlagKind, hash},
+};
 use serde_json::{Value as J, json};
 
 mod native_hud;
@@ -132,6 +135,9 @@ thread_local! {
     /// The game's Int adder's calls (`flags.addInt`, `(GameDataMgr, delta, hash)`: a counter's write, queued as the
     /// Bool setter's): each flag's hash and the difference added, made at the end of the frame in their order.
     static INT_ADDS: std::cell::RefCell<Vec<(u32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The time of day the game's own set of its clock was given (`ExecuteWmSetTime`'s call), in seconds since midnight:
+    /// taken at the end of the frame, or dropped there while the story holds the clock, as the clock's update does.
+    static CLOCK_SET: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 /// Which of GameDataMgr's containers: a single value's or an array's.
@@ -557,6 +563,7 @@ impl World {
         BOOL_SETS.with_borrow_mut(Vec::clear);
         ENUM_SETS.with_borrow_mut(Vec::clear);
         INT_ADDS.with_borrow_mut(Vec::clear);
+        CLOCK_SET.set(None);
         SPAWN_ASKS.with_borrow_mut(Vec::clear);
         SPAWN_DELETES.with_borrow_mut(Vec::clear);
         SPAWN_REFUSE.with_borrow_mut(Vec::clear);
@@ -1190,6 +1197,12 @@ impl World {
         let record = self.alloc(0x100);
         host_sys::fake::write_u64(clock + ls::CLOCK_RECORD.offset(), record);
         self.clock_record = record;
+        // (the clock as the game's own set of it reaches it, and that set: game_core::debug::set_clock)
+        host_sys::fake::write_u64(world + ld::WORLD_CLOCK.offset(), clock);
+        host_sys::fake::add_function(ld::SET_TIME.0, |a| {
+            CLOCK_SET.set(Some(a[1]));
+            host_sys::call::CallResult::default()
+        });
     }
 
     fn make_events(&mut self) {
@@ -2116,7 +2129,7 @@ impl World {
 
     /// The time of day, 0 up to 24.
     pub fn set_hours(&mut self, hours: f64) {
-        let seconds = (hours.clamp(0.0, 24.0) * 3600.0) as i32;
+        let seconds = (hours.clamp(0.0, 24.0) * 3600.0).round() as i32;
         host_sys::fake::write(self.clock_record + ls::RECORD_FLAGS.offset(), &[0]);
         host_sys::fake::write_u32(self.clock_record + ls::RECORD_SECONDS.offset(), seconds as u32);
     }
@@ -2706,6 +2719,11 @@ impl World {
             if let Some(FlagValue::Int(now)) = self.flag_hash(hash) {
                 self.set_flag_hash(hash, &FlagValue::Int(now.wrapping_add(d)));
             }
+        }
+        if let Some(seconds) = CLOCK_SET.take()
+            && !clock_held()
+        {
+            self.set_hours(seconds as f64 / 3600.0);
         }
         if matches!(self.mode, Mode::Play | Mode::Movie) {
             // (each actor's update makes the writes published for it: the site actors.write, played here)

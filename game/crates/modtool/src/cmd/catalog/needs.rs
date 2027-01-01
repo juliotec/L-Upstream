@@ -236,7 +236,7 @@ mod tests {
         v.write("cave.blend", "BLENDER\0longshot_stand_in:actor:Obj_Fake_Pot\0");
         let (blend, blender) = (v.path().join("cave.blend"), v.path().join("blender"));
         let text = format!(
-            "#!/bin/sh\necho \"$1 $2\" > '{0}/args'\ncp \"$3\" '{0}/script'\ncp \"$5\" '{0}/asked'\n",
+            "#!/bin/sh\necho \"$1 $2 ${{3##*/}}\" > '{0}/args'\ncp \"${{3%/*}}\"/*.py '{0}'\ncp \"$5\" '{0}/asked'\n",
             v.path().display()
         );
         std::fs::write(&blender, text).expect("a program");
@@ -247,17 +247,33 @@ mod tests {
 
         let (r, text) = b.run(&["catalog", "--open", &blend, "--blender", &blender]);
         assert!(r.is_ok() && text.contains("nothing taken: "), "{r:?} {text}");
-        assert_eq!(read("args").trim(), format!("{blend} --python"));
+        assert_eq!(read("args").trim(), format!("{blend} --python open.py"));
+        let asked = || serde_json::from_str::<serde_json::Value>(&read("asked")).expect("JSON");
+        // (a map's settings are there with no game, and the tab says why the boxes stay boxes)
+        let first = asked();
+        assert_eq!(
+            (&first["map"]["bases"][0]["name"], &first["map"]["maps"]),
+            (&"outside".into(), &serde_json::json!([]))
+        );
+        assert!(first["note"].as_array().is_some_and(|n| !n.is_empty()), "{first}");
 
         b.version_dir = Some(v.path().join("game"));
         let (r, text) = b.run(&["catalog", "--open", &blend, "--blender", &blender]);
         assert!(r.is_ok(), "{text}");
-        let asked: serde_json::Value = serde_json::from_str(&read("asked")).expect("JSON");
+        let asked = asked();
+        assert_eq!(asked["note"], serde_json::json!([]));
+        assert!(asked["map"]["settings"].as_array().is_some_and(|s| !s.is_empty()), "both halves, at once: {asked}");
         let catalog = Path::new(asked["catalog"].as_str().expect("its folder")).to_owned();
         assert!(catalog.join("game/model-files/Fake.Obj_Fake_Pot.glb").is_file(), "taken before it opens: {text}");
+        for half in ["settings", "stand_ins"] {
+            assert!(
+                read("open.py").contains(&format!("{half}.start("))
+                    && read(&format!("{half}.py")).contains("def start(")
+            );
+        }
         // (the script marks what it shows, and tags the stand-ins, as they are looked for here)
-        assert!(read("script").contains(&format!("MARK = \"{}\"", gamedata::ASSET)));
-        assert!(read("script").contains("TAG = \"longshot_stand_in\"") && TAG == b"longshot_stand_in:");
+        assert!(read("stand_ins.py").contains(&format!("MARK = \"{}\"", gamedata::ASSET)));
+        assert!(read("stand_ins.py").contains("TAG = \"longshot_stand_in\"") && TAG == b"longshot_stand_in:");
 
         std::fs::write(&blender, "#!/bin/sh\nexit 3\n").expect("a Blender that fails");
         let (r, text) = b.run(&["catalog", "--open", &blend, "--blender", &blender]);

@@ -130,6 +130,7 @@ fn new_op(op: OpKind) -> PatchOp {
         hash: 0,
         rail: None,
         link: None,
+        group: false,
         from: None,
         select: None,
         relative: None,
@@ -474,14 +475,36 @@ pub(super) fn hash_text(s: &str) -> Option<u64> {
 fn read_place_op(o: &Value) -> Result<PatchOp, Why> {
     keys_only(
         o,
-        &["op", "hash", "where", "path", "value", "type", "rail", "link"],
-        "op, hash, where, path, value, type, rail, link",
+        &["op", "hash", "where", "path", "value", "type", "rail", "link", "group"],
+        "op, hash, where, path, value, type, rail, link, group",
     )?;
     let (path, val, rail, link) = (o.get("path"), o.get("value"), o.get("rail"), o.get("link"));
     let mut op = new_op(op_name(o.get("op"), true)?);
     op.select = read_where(o, op.op, ("actor", "params"), Some("Dynamic"))?;
     let key =
         keyed_hash(o, &mut op, "an op without \"hash\" (the placement's: \"0x\" and up to 16 hex digits)", false)?;
+    if let Some(g) = o.get("group") {
+        // (an AI group of the file, its AiGroups: its References name the placements that play the logic's parts)
+        let (Value::Bool(true), OpKind::Add, None, None, None, Some(v @ Value::Obj(_)), None) =
+            (g, op.op, path, rail, link, val, op.select.as_ref())
+        else {
+            return Err(
+                "\"group\": true goes with an add op, \"hash\" and \"value\", the group (an object): no path, rail, link or where"
+                    .to_owned(),
+            );
+        };
+        if v.get("References").is_none_or(|r| !matches!(r, Value::Arr(_))) {
+            return Err("a group's \"value\" has \"References\", an array".to_owned());
+        }
+        // (made whole as it is read: one that cannot be is refused here, never as it is added)
+        super::apply::group_node(v, 0).map_err(|e| e.to_string())?;
+        // (a group is a dictionary: a type is for a value)
+        op_type(o.get("type"), &mut op)?;
+        op.group = true;
+        set_value(&mut op, v);
+        key_path(&mut op, &format!("AiGroups/{key}"), None)?;
+        return Ok(op);
+    }
     if let Some(rail) = rail {
         // (the placement follows a rail of the file: its Rails and MoveRadius, made by the applier)
         if op.op != OpKind::Set || path.is_some() || val.is_some() || o.get("type").is_some() {
@@ -1726,6 +1749,22 @@ mod tests {
         assert_eq!(
             bad(r#"{"op": "set", "hash": "0x1", "rail": "0x2", "link": "0x3"}"#),
             "op 1: an op has \"rail\" or \"link\", one of them"
+        );
+        for op in [
+            r#"{"op": "set", "hash": "0x1", "group": true, "value": {"References": []}}"#,
+            r#"{"op": "add", "hash": "0x1", "group": false, "value": {"References": []}}"#,
+            r#"{"op": "add", "hash": "0x1", "group": true, "path": "A", "value": {"References": []}}"#,
+            r#"{"op": "add", "hash": "0x1", "group": true, "link": "0x2", "value": {"References": []}}"#,
+        ] {
+            assert_eq!(
+                bad(op),
+                "op 1: \"group\": true goes with an add op, \"hash\" and \"value\", the group (an object): no path, rail, link or where",
+                "{op}"
+            );
+        }
+        assert_eq!(
+            bad(r#"{"op": "add", "hash": "0x1", "group": true, "value": {"Logic": "x"}}"#),
+            "op 1: a group's \"value\" has \"References\", an array"
         );
         assert_eq!(
             bad(r#"{"op": "remove", "hash": "0x1", "link": "0x3"}"#),

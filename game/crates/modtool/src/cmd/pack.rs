@@ -2,7 +2,7 @@
 //! its shipped files ([`crate::files`]) in a zip ([`crate::zip`]), for release-file hosting and mirrors.
 //!
 //! The mod is checked first, as `mod check` checks it without `--types` (lint, the compile, the links, assets, sites):
-//! a package of a mod with a problem is not made. Then the package is read back by the game's own archive reader
+//! a package of a mod with a problem is not made, nor one with a map older than its .blend (a warning of `mod check`'s). Then the package is read back by the game's own archive reader
 //! (`content::archive`), so a name or a size it would refuse fails here, not in a player's game.
 //!
 //! The result (`--output json`): `{"id", "version", "file", "size", "sha256", "files": [...]}`, `sha256` the mod's
@@ -47,6 +47,8 @@ pub(crate) fn make(dir: &Path, out: &mut Out) -> Result<Package> {
     let m = ModDir::open(dir)?;
     let mut report = Report::default();
     super::check::check(&m, &mut report)?;
+    // (the players would be given the map of before, and nothing would say so)
+    report.refuse(super::map::CHANGED);
     let errors = report.count(Severity::Error);
     if errors > 0 {
         report.print(out);
@@ -135,6 +137,33 @@ mod tests {
         s.write("tsconfig.json", "{}\n");
         s.write("types/longshot.d.ts", "export {};\n");
         s.write("node_modules/x/index.js", "\n");
+    }
+
+    #[test]
+    fn a_map_older_than_its_blend_is_a_warning_and_is_not_packed() {
+        let b = FakeBuilder::new("pack-stale");
+        let s = Scratch::new("pack-stale");
+        a_mod(&s);
+        let blend = s.write("maps/cave.blend", "BLENDER");
+        let digest: String = content::binpatch::sha256(b"BLENDER").iter().map(|b| format!("{b:02x}")).collect();
+        let made = format!(
+            r#"{{"made": {{"by": "Longshot.exe mod map", "sources": {{"cave.blend": {{"sha256": "{digest}"}}}}}}}}"#
+        );
+        s.write("maps/cave.json", made);
+        let dir = s.path().display().to_string();
+        let run = |command: &str| b.run(&[command, &dir]);
+        let (r, said) = run("pack");
+        assert!(r.is_ok() && !said.contains("was saved after"), "{r:?} {said}");
+        s.write("maps/cave.blend", "BLENDER, saved again");
+        let what = "maps/cave.blend was saved after maps/cave.json was made: run `mod map maps/cave.blend`";
+        let (r, said) = run("check");
+        assert!(r.is_ok() && said.contains("warning: maps/cave.json: ") && said.contains(what), "{r:?} {said}");
+        let (r, said) = run("pack");
+        assert!(r.is_err() && said.contains("error: maps/cave.json: ") && said.contains(what), "{r:?} {said}");
+        // (a mod that does not hold its .blend has nothing to compare)
+        std::fs::remove_file(&blend).expect("removed");
+        let (r, said) = run("pack");
+        assert!(r.is_ok() && !said.contains("was saved after"), "{r:?} {said}");
     }
 
     #[test]

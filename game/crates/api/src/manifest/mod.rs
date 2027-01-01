@@ -402,6 +402,14 @@ impl ModManifest {
         self.runtime.is_some() && self.entry.as_deref().is_some_and(|e| !e.is_empty())
     }
 
+    /// Whether the content stage may have something of its to add: a content module, or the map files (`maps/*.json`) of a
+    /// mod that asks for `content.add`, which need no code. Whether there is one its folder says, not its manifest
+    /// (`Loader::row_adds_content`).
+    #[must_use]
+    pub fn adds_content(&self) -> bool {
+        self.content.is_some() || self.asks(Permission::ContentAdd)
+    }
+
     /// A setting it declares, by id, with its index.
     #[must_use]
     pub fn setting(&self, id: &str) -> Option<(usize, &SettingSpec)> {

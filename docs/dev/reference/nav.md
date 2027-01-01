@@ -15,6 +15,19 @@ guest addresses, as in [`games/oot/sites.toml`](../../../games/oot/sites.toml).
   reader/writer lock (`+0x98`, its state `+0xc0`) exclusively, steps the navmesh world (`hkaiWorld::step`, `f_81f2e500`,
   through `f_81f2e278`), releases it, then takes and releases its other lock (`+0xc8`). Its one return comes after every
   release.
+- An actor's `DynamicNavMesh` component (the Shadow Temple's paddle ship; the carrier of a mod's map's walking mesh,
+  `content::collision::walking`) keeps its navmesh in a holder (the component's `+0x20`, made by the generator `f_83a07b10` or read from a file). The component's
+  activation asks the manager to add it (`f_81140e20`, the holder's request word `+0`: bit 0 add, bit 1 remove, bit 2
+  set the transform); the manager's update (`f_80bf54d0`) runs each request (`f_80bf3be0`): the add (`f_80bf43c0`)
+  puts the navmesh in its world and places it with the transform the holder holds then
+  (`hkaiStreamingCollection::setSectionTransform`, `f_81e0f0e0`), sets the holder's runtime index (`+0x18`) and marks it
+  added this update (`+0xad` bit 0, cleared by `f_83a02da0` on a later update). The component's transform update
+  (`f_82e14100`, from the actor's component dispatch `f_82c3fab0`; a still actor runs it only in its first few frames,
+  and on a move) copies the body's transform into the holder (`f_839fb970`, `+0x28`, and a set-transform request), but
+  the game dropped it while the holder was not yet added (index -1) or added only this update. A carrier whose every
+  such update came before then kept its navmesh at the origin for the session (about one load in three: no face near
+  any query). The core's `nav.transformUnadded` (`game_core::fixes::navmesh_place`) lets the update of a holder not
+  yet added copy the transform, so the add places the navmesh where its actor is.
 
 ## The closest point (`nav.closest`)
 

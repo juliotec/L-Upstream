@@ -169,6 +169,18 @@ presetExempt = true
 shownIf = "debug_tools"
 
 [[settings]]
+id = "day_speed"
+type = "choice"
+label = "Day speed"
+help = "How fast the day passes, as a multiple of the game's own speed. Freeze day passage still stops it."
+options = ["0.25x", "0.5x", "1x", "2x", "5x", "10x"]
+default = 2
+place = { tab = "cheats", section = "world", order = 3 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
 id = "freeze_day_passage"
 type = "toggle"
 label = "Freeze day passage"
@@ -230,7 +242,8 @@ options = [
   "Gerudo Training Ground",
   "Ganon's Castle",
 ]
-headings = [{ label = "Overworld", first = 0 }, { label = "Dungeons", first = 21 }]
+choicesFrom = "modPlaces"
+headings = [{ label = "Overworld", first = 0 }, { label = "Dungeons", first = 21 }, { label = "Places from mods", first = 33 }]
 default = 0
 place = { tab = "cheats", section = "world", order = 11 }
 store = "run"

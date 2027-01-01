@@ -14,6 +14,8 @@
 #[cfg(test)]
 mod tests;
 
+pub mod place;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 

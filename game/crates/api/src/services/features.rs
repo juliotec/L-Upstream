@@ -492,6 +492,31 @@ mod tests {
     }
 
     #[test]
+    fn a_maps_sky_is_a_feature_a_mod_can_ask_for() {
+        // (a build without it refuses the field, and with it the mod's whole content)
+        let name = "content.map.sky";
+        assert!(the_first_has(name), "missing {name}");
+        assert!(is_stage_declaration(name));
+    }
+
+    #[test]
+    fn a_maps_settings_are_a_feature_a_mod_can_ask_for() {
+        // (a build without it refuses the bases of our own and the fields, and with them the mod's whole content)
+        let name = "content.map.settings";
+        assert!(the_first_has(name), "missing {name}");
+        assert!(is_stage_declaration(name));
+    }
+
+    #[test]
+    fn a_placements_solid_is_a_feature_a_mod_can_ask_for() {
+        // (a build without it refuses the field; and so with its word in the walking mesh)
+        for name in ["content.place.solid", "content.place.navmesh"] {
+            assert!(the_first_has(name), "missing {name}");
+            assert!(is_stage_declaration(name));
+        }
+    }
+
+    #[test]
     fn a_changed_actors_sounds_are_a_feature_a_mod_can_ask_for() {
         // (a mod falls back to its SLink's UserName in a build without it)
         let name = "content.changeActor.sounds";

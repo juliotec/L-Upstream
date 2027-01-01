@@ -168,6 +168,7 @@ fn bare(op: &PatchOp) -> PatchOp {
         hash: op.hash,
         rail: op.rail,
         link: op.link,
+        group: op.group,
         from: op.from.clone(),
         select: None,
         relative: op.relative,
@@ -866,6 +867,9 @@ fn apply_place(doc: &mut Document, op: &PatchOp) -> Result<(), Why> {
         .as_mut()
         .and_then(Node::as_dict_mut)
         .ok_or("the file is not a map's placements (a dictionary of Actors)")?;
+    if op.group {
+        return add_group(root, op);
+    }
     if let Some(rail) = op.rail {
         return follow(root, op.hash, rail);
     }
@@ -927,6 +931,22 @@ fn apply_place(doc: &mut Document, op: &PatchOp) -> Result<(), Why> {
                 floats(&mut a, key);
             }
             let d = a.as_dict_mut().ok_or(WRONG)?;
+            // (its links' placements, as hashes: a JSON number cannot say a uint64 it would be read as another type)
+            for l in d.get_mut("Links").and_then(Node::as_array_mut).into_iter().flatten() {
+                for key in ["Dst", "Src"] {
+                    let hash = l.get(key).and_then(Node::text).and_then(super::parse::hash_text);
+                    if let (Some(h), Some(l)) = (hash, l.as_dict_mut()) {
+                        l.set(key, Node::UInt64(h));
+                    }
+                }
+            }
+            // (and the rails it follows)
+            for r in d.get_mut("Rails").and_then(Node::as_array_mut).into_iter().flatten() {
+                let hash = r.get("Dst").and_then(Node::text).and_then(super::parse::hash_text);
+                if let (Some(h), Some(r)) = (hash, r.as_dict_mut()) {
+                    r.set("Dst", Node::UInt64(h));
+                }
+            }
             float_at(d, "ExtraCreateRadius");
             // (the game's SRTHash is a uint: a JSON whole number reads as an int, or past 2^31 as an int64)
             if let Some(srt) = d.get_mut("SRTHash") {
@@ -944,6 +964,46 @@ fn apply_place(doc: &mut Document, op: &PatchOp) -> Result<(), Why> {
             Ok(())
         }
     }
+}
+
+/// An AI group added to the file's `AiGroups` (a static layout's): its `Hash` the op's, each reference's `Reference`
+/// (a placement's hash) written as `"0x"` text and made a uint64; the group's other keys (`Logic`, an `InstanceName`) and
+/// a reference's (`Id`, `Path`) as given.
+fn add_group(root: &mut Dict, op: &PatchOp) -> Result<(), Why> {
+    // (the group is made and checked whole before the file is touched: a refused one leaves no empty AiGroups behind)
+    match root.get("AiGroups") {
+        None => {}
+        Some(Node::Array(groups)) => {
+            if groups.iter().any(|g| place_hash(g) == Some(op.hash)) {
+                return Err("the file has an AI group of that hash already");
+            }
+        }
+        Some(_) => return Err("the file's AiGroups is not an array"),
+    }
+    let g = group_node(op.raw.as_ref().ok_or(WRONG)?, op.hash)?;
+    if root.get("AiGroups").is_none() {
+        root.insert("AiGroups", Node::Array(Vec::new()));
+    }
+    root.get_mut("AiGroups").and_then(Node::as_array_mut).ok_or("the file's AiGroups is not an array")?.push(g);
+    Ok(())
+}
+
+/// An AI group as the file holds it: its references' hashes and its own made `UInt64`s. Made as the op is read too
+/// ([`super::parse`]), so a group that cannot be is refused there, and two of one hash keep the first one added.
+pub(super) fn group_node(raw: &Value, hash: u64) -> Result<Node, Why> {
+    let mut g = convert(raw, kind::DICT)?;
+    let d = g.as_dict_mut().ok_or(WRONG)?;
+    for r in d.get_mut("References").and_then(Node::as_array_mut).into_iter().flatten() {
+        let hash = r.get("Reference").and_then(Node::text).and_then(super::parse::hash_text);
+        match (hash, r.as_dict_mut()) {
+            (Some(h), Some(r)) => {
+                r.set("Reference", Node::UInt64(h));
+            }
+            _ => return Err("a group's reference has \"Reference\", a hash: \"0x\" and up to 16 hex digits"),
+        }
+    }
+    d.set("Hash", Node::UInt64(hash));
+    Ok(g)
 }
 
 // ---- rails: the root's Rails an array of dictionaries, each with its Hash and its Points
@@ -2402,6 +2462,54 @@ mod tests {
         assert_eq!(links[1].get("Src"), Some(&Node::UInt64(0x1)));
         assert_eq!(links[1].get("Name"), Some(&Node::string("Reference")));
         assert_eq!(villager.get("MoveRadius"), Some(&Node::Float(6.0)));
+    }
+
+    #[test]
+    fn an_ai_group_and_placements_linked_as_added() {
+        let mut d = doc(dict(vec![("Actors", Node::Array(Vec::new()))]));
+        let a = run(
+            &mut d,
+            r#"{"target": "m", "placements": [
+              {"op": "add", "hash": "0x2", "value": {"Gyaml": "Obj_Lock", "Translate": [0, 0, 0]}},
+              {"op": "add", "hash": "0x1", "value": {"Gyaml": "Obj_Door", "Translate": [0, 0, 0],
+                "Links": [{"Dst": "0x2", "Gyaml": "Reference", "Name": "Reference", "Src": "0x1"}]}},
+              {"op": "add", "hash": "0xa1", "group": true, "value": {"Logic": "Logic/Module/Set/Set_00a1.logic.module.ain",
+                "References": [
+                {"Id": "Lock_1", "Path": "Lock_1", "Reference": "0x2"},
+                {"Id": "Door_1", "Path": "Door_1", "Reference": "0xfedcba9876543210"}]}},
+              {"op": "add", "hash": "0xa1", "group": true, "value": {"References": []}}]}"#,
+        );
+        assert_eq!(a.applied, 3);
+        assert_eq!(whys(&a), ["the file has an AI group of that hash already"], "the first of one hash is kept");
+        let r = d.root.unwrap();
+        let door = &r.get("Actors").unwrap().as_array().unwrap()[1];
+        let link = &door.get("Links").unwrap().as_array().unwrap()[0];
+        assert_eq!(link.get("Dst"), Some(&Node::UInt64(0x2)));
+        assert_eq!(link.get("Src"), Some(&Node::UInt64(0x1)));
+        let groups = r.get("AiGroups").unwrap().as_array().unwrap();
+        assert_eq!(groups.len(), 1, "the group refused leaves nothing");
+        assert_eq!(groups[0].get("Hash"), Some(&Node::UInt64(0xa1)));
+        assert_eq!(groups[0].get("Logic"), Some(&Node::string("Logic/Module/Set/Set_00a1.logic.module.ain")));
+        let refs = groups[0].get("References").unwrap().as_array().unwrap();
+        assert_eq!(refs[0].get("Reference"), Some(&Node::UInt64(0x2)));
+        assert_eq!(refs[1].get("Reference"), Some(&Node::UInt64(0xfedc_ba98_7654_3210)));
+        assert_eq!(refs[1].get("Path"), Some(&Node::string("Door_1")));
+    }
+
+    #[test]
+    fn a_group_that_cannot_be_made_is_refused_as_it_is_read() {
+        // (so it never fails as it is added: of two of one hash, the one added first is the one kept)
+        let op =
+            r#"{"op": "add", "hash": "0xa2", "group": true, "value": {"References": [{"Id": "X", "Reference": 5}]}}"#;
+        let e = Patch::parse(format!(r#"{{"target": "m", "placements": [{op}]}}"#).as_bytes()).unwrap_err();
+        assert!(e.to_string().contains("a group's reference has \"Reference\", a hash"), "{e}");
+    }
+
+    #[test]
+    fn a_group_add_takes_no_type() {
+        let op = r#"{"op": "add", "hash": "0xa2", "group": true, "type": "uint64", "value": {"References": []}}"#;
+        let e = Patch::parse(format!(r#"{{"target": "m", "placements": [{op}]}}"#).as_bytes()).unwrap_err();
+        assert!(e.to_string().contains("only a set op has a type"), "{e}");
     }
 
     fn flag_list() -> Document {

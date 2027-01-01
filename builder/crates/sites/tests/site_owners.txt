@@ -359,6 +359,7 @@ text.set	game/oot
 physics.stepped	game/oot
 physics.steppedOther	game/oot
 nav.updated	game/oot
+nav.transformUnadded	game/oot
 items.pouchAdd	game/oot
 items.pouchAdded	game/oot
 save.load	game/oot

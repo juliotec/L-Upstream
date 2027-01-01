@@ -44,6 +44,7 @@ are in).
 | [`vendor`](#vendor) | The npm packages it imports copied into `vendor/` |
 | [`pack`](#pack) | Its `.lsmod` |
 | [`anim`](#anim) | A glTF's animations as a file the game plays |
+| [`map`](#map), [`blender`](#starting-files-for-blender) | A map built in Blender as the game takes it; a Blender file to start one from |
 | [`data`](#data) | Your own game's names, on your PC alone |
 | [`re`](#re) | Reverse engineering over your own game's code: its strings, calls, constants and vtables, on your PC alone |
 | [`asset`](#asset) | Changed game files as asset patches, edited from your own game's files |
@@ -106,6 +107,8 @@ strips types as it compiles):
   their ids, each with its value's type). Run `types` again after changing `requires` or `settings`;
 - `types/mod.schema.json`: `mod.toml`'s JSON Schema, a copy of what [`schema`](#schema) prints, for an editor with no
   network.
+- `types/map.schema.json`: a [map's file](content.md#a-map-by-its-json)'s, for the same: in `maps/`, name it with
+  `"$schema": "../types/map.schema.json"`.
 
 A `mod.toml` whose first line names no schema is given the `#:schema` line, and a `mod.toml` that names no
 `"$schema"` is given one as its first field, the schema's URL (the rest of the file is kept as it is). A file that already says the same is left alone. None of them ships: `types/` is yours, and the `.gitignore` leaves
@@ -139,7 +142,7 @@ aside).
 ### schema
 
 ```text
-Longshot.exe mod schema
+Longshot.exe mod schema [map]
 ```
 
 Prints `mod.toml`'s JSON Schema (draft 2020-12): every field with its description, the permissions, the patterns of
@@ -147,7 +150,8 @@ ids and versions, and the rules between fields ([the manifest](manifest.md#every
 own reader of manifests, so it is this Longshot's. A mod's `mod.toml` names the served copy,
 `"$schema": "https://longshot.magicbean.dev/schemas/mod.schema.json"`, and [`init`](#init) and [`types`](#types) write a copy into `types/mod.schema.json`.
 Longshot's own built-in mods' fields are in it too (`rust`, a setting's `native` and `place`, `ipc`,
-`system`), each said to be theirs alone. Result: `{"url", "schema"}`.
+`system`), each said to be theirs alone. `mod schema map` prints the one of a [map's file](content.md#a-map-by-its-json)
+(`https://longshot.magicbean.dev/schemas/map.schema.json`). Result: `{"url", "schema"}`.
 
 ### permissions
 
@@ -187,6 +191,8 @@ The mod as the game would take it, without running it:
 - every module it ships compiled as the game compiles it (TypeScript by oxc; JavaScript parsed) and linked from its
   entry and its content module as the game links them: each import an API module this version has (the content
   module's only those it may), a `mod:` dependency, or a file of the mod that ships;
+- its [maps' files](content.md#a-map-by-its-json) (`maps/*.json`), each as the game takes it and in the game's own words: the file, the
+  entry and why. A map older than its `.blend` is a warning (`map.changed`): [`map`](#map) makes it again;
 - its images (PNG, as the game decodes them), its glTF models, and its animation files, each made again from the glTF
   beside it so it is the mod's own ([assets](assets.md));
 - its own hook sites (`sites.toml`), by the builder's reader of them;
@@ -337,7 +343,8 @@ Longshot.exe mod pack [folder] [--out FILE]
 ```
 
 The mod's package, `<owner>.<name>_<version>.lsmod` in its folder (or `--out`): its shipped files in a zip. The mod is
-checked first, as `check` checks it without `--types`, and a mod with a problem is not packed; then the package is read
+checked first, as `check` checks it without `--types`, and a mod with a problem is not packed, nor one with a map older
+than its `.blend` ([`map`](#map)); then the package is read
 back with the game's own archive reader, so a name or a size the game would refuse fails here. What ships: `mod.toml`,
 `src/`, `vendor/`, a library's `mod.d.ts`, the mod's assets, data, README and licences; never tests (`test/`, `tests/`,
 `*.test.ts`), `types/`, `node_modules/`, the npm and TypeScript project files or dot files ([packages](packages.md)).
@@ -378,6 +385,95 @@ side and 64 of them, and the whole at most 560 MiB once read (eight textures of 
 
 Result: `{"mesh", "image", "vertices", "triangles", "size": [x, y, z], "tiles", "notes"}`.
 
+### map
+
+```text
+Longshot.exe mod map <file.blend> [--out DIR] [--blender FILE]
+```
+
+A map built in Blender made a [map's file](content.md#a-map-by-its-json): `maps/cave.blend` gives `maps/cave.json`, which the game
+takes with no code, and the folder `maps/cave/` with its ground and its look (`.glb`) and its pictures (PNG). [Build it in
+Blender](content.md#build-it-in-blender) says how a scene is made. The files go beside the `.blend`, or in `--out`, a folder of your
+mod: keep the `.blend` out of the mod's folder if you do not want it in the package. Nothing is written when something in the scene
+is wrong, and each thing wrong is named by its object.
+
+**An export keeps what you wrote.** It changes in the JSON only what an export made, which it knows by the JSON's `made`:
+
+- What you add by hand (an entrance in a map of the game's, a place's `links`, `like`) stays.
+- An entry you changed by hand stays as you have it, also when Blender has it otherwise now: the export names it. To take
+  Blender's, delete the entry and export again.
+- An entry of Blender's that you deleted comes back, and is named. To leave it out, hide or delete its object in Blender.
+- An object taken out of the scene takes its entry away, unless you changed it.
+- A `maps/cave.json` that is no map's file is yours, and so is a file in `maps/cave/` that is not as the export before wrote it: it
+  is named, and nothing is written. One the map has no more is removed only when it is still as it was written. A file of yours
+  that is already just what the export would write serves as it is, and stays yours.
+- The parts of the look are named by what they are (`look-Stone-2_-1.glb`: a material, and a square of 16 m), so a new part
+  leaves the others as they were.
+
+**Export again after you save.** When the `.blend` is in your mod's folder and was saved after the export, [`check`](#check) warns, and
+[`pack`](#pack) makes no package: your players would get the map of before. Both say what to run, as in "maps/cave.blend was saved
+after maps/cave.json was made: run `mod map maps/cave.blend`".
+
+It runs your own Blender (4.2 or later: on the PATH, where its installer puts it, or `--blender`), without your add-ons, and
+without running the scripts and the Python drivers a `.blend` holds: maps are passed between people.
+The script it hands to Blender only reads the scene, and is in Longshot's source,
+`game/crates/modtool/src/cmd/blender/scene.py`. It is Python because Blender's scripts can be nothing else, and runs in the
+Python Blender brings: you install Blender, and nothing more.
+
+It works without a [catalog](#catalog): what is exported of a stand-in is its name, its place and its properties, whatever
+it is drawn as. A file into which a model or a picture of a catalog was copied is not exported.
+
+Result: `{"file", "made": {"models", "places", "lights", "entrances", "exits", "plants", "grottoes", "water"}, "notes"}`,
+how many of each.
+
+### Starting files for Blender
+
+```text
+Longshot.exe mod blender new <kind> <file.blend> [the kind's options] [--blender FILE]
+```
+
+**What it is for:** a Blender file that already works, so that you change something instead of starting from nothing. Each
+object in it has its custom properties set and a name that says what it is, and a text in the file (*Text Editor > READ ME*)
+says what the properties are.
+
+| Kind | What you get | Its options |
+|---|---|---|
+| `map` | a map to walk in, and its JSON: a ground with a wall round it, steps, a pond, a torch and its light, a place to arrive and a way out to Kokiri Forest | `--like BASE`: [what the map starts from](content.md#a-map-by-its-json) (`outside` when left out, `inside`, or one of the game's maps: `BottomOfTheWell`). With `nothing` the file has a slab to stand on, the place to arrive and the way out, and no more. `--size METRES`: its side, 16 to 200 (24) |
+
+**Set it up.** Blender, 4.2 or later, found as for [`map`](#map), and a mod's folder ([`init`](#init) makes one) with
+`"content.add"` in the `permissions` of its `mod.toml`: the command says so when it is missing.
+
+**Use it.** In the mod's folder:
+
+```sh
+Longshot.exe mod blender new map maps/cave.blend
+Longshot.exe mod check
+Longshot.exe mod run
+```
+
+The first line writes `maps/cave.blend`, `maps/cave.json` and the folder `maps/cave/`, as an [export](#map) does. In the game,
+**Cave** is in the Teleport list of the Cheats tab. Then open the `.blend`, change it, save it, and run
+`Longshot.exe mod map maps/cave.blend`. To walk in from a map of the game's, add the exit there to the JSON's `exits`, and a
+place to come back to in its `entrances`: [a map by its JSON](content.md#a-map-by-its-json).
+
+**When it doesn't work**
+
+- *"... is there already: nothing was written".* It never writes over a file of yours: give another name, or move that one
+  away.
+- *"... is in no mod's folder".* There is no `mod.toml` in the folders above the file.
+- *Blender is not found.* Say where it is, with `--blender`.
+
+**Open it**, or any `.blend` of yours, with `Longshot.exe mod catalog --open maps/cave.blend`: a map's settings are lists to
+pick from, and the game's objects you add are drawn as they are in the game ([`catalog`](#catalog)). The torch stays a cross
+with its name: the catalog can't read its model yet.
+
+Nothing of the game is in the file, only names. What is in it is decided in Longshot; the script it hands to Blender
+(`game/crates/modtool/src/cmd/blender/start.py`) only builds what it is told, and is Python because Blender's scripts can be
+nothing else. **Preview**: no map made from one has been
+walked in the game yet.
+
+Result: `{"kind", "file", "json", "made", "notes"}`, `made` as [`map`](#map)'s.
+
 ### skeleton
 
 ```text
@@ -413,7 +509,7 @@ two in a mod's folder, such as one `mod init` made):
 
 | Command | What it does |
 |---|---|
-| `Longshot.exe mod catalog --open cave.blend` | opens your file in Blender, with the game's models shown in its boxes |
+| `Longshot.exe mod catalog --open cave.blend` | opens your file in Blender, with the game's models shown in its boxes, and a map's settings |
 | `Longshot.exe mod catalog --for cave.blend` | for a file somebody sent you: takes what it uses from your own game, without Blender |
 | `Longshot.exe mod catalog --kinds model --find "obj pot"` | lists the game's models with both words in their name |
 | `Longshot.exe mod catalog --take "model:Obj_Pot_A.Obj_Pot_A_01"` | takes one of them, with its pictures |
@@ -508,7 +604,11 @@ says so, and a voice nothing ties to a character says its speaker is not known.
 **What the catalog is for: `--open`.** Your `.blend` keeps stand-ins, and the game's own models and pictures stay in the
 catalog alone. `mod catalog --open maps/cave.blend` opens the file in your Blender (4.2 or later; on the PATH, where its
 installer puts it, or `--blender`) with a **Longshot** tab in the 3D view's sidebar (N). Blender is all you install for
-it: no Python, no add-on.
+it: no Python, no add-on. The tab is there while this command runs: nothing is installed in your Blender. It has two
+parts, **The game's objects** and **Map**. With no game built here, the boxes stay boxes and the tab says what to do; the
+rest works.
+
+The game's objects:
 
 - **Add an object of the game** puts a stand-in at the 3D cursor: a plain box of the size of the actor's model, with its
   name on it (a metre of side for one your catalog has not). Move and turn it as the object it stands for: its origin is
@@ -524,6 +624,12 @@ it: no Python, no add-on.
   surface stays white while its shader compiles. What is shown is Blender's runtime data, which it writes in no file you
   save. A PC without a catalog shows the boxes. A material of the game you put on a mesh of yours, or a part of a model
   you put in a folder of yours, is not saved either: the tab names it, for you to put one of your own in its place.
+
+**Map**, for a file that is a map: what it starts from and what you want otherwise (its sky, its sounds, the camera), from
+lists. Pick the **Base** first. Each setting under it shows what the base says; pick something else to have your own, and
+*From the base* to go back. Save, and run `Longshot.exe mod map maps/cave.blend`: it writes what you picked and only that, and
+says both on a line each. The names of the game's maps come from your own copy of the game. The panel keeps what you pick
+in *Scene Properties > Custom Properties*, where you can also write it by hand. In a file that is no map, leave it alone.
 
 **Before you send a file whose properties you typed by hand**, open it once with `--open` and save it. The save writes in
 the file what each stand-in and each material stands for, which is what `--for` reads on the other PC. Of a file never

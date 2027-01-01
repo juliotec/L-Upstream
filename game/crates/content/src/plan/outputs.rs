@@ -7,10 +7,13 @@ use std::f64::consts::PI;
 use super::curve;
 use super::declare::{
     Action, RANGE_KEYS, State, TABLES, anim_file, anim_from, anim_game, anim_last, anim_made, clip_name, command_clip,
-    hex_color, holds_hands, icon_file, model_texture_file, names_a_word, own_actor, own_place, path_closed, path_files,
-    path_knots, path_stops, place_file, range_of, ref_stem, root_scale, routine_actions, routine_door, routine_spot,
-    routine_states, schedule_file, skin_file, skin_format, texture_name_of,
+    hex_color, holds_hands, icon_file, link_to, map_files, model_texture_file, module_base, names_a_word, own_actor,
+    own_place, path_closed, path_files, path_knots, path_stops, placement_id, range_of, ref_stem, root_scale,
+    routine_actions, routine_door, routine_spot, routine_states, schedule_file, skin_file, skin_format,
+    texture_name_of,
 };
+use super::maps;
+use super::plants;
 use super::raw::Src;
 use super::{Content, Decl, Kind, WAIT_FRAMES, anchor_hash, count, path_hash, path_point_hash, place_hash, str_field};
 use crate::assets::clips::Pick;
@@ -29,6 +32,8 @@ pub struct Game<'a> {
     pub game_actor_info: Option<&'a str>,
     /// See `actor_info`.
     pub pouch_actor_info: Option<&'a str>,
+    /// The map table's path (GameBancInfo; `None`: no row of a map's is made).
+    pub banc_info: Option<&'a str>,
     /// The flag list ("GameData/GameDataList.Product.110.byml.zs"); `None`: no flags patch is made.
     pub game_data_list: Option<&'a str>,
     /// The pause menu's table ("UI/Pouch/PouchTable/PouchTable.game__ui__PouchTable.bgyml"); `None` none.
@@ -246,7 +251,7 @@ pub enum OutputFile {
     /// Its bytes.
     Bytes(Vec<u8>),
     /// A file to copy or make: a path in the mod's folder, or a recipe the writer makes it by (`bntx:<format>:<png>`,
-    /// `bwav:<loop>:<file>`, `zs:<file>`: host/modapi/content.c's).
+    /// `bwav:<loop>:<file>`, `zs:<file>`, and `game:<path>`, one of the game's).
     Copy {
         /// The path or recipe.
         from: String,
@@ -274,6 +279,14 @@ pub struct Output {
 /// Why the outputs could not be made (nothing is made then).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum OutputError {
+    /// A placement's `links` or `logic` name what is not in the game.
+    #[error("the placement {id}: {why}")]
+    Tied {
+        /// The mod's id for it.
+        id: String,
+        /// Why (no such module, a part it has not or one with no placement, no such placement).
+        why: String,
+    },
     /// An actor has `talk`, and the schedule of the actor it copies cannot be read.
     #[error("the actor {actor}: its talk: {why}")]
     Talk {
@@ -314,6 +327,22 @@ pub enum OutputError {
         /// The actor or model its `from` names.
         from: String,
         /// Why (the game has none, or keeps it in a form not read here).
+        why: String,
+    },
+    /// A map of the mod's could not be made.
+    #[error("content.map {map}: {why}")]
+    Map {
+        /// The map's name.
+        map: String,
+        /// Why (the game has no map it is like, its params do not fit).
+        why: String,
+    },
+    /// Plants could not be placed.
+    #[error("content.plants {plants}: {why}")]
+    Plants {
+        /// The plants' name.
+        plants: String,
+        /// Why (the map has no foliage, or none of that kind).
         why: String,
     },
     /// An actor's animations name an animation file or an actor the game does not have.
@@ -382,6 +411,19 @@ pub enum OutputError {
         placement: String,
         /// Why (the map's file has no such placement, the placement is another actor's, the actor has no schedule).
         why: String,
+    },
+    /// A placement (or an exit) is there by a flag of the game's that the game's flag list has not as a bool, or that cannot be
+    /// checked (the player's game read, its flag list not).
+    #[error("content.{kind} {placement}: its \"when\" flag {flag} {why}")]
+    When {
+        /// What it is ("place", "exit").
+        kind: &'static str,
+        /// The placement's id.
+        placement: String,
+        /// The flag's name.
+        flag: String,
+        /// What is wrong with it.
+        why: &'static str,
     },
 }
 
@@ -553,13 +595,53 @@ impl Parts {
     }
 }
 
+/// The grottoes' patches alone, for their tests: each one's path and text.
+#[cfg(test)]
+pub(super) fn grotto_patches(c: &Content) -> Vec<(String, String)> {
+    let mut o = Out {
+        models: Vec::new(),
+        anims: Anims::default(),
+        meshes: Vec::new(),
+        hands: BTreeMap::new(),
+        files: Vec::new(),
+    };
+    c.grotto_patches(&mut o);
+    let text = |f: Output| match f.file {
+        OutputFile::Bytes(b) => (f.path, String::from_utf8(b).expect("a patch is text")),
+        other => panic!("{}: {other:?}", f.path),
+    };
+    o.files.into_iter().map(text).collect()
+}
+
 impl Content {
+    /// The grottoes: each map file's rails, then its placements and AI groups.
+    fn grotto_patches(&self, o: &mut Out<'_>) {
+        for (fi, of) in super::grotto::ops(self).iter().enumerate() {
+            for (key, list, ops) in [("rails", "rails", &of.rails), ("places", "placements", &of.places)] {
+                let mut b = Buf::default();
+                b.s("{\"description\": \"the content stage: grottoes\", \"target\": ");
+                b.js(&of.file);
+                b.s(&format!(", \"{list}\": ["));
+                let mut parts = Parts::new(format!("patches/grotto-{fi}-{key}"), b, PLACEMENTS);
+                for op in ops {
+                    let mut one = Buf::default();
+                    one.s("\n  ");
+                    one.s(op);
+                    parts.op(o, &one);
+                }
+                parts.end(o);
+            }
+        }
+    }
+
     /// The files made of the declarations, in the order the C made them, `plan.json` last (its presence says the
     /// outputs are whole); or why none can be made (an item's slot, a modelOf or a patrol the game lacks).
     pub fn outputs(&self, g: &Game<'_>) -> Result<Vec<Output>, OutputError> {
         // (the pause menu's slots, the modelOfs and the patrols, read from the player's game first: one the game
         // lacks makes nothing)
         let pouch = self.pouch_patch(g)?;
+        self.when_flags_ok(g)?;
+        let inner = super::logic::read(self, g)?;
         // (the animations first: a run patrol's check reads them)
         let anims = self.all_animations(g, true)?;
         let routines = self.routines();
@@ -632,16 +714,23 @@ impl Content {
                 file: OutputFile::Bytes(e.def.clone().into()),
             });
         }
-        self.place_patches(&mut o);
+        self.place_patches(&mut o, &inner);
         for (path, bytes) in super::lights::files(self, g)? {
             o.emit(path, Buf(bytes));
         }
         self.change_patches(&mut o);
         self.rails_patches(&mut o);
+        self.grotto_patches(&mut o);
         self.anchor_patches(&mut o, &routines);
         self.walk_patches(&mut o, &routines);
         self.schedule_patches(&mut o, &routines, &schedules);
         self.flags_patch(&mut o, g);
+        for (path, text) in maps::patches(self, g) {
+            o.emit(path, Buf(text.into_bytes()));
+        }
+        for (path, file) in maps::files(self, g)?.into_iter().chain(plants::files(self, g)?) {
+            o.files.push(Output { path, file });
+        }
         self.pack_specs(&mut o, &routines, &schedules, &talks);
         self.tree_specs(&mut o);
         self.assets(&mut o);
@@ -1099,19 +1188,11 @@ impl Content {
     }
 
     /// The new placements: patches of add ops for each map file they go into, in their order ([`Parts`]).
-    fn place_patches(&self, o: &mut Out<'_>) {
+    fn place_patches(&self, o: &mut Out<'_>, inner: &[super::logic::Module]) {
         // (each map file the placements go into, once, in their order: a child's, then an adult's)
         let files_of = |e: &Decl| -> Vec<String> {
             let (age, layer) = (str_field(&e.json, "age"), str_field(&e.json, "layer"));
-            let map = str_field(&e.json, "map").unwrap_or_default();
-            let mut v = Vec::new();
-            if age != Some("adult") {
-                v.push(place_file(map, false, layer));
-            }
-            if age != Some("child") {
-                v.push(place_file(map, true, layer));
-            }
-            v
+            map_files(str_field(&e.json, "map").unwrap_or_default(), age, layer)
         };
         let mut files: Vec<String> = Vec::new();
         for e in self.decls.iter().filter(|e| e.kind == Kind::Place) {
@@ -1145,6 +1226,18 @@ impl Content {
                 if e.json.get("scale").is_some() {
                     one.s(&format!(", \"Scale\": {}", triple(&s)));
                 }
+                if let Some(n) = str_field(&e.json, "name") {
+                    one.s(&format!(", \"Name\": \"{n}\""));
+                }
+                // (there by a flag: the game's own way for it)
+                if let Some(w) = e.json.get("when") {
+                    let flag = str_field(w, "flag").unwrap_or_default();
+                    let flag = crate::evfl::flag_name(&self.mod_id, flag).unwrap_or_default();
+                    let not = w.get("not").and_then(Json::as_bool).unwrap_or(false);
+                    one.s(", \"Presence\": {\"FlagName\": ");
+                    one.js(&flag);
+                    one.s(&format!(", \"IsCheckLazy\": false, \"IsNegation\": {not}}}"));
+                }
                 if let Some(n) = e.json.get("createRange").and_then(Json::as_f64) {
                     one.s(&format!(", \"ExtraCreateRadius\": {n:?}"));
                 }
@@ -1156,8 +1249,58 @@ impl Content {
                 if e.json.get("bakeable").and_then(Json::as_bool) == Some(true) {
                     one.s(", \"Bakeable\": true");
                 }
+                // (links to placements in this file: the game's `Reference` links, or as the link names and kinds it)
+                let own = place_hash(&self.mod_id, file, &e.id);
+                if let Some(ls) = e.json.get("links").and_then(Json::as_array) {
+                    one.s(", \"Links\": [");
+                    for (i, l) in ls.iter().enumerate() {
+                        let dst = self.place_in(link_to(l), file);
+                        let word = |key: &str| str_field(l, key).unwrap_or("Reference");
+                        let (name, kind) = (word("name"), word("kind"));
+                        let sep = if i > 0 { ", " } else { "" };
+                        one.s(&format!(
+                            "{sep}{{\"Dst\": \"0x{dst:016x}\", \"Gyaml\": \"{kind}\", \"Name\": \"{name}\", \"Src\": \"0x{own:016x}\"}}"
+                        ));
+                    }
+                    one.s("]");
+                }
                 one.s("}}");
                 parts.op(o, &one);
+                // (its logic module: an AI group of the file, the placement and its parts the group's references, in
+                // the shape of the game's own groups of one module: its Hash, its Logic and its References, each
+                // reference's Id and Path the part's name and its Reference the placement's hash; most of them carry no
+                // InstanceName, and the door-and-locks set's does not)
+                if let Some(g) = e.json.get("logic") {
+                    let module = str_field(g, "module").unwrap_or_default();
+                    let base = module_base(module).unwrap_or_default();
+                    let hash = place_hash(&self.mod_id, file, &format!("{}.Logic", e.id));
+                    let mut one = Buf::default();
+                    one.s(&format!(
+                        "\n  {{\"op\": \"add\", \"hash\": \"0x{hash:016x}\", \"group\": true, \"value\": {{\"Logic\": \"Logic/Module/{base}/{module}.logic.module.ain\", \"References\": ["
+                    ));
+                    let mut refs = vec![(str_field(g, "as").unwrap_or_default(), own)];
+                    for (k, v) in g.get("parts").and_then(Json::as_object).into_iter().flatten() {
+                        refs.push((k.as_str(), self.place_in(v, file)));
+                    }
+                    for (i, (path, r)) in refs.iter().enumerate() {
+                        let sep = if i > 0 { ", " } else { "" };
+                        let id = path.rsplit('/').next().unwrap_or(path);
+                        one.s(&format!(
+                            "{sep}{{\"Id\": \"{id}\", \"Path\": \"{path}\", \"Reference\": \"0x{r:016x}\"}}"
+                        ));
+                    }
+                    // (a module inside it has a line of its own, with a hash of its own)
+                    for m in inner.iter().filter(|m| m.place == e.id).flat_map(|m| &m.inner) {
+                        let hash = place_hash(&self.mod_id, file, &format!("{}.Logic/{}", e.id, m.path));
+                        let base = module_base(&m.logic).unwrap_or_default();
+                        one.s(&format!(
+                            ", {{\"Id\": \"AiGroup\", \"InstanceName\": \"{}\", \"Logic\": \"Logic/Module/{base}/{}.logic.module.ain\", \"Path\": \"{}\", \"Reference\": \"0x{hash:016x}\"}}",
+                            m.instance, m.logic, m.path
+                        ));
+                    }
+                    one.s("]}}");
+                    parts.op(o, &one);
+                }
             }
             parts.end(o);
         }
@@ -1243,6 +1386,61 @@ impl Content {
             out.push((path, b));
         }
         Ok(out)
+    }
+
+    /// The game's flags the placements and the exits are there by (`when`), each a bool of the game's flag list: a flag it lacks, or one
+    /// of another kind, would leave its placement never there. With the player's game, a flag list that cannot be read
+    /// refuses them too (none could be checked); a stand-in without the game reads none.
+    fn when_flags_ok(&self, g: &Game<'_>) -> Result<(), OutputError> {
+        fn flag_of(e: &Decl) -> Option<&str> {
+            e.json.get("when").and_then(|w| str_field(w, "flag")).filter(|f| !f.contains(':'))
+        }
+        let has = |e: &&Decl| matches!(e.kind, Kind::Place | Kind::Exit);
+        let mut game_flags = self.decls.iter().filter(has).filter_map(|e| Some((e, flag_of(e)?)));
+        let Some(first) = game_flags.next() else { return Ok(()) };
+        let Some(f) = g.files.filter(|f| f.reads_files()) else { return Ok(()) };
+        let doc = g.game_data_list.and_then(|list| f.file(list)).and_then(|b| Document::read(&b).ok());
+        let bools: Option<std::collections::HashSet<u32>> = match doc.as_ref().and_then(|d| d.root.as_ref()) {
+            Some(root) => match root.get("Data").and_then(|d| d.get("Bool")) {
+                Some(Node::Array(entries)) => Some(
+                    entries
+                        .iter()
+                        .filter_map(|e| match e.get("Hash")? {
+                            Node::UInt(h) => Some(*h),
+                            Node::Int(h) => Some(*h as u32),
+                            _ => None,
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            },
+            None => None,
+        };
+        let Some(bools) = bools else {
+            let (e, flag) = first;
+            let why = "cannot be checked: the game's flag list cannot be read";
+            return Err(OutputError::When { kind: e.kind.name(), placement: e.id.clone(), flag: flag.to_owned(), why });
+        };
+        for (e, flag) in std::iter::once(first).chain(game_flags) {
+            if !bools.contains(&crate::patch::flag_hash(flag.as_bytes())) {
+                let why = "is no bool flag of the game's";
+                return Err(OutputError::When {
+                    kind: e.kind.name(),
+                    placement: e.id.clone(),
+                    flag: flag.to_owned(),
+                    why,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// A placement another names, its hash in `file`: one of this mod's (`place()`'s result: its hash in the first of its
+    /// files) of both ages has one in each; one of the game's is what it is.
+    fn place_in(&self, id: &Json, file: &str) -> u64 {
+        let id = id.as_str().unwrap_or_default();
+        let own = own_place(self, id).map(|p| place_hash(&self.mod_id, file, &p.id));
+        own.or_else(|| placement_id(id)).unwrap_or_default()
     }
 
     /// The changes of the game's placements: patches of set ops for each map file they change, in their order
@@ -1711,11 +1909,8 @@ impl Content {
                 let Some(pl) = self.decls.iter().find(|p| p.kind == Kind::Place && p.id == e.id) else { continue };
                 let (age, layer) = (str_field(&pl.json, "age"), str_field(&pl.json, "layer"));
                 let map = str_field(&pl.json, "map").unwrap_or_default();
-                for adult in [false, true] {
-                    if (adult && age == Some("child")) || (!adult && age == Some("adult")) {
-                        continue;
-                    }
-                    let key = format!("0x{:016x}", place_hash(&self.mod_id, &place_file(map, adult, layer), &pl.id));
+                for file in map_files(map, age, layer) {
+                    let key = format!("0x{:016x}", place_hash(&self.mod_id, &file, &pl.id));
                     b.s(if any > 0 { ",\n  " } else { "\n  " });
                     any += 1;
                     flag_op(&mut b, e.src(), &key);
@@ -1741,6 +1936,11 @@ impl Content {
             b.js(str_field(&e.json, "from").unwrap_or_default());
             b.s(saved);
             b.s(", \"optional\": true}");
+        }
+        for op in maps::flag_ops(self) {
+            b.s(if any > 0 { ",\n  " } else { "\n  " });
+            any += 1;
+            b.s(&op);
         }
         b.s("\n]}\n");
         if any > 0 {
@@ -2897,7 +3097,7 @@ fn sound_from(e: &Decl) -> String {
 
 /// The game's SRTHash of a placement is not known (docs/dev/reference/content.md): this is the FNV-1a 32 of its scale,
 /// rotation and position as floats' bytes.
-fn srt_hash(v: &[f64; 9]) -> u32 {
+pub(super) fn srt_hash(v: &[f64; 9]) -> u32 {
     v.iter().fold(crate::fnv::SEED32, |h, x| crate::fnv::mix32(h, &(*x as f32).to_le_bytes()))
 }
 
@@ -2910,7 +3110,7 @@ pub(super) fn numbers(v: Option<&Json>, scale: f64, dflt: f64) -> [f64; 3] {
     out
 }
 
-fn triple(v: &[f64; 3]) -> String {
+pub(super) fn triple(v: &[f64; 3]) -> String {
     format!("[{}, {}, {}]", fmt_g(v[0], 9), fmt_g(v[1], 9), fmt_g(v[2], 9))
 }
 
@@ -2968,6 +3168,62 @@ mod tests {
         assert!(text.contains("\"Translate\": [1, 2, 3]"), "{text}");
         assert!(!text.contains("Bakeable"), "{text}");
         assert_eq!(out.last().unwrap().path, "plan.json");
+    }
+
+    #[test]
+    fn a_placement_by_a_game_flag_needs_a_bool_flag_the_game_has() {
+        const LIST: &str = "GameData/GameDataList.Product.100.byml.zs";
+        struct Flags(Vec<u8>);
+        impl GameFiles for Flags {
+            fn model_of(&self, name: &str) -> Result<GameModel, String> {
+                Err(format!("no model {name}"))
+            }
+            fn file(&self, path: &str) -> Option<Vec<u8>> {
+                (path == LIST).then(|| self.0.clone())
+            }
+            fn schedule_of(&self, actor: &str) -> Result<GameSchedule, String> {
+                Err(format!("no actor {actor}"))
+            }
+            fn animations_of(&self, _: &str) -> Result<Vec<String>, String> {
+                Ok(Vec::new())
+            }
+            fn plays(&self, _: &[String], _: &[&str]) -> bool {
+                false
+            }
+        }
+        let entry = |name: &str| dict(vec![("Hash", Node::UInt(crate::patch::flag_hash(name.as_bytes())))]);
+        let data = dict(vec![
+            ("Bool", Node::Array(vec![entry("Gate.Opened")])),
+            ("Int", Node::Array(vec![entry("Gate.Count")])),
+        ]);
+        let files = Flags(byml(dict(vec![("Data", data)])).write().unwrap());
+        let g = Game { game_data_list: Some(LIST), files: Some(&files), ..Game::default() };
+        let with = |flag: &str| {
+            let mut c = Content::new("a/b", "");
+            let def = format!(
+                r#"{{"id": "Pot", "map": "Field", "actor": "Obj_Jar", "position": [1, 2, 3], "when": {{"flag": "{flag}"}}}}"#
+            );
+            c.declare("place", def.as_bytes()).unwrap();
+            c.outputs(&g)
+        };
+        assert!(with("Gate.Opened").is_ok(), "a bool of the game's");
+        for flag in ["Gate.Count", "Gate.Missing"] {
+            let e = with(flag).unwrap_err();
+            assert!(matches!(e, OutputError::When { .. }), "{flag}: {e}");
+            assert!(e.to_string().ends_with("is no bool flag of the game's"), "{e}");
+        }
+        // (the player's game read, its flag list not: none is taken unchecked)
+        let unread = Game { game_data_list: None, ..g };
+        let mut c = Content::new("a/b", "");
+        let def = br#"{"id": "Pot", "map": "Field", "actor": "Obj_Jar", "position": [1, 2, 3], "when": {"flag": "Gate.Opened"}}"#;
+        c.declare("place", def).unwrap();
+        let e = c.outputs(&unread).unwrap_err();
+        assert!(e.to_string().ends_with("cannot be checked: the game's flag list cannot be read"), "{e}");
+        // (another mod's flag is refused as it is declared: not known to be a bool)
+        let mut c = Content::new("a/b", "");
+        let def = br#"{"id": "Pot", "map": "Field", "actor": "Obj_Jar", "position": [1, 2, 3], "when": {"flag": "c/d:Open"}}"#;
+        let said = c.declare("place", def).unwrap_err().to_string();
+        assert!(said.contains("not another mod's"), "{said}");
     }
 
     #[test]
@@ -4049,6 +4305,121 @@ mod tests {
             }
         }
         assert_eq!(seen, (0..200).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_placement_links_its_parts_and_plays_its_logic_module() {
+        let mut c = Content::new("a/b", "");
+        let lock = |id: &str| {
+            format!(
+                r#"{{"id": "{id}", "map": "M", "age": "both", "layer": "static", "actor": "Obj_Lock", "position": [0, 0, 0]}}"#
+            )
+        };
+        let a = c.declare("place", lock("LockA").as_bytes()).unwrap();
+        let b = c.declare("place", lock("LockB").as_bytes()).unwrap();
+        let door = format!(
+            r#"{{"id": "Door", "map": "M", "age": "both", "layer": "static", "actor": "Obj_Door", "position": [0, 0, 0],
+                "name": "DungeonDoor", "links": ["{a}", "{b}"],
+                "logic": {{"module": "DoorSet_de9c", "as": "DoorLocator_2733", "parts": {{"Lock_48e3": "{a}", "Lock_d579": "{b}"}}}}}}"#
+        );
+        c.declare("place", door.as_bytes()).unwrap();
+        let refused = [
+            (r#""links": []"#, "is a list of 1 to 64 placements"),
+            (r#""links": ["LockA"]"#, "each of a placement's \"links\" is a placement: place()'s result"),
+            (r#""logic": {"module": "DoorSet", "as": "D", "parts": {"L": "0x1"}}"#, "ending in _ and 4 hex digits"),
+            (r#""logic": {"module": "DoorSet_de9c", "as": "D", "parts": 3}"#, "of the module's other parts"),
+            (r#""logic": {"module": "DoorSet_de9c", "as": "D", "parts": {"D": "0x1"}}"#, "not the placement's own"),
+            (r#""links": ["0x00000000000000a1", {"to": "00000000000000A1"}]"#, "has one placement twice"),
+            (
+                r#""links": ["0x00000000000000a1", {"to": "0x00000000000000A1", "name": "Reference"}]"#,
+                "has one placement twice",
+            ),
+            (
+                r#""logic": {"module": "DoorSet_de9c", "as": "D", "parts": {"L_1": "0x00000000000000a1", "L_2": "00000000000000A1"}}"#,
+                "the parts L_1 and L_2 are one placement",
+            ),
+        ];
+        for (more, why) in refused {
+            let def = format!(
+                r#"{{"id": "X", "map": "M", "age": "both", "layer": "static", "actor": "Obj_A", "position": [0, 0, 0], {more}}}"#
+            );
+            let e = c.declare("place", def.as_bytes()).unwrap_err();
+            assert!(e.to_string().contains(why), "{more}: {e}");
+        }
+        // (logic is for the static layer: a dynamic placement with dynamic parts, otherwise valid, is refused)
+        let dynamic = |id: &str, more: &str| {
+            format!(
+                r#"{{"id": "{id}", "map": "M", "age": "both", "layer": "dynamic", "actor": "Obj_A", "position": [0, 0, 0]{more}}}"#
+            )
+        };
+        let part = c.declare("place", dynamic("PartD", "").as_bytes()).unwrap();
+        let logic = format!(r#", "logic": {{"module": "DoorSet_de9c", "as": "D", "parts": {{"L": "{part}"}}}}"#);
+        let e = c.declare("place", dynamic("LogicD", &logic).as_bytes()).unwrap_err();
+        assert!(e.to_string().contains("goes with \"layer\": \"static\""), "{e}");
+        let other = format!(
+            r#"{{"id": "Y", "map": "M", "age": "child", "layer": "static", "actor": "Obj_A", "position": [0, 0, 0], "links": ["{a}"]}}"#
+        );
+        let e = c.declare("place", other.as_bytes()).unwrap_err();
+        assert!(e.to_string().contains("in the same map, age and layer"), "{e}");
+        // (a logic module's part too: the group would name a placement its map's file does not have)
+        let other = format!(
+            r#"{{"id": "Z", "map": "N", "age": "both", "layer": "static", "actor": "Obj_A", "position": [0, 0, 0],
+                "logic": {{"module": "DoorSet_de9c", "as": "D", "parts": {{"L": "{a}"}}}}}}"#
+        );
+        let e = c.declare("place", other.as_bytes()).unwrap_err();
+        assert!(e.to_string().contains("in the same map, age and layer"), "{e}");
+        let out = c.outputs(&Game::default()).unwrap();
+        // (each age's file: its own hashes, the links and references to the placements in it)
+        for (i, file) in
+            ["Banc/M/M_Child_Static.bcett.byml.zs", "Banc/M/M_Adult_Static.bcett.byml.zs"].iter().enumerate()
+        {
+            let mut map = byml(dict(vec![("Actors", Node::Array(Vec::new()))]));
+            let path = format!("patches/place-{i}.json");
+            let Some(Output { file: OutputFile::Bytes(b), .. }) = out.iter().find(|o| o.path == path) else {
+                panic!("no {path}")
+            };
+            let text = String::from_utf8(b.clone()).unwrap();
+            assert!(text.contains(file), "{text}");
+            applied(&mut map, text.as_bytes());
+            let root = map.root.unwrap();
+            let h = |id: &str| Node::UInt64(place_hash("a/b", file, id));
+            let actors = root.get("Actors").unwrap().as_array().unwrap();
+            let door = &actors[2];
+            assert_eq!(door.get("Hash"), Some(&h("Door")));
+            let links = door.get("Links").unwrap().as_array().unwrap();
+            assert_eq!(links.len(), 2);
+            assert_eq!(links[0].get("Dst"), Some(&h("LockA")));
+            assert_eq!(links[1].get("Dst"), Some(&h("LockB")));
+            assert_eq!(links[0].get("Src"), Some(&h("Door")));
+            assert_eq!(links[0].get("Name"), Some(&Node::String("Reference".into())));
+            let groups = root.get("AiGroups").unwrap().as_array().unwrap();
+            assert_eq!(groups.len(), 1);
+            assert_eq!(groups[0].get("Hash"), Some(&h("Door.Logic")));
+            let logic = "Logic/Module/DoorSet/DoorSet_de9c.logic.module.ain";
+            assert_eq!(groups[0].get("Logic"), Some(&Node::String(logic.into())));
+            let keys = |n: &Node| n.as_dict().unwrap().iter().map(|(k, _)| k.to_vec()).collect::<Vec<_>>();
+            let names = |l: &[&str]| l.iter().map(|k| k.as_bytes().to_vec()).collect::<Vec<_>>();
+            assert_eq!(
+                keys(&groups[0]),
+                names(&["Hash", "Logic", "References"]),
+                "no InstanceName: the game's own shape"
+            );
+            let refs = groups[0].get("References").unwrap().as_array().unwrap();
+            for r in refs {
+                assert_eq!(keys(r), names(&["Id", "Path", "Reference"]), "each names a placement");
+                assert_eq!(r.get("Id"), r.get("Path"));
+            }
+            let ids: Vec<_> = refs.iter().map(|r| (r.get("Id").cloned(), r.get("Reference").cloned())).collect();
+            let s = |v: &str| Some(Node::String(v.into()));
+            assert_eq!(
+                ids,
+                [
+                    (s("DoorLocator_2733"), Some(h("Door"))),
+                    (s("Lock_48e3"), Some(h("LockA"))),
+                    (s("Lock_d579"), Some(h("LockB")))
+                ]
+            );
+        }
     }
 
     #[test]

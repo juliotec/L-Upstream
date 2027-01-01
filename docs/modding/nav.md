@@ -57,6 +57,10 @@ if (way) {
   from the start to the end (each on the navmesh, where the way turns; 256 at most), its `length` along them, and
   `complete`, false when it ends as near the goal as the search came (a goal past a cut, or too far) or was cut at 256
   points.
+- `complete` does not say who fits: the search is given no walker's width (`radius` is only how far from each end the
+  navmesh is looked for), and the navmesh is the one of the map's first character type. The game's own characters look
+  for ways with a radius of theirs: most villagers 0.5 m, a Stalfos of the child's time 0.7 m. To know whether one gets
+  through a doorway, send one.
 - A search opens 10,000 of the navmesh's faces at most. Over a long way, or on ground with many small faces, it can end
   short: walk to its end, then ask again from there. On open ground even 40 m can.
 - Each end is brought onto the navmesh first, to `closest`'s point within `radius` metres of it (left out, 2).

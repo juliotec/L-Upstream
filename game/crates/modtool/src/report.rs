@@ -79,6 +79,12 @@ impl Report {
         self.add(Severity::Warning, code, file, text);
     }
 
+    /// Makes errors of the warnings of `code`: what an author is told of, and a package is not made with.
+    pub fn refuse(&mut self, code: &str) {
+        let of = |f: &&mut Finding| f.code == code && f.severity == Severity::Warning;
+        self.findings.iter_mut().filter(of).for_each(|f| f.severity = Severity::Error);
+    }
+
     /// A finding of a compiler's message, `"<file>:<line>:<col>: <message>"` (the game's compiler's form), placed
     /// where it says.
     pub fn compiler(&mut self, code: &'static str, file: &str, message: &str) {

@@ -49,11 +49,13 @@ pub const GROW: usize = 1 << 20;
 const HEADER: usize = 0x74;
 /// The JSON view's text, at most (a crafted file's tables can name one long string many times).
 const JSON_MAX: usize = 64 << 20;
-/// Entries a walk of the file's tables (the JSON view, the bones) looks at, at most: each node's counts are up to
+/// Entries a walk of the file's tables (the JSON view, the bones, the instances) looks at, at most: each node's counts are up to
 /// 65535 a table, so a crafted file could ask for billions.
 const VISITS_MAX: usize = 1 << 22;
 /// Bones named, at most.
 const BONES_MAX: usize = 4096;
+/// Names of what a logic module drives, at most.
+const INSTANCES_MAX: usize = 4096;
 const COMMAND: usize = 0x18;
 const NODE: usize = 0x3C;
 const BODY: usize = 0xA4;
@@ -609,6 +611,32 @@ impl Ainb {
                         continue;
                     }
                     out.push(lossy(v));
+                }
+            }
+        }
+        out
+    }
+
+    /// The names a logic module's nodes have for what they drive, a map's placements or another module (their
+    /// `InstanceName`), each once, in the nodes' order.
+    #[must_use]
+    pub fn instances(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut visits = 0usize;
+        for i in 0..self.nnodes {
+            let (first, count) = self.pair(i, 8 * 3);
+            for k in 0..count {
+                visits += 1;
+                if visits > VISITS_MAX || out.len() >= INSTANCES_MAX {
+                    return out;
+                }
+                let Some(e) = self.imm_entry(3, first + k) else { break };
+                if self.str_at(self.u32(e)) != Some(b"InstanceName") {
+                    continue;
+                }
+                let Some(v) = self.str_at(self.u32(e + 8)).filter(|v| !v.is_empty()).map(lossy) else { continue };
+                if !out.contains(&v) {
+                    out.push(v);
                 }
             }
         }

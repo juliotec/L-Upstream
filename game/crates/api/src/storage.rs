@@ -1056,6 +1056,8 @@ struct Inner {
     grant_changes: VecDeque<GrantChange>,
     grant_cursor: SaveWriteCursor,
     grants: crate::services::items::GrantCheckpoint,
+    /// The slot whose save the game was last given with another place in it than its own.
+    returned: Option<(i32, crate::save_place::Returned)>,
 }
 
 /// The storage service.
@@ -1071,6 +1073,34 @@ pub struct FlushHandle {
     inner: Arc<Mutex<Inner>>,
     writer: Arc<WriterShared>,
     notes: StorageNotes,
+}
+
+/// Reads what a save slot keeps, from any thread: the game opens a slot's save before [`Storage::frame`] hears of it.
+#[derive(Clone)]
+pub struct SlotData {
+    inner: Arc<Mutex<Inner>>,
+    writer: Arc<WriterShared>,
+}
+
+impl SlotData {
+    /// The value the slot keeps under `key` of the store `id`: as it was last saved there, what was not saved left out.
+    #[must_use]
+    pub fn get(&self, slot: i32, id: &str, key: &str) -> Option<Arc<str>> {
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let k = match inner.find(id) {
+            Some(k) => k,
+            None => inner.make(&self.writer, id, Version::default(), true),
+        };
+        inner.load_base(&self.writer, k, slot);
+        inner.stores[k].base.as_ref().filter(|b| b.0 == slot)?.1.map.get(key).cloned()
+    }
+
+    /// The game is given the slot's save with another place in it than its own, or (`None`) as it is: for
+    /// [`Storage::take_returned`], once it has loaded.
+    pub fn returned(&self, slot: i32, to: Option<crate::save_place::Returned>) {
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.returned = to.map(|r| (slot, r));
+    }
 }
 
 impl FlushHandle {
@@ -1966,6 +1996,7 @@ impl Storage {
             grant_changes: VecDeque::new(),
             grant_cursor: SaveWriteCursor::default(),
             grants: Default::default(),
+            returned: None,
         };
         Storage { inner: Arc::new(Mutex::new(inner)), writer, notes: StorageNotes::default() }
     }
@@ -1984,6 +2015,19 @@ impl Storage {
     #[must_use]
     pub fn flush_handle(&self) -> FlushHandle {
         FlushHandle { inner: Arc::clone(&self.inner), writer: Arc::clone(&self.writer), notes: self.notes.clone() }
+    }
+
+    /// What reads a slot's data from any thread.
+    #[must_use]
+    pub fn slot_data(&self) -> SlotData {
+        SlotData { inner: Arc::clone(&self.inner), writer: Arc::clone(&self.writer) }
+    }
+
+    /// Where the save that is loaded was sent instead of its own place, once: `None` when it starts where it was made.
+    pub(crate) fn take_returned(&mut self) -> Option<crate::save_place::Returned> {
+        let mut inner = self.lock();
+        let slot = inner.cur_slot?;
+        inner.returned.take_if(|r| r.0 == slot).map(|r| r.1)
     }
 
     /// A mod that starts with `storage`: its store opened (its global and profile data read now, before its entry

@@ -362,15 +362,25 @@ declare module "longshot/testing" {
      *  (content.patrol, content.schedule: a set with `rail`, the rail the placement follows, or `link`, the place it
      *  is linked to, and no value). */
     readonly placements?: readonly { readonly op: "add" | "set"; readonly hash: string; readonly rail?: string;
-      readonly link?: string; readonly value: {
+      readonly link?: string;
+      /** One of the map's AI groups (content.grotto), not a placement: its value has Logic (one of the game's logic
+       *  modules), InstanceName and References (the placements it runs over), and none of the rest. */
+      readonly group?: true; readonly value: {
+      readonly Logic?: string; readonly InstanceName?: string;
+      readonly References?: readonly { readonly Id: string; readonly Path: string; readonly Reference: string }[];
       readonly Gyaml: string; readonly SRTHash: number; readonly Translate: readonly number[]; readonly Rotate?: readonly number[];
       readonly Scale?: readonly number[]; readonly ExtraCreateRadius?: number; readonly Dynamic?: { readonly [key: string]: Value };
-      readonly Bakeable?: true } }[];
+      readonly Bakeable?: true;
+      /** A grotto's parts (content.grotto): the game's name for the place, the placements its event uses, its rail. */
+      readonly Name?: string; readonly Links?: readonly { readonly Dst: string; readonly Src: string;
+        readonly Gyaml: string; readonly Name: string }[];
+      readonly Rails?: readonly { readonly Dst: string; readonly Gyaml: string; readonly Name: string }[] } }[];
     /** A map's new rails (content.path): each the game's Guide rail through the path's points, a point's handles
-     *  (Control0, Control1) left out at a corner and its lengths at an open path's ends. */
+     *  (Control0, Control1) left out at a corner and its lengths at an open path's ends. A grotto's leaf's has no Gyaml
+     *  and no Name, as the game's. */
     readonly rails?: readonly { readonly op: "add"; readonly hash: string; readonly value: {
-      readonly Gyaml: string; readonly Name: string; readonly IsClosed: boolean; readonly Points: readonly {
-        readonly Gyaml: string; readonly Hash: string; readonly Translate: readonly number[];
+      readonly Gyaml?: string; readonly Name?: string; readonly IsClosed: boolean; readonly Points: readonly {
+        readonly Gyaml?: string; readonly Hash: string; readonly Translate: readonly number[];
         readonly Control0?: readonly number[]; readonly Control1?: readonly number[];
         readonly PrevDistance?: number; readonly NextDistance?: number;
         /** A stop: the way the walker stands (radians about x, y and z) and its wait in frames, with its animation. */

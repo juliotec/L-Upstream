@@ -2,10 +2,10 @@
 
 `longshot/game` tells a mod when something happens in the game, so it does not have to read the state every frame
 and compare: a map begins and finishes loading, the game asks for a save, a flag the mod named changes, the game is
-paused or runs again, the ocarina recognises a song. Another,
+paused or runs again, the ocarina recognises a song, a whole hour of the game's clock passes. Another,
 `textShown`, is a [filter](reference.md#textshown) over the texts the game shows; it is in the API and the fake game,
 and Preview in the game (built, not yet run there). Every one needs `state.read` (`textShown`: `state.write`). The [reference](reference.md) has each
-signature; [map-journal](examples/map-journal) uses every one of them.
+signature; [map-journal](examples/map-journal) uses most of them.
 
 ```ts
 import { flagChanged, mapLoaded, mapLoading, saveWriting } from "longshot/game";
@@ -381,6 +381,18 @@ function endScene() {
 - Several mods may have one open: a press skips them all.
 - `has("game.skipPrompt")` and `has("game.playEvent")` say whether this game build has each.
 
+## hourPassed
+
+`hourPassed` comes once for each whole hour the game's clock passes, with `hour` (0 to 23), and `jumped` when several
+passed at once (the Sun's Song, `world.setTime`, a load that took time), in order. Nothing is told while a map loads; what
+passed meanwhile is told after it.
+
+- A mod is told the hours between two frames it listened at: its first frame, and the first after the title screen, tell
+  it nothing. Read `state().timeOfDay` for the time then.
+- A clock set back by an hour or more is taken to go round the day to it. A save loaded from the pause menu looks the same,
+  so the hours between its clock and the one before are told: count on `state().timeOfDay`, not on how many were told.
+- A [content flag](content.md) bound to hours of the clock is already as the new hour has it.
+
 ## In the fake game
 
 [`Longshot.exe mod test`](testing.md) runs them all. What a test scripts:
@@ -388,6 +400,7 @@ function endScene() {
 | The game | In a test |
 |---|---|
 | A map loads | `game.setState({ mode: "loading" })`, frames, then `game.enterMap(map)`: `mapLoading` at the frame the mode became `loading`, `mapLoaded` at the frame after `enterMap` |
+| An hour passes | `game.setState({ timeOfDay: 6.9 })`, a frame, then `game.setState({ timeOfDay: 7.1 })`: `hourPassed` at the next frame |
 | A map changes with no load | `game.enterMap(map)` alone: both in one frame |
 | The title screen | `game.toTitle()`: the next load's `from` is `null` |
 | A simulated save | `game.saveGame(slot)` reports a request and a completed save. The next frame delivers `saveWriting`. |

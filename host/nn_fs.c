@@ -415,6 +415,8 @@ typedef struct {
     Save *save; char relative[HOS_FS_PATH]; int written;
     SaveKept *kept;
     HosRomfsFile *rom;   /* (longshot: a file of the RomFS, read through romfs.h; h is none) */
+    uint8_t *returned;   /* (a slot's save whose map is gone: its bytes with another place in them) */
+    uint64_t returned_size;
 } Handle;
 static Handle *handles[4096];
 static SRWLOCK handle_lock = SRWLOCK_INIT;
@@ -1796,6 +1798,31 @@ static int fs_overlay_path(const char *guest, char *path, size_t cap) {
     return 0;
 }
 
+#define SAVE_RETURN_MAX (4 << 20)   /* (the game's are 120 KB) */
+/* The bytes the game is given of the save open at `h` when its own map is gone (game_save_return), else NULL. In memory: a
+   full or read-only disk must not leave the game with a save it crashes on, and the player's file is not written. */
+static uint8_t *save_returned(HANDLE h, const char *path, uint64_t *returned_size) {
+    LARGE_INTEGER size;
+    if (!GetFileSizeEx(h, &size) || size.QuadPart <= 0 || size.QuadPart > SAVE_RETURN_MAX) return NULL;
+    const DWORD whole = (DWORD)size.QuadPart;
+    uint8_t *save = (uint8_t *)malloc(whole);
+    if (!save) return NULL;
+    DWORD got = 0;
+    while (got < whole) {
+        OVERLAPPED ov = {0};
+        ov.Offset = got;
+        DWORD n = 0;
+        if (!ReadFile(h, save + got, whole - got, &n, &ov) || !n) break;
+        got += n;
+    }
+    if (got == whole && game_save_return(path, save, whole)) {
+        *returned_size = whole;
+        return save;
+    }
+    free(save);
+    return NULL;
+}
+
 /* Resolve a stand-in with the same mod, overlay and mounted game-file precedence. */
 int hos_fs_resolve_read(const char *guest, char *path, size_t cap) {
     if (!host_path(guest, path, cap, NULL)) return 0;
@@ -2049,6 +2076,8 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
         /* Even a redirected load ends the previous playthrough. Its path cannot identify the new one. */
         const int known = !strcmp(path, mounted_path) && (save || !save_path_aliased(access.owner, relative)) &&
                           !save_file_aliased(h);
+        /* A save whose own map is gone is read as one that starts elsewhere. Before the note, which the load is handled by. */
+        if (!rom) fh->returned = save_returned(h, path, &fh->returned_size);
         save_slot_note(access, known ? SAVE_READ : SAVE_UNKNOWN_LOAD, relative);
     }
     if (temporary) {
@@ -2143,7 +2172,11 @@ static uint64_t read_at(Ctx *c, uint64_t id, int64_t off, uint64_t buf, uint64_t
         *error = R_OUT_OF_MEMORY;
         return 0;
     }
-    hos_writing(GP(buf), (size_t)size);
+    if (fh->returned) {
+        const uint64_t left = off >= 0 && (uint64_t)off < fh->returned_size ? fh->returned_size - (uint64_t)off : 0;
+        done = size < left ? size : left;
+        if (done) hos_guest_copy(buf, fh->returned + off, done);
+    } else hos_writing(GP(buf), (size_t)size);
     if (fh->rom) {   /* (longshot) from the RomFS (romfs.h), at the file's offset: a positional read, no lock */
         const int64_t got = hos_romfs_file_read(fh->rom, (uint64_t)off, GP(buf), size);
         if (got < 0) {
@@ -2154,7 +2187,7 @@ static uint64_t read_at(Ctx *c, uint64_t id, int64_t off, uint64_t buf, uint64_t
         } else done = (uint64_t)got;
     }
     if (fh->save || fh->kept) AcquireSRWLockShared(&save_lock);
-    while (!fh->rom && done < size) {
+    while (!fh->rom && !fh->returned && done < size) {
         OVERLAPPED ov = {0};
         int64_t o = off + (int64_t)done;
         ov.Offset = (DWORD)o;
@@ -2290,6 +2323,7 @@ static void fs_close_file(Ctx *c, Handle *fh) {
         temporary_save_note(good && !fh->spoiled && fh->data_end ? SAVE_TEMPORARY_WRITTEN : SAVE_TEMPORARY_DISCARDED);
     if (fh->writable && fs_trace()) hos_log("fs: close %s, written %d, result %d", fh->path, fh->written, closed);
     free_handle(ARG(0));
+    free(fh->returned);
     free(fh);
 }
 HLE(_ZN2nn2fs9CloseFileENS0_10FileHandleE) { save_handle_call(c, fs_close_file, 1); }

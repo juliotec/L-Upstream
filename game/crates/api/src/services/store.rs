@@ -244,6 +244,14 @@ impl Services {
         }
     }
 
+    /// Whether the run plays in a save folder `id` is an owner of (one of its own, or shared with other mods that have one).
+    #[must_use]
+    pub fn plays_in_own_profile(&self, id: &str) -> bool {
+        let saves = self.saves.borrow();
+        let p = &saves.profile;
+        p.folder.is_some() && p.owners.contains_key(id)
+    }
+
     /// Whether the run plays in a profile of `id`'s own that is not vanilla-compatible, as `api::profiles` chose it at
     /// `game_init` (spec 9.6): half of whether a mod's content stage may declare flags of the game's own save
     /// (`content.flag`'s `saved: true`, a patch's bool64 flags), its grant of `save.flags` the other. The content stage

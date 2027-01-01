@@ -35,16 +35,15 @@
 //! Found by reading the game's files (the counts and tables of a room's compound written again byte for byte from
 //! its parts) and in the game: Link stands on written floors and walls stop him.
 //!
-//! **What runs.** [`edit`] alone: nothing in the content stage makes a compound yet, so what writes one (this module's
-//! items and the ones beside `edit`) is built for the tests only, which edit the compounds it writes. `map()` (a map
-//! of a mod's own) makes it live: the `#[cfg(test)]` lines here go with it.
+//! **What runs.** [`edit`], and [`shapes`]: a map of a mod's own has the shapes of the game's actors placed in it
+//! ([`crate::collision::scenery`]), written by [`crate::collision`]'s writer. What writes a whole compound here (this
+//! module's items, `mesh`, `schema`, `tagfile`) is built for the tests only, which edit the compounds it writes.
 
 pub mod edit;
 #[cfg(test)]
 mod mesh;
 #[cfg(test)]
 mod schema;
-#[cfg(test)]
 pub mod shapes;
 #[cfg(test)]
 mod tagfile;

@@ -263,6 +263,8 @@ settings = [{ id = "on", type = "toggle", label = "On" }]
         assert!(man.starts_with(&format!("{}\nid = \"me/t\"", api::manifest::file::SCHEMA_LINE)), "{man}");
         let local = std::fs::read_to_string(s.path().join("types/mod.schema.json")).expect("written");
         assert_eq!(local, api::manifest::schema::text());
+        let map = std::fs::read_to_string(s.path().join("types/map.schema.json")).expect("written");
+        assert_eq!(map, content::plan::whole::SCHEMA);
         let (r, text) = b.run(&["types", &dir]);
         assert!(r.is_ok());
         assert!(text.contains("types/longshot.d.ts: up to date"), "{text}");

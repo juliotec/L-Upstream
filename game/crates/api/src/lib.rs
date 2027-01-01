@@ -44,6 +44,7 @@ pub mod loader {
     pub mod trust;
 }
 pub mod manifest;
+pub mod mod_places;
 pub mod mods;
 #[cfg(feature = "runtime")]
 pub mod movies;
@@ -53,6 +54,8 @@ pub mod perms;
 pub mod profiles;
 #[cfg(feature = "runtime")]
 pub mod reshade;
+#[cfg(feature = "runtime")]
+pub mod save_place;
 #[cfg(feature = "runtime")]
 pub mod script;
 #[cfg(feature = "runtime")]

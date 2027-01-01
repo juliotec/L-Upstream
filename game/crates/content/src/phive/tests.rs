@@ -399,6 +399,20 @@ fn box_shape(h: f64) -> Node {
     dict(&[("Box", Node::Array(vec![dict(&[("HalfExtents", v(h))])]))])
 }
 
+/// A stair of the game's has its ramp and its steps each on a layer of its own. One of steps alone is met by everybody, as
+/// any other shape is.
+#[test]
+fn a_stairs_ramp_and_steps_are_on_their_own_layers() {
+    let config = shapes::Config::default();
+    let layers = |stair: &[(&'static str, Node)]| {
+        let all = shapes::bodies(&physics(None, stair.to_vec(), vec![]), &config, &|_| None).unwrap();
+        all.iter().map(|b| b.layer).collect::<Vec<_>>()
+    };
+    let both = [("Physical", box_shape(0.5)), ("StairStep", box_shape(1.0)), ("StairSlope", box_shape(2.0))];
+    assert_eq!(layers(&both), [6, shapes::STEPS_LAYER, shapes::RAMP_LAYER]);
+    assert_eq!(layers(&both[1..2]), [6]);
+}
+
 #[test]
 fn an_actor_s_static_bodies_are_baked_and_its_moving_or_filtered_ones_are_not() {
     let none = |_: &str| None;
@@ -438,6 +452,29 @@ fn an_actor_s_static_bodies_are_baked_and_its_moving_or_filtered_ones_are_not() 
     let read =
         |path: &str| (path == "Phive/Shape/Dcc/Land_X__Physical.Nin_Ounce_NVN2.bphsh.zs").then(mesh_file_of_a_square);
     assert_eq!(shapes::bodies(&p, &shapes::Config::default(), &read).unwrap().len(), 1);
+}
+
+/// A villager's shapes are theirs as they stand, sit and lie down: in the ground, they would stand on their own body lying
+/// there, 0.7 m up, and leave it behind as they walk off.
+#[test]
+fn who_walks_is_not_part_of_the_ground() {
+    let shapes_of = |controller: Option<Node>| {
+        let Node::Dict(mut physics) =
+            physics(None, vec![("Standing", box_shape(0.9)), ("Down", box_shape(0.35))], vec![])
+        else {
+            unreachable!()
+        };
+        if let (Some(c), Some(Node::Dict(set))) = (controller, physics.get_mut("ControllerSetPath")) {
+            set.insert("PathCharacterController", c);
+        }
+        shapes::bodies(&Node::Dict(physics), &shapes::Config::default(), &|_: &str| None).unwrap().len()
+    };
+    let file = "Work/Phive/CharacterControllerParam/Npc_Someone.phive__CharacterControllerParam.gyml";
+    assert_eq!(shapes_of(Some(Node::string(file))), 0, "its file outside the pack");
+    assert_eq!(shapes_of(Some(dict(&[("Mass", Node::Float(60.0))]))), 0, "its file put in");
+    // (the same shapes of a thing that does not walk)
+    assert_ne!(shapes_of(None), 0);
+    assert_ne!(shapes_of(Some(Node::string(""))), 0);
 }
 
 #[test]

@@ -1601,6 +1601,28 @@ signature_offset = 0x28
 signature = "aa0003f4 b94d0c19 f9467000 39744288"
 builds.e0f3ccfa = { fn = "f_80bb9980" }
 
+# A dynamic navmesh placed where its actor is, even when the actor was placed before the navmesh was added
+# (game_core::fixes::navmesh_place).
+[[site]]
+name = "nav.transformUnadded"
+engine = "hos_site_nav_transform_unadded"
+doc = "A DynamicNavMesh component's transform update tests its navmesh holder's runtime index (w8, -1 while the manager has not added it): an answer of non-zero drops the update, as the game does"
+at = "allow"
+shape = "data"
+thread = "worker"
+args = ["w8:i32:index"]
+require = false   # (read in e0f3ccfa only; another build without its entry runs the game's drop)
+# e0f3ccfa: f_82e14100 is the component's transform update (x0 the component; reached from the actor's component
+# dispatch, f_82c3fab0, a still actor's only in its first frames): with its holder ([x0 + 0x20]) neither added this
+# update ([holder + 0xad] bit 0) nor unadded ([holder + 0x18], the runtime index, -1) it copies the body's transform
+# into the holder (f_839fb970: the holder's +0x28.., and a set-transform request); the navmesh manager's add of the
+# holder (f_80bf3be0 mode 0 -> f_80bf43c0) places the navmesh with the transform the holder holds. The site is the
+# index test's `b.eq` to the return: ldr x8, [x0, #0x20]; cbz x8, *; ldrb w9, [x8, #0xad]; tbnz w9, #0, *;
+# ldr w8, [x8, #0x18]; cmn w8, #1; b.eq *.
+signature_offset = 0x10
+signature = "f9401008 b4000008/ff00001f 3942b509 37000009/fff8001f b9401908 3100051f 54000000/ff00001f"
+builds.e0f3ccfa = { fn = "f_82e14100", offset = 0x28 }
+
 # A held owned horse whose copy was torn down is released before the scene load waits on it
 # (game_core::fixes::owned_horse).
 [[site]]

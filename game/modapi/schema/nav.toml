@@ -37,7 +37,8 @@ doc = """The way along the game's navmesh from `from` to `to`, as its own charac
 search, hkaiPathfindingUtil::findPath, which the game's path requests run): its points from the start to the end, \
 each end first brought to the navmesh's closest point within `options.radius` metres of it (left out, 2). `complete` says whether it reaches the \
 goal; a search that could not (a goal past a cut, or too far: it opens 10,000 of the navmesh's faces at most) ends as \
-near as it came. Made on the navmesh update's own thread as `closest` is, at most 4 an update across all mods, and no \
+near as it came. It asks for no walker's width: a complete path does not say that a wide character fits. Made on the \
+navmesh update's own thread as `closest` is, at most 4 an update across all mods, and no \
 more once they have taken 1 ms: the others wait their turn, and the Promise settles at a later frame. Null when either end has no navmesh within the radius, when no way joins them, when the \
 game has none now (the title screen, a load, a map with no navmesh), or when no path was answered for 4 frames (a \
 pause, a load). The navmesh is the map's first character type's, with every cut the game has made in it. At most 4 paths \
