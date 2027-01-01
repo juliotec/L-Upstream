@@ -22,7 +22,7 @@ import settings from "longshot/settings";
 import { action } from "longshot/input";
 import { after, every, now } from "longshot/time";
 import { lang, t } from "longshot/i18n";
-import { areaKnown, catalogueNow, follow, hereNow, isMarked, load, markedIds, markedPlaces, onChange, onMarks, placeName,
+import { areaKnown, catalogueNow, follow, hereNow, isMarked, load, markCount, markedIds, markedPlaces, onChange, onMarks, placeName,
   positionsNow, statesNow, textsNow, windowOpen } from "./shared.ts";
 import type { Place } from "./shared.ts";
 import { KIND_ICONS, cornerLines, kindOf, mapIconOf, marks, nextStep, withoutPlace } from "./view.ts";
@@ -267,7 +267,7 @@ function updateCorner(changed: boolean): void {
   const fresh = area !== cornerArea || !shown;
   if (fresh)
     cornerTurns = 0;
-  const secs = pageSeconds(), pins = markedIds().join();
+  const secs = pageSeconds(), pins = markCount() ? markedIds().join() : "";
   const turning = secs ? Math.floor((now() - Math.max(cornerSince, cornerTurnedAt)) / (secs * 1000)) : 0;
   const page = fresh ? 0 : cornerTurns + turning;
   const turned = page % cornerPages !== cornerPage % cornerPages;
@@ -291,6 +291,12 @@ function updateCorner(changed: boolean): void {
 const pins = new Map<number, Mounted>();
 /** The distance the pins mounted show within (metres): another one mounts them again */
 let pinsReach = 0;
+let lastMarks: { c: Catalogue; states: State[]; reach: number; eye: [number, number, number] | null;
+  positions: ReadonlyMap<string, [number, number, number]> } | null = null;
+let marksQueued = false;
+
+const sameEye = (a: [number, number, number] | null, b: [number, number, number] | null): boolean =>
+  a === b || (a !== null && b !== null && a[0] === b[0] && a[1] === b[1] && a[2] === b[2]);
 
 /** A label in the world: its icon says its kind and Link is in its area, so its name without either (withoutPlace);
  *  `on`, a line marked: gold, and what it needs */
@@ -319,11 +325,15 @@ function showMarks(c: Catalogue, states: State[], reach: number): void {
     clearPins();
     pinsReach = reach;
   }
+  const positions = positionsNow(c);
   // (from the camera, as the labels are drawn within reach of it: the nearest MARKS_MAX of those, none past it)
   const eye = viewFrom();
+  if (lastMarks && lastMarks.c === c && lastMarks.states === states && lastMarks.reach === reach
+    && lastMarks.positions === positions && sameEye(lastMarks.eye, eye))
+    return;
   // (a line marked has its gold label instead (showMarked), left out before the nearest are taken: its place among
   //  them is the next one's; a mark with no gold label here (in another map) leaves its plain one)
-  const want = marks(c, states, positionsNow(c), eye, MARKS_MAX, reach, (i) => golden.has(c.lines[i].id));
+  const want = marks(c, states, positions, eye, MARKS_MAX, reach, (i) => golden.has(c.lines[i].id));
   const keep = new Set(want.map((m) => m.line));
   for (const [line, h] of pins)
     if (!keep.has(line)) {
@@ -336,6 +346,7 @@ function showMarks(c: Catalogue, states: State[], reach: number): void {
         <World at={{ x: m.at[0], y: m.at[1], z: m.at[2] }} offset={{ x: 0, y: 1.2, z: 0 }} maxDistance={reach} occlude="fade">
           <Pin c={c} line={m.line} />
         </World>));
+  lastMarks = { c, states, reach, eye, positions };
 }
 
 /** Where the labels are seen from: the camera's eye, or Link where the game build has no camera to read */
@@ -354,6 +365,7 @@ function clearPins(): void {
   for (const h of pins.values())
     h.unmount();
   pins.clear();
+  lastMarks = null;
 }
 
 function clearMarks(): void {
@@ -371,6 +383,8 @@ const golden = new Map<string, Mounted>();
 const GOLDEN_MAX = 40, GOLDEN_REACH = 1000, GOLDEN_OVER = 2.4;
 
 function showMarked(): void {
+  if (!markCount() && !golden.size)
+    return;
   const g = state(), here = g.mode === "title" ? [] : markedPlaces().filter(([, p]) => p.map === g.map);
   // (the camera read only when the nearest are to be picked: GOLDEN_MAX or fewer are all kept)
   const eye = here.length > GOLDEN_MAX ? viewFrom() : null;
@@ -380,6 +394,7 @@ function showMarked(): void {
     if (!keep.has(id)) {
       h.unmount();
       golden.delete(id);
+      lastMarks = null;
     }
   const c = catalogueNow();
   // (the catalogue not read yet, or again in the menu's new language: asked, the labels at a tick after it came)
@@ -390,12 +405,14 @@ function showMarked(): void {
   }
   for (const [id, p] of keep) {
     const line = golden.has(id) ? -1 : c.lines.findIndex((l) => l.id === id);
-    if (line >= 0)
+    if (line >= 0) {
       golden.set(id, mount(
         <World at={{ x: p.at[0], y: p.at[1], z: p.at[2] }} offset={{ x: 0, y: GOLDEN_OVER, z: 0 }}
           maxDistance={GOLDEN_REACH} occlude="fade">
           <Pin c={c} line={line} on />
         </World>));
+      lastMarks = null;
+    }
   }
 }
 
@@ -424,11 +441,15 @@ function updateMarks(): void {
   // (the labels need the game's values all the time they are on)
   follow("marks", true);
   // (on the next frame, with a callback's time of its own; the labels turned off meanwhile mount nothing)
+  if (marksQueued)
+    return;
   after(0, () => {
-    const states = statesNow();
-    if (states && settings.get("progress_marks") === true && state().mode === "play")
-      showMarks(c, states, Number(settings.get("progress_marks_distance")) || 40);
+    marksQueued = false;
+    const nowC = catalogueNow(), states = statesNow();
+    if (nowC && states && settings.get("progress_marks") === true && state().mode === "play")
+      showMarks(nowC, states, Number(settings.get("progress_marks_distance")) || 40);
   });
+  marksQueued = true;
 }
 
 // ---- the loop ----
@@ -470,7 +491,10 @@ mapLoaded.on(() => {
 //  pinned or unpinned, in the window or by itself (a pinned line done loses its pin): the panel shows it as on
 //  entering an area, once the window closes, so a pin done shows the panel without it; a save loaded takes every pin
 //  away, on the title, where the panel shows nothing)
-onChange(() => tick(true));
+onChange(() => {
+  lastMarks = null;
+  tick(true);
+});
 onMarks(() => {
   cornerArea = "";
   updateCorner(true);

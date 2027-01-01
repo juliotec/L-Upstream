@@ -735,5 +735,9 @@ export function pausePage(open: () => void, whole: Full): void {
   });
 }
 
-onChange(redraw);
+onChange(() => {
+  if (page?.isActive())
+    mapsCame++;
+  redraw();
+});
 onMarks(redraw);

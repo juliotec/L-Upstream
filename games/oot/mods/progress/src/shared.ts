@@ -78,12 +78,17 @@ export function textsNow(): Texts {
 
 /** states() as read last: the same array while no line's state changed */
 let kept: State[] | null = null;
+/** Whether states() should be re-read across the host boundary while `changed` is listened to. */
+let statesDirty = true;
 
 /** Every line's state now, or null with no save loaded (or the catalogue's placements still being resolved): the
  *  game's last read, at most 3 s old (longshot/progress's states(), which starts a read a second at most), the same
  *  array as long as no line's state changed */
 export function statesNow(): State[] | null {
+  if (listening && !statesDirty && kept !== null)
+    return kept;
   const now = states();
+  statesDirty = false;
   if (!now || !kept || now.length !== kept.length || now.some((s, i) => s !== kept?.[i]))
     kept = now;
   return kept;
@@ -100,15 +105,20 @@ export function follow(who: string, on: boolean): void {
     followers.add(who);
   else
     followers.delete(who);
-  if (followers.size && !listening)
+  if (followers.size && !listening) {
+    statesDirty = true;
     // (the frame after: the event's own frame keeps its cost)
-    listening = changed.on(() => after(0, () => {
-      for (const fn of onChangeFns)
-        fn();
-    }));
-  else if (!followers.size && listening) {
+    listening = changed.on(() => {
+      statesDirty = true;
+      after(0, () => {
+        for (const fn of onChangeFns)
+          fn();
+      });
+    });
+  } else if (!followers.size && listening) {
     listening.off();
     listening = null;
+    statesDirty = true;
   }
 }
 
@@ -192,6 +202,8 @@ export function linkSeenNow(): [number, number, number] | null {
 export function hereNow(c: Catalogue): string {
   const g = state(), map = g.map ?? null;
   const at = linkSeenNow();
+  if (areaOf(map, null) !== "HyruleField")
+    return areaOf(map, g.savedPlace ?? null);
   const near = at ? nearestArea(c, positionsNow(c), at) : null;
   return areaOf(map, g.savedPlace ?? null, near ?? (areaKnown(c) ? "HyruleField" : null));
 }
@@ -200,6 +212,7 @@ export function hereNow(c: Catalogue): string {
 mapLoaded.on(() => {
   placements.reset();
   seen = null;
+  statesDirty = true;
 });
 
 // ---- the areas' names, the game's own ----
@@ -433,8 +446,10 @@ const MARK_COLOR = "#e9b949";
 // (a save loaded, or the title screen: the marks were the last save's, its lines' states not this one's, and Link's
 //  place)
 save.loaded.on(() => {
-  clearMarks();
   seen = null;
+  kept = null;
+  statesDirty = true;
+  clearMarks();
 });
 
 // (a line marked and since done: its mark goes, at the read that tells it)

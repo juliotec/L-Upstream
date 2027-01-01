@@ -2527,6 +2527,101 @@ export default {
     await game.frames(3 * 60);
     assert.ok(hudText(game), `shown, not hidden by a press while it was out (${before ? "shown" : "out"} at the press)`);
   },
+
+  "a save loaded in play clears cached states before redrawing the corner panel": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_corner", 2);
+    game.setSetting("progress_marks", false);
+    await catalogueRead(game);
+    await game.frames(READ);
+    const feasible = (): number => Number(/(\d+) feasible/.exec(hudText(game))?.[1] ?? -1);
+    const before = feasible();
+    assert.ok(before > 0, hudText(game).slice(0, 300));
+    await pressKey(game);
+    await tab(game, "tabNext");
+    await untilText(game, "Mark on the spot");
+    await drawn(game);
+    await markIt(game);
+    assert.equal(markers().length, 1, "marked before save load");
+    await pressKey(game);
+    game.setFlag(CLIFF_CHEST, 1, { kind: "bool" });
+    game.loadSlot(1);
+    await game.frames(READ);
+    assert.deepEqual(markers(), [], "marks cleared on load");
+    assert.equal(feasible(), before - 1, "corner panel shows loaded save states, not Save A");
+  },
+
+  "world labels update on reach movement and golden mark toggle": async (game, assert) => {
+    valley(game);
+    await catalogueRead(game);
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", true);
+    game.setSetting("progress_marks_distance", 10);
+    game.setPlayer({ position: { x: 5, y: 0, z: 0 } });
+    game.camera.set({ position: { x: 5, y: 3, z: 0 }, target: { x: 5, y: 1, z: -1 } });
+    await game.frames(READ);
+    const cliff = (): string[] => inWorld(game).filter((t) => t.startsWith("Cliff Chest"));
+    assert.deepEqual(cliff(), ["Cliff Chest"], "within reach: plain label shown");
+    // Sub-0.25 m crossing across the 10 m reach boundary (Cliff Chest is at x=5, y=0, z=0; eye at y=3 -> dx=sqrt(91)~=9.539)
+    game.setPlayer({ position: { x: 14.6, y: 0, z: 0 } });
+    game.camera.set({ position: { x: 14.6, y: 3, z: 0 }, target: { x: 14.6, y: 1, z: -1 } });
+    await game.frames(READ);
+    assert.deepEqual(cliff(), [], "just past reach (10.06 m): plain label unmounted");
+    game.setPlayer({ position: { x: 14.45, y: 0, z: 0 } });
+    game.camera.set({ position: { x: 14.45, y: 3, z: 0 }, target: { x: 14.45, y: 1, z: -1 } });
+    await game.frames(READ);
+    assert.deepEqual(cliff(), ["Cliff Chest"], "0.15 m step back inside reach (9.92 m): plain label remounted");
+    game.setPlayer({ position: { x: 16, y: 0, z: 0 } });
+    game.camera.set({ position: { x: 16, y: 3, z: 0 }, target: { x: 16, y: 1, z: -1 } });
+    await game.frames(READ);
+    assert.deepEqual(cliff(), [], "past reach: plain label unmounted");
+    game.setPlayer({ position: { x: 5, y: 0, z: 0 } });
+    game.camera.set({ position: { x: 5, y: 3, z: 0 }, target: { x: 5, y: 1, z: -1 } });
+    await game.frames(READ);
+    assert.deepEqual(cliff(), ["Cliff Chest"], "back in reach: plain label remounted");
+    await pressKey(game);
+    await tab(game, "tabNext");
+    await untilText(game, "Mark on the spot");
+    game.ui.click(game.ui.find({ kind: "Pressable", label: "Cliff Chest" }));
+    await drawn(game);
+    await markIt(game);
+    await pressKey(game);
+    await game.frames(READ);
+    assert.deepEqual(cliff(), ["Cliff Chest A Cucco"], "marked: swapped to golden label");
+    await pressKey(game);
+    game.ui.activate(game.ui.find({ kind: "Pressable", label: "Remove the marks (1)" }));
+    await drawn(game);
+    await pressKey(game);
+    await game.frames(READ);
+    assert.deepEqual(cliff(), ["Cliff Chest"], "unmarked: swapped back to plain label");
+  },
+
+  "outside Hyrule Field, Counters updates to nearest first once placements resolve": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_corner", 1);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 2);
+    game.setPlayer({ position: { x: 5, y: 0, z: 0 } });
+    await catalogueRead(game);
+    await game.frames(READ);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "found.");
+    await drawn(game);
+    let found = false;
+    for (const slot of game.ui.findAll({ kind: "Pressable" })) {
+      game.ui.activate(slot);
+      await game.frames(2);
+      if (/^Pieces of Heart\b/.test(game.ui.text())) {
+        found = true;
+        break;
+      }
+    }
+    assert.ok(found, "selected Pieces of Heart slot: " + game.ui.text().slice(0, 300));
+    await game.frames(30);
+    await drawn(game);
+    assert.ok(game.ui.text().includes("the nearest first:"),
+      "Counters re-rendered after lazy placements read: " + game.ui.text().slice(0, 600));
+  },
 } satisfies Tests;
 
 /** Kakariko as the adult, its nine lines feasible (two pages) in the side panel (`corner`: the setting) */

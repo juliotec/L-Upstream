@@ -3170,6 +3170,50 @@ export default {
       "stopped: both links gone");
   },
 
+  "a mod stopped while the menu is closed is reflected when the menu opens": async (game: Game, assert: Assert) => {
+    const progress = game.addMod("system/debug-progress");
+    await started(game, menuDecls(game));
+    game.menu.setRow("debug_tools", { value: 1 });
+    await showTabOf(game, "debug");
+    await openLink(game, "cheats");
+    assert.ok(game.ui.query({ focusKey: "debug_progress" }), "running: link shown");
+    game.menu.open(false);
+    await game.frames(2);
+    progress.stop();
+    await game.frames(2);
+    game.menu.open(true);
+    await drawn(game);
+    assert.ok(!game.ui.query({ focusKey: "debug_progress" }) && !game.ui.query({ focusKey: "debug_collectibles" }),
+      "stopped while closed: both links gone on reopen");
+  },
+
+  "Back from a stopped filler's nested page leaves the page after closing and reopening Insert": async (game: Game, assert: Assert) => {
+    const progress = game.fakeMod("system/debug-progress");
+    const backSent: string[] = [];
+    progress.on("system/menu:slotBack", (data) => backSent.push((data as { slot: string }).slot));
+    await started(game, menuDecls(game));
+    game.menu.setRow("debug_tools", { value: 1 });
+    await showTabOf(game, "debug");
+    await openLink(game, "cheats");
+    await openLink(game, "debug_progress");
+    progress.emit("slotPage", { slot: "debug_progress", title: "Nested" });
+    await drawn(game);
+    assert.ok(shows(game, "Nested"), "running: nested slot title shown");
+    game.menu.open(false);
+    await game.frames(2);
+    progress.stop();
+    await game.frames(2);
+    game.menu.open(true);
+    await drawn(game);
+    assert.ok(shows(game, /not running now/), "reopened: stopped-mod notice shown");
+    assert.ok(!shows(game, "Nested"), "reopened: stale nested title cleared");
+    backSent.length = 0;
+    game.ui.nav("back");
+    await drawn(game);
+    assert.deepEqual(backSent, [], "Back does not send slotBack to stopped filler");
+    assert.equal(focusedKey(game), "debug_tools", "Back left the stopped filler page for Cheats");
+  },
+
   "search: a link to a mod's page is found while the mod runs, and no more once it stopped as the results show": async (
     game: Game, assert: Assert) => {
     const progress = game.addMod("system/debug-progress");

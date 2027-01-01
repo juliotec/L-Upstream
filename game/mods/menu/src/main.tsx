@@ -319,6 +319,12 @@ function useTabs(open: boolean): readonly Tab[] {
   return had.current = useRows(open ? TAB_ROWS : NO_ROWS, () => (open ? tabsShown(keptRow, absent()) : had.current));
 }
 
+/** Watches LINK_MODS only while the menu is open, so closed gameplay frames register no useFrame callback. */
+function ModsWatch() {
+  useFrame(checkMods);
+  return null;
+}
+
 function Menu() {
   const [was, dispatch] = useReducer(step, START);
   const go = useMemo(() => (a: Act) => {
@@ -333,6 +339,10 @@ function Menu() {
   }, []);
   const searching = useSearching();
   const { menuOpen } = useMenu();
+  useEffect(() => {
+    if (menuOpen)
+      checkMods();
+  }, [menuOpen]);
   // (the tab shown gone from the strip as its row went off: the one before it, from this frame on)
   const tabs = useTabs(menuOpen);
   const view = viewOn(was, tabs);
@@ -340,11 +350,6 @@ function Menu() {
     if (view !== was)
       go({ kind: "tab", tab: view.tab });
   }, [view !== was]);
-  // (the mods some links show with, looked at each frame the menu is open: one switched off or stopped takes them away)
-  useFrame(() => {
-    if (menuOpen)
-      checkMods();
-  });
   const status = useStatus();
   const save = usePowerSave(view.power, menuOpen, status, go);
   useEffect(() => {
@@ -396,6 +401,7 @@ function Menu() {
   return (
     <Page banner={!!power} hints={view.page && (isControlsPage(view.page.id) || bindingOf(view.page.id) !== null)
       ? [{ action: "key", keyName: "Del", label: t("Reset") }] : undefined}>
+      {menuOpen ? <ModsWatch /> : null}
       <Box style={q ? own.gone : st.fill}>
         <Tabs titles={tabs.map((tab) => t(tab.label))} selected={tabs.findIndex((tab) => tab.key === last.current)}
           style={st.fill} onChange={(i) => go({ kind: "tab", tab: TABS.indexOf(tabs[i]!) })}>
