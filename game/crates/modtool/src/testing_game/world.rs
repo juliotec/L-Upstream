@@ -561,7 +561,7 @@ impl World {
         SPAWN_DELETES.with_borrow_mut(Vec::clear);
         SPAWN_REFUSE.with_borrow_mut(Vec::clear);
         SPAWN_NEXT.set(0);
-        // (the services' own fakes: nothing spawned, previewed, grappled, shown, rolled or playing)
+        // (the services' own fakes: nothing spawned, previewed, grappled, shown, rolled, blocked or playing)
         game_core::fake_reset();
         // (the screen fade, clear, and no screen held up)
         super::fade::reset();
@@ -569,8 +569,6 @@ impl World {
         game_core::player::progress(None, None);
         // (the replacement names are kept in the memory just emptied)
         game_core::particles::fake_reset(&game_sites::MainThread::for_tests());
-        // (and Link's lock-on block, his thread's: none held or made in a new world)
-        game_core::player::fake_reset_lock_on_block();
         let start = CLOCK.fetch_add(86_400_000_000_000, Ordering::Relaxed);
         host_sys::fake::set_now(start);
         // (each read of the clock moves it on a microsecond: a script that never returns reaches its deadline, as the
@@ -843,6 +841,11 @@ impl World {
         host_sys::fake::write_u64(ACTION_BASE + la::BSA_SLOT.offset(), action);
         host_sys::fake::write_u32(action + la::BSA_VERB.offset(), la::BSA_VERB_ROLLING);
         self.link_bsa = components + la::BSA.offset();
+        // (his buttons in the same region, the target button held: only `lock_on_guard_blocked` reads them, and asks with
+        //  it held)
+        let buttons = ACTION_BASE + 0xc00;
+        host_sys::fake::write(buttons + lp::BUTTONS_HELD.offset(), &lp::TARGET_HELD.to_le_bytes());
+        host_sys::fake::write_u64(player + lp::BUTTONS.offset(), buttons);
         host_sys::fake::write(link + game_core::layout::debug::ACTOR_FACING_Z.offset(), &1.0f32.to_le_bytes());
         self.link_skeleton = self.make_skeleton(components);
         let components = read_u64(link + lp::COMPONENTS.offset());
@@ -946,6 +949,18 @@ impl World {
     pub fn lock_on_blocked(&self) -> bool {
         let component = read_u64(read_u64(self.link + lp::COMPONENTS.offset()) + lp::COMPONENTS_ATTENTION.offset());
         lp::ATTENTION_INVALID.read(component).is_some_and(|t| t > LOCK_ON_INVALID_ABOVE)
+    }
+
+    /// Whether Link's guard at a lock-on is held down now (`game.lockOnGuardBlocked`), as his update reads it: his player
+    /// object with the target button held and his guard's bit set, through what each of the block's sites does to it
+    /// ([`game_core::lock_on_guard`]). The sites answer together or not at all.
+    pub fn lock_on_guard_blocked(&self) -> bool {
+        use game_core::lock_on_guard as g;
+        let raised = g::flags(self.link_player, lp::GUARD) == lp::GUARD;
+        let draws = g::no_draw(self.link_player, 0) == 0;
+        let crouches = g::crouch_button(self.link_player, lp::TARGET_HELD) == lp::TARGET_HELD;
+        assert!(raised == draws && draws == crouches, "half a guard: {raised} {draws} {crouches}");
+        !raised
     }
 
     /// The game's attention system at a frame's start, `dt` seconds after the last: while Link's lock-on is invalid,

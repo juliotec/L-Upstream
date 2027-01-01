@@ -20,6 +20,7 @@ pub fn parts() -> GameParts {
         events: Arc::new(Game),
         flows: Arc::new(Game),
         hud: Arc::new(Game),
+        lock_on: Arc::new(Game),
         map: Arc::new(Game),
         music: Arc::new(Game),
         message: Arc::new(Game),

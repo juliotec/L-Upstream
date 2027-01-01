@@ -1426,6 +1426,7 @@
       allowEquipmentCards() { call("allowEquipmentCards"); return self(); },
       confirmEquipment(item) { return call("confirmEquipment", item); },
       get lockOnBlocked() { return call("lockOnBlocked"); },
+      get lockOnGuardBlocked() { return call("lockOnGuardBlocked"); },
       navmesh(areas) {
         call("navmesh", areas === undefined ? null : areas);
         return self();

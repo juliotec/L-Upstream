@@ -98,7 +98,8 @@ Neither counts toward the frame's 64 writes, and the table below is the flags' a
 **A lock-on block is a hold too.** `player.blockLockOn()` returns a handle at any time, in a load too, and Link's next
 update keeps him from locking on, and each update after it, across maps and loads, until the last block any mod holds
 is released or its mod stops ([Link's lock-on](actors.md#what-link-is-z-targeting)). It counts toward no frame's
-writes.
+writes. `player.blockLockOnGuard()` holds his guard at a lock-on down the same way, and its handle's `setGuard` gives it
+back and takes it again ([a lock-on without the guard](actors.md#a-lock-on-without-the-guard)).
 
 **What is refused, and how.** In this order (the game and the fake game alike):
 

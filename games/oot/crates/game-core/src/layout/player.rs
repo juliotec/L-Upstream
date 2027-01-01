@@ -29,6 +29,18 @@ pub const COMPONENTS_PLAYER: Field<u64> = Field::new(0x358);
 pub const ZR_ITEM: Field<u32> = Field::new(0x7d0);
 /// In his player object: his actor (how his player object is told from another's or a freed one).
 pub const PLAYER_ACTOR: Field<u64> = Field::new(24);
+/// In the word of flags at +0xe58 of his player object: his guard at a lock-on. LockOnWait (f_80992dd0), LockOnMove
+/// (f_806d77a0) and a back flip's landing (f_827b6b20) set it; only the sites player.guardAnim and player.guardUpper
+/// read it. Build e0f3ccfa.
+pub const GUARD: u32 = 0x8_0000;
+/// In his player object: his buttons as his update reads them (a pointer; [`TARGET_HELD`] in its first byte).
+pub const BUTTONS: Field<u64> = Field::new(0x50);
+/// The first byte of what [`BUTTONS`] points at.
+pub const BUTTONS_HELD: Field<u8> = Field::new(0);
+/// In [`BUTTONS_HELD`]: the target button (ZL) held, as f_80819b00 (whether he crouches under his shield, the site
+/// player.crouchGuard) and f_804c60d0 (whether he draws for his guard, the site player.guardDraw) test it. Build
+/// e0f3ccfa.
+pub const TARGET_HELD: u32 = 1 << 2;
 /// In his player object: the y of the point his fall is measured from (the point at +0x18d0, three floats): his
 /// position while he stands (f_8061cea0 copies it in), the top of his jump in the air. His life component's air peak
 /// ([`AIR_PEAK_Y`]) is made from it each frame, so a reset sets both. Build e0f3ccfa.

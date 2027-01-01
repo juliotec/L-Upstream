@@ -5,10 +5,14 @@
 //!
 //! And the target each mod prefers (`player.preferTarget`): one actor a mod, published by the same step in the mods'
 //! load order for the site where the game picks what Link locks on to (`game_core::player::prefer_target`).
+//!
+//! And his guard at a lock-on held down (`player.blockLockOnGuard`): the mods' blocks, each a handle whose mod may give
+//! the game's guard back and take it again (`setGuard`); while any holds it down, the same step has the core keep it so
+//! (`game_api::LockOnGame::hold_guard`).
 
 use game_sites::MainThread;
 
-use crate::bindings::{HandleType, LockOnBlockApi, Permission};
+use crate::bindings::{HandleType, LockOnBlockApi, LockOnGuardBlockApi, Permission};
 use crate::call::{CallCx, ModId};
 use crate::error::{ApiError, ApiResult};
 use crate::journal::LiveKey;
@@ -17,15 +21,24 @@ use crate::value::Handle;
 use super::Services;
 use super::slots::Slots;
 
-/// The blocks a mod may hold at once.
+/// The blocks a mod may hold at once, of each kind.
 pub(crate) const BLOCKS_PER_MOD: usize = 16;
-/// The blocks held at once, every mod's together.
+/// The blocks held at once, every mod's together, of each kind.
 const BLOCKS: usize = 256;
 
 /// The mods' blocks and their preferred targets.
 pub(crate) struct LockOn {
     blocks: Slots<LiveKey>,
+    guards: Slots<GuardBlock>,
     prefers: Vec<Prefer>,
+}
+
+/// A mod's block of Link's guard at a lock-on: whether it gives the game's guard back for now (`setGuard(true)`), and
+/// its live effect's key.
+#[derive(Default)]
+struct GuardBlock {
+    up: bool,
+    live: LiveKey,
 }
 
 /// A mod's preferred target: the actor's handle, the game's serial for it when the mod named it (0 unread then), and
@@ -39,7 +52,11 @@ struct Prefer {
 
 impl Default for LockOn {
     fn default() -> Self {
-        Self { blocks: Slots::new(HandleType::LockOnBlock, BLOCKS), prefers: Vec::new() }
+        Self {
+            blocks: Slots::new(HandleType::LockOnBlock, BLOCKS),
+            guards: Slots::new(HandleType::LockOnGuardBlock, BLOCKS),
+            prefers: Vec::new(),
+        }
     }
 }
 
@@ -86,13 +103,63 @@ impl Services {
         Some(key)
     }
 
-    /// Whether a block stands now: one that holds `state.write`, of a running mod or of its tests (`tests:<id>`, which
-    /// block as their mod while it runs; their blocks go when they end, as a mod's go when it stops).
+    /// Whether a block of `owner`'s counts now: it holds `state.write`, and is a running mod or its tests (`tests:<id>`,
+    /// which block as their mod while it runs; their blocks go when they end, as a mod's go when it stops).
+    fn lock_on_counts(&self, owner: &ModId) -> bool {
+        self.runs_id(owner.as_str().strip_prefix("tests:").unwrap_or(owner.as_str()))
+            && self.holds_p(owner, Permission::StateWrite)
+    }
+
+    /// Whether a block of Link's lock-on stands now.
     fn lock_on_blocked(&self) -> bool {
-        self.actors.borrow().lock_on.blocks.iter().any(|(_, owner, _)| {
-            self.runs_id(owner.as_str().strip_prefix("tests:").unwrap_or(owner.as_str()))
-                && self.holds_p(owner, Permission::StateWrite)
-        })
+        self.actors.borrow().lock_on.blocks.iter().any(|(_, owner, _)| self.lock_on_counts(owner))
+    }
+
+    /// Whether a block holds Link's guard down now: any one does, whatever the others give back.
+    fn lock_on_guard_blocked(&self) -> bool {
+        self.actors.borrow().lock_on.guards.iter().any(|(_, owner, g)| !g.up && self.lock_on_counts(owner))
+    }
+
+    /// `player.blockLockOnGuard`: a block of this mod's, holding the guard down until it is released or the mod stops.
+    pub(crate) fn player_block_lock_on_guard(&self, cx: &CallCx<'_>) -> ApiResult<Handle> {
+        let main = cx.main()?;
+        let id = cx.mod_id.clone();
+        let (h, first) = {
+            let mut s = self.actors.borrow_mut();
+            let l = &mut s.lock_on;
+            let held = l.guards.count_of(&id);
+            if held >= BLOCKS_PER_MOD {
+                return Err(ApiError::limit(format!(
+                    "a mod holds at most {BLOCKS_PER_MOD} lock-on guard blocks at once: release one first"
+                )));
+            }
+            let h = l.guards.insert(&id, GuardBlock::default()).ok_or_else(|| {
+                ApiError::limit(format!("{BLOCKS} lock-on guard blocks stand already (every mod's): release one first"))
+            })?;
+            (h, held == 0)
+        };
+        let owner = id.clone();
+        let what = "a block of Link's guard at a lock-on (player.blockLockOnGuard)";
+        let live = self.live_add(main, &id, what.into(), move |s, _| {
+            s.lock_on_guard_drop(&owner, h);
+        });
+        if let Some(g) = self.actors.borrow_mut().lock_on.guards.get_mut(&id, h) {
+            g.live = live;
+        }
+        if first {
+            host_sys::log::info(&format!("mods: {id}: blocks Link's guard at a lock-on"));
+        }
+        Ok(h)
+    }
+
+    /// This mod's block `h` of the guard taken out: its live effect's key, if it was one of the mod's.
+    fn lock_on_guard_drop(&self, id: &ModId, h: Handle) -> Option<LiveKey> {
+        let mut s = self.actors.borrow_mut();
+        let g = s.lock_on.guards.remove(id, h)?;
+        if s.lock_on.guards.count_of(id) == 0 {
+            host_sys::log::info(&format!("mods: {id}: lets go of Link's guard at a lock-on"));
+        }
+        Some(g.live)
     }
 
     /// `player.preferTarget` (`None`: `player.clearPreferredTarget`): this mod's preferred target from now, `None`
@@ -172,13 +239,31 @@ impl Services {
     }
 
     /// The frame's step, after every update listener and the journal's undos: whether a block stands published for
-    /// Link's update, which holds his lock-on invalid from his next one and gives it back once the last ends; and the
-    /// mods' preferred targets published.
+    /// Link's update, which holds his lock-on invalid from his next one and gives it back once the last ends; whether his
+    /// guard at a lock-on is held down, from his next one too; and the mods' preferred targets published.
     pub(crate) fn lock_on_step(&mut self, main: &MainThread) {
         let held = self.lock_on_blocked();
+        let no_guard = self.lock_on_guard_blocked();
         let preferred = self.lock_on_preferred(main);
         game_core::player::hold_lock_on_block(main, held);
+        self.game.lock_on.hold_guard(main, no_guard);
         game_core::player::prefer_target(main, &preferred);
+    }
+}
+
+impl LockOnGuardBlockApi for Services {
+    fn set_guard(&self, cx: &mut CallCx<'_>, this: Handle, up: bool) -> ApiResult<()> {
+        let mut s = self.actors.borrow_mut();
+        let g = s.lock_on.guards.get_mut(cx.mod_id, this).ok_or_else(|| ApiError::stale("lock-on guard block"))?;
+        g.up = up;
+        Ok(())
+    }
+
+    fn release(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
+        if let Some(k) = self.lock_on_guard_drop(cx.mod_id, this) {
+            self.live_end(k);
+        }
+        Ok(())
     }
 }
 
@@ -188,5 +273,31 @@ impl LockOnBlockApi for Services {
             self.live_end(k);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::disk::MemDisk;
+
+    #[test]
+    fn a_lock_on_block_ends_given_back_or_with_its_mod() {
+        Services::for_tests(Arc::new(MemDisk::new())).live_handle_ends(
+            |s, cx| s.player_block_lock_on(cx).unwrap(),
+            |s, cx, h| LockOnBlockApi::release(s, cx, h).unwrap(),
+            |s, id| s.actors.borrow().lock_on.blocks.count_of(id),
+        );
+    }
+
+    #[test]
+    fn a_lock_on_guard_block_ends_given_back_or_with_its_mod() {
+        Services::for_tests(Arc::new(MemDisk::new())).live_handle_ends(
+            |s, cx| s.player_block_lock_on_guard(cx).unwrap(),
+            |s, cx, h| LockOnGuardBlockApi::release(s, cx, h).unwrap(),
+            |s, id| s.actors.borrow().lock_on.guards.count_of(id),
+        );
     }
 }

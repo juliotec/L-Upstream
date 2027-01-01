@@ -3919,6 +3919,57 @@ signature_offset = 0x34
 signature = "aa1403e0 94000000/fc000000 f9400268 aa1303e0 f940b108 d63f0100 37000000/fff8001f"   # (mov x0, x20; bl *; ldr x8, [x19]; mov x0, x19; ldr x8, [x8, #0x160]; blr x8; tbnz w0, #0, *)
 builds.e0f3ccfa = { fn = "f_809534a0", offset = 0x4c, to = 0x398 }   # (the tbnz; to: where a locked-on roll goes, unturned)
 
+# Link's guard while he locks on, and the draw that goes with it (player.blockLockOnGuard;
+# docs/dev/reference/actors.md#links-guard-at-a-lock-on-blocked). His lock-on actions (LockOnWait, LockOnMove, a back flip's
+# landing) set a bit of his state's flags, 0x80000 of the word at +0xe58; two places read it, both to pick the raised
+# shield's animation. The draw for it and a child's crouch under a big shield (player.crouchGuard) are asked apart.
+# game_core::lock_on_guard owns all four, and only while a mod's block stands.
+[[site]]
+name = "player.guardAnim"
+doc = "Link's animation inputs of the frame: his state's flags read into w8, bit 0x80000 his guard at a lock-on (x19 his state)"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:player", "w8:u32:flags"]
+signature_offset = 0x22c
+signature = "f9402115 b94e5a68 53134d02 f94002a8"   # (ldr x21, [x8, #0x40]; ldr w8, [x19, #0xe58]; ubfx w2, w8, #19, #1; ldr x8, [x21])
+builds.e0f3ccfa = { fn = "f_804caa80", offset = 0x230 }
+
+[[site]]
+name = "player.guardUpper"
+doc = "Link's upper-body animation is being picked: his state's flags read into w8, bit 0x80000 his guard at a lock-on (x20 his state)"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:player", "w8:u32:flags"]
+signature_offset = 0x264
+signature = "b94e5a88 b9410669 52800035 91041278 720d011f 1a9516b6"   # (ldr w8, [x20, #0xe58]; ldr w9, [x19, #0x104]; mov w21, #1; add x24, x19, #0x104; tst w8, #0x80000; csinc w22, w21, w21, ne)
+builds.e0f3ccfa = { fn = "f_804bc2d0", offset = 0x264 }
+
+[[site]]
+name = "player.guardDraw"
+doc = "Whether Link draws for his guard at a lock-on: bit 0 of w8 set answers no (x22 his state)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x22:ptr:player", "w8:u32:no"]
+# (the last test of the shield's branch alone: an attack's draw has answered before it. The branch is entered with ZL
+#  held, or for bit 5 of the byte at +0x21: the callback tells the two apart by the button)
+signature_offset = 0x554
+signature = "3940a6c8 2a0802e8 37000008/ff00001f aa1303e0 94000000/fc000000"   # (ldrb w8, [x22, #0x29]; orr w8, w23, w8; tbnz w8, #0, *; mov x0, x19; bl *)
+builds.e0f3ccfa = { fn = "f_804c60d0", offset = 0x55c }
+
+[[site]]
+name = "player.crouchGuard"
+doc = "Whether Link crouches under his shield (a child with a big one, locked on and standing still): bit 2 of w10 is ZL held (x8 his state)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x8:ptr:player", "w10:u32:held"]
+signature_offset = 0x18
+signature = "f941ad28 f940290a 3940014a 371000aa"   # (ldr x8, [x9, #0x358]; ldr x10, [x8, #0x50]; ldrb w10, [x10]; tbnz w10, #2, +0x14)
+builds.e0f3ccfa = { fn = "f_80819b00", offset = 0x24 }
+
 # The game's particle effects by name (gfx.particles; docs/dev/reference/particles.md).
 [[site]]
 name = "particles.name"

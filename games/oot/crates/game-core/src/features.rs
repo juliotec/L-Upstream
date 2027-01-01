@@ -133,6 +133,9 @@ pub fn has(name: &str) -> bool {
         "player.attention" => player_has(crate::player::field::ATTENTION) && actors_have(Actors::LIST),
         // (the attention component's class and the game's clear of its candidates named in this build)
         "player.blockLockOn" => player_has(crate::player::field::PRESENT) && crate::player::block_lock_on_available(),
+        "player.blockLockOnGuard" => {
+            player_has(crate::player::field::PRESENT) && crate::lock_on_guard::SITES.iter().all(|s| placed(s))
+        }
         // (the attention system's update named in this build; the actor named through the list)
         "player.preferTarget" | "player.clearPreferredTarget" => {
             crate::player::prefer_target_available() && actors_have(Actors::LIST)
@@ -357,6 +360,8 @@ fn sites_of(name: &str) -> &'static [&'static str] {
             "player.rollStick",
             "player.rollTurn",
         ],
+        // (his guard at a lock-on held down: every site of it, or he would half guard; `has` checks that)
+        "player.blockLockOnGuard" => &crate::lock_on_guard::SITES,
         "player.setRollRate" | "player.clearRollRate" => &["actors.animAdvance"],
         "actors.play" | "actors.expression" | "actors.setAnimVar" | "actors.stopAnimation" => &["actors.animate"],
         "actors.setAnimRate" | "actors.clearAnimRate" => &["actors.animAdvance"],
@@ -492,6 +497,22 @@ mod tests {
                 assert!(!with_placed(|s| s != GONE.get(), here), "{name}: without {gone}");
             }
         }
+    }
+
+    /// `player.blockLockOnGuard` is here only where the build places every site his guard is read at: without one of
+    /// them he would still draw, crouch or half guard.
+    #[test]
+    fn the_lock_on_guards_block_is_here_with_all_its_sites() {
+        use crate::lock_on_guard::SITES;
+        let here = || has("player.blockLockOnGuard");
+        assert_eq!(sites_of("player.blockLockOnGuard"), SITES);
+        assert!(with_placed(|_| true, here), "all four placed");
+        assert!(with_placed(|s| SITES.contains(&s), here), "no other site needed");
+        assert!(!with_placed(|s| s != "player.guardAnim", here), "no player.guardAnim");
+        assert!(!with_placed(|s| s != "player.guardUpper", here), "no player.guardUpper");
+        assert!(!with_placed(|s| s != "player.guardDraw", here), "no player.guardDraw");
+        assert!(!with_placed(|s| s != "player.crouchGuard", here), "no player.crouchGuard");
+        assert!(!with_placed(|_| false, here), "none");
     }
 
     /// `game.flowStep` is here only when both step sites are placed: with the action's alone it would tell no query,

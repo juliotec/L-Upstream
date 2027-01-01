@@ -9,6 +9,7 @@ pub mod events;
 pub mod fade;
 pub mod flows;
 pub mod hud;
+pub mod lock_on;
 pub mod map;
 pub mod message;
 pub mod music;
@@ -26,6 +27,7 @@ pub use events::EventsGame;
 pub use fade::FadeGame;
 pub use flows::FlowsGame;
 pub use hud::HudGame;
+pub use lock_on::LockOnGame;
 pub use map::MapGame;
 pub use message::MessageGame;
 pub use music::MusicGame;
@@ -55,6 +57,8 @@ pub struct GameParts {
     pub flows: Arc<dyn FlowsGame>,
     /// What it draws over play.
     pub hud: Arc<dyn HudGame>,
+    /// Its lock-on.
+    pub lock_on: Arc<dyn LockOnGame>,
     /// Its map screens.
     pub map: Arc<dyn MapGame>,
     /// Its own music.
@@ -88,6 +92,7 @@ impl Default for GameParts {
             events: Arc::new(NoGame),
             flows: Arc::new(NoGame),
             hud: Arc::new(NoGame),
+            lock_on: Arc::new(NoGame),
             map: Arc::new(NoGame),
             music: Arc::new(NoGame),
             message: Arc::new(NoGame),
@@ -110,6 +115,7 @@ impl FadeGame for NoGame {}
 impl EventsGame for NoGame {}
 impl FlowsGame for NoGame {}
 impl HudGame for NoGame {}
+impl LockOnGame for NoGame {}
 impl MapGame for NoGame {}
 impl MusicGame for NoGame {}
 impl MessageGame for NoGame {}

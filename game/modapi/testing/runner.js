@@ -421,7 +421,7 @@
     "ui", "input", "camera", "memory", "romfs", "stats", "sites", "audio", "net", "gfx", "content", "writes",
     "actorWrites", "lights", "rules", "rulesPublished", "speedRate", "setGait", "roll", "setRolling", "allowRoll",
     "setEquipment", "allowEquipmentCards", "confirmEquipment",
-    "lockOnBlocked", "rewards", "texts", "grants", "prompts", "controls", "claims",
+    "lockOnBlocked", "lockOnGuardBlocked", "rewards", "texts", "grants", "prompts", "controls", "claims",
     "saveSlot", "reloads", "turnedOff", "paused", "fadeLookups", "messageLookups", "messageCloses", "hudHidden", "actionPrompt", "lockOnHidden", "granted", "system", "devMode", "manifest", "modDir",
     "allowSkipPrompt", "skipPromptShown", "skipCinematics", "events", "playEvents", "navmesh"]);
 

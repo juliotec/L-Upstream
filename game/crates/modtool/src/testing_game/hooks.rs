@@ -1531,6 +1531,8 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         }
         // (Link's lock-on held invalid now, as the game reads it: a mod's player.blockLockOn)
         "lockOnBlocked" => Ok(json!(g.world.lock_on_blocked())),
+        // (Link's guard at a lock-on held down now, as his update reads it: a mod's player.blockLockOnGuard)
+        "lockOnGuardBlocked" => Ok(json!(g.world.lock_on_guard_blocked())),
         // (the navmesh nav.closest is answered from: flat areas, each { min: {x, z}, max: {x, z}, y }; null, none)
         "navmesh" => {
             let areas = match a {

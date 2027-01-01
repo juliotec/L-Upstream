@@ -1880,6 +1880,119 @@ export default {
     passes(&s, "block");
 }
 
+/// `player.blockLockOnGuard` through the script API: his guard at a lock-on is held down from the frame after the block,
+/// the lock-on itself left alone; `setGuard(true)` gives it back and `setGuard(false)` takes it again; any block that
+/// holds it down wins over those that give it back; across a map; released, or its mod stopped, it is the game's again;
+/// at most 16 a mod.
+#[test]
+fn a_lock_on_guard_block_holds_links_guard_down_until_the_mod_gives_it_back() {
+    let s = Scratch::new("lock-on-guard");
+    let manifest = |id: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "Guard", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["actors.read", "state.read", "state.write"] }}"#
+        ))
+    };
+    s.write("guard/mod.toml", manifest("local/guard"));
+    s.write("guard/src/main.js", "import \"longshot/player\";\n");
+    // (a mod beside it holding his guard down from its start)
+    s.write("other/mod.toml", manifest("local/other"));
+    s.write(
+        "other/src/main.js",
+        "import player from \"longshot/player\";\nexport const held = player.blockLockOnGuard();\n",
+    );
+    s.write(
+        "guard/test/t.test.js",
+        r#"import player from "longshot/player";
+const field = async (game) => {
+  game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+  game.setActor("baba", { type: "Enemy", file: "Enemy_DekuBaba", position: { x: 3, y: 0, z: 0 } });
+  await game.frames(1);   // (the mod runs, its permissions with it)
+};
+export default {
+  "held down, given back, taken again, released": async (game, assert) => {
+    await field(game);
+    game.setTarget("baba");
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, false, "no block: the game's");
+    const block = player.blockLockOnGuard();
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, true, "a block starts with the guard down");
+    assert.equal(player.target()?.file, "Enemy_DekuBaba", "the lock-on stands");
+    assert.equal(game.lockOnBlocked, false, "and is not blocked");
+    block.setGuard(true);
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, false, "setGuard(true): the game's own guard");
+    block.setGuard(false);
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, true, "setGuard(false): down again");
+    block.release();
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, false, "released: the game's");
+    assert.throws(() => block.setGuard(false), { name: "StaleHandleError" });
+    block.release();
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, false, "a second release does nothing");
+  },
+  "any block down wins; at most 16": async (game, assert) => {
+    await field(game);
+    const a = player.blockLockOnGuard();
+    const b = player.blockLockOnGuard();
+    a.setGuard(true);
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, true, "b holds it down whatever a says");
+    b.setGuard(true);
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, false, "both give it back");
+    a.setGuard(false);
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, true);
+    a.release();
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, false, "b alone stands, and gives it back");
+    for (let i = 1; i < 16; i++) player.blockLockOnGuard();
+    assert.throws(() => player.blockLockOnGuard(), { name: "LimitError" });
+    b.release();
+    player.blockLockOnGuard();
+  },
+  "across a map; every mod's together; the stop gives it back": async (game, assert) => {
+    const other = game.addMod("../other");
+    await field(game);
+    const block = player.blockLockOnGuard();
+    await game.frames(2);
+    game.toTitle();
+    await game.frames(1);
+    await field(game);
+    await game.frames(60);
+    assert.equal(game.lockOnGuardBlocked, true, "held across the title and a map");
+    block.setGuard(true);
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, true, "the other mod holds it down");
+    other.stop();
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, false, "the other mod stopped");
+    block.setGuard(false);
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, true);
+    game.stop();
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, false, "the last holder's stop gives it back");
+  },
+  "without state.write a block holds nothing, and none is taken": async (game, assert) => {
+    await field(game);
+    player.blockLockOnGuard();
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, true);
+    game.revoke("state.write");
+    await game.frames(2);
+    assert.equal(game.lockOnGuardBlocked, false, "the block that stood holds nothing");
+    assert.throws(() => player.blockLockOnGuard(), { name: "PermissionError" });
+  },
+};"#,
+    );
+    passes(&s, "guard");
+}
+
 /// `player.preferTarget` through the script API: the game's lock-on takes the preferred actor when it is among its
 /// candidates, its own first otherwise; every mod's in load order; cleared or the mod stopped prefers nothing; never a
 /// lock-on while a block stands.

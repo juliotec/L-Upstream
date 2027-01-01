@@ -1185,9 +1185,9 @@ An [event](#event). The mod's entry got the focus or lost it (the focus moved, t
 import player from "longshot/player";
 ```
 
-Link: position, velocity, health, rupees, the highest point of his jump, his gait and movement speed, his own actor, what he is Z-targeting (and keeping him from it) and what Navi points out. Since 0.1.
+Link: position, velocity, health, rupees, the highest point of his jump, his gait and movement speed, his own actor, what he is Z-targeting (and keeping him from it, or from guarding as he does) and what Navi points out. Since 0.1.
 
-Exports: `state`, `actor`, `target`, `attention`, `blockLockOn`, `preferTarget`, `clearPreferredTarget`, `magic`, `refillMagic`, `setFullMagicHighlight`, `set`, `setPosition`, `kill`, `resetAirPeak`, `speeds`, `setSpeedRate`, `clearSpeedRate`, `roll`, `setRollRate`, `clearRollRate`, `setAge`, `provideStat`, and `default`.
+Exports: `state`, `actor`, `target`, `attention`, `blockLockOn`, `blockLockOnGuard`, `preferTarget`, `clearPreferredTarget`, `magic`, `refillMagic`, `setFullMagicHighlight`, `set`, `setPosition`, `kill`, `resetAirPeak`, `speeds`, `setSpeedRate`, `clearSpeedRate`, `roll`, `setRollRate`, `clearRollRate`, `setAge`, `provideStat`, and `default`.
 
 ### state()
 
@@ -1273,6 +1273,23 @@ Keeps Link from locking on with Z-targeting while the block stands: the target b
 | Since | 0.1 |
 | Feature | `player.blockLockOn` |
 | Returns | [LockOnBlock](#lockonblock-handle): The block, standing until it is released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### blockLockOnGuard()
+
+```
+blockLockOnGuard() -> LockOnGuardBlock
+```
+
+Locks on without the guard: while the block holds his guard down, the target button locks Link on and gives him his Z-target stance as ever, and he neither raises his shield nor draws his weapons for it; a child under a shield too big for him stands and moves instead of crouching under it. The same goes for the button held with nothing to lock on to. Hits land that he would have blocked. Target, camera, movement and attacks stay the game's: he still draws to attack. The guard is then the mod's: the block's `setGuard(true)` gives him the game's own guard back for as long as the mod wants it, and `setGuard(false)` takes it away again, in the middle of a lock-on too, with no new press of the button. It never makes a guard the game would not: with the guard up he guards as he would with no block, so only while the target button is held, and only with a shield he can raise. Weapons already in his hands stay there, his shield lowered. The block starts with the guard down, from Link's next update after the frame, and holds across maps and loads. Every mod's blocks count together: his guard is down while any block holds it down. Once each is released (its `release()`, a `using` block's end, the mod's stop) or gives it back, it is the game's again. At most 16 at once for a mod, and 256 for all mods together (LimitError past either).
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `player.blockLockOnGuard` |
+| Returns | [LockOnGuardBlock](#lockonguardblock-handle): The block, with the guard down, standing until it is released or the mod stops. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ### preferTarget()
@@ -9398,6 +9415,39 @@ Ends the block. A second release does nothing.
 | Since | 0.1 |
 | Throws | `ArgumentError`, `ContextError` |
 
+### LockOnGuardBlock (handle)
+
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. Link's guard at a lock-on held down (`player.blockLockOnGuard`), and the mod's switch for it: a mod's resource. Released (its `release()`, a `using` block's end, the mod's stop), the guard is the game's again from his next update, once no other block holds it down. Since 0.1.
+
+#### LockOnGuardBlock.setGuard()
+
+```
+setGuard(up: bool) -> void
+```
+
+Gives Link the game's own guard back, or takes it away again, from his next update after the frame. `true` is the guard the game gives him at a lock-on, no more: he raises his shield, taking it in hand first if it is away, when the target button is held and he could guard then. `false`, how a block starts, lowers it. While any other block holds the guard down, this mod's or another's, it stays down whatever this one says.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Since | 0.1 |
+| `up` | `bool`: True for the game's own guard, false for none. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `StaleHandleError` |
+
+#### LockOnGuardBlock.release()
+
+```
+release() -> void
+```
+
+Ends the block. A second release does nothing.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Throws | `ArgumentError`, `ContextError` |
+
 ### Duck (handle)
 
 A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. The game's music held down (`audio.duck`): a mod's resource. Released (its `release()`, a `using` block's end, the mod's stop), the music comes back over its `release`. Since 0.1.
@@ -13159,6 +13209,7 @@ A field's feature is the path of the function returning its record (or a list of
 | `player.actor` | function |
 | `player.attention` | function |
 | `player.blockLockOn` | function |
+| `player.blockLockOnGuard` | function |
 | `player.clearPreferredTarget` | function |
 | `player.clearRollRate` | function |
 | `player.clearSpeedRate` | function |

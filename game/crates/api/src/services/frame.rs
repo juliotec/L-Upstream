@@ -161,8 +161,8 @@ impl Services {
             self.items.get_mut().undone(&back);
         }
         game_sites::cost::end("services.journal", t);
-        // (whether a block of Link's lock-on stands, after the update listeners and the undos: a stopped mod's blocks
-        // gone with it; and the mods' preferred lock-on targets)
+        // (whether a block of Link's lock-on, or of his guard at one, stands, after the update listeners and the undos:
+        // a stopped mod's blocks gone with it; and the mods' preferred lock-on targets)
         game_sites::cost_step!("services.lock_on", self.lock_on_step(main));
         // (whose ZL and ZR are, a mod's equipped item's or the game's while its menu is up or Link carries something)
         game_sites::cost_step!("services.usable_item", self.game.usables.frame(main));

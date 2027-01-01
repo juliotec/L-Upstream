@@ -24,6 +24,8 @@
 # 2026-12-24; event.castStarter and event.castOther (who a mod's copy's talk brings in) after owned.horseWait, 2026-12-25;
 # the mods' camera switches (camera.followFlags to camera.modeRiding) after camera.lockOnPitch, 2026-12-26;
 # player.rollButton to player.rollTurn (a mod's roll) after player.lockOnPick, 2026-12-26.
+# player.guardAnim, guardUpper, guardDraw and crouchGuard (Link's guard at a lock-on held down) after player.rollTurn,
+# 2026-12-27.
 # postfx.* (the mods' softened screen effects) after hud.lockOnHidden, 2026-12-26.
 # screens.* (the screens' pool with the map markers' room, #4695) after output.afterGraphicsHeap, 2026-12-28.
 
@@ -387,6 +389,10 @@ player.rollStart	game/oot
 player.rollEnter	game/oot
 player.rollStick	game/oot
 player.rollTurn	game/oot
+player.guardAnim	game/oot
+player.guardUpper	game/oot
+player.guardDraw	game/oot
+player.crouchGuard	game/oot
 particles.name	game/oot
 particles.id	game/oot
 particles.list	game/oot

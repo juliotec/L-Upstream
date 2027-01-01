@@ -46,6 +46,7 @@ pub mod invincible;
 pub mod items;
 pub mod layouts;
 pub mod load_watch;
+pub mod lock_on_guard;
 pub mod magic;
 pub mod map;
 pub mod materials;
@@ -109,6 +110,8 @@ pub fn fake_reset() {
     grapple::fake_reset();
     texts::fake_reset();
     roll::fake_reset();
+    lock_on_guard::fake_reset();
+    player::fake_reset_lock_on_block();
     // (no event playing, and no step of the last world's to tell)
     flows::fake_play(None);
     drop(flows::take());

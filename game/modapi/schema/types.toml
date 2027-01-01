@@ -2920,6 +2920,32 @@ contexts = ["mod"]
 doc = "Ends the block. A second release does nothing."
 
 [[handle]]
+name = "LockOnGuardBlock"
+since = "0.1"
+release = "release"
+doc = """Link's guard at a lock-on held down (`player.blockLockOnGuard`), and the mod's switch for it: a mod's resource. \
+Released (its `release()`, a `using` block's end, the mod's stop), the guard is the game's again from his next update, \
+once no other block holds it down."""
+
+[[handle.function]]
+name = "setGuard"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Gives Link the game's own guard back, or takes it away again, from his next update after the frame. `true` is \
+the guard the game gives him at a lock-on, no more: he raises his shield, taking it in hand first if it is away, when \
+the target button is held and he could guard then. `false`, how a block starts, lowers it. While any other block holds \
+the guard down, this mod's or another's, it stays down whatever this one says."""
+params = [{ name = "up", type = "bool", doc = "True for the game's own guard, false for none." }]
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Ends the block. A second release does nothing."
+
+[[handle]]
 name = "Duck"
 since = "0.1"
 release = "release"

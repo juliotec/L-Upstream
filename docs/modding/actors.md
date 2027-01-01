@@ -194,6 +194,34 @@ until one shows it does. Who lifted something is the lift events' `lifter` ([Lif
 The [spin-lift](examples/spin-lift) example turns
 Octoroks to face Link and logs what he lifts and throws.
 
+#### A lock-on without the guard
+
+`player.blockLockOnGuard()` (`state.write`) keeps the lock-on and takes the guard out of it. While the block holds his
+guard down, the target button locks Link on as ever, with the game's camera and stance, and he neither raises his shield
+nor draws his weapons for it; a child under a shield too big for him stands and moves instead of crouching under it. The
+same goes for the button held with nothing to lock on to. Hits land that he would have blocked. The guard is then the
+mod's, through the handle:
+
+```js
+import player from "longshot/player";
+const block = player.blockLockOnGuard();   // ZL: locked on, no guard
+block.setGuard(true);                      // the game's own guard, while ZL is held
+block.setGuard(false);                     // down again, still locked on
+block.release();                           // the game's guard again, for good
+```
+
+`setGuard(true)` means the guard the game would give him with no block, no more: he guards while the target button is
+held, with a shield he can raise, and does not guard without it. (With the game's Targeting Type on Toggle, the button
+counts as held from one press to the next.) So a mod cannot make him guard with no lock-on stance through it. Either
+call takes hold at Link's next update, in the middle of a press too. Every mod's blocks count together: while any block
+holds the guard down it is down, whatever the others say. The game's guard is back once every block is released
+(`release()`, a `using` block's end, the mod's stop) or gives it back. A block holds across maps and loads. A mod holds
+at most 16 at once, all mods together 256 (LimitError past either).
+
+What it leaves to the game: attacks, and the draw for them; weapons already in his hands, which stay there with the
+shield lowered; and what enemies make of him, which was not looked into. Feature `player.blockLockOnGuard`; the example
+[manual-guard](examples/manual-guard) raises the guard with a key of its own.
+
 ### Rotation
 
 The game keeps a rotation as a 3x3 matrix; `rotation` is that matrix as three angles in degrees, and `setRotation`
@@ -892,6 +920,7 @@ makes one whose number cannot be read), `game.removeActor(key)`, and `game.damag
 that actor (`player.attention()`, kind 1 unless given), `game.setAttention(null)` to nothing; in the real game, Link
 walks near it. While a mod's `player.blockLockOn()` stands, from the frame after it is taken (Link's next update),
 `game.lockOnBlocked` is true and, as in the game, a `setTarget` or `setAttention` ends at the next frame.
+`game.lockOnGuardBlocked` is true while a `player.blockLockOnGuard()` holds his guard down; the lock-on goes on.
 `game.lockOn(keys)` is one frame of the game's lock-on pick with the button held, its candidates those actors in its own
 order: it takes the first, or the mods' preferred target (`player.preferTarget`) when that is one of them, nothing while
 a block stands, and answers the key it locked on to (or null). While Link is absent or the game is paused it picks

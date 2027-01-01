@@ -113,6 +113,8 @@ A mod's `player.roll()` starts a roll at the next frame, which `game.roll` shows
 he does not roll) and which lasts until `game.setRolling(false)`; `game.setRolling(true)` is the player's own roll, and
 `game.allowRoll(false)` is a moment the game lets him start none (in the air, his hands full). In the real game, read
 `player.state().rolling`.
+`game.lockOnGuardBlocked`: whether his guard at a lock-on is held down now (`player.blockLockOnGuard`, and not given back
+by `setGuard(true)`); in the real game, hold the target button and look.
 And `game.scriptTime`: your mod's script time in each frame since it started, `{ frames: [ms,
 ...], maxMs }`, as the runtime counts it for the [budgets](scripting.md) (its callbacks', its UI flushes' and its
 collector's), on the OS's CPU clock for the script's thread (the fake game's own clocks are the test's, and never run

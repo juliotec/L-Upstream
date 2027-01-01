@@ -192,6 +192,87 @@ under way each reads one flag, as his update does. A pause in the middle of a mo
 root motion, which that speed scales, so nothing of his movement is written. A layer the game holds below 0.1 is left,
 and no product goes below it: the game puts back only speeds of 0.1 and more.
 
+### Link's guard at a lock-on blocked
+
+`player.blockLockOnGuard()` is `game_core::lock_on_guard`. The game has no one call for his guard to refuse: it is four
+answers worked out from his state (the object at his components' +0x358) on the thread that updates him, each at a site
+of its own (`games/oot/sites.toml`), all data sites:
+
+| Site | What the game asks there | While a block holds the guard down |
+|---|---|---|
+| `player.guardAnim` (f_804caa80) | The bit 0x80000 of his flags (+0xe58), an input of his animation machine | The bit reads clear |
+| `player.guardUpper` (f_804bc2d0) | The same bit, as his upper body's animation is picked | The bit reads clear |
+| `player.guardDraw` (f_804c60d0) | Whether he draws for the guard: the last test of the shield's branch, after an attack's draw has answered | With the target button held, bit 0 of w8 set: no. Without it, the game's answer |
+| `player.crouchGuard` (f_80819b00) | Whether he crouches under his shield (a child with a big one): the target button held, bit 2 of the byte at +0x50's pointer | The bit reads clear |
+
+The bit 0x80000 is set by the lock-on's own actions: LockOnWait (f_80992dd0), LockOnMove (f_806d77a0) and a back flip's
+landing (f_827b6b20). What blocks a hit goes with the raised shield's animation, so with the bit clear at both places the
+hit lands; nothing about hits is hooked. f_80819b00 answers for every place that asks whether he crouches, the crouch's
+own state among them, so a crouch that stands ends too.
+
+The target button here is the one of his own keys (f_80594ab0): with the game's Targeting Type on Toggle it reads held
+from one press to the next. The draw's branch has a second way in, his status 13 (0x2000 of the 64-bit word at +0x20),
+with the button not held. No code sets that status by itself; two AI nodes that take the number from a file can, and
+none of Link's own files asks for 13 (the shared action modules and the events' files were not read). That draw is not
+the lock-on's, so it stays the game's.
+
+The main thread publishes one flag at the frame's serial point (`services.lock_on`, `game_core::lock_on_guard::hold`):
+whether any running mod that holds `state.write` has a block whose guard is down. The sites have callbacks only while it
+is set: the flag goes up before they are set and down before they are cleared, so with no block each site costs its
+flag's load, and a callback still running as a block ends changes nothing. An update of his that overlaps the switch may
+see some of the four sites before it and some after; the next is whole. Each callback changes one register the game is
+about to test, for Link's own object only (its actor's components name it back), and writes nothing to the game's memory,
+so nothing has to be put back. A block only takes the guard away: `setGuard(true)` is no block of that handle's, and
+nothing makes him guard where the game would not.
+
+In the game (2026-12-27, Windows, GeForce RTX 5080, 60 fps, runs 20261227-201012 to 20261227-212657, a test mod in
+Hyrule Field with one Wolfos): with a block, ZL locked on, nothing was drawn and every hit landed; without one, the same
+press drew and guarded with a shield (the child under the Hylian Shield crouched, with no draw). The adult ran it with
+the Hylian Shield, the Mirror Shield, no shield and a two-handed sword, the child with the Hylian Shield (his crouch),
+the Deku Shield and no shield. With Targeting Type on Toggle and ZL let go the lock-on stood, and hits landed with a
+block and were guarded without one (the adult's Hylian Shield, the child's Hylian and Deku Shields; weapons already in
+hand, so the draw was not seen there). ZL held with nobody there: with a block nothing was drawn and the shield hung at
+his side, without one he raised it (adult and child), and drew first when his weapons were away (seen for the adult).
+`setGuard` four times in one held press took and gave the guard each time. The same back flips, side hops, jump attacks
+and sword swings played with and without a block, and swings at the Wolfos landed in both. The first attack with ZL not
+held drew the sword with a block too (adult and child), by the animations the game asked for without one (child). A
+sword and shield already in hand stayed there, lowered. A block held across a map change; with two mods the guard was
+back only once both gave it, and a restart of one mod ended its block. ZR's bow came out and charged with and without a
+block; the draw before it was not compared from the same start. No fault in any run.
+
+The one-press switching and the moves also ran at 30 and 120 fps, with the same results, before the draw's site looked
+at the target button (runs 20261227-090312 to 20261227-093012); they were not run again since. `HOS_FRAME_COST`, ZL held
+with nobody there at 60 fps, medians of two rounds each: `services.lock_on` 1.5 and 1.6 us a frame without a block, 2.1
+and 2.0 with one; none of the four sites is named in the report's lines, which the log cuts after about 34 sites; the
+last one named on the threads that update him took 1.8 to 2.6 us a frame, so each of the four took no more than that.
+
+Other enemies and the hammer (2026-12-27, the same PC and place, runs 20261227-222358, 20261227-222742 and
+20261227-225021, before the game's own code moved to `games/oot`; the adult with the Hylian Shield, a test mod making
+the example `manual-guard`'s calls): Wolfos, White Wolfos, Stalchild, weak Stalfos, club Moblin, Keese, blue and red
+Tektites and ReDead. With a block and ZL locked on he drew nothing and did not guard against any of them, and seven of
+the nine landed hits (the Stalchild's lock-on was lost within about a second, and the ReDead did not hit him). After
+`setGuard(true)` he drew against all nine and blocked hits from five (both Wolfos, the weak Stalfos, both Tektites;
+the last three landed one each too); the other four landed none then. The hammer, put on the item button by the test,
+swung and hit a Wolfos with the guard taken and given back; with it in hand he blocked nothing either way. With the
+example itself on, ZL alone gave no draw and no guard against a Wolfos, a Stalchild, a weak Stalfos and a club Moblin.
+Not seen: Linux.
+
+Attacking with ZL held (2027-01-01, the same PC, 60 fps, run 20270101-172115; weapons away at the start, the adult with the
+Hylian Shield, the child with the Deku Shield, one Wolfos): with a block the lock-on drew nothing, the first press of the
+sword's button drew the sword and swung, and with it in hand he still guarded nothing and hits landed.
+
+The example's own key (2027-01-01, the same PC, the game's window in front, one Wolfos, the adult with the Hylian
+Shield, ZL held throughout; runs 20270101-160100 and 20270101-170713): the G key held 10 s, two hits blocked and none
+landed. Before it four landed and none was blocked, and after it hits landed again. An earlier form of the example had R
+on the controller too, by an action's `consume` beside an empty `pad.intercept`: about 9 s of it, pressed over the control
+bridge, guarded the same and opened no menu; without the `pad.intercept` R opened the game's item menu for about a second
+(issue 4963), so the example has the key alone.
+
+Frame times (2027-01-01, the same PC, ZL held with nobody there, no frame cap; `main` 66ad390d23 and f9224319e7, three runs
+each in turn, medians of 40 s stretches): 179.0 fps on `main`, 170.1 without a block and 171.3 with one. Other programs
+took 2.3 to 4.6 processor cores meanwhile, more in the runs of f9224319e7, and fps fell with that load from run to run, so
+these show no cost of the hooks and do not rule out a small one. The GPU's time was 3.10 ms a frame in all three.
+
 ### Link's preferred lock-on target
 
 `player.preferTarget(actor)` picks among the game's own candidates where the game picks. The attention system's update

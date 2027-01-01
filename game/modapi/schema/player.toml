@@ -14,16 +14,18 @@
 # player.naviOwner and player.naviClass). His lock-on blocked (blockLockOn) is game_core::player::lock_on_link_update,
 # made by Link's own update (the site player.update) while the main thread publishes a block after the update
 # listeners (hold_lock_on_block), through the game's own clear (the named locations player.attentionClear and
-# player.attentionClass). The target he prefers (preferTarget) is game_core::player's prefer_target, published by the
-# same step as a table for the site player.lockOnPick, where the attention system takes his first candidate
-# (game_core::player::site_pick). A roll asked of him (roll) is game_core::roll: six sites, player.rollButton to
-# player.rollTurn, which do nothing until one is asked for; his rolls' rate (setRollRate) is
-# game_core::anim's, over his body's layers where his animations advance (actors.animAdvance).
+# player.attentionClass). His guard at a lock-on held down (blockLockOnGuard) is game_core::lock_on_guard, published by
+# the same step: the sites player.guardAnim, player.guardUpper, player.guardDraw and player.crouchGuard, where the game
+# asks whether he guards, draws for it or crouches under his shield. The target he prefers (preferTarget) is
+# game_core::player's prefer_target, published by the same step as a table for the site player.lockOnPick, where the
+# attention system takes his first candidate (game_core::player::site_pick). A roll asked of him (roll) is
+# game_core::roll: six sites, player.rollButton to player.rollTurn, which do nothing until one is asked for; his rolls'
+# rate (setRollRate) is game_core::anim's, over his body's layers where his animations advance (actors.animAdvance).
 
 [namespace]
 name = "player"
 since = "0.1"
-doc = "Link: position, velocity, health, rupees, the highest point of his jump, his gait and movement speed, his own actor, what he is Z-targeting (and keeping him from it) and what Navi points out."
+doc = "Link: position, velocity, health, rupees, the highest point of his jump, his gait and movement speed, his own actor, what he is Z-targeting (and keeping him from it, or from guarding as he does) and what Navi points out."
 
 [[function]]
 name = "state"
@@ -94,6 +96,26 @@ block; a press in the frame after the release locked on in 5 frames, as with no 
 without the block. Among three Deku Babas Inside the Deku Tree: a block taken in Kokiri Forest still held after the \
 map change, and one taken while locked on to one ended the lock-on in the next frame."""
 returns = { type = "LockOnBlock", doc = "The block, standing until it is released or the mod stops." }
+throws = ["LimitError"]
+
+[[function]]
+name = "blockLockOnGuard"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Locks on without the guard: while the block holds his guard down, the target button locks Link on and gives \
+him his Z-target stance as ever, and he neither raises his shield nor draws his weapons for it; a child under a \
+shield too big for him stands and moves instead of crouching under it. The same goes for the button held with nothing \
+to lock on to. Hits land that he would have blocked. Target, camera, movement and attacks stay the game's: he still \
+draws to attack. The guard is then the mod's: the block's `setGuard(true)` gives him the game's own guard back for as \
+long as the mod wants it, and `setGuard(false)` takes it away again, in the middle of a lock-on too, with no new \
+press of the button. It never makes a guard the game would not: with the guard up he guards as he would with no \
+block, so only while the target button is held, and only with a shield he can raise. Weapons already in his hands \
+stay there, his shield lowered. The block starts with the guard down, from Link's next update after the frame, and \
+holds across maps and loads. Every mod's blocks count together: his guard is down while any block holds it down. Once \
+each is released (its `release()`, a `using` block's end, the mod's stop) or gives it back, it is the game's again. \
+At most 16 at once for a mod, and 256 for all mods together (LimitError past either)."""
+returns = { type = "LockOnGuardBlock", doc = "The block, with the guard down, standing until it is released or the mod stops." }
 throws = ["LimitError"]
 
 [[function]]

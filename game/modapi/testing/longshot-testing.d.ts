@@ -1155,6 +1155,9 @@ declare module "longshot/testing" {
      *  after the block, a lock-on that stood (setTarget) ends, none starts, and Navi attends to nothing
      *  (setAttention). */
     readonly lockOnBlocked: boolean;
+    /** Whether Link's guard at a lock-on is held down now (a mod's `player.blockLockOnGuard`), as his update reads it:
+     *  from the frame after the block, and not while `setGuard(true)` gives it back. */
+    readonly lockOnGuardBlocked: boolean;
     /** The map's navmesh for `nav.closest` and `nav.path`: flat walkable areas (x and z from `min` to `max`, at height
      *  `y`), each query answered at once: the closest point of them within its radius; a path straight within one
      *  area, else through the middle of where the areas meet (edges touching or overlapping, heights within 0.5 m),
