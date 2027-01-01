@@ -434,7 +434,7 @@ never overwritten, and the folders emptied are removed. The profile's game saves
 
 These checks depend on the game's save and load paths.
 
-- **Reads and reloads.** Opening a slot's `progress.sav` for reading tells the storage service to load that slot. File select previews normally read `caption.sav`. A path that restores a game from memory without reading `progress.sav`, such as a game-over recovery, would leave the working mod data unchanged.
+- **Reads and reloads.** Opening a slot's `progress.sav` for reading tells the storage service to load that slot. File select previews normally read `caption.sav`. Try Again reads the slot too, except after Ganondorf has fallen: from the castle's escape on the game reads a temporary save of its own, and the working mod data goes back to what it was when that was written, still the same slot's. A path that restores a game from memory and reads neither would leave the working mod data unchanged.
 - **Slot creation.** Longshot uses the title screen to recognize a new playthrough. If the game cannot report its state for a frame, Longshot may have missed the title screen. Until Longshot sees it for the first time or sees it again after such a gap, creating a different slot while one is loaded can start a new game with empty mod data. A pending save for that slot or an active write for the current playthrough keeps the working data.
 - **Save profiles.** With a `saves = "separate"` mod on, the log says `fs: the saves are kept in ...` with the
   profile's folder before any save is read, the file select shows no slot of the player's own, and a save made there

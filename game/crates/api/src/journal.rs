@@ -276,6 +276,8 @@ struct WriteEntry {
     /// The save asked that marked it ([`Journal::save_asked`]'s number; 0 none): a save written holds it only when
     /// that save's own snapshot is that one or later ([`Journal::saved_at`]).
     asked: u32,
+    /// The temporary saves asked before it was made ([`Journal::temporary_asked`]): it is in every later one.
+    temporaries: u32,
 }
 
 /// The frames an item's undo waits for other mods' writes of the item to settle, or for a game that answers "not now",
@@ -339,6 +341,8 @@ pub struct Journal {
     grants_held: Vec<(u32, u32)>,
     /// The saves asked so far ([`Journal::save_asked`]): each one's snapshot is its number.
     saves_asked: u32,
+    /// The temporary saves asked so far ([`Journal::temporary_asked`]), counted apart: no slot's save.
+    temporaries: u32,
 }
 
 /// What [`Journal::frame`] did for one mod, for the caller's log line.
@@ -431,11 +435,11 @@ impl Journal {
         // (the same mod writing the same place again before a save took it: one entry, its first "before" kept, so
         // a flag or a cheat's bytes written every frame do not fill the journal; back to where it started, nothing to
         // undo. Only while no other mod wrote that place since: merged past another mod's entry, the first "before"
-        // would undo that mod's live change, so a new entry is pushed instead)
-        if let Some(at) = self
-            .writes
-            .iter()
-            .rposition(|e| e.id == *id && e.state == SaveState::Made && !e.undoing && same_kind(&e.write, &write))
+        // would undo that mod's live change, so a new entry is pushed instead. Nor past a temporary save, which holds
+        // the entry as it was)
+        let (temporaries, raw) = (self.temporaries, matches!(write, Write::Memory { .. }));
+        let open = |e: &WriteEntry| e.state == SaveState::Made && !e.undoing && (raw || e.temporaries == temporaries);
+        if let Some(at) = self.writes.iter().rposition(|e| e.id == *id && open(e) && same_kind(&e.write, &write))
             && !self.writes.iter().skip(at + 1).any(|e| {
                 overlaps(&e.write, &write)
                     && (e.id != *id || matches!(write, Write::Native(_)) && !same_kind(&e.write, &write))
@@ -479,6 +483,7 @@ impl Journal {
             waited: 0,
             held: false,
             asked: 0,
+            temporaries: self.temporaries,
         });
         self.change(id, 1, 0);
         self.publish();
@@ -638,6 +643,30 @@ impl Journal {
     /// every write saved to another slot (that slot's state is not the game's now).
     pub fn loaded(&mut self, slot: i32) {
         self.writes.retain(|e| e.state == SaveState::Saved && e.slot == Some(slot));
+        self.grants_held.clear();
+        self.undo_asked.clear();
+        self.lost.clear();
+        self.stops.clear();
+        self.recount();
+    }
+
+    /// The game writes its temporary save, in no slot: its number, for [`Journal::temporary_read`]. Nothing is marked as
+    /// asked for a slot's save, so no grant an undo takes back later waits for one, and none that waits is let go.
+    pub fn temporary_asked(&mut self) -> u32 {
+        self.temporaries += 1;
+        self.temporaries
+    }
+
+    /// The game's temporary save was read, written when `slot` was played (`None`: a game not saved yet), its number `n`
+    /// ([`Journal::temporary_asked`]; `None`: not known). What was made before it is in that save and stays unsaved, so
+    /// it can still be put back; what was made since is gone, as at a load, and so are the raw bytes.
+    pub fn temporary_read(&mut self, slot: Option<i32>, n: Option<u32>) {
+        self.writes.retain(|e| match e.state {
+            SaveState::Saved => slot.is_some() && e.slot == slot,
+            SaveState::Asked | SaveState::Made => {
+                n.is_some_and(|n| e.temporaries < n) && !matches!(e.write, Write::Memory { .. })
+            }
+        });
         self.grants_held.clear();
         self.undo_asked.clear();
         self.lost.clear();
@@ -2147,6 +2176,52 @@ mod tests {
     }
 
     #[test]
+    fn a_temporary_save_read_keeps_what_it_holds_to_be_undone() {
+        let main = MainThread::for_tests();
+        let a = ModId::new("a/mod");
+        let mut j = Journal::new();
+        j.write(&main, &a, flag(1, 0, 1));
+        j.save_asked();
+        j.saved(0);
+        j.write(&main, &a, flag(2, 0, 1));
+        let n = j.temporary_asked();
+        j.write(&main, &a, flag(3, 0, 1));
+        // (a slot's save asked since marks both, and a later temporary save was not written whole)
+        j.save_asked();
+        j.temporary_asked();
+        j.temporary_read(Some(0), Some(n));
+        assert_eq!(
+            j.count(&a),
+            Counts { saved: 1, unsaved: 1, ..Counts::default() },
+            "the third is gone with the play"
+        );
+        j.temporary_read(Some(0), None);
+        assert_eq!(j.count(&a), Counts { saved: 1, ..Counts::default() }, "not known: as a load of the slot");
+        j.temporary_read(None, None);
+        assert_eq!(j.count(&a), Counts::default());
+    }
+
+    /// A flag written before the temporary save and again after it: the save holds the first value, and that write can
+    /// still be undone once it is read.
+    #[test]
+    fn a_write_after_a_temporary_save_is_not_merged_into_the_one_it_holds() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let a = ModId::new("a/mod");
+        let mut j = Journal::new();
+        let mut g = Game::delayed();
+        j.write(&main, &a, flag(1, 0, 1));
+        let n = j.temporary_asked();
+        j.write(&main, &a, flag(1, 1, 2));
+        j.write(&main, &a, flag(1, 2, 3));
+        assert_eq!(j.count(&a).unsaved, 2, "after it they are one again");
+        j.temporary_read(Some(0), Some(n));
+        g.flags.insert(1, 1);
+        assert_eq!(stop(&mut j, &mut g, &a), (1, 0));
+        assert_eq!(g.flags[&1], 0, "back to before the first");
+    }
+
+    #[test]
     fn a_write_saved_while_undoing_is_not_undoing_any_more() {
         let main = MainThread::for_tests();
         let a = ModId::new("a/mod");
@@ -2160,6 +2235,12 @@ mod tests {
 
     impl Journal {
         pub(crate) fn overlap_regression_hold_undone(&mut self, ask: impl FnOnce(&mut Journal)) {
+            self.undone_after(ask);
+            assert!(self.grants_undone().is_empty(), "the grant still waits for that first request");
+        }
+
+        /// A mod's grant (tag 7) shown by the pouch, then `ask`, then the mod stopped and the item taken back.
+        pub(crate) fn undone_after(&mut self, ask: impl FnOnce(&mut Journal)) {
             let a = ModId::new("me/mod");
             let mut g = Game::delayed();
             item(self, &mut g, &a, given("Item_Bomb", 1), 7);
@@ -2169,7 +2250,6 @@ mod tests {
             ask(self);
             assert_eq!(stop(self, &mut g, &a), (1, 0));
             assert_eq!(g.held("Item_Bomb"), 0, "the delayed game undid the grant");
-            assert!(self.grants_undone().is_empty(), "the grant still waits for that first request");
         }
     }
 }

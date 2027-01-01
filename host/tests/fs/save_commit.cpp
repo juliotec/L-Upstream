@@ -2217,6 +2217,62 @@ TEST_CASE("read-only save, cache and temp mounts stay in place, without save_loc
   }
 }
 
+TEST_CASE("the game's temporary save tells when it is written and read, for the account played") {
+  Fs f = fresh("temporary-save");
+  f.mount();
+  const auto mount = hos_fs_save_mount();
+  REQUIRE(mount != 0);
+  REQUIRE(f.call(H_temp, {f.put(4096, "savt", 5)}) == 0);
+  const auto at = [&](const std::string& name) { return f.put(256, ("savt:/" + name).c_str(), name.size() + 7); };
+  const auto open = [&](const std::string& name, uint64_t mode) {
+    REQUIRE(f.call(H_open, {1024, at(name), mode}) == 0);
+    uint64_t h;
+    return memcpy(&h, test_guest + 1024, 8), h;
+  };
+  const std::string name = "TemporaryGame.sav";
+  const auto notes = [&](std::vector<int> kinds) {
+    std::vector<FileNote> want;
+    for (const int k : kinds) want.emplace_back(k, name, mount);
+    CHECK(file_notes == want);
+    file_notes.clear();
+  };
+
+  file_notes.clear();
+  uint64_t h;
+  CHECK(f.call(H_open, {1024, at(name), 1}) != 0);   // (none yet: nothing read)
+  REQUIRE(f.call(H_create, {at(name), 0}) == 0);
+  notes({});
+  h = open(name, 3);
+  notes({6});
+  CHECK(f.write(h, "the escape") == 0);
+  CHECK(f.call(H_flush, {h}) == 0);
+  notes({});
+  f.close(h);
+  notes({7});
+  h = open(name, 1);
+  notes({9});
+  CHECK(f.read(h, 10) == "the escape");
+  f.close(h);
+  notes({});
+
+  f.close(open(name, 3));   // (nothing written)
+  notes({6, 8});
+  h = open(name, 3);
+  CHECK(f.call(H_write, {h, 0, ALL, 4, 0}) != 0);
+  f.close(h);
+  notes({6, 8});
+
+  REQUIRE(f.call(H_create, {at("Other.sav"), 0}) == 0);   // (another file of that storage, and one of its name in a slot)
+  h = open("Other.sav", 3);
+  CHECK(f.write(h, "other") == 0);
+  f.close(h);
+  f.close(open("Other.sav", 1));
+  f.create("slot_00/" + name);
+  f.close(f.open("slot_00/" + name, 1));
+  notes({});
+  f.unmount();
+}
+
 // ---- cases that need a process of their own from its start (the save folder is chosen once a run) ----
 static int run_case(const char* name) {
   dup2(1, 2);   // (its failures in the output the case reads)

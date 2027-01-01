@@ -40,13 +40,18 @@ void hos_vcore_back(void) { if (!held) held = 1, takes++; }
 
 /* resolve_path builds the prompt file on the first open. */
 typedef struct { int handles, writers; char work[HOS_FS_PATH]; } Save;
-enum { MOUNT_PLAIN, MOUNT_STAGED, MOUNT_DIRECT, SLOT_PROGRESS = 1, SAVE_READ = 1, SAVE_UNKNOWN_LOAD = 5 };
+enum { MOUNT_PLAIN, MOUNT_STAGED, MOUNT_DIRECT, SLOT_PROGRESS = 1, SAVE_READ = 1, SAVE_UNKNOWN_LOAD = 5,
+       SAVE_TEMPORARY_STARTED = 6, SAVE_TEMPORARY_READ = 9 };
 typedef struct { Save *owner; uint64_t serial; int mode; } SaveMount;
 static Save staged;
 static int mount_current(SaveMount access) { (void)access; return 1; }
 static int slot_directory(const char *p) { (void)p; return -1; }
 static int slot_part(const char *p) { (void)p; return 0; }
 static void save_slot_note(SaveMount access, int kind, const char *relative) { (void)access; (void)kind; (void)relative; }
+/* (which path is the game's temporary save, and the notes of its close: host/tests/fs/save_commit.cpp's) */
+static int temporary_told;
+static int temporary_save(const char *p) { return !strcmp(p, "savt:/temporary"); }
+static void temporary_save_note(int kind) { temporary_told = kind; }
 static void slot_changed(Save *owner, const char *p) { (void)owner; (void)p; }
 static int save_path_aliased(Save *owner, const char *p) { (void)owner; (void)p; return 0; }
 static int save_file_aliased(HANDLE h) { (void)h; return 0; }
@@ -104,7 +109,7 @@ static HosRomfsFile *hos_romfs_open(const char *rel) {
     return rom_found ? &rom_file : NULL;
 }
 static void hos_romfs_file_close(HosRomfsFile *f) { (void)f; }
-typedef struct { HANDLE h; HosRomfsFile *rom; int writable, aliased; char path[HOS_FS_PATH]; Save *save; char relative[HOS_FS_PATH]; void *kept; } Handle;
+typedef struct { HANDLE h; HosRomfsFile *rom; int writable, aliased, temporary; char path[HOS_FS_PATH]; Save *save; char relative[HOS_FS_PATH]; void *kept; } Handle;
 static void save_kept_retry(void) {}
 static void *save_kept_open(Save *s, HANDLE h, const char *relative, const char *path, int aliased) { (void)s; (void)h; (void)relative; (void)path; (void)aliased; return NULL; }
 static uint64_t new_handle(Handle *h) { free(h); return 7; }
@@ -229,6 +234,22 @@ int main(void) {
     path_writable = 0;
     r = open_file(STORY, 1, 1);
     check(r == 0 && movies_told == 2 && !strcmp(movie_told, STORY), "the next movie that opens is told");
+
+    /* the game's temporary save: told as it opens, to write or to read, and by no other file or a failed open */
+    path_ok = 1, path_writable = 1, create_ok = 1;
+    r = open_file("savt:/temporary", 3, 1);
+    check(r == 0 && temporary_told == SAVE_TEMPORARY_STARTED, "the temporary save opened to write is told");
+    r = open_file("savt:/temporary", 1, 1);
+    check(r == 0 && temporary_told == SAVE_TEMPORARY_READ, "the temporary save opened to read is told");
+    temporary_told = 0;
+    open_file("savt:/other", 1, 1);
+    create_ok = 0;
+    open_file("savt:/temporary", 1, 1);
+    create_ok = 1, path_writable = 0;
+    open_file("savt:/temporary", 1, 1);
+    path_ok = 2, path_writable = 1;
+    open_file("savt:/temporary", 1, 1);
+    check(!temporary_told, "another file, one not there, one of the game's own and one in a save tell nothing");
     if (!bad) puts("ok");
     return bad;
 }

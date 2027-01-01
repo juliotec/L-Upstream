@@ -2023,7 +2023,8 @@ void game_save_write_started(uint64_t write, int slot, uint64_t mount, int64_t a
 // `path` must point to a NUL-terminated path for the duration of this call, or be null.
 void game_save_repair(const char *path);
 
-// Queue a load or directory change on its original mount. Writes take the identified path below.
+// Queue a load, a directory change or a moment of the temporary save on its original mount. Writes of a slot take the
+// identified path below.
 //
 // # Safety
 //

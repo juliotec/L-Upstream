@@ -408,7 +408,7 @@ static void make_dirs(const char *path) {   /* every parent of path */
 typedef struct { char name[HOS_FS_PATH]; int is_dir; uint64_t size; } ExtraEntry;   /* (a listed folder's mod-only entries) */
 typedef struct {
     SaveSlot *pair;
-    int slot, part, spoiled, aliased;
+    int slot, part, spoiled, aliased, temporary;   /* (temporary: the game's temporary save, open for writing) */
     uint64_t data_end;
     HANDLE h; int writable; HANDLE find; WIN32_FIND_DATAA fd; int find_done, is_dir; char path[HOS_FS_PATH];
     ExtraEntry *extras; int nextras, extra_pos;
@@ -481,7 +481,8 @@ static int slot_part(const char *path) {
     return 0;
 }
 
-enum { SAVE_READ = 1, SAVE_CREATED = 3, SAVE_DELETED = 4, SAVE_UNKNOWN_LOAD = 5 };
+enum { SAVE_READ = 1, SAVE_CREATED = 3, SAVE_DELETED = 4, SAVE_UNKNOWN_LOAD = 5, SAVE_TEMPORARY_STARTED = 6,
+       SAVE_TEMPORARY_WRITTEN = 7, SAVE_TEMPORARY_DISCARDED = 8, SAVE_TEMPORARY_READ = 9 };   /* save_notes.rs has them too */
 
 static void save_slot_note(SaveMount access, int kind, const char *relative) {
     AcquireSRWLockShared(&mount_lock);
@@ -495,6 +496,27 @@ static void save_slot_note(SaveMount access, int kind, const char *relative) {
             if (uid && slot >= 0) game_save_slot_deleted(uid, slot, access.serial);
         }
     }
+    ReleaseSRWLockShared(&mount_lock);
+}
+
+/* The game's temporary save, a file in the temporary storage and in no slot: it is written at places of the castle's
+   escape and before the last fight, and Try Again reads it from there on instead of the slot's progress.sav. */
+#define TEMPORARY_SAVE "TemporaryGame.sav"
+static int temporary_save(const char *path) {
+    char at[HOS_FS_PATH];
+    if ((size_t)snprintf(at, sizeof at, "%s\\temp\\" TEMPORARY_SAVE, hos_user_dir) >= sizeof at) return 0;
+    for (char *p = at; *p; p++) if (*p == '/') *p = '\\';
+#ifdef _WIN32
+    return !_stricmp(path, at);
+#else
+    return !strcmp(path, at);
+#endif
+}
+
+/* It belongs to the account played, whose folder it is not in. */
+static void temporary_save_note(int kind) {
+    AcquireSRWLockShared(&mount_lock);
+    if (active_save.serial) game_save_note(kind, TEMPORARY_SAVE, active_save.serial);
     ReleaseSRWLockShared(&mount_lock);
 }
 
@@ -1925,6 +1947,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
     if (want_write && !writable) { if (away) hos_vcore_back(); RET(R_PATH_NOT_FOUND); return; }
     const int slot_read = !want_write && access.serial && access.mode != MOUNT_PLAIN &&
                           slot_directory(relative) >= 0 && slot_part(relative) == SLOT_PROGRESS;
+    const int temporary = !access.owner && writable && temporary_save(path);
     char mounted_path[HOS_FS_PATH];
     if (slot_read) snprintf(mounted_path, sizeof mounted_path, "%s", path);
     /* (mkw-recomp) HOS_NO_MOVIES=1: MKW's WebM movies (cup openings, billboards, emblems) are not found, and the
@@ -2027,6 +2050,10 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
         const int known = !strcmp(path, mounted_path) && (save || !save_path_aliased(access.owner, relative)) &&
                           !save_file_aliased(h);
         save_slot_note(access, known ? SAVE_READ : SAVE_UNKNOWN_LOAD, relative);
+    }
+    if (temporary) {
+        fh->temporary = want_write;
+        temporary_save_note(want_write ? SAVE_TEMPORARY_STARTED : SAVE_TEMPORARY_READ);
     }
     G64(ARG(0)) = new_handle(fh);
     if (saving) { ReleaseSRWLockExclusive(&save_lock); if (away) hos_vcore_back(); }
@@ -2234,7 +2261,7 @@ static void fs_set_file_size(Ctx *c, Handle *fh) {
 }
 HLE(_ZN2nn2fs11SetFileSizeENS0_10FileHandleEl) { save_handle_call(c, fs_set_file_size, 0); }
 static void fs_flush_file(Ctx *c, Handle *fh) {
-    if (!fh->rom && !FlushFileBuffers(fh->h) && fh->pair) fh->spoiled = 1;
+    if (!fh->rom && !FlushFileBuffers(fh->h) && (fh->pair || fh->temporary)) fh->spoiled = 1;
     RET(0);
 }
 HLE(_ZN2nn2fs9FlushFileENS0_10FileHandleE) { save_handle_call(c, fs_flush_file, 0); }
@@ -2259,6 +2286,8 @@ static void fs_close_file(Ctx *c, Handle *fh) {
     }
     if (fh->kept) save_kept_close(fh->kept, closed);
     slot_closed(fh, good);
+    if (fh->temporary)
+        temporary_save_note(good && !fh->spoiled && fh->data_end ? SAVE_TEMPORARY_WRITTEN : SAVE_TEMPORARY_DISCARDED);
     if (fh->writable && fs_trace()) hos_log("fs: close %s, written %d, result %d", fh->path, fh->written, closed);
     free_handle(ARG(0));
     free(fh);

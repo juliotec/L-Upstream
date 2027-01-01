@@ -188,7 +188,8 @@ back to queued), then saved (the game saved after it: one with a key is kept so 
 without is dropped). A load is what storage tells (a slot's `progress.sav` opened to be read, from the title or the
 pause menu, one whose slot is not known, the title screen), or `save.load`; a load only the flags say (the container
 replaced, more than 64 checks at once, a song forgotten) puts back the grants given 600 frames ago or more. A lasting
-place back to 0 puts none back ([Checks](#checks)).
+place back to 0 puts none back ([Checks](#checks)). The game's temporary save read puts back only what it does not have
+(below).
 Each grant belongs to the save slot whose playthrough was loaded when it was made. The queue is one
 file per save tree, `longshot_mod_items.txt`, as each tree has slots of its own: a launcher profile's run
 (`LONGSHOT_PROFILE`, the services' `launcher_profile`) keeps it in the profile's `saves/modstore/` (so when `--user` is
@@ -198,6 +199,12 @@ before. No other run reads that one: an older Longshot kept every profile's gran
 would be given in whatever is played. The game's build record says so (`items_per_save_tree`, `game/features.txt`), and
 the builder's sandboxes give a profile's start the user folder's file only for a game without it. It is written whole at a frame's end when it changed, one line a grant:
 `<q|g|s> <slot> <count> <mod id> <item> <key>` (the module doc of `game/crates/api/src/services/items.rs` has the rest).
+
+From the castle's escape on, after Ganondorf has fallen, Try Again reads no slot but the game's **temporary save**
+(`temp/TemporaryGame.sav`, one file, in no slot). The host tells storage when that file is written and when it is read
+(`Note::TemporaryWritten`, `TemporaryRead`). A read puts the slot and the mods' `storage.save` data back to what they
+were as it was written. A grant given before that stays given, and one given after it is given again. A temporary save
+Longshot did not see written gives every given grant again. No grant is given while the file is being written.
 
 Windows 11 game runs confirmed that a mod's Boomerang grant arrived in play and stayed out of the same slot in
 another launcher profile using the same user folder, both with and without AppContainer confinement. In a confined
@@ -454,10 +461,15 @@ These cases still need in-game verification:
   firing one check with its map and id, a save loaded from the title reporting no old chest, one loaded from the pause
   menu with fewer chests open telling a reset and no check, and a game over's Try Again (which saves and reloads the
   map, the flags kept) telling nothing, were seen in game runs.)
-- Loading a pre-grant save within the same session gives the grant again, and loading a save made after the grant
-  leaves it saved. A grant given, an enemy beaten and a change of map with no save between, 600 frames after the grant:
-  it is not given again. Try Again in the final battle, which reads a save of its own and no `progress.sav`, with a
-  grant given since that save. Slot deletion, starting a new game in a used slot, and copying a save also need a game run.
+- Slot deletion, starting a new game in a used slot, and copying a save, each with grants in the queue. (Windows game
+  runs saw a pre-grant save loaded within the same session give the grant again, once, and a save made after the grant
+  leave it saved. A grant given, an enemy beaten and a change of map with no save between, more than 600 frames after
+  the grant, gave nothing again.)
+- Try Again from the game's temporary save: in the last fight reached through the escape, with a grant from another
+  player, and on Linux. (Windows game runs saw it give again only the grants given since that save, in the escape and
+  in the last fight, reached by a shortcut. There the slot was gone for nine frames and came back. The ending gave no
+  grant. On loading the finished slot in a new start of the game each unsaved grant came once.)
+- A grant asked for in the credits, while no slot is known, is given once in the slot the game reads next.
 - Grant queues stay separate on Linux and Steam Deck, with and without confinement, and when the Longshot Launcher
   starts a portable profile. A confined profile start of an older game still writes the user folder's queue.
 - A reward changes a pot's or an enemy's drop, its model and what reaches the pouch; an event's gift and its count

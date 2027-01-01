@@ -165,13 +165,24 @@ pub enum Note {
     Unstaged(i32),
     /// A host write with an identity shared by every phase.
     Write(SaveWriteEvent),
+    /// The game opened its temporary save for writing: from here on it holds the playthrough as it is now. It is a file
+    /// of its own, in no slot, that Try Again reads after Ganondorf fell.
+    TemporaryStarted,
+    /// The temporary save was written and closed whole.
+    TemporaryWritten,
+    /// The temporary save's writing failed, or put nothing in it.
+    TemporaryDiscarded,
+    /// The game opened its temporary save to read it: the playthrough goes back to what that holds.
+    TemporaryRead,
     /// The active writable account changed. A missing UID means this mount cannot own a store.
     Mount(Option<u128>),
 }
 
 impl Note {
-    fn is_load(self) -> bool {
-        matches!(self, Self::Read(_) | Self::UnknownLoad)
+    /// Whether the game reads a save: a slot's, or its temporary one.
+    #[must_use]
+    pub fn is_load(self) -> bool {
+        matches!(self, Self::Read(_) | Self::UnknownLoad | Self::TemporaryRead)
     }
 }
 
@@ -274,6 +285,15 @@ pub(crate) enum GrantChange {
         /// The slot it was saved into.
         to: i32,
     },
+    /// The game writes its temporary save: it will hold what was given up to `through`.
+    TemporaryStarted {
+        /// Order of the file's open for writing.
+        through: u64,
+    },
+    /// The temporary save last started was written whole.
+    TemporaryWritten,
+    /// The temporary save was read: what was given since it was written is gone from the pouch, the rest is there.
+    TemporaryRead,
 }
 
 /// What became of a save slot's playthrough, for the items' grant queue (`services::items`), in the notes' order.
@@ -553,8 +573,16 @@ struct Staged {
 
 struct Snapshot {
     grant_cut: u64,
+    /// Its number of [`Journal::save_asked`], or a temporary save's of [`Journal::temporary_asked`].
     journal: Option<u32>,
     stores: Vec<Staged>,
+}
+
+/// What the mods had of the playthrough when the game wrote its temporary save.
+struct Temporary {
+    slot: Option<i32>,
+    unknown_load: bool,
+    snapshot: Snapshot,
 }
 
 /// The destination and source of an open write survive a load or a change of account.
@@ -1006,6 +1034,10 @@ struct Inner {
     request_expiry_reported: bool,
     unpublished_warning: Option<(i64, u64)>,
     writes: Vec<Attempt>,
+    /// The temporary save as last written, and one open for writing. The file outlives a return to the title screen, and
+    /// so do they; another account's are not this one's.
+    temporary: Option<Temporary>,
+    temporary_open: Option<Temporary>,
     last_started: u64,
     /// The highest write whose commit was handled.
     published: u64,
@@ -1276,12 +1308,14 @@ impl Inner {
                 .collect::<Vec<_>>();
             j.save_asked_keeping(&held)
         });
-        let stores = self
-            .stores
+        Snapshot { grant_cut: 0, journal, stores: self.staged_stores() }
+    }
+
+    fn staged_stores(&self) -> Vec<Staged> {
+        self.stores
             .iter()
             .map(|s| Staged { refused_from: s.refused_from, touched: s.sc[2].touched, data: s.sc[2].d.clone() })
-            .collect();
-        Snapshot { grant_cut: 0, journal, stores }
+            .collect()
     }
 
     // A failed file open can be retried thousands of times per second.
@@ -1500,6 +1534,26 @@ impl Inner {
                     self.release_grants(slot);
                 }
             }
+            Note::TemporaryStarted => {
+                // (no slot's save: the journal numbers it apart, and marks and lets go nothing for it)
+                let snapshot = Snapshot {
+                    grant_cut: observed_at,
+                    journal: journal.map(Journal::temporary_asked),
+                    stores: self.staged_stores(),
+                };
+                self.grant_changed(GrantChange::TemporaryStarted { through: observed_at });
+                // (the one before stays until this one is whole: if its writing fails, that is all the file can hold)
+                self.temporary_open =
+                    Some(Temporary { slot: self.cur_slot, unknown_load: self.unknown_load, snapshot });
+            }
+            Note::TemporaryWritten => {
+                if let Some(t) = self.temporary_open.take() {
+                    self.grant_changed(GrantChange::TemporaryWritten);
+                    self.temporary = Some(t);
+                }
+            }
+            Note::TemporaryDiscarded => self.temporary_open = None,
+            Note::TemporaryRead => self.temporary_read(writer, observed_at, journal),
             Note::Created(slot) => {
                 // (a slot made anew while another one's playthrough is loaded: a new game there, whose data starts
                 // empty. The game remaking the slot it plays, a new game's first save, or a save asked for that makes
@@ -1540,6 +1594,8 @@ impl Inner {
                 let destination = self.slot_dir(slot);
                 self.writes.retain(|w| w.destination != destination);
                 self.release_grants(slot);
+                self.temporary.take_if(|t| t.slot == Some(slot));
+                self.temporary_open.take_if(|t| t.slot == Some(slot));
                 writer.enqueue(Job::DeleteDir(destination));
                 for s in &mut self.stores {
                     s.base.take_if(|b| b.0 == slot);
@@ -1573,7 +1629,9 @@ impl Inner {
             // Do not commit a suffix whose earlier loads and copies are missing.
             // Only a real load returns unsaved grants to the queue. Retain that
             // fact even if several overflows occur before the next items step.
-            let loaded = self.grant_changes.contains(&GrantChange::Loaded);
+            // (a temporary save's read too: what it held is no longer known)
+            let loaded =
+                self.grant_changes.iter().any(|c| matches!(c, GrantChange::Loaded | GrantChange::TemporaryRead));
             self.grant_changes.clear();
             self.grant_changes.push_back(GrantChange::Overflow);
             if loaded {
@@ -1597,8 +1655,55 @@ impl Inner {
         self.slot_changes.push_back(c);
     }
 
+    /// The game reads its temporary save (Try Again after Ganondorf fell): the slot, the mods' `storage.save` data and
+    /// the grants go back to what they were as it was written, as the game does. No slot's file is read, so
+    /// [`Note::Read`] never says it. The title state may be seen first (the playthrough ended, its grants queued
+    /// again): this puts them back. The undo journal is only filtered: the writes made since are dropped, and those the
+    /// title state dropped do not come back.
+    fn temporary_read(&mut self, writer: &Arc<WriterShared>, observed_at: u64, mut journal: Option<&mut Journal>) {
+        self.freeze_outgoing(journal.as_deref_mut());
+        self.waiting = None;
+        let Some(t) = self.temporary.take() else {
+            // (not seen written: an item twice rather than one lost, the mods' data left as it is, and what they wrote
+            // in the play left not undone in this one)
+            host_sys::log::warn("mod storage: the game's temporary save was read, but not seen written");
+            if let Some(j) = journal {
+                j.temporary_read(self.cur_slot, None);
+            }
+            self.loaded(self.cur_slot, observed_at);
+            return;
+        };
+        if let Some(j) = journal {
+            j.temporary_read(t.slot, t.snapshot.journal);
+        }
+        for k in 0..self.stores.len() {
+            match t.snapshot.stores.get(k) {
+                Some(kept) if kept.refused_from.is_none() => {
+                    let s = &mut self.stores[k];
+                    s.sc[2] = ScopeData { d: kept.data.clone(), touched: kept.touched, ..ScopeData::default() };
+                    s.refused_from = None;
+                }
+                // (a newer version's data, never used; or a mod started since: its slot's data, as it started with)
+                kept => match kept.and_then(|s| s.refused_from).or(t.slot) {
+                    Some(slot) => self.work_from_slot(writer, k, slot),
+                    None => self.work_empty(k),
+                },
+            }
+        }
+        self.cur_slot = t.slot;
+        // (read, as a slot is: the title screen left behind it begins no new game)
+        self.slot_read = true;
+        self.unknown_load = t.unknown_load;
+        self.loaded_as(GrantChange::TemporaryRead, t.slot, observed_at);
+        self.temporary = Some(t);
+    }
+
     fn loaded(&mut self, slot: Option<i32>, observed_at: u64) {
-        self.grant_changed(GrantChange::Loaded);
+        self.loaded_as(GrantChange::Loaded, slot, observed_at);
+    }
+
+    fn loaded_as(&mut self, grants: GrantChange, slot: Option<i32>, observed_at: u64) {
+        self.grant_changed(grants);
         self.save_serial = self.save_serial.wrapping_add(1);
         // Title is sampled before the queued file notes. A late read cannot make an earlier
         // item observation current again after the title has ended that playthrough.
@@ -1643,6 +1748,7 @@ impl Inner {
         }
         if self.mount != 0 {
             self.leave_playthrough(order, journal);
+            (self.temporary, self.temporary_open) = (None, None);
             for s in &mut self.stores {
                 s.base = None;
                 s.base_refused = None;
@@ -1676,6 +1782,7 @@ impl Inner {
         if lost > 0 {
             self.waiting = None;
             self.writes.clear();
+            (self.temporary, self.temporary_open) = (None, None);
             // Missing transitions can invalidate the working slot even when the account still matches.
             if let Some(first) = got.first() {
                 self.leave_playthrough(first.order, journal.as_deref_mut());
@@ -1853,6 +1960,8 @@ impl Storage {
             flag_changes: VecDeque::new(),
             save_serial: 0,
             playthrough_start: 0,
+            temporary: None,
+            temporary_open: None,
             slot_changes: VecDeque::new(),
             grant_changes: VecDeque::new(),
             grant_cursor: SaveWriteCursor::default(),
@@ -2069,6 +2178,7 @@ impl Storage {
         {
             let s = self.lock();
             if s.unknown_load
+                || s.temporary_open.is_some()
                 || s.waiting
                     .as_ref()
                     .is_some_and(|(t, _)| host_sys::time::now_ns().saturating_sub(*t) <= REQUEST_WAIT_NS)
@@ -2589,6 +2699,215 @@ mod tests {
         s.frame(&main, 0, Some(true), &mut j);
         assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap(), None, "the title screen empties it");
         assert_eq!(s.take_loaded(&main), Some(None));
+    }
+
+    /// The game's temporary save written.
+    fn temporary_written(n: &StorageNotes) {
+        n.note(Note::TemporaryStarted);
+        n.note(Note::TemporaryWritten);
+    }
+
+    #[test]
+    fn a_temporary_save_read_is_told_as_its_slots_load_and_can_be_read_again() {
+        let main = MainThread::for_tests();
+        let mut s = storage(&Arc::new(MemDisk::new()));
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let n = s.notes();
+        n.note(Note::Read(4));
+        s.frame(&main, 0, Some(false), &mut j);
+        assert_eq!(s.take_loaded(&main), Some(Some(4)));
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        temporary_written(&n);
+        s.frame(&main, 0, Some(false), &mut j);
+        assert_eq!(s.take_loaded(&main), None, "a save tells no load");
+        for again in 0..3 {
+            s.set(&main, "a/b", Scope::Save, "k", "2").unwrap();
+            // (the title screen seen a frame before the read, and in the frame of it)
+            if again == 1 {
+                s.frame(&main, 0, Some(true), &mut j);
+                assert_eq!(s.slot(&main), None);
+            }
+            let serial = s.save_serial();
+            n.note(Note::TemporaryRead);
+            // (whatever is observed after the note belongs to the load that waits)
+            assert!(matches!(s.item_save(u64::MAX), ItemSave::PendingLoad(_)));
+            s.frame(&main, 0, Some(again == 2), &mut j);
+            s.frame(&main, 0, Some(false), &mut j);
+            assert_ne!(s.save_serial(), serial);
+            assert_eq!(s.take_loaded(&main), Some(Some(4)), "time {again}");
+            assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap().as_deref(), Some("1"), "time {again}");
+        }
+        // (the slot's own file, read at last, is the slot's again)
+        n.note(Note::Read(4));
+        s.frame(&main, 0, Some(false), &mut j);
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap(), None);
+    }
+
+    #[test]
+    fn a_new_games_temporary_save_keeps_its_data_without_a_slot() {
+        let main = MainThread::for_tests();
+        let mut s = storage(&Arc::new(MemDisk::new()));
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let n = s.notes();
+        s.frame(&main, 0, Some(true), &mut j);
+        s.frame(&main, 0, Some(false), &mut j);
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        temporary_written(&n);
+        s.frame(&main, 0, Some(false), &mut j);
+        s.set(&main, "a/b", Scope::Save, "k", "2").unwrap();
+        s.frame(&main, 0, Some(true), &mut j);
+        n.note(Note::TemporaryRead);
+        s.frame(&main, 0, Some(true), &mut j);
+        s.frame(&main, 0, Some(false), &mut j);
+        assert_eq!(s.slot(&main), None);
+        assert!(s.save_open());
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap().as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn a_temporary_save_not_seen_written_leaves_the_mods_data() {
+        use crate::call::ModId;
+        use crate::journal::Write;
+        let main = MainThread::for_tests();
+        for (why, notes) in
+            [("none written", vec![]), ("its writing failed", vec![Note::TemporaryStarted, Note::TemporaryDiscarded])]
+        {
+            let mut s = storage(&Arc::new(MemDisk::new()));
+            let mut j = Journal::new();
+            s.attach(&main, "a/b", Version::new(1, 0, 0));
+            let n = s.notes();
+            n.note(Note::Read(4));
+            s.frame(&main, 0, Some(false), &mut j);
+            for note in notes {
+                n.note(note);
+            }
+            s.frame(&main, 0, Some(false), &mut j);
+            s.set(&main, "a/b", Scope::Save, "k", "2").unwrap();
+            let (a, given) = (ModId::new("a/b"), |item: &str| Write::ItemGiven { item: item.into(), count: 1 });
+            j.write(&main, &a, given("Item_Bomb"));
+            n.note(Note::Written(4));
+            s.frame(&main, 0, Some(false), &mut j);
+            j.write(&main, &a, given("Item_Arrow"));
+            assert_eq!((j.count(&a).saved, j.count(&a).unsaved), (1, 1), "{why}");
+            n.note(Note::TemporaryRead);
+            s.frame(&main, 0, Some(false), &mut j);
+            assert_eq!(s.slot(&main), Some(4), "{why}");
+            assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap().as_deref(), Some("2"), "{why}");
+            assert_eq!((j.count(&a).saved, j.count(&a).unsaved), (1, 0), "{why}: the play left is not undone");
+            assert!(!j.undo(&a), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_failed_temporary_save_leaves_the_data_of_the_one_before() {
+        let main = MainThread::for_tests();
+        for title in [false, true] {
+            let mut s = storage(&Arc::new(MemDisk::new()));
+            let mut j = Journal::new();
+            s.attach(&main, "a/b", Version::new(1, 0, 0));
+            let n = s.notes();
+            n.note(Note::Read(4));
+            s.frame(&main, 0, Some(false), &mut j);
+            s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+            temporary_written(&n);
+            s.frame(&main, 0, Some(false), &mut j);
+            s.set(&main, "a/b", Scope::Save, "k", "2").unwrap();
+            n.note(Note::TemporaryStarted);
+            n.note(Note::TemporaryDiscarded);
+            s.frame(&main, 0, Some(title), &mut j);
+            n.note(Note::TemporaryRead);
+            s.frame(&main, 0, Some(false), &mut j);
+            assert_eq!(s.slot(&main), Some(4), "title {title}");
+            assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap().as_deref(), Some("1"), "title {title}");
+        }
+    }
+
+    /// The file is the game's one, whatever slot is played: read after another slot's load, it still gives the
+    /// playthrough it was written in. A real save after it keeps the later data for the next start.
+    #[test]
+    fn a_temporary_save_and_the_slots_saves_keep_apart() {
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let n = s.notes();
+        n.note(Note::Read(4));
+        s.frame(&main, 0, Some(false), &mut j);
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        temporary_written(&n);
+        s.frame(&main, 0, Some(false), &mut j);
+        n.note(Note::Read(6));
+        s.frame(&main, 0, Some(false), &mut j);
+        n.note(Note::TemporaryRead);
+        s.frame(&main, 0, Some(false), &mut j);
+        assert_eq!(s.slot(&main), Some(4));
+        s.set(&main, "a/b", Scope::Save, "k", "2").unwrap();
+        for slot in [4, 5] {
+            n.note(Note::Written(slot));
+            s.frame(&main, 0, Some(false), &mut j);
+        }
+        assert!(s.wait_written(SECOND));
+        for slot in [4, 5] {
+            let mut s = storage(&disk);
+            s.attach(&main, "a/b", Version::new(1, 0, 0));
+            s.notes().note(Note::Read(slot));
+            s.frame(&main, 0, Some(false), &mut Journal::new());
+            assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap().as_deref(), Some("2"), "slot {slot}");
+        }
+    }
+
+    /// The account's folder mounted again between the file's open and its close: the same account's save is whole, and
+    /// no grant waits for it any more; another account's is not this one's.
+    #[test]
+    fn a_mount_between_a_temporary_saves_open_and_close() {
+        let main = MainThread::for_tests();
+        for same in [true, false] {
+            let mut s = storage(&Arc::new(MemDisk::new()));
+            let mut j = Journal::new();
+            s.attach(&main, "a/b", Version::new(1, 0, 0));
+            let n = s.notes();
+            n.mounted(1, Some(1));
+            n.note_on(Note::Read(4), 1);
+            s.frame(&main, 0, Some(false), &mut j);
+            s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+            n.note_on(Note::TemporaryStarted, 1);
+            s.frame(&main, 0, Some(false), &mut j);
+            assert!(s.grant_save_pending());
+            n.mounted(2, Some(if same { 1 } else { 2 }));
+            n.note_on(Note::TemporaryWritten, 2);
+            s.frame(&main, 0, Some(false), &mut j);
+            assert!(!s.grant_save_pending(), "same {same}");
+            n.note_on(Note::TemporaryRead, 2);
+            s.frame(&main, 0, Some(false), &mut j);
+            assert_eq!(s.slot(&main), same.then_some(4));
+            let want = same.then_some("1");
+            assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap().as_deref(), want, "same {same}");
+        }
+    }
+
+    #[test]
+    fn another_accounts_temporary_save_is_not_this_ones() {
+        let main = MainThread::for_tests();
+        let mut s = storage(&Arc::new(MemDisk::new()));
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let n = s.notes();
+        n.mounted(1, Some(1));
+        n.note_on(Note::Read(4), 1);
+        s.frame(&main, 0, Some(false), &mut j);
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        n.note_on(Note::TemporaryStarted, 1);
+        n.note_on(Note::TemporaryWritten, 1);
+        s.frame(&main, 0, Some(false), &mut j);
+        n.mounted(2, Some(2));
+        n.note_on(Note::Read(6), 2);
+        n.note_on(Note::TemporaryRead, 2);
+        s.frame(&main, 0, Some(false), &mut j);
+        assert_eq!(s.slot(&main), Some(6));
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap(), None);
     }
 
     #[test]

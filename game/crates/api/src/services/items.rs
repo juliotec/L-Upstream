@@ -173,6 +173,10 @@ pub struct Grant {
     rollback: u128,
     // In-flight files containing this delivery. Only meaningful within this process.
     staged: u128,
+    // The game's temporary save has this delivery. Only meaningful within this process, as that save is.
+    temporary: bool,
+    // The temporary save being written will have it: `temporary` once that file is whole.
+    temporary_next: bool,
     // Two pending copies share an id even across restarts. Other playthroughs
     // can have the same owner, key and item without sharing that history.
     pair: u64,
@@ -208,6 +212,8 @@ impl Grant {
             requested_here: false,
             rollback: 0,
             staged: 0,
+            temporary: false,
+            temporary_next: false,
             pair: 0,
             told_full: false,
             from_tests: false,
@@ -379,6 +385,7 @@ impl GrantCheckpoint {
             row.retry = g.retry;
             row.rollback = g.rollback;
             row.staged = g.staged;
+            (row.temporary, row.temporary_next) = (g.temporary, g.temporary_next);
             row.pair = g.pair;
             saved.grants.push(row);
         }
@@ -446,6 +453,8 @@ pub(crate) struct ItemsService {
     manager_delay: game_core::items::SaveDelay,
     /// A reward given while the game copies progress can outlive its journal entry.
     save_pending: bool,
+    /// The game went back to its temporary save, and storage has told no load since: what that save has stays given.
+    on_temporary: bool,
     /// Playthrough, first blocked delivery time and whether the delay was reported.
     save_wait: Option<(u32, i64, bool)>,
     checks_reset: bool,
@@ -956,14 +965,42 @@ impl ItemsService {
                 self.write_keys = Default::default();
                 self.write_deliveries = Default::default();
                 for g in &mut self.grants {
-                    g.staged = 0;
+                    (g.staged, g.temporary, g.temporary_next) = (0, false, false);
                 }
             }
             C::Loaded => {
+                self.on_temporary = false;
                 for g in &mut self.grants {
                     g.requested_here = false;
                 }
                 self.dirty |= self.given_back(true).0 > 0;
+            }
+            C::TemporaryStarted { through } => {
+                // (an undo or the title screen may queue it again before the file is whole, which has it all the same)
+                for g in &mut self.grants {
+                    g.temporary_next = g.state == GrantState::Given && g.delivered <= through;
+                }
+            }
+            C::TemporaryWritten => {
+                for g in &mut self.grants {
+                    g.temporary = g.temporary_next;
+                }
+            }
+            C::TemporaryRead => {
+                // Everything given goes back to the queue as at a load, but what that save has. The title screen seen on
+                // the way queued that too.
+                self.on_temporary = false;
+                for g in &mut self.grants {
+                    g.requested_here = false;
+                }
+                self.dirty |= self.given_back(true).0 > 0;
+                // (the item watch tells the same load again once the game has put the flags back, some frames or a long
+                // load later; storage tells every other load, the title screen among them)
+                self.on_temporary = true;
+                for g in self.grants.iter_mut().filter(|g| g.temporary && g.state == GrantState::Queued) {
+                    (g.state, g.given_at) = (GrantState::Given, self.frames);
+                    self.dirty = true;
+                }
             }
             C::Late { from, slot, start, through } => {
                 // Loaded has requeued unsaved rewards. Only the ones delivered
@@ -1052,6 +1089,7 @@ impl ItemsService {
                         }
                         n.pair = g.pair;
                         n.rollback = g.rollback;
+                        (n.temporary, n.temporary_next) = (g.temporary, g.temporary_next);
                         n.promise_of.clone_from(&g.promise_of);
                         (g.state, g.tag) = (GrantState::Queued, 0);
                     }
@@ -1088,12 +1126,14 @@ impl ItemsService {
     /// wait to be given again, all of them, or when not certain only those given [`GIVEN_GRACE_FRAMES`] ago or more.
     /// The pickup windows go with them: all of them for a load seen (they were for the play before it, and the
     /// window's watch starts again), and for a guess only those whose grants went back. Runs before the frame's grant
-    /// is given, so a window a mod asks for in the loaded play is kept. Returns how many went back and how many
-    /// stayed given.
+    /// is given, so a window a mod asks for in the loaded play is kept. What the temporary save gone back to has stays
+    /// given ([`Self::on_temporary`]). Returns how many went back and how many stayed given.
     fn given_back(&mut self, certain: bool) -> (usize, usize) {
         let (mut back, mut kept) = (0, 0);
         let mut gone = Vec::new();
-        for g in self.grants.iter_mut().filter(|g| g.state == GrantState::Given) {
+        let on_temporary = self.on_temporary;
+        let given = |g: &&mut Grant| g.state == GrantState::Given && !(on_temporary && g.temporary);
+        for g in self.grants.iter_mut().filter(given) {
             if !certain && self.frames - g.given_at < GIVEN_GRACE_FRAMES {
                 kept += 1;
             } else {
@@ -2755,6 +2795,392 @@ mod tests {
         let promise = cx.host.promise();
         let options = GrantOptions { count: None, key: Some(key.into()), show: None };
         ItemsApi::grant(s, &mut cx, "Item_Bomb", &options, promise).unwrap();
+    }
+
+    /// Items a mod grants by key in slot 2, and the save files' moments the game goes through.
+    struct Escape {
+        main: MainThread,
+        disk: std::sync::Arc<crate::disk::MemDisk>,
+        s: Services,
+        now: i64,
+    }
+
+    impl Escape {
+        /// `first` given in slot 2, not in a save yet.
+        fn new(first: &str) -> Self {
+            let main = MainThread::for_tests();
+            let disk = std::sync::Arc::new(crate::disk::MemDisk::new());
+            let s = playing_with_one_grant(&main, &disk, first);
+            Self { main, disk, s, now: 1 }
+        }
+
+        fn frame(&mut self, title: bool) {
+            self.now += 1;
+            self.s.save_frame(&self.main, self.now, Some(title));
+            self.s.items_step(&self.main, &mut Told::default());
+        }
+
+        fn play(&mut self, notes: &[crate::storage::Note]) {
+            for &n in notes {
+                self.s.storage.get_mut().notes().note(n);
+            }
+            self.frame(false);
+        }
+
+        fn temporary_save(&mut self) {
+            self.play(&[crate::storage::Note::TemporaryStarted, crate::storage::Note::TemporaryWritten]);
+        }
+
+        /// A real save of `slot`, whole.
+        fn real_save(&mut self, write: u64, slot: i32) {
+            use crate::storage::SaveWriteKind::{Published, Staged, Started};
+            let notes = self.s.storage.get_mut().notes();
+            for kind in [Started, Staged, Published] {
+                notes.host_write(kind, write, slot, host_sys::files::save_mount(), self.now);
+            }
+            self.frame(false);
+        }
+
+        /// The item watch tells a load, seen (`certain`) or guessed from the flags.
+        fn watch_tells(&mut self, certain: bool) {
+            let seen = Seen { reloaded: vec![certain], ..Seen::default() };
+            self.s.items_apply(seen, &self.main, &mut Told::default());
+        }
+
+        /// The grant `key` asked, when it is not yet, and given by the game.
+        fn give(&mut self, key: &str) {
+            if !self.rows().iter().any(|r| r.0 == key) {
+                ask_during_play(&self.s, &self.main, key);
+            }
+            let it = self.s.items.get_mut();
+            let i = it.grants.iter().position(|g| g.key == key && g.state == GrantState::Queued).unwrap();
+            it.taken(i, self.now, false);
+        }
+
+        fn rows(&mut self) -> Vec<(String, char, Option<i32>)> {
+            rows(self.s.items.get_mut()).into_iter().map(|(k, s, slot)| (k.to_owned(), s, slot)).collect()
+        }
+
+        #[track_caller]
+        fn has(&mut self, want: &[(&str, char)], why: &str) {
+            let want: Vec<_> = want.iter().map(|&(k, s)| (k.to_owned(), s, Some(2))).collect();
+            assert_eq!(self.rows(), want, "{why}");
+        }
+    }
+
+    /// Try Again after Ganondorf fell: a keyed grant the temporary save holds is not given again, one given after it is
+    /// (the pouch went back without it). So too with the title screen seen on the way, which queues both.
+    #[test]
+    fn a_temporary_save_read_gives_again_only_what_came_after_it() {
+        use crate::storage::Note;
+        for (way, title) in [("straight on", None), ("the title before", Some(false)), ("with the title", Some(true))] {
+            let mut e = Escape::new("before");
+            e.temporary_save();
+            e.give("after");
+            e.has(&[("before", 'g'), ("after", 'g')], way);
+            match title {
+                None => e.play(&[Note::TemporaryRead]),
+                Some(false) => {
+                    e.frame(true);
+                    e.has(&[("before", 'q'), ("after", 'q')], "the title alone ends the playthrough");
+                    e.play(&[Note::TemporaryRead]);
+                }
+                Some(true) => {
+                    e.s.storage.get_mut().notes().note(Note::TemporaryRead);
+                    e.frame(true);
+                    e.frame(false);
+                }
+            }
+            e.has(&[("before", 'g'), ("after", 'q')], way);
+            // (a mod that asks its keys again after the load gets none twice)
+            for key in ["before", "after"] {
+                ask_during_play(&e.s, &e.main, key);
+            }
+            e.has(&[("before", 'g'), ("after", 'q')], way);
+            e.give("after");
+            e.play(&[Note::TemporaryRead]);
+            e.has(&[("before", 'g'), ("after", 'q')], "tried again once more");
+        }
+    }
+
+    /// The game applies the temporary save's flags after its file was opened: the item watch then tells that load too,
+    /// for certain (save.load) or as a guess, however long it took, and also once the game wrote the file anew. What the
+    /// save has is not given again for it. A load storage tells after it still counts.
+    #[test]
+    fn the_watchs_later_signs_of_a_temporary_saves_load_give_nothing_twice() {
+        use crate::storage::Note;
+        for (certain, written_anew) in [(true, false), (false, false), (true, true), (false, true)] {
+            for (how, load) in
+                [("the slot", Some(Note::Read(2))), ("no slot known", Some(Note::UnknownLoad)), ("title", None)]
+            {
+                let mut e = Escape::new("before");
+                e.temporary_save();
+                e.give("after");
+                e.play(&[Note::TemporaryRead]);
+                if written_anew {
+                    e.temporary_save();
+                }
+                e.s.items.get_mut().frames += 2 * GIVEN_GRACE_FRAMES;
+                for _ in 0..2 {
+                    e.watch_tells(certain);
+                    e.has(&[("before", 'g'), ("after", 'q')], "the same load told again");
+                }
+                match load {
+                    Some(note) => e.play(&[note]),
+                    None => e.frame(true),
+                }
+                e.has(&[("before", 'q'), ("after", 'q')], how);
+                e.give("before");
+                e.watch_tells(true);
+                e.has(&[("before", 'q'), ("after", 'q')], "and the watch's signs count again");
+            }
+        }
+    }
+
+    /// Try Again with no title screen seen, and a lasting place back to 0 beside it, before or after the file is read
+    /// (the flags the game puts back). The watch tells that place as a reset and no load, so only storage's note of the
+    /// temporary save gives the grant made since again, and it does so once: the same places back to 0 later, when that
+    /// grant is old enough for a guess to count, give it no second time. A guess would, as the last lines show.
+    #[test]
+    fn a_grant_since_the_temporary_save_comes_again_once_with_a_lasting_place_back_to_0() {
+        use crate::storage::Note;
+        for reset_first in [true, false] {
+            let mut e = Escape::new("before");
+            let reset = |e: &mut Escape| {
+                let seen = Seen { checks_reset: true, ..Seen::default() };
+                e.s.items_apply(seen, &e.main, &mut Told::default());
+                e.frame(false);
+            };
+            e.temporary_save();
+            e.give("after");
+            e.s.items.get_mut().frames += 2 * GIVEN_GRACE_FRAMES;
+            if reset_first {
+                reset(&mut e);
+                e.has(&[("before", 'g'), ("after", 'g')], "a place back to 0 alone tells no load");
+            }
+            e.play(&[Note::TemporaryRead]);
+            e.has(&[("before", 'g'), ("after", 'q')], "the temporary save read");
+            if !reset_first {
+                reset(&mut e);
+                e.has(&[("before", 'g'), ("after", 'q')], "the place told after it");
+            }
+            e.give("after");
+            e.s.items.get_mut().frames += 2 * GIVEN_GRACE_FRAMES;
+            for _ in 0..2 {
+                reset(&mut e);
+                e.has(&[("before", 'g'), ("after", 'g')], "given again once, and not a second time");
+            }
+            e.watch_tells(false);
+            e.has(&[("before", 'g'), ("after", 'q')], "a load guessed instead gives it once more");
+        }
+    }
+
+    /// The temporary save written anew, but not whole: the only save that file can still give back is the one before.
+    #[test]
+    fn a_failed_second_temporary_save_leaves_the_first() {
+        use crate::storage::Note;
+        for title in [false, true] {
+            let mut e = Escape::new("before");
+            e.temporary_save();
+            e.give("after");
+            e.play(&[Note::TemporaryStarted, Note::TemporaryDiscarded]);
+            if title {
+                e.frame(true);
+            }
+            e.play(&[Note::TemporaryRead]);
+            e.has(&[("before", 'g'), ("after", 'q')], "the first save's");
+        }
+    }
+
+    /// A real save after the last temporary one, in the same slot and in another: every grant is in it, and a new start
+    /// of the game gives none again. Without a real save a new start gives both again, as the slot has neither.
+    #[test]
+    fn a_new_start_after_a_real_save_gives_nothing_twice() {
+        let kept = |e: &Escape| {
+            let it = reopen_grants(&e.disk);
+            let mut kept: Vec<_> = rows(&it).into_iter().map(|(k, s, slot)| (k.to_owned(), s, slot)).collect();
+            kept.sort();
+            kept
+        };
+        let row = |k: &str, s, slot| (k.to_owned(), s, Some(slot));
+        let mut e = Escape::new("before");
+        e.temporary_save();
+        e.give("after");
+        e.frame(false);
+        assert_eq!(kept(&e), [row("after", 'q', 2), row("before", 'q', 2)], "no real save");
+        e.real_save(80, 2);
+        assert_eq!(kept(&e), [row("after", 's', 2), row("before", 's', 2)], "the same slot");
+
+        let mut e = Escape::new("before");
+        e.temporary_save();
+        e.give("after");
+        e.real_save(81, 3);
+        let want = [row("after", 'q', 2), row("after", 's', 3), row("before", 'q', 2), row("before", 's', 3)];
+        assert_eq!(kept(&e), want, "another slot: the one played before has neither");
+    }
+
+    #[test]
+    fn two_temporary_saves_in_a_row_go_back_to_the_last() {
+        use crate::storage::Note;
+        let mut e = Escape::new("before");
+        e.temporary_save();
+        e.give("between");
+        e.temporary_save();
+        e.give("after");
+        e.play(&[Note::TemporaryRead]);
+        e.has(&[("before", 'g'), ("between", 'g'), ("after", 'q')], "the second save's");
+        // A save made after a Try Again, with one grant not given again yet.
+        e.temporary_save();
+        e.give("after");
+        e.frame(true);
+        e.play(&[Note::TemporaryRead]);
+        e.has(&[("before", 'g'), ("between", 'g'), ("after", 'q')], "the third save did not have the last either");
+    }
+
+    #[test]
+    fn a_death_before_any_temporary_save_gives_everything_again() {
+        use crate::storage::Note;
+        let mut e = Escape::new("before");
+        e.play(&[Note::Read(2)]);
+        e.has(&[("before", 'q')], "the tower's fight: the slot is read");
+        e.give("before");
+        e.play(&[Note::TemporaryRead]);
+        e.has(&[("before", 'q')], "a temporary save nobody saw written: twice rather than lost");
+        e.give("before");
+        e.play(&[Note::TemporaryStarted, Note::TemporaryDiscarded]);
+        e.play(&[Note::TemporaryRead]);
+        e.has(&[("before", 'q')], "one whose writing failed");
+    }
+
+    #[test]
+    fn the_ending_and_the_slots_load_give_each_grant_again_once() {
+        use crate::storage::Note;
+        use crate::storage::SaveWriteKind::{Published, Staged, Started};
+        let mut e = Escape::new("before");
+        e.temporary_save();
+        e.give("after");
+        e.play(&[Note::TemporaryRead]);
+        e.give("after");
+        // The ending reads the slot's file, marks it finished and writes it back: it has neither item.
+        e.play(&[Note::Read(2)]);
+        e.has(&[("before", 'q'), ("after", 'q')], "the slot's file read");
+        let mount = host_sys::files::save_mount();
+        let notes = e.s.storage.get_mut().notes();
+        for (kind, at) in [(Started, 1), (Staged, 2), (Published, 3)] {
+            notes.host_write(kind, 77, 2, mount, at);
+        }
+        e.frame(false);
+        e.has(&[("before", 'q'), ("after", 'q')], "written back without them: not taken for saved");
+        e.frame(true);
+        e.play(&[Note::Read(2)]);
+        e.give("before");
+        e.give("after");
+        e.has(&[("before", 'g'), ("after", 'g')], "each once");
+        // A real save after it holds both.
+        for (kind, at) in [(Started, 4), (Staged, 5), (Published, 6)] {
+            notes.host_write(kind, 78, 2, mount, at);
+        }
+        e.frame(false);
+        e.has(&[("before", 's'), ("after", 's')], "saved");
+    }
+
+    #[test]
+    fn a_game_left_in_the_escape_gives_each_grant_again_with_its_slot() {
+        use crate::storage::Note;
+        let mut e = Escape::new("before");
+        e.temporary_save();
+        e.give("after");
+        e.frame(true);
+        e.play(&[Note::Read(2)]);
+        e.has(&[("before", 'q'), ("after", 'q')], "the slot has neither");
+        // (the file from an older escape is not read then; were it, it still has the first)
+        e.give("before");
+        e.give("after");
+        e.play(&[Note::TemporaryRead]);
+        e.has(&[("before", 'g'), ("after", 'q')], "what the file holds");
+    }
+
+    /// A mod stopped after the temporary save, its item taken back: the grant is given again at the mod's next start,
+    /// waiting for no save of a slot. Try Again goes back to the pouch the file holds, and gives the item no second time.
+    #[test]
+    fn a_grant_undone_after_a_temporary_save_is_given_at_the_mods_next_start() {
+        use crate::storage::Note::{TemporaryDiscarded, TemporaryRead, TemporaryStarted, TemporaryWritten};
+        for (why, before, after, again) in [
+            ("written", vec![TemporaryStarted, TemporaryWritten], None, 'g'),
+            ("its writing failed", vec![TemporaryStarted, TemporaryDiscarded], None, 'q'),
+            ("undone while it is written", vec![TemporaryStarted], Some(TemporaryWritten), 'g'),
+        ] {
+            let mut e = Escape::new("before");
+            let s = &mut e.s;
+            s.items.get_mut().grants[0].tag = 7;
+            let storage = s.storage.get_mut();
+            s.journal.get_mut().undone_after(|j| {
+                for note in before {
+                    storage.notes().note(note);
+                }
+                storage.frame(&e.main, 2, Some(false), j);
+            });
+            s.items_step(&e.main, &mut Told::default());
+            let back = s.journal.get_mut().grants_undone();
+            assert_eq!(back, [7], "{why}: the item is gone, so its key is not known any more");
+            s.items.get_mut().undone(&back);
+            e.has(&[("before", 'q')], why);
+            if let Some(note) = after {
+                e.play(&[note]);
+            }
+            e.give("before");
+            e.has(&[("before", 'g')], why);
+            e.play(&[TemporaryRead]);
+            e.has(&[("before", again)], why);
+        }
+    }
+
+    /// A real save asked before the temporary one may still come, and holds the item: the temporary save does not end
+    /// that wait.
+    #[test]
+    fn a_temporary_save_leaves_a_grant_held_for_a_real_save() {
+        use crate::storage::Note;
+        let mut e = Escape::new("before");
+        let s = &mut e.s;
+        s.items.get_mut().grants[0].tag = 7;
+        let storage = s.storage.get_mut();
+        s.journal.get_mut().overlap_regression_hold_undone(|j| {
+            storage.notes().note(Note::Request);
+            storage.frame(&e.main, 2, Some(false), j);
+        });
+        e.now = host_sys::time::now_ns();
+        e.temporary_save();
+        assert!(e.s.journal.get_mut().grants_undone().is_empty(), "the save asked before may still come");
+        e.real_save(82, 2);
+        assert!(e.s.journal.get_mut().grants_undone().is_empty(), "it came, with the item");
+        e.has(&[("before", 's')], "saved");
+    }
+
+    #[test]
+    fn grants_wait_while_the_temporary_save_is_written() {
+        use crate::storage::Note;
+        let mut e = Escape::new("before");
+        e.play(&[Note::TemporaryStarted]);
+        assert!(e.s.items.get_mut().save_pending, "given now, the save may have it or not");
+        e.play(&[Note::TemporaryWritten]);
+        assert!(!e.s.items.get_mut().save_pending);
+        e.play(&[Note::TemporaryStarted, Note::TemporaryDiscarded]);
+        assert!(!e.s.items.get_mut().save_pending);
+    }
+
+    #[test]
+    fn a_temporary_saves_mark_lost_with_the_changes_gives_everything_again() {
+        use crate::storage::Note;
+        let mut e = Escape::new("before");
+        e.temporary_save();
+        e.give("after");
+        // (the items' step held back while storage drains more than a full change queue, the last a temporary read)
+        for now in 100..400 {
+            e.s.storage.get_mut().notes().note(Note::TemporaryRead);
+            e.s.storage.get_mut().frame(&e.main, now, Some(false), e.s.journal.get_mut());
+        }
+        e.frame(false);
+        e.has(&[("before", 'q'), ("after", 'q')], "twice rather than lost");
     }
 
     #[test]

@@ -10035,6 +10035,89 @@ save.loaded.on(() => {
     assert_eq!(r.tests.len(), 8, "{r:#?}");
 }
 
+/// The credits end the playthrough, and Link is in play for a few frames before the game reads the slot, writes it and
+/// is left. A key asked for there is asked with no slot: the item is given in the play that is about to go, a key the
+/// slot's queue has already too. The slot read next keeps one of each, and a new start of the game gives each once.
+/// (A guard: this held before storage followed the game's temporary save, and stays so.)
+#[test]
+fn keys_asked_with_no_slot_in_the_credits_are_kept_once_by_the_slot_read_next() {
+    let s = Scratch::new("grant-credits");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/g", "name": "G", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["items.grant", "items.read", "storage"], "multiplayer": "all",
+  "settings": [{ "id": "ask", "type": "text", "label": "Ask" }] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { grant, granted, held } from "longshot/items";
+import log from "longshot/log";
+import settings, { changed } from "longshot/settings";
+import { save } from "longshot/storage";
+granted.on((e) => { if (e.key) log.info(`gave ${e.key}`); });
+save.loaded.on((e) => log.info(`slot ${e.slot}`));
+changed.on(() => {
+  const ask = settings.get("ask");
+  if (ask === "?held") log.info(`held ${held("Item_Bomb")}`);
+  else for (const key of ask.split(" ")) void grant("Item_Bomb", { key }).catch(() => {});
+});"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "one old key and one new": async (game, assert) => {
+    // (what was given, each time, and what the queue keeps: two different counts)
+    const said = (p) => game.logs.map((l) => l.text).filter((t) => t.startsWith(p)).map((t) => t.slice(p.length));
+    const kept = () => game.grants.map((g) => `${g.key} ${g.state} ${g.slot}`).sort();
+    game.enterMap("test-field").saveGame(0);
+    await game.frames(2);
+    game.setSetting("ask", "old");
+    await game.frames(40);
+    assert.deepEqual(said("gave "), ["old"]);
+    assert.deepEqual(kept(), ["old given 0"], "in no save yet");
+
+    game.toTitle();
+    await game.frames(2);
+    assert.equal(said("slot ").at(-1), "null", "the title state ended the playthrough");
+    game.setSetting("ask", "old new");
+    await game.frames(40);
+    assert.deepEqual(said("gave "), ["old"], "nothing out of play");
+    game.enterMap("test-field");
+    await game.frames(40);
+    assert.deepEqual(said("gave "), ["old", "old", "new"], "in play with no slot: both given");
+
+    // (the ending: the slot's file read, then written back as it is, Link not in play)
+    game.loadSlot(0).saveGame(0).setState({ mode: "paused" });
+    await game.frames(40);
+    assert.equal(said("slot ").at(-1), "0");
+    assert.deepEqual(said("gave "), ["old", "old", "new"], "the ending gives nothing");
+    assert.deepEqual(kept(), ["new queued 0", "old queued 0"], "one of each, and neither taken for saved");
+
+    // (the pouch is no part of the fake game's saves: set to what the slot had)
+    game.fresh();
+    await game.frames(2);
+    game.loadSlot(0).enterMap("test-field").setHeld("Item_Bomb", 5);
+    await game.frames(40);
+    assert.deepEqual(said("gave ").sort(), ["new", "old"], "each once in the finished slot");
+    assert.deepEqual(kept(), ["new given 0", "old given 0"]);
+    game.setSetting("ask", "?held");
+    await game.frames(2);
+    assert.deepEqual(said("held "), ["7"], "what Link has of them in the end");
+
+    game.saveGame(0);
+    await game.frames(2);
+    game.loadSlot(0);
+    await game.frames(40);
+    assert.equal(said("gave ").length, 2, "saved: not given again");
+    assert.deepEqual(kept(), ["new saved 0", "old saved 0"]);
+  },
+};"#,
+    );
+    passes(&s, "");
+}
+
 /// The journal must undo the named keys the gift added, not the requested bomb or the generic key the pouch saw.
 #[test]
 fn stopping_before_a_save_takes_back_the_named_keys_a_gift_gave_for_a_grant() {
