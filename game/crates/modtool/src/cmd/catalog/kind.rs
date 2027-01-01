@@ -12,8 +12,9 @@
 //! belongs in the `content` crate. A file that does not read is a row with its reason ([`Row::unread`]) or an `Err`,
 //! never a panic, and never the end of the run.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
+use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
 
@@ -25,7 +26,16 @@ use crate::gamedata;
 use crate::out::Out;
 
 /// The kinds, in the list's order.
-pub(super) const KINDS: [&dyn Kind; 3] = [&super::map::Maps, &super::model::Models, &super::texture::Textures];
+pub(super) const KINDS: [&dyn Kind; 8] = [
+    &super::effect::Effects,
+    &super::map::Maps,
+    &super::material::Materials,
+    &super::model::Models,
+    &super::motion::Motions,
+    &super::material::Shaders,
+    &super::sound::Sounds,
+    &super::texture::Textures,
+];
 /// The list's shape: another one is made again.
 const LIST: u32 = 1;
 /// The list's file.
@@ -136,6 +146,34 @@ impl Row {
 pub(crate) struct Game<'r> {
     pub(crate) reader: Reader<'r>,
     pub(super) decoder: Option<Renderer>,
+    /// The pass over the models that the materials and the shaders share, once one of them made it.
+    pub(super) shading: Option<Rc<super::material::Scan>>,
+    /// The words the materials' settings are named by, once read.
+    pub(super) words: Option<Rc<content::assets::material_read::Names>>,
+    /// Who plays each clip, once read.
+    pub(super) players: Option<Rc<super::motion::Players>>,
+    /// The bones of each model a clip was tried on; None for one that doesn't read.
+    pub(super) bones: HashMap<String, Option<Rc<Vec<content::assets::bfres::Bone>>>>,
+    /// The last file [`Game::file`] gave.
+    last: Option<(String, Rc<Vec<u8>>)>,
+}
+
+impl<'r> Game<'r> {
+    pub(super) fn new(reader: Reader<'r>, decoder: Option<Renderer>) -> Self {
+        Self { reader, decoder, shading: None, words: None, players: None, bones: HashMap::new(), last: None }
+    }
+
+    /// A file of the game's that holds many entries, for a kind that writes them one at a time: the last one is kept.
+    pub(super) fn file(&mut self, rel: &str) -> std::result::Result<Rc<Vec<u8>>, String> {
+        if let Some((_, b)) = self.last.as_ref().filter(|(at, _)| at == rel) {
+            return Ok(Rc::clone(b));
+        }
+        // (let go first: two large ones are never held at once)
+        self.last = None;
+        let b = Rc::new(self.reader.read(rel).map_err(|e| format!("not read: {e}"))?);
+        self.last = Some((rel.to_owned(), Rc::clone(&b)));
+        Ok(b)
+    }
 }
 
 /// Where a kind writes: its own row's files alone, in the catalog's folder.
@@ -146,12 +184,18 @@ pub(crate) struct To<'f> {
     done: BTreeSet<String>,
     bytes: u64,
     lost: Option<String>,
+    said: Vec<String>,
 }
 
 impl To<'_> {
     /// The row is written but for this: said by the run, and tried again by the next one that picks it.
     pub(crate) fn lost(&mut self, what: &str) {
         self.lost = Some(what.to_owned());
+    }
+
+    /// The row is written, and this is good to know of it: said by the run.
+    pub(crate) fn say(&mut self, what: String) {
+        self.said.push(what);
     }
 
     /// Writes `file`, one of the row's. A model, a clip, a picture or a sound without the catalog's mark
@@ -245,6 +289,7 @@ fn large(bytes: u64) -> String {
 
 /// The list's rows by kind: those of the file when they are of this game, the others read from the game (`again`: all). A
 /// kind with a row whose files are not its own ([`Kind::owns`]) is read from the game too: none of its rows is trusted.
+/// `met` gets the names two entries of a kind have: one of them is not in the list.
 fn rows(
     kinds: &[&dyn Kind],
     wanted: &[&dyn Kind],
@@ -252,6 +297,7 @@ fn rows(
     folder: &Folder,
     stamp: &str,
     again: bool,
+    met: &mut Vec<String>,
 ) -> Result<BTreeMap<String, Vec<Row>>> {
     let mut have: BTreeMap<String, Vec<Row>> = BTreeMap::new();
     let text = std::fs::read_to_string(folder.path(LIST_FILE)).unwrap_or_default();
@@ -276,7 +322,13 @@ fn rows(
     for k in to_read {
         let mut rows = k.list(game)?;
         rows.sort_by(|a, b| a.name.cmp(&b.name));
-        rows.dedup_by(|a, b| a.name == b.name);
+        rows.dedup_by(|a, b| {
+            let same = a.name == b.name;
+            if same {
+                met.push(format!("{}:{}", k.name(), a.name));
+            }
+            same
+        });
         have.insert(k.name().to_owned(), rows);
     }
     have.retain(|k, _| kinds.iter().any(|x| x.name() == k));
@@ -341,7 +393,11 @@ pub(super) fn run(
     // (marked as game data before anything of the game is written)
     folder.put("index.json", marked(&index)?.as_bytes())?;
     let read: Vec<&dyn Kind> = wanted.iter().chain(&brought).copied().collect();
-    let rows = rows(kinds, &read, game, &folder, stamp, a.has("--list"))?;
+    let mut met = Vec::new();
+    let rows = rows(kinds, &read, game, &folder, stamp, a.has("--list"), &mut met)?;
+    for name in met.iter().take(SHOWN) {
+        out.line(format!("{name}: two entries of the game have this name, only the first is listed"));
+    }
     let list = List { kinds, rows };
     if a.has("--list") {
         for k in &wanted {
@@ -372,7 +428,7 @@ pub(super) fn run(
     let shown: Vec<Value> = found.iter().take(SHOWN).map(|(k, r)| r.json(k)).collect();
     let taken = take(&list, &picks, game, &folder, &mut index, a.has("--yes"), out)?;
     out.result(json!({"folder": target.display().to_string(), "found": found.len(), "rows": shown,
-        "made": taken.0, "kept": taken.1, "missing": taken.2}));
+        "made": taken.made, "kept": taken.kept, "missing": taken.missing, "notes": taken.notes}));
     Ok(())
 }
 
@@ -388,7 +444,18 @@ impl List<'_> {
     }
 }
 
-/// Writes the picked rows: how many were made, kept, and what could not be written with its reason.
+/// What became of the picked rows.
+#[derive(Default)]
+struct Taken {
+    made: usize,
+    kept: usize,
+    /// What could not be written, with its reason.
+    missing: Vec<String>,
+    /// What is good to know of one that was.
+    notes: Vec<String>,
+}
+
+/// Writes the picked rows.
 fn take(
     list: &List<'_>,
     picks: &[(&dyn Kind, String)],
@@ -397,7 +464,7 @@ fn take(
     index: &mut Value,
     yes: bool,
     out: &mut Out,
-) -> Result<(usize, usize, Vec<String>)> {
+) -> Result<Taken> {
     let mut chosen: BTreeMap<(&str, &str), (&dyn Kind, &Row)> = BTreeMap::new();
     for (k, pattern) in picks {
         let before = chosen.len();
@@ -408,11 +475,17 @@ fn take(
         }
     }
     let mut taken = index["taken"].as_object().cloned().unwrap_or_default();
-    let (mut made, mut kept, mut missing) = (0usize, 0usize, Vec::new());
+    let Taken { mut made, mut kept, mut missing, mut notes } = Taken::default();
+    let mut only_listed = 0usize;
     let (mut to_make, mut bytes) = (Vec::new(), 0u64);
     let mut seen = BTreeSet::new();
     while let Some(((kind, name), (k, r))) = chosen.pop_first() {
         if !seen.insert((kind, name)) {
+            continue;
+        }
+        // (a kind that writes nothing: its row is all there is)
+        if r.files.is_empty() && r.unread.is_none() {
+            only_listed += 1;
             continue;
         }
         let key = format!("{kind}:{name}");
@@ -443,6 +516,8 @@ fn take(
             Err(why) => missing.push(format!("{key} ({why})")),
         }
     }
+    // (those of one file one after the other: it is read once)
+    to_make.sort_by(|a, b| (a.1.name(), &a.2.from).cmp(&(b.1.name(), &b.2.from)));
     if !to_make.is_empty() {
         out.line(format!("{} to write, about {}", to_make.len(), large(bytes)));
         if bytes > ASK && !yes {
@@ -464,12 +539,13 @@ fn take(
     }
     let mut size = 0u64;
     for (key, k, r, brings) in to_make {
-        let mut to = To { folder, files: &r.files, done: BTreeSet::new(), bytes: 0, lost: None };
+        let mut to = To { folder, files: &r.files, done: BTreeSet::new(), bytes: 0, lost: None, said: Vec::new() };
         let done = r.files.iter().try_for_each(|f| folder.forget(f)).map_err(|e| e.to_string());
         let done = done.and_then(|()| k.write(game, r, &mut to));
         let left = r.files.iter().find(|f| !to.done.contains(*f)).map(|f| format!("{f} not written"));
         match done.and_then(|()| left.map_or(Ok(()), Err)) {
             Ok(()) => {
+                notes.extend(to.said.drain(..).map(|what| format!("{key}: {what}")));
                 let writer = if let Some(lost) = to.lost.take() {
                     missing.push(format!("{key} ({lost})"));
                     Value::Null
@@ -499,13 +575,19 @@ fn take(
         for m in missing.iter().take(SHOWN) {
             out.line(format!("missing: {m}"));
         }
+        for n in notes.iter().take(SHOWN) {
+            out.line(n.clone());
+        }
+        if only_listed > 0 {
+            out.line(format!("{only_listed} have no file to write: what is known of them is in {LIST_FILE}"));
+        }
         out.line(format!(
             "wrote {made} ({}), {kept} there already{} (made of your own game: never commit or ship it)",
             large(size),
             if missing.is_empty() { String::new() } else { format!(", {} missing", missing.len()) }
         ));
     }
-    Ok((made, kept, missing))
+    Ok(Taken { made, kept, missing, notes })
 }
 
 #[cfg(test)]
@@ -575,7 +657,7 @@ mod tests {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
         let a = Args::parse("catalog", &args, &["--list", "--yes"], &["--kinds", "--find", "--take"]).expect("args");
         let reader = Reader::new(game.romfs.as_ref()).expect("its files");
-        let mut open = Game { reader, decoder: None };
+        let mut open = Game::new(reader, None);
         let target = v.path().join("out");
         let mut out = Out::to(OutputMode::Text, Box::new(std::io::sink()));
         let r = run(&[&Shells], &a, ("me/m", "stamp"), &mut open, &target, &mut out);
@@ -711,7 +793,10 @@ mod tests {
         let list = std::fs::read_to_string(out.join(LIST_FILE)).expect("the list");
         let lines: Vec<Value> = list.lines().map(|l| serde_json::from_str(l).expect("a line")).collect();
         assert!(gamedata::is_game_data(&out.join(LIST_FILE)) && list.starts_with("{\"notice\":"));
-        assert_eq!(lines[0]["kinds"], json!(["map", "model", "texture"]));
+        assert_eq!(
+            lines[0]["kinds"],
+            json!(["effect", "map", "material", "model", "motion", "shader", "sound", "texture"])
+        );
         let lines: Vec<Value> = lines.into_iter().filter(|l| l["kind"].is_null() || l["kind"] == "texture").collect();
         assert_eq!(lines[1]["name"], "Obj_Fake_Jar_Alb");
         assert_eq!(lines[2]["files"], json!(["game/textures/Obj_Fake_Pot_Alb.png"]));

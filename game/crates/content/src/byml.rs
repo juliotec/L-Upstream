@@ -19,8 +19,8 @@
 //! **Limits.** [`DEPTH`] containers inside each other and [`NODES`] nodes in all, so a small file whose containers refer
 //! to each other many times over cannot make a large tree; [`BYTES`] bytes of strings, keys and binaries copied in all,
 //! so one long string referred to many times cannot either. A dictionary or hash map out of its keys' order is read
-//! sorted (the tree keeps them so); one with a key twice is refused. Not read: binary nodes with an alignment (0xA2)
-//! and any type not named here.
+//! sorted (the tree keeps them so); one with a key twice is refused. Not read: any type not named here, and binary nodes
+//! with an alignment (0xA2) but by [`Document::read_around`], which lends a document's large binaries and copies none.
 //!
 //! Strings and keys are bytes, as the file has them (the game's are UTF-8, a mod's need not be); [`Node::text`] reads
 //! one as text.
@@ -31,6 +31,8 @@ pub mod kind {
     pub const STRING: u8 = 0xA0;
     /// A binary: u32 length and the bytes.
     pub const BINARY: u8 = 0xA1;
+    /// A binary at an alignment of its own: u32 length, u32 alignment and the bytes.
+    pub const ALIGNED_BINARY: u8 = 0xA2;
     /// An array.
     pub const ARRAY: u8 = 0xC0;
     /// A dictionary.
@@ -624,6 +626,8 @@ struct Reader<'a> {
     bytes: u64,
     keys: Vec<&'a [u8]>,
     strs: Vec<&'a [u8]>,
+    /// The binaries met so far, when they are lent and not copied ([`Document::read_around`]).
+    lent: Option<Vec<&'a [u8]>>,
 }
 
 impl<'a> Reader<'a> {
@@ -748,6 +752,17 @@ impl<'a> Reader<'a> {
                 self.spend(s.len())?;
                 Node::String(s.to_vec())
             }
+            kind::BINARY | kind::ALIGNED_BINARY if self.lent.is_some() => {
+                let head = if ty == kind::BINARY { 4 } else { 8 };
+                if !self.fits(w, head) || !self.fits(w + head, u64::from(self.u32(word as usize))) {
+                    return Err(BymlError::BinaryOutside);
+                }
+                let at = word as usize + head as usize;
+                let bytes = &self.p[at..at + self.u32(word as usize) as usize];
+                let lent = self.lent.get_or_insert_default();
+                lent.push(bytes);
+                Node::UInt(lent.len() as u32 - 1)
+            }
             kind::BINARY => {
                 if !self.fits(w, 4) || !self.fits(w + 4, u64::from(self.u32(word as usize))) {
                     return Err(BymlError::BinaryOutside);
@@ -781,11 +796,22 @@ impl<'a> Reader<'a> {
 impl Document {
     /// A document read from its bytes.
     pub fn read(data: &[u8]) -> Result<Document, BymlError> {
+        Self::read_with(data, None).map(|(doc, _)| doc)
+    }
+
+    /// A document read without copying its binaries, for one whose binaries are tens of megabytes (the game's effect
+    /// files). Each binary, an aligned one (0xA2) too, is a [`Node::UInt`] in the tree: its place in the list given
+    /// back beside it. Such a tree is only read: written, it would have those numbers and no binary.
+    pub fn read_around(data: &[u8]) -> Result<(Document, Vec<&[u8]>), BymlError> {
+        Self::read_with(data, Some(Vec::new()))
+    }
+
+    fn read_with<'a>(data: &'a [u8], lent: Option<Vec<&'a [u8]>>) -> Result<(Document, Vec<&'a [u8]>), BymlError> {
         let Head { be, version, keys, strs, root } = Head::of(data).ok_or(BymlError::NotByml)?;
         if !Head::VERSIONS.contains(&version) {
             return Err(BymlError::Version);
         }
-        let mut r = Reader { p: data, be, nodes: 0, bytes: 0, keys: Vec::new(), strs: Vec::new() };
+        let mut r = Reader { p: data, be, nodes: 0, bytes: 0, keys: Vec::new(), strs: Vec::new(), lent };
         r.keys = r.table(keys)?;
         r.strs = r.table(strs)?;
         let root = if root == 0 {
@@ -798,7 +824,7 @@ impl Document {
                 _ => return Err(BymlError::RootNotContainer),
             }
         };
-        Ok(Document { big_endian: be, version, root })
+        Ok((Document { big_endian: be, version, root }, r.lent.unwrap_or_default()))
     }
 
     /// The document as bytes, in its byte order and version.
@@ -1111,6 +1137,44 @@ mod tests {
         let mut no_root = good.clone();
         no_root[12..16].copy_from_slice(&4u32.to_le_bytes());
         assert_eq!(Document::read(&no_root), Err(BymlError::RootNotContainer));
+    }
+
+    /// A document whose root holds one binary of `bytes`, of the type `ty` (made by hand: the writer writes no 0xA2).
+    fn with_binary(ty: u8, len: u32, bytes: &[u8]) -> Vec<u8> {
+        let mut root = Dict::new();
+        root.insert("Blob", Node::Null);
+        root.insert("Name", Node::string("Fx_A"));
+        let doc = Document { big_endian: false, version: 7, root: Some(Node::Dict(root)) };
+        let mut b = doc.write().expect("a document");
+        let entry = u32::from_le_bytes([b[12], b[13], b[14], b[15]]) as usize + 4;
+        b[entry + 3] = ty;
+        let at = b.len() as u32;
+        b[entry + 4..entry + 8].copy_from_slice(&at.to_le_bytes());
+        b.extend(len.to_le_bytes());
+        if ty == kind::ALIGNED_BINARY {
+            b.extend(16u32.to_le_bytes());
+        }
+        b.extend(bytes);
+        b
+    }
+
+    #[test]
+    fn a_binary_is_lent_where_it_is_asked_and_refused_past_the_end() {
+        for ty in [kind::BINARY, kind::ALIGNED_BINARY] {
+            let b = with_binary(ty, 5, b"bytes");
+            let (doc, lent) = Document::read_around(&b).expect("it reads");
+            assert_eq!(lent, [b"bytes"]);
+            assert_eq!(lent[0].as_ptr(), b[b.len() - 5..].as_ptr(), "the document's own bytes, not a copy");
+            let root = doc.root.expect("a root");
+            assert_eq!((root.get("Blob"), root.get("Name")), (Some(&Node::UInt(0)), Some(&Node::string("Fx_A"))));
+            for len in [6, u32::MAX] {
+                assert_eq!(Document::read_around(&with_binary(ty, len, b"bytes")), Err(BymlError::BinaryOutside));
+            }
+        }
+        // (as before: copied into the tree, and an aligned one not read)
+        let copied = Document::read(&with_binary(kind::BINARY, 5, b"bytes")).expect("it reads");
+        assert_eq!(copied.root.expect("a root").get("Blob"), Some(&Node::Binary(b"bytes".to_vec())));
+        assert_eq!(Document::read(&with_binary(kind::ALIGNED_BINARY, 5, b"bytes")), Err(BymlError::UnknownType));
     }
 
     #[test]

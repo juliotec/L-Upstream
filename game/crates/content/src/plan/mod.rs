@@ -54,7 +54,7 @@ mod vectors;
 mod lights;
 
 pub(crate) use declare::romfs_path_ok;
-pub use declare::{is_zs, new_path_ok};
+pub use declare::{game_name_ok, is_zs, names_a_word, new_path_ok};
 pub use outputs::{
     GAME_ICON, Game, GameAction, GameFiles, GameModel, GameSchedule, Output, OutputError, OutputFile, RUN_CLIPS,
     WAIT_CLIPS, WALK_CLIPS, animation_events_path, animation_path,

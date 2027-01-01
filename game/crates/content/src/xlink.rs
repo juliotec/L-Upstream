@@ -88,6 +88,10 @@ const USERS: usize = 1 << 16;
 /// and the calls its `map` copies. (The largest set of the game's file is 134 KB: about a thousand ops on such sets.)
 const WORK: usize = 4 * COPIES;
 const NO_ROOM: &str = "the sound sets one mod's ops make in a file are more bytes than they may be in all";
+/// The asset of a call that plays nothing.
+const BLANK: &str = "@Blank";
+/// The longest name [`sets`] reads.
+const NAME: usize = 256;
 
 /// Whether `b`, served at `target`, is the sound links: a link database (`"XLNK"`) of the sound links' folder
 /// (`SLink2/`; the effect links of `ELink2/` share the magic, not the layout of their users).
@@ -135,7 +139,7 @@ fn align(v: usize, to: usize) -> usize {
 /// parameters' counts, aligned to 8 a 0x18-byte record each (its name an offset past the records, its type), then the
 /// names; the asset parameters after them, aligned to 8. An asset's parameters are a mask of those it has, then a word
 /// each.
-fn groups(b: &[u8], params_at: usize, user_params: usize, first_user: usize) -> Result<(usize, Option<u32>), String> {
+fn groups(b: &[u8], params_at: usize, user_params: usize, first_user: usize) -> Result<Params, String> {
     let bad = || "its parameter definitions do not fit it".to_owned();
     let defs_size = u32_at(b, params_at)? as usize;
     let (asset_n, trigger_n) = (u32_at(b, params_at + 8)? as usize, u32_at(b, params_at + 16)? as usize);
@@ -148,18 +152,99 @@ fn groups(b: &[u8], params_at: usize, user_params: usize, first_user: usize) -> 
     if assets_at > first_user || (asset_n > 0 && def_names > assets_at) {
         return Err(bad());
     }
-    let mut group_bit = None;
+    let mut params = Params { at: assets_at, group: None, asset: None, runtime: None };
     for i in 0..asset_n {
         let at = def_names.checked_add(usize_of(u64_at(b, defs_at + 0x18 * (user_params + i))?)?);
         let name = at.and_then(|at| b.get(at..assets_at)).and_then(|s| s.split(|&c| c == 0).next());
-        if name == Some(b"GroupName") {
-            group_bit = Some(i as u32);
+        match name {
+            Some(b"GroupName") => params.group = Some(i as u32),
+            Some(b"AssetName") => params.asset = Some(i as u32),
+            Some(b"RuntimeAssetName") => params.runtime = Some(i as u32),
+            _ => {}
         }
     }
-    Ok((assets_at, group_bit))
+    Ok(params)
 }
 
-/// The database's header, as the merge reads it.
+/// The asset parameter table's start, and which of an asset's parameters (a bit of its parameter mask) are its sound
+/// group, its name and the name of its file, when the parameter definitions name them.
+#[derive(Clone, Copy)]
+struct Params {
+    at: usize,
+    group: Option<u32>,
+    asset: Option<u32>,
+    runtime: Option<u32>,
+}
+
+/// A set of the sound links (what an actor's SLink component names as its `UserName`), as [`sets`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkSet<'a> {
+    /// The CRC-32 of its name: the file has no other.
+    pub hash: u32,
+    /// Its calls, in its order.
+    pub calls: Vec<LinkCall<'a>>,
+}
+
+/// What a set plays for one key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkCall<'a> {
+    /// The key the game asks for it by.
+    pub key: &'a str,
+    /// Whether it is one of the set's own, not a container's choice.
+    pub top: bool,
+    /// What it plays: its `RuntimeAssetName` (a stream or an archive's asset), or its `AssetName` when it has no other.
+    /// `None` when that is nothing (no name, or `@Blank`), and for a container, whose choices are calls after it.
+    pub asset: Option<&'a str>,
+    /// Its sound group (`GroupName`: a voice's ends in `Voice`).
+    pub group: Option<&'a str>,
+}
+
+/// The hash a set of this name has in the sound links ([`LinkSet::hash`]).
+#[must_use]
+pub fn set_hash(name: &str) -> u32 {
+    crc32(name.as_bytes())
+}
+
+/// Every set of the sound links (`SLink2/`, decompressed) with what it plays for each key. Only the calls are read, not
+/// what triggers them.
+pub fn sets(b: &[u8]) -> Result<Vec<LinkSet<'_>>, String> {
+    let db = Db::read(b)?;
+    let params = db.groups.clone()?;
+    if params.asset.is_none() && params.runtime.is_none() {
+        return Err("its parameter definitions name no asset's name".into());
+    }
+    let text = |param: usize, bit: Option<u32>| match bit {
+        Some(bit) => db.text_at(params.at, param, bit)?.map(|off| db.short_name(off)).transpose(),
+        None => Ok(None),
+    };
+    // (no two sets share a call, so all of them together are no more than the file has room for)
+    let mut room = db.size / CALL;
+    let mut all = Vec::with_capacity(db.users);
+    for i in 0..db.users {
+        let base = usize_of(u64_at(b, db.offsets_at + 8 * i)?)?;
+        let (local, n) = (usize::from(u16_at(b, base + 4)?), u32_at(b, base + 8)? as usize);
+        room = room.checked_sub(n).ok_or("its sets have more calls than it has room for")?;
+        let at = align(base + USER_HEADER + 8 * local + 4 * db.user_params + 2 * n, 4);
+        let mut calls = Vec::with_capacity(n);
+        for raw in records(b, at, n, CALL, db.conditions)? {
+            let (key, top) = (db.short_name(u64_at(raw, 0)?)?, i32_at(raw, 16)? < 0);
+            let (mut asset, mut group) = (None, None);
+            if u16_at(raw, 10)? & 1 == 0 {
+                let param = usize_of(u64_at(raw, 0x20)?)?;
+                asset = match text(param, params.runtime)? {
+                    Some(name) => Some(name),
+                    None => text(param, params.asset)?,
+                };
+                group = text(param, params.group)?;
+            }
+            calls.push(LinkCall { key, top, asset: asset.filter(|a| !a.is_empty() && *a != BLANK), group });
+        }
+        all.push(LinkSet { hash: u32_at(b, HEADER + 4 * i)?, calls });
+    }
+    Ok(all)
+}
+
+/// The database's header, as the merge and [`sets`] read it.
 #[derive(Clone)]
 struct Db<'a> {
     /// The file, or as much of it as there is before the condition table ([`Grown`]).
@@ -172,10 +257,9 @@ struct Db<'a> {
     user_params: usize,
     conditions: usize,
     names: usize,
-    /// The asset parameter table's start, and which of an asset's parameters is its sound group (`GroupName`, a bit of
-    /// its parameter mask), when the parameter definitions name one; or why they could not be read. Only `voices:
-    /// "theirs"` needs them ([`Db::voice`]): a merge without it never fails on them.
-    groups: Result<(usize, Option<u32>), String>,
+    /// The asset parameters, or why their definitions could not be read. Only `voices: "theirs"` ([`Db::voice`]) and
+    /// [`sets`] need them: a merge without it never fails on them.
+    groups: Result<Params, String>,
     /// What is left of [`WORK`] for the mod whose op reads it.
     work: Rc<Cell<usize>>,
 }
@@ -243,15 +327,32 @@ impl<'a> Db<'a> {
     /// its `GroupName` a name (a reference of type 1, into the name table) ending in `Voice`, as the game's
     /// `PlayerVoice` and `ActorVoice`.
     fn voice(&self, param: usize) -> Result<bool, String> {
-        let (assets_at, bit) = self.groups.clone()?;
-        let bit = bit.ok_or("its sounds have no group (GroupName) to tell a voice line by")?;
-        let at = assets_at.checked_add(param).ok_or("an asset's parameters past the file")?;
+        let params = self.groups.clone()?;
+        let bit = params.group.ok_or("its sounds have no group (GroupName) to tell a voice line by")?;
+        match self.text_at(params.at, param, bit)? {
+            Some(off) => Ok(self.name(off)?.ends_with("Voice")),
+            None => Ok(false),
+        }
+    }
+
+    /// The name offset of the parameter `bit` of the asset whose parameters are at `param` of the table at `table`:
+    /// `None` when it has no such parameter, or it is no name (a reference of type 1, into the name table).
+    fn text_at(&self, table: usize, param: usize, bit: u32) -> Result<Option<u64>, String> {
+        let at = table.checked_add(param).ok_or("an asset's parameters past the file")?;
         let mask = u64_at(self.b, at)?;
         if mask >> bit & 1 == 0 {
-            return Ok(false);
+            return Ok(None);
         }
         let word = u32_at(self.b, at + 8 + 4 * (mask & ((1u64 << bit) - 1)).count_ones() as usize)?;
-        Ok(word >> 24 == 1 && self.name(u64::from(word & 0xff_ffff))?.ends_with("Voice"))
+        Ok((word >> 24 == 1).then_some(u64::from(word & 0xff_ffff)))
+    }
+
+    /// The text at a name offset, of less than [`NAME`] bytes: a damaged file's names are not searched to its end each.
+    fn short_name(&self, off: u64) -> Result<&'a str, String> {
+        let b = self.text.get(usize_of(off)?..).filter(|t| !t.is_empty()).ok_or("a name past the file")?;
+        let b = &b[..b.len().min(NAME)];
+        let end = b.iter().position(|&c| c == 0).ok_or("a name with no end, or too long")?;
+        std::str::from_utf8(&b[..end]).map_err(|_| "a name that is no UTF-8".to_owned())
     }
 
     /// The text at a name offset.
@@ -1366,8 +1467,9 @@ pub(crate) mod tests {
 
     /// A made-up sound links file of these users (version 0x22, one user parameter, no shared values): the names in
     /// its name table, each user's records as the game lays them out. When a user names voices, the parameter
-    /// definitions (a user parameter, then the asset parameters `Volume` and `GroupName`) and the asset parameters of
-    /// every asset call (each a mask and two words: a volume, then its group's name) come before the users.
+    /// definitions (a user parameter, then the asset parameters `Volume` and `GroupName`; two names more that no
+    /// parameter has) and the asset parameters of every asset call (each a mask and two words: a volume, then its
+    /// group's name) come before the users.
     pub(crate) fn made_up(users: &[U]) -> Vec<u8> {
         let mut names: Vec<u8> = Vec::new();
         let mut name_at: HashMap<String, u64> = HashMap::new();
@@ -1388,7 +1490,7 @@ pub(crate) mod tests {
         let params_at = align(offsets_at + 8 * n, 8);
         let grouped = users.iter().any(|u| !u.voices.is_empty());
         let assets_n: usize = users.iter().map(|u| u.calls.iter().filter(|c| c.1.is_none()).count()).sum();
-        let def_names = b"UserParam\0Volume\0GroupName\0";
+        let def_names = b"UserParam\0Volume\0GroupName\0AssetName\0RuntimeAssetName\0";
         let defs_size = 24 + 3 * 0x18 + def_names.len();
         let assets_at = align(params_at + defs_size, 8);
         let users_at = if grouped { align(assets_at + 16 * assets_n, 16) } else { align(params_at + 0x40, 16) };
@@ -2131,7 +2233,7 @@ pub(crate) mod tests {
         assert_eq!(db.user("Shadow").unwrap().1.voiced(&db).unwrap(), [true, true, false]);
         // (a group that is no name (its word of another type than a name's, the same value): no voice line)
         let mut other_type = f.clone();
-        let grunt = db.groups.as_ref().unwrap().0 + db.user("Hero").unwrap().1.calls[1].param + 8 + 4 + 3;
+        let grunt = db.groups.as_ref().unwrap().at + db.user("Hero").unwrap().1.calls[1].param + 8 + 4 + 3;
         assert_eq!(other_type[grunt], 1, "the group word's type byte");
         other_type[grunt] = 2;
         let o = Db::read(&other_type).unwrap();
@@ -2611,6 +2713,66 @@ pub(crate) mod tests {
                 let mut g = f.clone();
                 g[at] = v;
                 let _ = fallback(&g, "Hero", "Shadow", &how);
+            }
+        }
+    }
+
+    #[test]
+    fn every_set_is_listed_with_what_it_plays_for_each_key() {
+        let mut hero = link();
+        hero.voices = vec!["Voice_X"];
+        let f = made_up(&[hero, shadow()]);
+        assert!(sets(&f).unwrap_err().contains("no asset's name"));
+        let db = Db::read(&f).unwrap();
+        let calls = db.user("Hero").unwrap().1.calls;
+        // (Step's first parameter a name, Swim's key, and that parameter an asset's name in the definitions)
+        let def = align(db.offsets_at + 8 * db.users, 8) + 24 + 0x18;
+        let word = db.groups.as_ref().unwrap().at + calls[0].param + 8;
+        let swim = u64_at(calls[4].raw, 0).unwrap() as u32;
+        let mut g = f.clone();
+        put_u32(&mut g, word, (1 << 24) | swim);
+        put_u64(&mut g, def, 27);
+        type Row = (String, bool, Option<String>, Option<String>);
+        let of = |b: &[u8]| -> Vec<Row> {
+            let all = sets(b).unwrap();
+            assert_eq!(all.len(), 2);
+            let hero = all.iter().find(|s| s.hash == set_hash("Hero")).unwrap();
+            let own = |t: Option<&str>| t.map(str::to_owned);
+            hero.calls.iter().map(|c| (c.key.to_owned(), c.top, own(c.asset), own(c.group))).collect()
+        };
+        let row = |key: &str, top: bool, asset: Option<&str>, group: Option<&str>| -> Row {
+            (key.to_owned(), top, asset.map(str::to_owned), group.map(str::to_owned))
+        };
+        let want = [
+            row("Step", true, Some("Swim"), Some("Player")),
+            row("Climb", true, None, None),
+            row("Climb_A", false, None, Some("Player")),
+            row("Climb_B", false, None, Some("Player")),
+            row("Swim", true, None, Some("Player")),
+            row("Voice", true, None, None),
+            row("Voice_X", false, None, Some("PlayerVoice")),
+        ];
+        assert_eq!(of(&g), want);
+        // (no group, and the file's name before the asset's; an empty one is none, whatever the asset's is)
+        put_u64(&mut g, def + 0x18, 37);
+        assert_eq!(of(&g)[0], row("Step", true, Some("Player"), None));
+        let mut empty = g.clone();
+        put_u32(&mut empty, word + 4, (1 << 24) | (swim + 4));
+        assert_eq!(of(&empty)[0], row("Step", true, None, None));
+        let mut effects = g.clone();
+        put_u32(&mut effects, 8, 0x24);
+        assert!(sets(&effects).unwrap_err().contains("version 0x24"));
+        // (more calls than the file has room for; then any one byte of it changed: refused or read, never a panic)
+        let base = usize_of(u64_at(&g, db.offsets_at).unwrap()).unwrap();
+        let mut bad = g.clone();
+        put_u32(&mut bad, base + 8, u32::MAX);
+        assert!(sets(&bad).unwrap_err().contains("room for"));
+        for at in 0..g.len() {
+            let _ = sets(&g[..at]);
+            for v in [0xff, 0x80, 0] {
+                let mut bad = g.clone();
+                bad[at] = v;
+                let _ = sets(&bad);
             }
         }
     }

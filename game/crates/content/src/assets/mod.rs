@@ -16,22 +16,27 @@
 //! byte of the model is the game's.
 //!
 //! The formats: [`bfres`] (models), [`bntx`] (textures) and its [`bc7`] blocks, [`png`] and [`ktx2`] (a mod's
-//! images), [`bwav`] (a mod's sound made one of the game's streams), [`gltf`] (a mod's own model, drawn by the world
+//! images), [`bwav`] (a mod's sound made one of the game's streams; [`sound_read`] the other way, for a listener on the
+//! player's PC), [`gltf`] (a mod's own model, drawn by the world
 //! layer, not made a game file; and [`lsmesh`], made a static mesh file for a prop's or actor's `mesh`).
 
 pub mod animevents;
 pub mod bc7;
 pub mod bfres;
+pub mod bfres_anim;
 pub mod bfres_read;
 pub mod bntx;
 pub mod bwav;
 pub mod clips;
+pub mod effect_read;
 pub mod gltf;
 pub mod ktx2;
 pub mod lsmesh;
+pub mod material_read;
 pub mod png;
 pub mod recipe;
 pub mod resfile;
+pub mod sound_read;
 
 use std::collections::HashSet;
 

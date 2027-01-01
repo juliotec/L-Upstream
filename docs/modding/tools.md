@@ -434,9 +434,10 @@ catalog of another build, or of another game, is made again, its maps too, the f
 notice, and `check` and `pack` refuse a folder holding it, every file under it.
 
 **Everything the game has, by kind.** `--list` writes `list.jsonl` in the catalog's folder: every `map` (the boss rooms
-too), every `model` (an actor's or not, such as broken pieces) and every `texture`, one a line, with the game's file it is
-from, a model's actors, how a mod uses it and the files it would be written as. `--kinds` names some of the
-kinds. Nothing else is written until you pick it:
+too), every `model` (an actor's or not, such as broken pieces) and `texture`, every `motion`, every `effect`, `material`
+and `shader`, and every `sound`, one a line, with the game's file it is from, the actors of a model, a clip or a sound,
+how a mod uses it and the files it would be written as. `--kinds` names some of the kinds. Nothing else is written until
+you pick it:
 
 - `--find` prints the rows that hold every word.
 - `--take model:Fake_Pot*,texture:*_Alb` writes those (`*` stands for any characters), a model with its pictures, in
@@ -448,18 +449,46 @@ A picture of several layers, or a sky's six faces, is one PNG with them one unde
 its size (or less) when it would be more than 32 million pixels. A bright-light one (BC6H) has its light brought between
 black and white: to look at, not to measure. A 3D picture is not written, and named with its reason.
 
+A `motion` is one clip of a character (`<file>/<clip>`: its bones, by the names [`skeleton`](#skeleton) gives, and what
+each does, a key a frame) or one camera move of a scene (`<scene>.camera/<move>`, a camera; `.recb` after it for a list
+of views, whose steps from one to the next are not known), in `game/motions/`. Set Blender's scene to 60 frames a second
+before the import. The row of a clip says who plays it and the `animations` line that gives an actor of yours its file
+(`play()` takes the name of one of the actor's states, which is not always the clip's). The file itself is to look at,
+or to pose your own beside: [`anim`](#anim) refuses it by its marked name. A character's own model has the same bones,
+with its shapes hung on them; bones a clip moves and that model has not are left out, and the run says which.
+
+How things look has three kinds, whose rows are mostly for searching:
+
+- An `effect` is one of the game's particle effects, by the name [`gfx.particles`](gfx.md#the-games-particle-effects)
+  takes: `loaded` says whether every map has it or only those where one of the files in `used` is loaded, `pictures`
+  what it draws with. Whether it ends by itself is not known, so try one before you play it for a short effect: one
+  that never ends stays until Link leaves the area. Picked, it is a list of its parts, what draws each and its pictures.
+- A `material` is how one part of a model is drawn, `<project>.<fmdb>/<material>`: its `how` is the
+  [glTF model](assets.md#models-from-gltf) that wears it, and is left out where `wears` can't tell it from the model's
+  other materials. `unusual` names the shader options it sets otherwise than most materials do. Picked, it is all its
+  options, parameters and pictures.
+- A `shader` is one of the shaders the models use, and each of its options, with the values the game's materials give
+  it, how many do and one that does. A mod can't set an option: it wears a material that has it. Nothing is written
+  for one.
+
+A `sound` is any sound, voice or piece of music, to listen to: a WAV in `game/sounds/`, or an Ogg Opus in
+`game/sounds-ogg/` for one the game keeps so. Its row says its `sort` (music, voice or effect), how long it is, whether it
+loops, the actors that play it, and the line that plays it or puts yours in its place; one that no call plays by its name
+says so, and a voice nothing ties to a character says its speaker is not known.
+
 **What the catalog is for.** Keep stand-ins in your `.blend` (an empty with the actor's name, a material with the game
 texture's name), and the game's own models and pictures in the catalog alone. A Blender tool on a PC with its owner's
 catalog can show them in the stand-ins' place while you work, without saving or exporting them, and a PC without a
 catalog shows the stand-ins.
 
-**Every model and picture of the catalog is marked** `longshot_catalog`, so one that ends up in a mod is recognised
-wherever it lies and whatever it is called: in the names of its mesh and materials and in their custom properties, and in
-a picture's text. Blender keeps the names when it imports, saves and exports; it exports the custom properties only with
-**Include > Custom Properties** on. `check` and `pack` look through every `.glb`, `.gltf`, `.bin`, `.blend` (saved with
-Compress too, by Blender 3.0 or later), `.png` and sound of the mod's folder and refuse a marked one by its name: delete
-it, or in Blender take the game's object, material or picture out and save or export again. What the mark can't do: once
-the names are changed and the properties are gone, or a picture is saved in another format, nothing is left to find.
+**Every model, clip, picture and sound of the catalog is marked** `longshot_catalog`, so one that ends up in a mod is
+recognised wherever it lies and whatever it is called: in the names of its mesh, materials and clip and in their custom
+properties, and in a picture's or a sound's text. Blender keeps the names when it imports, saves and exports; it exports
+the custom properties only with **Include > Custom Properties** on. `check` and `pack` look through every `.glb`,
+`.gltf`, `.bin`, `.blend` (saved with Compress too, by Blender 3.0 or later), `.png` and sound of the mod's folder and
+refuse a marked one by its name: delete it, or in Blender take the game's object, material, picture or clip out and save
+or export again. What the mark can't do: once the names are changed and the properties are gone, or a picture is saved
+in another format, nothing is left to find.
 
 Result: `{"folder", "made", "kept", "missing"}`; `index.json` names the maps too (`"maps": {map: {"file", "placements"}}`)
 and the characters (`"characters": {actor: file}`). With `--list`, `--find` or `--take` it has `"found"`, how many rows

@@ -68,7 +68,8 @@ pub(super) fn check(c: &Content, k: Kind, src: Src<'_>) -> Result<Checked, Decla
 // ---- the names' rules
 
 /// A game actor's or file's name part: letters, digits and '_', 1 to 63 bytes.
-pub(super) fn game_name_ok(s: &str) -> bool {
+#[must_use]
+pub fn game_name_ok(s: &str) -> bool {
     !s.is_empty() && s.len() < NAME && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
@@ -119,7 +120,8 @@ fn texture_name_ok(s: &str) -> bool {
 }
 
 /// A part "M" and 8 lower-case hex digits between '_' or '.' (or at an end): a mod's word, so a name of a mod's own.
-pub(super) fn names_a_word(s: &str) -> bool {
+#[must_use]
+pub fn names_a_word(s: &str) -> bool {
     let b = s.as_bytes();
     (0..b.len()).any(|p| {
         b[p] == b'M'

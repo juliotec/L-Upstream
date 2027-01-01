@@ -30,9 +30,13 @@
 //! another game, or of another build of it, is made again whole, its maps too: the files its index lists are removed
 //! first, and an entry this run could not write leaves no older file in its place.
 
+mod effect;
 mod kind;
 mod map;
+mod material;
 mod model;
+mod motion;
+mod sound;
 mod texture;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -118,7 +122,7 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     let mut reader = super::data::Reader::new(romfs.as_ref())?;
     if asked {
         let decoder = Renderer::find(a.value("--renderer").map(Path::new), game.game.as_deref())?;
-        let mut open = kind::Game { reader, decoder };
+        let mut open = kind::Game::new(reader, decoder);
         return kind::run(&kind::KINDS, &a, (&id, &game_stamp(&game)), &mut open, &target, out);
     }
     let info = reader.table("ActorInfo")?;
