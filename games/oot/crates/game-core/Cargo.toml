@@ -12,6 +12,7 @@ publish = false
 game-api.workspace = true
 guest.workspace = true
 host-sys.workspace = true
+hos-audio-dsp.workspace = true
 game-sites.workspace = true
 site-table.workspace = true
 # (the Havok cloth on host kernels: its engine callbacks, HOS_NATIVE_CLOTH)

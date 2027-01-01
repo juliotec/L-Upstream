@@ -343,3 +343,20 @@ since = "0.1"
 permission = "none"
 contexts = ["mod"]
 doc = "Ends the rule. A second release does nothing."
+
+[[enum]]
+name = "SongResponseStart"
+since = "0.1"
+doc = "A position in the game's own automatic field response."
+values = [
+  { name = "continuation", doc = "The handoff after the opening. Keeps the channels together at normal pitch and speed." },
+]
+
+[[record]]
+name = "SongResponseRule"
+since = "0.1"
+doc = "A request for one standard song. Custom songs, lessons, previews and microphone performances are outside the rule."
+fields = [
+  { name = "song", type = "Song", doc = "A standard field song, including a warp song." },
+  { name = "start", type = "SongResponseStart", doc = "Where the automatic response should start." },
+]

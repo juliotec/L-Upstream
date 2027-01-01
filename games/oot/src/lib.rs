@@ -73,7 +73,8 @@ fn services() -> GameServices {
         rules_rupees: Some(rules.clone()),
         rules_bottles: Some(rules.clone()),
         rules_grapple_bounces: Some(rules.clone()),
-        rules_grapple_reach: Some(rules),
+        rules_grapple_reach: Some(rules.clone()),
+        rules_song_response: Some(rules),
     }
 }
 

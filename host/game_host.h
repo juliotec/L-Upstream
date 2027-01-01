@@ -439,6 +439,12 @@ int rx_frame_samples(LsStatsColumn *out, int cap, int64_t since_ns);
 /* A mod's screen effects (version 74): their count, `out` filled up to `cap` of them. */
 int rx_renderer_effects(const char *mod_id, LsEffectStatus *out, int cap);
 
+/* Arm one exact group of fresh ADPCM voices for a later start. The size bytes of immutable BWAV data
+   must remain readable for the process lifetime. The six i16 history values are copied at the call. */
+int hos_audio_window_open(const uint8_t *data, size_t size, uint32_t first, uint32_t ramp, const int16_t *history);
+/* Withdraw any unconsumed request. A voice that already started keeps its position until native stop. */
+void hos_audio_window_close(void);
+
 /* ---- the devices the Insert menu's settings name and its buttons drive (the game side's, api services/devices.rs).
    Playback devices (host/audio_output_devices.c), microphones (host/nn_audio_in.c), monitors
    (host/fullscreen_monitor.c), NFC tags (host/nn_nfp.c), the controller's vibration (host/pad_sdl.c) and the window

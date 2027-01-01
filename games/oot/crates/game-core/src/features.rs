@@ -229,11 +229,16 @@ pub fn has(name: &str) -> bool {
         // (the HUD to draw under and the game's own pictures: in every build)
         "ui.hud.underGameHud" | "ui.buttonPrompt.gameIcon" | "ui.icon.commonTexture" => true,
         "rules" | "rules.remove" => {
-            rules.damage || rules.spawn || crate::grapple::placed() || crate::grapple::reach::placed()
+            rules.damage
+                || rules.spawn
+                || crate::grapple::placed()
+                || crate::grapple::reach::placed()
+                || crate::song_response::placed()
         }
         "rules.damageTaken" | "rules.damageTaken.add" | "rules.damageDealt" | "rules.damageDealt.add" => rules.damage,
         "rules.actorLife" | "rules.actorLife.add" => rules.spawn,
         "rules.skips" | "rules.skips.add" => true,
+        "rules.songResponse" | "rules.songResponse.add" => crate::song_response::placed(),
         "rules.grappleBounces" | "rules.grappleBounces.add" => crate::grapple::placed(),
         "rules.grappleBounces.add.material" => crate::grapple::material_placed(),
         "rules.grappleReach" | "rules.grappleReach.add" | "rules.grappleReach.addExtreme" => {

@@ -115,11 +115,46 @@ block = "for (int f = 0; f < 2; f++) {"
 [audio_wb_body]
 source = "host/nn_audio.c"
 parts = [{block = "static void put_handle("}, {block = "static int get_handle("}, {block = "static int voice_index("}, {block = "static Voice *voice_of("},
-         {block = "static WB read_wb("}, {block = "static int wb_in_guest("}, {block = "static void release_wb("}, {block = "static int next_source_frame("},
+         {block = "static WB read_wb("}, {block = "static int wb_in_guest("}, {block = "static void release_wb("}, {block = "static int16_t adpcm_read("},
+         {block = "static int16_t adpcm_sample("}, {block = "static void adpcm_seek(Voice *v, const WB *w) {"},
+         {block = "static void source_frame("},
+         {between = ["static int64_t window_ticket,", "/* the next source frame of the voice"]}, {block = "static int next_source_frame_in_block("},
          {between = ["enum { OP_VOICE_RELEASE", "static int64_t last_update_ns;"]}, {block = "static void apply("}, {block = "static void submit("},
          {block = "static void commit("}, {block = "HLE(_ZN2nn5audio16AppendWaveBufferEPNS0_9VoiceTypeEPKNS0_10WaveBufferE)"},
          {block = "HLE(_ZN2nn5audio21GetReleasedWaveBufferEPNS0_9VoiceTypeE)"}, {block = "HLE(_ZN2nn5audio18GetWaveBufferCountEPKNS0_9VoiceTypeE)"},
          {block = "HLE(_ZN2nn5audio17SetVoicePlayStateEPNS0_9VoiceTypeENS1_9PlayStateE)"}]
+
+[[audio_wb_body.mutant]]
+name = "the same waiting group is scanned at every silent source step"
+replace = [["first_step || window->through > window->first", "first_step || window->through > 0"]]
+
+[[audio_wb_body.mutant]]
+name = "a full opening queue starves the producer until the first buffer finishes"
+replace = [["window->checked < 2", "window->checked > 0"]]
+
+[[audio_wb_body.mutant]]
+name = "returning just the first slot stalls a long stream"
+replace = [["window->checked < 2", "window->checked < 2 || v->opening"]]
+
+[[audio_wb_body.mutant]]
+name = "a producer can starve the audible cursor after the first sound"
+replace = [["window->checked < 2", "window->checked < 2 || window->through > window->first"]]
+
+[[audio_wb_body.mutant]]
+name = "a displaced streaming buffer loses its last block during fallback"
+replace = [["v->played - (v->pos - head->start)", "v->played - v->pos"]]
+
+[[audio_wb_body.mutant]]
+name = "a short first buffer rejects a streamed response before refill"
+replace = [["            windows[i].through = through;", "            if (w->first >= through) goto retire;\n            windows[i].through = through;"]]
+
+[[audio_wb_body.mutant]]
+name = "padding in the final block refuses an otherwise identical stream"
+replace = [["end == window->frames ? w->end % 14 : 0", "0"]]
+
+[[audio_wb_body.mutant]]
+name = "the final playable nibble of an odd tail escapes verification"
+replace = [["(live[whole] ^ expected[whole]) & 0xf0", "(live[whole] ^ expected[whole]) & 0x00"]]
 
 # (test_audio_output_errors, test_audio_output_recovery: the output ring)
 [audio_output]
@@ -177,6 +212,10 @@ source = "host/nn_audio.c"
 between = ["#define FRAME 240", "/* (the output's platform parts"]
 
 [[audio_native_dsp.mutant]]
+name = "a waiting voice starts its continuation with a paused peer"
+replace = [["    if (v->window.source && v->window.through <= v->window.first) window_check_wait(v);\n", ""]]
+
+[[audio_native_dsp.mutant]]
 name = "a sub mix into a splitter goes nowhere"
 replace = [["        if (s->dest_kind == DEST_SPLITTER && splitters[s->dest].used) mix_to_splitter(order[k]);\n", ""]]
 
@@ -210,7 +249,7 @@ replace = [["            int zeros = -1;\n", "            int zeros = au_native 
 
 [[audio_native_dsp.mutant]]
 name = "the C's ADPCM sum not wrapped at 32 bits, as the kernel's is"
-replace = [["    int32_t val = (int32_t)sum >> 11;\n", "    int32_t val = (int32_t)(((int64_t)(nibble * scale) * 2048 + c1 * v->yn1 + (int64_t)(c2 * v->yn2) + 1024) >> 11);\n"]]
+replace = [["    int32_t val = (int32_t)sum >> 11;\n", "    int32_t val = (int32_t)(((int64_t)(nibble * scale) * 2048 + c1 * *yn1 + (int64_t)(c2 * *yn2) + 1024) >> 11);\n"]]
 
 [[audio_native_dsp.mutant]]
 name = "a ramp that starts a sample early"

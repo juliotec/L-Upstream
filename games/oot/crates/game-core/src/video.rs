@@ -927,6 +927,7 @@ pub(crate) fn on_ocarina_wait_tick(cx: &mut SiteCx<'_, '_>) -> i32 {
 pub(crate) fn on_ocarina_wait_mode(cx: &mut SiteCx<'_, '_>) -> i32 {
     if !cx.guest().z() {
         note_off();
+        crate::song_response::wait_ended();
     }
     0
 }
@@ -935,6 +936,7 @@ pub(crate) fn on_ocarina_wait_mode(cx: &mut SiteCx<'_, '_>) -> i32 {
 pub(crate) fn on_ocarina_wait_context(cx: &mut SiteCx<'_, '_>) -> i32 {
     if cx.guest().x(0) == 0 {
         note_off();
+        crate::song_response::wait_ended();
     }
     0
 }
@@ -947,12 +949,14 @@ pub(crate) fn on_ocarina_wait_owner(cx: &mut SiteCx<'_, '_>) -> i32 {
 /// `ocarina.waitDone` (after the done store): no wait.
 pub(crate) fn on_ocarina_wait_done(_cx: &mut SiteCx<'_, '_>) -> i32 {
     note_off();
+    crate::song_response::wait_ended();
     0
 }
 
 /// `ocarina.waitReset` (after the input reset's call): no wait.
 pub(crate) fn on_ocarina_wait_reset(_cx: &mut SiteCx<'_, '_>) -> i32 {
     note_off();
+    crate::song_response::wait_ended();
     0
 }
 

@@ -14003,3 +14003,57 @@ game.mapLoaded.on(() => {{
     // as the game refuses it)
     hold("hold-map-no-write", r#"["state.read"]"#, "holdMap", "PermissionError");
 }
+
+#[test]
+fn song_response_handles_follow_the_write_grant_even_on_fast_regrant() {
+    let s = a_mod(
+        "song-response",
+        r#"import { has } from "longshot";
+import { songResponse } from "longshot/rules";
+import { update } from "longshot/game";
+import { get } from "longshot/settings";
+import log from "longshot/log";
+if (has("rules.songResponse.add")) {
+  const request = song => songResponse.add({ song, start: "continuation" });
+  try { request("scarecrowsSong"); } catch (e) { log.info(e.name); }
+  const old = request("songOfTime");
+  for (let i = 0; i < 11; i++) request("preludeOfLight");
+  try { request("sunsSong"); } catch (e) { log.info(e.name); }
+  let pending = true;
+  update.on(() => {
+    if (pending && get("warn_at") === 2) {
+      pending = false;
+      log.info("old " + old.remove());
+      const fresh = request("songOfTime");
+      log.info("fresh " + fresh.remove() + " " + fresh.remove());
+    }
+  });
+} else {
+  log.info("unavailable");
+}"#,
+        r#"export default {
+  "absent by default": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    assert.ok(game.logs.some(l => l.text === "unavailable"));
+  },
+  "remove and regrant": async (game, assert) => {
+    game.allowSongResponse().enterMap("test-field");
+    await game.frames(2);
+    assert.ok(game.logs.some(l => l.text === "ArgumentError"));
+    assert.ok(game.logs.some(l => l.text === "LimitError"));
+    game.revoke("state.write").grant("state.write");
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    assert.ok(game.logs.some(l => l.text === "old false"));
+    assert.ok(game.logs.some(l => l.text === "fresh true false"));
+  },
+};"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#""entry":"#, r#""multiplayer":"all", "entry":"#)
+        .replace(r#"["state.read", "ui.hud"]"#, r#"["state.read", "state.write"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(r.counts(), (2, 0, 0), "{r:#?}");
+}

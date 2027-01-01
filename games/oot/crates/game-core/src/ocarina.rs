@@ -63,7 +63,7 @@ static BINDS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 /// The note-wait action began (`ocarina.waitStart`): a new try.
 pub(crate) fn try_started() {
-    STARTS.fetch_add(1, Ordering::AcqRel);
+    crate::song_response::begin(|| STARTS.fetch_add(1, Ordering::AcqRel).wrapping_add(1));
 }
 
 /// One read of the controllers (`host/nn_hid.c`, `game_row_read`): the five note buttons held in the word the
@@ -110,6 +110,9 @@ pub fn recognised(melody: i32) {
         *told = Some(attempt);
     }
     let sung = !BUTTONS_USED.load(Ordering::Acquire) && MIC_SEEN.load(Ordering::Acquire);
+    crate::song_response::recognised(attempt, song, || {
+        SEEN_START.load(Ordering::Acquire) == attempt && BUTTONS_USED.load(Ordering::Acquire)
+    });
     tell(Song { song, sung });
 }
 

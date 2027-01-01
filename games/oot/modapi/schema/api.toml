@@ -2,7 +2,7 @@
 
 namespaces = ["progress", "progressHost", "rules", "rules.damageTaken", "rules.damageDealt", "rules.rewards",
               "rules.skips", "rules.actorLife", "rules.prices", "rules.heals", "rules.falls", "rules.rupees",
-              "rules.bottles", "rules.grappleBounces", "rules.grappleReach", "navi",
+              "rules.bottles", "rules.grappleBounces", "rules.grappleReach", "rules.songResponse", "navi",
               "gfx.particles"]
 
 [[module]]

@@ -464,6 +464,16 @@ event.castOther	game/oot
 ui.listSetup	system/widescreen
 fog.paletteLinked	system/fog
 layout.build	game/oot
+ocarina.responseAccepted	game/oot
+ocarina.responseWaitResult	game/oot
+ocarina.responseQuery	game/oot
+ocarina.responseCaller	game/oot
+ocarina.responseAcknowledged	game/oot
+ocarina.responseSetup	game/oot
+ocarina.responseManager	game/oot
+ocarina.responseActivated	game/oot
+ocarina.responseRelease	game/oot
+ocarina.responseWithdraw	game/oot
 save.captionMgrSize	system/save-slots
 save.captionMgrMade	system/save-slots
 save.captionHeap	system/save-slots

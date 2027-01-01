@@ -209,13 +209,15 @@ fn drawn_for(name: &str, drawn: Drawn) -> bool {
 
 /// Features told by a hook of the game's that no fake game places: there a test says which are here (the preview it allows),
 /// and they are with what else they need of the game.
-const STOOD_IN: [(&str, &str, &[&str]); 9] = [
+const STOOD_IN: [(&str, &str, &[&str]); 11] = [
     ("game.songbookPreview", "game.songbookPreview", &["game.state"]),
     ("items.equipmentConfirmed", "items.equipmentConfirmed", &["items.equipmentWorn", "items.held"]),
     ("items.setClearOnReselect", "items.setClearOnReselect", &["items.equipmentWorn", "items.held"]),
     ("rules.grappleBounces", "rules.grappleBounces.add", &[]),
     ("rules.grappleBounces.add", "rules.grappleBounces.add", &[]),
     ("rules.grappleBounces.add.material", "rules.grappleBounces.add", &[]),
+    ("rules.songResponse", "rules.songResponse.add", &[]),
+    ("rules.songResponse.add", "rules.songResponse.add", &[]),
     ("rules.grappleReach", "rules.grappleReach.add", &[]),
     ("rules.grappleReach.add", "rules.grappleReach.add", &[]),
     ("rules.grappleReach.addExtreme", "rules.grappleReach.add", &[]),
@@ -249,7 +251,10 @@ fn named_with(
         // (a saved flag of the content stage: Preview until a run shows a save keeping one)
         "content.flag.saved" => false,
         "rules" | "rules.remove"
-            if host_sys::FAKE && (shown("rules.grappleBounces.add") || shown("rules.grappleReach.add")) =>
+            if host_sys::FAKE
+                && (shown("rules.grappleBounces.add")
+                    || shown("rules.grappleReach.add")
+                    || shown("rules.songResponse.add")) =>
         {
             true
         }

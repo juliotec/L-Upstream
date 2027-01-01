@@ -1341,6 +1341,7 @@
         return self();
       },
       allowGrappleBounces(materials = ["wood", "stone", "metal"]) { call("allowGrappleBounces", { materials }); return self(); },
+      allowSongResponse() { call("allowSongResponse"); return self(); },
       allowGrappleReach() { call("allowGrappleReach"); return self(); },
       grappleReach(tool) { return call("grappleReach", { tool }); },
       grappleContact(tool, { result = "bounce", link = true, material = null } = {}) {

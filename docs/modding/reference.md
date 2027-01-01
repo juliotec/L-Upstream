@@ -7910,7 +7910,7 @@ import rules from "longshot/rules";
 
 Data rules: values the game applies on its own threads, with no script running then. A rule is set ahead of time and stays until it is removed or the mod stops. How rules of several mods combine: docs/modding/rules.md. Since 0.1.
 
-Exports: `remove`, `damageTaken`, `damageDealt`, `rewards`, `skips`, `actorLife`, `prices`, `heals`, `falls`, `rupees`, `bottles`, `grappleBounces`, `grappleReach`, and `default`.
+Exports: `remove`, `damageTaken`, `damageDealt`, `rewards`, `skips`, `actorLife`, `prices`, `heals`, `falls`, `rupees`, `bottles`, `grappleBounces`, `grappleReach`, `songResponse`, and `default`.
 
 ### remove()
 
@@ -8178,6 +8178,28 @@ From the next rules step, aim up to 200 m with the selected tools. This takes pr
 | Feature | `rules.grappleReach.addExtreme` |
 | `rule` | [GrappleExtremeReachRule](#grappleextremereachrule-record): Select at least one tool. |
 | Returns | [Rule](#rule-handle): Remove this extended reach request. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### songResponse
+
+A namespace: `songResponse` and its members. Select the start of the automatic response to a song played in the field. Since 0.1. Feature `rules.songResponse`.
+
+### songResponse.add()
+
+```
+songResponse.add(rule: SongResponseRule) -> Rule
+```
+
+From the next rules step, request a later start for a standard field song played with the instrument buttons. Register before the player takes out the instrument. The game still owns recognition, effects, fades and warp choices. If the source, start or complete channel group cannot be identified, the response plays normally. Rules for the same song combine. Removing the last one or stopping its mod withdraws the request at the next rules step. Losing state.write clears that mod's rules before permission callbacks, even on a quick regrant. A response already playing keeps its start. A mod can hold 12 rules at once and all mods together can hold 256.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `rules.songResponse.add` |
+| `rule` | [SongResponseRule](#songresponserule-record): The song and where its automatic response should begin. |
+| Returns | [Rule](#rule-handle): Call remove() to withdraw this rule. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ## longshot/navi
@@ -10606,6 +10628,14 @@ An enum: one of these strings. A line of the Progress catalogue in the save bein
 | `available` | Not done, and every need of one of its paths met: it can be got now. |
 | `locked` | Not done, and none of its paths has every need met yet. |
 
+### SongResponseStart (enum)
+
+An enum: one of these strings. A position in the game's own automatic field response. Since 0.1.
+
+| Value | Meaning |
+|---|---|
+| `continuation` | The handoff after the opening. Keeps the channels together at normal pitch and speed. |
+
 ### SaveStart (record)
 
 A record. What this start of the game opens on (`storage.saves.start`): the newest save, and the slot the launcher chose for this start alone, if any (its save picker). Frozen. Since 0.1.
@@ -12647,6 +12677,15 @@ An options record: every field may be left out. When Navi says a line. Since 0.1
 |---|---|---|---|
 | `ifIdle` | `bool` | Only when she is saying nothing else (nothing is queued, and the call returns false otherwise); left out, false: her line now cuts what she was saying. |  |
 
+### SongResponseRule (record)
+
+A record. A request for one standard song. Custom songs, lessons, previews and microphone performances are outside the rule. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `song` | [Song](#song-enum) | A standard field song, including a warp song. |  |
+| `start` | [SongResponseStart](#songresponsestart-enum) | Where the automatic response should start. |  |
+
 ## Values
 
 A `value` parameter or result (other than log's parts, which take anything and print it) is structured data. JSON's data: `null`, a boolean, a finite number, a string, a list of values, or a plain object whose keys are strings and whose values are values. Nothing else crosses, and nothing is silently dropped or changed: `undefined`, a function, a symbol, a BigInt, NaN or an infinity, a string with a lone surrogate, an array with a hole, an object whose property holds `undefined`, and an object that is not plain (a class's instance, a Map, a Date, a typed array, a handle, a Proxy) are each refused with ArgumentError naming where in the value it is. A value handed back is a fresh copy: changing it changes nothing stored. `-0` comes back as `0`, and an object's keys come back in JavaScript's own order (whole-number keys first).
@@ -13168,6 +13207,8 @@ A field's feature is the path of the function returning its record (or a list of
 | `rules.rupees.add` | function |
 | `rules.skips` | namespace |
 | `rules.skips.add` | function |
+| `rules.songResponse` | namespace |
+| `rules.songResponse.add` | function |
 | `settings` | namespace |
 | `settings.changed` | event |
 | `settings.get` | function |

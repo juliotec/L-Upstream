@@ -1,0 +1,19 @@
+[namespace]
+name = "rules.songResponse"
+since = "0.1"
+doc = "Select the start of the automatic response to a song played in the field."
+
+[[function]]
+name = "add"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """From the next rules step, request a later start for a standard field song played with the instrument buttons. \
+Register before the player takes out the instrument. The game still owns recognition, effects, fades and warp choices. \
+If the source, start or complete channel group cannot be identified, the response plays normally. Rules for the same \
+song combine. Removing the last one or stopping its mod withdraws the request at the next rules step. Losing state.write \
+clears that mod's rules before permission callbacks, even on a quick regrant. A response already playing keeps its start. \
+A mod can hold 12 rules at once and all mods together can hold 256."""
+params = [{ name = "rule", type = "SongResponseRule", doc = "The song and where its automatic response should begin." }]
+returns = { type = "Rule", doc = "Call remove() to withdraw this rule." }
+throws = ["ArgumentError", "LimitError"]

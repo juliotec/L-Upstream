@@ -357,6 +357,11 @@ unsafe extern "C" {
     pub fn rx_frame_samples(out: *mut crate::settings_link::LsStatsColumn, cap: c_int, since_ns: i64) -> c_int;
     /// A mod's screen effects (version 74): their count, `out` filled up to `cap` of them.
     pub fn rx_renderer_effects(mod_id: *const c_char, out: *mut crate::settings_link::LsEffectStatus, cap: c_int) -> c_int;
+    /// Arm one exact group of fresh ADPCM voices for a later start. The size bytes of immutable BWAV data
+    /// must remain readable for the process lifetime. The six i16 history values are copied at the call.
+    pub fn hos_audio_window_open(data: *const u8, size: usize, first: u32, ramp: u32, history: *const i16) -> c_int;
+    /// Withdraw any unconsumed request. A voice that already started keeps its position until native stop.
+    pub fn hos_audio_window_close();
 
     // ---- the devices the Insert menu's settings name and its buttons drive (the game side's, api services/devices.rs). Playback devices (host/audio_output_devices.c), microphones (host/nn_audio_in.c), monitors (host/fullscreen_monitor.c), NFC tags (host/nn_nfp.c), the controller's vibration (host/pad_sdl.c) and the window (host/game_host.c, display.c, posix/display_sdl.c). Any thread's. ----
     /// The playback devices listed now.
@@ -903,6 +908,8 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn rx_frame_stats(_: *mut crate::settings_link::LsFrameStats, _: c_int) -> c_int { 0 }
     pub unsafe extern "C" fn rx_frame_samples(_: *mut crate::settings_link::LsStatsColumn, _: c_int, _: i64) -> c_int { 0 }
     pub unsafe extern "C" fn rx_renderer_effects(_: *const c_char, _: *mut crate::settings_link::LsEffectStatus, _: c_int) -> c_int { 0 }
+    pub unsafe extern "C" fn hos_audio_window_open(_: *const u8, _: usize, _: u32, _: u32, _: *const i16) -> c_int { 0 }
+    pub unsafe extern "C" fn hos_audio_window_close() {}
     pub unsafe extern "C" fn hos_audio_output_count() -> c_int { 0 }
     pub unsafe extern "C" fn hos_audio_output_info(_: c_int, _: *mut c_char, _: c_int, _: *mut c_char, _: c_int) -> c_int { 0 }
     pub unsafe extern "C" fn hos_audio_output_select(_: *const c_char) {}

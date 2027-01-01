@@ -19,7 +19,7 @@ static void *hos_guest_range(uint64_t a, uint64_t n) { (void)n; return GP(a); } 
 #define G64(value) (*(uint64_t *)GP(value))
 #define G32(value) (*(uint32_t *)GP(value))
 /* The controller speaker (host/pad_speaker.c stands behind these in the game): the mode the test names for every route. */
-#include "host/audio_source.h"
+#include "host/audio_window.h"
 #include "host/pad_speaker.h"
 static int speaker_mode_answer, speaker_mode_asked;
 /* (a route of the controller-speaker mod's, audio.routeToPad: the first one made) */

@@ -2083,6 +2083,7 @@ dependencies = [
  "game-sites",
  "games",
  "guest",
+ "hos-audio-dsp",
  "host-sys",
  "occ-raster",
  "progress",

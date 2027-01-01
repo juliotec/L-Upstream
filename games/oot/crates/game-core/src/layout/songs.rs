@@ -37,3 +37,6 @@ pub const BYML_ARRAY: u8 = 0xc0;
 pub const BYML_DICT: u8 = 0xc1;
 /// ... a string table.
 pub const BYML_STRING_TABLE: u8 = 0xc2;
+
+/// The active state at the field response setup gate.
+pub const RESPONSE_ACTIVE: u32 = 1;

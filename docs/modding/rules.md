@@ -403,6 +403,56 @@ In a test, call `game.allowGrappleReach()` before starting the mod, then check
 `game.grappleReach("hookshot")` and `game.grappleReach("longshot")` after a frame.
 The fake game reports the published percentages. Check aim, flight and retrieval in the game.
 
+## Automatic field responses
+
+Use `songResponse.add` from `longshot/rules` to skip the opening of a standard field song's automatic
+response. Require `rules.songResponse.add` and request `state.write`. Set the rule before the player
+takes out the instrument. This example shortens a single song's response while a setting is on.
+
+```ts
+import { songResponse } from "longshot/rules";
+
+const response = songResponse.add({ song: "songOfStorms", start: "continuation" });
+// When the setting is turned off
+response.remove();
+```
+
+The player still plays the complete input. Longshot resolves the continuation from the mounted game.
+All channels must agree on one fresh request. The remaining sound plays at its usual speed while the
+game's progress catches up. The game still handles effects, messages, fades and warp choices. Time
+spent in dialogue and the time until the player can move can vary independently of the response.
+
+The rule applies to button performances in the field. Lessons, previews and custom input are outside
+its scope. The original plays if preparation is still pending, the source is unsupported, the player
+or map changed, or the complete group cannot be identified. When the game queues only the opening
+at first, there can be a short silence while the game streams the continuation. Longshot can
+return verified buffers early to let the game refill them. It keeps decoding the same data at
+the bounded rate while the continuation plays at normal speed. All channels must have the
+selected position before playback starts. If a stream runs dry or resets its decoder before
+progress catches up, all channels fall back to the game's queue together.
+
+Looking up a song in the pause menu can preserve the same input attempt. Changing the save or losing
+the last request cancels it.
+
+Multiple rules for one song combine. Changes apply at the next rules step. An already playing
+response keeps its start. Loss of `state.write` removes that mod's rules before permission callbacks,
+including a withdrawal and regrant together. Register again after the grant returns. A mod may hold
+12 rules and all mods together may hold 256. In tests, `game.allowSongResponse()` enables rule
+registration in the fake game. Only the real game can resolve and play a response.
+
+A local mod test can check registration and removal without installing the mod. Use a runner with
+`state.write` and import `songResponse` from `longshot/rules` in the test file.
+
+```js
+"a response has a removable handle": async (game, assert) => {
+  game.allowSongResponse().enterMap("test-field");
+  await game.frames(1);
+  const rule = songResponse.add({ song: "songOfTime", start: "continuation" });
+  assert.ok(rule.remove());
+  assert.equal(rule.remove(), false);
+},
+```
+
 ## Skips
 
 `rules.skips` skips one-shot events (cutscenes) by the event's name, as the Skip title screen mod's Skip opening skips the

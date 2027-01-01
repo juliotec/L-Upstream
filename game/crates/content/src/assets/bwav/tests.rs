@@ -217,17 +217,25 @@ fn a_sound_made_the_games_stream() {
     assert!(stream("a.bwav", b"BWAV").is_err());
 }
 
-/// The mixer decodes DSP-ADPCM with the sums [`adpcm_step`] makes: `host/nn_audio.c`'s `adpcm_sample`, read as text.
+/// The mixer uses the same DSP-ADPCM sum as [`adpcm_step`]. Check the shared decoder and the voice that calls it.
 #[test]
 fn the_mixer_decodes_with_the_same_step() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../host/nn_audio.c");
     let Ok(src) = std::fs::read_to_string(&root) else { return };
+    let body = |signature: &str| {
+        src.split_once(signature).and_then(|(_, rest)| rest.split_once("\n}")).expect("mixer function in nn_audio.c").0
+    };
+    let read = body("static int16_t adpcm_read(const int16_t *coefs, int16_t *yn1, int16_t *yn2,");
     assert!(
-        src.contains(
-            "const uint32_t sum = ((uint32_t)(nibble * scale) << 11) + (uint32_t)(c1 * v->yn1) + (uint32_t)(c2 * v->yn2) \
+        read.contains(
+            "const uint32_t sum = ((uint32_t)(nibble * scale) << 11) + (uint32_t)(c1 * *yn1) + (uint32_t)(c2 * *yn2) \
              + 1024u;"
-        ) && src.contains("int32_t val = (int32_t)sum >> 11;"),
-        "host/nn_audio.c's adpcm_sample no longer sums as adpcm_step does: the writer's check would not read its files \
-         as the mixer does"
+        ) && read.contains("int32_t val = (int32_t)sum >> 11;"),
+        "adpcm_read no longer sums as adpcm_step does"
+    );
+    let sample = body("static int16_t adpcm_sample(");
+    assert!(
+        sample.contains("return adpcm_read(v->coefs, &v->yn1, &v->yn2, data, w->size, s);"),
+        "adpcm_sample must decode with the voice's coefficients and both history values"
     );
 }

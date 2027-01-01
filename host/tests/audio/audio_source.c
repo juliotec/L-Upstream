@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "audio_source.h"
+#include "audio_window.h"
 
 static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24); }
 static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8); }
@@ -40,7 +41,72 @@ static int route_of(const char *archive, const char *asset) {
 }
 static int route_wild(const char *archive, const char *asset) { (void)archive, (void)asset; return 999; }
 
+static void check_window(unsigned channels) {
+    uint8_t bytes[2048] = {0}, prefix[WINDOW_PREFIX] = {0};
+    int16_t table[16] = {0}, histories[WINDOW_CHANNELS * 2] = {0};
+    AudioWindow w;
+    const size_t size = bwav(bytes, 14, channels, 512);
+    put16(bytes + 12, 0);
+    for (unsigned i = 0; i < channels; i++) {
+        uint8_t *h = bytes + BWAV_HEADER + i * BWAV_CHANNEL;
+        put16(h + 2, (uint16_t)i);
+        put32(h + 8, 896);
+        put32(h + 12, 896);
+        put32(h + 60, UINT32_MAX);
+        put16(h + 16, (uint16_t)(i + 1));
+        put16(h + 70, (uint16_t)(i + 1));
+        put16(h + 72, UINT16_MAX);
+        histories[2 * i] = (int16_t)(3 + i);
+    }
+    assert(!window_source(&w, bytes, size - 1, 105, 5, histories));
+    assert(!window_source(&w, bytes, size, 448, 5, histories));
+    assert(window_source(&w, bytes, size, 105, 5, histories));
+    assert(window_fresh(3, 3, 1, 0, 0, 0, 1, 0, 0));
+    assert(!window_fresh(0, 0, 1, 0, 0, 0, 1, 0, 0));  /* no rule */
+    assert(!window_fresh(3, 2, 1, 0, 0, 0, 1, 0, 0));  /* revoked and re-added */
+    assert(!window_fresh(3, 3, 0, 0, 0, 0, 1, 0, 0));  /* native stop */
+    assert(!window_fresh(3, 3, 1, 1, 0, 0, 1, 0, 0));  /* already playing */
+    assert(!window_fresh(3, 3, 1, 0, 1, 0, 1, 0, 0));
+    assert(!window_fresh(3, 3, 1, 0, 0, 0, 1, 1, 0));
+    assert(!window_fresh(3, 3, 1, 0, 0, 0, 1, 0, 1));
+    WindowGroup group = {0};
+    for (unsigned i = 0; i < channels; i++) {
+        assert(w.channels[i].initial[0] == (int16_t)(i + 1) && w.channels[i].initial[1] == -1);
+        assert(w.channels[i].history[0] == histories[i * 2]);
+        memcpy(prefix, w.channels[i].start, sizeof prefix);
+        memcpy(table, w.channels[i].coefficients, sizeof table);
+        assert(window_channel(&w, table, prefix, sizeof prefix) == (int)i);
+        assert(window_channel(&w, table, prefix, sizeof prefix - 1) == -1);
+        prefix[WINDOW_PREFIX - 1] ^= 1;
+        assert(window_channel(&w, table, prefix, sizeof prefix) == -1);
+        prefix[WINDOW_PREFIX - 1] ^= 1;
+        table[15] ^= 1;
+        assert(window_channel(&w, table, prefix, sizeof prefix) == -1);
+        assert(group.seen != (1u << channels) - 1);
+        if (i) {
+            assert(!window_add(&group, i, 1024 + (i - 1) * 512 + 384, 512, 896));
+            assert(!window_add(&group, i, 4096, 504, 896));
+            assert(!window_add(&group, i, 4096, 512, 888));
+        }
+        assert(window_add(&group, i, 1024 + i * 512, 512, 896));
+        assert(!window_add(&group, i, 4096, 512, 896));
+    }
+    assert(group.seen == (1u << channels) - 1);
+    /* Any ambiguous match fails, even when both sets of bytes are exact. */
+    w.channels[1] = w.channels[0];
+    memcpy(table, w.channels[0].coefficients, sizeof table);
+    assert(window_channel(&w, table, prefix, sizeof prefix) == -1);
+    for (uint32_t i = 1; i <= w.frames - w.first; i++) {
+        const uint32_t step = window_target(i, w.first) - window_target(i - 1, w.first);
+        assert(step >= 1 && step <= 3);
+        assert(window_target(i, w.first) <= i + w.first);
+    }
+    assert(window_target(w.frames - w.first, w.first) == w.frames);
+}
+
 int main(void) {
+    check_window(2);
+    check_window(3);
     /* ---- an archive: four assets, one with no wave, as the game's are laid out */
     enum { N = 0x20000 };
     uint8_t *bars = calloc(1, N);

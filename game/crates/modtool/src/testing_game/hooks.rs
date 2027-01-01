@@ -1023,7 +1023,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             Ok(J::Null)
         }
         "texts" => Ok(J::Array(g.world.texts.clone())),
-        "allowGrappleBounces" | "allowGrappleReach" => {
+        "allowSongResponse" | "allowGrappleBounces" | "allowGrappleReach" => {
             if op == "allowGrappleBounces" {
                 game_code::testing(op, a).ok_or("grapple materials are unavailable")??;
                 // A companion may have survived fresh() before the new catalog became available.
@@ -1031,7 +1031,11 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                     s.world_reset();
                 }
             }
-            let name = if op == "allowGrappleReach" { "rules.grappleReach.add" } else { "rules.grappleBounces.add" };
+            let name = match op {
+                "allowSongResponse" => "rules.songResponse.add",
+                "allowGrappleReach" => "rules.grappleReach.add",
+                _ => "rules.grappleBounces.add",
+            };
             if !g.previews.iter().any(|p| p == name) {
                 g.previews.push(name.into());
             }

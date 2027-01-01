@@ -4,7 +4,7 @@
 //!
 //! Kinds: the damage taken and dealt and the actors' life (one table), what placements and events give
 //! (`rules.rewards`, under the shared claim `items.rewards`), skipped events, what shops ask (`rules.prices`, under the
-//! shared claim `items.prices`), the heal, fall and rupee scales, bottle contents, grapple bounces and reach. A table is the
+//! shared claim `items.prices`), the heal, fall and rupee scales, bottle contents, grapple bounces and reach, and field responses. A table is the
 //! running mods' rules in load order, then the order each mod added them. While no rule of a kind was ever set nothing
 //! of it is published (its sites cost one load); when its last rule goes its table is taken back.
 //!
@@ -24,8 +24,8 @@ use game_sites::MainThread;
 use api::bindings::{
     ActorLifeRule, BottleRule, DamageRule, DamageRulesApi, DamageRulesBinding, DamageSourceKind, GrappleBouncesRule,
     HandleType, Permission, PriceRule, RewardRule, RulesActorLifeApi, RulesApi, RulesBottlesApi, RulesFallsApi,
-    RulesGrappleBouncesApi, RulesHealsApi, RulesPricesApi, RulesRewardsApi, RulesRupeesApi, RulesSkipsApi, RupeeRule,
-    ScaleRule, SkipRule,
+    RulesGrappleBouncesApi, RulesHealsApi, RulesPricesApi, RulesRewardsApi, RulesRupeesApi, RulesSkipsApi,
+    RulesSongResponseApi, RupeeRule, ScaleRule, SkipRule, Song, SongResponseRule, SongResponseStart,
 };
 use api::call::{CallCx, ModId};
 use api::error::{ApiError, ApiResult, ErrorClass};
@@ -56,6 +56,7 @@ pub const SCALES_PER_MOD: usize = 256;
 pub const BOTTLES_PER_MOD: usize = 256;
 /// Limit per grapple rule kind across all mods. Each mod can hold a separate handle per tool.
 const GRAPPLES_MAX: usize = 256;
+const RESPONSES_MAX: usize = 256;
 
 const REWARD_CLAIM: &str = "items.rewards";
 const PRICE_CLAIM: &str = "items.prices";
@@ -71,6 +72,7 @@ enum Kind {
     Bottle,
     Grapple,
     Reach,
+    Response,
 }
 
 #[derive(Debug, Clone)]
@@ -84,6 +86,7 @@ enum Rule {
     Bottle(Bottle),
     Grapple(game_core::grapple::Tools, Option<String>),
     Reach(game_core::grapple::reach::Reach),
+    Response(Song),
 }
 
 impl Rule {
@@ -97,6 +100,7 @@ impl Rule {
             Rule::Bottle(_) => Kind::Bottle,
             Rule::Grapple(..) => Kind::Grapple,
             Rule::Reach(_) => Kind::Reach,
+            Rule::Response(_) => Kind::Response,
         }
     }
 
@@ -165,6 +169,7 @@ impl Default for Kept {
             + game_core::layout::rewards::PRICES_MAX
             + SCALES_MAX
             + GRAPPLES_MAX
+            + RESPONSES_MAX
             + game_core::layout::rewards::BOTTLES_MAX;
         Self {
             rules: Slots::new(HandleType::Rule, cap),
@@ -430,13 +435,15 @@ impl Rules {
         a
     }
 
-    fn drop_grapple_rules(&self, services: &Services, main: &MainThread, owner: &str) -> bool {
+    fn drop_control_rules(&self, services: &Services, main: &MainThread, owner: &str) -> bool {
         let handles: Vec<_> = self
             .0
             .borrow()
             .rules
             .iter()
-            .filter(|(_, id, entry)| id.as_str() == owner && matches!(entry.rule.kind(), Kind::Grapple | Kind::Reach))
+            .filter(|(_, id, entry)| {
+                id.as_str() == owner && matches!(entry.rule.kind(), Kind::Grapple | Kind::Reach | Kind::Response)
+            })
             .map(|(h, _, _)| h)
             .collect();
         let mut removed = false;
@@ -444,6 +451,13 @@ impl Rules {
             removed |= services.live_end(self.rule_drop(services, main, &ModId::new(owner), handle));
         }
         removed
+    }
+
+    fn response_songs(rules: &[Rule]) -> u16 {
+        rules.iter().fold(0, |mask, rule| match rule {
+            Rule::Response(song) => mask | (1 << *song as u8),
+            _ => mask,
+        })
     }
 
     fn grapple_reach(rules: &[Rule]) -> game_core::grapple::reach::Reach {
@@ -572,6 +586,10 @@ impl Rules {
                         rules.iter().filter_map(|x| if let Rule::Bottle(b) = x { Some(*b) } else { None }).collect();
                     game_core::rewards::bottles_set(&t).is_ok()
                 }
+                Kind::Response => {
+                    let names = Song::ALL.map(Song::name);
+                    game_core::song_response::publish(main, Self::response_songs(&rules), &names)
+                }
                 Kind::Reach => {
                     game_core::grapple::reach::publish(main, Self::grapple_reach(&rules));
                     true
@@ -622,6 +640,12 @@ impl Rules {
 }
 
 impl GameService for Rules {
+    fn step(&self, services: &mut Services, main: &MainThread, _scripts: &mut dyn api::script::ScriptHost) {
+        if self.0.borrow().published.contains(&Kind::Response) {
+            game_core::song_response::frame(main, services.storage.borrow().save_serial());
+        }
+    }
+
     fn frame_end(&self, services: &mut Services, main: &MainThread) {
         self.publish(services, main);
     }
@@ -631,11 +655,12 @@ impl GameService for Rules {
         let mut removed = false;
         for (owner, granted) in services.perms.borrow().changes_to(Permission::StateWrite) {
             if !granted {
-                removed |= self.drop_grapple_rules(services, main, owner);
+                removed |= self.drop_control_rules(services, main, owner);
             }
         }
         if removed {
-            // Clear only the tools whose last owner withdrew. New rules still wait for the frame's end.
+            // New contributions still wait for the end of the frame.
+            game_core::song_response::retain(main, Self::response_songs(&self.rules_of(services, Kind::Response)));
             Self::grapple_tools(&self.rules_of(services, Kind::Grapple)).publish(main, true);
             game_core::grapple::reach::retain(main, Self::grapple_reach(&self.rules_of(services, Kind::Reach)));
         }
@@ -647,7 +672,7 @@ impl GameService for Rules {
         let perms = services.perms.borrow();
         for runner in perms.followers(id.as_str()) {
             if !perms.holds_p(runner, Permission::StateWrite) {
-                self.drop_grapple_rules(services, main, runner);
+                self.drop_control_rules(services, main, runner);
             }
         }
     }
@@ -657,6 +682,7 @@ impl GameService for Rules {
         let mut kept = self.0.borrow_mut();
         kept.mark(Kind::Grapple);
         kept.mark(Kind::Reach);
+        kept.mark(Kind::Response);
     }
 }
 
@@ -1114,6 +1140,26 @@ impl RulesBottlesApi for Rules {
     }
 }
 
+impl RulesSongResponseApi for Rules {
+    fn add(&self, services: &Services, cx: &mut CallCx<'_>, rule: &SongResponseRule) -> ApiResult<Handle> {
+        if !services.feature_by_name("rules.songResponse.add") {
+            return Err(ApiError::not_available("rules.songResponse.add"));
+        }
+        let SongResponseStart::Continuation = rule.start;
+        if !game_core::song_response::standard(rule.song as u8) {
+            return Err(arg("select a standard field song"));
+        }
+        self.rule_add(
+            services,
+            cx,
+            Rule::Response(rule.song),
+            Some((12, "a mod may hold 12 song response rules at once")),
+            (RESPONSES_MAX, "no room for another song response rule now"),
+            None,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1360,6 +1406,37 @@ mod tests {
             services.mod_starting(main, &ModId::new(id), &m, &Grants::from_names(["state.write"]), false);
         }
         Running { rules, services }
+    }
+
+    #[test]
+    fn song_response_rules_withdraw_by_owner_at_unload() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut s = two_mods(&main);
+        s.services.set_previews_on(vec!["rules.songResponse.add".to_owned()]);
+        let mask = |s: &Running| Rules::response_songs(&s.rules.rules_of(&s.services, Kind::Response));
+        let add = |owner: &str, song| {
+            let (id, mut h) = (ModId::new(owner), TestHost::default());
+            let mut cx = CallCx::on_main(&main, &id, &mut h);
+            RulesSongResponseApi::add(
+                &s.rules,
+                &s.services,
+                &mut cx,
+                &SongResponseRule { song, start: SongResponseStart::Continuation },
+            )
+            .unwrap()
+        };
+        assert_eq!(mask(&s), 0);
+        add(A, Song::ALL[0]);
+        add(A, Song::ALL[7]);
+        add(B, Song::ALL[7]);
+        assert_eq!(mask(&s), 1 | 1 << 7);
+        s.services.mod_stopped(&main, &ModId::new(A));
+        assert_eq!(mask(&s), 1 << 7);
+        s.services.mod_stopped(&main, &ModId::new(B));
+        assert_eq!(mask(&s), 0);
+        s.rules.publish(&s.services, &main);
+        assert!(!s.rules.0.borrow().published.contains(&Kind::Response));
     }
 
     fn gift_rule(gives: &str, map: Option<&str>, item: &str) -> RewardRule {

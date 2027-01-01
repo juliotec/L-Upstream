@@ -368,6 +368,12 @@ pub fn actor() -> Option<u64> {
 /// after a slot reuse or while the actor is being torn down. Guest reads here are bounded copies.
 #[must_use]
 pub fn actor_ref() -> Option<crate::actors::ActorRef> {
+    continuing_actor(None)
+}
+
+/// A pause can stop player updates. Only a previously verified identity may
+/// outlive the freshness limit, and it must still be the last published one.
+pub(crate) fn continuing_actor(previous: Option<crate::actors::ActorRef>) -> Option<crate::actors::ActorRef> {
     use crate::layout::actors as a;
     with_seen(|p| {
         let seq = p.seq.load(Ordering::Acquire);
@@ -377,7 +383,11 @@ pub fn actor_ref() -> Option<crate::actors::ActorRef> {
         let address = p.actor.load(Ordering::Relaxed);
         let serial = u32::try_from(p.serial.load(Ordering::Relaxed).checked_sub(1)?).ok()?;
         let ns = p.ns.load(Ordering::Relaxed);
-        if ns == 0 || !(0..PLAYER_PRESENT_NS).contains(&host_sys::time::now_ns().checked_sub(ns)?) {
+        let actor = crate::actors::ActorRef { address, serial };
+        if ns == 0
+            || previous.is_some_and(|expected| expected != actor)
+            || (previous.is_none() && !(0..PLAYER_PRESENT_NS).contains(&host_sys::time::now_ns().checked_sub(ns)?))
+        {
             return None;
         }
         if !is_link_by(address, |f, base| f.copy(base))
@@ -387,7 +397,7 @@ pub fn actor_ref() -> Option<crate::actors::ActorRef> {
             return None;
         }
         fence(Ordering::Acquire);
-        (p.seq.load(Ordering::Relaxed) == seq).then_some(crate::actors::ActorRef { address, serial })
+        (p.seq.load(Ordering::Relaxed) == seq).then_some(actor)
     })
 }
 
@@ -889,18 +899,23 @@ mod tests {
         fake::set_now(10);
         fake::write_u32(LINK + a::SERIAL.offset(), u32::MAX);
         seen(LINK);
-        assert_eq!(actor_ref().unwrap().serial, u32::MAX);
+        let first = actor_ref().unwrap();
+        assert_eq!(first.serial, u32::MAX);
         with_seen(|p| {
             let seq = p.seq.load(Ordering::Relaxed);
             p.seq.store(seq.wrapping_add(1), Ordering::Release);
             assert!(actor_ref().is_none(), "publication in progress");
+            assert!(continuing_actor(Some(first)).is_none());
             p.seq.store(seq.wrapping_add(2), Ordering::Release);
         });
         fake::advance(PLAYER_PRESENT_NS);
         assert!(actor_ref().is_none(), "old timestamp");
+        assert_eq!(continuing_actor(Some(first)), Some(first));
         fake::write_u32(LINK + a::SERIAL.offset(), 0);
+        assert!(continuing_actor(Some(first)).is_none(), "slot reused before publication");
         seen(LINK);
         assert_eq!(actor_ref().unwrap().serial, 0);
+        assert!(continuing_actor(Some(first)).is_none(), "replacement already published");
         seen(0);
         assert!(actor_ref().is_none());
     }

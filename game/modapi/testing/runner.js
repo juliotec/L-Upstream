@@ -416,7 +416,7 @@
     "toTitle", "setSetting", "setting", "answer", "hotReload", "turnOff", "turnOn", "checkPlace", "takeItem", "setHeld", "setMost",
     "setVersion", "saveGame", "loadSlot", "reload", "copySlot", "deleteSlot", "storedData", "storedFlags", "seedStorage",
     "storageSnapshot", "addMod", "fakeMod", "mod", "allowPause", "allowHideHud", "allowActionPrompt", "allowHideLockOn", "setGamePaused", "setGameHudShown", "setScreenUp",
-    "allowGrappleBounces", "grappleContact", "allowGrappleReach", "grappleReach",
+    "allowGrappleBounces", "grappleContact", "allowGrappleReach", "grappleReach", "allowSongResponse",
     "storageSnapshot", "addMod", "fakeMod", "mod", "allowPause", "allowHideHud", "allowActionPrompt", "allowHideLockOn", "setGamePaused", "setGameHudShown", "setScreenUp",
     "ui", "input", "camera", "memory", "romfs", "stats", "sites", "audio", "net", "gfx", "content", "writes",
     "actorWrites", "lights", "rules", "rulesPublished", "speedRate", "setGait", "roll", "setRolling", "allowRoll",

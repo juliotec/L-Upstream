@@ -39,6 +39,7 @@
 #include "options_path.h"   /* (longshot_options.ini, au_menu_output) */
 #include "audio_output_devices.h"
 #include "audio_source.h"   /* (the sounds' routes, for the controller speaker: host/audio_source.c) */
+#include "audio_window.h"
 #include "pad_speaker.h"    /* (the DualSense's speaker: the routes the player sends there) */
 #include "audio_dsp.h"      /* (HOS_NATIVE_AUDIO_DSP: the mixing loops on host Rust, game/crates/hos-audio-dsp) */
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
@@ -71,7 +72,7 @@ enum { K_VOICE = 1, K_MIX, K_SPLITTER, K_SINK, K_POOL, K_EFFECT, K_CONFIG, K_AUX
 enum { FMT_INVALID, FMT_PCM8, FMT_PCM16, FMT_PCM24, FMT_PCM32, FMT_FLOAT, FMT_ADPCM };
 enum { PLAY_STARTED, PLAY_STOPPED, PLAY_PAUSED };
 enum { DEST_NONE, DEST_MIX, DEST_SPLITTER };
-typedef struct { uint64_t buffer, size; int32_t start, end; int loop; uint64_t context; int source; } WB;
+typedef struct { uint64_t buffer, size; int32_t start, end; int loop, eos; uint64_t context; int source; int64_t ticket; } WB;
 
 typedef struct {
     int used, released, final_mix, buffers;    /* (released: by the game, until the next update applies it) */
@@ -96,6 +97,17 @@ typedef struct {
 } Splitter;
 
 typedef struct {
+    const uint8_t *source;
+    size_t bytes;
+    uint32_t first, ramp, frames, output;
+    int64_t ticket;
+    uint32_t verified, through;                /* this channel, then the common group extent, exclusive */
+    unsigned checked, count, stop_at, lead_in; /* rendered frames before the selected sample was queued */
+    uint16_t members[MAX_CH];
+    int16_t yn1, yn2;                       /* the continuation alone; the voice follows the queue */
+} VoiceWindow;
+
+typedef struct {
     int used, released, rate, channels, format, state;
     uint64_t guest, param;                     /* the VoiceType; AdpcmParameter */
     int16_t coefs[16];                         /* ADPCM coefficients, copied when acquired (the game reuses the
@@ -111,6 +123,11 @@ typedef struct {
     uint64_t rel[MAX_REL];                     /* released, for GetReleasedWaveBuffer */
     int nrel, nrel_seen;                       /* (seen: the first nrel_seen, released by the last update) */
     int64_t played;
+    VoiceWindow window;
+    // Verified opening buffers may return to the producer before the
+    // native predictor reaches them. This backing survives fallback.
+    const uint8_t *opening;
+    int32_t opening_end;
     int64_t pos;                               /* sample frame within the current wave buffer */
     int started_wb;                            /* the current one's start was set up */
     double frac;
@@ -215,12 +232,13 @@ static Splitter *splitter_of(uint64_t obj) {
    appended (TOTK appends every buffer through one struct it refills); the pointer is only its identity for
    GetReleasedWaveBuffer. */
 static WB read_wb(uint64_t p) {
-    WB w;
+    WB w = {0};
     w.buffer = G64(p);
     w.size = G64(p + 8);
     w.start = (int32_t)G32(p + 0x10);
     w.end = (int32_t)G32(p + 0x14);
     w.loop = *(uint8_t *)GP(p + 0x18);
+    w.eos = *(uint8_t *)GP(p + 0x19);
     w.context = G64(p + 0x20);
     w.source = -1;
     return w;
@@ -235,37 +253,37 @@ static int wb_in_guest(const WB *w) {
 
 /* one source frame (all channels) of the voice's current wave buffer at sample frame s; 0 when out of range */
 static void adpcm_seek(Voice *v, const WB *w);
-static int16_t adpcm_sample(Voice *v, const WB *w, int64_t s) {
+static int16_t adpcm_read(const int16_t *coefs, int16_t *yn1, int16_t *yn2,
+                          const uint8_t *data, uint64_t size, int64_t s) {
     /* 8-byte frames of 14 samples: a header byte (coefficient pair index in 4-6, scale exponent in 0-3), then
        nibbles high first. Decoded in order: s must follow the previous call (adpcm_seek resets it). */
-    const uint8_t *data = (const uint8_t *)GP(w->buffer);
     const int64_t frame = s / 14, in = s % 14;
-    if ((uint64_t)(frame * 8 + 8) > w->size) return 0;
+    if ((uint64_t)(frame * 8 + 8) > size) return 0;
     const uint8_t header = data[frame * 8];
     const uint8_t byte = data[frame * 8 + 1 + in / 2];
     int nibble = in & 1 ? byte & 0xF : byte >> 4;
     if (nibble >= 8) nibble -= 16;
     const int idx = (header >> 4) & 7, scale = 1 << (header & 0xF);
-    const int c1 = v->coefs[idx * 2], c2 = v->coefs[idx * 2 + 1];
+    const int c1 = coefs[idx * 2], c2 = coefs[idx * 2 + 1];
     /* (the sum in 32 unsigned bits, which wrap; then its sign back, and the shift that keeps the sign. An encoder's
        stream never passes 32 bits, but a header, coefficients and a history that are not an encoder's may, and a
        signed sum that overflows or a negative shifted left is not defined. The kernel's decoder wraps the same way:
        game/crates/hos-audio-dsp's voice.rs. No product here passes 31 bits: a nibble x a scale is 2^18 at most, a
        coefficient x a sample 2^30) */
-    const uint32_t sum = ((uint32_t)(nibble * scale) << 11) + (uint32_t)(c1 * v->yn1) + (uint32_t)(c2 * v->yn2) + 1024u;
+    const uint32_t sum = ((uint32_t)(nibble * scale) << 11) + (uint32_t)(c1 * *yn1) + (uint32_t)(c2 * *yn2) + 1024u;
     int32_t val = (int32_t)sum >> 11;
     if (val > 32767) val = 32767;
     if (val < -32768) val = -32768;
-    v->yn2 = v->yn1;
-    v->yn1 = (int16_t)val;
+    *yn2 = *yn1;
+    *yn1 = (int16_t)val;
     return (int16_t)val;
 }
+static int16_t adpcm_sample(Voice *v, const WB *w, int64_t s) {
+    const uint8_t *data = v->opening ? v->opening : (const uint8_t *)GP(w->buffer);
+    return adpcm_read(v->coefs, &v->yn1, &v->yn2, data, w->size, s);
+}
 static void adpcm_seek(Voice *v, const WB *w) {
-    if (w->context) {   /* AdpcmContext { u16 predScale; s16 history[2]; } */
-        const int16_t *ctx = (const int16_t *)GP(w->context);
-        v->yn1 = ctx[1];
-        v->yn2 = ctx[2];
-    }
+    if (w->context) adpcm_history((const uint8_t *)GP(w->context), &v->yn1, &v->yn2);
 }
 static void source_frame(Voice *v, const WB *w, int64_t s, float *out) {
     for (int ch = 0; ch < v->channels; ch++) out[ch] = 0;
@@ -308,11 +326,195 @@ static void release_wb(Voice *v, uint64_t wb) {
     v->rel[v->nrel++] = wb;
 }
 
+/* Protected by the same renderer lock as the append and mix paths. A
+   withdrawal invalidates queued buffers. Already started voices keep their
+   independent cursors through the game's fade, drain, stop or release. */
+static int64_t window_ticket, window_serial;
+static AudioWindow pending_window;
+
+int hos_audio_window_open(const uint8_t *data, size_t size, uint32_t first, uint32_t ramp, const int16_t *history) {
+    AudioWindow candidate;
+    if (!window_source(&candidate, data, size, first, ramp, history)) return 0;
+    au_lock();
+    int ok = !window_ticket && window_serial < INT64_MAX;
+    if (ok) {
+        pending_window = candidate;
+        window_ticket = ++window_serial;
+    }
+    au_unlock();
+    return ok;
+}
+
+void hos_audio_window_close(void) {
+    au_lock();
+    window_ticket = 0;
+    au_unlock();
+}
+
+/* Match exactly what adpcm_seek will use, without changing the voice. */
+static int window_initial(const Voice *v, const WindowChannel *ch) {
+    int16_t yn1 = v->yn1, yn2 = v->yn2;
+    const uint64_t context = v->wbc[0].context;
+    if (context) {
+        if (!hos_guest_range(context, 6)) return 0;
+        adpcm_history((const uint8_t *)GP(context), &yn1, &yn2);
+    }
+    return yn1 == ch->initial[0] && yn2 == ch->initial[1];
+}
+
+/* Confirm the entire playable span at its expected offset, including a
+   partial final block. A streamed response need not all be queued at once. */
+static int window_span(const VoiceWindow *window, const WB *w, int64_t at) {
+    if (at < 0 || at >= window->frames || w->loop || w->start < 0 || w->end <= w->start ||
+        (w->ticket && w->ticket != window->ticket) || at % 14 != w->start % 14) return 0;
+    /* Up to catch-up only a block-aligned append carrying history forward
+       is provably continuous. An explicit reset or a mid-block seek can
+       change the prediction despite identical bytes. After catch-up the
+       native decoder alone owns both the context and the output. */
+    const uint32_t join = window->first + (window->first + 1) / 2;
+    if (at && at < join && (w->context || w->start % 14)) return 0;
+    const int64_t end = at + (w->end - w->start);
+    if (end > window->frames || (w->eos && end != window->frames)) return 0;
+    const size_t from = (size_t)w->start / 14 * 8, to = ((size_t)w->end + 13) / 14 * 8;
+    const size_t offset = (size_t)at / 14 * 8;
+    const size_t size = to - from;
+    if (to > w->size || offset > window->bytes || size > window->bytes - offset ||
+        !hos_guest_range(w->buffer, to)) return 0;
+    const uint8_t *live = (const uint8_t *)GP(w->buffer) + from;
+    const uint8_t *expected = window->source + offset;
+    /* adpcm_read consumes the block header and then the high nibble
+       first. Only the unused end of the source's final block is padding.
+       Require full backing even when the last sample ends mid-byte. */
+    const unsigned tail = end == window->frames ? w->end % 14 : 0;
+    const size_t whole = tail ? size - 7 + tail / 2 : size;
+    return !memcmp(live, expected, whole) &&
+           (!(tail & 1) || !((live[whole] ^ expected[whole]) & 0xf0));
+}
+
+/* Each immutable queued span is compared once. Subsequent stream appends
+   need no live request, but cannot come from a different one. */
+static int window_verify(VoiceWindow *window, const Voice *v, int initial) {
+    for (; window->checked < (unsigned)v->nwb; window->checked++) {
+        const WB *b = &v->wbc[window->checked];
+        if ((initial && b->ticket != window->ticket) || !window_span(window, b, window->verified)) return 0;
+        window->verified += (uint32_t)(b->end - b->start);
+    }
+    return 1;
+}
+
+static void window_discontinue(VoiceWindow *window, uint32_t stop_at) {
+    const VoiceWindow group = *window;
+    for (unsigned i = 0; i < group.count; i++) {
+        Voice *v = &voices[group.members[i]];
+        VoiceWindow *part = &v->window;
+        if (part->ticket != group.ticket) continue;
+        // Voices render one block at a time. Let a later member use exactly
+        // the same already-verified prefix even when this one ran out mid-block.
+        if (part->output < stop_at) part->stop_at = stop_at;
+        else *part = (VoiceWindow){0};
+    }
+}
+
+/* The audible cursor reaches the next buffer before the native cursor.
+   Before it crosses, prove coverage for every member, even a channel the
+   renderer will visit later in the block. Never borrow an unqueued sample. */
+static int window_extend(VoiceWindow *window) {
+    uint32_t through = window->frames;
+    for (unsigned i = 0; i < window->count; i++) {
+        Voice *v = &voices[window->members[i]];
+        if (!v->used || v->released || v->window.ticket != window->ticket ||
+            !window_verify(&v->window, v, 0)) return 0;
+        if (v->window.verified < through) through = v->window.verified;
+    }
+    if (through <= window->through) return through == window->through;
+    for (unsigned i = 0; i < window->count; i++) voices[window->members[i]].window.through = through;
+    return 1;
+}
+
+/* The normal renderer lock protects the command batch and voice pool. */
+static void window_bind(void) {
+    const int64_t ticket = window_ticket;
+    if (!ticket) return;
+    const AudioWindow *w = &pending_window;
+    WindowGroup group = {0};
+    Voice *found[WINDOW_CHANNELS] = {0};
+    uint16_t members[WINDOW_CHANNELS];
+    unsigned matched = 0;
+    for (int i = 0; i < MAX_VOICES; i++) {
+        Voice *v = &voices[i];
+        if (!v->used || !v->nwb || v->window.source || v->format != FMT_ADPCM ||
+            v->channels != 1 || (unsigned)v->rate != w->rate) continue;
+        const WB *b = &v->wbc[0];
+        if (b->ticket != ticket || b->size < WINDOW_PREFIX || !hos_guest_range(b->buffer, WINDOW_PREFIX)) continue;
+        int ch = window_channel(w, v->coefs, (const uint8_t *)GP(b->buffer), b->size);
+        if (ch < 0) continue;
+        if (!window_fresh(ticket, b->ticket, !v->released && v->state == PLAY_STARTED, v->started_wb,
+                          v->played, v->frac, v->pitch, b->start, b->loop) ||
+            !window_add(&group, (unsigned)ch, b->buffer, b->size, b->end)) goto retire;
+        found[ch] = v;
+        members[matched++] = (uint16_t)i;
+    }
+    if (!group.seen) return;
+    if (group.seen == (1u << w->count) - 1) {
+        VoiceWindow windows[WINDOW_CHANNELS];
+        uint32_t through = w->frames;
+        for (unsigned i = 0; i < w->count; i++) {
+            const WindowChannel *ch = &w->channels[i];
+            windows[i] = (VoiceWindow){.source = ch->start, .bytes = w->bytes, .first = w->first,
+                                       .ramp = w->ramp, .frames = w->frames, .ticket = ticket, .count = w->count,
+                                       .yn1 = ch->history[0], .yn2 = ch->history[1]};
+            if (!window_initial(found[i], ch) || !window_verify(&windows[i], found[i], 1)) goto retire;
+            if (windows[i].verified < through) through = windows[i].verified;
+        }
+        for (unsigned i = 0; i < w->count; i++) {
+            memcpy(windows[i].members, members, matched * sizeof members[0]);
+            windows[i].through = through;
+            found[i]->window = windows[i];
+        }
+    }
+retire:
+    window_ticket = 0;
+}
+
+static void finish_wb(Voice *v) {
+    release_wb(v, v->wb[0]);
+    memmove(v->wb, v->wb + 1, (size_t)(v->nwb - 1) * sizeof v->wb[0]);
+    memmove(v->wbc, v->wbc + 1, (size_t)(v->nwb - 1) * sizeof v->wbc[0]);
+    v->nwb--;
+    if (v->window.source) v->window.checked--;
+}
+
+/* When the selected position is several buffers ahead, the producer may
+   need the same slots repeatedly. Give it back only a prefix the audible
+   cursor has already skipped or rendered. Keep an actual successor queued
+   and use the exact verified backing until native prediction catches up. */
+static void window_refill(Voice *v, uint32_t audible) {
+    VoiceWindow *window = &v->window;
+    const uint32_t join = window->first + (window->first + 1) / 2;
+    if (window->stop_at || window->checked < 2 || window->through >= join || v->nrel == MAX_REL) return;
+    const WB *head = &v->wbc[0];
+    const int64_t at = v->opening ? v->opening_end : v->played - (v->pos - head->start);
+    const int64_t end = at + (head->end - head->start);
+    if (end > audible || end >= window->through || end % 14) return;
+    /* The current buffer already set up its route and history. Never
+       merge a subsequent change of either into the retained prefix. */
+    if (v->opening && (head->context || (head->source >= 0 && head->source != v->source))) return;
+    v->opening = window->source;
+    v->opening_end = (int32_t)end;
+    v->pos = v->played;
+    finish_wb(v);
+}
+
 /* the next source frame of the voice into v->cur; 0 when it ran out of wave buffers */
-static int next_source_frame(Voice *v) {
+static int next_source_frame_in_block(Voice *v, int first_step) {
     for (int guard = 0; guard < MAX_WB + 1; guard++) {
-        if (!v->nwb) return 0;
-        const WB w = v->wbc[0];
+        VoiceWindow *window = &v->window;
+        if (!v->nwb) {
+            if (window->source) window_discontinue(window, window->output);
+            return 0;
+        }
+        const WB w = v->opening ? (WB){.size = (uint64_t)v->opening_end / 14 * 8, .end = v->opening_end}
+                                : v->wbc[0];
         if (!v->started_wb) {
             v->pos = w.start;
             if (w.source >= 0) v->source = w.source;
@@ -322,10 +524,60 @@ static int next_source_frame(Voice *v) {
                 for (int64_t s = (w.start / 14) * 14; s < w.start; s++) adpcm_sample(v, &w, s);   /* (mid-frame start) */
             }
         }
+        if (window->source && window->stop_at && window->output >= window->stop_at) *window = (VoiceWindow){0};
+        if (window->source) {
+            // A short prefetch may contain only the opening. Until a whole
+            // group covers the selected sample, only consume verified native
+            // frames. Never borrow an unqueued sample or jump the game clock.
+            const uint32_t lead = window->first - window->lead_in;
+            const uint32_t target = window_target(window->output, lead);
+            const uint32_t pos = lead + window->output;
+            if (pos >= window->through && !window->stop_at) {
+                /* No append or release can enter during this locked pass.
+                   Recheck a waiting group on its first step only. Once
+                   audible, check each new span even within the same pass. */
+                const int scan = first_step || window->through > window->first;
+                first_step = 0;
+                if ((scan && !window_extend(window)) ||
+                    (window->through <= window->first ? target : pos) >= window->through)
+                    window_discontinue(window, window->output);
+            }
+            if (window->source) {
+                /* At a buffer edge, return the buffer through the ordinary
+                   release path before advancing further. */
+                if (v->pos < w.end && v->played < target) {
+                    const int64_t gap = target - v->played;
+                    const int64_t skip = gap < w.end - v->pos ? gap : w.end - v->pos;
+                    for (int64_t n = 0; n < skip; n++) adpcm_sample(v, &w, v->pos++);
+                    v->played += skip;
+                }
+            }
+        }
         if (v->pos < w.end) {
-            float f[MAX_CH];
-            source_frame(v, &w, v->pos, f);
-            memcpy(v->cur, f, sizeof f);
+            // Once caught up, use the actual queue for the rest of the voice.
+            if (window->source && v->played == window->first + window->output - window->lead_in)
+                *window = (VoiceWindow){0};
+            if (window->source) {
+                // Keep native prediction independent, even when the next
+                // buffer has no explicit history. At most three steps in all.
+                adpcm_sample(v, &w, v->pos);
+                window_refill(v, window->first + window->output - window->lead_in);
+                if (window->through <= window->first) {
+                    ++window->lead_in;
+                    v->cur[0] = 0;
+                } else {
+                    const uint32_t audible = window->output - window->lead_in;
+                    float sample = adpcm_read(v->coefs, &window->yn1, &window->yn2, window->source,
+                                              window->bytes, window->first + audible) * (1.0f / 32768.0f);
+                    if (audible < window->ramp) sample *= (float)audible / window->ramp;
+                    v->cur[0] = sample;
+                }
+                ++window->output;
+            } else {
+                float f[MAX_CH];
+                source_frame(v, &w, v->pos, f);
+                memcpy(v->cur, f, sizeof f);
+            }
             v->pos++;
             v->played++;
             return 1;
@@ -336,10 +588,8 @@ static int next_source_frame(Voice *v) {
             continue;
         }
         /* this buffer is done: released for the game */
-        release_wb(v, v->wb[0]);
-        memmove(v->wb, v->wb + 1, (size_t)(v->nwb - 1) * sizeof v->wb[0]);
-        memmove(v->wbc, v->wbc + 1, (size_t)(v->nwb - 1) * sizeof v->wbc[0]);
-        v->nwb--;
+        if (v->opening) v->opening = NULL;
+        else finish_wb(v);
         v->started_wb = 0;
     }
     return 0;
@@ -1290,7 +1540,26 @@ static void tv_delay_frame(void) {   /* after the voices: each line takes its st
     }
 }
 
+/* Check the clocks before any member renders, not when a later voice
+   sees the refill. Members are in mixer order. A common pause holds the
+   group, but one stalled or drifting voice must not start a block late. */
+static void window_check_wait(Voice *v) {
+    VoiceWindow *w = &v->window;
+    if (v != &voices[w->members[0]]) return;
+    for (unsigned i = 0; i < w->count; i++) {
+        const Voice *peer = &voices[w->members[i]];
+        if (!peer->used || peer->released || peer->window.ticket != w->ticket ||
+            peer->state != v->state || peer->rate != v->rate || peer->pitch != v->pitch ||
+            peer->frac != v->frac || peer->played != v->played ||
+            peer->window.output != w->output || peer->window.lead_in != w->lead_in) {
+            window_discontinue(w, 0);   /* no output from this block to finish */
+            return;
+        }
+    }
+}
+
 static void render_voice(Voice *v) {
+    if (v->window.source && v->window.through <= v->window.first) window_check_wait(v);
     /* (a started voice without a destination still plays, as on the DSP: its buffers run out and are released) */
     if (v->state != PLAY_STARTED) return;
     if (v->snap) {   /* (just started, or a new destination: its volumes at once) */
@@ -1311,7 +1580,7 @@ static void render_voice(Voice *v) {
     /* (whether the kernel takes this voice's runs at all, asked once a frame and not at each sample: interleaved PCM16
        or mono ADPCM, at a step it takes. Any other voice (PCM8, float, ADPCM of several channels, a pitch past the
        kernel's line) is stepped by the loop below alone, with no call that could only answer 0) */
-    int runs = au_native && step > 0.0 && step <= HOS_AUDIO_DSP_STEP_MAX &&
+    int runs = au_native && !v->window.source && !v->opening && step > 0.0 && step <= HOS_AUDIO_DSP_STEP_MAX &&
                (v->format == FMT_PCM16 ? v->channels >= 1 && v->channels <= MAX_CH
                                        : v->format == FMT_ADPCM && v->channels == 1);
     int stepped = 0;   /* the next sample is the loop's below: the run before it stopped at it */
@@ -1358,7 +1627,7 @@ static void render_voice(Voice *v) {
         while (v->frac >= 1.0) {
             v->frac -= 1.0;
             memcpy(v->prev, v->cur, sizeof v->prev);
-            if (!next_source_frame(v)) memset(v->cur, 0, sizeof v->cur);
+            if (!next_source_frame_in_block(v, !any)) memset(v->cur, 0, sizeof v->cur);
             else any = 1;
         }
         if (speaker_on && v->source != last_source) {
@@ -1375,7 +1644,6 @@ static void render_voice(Voice *v) {
     }
     if (quiet < 100) hos_pad_speaker_quiet_seen(quiet);
     v->ramp_volume = v->volume;
-    (void)any;
     /* the biquad filters (transposed direct form II, as the DSP's) */
     for (int f = 0; f < 2; f++) {
         if (!v->bq_on[f]) continue;
@@ -1547,6 +1815,7 @@ static void render_frame(int16_t *pcm, int channels) {   /* 240 frames of the de
         tv_delay = tvd_on ? hos_pad_speaker_tv_delay() : 0;
         if (tv_delay > TVD_LEN - FRAME) tv_delay = TVD_LEN - FRAME;
     }
+    window_bind();
     for (int i = 0; i < MAX_VOICES; i++)
         if (voices[i].used) render_voice(&voices[i]);
     tv_delay_frame();
@@ -2289,6 +2558,8 @@ static void apply(const Cmd *k) {   /* (with the lock held) */
         case OP_VOICE_STATE:
             if (k->i0 == PLAY_STOPPED && v->state != PLAY_STOPPED) {   /* stopped: every queued buffer is released */
                 for (int i = 0; i < v->nwb; i++) release_wb(v, v->wb[i]);
+                v->window = (VoiceWindow){0};
+                v->opening = NULL;
                 v->nwb = 0;
                 v->started_wb = 0;
                 v->frac = 0;
@@ -3086,6 +3357,7 @@ HLE(_ZN2nn5audio16AppendWaveBufferEPNS0_9VoiceTypeEPKNS0_10WaveBufferE) {
                 }
             }
         }
+        checked.ticket = window_ticket;
         Cmd k = {.op = OP_VOICE_APPEND, .idx = (int)(v - voices), .wbp = ARG(1), .wb = checked};   /* (as checked) */
         uint32_t crc = 0;
         k.i0 = !hos_pad_speaker_active() ? -1 : !hos_audio_source_ready() ? AUDIO_SOURCE_NONE

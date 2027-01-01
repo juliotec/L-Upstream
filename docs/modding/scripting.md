@@ -428,7 +428,7 @@ The API is a few modules, each imported by name. *From the schema:*
 | `longshot/map` | The game's map screens (the pause map and the minimap): what they show, the mod's own marker layers on them, the game's own icons, where things are on screen, and the map cursor. | `screen`, `pageAt`, `layer`, `add`, `gameIcons`, `override`, `toScreen`, `fromScreen`, `markerAt`, `setFloor`, `changed`, `focused`, `chosen`, `cursor` | `map.draw`, `state.read` | [longshot/map](reference.md#longshotmap) |
 | `longshot/progress` | The Progress catalogue (what there is to do in the game, each line by a named id) and each line's state in the save being played, evaluated by the game for every mod. | `catalogue`, `details`, `lists`, `text`, `states`, `changed` | `none`, `state.read` | [longshot/progress](reference.md#longshotprogress) |
 | `longshot/progress-host` | The story's progress and the collectibles of the save being played, and the changes to them: for Longshot's own Progress and Collectibles pages, a system mod (`progress.host`, which a player's mod cannot hold). | `state`, `catalog`, `values`, `uses`, `set`, `group`, `watch`, `changed` | `progress.host` | [longshot/progress-host](reference.md#longshotprogress-host) |
-| `longshot/rules` | Data rules (spec 8.2): values a mod sets ahead of time that the game applies on its own threads, never a script call on a hot path: what Link takes, what the other actors take, what a placement (a chest) gives, what a shop asks, and what a pickup heals, a fall does and a rupee gain adds. | `remove`, `damageTaken`, `damageDealt`, `rewards`, `skips`, `actorLife`, `prices`, `heals`, `falls`, `rupees`, `bottles`, `grappleBounces`, `grappleReach` | `state.write` | [longshot/rules](reference.md#longshotrules) |
+| `longshot/rules` | Data rules (spec 8.2): values a mod sets ahead of time that the game applies on its own threads, never a script call on a hot path: what Link takes, what the other actors take, what a placement (a chest) gives, what a shop asks, and what a pickup heals, a fall does and a rupee gain adds. | `remove`, `damageTaken`, `damageDealt`, `rewards`, `skips`, `actorLife`, `prices`, `heals`, `falls`, `rupees`, `bottles`, `grappleBounces`, `grappleReach`, `songResponse` | `state.write` | [longshot/rules](reference.md#longshotrules) |
 | `longshot/navi` | Navi's voice: the lines this game has, and one played at the mod's ask. | `lines`, `say` | `navi`, `none` | [longshot/navi](reference.md#longshotnavi) |
 <!-- /generated:modules -->
 
@@ -1395,6 +1395,8 @@ have, so a mod written for a newer API runs on an older game and asks rather tha
 `rules.rupees.add`,
 `rules.skips`,
 `rules.skips.add`,
+`rules.songResponse`,
+`rules.songResponse.add`,
 `settings`,
 `settings.changed`,
 `settings.get`,

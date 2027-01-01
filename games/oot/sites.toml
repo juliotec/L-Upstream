@@ -5868,3 +5868,115 @@ builds.e0f3ccfa = { fn = "f_83375fa0" }
 [[location]]
 name = "music.start"              # (one stop fewer: (manager, 2, 0, which), s0 the fade; OneShotSoundStartInGameBgm's)
 builds.e0f3ccfa = { fn = "f_80468fd0" }
+
+# The field response rule subscribes to these optional points only while selected.
+
+[[site]]
+name = "ocarina.responseAccepted"
+fingerprint = { calls = ["f_832b7bc0"] }
+doc = "The field recogniser passed its decision and is committing the accepted result."
+at = "before"
+shape = "event"
+thread = "worker"
+require = false
+args = ["x19:ptr:owner", "w8:u32:result"]
+builds.e0f3ccfa = { fn = "f_832b6e20", offset = 1092 }
+
+[[site]]
+name = "ocarina.responseWaitResult"
+within = "ocarina.waitContext"
+doc = "The player wait reads the accepted result from its owner."
+at = "before"
+shape = "event"
+thread = "worker"
+require = false
+args = ["x8:ptr:owner", "w9:u32:answer"]
+builds.e0f3ccfa = { fn = "f_828a9280", offset = 284 }
+
+[[site]]
+name = "ocarina.responseQuery"
+within = "ocarina.melody"
+doc = "The normal recognition query reads its result before conversion."
+at = "before"
+shape = "event"
+thread = "worker"
+require = false
+args = ["x0:ptr:owner", "w8:u32:answer"]
+builds.e0f3ccfa = { fn = "f_82a7c980", offset = 44 }
+
+[[site]]
+name = "ocarina.responseCaller"
+fingerprint = { calls = ["f_832b87f0"], size = [29, 29] }
+doc = "The field response action enters its setup caller."
+at = "entry"
+shape = "event"
+thread = "worker"
+require = false
+args = ["x0:ptr:receiver"]
+builds.e0f3ccfa = { fn = "f_8292a440" }
+
+[[site]]
+name = "ocarina.responseAcknowledged"
+within = "ocarina.responseCaller"
+doc = "The caller acknowledges setup. The response can still be active."
+at = "before"
+shape = "event"
+thread = "worker"
+require = false
+args = ["x19:ptr:receiver"]
+builds.e0f3ccfa = { fn = "f_8292a440", offset = 100 }
+
+[[site]]
+name = "ocarina.responseSetup"
+fingerprint = { calls = ["f_8337b730"], size = [51, 51] }
+doc = "The response selects its playback owner."
+at = "entry"
+shape = "event"
+thread = "worker"
+require = false
+args = ["x0:ptr:receiver"]
+builds.e0f3ccfa = { fn = "f_832b87f0" }
+
+[[site]]
+name = "ocarina.responseManager"
+within = "ocarina.responseSetup"
+doc = "Setup obtains the manager for that owner."
+at = "before"
+shape = "event"
+thread = "worker"
+require = false
+args = ["x19:ptr:owner", "x0:ptr:manager"]
+builds.e0f3ccfa = { fn = "f_832b87f0", offset = 80 }
+
+[[site]]
+name = "ocarina.responseActivated"
+within = "ocarina.responseSetup"
+doc = "The response owner reaches its activation state check."
+at = "before"
+shape = "event"
+thread = "worker"
+require = false
+args = ["x19:ptr:receiver", "w8:u32:state"]
+builds.e0f3ccfa = { fn = "f_832b87f0", offset = 124 }
+
+[[site]]
+name = "ocarina.responseRelease"
+within = "song.noteCue"
+doc = "The response enters the ordinary teardown path."
+at = "before"
+shape = "event"
+thread = "worker"
+require = false
+args = ["x20:ptr:receiver"]
+builds.e0f3ccfa = { fn = "f_832b2af0", offset = 672 }
+
+[[site]]
+name = "ocarina.responseWithdraw"
+within = "song.noteCue"
+doc = "A separate exit leaves the response without the ordinary teardown."
+at = "before"
+shape = "event"
+thread = "worker"
+require = false
+args = ["x19:ptr:receiver"]
+builds.e0f3ccfa = { fn = "f_832b2af0", offset = 380 }

@@ -41,7 +41,7 @@ static void hos_log(const char *format, ...) {
 static void *hos_guest_range(uint64_t a, uint64_t n) { (void)n; return GP(a); }   /* (here the guest's addresses are the host's) */
 #define G64(value) (*(uint64_t *)GP(value))
 #define G32(value) (*(uint32_t *)GP(value))
-#include "audio_source.h"
+#include "audio_window.h"
 #include "pad_speaker.h"
 #include "audio_dsp.h"   /* (with it the cut below has its calls of the kernels) */
 /* The mixer's calls of a run and of a channel's silence, counted on their way to the kernels (calls(), below). */
@@ -506,6 +506,82 @@ static void drop_hos_switches(void) {
    splitter's volumes, filters and ramps and the mix's volume, in the same frame. */
 static void near(float got, float want) { if (fabsf(got - want) > 1e-5f) { fprintf(stderr, "FAIL: %f, not %f\n", got, want); exit(1); } }
 static float into(int m, int b, int i) { return mixes[m].buf[b][i]; }
+/* Run the real mixer over a short prefetch, with the channels deliberately
+   assigned in reverse render order. The first descriptor is returned before
+   its tail is decoded. A rejected continuation must resume that exact tail. */
+static void waiting_channels(int channels, int native) {
+    enum { OPEN = 896, FIRST = 1120, BYTES = FIRST / 14 * 8, ADVANCED = 3 * (FRAME - 1) + 1 };
+    enum { TOGETHER, PAUSE_ONE, PITCH_ONE, FRACTION_ONE, PAUSE_ALL };
+    static uint8_t source[WINDOW_CHANNELS][3 * BYTES];
+    int16_t pcm[FRAME * 6];
+    for (int mode = TOGETHER; mode <= PAUSE_ALL; mode++) {
+        reset();
+        native_now = native, pad_on = 0, pad_tv_delay = 0, sink_mix = 0, sink_n = 0;
+        mixes[0].used = mixes[0].final_mix = 1;
+        mixes[0].buffers = channels;
+        pending_window = (AudioWindow){.count = (unsigned)channels, .rate = RATE, .frames = 3 * FIRST,
+                                       .first = FIRST, .bytes = 3 * BYTES};
+        window_ticket = ++window_serial;
+        for (int i = 0; i < channels; i++) {
+            Voice *v = &voices[i];
+            v->used = v->snap = v->channels = 1;
+            v->state = PLAY_STARTED, v->format = FMT_ADPCM, v->rate = RATE;
+            v->pitch = v->volume = v->vol[0][i] = 1;
+            v->dest_kind = DEST_MIX;
+            source[i][1] = (uint8_t)(i + 1);
+            source[i][ADVANCED / 14 * 8 + 1 + ADVANCED % 14 / 2] = 0x60;
+            source[i][BYTES + 1] = 0x30;
+            pending_window.channels[channels - i - 1] = (WindowChannel){.start = source[i],
+                                                                      .coefficients = (const uint8_t *)v->coefs};
+            memcpy(wave[i][0], source[i], sizeof source[i]);
+            const unsigned split = OPEN / 14 * 8;
+            v->wbc[0] = (WB){.buffer = (uintptr_t)wave[i][0], .size = split, .end = OPEN, .ticket = window_ticket};
+            v->wbc[1] = (WB){.buffer = (uintptr_t)(wave[i][0] + split), .size = BYTES - split,
+                              .end = FIRST - OPEN, .ticket = window_ticket};
+            v->nwb = 2;
+        }
+        render_frame(pcm, 6);
+        for (int i = 0; i < channels; i++) {
+            Voice *v = &voices[i];
+            CHECK(v->played == ADVANCED && v->window.lead_in == FRAME && v->opening == source[i]);
+            CHECK(v->nwb == 1 && v->nrel == 1);
+            memset(wave[i][0], 0, OPEN / 14 * 8);  /* returned storage reused */
+            v->wbc[v->nwb++] = (WB){.buffer = (uintptr_t)(wave[i][0] + BYTES), .size = BYTES, .end = FIRST};
+            if (mode == PAUSE_ALL) v->state = PLAY_PAUSED;
+        }
+        Voice *last = &voices[channels - 1];
+        if (mode == PAUSE_ONE) last->state = PLAY_PAUSED;
+        if (mode == PITCH_ONE) last->pitch = 0.5f;
+        if (mode == FRACTION_ONE) last->frac = 0.5;
+        render_frame(pcm, 6);
+        if (mode == PAUSE_ALL) {
+            for (int i = 0; i < channels; i++) {
+                CHECK(voices[i].played == ADVANCED && voices[i].window.source);
+                voices[i].state = PLAY_STARTED;
+            }
+            render_frame(pcm, 6);
+        }
+        if (mode == TOGETHER || mode == PAUSE_ALL) {
+            for (int i = 0; i < channels; i++)
+                CHECK(into(0, i, 1) == 3.0f / 32768 && voices[i].played == FIRST + FRAME);
+            continue;
+        }
+        for (int i = 0; i < channels; i++) {
+            Voice *v = &voices[i];
+            const int steps = v == last && mode == PAUSE_ONE ? 0 : v == last && mode == PITCH_ONE ? FRAME / 2 : FRAME;
+            CHECK(!v->window.source && v->played == ADVANCED + steps);
+            if (v != last) CHECK(into(0, i, 1) == 6.0f / 32768);
+        }
+        if (mode == PAUSE_ONE) {
+            CHECK(last->opening && last->state == PLAY_PAUSED);
+            last->state = PLAY_STARTED;
+            render_frame(pcm, 6);
+            CHECK(!last->window.source && last->played == ADVANCED + FRAME);
+            CHECK(into(0, channels - 1, 1) == 6.0f / 32768);
+        }
+    }
+}
+
 static void sub_mix_to_splitter(int native) {
     static int16_t pcm[FRAME * 6];
     reset();
@@ -595,6 +671,8 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--bench")) bench();
     sub_mix_to_splitter(0), sub_mix_to_splitter(1);
     printf("  a sub mix into a splitter reaches its destinations by their volumes, filters and ramps\n");
+    waiting_channels(2, 0), waiting_channels(2, 1);
+    waiting_channels(3, 0), waiting_channels(3, 1);
     device_volume_on_a_frame();
     printf("  the output's volume, as the game sets it, reaches what is played\n");
     /* the line of a first frame on the kernels: the level they run at */

@@ -23,6 +23,23 @@ pub const FAKE: bool = cfg!(feature = "fake");
 /// The game's Rust allocations at the commit limit (Windows' RAM plus page file, Linux's RAM plus swap): the game's
 /// global allocator, which waits for memory as the host's C and the renderer's C++ do.
 pub mod alloc;
+/// A one-shot, source-bound window for native ADPCM playback.
+pub mod audio_window {
+    /// Match only this complete stream. Each pair is the decoder history immediately before the first frame.
+    #[must_use]
+    pub fn open(data: &'static [u8], first: u32, ramp: u32, history: &[[i16; 2]; 3]) -> bool {
+        // SAFETY: data outlives the renderer. The host checks its layout and copies the six history values.
+        unsafe {
+            super::host::hos_audio_window_open(data.as_ptr(), data.len(), first, ramp, history.as_ptr().cast()) != 0
+        }
+    }
+
+    /// Withdraw the pending selection without changing voices in flight.
+    pub fn close() {
+        // SAFETY: the host synchronises the pending selection with the mixer.
+        unsafe { super::host::hos_audio_window_close() }
+    }
+}
 pub mod bindings;
 pub mod ctx;
 pub mod devices;

@@ -1213,6 +1213,8 @@ declare module "longshot/testing" {
     allowTextShown(): this;
     /** Enable rules.grappleBounces before starting a mod. Optional distinct primary names replace the default wood, stone and metal for this world. */
     allowGrappleBounces(materials?: string[]): this;
+    /** Enable registration of rules.songResponse in this fake game. No sound or gameplay is simulated. */
+    allowSongResponse(): this;
     /** Enable rules.grappleReach in this fake game before starting a mod. */
     allowGrappleReach(): this;
     /** The tool's effective range percentage after the last rules step, 100 by default. */
