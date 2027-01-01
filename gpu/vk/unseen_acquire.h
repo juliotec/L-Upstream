@@ -6,7 +6,7 @@
 
 #include <cstdint>
 
-namespace mkwvk::unseen_acquire {
+namespace lsvk::unseen_acquire {
 
 constexpr uint64_t kNormalTimeoutNs = 100'000'000ull;   // 100 ms
 constexpr uint64_t kProbeIntervalNs = 250'000'000ull;   // 250 ms between non-zero probes while unseen
@@ -59,4 +59,4 @@ struct State {
     }
 };
 
-} // namespace mkwvk::unseen_acquire
+} // namespace lsvk::unseen_acquire

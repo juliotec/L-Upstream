@@ -3,7 +3,7 @@
 #include "check.h"
 #include "unseen_acquire.h"
 
-namespace ua = mkwvk::unseen_acquire;
+namespace ua = lsvk::unseen_acquire;
 
 TEST_CASE("unseen_acquire: periodic non-zero probe and swapchain reset (#4614)") {
     ua::State s;
