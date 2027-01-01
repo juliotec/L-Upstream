@@ -717,3 +717,11 @@ strip = ["glsl_floats"]
 replace = [
   ["out float err", "float& err"],
 ]
+
+[tex_bc3t_rows]
+source = "gpu/vk/vk_texture.cpp"
+block = "uint32_t bc3t_rows() {"
+
+[[tex_bc3t_rows.mutant]]
+name = "NVIDIA defaults back to 4 rows"
+replace = [[" || dev.props.vendorID == 0x10DE", ""]]

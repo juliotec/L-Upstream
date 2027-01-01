@@ -1897,13 +1897,13 @@ VkPipeline bc3t_dec = VK_NULL_HANDLE, bc3t_dec_spec[14] = {}, bc3t_enc = VK_NULL
 VkPipeline bc3t_fused_spec[14] = {};
 uint32_t bc3t_fused_side[14] = {};
 VkBuffer bc3t_texels = VK_NULL_HANDLE, bc3t_out = VK_NULL_HANDLE;
-/// The encoder's workgroup rows (8 blocks a row): one wave, 64 lanes (8 rows) where the GPU's subgroup is 64 wide, else 32 (4 rows);
-/// its specialization constant 3. RX_VK_ASTC_BC_ROWS=<4|8> overrides it
+/// The encoder's workgroup rows (8 blocks a row): 64 lanes (8 rows) where the GPU's subgroup is 64 wide or on NVIDIA (2 warps/CTA,
+/// lower encode time and spikes on Pascal), else 32 (4 rows); its specialization constant 3. RX_VK_ASTC_BC_ROWS=<4|8> overrides it
 uint32_t bc3t_rows() {
     static const uint32_t rows = [] {
         const char* e = getenv("RX_VK_ASTC_BC_ROWS");
         if (e && (!std::strcmp(e, "4") || !std::strcmp(e, "8"))) return (uint32_t)std::atoi(e);
-        return dev.subgroup_size >= 64 ? 8u : 4u;
+        return (dev.subgroup_size >= 64 || dev.props.vendorID == 0x10DE) ? 8u : 4u;
     }();
     return rows;
 }

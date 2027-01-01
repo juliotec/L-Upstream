@@ -107,3 +107,4 @@ ls_test(astc_decoder_gpu_no_tables SOURCES astc_decoder_gpu.cpp ${texdecode_astc
         ARGS "${CMAKE_CURRENT_LIST_DIR}/texdecode_astc_vectors.vec" --gpu --no-tables LABELS gpu TIMEOUT 300)
 ls_test(gpu_upload_rows SOURCES gpu_upload_rows.cpp CUTS gpu_upload_rows gpu_upload_limit WARN)
 ls_test(bc3_encode SOURCES bc3_encode.cpp CUTS bc3_encode_glsl WARN)
+ls_test(bc3t_rows SOURCES bc3t_rows.cpp NO_DOCTEST CUTS tex_bc3t_rows WARN)
