@@ -668,7 +668,7 @@ the pack's one writer and reader; `longshot-packager release sources` makes it):
 
 - **The prebuilt runtime** (`prebuilt_runtime/<platform>/`): the host, the game's Rust and the renderer, linked with no
   game in them; for Windows [the Direct3D 12 renderer](build.md#the-direct3d-12-renderer) too, with Mesa's compiler, which
-  it loads (about 2.8 MB more in the pack). Every build of that tree is made [over it](#the-game-and-its-runtime-apart), so a player's PC compiles
+  it loads (about 3 MB more in the pack). Every build of that tree is made [over it](#the-game-and-its-runtime-apart), so a player's PC compiles
   the game's own code alone. The release makes it with `longshot-packager compile --runtime <dir> --upscaler fsr4
   --game-rust <library>` and adds each file (`release sources --add`); `release dry-run` checks that it is whole and fits
   the builder.

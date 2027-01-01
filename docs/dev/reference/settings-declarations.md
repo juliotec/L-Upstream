@@ -149,7 +149,7 @@ An expression: whole numbers, strings in quotes, names, `( )`, `!`, unary `-`, `
 - `value`, the row's own (a choice's `first` plus its index); another setting by its key (`dlss`, `frame_generation`);
 - `status.<field>`: the renderer's status (`vibration`, `pipelineList`, `fgMaker`, `fgUnavailable`, `fgSkip`,
   `fgMost`, `fgBits`, `fgRunning`, `fgThrough`, `fgNote`, `dlssWhy`, `hdrSdrWhy`, `hdrShown`, `nfcScan`, `nfcScanName`, `rowBits`, `dlssEnvPreset`,
-  `micTesting`); the numbers are the C side's enums, written beside their sentence;
+  `micTesting`, `renderer`); the numbers are the C side's enums, written beside their sentence;
 - `caps` (the capabilities came), `caps.<capability>`, `env.<NAME>` (set), `os.windows`, `start.dynamicResolution`,
   `start.laptopApplied` (always 0), `gyro`, `missing` (the row's chosen device is not connected);
 - `render.w`, `render.h`: the 3D's size at Render resolution value `value` under the Upscaler now, at the picture shown, as

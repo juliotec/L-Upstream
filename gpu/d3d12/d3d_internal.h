@@ -802,6 +802,7 @@ void job_wait(const JobRef& j);           // done when it returns: run here if n
 bool job_wait_for(const JobRef& j, int ms);   // whether it is done within ms; never run here (jobs_wait_for)
 void job_hurry(const JobRef& j);          // ahead of the jobs queued, as an urgent one, if no thread has started it
 bool job_run_in_wait();                   // this thread runs a job it waits for (job_wait's): its work is the wait's
+int jobs_pending();                       // the jobs and the lanes' work pushed and not done yet, what runs included
 int job_workers();                        // the workers started (-1: none yet, the first push starts them)
 
 // ---- d3d_present.cpp: the swapchain, the window, shots ----

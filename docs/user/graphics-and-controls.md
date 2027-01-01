@@ -673,8 +673,8 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
 - **Renderer** shows only on Windows with an Intel GPU. Leave it on Vulkan unless you want to try Direct3D 12, which is
   experimental and usually slower. It has XeSS Frame Generation and Intel XeLL, and lacks some of Vulkan's settings: those rows are locked while it
   runs and keep your choices. After you change it, restart the game; the first start on Direct3D 12 may prepare its
-  shaders, which can take an hour and more than 3 GB of disk space. Each new Longshot version prepares them again in its
-  own folder. It needs more memory than Vulkan: a PC with 16 GB or less will likely start on Vulkan. If it can't start, the
+  shaders, which can take an hour and about 3.5 GB of disk space, and up to 7.5 GB as you play. Each new Longshot version
+  prepares them again in its own folder, and an older version's folder keeps its own until you remove that version. It needs more memory than Vulkan: a PC with 16 GB or less will likely start on Vulkan. If it can't start, the
   game plays on Vulkan and the row says why.
 - **GPU device** matters on a PC with more than one graphics card: Auto prefers a dedicated one. The card you choose is
   remembered as that card, not its place in the list.

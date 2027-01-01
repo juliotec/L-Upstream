@@ -19,7 +19,8 @@ the DLL is mesa-dist-win's build of the same tag: `x64/spirv_to_dxil.dll`
 (10,407,936 bytes, SHA-256 `8c6e6f8e1810c8aa530a9266ee8125af7b1d394608bbfbdbace0463c40fcff6a`) of
 <https://github.com/pal1000/mesa-dist-win/releases/download/26.2.6/mesa3d-26.2.6-release-msvc.7z> (55,964,101 bytes,
 SHA-256 `b2e00615feaba45942343c265cc8c5f576142ca682c1ac6661922d4b72492877`, the digest the release gives it). It is not in
-the repository: longshot-builder downloads it, checks it by those digests and puts it beside the game, `LICENSE` here in the game
+the repository. A release's builder carries it in its prebuilt Windows runtime; any other build downloads it. Each checks it by
+its digest and puts it beside the game, `LICENSE` here in the game
 folder's `data/licenses/mesa-spirv-to-dxil/` (docs/dev/reference/build.md, "The Direct3D 12 renderer"). `LICENSE`: the licenses of the Mesa sources the DLL is built from
 (`src/microsoft/spirv_to_dxil`, `src/microsoft/compiler`, `src/compiler`, `src/util`, `src/c11` at the tag: MIT;
 Berkeley SoftFloat's BSD-3-Clause; xxHash's BSD-2-Clause; BSL-1.0 in `src/c11`; two files in the public domain), with

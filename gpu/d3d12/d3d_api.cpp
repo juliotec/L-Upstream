@@ -189,6 +189,14 @@ int api_shot(const char* path, int64_t after, void (*done)(void* ctx, int64_t pr
     return shot(path, after, done, ctx);
 }
 
+/// (the host's slow stretch line, any thread) The jobs first: one leaves only once its pipeline is counted
+int api_pipeline_builds(int64_t* built) {
+    const int under_way = jobs_pending();
+    const WorkTotals w = work_totals();
+    *built = w.n[kWorkPipeline] + w.n[kWorkCompute] + w.n[kWorkStored] + w.n[kWorkRemade];
+    return under_way;
+}
+
 const LsVkRenderer table = {
     .version = LSVK_API_VERSION,
     .start = api_start,
@@ -226,6 +234,7 @@ const LsVkRenderer table = {
     .frame_stats = api_frame_stats,
     .frame_samples = api_frame_samples,
     .display_refresh_mhz = api_display_refresh_mhz,
+    .pipeline_builds = api_pipeline_builds,
 };
 
 /// The settings as the back end starts: the game hands its snapshot over (settings_apply) before start, as to Vulkan

@@ -136,6 +136,11 @@ int main() {
         }
         for (int i = 0; i < n; i++) job_wait(jobs[i]);
         for (int i = 0; i < n; i++) CHECK(ran[i] == 1 && value[i] == i * 7 + 1, "job %d ran %d times", i, ran[i]);
+        CHECK(jobs_pending() == 0, "all waited for: none is under way (%d)", jobs_pending());
+        std::atomic<int> low{0};   // (the idle lane's count too, until each has run)
+        for (int i = 0; i < 20; i++) job_push_idle([&low] { low++; });
+        for (int i = 0; i < 2000 && jobs_pending(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(jobs_pending() == 0 && low.load() == 20, "the idle lane's work leaves once it ran (%d under way, %d ran)", jobs_pending(), low.load());
     }
     // (2) a wait for a job no worker has started runs it here, while every worker is busy with another
     if (want > 0) {
@@ -155,6 +160,7 @@ int main() {
             std::unique_lock<std::mutex> lk(m);
             const bool all = cv.wait_for(lk, std::chrono::seconds(20), [&] { return blocked == want; });
             CHECK(all, "every worker took a blocker (%d of %d)", blocked, want);
+            CHECK(jobs_pending() == want, "the running ones are under way (%d of %d)", jobs_pending(), want);
         }
         std::thread::id where;
         JobRef x = job_push([&where] { where = std::this_thread::get_id(); });

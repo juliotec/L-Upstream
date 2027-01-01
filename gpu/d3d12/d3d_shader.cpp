@@ -1005,7 +1005,7 @@ const Program* cache_read(uint64_t key, std::vector<std::unique_ptr<Program>>& v
 // variants, and what the key is made of beside the program's code: the vertex attributes' formats (a graphics program's: what
 // graphics_key reads of them, not their offsets and streams, which differ from model to model of one program) and the colour
 // targets' types (a graphics or a mesh program's), each compared whole. A serial is one program's for good (host new_serial)
-// and `programs` keeps each key's vector (nothing is erased from it), so the same program asked again with the same formats
+// and `programs` keeps each key's vector (no key is erased from it), so the same program asked again with the same formats
 // and types skips its codes, its key and the map; its variants are asked as a miss asks them. 4,096 slots: the market draws
 // with some 700 programs a frame, and 512 slots found 58 % of the asks
 struct Asked {
@@ -2613,6 +2613,34 @@ uint64_t translator_stamp() {
 #endif
 }
 
+/// (shader_mu) When a key's program that failed for want of memory is translated again, and how long the next failure waits
+struct ProgramRetry {
+    int64_t at = 0, wait = 0;   // (work_clock's ns; at 0: none waits)
+};
+std::unordered_map<uint64_t, ProgramRetry> program_retries;   // by key
+std::vector<std::unique_ptr<Program>> programs_given_up;      // (kept for the run: a caller may still hold one)
+
+/// (shader_mu held) A variant that failed for want of memory, not for what it is, leaves its key's variants 1 s after it is first
+/// asked for again (twice as long after each time it fails again, 32 s at most): the ask then translates it anew. It stayed failed
+/// until the game ended, its draws left out, though memory came back a moment later (as textures_retry, d3d_texture.cpp)
+void programs_retry(std::vector<std::unique_ptr<Program>>& variants) {
+    const auto lacked = [](const std::unique_ptr<Program>& p) { return program_made(*p) && p->failed && p->no_memory; };
+    const auto first = std::find_if(variants.begin(), variants.end(), lacked);
+    if (first == variants.end()) return;
+    const uint64_t key = (*first)->key;
+    ProgramRetry& r = program_retries[key];
+    const int64_t now = work_clock();
+    if (!r.at) r.wait = r.wait ? std::min<int64_t>(r.wait * 2, 32000000000) : 1000000000, r.at = now + r.wait;
+    if (now < r.at) return;
+    r.at = 0;
+    logf("d3d12: program %016llx failed for want of memory: translated again", (unsigned long long)key);
+    std::erase_if(variants, [&](std::unique_ptr<Program>& p) {
+        if (!lacked(p)) return false;
+        programs_given_up.push_back(std::move(p));
+        return true;
+    });
+}
+
 const Program* program_for(const State& s, bool compute, const uint8_t color_types[8]) {
     if (!s.has_prog) return nullptr;
     std::lock_guard<std::mutex> lk(shader_mu);
@@ -2621,6 +2649,7 @@ const Program* program_for(const State& s, bool compute, const uint8_t color_typ
         st_programs_asked.fetch_add(1, std::memory_order_relaxed);
         if (asked_same(*asked, s, compute, color_types)) {
             st_programs_memo.fetch_add(1, std::memory_order_relaxed);
+            programs_retry(*asked->variants);
             for (auto& p : *asked->variants) {
                 if (program_made(*p) && p->failed) return nullptr;
                 if (still_valid(s, *p)) return p.get();
@@ -2641,6 +2670,7 @@ const Program* program_for(const State& s, bool compute, const uint8_t color_typ
         // (the variants earlier runs translated, read at the key's first want: on a worker, cache_read)
         if (const Program* reading = cache_read(key, variants)) return reading;
         if (asked) asked_keep(*asked, s, 2, color_types, &variants);
+        programs_retry(variants);
         for (auto& p : variants) {
             if (program_made(*p) && p->failed) return nullptr;   // (one a worker still makes: its answers and info are there)
             if (still_valid(s, *p)) return p.get();
@@ -2660,6 +2690,7 @@ const Program* program_for(const State& s, bool compute, const uint8_t color_typ
     // (the variants earlier runs translated, read at the key's first want: on a worker, cache_read)
     if (const Program* reading = cache_read(key, variants)) return reading;
     if (asked) asked_keep(*asked, s, compute ? 1 : 3, color_types, &variants);
+    programs_retry(variants);
     for (auto& p : variants) {
         if (program_made(*p) && p->failed) return nullptr;   // (one a worker still makes: its answers and info are there)
         if (still_valid(s, *p)) return p.get();

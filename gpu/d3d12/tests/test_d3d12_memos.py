@@ -151,6 +151,7 @@ void workers_step() {   // (some of the back halves made: failed now, if they fa
 
 // ---- gpu/d3d12/d3d_shader.cpp, cut: the memo and program_for
 @@ASKED@@
+void programs_retry(std::vector<std::unique_ptr<Program>>&) {}   // (test_d3d12_program_retry.py's)
 @@PROGRAM_FOR@@
 
 // ---- what texture_answer reads: each texture id's registration, its version, the lookups' locks

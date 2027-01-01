@@ -1398,8 +1398,7 @@ fn links_over_runtime(
     if let Err(f) = link_dlss_plugin(r, tc, l, p, cc_id)? {
         return Ok(Err(f));
     }
-    // (the runtime's own Direct3D 12 back end, unless this build is to have none)
-    let d3d12 = Some(rt.join(D3D12_MODULE)).filter(|f| o.settings.d3d12 && tc.windows && f.is_file());
+    let d3d12 = runtime_s_d3d12(o, tc.windows, rt);
     Ok(Ok(Linked { game: Some(exe), game_module: Some(module), renderer: Some(rt.join(renderer_name(tc))), d3d12 }))
 }
 
@@ -1640,6 +1639,12 @@ fn links(
         Err(f) => return Ok(Err(f)),
     };
     Ok(Ok(Linked { game, game_module, renderer: module, d3d12 }))
+}
+
+/// The Direct3D 12 back end a build over the prebuilt runtime in `rt` has: the runtime's own ([`plan`] keeps none of its
+/// units then), unless this build is to have none.
+fn runtime_s_d3d12(o: &Options, windows: bool, rt: &Path) -> Option<PathBuf> {
+    Some(rt.join(D3D12_MODULE)).filter(|f| o.settings.d3d12 && windows && f.is_file())
 }
 
 /// The Direct3D 12 back end's module, beside the game.

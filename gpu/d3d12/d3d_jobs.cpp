@@ -38,6 +38,7 @@ std::mutex jobs_mu;
 std::condition_variable queued_cv;   // (jobs_mu) a job queued
 std::condition_variable done_cv;     // (jobs_mu) a job done
 std::deque<JobRef> queue;            // (jobs_mu) the jobs no thread has started, oldest first
+int left = 0;                        // (jobs_mu) pushed to a worker's queue or lane and not done yet, what runs included
 int workers = -1;                    // (jobs_mu) started at the first push
 std::deque<std::function<void()>> idle;   // (jobs_mu) the idle lane's work not started, oldest first
 int idle_running = 0;                     // (jobs_mu)
@@ -54,6 +55,7 @@ void run_here(Job& j) {
     {
         std::lock_guard<std::mutex> g(jobs_mu);
         j.state.store(2, std::memory_order_release);
+        left--;
     }
     done_cv.notify_all();
 }
@@ -98,7 +100,8 @@ void worker() {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         {
             std::lock_guard<std::mutex> g(jobs_mu);
-            hushed ? quiet_running-- : idle_running--;
+            if (hushed) quiet_running--;   // (run_here counted it done)
+            else idle_running--, left--;
         }
         queued_cv.notify_all();   // (the next of the idle lane's or the quiet one's, when no job is queued)
     }
@@ -127,6 +130,7 @@ JobRef job_push(std::function<void()> run, bool urgent) {
     {
         std::lock_guard<std::mutex> g(jobs_mu);
         workers_start();
+        left++;
         if (workers > 0) {
             if (quiet_here) quiet.push_back(j);
             else if (urgent) queue.push_front(j);   // (the next free worker's, ahead of the jobs queued before it)
@@ -146,6 +150,7 @@ void job_push_idle(std::function<void()> run) {
         workers_start();
         if (workers > 0) {
             idle.push_back(std::move(run));
+            left++;
             queued_cv.notify_one();
             return;
         }
@@ -194,6 +199,11 @@ void job_hurry(const JobRef& j) {
     if (at == queue.end() || at == queue.begin()) return;
     queue.erase(at);
     queue.push_front(j);   // (the next free worker's, as an urgent push)
+}
+
+int jobs_pending() {
+    std::lock_guard<std::mutex> g(jobs_mu);
+    return left;
 }
 
 int job_workers() {

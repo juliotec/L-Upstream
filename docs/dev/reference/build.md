@@ -1294,8 +1294,8 @@ only on a PC that plays on an Intel GPU, and on an NVIDIA or AMD GPU the game st
   GitHub, once: kept in `<cache>/runtimes/`; the archive's SHA-256 and the DLL's checked). mesa-dist-win is a third party's
   prebuilt Mesa for Windows, not Mesa's own release. `LONGSHOT_D3D12=0` leaves the back end out of the build.
 - **Intel's frame generation is a plugin**, as NVIDIA's DLSS is: XeSS Frame Generation's headers carry Intel's proprietary
-  notice, so neither the repository nor a release has anything made with them. A build with `xess`, on a PC whose GPU plays
-  on Direct3D 12, downloads them with `libxess_fg.dll` and `libxell.dll` from XeSS's pinned commit, under the licence
+  notice, so neither the repository nor a release has anything made with them. A build with `xess`, on a PC whose GPU can play
+  on Direct3D 12 (whatever the Renderer row says, and however much system memory there is), downloads them with `libxess_fg.dll` and `libxell.dll` from XeSS's pinned commit, under the licence
   accepted for XeSS, and compiles `gpu/d3d12/xefg_plugin` into `longshot_xefg.dll` on that PC. The line between it and the
   back end is `gpu/d3d12/xefg_plugin.h`. `LONGSHOT_XEFG_SDK=<dir>` names another copy of the SDK. XeSS's and XeLL's own
   headers are MIT and in the repository.
@@ -1303,7 +1303,9 @@ only on a PC that plays on an Intel GPU, and on an NVIDIA or AMD GPU the game st
 A build also:
 
 - prepares the shaders of the renderer the game would play on ([how](shader-preparation.md)): Vulkan's until the Renderer row
-  says otherwise. After the row is changed the next play prepares the other's, Direct3D 12's up to an hour the first time.
+  says otherwise. After the row is changed the next play prepares the other's, Direct3D 12's up to an hour the first time. Those are in the game folder's
+  own `cache/`, which no other version folder shares, so a new version's first start on Direct3D 12 prepares them again
+  ([the disk space](#disk-space)).
 
 The game chooses as it starts (`host/rx_backend.c` `d3d12_chosen`): `RX_D3D12`, else `HOS_D3D12` (in the environment or
 the file of switches; 1 Direct3D 12, anything else Vulkan), else the Renderer row. A back end that does not start leaves
@@ -1533,7 +1535,9 @@ writes:
 - the work folder: 1.1 GB with a release's builder, 1.7 GB when the build compiles everything;
 - what a release's builder unpacks into its cache, about 0.6 GB: the runtime, the sources and the build tools;
 - the game folder, about 0.6 GB, with the romfs's index (16 MB);
-- the prepared shaders, in the game folder's `cache/` and the shared shader store.
+- the prepared shaders, in the game folder's `cache/` and the shared shader store;
+- for [Direct3D 12](#the-direct3d-12-renderer), once the player chooses it, its own prepared shaders: 3.3 GB of programs and
+  up to 4 GB of pipelines, in the game folder's `cache/` alone, so in each version folder that plays on it.
 
 The builder warns (`low_disk_space`) below 3 GB free for a first build ([where things are](#where-things-are)). This is
 the one place the number is worked out: the player docs ([requirements](../../user/requirements.md)) link here.

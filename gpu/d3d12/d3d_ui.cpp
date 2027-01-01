@@ -535,8 +535,9 @@ uint32_t reserved_keys[8] = {};
 uint32_t held_buttons = 0, pad_held = 0;
 ui_keys::PadWays menu_ways;
 ui_keys::HeldRepeats pad_repeats[4];
-constexpr int kRepeatKeys[] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 'W', 'A', 'S', 'D', VK_PRIOR, VK_NEXT};
-ui_keys::HeldRepeats key_repeats[sizeof kRepeatKeys / sizeof *kRepeatKeys];
+// (the four at W A S D's places are the Keyboard layout's: repeat_moves)
+int repeat_vks[] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 'W', 'A', 'S', 'D', VK_PRIOR, VK_NEXT};
+ui_keys::HeldRepeats key_repeats[std::size(repeat_vks)];
 int64_t last_tick = 0;
 bool pad_last = false, text_on = false, keys_taken = false, told_version = false;
 int theme_told = -1;
@@ -578,13 +579,22 @@ void take_keys(LsUiInput& in, std::vector<uint16_t>& keys) {
 }
 void repeat_keys(LsUiInput& in, std::vector<uint16_t>& keys, bool front, int64_t now) {
     const bool listens = (asked.load(std::memory_order_relaxed) & LS_UI_OUT_LISTENS) != 0;
-    for (size_t i = 0; i < sizeof kRepeatKeys / sizeof *kRepeatKeys; i++) {
-        const int vk = kRepeatKeys[i];
+    for (size_t i = 0; i < std::size(repeat_vks); i++) {
+        const int vk = repeat_vks[i];
         const bool pressed = std::find(keys.begin(), keys.end(), (uint16_t)vk) != keys.end();
         const bool down = !listens && front && (GetAsyncKeyState(vk) & 0x8000) != 0;
         if (!key_repeats[i].tick(pressed, down, now)) continue;
         keys.push_back((uint16_t)vk);
         in.nav |= nav_of(vk);
+    }
+}
+/// The held keys that move the hosted page, as UI's last output names them (LsUiOutput.moves; 0 the US letter), as vk_ui.cpp's
+void repeat_moves(const uint8_t (&moves)[4]) {
+    for (int i = 0; i < 4; i++) {
+        const int vk = moves[i] ? moves[i] : "WASD"[i];
+        if (repeat_vks[4 + i] == vk) continue;
+        repeat_vks[4 + i] = vk;
+        key_repeats[4 + i] = {};   // (what the old key held is not the new one's press)
     }
 }
 void drop_untaken_keys() {
@@ -755,6 +765,7 @@ void tick(uint32_t tw, uint32_t th) {
     if (in.pressed) press_serial = in_serial;
     LsUiOutput out{};
     frame = host->ui_present(&in, tw, th, &out);
+    repeat_moves(out.moves);
     if (host->clipboard_put && (out.flags & LS_UI_OUT_COPY) && out.copy && out.ncopy) host->clipboard_put((const char*)out.copy, out.ncopy);
     if (out.cursor != cursor_told && host->cursor) host->cursor(cursor_told = out.cursor);
     tell_hits(out, tw, th, press_serial > out.seen);

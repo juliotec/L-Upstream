@@ -101,7 +101,8 @@ ask for it again until those inputs change; a preparation that works removes the
 
 A game folder with the [Direct3D 12 renderer](build.md#the-direct3d-12-renderer) (`longshot_d3d12.dll` beside the game)
 has that back end's shaders prepared in place of the Vulkan ones: the same run with `RX_D3D12=1`
-(`gpu/d3d12/d3d_prepare.cpp`), into the game folder's own `cache/`. Its record is apart
+(`gpu/d3d12/d3d_prepare.cpp`), into the game folder's own `cache/`, which no other version folder shares: each new
+version prepares them again ([the disk space](build.md#disk-space)). Its record is apart
 (`cache/longshot_d3d12_prepared.json`, `build-driver`'s `shaders_d3d12.rs`): the back end's and Mesa's DLLs, the shader
 list and the driver, and the size of the program cache it left. A play a person starts with none that stands has the
 game prepare them as it runs (`RX_D3D12_PREPARE=1`).

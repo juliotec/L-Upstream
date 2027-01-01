@@ -1911,6 +1911,24 @@ mod tests {
         );
     }
 
+    /// A build over a release's prebuilt runtime has the runtime's own Direct3D 12 back end, unless it is to have none.
+    #[test]
+    fn a_build_over_a_runtime_takes_the_runtime_s_direct3d_12_back_end() {
+        let d = crate::testdir("plan-runtime-d3d12");
+        let of = |leaves_out: bool, windows: bool| {
+            let mut o = Options::new(&d, d.join("work"));
+            o.settings =
+                crate::Settings::from_lookup(|k| (k == "LONGSHOT_D3D12" && leaves_out).then(|| "0".to_string()));
+            crate::runtime_s_d3d12(&o, windows, &d)
+        };
+        assert_eq!(of(false, true), None, "a runtime without it");
+        let dll = d.join(crate::D3D12_MODULE);
+        std::fs::write(&dll, b"back end").unwrap();
+        assert_eq!(of(false, true), Some(dll));
+        assert_eq!((of(true, true), of(false, false)), (None, None), "left out, and Linux's");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// Intel's XeSS Frame Generation SDK, whose licence keeps it out of a release, reaches its plugin alone: the Direct3D 12
     /// back end's units are the same with it and without, no other file includes its headers, and a runtime for every
     /// player has no plugin even where the SDK is.

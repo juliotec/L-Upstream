@@ -1887,3 +1887,75 @@ fn a_build_over_the_carried_runtime_installs_it_and_one_without_takes_the_module
     let rec = build_driver::folder::Record::read(&out).unwrap();
     assert_eq!((rec.runtime, rec.runtime_switch), (None, None));
 }
+
+/// A release's builder, whose tree carries the Windows runtime, puts the runtime's own Direct3D 12 back end in the game
+/// folder: a new one's and one a build without it made. A build that leaves it out takes it out again. On another system
+/// too, in a process of its own with `RX_TARGET=windows`.
+#[test]
+fn a_release_s_builder_places_its_runtime_s_direct3d_12_back_end() {
+    use build_driver::{prebuilt_runtime as rt, runtimes};
+    const CHILD: &str = "LONGSHOT_TEST_WINDOWS_RUNTIME";
+    if !cfg!(windows) && std::env::var_os(CHILD).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "a_release_s_builder_places_its_runtime_s_direct3d_12_back_end", "--nocapture"])
+            .env(CHILD, "1")
+            .env("RX_TARGET", "windows")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        return;
+    }
+    let d = scratch("runtime-d3d12");
+    let root = tree(&d);
+    let nup = d.join("game.nup");
+    std::fs::write(&nup, b"stand-in").unwrap();
+    let names = [
+        build_core::game_layout::program_name(true),
+        "longshot_vk.dll",
+        build_compile::D3D12_MODULE,
+        runtimes::MESA_NAME,
+    ];
+    for name in names {
+        std::fs::write(d.join(name), format!("the prebuilt {name}")).unwrap();
+    }
+    let from = names.map(|name| d.join(name));
+    rt::write(
+        &rt::carried(&root, true),
+        &from.each_ref().map(PathBuf::as_path),
+        true,
+        "v9.9-test".into(),
+        rt::CPU.into(),
+    )
+    .unwrap();
+    let licences = root.join("third_party/mesa-spirv-to-dxil");
+    std::fs::create_dir_all(&licences).unwrap();
+    for file in ["LICENSE", "PROVENANCE.md"] {
+        std::fs::write(licences.join(file), "MIT").unwrap();
+    }
+    let out = d.join("Longshot");
+    std::fs::create_dir_all(&out).unwrap();
+    // (Mesa's compiler is checked against its pin, which no test has the bytes of: the player's own copy stands in, which a
+    // build leaves as it is)
+    std::fs::write(out.join(runtimes::MESA_NAME), b"the player's own").unwrap();
+    let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
+    (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
+    (o.language, o.prepare_shaders) = (Some("en-US".into()), false);
+    let (game, lift) = (FakeGame { romfs_done: AtomicBool::new(false) }, build_driver::stages::LiftStage);
+    let st = Stages { game: &game, lift: &lift, compile: &EitherCompile, assets: &PendingAssets };
+    let r = Reporter::to(Format::Json, Box::new(Buf::default()));
+    let dll = out.join(build_compile::D3D12_MODULE);
+    let licence = out.join("data/licenses/mesa-spirv-to-dxil/LICENSE");
+    // (left out, had, had again, left out again)
+    for has in [false, true, true, false] {
+        o.d3d12 = has;
+        build::build(&o, &places(&o), &st, &r).unwrap();
+        let rec = build_driver::folder::Record::read(&out).unwrap();
+        assert_eq!(rec.runtime.as_deref(), Some("v9.9-test"));
+        assert_eq!(rec.d3d12.as_deref(), has.then_some(runtimes::D3D12_PLACED));
+        let there = std::fs::read(&dll).ok();
+        assert_eq!(there, has.then(|| b"the prebuilt longshot_d3d12.dll".to_vec()), "asked for: {has}");
+        assert!(!has || licence.is_file(), "Mesa's licence comes with it");
+        assert_eq!(std::fs::read(out.join(runtimes::MESA_NAME)).unwrap(), b"the player's own");
+        o.update = true;
+    }
+}
