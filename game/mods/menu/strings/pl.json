@@ -1071,7 +1071,7 @@
   "Off saves separate Custom values for each area.": "Po wyłączeniu każdy obszar ma osobne wartości własne.",
   "Opens the Volumetric Fog settings.": "Otwiera ustawienia mgły wolumetrycznej.",
   "Preset": "Ustawienie wstępne",
-  "Removes volumetric fog everywhere, including the dark fog at Lost Woods exits.": "Usuwa mgłę wolumetryczną wszędzie, także ciemną mgłę przy wyjściach z Zagubionego Lasu.",
+  "Removes volumetric fog everywhere.": "Usuwa mgłę wolumetryczną wszędzie.",
   "Reset ground fog": "Przywróć mgłę przy ziemi",
   "Reset sky fog": "Przywróć mgłę na niebie",
   "Restores the game's values for this layer.": "Przywraca wartości gry dla tej warstwy.",

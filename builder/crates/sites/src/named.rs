@@ -1,6 +1,6 @@
 //! The named locations (docs/dev/reference/hooks.md, "Named locations"): a function or a datum of the game's, or a
 //! field's offset in one of its structs, that the game side's Rust reads by its name
-//! (its package's `crates/game-core/src/locations.rs`, `Location`), and where each is in each build:
+//! (its package's `locations.rs`, `Location`), and where each is in each build:
 //! the game's `games/oot/sites.toml`, its `[[location]]` tables beside its sites, each with a `builds` entry a build. The port of nx2/hooks.py's
 //! `parse_named`, `check_named` and `locations_table_c`.
 //!
@@ -138,7 +138,7 @@ pub fn parse_named(text: &str, place: &str, build_id: &str) -> Result<Vec<Named>
     Ok(out)
 }
 
-/// The names the game's Rust reads (`crates/game-core/src/locations.rs`): each `<ident> = "<name>",` line of its
+/// The names a game's Rust reads (its package's `locations.rs`): each `<ident> = "<name>",` line of its
 /// `locations!` list, by its identifier. A name's identifier is the name with each dot an underscore.
 pub fn game_list(text: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
@@ -190,7 +190,7 @@ pub fn check_named(
             && list.get(&ident(&l.name)) != Some(&l.name)
         {
             bad.push(format!(
-                "  {}: the package's crates/game-core/src/locations.rs has no {} = \"{}\" line (the game would never read it)",
+                "  {}: the package's locations.rs has no {} = \"{}\" line (the game would never read it)",
                 l.name,
                 ident(&l.name),
                 l.name

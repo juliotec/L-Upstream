@@ -1073,7 +1073,7 @@
   "Off saves separate Custom values for each area.": "Désactivé enregistre des valeurs personnalisées distinctes pour chaque zone.",
   "Opens the Volumetric Fog settings.": "Ouvre les réglages du brouillard volumétrique.",
   "Preset": "Préréglage",
-  "Removes volumetric fog everywhere, including the dark fog at Lost Woods exits.": "Supprime le brouillard volumétrique partout, y compris le brouillard sombre aux sorties des Bois Perdus.",
+  "Removes volumetric fog everywhere.": "Supprime le brouillard volumétrique partout.",
   "Reset ground fog": "Réinitialiser le brouillard au sol",
   "Reset sky fog": "Réinitialiser le brouillard du ciel",
   "Restores the game's values for this layer.": "Rétablit les valeurs du jeu pour cette couche.",

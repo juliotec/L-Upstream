@@ -408,12 +408,12 @@ can read files it doesn't name.
   whose tests walk its folder whole (the script's `READS`, found by reading every `include_str!`, `include_bytes!`,
   build script and test that opens the checkout's files): build-compile (every source and header but a `tests/`
   folder's: its plans and the version's fingerprint), build-driver (`gpu/vk/` but `tests/`), game-sites (the `.c` and
-  `.cpp` of `host/` and `gpu/vk/` but `tests/`, plus the system mods' `sites.toml` and `games/oot/mods/text/rules.toml`), sites
+  `.cpp` of `host/` and `gpu/vk/` but `tests/`, plus the system mods' `sites.toml` and `rules.toml`), sites
   (the same `sites.toml`),
   sysmod-widescreen (`gpu/vk/`'s own `.cpp` and `.h`), game-files (`host/`'s headers), schema/api/longshot-game/modtool
   (`game/mods/` and `games/*/mods/`, including native `sysmod-*` crates' files), launcher-profile (each `mod.toml`), build-assets
   (`graphics`/`hdr`'s `mod.toml`), longshot-builder (`graphics`/`fps-counter`/`controls`'s `mod.toml`), game-core
-  (`games/oot/mods/cheats/debug.json`), gen-shaders (their `*.glsl`), game-ui (`game/mods/menu/themes/*.toml`); and
+  (`games/*/mods/cheats/debug.json`), gen-shaders (their `*.glsl`), game-ui (`game/mods/menu/themes/*.toml`); and
   `tests/support/oracles/`, build-assets; `games/*/prompts/`, game-prompts. So a C/C++ check, its `cuts.toml` or `tests.cmake`
   (`gpu/vk/tests/`, `host/tests/`, `tests/`), the Python tests and the docs select none; `gpu/vk/switches.def` selects
   build-core (its build script) and the rest that name or walk it. repo-checks, which reads the whole checkout, is

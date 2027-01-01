@@ -1072,7 +1072,7 @@
   "Off saves separate Custom values for each area.": "Desativado salva valores personalizados separados para cada área.",
   "Opens the Volumetric Fog settings.": "Abre as configurações de névoa volumétrica.",
   "Preset": "Predefinição",
-  "Removes volumetric fog everywhere, including the dark fog at Lost Woods exits.": "Remove a névoa volumétrica em todos os lugares, incluindo a névoa escura nas saídas do Bosque Perdido.",
+  "Removes volumetric fog everywhere.": "Remove a névoa volumétrica em todos os lugares.",
   "Reset ground fog": "Restaurar névoa no chão",
   "Reset sky fog": "Restaurar névoa no céu",
   "Restores the game's values for this layer.": "Restaura os valores do jogo para esta camada.",

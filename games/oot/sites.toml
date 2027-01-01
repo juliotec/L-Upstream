@@ -4968,6 +4968,18 @@ signature_offset = 0x450
 signature = "3940452a bd401d20 f841412b 1200014a f803c10b 3900e10a bd004500"   # (ldrb w10, [x9, #0x11]; ldr s0, [x9, #0x1c]; ldur x11, [x9, #0x14]; the site: and w10, w10, #1; stur x11, [x8, #0x3c]; strb w10, [x8, #0x38]; str s0, [x8, #0x44])
 builds.e0f3ccfa = { fn = "f_80697370", offset = 0x45c }
 
+[[site]]
+name = "fog.paletteLinked"
+doc = "The environment palette's Ground and Sky fog resource links have been visited (x20 is the palette)"
+at = "before"
+shape = "event"
+thread = "worker"
+args = ["x20:ptr:palette"]
+signature_offset = 0xc0
+signature = "91012289 f9000bf7 a90267f4 910003e1 aa1303e0 a90057e8 52800448 a90327f6"
+guards = [{ offset = 0xf8, signature = "a9484ff4 a94757f6" }]
+builds.e0f3ccfa = { fn = "f_83451e40", offset = 0xf8 }
+
 # ---- The named locations: a function or a datum of the game's, or a field's offset in one of its structs, that the
 # game side's Rust reads by its name
 # (games/oot/crates/game-core/src/locations.rs), each with where it is in each build (docs/dev/reference/hooks.md, "Named

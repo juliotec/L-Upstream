@@ -1064,7 +1064,7 @@
   "Off saves separate Custom values for each area.": "Uit bewaart aparte aangepaste waarden per gebied.",
   "Opens the Volumetric Fog settings.": "Opent de instellingen voor volumetrische mist.",
   "Preset": "Voorinstelling",
-  "Removes volumetric fog everywhere, including the dark fog at Lost Woods exits.": "Verwijdert alle volumetrische mist, ook de donkere mist bij de uitgangen van de Verloren Bossen.",
+  "Removes volumetric fog everywhere.": "Verwijdert alle volumetrische mist.",
   "Reset ground fog": "Grondmist herstellen",
   "Reset sky fog": "Luchtmist herstellen",
   "Restores the game's values for this layer.": "Herstelt de spelwaarden voor deze laag.",

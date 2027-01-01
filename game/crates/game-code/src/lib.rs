@@ -11,6 +11,8 @@ use game_api::GameParts;
 use game_api::save::SkipTo;
 use game_sites::SiteFn;
 
+#[macro_use]
+mod locations;
 pub mod pad;
 
 use pad::{PadRead, RowPlay, Rows};

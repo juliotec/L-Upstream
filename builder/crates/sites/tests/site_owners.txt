@@ -462,7 +462,7 @@ owned.horseWait	game/oot
 event.castStarter	game/oot
 event.castOther	game/oot
 ui.listSetup	system/widescreen
-fog.paletteLinked	system/fog
+fog.paletteLinked	game/oot
 layout.build	game/oot
 ocarina.responseAccepted	game/oot
 ocarina.responseWaitResult	game/oot

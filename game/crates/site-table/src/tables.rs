@@ -67,6 +67,9 @@ impl From<TableError> for ReadError {
     }
 }
 
+/// Where a package keeps its list of named locations.
+const LISTS: [&str; 2] = ["src/locations.rs", "crates/game-core/src/locations.rs"];
+
 /// One owner's sites file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folder {
@@ -216,11 +219,19 @@ impl Tables {
         Ok(out)
     }
 
-    /// The named locations the game's Rust reads: the `locations!` list of the package that has one
-    /// (`games/<id>/crates/game-core/src/locations.rs`).
-    pub fn game_list(&self) -> Option<PathBuf> {
+    /// The named locations the games' Rust reads: the `locations!` list of each package that has one, beside its own code
+    /// (`games/<id>/src/locations.rs`) or in its game-core (`games/<id>/crates/game-core/src/locations.rs`), sorted.
+    pub fn game_lists(&self) -> Vec<PathBuf> {
         let packages = std::fs::read_dir(self.dir.join("../games")).into_iter().flatten().filter_map(Result::ok);
-        packages.map(|e| e.path().join("crates/game-core/src/locations.rs")).find(|p| p.is_file())
+        let mut lists: Vec<PathBuf> = packages.flat_map(|e| self.lists_of(&e.file_name().to_string_lossy())).collect();
+        lists.sort();
+        lists
+    }
+
+    /// Those of [`Tables::game_lists`] that are the package `game`'s own: what its code can read.
+    pub fn lists_of(&self, game: &str) -> Vec<PathBuf> {
+        let package = self.dir.join("../games").join(game);
+        LISTS.iter().map(|list| package.join(list)).filter(|p| p.is_file()).collect()
     }
 
     /// `path` as messages name it: from the repository's root (`games/<id>/sites.toml`).

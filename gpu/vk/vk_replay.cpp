@@ -8921,7 +8921,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
                 const bool shot_pq = present_native_pq.load(std::memory_order_relaxed);
                 const VkImage hdr_img = !(dev.offscreen && dev.hdr && tex) ? VK_NULL_HANDLE
                     : fx_img ? framegen_hdr(r.cmd, framegen_scaled_view(), kShotW, kShotH, nullptr, kShotW, kShotH, shot_pq)
-                             : framegen_hdr(r.cmd, texture_view(tex, t, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample), sw, sh, crop, kShotW, kShotH, shot_pq);
+                             : framegen_hdr(r.cmd, presented_view(tex, t), sw, sh, crop, kShotW, kShotH, shot_pq);
                 if (hdr_img) full_barrier(r.cmd), blit_crop(r.cmd, hdr_img, kShotW, kShotH, nullptr, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);
                 else if (fx_img) full_barrier(r.cmd), blit_crop(r.cmd, fx_img, kShotW, kShotH, nullptr, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);
                 else blit_crop(r.cmd, src, sw, sh, crop, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);

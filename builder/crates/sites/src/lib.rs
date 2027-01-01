@@ -41,6 +41,7 @@ pub use site_table::{
 
 use cfg::plan::Plan;
 use image::Image;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 // (the tables' reader, site-table's: `crate::table` in this crate)
@@ -228,7 +229,7 @@ pub fn apply(tables: &Tables, image: &Image, plan: &Plan) -> Result<Option<(Vec<
 }
 
 /// The build's named locations, checked: each a function the lift found, a datum in main's data or a field's offset in
-/// range, and each a name the game's Rust reads (when its list, [`Tables::game_list`], is there). Empty when the core's
+/// range, and each a name the game's Rust reads (in its own package's list, [`Tables::lists_of`], when it has one). Empty when the core's
 /// file names none for the image's build; the lift writes them into `gen/locations.c` either way ([`locations_c`]).
 pub fn named(tables: &Tables, image: &Image, plan: &Plan) -> Result<Vec<Named>, ResolveError> {
     let build_id = image.module("main").map(|m| m.build_id.clone()).unwrap_or_default();
@@ -236,7 +237,7 @@ pub fn named(tables: &Tables, image: &Image, plan: &Plan) -> Result<Vec<Named>, 
     if id.is_empty() {
         return Ok(Vec::new());
     }
-    let Some(site_table::Folder { file: path, .. }) = tables.game_of(&id)? else { return Ok(Vec::new()) };
+    let Some(site_table::Folder { file: path, game, .. }) = tables.game_of(&id)? else { return Ok(Vec::new()) };
     let mut locs = parse_named(&tables.read(&path)?, &tables.shown(&path), &id)?;
     // (each vslot site's slot, for the game to put its thunk in: `vslot.<name>`)
     let host = tables.host()?;
@@ -246,7 +247,11 @@ pub fn named(tables: &Tables, image: &Image, plan: &Plan) -> Result<Vec<Named>, 
     if locs.is_empty() {
         return Ok(slots);
     }
-    let list = tables.game_list().map(|p| tables.read(&p)).transpose()?.map(|text| game_list(&text));
+    // (a list with no line in it names nothing: only a package without one goes unchecked)
+    let mut list: Option<BTreeMap<String, String>> = None;
+    for path in game.iter().flat_map(|id| tables.lists_of(id)) {
+        list.get_or_insert_default().extend(game_list(&tables.read(&path)?));
+    }
     let bad = check_named(&locs, &|a| plan.functions.contains_key(&a), &main_data(image), list.as_ref());
     if !bad.is_empty() {
         return Err(ResolveError::Named(bad));

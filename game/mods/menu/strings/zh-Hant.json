@@ -1080,7 +1080,7 @@
   "Off saves separate Custom values for each area.": "關閉後，為每個區域分別儲存自訂數值。",
   "Opens the Volumetric Fog settings.": "開啟體積霧設定。",
   "Preset": "預設",
-  "Removes volumetric fog everywhere, including the dark fog at Lost Woods exits.": "移除所有體積霧，包括迷失森林出口的黑霧。",
+  "Removes volumetric fog everywhere.": "移除所有體積霧。",
   "Reset ground fog": "重設地面霧",
   "Reset sky fog": "重設天空霧",
   "Restores the game's values for this layer.": "恢復此圖層的遊戲預設值。",

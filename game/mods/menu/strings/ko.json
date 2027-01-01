@@ -1083,7 +1083,7 @@
   "Off saves separate Custom values for each area.": "끄면 지역별로 사용자 지정 값을 따로 저장합니다.",
   "Opens the Volumetric Fog settings.": "볼류메트릭 안개 설정을 엽니다.",
   "Preset": "사전 설정",
-  "Removes volumetric fog everywhere, including the dark fog at Lost Woods exits.": "미로숲 출구의 어두운 안개를 포함해 모든 볼류메트릭 안개를 제거합니다.",
+  "Removes volumetric fog everywhere.": "모든 볼류메트릭 안개를 제거합니다.",
   "Reset ground fog": "지면 안개 초기화",
   "Reset sky fog": "하늘 안개 초기화",
   "Restores the game's values for this layer.": "이 레이어를 게임의 원래 값으로 되돌립니다.",

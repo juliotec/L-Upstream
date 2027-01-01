@@ -3653,7 +3653,7 @@ mod tests {
         host_sys::fake::reset();
         let main = game_sites::MainThread::for_tests();
         let services = Services::for_tests(Arc::new(crate::disk::MemDisk::new()));
-        let path = format!("{}/../../../games/oot/mods/fog/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let path = format!("{}/../../mods/fog/mod.toml", env!("CARGO_MANIFEST_DIR"));
         let man = parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("parse");
         let decls: Vec<SettingDecl> = man.settings.iter().map(decl_of).collect();
         services.settings.borrow_mut().declare_native("system/fog", Version::new(1, 0, 0), &decls);

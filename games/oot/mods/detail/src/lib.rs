@@ -807,7 +807,7 @@ fn volumetric_fog_off_caps_resolution_without_altering_saved_limit() {
 
     let main = MainThread::for_tests();
     let mut services = Services::for_tests(Arc::new(MemDisk::new()));
-    let fog_json = file::to_value(include_bytes!("../../fog/mod.toml")).unwrap().to_string();
+    let fog_json = file::to_value(include_bytes!("../../../../../game/mods/fog/mod.toml")).unwrap().to_string();
     let fog_parsed = Arc::new(parse(fog_json.as_bytes(), Reader::System).unwrap());
     let fog_id = ModId::new(fog_parsed.id.as_str());
     let fog_decls: Vec<api::settings::SettingDecl> =
@@ -960,7 +960,7 @@ fn layer_and_preset_aware_fog_scaling_tracks_ground_and_sky_layers() {
 
     let main = MainThread::for_tests();
     let mut services = Services::for_tests(Arc::new(MemDisk::new()));
-    let fog_json = file::to_value(include_bytes!("../../fog/mod.toml")).unwrap().to_string();
+    let fog_json = file::to_value(include_bytes!("../../../../../game/mods/fog/mod.toml")).unwrap().to_string();
     let fog_parsed = Arc::new(parse(fog_json.as_bytes(), Reader::System).unwrap());
     let fog_id = ModId::new(fog_parsed.id.as_str());
     let fog_decls: Vec<api::settings::SettingDecl> =

@@ -1080,7 +1080,7 @@
   "Off saves separate Custom values for each area.": "オフにすると、エリアごとにカスタム値を保存します。",
   "Opens the Volumetric Fog settings.": "ボリュームフォグの設定を開きます。",
   "Preset": "プリセット",
-  "Removes volumetric fog everywhere, including the dark fog at Lost Woods exits.": "迷いの森の出口にある黒い霧も含め、すべてのボリュームフォグを取り除きます。",
+  "Removes volumetric fog everywhere.": "すべてのボリュームフォグを取り除きます。",
   "Reset ground fog": "地表の霧をリセット",
   "Reset sky fog": "空の霧をリセット",
   "Restores the game's values for this layer.": "このレイヤーをゲーム本来の値に戻します。",

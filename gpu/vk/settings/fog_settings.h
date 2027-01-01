@@ -213,6 +213,9 @@ void finish_scan() {
     scan_cursor = 0;
 }
 
+// The game has told of a palette. One with no such palettes never does, and nothing is looked for in its memory.
+bool has_palettes = false;
+
 bool take_loaded_palettes() {
     if (!host || !host->game_fog_palette_next) return false;
     std::vector<Target> found;
@@ -220,6 +223,7 @@ bool take_loaded_palettes() {
     for (unsigned i = 0; i < 128; ++i) {
         const auto address = host->game_fog_palette_next();
         if (!address) break;
+        has_palettes = true;
         if (address == UINT64_MAX) {
             overflow = true;
             break;
@@ -583,7 +587,9 @@ void tick(int64_t now) {
     static bool was_overridden = false;
     bool restart_scan = false;
     bool stop_scan = false;
-    const bool wanted = overrides();
+    bool overflow = false;
+    if (!has_palettes && overrides()) overflow = take_loaded_palettes();
+    const bool wanted = has_palettes && overrides();
     if (now >= next_sample || wanted != was_overridden) {
         next_sample = now + 250'000'000;
         const auto observed = observe_area();
@@ -604,7 +610,7 @@ void tick(int64_t now) {
     const bool scan_for_options = wanted && options_changed && !scan_cursor;
     options_changed = false;
     // Load notifications identify just the new fog palette. A burst that exhausted the queue needs one fallback pass.
-    if (wanted && take_loaded_palettes()) restart_scan = true;
+    if (wanted && (take_loaded_palettes() || overflow)) restart_scan = true;
     if (!restart_scan && scan_cursor) scan_step(now);
     if (apply_requested) {
         apply();

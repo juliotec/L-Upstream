@@ -2,12 +2,11 @@
 id = "system/fog"
 name = "Volumetric Fog"
 version = "1.0.0"
-description = "The presets and Custom controls for the game's Ground and Sky fog layers."
+description = "The volumetric fog: leaving it out, and where the game has them, the presets and the Ground and Sky layers' controls."
 author = "Longshot"
 license = "GPL-3.0-or-later"
 api = "0.1"
 permissions = []
-sites = ["fog.paletteLinked"]
 system = { enabled = "always", required = true }
 
 # Volumetric Fog. The game chooses a global or area profile; settings/fog.cpp takes the active values.
@@ -16,7 +15,7 @@ id = "fog_volumetric_off"
 lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "toggle"
 label = "Disable volumetric fog"
-help = "Removes volumetric fog everywhere, including the dark fog at Lost Woods exits."
+help = "Removes volumetric fog everywhere."
 default = false
 store = "options"
 presetExempt = true

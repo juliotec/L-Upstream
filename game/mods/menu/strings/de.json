@@ -1071,7 +1071,7 @@
   "Off saves separate Custom values for each area.": "Aus speichert benutzerdefinierte Werte getrennt für jedes Gebiet.",
   "Opens the Volumetric Fog settings.": "Öffnet die Einstellungen für volumetrischen Nebel.",
   "Preset": "Voreinstellung",
-  "Removes volumetric fog everywhere, including the dark fog at Lost Woods exits.": "Entfernt volumetrischen Nebel überall, auch den dunklen Nebel an den Ausgängen der Verlorenen Wälder.",
+  "Removes volumetric fog everywhere.": "Entfernt volumetrischen Nebel überall.",
   "Reset ground fog": "Bodennebel zurücksetzen",
   "Reset sky fog": "Himmelsnebel zurücksetzen",
   "Restores the game's values for this layer.": "Stellt die Spielwerte für diese Schicht wieder her.",

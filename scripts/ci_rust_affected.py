@@ -131,11 +131,11 @@ READS = (
     # (build-assets embeds graphics and hdr's manifests; longshot-builder's benchmark test reads these three)
     (MODS + r"(graphics|hdr)/mod\.toml$", None, ("build-assets",)),
     (MODS + r"(graphics|fps-counter|controls)/mod\.toml$", None, ("longshot-builder",)),
-    # (game-core's cheat_items test reads games/oot/mods/cheats/debug.json)
-    (r"games/oot/mods/cheats/debug\.json$", None, ("game-core",)),
-    # (game-sites and sites' tests read every built-in mod's sites.toml; game-sites tests text's rules.toml)
+    # (game-core's cheat_items test reads a package's cheats list)
+    (r"games/[^/]+/mods/cheats/debug\.json$", None, ("game-core",)),
+    # (game-sites and sites' tests read every built-in mod's sites.toml; game-sites also one's rules.toml)
     (MODS + r"[^/]+/sites\.toml$", None, ("game-sites", "sites")),
-    (r"games/oot/mods/text/rules\.toml$", None, ("game-sites",)),
+    (MODS + r"[^/]+/rules\.toml$", None, ("game-sites",)),
     # (gen-shaders compiles every built-in mod's .glsl screen effects)
     (MODS + r"[^/]+/.+\.glsl$", None, ("gen-shaders",)),
     # (game-ui embeds the built-in menu themes)

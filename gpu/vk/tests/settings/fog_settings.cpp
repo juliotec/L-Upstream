@@ -84,6 +84,18 @@ TEST_CASE("the fields' ranges") {
     for (const Field f : {near_density, far_density}) CHECK((fields[f].minimum == density_loaded && fields[f].maximum == 2000));
 }
 
+TEST_CASE("a game that tells of no palette has none looked for") {
+    mock = {};
+    mock.now_ns = [] { return clock_ns; };
+    mock.game_fog_palette_next = [] { return uint64_t{0}; };
+    mock.guest_base = [] { return static_cast<uint8_t*>(nullptr); };
+    master = 1;
+    tick(1);
+    CHECK(!has_palettes);
+    CHECK(scan_cursor == 0);
+    master = 0;
+}
+
 TEST_CASE("fog edits over a guest window") {
     mock.guest_base = [] { return memory; };
     mock.guest_size = [] { return kWindow; };
@@ -230,6 +242,7 @@ TEST_CASE("fog edits over a guest window") {
     Profiles custom{defaults, defaults};
     custom[ground][enabled] = 0;
     custom[ground][near_density] = 200;
+    has_palettes = true;   // (the game has told of one before)
     set_options(0, custom_preset, custom);
     scan_on_tick(1'000'000'000);
     scan_on_tick(1'000'000'001);

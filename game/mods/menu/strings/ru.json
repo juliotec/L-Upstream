@@ -1084,7 +1084,7 @@
   "Off saves separate Custom values for each area.": "При отключении пользовательские значения сохраняются отдельно для каждой области.",
   "Opens the Volumetric Fog settings.": "Открывает настройки объёмного тумана.",
   "Preset": "Предустановка",
-  "Removes volumetric fog everywhere, including the dark fog at Lost Woods exits.": "Убирает объёмный туман повсюду, в том числе тёмный туман у выходов из Затерянного леса.",
+  "Removes volumetric fog everywhere.": "Убирает объёмный туман повсюду.",
   "Reset ground fog": "Сбросить приземный туман",
   "Reset sky fog": "Сбросить туман в небе",
   "Restores the game's values for this layer.": "Восстанавливает значения игры для этого слоя.",

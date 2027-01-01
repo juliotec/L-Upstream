@@ -222,9 +222,24 @@ fn the_named_locations_are_checked_and_written_or_none() {
     std::fs::write(list.join("locations.rs"), "locations! {\n    t_fn = \"t.fn\",\n}\n").unwrap();
     let e = run(&o, &quiet()).unwrap_err().to_string();
     assert!(e.contains("t.datum") && e.contains("locations.rs has no t_datum"), "{e}");
-    std::fs::write(list.join("locations.rs"), "locations! {\n    t_fn = \"t.fn\",\n    t_datum = \"t.datum\",\n}\n")
-        .unwrap();
+    // (another package's list names it: that is not this game's to read)
+    let datum = "locations! {\n    t_datum = \"t.datum\",\n}\n";
+    let src = |game: &str| {
+        let src = t.join("../games").join(game).join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        src.join("locations.rs")
+    };
+    std::fs::write(src("u"), datum).unwrap();
+    let e = run(&o, &quiet()).unwrap_err().to_string();
+    assert!(e.contains("locations.rs has no t_datum"), "{e}");
+    // (its own does, beside its code: both of its places are read, whatever another game calls the same)
+    std::fs::write(src("t"), datum).unwrap();
+    std::fs::write(src("u"), "locations! {\n    t_datum = \"t_datum\",\n}\n").unwrap();
     run(&o, &quiet()).unwrap();
+    // (a list with nothing in it is a list)
+    std::fs::write(src("t"), "locations! {\n}\n").unwrap();
+    assert!(run(&o, &quiet()).unwrap_err().to_string().contains("locations.rs has no t_datum"));
+    std::fs::write(src("t"), datum).unwrap();
 
     // (a datum in the code, a function the lift did not find: each named)
     std::fs::write(&locs, named.replace(&format!("{:#x}", BASE + 0x800), &format!("{F1:#x}"))).unwrap();
