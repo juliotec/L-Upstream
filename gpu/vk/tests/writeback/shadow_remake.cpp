@@ -4,6 +4,7 @@
 #include "check.h"
 #include "src_rules.h"
 #include "std_all.h"
+#include <atomic>
 #include "gpu/vk/vram_pressure.h"
 #include "gpu/vk/compat/longshot_env.h"
 constexpr uint64_t kPageShift = 12;
@@ -28,15 +29,22 @@ struct Pool {
     std::vector<VmaAllocation> shadow_blocks;
     uint64_t shadow_held = 0;
 };
-struct DeadShadow { VkBuffer buffer; VmaAllocation alloc; uint64_t value; std::vector<VmaAllocation> blocks; bool sparse = false; };
+struct DeadShadow { VkBuffer buffer; VmaAllocation alloc; uint64_t value; std::vector<VmaAllocation> blocks; bool sparse = false; uint64_t binds = 0; };
 std::deque<DeadShadow> dead_shadows;
 uint64_t shadow_bytes = 0, mem_rec_value = 0, mem_completed = 0;
+std::atomic<uint64_t> sparse_tl_value{0};
+uint64_t sparse_tl_done_v = 0;
+int sparse_tl_done_calls = 0;
+uint64_t sparse_tl_done() { sparse_tl_done_calls++; return sparse_tl_done_v; }
 std::map<uint64_t, Pool> imported;
 struct Retired { Pool p; Pool& mapped() { return p; } };
 std::deque<Retired> retired_pools;
 bool shadow_sparse_on() { return false; }
 bool create_sparse_buffer(uint64_t, VkBufferUsageFlags, VkBuffer&, VkMemoryRequirements&) { return false; }
-void destroy_sparse_buffer(VkBuffer) {}
+int destroyed_sparse = 0, destroyed_whole = 0, freed_sparse_blocks = 0, destroy_order_ok = 0;
+void destroy_sparse_buffer(VkBuffer) { destroyed_sparse++; }
+void destroy_buffer(VkBuffer, VmaAllocation) { destroyed_whole++; }
+void free_sparse_block(VmaAllocation a) { if (a) { if (destroyed_sparse > freed_sparse_blocks) destroy_order_ok++; freed_sparse_blocks++; } }
 struct { VkDevice device = 7; struct { int deviceType = 0; } props; } dev;
 bool vram_known = true;
 uint64_t vram_used = 0, vram_allowed = 0, vram_block_free = 0;
@@ -66,6 +74,9 @@ static void tick() { for (int i = 0; i < 120; i++) lsvk::shadows_check_room(); }
 static void reset(uint64_t used = 6000) {
     imported.clear(), retired_pools.clear(), dead_shadows.clear();
     shadow_bytes = 0, makes = 0, vram_known = true;
+    mem_rec_value = 0, mem_completed = 0, sparse_tl_value = 0, sparse_tl_done_v = 0;
+    sparse_tl_done_calls = 0;
+    destroyed_sparse = 0, destroyed_whole = 0, freed_sparse_blocks = 0, destroy_order_ok = 0;
     vram(used * MB, 10000 * MB);
 }
 static Pool& pool(uint64_t lo, uint64_t mb, bool wanted) {
@@ -156,4 +167,75 @@ TEST_CASE("a write-back worth a shadow marks its pool, and the check asks for it
     const size_t a = src_at(mem, "run_bytes >= (256u << 10)");
     CHECK(src_has(mem.substr(a, 400), "p->shadow_wanted = true;"));
     src_has_all(src_block(mem, "void shadows_check_room() {"), {"p.shadow_wanted", "!p.mirror", "shadow_make(p)", "tries++ == 8"});
+}
+
+TEST_CASE("a freed sparse shadow waits for sparse_tl_done before reaping") {
+    static VmaAllocationT blk;
+    // Sparse shadow with in-flight bind waits until sparse_tl_done >= binds, destroying buffer before freeing blocks.
+    reset();
+    Pool& p = pool(0x10000000, 16, true);
+    p.shadow = 42, p.shadow_sparse = true, p.shadow_held = 1 * MB, shadow_bytes = 1 * MB;
+    p.shadow_blocks.push_back(&blk);
+    mem_rec_value = 10, mem_completed = 10;
+    sparse_tl_value = 5, sparse_tl_done_v = 4;
+    lsvk::shadow_free(p);
+    CHECK(dead_shadows.size() == 1);
+    lsvk::shadows_reap();
+    CHECK((dead_shadows.size() == 1 && destroyed_sparse == 0 && freed_sparse_blocks == 0 && sparse_tl_done_calls == 1));
+    sparse_tl_done_v = 5;
+    lsvk::shadows_reap();
+    CHECK((dead_shadows.empty() && destroyed_sparse == 1 && freed_sparse_blocks == 1 && destroy_order_ok == 1 &&
+           destroyed_whole == 0 && sparse_tl_done_calls == 2));
+
+    // Whole (non-sparse) shadow reaps immediately without consulting sparse_tl_done even when a bind is in flight.
+    reset();
+    Pool& w = pool(0x20000000, 16, true);
+    w.shadow = 43, w.shadow_sparse = false, w.shadow_held = 16 * MB, shadow_bytes = 16 * MB;
+    mem_rec_value = 10, mem_completed = 10;
+    sparse_tl_value = 5, sparse_tl_done_v = 4;
+    lsvk::shadow_free(w);
+    lsvk::shadows_reap();
+    CHECK((dead_shadows.empty() && destroyed_whole == 1 && destroyed_sparse == 0 && sparse_tl_done_calls == 0));
+
+    // Sparse shadow with binds == 0 (sparse_tl null / no prior binds) reaps immediately without calling sparse_tl_done.
+    reset();
+    Pool& z = pool(0x30000000, 16, true);
+    z.shadow = 44, z.shadow_sparse = true, z.shadow_held = 1 * MB, shadow_bytes = 1 * MB;
+    mem_rec_value = 10, mem_completed = 10;
+    sparse_tl_value = 0, sparse_tl_done_v = 0;
+    lsvk::shadow_free(z);
+    lsvk::shadows_reap();
+    CHECK((dead_shadows.empty() && destroyed_sparse == 1 && freed_sparse_blocks == 0 && sparse_tl_done_calls == 0));
+
+    // Sparse shadow whose submission has not completed waits even when sparse_tl_done >= binds.
+    reset();
+    Pool& u = pool(0x40000000, 16, true);
+    u.shadow = 45, u.shadow_sparse = true, u.shadow_held = 1 * MB, shadow_bytes = 1 * MB;
+    mem_rec_value = 11, mem_completed = 10;
+    sparse_tl_value = 5, sparse_tl_done_v = 5;
+    lsvk::shadow_free(u);
+    lsvk::shadows_reap();
+    CHECK((dead_shadows.size() == 1 && destroyed_sparse == 0 && sparse_tl_done_calls == 0));
+    mem_completed = 11;
+    lsvk::shadows_reap();
+    CHECK((dead_shadows.empty() && destroyed_sparse == 1 && sparse_tl_done_calls == 1));
+
+    // Two queued sparse shadows drain partially on a single lazy sparse_tl_done read.
+    reset();
+    Pool& a = pool(0x50000000, 16, true);
+    Pool& b = pool(0x60000000, 16, true);
+    a.shadow = 46, a.shadow_sparse = true, a.shadow_blocks.push_back(&blk);
+    b.shadow = 47, b.shadow_sparse = true, b.shadow_blocks.push_back(&blk);
+    mem_rec_value = 10, mem_completed = 10;
+    sparse_tl_value = 5;
+    lsvk::shadow_free(a);
+    sparse_tl_value = 7;
+    lsvk::shadow_free(b);
+    sparse_tl_done_v = 5;
+    lsvk::shadows_reap();
+    CHECK((dead_shadows.size() == 1 && dead_shadows.front().buffer == 47 && destroyed_sparse == 1 &&
+           freed_sparse_blocks == 1 && sparse_tl_done_calls == 1));
+    sparse_tl_done_v = 7;
+    lsvk::shadows_reap();
+    CHECK((dead_shadows.empty() && destroyed_sparse == 2 && freed_sparse_blocks == 2 && sparse_tl_done_calls == 2));
 }

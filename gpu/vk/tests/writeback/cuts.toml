@@ -64,7 +64,7 @@ parts = [{between = ["struct LateStats {", "void shadow_synced_known() {"]}, {bl
 # (test_wb_shadow_remake)
 [wb_shadow_remake]
 source = "gpu/vk/vk_memory.cpp"
-parts = [{block = "void shadow_free(Pool& p) {"}, {block = "bool shadow_room(uint64_t n) {"}, {block = "bool shadow_make(Pool& p) {"},
+parts = [{block = "void shadow_free(Pool& p) {"}, {block = "void shadows_reap() {"}, {block = "bool shadow_room(uint64_t n) {"}, {block = "bool shadow_make(Pool& p) {"},
          {block = "void shadows_check_room() {"}]
 
 # (test_wb_diff_stale_shadow: the functions that tell the shadows of a CPU write)

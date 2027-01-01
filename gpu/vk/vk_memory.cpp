@@ -10590,6 +10590,7 @@ struct DeadShadow {
     uint64_t value;
     std::vector<VmaAllocation> blocks;   // (a sparse shadow's: freed once its buffer is destroyed)
     bool sparse = false;
+    uint64_t binds = 0;                  // (a sparse shadow's: the binds' timeline value to wait for, as DeadSparse)
 };
 std::deque<DeadShadow> dead_shadows;
 uint64_t shadow_bytes = 0;
@@ -10602,18 +10603,25 @@ bool wb_diff_on() {
     static const bool on = !getenv("RX_VK_WB_DIFF") || atoi(getenv("RX_VK_WB_DIFF")) != 0;
     return on;
 }
-void shadow_free(Pool& p) {   // (pools_mu held: destroyed once the submissions so far are done)
+void shadow_free(Pool& p) {   // (pools_mu held: destroyed once the submissions so far and any sparse binds are done)
     if (!p.shadow) return;
-    dead_shadows.push_back({p.shadow, p.shadow_alloc, std::max(mem_rec_value, p.last_value), std::move(p.shadow_blocks), p.shadow_sparse});
+    const uint64_t binds = p.shadow_sparse ? sparse_tl_value.load(std::memory_order_relaxed) : 0;
+    dead_shadows.push_back({p.shadow, p.shadow_alloc, std::max(mem_rec_value, p.last_value), std::move(p.shadow_blocks), p.shadow_sparse, binds});
     shadow_bytes -= p.shadow_held;
     p.shadow = VK_NULL_HANDLE, p.shadow_alloc = nullptr, p.shadow_address = 0;
     p.shadow_known.clear();
     p.shadow_blocks.clear(), p.shadow_sparse = false, p.shadow_held = 0;
 }
 void shadows_reap() {
+    uint64_t done = 0;
+    bool done_read = false;
     while (!dead_shadows.empty() && dead_shadows.front().value <= mem_completed) {
         DeadShadow& d = dead_shadows.front();
         if (d.sparse) {
+            if (d.binds) {
+                if (!done_read) done = sparse_tl_done(), done_read = true;
+                if (d.binds > done) break;
+            }
             destroy_sparse_buffer(d.buffer);
             for (VmaAllocation b : d.blocks) free_sparse_block(b);
         } else {
