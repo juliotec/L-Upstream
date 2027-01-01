@@ -95,6 +95,8 @@ void session_summary_note_avail_phys_mb(uint64_t mb);
 #if defined(__linux__)
 #include "linux_pressure.h"           // (the memory available: log_slow_frame_memory)
 #include "../../host/linux_paging.h"  // (a slow frame's page faults and memory stalls)
+#elif defined(_WIN32)
+#include "../../host/windows_paging.h"  // (a slow frame's total page faults and free RAM/commit)
 #endif
 #include "batch_inflight.h"
 #include "queue_fences.h"
@@ -7493,20 +7495,30 @@ void log_slow_frame() {
     last_pl = pl, last_tr = tr, last_d = d, last_up = up;
 }
 
-#if defined(__linux__)
-/// RX_VK_SLOW_LOG=<ms> on Linux: what the memory did in such a frame, on a line of its own after log_slow_frame's: a wait for a
-/// page read back from the swap, or on reclaim, lands in whatever phase touched the page (#4018). Every frame that long, a load's
-/// too; past 800 lines those of half a second and over alone
+#if defined(__linux__) || defined(_WIN32)
+/// RX_VK_SLOW_LOG=<ms>: what the memory did in such a frame, on a line of its own after log_slow_frame's: on Linux a wait for a
+/// page read back from the swap, or on reclaim, lands in whatever phase touched the page (#4018); on Windows the process's total
+/// page faults (soft + hard) and free RAM/commit. Every frame that long, a load's too; past 800 lines those of half a second and
+/// over alone
 void log_slow_frame_memory() {
     static const int limit = getenv("RX_VK_SLOW_LOG") ? atoi(getenv("RX_VK_SLOW_LOG")) : 0;
     if (limit <= 0) return;
     static auto last_t = std::chrono::steady_clock::now();
+#if defined(__linux__)
     static LinuxPaging last = linux_paging_read();
+#else
+    static WindowsPaging last = windows_paging_read_faults();
+#endif
     static int logged = 0;
     const auto now = std::chrono::steady_clock::now();
     const double ms = std::chrono::duration<double, std::milli>(now - last_t).count();
+#if defined(__linux__)
     const LinuxPaging counts = linux_paging_read();
+#else
+    const WindowsPaging counts = windows_paging_read_faults();
+#endif
     if (ms >= limit && (ms >= 500 || logged++ < 800)) {
+#if defined(__linux__)
         char stalled[64] = "stalls on memory not known";
         if (last.stall_us >= 0 && counts.stall_us >= 0)
             snprintf(stalled, sizeof stalled, "tasks stalled on memory %.1f ms", (double)(counts.stall_us - last.stall_us) / 1000.0);
@@ -7515,6 +7527,15 @@ void log_slow_frame_memory() {
         logf("vk: memory in the slow frame at present %lld: %.1f ms; %lld page faults that waited for the disk or the swap, %s; %llu MB "
              "available, %llu MB of swap free", (long long)presents, ms, (long long)(counts.hard - last.hard), stalled,
              (unsigned long long)(avail >> 20), (unsigned long long)(swap_free >> 20));
+#else
+        uint64_t avail_phys = 0, avail_commit = 0;
+        const bool have_mem = windows_paging_read_memory(&avail_phys, &avail_commit) != 0;
+        char line[256];
+        windows_paging_format_slow_frame(line, sizeof line, (long long)presents, ms, last.known && counts.known,
+                                         windows_paging_fault_delta(counts.page_faults, last.page_faults), have_mem, avail_phys,
+                                         avail_commit);
+        logf("%s", line);
+#endif
     }
     last_t = now, last = counts;
 }
@@ -7524,7 +7545,7 @@ uint64_t made_ring[32];
 int64_t made_ring_present = 0;
 void log_frame_stats() {
     log_slow_frame();
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
     log_slow_frame_memory();
 #endif
     if (drs_allowed()) {   // (longshot) Continuous framegen-aware host DRS: ~1 s native-present windows (RX_VK_DRS=0 skips completely)

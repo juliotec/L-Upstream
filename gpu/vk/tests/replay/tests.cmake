@@ -45,6 +45,7 @@ ls_test(skip_tail_wait SOURCES skip_tail_wait.cpp NO_DOCTEST CUTS skip_tail_befo
         FLAGS -O1 -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter WARN)
 ls_test(batch_inflight SOURCES batch_inflight.cpp INCLUDES "${REPO}/gpu/vk" WARN)
 ls_test(slow_frame_limit SOURCES slow_frame_limit.cpp NO_DOCTEST CUTS slow_frame_log WARN)
+ls_test(slow_frame_memory_win SOURCES slow_frame_memory_win.cpp NO_DOCTEST CUTS slow_frame_memory_win INCLUDES "${REPO}/host" WARN)
 ls_test(status_line SOURCES status_line.cpp WARN)
 # (batch 25-26: a submission in parts maps to its last part, #997; real occlusion counts and their switch)
 ls_test(value_rec_last_part SOURCES value_rec_last_part.cpp CUTS value_rec_map WARN)

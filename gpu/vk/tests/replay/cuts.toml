@@ -482,6 +482,18 @@ replace = [["async_fences().known(f) && !async_wait_whole(f, 0);", "false;"]]
 source = "gpu/vk/vk_replay.cpp"
 block = "void log_slow_frame() {"
 
+[slow_frame_memory_win]
+source = "gpu/vk/vk_replay.cpp"
+block = "void log_slow_frame_memory() {"
+
+[[slow_frame_memory_win.mutant]]
+name = "system memory read on fast frames too"
+replace = [["if (ms >= limit && (ms >= 500 || logged++ < 800)) {", "uint64_t ap_m = 0, ac_m = 0; (void)windows_paging_read_memory(&ap_m, &ac_m); if (ms >= limit && (ms >= 500 || logged++ < 800)) {"]]
+
+[[slow_frame_memory_win.mutant]]
+name = "32-bit wrap lost in fault delta"
+replace = [["windows_paging_fault_delta(counts.page_faults, last.page_faults)", "(counts.page_faults >= last.page_faults ? counts.page_faults - last.page_faults : 0u)"]]
+
 # (test_value_rec_last_part: submit_recording's value -> recording map, #997)
 [value_rec_map]
 source = "gpu/vk/vk_replay.cpp"

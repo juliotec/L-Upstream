@@ -46,7 +46,7 @@ It sets these defaults; a switch you set yourself keeps your value (`RX_VK_PASS_
 | `HOS_PROFILE_EVERY=5`, `HOS_THREAD_TIMES=5` | busiest threads and each thread's CPU, in the log every 5 s |
 | `HOS_FPS_LOG=1` | the frame limiter, the game's pacing mode (`+0x24f`) and the game clock's speed, in the log |
 | `RX_VK_PASS_TIMING=1` | GPU time per pass, in the log every 600 presents |
-| `RX_VK_SLOW_LOG=50` | the replay's times for each frame over 50 ms, and on Linux whether it waited for memory, in the log |
+| `RX_VK_SLOW_LOG=50` | the replay's times for each frame over 50 ms, and on Linux and Windows the frame's memory and page-fault line, in the log |
 
 The folder also gets `cpu.csv` (the process's CPU and memory, the system's available memory, and
 [what the PC did](#a-slow-stretch): its processors' speed and load, paging and power, every second),
@@ -187,13 +187,13 @@ vi: slow for 4.0 s: 28 fps, 60 before. The PC in it (and before it): the process
   time tasks stalled on memory (`memory_stall_ms_s`), the memory read back from the swap and put into it (`swap_in_mb_s`,
   `swap_out_mb_s`) and the swap in use (`swap_used_mb`): the last four for the whole PC, with zram counted as swap. The game's own
   `VmSwap` is not there: it leaves out the guest memory, which is shared memory. What is read from the disk can include what
-  comes back from the swap. What the stalls count: [below](#a-slow-frame-that-waited-for-memory-linux).
+  comes back from the swap. What the stalls count: [below](#a-slow-frame-that-waited-for-memory-linux-and-windows).
 - Read once a second in play, on its own thread, in every run ([`host/pc_state.c`](../../../host/pc_state.c)).
 
-### A slow frame that waited for memory (Linux)
+### A slow frame that waited for memory (Linux and Windows)
 
-With `RX_VK_SLOW_LOG=<ms>` (50 with `HOS_PROFILE=1`), Linux logs a second line for each frame over the limit. An example,
-made up:
+With `RX_VK_SLOW_LOG=<ms>` (50 with `HOS_PROFILE=1`), Linux and Windows log a second line for each frame over the limit.
+On Linux, an example, made up:
 
 ```text
 vk: memory in the slow frame at present 69561: 645.7 ms; 1002 page faults that waited for the disk or the swap, tasks stalled on memory 180.2 ms; 2590 MB available, 1900 MB of swap free
@@ -208,9 +208,24 @@ vk: memory in the slow frame at present 69561: 645.7 ms; 1002 page faults that w
   expect it to reach the frame's length. Memory read back that was not in recent use is in the faults alone.
 - Both near 0: the PC's memory was not the cause (video memory is in neither). Look at the replay's times, new pipelines and uploads, and with `HOS_PROFILE=1` at
   `events.txt`'s waits for a virtual core.
-- It has every frame over the limit, whatever it draws, a load's too: 800 lines, and those of 500 ms or more past them.
+- It has every frame over the limit, whatever it draws, a load's too: 800 lines, and those of 500 ms or more past them. So
+  the memory line can appear without a `vk: slow frame at present` timing line on frames with fewer than 500 draws.
 
-The counts are the ones of a slow stretch: [`host/linux_paging.h`](../../../host/linux_paging.h).
+On Windows, an example, made up:
+
+```text
+vk: memory in the slow frame at present 49: 146.8 ms; 588 total page faults (soft + hard); 10717 MB available, 10189 MB of commit left
+```
+
+- Windows' `PageFaultCount` adds **soft faults** (demand-zero, copy-on-write, standby-list transitions) and hard disk
+  faults together, so a high count alone does not prove disk paging.
+- Available RAM and remaining commit charge come from `K32GetPerformanceInfo` (system-wide `(CommitLimit - CommitTotal) * PageSize`,
+  not process/job-limited `ullAvailPageFile` from `GlobalMemoryStatusEx`), queried only on logged slow frames.
+- Like Linux, it logs every frame over the limit regardless of draw count (800 lines, and those of 500 ms or more past
+  them), so it can appear without a timing line on frames with fewer than 500 draws.
+
+The counts are [`host/linux_paging.h`](../../../host/linux_paging.h) on Linux and
+[`host/windows_paging.h`](../../../host/windows_paging.h) on Windows.
 
 ## The start-up timeline
 
@@ -264,7 +279,7 @@ Switches that name a file (`HOS_SAMPLE_FILE`, `HOS_SAMPLE_ALL`, `HOS_SLOW_FRAMES
 | `HOS_PROFILE_EVERY=<s>`, `HOS_THREAD_TIMES=<s>` | Busiest threads; threads over 5 % of a core |
 | `HOS_FPS_LOG=1`, `HOS_PRESENT_TRACE=<csv>` | Frame limiter and game clock speed (1.000 is real time); one CSV line per present with host-clock (CPU, not scanout) times |
 | `RX_VK_PASS_TIMING=1` or `2` | GPU time per pass (`2`: per program too), logged every 600 presents. The GPU's ASTC decode is a span a texture, kind `astc`, in four rows: decoded only or re-encoded to BC too, and whether the upload budget can put it off (`RX_VK_UPLOAD_BUDGET_MS`) or never does (a layer array, or over 1024x1024); on the texel route (`RX_VK_ASTC_BC_TEXELS`) those spans hold the decodes, and a group's encodes and copies are a span of their own, `astc BC3 encodes + copies (a group of textures)` |
-| `RX_VK_SLOW_LOG=<ms>` | The replay's times for each frame over `<ms>` of 500 draws or more, 800 lines at most. On Linux also [whether it waited for memory](#a-slow-frame-that-waited-for-memory-linux) |
+| `RX_VK_SLOW_LOG=<ms>` | The replay's times for each frame over `<ms>` of 500 draws or more, 800 lines at most. On Linux and Windows also [the frame's memory and page-fault line](#a-slow-frame-that-waited-for-memory-linux-and-windows) (soft faults count too on Windows; this line can appear without a timing line on frames with fewer than 500 draws) |
 
 ## Draw statistics
 
