@@ -49,7 +49,8 @@ pub(crate) fn listed(names: &[String]) -> String {
 
 /// What a note says a file has of `names`, for one it has not: `it has ...`, those that start like it first (there may be
 /// hundreds), or the one alone that differs only in capital and small letters.
-pub(crate) fn like(names: &[String], asked: &str) -> String {
+#[must_use]
+pub fn like(names: &[String], asked: &str) -> String {
     if let Some(same) = names.iter().find(|n| n.eq_ignore_ascii_case(asked)) {
         return format!("it has {same}");
     }

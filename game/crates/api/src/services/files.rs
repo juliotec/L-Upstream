@@ -293,17 +293,25 @@ impl Services {
     }
 
     pub(crate) fn files_now(&self, cx: &CallCx<'_>, path: &str) -> ApiResult<Vec<u8>> {
+        self.files_read_in(&self.files_root(cx)?, path)
+    }
+
+    /// [`Self::files_now`] in the folder `root`.
+    pub(crate) fn files_read_in(&self, root: &Path, path: &str) -> ApiResult<Vec<u8>> {
         let rel = path_ok(path, false)?;
-        let root = self.files_root(cx)?;
-        self.disk.read_inside(&root, &rel, FILES_MAX).map_err(|e| ApiError::new(refused(&e), format!("{rel}: {e}")))
+        self.disk.read_inside(root, &rel, FILES_MAX).map_err(|e| ApiError::new(refused(&e), format!("{rel}: {e}")))
     }
 
     /// A file of the caller's folder (as `files_now` finds it: no link, a plain file) as the host file that holds it,
     /// for a reader that opens it itself (the title screen's video and music).
     pub(crate) fn files_host_file(&self, cx: &CallCx<'_>, path: &str) -> ApiResult<PathBuf> {
+        self.files_host_in(&self.files_root(cx)?, path)
+    }
+
+    /// [`Self::files_host_file`] in the folder `root`.
+    pub(crate) fn files_host_in(&self, root: &Path, path: &str) -> ApiResult<PathBuf> {
         let rel = path_ok(path, false)?;
-        let root = self.files_root(cx)?;
-        match look(self.disk.as_ref(), &root, &rel) {
+        match look(self.disk.as_ref(), root, &rel) {
             Some((EntryKind::File, _)) => Ok(self.disk.host_path(&root.join(&rel))),
             _ => Err(ApiError::new(ErrorClass::NotFound, format!("{rel}: no such file in the mod's folder"))),
         }

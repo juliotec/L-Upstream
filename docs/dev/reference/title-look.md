@@ -6,11 +6,16 @@
 [`api/src/textures.rs`](../../../game/crates/api/src/textures.rs) (the logo) and
 [`api/src/title_media.rs`](../../../game/crates/api/src/title_media.rs) (the video and the music).
 
+The campaign played can give them in its manifest (`[campaign.titleScreen]`): `Loader::start` hands them to
+`Services::title_look_of_campaign` before any mod starts, through the same functions as the calls. That look is the
+campaign's without `ui.titlemenu` (`TitleLookService::given`), and comes back when one its code set is gone.
+
 ## The logo
 
 The logo is a live texture replacement ([texture packs replace at upload](architecture.md#texture-packs-replace-at-upload),
 rule 7). The [game package](../../../games/oot/crates/game-core/src/title_menu/media.rs) names the textures and the
-movie. When a loading mod lists `ui.titlemenu`, `api::textures::start` uses the package's
+movie. When a loading mod lists `ui.titlemenu`, or the campaign
+played gives a logo, `api::textures::start` uses the package's
 [`TitleMenuGame::logo_matcher`](../../../game/crates/game-api/src/title_menu.rs) to find the logo in the texture index
 and make its textures live replacements, a language at a time:
 

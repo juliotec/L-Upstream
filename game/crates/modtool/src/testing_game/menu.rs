@@ -959,6 +959,7 @@ pub fn put(a: &J) -> Result<J, String> {
                             title: c.get("title")?.as_str()?.to_owned(),
                             description: text(c, "description"),
                             uses: Vec::new(),
+                            title_screen: api::manifest::CampaignTitleScreen::default(),
                         })
                     }),
                 })

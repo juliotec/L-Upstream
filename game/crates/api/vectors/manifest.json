@@ -11645,6 +11645,82 @@
   }
  },
  {
+  "name": "campaign: its own title screen's logo, video and music",
+  "valid": true,
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "campaign": {
+    "titleScreen": {"logo": "art/logo.png", "video": "title/title.webm", "music": "title/Title.OGG"}
+   }
+  }
+ },
+ {
+  "name": "campaign: its own title screen's music alone",
+  "valid": true,
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "campaign": {
+    "titleScreen": {"music": "title.wav"}
+   }
+  }
+ },
+ {
+  "name": "campaign: a title screen with an unknown field",
+  "valid": false,
+  "field": "campaign",
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "campaign": {
+    "titleScreen": {"logo": "logo.png", "picture": "x.png"}
+   }
+  }
+ },
+ {
+  "name": "campaign: a title screen's video of another kind",
+  "valid": false,
+  "field": "campaign",
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "campaign": {
+    "titleScreen": {"video": "title.mp4"}
+   }
+  }
+ },
+ {
+  "name": "campaign: a title screen's file outside the campaign",
+  "valid": false,
+  "field": "campaign",
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "campaign": {
+    "titleScreen": {"logo": "../logo.png"}
+   }
+  }
+ },
+ {
+  "name": "campaign: a title screen that is no table",
+  "valid": false,
+  "field": "campaign",
+  "manifest": {
+   "id": "mooki/journey",
+   "name": "Journey",
+   "version": "1.0.0",
+   "campaign": {
+    "titleScreen": "logo.png"
+   }
+  }
+ },
+ {
   "name": "anchor: a folder in the campaign",
   "valid": true,
   "manifest": {

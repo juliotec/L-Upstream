@@ -176,7 +176,10 @@ Longshot.exe mod check [folder] [--types]
 The mod as the game would take it, without running it:
 
 - its manifest, by the game's own reader, and the lint rules: permissions declared and used, imports, data reads, the
-  package's files, budgets, its `api` against this Longshot's;
+  package's files, budgets, its `api` against this Longshot's; a warning for each field of `mod.toml`, in any table,
+  that the game does not read (`manifest.unknown`: a misspelled name), but for one that starts with `x-`;
+- a campaign's own [title screen](campaigns.md#a-title-screen-of-its-own) (`campaign.titleScreen`): each file there, and
+  its video one the game plays;
 - the games it is for ([`game.ids`](manifest.md)): a warning when it names none, as it then counts as one for the default
   game (`game.ids`); an error when it is not for that game and `requires` has no `games`, or when `requires` names a
   feature that only a game it is not for has (`game.requires`); a warning for a campaign's inline mod that is not for

@@ -58,7 +58,7 @@ use game_sites::MainThread;
 use crate::bindings::Permission;
 use crate::call::ModId;
 use crate::disk::{Disk, DiskError, EntryKind};
-use crate::manifest::{self, DepKind, ManifestPermission, ModManifest, Reader, Version};
+use crate::manifest::{self, CampaignTitleScreen, DepKind, ManifestPermission, ModManifest, Reader, Version};
 use crate::mods::{Enabled, Mod, NativeMod};
 use crate::perms::{GrantExtras, Grants};
 use crate::script::{ScriptHost, ScriptMod};
@@ -2278,15 +2278,34 @@ impl Loader {
         out
     }
 
-    /// Whether this start makes the title screen's logo swappable (`game.titleMenu`'s `setLogo`): a mod that loads
-    /// lists `ui.titlemenu`, or one held for a permission that joins this run once allowed, so a player with no such mod
-    /// never has the texture index made for it.
+    /// The played campaign's own title screen (`[campaign.titleScreen]`), when its manifest gives one.
+    fn campaign_title_screen(&self) -> Option<(&str, CampaignTitleScreen)> {
+        let id = self.campaign.as_deref()?;
+        let m = self.row_manifest(&self.rows[self.row(id)?])?;
+        let look = m.campaign.as_ref()?.title_screen.clone();
+        let any = look.files().next().is_some();
+        any.then_some((id, look))
+    }
+
+    /// That title screen shown, before any mod starts.
+    fn show_campaign_title_screen(&mut self, services: &mut Services) {
+        let Some((id, look)) = self.campaign_title_screen().map(|(id, look)| (ModId::new(id), look)) else { return };
+        if let Some(root) = self.row(id.as_str()).and_then(|i| self.campaign_root(i)) {
+            services.title_look_of_campaign(&id, &root, &look);
+        }
+    }
+
+    /// Whether this start makes the title screen's logo swappable (`game.titleMenu`'s `setLogo`): the campaign played
+    /// gives a logo of its own, a mod that loads lists `ui.titlemenu`, or one held for a permission that joins this run
+    /// once allowed, so a player with no such mod never has the texture index made for it.
     #[must_use]
     pub fn title_logo_wanted(&self) -> bool {
-        self.rows
-            .iter()
-            .filter(|r| self.row_loads(r) || r.enabled && r.kept_out.is_some() && r.hot)
-            .any(|r| self.manifest(&r.id).is_some_and(|m| m.lists(Permission::UiTitlemenu)))
+        self.campaign_title_screen().is_some_and(|(_, look)| look.logo.is_some())
+            || self
+                .rows
+                .iter()
+                .filter(|r| self.row_loads(r) || r.enabled && r.kept_out.is_some() && r.hot)
+                .any(|r| self.manifest(&r.id).is_some_and(|m| m.lists(Permission::UiTitlemenu)))
     }
 
     /// The mods that load and list `gfx.textures` (texture packs, recipes), in the Mods tab's order, each with its
@@ -2411,6 +2430,7 @@ impl Loader {
             services.content_added(id, c.clone());
         }
         services.content_not_added(self.not_added.clone());
+        self.show_campaign_title_screen(services);
         self.ask_held(services);
         let mut pending: Vec<usize> = (0..self.rows.len())
             .filter(|&i| self.rows[i].state == State::Pending && self.rows[i].chosen.is_some())

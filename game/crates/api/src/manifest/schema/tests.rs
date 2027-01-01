@@ -300,3 +300,47 @@ fn the_schema_says_what_the_parser_says_of_a_mods_games() {
         assert_eq!(check.is_valid(&v), taken, "the schema: {ids}");
     }
 }
+
+/// A field no table of the manifest has is named, at any depth, with those its table has; the author's own (`x-...`),
+/// a table of the author's names and every field of the shared vectors the schema takes are not.
+#[test]
+fn the_fields_a_manifest_does_not_have_are_named() {
+    let unknown = |v: J| {
+        let list = unknown_fields(v.as_object().expect("a table"));
+        list.into_iter().map(|f| (f.at, f.known)).collect::<Vec<_>>()
+    };
+    let found = unknown(json!({
+        "id": "a/b", "authors": ["Me"], "x-notes": 1, "$schema": "s",
+        "campaign": {"titel": "T", "uses": [{"pack": "a.b", "range": "1"}], "titleScreen": {"picture": "a.png"}},
+        "settings": [{"id": "a", "type": "toggle", "label": "A"},
+                     {"id": "b", "type": "choice", "icon": "i", "options": ["x", {"value": "y", "text": "Y"}]}],
+        "snapshot": {"speed": "f32"},
+        "game": {"builds": ["*"], "build": "*"}
+    }));
+    let at: Vec<&str> = found.iter().map(|(at, _)| at.as_str()).collect();
+    let mut sorted = at.clone();
+    sorted.sort_unstable();
+    assert_eq!(
+        sorted,
+        [
+            "authors",
+            "campaign.titel",
+            "campaign.titleScreen.picture",
+            "campaign.uses[0].range",
+            "game.build",
+            "settings[1].icon",
+            "settings[1].options[1].text"
+        ]
+    );
+    let screen = &found.iter().find(|(at, _)| at == "campaign.titleScreen.picture").expect("named").1;
+    assert_eq!(screen, &["logo", "music", "video"]);
+
+    let text = std::fs::read_to_string(root().join("game/crates/api/vectors/manifest.json")).expect("the vectors");
+    let v: J = serde_json::from_str(&text).expect("JSON");
+    for case in v["cases"].as_array().expect("cases") {
+        let name = case["name"].as_str().expect("a name");
+        if case["valid"] == true && case.get("manifest").is_some() && !name.contains("unknown fields are ignored") {
+            assert_eq!(unknown(case["manifest"].clone()), [], "{name}");
+        }
+    }
+}

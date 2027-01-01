@@ -427,8 +427,47 @@ fn game_format(rel: &str, path: &Path) -> Option<String> {
 /// A permission's uses: where each is (`src/main.ts:3 player.set`).
 type Uses = BTreeMap<String, Vec<String>>;
 
+/// The manifest's fields the game passes over without a word: a name misspelled, or one of another table.
+fn unknown_fields(m: &ModDir, report: &mut Report) {
+    for f in m.raw.iter().flat_map(api::manifest::schema::unknown_fields) {
+        let table = f.at.rfind('.').map_or_else(|| "the manifest".to_owned(), |dot| format!("\"{}\"", &f.at[..dot]));
+        report.warning(
+            "manifest.unknown",
+            Some(m.file_name()),
+            format!(
+                "\"{}\" is no field the game reads: {table} has no \"{}\" ({}); a field of your own starts with \"x-\"",
+                f.at,
+                f.name,
+                content::assets::clips::like(&f.known, &f.name)
+            ),
+        );
+    }
+}
+
+/// A campaign's own title screen (`[campaign.titleScreen]`): each file there, and one the title can show. (Its logo's
+/// own data is read with the mod's other images.)
+fn title_screen(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report: &mut Report) {
+    for (field, rel) in manifest.campaign.iter().flat_map(|c| c.title_screen.files()) {
+        let why = match shipped.iter().find(|f| f.rel == rel) {
+            None => Some("no such file in the mod's package".to_owned()),
+            Some(f) if field == "video" => api::movies::check(&f.path).err(),
+            Some(_) => None,
+        };
+        if let Some(why) = why {
+            report.error(
+                "campaign.titleScreen",
+                Some(m.file_name()),
+                format!(
+                    "\"campaign.titleScreen.{field}\" = \"{rel}\": {why}: the game's own {field} shows in its place"
+                ),
+            );
+        }
+    }
+}
+
 /// The mod's findings, added to `report`. `shipped` is what its package holds.
 pub(crate) fn lint(m: &ModDir, shipped: &[Shipped], report: &mut Report) {
+    unknown_fields(m, report);
     let manifest = match &m.manifest {
         Ok(man) => man,
         Err(e) => {
@@ -437,6 +476,7 @@ pub(crate) fn lint(m: &ModDir, shipped: &[Shipped], report: &mut Report) {
             return;
         }
     };
+    title_screen(m, manifest, shipped, report);
     if manifest.license.as_deref().is_none_or(|l| l.trim().is_empty()) {
         report.warning(
             "manifest.license",
@@ -899,6 +939,37 @@ mod tests {
 
     fn has(all: &[String], pieces: &[&str]) -> bool {
         all.iter().any(|l| pieces.iter().all(|p| l.contains(p)))
+    }
+
+    /// A field the game would pass over is named, with the one it may have meant; the author's own is not.
+    #[test]
+    fn a_field_the_manifest_does_not_have_is_named() {
+        let s = test_mod(
+            "unknown-field",
+            json!({"authors": ["Me"], "x-notes": "mine", "campaign": {"titel": "T", "description": "D"}}),
+            &[],
+        );
+        let findings = lint_of(s.path());
+        assert!(
+            has(&findings, &["warning", "\"authors\" is no field", "the manifest has no", "it has author,"]),
+            "{findings:?}"
+        );
+        assert!(has(&findings, &["\"campaign.titel\"", "\"campaign\" has no", "it has title"]), "{findings:?}");
+        assert!(!has(&findings, &["x-notes\" is"]), "{findings:?}");
+    }
+
+    /// A campaign's title screen names files the mod ships, its video one the game plays.
+    #[test]
+    fn a_campaigns_title_screen_files_are_checked() {
+        let s = test_mod(
+            "title-screen",
+            json!({"campaign": {"titleScreen": {"logo": "logo.png", "video": "t.webm", "music": "none.ogg"}}}),
+            &[("logo.png", "x"), ("t.webm", "not a movie")],
+        );
+        let findings = lint_of(s.path());
+        assert!(has(&findings, &["error", "titleScreen.video", "t.webm"]), "{findings:?}");
+        assert!(has(&findings, &["error", "titleScreen.music", "none.ogg", "no such file"]), "{findings:?}");
+        assert!(!has(&findings, &["titleScreen.logo"]), "{findings:?}");
     }
 
     #[test]

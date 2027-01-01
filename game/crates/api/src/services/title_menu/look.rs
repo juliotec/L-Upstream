@@ -4,14 +4,16 @@
 //! game's logo textures. The video and music are files served at the title's own when it opens them
 //! ([`crate::title_media`]).
 //!
-//! One mod holds the look: the first to set a logo, a video or music, until it has removed them all or stops.
+//! One mod holds the look: the first to set a logo, a video or music, until it has removed them all or stops. The
+//! campaign played has it for the whole run when its manifest gives one (`[campaign.titleScreen]`), from before any mod
+//! starts: files the player chose with the story, as its `romfs/` files are, so they need no permission.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
-use game_api::title_menu::TitleMusic;
-
-use crate::call::{CallCx, ModId};
-use crate::error::{ApiError, ApiResult};
+use crate::call::ModId;
+use crate::error::{ApiError, ApiResult, ErrorClass};
+use crate::manifest::CampaignTitleScreen;
 use crate::services::Services;
 
 /// The longest side of a logo, in pixels.
@@ -32,26 +34,65 @@ pub(crate) struct TitleLookService {
     pub(super) video: bool,
     /// It set music.
     pub(super) music: bool,
+    /// What shows is what the campaign's manifest gives, no call of the holder's: it is not `ui.titlemenu`'s to take
+    /// back.
+    pub(super) given: bool,
+    /// The look of the campaign played, as its manifest gives it, with the folder its files are in.
+    campaign: Option<(ModId, PathBuf, CampaignTitleScreen)>,
     /// How many times each mod changed the logo in this run, kept when it stops ([`LOGO_CHANGES`]).
     logo_changes: HashMap<ModId, u32>,
 }
 
 impl Services {
-    /// The look `id` held given back now (it lost `ui.titlemenu`): the game's logo, video and music again.
+    /// The look `id` set given back now (it lost `ui.titlemenu`): the game's logo, video and music again, or its
+    /// manifest's for the campaign played. What the manifest gives is left alone.
     pub(crate) fn title_look_let_go(&mut self, id: &ModId) {
-        if self.title_look.get_mut().holder.as_ref() != Some(id) {
+        let t = self.title_look.get_mut();
+        if t.holder.as_ref() != Some(id) || t.given {
             return;
         }
+        host_sys::log::info(&format!("title screen: {id} no longer holds ui.titlemenu: the look it set is taken down"));
         self.title_look_gone(id);
-        host_sys::log::info(&format!(
-            "title screen: {id} no longer holds ui.titlemenu: the game's logo, video and music again"
-        ));
     }
 
-    /// A mod stopped: the look it held given back.
+    /// The campaign played is `id`, its files in `root`, and its manifest gives `look`: shown now, and again whenever a
+    /// look its code set is gone. A file the title cannot show is said in the log, and the game's own shows.
+    pub fn title_look_of_campaign(&mut self, id: &ModId, root: &Path, look: &CampaignTitleScreen) {
+        self.title_look.get_mut().campaign = Some((id.clone(), root.to_path_buf(), look.clone()));
+        self.title_look_given();
+    }
+
+    /// What the played campaign's manifest gives shown: the look is the campaign's from now on, whichever of the files
+    /// can show.
+    fn title_look_given(&self) {
+        let Some((id, root, look)) = self.title_look.borrow().campaign.clone() else { return };
+        self.title_look.borrow_mut().hold(&id);
+        for (field, file) in look.files() {
+            let shown = match field {
+                "logo" if !crate::textures::title_logo_swappable() => {
+                    Err(ApiError::new(ErrorClass::NotAvailable, "this start did not find the game's logo"))
+                }
+                // (not counted in LOGO_CHANGES: what its code set comes before each time but the first)
+                "logo" => self.files_read_in(&root, file).and_then(|png| {
+                    logo_ok(file, &png)?;
+                    self.title_logo_show(&id, file, png);
+                    Ok(true)
+                }),
+                "video" => self.files_host_in(&root, file).and_then(|f| self.title_video_show(&id, file, f)),
+                _ => self.files_host_in(&root, file).and_then(|f| self.title_music_show(&id, file, f)),
+            };
+            if let Err(e) = shown {
+                host_sys::log::warn(&format!("title screen: {id}'s {field} is not shown: {}", e.message));
+            }
+        }
+        self.title_look.borrow_mut().given = true;
+    }
+
+    /// A mod stopped: the look it held given back (to its manifest's, for the campaign played).
     pub(crate) fn title_look_gone(&self, id: &ModId) {
         let mut t = self.title_look.borrow_mut();
-        if t.holder.as_ref() == Some(id) {
+        // (what the manifest gives is no call's: it stays)
+        if t.holder.as_ref() == Some(id) && !t.given {
             if t.logo {
                 crate::textures::set_title_logo(None);
             }
@@ -61,7 +102,16 @@ impl Services {
             if t.music {
                 crate::title_media::set_music(None);
             }
-            *t = TitleLookService { logo_changes: std::mem::take(&mut t.logo_changes), ..TitleLookService::default() };
+            *t = TitleLookService {
+                logo_changes: std::mem::take(&mut t.logo_changes),
+                campaign: t.campaign.take(),
+                ..TitleLookService::default()
+            };
+            let again = t.campaign.as_ref().is_some_and(|(c, ..)| c == id);
+            drop(t);
+            if again {
+                self.title_look_given();
+            }
         }
     }
 }
@@ -72,33 +122,46 @@ impl TitleLookService {
         self.holder.as_ref().is_none_or(|h| h == id)
     }
 
-    /// The holder let go once it has none of a logo, a video and music.
+    /// `id` holds the look now, by a call of its own (or [`Services::title_look_given`], which says so after).
+    fn hold(&mut self, id: &ModId) {
+        self.holder = Some(id.clone());
+        self.given = false;
+    }
+
+    /// The holder let go once it has none of a logo, a video and music, but for the campaign whose manifest gives the
+    /// look: its files come back when its code stops or loses the permission.
     pub(super) fn settle(&mut self) {
-        if !self.logo && !self.video && !self.music {
+        self.given = false;
+        let campaigns = self.campaign.as_ref().is_some_and(|(id, ..)| self.holder.as_ref() == Some(id));
+        if !self.logo && !self.video && !self.music && !campaigns {
             self.holder = None;
         }
     }
 }
 
+/// `png` (named `what` in errors) is a logo the game takes.
+fn logo_ok(what: &str, png: &[u8]) -> ApiResult<()> {
+    // (the header alone here: a whole decode is ~20 ms of a frame's CPU for a logo, past a script's budget; the
+    // renderer's decode thread decodes it, and a file whose data then fails leaves the game's logo, with a warning)
+    content::assets::png::header(png, LOGO_SIDE)
+        .map(|_| ())
+        .map_err(|e| ApiError::argument(format!("{what}: not a PNG the game takes ({e})")))
+}
+
 impl Services {
-    /// `png` (named `what` in the log and errors) checked and shown in place of the game's logo, the look
-    /// held by the caller.
-    pub(super) fn title_logo_show(&self, cx: &CallCx<'_>, what: &str, png: Vec<u8>) -> ApiResult<bool> {
-        // (the header alone here: a whole decode is ~20 ms of a frame's CPU for a logo, past a script's budget; the
-        // renderer's decode thread decodes it, and a file whose data then fails leaves the game's logo, with a warning)
-        if let Err(e) = content::assets::png::header(&png, LOGO_SIDE) {
-            return Err(ApiError::argument(format!("{what}: not a PNG the game takes ({e})")));
-        }
+    /// `png` (named `what` in the log and errors) checked, counted as a change of `id`'s ([`LOGO_CHANGES`]) and shown in
+    /// place of the game's logo, the look held by the caller.
+    pub(super) fn title_logo_set(&self, id: &ModId, what: &str, png: Vec<u8>) -> ApiResult<bool> {
+        logo_ok(what, &png)?;
         let mut t = self.title_look.borrow_mut();
         if crate::textures::title_logo_png().as_deref() != Some(&png[..]) {
-            let changes = t.logo_changes.entry(cx.mod_id.clone()).or_default();
+            let changes = t.logo_changes.entry(id.clone()).or_default();
             if *changes >= LOGO_CHANGES {
                 // (said once: a mod may ask every frame)
                 if *changes == LOGO_CHANGES {
                     *changes += 1;
                     host_sys::log::warn(&format!(
-                        "title screen: {} changed the logo {LOGO_CHANGES} times: no more until the game starts again",
-                        cx.mod_id
+                        "title screen: {id} changed the logo {LOGO_CHANGES} times: no more until the game starts again"
                     ));
                 }
                 return Err(ApiError::limit(format!(
@@ -107,44 +170,57 @@ impl Services {
             }
             *changes += 1;
         }
-        t.holder = Some(cx.mod_id.clone());
+        drop(t);
+        self.title_logo_show(id, what, png);
+        Ok(true)
+    }
+
+    /// `png` ([`logo_ok`]) shown in place of the game's logo, the look held by the caller.
+    fn title_logo_show(&self, id: &ModId, what: &str, png: Vec<u8>) {
+        let mut t = self.title_look.borrow_mut();
+        t.hold(id);
         t.logo = true;
         if crate::textures::set_title_logo(Some(png)) {
-            host_sys::log::info(&format!("title screen: {}'s logo ({what}) in place of the game's", cx.mod_id));
+            host_sys::log::info(&format!("title screen: {id}'s logo ({what}) in place of the game's"));
         }
-        Ok(true)
     }
 
     /// `file` (named `what` in the log and errors, a host path) checked to be a movie the game plays and served as the
     /// title's video from its next start, the look held by the caller.
-    pub(super) fn title_video_show(&self, cx: &CallCx<'_>, what: &str, file: std::path::PathBuf) -> ApiResult<bool> {
+    pub(super) fn title_video_show(&self, id: &ModId, what: &str, file: PathBuf) -> ApiResult<bool> {
         crate::movies::check(&file).map_err(|e| ApiError::argument(format!("{what}: {e}")))?;
         let mut t = self.title_look.borrow_mut();
-        t.holder = Some(cx.mod_id.clone());
+        t.hold(id);
         t.video = true;
         if crate::title_media::set_video(Some(file)) {
-            host_sys::log::info(&format!(
-                "title screen: {}'s video ({what}) is the title's from its next start",
-                cx.mod_id
-            ));
+            host_sys::log::info(&format!("title screen: {id}'s video ({what}) is the title's from its next start"));
         }
         Ok(true)
     }
 
-    /// `file` (named `what` in the log, a host path) made the game's title music `title` on its own thread, the look
-    /// held by the caller: true (the making says in the log how it went).
-    pub(super) fn title_music_play(
-        &self,
-        cx: &CallCx<'_>,
-        title: TitleMusic,
-        what: &str,
-        file: std::path::PathBuf,
-    ) -> bool {
+    /// `file` (named `what` in the log and errors, a host path) made the game's title music on its own thread, the look
+    /// held by the caller: true (the making says in the log how it went), or false where the title's music cannot be
+    /// replaced (the log says why).
+    pub(super) fn title_music_show(&self, id: &ModId, what: &str, file: PathBuf) -> ApiResult<bool> {
+        let lower = what.to_ascii_lowercase();
+        if !lower.ends_with(".ogg") && !lower.ends_with(".wav") {
+            return Err(ApiError::argument(format!(
+                "{what}: the title's music is an Ogg Vorbis (.ogg) or WAV (.wav) file"
+            )));
+        }
+        let Some(title) = self.game.title_menu.music() else {
+            host_sys::log::warn(&format!("title screen: {id}'s music ({what}) is not played: none is known here"));
+            return Ok(false);
+        };
+        if let Err(e) = crate::title_media::music_replaceable(title) {
+            host_sys::log::warn(&format!("title screen: {id}'s music ({what}) is not played: {e}"));
+            return Ok(false);
+        }
         let mut t = self.title_look.borrow_mut();
-        t.holder = Some(cx.mod_id.clone());
+        t.hold(id);
         t.music = true;
-        crate::title_media::set_music(Some((title, format!("{}'s {what}", cx.mod_id), file)));
-        true
+        crate::title_media::set_music(Some((title, format!("{id}'s {what}"), file)));
+        Ok(true)
     }
 }
 
@@ -154,7 +230,7 @@ mod tests {
 
     use super::*;
     use crate::bindings::GameTitleMenuApi as Api;
-    use crate::call::TestHost;
+    use crate::call::{CallCx, TestHost};
     use crate::disk::MemDisk;
 
     /// A mod that loses `ui.titlemenu` (the player switched it off) gives the look back at once; another mod's look is
@@ -234,30 +310,119 @@ mod tests {
 
         let _alone = crate::textures::title_look_alone();
         host_sys::fake::reset();
-        let main = MainThread::for_tests();
         let s = Services::for_tests(std::sync::Arc::new(MemDisk::new()));
         let (a, b) = (ModId::new("a/x"), ModId::new("b/y"));
-        let (mut h1, mut h2) = (TestHost::default(), TestHost::default());
-        let one = CallCx::on_main(&main, &a, &mut h1);
-        let two = CallCx::on_main(&main, &b, &mut h2);
         let png = |v: u32| content::assets::png::encode_rgba(1, 1, &v.to_le_bytes()).expect("a PNG");
         for n in 0..LOGO_CHANGES {
-            assert!(s.title_logo_show(&one, "logo.png", png(n % 2)).unwrap(), "change {n}");
-            assert!(s.title_logo_show(&one, "logo.png", png(n % 2)).unwrap(), "the same again is no change");
+            assert!(s.title_logo_set(&a, "logo.png", png(n % 2)).unwrap(), "change {n}");
+            assert!(s.title_logo_set(&a, "logo.png", png(n % 2)).unwrap(), "the same again is no change");
             if n == LOGO_CHANGES / 2 {
                 s.title_look_gone(&a);
             }
         }
         let (last, stamp) = (title_logo_png(), title_logo_stamp());
         for _ in 0..3 {
-            let refused = s.title_logo_show(&one, "logo.png", png(7)).unwrap_err();
+            let refused = s.title_logo_set(&a, "logo.png", png(7)).unwrap_err();
             assert_eq!(refused.class, ErrorClass::Limit, "{refused:?}");
         }
         assert_eq!((title_logo_png(), title_logo_stamp()), (last, stamp), "the last one stays, nothing is added");
         s.title_look_gone(&a);
-        assert!(s.title_logo_show(&one, "logo.png", png(7)).is_err(), "nor once it started again");
+        assert!(s.title_logo_set(&a, "logo.png", png(7)).is_err(), "nor once it started again");
         assert_eq!((s.title_look.borrow().holder.clone(), title_logo_png()), (None, None), "and it holds nothing");
-        assert!(s.title_logo_show(&two, "logo.png", png(7)).unwrap(), "another mod's count is its own");
+        assert!(s.title_logo_set(&b, "logo.png", png(7)).unwrap(), "another mod's count is its own");
+    }
+
+    /// The played campaign's manifest gives the look: it shows with no permission and no call, another mod's calls are
+    /// refused, and a look its own code sets in its place goes back to it with the permission or the code. A file that
+    /// is not there is the game's own.
+    #[test]
+    fn the_played_campaigns_manifest_gives_the_look() {
+        use crate::disk::OsDisk;
+        use crate::textures::{stand_in_logo_swappable, title_logo_png};
+        use crate::title_media::{music_asked, served};
+
+        let _alone = crate::textures::title_look_alone();
+        host_sys::fake::reset();
+        stand_in_logo_swappable(true);
+        let dir = std::env::temp_dir().join(format!("title-look-campaign-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("title")).unwrap();
+        let png = |v: u8| content::assets::png::encode_rgba(1, 1, &[v; 4]).expect("a PNG");
+        std::fs::write(dir.join("title/logo.png"), png(1)).unwrap();
+        std::fs::write(dir.join("title/other.png"), png(2)).unwrap();
+        std::fs::write(
+            dir.join("title/title.webm"),
+            crate::movies::tests::webm("webm", "a title", "V_AV1", 0x0C, (1920, 1080)),
+        )
+        .unwrap();
+        let mut s = Services::for_tests(std::sync::Arc::new(OsDisk));
+        let (main, tale, other) = (MainThread::for_tests(), ModId::new("a/tale"), ModId::new("b/y"));
+        s.set_mod_root(&tale, Some(dir.clone()));
+        let look = CampaignTitleScreen {
+            logo: Some("title/logo.png".into()),
+            video: Some("title/title.webm".into()),
+            music: Some("title/none.ogg".into()),
+        };
+        let shows = |s: &Services, logo: u8| {
+            let t = s.title_look.borrow();
+            assert_eq!((t.holder.as_ref(), t.logo, t.video, t.music), (Some(&tale), true, true, false), "{t:?}");
+            assert_eq!(title_logo_png().as_deref(), Some(&png(logo)[..]));
+        };
+        s.title_look_of_campaign(&tale, &dir, &look);
+        shows(&s, 1);
+        assert_eq!(served("Movie/T.webm", "Movie/T.webm", "song"), Some(dir.join("title/title.webm")));
+        assert_eq!(music_asked(), None, "a file that is not there");
+        s.title_menu_check();
+        s.title_menu_revoked(tale.as_str(), "ui.titlemenu");
+        shows(&s, 1);
+
+        let (mut h1, mut h2) = (TestHost::default(), TestHost::default());
+        let mut two = CallCx::on_main(&main, &other, &mut h2);
+        assert!(!Api::set_logo(&s, &mut two, "logo.png").unwrap(), "another mod's");
+        s.title_look_gone(&other);
+        shows(&s, 1);
+
+        let set = |s: &Services, h: &mut TestHost| {
+            let mut one = CallCx::on_main(&main, &tale, h);
+            assert!(Api::set_logo(s, &mut one, "title/other.png").unwrap());
+        };
+        set(&s, &mut h1);
+        shows(&s, 2);
+        s.title_menu_check();
+        shows(&s, 1);
+        set(&s, &mut h1);
+        s.title_look_gone(&tale);
+        shows(&s, 1);
+
+        {
+            let mut one = CallCx::on_main(&main, &tale, &mut h1);
+            Api::reset_logo(&s, &mut one).unwrap();
+            Api::reset_video(&s, &mut one).unwrap();
+        }
+        assert_eq!(title_logo_png(), None, "its code put them back");
+        assert!(!Api::set_logo(&s, &mut two, "logo.png").unwrap(), "the look is still the campaign's");
+        s.title_menu_check();
+        shows(&s, 1);
+        {
+            let mut one = CallCx::on_main(&main, &tale, &mut h1);
+            Api::reset_logo(&s, &mut one).unwrap();
+            Api::reset_video(&s, &mut one).unwrap();
+        }
+        s.title_look_gone(&tale);
+        shows(&s, 1);
+
+        // (its code's changes are counted, its manifest's logo is not: it comes back past the last of them)
+        let wide = |n: u32| content::assets::png::encode_rgba(1, 1, &(n + 1000).to_le_bytes()).expect("a PNG");
+        let set = (0..=LOGO_CHANGES).filter(|&n| s.title_logo_set(&tale, "n.png", wide(n)).is_ok()).count();
+        assert!(set < LOGO_CHANGES as usize, "the two above are counted too: {set}");
+        s.title_look_gone(&tale);
+        shows(&s, 1);
+        let stamp = crate::textures::title_logo_stamp();
+        s.title_look_gone(&tale);
+        assert_eq!(crate::textures::title_logo_stamp(), stamp, "nothing of its code's: left as it is");
+        crate::textures::set_title_logo(None);
+        crate::title_media::set_video(None);
+        stand_in_logo_swappable(false);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A mod from the store (its files are blobs with no name of their own) shows its logo, video and music: the title

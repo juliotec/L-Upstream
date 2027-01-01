@@ -8985,6 +8985,38 @@ fn the_title_logo_is_wanted_while_a_loaded_mod_lists_the_title_menu() {
     assert!(!l.loads("a/title") && !l.title_logo_wanted());
 }
 
+/// A campaign with no code gives its own title screen: its logo makes the logo swappable and shows as the game starts,
+/// for the campaign played alone.
+#[test]
+fn the_played_campaigns_title_screen_shows_as_the_game_starts() {
+    let _alone = crate::textures::title_look_alone();
+    let disk = Arc::new(MemDisk::new());
+    let tale = |id: &str, look: &str| {
+        format!("id = \"{id}\"\nname = \"{id}\"\nversion = \"1.0.0\"\n[campaign]\ntitle = \"T\"\n{look}")
+    };
+    let png = |v: u8| content::assets::png::encode_rgba(1, 1, &[v; 4]).expect("a PNG");
+    let look = "[campaign.titleScreen]\nlogo = \"art/logo.png\"\n";
+    disk.put("/p/mods/a/one/mod.toml", tale("a/one", look));
+    disk.put("/p/mods/a/one/art/logo.png", png(1));
+    disk.put("/p/mods/a/two/mod.toml", tale("a/two", look));
+    disk.put("/p/mods/a/two/art/logo.png", png(2));
+    disk.put("/p/mods/a/plain/mod.toml", tale("a/plain", ""));
+    let shown = || crate::textures::title_logo_png().map(|p| p.to_vec());
+
+    crate::textures::stand_in_logo_swappable(true);
+    profile(&disk, &[("a/two", true), ("a/one", true)]);
+    let (_, _, l, _) = running_looks(&disk);
+    assert!(l.campaign() == Some("a/two") && l.title_logo_wanted());
+    assert_eq!(shown(), Some(png(2)), "the one played, with no permission and no code");
+    crate::textures::set_title_logo(None);
+
+    profile(&disk, &[("a/plain", true), ("a/one", true)]);
+    let (_, _, l, _) = running_looks(&disk);
+    assert!(l.campaign() == Some("a/plain") && !l.title_logo_wanted());
+    assert_eq!(shown(), None, "it gives none");
+    crate::textures::stand_in_logo_swappable(false);
+}
+
 #[test]
 fn a_texture_pack_is_added_switched_edited_and_removed_while_the_game_runs() {
     let disk = Arc::new(MemDisk::new());

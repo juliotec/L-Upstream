@@ -186,6 +186,7 @@ that are in the folder.
 | `title` | optional | Its name where a story is chosen (`modsHost.packs()`' `campaign.title`): 1 to 64 bytes, not only spaces; left out, its pack's name |
 | `description` | optional | A line or two under it, at most 400 bytes; left out, its pack's summary |
 | `uses` | optional | The installed mod packs it reuses, at most 8: `{ pack = "<owner>.<name>", version = "<range>" }`, or `{ pack = "local.<slug>" }` for a pack of this PC's ([reusing a mod pack](#reusing-a-mod-pack)) |
+| `titleScreen` | optional | Its own title screen: `logo` (`.png`), `video` (`.webm`) and `music` (`.ogg` or `.wav`), each optional and the path of a file of the campaign's folder ([a title screen of its own](#a-title-screen-of-its-own)) |
 
 A campaign is a player's mod (not one of Longshot's own). `saves` is the mod's own choice: its pack keeps the saves. A
 manifest that breaks a rule is refused, naming the field `campaign`.
@@ -193,6 +194,46 @@ manifest that breaks a rule is refused, naming the field `campaign`.
 A Longshot from before campaigns ignores `[campaign]` and `anchor`, as it does every field it doesn't know, and would
 load the mod as any other. Put `requires = ["files.campaign"]` in the campaign's `mod.toml`, and in a mod with an
 `anchor`: such a Longshot then keeps the mod off and says why.
+
+## A title screen of its own
+
+A campaign shows its own logo, video and music on the title screen, with three lines of its `mod.toml` and no code:
+
+```toml
+[campaign]
+title = "A new playthrough"
+
+[campaign.titleScreen]
+logo = "title/logo.png"      # in place of the game's logo
+video = "title/title.webm"   # in place of the title's video
+music = "title/title.ogg"    # in place of the title's music (.ogg or .wav)
+```
+
+```
+new-playthrough/
+  mod.toml
+  title/logo.png
+  title/title.webm
+  title/title.ogg
+```
+
+- **They show in the runs that play the campaign**, from the first title screen on. The player's own story and the other
+  campaigns keep theirs.
+- **Each is optional.** One that is left out is the game's own. So is one the game cannot show (not there, a video of
+  another kind): the log says why, and `Longshot.exe mod check` says it before you ship.
+- **No permission is asked.** The player chose the files with the story, as the campaign's `romfs/` files.
+- **What each file must be** is on [the title screen](title-menu.md)'s page: [the logo's](title-menu.md#your-logo) shape
+  and size, [the video's](title-menu.md#your-video) format with a command that makes it, and
+  [the music's](title-menu.md#music) length.
+- The logo, video and music are one mod's at a time, and a campaign that gives any of them here has all three while it is
+  played: another mod's `setLogo`, `setVideo` and `setMusic` answer `false`.
+
+To see it, play the campaign (`Longshot.exe mod run`) and let the title screen come up.
+
+**Advanced: from code.** The campaign's own code can change them while the game runs (another logo once the story is
+finished, say) with [`game.titleMenu`](title-menu.md#one-mod-at-a-time-the-look), which needs the permission
+`ui.titlemenu`. When that code stops, or the player takes the permission back, the files of `[campaign.titleScreen]` show
+again. In a [test](testing.md), `game.titleMenu`'s `logo`, `video` and `music` say what shows, for both ways.
 
 ## The same tools change the original story
 

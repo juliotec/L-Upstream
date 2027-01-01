@@ -7,6 +7,10 @@ Continue, choose which of your saves it loads and add an entry of its own to the
 - add **an entry of its own** to the title's list, under Continue or New Game and Options, with the presses it gets;
 - show **its own logo, video and music** in place of the game's.
 
+**A campaign needs no code for its logo, video and music**: it names the files in its `mod.toml`
+([a title screen of its own](campaigns.md#a-title-screen-of-its-own)), and this page says what each file must be. The
+calls below are for any other mod, and for changing them while the game runs.
+
 Any mod can use them. Ask `longshot.has("game.titleMenu.setLogo")`, and the same for `setVideo` and `setMusic`, for
 the running game's support for each. Every function is in [the reference](reference.md#titlemenu).
 
@@ -116,6 +120,10 @@ them all back (`resetLogo`, `resetVideo`, `resetMusic`) or stops. Meanwhile anot
 `setMusic` answer `false`, so two mods never fight over them, and when their holder stops everything goes back to the
 game's own. Continue is held on its own (above): one mod may have Continue while another has the look.
 
+A campaign that gives a title screen in its `mod.toml` ([`[campaign.titleScreen]`](campaigns.md#a-title-screen-of-its-own))
+holds them for the whole of every run that plays it, from before any mod's code runs. Its own code can change them or put
+them back; its files show again when that code stops or loses `ui.titlemenu`.
+
 ## Your logo
 
 `setLogo("art/logo.png")` shows a PNG of your mod's folder in place of the game's logo, in every
@@ -135,7 +143,8 @@ if (!titleMenu.setLogo("art/logo.png"))
 ```
 
 The logo can be swapped only when the game found its textures as it started: it does when a mod of yours that lists
-`ui.titlemenu` loads, or waits only for the player to allow it. A mod turned on later waits for the next start
+`ui.titlemenu` loads, or waits only for the player to allow it, or when the campaign played gives a logo in its
+`mod.toml`. A mod turned on later waits for the next start
 (`setLogo` answers `false` until then). Your image is decoded on the player's PC; nothing of the game's logo is in your mod.
 
 ## Your video

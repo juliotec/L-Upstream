@@ -180,7 +180,7 @@ impl GameTitleMenuApi for Services {
             return Ok(false);
         }
         let png = self.files_now(cx, image)?;
-        self.title_logo_show(cx, image, png)
+        self.title_logo_set(cx.mod_id, image, png)
     }
 
     fn reset_logo(&self, cx: &mut CallCx<'_>) -> ApiResult<()> {
@@ -198,7 +198,7 @@ impl GameTitleMenuApi for Services {
             return Ok(false);
         }
         let file = self.files_host_file(cx, video)?;
-        self.title_video_show(cx, video, file)
+        self.title_video_show(cx.mod_id, video, file)
     }
 
     fn reset_video(&self, cx: &mut CallCx<'_>) -> ApiResult<()> {
@@ -217,25 +217,8 @@ impl GameTitleMenuApi for Services {
         if !self.title_look.borrow().may(cx.mod_id) {
             return Ok(false);
         }
-        let lower = music.to_ascii_lowercase();
-        if !lower.ends_with(".ogg") && !lower.ends_with(".wav") {
-            return Err(ApiError::argument(format!(
-                "{music}: the title's music is an Ogg Vorbis (.ogg) or WAV (.wav) file"
-            )));
-        }
         let file = self.files_host_file(cx, music)?;
-        let Some(title) = self.game.title_menu.music() else {
-            host_sys::log::warn(&format!(
-                "title screen: {}'s music ({music}) is not played: none is known here",
-                cx.mod_id
-            ));
-            return Ok(false);
-        };
-        if let Err(e) = crate::title_media::music_replaceable(title) {
-            host_sys::log::warn(&format!("title screen: {}'s music ({music}) is not played: {e}", cx.mod_id));
-            return Ok(false);
-        }
-        Ok(self.title_music_play(cx, title, music, file))
+        self.title_music_show(cx.mod_id, music, file)
     }
 
     fn reset_music(&self, cx: &mut CallCx<'_>) -> ApiResult<()> {

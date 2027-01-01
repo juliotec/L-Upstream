@@ -170,6 +170,29 @@ pub struct Campaign {
     /// The installed mod packs it reuses (`"uses"`, docs/modding/campaigns.md): their mods load before its own pack's,
     /// read-only. In the manifest's order; at most [`CAMPAIGN_USES_MAX`].
     pub uses: Vec<PackUse>,
+    /// Its own title screen (`[campaign.titleScreen]`), shown in the runs that play it.
+    pub title_screen: CampaignTitleScreen,
+}
+
+/// A campaign's own title screen: files of its folder, each in place of the game's own, which shows where one is left
+/// out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CampaignTitleScreen {
+    /// A PNG in place of the game's logo.
+    pub logo: Option<String>,
+    /// A WebM (AV1, as the game's movies) in place of the title's video.
+    pub video: Option<String>,
+    /// An Ogg Vorbis or WAV file in place of the title's music.
+    pub music: Option<String>,
+}
+
+impl CampaignTitleScreen {
+    /// Its files, each with its field's name.
+    pub fn files(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [("logo", &self.logo), ("video", &self.video), ("music", &self.music)]
+            .into_iter()
+            .filter_map(|(field, file)| Some((field, file.as_deref()?)))
+    }
 }
 
 /// The most packs a campaign reuses (`[campaign] uses`).
@@ -1329,7 +1352,42 @@ fn read_campaign(v: Option<&J>, system: bool) -> Result<Option<Campaign>, Manife
         Some(_) => return bad("campaign", "\"description\" is text"),
     };
     let uses = read_campaign_uses(o.get("uses"))?;
-    Ok(Some(Campaign { title, description, uses }))
+    let title_screen = read_campaign_title_screen(o.get("titleScreen"))?;
+    Ok(Some(Campaign { title, description, uses, title_screen }))
+}
+
+/// `"campaign"."titleScreen"`: the campaign's own logo, video and music, files of its folder.
+fn read_campaign_title_screen(v: Option<&J>) -> Result<CampaignTitleScreen, ManifestError> {
+    const KEYS: [(&str, &[&str], &str); 3] = [
+        ("logo", &[".png"], "a PNG (.png)"),
+        ("video", &[".webm"], "a WebM (.webm)"),
+        ("music", &[".ogg", ".wav"], "an Ogg Vorbis (.ogg) or WAV (.wav) file"),
+    ];
+    let Some(v) = v else { return Ok(CampaignTitleScreen::default()) };
+    let Some(o) = v.as_object() else { return bad("campaign", "\"titleScreen\" is a table: logo, video, music") };
+    if let Some(k) = o.keys().find(|k| KEYS.iter().all(|(name, ..)| k.as_str() != *name)) {
+        return bad(
+            "campaign",
+            format!("\"titleScreen\": unknown field \"{}\" (it has logo, video, music)", short(k, 40)),
+        );
+    }
+    let mut files = [None, None, None];
+    for (file, (name, ends, what)) in files.iter_mut().zip(KEYS) {
+        *file = match o.get(name) {
+            None => None,
+            Some(J::String(p)) if path_ok(p) && ends.iter().any(|e| p.to_ascii_lowercase().ends_with(e)) => {
+                Some(p.clone())
+            }
+            Some(_) => {
+                return bad(
+                    "campaign",
+                    format!("\"titleScreen\": \"{name}\" is the path of {what} in the campaign's folder"),
+                );
+            }
+        };
+    }
+    let [logo, video, music] = files;
+    Ok(CampaignTitleScreen { logo, video, music })
 }
 
 /// `"campaign"."uses"`: the packs a campaign reuses, each `{ pack, version? }`: a pack id `<owner>.<name>` (lower case
@@ -1814,7 +1872,12 @@ mod tests {
         let ok = m(&format!("{c},\"saves\":\"separate\"")).unwrap();
         assert_eq!(
             ok.campaign,
-            Some(Campaign { title: "Hero's Journey".into(), description: "Another story.".into(), uses: Vec::new() })
+            Some(Campaign {
+                title: "Hero's Journey".into(),
+                description: "Another story.".into(),
+                uses: Vec::new(),
+                title_screen: CampaignTitleScreen::default()
+            })
         );
         // (its pack keeps its saves: `saves` is the mod's own choice, any)
         assert!(m(c).unwrap().campaign.is_some(), "the game's own saves");

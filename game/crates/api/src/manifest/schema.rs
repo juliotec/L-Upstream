@@ -612,9 +612,27 @@ fn campaign() -> J {
                                     "description": "The versions it takes (>=1.2, ^1); none for a local. pack"}
                     }
                 }
+            },
+            "titleScreen": {
+                "type": "object", "additionalProperties": false,
+                "description": "Its own title screen, shown in the runs that play it: files of the campaign's folder, \
+                                each in place of the game's own, which shows where one is left out \
+                                (docs/modding/campaigns.md#a-title-screen-of-its-own)",
+                "properties": {
+                    "logo": title_file(r"\.[pP][nN][gG]$", "A PNG in place of the game's logo, at most 4096 pixels a side"),
+                    "video": title_file(r"\.[wW][eE][bB][mM]$",
+                                        "A WebM (AV1, as the game's movies) in place of the title's video"),
+                    "music": title_file(r"\.([oO][gG][gG]|[wW][aA][vV])$",
+                                        "An Ogg Vorbis or WAV file in place of the title's music")
+                }
             }
         }
     })
+}
+
+/// A file of a campaign's title screen: a path inside its folder that ends as `end` says.
+fn title_file(end: &str, what: &str) -> J {
+    json!({"type": "string", "description": what, "allOf": [{"pattern": path_pattern()}, {"pattern": end}]})
 }
 
 /// `"system"`: how a system mod starts.
@@ -659,6 +677,67 @@ pub fn schema() -> J {
     s["properties"] = properties();
     s["allOf"] = rules();
     s
+}
+
+/// A field of a manifest the reader passes over: no field of its table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownField {
+    /// Where it is (`campaign.titlle`, `settings[2].icon`).
+    pub at: String,
+    /// Its name.
+    pub name: String,
+    /// The fields its table has.
+    pub known: Vec<String>,
+}
+
+/// The fields of the manifest `doc` (as [`crate::manifest::file::to_value`] reads one) that its tables do not have, at
+/// any depth: for `mod check`, since the game's reader ignores them (a newer Longshot's are some of them). One that
+/// starts with `x-` is the author's own, and a table whose names are the author's (`snapshot`) has none.
+#[must_use]
+pub fn unknown_fields(doc: &serde_json::Map<String, J>) -> Vec<UnknownField> {
+    let mut out = Vec::new();
+    unknown_in(&[&schema()], &J::Object(doc.clone()), "", &mut out);
+    out
+}
+
+/// [`unknown_fields`] of `v`, found at `at`, which `schemas` describe together.
+fn unknown_in(schemas: &[&J], v: &J, at: &str, out: &mut Vec<UnknownField>) {
+    // (each schema with the ones it joins: a setting's fields by its type, an option that is a text or a table)
+    let (mut nodes, mut next) = (Vec::new(), schemas.to_vec());
+    while let Some(s) = next.pop() {
+        nodes.push(s);
+        next.extend(["anyOf", "oneOf", "allOf"].iter().filter_map(|k| s.get(k)?.as_array()).flatten());
+        next.extend(["then", "else"].iter().filter_map(|k| s.get(k)));
+    }
+    match v {
+        J::Object(table) => {
+            let mut known: std::collections::BTreeMap<&String, Vec<&J>> = std::collections::BTreeMap::new();
+            for (name, field) in nodes.iter().filter_map(|s| s.get("properties")?.as_object()).flatten() {
+                known.entry(name).or_default().push(field);
+            }
+            let any_name = |s: &&J| s.get("additionalProperties").is_some_and(|a| *a != J::Bool(false));
+            let open = known.is_empty() || nodes.iter().any(any_name);
+            for (name, value) in table {
+                let here = if at.is_empty() { name.clone() } else { format!("{at}.{name}") };
+                match known.get(name) {
+                    Some(field) => unknown_in(field, value, &here, out),
+                    None if open || name.starts_with("x-") => {}
+                    None => out.push(UnknownField {
+                        at: here,
+                        name: name.clone(),
+                        known: known.keys().map(|k| (*k).clone()).collect(),
+                    }),
+                }
+            }
+        }
+        J::Array(list) => {
+            let items: Vec<&J> = nodes.iter().filter_map(|s| s.get("items")).collect();
+            for (i, value) in list.iter().enumerate() {
+                unknown_in(&items, value, &format!("{at}[{i}]"), out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// What a manifest's fields say together.

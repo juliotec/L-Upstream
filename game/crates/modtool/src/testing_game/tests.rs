@@ -9133,6 +9133,64 @@ update.on(() => {
     passes(&s, "t");
 }
 
+/// A campaign's own title screen (`[campaign.titleScreen]`), with no code: the fake game's title shows its files, and
+/// another mod's are refused.
+#[test]
+fn a_campaigns_manifest_gives_the_title_screen() {
+    let s = Scratch::new("campaign-title-screen");
+    s.write(
+        "t/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "campaign": { "title": "T",
+  "titleScreen": { "logo": "title/logo.png", "music": "title/title.ogg" } } }"#,
+        ),
+    );
+    let png = ::content::assets::png::encode_rgba(2, 1, &[255; 8]).expect("a PNG");
+    s.write("t/title/logo.png", &png);
+    s.write("t/title/title.ogg", "OggS");
+    s.write(
+        "other/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/other", "name": "O", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "main.js", "permissions": ["ui.titlemenu"] }"#,
+        ),
+    );
+    s.write(
+        "other/main.js",
+        r#"import { titleMenu } from "longshot/game";
+import log from "longshot/log";
+log.info(String(titleMenu.setMusic("m.ogg")));"#,
+    );
+    s.write("other/m.ogg", "OggS");
+    s.write(
+        "t/test/t.test.js",
+        r#"export default {
+  "its own title screen": async (game, assert) => {
+    const other = game.addMod("../other");
+    await game.frames(2);
+    assert.equal(game.titleMenu.logo.width, 2);
+    assert.equal(game.titleMenu.video, null);
+    assert.equal(game.titleMenu.music, "local/t's title/title.ogg");
+    assert.deepEqual(other.logs.map((l) => l.text), ["false"]);
+  },
+};"#,
+    );
+    passes(&s, "t");
+    s.write(
+        "other/test/o.test.js",
+        r#"export default {
+  "beside a campaign with its own": async (game, assert) => {
+    game.addMod("../t");
+    await game.frames(2);
+    assert.equal(game.titleMenu.logo.width, 2);
+    assert.equal(game.titleMenu.music, "local/t's title/title.ogg");
+    assert.deepEqual(game.logs.map((l) => l.text), ["false"]);
+  },
+};"#,
+    );
+    passes(&s, "other");
+}
+
 /// A campaign with no code (no entry: its content and data, loaded in the run, never running, as the game's loader loads
 /// it) has its shared save flags reached by a system joined to it: read, set, and each set told to the joined mods by
 /// `save.flagChanged`. Sets of both owners' flags in one frame, interleaved, are told in the order they were set (not

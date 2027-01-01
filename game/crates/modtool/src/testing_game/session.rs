@@ -651,6 +651,10 @@ impl Session {
         api::textures::set_title_logo(None);
         api::title_media::set_video(None);
         api::title_media::set_music(None);
+        // (the played campaign's own title screen, as the loader shows it: before any mod starts)
+        if let Some((folder, of, look)) = self.campaign_title_screen() {
+            self.services.title_look_of_campaign(&of, &folder, &look);
+        }
         // (the system mods it depends on start first, as the game starts its own before the player's; one switched off
         // is linked still, as the build's are: its exports are known, its calls refused while it does not run)
         // (and the mods beside it the resolver chose: the stand-ins, the added mods not switched off)
@@ -953,6 +957,14 @@ impl Session {
             return Some((g.root.clone(), g.manifest.id.clone()));
         }
         g.added.iter().find(|a| a.manifest.campaign.is_some()).map(|a| (a.root.clone(), a.manifest.id.clone()))
+    }
+
+    /// The played campaign's own title screen ([`Self::campaign_played`]): its folder, its id and what its manifest gives.
+    fn campaign_title_screen(&self) -> Option<(PathBuf, ModId, api::manifest::CampaignTitleScreen)> {
+        let (root, id) = self.campaign_played()?;
+        let g = self.game.borrow();
+        let m = std::iter::once(&g.manifest).chain(g.added.iter().map(|a| &a.manifest)).find(|m| m.id == id)?;
+        Some((root, ModId::new(id.as_str()), m.campaign.as_ref()?.title_screen.clone()))
     }
 
     /// A player's mod beside the tested one started: where it is after.

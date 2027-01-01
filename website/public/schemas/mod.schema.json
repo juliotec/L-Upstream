@@ -533,6 +533,49 @@
           "pattern": "\\S",
           "type": "string"
         },
+        "titleScreen": {
+          "additionalProperties": false,
+          "description": "Its own title screen, shown in the runs that play it: files of the campaign's folder, each in place of the game's own, which shows where one is left out (docs/modding/campaigns.md#a-title-screen-of-its-own)",
+          "properties": {
+            "logo": {
+              "allOf": [
+                {
+                  "pattern": "^(?:(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])/)*(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])$"
+                },
+                {
+                  "pattern": "\\.[pP][nN][gG]$"
+                }
+              ],
+              "description": "A PNG in place of the game's logo, at most 4096 pixels a side",
+              "type": "string"
+            },
+            "music": {
+              "allOf": [
+                {
+                  "pattern": "^(?:(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])/)*(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])$"
+                },
+                {
+                  "pattern": "\\.([oO][gG][gG]|[wW][aA][vV])$"
+                }
+              ],
+              "description": "An Ogg Vorbis or WAV file in place of the title's music",
+              "type": "string"
+            },
+            "video": {
+              "allOf": [
+                {
+                  "pattern": "^(?:(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])/)*(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])$"
+                },
+                {
+                  "pattern": "\\.[wW][eE][bB][mM]$"
+                }
+              ],
+              "description": "A WebM (AV1, as the game's movies) in place of the title's video",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "uses": {
           "description": "Installed mod packs it reuses: their mods load before its own pack's, read-only, and the pack does not fit while one is missing (docs/modding/campaigns.md#reusing-a-mod-pack)",
           "items": {
