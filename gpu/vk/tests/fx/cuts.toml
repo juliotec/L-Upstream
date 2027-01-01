@@ -109,3 +109,54 @@ between = ["const int stage_fi = ", "\n"]
 [fx_nits_pass_format]
 source = "gpu/vk/vk_effects.cpp"
 between = ["const int fi = last ? stage_fi", "\n"]
+
+[reshade_hdr_color]
+source = "game/mods/reshade-presets/reshade/shaders/LongshotColor.fxh"
+whole = true
+strip = ["glsl_floats"]
+replace = [
+  ["#pragma once", ""],
+  ["isnan(rgb) ? float3(0.0f, 0.0f, 0.0f) : rgb", "select(isnan(rgb), float3(0.0f, 0.0f, 0.0f), rgb)"],
+]
+
+[[reshade_hdr_color.mutant]]
+name = "no NaN sanitization in GradeFinite"
+replace = [
+  ["select(isnan(rgb), float3(0.0f, 0.0f, 0.0f), rgb)", "rgb"],
+]
+
+[[reshade_hdr_color.mutant]]
+name = "no +/-65504 clamp in GradeFinite"
+replace = [
+  ["return clamp(clean, -65504.0f, 65504.0f);", "return clean;"],
+]
+
+[[reshade_hdr_color.mutant]]
+name = "no GradeInput pow base lower bound"
+replace = [
+  ["pow(max(v, 0.0031308f), 1.0f / 2.4f)", "pow(v, 1.0f / 2.4f)"],
+]
+
+[[reshade_hdr_color.mutant]]
+name = "no GradeOutput pow base lower bound"
+replace = [
+  ["pow((max(safeGraded, 0.04045f) + 0.055f) / 1.055f, 2.4f)", "pow((safeGraded + 0.055f) / 1.055f, 2.4f)"],
+]
+
+[[reshade_hdr_color.mutant]]
+name = "no GradeFinite on GradeInput"
+replace = [
+  ["float3 safe = GradeFinite(rgb);", "float3 safe = rgb;"],
+]
+
+[[reshade_hdr_color.mutant]]
+name = "no GradeFinite on GradeOutput graded"
+replace = [
+  ["float3 safeGraded = GradeFinite(graded);", "float3 safeGraded = graded;"],
+]
+
+[[reshade_hdr_color.mutant]]
+name = "no GradeFinite on GradeOutput original"
+replace = [
+  ["float3 safeOriginal = GradeFinite(original);", "float3 safeOriginal = original;"],
+]

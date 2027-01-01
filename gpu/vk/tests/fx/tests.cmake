@@ -13,3 +13,4 @@ ls_test(fx_output_nits SOURCES fx_output_nits.cpp
 ls_test(reshade_hot_reload SOURCES reshade_hot_reload.cpp "${REPO}/gpu/vk/reshade/fx_packs.cpp" "${REPO}/gpu/vk/reshade/fx_files.cpp"
         INCLUDES "${CMAKE_CURRENT_LIST_DIR}/reshade_stand_in" "${REPO}/gpu/vk/reshade"
         CUTS rh_game_structs rh_request rh_prepared rh_state rh_runtime_fns rh_select rh_settings FLAGS -O1 -Wno-deprecated-declarations)
+ls_test(reshade_hdr_guards SOURCES reshade_hdr_guards.cpp CUTS reshade_hdr_color WARN)
