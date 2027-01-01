@@ -77,6 +77,18 @@ const EFFECTS: [(&str, &str); 2] =
     [("bloom_resolution", "bloom.resolutionScale"), ("fog_resolution_limit", "volumeFog.resScale")];
 const FOG_MOD: &str = "system/fog";
 const FOG_OFF_KEY: &str = "fog_volumetric_off";
+const FOG_PRESET_KEY: &str = "fog_preset";
+const FOG_GROUND_ENABLED_KEY: &str = "fog_ground_enabled";
+const FOG_SKY_ENABLED_KEY: &str = "fog_sky_enabled";
+/// `system/fog` `fog_preset` choice indices matching `gpu/vk/settings/fog_settings.h`.
+const FOG_PRESET_CLEAR_GROUND: i64 = 2;
+const FOG_PRESET_CLEAR_SKY: i64 = 3;
+const FOG_PRESET_FULLY_CLEAR: i64 = 4;
+const FOG_PRESET_CUSTOM: i64 = 5;
+/// `volumeFog.resScale` cap when both volumetric fog layers are off (`32x18x24` froxels).
+const FOG_OFF_SCALE: f32 = 0.25;
+/// `volumeFog.resScale` `[X, Y, Z]` cap when Ground fog is off and only distant Sky fog runs (`64x36x24`).
+const FOG_SKY_ONLY_SCALES: [f32; 3] = [0.5, 0.5, 0.25];
 const DOF_KEY: &str = "depth_of_field";
 const DOF_SITE: &str = "dof.enable";
 /// The register holding the DoF object's enable byte (`w8`) at `dof.enable`.
@@ -124,11 +136,75 @@ fn low_vram_effect_scale(vram_mb: u32, integrated: bool) -> f32 {
 fn effective_effect_scale(choice: i64, vram_mb: u32, integrated: bool) -> f32 {
     if choice == EFFECT_AUTO { low_vram_effect_scale(vram_mb, integrated) } else { scale(choice) }
 }
-fn fog_factor(limit: f32, volumetric_off: bool) -> f32 {
-    if volumetric_off { scale(0) } else { limit }
+/// Active `(ground_off, sky_off)` layer state from `system/fog` settings.
+fn fog_layers_off(volumetric_off: bool, preset: i64, ground_enabled: i64, sky_enabled: i64) -> (bool, bool) {
+    if volumetric_off {
+        return (true, true);
+    }
+    match preset {
+        FOG_PRESET_FULLY_CLEAR => (true, true),
+        FOG_PRESET_CLEAR_GROUND => (true, false),
+        FOG_PRESET_CLEAR_SKY => (false, true),
+        FOG_PRESET_CUSTOM => (ground_enabled == 0, sky_enabled == 0),
+        _ => (false, false),
+    }
+}
+/// Per-axis `[X, Y, Z]` cap for `volumeFog.resScale` based on active Ground/Sky fog layers.
+/// Always takes `min` with `limit` so a lower explicit or low-VRAM Auto cap is never raised.
+/// Disabled on Direct3D 12 (`renderer == 1`), where Vulkan fog overrides do not run.
+fn fog_scales(limit: f32, volumetric_off: bool, preset: i64, ground_enabled: i64, sky_enabled: i64) -> [f32; 3] {
+    let (ground_off, sky_off) = fog_layers_off(volumetric_off, preset, ground_enabled, sky_enabled);
+    if ground_off && sky_off {
+        let cap = limit.min(FOG_OFF_SCALE);
+        [cap, cap, cap]
+    } else if ground_off {
+        [limit.min(FOG_SKY_ONLY_SCALES[0]), limit.min(FOG_SKY_ONLY_SCALES[1]), limit.min(FOG_SKY_ONLY_SCALES[2])]
+    } else {
+        [limit, limit, limit]
+    }
+}
+/// Live fog layer state: prefers `settings_link::now()` (which `republish()` updates across per-area switches,
+/// `fog_use_global_settings` toggles, and `fog_reset_*`), falling back to `Published` settings when no host
+/// snapshot has been published yet. Returns `[limit; 3]` on Direct3D 12 (`renderer == 1`), where `system/fog` overrides
+/// are inactive and full volumetric fog renders on screen.
+fn live_fog_scales(
+    limit: f32,
+    fallback_off: bool,
+    fallback_preset: i64,
+    fallback_ground: i64,
+    fallback_sky: i64,
+) -> [f32; 3] {
+    if host_sys::settings_link::status().is_some_and(|s| s.renderer == 1) {
+        return [limit, limit, limit];
+    }
+    if let Some(s) = host_sys::settings_link::now() {
+        fog_scales(
+            limit,
+            s.fog_volumetric_off != 0,
+            i64::from(s.fog_preset),
+            i64::from(s.fog_ground_enabled),
+            i64::from(s.fog_sky_enabled),
+        )
+    } else {
+        fog_scales(limit, fallback_off, fallback_preset, fallback_ground, fallback_sky)
+    }
 }
 fn capped(value: f32, cap: f32) -> Option<f32> {
     (cap < 1.0 && value.is_finite() && value > cap).then_some(cap)
+}
+fn apply_fog_scales(g: &mut GuestCtx<'_>, scales: [f32; 3]) {
+    if scales == [1.0, 1.0, 1.0] {
+        return;
+    }
+    let fog = g.x(19);
+    if fog == 0 {
+        return;
+    }
+    for (offset, cap) in [0x1168, 0x116c, 0x1170].into_iter().zip(scales) {
+        if let Some(v) = mem::read::<f32>(fog, offset).and_then(|v| capped(v, cap)) {
+            let _ = mem::write(fog, offset, v);
+        }
+    }
 }
 fn effect(g: &mut GuestCtx<'_>, site: &str, factor: f32) {
     if factor == 1.0 {
@@ -137,15 +213,7 @@ fn effect(g: &mut GuestCtx<'_>, site: &str, factor: f32) {
     if site == "bloom.resolutionScale" {
         g.set_vreg_f32(10, g.vreg_f32(10) * factor);
     } else if site == "volumeFog.resScale" {
-        let fog = g.x(19);
-        if fog == 0 {
-            return;
-        }
-        for offset in [0x1168, 0x116c, 0x1170] {
-            if let Some(v) = mem::read::<f32>(fog, offset).and_then(|v| capped(v, factor)) {
-                let _ = mem::write(fog, offset, v);
-            }
-        }
+        apply_fog_scales(g, [factor, factor, factor]);
     }
 }
 #[derive(Default)]
@@ -351,17 +419,39 @@ impl Mod for Detail {
             let _ = cx.api.site_handler(name, 0, Arc::new(handler))?;
         }
         let fog_off = cx.settings().published_of::<bool>(FOG_MOD, FOG_OFF_KEY).ok();
+        let fog_preset = cx.settings().published_of::<i64>(FOG_MOD, FOG_PRESET_KEY).ok();
+        let fog_ground = cx.settings().published_of::<i64>(FOG_MOD, FOG_GROUND_ENABLED_KEY).ok();
+        let fog_sky = cx.settings().published_of::<i64>(FOG_MOD, FOG_SKY_ENABLED_KEY).ok();
         for ((_, site), value) in EFFECTS.into_iter().zip(&self.effects) {
             let factor = value.clone();
-            let fog_off = (site == "volumeFog.resScale").then(|| fog_off.clone()).flatten();
-            let handler = move |scx: &mut SiteCx<'_, '_>| {
-                let answer = scx.next();
-                let limit = f32::from_bits(factor.load(Ordering::Relaxed));
-                let factor = fog_factor(limit, fog_off.as_ref().is_some_and(|p| p.get()));
-                effect(scx.guest(), site, factor);
-                answer
-            };
-            let _ = cx.api.site_handler(site, 0, Arc::new(handler))?;
+            if site == "volumeFog.resScale" {
+                let fog_off = fog_off.clone();
+                let fog_preset = fog_preset.clone();
+                let fog_ground = fog_ground.clone();
+                let fog_sky = fog_sky.clone();
+                let handler = move |scx: &mut SiteCx<'_, '_>| {
+                    let answer = scx.next();
+                    let limit = f32::from_bits(factor.load(Ordering::Relaxed));
+                    let scales = live_fog_scales(
+                        limit,
+                        fog_off.as_ref().is_some_and(|p| p.get()),
+                        fog_preset.as_ref().map_or(0, |p| p.get()),
+                        fog_ground.as_ref().map_or(-1, |p| p.get()),
+                        fog_sky.as_ref().map_or(-1, |p| p.get()),
+                    );
+                    apply_fog_scales(scx.guest(), scales);
+                    answer
+                };
+                let _ = cx.api.site_handler(site, 0, Arc::new(handler))?;
+            } else {
+                let handler = move |scx: &mut SiteCx<'_, '_>| {
+                    let answer = scx.next();
+                    let limit = f32::from_bits(factor.load(Ordering::Relaxed));
+                    effect(scx.guest(), site, limit);
+                    answer
+                };
+                let _ = cx.api.site_handler(site, 0, Arc::new(handler))?;
+            }
         }
         self.follow_dof(cx)?;
         Ok(())
@@ -691,8 +781,14 @@ fn depth_of_field_setting_installs_and_removes_its_hook() {
     services.mod_stopped(&main, &id);
 }
 
+#[cfg(test)]
+static SETTINGS_LINK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn volumetric_fog_off_caps_resolution_without_altering_saved_limit() {
+    let _guard = SETTINGS_LINK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    host_sys::settings_link::fake_skip_cinematics(false);
+    host_sys::settings_link::fake_set(None, None);
     use std::sync::{Arc, LazyLock};
 
     use api::ModId;
@@ -759,18 +855,18 @@ fn volumetric_fog_off_caps_resolution_without_altering_saved_limit() {
     }
 
     // Matrix of fog_volumetric_off (false/true) x fog_resolution_limit (50%, 75%, Original),
-    // including a scale already below 50% (0.4) that must stay untouched.
-    for (limit, off_want) in [(0_i64, [0.5, 0.4, 0.5]), (1, [0.75, 0.4, 0.7]), (2, [1.0, 0.4, 0.7])] {
+    // including a scale already below 25% (0.2) that must stay untouched.
+    for (limit, off_want) in [(0_i64, [0.5, 0.2, 0.5]), (1, [0.75, 0.2, 0.7]), (2, [1.0, 0.2, 0.7])] {
         set_fog_off(&mut services, false);
         {
             let mut cx = services.cx(&main, &id, grants.clone());
             cx.settings().set("fog_resolution_limit", &SettingValue::Int(limit)).unwrap();
             detail.setting_changed(&mut cx, "fog_resolution_limit");
         }
-        assert_eq!(hit([1.0, 0.4, 0.7]), off_want, "fog_volumetric_off=false, limit={limit}");
+        assert_eq!(hit([1.0, 0.2, 0.7]), off_want, "fog_volumetric_off=false, limit={limit}");
 
         set_fog_off(&mut services, true);
-        assert_eq!(hit([1.0, 0.4, 0.7]), [0.5, 0.4, 0.5], "fog_volumetric_off=true, limit={limit}");
+        assert_eq!(hit([1.0, 0.2, 0.7]), [0.25, 0.2, 0.25], "fog_volumetric_off=true, limit={limit}");
         assert_eq!(
             services.settings.borrow().native_get(
                 &main,
@@ -784,7 +880,7 @@ fn volumetric_fog_off_caps_resolution_without_altering_saved_limit() {
 
         // Live restore back to Off (false) returns the saved limit.
         set_fog_off(&mut services, false);
-        assert_eq!(hit([1.0, 0.4, 0.7]), off_want, "live restore fog_volumetric_off=false, limit={limit}");
+        assert_eq!(hit([1.0, 0.2, 0.7]), off_want, "live restore fog_volumetric_off=false, limit={limit}");
     }
 
     services.mod_stopped(&main, &id);
@@ -798,11 +894,168 @@ fn volumetric_fog_off_caps_resolution_without_altering_saved_limit() {
         cx.settings().set("fog_resolution_limit", &SettingValue::Int(2)).unwrap();
         restarted.start(&mut cx).unwrap();
     }
-    assert_eq!(hit([1.0, 0.4, 0.7]), [0.5, 0.4, 0.5], "start with fog_volumetric_off saved true");
+    assert_eq!(hit([1.0, 0.2, 0.7]), [0.25, 0.2, 0.25], "start with fog_volumetric_off saved true");
     assert_eq!(
         services.settings.borrow().native_get(&main, &services.storage.borrow(), id.as_str(), "fog_resolution_limit"),
         Ok(SettingValue::Int(2))
     );
+    services.mod_stopped(&main, &id);
+    services.mod_stopped(&main, &fog_id);
+}
+
+#[test]
+fn layer_and_preset_aware_fog_scaling_tracks_ground_and_sky_layers() {
+    let _guard = SETTINGS_LINK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    use std::sync::{Arc, LazyLock};
+
+    use api::ModId;
+    use api::disk::MemDisk;
+    use api::manifest::{Reader, file, parse};
+    use api::perms::Grants;
+    use api::services::Services;
+    use game_sites::{MainThread, chain};
+    use host_sys::fake;
+    use host_sys::settings_abi::LsSettings;
+    use host_sys::settings_link::{self, LsRendererStatus};
+
+    settings_link::fake_skip_cinematics(false);
+    settings_link::fake_set(None, None);
+
+    // Pure scale matrix (including limit = 0.5 / 0.75 interaction with low-VRAM Auto / explicit caps)
+    assert_eq!(fog_scales(1.0, true, 0, -1, -1), [0.25, 0.25, 0.25], "master off -> 0.25");
+    assert_eq!(fog_scales(0.5, true, 0, -1, -1), [0.25, 0.25, 0.25], "master off with 50% limit -> 0.25");
+    assert_eq!(fog_scales(1.0, false, FOG_PRESET_FULLY_CLEAR, -1, -1), [0.25, 0.25, 0.25], "Fully clear -> 0.25");
+    assert_eq!(fog_scales(0.75, false, FOG_PRESET_FULLY_CLEAR, -1, -1), [0.25, 0.25, 0.25], "Fully clear 75% -> 0.25");
+    assert_eq!(
+        fog_scales(1.0, false, FOG_PRESET_CLEAR_GROUND, -1, -1),
+        [0.5, 0.5, 0.25],
+        "Clear Ground -> 0.5/0.5/0.25"
+    );
+    assert_eq!(
+        fog_scales(0.5, false, FOG_PRESET_CLEAR_GROUND, -1, -1),
+        [0.5, 0.5, 0.25],
+        "Clear Ground 50% -> 0.5/0.5/0.25"
+    );
+    assert_eq!(
+        fog_scales(0.75, false, FOG_PRESET_CLEAR_GROUND, -1, -1),
+        [0.5, 0.5, 0.25],
+        "Clear Ground 75% -> 0.5/0.5/0.25"
+    );
+    assert_eq!(
+        fog_scales(1.0, false, FOG_PRESET_CLEAR_SKY, -1, -1),
+        [1.0, 1.0, 1.0],
+        "Clear Sky keeps ground fog full"
+    );
+    assert_eq!(fog_scales(0.5, false, FOG_PRESET_CLEAR_SKY, -1, -1), [0.5, 0.5, 0.5], "Clear Sky respects 50% limit");
+    assert_eq!(fog_scales(1.0, false, 0, -1, -1), [1.0, 1.0, 1.0], "Game's keeps full");
+    assert_eq!(fog_scales(1.0, false, FOG_PRESET_CUSTOM, 0, 0), [0.25, 0.25, 0.25], "Custom both off -> 0.25");
+    assert_eq!(fog_scales(1.0, false, FOG_PRESET_CUSTOM, 0, -1), [0.5, 0.5, 0.25], "Custom ground off -> 0.5/0.5/0.25");
+    assert_eq!(fog_scales(1.0, false, FOG_PRESET_CUSTOM, 1, 0), [1.0, 1.0, 1.0], "Custom ground on -> full");
+
+    static MANIFEST: LazyLock<api::mods::Manifest> = LazyLock::new(manifest);
+    fake::reset();
+    let fog = 0x9500_0000;
+    let offsets = [0x1168, 0x116c, 0x1170];
+    let site = SiteId::by_name("volumeFog.resScale").expect("volumeFog.resScale");
+
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::new(MemDisk::new()));
+    let fog_json = file::to_value(include_bytes!("../../fog/mod.toml")).unwrap().to_string();
+    let fog_parsed = Arc::new(parse(fog_json.as_bytes(), Reader::System).unwrap());
+    let fog_id = ModId::new(fog_parsed.id.as_str());
+    let fog_decls: Vec<api::settings::SettingDecl> =
+        fog_parsed.settings.iter().map(api::settings::decl::decl_of).collect();
+    services.settings.get_mut().declare_native(fog_id.as_str(), fog_parsed.version, &fog_decls);
+    services.mod_starting(&main, &fog_id, &fog_parsed, &Grants::default(), true);
+
+    let json = file::to_value(include_bytes!("../mod.toml")).unwrap().to_string();
+    let parsed = Arc::new(parse(json.as_bytes(), Reader::System).unwrap());
+    let id = ModId::new(parsed.id.as_str());
+    let grants = Grants::from_names(["hooks.unsafe"]);
+    services.set_native(&id, &MANIFEST);
+    services.mod_starting(&main, &id, &parsed, &grants, true);
+
+    let hit = |input: [f32; 3]| {
+        fake::reset();
+        fake::map(fog, 0x1200);
+        for (offset, value) in offsets.into_iter().zip(input) {
+            assert!(mem::write(fog, offset, value));
+        }
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[19] = fog;
+        let _ = chain::fake_hit(site, &mut raw);
+        offsets.map(|offset| mem::read::<f32>(fog, offset).unwrap())
+    };
+    let set_fog_int = |services: &mut Services, key: &str, val: i64| {
+        services
+            .settings
+            .get_mut()
+            .native_set(&main, services.storage.get_mut(), fog_id.as_str(), key, &SettingValue::Int(val))
+            .unwrap();
+        let _ = services.settings.get_mut().fire(&main, services.storage.get_mut(), &[]);
+    };
+
+    let mut detail = Detail::default();
+    {
+        let mut cx = services.cx(&main, &id, grants.clone());
+        cx.settings().set("fog_resolution_limit", &SettingValue::Int(2)).unwrap();
+        detail.start(&mut cx).unwrap();
+    }
+
+    assert_eq!(hit([1.0, 0.8, 0.9]), [1.0, 0.8, 0.9], "Game's preset leaves Original untouched");
+
+    set_fog_int(&mut services, FOG_PRESET_KEY, 1);
+    assert_eq!(hit([1.0, 0.8, 0.9]), [1.0, 0.8, 0.9], "Less close Fog leaves Original untouched");
+
+    set_fog_int(&mut services, FOG_PRESET_KEY, FOG_PRESET_CLEAR_SKY);
+    assert_eq!(hit([1.0, 0.8, 0.9]), [1.0, 0.8, 0.9], "Clear Sky leaves Original untouched");
+
+    set_fog_int(&mut services, FOG_PRESET_KEY, FOG_PRESET_CLEAR_GROUND);
+    assert_eq!(hit([1.0, 0.8, 0.9]), [0.5, 0.5, 0.25], "Clear Ground caps XY=0.5, Z=0.25");
+
+    set_fog_int(&mut services, FOG_PRESET_KEY, FOG_PRESET_FULLY_CLEAR);
+    assert_eq!(hit([1.0, 0.8, 0.9]), [0.25, 0.25, 0.25], "Fully clear caps XYZ=0.25");
+
+    // Simulate per-area switch / fog_reset_ground: Published<i64> stays Custom Ground=0, while
+    // settings_link::now() republishes Area B (Ground=-1, Sky=-1) -> must restore Original immediately.
+    set_fog_int(&mut services, FOG_PRESET_KEY, FOG_PRESET_CUSTOM);
+    set_fog_int(&mut services, FOG_GROUND_ENABLED_KEY, 0);
+    set_fog_int(&mut services, FOG_SKY_ENABLED_KEY, 0);
+    assert_eq!(hit([1.0, 0.8, 0.9]), [0.25, 0.25, 0.25], "Custom both off via Published fallback");
+
+    static AREA_B_RESTORED: LazyLock<LsSettings> = LazyLock::new(|| LsSettings {
+        fog_preset: FOG_PRESET_CUSTOM as i32,
+        fog_ground_enabled: -1,
+        fog_sky_enabled: -1,
+        ..LsSettings::new(0)
+    });
+    assert!(settings_link::apply(&AREA_B_RESTORED, &AREA_B_RESTORED));
+    assert_eq!(
+        hit([1.0, 0.8, 0.9]),
+        [1.0, 0.8, 0.9],
+        "settings_link::now() overrides stale Published<i64> on per-area/reset transitions"
+    );
+
+    static AREA_A_CLEAR_GROUND: LazyLock<LsSettings> = LazyLock::new(|| LsSettings {
+        fog_preset: FOG_PRESET_CUSTOM as i32,
+        fog_ground_enabled: 0,
+        fog_sky_enabled: 1,
+        ..LsSettings::new(0)
+    });
+    assert!(settings_link::apply(&AREA_A_CLEAR_GROUND, &AREA_A_CLEAR_GROUND));
+    assert_eq!(hit([1.0, 0.8, 0.9]), [0.5, 0.5, 0.25], "settings_link::now() applies Area A Ground Off");
+
+    // Direct3D 12 (renderer == 1) must disable layer-aware fog scaling (full volumetric fog renders on screen).
+    settings_link::fake_set(None, Some(LsRendererStatus { renderer: 1, ..Default::default() }));
+    assert_eq!(hit([1.0, 0.8, 0.9]), [1.0, 0.8, 0.9], "D3D12 keeps full fog resolution");
+
+    // Vulkan (renderer == 0) re-enables layer-aware fog scaling.
+    settings_link::fake_set(None, Some(LsRendererStatus { renderer: 0, ..Default::default() }));
+    assert_eq!(hit([1.0, 0.8, 0.9]), [0.5, 0.5, 0.25], "Vulkan applies layer-aware scaling");
+
+    // Clean up global fake settings_link state for sibling tests.
+    settings_link::fake_skip_cinematics(false);
+    settings_link::fake_set(None, None);
     services.mod_stopped(&main, &id);
     services.mod_stopped(&main, &fog_id);
 }
@@ -830,6 +1083,7 @@ fn low_vram_effect_scale_ramps_smoothly_for_discrete_gpus_and_respects_overrides
 
 #[test]
 fn frame_applies_low_vram_scale_after_delayed_caps_and_yields_to_explicit_choice() {
+    let _guard = SETTINGS_LINK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     use std::sync::{Arc, LazyLock};
 
     use api::ModId;

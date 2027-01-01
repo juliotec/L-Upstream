@@ -608,12 +608,14 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
 - **Bloom resolution** scales the image used for glow around bright lights. At 50% or 75% the glow stays on.
   **Depth of field** toggles the blur on distant scenery and out-of-focus areas in gameplay and cutscenes.
   **Fog resolution limit** on the Volumetric Fog page caps each dimension of the fog volume at 50% or 75%.
-  Areas already below the limit keep their own resolution. When **Disable volumetric fog** is turned on, the fog
-  volume is automatically capped at 50% without changing your saved **Fog resolution limit**, and turning it back off
-  restores your saved limit immediately. **Bloom resolution** and **Fog resolution limit** default to **Auto**
+  Areas already below the limit keep their own resolution. On Vulkan, when both volumetric fog layers are off
+  (**Disable volumetric fog**, **Fully clear**, or **Custom** with both layers Off), the fog volume is automatically
+  capped at 25% without changing your saved **Fog resolution limit**; when only Ground fog is off (**Clear Ground** or
+  **Custom** with Ground Off), it is capped at 50% horizontal/vertical and 25% depth. Turning fog back on restores your
+  saved limit immediately. **Bloom resolution** and **Fog resolution limit** default to **Auto**
   (Original on integrated GPUs and discrete GPUs with 3.5 GiB VRAM or more; scaled smoothly from 50% at 2 GB to
   100% at 3.5 GiB on smaller discrete GPUs). **Depth of field** defaults to **On**. All three stay
-  independent of distance presets and fog density profiles.
+  independent of distance presets.
 - **Anisotropic filtering** keeps the ground sharp at a slant; 16x costs little on most cards, and Game's is the
   console's own. Above Game's, a few effects can look grainy; Game's draws them as the console does.
 - **Variable Rate Shading** shades parts of the picture more coarsely to raise the frame rate when the graphics card is

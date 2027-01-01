@@ -87,10 +87,12 @@ resolution. **Bloom resolution** and **Fog resolution limit** default to `Auto` 
 blur passes. Turning **Depth of field** off clears the enable register read at `dof.enable` (`f_8027f550`, the single
 draw entry of [the game's screen effects](../../../../docs/dev/reference/post-effects.md), so its edge blur and vignette go
 too) without modifying guest memory, and keeps the site dormant while On. The fog cap only lowers the three per-view
-scales above the limit. When **Disable volumetric fog**
-(`system/fog:fog_volumetric_off`) is On, `volumeFog.resScale` is capped at `50%` (`0.5`) automatically without altering
-the saved **Fog resolution limit**; turning it back Off restores the saved limit on the next frame. None of the three
-changes with a distance preset.
+scales above the limit. On Vulkan, when both volumetric fog layers are off (**Disable volumetric fog**, **Fully clear**,
+or **Custom** with both Ground and Sky set to Off), `volumeFog.resScale` is capped at `25%` (`0.25`, `32x18x24` froxels)
+automatically without altering the saved **Fog resolution limit**; when only Ground fog is off (**Clear Ground** or
+**Custom** with Ground Off and Sky active), `volumeFog.resScale` is capped at `50%` XY / `25%` Z (`[0.5, 0.5, 0.25]`,
+`64x36x24` froxels). Turning fog back on restores the saved limit on the next frame. Direct3D 12 leaves layer-aware fog
+scaling off because Vulkan fog overrides do not run there. None of the three changes with a distance preset.
 
 The source PR did not demonstrate separate gameplay changes for ambient occlusion, lens depth of field quality or
 planar reflections. Particle limits need combat visibility checks. Updating reflection probes less often can
