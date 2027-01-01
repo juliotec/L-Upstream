@@ -116,6 +116,14 @@ block = "struct State {"
 source = "gpu/vk/vk_fsr3fi.cpp"
 block = "if (!g.in_general"
 
+[fsr3fi_barriers_record]
+source = "gpu/vk/vk_fsr3fi.cpp"
+block = "void record_pass("
+
+[fsr3fi_barriers_dispatch]
+source = "gpu/vk/vk_fsr3fi.cpp"
+between = ["    // ---- the clears the SDK's dispatch records ----", "    g.parity = q;"]
+
 [fsr3fi_hud_capture]
 source = "gpu/vk/vk_draw.cpp"
 parts = [

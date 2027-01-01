@@ -34,6 +34,8 @@ ls_test(fsr3fi_drs SOURCES fsr3fi_drs.cpp CUTS fsr3fi_drs_image fsr3fi_drs_state
         NEEDS vulkan_headers FLAGS -Wno-missing-field-initializers -Wno-unused-function WARN)
 ls_test(fsr3fi_half_res_of SOURCES fsr3fi_half_res_of.cpp CUTS fsr3fi_drs_image fsr3fi_drs_state fsr3fi_drs_prepare
         NEEDS vulkan_headers FLAGS -Wno-missing-field-initializers -Wno-unused-function WARN)
+ls_test(fsr3fi_barriers SOURCES fsr3fi_barriers.cpp CUTS fsr3fi_drs_image fsr3fi_drs_state fsr3fi_barriers_record
+        fsr3fi_barriers_dispatch NEEDS vulkan_headers FLAGS -Wno-missing-field-initializers -Wno-unused-function WARN)
 ls_test(fsr3fi_hud_capture SOURCES fsr3fi_hud_capture.cpp CUTS fsr3fi_hud_capture WARN)
 ls_test(fsr3fi_hud_mask SOURCES fsr3fi_hud_mask.cpp CUTS fg_hud_structs fg_hud_gate fg_hud_state fg_hud_functions fg_hud_alpha
         fg_hud_pixel NEEDS vulkan_headers FLAGS -Wno-missing-field-initializers -Wno-unused-function -Wno-unused-parameter WARN)

@@ -117,7 +117,7 @@ constexpr Bind FI_INPAINTING[]{{0, T}, {1, T}, {2, T}, {3, T}, {7, I}, {8, U}};
 #define PASS(n, spv, b, s) PassInfo{n, spv, sizeof spv, b, sizeof b / sizeof b[0], s, #spv}
 
 /// The passes, in the order PassId numbers them.
-const PassInfo PASSES[]{
+constexpr PassInfo PASSES[]{
     PASS("of prepare_luma", FSR3_OF_PREPARE_LUMA_COMP_SPV, OF_PREPARE_LUMA, false),
     PASS("of luminance_pyramid", FSR3_OF_LUMINANCE_PYRAMID_COMP_SPV, OF_LUMINANCE_PYRAMID, false),
     PASS("of scd_histogram", FSR3_OF_GENERATE_SCD_HISTOGRAM_COMP_SPV, OF_SCD_HISTOGRAM, false),
@@ -164,6 +164,12 @@ enum PassId : size_t {
     P_COUNT,
 };
 static_assert(sizeof PASSES / sizeof PASSES[0] == P_COUNT, "PassId must name every pass");
+constexpr size_t kMaxPassBinds = 18;
+static_assert([]() constexpr {
+    for (size_t i = 0; i < P_COUNT; i++)
+        if (PASSES[i].bind_count > kMaxPassBinds) return false;
+    return true;
+}(), "kMaxPassBinds must cover every pass");
 
 // ---- the constant blocks ----
 
@@ -604,13 +610,14 @@ void make_uniform_layout() {
 /// Records one pass: its descriptors pushed at the binding numbers its GLSL fixes them to, then the
 /// sampler it declares (when it declares one), then the dispatch.
 void record_pass(VkCommandBuffer cmd, size_t pass, const Resource* res, size_t count, uint32_t gx,
-                 uint32_t gy, uint32_t gz = 1) {
+                 uint32_t gy, uint32_t gz = 1, bool barrier = true) {
     const PassInfo& info = PASSES[pass];
     const Pipeline& p = g.passes[pass];
-    std::vector<VkDescriptorImageInfo> images(count);
-    std::vector<VkDescriptorBufferInfo> buffers(count);
-    std::vector<VkWriteDescriptorSet> writes;
-    writes.reserve(count + 1);
+    if (count > kMaxPassBinds) return;
+    VkDescriptorImageInfo images[kMaxPassBinds];
+    VkDescriptorBufferInfo buffers[kMaxPassBinds];
+    VkWriteDescriptorSet writes[kMaxPassBinds + 1];
+    uint32_t write_count = 0;
     for (size_t i = 0; i < count; i++) {
         VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w.dstBinding = info.binds[i].binding;
@@ -626,7 +633,7 @@ void record_pass(VkCommandBuffer cmd, size_t pass, const Resource* res, size_t c
                                                        : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             w.pImageInfo = &images[i];
         }
-        writes.push_back(w);
+        writes[write_count++] = w;
     }
     const VkDescriptorImageInfo linear{g.linear, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
     if (info.sampler) {
@@ -635,21 +642,23 @@ void record_pass(VkCommandBuffer cmd, size_t pass, const Resource* res, size_t c
         w.descriptorCount = 1;
         w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
         w.pImageInfo = &linear;
-        writes.push_back(w);
+        writes[write_count++] = w;
     }
     // (one timed span per pass with RX_VK_PASS_TIMING=1: seventeen dispatches a frame needs a number
     //  per pass name, not another hypothesis about which of them costs)
     const bool timed = gprof_begin(cmd);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipeline);
     vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0,
-                              (uint32_t)writes.size(), writes.data());
+                              write_count, writes);
     vkCmdDispatch(cmd, std::max(1u, gx), std::max(1u, gy), std::max(1u, gz));
     if (timed) gprof_end(cmd, std::string("fsr3fi ") + info.name);
-    // (every pass reads what the one before it wrote, and the two pyramids read back their own
-    //  levels across workgroups)
-    memory_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
-                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                   VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+    if (barrier) {
+        // (every pass that feeds the next one needs its writes visible; independent sibling
+        //  passes omit this barrier and share the last sibling's barrier)
+        memory_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                       VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+    }
 }
 
 /// ffxSpdSetup from ffx_spd.h: the thread group count over a rectangle in 64x64 tiles, the offset of
@@ -1153,7 +1162,13 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
     // ---- the clears the SDK's dispatch records ----
 
     {   // (what the game's draws and the present path wrote has to be visible to the first pass)
-        memory_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+        memory_barrier(cmd,
+                       VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                           VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
+                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                           VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
                            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
                            VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
@@ -1163,8 +1178,13 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
     }
     // The nearest-depth scratch is cleared every frame, to zero because the depth is reversed and
     // the SDK clears it to the far value, which under a reversed depth is zero.
-    // (the made frame's estimated depth too, once a made frame: below)
+    // For the first made frame (i == 0), fi_reconstructed_depth_interpolated is not touched by any
+    // optical-flow pass or by reconstruct_and_dilate/setup, so hoisting its clear here avoids a
+    // mid-chain COMPUTE -> TRANSFER -> COMPUTE barrier pair on every 2x frame.
     clear_images(cmd, {&g.fi_reconstructed_depth_previous});
+    if (!reset && count > 0) {
+        clear_images(cmd, {&g.fi_reconstructed_depth_interpolated});
+    }
     if (reset) {
         // A cut, a load or a resize: every history the flow and the scene-change detector carry
         // belongs to a scene that is gone, and the SDK clears exactly this set.
@@ -1187,7 +1207,21 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
     const auto groups = [](uint32_t size, uint32_t tile) { return (std::max(1u, size) + tile - 1) / tile; };
     const uint32_t p = g.parity, q = p ^ 1u;
     const Resource color{in.color};
+    const uint32_t render_x = groups((uint32_t)rw, 8), render_y = groups((uint32_t)rh, 8);
+    const uint32_t display_x = groups((uint32_t)uw, 8), display_y = groups((uint32_t)uh, 8);
+    // The flow's own grid, eight blocks a group. The SDK divides the display size by the block size
+    // in floating point and truncates, which loses the last partial block when the display size is
+    // not a multiple of eight; this rounds that block up instead, so the vector field is written
+    // over the whole flow image.
+    const uint32_t flow_x = groups(g.flow_width[0], 8), flow_y = groups(g.flow_height[0], 8);
 
+    {   // Independent of optical flow (reads in.motion/in.depth, writes dilated depth/MV and
+        // fi_reconstructed_depth_previous): overlaps with P_OF_PREPARE_LUMA with no barrier between.
+        const Resource res[]{Resource{in.motion}, Resource{in.depth},
+                             tex(g.fi_reconstructed_depth_previous),
+                             tex(g.fi_dilated_motion_vectors), tex(g.fi_dilated_depth), cb_fi};
+        record_pass(cmd, P_FI_RECONSTRUCT_AND_DILATE, res, 6, render_x, render_y, 1, false);
+    }
     {   // Two pixels across and two down a thread, which is where the double rounding comes from.
         const Resource res[]{color, level(g.of_luma[p], 0), cb_of(0)};
         record_pass(cmd, P_OF_PREPARE_LUMA, res, 3, groups(groups((uint32_t)uw, 2), 16),
@@ -1248,27 +1282,12 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
 
     // ---- frame interpolation ----
 
-    const uint32_t render_x = groups((uint32_t)rw, 8), render_y = groups((uint32_t)rh, 8);
-    const uint32_t display_x = groups((uint32_t)uw, 8), display_y = groups((uint32_t)uh, 8);
-    // The flow's own grid, eight blocks a group. The SDK divides the display size by the block size
-    // in floating point and truncates, which loses the last partial block when the display size is
-    // not a multiple of eight; this rounds that block up instead, so the vector field is written
-    // over the whole flow image.
-    const uint32_t flow_x = groups(g.flow_width[0], 8), flow_y = groups(g.flow_height[0], 8);
     const auto pyramid = [](uint32_t l) {
         const size_t n = g.fi_inpainting_pyramid.levels.size();
         return Resource{n ? g.fi_inpainting_pyramid.levels[std::min<size_t>(l, n - 1)]
                           : g.fi_inpainting_pyramid.view};
     };
 
-    {   // The SDK records this one from its own prepare entry point, alongside the upscaler; here
-        // there is no upscaler to ride along with, so it opens the interpolation instead. It is what
-        // fills the three resources the SDK calls shared.
-        const Resource res[]{Resource{in.motion}, Resource{in.depth},
-                             tex(g.fi_reconstructed_depth_previous),
-                             tex(g.fi_dilated_motion_vectors), tex(g.fi_dilated_depth), cb_fi};
-        record_pass(cmd, P_FI_RECONSTRUCT_AND_DILATE, res, 6, render_x, render_y);
-    }
     // (longshot) The SDK makes one frame, the midpoint, from here on. This makes `count` of them, each at its own t
     // (shaders/recipes.toml's patches: the patched passes read it from cbFI): everything above, the flow and the
     // dilated inputs, is once a game frame and shared by them; the vector fields, the made frame's depth, the disocclusion
@@ -1279,7 +1298,7 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
     for (uint32_t i = 0; i < sets; i++) {
         const Resource cb = cb_fi_of(i);
         const Resource out = tex(g.made[i]);
-        if (!reset) {   // (the made frame's estimated depth, nearest wins: zero, the far value under a reversed depth)
+        if (!reset && i > 0) {   // (i == 0 was hoisted into the initial clear block; multi-frame i > 0 clears here)
             memory_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                            VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                            VK_ACCESS_2_TRANSFER_WRITE_BIT);
@@ -1296,18 +1315,27 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
             record_pass(cmd, P_FI_SETUP, res, 8, render_x, render_y);
         }
         if (reset) break;
+        // Three mutually independent passes (disjoint outputs: fi_reconstructed_depth_interpolated,
+        // fi_game_mv_x/y, fi_of_mv_x/y): overlap them and share one compute barrier after the third.
         {
             const Resource res[]{tex(g.fi_dilated_motion_vectors), tex(g.fi_dilated_depth), color,
                                  tex(g.fi_distortion_field),
                                  tex(g.fi_reconstructed_depth_interpolated), cb};
-            record_pass(cmd, P_FI_RECONSTRUCT_PREVIOUS_DEPTH, res, 6, render_x, render_y);
+            record_pass(cmd, P_FI_RECONSTRUCT_PREVIOUS_DEPTH, res, 6, render_x, render_y, 1, false);
         }
         {
             const Resource res[]{tex(g.fi_dilated_motion_vectors), tex(g.fi_dilated_depth),
                                  tex(g.fi_previous_source),        color,
                                  tex(g.fi_distortion_field),       tex(g.fi_game_mv_x),
                                  tex(g.fi_game_mv_y),              cb};
-            record_pass(cmd, P_FI_GAME_MOTION_VECTOR_FIELD, res, 8, render_x, render_y);
+            record_pass(cmd, P_FI_GAME_MOTION_VECTOR_FIELD, res, 8, render_x, render_y, 1, false);
+        }
+        {
+            const Resource res[]{tex(g.of_vector),           tex(g.of_confidence),
+                                 tex(g.fi_dilated_depth),    tex(g.fi_previous_source),
+                                 color,                      tex(g.fi_of_mv_x),
+                                 tex(g.fi_of_mv_y),          cb};
+            record_pass(cmd, P_FI_OPTICAL_FLOW_VECTOR_FIELD, res, 8, flow_x, flow_y);
         }
         {
             const Resource res[]{tex(g.fi_game_mv_x), tex(g.fi_game_mv_y), counters,
@@ -1316,13 +1344,6 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
                                  pyramid(10), pyramid(11), pyramid(12), cb, cb_game_pyramid};
             record_pass(cmd, P_FI_GAME_VECTOR_FIELD_PYRAMID, res, 18, game_groups[0],
                         game_groups[1]);
-        }
-        {
-            const Resource res[]{tex(g.of_vector),           tex(g.of_confidence),
-                                 tex(g.fi_dilated_depth),    tex(g.fi_previous_source),
-                                 color,                      tex(g.fi_of_mv_x),
-                                 tex(g.fi_of_mv_y),          cb};
-            record_pass(cmd, P_FI_OPTICAL_FLOW_VECTOR_FIELD, res, 8, flow_x, flow_y);
         }
         {
             const Resource res[]{tex(g.fi_game_mv_x),
@@ -1359,7 +1380,9 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
             const Resource present = hudless ? Resource{in.present} : color;
             const Resource res[]{tex(g.of_scd_output), tex(g.fi_inpainting_pyramid), present, color,
                                  out, cb};
-            record_pass(cmd, P_FI_INPAINTING, res, 6, display_x, display_y);
+            // On the final made frame, the COMPUTE -> TRANSFER barrier right after the loop covers
+            // out (g.made[i]) and g.fi_previous_source, so omit the redundant compute -> compute barrier.
+            record_pass(cmd, P_FI_INPAINTING, res, 6, display_x, display_y, 1, i + 1 < sets);
         }
     }
 
@@ -1375,7 +1398,7 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
         vkCmdCopyImage(cmd, in.color_image, VK_IMAGE_LAYOUT_GENERAL, g.fi_previous_source.image,
                        VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
         memory_barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                       VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                        VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
     }
     g.parity = q;
