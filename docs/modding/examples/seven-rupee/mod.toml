@@ -13,4 +13,5 @@ multiplayer = "all"
 requires = ["content.item", "content.actor", "content.place", "content.read.actorName", "items.grant"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

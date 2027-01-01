@@ -963,6 +963,7 @@
   "About": "关于",
   "Credits": "鸣谢",
   "Longshot does not support this game yet. Parts of it may be wrong, and only the settings that work in any game are here.": "Longshot 尚未支持此游戏。部分内容可能不正常，这里只显示适用于所有游戏的设置。",
+  "Longshot does not support this version of {game}. It supports {versions}. Parts of it may be wrong, and only the settings that work in any game are here.": "Longshot 不支持此版本的 {game}。支持的版本：{versions}。部分内容可能不正常，这里只显示适用于所有游戏的设置。",
   "Longshot is built with these, each under its own licence:": "Longshot 使用以下组件构建，各自遵循其许可证：",
   "Record one": "录制一个",
   "The third-party parts Longshot is built with, and their licences.": "Longshot 使用的第三方组件及其许可证。",

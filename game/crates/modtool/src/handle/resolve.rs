@@ -71,7 +71,7 @@ pub(crate) fn run(task: &Task<'_>, cx: &BuilderCx<'_>, args: &ResolveArgs) -> Re
         longshot: release.unwrap_or(resolve::UNRELEASED),
         nightly,
         api: api_version(),
-        game: None,
+        game: Some(places.game),
         game_build: None,
         features: None,
         // (the builder's resolve of a profile: no development mods)

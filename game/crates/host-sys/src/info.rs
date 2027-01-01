@@ -114,6 +114,13 @@ pub fn build_id() -> String {
     }
 }
 
+/// The game's program id (its `main.npdm`'s), 0 when it is not known.
+#[must_use]
+pub fn program_id() -> u64 {
+    // SAFETY: a host's global, set when the game module loads (before the game side starts), read as an atomic.
+    unsafe { crate::host::hos_program_id.load(core::sync::atomic::Ordering::Relaxed) }
+}
+
 /// The VR headset's recommended eye size, each side the larger of the two eyes' (`hos_headset_eye`,
 /// host/headset_eye.c): asked of the OpenXR runtime at each call, `None` when no loader, runtime or headset answers (the
 /// host's log says which). It opens the runtime: ask it only with the VR Headset row on, once a run.

@@ -10,4 +10,5 @@ permissions = []
 exports = ["count"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

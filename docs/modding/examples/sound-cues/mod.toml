@@ -10,6 +10,7 @@ permissions = ["audio", "actors.read"]
 requires = ["audio.load", "audio.play", "audio.playOn", "actors.died", "input.action"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]
 
 [[settings]]

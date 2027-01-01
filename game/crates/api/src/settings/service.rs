@@ -2785,6 +2785,7 @@ mod tests {
         Storage::new(StorageConfig {
             disk: Arc::new(MemDisk::new()) as Arc<dyn Disk>,
             root: "/u/modstore".into(),
+            title: None,
             save_root: None,
             save_profile: None,
             mods_list: None,
@@ -3450,6 +3451,7 @@ mod tests {
         Storage::new(StorageConfig {
             disk: Arc::clone(disk) as Arc<dyn Disk>,
             root: "/u/modstore".into(),
+            title: None,
             save_root: None,
             save_profile: None,
             mods_list: Some(list.to_owned()),
@@ -3514,6 +3516,7 @@ mod tests {
                 let mut st = Storage::new(StorageConfig {
                     disk: Arc::clone(&disk) as Arc<dyn Disk>,
                     root: "/u/modstore".into(),
+                    title: None,
                     save_root: None,
                     save_profile: None,
                     mods_list: Some("/p/profile.json".into()),
@@ -3802,6 +3805,7 @@ mod tests {
         let mut st = Storage::new(StorageConfig {
             disk: Arc::clone(&disk) as Arc<dyn Disk>,
             root: "/u/modstore".into(),
+            title: None,
             save_root: None,
             save_profile: None,
             mods_list: None,

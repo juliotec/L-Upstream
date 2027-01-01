@@ -300,6 +300,8 @@ unsafe extern "C" {
     pub static hos_main_code_end: AtomicU64;
     /// The first character of main's NSO build id, in hex, NUL-ended (`char hos_main_build_id[]`).
     pub static hos_main_build_id: c_char;
+    /// The game's program id (its main.npdm's), 0 when the build has none.
+    pub static hos_program_id: AtomicU64;
 
     // ---- the game's folders and switches ----
     /// The game folder, UTF-8, with its separator at the end; empty when not known.

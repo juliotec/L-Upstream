@@ -618,6 +618,9 @@ pub struct StorageConfig {
     pub disk: Arc<dyn Disk>,
     /// `<user>/modstore`.
     pub root: PathBuf,
+    /// The game's title when it is not the default one ([`games::Target::storage_title`]): its mods' `global` stores are
+    /// in a folder of that name. `None`: right in `global/`, as before there were several games.
+    pub title: Option<String>,
     /// Where the per-save stores go (`save/<uid>/slot_NN/`) when not under `root`: `<profile>/saves/modstore`, a
     /// launcher profile's, so two profiles' slot 0 never share a mod's save data. `None`: under `root`, as before.
     pub save_root: Option<PathBuf>,
@@ -645,9 +648,15 @@ impl StorageConfig {
         }
     }
 
+    /// The `global` stores' folder in `root`.
+    #[must_use]
+    pub fn global(&self) -> String {
+        self.title.as_ref().map_or_else(|| "global".into(), |t| format!("global/{t}"))
+    }
+
     fn scope_path(&self, file: &str, sc: Scope, slot: i32) -> PathBuf {
         match sc {
-            Scope::Global => self.root.join("global").join(file),
+            Scope::Global => self.root.join(self.global()).join(file),
             Scope::Profile => self.root.join("profile").join(self.profile().0).join(file),
             Scope::Save => self.slot_dir(slot).join(file),
         }
@@ -2426,6 +2435,7 @@ mod tests {
         Storage::new(StorageConfig {
             disk: Arc::clone(disk) as Arc<dyn Disk>,
             root: "/u/modstore".into(),
+            title: None,
             save_root: None,
             save_profile: None,
             mods_list: None,
@@ -2440,6 +2450,7 @@ mod tests {
         let cfg = StorageConfig {
             disk: Arc::new(MemDisk::new()) as Arc<dyn Disk>,
             root: "/u/modstore".into(),
+            title: None,
             save_root: None,
             save_profile: None,
             mods_list: Some("C:\\p\\profile.json".into()),
@@ -2455,12 +2466,17 @@ mod tests {
         let cfg = |save_root: Option<&str>| StorageConfig {
             disk: Arc::new(MemDisk::new()) as Arc<dyn Disk>,
             root: "/u/modstore".into(),
+            title: None,
             save_root: save_root.map(PathBuf::from),
             save_profile: None,
             mods_list: None,
             save_user: Box::new(|| Some("0001".into())),
         };
         let two = cfg(Some("/profiles/two/modstore"));
+        let global = |cfg: &StorageConfig| cfg.scope_path("a.json", Scope::Global, 0);
+        assert_eq!(global(&two), Path::new("/u/modstore/global/a.json"));
+        let other = StorageConfig { title: Some("0100000000001000".into()), ..cfg(None) };
+        assert_eq!(global(&other), Path::new("/u/modstore/global/0100000000001000/a.json"), "each game's own");
         assert_eq!(
             two.scope_path("a.json", Scope::Save, 0),
             PathBuf::from("/profiles/two/modstore/save/0001/slot_00/a.json")

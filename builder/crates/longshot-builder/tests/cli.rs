@@ -92,6 +92,23 @@ fn build_announces_its_plan_before_resolving_the_tools() {
     fs::remove_dir_all(fixture).unwrap();
 }
 
+/// A build of a profile that is held (its game running) is refused before a setting is written into it.
+#[test]
+fn a_held_profile_is_not_written() {
+    let dir = std::env::temp_dir().join(format!("longshot-held-cli-{}", std::process::id()));
+    let _held = build_base::lock::ProfileLock::take(&dir).unwrap().unwrap();
+    let (status, stdout) =
+        run(&["build", "--profile", dir.to_str().unwrap(), "--game", "/no/such/game.nup", "--output", "json"]);
+    assert_ne!(status, Some(0), "{stdout}");
+    assert!(stdout.contains("profile_in_use"), "the lock, not the game: {stdout}");
+    assert!(!dir.join("profile.json").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+    // (a mistyped one is refused and leaves no folder)
+    let typo = dir.with_extension("typo");
+    let (status, stdout) = run(&["build", "--profile", typo.to_str().unwrap(), "--output", "json"]);
+    assert!(status != Some(0) && !typo.exists(), "{stdout}");
+}
+
 #[test]
 fn extracts_only_romfs_and_preserves_an_existing_destination() {
     use std::fs;

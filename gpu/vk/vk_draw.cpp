@@ -26208,9 +26208,12 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         }
         // (only the dispatch that started the build waits: later ones while it still compiles are left out at once, not 50 ms
         // each, which stalled every frame by 50 ms per compute program still building)
+        // (RX_VK_COMPUTE_WAIT_MS, a game's own in its package: one that fills an image once, by a dispatch of its loads, never
+        // fills it again when that dispatch is left out)
+        static const int wait_ms = std::clamp(env_int("RX_VK_COMPUTE_WAIT_MS", 50), 0, 60000);
         const auto t0 = std::chrono::steady_clock::now();
         while (fresh && plain.compute_state.load(std::memory_order_acquire) != 2 &&
-               std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(50))
+               std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(wait_ms))
             std::this_thread::sleep_for(std::chrono::microseconds(200));
         if (use.on && made_how && plain.compute_state.load(std::memory_order_acquire) == 2)
             use.pipeline_made(made_how->load(std::memory_order_relaxed));

@@ -4,7 +4,7 @@
 //! longshot-builder [play] [--profile <id | dir>] [--set <mod id>:<key>=<value> ...]
 //!                  [--benchmark [--passes N] [--preset P] [--benchmark-out FILE]] [--] [game arguments]   (ensure_built, then the game: play.rs)
 //! longshot-builder build --profile <id | dir> [the profile's settings]   (the settings written, then ensure_built)
-//! longshot-builder check --game <file.nup | file.nx | dump folder>
+//! longshot-builder check --game <file.nup | file.nx | dump folder> [--icon-out <file>]
 //! longshot-builder verify (--profile <id | dir> | --out <folder>) [--repair]
 //! longshot-builder steam-art --game <game folder>
 //! longshot-builder doctor [--profile <id | dir>]           (doctor.rs)
@@ -74,8 +74,10 @@ const USAGE: &str =
                             [--streamline on|off] [--compile-shaders most|all] [--jobs N] [--allow-unsupported]
                             (the settings given written into the profile's profile.json, then its game folder made
                             current: built, built again, its shaders prepared, or nothing when it is;
-                            --allow-unsupported: also a game Longshot does not support, kept for that game)
-       longshot-builder check --game <file.nup | file.nx | dump folder>
+                            --allow-unsupported: also a game, or a version of one, Longshot does not support, kept for it)
+       longshot-builder check --game <file.nup | file.nx | dump folder> [--icon-out <file>]
+       longshot-builder games
+                            (the games this Longshot supports, and their versions)
        longshot-builder verify (--profile <id | dir> | --out <folder>) [--repair] [--jobs N]
                             (the game folder's files checked against what the build put there; --repair, with
                             --profile: put back)
@@ -159,6 +161,8 @@ struct Args {
     dev: bool,
     folder: Option<PathBuf>,
     game: Option<PathBuf>,
+    /// `check --icon-out`: where the game's icon is written.
+    icon_out: Option<PathBuf>,
     out: Option<PathBuf>,
     work: Option<PathBuf>,
     store: Option<PathBuf>,
@@ -302,8 +306,9 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
             "--give-back" if dev && cmd == "runtime" => a.give_back = true,
             "--prepare-only" if dev && cmd == "runtime" => a.prepare_only = true,
             "--prepare-shaders" if !dev && building => a.prepare_shaders = Some(on_off(value()?)?),
-            "--streamline" if !dev && building => a.streamline = Some(on_off(value()?)?),
+            "--icon-out" if cmd == "check" => a.icon_out = Some(value()?.into()),
             "--allow-unsupported" if !dev && building => a.allow_unsupported = true,
+            "--streamline" if !dev && building => a.streamline = Some(on_off(value()?)?),
             "--accept-licenses" if building => {
                 let more = build_driver::runtimes::Vendor::parse_list(&value()?).map_err(player)?;
                 let all = a.licenses.get_or_insert_with(Vec::new);
@@ -412,6 +417,7 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
                 Some(Usage("perf-report: --keep-sent goes with --tick".into()))
             }
             "perf-report" => need(&a.folder, "a game folder"),
+            "games" => None,
             "check" | "steam-art" => need(&a.game, "--game"),
             "extract-romfs" => need(&a.game, "--game").or_else(|| need(&a.out, "--out")),
             "verify" if a.profile.is_some() == a.out.is_some() => {
@@ -532,6 +538,12 @@ fn say_error(r: &Reporter, e: Error, log: Option<&Path>) -> String {
     text
 }
 
+/// [`say_error`], as what stopped a build.
+fn stopped(r: &Reporter, e: Error, log: Option<&Path>) -> build_driver::play::Stopped {
+    let code = e.code();
+    build_driver::play::Stopped::new(code, say_error(r, e, log))
+}
+
 /// The events' format of `a`'s `--output` (text without one: with the windows or without, a person's text alike on stdout).
 fn format(a: &Args) -> Format {
     a.output.map_or(Format::Text, |o| o.format())
@@ -575,17 +587,13 @@ fn settings(a: &Args) -> play::Settings {
 /// resolved (a managed one's cache and upscalers set from its installation), the settings given written into it. A
 /// `build` of a game Longshot does not support stops here without the player's yes, the profile as it was.
 fn profile_of(a: &Args, exe: &Path) -> Result<(PathBuf, PathBuf, build_driver::play::Profile)> {
-    use build_driver::play::{Profile, check_allowed};
     let unreadable = |text: String| Error::player("profile_unreadable", text);
-    let r = play::resolve_profile(exe, a.profile.as_deref()).map_err(unreadable)?;
-    if a.command == "build" && !a.allow_unsupported {
-        let had = Profile::read(&r.dir).ok().flatten().unwrap_or_default();
-        if let Some(game) = a.game.clone().or_else(|| had.game_in(&r.dir))
-            && let Ok(game) = GameSource::from_path(&game)
-        {
-            check_allowed(&game, &had)?;
-        }
-    }
+    profile_in(a, exe, play::resolve_profile(exe, a.profile.as_deref()).map_err(unreadable)?)
+}
+
+/// [`profile_of`], the profile resolved to `r`.
+fn profile_in(a: &Args, exe: &Path, r: play::Resolved) -> Result<(PathBuf, PathBuf, build_driver::play::Profile)> {
+    let unreadable = |text: String| Error::player("profile_unreadable", text);
     let version = exe.parent().unwrap_or(Path::new(".")).to_path_buf();
     let mut settings = settings(a);
     let installed = build_driver::play::installed_upscalers(&version);
@@ -596,8 +604,7 @@ fn profile_of(a: &Args, exe: &Path) -> Result<(PathBuf, PathBuf, build_driver::p
     } else {
         None
     };
-    let mut p =
-        play::profile_for(&r.dir, &settings, &|| play::SetUp::NoWindow).map_err(|(_, text)| unreadable(text))?;
+    let mut p = play::profile_for(&r.dir, &settings, &|| play::SetUp::NoWindow).map_err(|(_, e)| e)?;
     if let Some((cache, _)) = r.managed {
         build_driver::set_flag("LONGSHOT_CACHE", &cache.to_string_lossy());
     }
@@ -640,21 +647,41 @@ fn build_cmd(a: &Args, exe: &Path, release: Option<&str>, builder: &str) -> Exit
                 after::wait_sent();
                 done
             }
-            Err(e) => Err(say_error(&Reporter::stdout(format(a)), e, None)),
+            Err(e) => Err(stopped(&Reporter::stdout(format(a)), e, None)),
         };
-        return done.map_or_else(fail, |()| ExitCode::SUCCESS);
+        return done.map_or_else(|e| fail(e.text), |()| ExitCode::SUCCESS);
     }
     let r = Reporter::stdout(format(a));
-    let (version, dir, p) = match profile_of(a, exe) {
-        Ok(v) => v,
+    let unreadable = |text: String| Error::player("profile_unreadable", text);
+    let resolved = match play::resolve_profile(exe, a.profile.as_deref()).map_err(unreadable) {
+        Ok(found) => found,
         Err(e) => return fail(say_error(&r, e, None)),
     };
     // (one at a time per profile: a play of it (building, or its game running) or another build of it stops this one
-    // here, said (single.rs); the work folder's lock stops a build of another profile sharing it)
-    let _held = match single::hold(build_driver::modhook::packs::parent(&dir).unwrap_or(&dir)) {
-        Ok(held) => held,
-        Err(status) => return ExitCode::from(u8::try_from(status).unwrap_or(1)),
+    // here, said (single.rs), before a setting is written into it; the work folder's lock stops a build of another
+    // profile sharing it. A folder that is not there yet is held once the profile is written: a mistyped one, refused,
+    // leaves none)
+    let hold = |dir: &Path| single::hold(dir).map_err(|status| ExitCode::from(u8::try_from(status).unwrap_or(1)));
+    // (a mod pack's folder given as the profile: the profile it is in, which a play of it holds)
+    let at = build_driver::modhook::packs::parent(&resolved.dir).unwrap_or(&resolved.dir).to_path_buf();
+    let there = at.is_dir();
+    let mut _held = None;
+    if there {
+        _held = match hold(&at) {
+            Ok(held) => held,
+            Err(status) => return status,
+        };
+    }
+    let (version, dir, p) = match profile_in(a, exe, resolved) {
+        Ok(v) => v,
+        Err(e) => return fail(say_error(&r, e, None)),
     };
+    if !there {
+        _held = match hold(&at) {
+            Ok(held) => held,
+            Err(status) => return status,
+        };
+    }
     let mut checked = |stale: Option<RebuildReason>, took: std::time::Duration| {
         let said = stale.map_or("current", |s| s.why());
         r.log(format!("fast check: {said} ({:.1} ms)", took.as_secs_f64() * 1000.0));
@@ -676,9 +703,7 @@ fn build_cmd(a: &Args, exe: &Path, release: Option<&str>, builder: &str) -> Exit
     after::wait_sent();
     if done.is_ok() && build_driver::modhook::packs::parent(&dir).is_some() {
         let stamp = build_driver::play::mods_stamp(&dir);
-        if let Err(e) =
-            build_driver::modhook::packs::remember(&dir, &version, stamp.as_deref().unwrap_or("default"), false)
-        {
+        if let Err(e) = build_driver::modhook::packs::remember(&dir, &version, stamp.as_deref(), false) {
             return fail(e.to_string());
         }
     }
@@ -686,7 +711,8 @@ fn build_cmd(a: &Args, exe: &Path, release: Option<&str>, builder: &str) -> Exit
         Ok(Some(_)) => ExitCode::SUCCESS,
         Ok(None) => {
             // (current: nothing built, nothing prepared; its `done` as a build's, so a caller reads one end)
-            let folder = build_driver::play::game_folder(&version, build_driver::play::mods_stamp(&dir).as_deref());
+            let mods = build_driver::play::mods_stamp(&dir);
+            let folder = build_driver::play::game_folder(&version, &p.played(), mods.as_deref());
             r.send(Event::Done {
                 folder: layout::game_folder(&folder).display().to_string(),
                 seconds: 0.0,
@@ -695,7 +721,7 @@ fn build_cmd(a: &Args, exe: &Path, release: Option<&str>, builder: &str) -> Exit
             });
             ExitCode::SUCCESS
         }
-        Err(text) => fail(text),
+        Err(e) => fail(e.text),
     }
 }
 
@@ -715,14 +741,14 @@ fn run_build(
     format: Format,
     observer: Option<build_core::report::Observer>,
     launching: bool,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<(), build_driver::play::Stopped> {
     let mut r = Reporter::stdout(format).observed(observer);
     let p = Places::resolve(o, |work, jobs| {
         if build::report_plan(o, work, jobs, launching, &r) {
             r.stage(Stage::Tools, "Unpacking the builder's tools (once for this release)");
         }
     })
-    .map_err(|e| say_error(&r, e, None))?;
+    .map_err(|e| stopped(&r, e, None))?;
     let log = p.work.log();
     on_panic(format, [Some(log.clone()), o.log.clone()].into_iter().flatten().collect());
     let mut files: Vec<&Path> = vec![&log];
@@ -737,7 +763,7 @@ fn run_build(
         }
     });
     r.set_output(Box::new(tee));
-    build::build(o, &p, &Stages::real(), &r).map(|_| ()).map_err(|e| say_error(&r, e, Some(&log)))
+    build::build(o, &p, &Stages::real(), &r).map(|_| ()).map_err(|e| stopped(&r, e, Some(&log)))
 }
 
 /// `verify`: the game folder's files (`--out`'s, or `--profile`'s game folder) checked against what the builder put
@@ -754,8 +780,9 @@ fn verify_cmd(a: &Args, exe: &Path, builder: &str) -> ExitCode {
             false => None,
         };
         let out = match (&profile, &a.out) {
-            (Some((version, dir, _)), _) => layout::game_folder(&build_driver::play::game_folder(
+            (Some((version, dir, p)), _) => layout::game_folder(&build_driver::play::game_folder(
                 version,
+                &p.played(),
                 build_driver::play::mods_stamp(dir).as_deref(),
             )),
             (None, out) => layout::game_folder(out.as_deref().unwrap_or(Path::new("."))),
@@ -779,7 +806,8 @@ fn verify_cmd(a: &Args, exe: &Path, builder: &str) -> ExitCode {
                 ));
                 let force = Some(RebuildReason::Repair);
                 let mut build = |o: &BuildOptions, _: RebuildReason| run_build(o, format(a), None, false);
-                build_driver::play::ensure_built(version, dir, p, builder, force, &env, &mut |_, _| {}, &mut build)?;
+                build_driver::play::ensure_built(version, dir, p, builder, force, &env, &mut |_, _| {}, &mut build)
+                    .map_err(|e| e.text)?;
                 let after = verify::verify(&out, jobs).map_err(fail)?;
                 let damaged = |rel: &String| after.missing.contains(rel) || after.changed.contains(rel);
                 repaired.extend(left.damaged().into_iter().filter(|rel| !damaged(rel)));
@@ -1000,7 +1028,8 @@ fn run(a: &Args, r: &Reporter) -> Result<bool> {
     let t = std::time::Instant::now();
     let game = || GameSource::from_path(a.game.as_deref().unwrap_or(Path::new("")));
     match a.command.as_str() {
-        "check" => return build::check(&game()?, &st, r),
+        "check" => return build::check(&game()?, a.icon_out.as_deref(), &st, r),
+        "games" => r.send(Event::Games { games: games::list() }),
         "steam-art" => build_driver::assets::hero_in_game(a.game.as_deref().unwrap_or(Path::new("")), r)?,
         "index" => build::index_only(&game()?, a.out.as_deref().unwrap_or(Path::new(".")), &st, r)?,
         "extract-romfs" => romfs::run(&game()?, a.out.as_deref().unwrap_or(Path::new(".")), r)?,
@@ -2127,8 +2156,11 @@ mod tests {
         assert!(args("build --profile /p --allow-unsupported").ok().unwrap().allow_unsupported);
         assert!(!args("build --profile /p").ok().unwrap().allow_unsupported);
         assert!(args("verify --profile /p --allow-unsupported").is_err());
+        assert!(super::settings(&args("build --profile /p --allow-unsupported").ok().unwrap()).allow_unsupported);
         assert!(args("dev build --game g --out o --allow-unsupported").is_err(), "a developer's build asks nothing");
-        assert!(args("build --profile /p --streamline maybe").is_err());
+        assert!(args("games --output json").is_ok());
+        assert_eq!(args("check --game g --icon-out i.jpg").ok().unwrap().icon_out, Some("i.jpg".into()));
+        assert!(args("build --profile /p --icon-out i.jpg").is_err());
         assert!(
             args("dev build --game g --out o --streamline on").is_err(),
             "the profile's setting: not a developer's"
@@ -2151,6 +2183,7 @@ mod tests {
         let mut taken: Vec<&str> = vec![
             "build",
             "check",
+            "games",
             "verify",
             "steam-art",
             "doctor",
@@ -2376,7 +2409,16 @@ mod tests {
         .unwrap();
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("g.nup"), b"nup").unwrap();
+        // (a dump of the supported build, by its id alone)
+        let game = d.join("dump");
+        std::fs::create_dir_all(game.join("romfs")).unwrap();
+        std::fs::create_dir_all(game.join("exefs")).unwrap();
+        let mut main = b"NSO0".to_vec();
+        main.resize(0x100, 0);
+        for (i, b) in games::games()[0].builds[0].as_bytes().chunks(2).enumerate() {
+            main[0x40 + i] = u8::from_str_radix(std::str::from_utf8(b).unwrap(), 16).unwrap();
+        }
+        std::fs::write(game.join("exefs/main"), main).unwrap();
         let (exe, prof) = (d.join("version/longshot-builder"), d.join("profile-ann"));
         let line = |s: String| args(&s).ok().unwrap();
         // (no profile.json and no --game: said)
@@ -2387,7 +2429,7 @@ mod tests {
         let a = line(format!(
             "build --profile {} --game {} --upscaler fsr4 --language fr --prepare-shaders off",
             prof.display(),
-            d.join("g.nup").display()
+            game.display()
         ));
         let (version, dir, p) = profile_of(&a, &exe).unwrap();
         assert_eq!((version, dir), (d.join("version"), prof.clone()));
@@ -2395,8 +2437,9 @@ mod tests {
         assert_eq!(read, p);
         assert_eq!(
             (read.game.as_deref(), read.upscalers.as_slice(), read.language.as_deref(), read.prepare_shaders),
-            (Some(d.join("g.nup").as_path()), &[Upscaler::Fsr4][..], Some("fr"), false)
+            (Some(game.as_path()), &[Upscaler::Fsr4][..], Some("fr"), false)
         );
+        assert_eq!(read.title.as_deref(), Some(games::default_title()));
         // (again with nothing given: the profile's, nothing written)
         let a = line(format!("build --profile {}", prof.display()));
         assert_eq!(profile_of(&a, &exe).unwrap().2, read);
@@ -2453,8 +2496,8 @@ mod tests {
         let mut other = p.clone();
         other.game = Some(two);
         other.write(&prof).unwrap();
-        refused(build(String::new()));
-        assert_eq!(options(&version, &prof, &other, "b1").unwrap_err().code(), "unsupported_build", "a play");
+        let (_, _, p) = build(String::new()).unwrap();
+        assert_eq!(options(&version, &prof, &p, "b1").unwrap_err().code(), "other_game", "before a build or a play's");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -2583,7 +2626,8 @@ mod tests {
         // (the version folder's default game folder, the profile's saves)
         // (the manifest's paths with `/` on every system, which Windows takes too)
         let slashed = |p: &Path| p.to_string_lossy().replace('\\', "/");
-        let game = build_driver::play::game_folder(Path::new("{install}"), None);
+        let game =
+            build_driver::play::game_folder(Path::new("{install}"), &build_driver::play::PlayedGame::default(), None);
         assert_eq!(m["folders"]["game"][0]["path"], slashed(&game));
         assert_eq!(m["prepare"]["done"][0], slashed(&game.join(build_driver::folder::RECORD_FILE)));
         let saves = build_driver::play::saves(Path::new("{install}/profile"));

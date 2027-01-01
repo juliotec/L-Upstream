@@ -153,11 +153,12 @@ fn the_game_copy_found_missing_unreadable_or_another_version() {
     let c = copy_check(&GameCopy::Missing(p.clone()));
     assert!(c.status == "fail" && c.text.contains("/g/Game.nup") && c.fix.contains("--game"));
     assert_eq!(copy_check(&GameCopy::Unreadable(p.clone(), "locked".into())).status, "fail");
-    let ok = GameCopy::Checked { path: p.clone(), ok: true, text: "the supported build".into() };
+    let ok = GameCopy::Checked { path: p.clone(), ok: true, allowed: false, text: "the supported build".into() };
     assert_eq!(copy_check(&ok).status, "ok");
-    assert_eq!(copy_check(&GameCopy::Allowed { path: p.clone(), text: "build 5678.".into() }).status, "warn");
-    let other = GameCopy::Checked { path: p, ok: false, text: "build 1234".into() };
-    assert!(copy_check(&other).fix.contains("supported version"));
+    let other =
+        |allowed| copy_check(&GameCopy::Checked { path: p.clone(), ok: false, allowed, text: "build 1234".into() });
+    assert!(other(false).status == "fail" && other(false).fix.contains("supported version"));
+    assert!(other(true).status == "warn" && other(true).fix.contains("you chose"));
 }
 
 #[test]

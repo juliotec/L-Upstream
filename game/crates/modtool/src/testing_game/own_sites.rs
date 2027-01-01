@@ -283,14 +283,14 @@ fn gathered(root: &Path, id: &str, own: String) -> Option<String> {
         return Some(own);
     }
     let manifest = |dir: &Path| std::fs::read(dir.join("mod.toml")).ok().and_then(|t| code_mods::manifest_of(&t));
-    let permissions = manifest(root).map(|(_, p)| p).unwrap_or_default();
+    let permissions = manifest(root).map(|h| h.permissions).unwrap_or_default();
     let mut subs: Vec<(String, String, Vec<String>)> = std::fs::read_dir(mods)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| !e.file_name().to_string_lossy().starts_with(['.', '-', '_']))
         .filter_map(|e| {
-            let (sub, perms) = manifest(&e.path())?;
+            let code_mods::Head { id: sub, permissions: perms, .. } = manifest(&e.path())?;
             let text =
                 if sub == id { own.clone() } else { std::fs::read_to_string(e.path().join("sites.toml")).ok()? };
             Some((sub, text, perms))

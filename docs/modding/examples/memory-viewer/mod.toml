@@ -10,4 +10,5 @@ permissions = ["memory.read", "ui.window", "state.read"]
 requires = ["memory.read", "memory.regions"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

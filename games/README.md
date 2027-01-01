@@ -18,12 +18,15 @@ shows only the settings that work in any game
 |---|---|
 | `id`, `name` | The package's folder's name; the game's name |
 | `default` | `true` in one package: the game whose mods, settings and texts the tree's are, taken by the tools and tests when no game runs |
-| `title` | The program id in the game's `main.npdm`, 16 lower-case hex digits: tells another build of this game (refused: the package is not made for it) from a game with no package (built with the base alone) |
-| `builds` | The builds it is made for: `main`'s build ids |
+| `title` | The program id in the game's `main.npdm`, 16 lower-case hex digits: tells another version of this game from a game with no package. Longshot builds either only when the player says so, with the base alone |
+| `builds` | The builds it is made for: `main`'s build ids. A new one goes after the others: the first has the game folder with no build in its name |
 | `versions`, `updates` | Each build's version, in the order of `builds`: as the console shows it (`1.2.0`), and its update number in a dump (0 with no update, `131072` for `v131072`). A player with another version is told which one to use, and how to get it |
 | `dump_size` | How a whole dump's size tells it from a damaged one, as words for a player whose dump has damaged files |
 | `finish` | The builder's finish steps this game's files have what it takes for: `shader-list`, `pipelines`. None: `pipelines`, which every game has |
+| `[[programs]]` | For `shader-list`: where the shader programs its pipeline lists name are, in the order they are looked for (first the places that hold the most). `kind`: `modules` (the game's own code), `folder` (a RomFS `folder` of Nintendo's archives), `lz4-zip` (`file`), `linkdata` (`file`, `index`), `idrk` (`folder`, and the entry `types` that hold programs). The step then keeps [the named programs alone](../docs/dev/reference/shader-preparation.md#the-shader-list). None: every program in the default package's folders |
 | `players` | How many players it takes on one screen, a controller each (1 to 8). None: 1, every controller is player 1's. A game with no package takes what its calls say |
+| `saves` | How a launcher shows its saves: `slots`, one by one, where it knows their format. None: `whole`, as one |
+| `gamebanana` | Its id on GameBanana, for a game whose mods the builder offers from there. None: GameBanana is not offered in its profiles |
 | `[banner]` | The picture `longshot-builder steam-art` makes: `movie`, a file of its RomFS; `frame`, a keyframe of it; `top`, the first row of the band taken from the frame |
 | `[[needs]]` | What its RomFS must hold: one of `file`'s names, or one of `folder`'s |
 | `[own]` | What is this game's and shows only in the games that list it: `settings` (`system/<mod>:<id>`), of [every game's mods](../game/mods); `pages`, tabs and pages of the Insert menu ([`layout.ts`](../game/mods/menu/src/layout.ts)) |

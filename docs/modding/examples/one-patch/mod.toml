@@ -4,3 +4,6 @@ name = "One Patch"
 version = "0.1.0"
 license = "CC0-1.0"
 permissions = ["exefs"]
+
+[game]
+ids = ["oot"]

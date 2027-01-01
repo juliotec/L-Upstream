@@ -12,4 +12,5 @@ requires = ["game.mapLoaded", "game.flagChanged"]
 multiplayer = "all"
 
 [game]
+ids = ["oot"]
 builds = ["*"]

@@ -121,7 +121,7 @@ pub struct LoaderConfig {
     /// This Longshot's API version.
     pub api: (u32, u32),
     /// The game that runs, `None`: the mods' `game.ids` not checked.
-    pub game: Option<&'static games::Game>,
+    pub game: Option<games::Target<'static>>,
     /// The game's build id, lower case.
     pub game_build: Option<String>,
     /// The API features this game has.
@@ -1775,6 +1775,20 @@ impl Loader {
         self.publish_rows(None);
     }
 
+    /// Whether row `i` is a mod with a manifest for another game than this one, which the resolver leaves off, or an
+    /// inline submod of such a campaign.
+    pub(super) fn for_another_game(&self, i: usize) -> bool {
+        let other = |r: &Row| {
+            self.row_manifest(r).is_some_and(|m| {
+                let needs = resolve::Needs::of(&m);
+                self.cfg.game.is_some_and(|game| !game.takes(needs.games, needs.files_only))
+            })
+        };
+        let r = &self.rows[i];
+        let campaign = r.inline_of.as_deref().and_then(|c| self.row(c)).map(|c| &self.rows[c]);
+        r.is_manifest() && !r.system && (other(r) || campaign.is_some_and(other))
+    }
+
     /// Each manifest mod's own code, as an ExeFS patch is (docs: `unsafe.md`): its hook sites (its `sites.toml`) and,
     /// when its `mod.toml` asks for `exefs`, its `exefs/` patch files ([`Loader::code_files`]). Hashed
     /// ([`code_hash`]), held back until the player accepts its warning (the hash kept as its `"accepted"` in the trust
@@ -1813,6 +1827,15 @@ impl Loader {
         let mut converted: Vec<String> = Vec::new();
         for i in order {
             if self.rows[i].system || !(self.rows[i].is_manifest() || self.plain_code_row(i)) {
+                continue;
+            }
+            if self.for_another_game(i) {
+                // (the build has none of its code, and it never loads here: nothing of it waits for a build or an answer)
+                let r = &mut self.rows[i];
+                if r.code_hash.take().is_some() {
+                    r.held = None;
+                }
+                (r.asks, r.waits_build) = (false, false);
                 continue;
             }
             let files = self.code_files(i);
@@ -3790,7 +3813,7 @@ impl Loader {
         let refused = self.found.iter().filter(|f| !f.ok() && !f.system && !f.misplaced && f.inline_of.is_none());
         refused
             .filter(|f| code_mods::is_campaign(&f.text))
-            .filter_map(|f| Some((code_mods::manifest_of(&f.text)?.0, code_mods::text_loads_last(&f.text))))
+            .filter_map(|f| Some((code_mods::manifest_of(&f.text)?.id, code_mods::text_loads_last(&f.text))))
             .filter(|(id, _)| self.row(id).is_none() && self.list.entry(id).is_some_and(|e| e.enabled))
             .find(|(id, last)| at(id).is_some_and(|k| (*last, k) < first))
             .map(|(id, _)| id)

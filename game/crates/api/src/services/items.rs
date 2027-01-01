@@ -2272,6 +2272,7 @@ mod tests {
             let mut s = Services::new(ServicesConfig {
                 disk: Arc::clone(&disk) as Arc<dyn Disk>,
                 storage_root: Path::new(user).join("modstore"),
+                storage_title: None,
                 save_storage_root: saves.map(|s| Path::new(s).join("modstore")),
                 save_profile: profile.map(str::to_owned),
                 launcher_profile: launcher,

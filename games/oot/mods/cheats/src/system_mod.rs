@@ -1604,6 +1604,7 @@ mod tests {
         let mut services = Services::new(ServicesConfig {
             disk,
             storage_root: root.0.join("modstore"),
+            storage_title: None,
             save_storage_root: None,
             save_profile: None,
             launcher_profile: false,

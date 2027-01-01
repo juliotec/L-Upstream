@@ -74,6 +74,17 @@ not accepted yet), its row says why and no campaign is played: no other takes it
 game for the first one. Switch it off to play the next. This is the game's resolver's rule ([how the resolver
 decides](manifest.md#how-the-resolver-decides)) and the builder's.
 
+## The game it is for
+
+A campaign and each of its inline mods say which game they are for as any mod does
+([the games a mod is for](manifest.md#the-games-a-mod-is-for)): one that says none is for the default game, so give an
+inline mod the campaign's own `ids`. In a profile of another game the campaign is off with the reason `game`, with its
+inline mods: nothing of them loads, asks the player or is built into the game, and the run plays the player's own story
+and saves. It keeps its place in the list, as any campaign that cannot load. A campaign that needs an inline mod for
+another game is off too; `mod check` warns of such a mod. A campaign's pack is for the games that all its mods and its
+campaign's inline mods are for, and does not fit a profile of another. The packs it reuses are the profile's, so of the
+same game.
+
 ## A campaign's mods: its pack's, a reused pack's, its own
 
 A campaign gets its mods three ways, which combine:

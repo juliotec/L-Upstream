@@ -10,6 +10,7 @@ permissions = ["gfx.material", "gfx.shader"]
 requires = ["gfx.programs.preloadMaterial", "gfx.programs.replaceMaterial"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]
 
 [[settings]]

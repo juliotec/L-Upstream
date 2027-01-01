@@ -1727,21 +1727,79 @@ fn the_exclusive_monitor_reads_and_writes_guest_memory_sequentially_consistent()
 
 /// A lift of `o`, and what its log said (text).
 fn logged(o: &LiftOptions) -> (LiftOutcome, String) {
-    #[derive(Clone)]
-    struct Buf(Arc<Mutex<Vec<u8>>>);
-    impl std::io::Write for Buf {
-        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(b);
-            Ok(b.len())
+    heard(o, Format::Text)
+}
+
+/// A build's lift makes no unit's text: its passes over the functions say how far it is.
+#[test]
+fn a_lift_that_writes_no_units_says_its_progress() {
+    let dir = scratch("progress");
+    let _gone = Gone(dir.clone());
+    let mut o = options(&dir);
+    o.codegen.slim = Slim::ON;
+    o.codegen.callee_saved = true;
+    o.keep_text = false;
+    let progress = |o: &LiftOptions| -> Vec<f64> {
+        let (_, said) = heard(o, Format::Json);
+        let lines = said.lines().filter(|l| l.contains("\"type\":\"progress\""));
+        lines
+            .map(|l| {
+                let (_, rest) = l.split_once("\"fraction\":").unwrap();
+                rest.split([',', '}']).next().unwrap().parse().unwrap()
+            })
+            .collect()
+    };
+    let said = progress(&o);
+    assert!(said.windows(2).all(|w| w[0] < w[1]), "never back: {said:?}");
+    assert!(said.contains(&SUMMARIES.end) && said.last() == Some(&1.0), "{said:?}");
+    // (one that writes them counts the units, from the first)
+    o.keep_text = true;
+    o.gen_dir = dir.join("gen-kept");
+    assert_eq!(progress(&o), [0.5, 1.0]);
+}
+
+/// A percent is said once, however many workers count towards it, and none goes back.
+#[test]
+fn a_pass_says_each_percent_once_and_in_order() {
+    let buf = Buf::default();
+    let r = Reporter::to(Format::Json, Box::new(buf.clone()));
+    let mut o = LiftOptions::new("image", "gen");
+    o.keep_text = false;
+    let pass = Pass::new(&o, &r, 0.0..1.0, 40_000);
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| (0..5000).for_each(|_| pass.did(1)));
         }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
+    });
+    let said = buf.text();
+    let lines: BTreeSet<&str> = said.lines().collect();
+    assert_eq!(lines.len(), said.lines().count(), "none twice");
+    assert!((1..=100).contains(&lines.len()) && said.lines().last().unwrap().contains("\"fraction\":1.0"));
+}
+
+#[derive(Clone, Default)]
+struct Buf(Arc<Mutex<Vec<u8>>>);
+
+impl Buf {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
     }
-    let buf = Buf(Arc::new(Mutex::new(Vec::new())));
-    let out = run(o, &Reporter::to(Format::Text, Box::new(buf.clone()))).unwrap();
-    let text = String::from_utf8_lossy(&buf.0.lock().unwrap()).into_owned();
-    (out, text)
+}
+
+impl std::io::Write for Buf {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn heard(o: &LiftOptions, format: Format) -> (LiftOutcome, String) {
+    let buf = Buf::default();
+    let out = run(o, &Reporter::to(format, Box::new(buf.clone()))).unwrap();
+    (out, buf.text())
 }
 
 #[test]

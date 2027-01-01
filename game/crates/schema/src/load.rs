@@ -792,7 +792,7 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
         &["api"],
         &["module", "context", "thread", "phase", "error", "permission", "value", "feature"],
     )?;
-    let head = keys("api.toml [api]", &api["api"], &["version", "namespaces"], &[])?;
+    let head = keys("api.toml [api]", &api["api"], &["version", "namespaces"], &["features"])?;
     let version = text("api.version", &head["version"])?.to_owned();
     if !text::is_version(&version) || !version.starts_with("0.") {
         return fail("api.toml", format!("version '{version}' must be 0.x as major.minor"));
@@ -801,6 +801,8 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
     if ns_names.first().map(String::as_str) != Some(ROOT_NS) {
         return fail("api.toml", format!("namespaces must start with '{ROOT_NS}'"));
     }
+    let own_features =
+        head.get("features").map(|v| strings("api.toml", "features", v)).transpose()?.unwrap_or_default();
     let hash = schema_hash(&files);
 
     // modules
@@ -1766,8 +1768,14 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
         }
     }
 
-    // features: every namespace below longshot's own, every function and event in them, and the fields' own
+    // features: Longshot's own, every namespace below longshot's own, every function and event in them, and the fields' own
     let mut features: BTreeMap<String, FeatureKind> = BTreeMap::new();
+    for f in &own_features {
+        if !text::is_feature_name(f) || f.contains('.') || namespaces.iter().any(|n| n.name == *f) {
+            return fail("api.toml [api]", format!("feature '{f}' is not one lowerCamelCase word no namespace has"));
+        }
+        features.insert(f.clone(), FeatureKind::Host);
+    }
     for n in &namespaces {
         if n.name != ROOT_NS {
             features.insert(n.name.clone(), FeatureKind::Namespace);

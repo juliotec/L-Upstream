@@ -34,14 +34,19 @@ fn main() {
             .map(|made| format!("{} languages reworded", made.len())),
         "pipelines" => build_assets::pipelines::ship(&extra.expect(usage), &out, &mut |l| report.log(l))
             .map(|n| format!("{n} pipelines")),
-        "census" => build_assets::census::census(&romfs, build_core::jobs::default_jobs(), &|f| report.progress(f))
-            .and_then(|c| {
-                build_base::fsx::write_atomic(&out.join(build_assets::census::FILE), &c.bytes())?;
-                for s in &c.skipped {
-                    report.log(s.clone());
-                }
-                Ok(format!("{} programs from {} stages", c.programs.len(), c.stages.len()))
-            }),
+        "census" => build_assets::census::census(
+            &romfs,
+            &build_assets::census::FOLDERS,
+            build_core::jobs::default_jobs(),
+            &|f| report.progress(f),
+        )
+        .and_then(|c| {
+            build_base::fsx::write_atomic(&out.join(build_assets::census::FILE), &c.bytes())?;
+            for s in &c.skipped {
+                report.log(s.clone());
+            }
+            Ok(format!("{} programs from {} stages", c.programs.len(), c.stages.len()))
+        }),
         _ => panic!("{usage}"),
     };
     match result {

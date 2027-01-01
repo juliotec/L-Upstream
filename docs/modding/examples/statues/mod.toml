@@ -11,4 +11,5 @@ requires = ["actors.freeze", "actors.setPose", "actors.clearPose", "game.mapLoad
 multiplayer = "all"
 
 [game]
+ids = ["oot"]
 builds = ["*"]

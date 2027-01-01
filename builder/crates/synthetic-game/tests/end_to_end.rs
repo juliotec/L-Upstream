@@ -320,9 +320,13 @@ struct Synthetic<'a> {
 }
 
 impl build_driver::play::Host for Synthetic<'_> {
-    fn update(&mut self, o: &BuildOptions, why: build_driver::play::RebuildReason) -> std::result::Result<(), String> {
+    fn update(
+        &mut self,
+        o: &BuildOptions,
+        why: build_driver::play::RebuildReason,
+    ) -> std::result::Result<(), build_driver::play::Stopped> {
         self.updates.push(why);
-        build_with(self.d, o.clone(), &self.d.join("work-play"), &self.events).map(|_| ()).map_err(|e| e.to_string())
+        build_with(self.d, o.clone(), &self.d.join("work-play"), &self.events).map(|_| ()).map_err(Into::into)
     }
     fn play_anyway(&mut self, text: &str) -> bool {
         panic!("an update stopped: {text}")
@@ -490,7 +494,7 @@ fn the_synthetic_game_builds_runs_and_builds_again_one_unit() {
         "built, then built again when the game asked"
     );
     assert_eq!(host.results, [expected_result(7, 16400); 2], "the game run twice");
-    let folder = bp::game_folder(&version, None);
+    let folder = bp::game_folder(&version, &bp::PlayedGame::default(), None);
     assert!(folder.ends_with("builds/default") && bp::game_program(&folder).is_file());
     assert!(bp::saves(&profile).is_dir(), "the profile's saves, the game's user folder");
     let rec = build_driver::folder::Record::read(&folder).unwrap();

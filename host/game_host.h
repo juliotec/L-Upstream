@@ -381,6 +381,8 @@ extern uint64_t hos_main_size;
 extern uint64_t hos_main_code_end;
 /* The first character of main's NSO build id, in hex, NUL-ended (`char hos_main_build_id[]`). */
 extern char hos_main_build_id[HOS_BUILD_ID_MAX];
+/* The game's program id (its main.npdm's), 0 when the build has none. */
+extern uint64_t hos_program_id;
 
 /* ---- the game's folders and switches */
 /* The game folder, UTF-8, with its separator at the end; empty when not known. */

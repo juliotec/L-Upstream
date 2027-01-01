@@ -12,6 +12,7 @@ optionalPermissions = ["ui.hud"]
 requires = ["player.state.rupees", "time.every", "game.after"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]
 
 [[settings]]

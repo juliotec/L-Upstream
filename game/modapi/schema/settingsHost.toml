@@ -166,9 +166,9 @@ says so in a sentence to show), the calls it takes now (`ops`), the declarations
 change: built, or the menu's language changed), whether the Insert menu is open, and the vendor's upscaler that runs \
 now (`upscaler`, null for none: the game's own network, Off, or a renderer too old to say), for what names it. `absent`: \
 the menu's tabs, pages and settings that are another game's (its package's `[own]`), by their keys, the same for the whole run. `supported`: whether Longshot has a package made for this game, not its \
-shared part alone."""
-returns = { type = "value", doc = "`{ channel, why, ops, generation, menuOpen, upscaler, absent, supported }`." }
-ts = "state(): { channel: boolean; why: string | null; ops: string[]; generation: number; menuOpen: boolean; upscaler: SettingsHostUpscaler | null; absent: string[]; supported: boolean }"
+shared part alone. `otherVersion`: the game and the versions Longshot supports when this is another one, null else."""
+returns = { type = "value", doc = "`{ channel, why, ops, generation, menuOpen, upscaler, absent, supported, otherVersion }`." }
+ts = "state(): { channel: boolean; why: string | null; ops: string[]; generation: number; menuOpen: boolean; upscaler: SettingsHostUpscaler | null; absent: string[]; supported: boolean; otherVersion: { name: string; versions: string[] } | null }"
 
 [[function]]
 name = "decls"

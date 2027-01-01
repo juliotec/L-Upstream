@@ -11,9 +11,9 @@
 //!  "program": "<this program>", "platform": "linux-x64",
 //!  "capabilities": {"builder": ["fetch", ...], "game": ["save_dir", "profile", ...]},
 //!  "profile": {"dir", "exists", "name", "color", "version", "game", "last_played", "copy_of", "start_slot",
-//!              "upscalers": [...], "keys": [every key in the file]},
+//!              "title": "<16 hex>" | null, "upscalers": [...], "keys": [every key in the file]},
 //!  "build": {"folder", "present", "up_to_date", "stale": null | "<why>", "builder", "stamp": {...} | null,
-//!            "game", "upscalers", "left_out": [...], "archives": {"dlss": "<the ZIP>", ...},
+//!            "support": "supported" | "other_version" | "unsupported" | null, "title", "name", "game", "upscalers", "left_out": [...], "archives": {"dlss": "<the ZIP>", ...},
 //!            "streamline": "placed" | "kept" | "skipped" | "deferred" | null},
 //!  "features": [...],                        (the game's, as capabilities.game: longshot_version.txt's features= today)
 //!  "game": {"path": "<the profile's copy, resolved>" | null, "exists": bool},
@@ -38,7 +38,9 @@ pub const PROTOCOL: u32 = 2;
 /// `dev_runtime`: `dev runtime` (a build, a copy, `--prepare-only`, `--give-back`: docs/dev/reference/build.md).
 /// `gamebanana`: `mod gamebanana` (GameBanana's mods searched and installed with their origin, a RAR or 7z unpacked by
 /// `mod add`/`mod import`) and packs' `gamebanana` pins (docs/dev/reference/mod-ops.md, "GameBanana").
-pub const BUILDER_CAPABILITIES: [&str; 15] = [
+/// `games`: every game, not the default one alone: the command `games`, `check`'s `support` and its keys, `build
+/// --allow-unsupported`, a profile's `title` and a build folder for each (docs/dev/reference/build.md, "Games").
+pub const BUILDER_CAPABILITIES: [&str; 17] = [
     "play",
     "profiles",
     "fetch",
@@ -54,6 +56,8 @@ pub const BUILDER_CAPABILITIES: [&str; 15] = [
     "steam-art",
     "dev_runtime",
     "gamebanana",
+    "games",
+    "game_icon",
 ];
 
 /// Who is asked: this program and what it carries.
@@ -103,6 +107,7 @@ fn answer(
         "exists": profile.join(play::PROFILE_FILE).is_file(),
         "readable": readable,
         "name": active.and_then(|f|f.name()), "color": s("color"), "version": active.and_then(|f|f.version()), "game": s("game"),
+        "title": file.and_then(|f| f.title()),
         "last_played": active.and_then(|f|f.string(if pack.is_some() {"played"} else {"last_played"})), "copy_of": s("copy_of"),
         "start_slot": active.and_then(|f| f.start_slot()).and_then(Result::ok),
         "upscalers": file.map(|f| f.upscaler_names()).unwrap_or_default(),
@@ -113,7 +118,7 @@ fn answer(
     }
     let effective = p.as_ref().map(|p| p.upscalers.as_slice()).or(upscalers.as_deref()).unwrap_or_default();
     let mods = play::mods_stamp(profile);
-    let folder = play::game_folder(&version, mods.as_deref());
+    let folder = play::game_folder(&version, &play::game_of(profile), mods.as_deref());
     let rec = Record::read(&folder).ok();
     let stale =
         p.as_ref().map_or(Some(play::RebuildReason::NotBuilt), |p| play::check(&version, profile, p, me.stamp, get));
@@ -127,6 +132,10 @@ fn answer(
         "builder": rec.as_ref().map(|r| r.builder.clone()),
         "stamp": rec.as_ref().and_then(|r| r.stamp.as_ref()).map(|s| json!({"builder": s.builder, "profile": s.profile,
                                                                           "game": s.game, "mods": s.mods})),
+        // (none for a build of an earlier builder: the default game's)
+        "support": rec.as_ref().and_then(|r| r.support.clone()),
+        "title": rec.as_ref().and_then(|r| r.title.clone()),
+        "name": rec.as_ref().and_then(|r| r.name.clone()),
         "game": rec.as_ref().map(|r| serde_json::to_value(&r.game).unwrap_or(Value::Null)),
         "upscalers": rec.as_ref().map(|r| r.upscalers.iter().map(|u| u.name()).collect::<Vec<_>>()),
         // (asked for, left out of the last build for files that could not be downloaded: runtimes import adds them)
@@ -290,6 +299,21 @@ mod tests {
         // (as an event: one JSON line of type info)
         let line = serde_json::to_string(&Event::Info { fields: m }).unwrap();
         assert!(line.starts_with(r#"{"type":"info","#) && line.contains(r#""capabilities":{"#), "{line}");
+        // (another game's profile: its own build folder, and what the record says of the game)
+        std::fs::write(profile.join("profile.json"), r#"{"v":1,"title":"0100000000001000","game":"../Game.nup"}"#)
+            .unwrap();
+        let folder = d.join("builds/0100000000001000/default");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut rec = Record::new("v1", &build_driver::GameSource::Nup(d.join("Game.nup")), &[]);
+        rec.support = Some("unsupported".into());
+        rec.title = Some("0100000000001000".into());
+        rec.name = Some("A Game".into());
+        rec.write(&folder).unwrap();
+        let m = answer(&me, &profile, None, &|_| None);
+        assert_eq!(m["profile"]["title"], "0100000000001000");
+        assert_eq!(m["build"]["folder"], folder.display().to_string());
+        assert_eq!((&m["build"]["support"], &m["build"]["name"]), (&json!("unsupported"), &json!("A Game")));
+        assert!(m["capabilities"]["builder"].as_array().unwrap().contains(&json!("games")));
         // (no profile: an answer still)
         let m = answer(&me, &d.join("none"), None, &|_| None);
         assert_eq!(m["profile"]["exists"], false);
@@ -312,7 +336,7 @@ mod tests {
                               "licenses": {"streamline": build_driver::runtimes::SL_PIN}});
         std::fs::write(profile.join("profile.json"), file.to_string()).unwrap();
         let p = Profile::read(&profile).unwrap().unwrap();
-        let folder = bp::game_folder(&d, None);
+        let folder = bp::game_folder(&d, &bp::PlayedGame::default(), None);
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(bp::game_program(&folder), b"game").unwrap();
         let game = build_driver::GameSource::Nup(d.join("Game.nup"));
@@ -341,7 +365,7 @@ mod tests {
         // (built by its play, which takes the installation's upscalers: launcher-instance.json's dlss)
         let mut p = Profile::read(&profile).unwrap().unwrap();
         p.upscalers = vec![build_driver::Upscaler::Dlss];
-        let folder = bp::game_folder(&d, None);
+        let folder = bp::game_folder(&d, &bp::PlayedGame::default(), None);
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(bp::game_program(&folder), b"game").unwrap();
         let game = build_driver::GameSource::Nup(d.join("Game.nup"));

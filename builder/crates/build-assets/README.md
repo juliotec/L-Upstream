@@ -19,7 +19,9 @@ exactly its inputs.
   in its package ([`game-prompts`](../game-prompts/README.md)). With [`src/font/`](src/font/mod.rs) (an OpenType CFF font
   with glyphs added), [`src/bffnt.rs`](src/bffnt.rs) (a Nintendo picture font read), [`src/texture/`](src/texture/mod.rs)
   (the game's ASTC and BC4 textures read and written back) and [`src/bffh.rs`](src/bffh.rs) (its layouts read).
-- [`src/census.rs`](src/census.rs): every shader program in the game's archives (`longshot_shaders.bin`).
+- [`src/census.rs`](src/census.rs): every shader program in the game's archives (`longshot_shaders.bin`);
+  [`src/named.rs`](src/named.rs): in its place, for a game whose package says where they are, those its shipped pipeline lists
+  name, with [`src/archives.rs`](src/archives.rs), which reads the archives of other engines (an LZ4 zip, IDRK, LINKDATA).
 - [`src/pipelines.rs`](src/pipelines.rs): the pipeline lists a release ships (`longshot_pipeline_states_shipped.bin`);
   [`src/share.rs`](src/share.rs): a player's list zipped for the "Submit your pipelines" issue (`longshot-builder dev share`).
 - [`src/icon.rs`](src/icon.rs): the window's icon (`longshot.png`) and the exe's `.ico` and `.res`;
@@ -32,7 +34,7 @@ exactly its inputs.
 ## Used by / uses
 
 Used by `build-driver`, `game-prompts`, `modtool` and `longshot-builder` (`share`). Uses `build-base`, `build-core`, `game-files`, ab_glyph_rasterizer, crc32fast, flate2,
-lzma-rs, matroska-demuxer, png, re_rav1d, ruzstd, serde, serde_json, sha1_smol, ttf-parser and zune-jpeg (all pure Rust:
+lz4_flex, lzma-rs, matroska-demuxer, png, re_rav1d, ruzstd, serde, serde_json, sha1_smol, ttf-parser and zune-jpeg (all pure Rust:
 re_rav1d, the AV1 decoder, is built without its assembly).
 
 ## Rules it keeps
@@ -51,7 +53,7 @@ cargo test -p build-assets
 ```
 
 Each module has its own tests on synthetic inputs: the cache's keys, the font read and written, ASTC and the textures,
-the drawing and the pictures, the prompts' font and icons, the census, the pipeline lists and the zip, SARC and
+the drawing and the pictures, the prompts' font and icons, the census, the named programs and the archives, the pipeline lists and the zip, SARC and
 the dictionary frames, the texts, the icons. `cargo run --release -p build-assets --example assets -- <step> <romfs>
 <out folder>` makes one output to compare with another build's.
 

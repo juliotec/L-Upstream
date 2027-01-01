@@ -11,4 +11,5 @@ requires = ["actors.answer"]
 multiplayer = "all"
 
 [game]
+ids = ["oot"]
 builds = ["*"]

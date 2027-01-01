@@ -22,21 +22,21 @@
 
 use crate::romfs::Romfs;
 use crate::zs::{Decoder, Dictionaries};
-use build_core::Result;
+use build_core::{Error, Result};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The shader list, in the game folder.
 pub const FILE: &str = "longshot_shaders.bin";
-/// The romfs folders the census walks.
+/// The romfs folders the census walks for a game whose package names none.
 pub const FOLDERS: [&str; 5] = ["Shader", "Layout2Shader", "Lib", "Movie", "Effect"];
-const CONTROL_MAGIC: [u8; 4] = [0x34, 0x12, 0x76, 0x98];
+pub(crate) const CONTROL_MAGIC: [u8; 4] = [0x34, 0x12, 0x76, 0x98];
 /// The stages a variation's program points at (a 0 offset: none), as far as the structure reaches.
 const SLOTS: [usize; 9] = [8, 16, 24, 32, 40, 48, 56, 64, 72];
 
 /// One stage: its kind (the control's +0x56), its control section and its code.
-type Stage = (u16, Vec<u8>, Vec<u8>);
+pub(crate) type Stage = (u16, Vec<u8>, Vec<u8>);
 
 /// The most bytes one file of the romfs may unpack to in all, its archives' files together (a SARC holding itself, or
 /// frames that unpack to many times their size, would otherwise grow without end).
@@ -70,16 +70,16 @@ impl Found {
 }
 
 /// A read past the data's end: the container is not one this reads.
-#[derive(Debug)]
-struct Short;
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Short;
 
-type Got<T> = std::result::Result<T, Short>;
+pub(crate) type Got<T> = std::result::Result<T, Short>;
 
-fn u16_at(d: &[u8], at: usize) -> Got<u16> {
+pub(crate) fn u16_at(d: &[u8], at: usize) -> Got<u16> {
     Ok(u16::from_le_bytes(d.get(at..at.checked_add(2).ok_or(Short)?).ok_or(Short)?.try_into().map_err(|_| Short)?))
 }
 
-fn u32_at(d: &[u8], at: usize) -> Got<u32> {
+pub(crate) fn u32_at(d: &[u8], at: usize) -> Got<u32> {
     Ok(u32::from_le_bytes(d.get(at..at.checked_add(4).ok_or(Short)?).ok_or(Short)?.try_into().map_err(|_| Short)?))
 }
 
@@ -87,7 +87,7 @@ fn i32_at(d: &[u8], at: usize) -> Got<i32> {
     Ok(u32_at(d, at)? as i32)
 }
 
-fn u64_at(d: &[u8], at: usize) -> Got<u64> {
+pub(crate) fn u64_at(d: &[u8], at: usize) -> Got<u64> {
     Ok(u64::from_le_bytes(d.get(at..at.checked_add(8).ok_or(Short)?).ok_or(Short)?.try_into().map_err(|_| Short)?))
 }
 
@@ -409,11 +409,11 @@ fn blobs(
     Ok(())
 }
 
-/// The files the census reads, in its order: each folder of [`FOLDERS`] walked by name, a folder's files before its
+/// The files the census reads, in its order: each of `folders` walked by name, a folder's files before its
 /// folders, its `.zs`, `.bfsha`, `.sarc` and `.pck` files.
-pub fn archives(romfs: &dyn Romfs) -> Result<Vec<String>> {
+pub fn archives(romfs: &dyn Romfs, folders: &[&str]) -> Result<Vec<String>> {
     let mut out = Vec::new();
-    for folder in FOLDERS {
+    for folder in folders {
         let mut files: Vec<String> = romfs
             .files_under(folder)?
             .into_iter()
@@ -441,6 +441,14 @@ fn walk_order(a: &str, b: &str) -> std::cmp::Ordering {
     pa.len().cmp(&pb.len())
 }
 
+/// The key the list has for a stage.
+pub(crate) fn key_of(control: &[u8], code: &[u8]) -> u64 {
+    let mut h = sha1_smol::Sha1::new();
+    h.update(control);
+    h.update(code);
+    u64::from_le_bytes(h.digest().bytes()[..8].try_into().expect("8 bytes"))
+}
+
 /// What the census found.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Census {
@@ -450,6 +458,8 @@ pub struct Census {
     pub programs: Vec<Vec<u32>>,
     /// The files and containers skipped, each with why.
     pub skipped: Vec<String>,
+    /// A file of them the disk did not give: it may another time.
+    pub unread: bool,
 }
 
 impl Census {
@@ -476,8 +486,8 @@ impl Census {
     }
 }
 
-/// One file's programs and what of it was skipped.
-type FileFound = (Found, Vec<String>);
+/// One file's programs, what of it was skipped, and whether the disk did not give it.
+type FileFound = (Found, Vec<String>, bool);
 
 /// One file's programs (and what was skipped), in its containers' order.
 fn file_programs(romfs: &dyn Romfs, rel: &str, decoder: &mut Decoder) -> FileFound {
@@ -485,11 +495,11 @@ fn file_programs(romfs: &dyn Romfs, rel: &str, decoder: &mut Decoder) -> FileFou
     let (mut found, mut skipped) = (Found::default(), Vec::new());
     let data = match romfs.read(rel) {
         Ok(d) => d,
-        Err(e) => return (found, vec![format!("{name} skipped: {e}")]),
+        Err(e) => return (found, vec![format!("{name} skipped: {e}")], matches!(e, Error::Io { .. })),
     };
     let data = match decoder.unpack(&data, &name) {
         Ok(d) => d,
-        Err(_) => return (found, vec![format!("{name} skipped: no dictionary fits")]),
+        Err(_) => return (found, vec![format!("{name} skipped: no dictionary fits")], false),
     };
     let mut k = 0;
     let mut budget = FILE_BUDGET.saturating_sub(data.len());
@@ -505,13 +515,13 @@ fn file_programs(romfs: &dyn Romfs, rel: &str, decoder: &mut Decoder) -> FileFou
     if let Err(e) = walked {
         skipped.push(format!("{name} skipped: {e}"));
     }
-    (found, skipped)
+    (found, skipped, false)
 }
 
-/// The census of `romfs`, its files read by `jobs` workers (the list is the same for any number).
-pub fn census(romfs: &dyn Romfs, jobs: usize, progress: &(dyn Fn(f64) + Sync)) -> Result<Census> {
+/// The census of `romfs`'s `folders`, its files read by `jobs` workers (the list is the same for any number).
+pub fn census(romfs: &dyn Romfs, folders: &[&str], jobs: usize, progress: &(dyn Fn(f64) + Sync)) -> Result<Census> {
     let dicts = Dictionaries::load(romfs)?;
-    let paths = archives(romfs)?;
+    let paths = archives(romfs, folders)?;
     let results: Vec<Mutex<Option<FileFound>>> = paths.iter().map(|_| Mutex::new(None)).collect();
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
@@ -533,8 +543,9 @@ pub fn census(romfs: &dyn Romfs, jobs: usize, progress: &(dyn Fn(f64) + Sync)) -
     let mut index: HashMap<u64, u32> = HashMap::new();
     let mut seen: HashSet<Vec<u32>> = HashSet::new();
     for slot in results {
-        let (found, skipped) = slot.into_inner().unwrap_or_else(|p| p.into_inner()).unwrap_or_default();
+        let (found, skipped, unread) = slot.into_inner().unwrap_or_else(|p| p.into_inner()).unwrap_or_default();
         out.skipped.extend(skipped);
+        out.unread |= unread;
         // (each of the file's stages hashed once, the first time a program names it: the list's order as before)
         let mut global: Vec<Option<u32>> = vec![None; found.stages.len()];
         let mut stages: Vec<Option<Stage>> = found.stages.into_iter().map(Some).collect();
@@ -553,10 +564,7 @@ pub fn census(romfs: &dyn Romfs, jobs: usize, progress: &(dyn Fn(f64) + Sync)) -
                 if end <= code.len() {
                     code.truncate(end);
                 }
-                let mut h = sha1_smol::Sha1::new();
-                h.update(&control);
-                h.update(&code);
-                let key = u64::from_le_bytes(h.digest().bytes()[..8].try_into().expect("8 bytes"));
+                let key = key_of(&control, &code);
                 let id = *index.entry(key).or_insert_with(|| {
                     out.stages.push((key, stage, control, code));
                     (out.stages.len() - 1) as u32
@@ -575,7 +583,7 @@ pub fn census(romfs: &dyn Romfs, jobs: usize, progress: &(dyn Fn(f64) + Sync)) -
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn control(stage: u16, code_bytes: u32) -> Vec<u8> {
@@ -587,7 +595,7 @@ mod tests {
     }
 
     /// An NDSR of a vertex and a fragment stage and a compute stage.
-    fn ndsr() -> Vec<u8> {
+    pub(crate) fn ndsr() -> Vec<u8> {
         let mut d = b"NDSR".to_vec();
         d.resize(0x0c, 0);
         d.extend_from_slice(&6u32.to_le_bytes());
@@ -721,8 +729,8 @@ mod tests {
         std::fs::write(d.join("Lib/agl/b.pck.zs"), crate::zs::compress(&ndsr())).unwrap();
         std::fs::write(d.join("Lib/agl/c.pck"), b"BAHSshort").unwrap();
         let romfs = crate::romfs::Folder::new(&d).unwrap();
-        let one = census(&romfs, 1, &|_| {}).unwrap();
-        let three = census(&romfs, 3, &|_| {}).unwrap();
+        let one = census(&romfs, &FOLDERS, 1, &|_| {}).unwrap();
+        let three = census(&romfs, &FOLDERS, 3, &|_| {}).unwrap();
         assert_eq!(one, three);
         assert_eq!(one.stages.len(), 3);
         assert_eq!(one.programs.len(), 2);

@@ -16,7 +16,8 @@
 //! {"v":1,"type":"eta","seconds":310}
 //! {"v":1,"type":"log","text":"..."}
 //! {"v":1,"type":"warning","code":"slow_disk","text":"..."}
-//! {"v":1,"type":"check","ok":true,"build":"e0f3ccfa","text":"..."}
+//! {"v":1,"type":"check","ok":true,"build":"e0f3ccfa","text":"...","title":"...","game":"<id>","support":"supported",...}
+//! {"v":1,"type":"games","games":[{"title":"...","id":"<id>","name":"...","default":true,"versions":["1.1.1"],"saves":"slots"}]}
 //! {"v":1,"type":"stamps","stamps":{"compiler":"<sha256>","translator":"<hex>"}}
 //! {"v":1,"type":"error","code":"disk_full","text":"..."}
 //! {"v":1,"type":"done","folder":"...","seconds":812.0,"compile_seconds":530.4,"previous_seconds":790.1}
@@ -220,13 +221,11 @@ pub enum Event {
         text: String,
     },
     /// A game check's answer (`longshot-builder check`).
-    Check {
-        /// Whether this game is the version the builder supports.
-        ok: bool,
-        /// Its main module's build id, short.
-        build: String,
-        /// The sentence.
-        text: String,
+    Check(games::Check),
+    /// The games this Longshot supports (`longshot-builder games`).
+    Games {
+        /// Each, the default one first.
+        games: Vec<games::Listed>,
     },
     /// What a launcher keys shader caches by (`longshot-builder stamps`): two builders with the same two keep each
     /// other's caches.
@@ -924,8 +923,12 @@ fn text_line(event: &Event, shown_percent: &mut i64, shown_eta: &mut u64) -> Opt
         }
         Event::Log { text, .. } => text.clone(),
         Event::Warning { text, .. } => format!("warning: {text}"),
-        Event::Check { ok, build, text } => {
-            format!("{} (build {build}): {text}", if *ok { "supported" } else { "not supported" })
+        Event::Check(c) => {
+            format!("{} (build {}): {}", if c.ok { "supported" } else { "not supported" }, c.build, c.text)
+        }
+        Event::Games { games } => {
+            let line = |g: &games::Listed| format!("{}  {} {}", g.title, g.name, g.versions.join(", "));
+            games.iter().map(line).collect::<Vec<_>>().join("\n")
         }
         Event::Stamps { stamps } => format!("compiler {}\ntranslator {}", stamps.compiler, stamps.translator),
         Event::Shared { zip, pipelines, issue, template } => {

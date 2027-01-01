@@ -15,11 +15,11 @@ success, 1 for a failed operation and 2 for usage errors. Play, build and info k
 
 | Command after `longshot-builder` | Arguments and result |
 |---|---|
-| `modpack list` | `result.packs` in folder order. Add `--refresh` for fresh signed listings. Failed refreshes add notes and keep installed packs visible. Includes folder, origin, list, size in bytes, saves, changes, last play and build when known. |
+| `modpack list` | `result.packs` in folder order. Add `--refresh` for fresh signed listings. Failed refreshes add notes and keep installed packs visible. Includes folder, origin, list, `games` (the games all its mods are for, by their ids, `["*"]`: any; a mod with no manifest is for the profile's game; null while the games of one are not known, `[]` when no game loads them all), size in bytes, saves, changes, last play and build when known. |
 | `modpack search [words]`, `modpack show ID` | Search by text and repeated `--tag TAG`. Restrict with `--source URL`. Show takes a published id and returns one listing. |
 | `modpack new --name NAME` | Optional `--icon PNG`, `--from-profile`. Returns the installed row, including the folder to use next. |
-| `modpack check FILE` | Read the package, verify bundled content, return manifest fields, presets, uncompressed size and content hash. `--check-index` requires only default-source pins. For the index, `--mod-dir ROOT` supplies `ROOT/owner/name/version/mod.toml` for every pin; a GameBanana pin with none there has no manifest checked and is named in `unchecked`; it still stands in the resolve by its declared id, version and switch, so a mod that depends on it passes. |
-| `modpack plan FILE_OR_ID` | Inspect without installing. The result includes the release, permissions, code and unsafe status, added, removed, moved and conflicting ids, missing mods and matching folders. Use `--pack FOLDER` for a specific update. The boolean `update` distinguishes a proposed merge from a new installation. |
+| `modpack check FILE` | Read the package, verify bundled content, return manifest fields, presets, uncompressed size, content hash and `games`, the games all its mods are for (`*`: any; mods of different games: refused). `--check-index` requires only default-source pins. For the index, `--mod-dir ROOT` supplies `ROOT/owner/name/version/mod.toml` for every pin; a GameBanana pin with none there has no manifest checked and is named in `unchecked`; it still stands in the resolve by its declared id, version and switch, so a mod that depends on it passes. |
+| `modpack plan FILE_OR_ID` | Inspect without installing. The result includes the release, permissions, code and unsafe status, added, removed, moved and conflicting ids, missing mods, matching folders and `games`: the games all its mods are for (null while the source of one has not said). A pack for another game than the profile's gets its plan too. Use `--pack FOLDER` for a specific update. The boolean `update` distinguishes a proposed merge from a new installation. |
 | `modpack install FILE_OR_ID` | Use `--copy` for another installation. Pass the preview's `--sha256 HASH` to reject a changed download. IDs may have an exact `@version` suffix. |
 | `modpack update FILE_OR_ID --pack FOLDER` | Same id, newer version. Takes `--sha256 HASH` and repeated `--keep ID`. |
 | `modpack reset FOLDER` | Put back the installed release's list and presets. Keeps saves. |
@@ -29,7 +29,7 @@ success, 1 for a failed operation and 2 for usage errors. Play, build and info k
 | `modpack export FOLDER --id ID --version X.Y.Z --out FILE` | Takes `--name`, `--icon PNG`, `--summary`, `--description`, `--long-description FILE`, `--license`, `--source-code`, `--longshot`, repeated `--author`, `--tag`, `--screenshot`, and switches `--presets`, `--check-index`. |
 | `mod --modpack FOLDER COMMAND` | Use the pack's profile with all the ordinary mod operations. The cache and sources are shared. |
 | `fits [--modpack FOLDER] --versions TAG,TAG` | Returns `versions`, each with `version`, `fits` and `reason`. Accepts repeated `--version-info FILE`. |
-| `version-info --version TAG` | The version, API, features (those a player's game of the supported build has, judged by the game's own rules from its site tables: its hook sites and named locations; no game runs, so Preview features and those only a running game can tell, `net`, `ipc`, `world.cast` and `world.overlap`, are left out), enabled system mod versions (`system_mods`) and game build for a release. Publish the result object as `longshot-version.json`. |
+| `version-info --version TAG` | The version, API, features (those a player's game of the supported build has, judged by the game's own rules from its site tables: its hook sites and named locations; no game runs, so Preview features and those only a running game can tell, `net`, `ipc`, `world.cast` and `world.overlap`, are left out), enabled system mod versions (`system_mods`), game build and [supported games](build.md#games) (`games`) for a release. `features` and `game_build` are the default game's; `by_game` has the others', `{"<id>": {"build", "features"}}`. Publish the result object as `longshot-version.json`. |
 | `info`, `build`, `play` with `--modpack FOLDER` | Inspect, prepare or play that list. The normal play switches including `--safe-start` still apply. |
 
 A version outside the declared range fails immediately. A result of `fits: null` means the builder lacks a
@@ -142,8 +142,9 @@ A later preset can then take effect.
 4. The active pack supplies its own `mods/`, `saves/`, `modstore/` and mod settings. The parent supplies the
    game, licences, graphics, controls, language and environment. The builder sets `LONGSHOT_PROFILE` to that
    parent and `LONGSHOT_MODPACK` to the absolute pack folder for this run. A start without a pack clears the latter.
-5. The normal code-mod stamp selects `builds/default` or `builds/<stamp>`. Successful preparation records the
-   version and stamp under `build` in `modpack.json`. It leaves the selected version alone until the launcher
+5. The profile's game and the normal code-mod stamp select the [game folder](build.md#games). Successful preparation
+   records under `build` in `modpack.json` the `version`, the `stamp` and the `folder`, its path in the version's
+   `builds` with `/` between the names. It leaves the selected version alone until the launcher
    finishes registration or play starts. A successful start records the selected version and UTC play time. Cleaners need to
    collect every profile and pack reference before deleting an unused build.
 6. When the loaded mods choose separate saves, the game records the folder name in

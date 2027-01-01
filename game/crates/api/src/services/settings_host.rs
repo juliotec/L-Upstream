@@ -2010,6 +2010,7 @@ impl SettingsHostApi for Services {
             "upscaler": link::status().and_then(|s| upscaler_id(s.upscaler)),
             "absent": games::running().absent().collect::<Vec<_>>(),
             "supported": games::running().supported(),
+            "otherVersion": games::running_other_version().map(|g| json!({"name": g.name, "versions": g.versions})),
         }))
     }
 

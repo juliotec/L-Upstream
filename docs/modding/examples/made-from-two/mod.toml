@@ -4,3 +4,6 @@ name = "Made From Two"
 version = "0.1.0"
 license = "CC0-1.0"
 requires = ["content.patch.assetSources"]
+
+[game]
+ids = ["oot"]

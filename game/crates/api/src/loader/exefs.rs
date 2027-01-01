@@ -226,7 +226,11 @@ impl Loader {
         let manifest_exefs: Vec<String> = self
             .rows
             .iter()
-            .filter(|r| r.kind == (RowKind::Manifest { package: false }) && !r.system)
+            .enumerate()
+            .filter(|(i, r)| {
+                r.kind == (RowKind::Manifest { package: false }) && !r.system && !self.for_another_game(*i)
+            })
+            .map(|(_, r)| r)
             .filter(|r| self.manifest(&r.id).is_some_and(|m| m.lists(Permission::Exefs)))
             .map(|r| r.id.clone())
             .collect();

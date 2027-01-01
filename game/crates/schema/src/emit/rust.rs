@@ -570,7 +570,7 @@ pub fn rust(s: &Schema) -> String {
     let _ = writeln!(o, "/// What a feature names.\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]");
     let _ = writeln!(
         o,
-        "pub enum FeatureKind {{\n    Namespace,\n    Function,\n    Option,\n    Event,\n    Filter,\n    Module,\n    Field,\n    Manifest,\n}}\n"
+        "pub enum FeatureKind {{\n    Namespace,\n    Function,\n    Option,\n    Event,\n    Filter,\n    Module,\n    Field,\n    Manifest,\n    Host,\n}}\n"
     );
     let _ = writeln!(
         o,
@@ -605,6 +605,7 @@ pub fn rust(s: &Schema) -> String {
             crate::model::FeatureKind::Module => "Module",
             crate::model::FeatureKind::Field => "Field",
             crate::model::FeatureKind::Manifest => "Manifest",
+            crate::model::FeatureKind::Host => "Host",
         };
         let _ = writeln!(o, "            Feature::{} => FeatureKind::{kind},", camel(&f.name));
     }
@@ -646,8 +647,8 @@ pub fn rust(s: &Schema) -> String {
         opt(n.parent.as_deref().map(|p| format!("Namespace::{}", camel(p))))
     });
     ns_fn(&mut o, "The module it is in.", "module(self) -> &'static str", &|n| lit(&n.module));
-    ns_fn(&mut o, "Whether it is a game's own, not Longshot's.", "is_a_games(self) -> bool", &|n| {
-        n.game.is_some().to_string()
+    ns_fn(&mut o, "The game whose own it is, by its package's id.", "game(self) -> Option<&'static str>", &|n| {
+        opt(n.game.as_deref().map(lit))
     });
     ns_fn(&mut o, "Its feature (none for the module longshot's own).", "feature(self) -> Option<Feature>", &|n| {
         feature_expr((n.name != ROOT_NS).then_some(n.name.as_str()))

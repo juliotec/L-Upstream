@@ -10,6 +10,7 @@ permissions = ["gfx.shader"]
 requires = ["gfx.outputEffect"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]
 
 [[settings]]

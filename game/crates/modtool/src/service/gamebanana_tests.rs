@@ -84,7 +84,7 @@ fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
 fn gamebanana_is_off_until_turned_on_and_never_the_games() {
     let w = World::new("gb-off");
     w.cli(Op::Gamebanana(GamebananaSwitch { on: Some(false) }));
-    assert_eq!(w.cli(Op::Gamebanana(GamebananaSwitch::default())), json!({"on": false}));
+    assert_eq!(w.cli(Op::Gamebanana(GamebananaSwitch::default())), json!({"on": false, "offered": true}));
     // (every op that asks GameBanana says it is off by its own code, not `refused`: the switch alone still answers)
     for op in [
         Op::GamebananaSearch(GamebananaSearch::default()),

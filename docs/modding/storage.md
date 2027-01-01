@@ -349,12 +349,16 @@ Without a launcher profile, all three scopes live under the user folder, beside 
 
 ```
 <user folder>/modstore/
-  global/<owner>~<name>.json                         global
+  global/<owner>~<name>.json                         global, of the default game
+  global/<title id>/<owner>~<name>.json              global, of another game
   profile/<list>/<owner>~<name>.json                 profile; <list> is "default" or "list-<16 hex digits>"
   save/<user id>/slot_NN/<owner>~<name>.json         save, of save slot NN
   save/<user id>/slot_NN/.profiles/<profile>/<owner>~<name>.json
                                                      save, of slot NN of a save profile (below)
 ```
+
+A profile is for one game, so `profile` and `save` are too. `global` is shared by all the profiles of one game, never by
+two games: a mod of several games has a `global` in each.
 
 A launcher profile keeps the `save` scope under `<profile>/saves/modstore/`. An installed pack has two
 roots of its own. Here `<pack>` stands for `<profile>/modpacks/<folder>`.

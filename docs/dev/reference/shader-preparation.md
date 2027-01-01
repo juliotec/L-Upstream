@@ -5,6 +5,28 @@ of them, and the files this leaves in the shader cache folder: the game folder's
 for a profile (play's) the shared one in the builder's cache, `<cache>/shaders/<translator stamp>/<driver>/`, which the
 game is told in `LONGSHOT_SHADER_CACHE` ([where things are](build.md#where-things-are)).
 
+## The shader list
+
+`longshot_shaders.bin` holds the game's shader programs, for step 1 below. The build's finish makes it from the player's own files
+(the step `shader-list` of the game's [package](../../../games/README.md)), and it stays on their PC. There are two ways:
+
+- **Every program** (a package that names no places): the archives of its folders read whole
+  (`builder/crates/build-assets/src/census.rs`).
+- **The programs the shipped pipeline lists name** (a package with `[[programs]]`; `named.rs`). These games hold far more than play
+  uses: one has 131,000 stages of 4 GB, of which its lists name some 400. The list is then a few megabytes, and the first start's
+  preparation short.
+
+A pipeline list names a stage by a hash of it, the renderer's `code_key`. So the build does not have to understand each archive: it
+unpacks a file (`archives.rs`), finds the control sections in it by their magic, tries the few places their code can be, and takes
+a stage only when its hash is a named one. In the game's own code, where nothing says which code is whose, it tries every eighth
+byte within 128 KB. No hash, no stage: nothing is guessed.
+
+It reads the places in the package's order, each from its start to its end, and stops as soon as every name is found. What it
+found is kept in the work folder (`assets/named/`) for these game files: the next build reads nothing, one with a changed pipeline
+list looks for the new names alone, and a name that was in none of the files is not looked for again. The build's log says what came
+of it: `the shader list: 652 of the 659 shaders the pipeline lists name found in 8.7 s (555 of 562 programs, 7.7 MB)`. A file it
+cannot read is a line there and never fails the build. A program that was not found compiles in play, as every program did before.
+
 ## The run
 
 A build's last step starts the game it has just built with `--prepare-shaders`

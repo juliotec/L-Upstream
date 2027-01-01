@@ -1,4 +1,4 @@
-//! The emulators on this PC and their mods for this game (`mod emulators`): the launcher's scan, here. Yuzu's family
+//! The emulators on this PC and their mods for the profile's game (`mod emulators`): the launcher's scan, here. Yuzu's family
 //! (Eden and its forks, yuzu, suyu, sudachi, citron, torzu) keeps mods in `<data>/load/<title id>/<mod>/` (or the
 //! `load_directory` its `qt-config.ini` names) and `<data>/sdmc/atmosphere/contents/<title id>/`; Ryujinx in
 //! `<data>/mods/contents/<title id>/<mod>/` and `<data>/sdcard/atmosphere/contents/<title id>/`. Folders are read,
@@ -8,9 +8,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-
-/// The game's title id, as the emulators name its folders (any case).
-pub const TITLE: &str = "0400486024DEC000";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Layout {
@@ -110,10 +107,11 @@ fn folders(p: &Path) -> Vec<PathBuf> {
     v
 }
 
-fn title_folders(p: &Path) -> Vec<PathBuf> {
+/// The folders in `p` of the game `title` (its id, in any case).
+fn title_folders(p: &Path, title: &str) -> Vec<PathBuf> {
     folders(p)
         .into_iter()
-        .filter(|f| f.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(TITLE)))
+        .filter(|f| f.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(title)))
         .collect()
 }
 
@@ -152,20 +150,20 @@ fn value<'a>(ini: &'a Ini, s: &str, k: &str) -> Option<&'a str> {
     ini.get(s).and_then(|m| m.get(k)).map(String::as_str).filter(|v| !v.is_empty())
 }
 
-fn is_title(v: &str) -> bool {
+fn is_title(v: &str, title: &str) -> bool {
     let v = v.trim();
-    if let (Ok(n), Ok(t)) = (v.parse::<u64>(), u64::from_str_radix(TITLE, 16)) {
+    if let (Ok(n), Ok(t)) = (v.parse::<u64>(), u64::from_str_radix(title, 16)) {
         return n == t;
     }
-    v.trim_start_matches("0x").trim_start_matches("0X").eq_ignore_ascii_case(TITLE)
+    v.trim_start_matches("0x").trim_start_matches("0X").eq_ignore_ascii_case(title)
 }
 
 /// The add-ons a yuzu-family emulator switched off for this game (`DisabledAddOns`).
-fn disabled(ini: &Ini) -> Vec<String> {
+fn disabled(ini: &Ini, title: &str) -> Vec<String> {
     let Some(s) = ini.get("disabledaddons") else { return Vec::new() };
     let mut off = Vec::new();
     for (k, v) in s {
-        let Some(n) = k.strip_suffix("\\title_id").filter(|_| is_title(v)) else { continue };
+        let Some(n) = k.strip_suffix("\\title_id").filter(|_| is_title(v, title)) else { continue };
         let pre = format!("{n}\\disabled\\");
         off.extend(s.iter().filter(|(k, _)| k.starts_with(&pre) && k.ends_with("\\d")).map(|(_, d)| d.clone()));
     }
@@ -173,9 +171,9 @@ fn disabled(ini: &Ini) -> Vec<String> {
 }
 
 /// Ryujinx's switches for this game's mods (`games/<title id>/mods.json`), by path and by name.
-fn ryujinx_switches(data: &Path) -> (BTreeMap<PathBuf, bool>, BTreeMap<String, bool>) {
+fn ryujinx_switches(data: &Path, title: &str) -> (BTreeMap<PathBuf, bool>, BTreeMap<String, bool>) {
     let (mut by_path, mut by_name) = (BTreeMap::new(), BTreeMap::new());
-    for g in title_folders(&data.join("games")) {
+    for g in title_folders(&data.join("games"), title) {
         let f = g.join("mods.json");
         if !std::fs::symlink_metadata(&f).is_ok_and(|m| m.is_file() && m.len() <= 4 << 20) {
             continue;
@@ -271,7 +269,7 @@ fn name_of(p: &Path) -> String {
 /// already}], looked: [folders]}`; `enabled` is null when the emulator's switch is not known; `already` the profile's
 /// mods/ folder with the same files (by [`fingerprint`]), or null. `mod import <folder>` imports one.
 #[must_use]
-pub fn scan(places: &Places<'_>, mods_dir: Option<&Path>) -> Value {
+pub fn scan(places: &Places<'_>, title: &str, mods_dir: Option<&Path>) -> Value {
     let mut groups: Vec<(PathBuf, Layout, Vec<&Emulator>)> = Vec::new();
     let mut looked: Vec<String> = Vec::new();
     for e in EMULATORS {
@@ -325,11 +323,11 @@ pub fn scan(places: &Places<'_>, mods_dir: Option<&Path>) -> Value {
                 .then(|| value(&ini, "data storage", "load_directory"))
                 .flatten();
             let load = custom.map_or_else(|| data.join("load"), |d| data.join(d));
-            let off = disabled(&ini);
+            let off = disabled(&ini, title);
             // (no settings file: the switches are not known)
             let known = !ini.is_empty();
             let switch = |n: &str| known.then(|| !off.iter().any(|o| o == n));
-            for t in title_folders(&load) {
+            for t in title_folders(&load, title) {
                 for m in folders(&t).into_iter().filter(|m| has_mod_folders(m)) {
                     let n = name_of(&m);
                     let on = switch(&n);
@@ -337,16 +335,16 @@ pub fn scan(places: &Places<'_>, mods_dir: Option<&Path>) -> Value {
                 }
             }
             let sdmc = data.join("sdmc/atmosphere/contents");
-            for t in title_folders(&sdmc).into_iter().filter(|t| has_mod_folders(t)) {
+            for t in title_folders(&sdmc, title).into_iter().filter(|t| has_mod_folders(t)) {
                 push("SDMC".into(), &t, &sdmc, switch("SDMC"));
             }
             [load, sdmc]
         } else {
-            let (by_path, by_name) = ryujinx_switches(&data);
+            let (by_path, by_name) = ryujinx_switches(&data, title);
             let any = !by_path.is_empty() || !by_name.is_empty();
             let switch = |f: &Path, n: &str| by_path.get(f).or_else(|| by_name.get(n)).copied().or(any.then_some(true));
             let contents = data.join("mods/contents");
-            for t in title_folders(&contents) {
+            for t in title_folders(&contents, title) {
                 for m in folders(&t).into_iter().filter(|m| has_mod_folders(m)) {
                     let n = name_of(&m);
                     let on = switch(&m, &n);
@@ -354,7 +352,7 @@ pub fn scan(places: &Places<'_>, mods_dir: Option<&Path>) -> Value {
                 }
             }
             let sd = data.join("sdcard/atmosphere/contents");
-            for t in title_folders(&sd).into_iter().filter(|t| has_mod_folders(t)) {
+            for t in title_folders(&sd, title).into_iter().filter(|t| has_mod_folders(t)) {
                 let on = switch(&t, "SD card");
                 push("SD card".into(), &t, &sd, on);
             }
@@ -398,7 +396,7 @@ mod tests {
         let mods = s.path().join("profile/mods");
         s.write("profile/mods/local~grass/romfs/a.bin", "a");
         s.write("profile/mods/local~grass/mod.toml", "");
-        let r = scan(&Places { getenv: &env, windows: false }, Some(&mods));
+        let r = scan(&Places { getenv: &env, windows: false }, "0400486024dec000", Some(&mods));
         let names: Vec<&str> = r["emulators"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["Eden / Lichii / Frizti (Fritchii) / Orchid / PokeDinner", "Ryujinx"]);
         let mods: Vec<(&str, Value, bool)> = r["mods"]

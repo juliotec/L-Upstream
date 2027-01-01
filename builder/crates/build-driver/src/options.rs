@@ -22,6 +22,14 @@ pub enum GameSource {
 }
 
 impl GameSource {
+    /// The copy as the player chose it: the .nup, or the dump's folder.
+    pub fn copy(&self) -> &Path {
+        match self {
+            GameSource::Nup(p) => p,
+            GameSource::Folder { exefs, .. } => exefs.parent().unwrap_or(exefs),
+        }
+    }
+
     /// `--game`'s value: a .nup file, or a folder with `romfs` and `exefs` in it; said plainly when it is neither,
     /// before any folder is made (a launcher's path, not a trace half way in).
     pub fn from_path(path: &Path) -> Result<GameSource> {
@@ -282,6 +290,8 @@ pub struct BuildOptions {
     /// play's crate::play::RebuildReason::Upscaler): one not there stops the build before the game folder is touched;
     /// Streamline's runtime not there is deferred (crate::runtimes::SL_DEFERRED) to a Rebuild.
     pub cache_only: bool,
+    /// The game the profile plays: any other, or another version of it, stops the build. `None`: any (a developer's build).
+    pub played: Option<crate::play::PlayedGame>,
     /// `dev runtime`'s build (crate::dev_runtime): the base's files linked where they are the same, the caches seeded
     /// before and published after a preparation. `None`: an ordinary build.
     pub runtime: Option<crate::dev_runtime::Runtime>,
@@ -314,6 +324,7 @@ impl BuildOptions {
             stamp: None,
             shaders_only: false,
             cache_only: false,
+            played: None,
             runtime: None,
             prebuilt_runtime: crate::prebuilt_runtime::switch(crate::env),
         }

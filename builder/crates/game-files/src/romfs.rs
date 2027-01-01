@@ -541,6 +541,30 @@ impl Index {
         rel.is_empty() || self.entries.get(i).is_some_and(|e| e.name.starts_with(&prefix))
     }
 
+    /// Whether a part of the file `rel` can be read without the rest ([`Index::read_at`]).
+    pub fn in_pieces(&self, rel: &str) -> bool {
+        self.find(rel).is_some_and(|e| self.nx.is_some() || e.codec == 0)
+    }
+
+    /// `len` bytes of a file from `at`, of one kept in pieces ([`Index::in_pieces`]).
+    pub fn read_at(&self, rel: &str, at: u64, len: usize) -> Result<Vec<u8>> {
+        let e = self.find(rel).ok_or_else(|| Error::format("romfs", format!("no file {rel}")))?;
+        if at.checked_add(len as u64).is_none_or(|end| end > e.size) {
+            return Err(Error::format(rel, "read past its end"));
+        }
+        if let Some(nx) = &self.nx {
+            return nx.read_at(&self.file, e.offset, e.stored, at, len);
+        }
+        if e.codec != 0 {
+            return Err(Error::format(rel, "kept as one frame"));
+        }
+        let mut data = vec![0u8; len];
+        if read_at(&self.file, &mut data, e.offset + at).at(&self.nup)? != len {
+            return Err(Error::format(self.nup.display().to_string(), format!("{rel} is cut short")));
+        }
+        Ok(data)
+    }
+
     /// A whole file's bytes.
     pub fn read(&self, rel: &str) -> Result<Vec<u8>> {
         let e = self.find(rel).ok_or_else(|| Error::format("romfs", format!("no file {rel}")))?;
@@ -710,6 +734,11 @@ mod tests {
         let idx = Index::open(&d.join(INDEX_FILE)).unwrap();
         assert!(idx.read("big.bin").unwrap() == crate::testdata::text(), "a zstd-stored file decoded");
         assert_eq!(idx.read("Pack/ZsDic.pack.zs").unwrap()[..4], crate::zstd::MAGIC);
+        let raw = idx.entries().iter().find(|e| e.codec == 0 && e.size > 4).unwrap().name.clone();
+        let whole = idx.read(&raw).unwrap();
+        assert!(idx.in_pieces(&raw) && !idx.in_pieces("big.bin"));
+        assert_eq!(idx.read_at(&raw, 3, whole.len() - 3).unwrap(), whole[3..]);
+        assert!(idx.read_at(&raw, 4, whole.len() - 3).is_err() && idx.read_at("big.bin", 0, 1).is_err());
         assert_eq!(idx.read("Model/Wall_Alb.bntx.zs").unwrap(), idx.read("Model/Wall2_Alb.bntx.zs").unwrap());
         assert!(idx.is_dir("Pack") && idx.is_dir("System/Resource") && !idx.is_dir("Pac") && !idx.is_dir("big.bin"));
         assert_eq!(idx.read("System/Resource/empty.txt").unwrap().len(), 0);

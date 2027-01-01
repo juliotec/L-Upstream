@@ -8,3 +8,6 @@ license = "CC0-1.0"
 id = "en-US-x-pirate"
 name = "English (Pirate)"
 base = "en-US"
+
+[game]
+ids = ["oot"]

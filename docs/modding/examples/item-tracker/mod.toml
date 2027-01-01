@@ -10,4 +10,5 @@ permissions = ["state.read", "items.read"]
 requires = ["items"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

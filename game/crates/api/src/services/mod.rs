@@ -123,6 +123,8 @@ pub struct ServicesConfig {
     pub disk: Arc<dyn Disk>,
     /// `<user>/modstore`.
     pub storage_root: PathBuf,
+    /// The game's own folder of the `global` stores (`StorageConfig::title`).
+    pub storage_title: Option<String>,
     /// `<profile>/saves/modstore` when the run keeps its saves in a launcher profile: the per-save stores' root (`StorageConfig`'s
     /// `save_root`) and of the mods' grant queue ([`items::journal_path`]); `None` under `storage_root`.
     pub save_storage_root: Option<PathBuf>,
@@ -313,6 +315,7 @@ impl Services {
         let storage = Storage::new(StorageConfig {
             disk: Arc::clone(&cfg.disk),
             root: cfg.storage_root,
+            title: cfg.storage_title,
             save_root: cfg.save_storage_root,
             save_profile: cfg.save_profile,
             mods_list: cfg.mods_list,
@@ -407,6 +410,7 @@ impl Services {
         ServicesConfig {
             disk,
             storage_root: "/u/modstore".into(),
+            storage_title: None,
             save_storage_root: None,
             save_profile: None,
             launcher_profile: false,

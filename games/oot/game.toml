@@ -6,6 +6,8 @@ title = "0400486024dec000"
 builds = ["e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"]
 versions = ["1.1.1"]
 updates = [131072]
+saves = "slots"
+gamebanana = 26242
 dump_size = "a complete dump is about 23.8 GB, an incomplete one 23.3 GB"
 finish = ["shader-list", "pipelines"]
 # (rows of every game's mods that do nothing in it: it never asks for a Joy-Con 2's mouse sensor)

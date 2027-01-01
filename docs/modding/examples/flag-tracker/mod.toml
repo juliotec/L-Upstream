@@ -9,4 +9,5 @@ entry = "src/main.ts"
 permissions = ["state.read"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

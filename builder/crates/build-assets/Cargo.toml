@@ -18,6 +18,7 @@ crc32fast.workspace = true
 flate2.workspace = true
 game-files.workspace = true
 games.workspace = true
+lz4_flex.workspace = true
 lzma-rs.workspace = true
 png.workspace = true
 ruzstd.workspace = true

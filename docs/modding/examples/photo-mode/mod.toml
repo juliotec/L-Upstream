@@ -11,6 +11,7 @@ requires = ["camera.state", "camera.override", "input.action", "input.pad.interc
 claims = ["camera"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]
 
 [[settings]]

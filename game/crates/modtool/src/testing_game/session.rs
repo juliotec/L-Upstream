@@ -301,6 +301,7 @@ impl Session {
         let config = move |disk: &Arc<TestDisk>, options: Arc<dyn api::settings::OptionsFile>| ServicesConfig {
             disk: Arc::clone(disk) as Arc<dyn api::disk::Disk>,
             storage_root: TestDisk::user().join("modstore"),
+            storage_title: None,
             save_storage_root: None,
             save_profile: None,
             launcher_profile: false,

@@ -37,11 +37,35 @@ pub fn mods_stamp(profile: &Path, store: Option<&Path>) -> Option<String> {
     Scan::read(Some(profile), store).mods_stamp()
 }
 
-/// The game folder of the version folder at `version` for the code mods' stamp `mods`: `builds/<stamp>`, or
-/// `builds/default`.
+/// The game a profile plays, as its game folder is named by it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlayedGame {
+    /// Its program id; none, the default game.
+    pub title: Option<String>,
+    /// The build of it (`profile.json`'s `game_build`); none, its package's first ([`crate::checks::build_named`]).
+    pub build: Option<String>,
+}
+
+impl PlayedGame {
+    /// Its program id, the default game's too.
+    #[must_use]
+    pub fn program(&self) -> &str {
+        self.title.as_deref().unwrap_or(games::default_title())
+    }
+}
+
+/// The game folder in a version's `builds` of `game` for the code mods' stamp `mods`: `<stamp>` or `default`, in a folder
+/// of the game's title for every game but the default one, with `-<build>` after it for every build but its package's
+/// first, so two versions of a game never share one.
 #[must_use]
-pub fn game_folder(version: &Path, mods: Option<&str>) -> PathBuf {
-    version.join(BUILDS).join(mods.unwrap_or(DEFAULT_BUILD))
+pub fn game_folder(builds: &Path, game: &PlayedGame, mods: Option<&str>) -> PathBuf {
+    let own = game.title.as_deref().filter(|t| games::is_title(t) && *t != games::default_title());
+    let dir = own.map_or_else(|| builds.to_path_buf(), |t| builds.join(t));
+    let name = mods.unwrap_or(DEFAULT_BUILD);
+    match game.build.as_deref().filter(|b| games::is_short_build(b)) {
+        Some(build) => dir.join(format!("{name}-{build}")),
+        None => dir.join(name),
+    }
 }
 
 /// The permission a manifest mod's own sites need.
@@ -184,6 +208,19 @@ impl Choices {
 pub fn ordered(profile: Option<&Path>, store: Option<&Path>, choices: &Choices) -> Vec<ManifestMod> {
     let mods = hashed(profile, store);
     kept(&mods, choices, |m| choices.on(m)).into_iter().map(|h| h.m.clone()).collect()
+}
+
+/// Why the build of `game` takes no code of `m`, one of `mods` ([`ordered`]'s): it is for another game, or an inline
+/// submod of a campaign that is. A mod of the emulators' layout is its profile's game's.
+#[must_use]
+pub fn another_game(m: &ManifestMod, mods: &[ManifestMod], game: games::Target<'_>) -> Option<String> {
+    let campaign = m.campaign.as_ref().and_then(|c| mods.iter().find(|o| o.campaign.is_none() && o.id == *c));
+    [Some(m), campaign].into_iter().flatten().filter(|m| !m.manifest.is_empty()).find_map(|m| {
+        let scripts = ::code_mods::manifest_of(&m.manifest).is_none_or(|h| h.scripts);
+        let files_only = !scripts && m.files.iter().all(|(n, _)| n != SITES);
+        let other = !game.takes(m.games.as_deref(), files_only);
+        other.then(|| format!("{} is for another game ({})", m.id, game.names_of(m.games.as_deref())))
+    })
 }
 
 /// How the packs a pack's campaign reuses are found (`[campaign] uses`: `modtool::packs::pack_uses`, the pack's

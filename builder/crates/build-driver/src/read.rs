@@ -80,11 +80,8 @@ pub fn unavailable_text(u: &modtool::service::Unavailable) -> String {
 
 impl GameFiles for ReadStage {
     fn check(&self, game: &GameSource) -> Result<Check> {
-        let (ok, build, text) = match game {
-            GameSource::Nup(p) => checks::check(Some(p), None)?,
-            GameSource::Folder { exefs, .. } => checks::check(None, Some(exefs))?,
-        };
-        Ok(Check { ok, build, text })
+        let (nup, exefs) = game.files();
+        checks::check(nup, exefs)
     }
 
     fn disk(&self, folder: &Path) -> Disk {
@@ -108,7 +105,9 @@ impl GameFiles for ReadStage {
         r: &Reporter,
     ) -> Result<Patches> {
         let main = nso::Nso::load(&exefs.join("main"))?;
-        let mods = manifest_mods(profile, &mut |l| r.log(l))?;
+        let mut mods = manifest_mods(profile, &mut |l| r.log(l))?;
+        let (store, built) = (crate::play::mod_store(), crate::modsites::game_of(exefs));
+        crate::modsites::of_game(&mut mods, profile, Some(&store), built, &mut |l| r.log(l));
         // (the mods' code modules, placed where the console's loader puts them: image::build::layout)
         let mut modules = game_files::modules::collect(&mods, &mut |l| r.log(l));
         // (the option each mod's setting chooses now: built in where the mod can't be a switch)
@@ -411,10 +410,10 @@ pub fn title_of(staging: &Path, out: &Path) -> (Option<String>, Option<Vec<u8>>)
     }
 }
 
-/// The read stage's exefs ([`GameFiles::read_exefs`]): a player's of any game the packages say can be built
-/// ([`checks::check_supported_build`]); with `builds`, of one of those alone (each a build id's start), for a test's
-/// synthetic game, a build of its own (builder/crates/synthetic-game). The game's name and icon are kept in `staging` (the finish's folder: the game
-/// folder gets them at the swap).
+/// The read stage's exefs ([`GameFiles::read_exefs`]): a player's of any game (whether it is built is the build's to ask:
+/// [`checks::check_support`]); with `builds`, of one of those alone (each a build id's start), for a test's synthetic
+/// game, a build of its own (builder/crates/synthetic-game). The game's name and icon are kept in `staging` (the
+/// finish's folder: the game folder gets them at the swap).
 pub fn read_exefs_of(
     game: &GameSource,
     exefs: &Path,
@@ -425,18 +424,17 @@ pub fn read_exefs_of(
     // (made again from nothing: a module an earlier build or another dump left would be loaded with these)
     fsx::remove_tree(exefs)?;
     let mut read = GameRead::default();
-    let mut version = title::Version::default();
     match game {
         GameSource::Nup(p) => {
             let n = Nup::open(p)?;
             let t = n.pick_title(None)?;
-            version = title::version_of_nup(&n);
             // (beside its place, then renamed: a read stopped half way leaves no exefs that looks whole)
             let part = exefs.with_extension("part");
             fsx::remove_tree(&part)?;
             nup::extract(&n, t, &part, Some(Part::Exefs), &mut |_| {})?;
             fsx::rename(&part.join(Part::Exefs.name()), exefs).at(exefs)?;
             fsx::remove_tree(&part)?;
+            read.version = title::version_of_nup(&n);
             // (the game's own name and icon: nothing here stops a build)
             match title::from_nup(&n) {
                 Ok(Some((name, icon))) => {
@@ -456,22 +454,24 @@ pub fn read_exefs_of(
         }
     }
     checks::check_modules(exefs)?;
-    read.game = match builds {
-        Some(b) => checks::check_build_in(exefs, b)?,
-        None => checks::check_supported_build(exefs, &version)?,
+    read.support = match builds {
+        Some(b) => games::Support::Made(checks::check_build_in(exefs, b)?),
+        None => checks::support(exefs)?,
     };
+    read.game = read.support.package();
+    read.program = checks::program_of(read.support, checks::title_of(exefs));
     read.build_id = checks::main_build_id(exefs)?;
     // (into the game folder's data/, for its starts: games::NOTE)
     std::fs::create_dir_all(staging).at(staging)?;
     fsx::write_if_changed(&staging.join(games::NOTE), format!("{}\n", read.build_id).as_bytes())?;
     let (name, icon) = title::kept(staging);
-    let title = std::fs::read(exefs.join("main.npdm")).ok().and_then(|b| games::title_of_npdm(&b));
     // (as a package's game.toml names them: 40 digits, 32 when the rest is zeros)
     let named = if read.build_id[32..].bytes().all(|c| c == b'0') { 32 } else { 40 };
     r.log(format!(
-        "the game: {}, title {}, build {}, named {}, {}",
-        read.game.name,
-        title.map_or_else(|| "not known".into(), |t| format!("{t:016x}")),
+        "the game: {} ({}), title {}, build {}, named {}, {}",
+        read.support.game().map_or(read.game.name.as_str(), |g| &g.name),
+        read.support.word(),
+        read.program.map_or_else(|| "not known".into(), |t| format!("{t:016x}")),
         &read.build_id[..named],
         name.as_deref().unwrap_or("Longshot"),
         if icon.is_some() { "with its icon" } else { "no icon" }
@@ -503,7 +503,8 @@ mod tests {
         std::fs::write(d.join("game.nup"), nup.build()).unwrap();
         let r = Reporter::to(Format::Text, Box::new(Vec::new()));
         let read = read_exefs_of(&GameSource::Nup(d.join("game.nup")), &d.join("exefs"), &d.join("staging"), &r, None);
-        let said = read.expect_err("another build of the game").to_string();
+        let read = read.unwrap();
+        let said = checks::check_support(read.support, &read.build_id, &read.version, false).unwrap_err().to_string();
         assert!(said.contains("Update the game on your console to 1.1.1"), "{said}");
         std::fs::remove_dir_all(&d).unwrap();
     }

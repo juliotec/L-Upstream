@@ -13,4 +13,5 @@ permissions = ["state.read", "ui.hud", "input.write", "content.add"]
 requires = ["game.state", "game.update"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

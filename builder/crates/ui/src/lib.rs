@@ -82,7 +82,24 @@ pub struct Module {
 }
 
 /// The builder's check of a copy of the game ([`Setup::check`]): its refusal, said to the player.
-pub type CopyCheck = fn(&std::path::Path) -> Result<(), String>;
+#[derive(Clone)]
+pub struct CopyCheck(Arc<CheckFn>);
+
+/// What a [`CopyCheck`] runs.
+type CheckFn = dyn Fn(&std::path::Path) -> Result<(), String> + Send + Sync;
+
+impl CopyCheck {
+    /// `check` as one.
+    pub fn new(check: impl Fn(&std::path::Path) -> Result<(), String> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(check))
+    }
+}
+
+impl std::fmt::Debug for CopyCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CopyCheck")
+    }
+}
 
 /// What the setup shows ([`Ui::setup`]).
 #[derive(Clone, Debug, Default)]
@@ -566,7 +583,7 @@ impl Ui {
         let full_after_setup = Arc::downgrade(&self.state);
         let (tx, rx) = mpsc::channel::<Option<SetupAnswer>>();
         let ask = ask.clone();
-        let (check, goes_on) = (ask.check, ask.goes_on);
+        let (check, goes_on) = (ask.check.clone(), ask.goes_on);
         let r = slint::invoke_from_event_loop(move || {
             with(|w| {
                 let p = &w.main;
@@ -761,7 +778,7 @@ impl Ui {
                         p.set_picker_open(true);
                         return;
                     };
-                    let Some(check) = check else {
+                    let Some(check) = check.clone() else {
                         finish(path);
                         return;
                     };
@@ -771,7 +788,7 @@ impl Ui {
                     let ticket = CHECK_TICKET.with(|t| t.get() + 1);
                     CHECK_TICKET.with(|t| t.set(ticket));
                     std::thread::spawn(move || {
-                        let verdict = check(&path);
+                        let verdict = check.0(&path);
                         let _ = slint::invoke_from_event_loop(move || {
                             CHECKED.with(|c| {
                                 if let Some(f) = c.borrow().as_ref() {

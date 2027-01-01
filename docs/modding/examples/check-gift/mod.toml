@@ -11,4 +11,5 @@ multiplayer = "all"
 requires = ["items.checked", "items.grant"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

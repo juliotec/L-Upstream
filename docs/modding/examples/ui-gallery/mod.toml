@@ -9,6 +9,7 @@ entry = "src/main.tsx"
 permissions = ["ui.window"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]
 
 [[settings]]

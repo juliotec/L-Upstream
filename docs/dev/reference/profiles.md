@@ -60,6 +60,7 @@ One JSON object, UTF-8 (a byte order mark before it is read and not written):
   "start_slot": "slot_02",
   "last_played": "2026-11-24T21:04:00.0000000Z",
   "copy_of": "default",
+  "title": "0400486024dec000",
   "game": "/games/game.nup",
   "upscalers": ["dlss", "xess"]
 }
@@ -75,6 +76,8 @@ One JSON object, UTF-8 (a byte order mark before it is read and not written):
 | `last_played` | When it last played, ISO 8601 |
 | `copy_of` | The profile it was copied from |
 | `game` | The game copy its builds are made from: a `.nup`, or a dump folder (its `romfs` and `exefs`). A relative path is the profile folder's |
+| `title` | The program id of the game the profile is for, 16 lower-case hex digits: written with its first game file, and a file of another game is refused from then on ([games](build.md#games)). None: the default game |
+| `game_build` | The version of the game it plays: `check`'s `game_build`, the first 8 lower-case hex digits of its build id. It names its game folder, and is the player's yes to a version Longshot does not support. None: the first supported version of the game's package. Whoever writes another `game` writes this too, or takes it out |
 | `mods` | Its mods in their order: a manual mod `{ "id", "path", "on" }` or a source mod `{ "id", "version", "hash", "on" }`, and the loader's own keys (`"granted"`): [below](#mods) |
 | `upscalers` | The upscalers its build includes: `"dlss"`, `"fsr4"`, `"xess"` (the builder's `--upscaler` names, [the build](build.md)) |
 | `language` | The game's language its builds are made in (the builder's `--language` codes); none, the system's. A build puts it in the profile's `settings.ini` as `game_language=` when that has none ([below](#playing-a-profile-longshot_profile)): the game reads only that. Not part of the build's key |
@@ -212,7 +215,7 @@ profile's **mods stamp** (`build_driver::play::mods_stamp`) is its mods with cod
 acceptances (`profile_mods::stamp`, over [`mods-stamp`](../../../game/crates/mods-stamp): the stamp the game checks
 too, [mods](mods.md)). Only the mods and the
 trust: a mod switched that a build takes either way, or mods whose order does not matter moved, changes nothing; no
-mod with code is `builds/default`. A mod's ExeFS patches count in the name whether it is on or off, so switching one
+mod with code is `builds/default` (a game but the default one has both in `builds/<title>/`, and every version but the package's first has `-<game_build>` after the name). A mod's ExeFS patches count in the name whether it is on or off, so switching one
 keeps the folder: a switch's patches are in the build either way (the game sets them at its start), and patches the
 last build fixed in (no switch) are built again in the folder, as the fast check finds from its record
 ([the mods' stamp](builder.md#the-game-folder)). A mod of the emulators' layout whose patches an accepted copy brings

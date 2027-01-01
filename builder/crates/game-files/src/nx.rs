@@ -163,6 +163,28 @@ impl Blocks {
         Ok(out)
     }
 
+    /// `len` bytes of the run from `at`, only the blocks that hold them read.
+    pub(crate) fn read_at(&self, file: &File, first: u64, count: u64, mut at: u64, len: usize) -> Result<Vec<u8>> {
+        let mut out = Vec::with_capacity(len);
+        for b in self.run(first, count)?.as_chunks::<BLOCK>().0 {
+            let size = u64::from(le32(b, 12));
+            if at >= size {
+                at -= size;
+                continue;
+            }
+            if out.len() == len {
+                break;
+            }
+            let end = size.min(at + (len - out.len()) as u64) as usize;
+            out.extend_from_slice(
+                self.read_block(file, b, end)?.get(at as usize..end).ok_or_else(|| bad("short block"))?,
+            );
+            at = 0;
+        }
+        require(out.len() == len, "file range")?;
+        Ok(out)
+    }
+
     pub(super) fn copy(&self, file: &File, r: &Record, sink: &mut dyn Write) -> std::result::Result<(), CopyError> {
         let mut digest = Sha256::new();
         for b in self.run(r.offset, r.stored)?.as_chunks::<BLOCK>().0 {

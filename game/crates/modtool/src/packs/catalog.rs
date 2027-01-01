@@ -162,14 +162,14 @@ pub(super) fn source(cx: &BuilderCx<'_>, pin: &Member) -> Result<Option<Source>>
 }
 
 pub(super) fn release(cx: &BuilderCx<'_>, s: &Source, pin: &Member) -> Option<repo::Release> {
-    Place::new(&cx.cache_dir)
-        .listing(s)
-        .mods
-        .into_iter()
-        .find(|m| m.id == pin.id)?
-        .releases
-        .into_iter()
-        .find(|r| r.version == pin.version && r.sha256 == pin.sha256)
+    listed(cx, s, pin).map(|(_, r)| r)
+}
+
+/// A pack's member as its source lists it: the games it is for, and the release pinned.
+pub(super) fn listed(cx: &BuilderCx<'_>, s: &Source, pin: &Member) -> Option<(Vec<String>, repo::Release)> {
+    let m = Place::new(&cx.cache_dir).listing(s).mods.into_iter().find(|m| m.id == pin.id)?;
+    let games = games::mods_games(m.games());
+    m.releases.into_iter().find(|r| r.version == pin.version && r.sha256 == pin.sha256).map(|r| (games, r))
 }
 
 /// Use a fresh signed listing for a preview on a PC that has never fetched this source.
@@ -198,6 +198,7 @@ pub(super) fn search(cx: &BuilderCx<'_>, a: &Args, words: &[String], show: bool)
         service::fetch_new(&env)?;
     }
     let local = versions::current(cx, None)["version"].as_str().and_then(versions::number);
+    let game = crate::mods_state::Places::of(cx, cx.profile_dir.clone()).game;
     for (url, p) in indexes(cx, true, true, a.value("--source"), None)? {
         if show && p.id != query
             || !format!("{} {} {} {}", p.id, p.name, p.summary, p.tags.join(" ")).to_lowercase().contains(&query)
@@ -214,12 +215,17 @@ pub(super) fn search(cx: &BuilderCx<'_>, a: &Args, words: &[String], show: bool)
             if local.is_some_and(|n| !range.takes(n)) {
                 reason = format!("Needs Longshot {}", r.longshot);
             }
-            let mut mods = Vec::new();
+            let (mut mods, mut games) = (Vec::new(), Vec::new());
             for m in &r.mods {
                 let mut member = json!(m);
                 if let Some(s) = source(cx, m)?
-                    && let Some(release) = release(cx, &s, m)
+                    && let Some((its, release)) = listed(cx, &s, m)
                 {
+                    if m.on && !game.takes(Some(&its), false) {
+                        reason = format!("{} is for {}", m.id, game.names_of(Some(&its)));
+                    }
+                    member["games"] = json!(its);
+                    games.push(its);
                     member["permissions"] = json!(release.permissions);
                     member["unsafe"] = json!(crate::tier::is_unsafe(&release));
                     if m.on && repo::fits(&release) == Some(false) {
@@ -228,6 +234,8 @@ pub(super) fn search(cx: &BuilderCx<'_>, a: &Args, words: &[String], show: bool)
                 }
                 mods.push(member);
             }
+            // (null while a member's source has not said)
+            v["games"] = json!((games.len() == r.mods.len()).then(|| games::shared_games(games)));
             v["mods"] = json!(mods);
             v["fits"] = json!(reason.is_empty());
             v["reason"] = json!(reason);
@@ -245,11 +253,39 @@ pub(super) fn search(cx: &BuilderCx<'_>, a: &Args, words: &[String], show: bool)
     Ok(json!({"packs":rows}))
 }
 
+/// The games the mods of the pack in `folder` are all for, `None` while one's are not known: neither its files nor its
+/// source's listing are here. `own`: the profile's game, which a mod with no manifest is for.
+fn games_in(cx: &BuilderCx<'_>, folder: &Path, own: games::Target<'_>) -> Result<Option<Vec<String>>> {
+    let place = Place::new(&cx.cache_dir);
+    let of = |e: &Entry| -> Option<Vec<String>> {
+        let id = e.id();
+        if id.starts_with("system/") {
+            return Some(vec!["*".to_owned()]);
+        }
+        if let Ok(files) = profile::files_of(cx, folder, e) {
+            if files.manifest_name().is_err() {
+                return Some(vec![own.mod_id()]);
+            }
+            return profile::manifest_of(&files).ok().map(|m| super::merge::Obtained::of(&files, m).games());
+        }
+        let Some(Pin::Source { version, hash }) = e.pin() else { return None };
+        place.read().ok()?.sources.iter().find_map(|s| {
+            let m = place.listing(s).mods.into_iter().find(|m| m.id == id)?;
+            let pinned = m.releases.iter().any(|r| r.version == version && r.sha256 == hash);
+            pinned.then(|| games::mods_games(m.games()))
+        })
+    };
+    let all: Option<Vec<_>> = Profile::read(folder)?.mods().iter().map(of).collect();
+    Ok(all.map(games::shared_games))
+}
+
 pub(super) fn list(cx: &BuilderCx<'_>, dir: &Path, a: &Args, out: &mut Out) -> Result<Value> {
     let indexes = indexes(cx, a.has("--refresh"), true, None, Some(out))?;
+    let own = crate::mods_state::Places::of(cx, Some(dir.to_path_buf())).game;
     let mut rows = Vec::new();
     for folder in disk::folders(dir)? {
         let mut v = installed(&folder)?;
+        v["games"] = json!(games_in(cx, &folder, own)?);
         if let Some((_, p)) = indexes.iter().find(|(url, p)| v["origin"]["source"] == *url && v["origin"]["id"] == p.id)
         {
             if let Some(r) = p.releases.iter().find(|r| v["origin"]["sha256"] == r.sha256) {

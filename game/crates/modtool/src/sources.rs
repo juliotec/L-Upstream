@@ -494,6 +494,8 @@ pub struct ModBundle {
     pub requires: Vec<String>,
     /// Its `minNightly`.
     pub min_nightly: Option<u32>,
+    /// Its `game.ids` (empty: not given, the default game).
+    pub games: Vec<String>,
     /// Its `game.builds` (`["*"]`: every build).
     pub game_builds: Vec<String>,
     /// Its licence.
@@ -675,6 +677,7 @@ impl ModBundle {
             dependencies,
             requires: m.requires.clone(),
             min_nightly: m.min_nightly,
+            games: m.games.clone().unwrap_or_default(),
             game_builds: m.builds.clone(),
             licence: m.license.clone(),
             description: m.description.clone(),
@@ -712,6 +715,7 @@ impl ModBundle {
             name: Some(self.name.clone()),
             description: self.description.clone(),
             source_code: self.source_code.clone(),
+            games: self.games.clone(),
             releases,
             ..RepoMod::default()
         }

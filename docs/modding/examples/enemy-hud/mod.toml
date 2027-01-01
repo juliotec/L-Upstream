@@ -10,4 +10,5 @@ permissions = ["actors.read", "state.read", "ui.hud"]
 requires = ["actors.list", "actors.died"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

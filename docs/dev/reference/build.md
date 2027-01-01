@@ -18,7 +18,8 @@ is in. (A checkout has no Rust crates' licence notices, which only a release mak
 ```sh
 longshot-builder [play] [--profile <id | dir>] [--safe-start] [--benchmark ...] [-- game args]   # the profile's game, built first when it must be (below)
 longshot-builder build --profile <id | dir> [--game <file.nup>] [settings]     # the settings written to the profile, its game folder made current
-longshot-builder check --game <file.nup>                         # the supported build? (exit 0: yes; 1: no)
+longshot-builder check --game <file.nup> [--icon-out <file>]     # a supported game, in a supported version? (exit 0: yes; 1: no)
+longshot-builder games                                           # the supported games and versions (below)
 longshot-builder verify (--profile <id | dir> | --out <game folder>) [--repair]   # its files checked against what the build put there
 longshot-builder steam-art --game <game folder>                   # the Steam banner from the player's own movie (below)
 longshot-builder doctor [--profile <id | dir>]                   # what could stop Longshot here, each with its fix (below)
@@ -68,7 +69,7 @@ from (`not_the_same_nup` otherwise: build again). See [the romfs, read in place]
 | `--profile <id \| dir>` | (`build`) The [profile](#play-the-version-folder-and-the-profile): the settings given (`--game`, `--language`, `--accept-licenses`, `--prepare-shaders`, `--streamline`, and `--upscaler` for standalone builds) written into its `profile.json` (each kept from the file when not given; a new one needs `--game`), then its game folder beside the program (`builds/default/`) made current as play makes it (`build_driver::play::ensure_built`: [play](#play)): built, built again, its shaders alone prepared, or nothing (a `done` event, `seconds` 0), with its mods, the stamp the fast check compares recorded. It holds the profile as play does ([one copy per profile](#one-copy-per-profile)) |
 | `--prepare-shaders on\|off` | (`build`) The profile's `prepare_shaders`: `off` leaves the shader preparation to the game's first start |
 | `--streamline on\|off` | (`build`) The profile's `streamline`: `on`, its Windows builds with `dlss` take NVIDIA Streamline's runtime once the profile holds the receipt of NVIDIA's licenses for it ([the upscalers' runtimes](#the-upscalers-runtimes)) |
-| `--allow-unsupported` | (`build`) The player's yes to a game with no package in `games/`, built with the base alone: written into the profile for that game (`allow_unsupported`), so that a play or a later build makes it again. Without it, a build for a profile (its `--game`, or the copy it names) stops with `unsupported_build`, and `build` leaves the profile as it was. `dev build` and `dev runtime` ask nothing |
+| `--allow-unsupported` | (`build`) The player's yes to a game, or a version of one, that Longshot does not support, built with the base alone ([games](#games)): written into the profile (`allow_unsupported`, `game_build`), so that a play or a later build makes it again. Without it, `build` stops with `unsupported_build` and leaves the profile as it was. A profile whose copy is by now another game or version is refused before anything is built (`other_game`, `other_version`). `dev build` and `dev runtime` ask nothing |
 | `--send-build-statistics` | (`build`, play) The player's yes, which a launcher passes: each build's end sent, with no log |
 | `--work <dir>` | (`dev`) The work folder. Default: one per game folder in the per-user cache ([where things are](#where-things-are)) |
 | `--store <dir>` | (`dev`) The stores' folder (the object store and the lifts' store), shared by every work folder. Default: `LONGSHOT_STORE`, else the cache's `store/` |
@@ -308,6 +309,8 @@ later their mods: [profiles](profiles.md)).
 <version>/Longshot.exe | Longshot   the builder (a release's longshot-builder): the program players start
 <version>/builds/default/                  the game folder it builds (its record, longshot_build.json, inside)
 <version>/builds/<stamp>/                  (the Mod API) the game folder of a profile's code mods, by their stamp
+<version>/builds/<title>/                  another game's `default/` and `<stamp>/`, by its program id
+<version>/builds/.../<name>-<build>/       either, of any version of the game but its package's first
 <version>/profile/                         the existing portable profile, or the default on Windows
 <profile>/profile.json                     the profile (below)
 <profile>/settings/settings.ini            the game's settings (longshot_options.ini's lines)
@@ -326,11 +329,13 @@ and keeps every other key as it was written, in its place:
 | Key | What it is |
 |---|---|
 | `game` | The player's copy: a .nup, or a dump folder (`romfs/`, `exefs/`). A relative path is the profile folder's |
+| `title` | The program id of the game the profile is for, 16 lower-case hex digits ([games](#games)). None: the default game |
 | `upscalers` | `dlss`, `fsr4`, `xess` (default none) |
 | `language` | The game's language (`--language`'s codes); none: the system's |
 | `prepare_shaders` | `false`: the shader preparation left to the game's first start. Default `true`, and written only when `false` |
 | `streamline` | `true`: the player chose NVIDIA Streamline (`--streamline on`). Default `false`, and written only when `true` |
 | `allow_unsupported` | The program id (16 hex digits) of a game Longshot does not support that the player chose to build (`--allow-unsupported`). A copy of another such game needs its own yes |
+| `game_build` | The build the profile plays, the first 8 digits of its main's build id: the version it was given for ([games](#games)). None: its package's first |
 | `licenses` | The vendors' licenses the player accepted, each for the pin of the files it covers: `{"nvidia": "<pin>"}` (`--accept-licenses` on `build --profile` writes it). A rebuild downloads a vendor's files only when the profile accepted them at the builder's pin: a pin that moves asks again, and without it the upscaler is left out of the update (`upscaler_dropped`) |
 
 A new profile the builder writes is `{"v":1,"name":"Default","game":...}`. A `v` above 1 is refused
@@ -545,12 +550,58 @@ it reads none, in one `info` event; a few file reads, no hashing, no network:
 | `version` | `tag` (the release carried, `null` for a developer's build), `channel`, `source` (the sources' hash), `stamp` (the builder stamp play's fast check compares) |
 | `protocol` | `2` (`PROTOCOL`, `longshot-builder/src/info.rs`): the command line and events' version; a launcher refuses a builder of another protocol, in one place |
 | `program`, `platform` | this program, and `linux-x64` or `windows-x64` |
-| `capabilities` | `builder`: what this builder can do (`play`, `profiles`, `fetch`, `from_source`, `info`, `verify`, `doctor`, `mod` (the `mod` command is dispatched; whether the Mod API's tools are behind it, `mod` itself says), `channel` ([the game's channel to its builder](#the-games-channel-to-its-builder)), `storage` ([the cache's budget](#the-caches-budget)), `streamline` (`build --streamline on\|off` writes the profile's choice, and a build of a profile that takes it puts Streamline's runtime in its game folder, [the upscalers' runtimes](#the-upscalers-runtimes)), `dev_runtime` ([`dev runtime`](#a-runtime-for-development-dev-runtime))); `game`: what the game in the profile's game folder can do, from the sources it was built from (the build record's `features`, `game/features.txt`'s names: `profile`; for a folder built before the record kept them, `longshot_version.txt`'s `features=` line). A launcher asks for a name, never a version |
-| `profile` | `dir`, `exists`, `readable`, the keys the builder knows (`name`, `color`, `version`, `game`, `last_played`, `copy_of`, `start_slot` as a number, `upscalers`) and `keys`, every key in the file |
-| `build` | the profile's game folder: `folder`, `present`, `up_to_date` (the fast check's answer, as play's: with the installed version's upscalers, and for a launcher's id its installation's cache), `stale` (why not, in its words), the record's `builder`, `stamp`, `game`, `upscalers`, `left_out` (upscalers asked for that the build left out for files it could not download: a launcher offers to add them by hand; while one is, `up_to_date`'s check reads the upscalers' cached files whole, about 100 MB for DLSS), `archives` (an object: for each upscaler left out, by its name, the vendor's ZIP at this builder's pins, the one `runtimes import` checks against, what a launcher links; chosen by the record, so a Linux builder's cross-build for Windows names FSR 4's and XeSS's too. `{}`: no links, nothing left out or no build. A protocol-2 builder from before it leaves the key out: a launcher then has no link to give) and `streamline` (`placed`, `kept`, `skipped`, `deferred`, or null: [the upscalers' runtimes](#the-upscalers-runtimes)) |
+| `capabilities` | `builder`: what this builder can do (`play`, `profiles`, `fetch`, `from_source`, `info`, `verify`, `doctor`, `mod` (the `mod` command is dispatched; whether the Mod API's tools are behind it, `mod` itself says), `channel` ([the game's channel to its builder](#the-games-channel-to-its-builder)), `storage` ([the cache's budget](#the-caches-budget)), `streamline` (`build --streamline on\|off` writes the profile's choice, and a build of a profile that takes it puts Streamline's runtime in its game folder, [the upscalers' runtimes](#the-upscalers-runtimes)), `dev_runtime` ([`dev runtime`](#a-runtime-for-development-dev-runtime)), `games` (every game, not the default one alone: [games](#games)), `game_icon` (`check --icon-out`: [games](#games))); `game`: what the game in the profile's game folder can do, from the sources it was built from (the build record's `features`, `game/features.txt`'s names: `profile`; for a folder built before the record kept them, `longshot_version.txt`'s `features=` line). A launcher asks for a name, never a version |
+| `profile` | `dir`, `exists`, `readable`, the keys the builder knows (`name`, `color`, `version`, `title`, `game`, `last_played`, `copy_of`, `start_slot` as a number, `upscalers`) and `keys`, every key in the file |
+| `build` | the profile's game folder: `folder`, `present`, `up_to_date` (the fast check's answer, as play's: with the installed version's upscalers, and for a launcher's id its installation's cache), `stale` (why not, in its words), the record's `builder`, `stamp`, `support`, `title`, `name` ([games](#games); null for a build of an earlier builder), `game`, `upscalers`, `left_out` (upscalers asked for that the build left out for files it could not download: a launcher offers to add them by hand; while one is, `up_to_date`'s check reads the upscalers' cached files whole, about 100 MB for DLSS), `archives` (an object: for each upscaler left out, by its name, the vendor's ZIP at this builder's pins, the one `runtimes import` checks against, what a launcher links; chosen by the record, so a Linux builder's cross-build for Windows names FSR 4's and XeSS's too. `{}`: no links, nothing left out or no build. A protocol-2 builder from before it leaves the key out: a launcher then has no link to give) and `streamline` (`placed`, `kept`, `skipped`, `deferred`, or null: [the upscalers' runtimes](#the-upscalers-runtimes)) |
 | `features` | the game's capabilities again (`capabilities.game`), for a launcher that read `features=` |
 | `game` | the profile's copy, resolved (`path`), and whether it is there (`exists`) |
 | `upscalers` | the effective build choices from the installed version or standalone profile |
+
+### Games
+
+Longshot supports the games with a package ([`games/`](../../../games/README.md)), each in the versions its package is made
+for. `longshot-builder games --output json` lists them in one `games` event, the default game first, and a release's
+`longshot-version.json` has the same list as `games`:
+
+```json
+{"v":1,"type":"games","games":[{"title":"0400486024dec000","id":"<id>","name":"...","default":true,"versions":["1.1.1"],"saves":"slots"}]}
+```
+
+`saves`: `slots` where a launcher knows the save's format, else `whole`.
+
+`check --game <file>` says what a game file is, in its event's `support`:
+
+| `support` | What it is | `build` |
+|---|---|---|
+| `supported` | A supported game, in a supported version. The only one with `ok` true | Builds it |
+| `other_version` | A supported game in another version: `wants` has the supported ones | Stops with `unsupported_build`; with `--allow-unsupported`, builds it with the base alone |
+| `unsupported` | A game with no package | As `other_version` |
+| `unknown` | A dump that does not say which game it is | Stops, asked or not |
+
+`check --icon-out <file>` also writes the game's own icon to `<file>`, for a launcher's tile, and the event's `icon` says
+whether it did. It is the picture in the player's copy as it is, a JPEG or a PNG of at most 4 MB: a .nup's or .nx's own, or
+the `icon_<language>.dat` of an unpacked dump's `control/` folder. A file already there is written over only when it is a
+picture. A copy with no icon, or a file that cannot be written (the warning `icon_not_written`), changes nothing else of the
+answer. The picture is the game's: it stays on the player's PC, and no log or report has it. `info`'s capability is
+`game_icon`.
+
+A build with the base alone may not start or may play wrongly, and the Insert menu says so. The player's yes is in the
+profile: `game_build`, the version it was given for, and for a game with no package also `allow_unsupported`, the game's
+program id (alone, from a Longshot that kept no version, it is a yes to the version the profile's copy is, written at the
+next `play` or `build`): `play` and `build` make that one again with no question, in every
+version of Longshot. When the profile's game file has become another version, the build stops: with `unsupported_build`, or
+with `other_version` when that one is supported. The error's text has the command that gives the profile that version,
+`build --profile <profile> --game <file>`; the saves are to be copied first, as another version may write them another way.
+
+A profile is one game's: `title` in its `profile.json` is the game's program id. Whoever first gives it a game file writes
+it, after a `check`: `build --game` does. With no `title` a profile is the default game's once it names a game file or has a
+save, its own or a mod pack's, and any game's before. A game file of another game stops with `other_game` before anything is written; another version of the same game is
+taken. The default game's builds stay in `builds/default` and `builds/<stamp>`, every other game's are in `builds/<title>/`. Every
+version but the first of the game's package, supported or not, has a folder of its own there, `default-<build>` or
+`<stamp>-<build>`, so no profile's build is in the place of another version's. When an update fails, `play` offers the build that is there only when its record
+is of the profile's game and version (another's would open the saves), and never when the game file itself was refused.
+A launcher reads the folder from [`info`](#info)'s `build.folder`. The `dev` commands have no
+profile, and ask nothing.
 
 ### Building again for the game
 
@@ -1505,7 +1556,10 @@ the build log, `build.log` in the work folder.
 | `nup_damaged` | The .nup lists its files in a way the game would refuse at its start (a file's data past its end, two files sharing data of other sizes) | Copy the .nup again from the dumper, or dump again |
 | `nup_moved` | The game folder's index names a .nup that is gone or not the one it was built from (said by the game at its start) | The same .nup moved: `longshot-builder dev index --game <it> --out <folder>`; else build again from the .nup where it is now |
 | `not_the_same_nup` | `index` was given another .nup than the one the game folder was built from | Build the folder again from it |
-| `unsupported_build`, `not_a_module` | Not the supported version (program `0400486024DEC000`, v131072, build `e0f3ccfa`), or a game Longshot does not support | Dump the supported version; `check` says which build it is. A game with no package builds with `--allow-unsupported` |
+| `unsupported_build` | A game, or a version of one, that Longshot does not support, and no `--allow-unsupported`; or a dump that does not say which game it is | Use the version `check` names, or build it as it is ([games](#games)) |
+| `other_version` | The profile's game file is another version now, a supported one, than the one it plays | Choose the file again with `--game`, after a copy of the saves |
+| `other_game` | The game file is of another game than the profile's `title` | Make a profile for that game |
+| `not_a_module` | A file of the dump's `exefs` that is no game module | Dump the game again |
 | `romfs_incomplete`, `dump_damaged`, `dump_has_links`, `dump_unreadable` | Files missing or damaged (more than the stand-ins can cover), or links in an unpacked dump | Dump again; `longshot_damaged_files.txt` lists what was damaged |
 | `work_folder_busy` | Another build holds the work folder | Wait for it, or stop it |
 | `game_folder_not_writable`, `game_folder_overlaps`, `game_files_overlap` | The game folder can't be written, or it and the builder's own folders or the game files are inside one another | Choose a folder of your own |

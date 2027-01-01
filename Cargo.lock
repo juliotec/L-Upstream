@@ -569,6 +569,7 @@ dependencies = [
  "game-files",
  "games",
  "host-sys",
+ "lz4_flex",
  "lzma-rs",
  "matroska-demuxer",
  "png",

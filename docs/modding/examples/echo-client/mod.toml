@@ -10,4 +10,5 @@ permissions = ["state.read"]
 net = ["wss://echo.example.org"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

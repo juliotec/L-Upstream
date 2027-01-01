@@ -10,6 +10,7 @@ permissions = ["state.read"]
 requires = ["game.frame", "game.update", "game.state", "settings.pressed"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]
 
 [[settings]]

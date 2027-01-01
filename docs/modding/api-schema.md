@@ -638,7 +638,8 @@ A filter is a feature (`input.pad.intercept`), as a function is.
 - **Features**: every namespace but `longshot`'s own, every function and event in them (`game.flags.get`,
   `game.frame`), every field feature (named by its record's path), and a function's `features`, parts of what it takes
   that a game run has yet to confirm (`features = ["content.flag.saved"]`: its path, then a word; the function is there
-  while the part's `has()` is false until `api::services::features` turns it on). The module `longshot`'s own members always
+  while the part's `has()` is false until `api::services::features` turns it on). What belongs to no namespace is in
+  `api.toml`'s `[api] features`, one word each (`games`: this Longshot has several games). The module `longshot`'s own members always
   exist. The types' `Feature` union is this version's closed list; at run time `has()` takes any text and answers
   `false` for a name the version does not have (a newer API's), so a mod for a newer API asks an older game.
 - A function cached per frame takes nothing and returns a record that has a `frame` field.

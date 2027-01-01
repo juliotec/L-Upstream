@@ -11,4 +11,5 @@ requires = ["actors.faceNames", "actors.expression", "actors.setAnimRate", "acto
 multiplayer = "all"
 
 [game]
+ids = ["oot"]
 builds = ["*"]

@@ -420,7 +420,8 @@ pub fn build_ok(s: &str) -> bool {
 
 /// A `game.ids` entry: `*`, or the id of a game's package (its folder in `games/`; one this Longshot has not is taken:
 /// the mod is for a game it does not know).
-fn game_id_ok(s: &str) -> bool {
+#[must_use]
+pub fn game_id_ok(s: &str) -> bool {
     s == "*" || (s.len() <= 64 && !s.is_empty() && s.bytes().all(|c| version::lower_or_digit(c) || c == b'-'))
 }
 

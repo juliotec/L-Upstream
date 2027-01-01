@@ -13,6 +13,7 @@ requires = ["actors.died", "input.action"]
 multiplayer = "all"
 
 [game]
+ids = ["oot"]
 builds = ["*"]
 
 [[settings]]

@@ -12,4 +12,5 @@ claims = ["items.rewards"]
 multiplayer = "all"
 
 [game]
+ids = ["oot"]
 builds = ["*"]

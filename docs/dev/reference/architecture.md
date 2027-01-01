@@ -54,7 +54,8 @@ Longshot runs more than one game. Each layer knows only the ones under it:
 
 The builder picks the package by the build id of the game's `main` and writes the id into the game folder
 (`data/longshot_game.txt`); the running game picks it again at `game_init` (`games::set_running`). A game with no package is
-built and run with the base alone. Another build of a game that has one is refused, since its hook sites are elsewhere.
+built and run with the base alone, and so is another version of a game that has one, since its hook sites are elsewhere: both
+only when the player says so ([games](build.md#games)).
 A system mod in a package's `mods/`, or a setting named in its `[own]`, loads and shows in that game only.
 
 A package may bring hook sites (`games/<id>/sites.toml`) and code (`games/<id>/src/lib.rs`, compiled as a module of

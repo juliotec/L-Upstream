@@ -11,20 +11,10 @@
 use crate::options::GameSource;
 use build_core::report::Reporter;
 use build_core::{Error, Result};
+pub use games::Check;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-/// A game check's answer (`longshot-builder check`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Check {
-    /// It is the build Longshot supports.
-    pub ok: bool,
-    /// main's build id, short.
-    pub build: String,
-    /// The sentence for the player.
-    pub text: String,
-}
 
 /// What the read stage found of the game's code.
 #[derive(Clone, Debug)]
@@ -35,11 +25,27 @@ pub struct GameRead {
     pub build_id: String,
     /// The game's own name, from its .nup (kept in the game folder for the window and the exe's name).
     pub title: Option<String>,
+    /// The version its .nup says.
+    pub version: game_files::title::Version,
+    /// Its program id ([`game_files::checks::program_of`]).
+    pub program: Option<u64>,
+    /// What Longshot has for it.
+    pub support: games::Support,
+}
+
+impl GameRead {
+    /// Its build as a profile and a game folder name it ([`game_files::checks::build_named`]).
+    pub fn build_named(&self) -> Option<&str> {
+        game_files::checks::build_named(self.support, &self.build_id)
+    }
 }
 
 impl Default for GameRead {
     fn default() -> Self {
-        Self { game: games::generic(), build_id: String::new(), title: None }
+        let (game, version) = (games::generic(), game_files::title::Version::default());
+        // (a stand-in's: built with no question)
+        let support = games::Support::Made(game);
+        Self { game, build_id: String::new(), title: None, version, program: None, support }
     }
 }
 

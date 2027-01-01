@@ -30,7 +30,7 @@ pub struct Input<'a> {
     /// This Longshot's API version, `(major, minor)`.
     pub api: (u32, u32),
     /// The game that runs, or `None`: `game.ids` not checked.
-    pub game: Option<&'a games::Game>,
+    pub game: Option<games::Target<'a>>,
     /// The game's build id, or `None`: `game.builds` not checked.
     pub game_build: Option<&'a str>,
     /// The API features this game has, or `None`: `requires` not checked.
@@ -62,7 +62,7 @@ pub struct Here<'a> {
     /// This Longshot's API version, `(major, minor)`.
     pub api: (u32, u32),
     /// The game that runs, or `None`: `game.ids` not checked.
-    pub game: Option<&'a games::Game>,
+    pub game: Option<games::Target<'a>>,
     /// The game's build id, or `None`: `game.builds` not checked.
     pub game_build: Option<&'a str>,
     /// The API features this game has, or `None`: `requires` not checked.
@@ -115,6 +115,8 @@ pub struct Needs<'a> {
     pub min_nightly: Option<u32>,
     /// `game.ids`: the games it is for (`["*"]` any), `None` not given: the default one.
     pub games: Option<&'a [String]>,
+    /// It has no code of its own: no script and no hook sites.
+    pub files_only: bool,
     /// `game.builds`: empty or `["*"]` for every build.
     pub builds: &'a [String],
     /// `requires`: the API features it cannot run without.
@@ -130,6 +132,7 @@ impl<'a> Needs<'a> {
             dependencies: &m.dependencies,
             min_nightly: m.min_nightly,
             games: m.games.as_deref(),
+            files_only: m.entry.is_none() && m.content.is_none() && m.sites == 0,
             builds: &m.builds,
             requires: &m.requires,
         }
@@ -156,15 +159,8 @@ pub fn own_check(n: &Needs<'_>, here: &Here<'_>) -> Option<(OffReason, Option<St
     {
         return Some((OffReason::Longshot, Some(format!("nightly-{min}"))));
     }
-    if let Some(game) = here.game {
-        let is_for = match n.games {
-            None => game.default,
-            Some(ids) => ids.iter().any(|id| id == "*" || *id == game.id),
-        };
-        if !is_for {
-            let its = n.games.map_or_else(|| games::games()[0].id.clone(), |ids| ids.join(", "));
-            return Some((OffReason::Game, Some(its)));
-        }
+    if here.game.is_some_and(|game| !game.takes(n.games, n.files_only)) {
+        return Some((OffReason::Game, Some(games::mods_games(n.games).join(", "))));
     }
     if let Some(build) = here.game_build
         && !n.builds.is_empty()
@@ -812,7 +808,7 @@ mod tests {
                 longshot: UNRELEASED,
                 nightly: None,
                 api: (0, 1),
-                game: Some(game),
+                game: Some(games::Target { game, title: None }),
                 game_build: None,
                 features: None,
             };

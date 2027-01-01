@@ -29,7 +29,7 @@ use host::Host;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 use units::{Listed, Sizing, Unit};
@@ -756,6 +756,47 @@ fn per_function<T: Send>(entries: &[u64], jobs: usize, f: impl Fn(u64) -> Option
     })
 }
 
+/// How far a pass over the program's functions is, said as the lift's progress from `span`'s start to its end, a percent
+/// of the pass at a time: a build's lift makes no unit's text, so these passes are most of its time.
+struct Pass<'a> {
+    /// `None`: nothing said (a lift that writes its units says how many of them are done).
+    r: Option<&'a Reporter>,
+    span: Range<f64>,
+    total: u64,
+    done: AtomicU64,
+    /// The last percent said.
+    said: Mutex<u64>,
+}
+
+impl<'a> Pass<'a> {
+    fn new(o: &LiftOptions, r: &'a Reporter, span: Range<f64>, total: u64) -> Self {
+        let r = (!o.keeps_text()).then_some(r);
+        Pass { r, span, total: total.max(1), done: AtomicU64::new(0), said: Mutex::new(0) }
+    }
+
+    /// `work` of the total is done, on any worker.
+    fn did(&self, work: u64) {
+        let Some(r) = self.r else { return };
+        let percent = |done: u64| done * 100 / self.total;
+        let before = self.done.fetch_add(work, Ordering::Relaxed);
+        if percent(before) == percent(before + work) {
+            return;
+        }
+        // (said in order: another worker may have said a later percent)
+        let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
+        let now = percent(self.done.load(Ordering::Relaxed)).min(100);
+        if now > *said {
+            *said = now;
+            r.progress(self.span.start + (self.span.end - self.span.start) * now as f64 / 100.0);
+        }
+    }
+}
+
+/// The parts of a build's lift, by their time on four workers: the functions found and the edits placed before the first,
+/// each function's summary (then all of them joined, on one), each one's key.
+const SUMMARIES: Range<f64> = 0.15..0.75;
+const KEYS: Range<f64> = 0.9..1.0;
+
 /// The summaries of the program's functions ([`llvm::summarize_all`]): each function lifted as a unit lifts it
 /// ([`Session::prepare`], before it is split) and its shape kept, of one with a wrapper, or one the mods' switches
 /// change, that of all the code a call of it may run. With them, for each function the text its key holds: its own
@@ -782,7 +823,13 @@ fn program_summaries(s: &Session, jobs: usize, r: &Reporter) -> (llvm::Summaries
         }
         Some(sh)
     };
-    let mut shapes = per_function(&entries, jobs, shape);
+    let size = |e: u64| s.plan.functions[&e].len() as u64;
+    let pass = Pass::new(&s.o, r, SUMMARIES, entries.iter().map(|&e| size(e)).sum());
+    let mut shapes = per_function(&entries, jobs, |e| {
+        let shape = shape(e);
+        pass.did(size(e));
+        shape
+    });
     let mut back = cfg::entries::mod_jump_targets(&s.image, &modules);
     back.extend(direct_jumps_back(s, &modules));
     let cut = cut_functions(s, &modules, &spans, &starts, &shapes, &back);
@@ -1049,7 +1096,12 @@ impl Session {
         // (each function's key on the lift's workers: what its lift reads, written out and hashed, for all 294,518
         // functions of the game, was most of an unchanged-unit lift's time on one thread)
         let entries: Vec<u64> = list.iter().map(|&(e, _)| e).collect();
-        let keys = per_function(&entries, o.jobs, |e| Some(key_of(e)));
+        let pass = Pass::new(o, r, KEYS, entries.len() as u64);
+        let keys = per_function(&entries, o.jobs, |e| {
+            let key = key_of(e);
+            pass.did(1);
+            Some(key)
+        });
         s.planned = units::plan(&list, &hot, &cold, o.sizing, &base, &|e| keys[&e].clone());
         Ok(s)
     }

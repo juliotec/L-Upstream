@@ -35,6 +35,23 @@ pub fn parent(dir: &Path) -> Option<&Path> {
     (root.file_name()? == "modpacks" && dir.join("modpack.json").is_file()).then(|| root.parent()).flatten()
 }
 
+/// The program id of the game a profile (or a mod pack's profile) is for; none: the default game.
+#[must_use]
+pub fn title(dir: &Path) -> Option<String> {
+    game(dir).title
+}
+
+/// The game a profile (or a mod pack's profile) plays.
+#[must_use]
+pub fn game(dir: &Path) -> game_files::code_mods::PlayedGame {
+    let profile = parent(dir).unwrap_or(dir);
+    let file = launcher_profile::Profile::read(&profile.join(launcher_profile::FILE)).ok();
+    game_files::code_mods::PlayedGame {
+        title: file.as_ref().and_then(|f| f.title()),
+        build: file.and_then(|f| f.game_build()),
+    }
+}
+
 /// Resolve a single installed pack folder, with no traversal or links.
 pub fn resolve(profile: &Path, name: &str) -> Result<PathBuf> {
     if name.starts_with('.') || name.contains(['/', '\\']) || content::archive::check_file_name(name).is_err() {
@@ -126,8 +143,9 @@ pub fn require_fit(cx: &BuilderCx<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Pin a prepared game folder only once the build succeeded.
-pub fn remember(dir: &Path, version: &Path, stamp: &str, played: bool) -> Result<()> {
+/// Pin a prepared game folder only once the build succeeded: `stamp`, of its code mods, and the folder itself, by its path
+/// in the version's `builds`.
+pub fn remember(dir: &Path, version: &Path, stamp: Option<&str>, played: bool) -> Result<()> {
     let _guard = profile::edit_lock(dir)?;
     let mut data = metadata(dir)?;
     let record = fs::read(version.join("version.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
@@ -136,7 +154,10 @@ pub fn remember(dir: &Path, version: &Path, stamp: &str, played: bool) -> Result
         .and_then(|r| r["id"].as_str())
         .or_else(|| version.file_name().and_then(|s| s.to_str()))
         .unwrap_or_default();
-    data["build"] = json!({"version":name,"stamp":stamp});
+    let folder = game_files::code_mods::game_folder(Path::new(""), &game(dir), stamp);
+    let folder: Vec<_> = folder.iter().map(|p| p.to_string_lossy()).collect();
+    data["build"] =
+        json!({"version":name,"stamp":stamp.unwrap_or(game_files::code_mods::DEFAULT_BUILD),"folder":folder.join("/")});
     // A launcher may still cancel installation after a successful build.
     // Leave its selection alone until registration or an actual start.
     if played {
@@ -252,8 +273,9 @@ pub(crate) fn run(command: &str, args: &[OsString], cx: &BuilderCx<'_>, out: &mu
         "check" => {
             let p = disk::file(Path::new(arg()?), a.has("--check-index"))?;
             p.check_asset_patches()?;
-            let unchecked = versions::check(cx, &p, &a)?;
+            let (unchecked, games) = versions::check(cx, &p, &a)?;
             let mut v = p.summary();
+            v["games"] = json!(games);
             if !unchecked.is_empty() {
                 v["unchecked"] = json!(unchecked);
             }

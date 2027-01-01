@@ -25,6 +25,7 @@
 //! recomplauncher.json's `exit_codes` explain both, and the update's log is `logs/longshot_update.log` in the game
 //! folder.
 
+use build_core::Error;
 use build_core::report::Format;
 use build_driver::BuildOptions;
 use build_driver::Upscaler;
@@ -49,8 +50,9 @@ const TITLE: &str = "Longshot";
 
 /// The builder's commands: under a play name, a first word that is none of these starts the game with it. Every
 /// command main.rs takes is here (main.rs's `every_command_it_takes_is_one_play_leaves_alone` checks it).
-pub const COMMANDS: [&str; 22] = [
+pub const COMMANDS: [&str; 23] = [
     "game",
+    "games",
     "sandbox-revoke",
     "build",
     "check",
@@ -311,30 +313,64 @@ pub const CANCELLED: i32 = 0;
 
 /// The profile at `dir`'s profile.json for this run: read; written first when `set` gives a setting (the rest kept; a
 /// new one `{"v":1,"name":"Default"}`), or when it names no copy and the player sets it up (`pick`: the builder's own
-/// setup window, its copy and its optional modules, each kept under what `set` gives). The exit status and message it
-/// stops with otherwise.
-pub fn profile_for(dir: &Path, set: &Settings, pick: &dyn Fn() -> SetUp) -> Result<Profile, (i32, String)> {
-    let failed = |e: build_core::Error| (FAILED, e.to_string());
+/// setup window, its copy and its optional modules, each kept under what `set` gives). A copy is checked before it is
+/// written, and the profile's game is its ([`play::take_title`]). The exit status and error it stops with otherwise.
+pub fn profile_for(dir: &Path, set: &Settings, pick: &dyn Fn() -> SetUp) -> Result<Profile, (i32, Error)> {
+    profile_with(dir, set, pick, &|game| build_driver::stages::Stages::real().game.check(game))
+}
+
+/// Whether profile `p` plays the unsupported game or version `c` says a copy is: the player's yes to it. A profile that
+/// names no version has a yes to the game alone (`allow_unsupported`), which is one to the version its copy is.
+pub fn allowed(p: &Profile, c: &build_driver::stages::Check) -> bool {
+    let its = |title: &str| c.title.as_deref() == Some(title);
+    match &p.game_build {
+        Some(build) => build == c.build.as_str() && its(p.title.as_deref().unwrap_or(games::default_title())),
+        None => c.support == games::Support::Generic.word() && p.allow_unsupported.as_deref().is_some_and(its),
+    }
+}
+
+/// Why `copy`, which Longshot does not support, is refused, and how to have the profile at `profile` play it all the same.
+pub fn refusal(c: &build_driver::stages::Check, profile: &Path, copy: &Path) -> String {
+    if c.support == "unknown" {
+        return c.text.clone();
+    }
+    format!("{} {}", c.text, play::choose_again(profile, copy, true))
+}
+
+/// [`profile_for`], `check` the game check.
+fn profile_with(
+    dir: &Path,
+    set: &Settings,
+    pick: &dyn Fn() -> SetUp,
+    check: &dyn Fn(&build_driver::GameSource) -> build_core::Result<build_driver::stages::Check>,
+) -> Result<Profile, (i32, Error)> {
+    let failed = |e: Error| (FAILED, e);
     let had = Profile::read(dir).map_err(failed)?;
     let mut set = set.clone();
+    let its_own = set.game.is_none() && had.as_ref().is_some_and(|p| p.game.is_some());
     let copy = match (set.game.clone(), had.as_ref().and_then(|p| p.game.clone())) {
         (Some(g), _) => Some(g),
-        (None, Some(_)) => None,
+        // (the yes for the copy it has, now or when only its game was written. One that is gone is for the build to miss,
+        // if it needs it)
+        (None, Some(_)) => {
+            let asks = |p: &&Profile| set.allow_unsupported || p.allow_unsupported.is_some() && p.game_build.is_none();
+            had.as_ref().filter(asks).and_then(|p| p.game_in(dir)).filter(|copy| copy.exists())
+        }
         (None, None) => {
             let chosen = match pick() {
                 SetUp::Chosen(c) if c.game.is_some() => Some(c),
-                SetUp::Cancelled => return Err((CANCELLED, String::new())),
+                SetUp::Cancelled => return Err((CANCELLED, Error::player("cancelled", ""))),
                 _ => None,
             };
             let chosen = chosen.ok_or_else(|| {
                 (
                     NOT_BUILT,
-                    format!(
+                    Error::player("profile_unreadable", format!(
                         "Longshot isn't set up yet: the profile {} names no game files. Set it up with your launcher \
                          (RecompLauncher's Easy Setup), which builds it from your copy of the game, or build it once \
                          with longshot-builder build --profile <this profile> --game <your .nup, .nx or dump folder>.",
                         dir.display()
-                    ),
+                    )),
                 )
             })?;
             set.upscalers = set.upscalers.or(chosen.upscalers);
@@ -347,23 +383,39 @@ pub fn profile_for(dir: &Path, set: &Settings, pick: &dyn Fn() -> SetUp) -> Resu
             chosen.game
         }
     };
+    // (read before the lock: an archive's list can take a while)
+    let copy = match copy {
+        Some(copy) => {
+            let game = build_driver::GameSource::from_path(&copy).map_err(failed)?;
+            let c = check(&game).map_err(failed)?;
+            let copy = std::path::absolute(&copy).unwrap_or(copy);
+            // (the profile plays this very version already: the player said yes to it, whatever file it is in)
+            let yes = set.allow_unsupported || had.as_ref().is_some_and(|p| allowed(p, &c));
+            if !c.ok && !(yes && c.title.is_some()) {
+                return Err(failed(Error::player("unsupported_build", refusal(&c, dir, &copy))));
+            }
+            Some((copy, c))
+        }
+        None => None,
+    };
     let (upscalers, licenses) = (set.upscalers.as_deref(), set.licenses.as_deref());
     // (the edit lock for the change, taken after the picker, which can stay open for minutes: the profile is read again
     // under it, so what the launcher or a mod tool wrote meanwhile is kept; launcher-profile's edit.rs)
-    let _lock = launcher_profile::edit_lock(dir).map_err(|e| (FAILED, e.to_string()))?;
+    let _lock =
+        launcher_profile::edit_lock(dir).map_err(|e| failed(Error::player("profile_unreadable", e.to_string())))?;
     let had = Profile::read(dir).map_err(failed)?;
     let mut p = had.clone().unwrap_or_default();
-    if let Some(copy) = copy {
-        // (checked before it is written: a launcher's or the player's path said plainly)
-        build_driver::GameSource::from_path(&copy).map_err(failed)?;
-        let copy = std::path::absolute(&copy).unwrap_or(copy);
-        p = match had.clone() {
-            Some(mut p) => {
-                p.game = Some(copy);
-                p
-            }
-            None => Profile::new(copy),
-        };
+    if let Some((copy, c)) = copy {
+        p = had.clone().unwrap_or_else(|| Profile { game: None, ..Profile::new(copy.clone()) });
+        if let Some(title) = &c.title {
+            play::take_title(&mut p, dir, title, c.name.as_deref()).map_err(failed)?;
+        }
+        if !its_own {
+            p.game = Some(copy);
+        }
+        // (refused above without a yes: a game with no package here has one)
+        p.allow_unsupported = c.title.filter(|_| c.support == games::Support::Generic.word());
+        p.game_build = c.game_build;
     }
     if let Some(u) = upscalers {
         p.upscalers = u.to_vec();
@@ -392,12 +444,6 @@ pub fn profile_for(dir: &Path, set: &Settings, pick: &dyn Fn() -> SetUp) -> Resu
     if set.streamline_license {
         p.accept_streamline();
     }
-    if set.allow_unsupported
-        && let Some(game) = p.game_in(dir)
-        && let Ok(game) = build_driver::GameSource::from_path(&game)
-    {
-        play::allow_unsupported(&game, &mut p);
-    }
     if had.as_ref() != Some(&p) {
         std::fs::create_dir_all(dir).map_err(|e| failed(build_core::Error::io(dir, e)))?;
         p.write(dir).map_err(failed)?;
@@ -409,6 +455,15 @@ pub fn profile_for(dir: &Path, set: &Settings, pick: &dyn Fn() -> SetUp) -> Resu
     Ok(p)
 }
 
+/// A play that stops on `error` before it began: said to the player, and to a launcher as its event. `status`.
+fn stopped(status: i32, error: &Error) -> i32 {
+    say(&error.to_string(), true, true);
+    if crate::output::chosen().format() != Format::Text {
+        build_core::report::Reporter::stdout(crate::output::chosen().format()).error(error);
+    }
+    status
+}
+
 /// Profile `dir`'s game from RecompLauncher's earlier profile ([`build_driver::play::former_profile`]) when `dir` names
 /// none: the earlier profile.json's copy, when it is still there. A profile with a game already is kept as it is.
 pub fn seed_from_former(dir: &Path, get: &dyn Fn(&str) -> Option<String>) {
@@ -417,7 +472,9 @@ pub fn seed_from_former(dir: &Path, get: &dyn Fn(&str) -> Option<String>) {
         return;
     }
     let had = Profile::read(dir).ok().flatten();
-    if had.as_ref().is_some_and(|p| p.game.is_some()) {
+    // (that profile's game is the default one)
+    let other = |p: &Profile| p.title.as_deref().is_some_and(|t| t != games::default_title());
+    if had.as_ref().is_some_and(|p| p.game.is_some() || other(p)) {
         return;
     }
     let Ok(Some(old)) = Profile::read(&former) else { return };
@@ -441,7 +498,7 @@ pub fn seed_from_former(dir: &Path, get: &dyn Fn(&str) -> Option<String>) {
 
 /// main.rs's build or update with options `o`, said in a format on stdout and in the logs, every event told to an
 /// observer when one is given: the error's text when it stopped.
-pub type RunBuild = fn(&BuildOptions, Format, Option<build_core::report::Observer>, bool) -> Result<(), String>;
+pub type RunBuild = fn(&BuildOptions, Format, Option<build_core::report::Observer>, bool) -> Result<(), play::Stopped>;
 
 /// [`RunBuild`] with options `o` in `format`, shown to a person (progress.rs's [`crate::progress::UserUi`]) when this
 /// run shows the builder's windows (output.rs): `text` first (a long build's sentence, when it is one), then each step and how far. The
@@ -453,7 +510,7 @@ pub fn shown_build(
     text: Option<&str>,
     launching: bool,
     full: bool,
-) -> Result<(), String> {
+) -> Result<(), play::Stopped> {
     use std::sync::{Arc, Mutex};
     let windows = crate::output::chosen().windows();
     let ui = Arc::new(Mutex::new(crate::progress::open()));
@@ -559,7 +616,7 @@ impl Host for Player<'_> {
         crate::output::log(text);
     }
 
-    fn update(&mut self, o: &BuildOptions, why: RebuildReason) -> Result<(), String> {
+    fn update(&mut self, o: &BuildOptions, why: RebuildReason) -> Result<(), play::Stopped> {
         // (a game folder current but for its shaders: the game starts at once and prepares them behind its own loading
         // screen, as it does after a build that left them to it. A launcher's play (`--output json`) prepares them here,
         // as its progress page shows)
@@ -708,9 +765,8 @@ impl Host for Player<'_> {
             &mut c,
             &mut |pid| {
                 if modhook::packs::parent(profile).is_some() {
-                    let folder = crate::after::folder_of(program);
-                    let stamp = folder.file_name().and_then(|s| s.to_str()).unwrap_or("default");
-                    if let Err(e) = modhook::packs::remember(profile, self.version, stamp, true) {
+                    let stamp = play::mods_stamp(profile);
+                    if let Err(e) = modhook::packs::remember(profile, self.version, stamp.as_deref(), true) {
                         tracing::warn!("could not record pack build: {e}");
                     }
                 }
@@ -1169,17 +1225,14 @@ pub fn run_with(
         Err(status) => return status,
     };
     // (a person looking: the builder's setup window, the player's .nup and the optional modules)
-    let pick = || crate::after::setup(&version, upscalers.as_deref());
+    let pick = || crate::after::setup(&version, &profile, upscalers.as_deref());
     // (RecompLauncher without Easy Setup starts the program with no prepare step: an install set up under the earlier
     // profile, `{config}/Longshot`, names its copy there only)
     seed_from_former(&profile, &|k| std::env::var(k).ok());
     let mut p = match profile_for(&profile, &Settings::default(), &pick) {
         Ok(p) => p,
         Err((CANCELLED, _)) => return CANCELLED,
-        Err((status, text)) => {
-            say(&text, true, true);
-            return status;
-        }
+        Err((status, error)) => return stopped(status, &error),
     };
     // (the copy the profile names gone (moved, renamed, its drive not there): said before anything reads it, and in
     // the builder's windows chosen again, the profile's other choices kept; not when the game folder plays without it,
@@ -1188,13 +1241,10 @@ pub fn run_with(
         && !game.exists()
         && !plays_as_built(&version, &profile, modpack.as_deref(), &p, upscalers.as_deref(), builder)
     {
-        match crate::after::game_missing(&version, &game, &p, upscalers.as_deref()) {
+        match crate::after::game_missing(&version, &profile, &game, &p, upscalers.as_deref()) {
             SetUp::Chosen(set) => match profile_for(&profile, &set, &|| SetUp::NoWindow) {
                 Ok(q) => p = q,
-                Err((status, text)) => {
-                    say(&text, true, true);
-                    return status;
-                }
+                Err((status, error)) => return stopped(status, &error),
             },
             SetUp::Cancelled => return CANCELLED,
             SetUp::NoWindow => {
@@ -1225,7 +1275,7 @@ pub fn run_with(
         return FAILED;
     }
     // (a crash record of an earlier run nobody showed: shown first)
-    for folder in crate::after::game_folders(&version) {
+    for folder in play::game_folders(&version) {
         crate::after::at_start(&crate::after::paths(&folder, &profile));
     }
     let mut host = Player {
@@ -1346,6 +1396,97 @@ pub(crate) fn check_pack(version: &Path, dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A made-up game's check: `support`, of the program `title`.
+    fn checked(support: &'static str, title: Option<&str>) -> build_driver::stages::Check {
+        build_driver::stages::Check {
+            ok: support == "supported",
+            build: "00ff0000".into(),
+            game_build: (support != "supported").then(|| "00ff0000".into()),
+            text: format!("a made-up game, {support}"),
+            title: title.map(str::to_owned),
+            game: None,
+            name: Some("A Game".into()),
+            version: None,
+            support,
+            wants: vec![],
+            icon: None,
+        }
+    }
+
+    /// [`super::profile_for`], every copy that is there a supported one of the default game.
+    fn profile_for(dir: &Path, set: &Settings, pick: &dyn Fn() -> SetUp) -> Result<Profile, (i32, Error)> {
+        profile_with(dir, set, pick, &|_| Ok(checked("supported", Some(games::default_title()))))
+    }
+
+    const OTHER: &str = "0100000000001000";
+
+    #[test]
+    fn a_profile_is_one_game_s_and_an_unsupported_one_waits_for_the_player_s_yes() {
+        let d = scratch("one-game");
+        let (prof, nup) = (d.join("profile"), d.join("a.nup"));
+        std::fs::write(&nup, b"nup").unwrap();
+        let give = |support, title, yes| {
+            let set = Settings { game: Some(nup.clone()), allow_unsupported: yes, ..Settings::default() };
+            profile_with(&prof, &set, &|| SetUp::NoWindow, &|_| Ok(checked(support, title)))
+                .map(|p| p.title)
+                .map_err(|(status, e)| (status, e.code()))
+        };
+        let written = || Profile::read(&prof).unwrap().and_then(|p| p.title);
+        // (no yes, or no game named: nothing written)
+        for (support, title, yes) in
+            [("unsupported", Some(OTHER), false), ("other_version", Some(OTHER), false), ("unknown", None, true)]
+        {
+            assert_eq!(give(support, title, yes), Err((FAILED, "unsupported_build")), "{support}");
+        }
+        assert!(!prof.join(play::PROFILE_FILE).exists());
+        assert_eq!(give("unsupported", Some(OTHER), true), Ok(Some(OTHER.into())));
+        assert_eq!(written().as_deref(), Some(OTHER));
+        assert_eq!(
+            give("unsupported", Some(OTHER), false),
+            Ok(Some(OTHER.into())),
+            "the version it plays, wherever its file is now"
+        );
+        let plays = || Profile::read(&prof).unwrap().unwrap().game_build;
+        assert_eq!(plays().as_deref(), Some("00ff0000"));
+        // (the yes with no file given: for the copy the profile names, from its own folder; one that is gone asks nothing)
+        let yes = Settings { allow_unsupported: true, ..Settings::default() };
+        std::fs::write(prof.join(play::PROFILE_FILE), r#"{"v":1,"title":"0100000000001000","game":"../a.nup"}"#)
+            .unwrap();
+        let again = || {
+            profile_with(&prof, &yes, &|| SetUp::NoWindow, &|game| {
+                assert!(game.copy().is_file(), "{}", game.copy().display());
+                Ok(checked("unsupported", Some(OTHER)))
+            })
+            .unwrap()
+        };
+        let p = again();
+        assert_eq!((p.game.as_deref(), p.game_build.as_deref()), (Some(Path::new("../a.nup")), Some("00ff0000")));
+        std::fs::rename(&nup, d.join("away.nup")).unwrap();
+        assert_eq!(again(), p);
+        std::fs::rename(d.join("away.nup"), &nup).unwrap();
+        // (another version of it is taken, another game is not)
+        assert_eq!(give("supported", Some(OTHER), false), Ok(Some(OTHER.into())));
+        assert_eq!(plays(), None, "a supported one needs no yes");
+        assert_eq!(give("other_version", Some(OTHER), false), Err((FAILED, "unsupported_build")));
+        assert_eq!(give("other_version", Some(OTHER), true), Ok(Some(OTHER.into())));
+        let before = std::fs::read(prof.join(play::PROFILE_FILE)).unwrap();
+        assert_eq!(give("supported", Some(games::default_title()), false), Err((FAILED, "other_game")));
+        assert_eq!(std::fs::read(prof.join(play::PROFILE_FILE)).unwrap(), before, "nothing written");
+        // (a profile from before the title: its saves are the default game's)
+        std::fs::write(prof.join(play::PROFILE_FILE), r#"{"v":1,"name":"Bo"}"#).unwrap();
+        std::fs::create_dir_all(play::saves(&prof).join("save/one")).unwrap();
+        assert_eq!(give("supported", Some(OTHER), false), Err((FAILED, "other_game")));
+        assert_eq!(
+            give("supported", Some(games::default_title()), false).unwrap().as_deref(),
+            Some(games::default_title())
+        );
+        // (and with none it is whose game file comes first)
+        std::fs::write(prof.join(play::PROFILE_FILE), r#"{"v":1,"name":"Bo"}"#).unwrap();
+        std::fs::remove_dir_all(play::saves(&prof)).unwrap();
+        assert_eq!(give("supported", Some(OTHER), false).unwrap().as_deref(), Some(OTHER));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     fn words(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
@@ -1500,7 +1641,8 @@ mod tests {
         std::fs::write(&nup, b"nup").unwrap();
         let none = || SetUp::NoWindow;
         // (nothing given, nothing chosen: not built, said)
-        let (status, text) = profile_for(&prof, &Settings::default(), &none).unwrap_err();
+        let (status, error) = profile_for(&prof, &Settings::default(), &none).unwrap_err();
+        let text = error.to_string();
         assert_eq!(status, NOT_BUILT);
         assert!(text.contains("Easy Setup") && text.contains("--game"), "{text}");
         let set = |game: Option<&Path>, ups: Option<&[Upscaler]>| Settings {
@@ -1576,7 +1718,8 @@ mod tests {
         assert_eq!(profile_for(&prof, &Settings::default(), &empty).unwrap_err().0, NOT_BUILT);
         // (closed or cancelled: ends quietly, nothing written)
         let closed = || SetUp::Cancelled;
-        assert_eq!(profile_for(&prof, &Settings::default(), &closed).unwrap_err(), (CANCELLED, String::new()));
+        let (status, error) = profile_for(&prof, &Settings::default(), &closed).unwrap_err();
+        assert_eq!((status, error.to_string()), (CANCELLED, String::new()));
         assert_eq!(Profile::read(&prof).unwrap().unwrap().game, None);
         // (a copy that is not one: said, nothing written)
         std::fs::remove_file(prof.join(play::PROFILE_FILE)).unwrap();

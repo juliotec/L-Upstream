@@ -1985,7 +1985,7 @@ pub fn open() -> Arc<DocOptions> {
         let _opening = Opening::enter();
         // (which game it is, said already unless the host reads a setting before `game_init`: the manifests go by it)
         if !host_sys::FAKE {
-            let game = games::set_running(&host_sys::info::build_id());
+            let game = games::set_running(&host_sys::info::build_id(), host_sys::info::program_id());
             binds::set_own_keys(game.keys.iter().map(|(control, keys)| (control.as_str(), key_codes(keys))));
         }
         let schema = settings_file::Schema::native();

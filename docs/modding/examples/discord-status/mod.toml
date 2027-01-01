@@ -11,4 +11,5 @@ requires = ["game.state", "game.update"]
 dependencies = ["? system/discord >= 0.3.0"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

@@ -72,6 +72,9 @@ release too.
 
 ## 2. Make a release
 
+Say which game the mod is for in `mod.toml` (`ids` under `[game]`: [the games a mod is
+for](manifest.md#the-games-a-mod-is-for)); `mod check` warns when it is left out.
+
 Raise `version` in `mod.toml` (three numbers, `1.2.0`), commit, tag the commit with that version, and
 push both:
 

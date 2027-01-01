@@ -30,7 +30,6 @@ use crate::folder::{Record, Stamp};
 use crate::{BuildOptions, GameSource, Upscaler};
 use build_base::lock::SaveLock;
 use build_core::{Error, Result};
-use game_files::checks;
 use game_files::code_mods::Scan;
 use std::path::{Path, PathBuf};
 
@@ -41,7 +40,7 @@ pub const NAMES: [&str; 2] = ["Longshot.exe", "Longshot"];
 /// The profile's file in a profile folder.
 pub const PROFILE_FILE: &str = launcher_profile::FILE;
 // (the code mods' stamp and the game folder it names: game_files::code_mods, the one rule the tools take too)
-pub use game_files::code_mods::{BUILDS, DEFAULT_BUILD};
+pub use game_files::code_mods::{BUILDS, DEFAULT_BUILD, PlayedGame};
 
 /// The mod store the builder installs into and gives the game ([`MOD_STORE_VAR`]): `<cache>/mods` of the per-user
 /// cache ([`crate::layout::cache_root`]).
@@ -187,11 +186,16 @@ pub struct Profile {
     /// The file as it was read (or made), every key in it: [`Profile::write`] puts the settings above into it when
     /// they changed.
     pub file: launcher_profile::Profile,
+    /// `"title"`: the program id of the game the profile is for ([`games::is_title`]); none, the default game.
+    pub title: Option<String>,
+    /// `"game_build"`: the build of it the profile plays; none, its package's first. The player's yes to one Longshot does
+    /// not support.
+    pub game_build: Option<String>,
     /// `"streamline"`: whether the player chose NVIDIA Streamline (default false; written as `true`, the key taken out
     /// when off). Its runtime comes with the licenses' receipt as well: [`Profile::streamline_wanted`].
     pub streamline: bool,
     /// `"allow_unsupported"`: the player's yes to building a game Longshot has no package for, as that game's program id
-    /// (a copy of another such game is asked about again); [`check_allowed`].
+    /// (a copy of another such game is asked about again). `game_build` is the version of it.
     pub allow_unsupported: Option<String>,
 }
 
@@ -203,6 +207,8 @@ impl Default for Profile {
             language: None,
             prepare_shaders: true,
             file: launcher_profile::Profile::default(),
+            title: None,
+            game_build: None,
             streamline: false,
             allow_unsupported: None,
         }
@@ -217,6 +223,7 @@ impl PartialEq for Profile {
             && self.language == o.language
             && self.prepare_shaders == o.prepare_shaders
             && self.streamline == o.streamline
+            && self.title == o.title
             && self.allow_unsupported == o.allow_unsupported
             && match (self.synced(), o.synced()) {
                 (Ok(a), Ok(b)) => a == b,
@@ -302,7 +309,33 @@ impl Profile {
             Some(other) => return Err(bad(format!("its \"streamline\" is {other}, not true or false"))),
         };
         let allow_unsupported = file.string("allow_unsupported").filter(|t| !t.is_empty());
-        Ok(Some(Profile { game, upscalers, language, prepare_shaders, file, streamline, allow_unsupported }))
+        let title = match file.raw("title").map(|v| v.get()) {
+            None | Some("null") => None,
+            Some(text) => Some(
+                file.title()
+                    .filter(|t| games::is_title(t))
+                    .ok_or_else(|| bad(format!("its \"title\" is {text}, not a program id")))?,
+            ),
+        };
+        let game_build = match file.raw("game_build").map(|v| v.get()) {
+            None | Some("null") => None,
+            Some(text) => Some(
+                file.game_build()
+                    .filter(|b| games::is_short_build(b))
+                    .ok_or_else(|| bad(format!("its \"game_build\" is {text}, not the start of a build id")))?,
+            ),
+        };
+        Ok(Some(Profile {
+            game,
+            upscalers,
+            language,
+            prepare_shaders,
+            file,
+            title,
+            game_build,
+            streamline,
+            allow_unsupported,
+        }))
     }
 
     /// The file with the copy and the upscalers put in, each only when it changed (a value that did not keeps its
@@ -328,6 +361,12 @@ impl Profile {
             f.remove("upscalers");
         } else if had != self.upscalers {
             f.set_upscalers(&self.upscalers.iter().copied().map(upscaler_to).collect::<Vec<_>>());
+        }
+        if f.title() != self.title {
+            f.set_string("title", self.title.as_deref());
+        }
+        if f.string("game_build") != self.game_build {
+            f.set_string("game_build", self.game_build.as_deref());
         }
         if f.string("language") != self.language {
             f.set_string("language", self.language.as_deref());
@@ -402,6 +441,11 @@ impl Profile {
         windows && self.streamline && self.upscalers.contains(&Upscaler::Dlss) && self.streamline_accepted()
     }
 
+    /// The game it plays, as its game folder is named by it.
+    pub fn played(&self) -> PlayedGame {
+        PlayedGame { title: self.title.clone(), build: self.game_build.clone() }
+    }
+
     /// The player's copy, for profile folder `dir`.
     pub fn game_in(&self, dir: &Path) -> Option<PathBuf> {
         self.game.as_ref().map(|g| modtool::packs::parent(dir).unwrap_or(dir).join(g))
@@ -452,10 +496,104 @@ fn stable_path(path: &Path) -> PathBuf {
     follow(path, 40)
 }
 
-/// The game folder of the version folder at `version` for the code mods' stamp `mods` (`game_files::code_mods::mods_stamp`):
-/// `<builds>/<stamp>`, or `<builds>/default`, in this installation's [`builds_dir`].
-pub fn game_folder(version: &Path, mods: Option<&str>) -> PathBuf {
-    builds_dir(version).join(mods.unwrap_or(DEFAULT_BUILD))
+/// The game folder of the version folder at `version` for `game` (a profile's: [`Profile::played`], [`game_of`]) and the
+/// code mods' stamp `mods` (`game_files::code_mods::game_folder`), in this installation's [`builds_dir`].
+pub fn game_folder(version: &Path, game: &PlayedGame, mods: Option<&str>) -> PathBuf {
+    game_files::code_mods::game_folder(&builds_dir(version), game, mods)
+}
+
+/// Every game folder of the version folder at `version`: the default game's in [`builds_dir`], the others' each in their
+/// title's folder there. A code mods' stamp looks like a title: a title's folder has game folders in it.
+pub fn game_folders(version: &Path) -> Vec<PathBuf> {
+    let folders = |dir: &Path| -> Vec<PathBuf> {
+        let entries = std::fs::read_dir(dir).into_iter().flatten().filter_map(std::result::Result::ok);
+        entries.map(|e| e.path()).filter(|p| p.is_dir()).collect()
+    };
+    let name = |p: &Path| p.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
+    // (`<stamp>` or `default`, each with `-<build>` or not)
+    let a_build = |p: &PathBuf| {
+        let name = name(p);
+        let mods = name.rsplit_once('-').filter(|(_, b)| games::is_short_build(b)).map_or(name.as_str(), |(m, _)| m);
+        mods == DEFAULT_BUILD || games::is_title(mods)
+    };
+    // (a stopped build may leave others beside them)
+    let builds_in = |p: &Path| -> Vec<PathBuf> { folders(p).into_iter().filter(|p| a_build(p)).collect() };
+    let of_a_title = |p: &Path| games::is_title(&name(p)) && !builds_in(p).is_empty();
+    folders(&builds_dir(version))
+        .into_iter()
+        .flat_map(|p| if of_a_title(&p) { builds_in(&p) } else { vec![p] })
+        .collect()
+}
+
+/// Whether the game built in `folder` is the one `game` says, in its version: the one the profile's saves are of.
+fn holds_the_game(folder: &Path, game: &PlayedGame) -> bool {
+    let version = |r: &Record| match &game.build {
+        Some(b) => r.build.as_deref().is_some_and(|id| id.starts_with(b)),
+        // (a record of an earlier builder says none of them: only the supported version was built then)
+        None => r.game_build.is_none() && r.support.as_deref().is_none_or(|s| s == "supported"),
+    };
+    let is = |r: &Record| r.title.as_deref().unwrap_or(games::default_title()) == game.program() && version(r);
+    Record::read(folder).is_ok_and(|r| is(&r)) && game_program(folder).is_file()
+}
+
+/// The game profile `profile` (or a mod pack's) plays.
+pub fn game_of(profile: &Path) -> PlayedGame {
+    modtool::packs::game(profile)
+}
+
+/// How the player has the profile at `profile` play its copy `game` as it is now, in words that end in the command.
+/// `unsupported`: Longshot does not support that version.
+pub fn choose_again(profile: &Path, game: &Path, unsupported: bool) -> String {
+    let profile = modtool::packs::parent(profile).unwrap_or(profile);
+    let (warning, flag) = match unsupported {
+        true => (
+            "It may not start, or may play wrongly. To play it as it is, make a copy of your saves first. Then choose",
+            " --allow-unsupported",
+        ),
+        false => ("Then choose", ""),
+    };
+    format!(
+        "{warning} the file again in your launcher, or run: longshot-builder build --profile \"{}\" --game \"{}\"{flag}",
+        profile.display(),
+        game.display()
+    )
+}
+
+/// Whether the profile at `profile` has a save, its own or a mod pack's in it. What can't be read counts as one.
+fn has_saves(profile: &Path) -> bool {
+    let saved = |dir: &Path| nonempty_dir(&saves(dir).join("save")).unwrap_or(true);
+    let packs = profile.join("modpacks");
+    saved(profile)
+        || nonempty_dir(&packs).unwrap_or(true)
+            && std::fs::read_dir(&packs)
+                .map_or(true, |all| all.into_iter().any(|e| e.map_or(true, |e| saved(&e.path()))))
+}
+
+/// Profile `p`, at `profile`, about to be given a game file of the program `have` (called `name` in it): its title from now
+/// on. Refused when it is for another game: its title says so, or the player's yes to one Longshot does not support
+/// (`allow_unsupported`), or, with neither, it names a game file or has saves, which are the default game's.
+pub fn take_title(p: &mut Profile, profile: &Path, have: &str, name: Option<&str>) -> Result<()> {
+    let used = || p.game.is_some() || has_saves(profile);
+    let wants = p.title.as_deref().or(p.allow_unsupported.as_deref()).or_else(|| used().then(games::default_title));
+    match wants {
+        Some(wants) if wants != have => Err(other_game(wants, have, name)),
+        _ => {
+            p.title = Some(have.to_owned());
+            Ok(())
+        }
+    }
+}
+
+/// The player told that a game file is of another game than the profile's: the profile's program id, the file's, and
+/// the file's name when it says one.
+pub fn other_game(wants: &str, have: &str, name: Option<&str>) -> Error {
+    let known = |title: &str| games::games().iter().find(|g| g.title == title).map(|g| g.name.clone());
+    let wants = known(wants).unwrap_or_else(|| format!("another game (program {wants})"));
+    let have = known(have).or_else(|| name.map(str::to_owned)).unwrap_or_else(|| format!("program {have}"));
+    Error::player(
+        "other_game",
+        format!("This profile is for {wants}, and this game file is {have}. Make a profile of its own for {have}."),
+    )
 }
 
 /// Environment setting for the builds directory of a standalone copy.
@@ -930,7 +1068,7 @@ pub fn check(
 ) -> Option<RebuildReason> {
     let mods = mods_of(profile);
     let now = stamp_of(profile, p, builder, &mods);
-    let folder = game_folder(version, now.mods.as_deref());
+    let folder = game_folder(version, &p.played(), now.mods.as_deref());
     rebuild_reason(&now, &folder, profile, &mods, p.prepare_shaders, retries_streamline(p, &get), get)
 }
 
@@ -1034,7 +1172,7 @@ fn rebuild_reason(
 /// accepted left out).
 pub fn options(version: &Path, profile: &Path, p: &Profile, builder: &str) -> Result<BuildOptions> {
     let stamp = stamp(profile, p, builder);
-    let folder = game_folder(version, stamp.mods.as_deref());
+    let folder = game_folder(version, &p.played(), stamp.mods.as_deref());
     options_for(profile, p, stamp, folder, false)
 }
 
@@ -1045,7 +1183,7 @@ pub fn options(version: &Path, profile: &Path, p: &Profile, builder: &str) -> Re
 pub fn left_out_pending(version: &Path, profile: &Path, p: &Profile, builder: &str) -> bool {
     let mods = mods_of(profile);
     let now = stamp_of(profile, p, builder, &mods);
-    let folder = game_folder(version, now.mods.as_deref());
+    let folder = game_folder(version, &p.played(), now.mods.as_deref());
     Record::read(&folder).is_ok_and(|r| {
         !r.left_out.is_empty()
             || r.streamline.as_deref() == Some(crate::runtimes::SL_DEFERRED)
@@ -1070,8 +1208,8 @@ pub fn ensure_built(
     force: Option<RebuildReason>,
     get: &dyn Fn(&str) -> Option<String>,
     checked: &mut dyn FnMut(Option<RebuildReason>, std::time::Duration),
-    build: &mut dyn FnMut(&BuildOptions, RebuildReason) -> std::result::Result<(), String>,
-) -> std::result::Result<Option<RebuildReason>, String> {
+    build: &mut dyn FnMut(&BuildOptions, RebuildReason) -> std::result::Result<(), Stopped>,
+) -> std::result::Result<Option<RebuildReason>, Stopped> {
     // (the mods copied into the profile since the last time written into its list, off: before this build writes the
     // profile's first settings, by which a used profile is told from a new one; not at a safe start, which writes no
     // list, nor in the game's test mode, whose list is its own)
@@ -1085,14 +1223,14 @@ pub fn ensure_built(
     let t = std::time::Instant::now();
     let mods = mods_of(profile);
     let current = stamp_of(profile, p, builder, &mods);
-    let folder = game_folder(version, current.mods.as_deref());
+    let folder = game_folder(version, &p.played(), current.mods.as_deref());
     let stale = force.or_else(|| {
         rebuild_reason(&current, &folder, profile, &mods, p.prepare_shaders, retries_streamline(p, &get), get)
     });
     checked(stale, t.elapsed());
     if let Some(why) = stale {
         let shaders_only = why == RebuildReason::Shaders;
-        let mut o = options_for(profile, p, current, folder, shaders_only).map_err(|e| e.to_string())?;
+        let mut o = options_for(profile, p, current, folder, shaders_only)?;
         o.shaders_only = shaders_only;
         // (a play's recovery of an upscaler left out: from the cache alone, as the check found it there; a Rebuild's,
         // forced, may download)
@@ -1102,32 +1240,7 @@ pub fn ensure_built(
     Ok(stale)
 }
 
-/// Refuses to build copy `game` for profile `p` when Longshot has no package for its game and the profile holds no yes
-/// to that game (`build --allow-unsupported`). A copy that can't be read is the build's to say.
-pub fn check_allowed(game: &GameSource, p: &Profile) -> Result<()> {
-    let (nup, exefs) = game.files();
-    match checks::check_allowed(nup, exefs, p.allow_unsupported.as_deref()) {
-        Err(e) if e.code() == "unsupported_build" => Err(e),
-        _ => Ok(()),
-    }
-}
-
-/// Whether copy `game` is of a game with no package and profile `p` holds the player's yes to it.
-pub fn allows_unsupported(game: &GameSource, p: &Profile) -> bool {
-    let (nup, exefs) = game.files();
-    p.allow_unsupported.is_some() && checks::unsupported_title(nup, exefs).is_ok_and(|t| t == p.allow_unsupported)
-}
-
-/// The player's yes to building copy `game`, written into the profile when its game has no package.
-pub fn allow_unsupported(game: &GameSource, p: &mut Profile) {
-    let (nup, exefs) = game.files();
-    if let Ok(Some(title)) = checks::unsupported_title(nup, exefs) {
-        p.allow_unsupported = Some(title);
-    }
-}
-
-/// [`options`], the stamp and the game folder found already. A build of a copy the player must say yes to first is
-/// refused here, where every build for a profile passes: `build`, a play's, a repair's ([`check_allowed`]). `shaders_only`: the shaders' preparation reads nothing of
+/// [`options`], the stamp and the game folder found already. `shaders_only`: the shaders' preparation reads nothing of
 /// the copy, so one that is gone is named as the folder's record has it.
 fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf, shaders_only: bool) -> Result<BuildOptions> {
     let Some(game) = p.game_in(profile) else {
@@ -1143,9 +1256,6 @@ fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf, shade
         Err(_) if shaders_only => Record::read(&folder)?.game,
         found => found?,
     };
-    if !shaders_only {
-        check_allowed(&game, p)?;
-    }
     let mut o = BuildOptions::new(game, crate::layout::game_folder(&folder));
     o.update = Record::read(&folder).is_ok();
     o.language = p.language.clone();
@@ -1156,7 +1266,54 @@ fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf, shade
     o.d3d12 = crate::runtimes::makes_d3d12(crate::env);
     o.profile = Some(std::path::absolute(profile).unwrap_or_else(|_| profile.to_path_buf()));
     o.stamp = Some(stamp);
+    o.played = Some(p.played());
+    if !shaders_only {
+        check_copy(&o)?;
+    }
     Ok(o)
+}
+
+/// Refuses the copy of `o` before its build when it is not the game, or the version of it, that the profile plays
+/// ([`crate::build::may_build`], which the build asks again of what it read). One that can't be read, or that does not say
+/// which game it is, is the build's to refuse.
+fn check_copy(o: &BuildOptions) -> Result<()> {
+    let (nup, exefs) = o.game.files();
+    let Ok(seen) = game_files::checks::Seen::of(nup, exefs) else { return Ok(()) };
+    if matches!(seen.support, games::Support::Unknown) {
+        return Ok(());
+    }
+    let read = crate::stages::GameRead {
+        game: seen.support.package(),
+        build_id: seen.build_id,
+        title: seen.name,
+        version: seen.version,
+        program: seen.program,
+        support: seen.support,
+    };
+    crate::build::may_build(o, &read)
+}
+
+/// A build or an update that stopped, as it was said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stopped {
+    /// The error's text.
+    pub text: String,
+    /// The profile's game file is not the game, or the version of it, that the profile plays: the build that is there
+    /// is not to be played in its place.
+    pub refused: bool,
+}
+
+impl Stopped {
+    /// The error `code`, said as `text`.
+    pub fn new(code: &str, text: String) -> Stopped {
+        Stopped { text, refused: matches!(code, "other_game" | "other_version" | "unsupported_build") }
+    }
+}
+
+impl From<Error> for Stopped {
+    fn from(e: Error) -> Stopped {
+        Stopped::new(e.code(), e.to_string())
+    }
 }
 
 // ---- play
@@ -1193,8 +1350,8 @@ pub trait Host {
         eprintln!("longshot: {text}");
     }
 
-    /// The update with options `o`, for reason `why`: the error's text when it stopped.
-    fn update(&mut self, o: &BuildOptions, why: RebuildReason) -> std::result::Result<(), String>;
+    /// The update with options `o`, for reason `why`: the error when it stopped.
+    fn update(&mut self, o: &BuildOptions, why: RebuildReason) -> std::result::Result<(), Stopped>;
     /// An update that stopped, the game folder's game still there: whether to start it anyway (said to the player).
     fn play_anyway(&mut self, text: &str) -> bool;
     /// The game's program started with `args`, its environment with [`PROFILE_VAR`] (`profile`, absolute) and its
@@ -1326,7 +1483,8 @@ pub fn play(
         if let Err(e) = std::fs::create_dir_all(profile.join("modstore")) {
             return Played::ProfileUnusable(e.to_string());
         }
-    } else {
+    } else if p.played().program() == games::default_title() && p.game_build.is_none() {
+        // (they are the default game's, in the version that was supported then)
         match carry_saves(&profile, &earlier_saves(version, get)) {
             Ok(Some(from)) => {
                 host.log(&format!("your saves in {} copied into the profile (kept there too)", from.display()));
@@ -1354,10 +1512,10 @@ pub fn play(
     let game_args = args.to_vec();
     loop {
         // (the profile's game folder, as the Mod API's stamp names it now)
-        let folder = game_folder(version, mods_stamp(&profile).as_deref());
+        let folder = game_folder(version, &p.played(), mods_stamp(&profile).as_deref());
         let force = asked.then_some(RebuildReason::GameRequested);
         let done = ensure_built(version, &profile, p, builder, force, get, checked, &mut |o, why| host.update(o, why));
-        if let Err(text) = done {
+        if let Err(Stopped { text, refused }) = done {
             // (a switch whose update failed: the profile played before, as it was)
             if let Some(back) = before_switch.take() {
                 host.log(&format!(
@@ -1370,7 +1528,9 @@ pub fn play(
             }
             // (an update that failed leaves the folder's game as it was, whole (the swap puts in all or nothing):
             // played, when there is one and the host says so)
-            let built = Record::read(&folder).is_ok() && game_program(&folder).is_file();
+            // One of another game or another version of it would open saves that are not its own.
+            // And one whose game file is refused may have saves of the version it is now.
+            let built = !refused && holds_the_game(&folder, &p.played());
             // A previous game can predate pack isolation. Starting that binary could open
             // the parent's saves, so a pack requires a successful update.
             if modtool::packs::parent(&profile).is_some() || !(built && host.play_anyway(&text)) {
@@ -1616,6 +1776,153 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// A made-up game's program id.
+    const OTHER: &str = "0100000000001000";
+
+    fn other(build: Option<&str>) -> PlayedGame {
+        PlayedGame { title: Some(OTHER.into()), build: build.map(str::to_owned) }
+    }
+
+    /// Two versions of a game, both supported or not, each in its own folder: a profile plays only a build of its own.
+    #[test]
+    fn versions_of_a_game_never_share_a_folder_and_a_kept_build_is_played_only_for_its_own() {
+        for title in [None, Some(OTHER)] {
+            let d = scratch("play-versions");
+            std::fs::write(d.join("g.nup"), b"nup").unwrap();
+            let make = |name: &str, build: Option<&str>| {
+                let prof = d.join(name);
+                std::fs::create_dir_all(&prof).unwrap();
+                let mut p = Profile::new(d.join("g.nup"));
+                (p.title, p.game_build) = (title.map(str::to_owned), build.map(str::to_owned));
+                p.write(&prof).unwrap();
+                assert_eq!(Profile::read(&prof).unwrap().unwrap(), p);
+                assert_eq!(game_of(&prof), p.played());
+                (prof, p)
+            };
+            // (a package's two builds, as a check of each names it)
+            let two = games::Game { builds: vec!["11111111".into(), "00ff00ff".into()], ..games::generic().clone() };
+            let two = games::Support::Made(Box::leak(Box::new(two)));
+            let named = |id| game_files::checks::build_named(two, id);
+            let (a, b) = (make("a", named("00ff00ff33")), make("b", named("1111111133")));
+            let folder = |p: &Profile| game_folder(&d, &p.played(), None);
+            assert_ne!(folder(&a.1), folder(&b.1));
+            assert_eq!(options(&d, &a.0, &a.1, "b1").unwrap().played, Some(a.1.played()));
+            let put = |at: &Path, p: &Profile| {
+                let mut rec = Record::new("v1", &GameSource::Nup(d.join("g.nup")), &[]);
+                (rec.title, rec.game_build) = (p.title.clone(), p.game_build.clone());
+                rec.build = Some(if p.game_build.is_some() { "00ff00ff33" } else { "1111111133" }.into());
+                std::fs::create_dir_all(game_program(at).parent().unwrap()).unwrap();
+                rec.write(at).unwrap();
+                std::fs::write(game_program(at), b"game").unwrap();
+            };
+            let plays_after = |code, (prof, p): &(PathBuf, Profile)| {
+                let mut host = Kept { code, ..Kept::default() };
+                let end = play(&d, prof, p, "b1", &[], &no_prepare, &mut host, &mut |_, _| {});
+                assert_eq!(host.asked, !matches!(end, Played::UpdateFailed(_)));
+                host.started
+            };
+            let plays = |of| plays_after("link_failed", of);
+            // (only the other version is built: nothing to play in its place)
+            put(&folder(&b.1), &b.1);
+            assert_eq!(plays(&a), None);
+            assert_eq!(plays(&b), Some(game_program(&folder(&b.1))));
+            put(&folder(&a.1), &a.1);
+            assert_eq!(plays(&a), Some(game_program(&folder(&a.1))));
+            // (its game file refused: the saves may be of the version that file is now)
+            for code in ["other_version", "unsupported_build", "other_game"] {
+                assert_eq!((plays_after(code, &a), plays_after(code, &b)), (None, None), "{code}");
+            }
+            // (a folder whose game is another version's, whatever put it there)
+            put(&folder(&a.1), &b.1);
+            assert_eq!(plays(&a), None);
+            // (an unsupported version's in the supported one's, with no build named)
+            let mut rec = Record::read(&folder(&b.1)).unwrap();
+            rec.support = Some("other_version".into());
+            rec.write(&folder(&b.1)).unwrap();
+            assert_eq!(plays(&b), None);
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+    }
+
+    /// A program around [`play`] whose every update fails and whose player says yes to the kept build.
+    #[derive(Default)]
+    struct Kept {
+        code: &'static str,
+        asked: bool,
+        started: Option<PathBuf>,
+    }
+
+    impl Host for Kept {
+        fn update(&mut self, _: &BuildOptions, _: RebuildReason) -> std::result::Result<(), Stopped> {
+            Err(Stopped::new(self.code, "no build".into()))
+        }
+        fn play_anyway(&mut self, _: &str) -> bool {
+            self.asked = true;
+            true
+        }
+        fn start(&mut self, program: &Path, _: &[String], _: &Path, _: bool) -> std::io::Result<Started> {
+            self.started = Some(program.to_owned());
+            Ok(Started { status: 0, restart: Restart::No, pack: None })
+        }
+        fn too_many_restarts(&mut self) {}
+    }
+
+    /// With no title, a profile with a game file, a save, or a pack's save is the default game's.
+    #[test]
+    fn a_used_profile_with_no_title_is_the_default_game_s() {
+        let d = scratch("play-take-title");
+        let take = |p: &Profile, have: &str| {
+            let mut p = p.clone();
+            take_title(&mut p, &d, have, None).map(|()| p.title.unwrap()).map_err(|e| e.code())
+        };
+        let new = Profile::default();
+        assert_eq!(take(&new, OTHER), Ok(OTHER.into()), "nobody's yet");
+        assert_eq!(take(&Profile::new("/g.nup".into()), OTHER), Err("other_game"), "it names a game");
+        assert_eq!(take(&Profile::new("/g.nup".into()), games::default_title()), Ok(games::default_title().into()));
+        std::fs::create_dir_all(d.join("modpacks/local.one/saves/save")).unwrap();
+        assert_eq!(take(&new, OTHER), Ok(OTHER.into()), "a pack with no save");
+        std::fs::create_dir_all(d.join("modpacks/local.one/saves/save/slot")).unwrap();
+        assert_eq!(take(&new, OTHER), Err("other_game"), "a pack's save");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let packs = d.join("modpacks");
+            let mode = |m| std::fs::set_permissions(&packs, std::fs::Permissions::from_mode(m)).unwrap();
+            mode(0o000);
+            let said = take(&new, OTHER);
+            mode(0o755);
+            assert_eq!(said, Err("other_game"), "packs that can't be listed");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_code_mods_folder_is_not_taken_for_a_game_s() {
+        let d = scratch("play-folders");
+        let rec = Record::new("v1", &GameSource::Nup(d.join("g.nup")), &[]);
+        // (a stamp and a title look alike)
+        let mut all = vec![];
+        let mods = [None, Some("0123456789abcdef")];
+        let each = |title| mods.map(|m| [(title, None, m), (title, Some("00ff00ff"), m)]).concat();
+        for (title, build, mods) in [each(None), each(Some(OTHER))].concat() {
+            let game = PlayedGame { title: title.map(str::to_owned), build: build.map(str::to_owned) };
+            let folder = game_folder(&d, &game, mods);
+            std::fs::create_dir_all(folder.join("bin")).unwrap();
+            rec.write(&folder).unwrap();
+            all.push(folder);
+        }
+        // (a stamp's folder of a build that stopped: it has no record, and is no title's)
+        std::fs::create_dir_all(d.join("builds/fedcba9876543210/bin")).unwrap();
+        all.push(d.join("builds/fedcba9876543210"));
+        // (what a stopped build left in a title's)
+        std::fs::create_dir_all(d.join("builds").join(OTHER).join("default.part")).unwrap();
+        let mut found = game_folders(&d);
+        found.sort();
+        all.sort();
+        assert_eq!(found, all);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     #[test]
     fn a_profile_json_it_cannot_take_is_said() {
         let d = scratch("play-profile-bad");
@@ -1626,6 +1933,8 @@ mod tests {
             (r#"{"v": 1, "game": "/g.nup", "upscalers": ["dlsss"]}"#, "dlsss"),
             (r#"{"v": 1, "game": 3}"#, "game"),
             (r#"{"v": 1, "v": 1}"#, "twice"),
+            (r#"{"v": 1, "title": "../up"}"#, "title"),
+            (r#"{"v": 1, "game_build": "../up"}"#, "game_build"),
         ] {
             std::fs::write(d.join(PROFILE_FILE), text).unwrap();
             let e = Profile::read(&d).unwrap_err();
@@ -1689,8 +1998,20 @@ mod tests {
     #[test]
     fn the_game_folder_is_the_builds_one_of_the_mods_stamp() {
         let v = Path::new("/v");
-        assert_eq!(game_folder(v, None), Path::new("/v/builds/default"));
-        assert_eq!(game_folder(v, Some("ab12")), Path::new("/v/builds/ab12"));
+        assert_eq!(game_folder(v, &PlayedGame::default(), None), Path::new("/v/builds/default"));
+        assert_eq!(game_folder(v, &PlayedGame::default(), Some("ab12")), Path::new("/v/builds/ab12"));
+        assert_eq!(
+            game_folder(v, &PlayedGame { title: Some(games::default_title().into()), build: None }, None),
+            Path::new("/v/builds/default")
+        );
+        assert_eq!(game_folder(v, &other(None), None), Path::new("/v/builds/0100000000001000/default"));
+        assert_eq!(game_folder(v, &other(None), Some("ab12")), Path::new("/v/builds/0100000000001000/ab12"));
+        let build = other(Some("00ff00ff"));
+        assert_eq!(game_folder(v, &build, Some("ab12")), Path::new("/v/builds/0100000000001000/ab12-00ff00ff"));
+        let build = PlayedGame { title: None, ..build };
+        assert_eq!(game_folder(v, &build, None), Path::new("/v/builds/default-00ff00ff"));
+        let up = PlayedGame { title: Some("../up".into()), build: Some("../up".into()) };
+        assert_eq!(game_folder(v, &up, None), Path::new("/v/builds/default"), "never a path of its own");
         assert_eq!(default_profile_with(v, |_| None), Path::new("/v/profile"));
         assert_eq!(saves(&default_profile_with(v, |_| None)), Path::new("/v/profile/saves"));
         assert_eq!(settings(&default_profile_with(v, |_| None)), Path::new("/v/profile/settings/settings.toml"));
@@ -1744,7 +2065,7 @@ mod tests {
             pack_with_code(dir, "exefs/E0.ips");
         }
         let key = mods_stamp(&first).unwrap();
-        let folder = game_folder(&d, Some(&key));
+        let folder = game_folder(&d, &PlayedGame::default(), Some(&key));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(game_program(&folder), b"game").unwrap();
         let mut rec = Record::new("v1", &GameSource::Nup(d.join("g.nup")), &[]);
@@ -1783,7 +2104,7 @@ mod tests {
         };
         // (the folder as a build of the profile now leaves it, with the switch table `table`)
         let build = |table: &str| {
-            let folder = game_folder(&d, mods_stamp(&prof).as_deref());
+            let folder = game_folder(&d, &PlayedGame::default(), mods_stamp(&prof).as_deref());
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::write(game_program(&folder), b"game").unwrap();
             std::fs::write(folder.join(game_files::switches::FILE), table).unwrap();
@@ -1842,7 +2163,7 @@ mod tests {
         };
         // (the folder as a build of the profile now leaves it, each mod a switch)
         let build = |table: &str| {
-            let folder = game_folder(&d, mods_stamp(&prof).as_deref());
+            let folder = game_folder(&d, &PlayedGame::default(), mods_stamp(&prof).as_deref());
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::write(game_program(&folder), b"game").unwrap();
             std::fs::write(folder.join(game_files::switches::FILE), table).unwrap();
@@ -1877,7 +2198,7 @@ mod tests {
         std::fs::write(d.join("g.nup"), b"nup").unwrap();
         let p = Profile::new(d.join("g.nup"));
         p.write(&prof).unwrap();
-        let folder = game_folder(d, None);
+        let folder = game_folder(d, &PlayedGame::default(), None);
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(game_program(&folder), b"game").unwrap();
         let mut rec = Record::new("v1", &GameSource::Nup(d.join("g.nup")), &[]);
@@ -1998,7 +2319,7 @@ mod tests {
         let (prof, p) = built(&d, "b1");
         assert_eq!(check(&d, &prof, &p, "b1", |_| None), Some(RebuildReason::Shaders), "never prepared here");
         // (the mods' stamp, when the record has one and the builder none: not compared)
-        let folder = game_folder(&d, None);
+        let folder = game_folder(&d, &PlayedGame::default(), None);
         let mut rec = Record::read(&folder).unwrap();
         rec.stamp.as_mut().unwrap().mods = Some("m1".into());
         rec.write(&folder).unwrap();
@@ -2021,7 +2342,7 @@ mod tests {
     fn a_dump_moved_away_is_no_reason_to_build_when_its_romfs_is_in_the_game_folder() {
         let d = scratch("play-dump-moved");
         let prof = d.join(PROFILE);
-        let (dump, folder) = (d.join("games/mine/dump"), game_folder(&d, None));
+        let (dump, folder) = (d.join("games/mine/dump"), game_folder(&d, &PlayedGame::default(), None));
         for dir in [prof.clone(), dump.join("romfs"), dump.join("exefs"), folder.join("romfs")] {
             std::fs::create_dir_all(dir).unwrap();
         }
@@ -2058,7 +2379,7 @@ mod tests {
         let r = ensure_built(&d, &prof, &p, "b1", None, &|_| None, &mut |_, _| {}, &mut build);
         assert_eq!(r, Ok(Some(RebuildReason::Shaders)));
         let e = ensure_built(&d, &prof, &p, "b2", None, &no_prepare, &mut |_, _| {}, &mut build).unwrap_err();
-        assert!(e.contains("was not found"), "{e}");
+        assert!(e.text.contains("was not found"), "{e:?}");
         assert_eq!(asked, [(RebuildReason::Shaders, true, source)]);
         // (Streamline's runtime, left out of the last build: the build that adds it waits for the copy too)
         rec.streamline = Some(crate::runtimes::SL_SKIPPED.into());
@@ -2185,7 +2506,7 @@ mod tests {
         assert_eq!(wanted.key(&prof), wanted.key_on(&prof, cfg!(windows)), "this platform's");
         assert_eq!(options(&d, &prof, &wanted, "b1").unwrap().streamline, cfg!(windows));
         // (left out of the last build: tried again; placed, kept or not asked: nothing to do)
-        let folder = game_folder(&d, None);
+        let folder = game_folder(&d, &PlayedGame::default(), None);
         let now = stamp(&prof, &wanted, "b1");
         let mut rec = Record::read(&folder).unwrap();
         rec.stamp = Some(now.clone());
@@ -2237,7 +2558,7 @@ mod tests {
     fn a_play_weighs_streamline_left_out_and_the_profile_s_shaders_together() {
         let d = scratch("play-streamline-shaders");
         let (prof, mut p) = built(&d, "b1");
-        let folder = game_folder(&d, None);
+        let folder = game_folder(&d, &PlayedGame::default(), None);
         let program = game_program(&folder);
         let windows = program.extension().is_some_and(|e| e == "exe");
         let dir = program.parent().unwrap().to_path_buf();
@@ -2328,7 +2649,7 @@ mod tests {
         assert_eq!(o.profile, Some(std::path::absolute(&prof).unwrap()), "the profile's mods");
         assert_eq!(o.stamp, Some(stamp(&prof, &p, "b1")));
         // (built before: an update of it, a record's older keys (a user folder, a launcher) ignored)
-        let folder = game_folder(&d, None);
+        let folder = game_folder(&d, &PlayedGame::default(), None);
         std::fs::create_dir_all(&folder).unwrap();
         let rec = Record::new("v1", &GameSource::Nup(prof.join("g.nup")), &[]);
         rec.write(&folder).unwrap();
@@ -2572,10 +2893,10 @@ mod tests {
         fn log(&mut self, text: &str) {
             self.logs.push(text.to_string());
         }
-        fn update(&mut self, o: &BuildOptions, why: RebuildReason) -> std::result::Result<(), String> {
+        fn update(&mut self, o: &BuildOptions, why: RebuildReason) -> std::result::Result<(), Stopped> {
             self.updates.push(why);
             if self.fail_update {
-                return Err("stopped".into());
+                return Err(Stopped::new("link_failed", "stopped".into()));
             }
             // (as a build: the game and its record, stamped)
             std::fs::create_dir_all(&o.out).unwrap();
@@ -2848,7 +3169,7 @@ mod tests {
         newer.upscalers = vec![Upscaler::Fsr4];
         let r = play(&d, &prof, &newer, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});
         assert_eq!((r, h.starts.len()), (Played::Exited(0), 1), "the game it had");
-        std::fs::remove_dir_all(game_folder(&d, None)).unwrap();
+        std::fs::remove_dir_all(game_folder(&d, &PlayedGame::default(), None)).unwrap();
         let mut h = fake(&[]);
         h.fail_update = true;
         let r = play(&d, &prof, &p, "b1", &args, &no_prepare, &mut h, &mut |_, _| {});

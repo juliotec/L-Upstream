@@ -392,14 +392,9 @@ pub enum GameCopy {
         path: PathBuf,
         /// The supported version.
         ok: bool,
+        /// Another one, which the player said yes to for this profile.
+        allowed: bool,
         /// Its sentence.
-        text: String,
-    },
-    /// Of a game Longshot does not support, which the player chose to build (`build --allow-unsupported`).
-    Allowed {
-        /// Where.
-        path: PathBuf,
-        /// `check`'s sentence.
         text: String,
     },
 }
@@ -423,20 +418,20 @@ pub fn copy_check(c: &GameCopy) -> DoctorCheck {
             format!("The game files at {} can't be read: {why}", p.display()),
             "Close what holds them, or copy them again from your console's dump.",
         ),
-        GameCopy::Checked { path, ok: true, text } => {
+        GameCopy::Checked { path, ok: true, text, .. } => {
             check("game_copy", "ok", format!("{}: {text}", path.display()), "")
         }
-        GameCopy::Checked { path, ok: false, text } => check(
+        GameCopy::Checked { path, allowed: true, text, .. } => check(
+            "game_copy",
+            "warn",
+            format!("{}: {text}", path.display()),
+            "Nothing, if it plays well: you chose to build it as it is, with none of Longshot's own work for this game.",
+        ),
+        GameCopy::Checked { path, text, .. } => check(
             "game_copy",
             "fail",
             format!("{}: {text}", path.display()),
             "Dump the supported version of the game (`longshot-builder check --game <file>` says which one you have).",
-        ),
-        GameCopy::Allowed { path, text } => check(
-            "game_copy",
-            "warn",
-            format!("{}: {text} You chose to build it as it is.", path.display()),
-            "The game may not start, or may play wrongly: for one Longshot supports, choose that copy with --game.",
         ),
     }
 }
@@ -628,8 +623,8 @@ pub struct Places {
 pub fn checks(p: &Places, exe: &Path, unpack: bool) -> Vec<DoctorCheck> {
     let windows = cfg!(windows);
     let mut all = vulkan_checks(&ask_vulkan(exe), &no_gpu(Path::new("/")), windows);
-    // (the game folder the profile plays: builds/default, the Mod API's stamp aside)
-    let builds = build_driver::play::game_folder(&p.version, None);
+    // (the game folder the profile plays, the Mod API's stamp aside)
+    let builds = build_driver::play::game_folder(&p.version, &build_driver::play::game_of(&p.profile), None);
     let first = build_driver::folder::Record::read(&builds).is_err();
     let [cache_need, builds_need, profile_need] = needs(first, unpack);
     let rooms: Vec<Room> =
@@ -681,8 +676,7 @@ fn game_copy(profile: &Path) -> GameCopy {
         Err(e) => return GameCopy::Unreadable(path, e.to_string()),
     };
     match build_driver::Stages::real().game.check(&game) {
-        Ok(c) if !c.ok && build_driver::play::allows_unsupported(&game, &p) => GameCopy::Allowed { path, text: c.text },
-        Ok(c) => GameCopy::Checked { path, ok: c.ok, text: c.text },
+        Ok(c) => GameCopy::Checked { path, ok: c.ok, allowed: crate::play::allowed(&p, &c), text: c.text },
         Err(e) => GameCopy::Unreadable(path, e.to_string()),
     }
 }

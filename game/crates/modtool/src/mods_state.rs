@@ -47,6 +47,11 @@ pub(crate) struct Places {
     /// The profile names its game files (its `profile.json`'s `"game"`), or there is no profile: `false` for a profile
     /// not set up yet, which nothing has been built for.
     pub(crate) game_named: bool,
+    /// The game the profile is for, which its mods are judged for: as its game folder has it, once there is one.
+    pub(crate) game: games::Target<'static>,
+    /// Its main's whole build id: its game folder's, before one is made the supported version the profile names. `None`: not
+    /// known.
+    pub(crate) build: Option<String>,
     /// The builder's mod store (`<cache>/mods`).
     pub(crate) store: PathBuf,
     /// The settings file the game reads and writes (the profile's `settings/settings.toml`, else the game folder's
@@ -63,12 +68,11 @@ impl Places {
         let store = crate::profile::store(cx);
         game_files::code_mods::set_pack_uses(|dir, store| crate::packs::pack_uses(dir, store).unwrap_or_default());
         let stamp = profile.as_deref().and_then(|p| code_mods::mods_stamp(p, Some(store.root())));
+        let played = profile.as_deref().map(crate::packs::game).unwrap_or_default();
         let (game_dir, built) = match &cx.version_dir {
             Some(v) => {
-                let folder = |stamp: Option<&str>| match &cx.builds_dir {
-                    Some(builds) => builds.join(stamp.unwrap_or(code_mods::DEFAULT_BUILD)),
-                    None => code_mods::game_folder(v, stamp),
-                };
+                let builds = cx.builds_dir.clone().unwrap_or_else(|| v.join(code_mods::BUILDS));
+                let folder = |stamp: Option<&str>| code_mods::game_folder(&builds, &played, stamp);
                 let want = folder(stamp.as_deref());
                 if want.is_dir() { (want, true) } else { (folder(None), false) }
             }
@@ -79,6 +83,8 @@ impl Places {
             Some(p) => (profile_mods::Layout::new(p).settings(), profile_mods::Layout::new(p).settings_old()),
             None => (game_dir.join("settings.toml"), game_dir.join("longshot_options.ini")),
         };
+        let note = std::fs::read_to_string(game_dir.join("data").join(games::NOTE)).ok();
+        let (game, build) = game_of(&played, note.as_deref().map(str::trim).filter(|b| !b.is_empty()));
         let game_named = parent.is_none_or(names_game);
         Places {
             profile,
@@ -87,6 +93,8 @@ impl Places {
             stamp,
             built,
             game_named,
+            game,
+            build,
             store: mod_store::Store::in_cache(&cx.cache_dir).root().to_path_buf(),
             options,
             options_old,
@@ -108,6 +116,21 @@ impl Places {
             "built": self.built,
         })
     }
+}
+
+/// The game a profile plays and its main's whole build id, when it is known: `note`, its game folder's, else by the version
+/// the profile names, else its package's first.
+fn game_of(played: &code_mods::PlayedGame, note: Option<&str>) -> (games::Target<'static>, Option<String>) {
+    let title = played.title.as_deref();
+    let first = games::Target::of(title, None);
+    let build = match (note, played.build.as_deref()) {
+        (Some(note), _) => Some(note.to_owned()),
+        (None, Some(named)) => first.game.builds.iter().find(|b| b.starts_with(named)).cloned(),
+        (None, None) => return (first, first.build().map(str::to_owned)),
+    };
+    // (a version no package is made for: the base alone, whose whole id nothing says yet)
+    let game = games::Target::of(title, build.as_deref().or(played.build.as_deref()));
+    (game, build)
 }
 
 /// Whether the profile at `dir` names its game files: its `profile.json` reads and has a `"game"` (a launcher's Easy
@@ -255,8 +278,8 @@ fn read_dev(
         longshot: Some(release.unwrap_or(api::loader::resolve::UNRELEASED)),
         nightly: crate::handle::resolve::longshot_nightly(&places),
         api: crate::handle::resolve::api_version(),
-        game: None,
-        game_build: None,
+        game: Some(places.game),
+        game_build: places.build.clone(),
         features: Vec::new(),
         system_table: api::system::table(),
         native: crate::native::registry(),
@@ -823,6 +846,30 @@ impl OptionsFile for TomlFile {
 mod tests {
     use super::*;
     use crate::testing::Scratch;
+
+    #[test]
+    fn a_profile_s_game_is_the_version_it_names_before_its_first_build() {
+        let played = |build: Option<&str>| code_mods::PlayedGame { title: None, build: build.map(str::to_owned) };
+        let first = &games::games()[0].builds[0];
+        let of = |build: Option<&str>, note: Option<&str>| {
+            let (game, build) = game_of(&played(build), note);
+            (game.game.supported(), build)
+        };
+        assert_eq!(of(None, None), (true, Some(first.clone())));
+        assert_eq!(of(Some(&first[..8]), None), (true, Some(first.clone())), "a supported one, by its whole id");
+        assert_eq!(of(Some("00ff00ff"), None), (false, None), "not built yet: its mods are judged as after");
+        let whole = "00ff00ff00ff00ff";
+        assert_eq!(of(Some("00ff00ff"), Some(whole)), (false, Some(whole.to_owned())));
+        assert_eq!(of(None, Some(first)), (true, Some(first.clone())));
+        // (a pack's profile: the one it is in)
+        let s = Scratch::new("places-version");
+        let builder = crate::testing::FakeBuilder::new("places-version-b");
+        s.write("p/profile.json", r#"{"v":1,"game_build":"00ff00ff"}"#);
+        s.write("p/modpacks/local.a/modpack.json", "{}");
+        for dir in ["p", "p/modpacks/local.a"] {
+            assert!(!builder.with(|cx| Places::of(cx, Some(s.path().join(dir)))).game.game.supported(), "{dir}");
+        }
+    }
 
     #[test]
     fn the_settings_file_keeps_every_other_line() {

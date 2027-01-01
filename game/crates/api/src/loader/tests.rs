@@ -7804,6 +7804,84 @@ fn the_mods_tab_asks_for_a_restart_through_the_builder_only_for_code_that_waits_
     assert_ne!(l.changed(), 0);
 }
 
+/// A mod for another game brings no code into the build, so nothing of it waits: no build, no question, no restart.
+#[test]
+fn another_games_code_waits_for_nothing() {
+    let patch = |id: &str, ids: &str, more: &str| {
+        format!("id = \"{id}\"\nname = \"P\"\nversion = \"1.0.0\"\npermissions = [\"exefs\"]\n{more}{ids}")
+    };
+    let another = "[game]\nids = [\"another\"]\n";
+    let script = "api = \"0.3\"\nruntime = \"js\"\nentry = \"main.js\"\n";
+    let hash = code_hash(&[("exefs/P.ips".into(), b"PATCHEOF".to_vec())]);
+    let default = games::Target::of(None, None);
+    let old = games::Target::of(None, Some("00ff00ff00ff00ff"));
+    // (the mod, the game; whether its code waits for a build)
+    for (ids, more, game, waits) in [
+        ("", "", default, true),
+        (another, "", default, false),
+        // (another version of the default game takes its mods of files alone)
+        ("", "", old, true),
+        ("", script, old, false),
+    ] {
+        for accepted in [true, false] {
+            let disk = Arc::new(MemDisk::new());
+            disk.put("/p/mods/a/p/mod.toml", patch("a/p", ids, more));
+            disk.put("/p/mods/a/p/main.js", "");
+            disk.put("/p/mods/a/p/exefs/P.ips", "PATCHEOF");
+            disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"a/p\",\"on\":true}]}");
+            if accepted {
+                let from = disk_from(&*disk, "/p/mods/a/p");
+                disk.put(
+                    "/p/trust.json",
+                    format!("{{\"mods\":[{{\"id\":\"a/p\",\"from\":\"{from}\",\"accepted\":\"{hash}\"}}]}}"),
+                );
+            }
+            let mut l = Loader::new(LoaderConfig { game: Some(game), ..config(&disk, &[]) });
+            l.scan();
+            let r = &l.rows()[l.row("a/p").unwrap()];
+            assert_eq!((r.asks, r.waits_build), (waits && !accepted, waits && accepted), "{ids}{more}{accepted}");
+            assert_eq!(l.rebuild_needed().is_empty(), !(waits && accepted), "{ids}{more}{accepted}");
+            assert_eq!(r.reason == Some(OffReason::Game), !waits, "{ids}{more}{accepted}: {:?}", r.why);
+        }
+    }
+}
+
+/// A campaign for another game is off whole: neither it nor an inline submod of it for any game loads or waits, for a
+/// build, an answer or a permission, and the player's own mods load beside it. One of this game with a submod it needs
+/// for another is off too.
+#[test]
+fn a_campaign_for_another_game_brings_nothing() {
+    let another = "[game]\nids = [\"another\"]\n";
+    let any = "[game]\nids = [\"*\"]\n";
+    for (campaign, look, plays) in [(any, any, true), (another, any, false), (any, another, false)] {
+        let disk = Arc::new(MemDisk::new());
+        campaign_with_inline(&disk, "{\"mods\":[{\"id\":\"mooki/story\"},{\"id\":\"a/plain\"}]}");
+        let story = "/p/mods/mooki/story";
+        for (at, ids) in [(format!("{story}/mod.toml"), campaign), (format!("{story}/mods/look/mod.toml"), look)] {
+            let text = String::from_utf8(disk.read(Path::new(&at), 1 << 16).unwrap()).unwrap();
+            let asks = "permissions = [\"exefs\"]\n[campaign]";
+            let text = text.replace("[campaign]", asks);
+            let text = if at.contains("look") { format!("permissions = [\"exefs\"]\n{text}") } else { text };
+            disk.put(at, format!("{text}{ids}"));
+        }
+        disk.put(format!("{story}/exefs/P.ips"), "PATCHEOF");
+        disk.put(format!("{story}/mods/look/exefs/Q.ips"), "PATCHEOF");
+        let mut l = Loader::new(LoaderConfig { game: Some(games::Target::of(None, None)), ..config(&disk, &[]) });
+        l.scan();
+        let asks = |id: &str| l.rows()[l.row(id).unwrap()].asks;
+        assert_eq!(asks("mooki/story"), campaign == any, "{campaign}{look}");
+        assert_eq!(asks("mooki/story.look"), campaign == any && look == any, "{campaign}{look}");
+        assert!(l.loads("a/plain") && l.rebuild_needed().is_empty(), "{campaign}{look}");
+        if !plays {
+            assert_eq!(l.campaign(), None, "{campaign}{look}");
+            assert!(!l.loads("mooki/story") && !l.loads("mooki/story.look"), "{campaign}{look}");
+            assert!(l.campaign_waits().is_none());
+        }
+        let off = l.rows()[l.row("mooki/story").unwrap()].reason;
+        assert_eq!(off == Some(OffReason::Game), campaign == another, "{off:?}");
+    }
+}
+
 /// A folder that brings cheats names its folder in the tab (what the cheats system mod lists its cheats under), so its
 /// page lists them; a folder without, and a manifest mod, name none.
 #[test]

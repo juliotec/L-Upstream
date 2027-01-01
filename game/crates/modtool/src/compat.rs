@@ -1,5 +1,5 @@
 //! Which release of a mod an install or an update takes: the newest that loads here, by the loader's own check of a
-//! mod alone ([`api::loader::resolve::own_check`]: the API, `longshot >= ...`, `minNightly`, `game.builds`, `requires`), read from
+//! mod alone ([`api::loader::resolve::own_check`]: the API, `longshot >= ...`, `minNightly`, `game.ids`, `game.builds`, `requires`), read from
 //! what the source's listing says of each release. A newer release that would not load is held back, with why
 //! ("1.3.0 needs Longshot >= 4.2.0; this is 4.1.0"), and never offered as an update.
 //!
@@ -28,7 +28,9 @@ pub struct Here {
     pub nightly: Option<u32>,
     /// Its API version, `(major, minor)`.
     pub api: (u32, u32),
-    /// The game build it supports: its whole id, as the game's loader has it ([`resolve::same_build`]).
+    /// The game the profile is for.
+    pub game: games::Target<'static>,
+    /// The build of it the profile plays, `None` when that is not known yet: its whole id, as the game's loader has it ([`resolve::same_build`]).
     pub game_build: Option<String>,
     /// The API features it has: every feature this API knows. Whether the player's game places a feature's hooks, and
     /// whether its renderer draws it, the loader says at the start: a release is never held back for it here.
@@ -53,13 +55,14 @@ impl Here {
             longshot,
             nightly,
             api: crate::handle::resolve::api_version(),
-            game_build: Some(games::games()[0].builds[0].clone()),
+            game: places.game,
+            game_build: places.build,
             features: api::bindings::Feature::ALL.iter().map(|f| f.name().to_owned()).collect(),
         }
     }
 
-    /// Whether `r` loads here, alone: why not when it does not.
-    pub fn check(&self, r: &Release) -> Result<(), Held> {
+    /// Whether `r`, of a mod for the games `games` ([`RepoMod::games`]), loads here, alone: why not when it does not.
+    pub fn check(&self, games: Option<&[String]>, r: &Release) -> Result<(), Held> {
         let deps: Vec<Dep> = r.dependencies.iter().filter_map(|d| Dep::parse(d).ok()).collect();
         // (a 0.x API's release that gives no minor: not told, as `repo::fits` says)
         let api = match r.api_minor {
@@ -71,8 +74,9 @@ impl Here {
             api,
             dependencies: &deps,
             min_nightly: r.min_nightly,
+            games,
             // (an index does not say it: the loader does)
-            games: None,
+            files_only: false,
             builds: &r.game_builds,
             requires: &r.requires,
         };
@@ -81,12 +85,16 @@ impl Here {
             longshot: self.longshot,
             nightly: self.nightly,
             api: self.api,
-            game: None,
+            game: Some(self.game),
             game_build: self.game_build.as_deref(),
             features: Some(&features),
         };
         match resolve::own_check(&needs, &here) {
             None => Ok(()),
+            Some((OffReason::Game, _)) => {
+                let its = self.game.names_of(games);
+                Err(Held { reason: OffReason::Game, text: format!("{} is for {its}", r.version) })
+            }
             Some((reason, other)) => Err(Held::new(r, reason, other, self)),
         }
     }
@@ -95,7 +103,7 @@ impl Here {
 /// Why a release does not load here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
-    /// The loader's reason (`api`, `longshot`, `game-build`, `feature`).
+    /// The loader's reason (`api`, `longshot`, `game`, `game-build`, `feature`).
     pub reason: OffReason,
     /// What it says, for the player: "1.3.0 needs Longshot >= 4.2.0; this is 4.1.0".
     pub text: String,
@@ -155,7 +163,7 @@ pub fn pick<'a>(m: &'a RepoMod, s: &Source, here: &Here, beta: bool) -> Picked<'
     if s.follow_branch
         && let Some(r) = m.releases.iter().find(|r| r.prerelease && !r.withdrawn)
     {
-        match here.check(r) {
+        match here.check(m.games(), r) {
             Ok(()) => return Picked { release: Some(r), held: None },
             // (the branch's commit does not load here: the newest release that does, the commit said held back)
             Err(h) => {
@@ -172,7 +180,7 @@ pub fn pick<'a>(m: &'a RepoMod, s: &Source, here: &Here, beta: bool) -> Picked<'
         .filter(|r| !r.withdrawn && (beta || !r.prerelease))
         .filter(|r| floor.is_none_or(|f| parse(r).is_some_and(|v| v > f)))
         .max_by_key(|r| parse(r))
-        .and_then(|r| here.check(r).err().map(|h| (r, h)));
+        .and_then(|r| here.check(m.games(), r).err().map(|h| (r, h)));
     Picked { release, held }
 }
 
@@ -180,7 +188,7 @@ pub fn pick<'a>(m: &'a RepoMod, s: &Source, here: &Here, beta: bool) -> Picked<'
 fn newest_loading<'a>(m: &'a RepoMod, here: &Here, beta: bool) -> Option<&'a Release> {
     m.releases
         .iter()
-        .filter(|r| !r.withdrawn && (beta || !r.prerelease) && here.check(r).is_ok())
+        .filter(|r| !r.withdrawn && (beta || !r.prerelease) && here.check(m.games(), r).is_ok())
         .max_by_key(|r| Version::parse(&r.version, false))
 }
 
@@ -274,9 +282,26 @@ mod tests {
             longshot: Version::new(4, 1, 0),
             nightly: None,
             api: (0, 7),
+            game: games::Target::of(None, None),
             game_build: Some("e0f3ccfa".into()),
             features: vec!["player.state.life".into()],
         }
+    }
+
+    #[test]
+    fn a_mod_is_judged_for_the_profiles_game() {
+        let of = |id: &str| Some(vec![id.to_owned()]);
+        let (default, r) = (here(), rel("1.0.0"));
+        let fits = |h: &Here, games: Option<Vec<String>>| h.check(games.as_deref(), &r).is_ok();
+        assert!(fits(&default, None) && fits(&default, of(&games::games()[0].id)) && fits(&default, of("*")));
+        let held = default.check(of("another").as_deref(), &r).unwrap_err();
+        assert_eq!((held.reason, held.text.as_str()), (OffReason::Game, "1.0.0 is for another"));
+        let game = games::Target::of(Some("0100000000001000"), None);
+        let other = Here { game, game_build: None, ..here() };
+        assert!(fits(&other, of("*")) && !fits(&other, None));
+        let game = games::Target::of(None, Some("00ff00ff00ff00ff"));
+        let held = Here { game, game_build: None, ..here() }.check(None, &r).unwrap_err();
+        assert_eq!(held.text, format!("1.0.0 is for the supported version of {}", games::games()[0].name));
     }
 
     fn rel(version: &str) -> Release {
@@ -303,40 +328,44 @@ mod tests {
     #[test]
     fn each_need_holds_a_release_back_with_why() {
         let h = here();
-        assert_eq!(h.check(&rel("1.0.0")), Ok(()));
+        assert_eq!(h.check(None, &rel("1.0.0")), Ok(()));
         let longshot = Release { dependencies: vec!["longshot >= 4.2.0".into()], ..rel("1.3.0") };
-        let held = h.check(&longshot).unwrap_err();
+        let held = h.check(None, &longshot).unwrap_err();
         assert_eq!(
             (held.reason, held.text.as_str()),
             (OffReason::Longshot, "1.3.0 needs Longshot >= 4.2.0; this is 4.1.0")
         );
         let ok = Release { dependencies: vec!["longshot >= 4.1.0".into(), "c/d >= 9.0.0".into()], ..rel("1.0.0") };
-        assert_eq!(h.check(&ok), Ok(()), "only the longshot dependency is this check's");
+        assert_eq!(h.check(None, &ok), Ok(()), "only the longshot dependency is this check's");
         let api = Release { api_minor: Some(8), ..rel("2.0.0") };
-        assert_eq!(h.check(&api).unwrap_err().text, "2.0.0 is for mod API 0.8; this Longshot runs 0.7");
+        assert_eq!(h.check(None, &api).unwrap_err().text, "2.0.0 is for mod API 0.8; this Longshot runs 0.7");
         assert_eq!(
-            h.check(&Release { api_minor: None, ..rel("2.0.0") }),
+            h.check(None, &Release { api_minor: None, ..rel("2.0.0") }),
             Ok(()),
             "a 0.x API without a minor: not told"
         );
-        assert_eq!(h.check(&Release { api: 1, api_minor: None, ..rel("2.0.0") }).unwrap_err().reason, OffReason::Api);
+        assert_eq!(
+            h.check(None, &Release { api: 1, api_minor: None, ..rel("2.0.0") }).unwrap_err().reason,
+            OffReason::Api
+        );
         let build = Release { game_builds: vec!["0123456789abcdef".into()], ..rel("1.1.0") };
-        assert_eq!(h.check(&build).unwrap_err().reason, OffReason::GameBuild);
-        assert_eq!(h.check(&Release { game_builds: vec!["e0f3ccfa".into()], ..rel("1.1.0") }), Ok(()));
-        assert_eq!(h.check(&Release { game_builds: vec!["*".into()], ..rel("1.1.0") }), Ok(()));
+        assert_eq!(h.check(None, &build).unwrap_err().reason, OffReason::GameBuild);
+        assert_eq!(h.check(None, &Release { game_builds: vec!["e0f3ccfa".into()], ..rel("1.1.0") }), Ok(()));
+        assert_eq!(h.check(None, &Release { game_builds: vec!["*".into()], ..rel("1.1.0") }), Ok(()));
         let feature = Release { requires: vec!["player.state.magic".into()], ..rel("1.2.0") };
         assert_eq!(
-            h.check(&feature).unwrap_err().text,
+            h.check(None, &feature).unwrap_err().text,
             "1.2.0 needs the API feature player.state.magic, which this Longshot does not have"
         );
-        assert_eq!(h.check(&Release { requires: vec!["player.state.life".into()], ..rel("1.2.0") }), Ok(()));
+        assert_eq!(h.check(None, &Release { requires: vec!["player.state.life".into()], ..rel("1.2.0") }), Ok(()));
     }
 
     #[test]
     fn a_nightly_takes_every_lower_bound() {
         let h = Here { longshot: resolve::UNRELEASED, ..here() };
-        assert_eq!(h.check(&Release { dependencies: vec!["longshot >= 9.0.0".into()], ..rel("1.0.0") }), Ok(()));
-        let held = h.check(&Release { dependencies: vec!["longshot < 5.0.0".into()], ..rel("1.0.0") }).unwrap_err();
+        assert_eq!(h.check(None, &Release { dependencies: vec!["longshot >= 9.0.0".into()], ..rel("1.0.0") }), Ok(()));
+        let held =
+            h.check(None, &Release { dependencies: vec!["longshot < 5.0.0".into()], ..rel("1.0.0") }).unwrap_err();
         assert_eq!(held.text, "1.0.0 needs Longshot < 5.0.0; this is a nightly");
     }
 
@@ -345,16 +374,16 @@ mod tests {
         let at = |nightly: Option<u32>| Here { longshot: resolve::UNRELEASED, nightly, ..here() };
         // (how a mod says both: the release that will have what it needs, and the nightly that has it first)
         let r = Release { dependencies: vec!["longshot >= 4.3.0".into()], min_nightly: Some(1748), ..rel("1.3.0") };
-        let held = at(Some(1747)).check(&r).unwrap_err();
+        let held = at(Some(1747)).check(None, &r).unwrap_err();
         assert_eq!(
             (held.reason, held.text.as_str()),
             (OffReason::Longshot, "1.3.0 needs nightly-1748 or later; this is nightly-1747")
         );
-        assert_eq!(at(Some(1748)).check(&r), Ok(()));
-        assert_eq!(at(None).check(&r), Ok(()), "a build of a checkout has no number");
-        let stable = Here { longshot: Version::new(4, 2, 0), ..here() }.check(&r).unwrap_err();
+        assert_eq!(at(Some(1748)).check(None, &r), Ok(()));
+        assert_eq!(at(None).check(None, &r), Ok(()), "a build of a checkout has no number");
+        let stable = Here { longshot: Version::new(4, 2, 0), ..here() }.check(None, &r).unwrap_err();
         assert_eq!(stable.text, "1.3.0 needs Longshot >= 4.3.0; this is 4.2.0");
-        assert_eq!(Here { longshot: Version::new(4, 3, 0), ..here() }.check(&r), Ok(()));
+        assert_eq!(Here { longshot: Version::new(4, 3, 0), ..here() }.check(None, &r), Ok(()));
     }
 
     #[test]
@@ -467,14 +496,14 @@ mod tests {
         assert_eq!(played.with(Here::of).nightly, Some(69));
         let h = b.with(Here::of);
         // (a hook-backed feature: the builder runs no game, so every feature this API knows counts)
-        assert_eq!(h.check(&Release { requires: vec!["actors.list".into()], ..rel_of(&h, "1.0.0") }), Ok(()));
-        assert!(h.check(&Release { requires: vec!["no.such.feature".into()], ..rel_of(&h, "1.0.0") }).is_err());
+        assert_eq!(h.check(None, &Release { requires: vec!["actors.list".into()], ..rel_of(&h, "1.0.0") }), Ok(()));
+        assert!(h.check(None, &Release { requires: vec!["no.such.feature".into()], ..rel_of(&h, "1.0.0") }).is_err());
         // (a mod tied to the game's whole build id, as the game knows it)
         let whole = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348";
-        assert_eq!(h.check(&Release { game_builds: vec![whole.into()], ..rel_of(&h, "1.0.0") }), Ok(()));
-        assert_eq!(h.check(&Release { game_builds: vec!["e0f3ccfa".into()], ..rel_of(&h, "1.0.0") }), Ok(()));
+        assert_eq!(h.check(None, &Release { game_builds: vec![whole.into()], ..rel_of(&h, "1.0.0") }), Ok(()));
+        assert_eq!(h.check(None, &Release { game_builds: vec!["e0f3ccfa".into()], ..rel_of(&h, "1.0.0") }), Ok(()));
         let other = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3349";
-        assert!(h.check(&Release { game_builds: vec![other.into()], ..rel_of(&h, "1.0.0") }).is_err());
+        assert!(h.check(None, &Release { game_builds: vec![other.into()], ..rel_of(&h, "1.0.0") }).is_err());
     }
 
     fn rel_of(h: &Here, version: &str) -> Release {

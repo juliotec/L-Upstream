@@ -1,4 +1,4 @@
-//! `mod init [folder] [--id OWNER/NAME] [--test]`: a new mod in the folder (made when it is not there): its `mod.toml` (naming
+//! `mod init [folder] [--id OWNER/NAME] [--game ID] [--test]`: a new mod in the folder (made when it is not there): its `mod.toml` (naming
 //! its JSON Schema on its first line, `#:schema`), a `src/main.ts` to change into the mod, a `tsconfig.json` for TypeScript 7's `tsgo`,
 //! the API's types and the schema's local copy (`types/`, as `mod types` writes them), a `.gitignore` and a README;
 //! with `--test`, a starter test too (`test/main.test.ts`, which `mod test` runs).
@@ -8,7 +8,10 @@
 //! name>`: the owner `local` is for a mod never published. A folder that has a `mod.toml` already is refused; a file
 //! of the others that is there already is kept as it is.
 //!
-//! The result (`--output json`): `{"id", "dir", "written": [...], "kept": [...]}`.
+//! Its `game.ids` is the profile's game, or `--game`'s: a package's id, or `*` for a mod of any game. One for another game
+//! than the default starts as a line in the log, which every game can write; `--test` is the default game's.
+//!
+//! The result (`--output json`): `{"id", "dir", "game", "written": [...], "kept": [...]}`.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -28,6 +31,15 @@ const MOD_TOML: &str = include_str!("../../../../../docs/modding/template/mod.to
 /// Its entry module.
 const MAIN_TS: &str = include_str!("../../../../../docs/modding/template/src/main.ts");
 
+/// Its entry module for another game than the default one, whose API the template's is.
+const MAIN_ANY: &str = "// {{title}}: writes a line to the log when it is loaded. A start to change into your own mod: the game compiles this
+// TypeScript itself as it loads it (no build), and reloads it when you save a file.
+
+import log from \"longshot/log\";
+
+log.info(\"{{title}} is loaded\");
+";
+
 /// Its `tsconfig.json`, for TypeScript 7's `tsgo` (the examples' too).
 const TSCONFIG: &str = include_str!("../../../../../docs/modding/template/tsconfig.json");
 
@@ -39,8 +51,8 @@ const MAIN_TEST: &str = include_str!("../../../../../docs/modding/template/test/
 
 const README: &str = "# {{title}}
 
-A Longshot script mod (`{{id}}`), made with `Longshot.exe mod init`. It writes Link's hearts to the log when they
-change: change it into your own.
+A Longshot script mod (`{{id}}`), made with `Longshot.exe mod init`. {{does}} Change it
+into your own.
 
 - `src/main.ts`: the mod. The game compiles it as it loads it, and reloads it when a file changes.
 - `mod.toml`: its id, version, permissions and settings (the game's manifest: docs/modding/manifest.md). Its first
@@ -111,14 +123,62 @@ fn title_of(name: &str) -> String {
         .join(" ")
 }
 
-/// A template with its `{{id}}`, `{{title}}`, `{{api}}` filled.
-fn fill(text: &str, id: &str, title: &str) -> String {
-    text.replace("{{id}}", id).replace("{{title}}", title).replace("{{api}}", api::bindings::API_VERSION)
+/// The game a new mod is for, as its `game.ids` names it: `given` (`--game`), else the profile's. One with no package runs
+/// no mod made for it alone, so its mod is one of any game.
+fn game_for(given: Option<&str>, cx: &BuilderCx<'_>) -> Result<String> {
+    let known = |id: &str| id == "*" || games::games().iter().any(|g| g.id == id);
+    match given {
+        Some(id) if known(id) => Ok(id.to_owned()),
+        Some(id) => Err(Error::Usage(format!(
+            "mod init: --game {id}: one of {}, or * for a mod of any game",
+            games::games().iter().map(|g| g.id.as_str()).collect::<Vec<_>>().join(", ")
+        ))),
+        None => {
+            let title = crate::profile::dir_of(cx).ok().and_then(|d| crate::packs::title(&d));
+            let id = games::Target::of(title.as_deref(), None).mod_id();
+            Ok(if known(&id) { id } else { "*".into() })
+        }
+    }
+}
+
+/// What a new mod is made of: its id, its name and its game.
+struct New<'a> {
+    id: &'a str,
+    title: &'a str,
+    game: &'a str,
+}
+
+impl New<'_> {
+    /// Whether it is the default game's, whose API the template uses.
+    fn default_game(&self) -> bool {
+        games::games().iter().any(|g| g.default && g.id == self.game)
+    }
+
+    /// A template with its places (`{{id}}` and the others) filled.
+    fn fill(&self, text: &str) -> String {
+        let (permissions, requires, does) = if self.default_game() {
+            (
+                "\"state.read\"",
+                "\"player.state.life\", \"player.state.maxLife\"",
+                "It writes Link's hearts to the log when they change.",
+            )
+        } else {
+            // (`games`: a Longshot that knows one game alone keeps it off)
+            ("", if self.game == "*" { "" } else { "\"games\"" }, "It writes a line to the log when it is loaded.")
+        };
+        text.replace("{{id}}", self.id)
+            .replace("{{title}}", self.title)
+            .replace("{{game}}", self.game)
+            .replace("{{permissions}}", permissions)
+            .replace("{{requires}}", requires)
+            .replace("{{does}}", does)
+            .replace("{{api}}", api::bindings::API_VERSION)
+    }
 }
 
 /// Runs `mod init`.
-pub(crate) fn run(args: &[OsString], _cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
-    let a = Args::parse("init", args, &["--test"], &["--id"])?;
+pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
+    let a = Args::parse("init", args, &["--test"], &["--id", "--game"])?;
     let dir = moddir::folder(a.at_most("init", 1)?);
     if dir.join(NAME).exists() {
         return Err(Error::Failed(format!("{}: a mod is there already ({NAME}): nothing was written", dir.display())));
@@ -128,20 +188,25 @@ pub(crate) fn run(args: &[OsString], _cx: &BuilderCx<'_>, out: &mut Out) -> Resu
         None => default_id(&dir)?,
     };
     let title = title_of(id.split_once('/').map_or(id.as_str(), |(_, n)| n));
-    let manifest = fill(MOD_TOML, &id, &title);
+    let game = game_for(a.value("--game"), cx)?;
+    let new = New { id: &id, title: &title, game: &game };
+    if a.has("--test") && !new.default_game() {
+        return Err(Error::Usage(format!("mod init: --test: the starter test is {}'s", games::games()[0].name)));
+    }
+    let manifest = new.fill(MOD_TOML);
     // (the template is the game's to read: a change of either that breaks it fails here, not in a player's game)
     if let Err(e) = api::manifest::parse_toml(manifest.as_bytes(), api::manifest::Reader::Player) {
         return Err(Error::Failed(format!("the new mod's {NAME} is refused by the game: {e}")));
     }
     let mut files = vec![
         (NAME, manifest.clone()),
-        ("src/main.ts", fill(MAIN_TS, &id, &title)),
+        ("src/main.ts", new.fill(if new.default_game() { MAIN_TS } else { MAIN_ANY })),
         ("tsconfig.json", TSCONFIG.to_owned()),
         (".gitignore", GITIGNORE.to_owned()),
-        ("README.md", fill(README, &id, &title)),
+        ("README.md", new.fill(README)),
     ];
     if a.has("--test") {
-        files.push(("test/main.test.ts", fill(MAIN_TEST, &id, &title)));
+        files.push(("test/main.test.ts", new.fill(MAIN_TEST)));
     }
     let (mut written, mut kept) = (Vec::new(), Vec::new());
     for (rel, text) in &files {
@@ -165,7 +230,7 @@ pub(crate) fn run(args: &[OsString], _cx: &BuilderCx<'_>, out: &mut Out) -> Resu
         out.line(format!("  {rel} (there already: kept)"));
     }
     out.line("next: change src/main.ts, then Longshot.exe mod check, and mod run to play it");
-    out.result(json!({"id": id, "dir": dir.display().to_string(), "written": written, "kept": kept}));
+    out.result(json!({"id": id, "dir": dir.display().to_string(), "game": game, "written": written, "kept": kept}));
     Ok(())
 }
 
@@ -210,6 +275,37 @@ mod tests {
         assert!(matches!(r, Err(Error::Failed(_))));
         // (no starter test without --test)
         assert!(!dir.join("test").exists());
+    }
+
+    #[test]
+    fn a_new_mod_names_its_game() {
+        let s = Scratch::new("init-game");
+        let b = FakeBuilder::new("init-game");
+        let made = |folder: &str, more: &[&str]| {
+            let dir = s.path().join(folder);
+            let d = dir.to_string_lossy().into_owned();
+            let (r, text) = b.run(&[&["init", &d], more].concat());
+            r.map(|()| {
+                let m = ModDir::open(&dir).expect("a mod");
+                let mut report = Report::default();
+                crate::cmd::check::check(&m, &mut report).expect("checked");
+                assert!(
+                    report.findings.iter().all(|f| f.severity == Severity::Hint || f.code == "manifest.license"),
+                    "{text}: {:?}",
+                    report.findings
+                );
+                let man = m.manifest.expect("read");
+                (man.games.unwrap_or_default().join(" "), man.requires.contains(&"games".to_string()))
+            })
+        };
+        let default = games::games()[0].id.clone();
+        assert_eq!(made("none", &[]).expect("made"), (default, false));
+        assert_eq!(made("any", &["--game", "*"]).expect("made"), ("*".into(), false));
+        if let Some(other) = games::games().iter().find(|g| !g.default) {
+            assert_eq!(made("other", &["--game", &other.id]).expect("made"), (other.id.clone(), true));
+            assert!(matches!(made("test", &["--game", &other.id, "--test"]), Err(Error::Usage(_))));
+        }
+        assert!(matches!(made("wrong", &["--game", "no-such-game"]), Err(Error::Usage(_))));
     }
 
     #[test]

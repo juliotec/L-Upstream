@@ -49,11 +49,13 @@ pub struct Found {
 
 /// The manifest mods of the profile at `profile` with a `sites.toml` (its folders, its packages and its pins in the
 /// mod store at `store`: `code_mods::find`, the game's own set), in its list's order, each taken or not with why
-/// (none without a profile). `modules`: the build's code modules, for the mods left out whole with theirs ([`leave_out`]).
+/// (none without a profile). `game`: the game built, whose mods alone are taken (`None`: a dump that does not say which it
+/// is, any mod's). `modules`: the build's code modules, for the mods left out whole with theirs ([`leave_out`]).
 /// Every line said goes to `log`.
 pub fn collect(
     profile: Option<&Path>,
     store: Option<&Path>,
+    game: Option<games::Target<'_>>,
     modules: &[ModuleFile],
     log: &mut dyn FnMut(String),
 ) -> Vec<Found> {
@@ -61,7 +63,8 @@ pub fn collect(
     let mut out = Vec::new();
     // (each found one's campaign, for an inline submod, and its permissions: the gathering below)
     let mut of: Vec<(Option<String>, Vec<String>)> = Vec::new();
-    for m in code_mods::ordered(profile, store, &choices) {
+    let mods = code_mods::ordered(profile, store, &choices);
+    for m in &mods {
         let Some(sites) = m.files.iter().find(|(n, _)| n == SITES).map(|(_, b)| b.clone()) else {
             continue;
         };
@@ -78,7 +81,9 @@ pub fn collect(
             |rows| modsites::table_permissions(&rows),
         );
         let missing = needs.into_iter().find(|p| !code_mods::holds(&m.permissions, p));
-        let why = if !choices.broken.is_empty() {
+        let why = if let Some(other) = game.and_then(|g| code_mods::another_game(m, &mods, g)) {
+            other
+        } else if !choices.broken.is_empty() {
             choices.broken.clone()
         } else if let Some(tier) = missing {
             if tier == HOOKS_UNSAFE {
@@ -88,7 +93,7 @@ pub fn collect(
             } else {
                 format!("its manifest asks for no hooks permission ({tier} at least), which its sites.toml needs")
             }
-        } else if !code_mods::observe_only(&m) && !choices.is_accepted(&m.id, &m.from, &hash) {
+        } else if !code_mods::observe_only(m) && !choices.is_accepted(&m.id, &m.from, &hash) {
             let before = choices.accepted(&m.id, &m.from).is_some();
             if before {
                 "not accepted yet: its code changed since it was accepted, and the Mods tab asks again".to_string()
@@ -106,13 +111,40 @@ pub fn collect(
             None => format!("mod sites: {}: left out: {why}", m.id),
         });
         of.push((m.campaign.clone(), m.permissions.clone()));
-        out.push(Found { id: m.id, hash, text, why, own: None });
+        out.push(Found { id: m.id.clone(), hash, text, why, own: None });
     }
     // (before any is shared: another mod must not be given the sites of one that is not in the game)
     leave_out(&mut out, modules);
     let pack = profile.is_some_and(|p| modtool::packs::parent(p).is_some());
     gather(&mut out, &of, pack, log);
     out
+}
+
+/// The game of `exefs` as its mods are judged for it, when its build or its main.npdm says which it is.
+pub fn game_of(exefs: &Path) -> Option<games::Target<'static>> {
+    let dumped = game_files::checks::title_of(exefs);
+    let id = game_files::checks::main_build_id(exefs).unwrap_or_default();
+    Some(games::Target::made(games::support(&id, dumped), dumped)).filter(|game| game.title.is_some())
+}
+
+/// Takes out of `mods`, code mods of the profile at `profile` ([`collect`]'s `store`), those for another game than
+/// `game`, each said to `log`.
+pub fn of_game(
+    mods: &mut Vec<game_files::patches::Mod>,
+    profile: Option<&Path>,
+    store: Option<&Path>,
+    game: Option<games::Target<'_>>,
+    log: &mut dyn FnMut(String),
+) {
+    let Some(game) = game.filter(|_| !mods.is_empty()) else { return };
+    let all = code_mods::ordered(profile, store, &Choices::read(profile).with_reused(profile, store));
+    mods.retain(|(id, ..)| {
+        let why = all.iter().find(|m| m.id == *id).and_then(|m| code_mods::another_game(m, &all, game));
+        if let Some(why) = &why {
+            log(format!("mods: {id}: left out: {why}"));
+        }
+        why.is_none()
+    });
 }
 
 /// The sites of each mod the read stage left out whole (`modules`: `image::fits::keep`) left out too, with its reason.
@@ -301,6 +333,53 @@ mod tests {
     }
 
     #[test]
+    fn another_games_mods_bring_no_code() {
+        let d = crate::scratch("modsites-games");
+        let put = |id: &str, more: &str, file: &str| {
+            let dir = d.join("mods").join(id);
+            std::fs::create_dir_all(dir.join("exefs")).unwrap();
+            let id = id.replace("/mods/", ".");
+            std::fs::write(
+                dir.join("mod.toml"),
+                format!("id = \"x/{id}\"\npermissions = [\"hooks.unsafe\", \"exefs\"]\n{more}"),
+            )
+            .unwrap();
+            std::fs::write(dir.join(file), b"format = 1\n").unwrap();
+        };
+        const OTHER: &str = "0100000000001000";
+        put("default", "", SITES);
+        put("other", "[game]\nids = [\"another\"]\n", SITES);
+        put("any", "[game]\nids = [\"*\"]\n", SITES);
+        put("files", &format!("[game]\nids = [\"{OTHER}\"]\n"), "exefs/p.ips");
+        std::fs::create_dir_all(d.join("mods/plain/exefs")).unwrap();
+        std::fs::write(d.join("mods/plain/exefs/p.ips"), b"x").unwrap();
+        // (a campaign of another game: its inline submod, for any game, goes with it)
+        put("tale", "[game]\nids = [\"another\"]\n[campaign]\n", "exefs/p.ips");
+        put("tale/mods/look", "[game]\nids = [\"*\"]\n", SITES);
+        std::fs::write(d.join("profile.json"), r#"{"v":1,"mods":[{"id":"x/tale","on":true}]}"#).unwrap();
+        let left = |game: Option<games::Target<'_>>| -> Vec<String> {
+            let found = collect(Some(&d), None, game, &[], &mut |_| {});
+            found.into_iter().filter(|f| f.why.contains("another game")).map(|f| f.id).collect()
+        };
+        let default = games::Target::of(None, None);
+        let unsupported = games::Target::of(Some(OTHER), None);
+        assert!(left(None).is_empty(), "a dump that does not say its game");
+        assert_eq!(left(Some(default)), ["x/other", "x/tale.look"]);
+        assert_eq!(left(Some(unsupported)).len(), 3, "any game's alone");
+        let kept = |game: games::Target<'_>| {
+            let mut mods: Vec<game_files::patches::Mod> =
+                ["x/default", "x/any", "x/files", "local/plain", "x/tale", "x/tale.look"]
+                    .map(|m| (m.to_owned(), d.clone(), true))
+                    .into();
+            of_game(&mut mods, Some(&d), None, Some(game), &mut |_| {});
+            mods.into_iter().map(|m| m.0).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(kept(default), "x/default x/any local/plain");
+        assert_eq!(kept(unsupported), "x/any x/files local/plain", "files of its own title");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn a_mods_sites_are_taken_once_accepted_and_listed_with_the_rest() {
         let d = crate::scratch("modsites");
         let put = |rel: &str, bytes: &[u8]| {
@@ -326,7 +405,7 @@ mod tests {
             )
             .as_bytes(),
         );
-        let found = collect(Some(&d), None, &[], &mut |_| {});
+        let found = collect(Some(&d), None, None, &[], &mut |_| {});
         let got: Vec<(&str, bool, &str)> =
             found.iter().map(|f| (f.id.as_str(), f.text.is_some(), f.why.as_str())).collect();
         assert_eq!(got[0], ("x/a", true, ""));
@@ -370,7 +449,7 @@ mod tests {
         put("mods/plain/mods/inner/mod.toml", b"id = \"x/inner\"\npermissions = [\"hooks.observe\"]\n");
         put("mods/plain/mods/inner/sites.toml", site("inner").as_bytes());
         let mut said = Vec::new();
-        let found = collect(Some(&d), None, &[], &mut |l| said.push(l));
+        let found = collect(Some(&d), None, None, &[], &mut |l| said.push(l));
         let ids: Vec<&str> = found.iter().map(|f| f.id.as_str()).collect();
         assert_eq!(ids, ["x/dialogs", "x/npcs", "x/pickups"], "the campaign's inline submods, each a mod: {said:?}");
         assert!(found[0].text.is_some(), "the first to name talked keeps it: {:?}", found[0].why);
@@ -421,7 +500,7 @@ mod tests {
             put(&format!("mods/story/mods/{folder}/sites.toml"), site(name).as_bytes());
         }
         let mut said = Vec::new();
-        let found = collect(Some(&pack), None, &[], &mut |l| said.push(l));
+        let found = collect(Some(&pack), None, None, &[], &mut |l| said.push(l));
         let by = |id: &str| found.iter().find(|f| f.id == id).unwrap_or_else(|| panic!("{id}: {said:?}"));
         let rows = |f: &Found| -> Vec<String> {
             sites::modsites::parse_mod_table(f.text.as_deref().unwrap(), SITES)
@@ -445,7 +524,7 @@ mod tests {
         let own = d.join("own");
         std::fs::create_dir_all(&own).unwrap();
         std::fs::rename(pack.join("mods"), own.join("mods")).unwrap();
-        let found = collect(Some(&own), None, &[], &mut |_| {});
+        let found = collect(Some(&own), None, None, &[], &mut |_| {});
         let b = found.iter().find(|f| f.id == "x/b").unwrap();
         let a = found.iter().find(|f| f.id == "x/a").unwrap();
         assert!(b.text.is_some(), "no pack: no clash between the player's own mods");
@@ -464,7 +543,7 @@ mod tests {
             place: None,
             path: std::path::PathBuf::new(),
         };
-        let found = collect(Some(&pack), None, &[left], &mut |_| {});
+        let found = collect(Some(&pack), None, None, &[left], &mut |_| {});
         let names = |id: &str| {
             let f = found.iter().find(|f| f.id == id).unwrap();
             f.text.as_deref().map(sites::modsites::table_names)
@@ -505,7 +584,7 @@ mod tests {
             put(&format!("{folder}/sites.toml"), sites(name, n).as_bytes());
         }
         let mut said = Vec::new();
-        let found = collect(Some(&pack), None, &[], &mut |l| said.push(l));
+        let found = collect(Some(&pack), None, None, &[], &mut |l| said.push(l));
         let s2 = found.iter().find(|f| f.id == "x/s2").unwrap();
         let names = sites::modsites::table_names(s2.text.as_deref().unwrap());
         assert_eq!(names.len(), 21, "its own 10, its sibling's 10 and the small mod's: {names:?}");
@@ -534,7 +613,7 @@ mod tests {
         let hash = format!("sha256:{}", build_base::key::to_hex(&sha2::Sha256::digest(table)));
         let a = from_of(&d.join("mods/a"));
         put("trust.json", format!(r#"{{"mods":[{{"id":"x/a","from":"{a}","accepted":"{hash}"}}]}}"#).as_bytes());
-        let found = collect(Some(&d), None, &[], &mut |_| {});
+        let found = collect(Some(&d), None, None, &[], &mut |_| {});
         assert!(found[0].text.is_some(), "hooks.observe is enough: {found:?}");
         assert!(found[1].text.is_none() && found[1].why.contains("hooks.observe"), "{found:?}");
         std::fs::remove_dir_all(&d).unwrap();
@@ -556,13 +635,13 @@ mod tests {
         put("mods/c/mod.toml", b"id = \"x/c\"\npermissions = [\"hooks.observe\", \"exefs\"]\n");
         put("mods/c/sites.toml", table);
         // (no trust file at all: nothing accepted)
-        let found = collect(Some(&d), None, &[], &mut |_| {});
+        let found = collect(Some(&d), None, None, &[], &mut |_| {});
         assert!(found[0].id == "x/a" && found[0].text.is_some() && found[0].why.is_empty(), "observe-only: {found:?}");
         assert!(found[1].id == "x/b" && found[1].why.contains("not accepted yet"), "hooks.change asks: {found:?}");
         assert!(found[2].id == "x/c" && found[2].why.contains("not accepted yet"), "exefs asks: {found:?}");
         // (an observe-only mod with a site of its own is left out for want of hooks.unsafe, as before)
         put("mods/a/sites.toml", b"format = 1\n[[site]]\nname = \"mine\"\nsignature = \"00 00\"\n");
-        let found = collect(Some(&d), None, &[], &mut |_| {});
+        let found = collect(Some(&d), None, None, &[], &mut |_| {});
         assert!(found[0].text.is_none() && found[0].why.contains("hooks.unsafe"), "{found:?}");
         std::fs::remove_dir_all(&d).unwrap();
     }

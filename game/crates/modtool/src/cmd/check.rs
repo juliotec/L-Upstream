@@ -188,6 +188,7 @@ pub(crate) fn check(m: &ModDir, report: &mut Report) -> Result<()> {
             }
         }
     }
+    games(m, report);
     listing(m, &shipped, report);
     assets(m, &shipped, &content_modules, report);
     sites(m, report);
@@ -201,6 +202,67 @@ pub(crate) fn check(m: &ModDir, report: &mut Report) -> Result<()> {
     themes(m, report);
     declarations(m, report);
     Ok(())
+}
+
+/// The games the mod is for (`game.ids`, docs/modding/manifest.md): named, known to a Longshot from before there were several,
+/// and the ones whose API it needs. A built-in mod comes with its game.
+fn games(m: &ModDir, report: &mut Report) {
+    let Some(man) = m.manifest.as_ref().ok().filter(|man| !man.id.starts_with("system/")) else { return };
+    let file = Some(m.file_name());
+    let default = &games::games()[0];
+    if man.games.is_none() {
+        report.warning(
+            "game.ids",
+            file,
+            format!(
+                "\"game.ids\" does not say which game the mod is for: it counts as one for {}. Say it: ids = [\"{}\"] under \
+                 [game], or [\"*\"] for a mod of any game",
+                default.name, default.id
+            ),
+        );
+    }
+    let ids = games::mods_games(man.games.as_deref());
+    for folder in files::inline_submod_folders(&m.dir) {
+        let Ok(sub) = ModDir::open(&m.dir.join(&folder)) else { continue };
+        let Ok(theirs) = &sub.manifest else { continue };
+        let theirs_ids = games::mods_games(theirs.games.as_deref());
+        if !theirs_ids.iter().any(|t| t == "*") && !ids.iter().all(|id| theirs_ids.contains(id)) {
+            report.warning(
+                "game.ids",
+                Some("mod.toml"),
+                format!(
+                    "{folder} is for {}, not for every game the campaign is for: it is off in the others, and the \
+                     campaign too when it needs it",
+                    games::names_of(&theirs_ids)
+                ),
+            );
+        }
+    }
+    let takes = |id: &str| ids.iter().any(|i| i == "*" || i == id);
+    if !takes(&default.id) && !man.requires.iter().any(|r| r == "games") {
+        report.error(
+            "game.requires",
+            file,
+            format!(
+                "\"requires\" does not name \"games\", which a mod that is not for {} needs: a Longshot from before there \
+                 were several games would run it there",
+                default.name
+            ),
+        );
+    }
+    for need in &man.requires {
+        if let Some(game) = api::services::features::game_of(need).filter(|g| !takes(g)) {
+            report.error(
+                "game.requires",
+                file,
+                format!(
+                    "\"requires\" names \"{need}\", which only {} has, and \"game.ids\" is {}",
+                    games::names_of(&[game.to_owned()]),
+                    ids.join(", ")
+                ),
+            );
+        }
+    }
 }
 
 /// The mod's listing (`icon`, `images`, `longDescription`, docs/modding/manifest.md#the-mods-listing): each file
@@ -1296,6 +1358,37 @@ mod tests {
             }
         }
         assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
+    #[test]
+    fn a_mod_says_which_game_it_is_for() {
+        let s = Scratch::new("check-games");
+        let default = &games::games()[0].id;
+        let own = api::bindings::Namespace::ALL.iter().find(|n| n.game() == Some(default)).expect("its own API").name();
+        let found = |game: &str, requires: &str| {
+            let text = format!("id = \"me/x\"\nname = \"X\"\nversion = \"1.0.0\"\nrequires = [{requires}]\n{game}");
+            std::fs::write(s.path().join("mod.toml"), text).expect("written");
+            let of = |severity| -> Vec<String> {
+                findings_of(s.path(), severity).into_iter().filter(|f| f.starts_with("game.")).collect()
+            };
+            (of(Severity::Warning).len(), of(Severity::Error).len())
+        };
+        let ids = |id: &str| format!("[game]\nids = [\"{id}\"]\n");
+        assert_eq!(found("", ""), (1, 0), "none named");
+        assert_eq!(found(&ids(default), ""), (0, 0));
+        assert_eq!(found(&ids("*"), ""), (0, 0));
+        assert_eq!(found(&ids("another"), ""), (0, 1), "an older Longshot would run it");
+        assert_eq!(found(&ids("another"), "\"games\""), (0, 0));
+        let need = format!("\"games\", \"{own}\"");
+        assert_eq!(found(&ids("another"), &need), (0, 1), "another game's API");
+        assert_eq!(found(&ids(default), &need), (0, 0));
+        // (a campaign's inline submod, for every game the campaign is for or not)
+        std::fs::create_dir_all(s.path().join("mods/look")).expect("made");
+        for (campaign, look, warnings) in [(default.as_str(), "*", 0), (default, "another", 1), ("*", default, 1)] {
+            let text = format!("id = \"me/x.look\"\nname = \"L\"\nversion = \"1.0.0\"\n{}", ids(look));
+            std::fs::write(s.path().join("mods/look/mod.toml"), text).expect("written");
+            assert_eq!(found(&format!("[campaign]\n{}", ids(campaign)), ""), (warnings, 0), "{campaign} {look}");
+        }
     }
 
     /// The one-patch example's patch is there (an `exefs/` folder is left out of git unless `.gitignore` names it) and

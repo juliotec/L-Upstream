@@ -17,4 +17,5 @@ requires = [
 ]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

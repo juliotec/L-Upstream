@@ -398,7 +398,7 @@ pub fn loader_config(game_dir: &Path, hosts: &Hosts) -> LoaderConfig {
         longshot: release_of(&release),
         nightly: api::loader::resolve::nightly_of(&release),
         api: api_of(api::bindings::API_VERSION),
-        game: Some(games::running()),
+        game: Some(games::Target::running()),
         game_build: (!build.is_empty()).then_some(build),
         features: api::services::features::present(groups, crate::hosts::drawn(), &game_code::parts()),
         system_table: api::system::table(),
@@ -500,6 +500,8 @@ fn services_with_options(options: Arc<dyn api::settings::OptionsFile>) -> Servic
     ServicesConfig {
         disk: disk(),
         storage_root: pack.as_ref().unwrap_or(&user).join("modstore"),
+        // (a pack is one game's, and so is its own store)
+        storage_title: games::Target::running().storage_title().filter(|_| pack.is_none()),
         save_storage_root: save_storage_root(),
         save_profile: chosen().and_then(|r| r.profile.folder),
         launcher_profile: profile.is_some(),
@@ -620,6 +622,7 @@ fn make(main: &MainThread, start: Start) -> Option<Runtime> {
         let mut s = Services::new(ServicesConfig {
             disk: disk(),
             storage_root: worker_root.clone(),
+            storage_title: None,
             save_storage_root: None,
             save_profile: None,
             launcher_profile: false,

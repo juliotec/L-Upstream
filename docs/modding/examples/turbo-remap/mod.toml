@@ -10,6 +10,7 @@ permissions = ["input.read", "input.write"]
 requires = ["input.action", "input.pad.state", "input.pad.intercept", "input.press", "input.rumble"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]
 
 [[settings]]

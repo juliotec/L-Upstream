@@ -17,6 +17,9 @@
 //! - not its `cheats/`: a manifest mod's cheats are not run (manifest.md: "A folder with `mod.toml` brings no code by
 //!   the emulator path"), so they are left out and the result says so, as for any other file beside the three.
 //!
+//! A mod with no manifest does not say which game it is for: it gets the game of the profile it is put in, as `game.ids`
+//! (left out for the default game).
+//!
 //! The slug is the folder's name in lower case, each run of other characters written as one `-` (a run that starts
 //! with `.` or `_`, as that), none at either end.
 
@@ -233,13 +236,14 @@ pub fn id_of(dir: &Path, name: Option<&str>) -> String {
     format!("local/{}", slug(&name_or_folder(dir, name)))
 }
 
-/// The emulator mod at `dir` converted into a manifest mod's files, named `name` (none: its folder's name).
-pub fn convert(dir: &Path, name: Option<&str>) -> Result<Converted, OpError> {
-    convert_with(dir, name, mod_store::FILE_MAX)
+/// The emulator mod at `dir` converted into a manifest mod's files, named `name` (none: its folder's name), for the game
+/// `game` ([`games::Target::import_id`]; none: the default one, which a manifest that names no game is for).
+pub fn convert(dir: &Path, name: Option<&str>, game: Option<&str>) -> Result<Converted, OpError> {
+    convert_with(dir, name, game, mod_store::FILE_MAX)
 }
 
 /// [`convert`] with `file_max` the most bytes one file may have (the tests' small one).
-fn convert_with(dir: &Path, name: Option<&str>, file_max: u64) -> Result<Converted, OpError> {
+fn convert_with(dir: &Path, name: Option<&str>, game: Option<&str>, file_max: u64) -> Result<Converted, OpError> {
     let name = name_or_folder(dir, name);
     let slug = slug(&name);
     let id = format!("local/{slug}");
@@ -303,6 +307,10 @@ fn convert_with(dir: &Path, name: Option<&str>, file_max: u64) -> Result<Convert
     if exefs {
         text.push_str("permissions = [\"exefs\"]\n");
     }
+    // (`games`: a Longshot that knows one game alone keeps it off)
+    if let Some(game) = game {
+        text.push_str(&format!("requires = [\"games\"]\n\n[game]\nids = [{}]\n", quoted(game)));
+    }
     let manifest = text.into_bytes();
     api::manifest::parse_toml(&manifest, api::manifest::Reader::Player)
         .map_err(|e| fail(dir, format!("its mod.toml: {e}")))?;
@@ -315,8 +323,25 @@ mod tests {
     use super::*;
     use crate::testing::Scratch;
 
+    #[test]
+    fn a_mod_with_no_manifest_is_for_the_game_of_the_profile_it_is_put_in() {
+        const OTHER: &str = "0100000000001000";
+        let s = Scratch::new("import-game");
+        s.write("Look/romfs/a.bin", "a");
+        s.write("Look/exefs/p.ips", "p");
+        let ids = |title: Option<&str>| {
+            let game = games::Target::of(title, None).import_id();
+            let c = convert(&s.path().join("Look"), None, game.as_deref()).unwrap();
+            let m = api::manifest::parse_toml(&c.manifest, api::manifest::Reader::Player).unwrap();
+            assert_eq!(m.permissions.len(), 1);
+            (m.games.clone(), m.requires.contains(&"games".to_string()))
+        };
+        assert_eq!(ids(None), (None, false));
+        assert_eq!(ids(Some(OTHER)), (Some(vec![OTHER.to_owned()]), true));
+    }
+
     fn converted(s: &Scratch, name: &str) -> (Converted, api::manifest::ModManifest) {
-        let c = convert(&s.path().join(name), None).unwrap();
+        let c = convert(&s.path().join(name), None, None).unwrap();
         assert!(c.manifest.starts_with(api::manifest::file::SCHEMA_LINE.as_bytes()), "the schema's line first");
         let manifest = api::manifest::parse_toml(&c.manifest, api::manifest::Reader::Player).unwrap();
         (c, manifest)
@@ -353,12 +378,12 @@ mod tests {
         let s = Scratch::new("import-large");
         let big = s.write("Big/romfs/a.bin", "");
         std::fs::File::options().write(true).open(&big).unwrap().set_len((512 << 20) + 1).unwrap();
-        let c = convert(&s.path().join("Big"), None).unwrap();
+        let c = convert(&s.path().join("Big"), None, None).unwrap();
         assert_eq!(c.files, [("romfs/a.bin".to_owned(), big.clone())]);
         assert_eq!(c.size, (512 << 20) + 1);
         // (a disk with less room than its files: refused before anything is written)
         s.write("Small/romfs/a.bin", "abc");
-        let c = convert(&s.path().join("Small"), None).unwrap();
+        let c = convert(&s.path().join("Small"), None, None).unwrap();
         let e = c.write_with(&s.path().join("out"), Some(2)).unwrap_err();
         assert_eq!(e.code, "no_space", "{e:?}");
         assert!(!s.path().join("out").exists());
@@ -366,8 +391,8 @@ mod tests {
         assert_eq!(std::fs::read(s.path().join("out/romfs/a.bin")).unwrap(), b"abc");
         // (a file over what the profile's walk takes is refused at once)
         s.write("Over/romfs/a.bin", "abc");
-        assert!(convert_with(&s.path().join("Over"), None, 2).unwrap_err().text.contains("one file"));
-        assert!(convert_with(&s.path().join("Over"), None, 3).is_ok());
+        assert!(convert_with(&s.path().join("Over"), None, None, 2).unwrap_err().text.contains("one file"));
+        assert!(convert_with(&s.path().join("Over"), None, None, 3).is_ok());
     }
 
     /// A folder of the profile's own `mods/` imported under its own folder's name: its files are read before it is
@@ -380,7 +405,7 @@ mod tests {
         perm.set_readonly(true);
         std::fs::set_permissions(&a, perm).unwrap();
         let to = s.path().join("mods/local~grass");
-        let c = convert(&to, Some("Grass")).unwrap();
+        let c = convert(&to, Some("Grass"), None).unwrap();
         c.write(&to).unwrap();
         assert_eq!(std::fs::read(to.join("romfs/a.bin")).unwrap(), b"a");
         assert!(to.join("mod.toml").is_file());
@@ -389,7 +414,7 @@ mod tests {
         let mut perm = std::fs::metadata(to.join("romfs/a.bin")).unwrap().permissions();
         perm.set_readonly(true);
         std::fs::set_permissions(to.join("romfs/a.bin"), perm).unwrap();
-        let c = convert(&to, Some("Grass")).unwrap();
+        let c = convert(&to, Some("Grass"), None).unwrap();
         let hash = c.write(&to).unwrap();
         assert_eq!(hash, crate::hash::of_dir(&to).unwrap());
         assert_eq!(std::fs::read(to.join("romfs/a.bin")).unwrap(), b"a");
@@ -397,7 +422,7 @@ mod tests {
         assert_eq!(left, ["local~grass"], "nothing left beside it");
         // (a folder beside it that is not this import's is left alone)
         s.write("mods/.local~grass.importing/keep", "k");
-        convert(&to, Some("Grass")).unwrap().write(&to).unwrap();
+        convert(&to, Some("Grass"), None).unwrap().write(&to).unwrap();
         assert!(s.path().join("mods/.local~grass.importing/keep").is_file());
     }
 
@@ -410,7 +435,7 @@ mod tests {
         s.write(&format!("src/romfs/{deep}/a.bin"), "new");
         s.write("mods/local~src/romfs/a.bin", "old");
         let to = s.path().join("mods/local~src");
-        let c = convert(&s.path().join("src"), None).unwrap();
+        let c = convert(&s.path().join("src"), None, None).unwrap();
         let e = c.write(&to).unwrap_err();
         assert!(e.text.contains("deeper"), "{e:?}");
         assert_eq!(std::fs::read(to.join("romfs/a.bin")).unwrap(), b"old");
@@ -426,7 +451,7 @@ mod tests {
         let gone = s.write("src/romfs/b.bin", "x");
         s.write("mods/local~src/romfs/a.bin", "old");
         let to = s.path().join("mods/local~src");
-        let c = convert(&s.path().join("src"), None).unwrap();
+        let c = convert(&s.path().join("src"), None, None).unwrap();
         std::fs::remove_file(gone).unwrap();
         assert!(c.write(&to).is_err());
         assert_eq!(std::fs::read(to.join("romfs/a.bin")).unwrap(), b"old");
@@ -583,9 +608,9 @@ mod tests {
                 "pack/atmosphere/exefs_patches/hud",
             ]
         );
-        let grass = convert(&s.path().join("contents/0100F2C0115B6000/Faster Text"), None).unwrap();
+        let grass = convert(&s.path().join("contents/0100F2C0115B6000/Faster Text"), None, None).unwrap();
         assert!(!grass.exefs && grass.files.iter().any(|(p, _)| p == "romfs/a.bin"));
-        let cap = convert(&s.path().join("Upper/ATMOSPHERE/EXEFS_PATCHES/Cap"), None).unwrap();
+        let cap = convert(&s.path().join("Upper/ATMOSPHERE/EXEFS_PATCHES/Cap"), None, None).unwrap();
         assert_eq!(cap.id, "local/cap");
         assert!(read(&cap).iter().any(|(p, b)| p == "exefs/E0.IPS" && b == b"PATCHEOF"));
     }
@@ -600,7 +625,7 @@ mod tests {
         s.write("exefs_patches/fps/e0.ips", ips);
         s.write("exefs_patches/fps/more.pchtxt", pchtxt);
         s.write("exefs_patches/fps/readme.txt", "x");
-        let c = convert(&s.path().join("exefs_patches/fps"), None).unwrap();
+        let c = convert(&s.path().join("exefs_patches/fps"), None, None).unwrap();
         let out = Scratch::new("import-collect-out");
         for (p, b) in read(&c) {
             out.write(&p, b);

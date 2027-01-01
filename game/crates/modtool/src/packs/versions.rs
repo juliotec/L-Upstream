@@ -2,7 +2,7 @@
 use super::*;
 use crate::handle::resolve::longshot_name;
 use api::loader::resolve::{self, Input, ListEntry, OffReason};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
 struct Info {
@@ -11,6 +11,20 @@ struct Info {
     features: Vec<String>,
     game_build: Option<String>,
     system_mods: Option<std::collections::BTreeMap<String, String>>,
+    /// The other games it supports, by their packages' ids; none in the report of a Longshot from before them.
+    by_game: Option<std::collections::BTreeMap<String, GameInfo>>,
+}
+
+/// What a mod for one game is judged by: `game_build` and `features` are the default game's.
+#[derive(Clone, Deserialize, Serialize)]
+struct GameInfo {
+    build: String,
+    features: Vec<String>,
+}
+
+/// The build the package `game` is made for, as a report gives it.
+fn short_build(game: &games::Game) -> &str {
+    &game.builds[0][..8]
 }
 
 // A system dependency belongs to the target builder. No pack may bundle a system mod.
@@ -51,15 +65,20 @@ pub(super) fn current(cx: &BuilderCx<'_>, version: Option<&str>) -> Value {
                 }
             })
     });
-    json!({"version":version.or(local.as_deref()).unwrap_or("main"),"api":api::bindings::API_VERSION,"features":features(),"system_mods":systems(),"game_build":&games::games()[0].builds[0][..8]})
+    let default = &games::games()[0];
+    let by_game: std::collections::BTreeMap<_, _> = games::games()[1..]
+        .iter()
+        .map(|g| (g.id.as_str(), GameInfo { build: short_build(g).to_owned(), features: features(g) }))
+        .collect();
+    json!({"version":version.or(local.as_deref()).unwrap_or("main"),"api":api::bindings::API_VERSION,"features":features(default),"system_mods":systems(),"game_build":short_build(default),"games":games::list(),"by_game":by_game})
 }
 
-/// The features a player's game of the supported build has with this release, as the game judges them at its start
+/// The features a player's `game` of the supported build has with this release, as the game judges them at its start
 /// ([`api::services::features::present`]). No game runs here, so the stand-in host poses as that build: its id, which
 /// places the sites its site table names, and the named locations the site tables give it, which the lift checks the
 /// game has. It does so on a thread of its own, leaving the caller's stand-in as it was.
-fn features() -> Vec<String> {
-    let build = games::games()[0].builds[0].as_str();
+fn features(game: &games::Game) -> Vec<String> {
+    let build = game.builds[0].as_str();
     std::thread::scope(|s| {
         s.spawn(|| {
             host_sys::fake::set_build("", build);
@@ -74,7 +93,7 @@ fn features() -> Vec<String> {
                     programs: true,
                     coat: true,
                 },
-                &game_code::parts(),
+                &game_code::parts_of(&game.id),
             )
         })
         .join()
@@ -98,9 +117,29 @@ fn portable(mods: &[ModManifest]) -> Vec<ModManifest> {
     portable
 }
 
-fn resolve_list(info: &Info, list: &[ListEntry<'_>], mods: &[ModManifest]) -> Result<Vec<(String, String)>> {
+/// Why each mod of `list` that does not load in `target` with the Longshot of `info` does not. `Err`: a game with no package
+/// here, by its name, whose build and features nothing says: what holds in every game is asked alone.
+fn resolve_list(
+    info: &Info,
+    list: &[ListEntry<'_>],
+    mods: &[ModManifest],
+    target: std::result::Result<games::Target<'_>, &str>,
+) -> Result<Vec<(String, String)>> {
     let api = info.api.split_once('.').ok_or_else(|| failed("expected major.minor"))?;
-    let features: Vec<_> = info.features.iter().map(String::as_str).collect();
+    let game = target.map(|t| t.game);
+    let theirs = game.ok().and_then(|g| info.by_game.as_ref()?.get(&g.id));
+    let default = game.is_ok_and(|g| g.default);
+    if !default && (info.by_game.is_none() || game.is_ok_and(games::Game::supported) && theirs.is_none()) {
+        let name = game.map_or_else(|name| name, |g| &g.name);
+        return Ok(vec![(String::new(), format!("This version does not support {name}"))]);
+    }
+    // (with the base alone, no build and no features to judge by)
+    let (build, features) = match theirs {
+        Some(g) => (Some(&g.build), Some(&g.features)),
+        None if default => (info.game_build.as_ref(), Some(&info.features)),
+        None => (None, None),
+    };
+    let features: Option<Vec<_>> = features.map(|f| f.iter().map(String::as_str).collect());
     for m in mods.iter().filter(|m| list.iter().any(|e| e.enabled && e.id == m.id)) {
         for dep in m.dependencies.iter().filter(|d| d.id.starts_with("system/")) {
             let Some(systems) = &info.system_mods else {
@@ -131,10 +170,9 @@ fn resolve_list(info: &Info, list: &[ListEntry<'_>], mods: &[ModManifest]) -> Re
         longshot: version.unwrap_or(resolve::UNRELEASED),
         nightly: resolve::nightly_of(&info.version),
         api: (api.0.parse().map_err(failed)?, api.1.parse().map_err(failed)?),
-        // (a report names no game, so a mod for another one is not told here)
-        game: None,
-        game_build: info.game_build.as_deref(),
-        features: Some(&features),
+        game: target.ok(),
+        game_build: build.map(String::as_str),
+        features: features.as_deref(),
         // (a pack's versions checked for a game: no development mods of a run)
     };
     let off = resolve::resolve(&input).off;
@@ -243,19 +281,32 @@ pub(super) fn validate(
     if let Some(off) = resolve::resolve_set(&installed, &rows).off.first() {
         return Err(failed(format!("{}: {} {}", off.id, off.reason.text(), off.other.as_deref().unwrap_or(""))));
     }
+    let shared = games_of(mods);
+    if shared.is_empty() {
+        return Err(failed("its mods are for different games: no game loads them all"));
+    }
+    let name = games::names_of(&shared);
+    let target = games::Target::for_mods(&shared).ok_or(name.as_str());
     for info in infos {
-        if let Some((_, reason)) = resolve_list(&info, &rows, mods)?.first() {
+        if let Some((_, reason)) = resolve_list(&info, &rows, mods, target)?.first() {
             return Err(failed(format!("{}: {reason}", info.version)));
         }
     }
     Ok(())
 }
 
+/// The games a pack of `mods` ([`campaign_set`]) is for: the ones each of them is for (a stand-in for a mod not read
+/// here is for any).
+pub(super) fn games_of(mods: &[ModManifest]) -> Vec<String> {
+    games::shared_games(mods.iter().map(|m| games::mods_games(m.games.as_deref())))
+}
+
 /// `modpack check`'s look at the pack's mods: each pin's manifest found (bundled, under `--mod-dir`, or the builder's
 /// own) and matched, then the set checked as a profile resolves it. Its answer: the GameBanana pins left unchecked
 /// (`--mod-dir` with no `mod.toml` for one: the index can't hold GameBanana's files). Each still stands in the set by
-/// its declared id, version and switch, with no needs of its own, so a mod that depends on it resolves.
-pub(super) fn check(cx: &BuilderCx<'_>, p: &Package, a: &Args) -> Result<Vec<String>> {
+/// its declared id, version and switch, with no needs of its own, so a mod that depends on it resolves. And the games the
+/// pack is for, `None` while a mod of it is not known here.
+pub(super) fn check(cx: &BuilderCx<'_>, p: &Package, a: &Args) -> Result<(Vec<String>, Option<Vec<String>>)> {
     let mut mods = Vec::new();
     let mut unchecked = Vec::new();
     // (each campaign's inline submods, wherever its files are read from)
@@ -268,7 +319,10 @@ pub(super) fn check(cx: &BuilderCx<'_>, p: &Package, a: &Args) -> Result<Vec<Str
             if pin.gamebanana.is_some() && !path.is_file() {
                 unchecked.push(pin.id.clone());
                 // (ids and versions are checked by the pack's format: nothing in them needs quoting)
-                let stand_in = format!("id = \"{0}\"\nname = \"{0}\"\nversion = \"{1}\"\n", pin.id, pin.version);
+                let stand_in = format!(
+                    "id = \"{0}\"\nname = \"{0}\"\nversion = \"{1}\"\n[game]\nids = [\"*\"]\n",
+                    pin.id, pin.version
+                );
                 mods.push(
                     api::manifest::parse_toml(stand_in.as_bytes(), api::manifest::Reader::Player).map_err(failed)?,
                 );
@@ -297,10 +351,12 @@ pub(super) fn check(cx: &BuilderCx<'_>, p: &Package, a: &Args) -> Result<Vec<Str
         p.validate_member(&m, inline.get(&pin.id).map_or(&[], Vec::as_slice))?;
         mods.push(m);
     }
-    if mods.len() == p.manifest.mods.len() {
+    let whole = mods.len() == p.manifest.mods.len();
+    if whole {
         validate(cx, &p.manifest, &mods, &inline, a)?;
     }
-    Ok(unchecked)
+    let games = (whole && unchecked.is_empty()).then(|| games_of(&campaign_set(&mods, &inline, false).0));
+    Ok((unchecked, games))
 }
 
 pub(super) fn fits(cx: &BuilderCx<'_>, dir: &Path, a: &Args, words: &[String]) -> Result<Value> {
@@ -384,6 +440,7 @@ pub(super) fn fits(cx: &BuilderCx<'_>, dir: &Path, a: &Args, words: &[String]) -
     } else {
         None
     };
+    let target = crate::mods_state::Places::of(cx, Some(dir.to_path_buf())).game;
     let mut infos = reports(a)?;
     let mut local: Info = serde_json::from_value(current(cx, None)).map_err(failed)?;
     // A local switch can disable a built-in mod that normally ships enabled.
@@ -425,7 +482,7 @@ pub(super) fn fits(cx: &BuilderCx<'_>, dir: &Path, a: &Args, words: &[String]) -
             fits = None;
             reason = "No system mod information for this version".into();
         } else if let Some(i) = info {
-            if let Some((_, why)) = resolve_list(i, &list, &mods)?.first() {
+            if let Some((_, why)) = resolve_list(i, &list, &mods, Ok(target))?.first() {
                 fits = Some(false);
                 reason = why.clone();
             }

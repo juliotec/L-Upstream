@@ -33,7 +33,19 @@ fn switch_of(env: &Env<'_, '_>) -> Switch {
     Switch::of(&env.cx.cache_dir)
 }
 
-/// `gamebanana`: `{on}`, turned on or off first when asked.
+/// The profile's game on GameBanana, or that its mods are not offered from there.
+fn game_of(env: &Env<'_, '_>) -> Result<u64, OpError> {
+    let game = env.game()?;
+    game.gamebanana().ok_or_else(|| {
+        OpError::refused(format!(
+            "GameBanana: Longshot lists no mods from there for {}",
+            games::names_of(&[game.mod_id()])
+        ))
+    })
+}
+
+/// `gamebanana`: `{on, offered}`, turned on or off first when asked. `offered`: whether the profile's game has mods there
+/// (with no profile, the default game).
 pub(crate) fn switch(a: &GamebananaSwitch, env: &Env<'_, '_>) -> Result<Value, OpError> {
     let s = switch_of(env);
     if let Some(on) = a.on {
@@ -43,7 +55,7 @@ pub(crate) fn switch(a: &GamebananaSwitch, env: &Env<'_, '_>) -> Result<Value, O
             sweep_kept(env, std::time::Duration::ZERO);
         }
     }
-    Ok(json!({"on": s.on()}))
+    Ok(json!({"on": s.on(), "offered": env.game().is_ok_and(|g| g.gamebanana().is_some())}))
 }
 
 fn watched<T>(env: &Env<'_, '_>, text: &str, f: impl FnOnce(&Watch<'_>) -> T) -> T {
@@ -55,11 +67,13 @@ fn watched<T>(env: &Env<'_, '_>, text: &str, f: impl FnOnce(&Watch<'_>) -> T) ->
 /// `gamebanana_search`: a page of the browse list or of a search ([`gb::search`]).
 pub(crate) fn search(a: &GamebananaSearch, env: &Env<'_, '_>) -> Result<Value, OpError> {
     switch_of(env).require()?;
-    watched(env, "reading GameBanana", |w| gb::search(&*env.net, &a.text, a.sort, a.page, w))
+    let game = game_of(env)?;
+    watched(env, "reading GameBanana", |w| gb::search(&*env.net, game, &a.text, a.sort, a.page, w))
 }
 
 fn page(env: &Env<'_, '_>, id: u64) -> Result<Details, OpError> {
-    watched(env, "reading GameBanana", |w| gb::details(&*env.net, id, w))
+    let game = game_of(env)?;
+    watched(env, "reading GameBanana", |w| gb::details(&*env.net, game, id, w))
 }
 
 /// `gamebanana_details`: the mod's page ([`Details::json`]), and which of the profile's mods came from it.
@@ -429,7 +443,8 @@ pub(crate) fn install(a: &GamebananaInstall, env: &Env<'_, '_>) -> Result<Value,
                     let as_package = matches!(found, Found::Package(p) if super::kept_as_package(p, m));
                     let code_hash = if as_package { &m.code_hash_package } else { &m.code_hash_folder };
                     json!({"id": m.id, "version": m.version, "sha256": m.sha256, "replaces": checked.is_some(),
-                           "same_content": same, "code": m.code, "code_hash": code_hash, "permissions": m.permissions})
+                           "same_content": same, "code": m.code, "code_hash": code_hash, "permissions": m.permissions,
+                           "games": games::mods_games(Some(&m.games))})
                 }
                 (_, None) => unreachable!("a Longshot mod is read"),
             };
@@ -597,7 +612,7 @@ pub(crate) fn pinned_files(
     let dir = scratch.path().join("mod");
     match (&it.found, it.bundle) {
         (Found::Emulator(p, name), _) => {
-            let got = crate::import::convert(p, name.as_deref())?.write(&dir)?;
+            let got = crate::import::convert(p, name.as_deref(), env.import_id()?.as_deref())?.write(&dir)?;
             if got != sha256 {
                 return Err(mismatch(&got));
             }
@@ -667,7 +682,7 @@ pub(crate) fn adopt(a: &GamebananaAdopt, env: &Env<'_, '_>) -> Result<Value, OpE
                 names.push(root.clone());
                 names.dedup();
                 for name in names {
-                    let made = crate::import::convert(p, name.as_deref())?;
+                    let made = crate::import::convert(p, name.as_deref(), env.import_id()?.as_deref())?;
                     if made.id != a.id {
                         continue;
                     }

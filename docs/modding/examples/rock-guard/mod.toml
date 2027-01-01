@@ -11,4 +11,5 @@ multiplayer = "all"
 requires = ["rules.damageTaken.add", "actors.damaged"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

@@ -278,6 +278,7 @@ pub(crate) fn installed_document(cx: &BuilderCx<'_>, profile: Option<PathBuf>, e
             v[k] = entry.map_or(Value::Null, |e| e[k].clone());
         }
         listing(&st, v);
+        v["games"] = json!(games_of(&st, v));
         // (a mod of the emulators' layout with code is trusted by its code alone: an allow names that hash, bare as
         // any mod's, which is what `profile::plain_mod` checks)
         if v["kind"] == "files"
@@ -300,12 +301,26 @@ pub(crate) fn installed_document(cx: &BuilderCx<'_>, profile: Option<PathBuf>, e
             v[k] = e[k].clone();
         }
         listing(&st, &mut v);
+        v["games"] = Value::Null;
         mods.push(v);
     }
     let skipped: Vec<Value> =
         st.loader.skipped().iter().map(|(path, why)| json!({"path": format!("mods/{path}"), "why": why})).collect();
     json!({"format": FORMAT, "game": st.places.json(), "list": list_json(&st, snapshot.list_bad), "skipped": skipped,
            "mods": mods})
+}
+
+/// The games a mod is for: its manifest's (`*`: any), any for Longshot's own, and for one with no manifest the game of
+/// the profile it is in.
+fn games_of(st: &ModsState, v: &Value) -> Vec<String> {
+    if v["system"] == true {
+        return vec!["*".to_owned()];
+    }
+    if v["manifest"].is_null() {
+        return vec![st.places.game.mod_id()];
+    }
+    let ids: Option<Vec<String>> = serde_json::from_value(v["manifest"]["games"].clone()).ok();
+    games::mods_games(ids.as_deref())
 }
 
 /// A mod's listing (docs/modding/manifest.md#the-mods-listing) as absolute paths of its files, each judged as `mod
@@ -639,6 +654,10 @@ fn storage_config(user: &Path, profile: Option<&Path>, disk: Arc<dyn Disk>) -> S
     StorageConfig {
         disk,
         root: pack.unwrap_or(user).join("modstore"),
+        title: match pack {
+            None => games::Target::of(profile.and_then(crate::packs::title).as_deref(), None).storage_title(),
+            Some(_) => None,
+        },
         save_root: profile.map(|p| p.join(profile_mods::SAVES).join("modstore")),
         save_profile: None,
         mods_list: profile

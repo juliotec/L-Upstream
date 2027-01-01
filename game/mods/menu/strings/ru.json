@@ -967,6 +967,7 @@
   "About": "О программе",
   "Credits": "Авторы",
   "Longshot does not support this game yet. Parts of it may be wrong, and only the settings that work in any game are here.": "Longshot пока не поддерживает эту игру. Что-то в ней может работать неправильно, а здесь только настройки, которые работают в любой игре.",
+  "Longshot does not support this version of {game}. It supports {versions}. Parts of it may be wrong, and only the settings that work in any game are here.": "Longshot не поддерживает эту версию {game}. Поддерживается {versions}. Что-то в ней может работать неправильно, а здесь только настройки, которые работают в любой игре.",
   "Longshot is built with these, each under its own licence:": "Longshot собран с помощью этого, каждое под своей лицензией:",
   "Record one": "Запишите одну",
   "The third-party parts Longshot is built with, and their licences.": "Сторонние компоненты, из которых собран Longshot, и их лицензии.",

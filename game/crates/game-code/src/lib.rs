@@ -186,7 +186,14 @@ pub fn shipped_pool() -> u64 {
 /// The running game's [`GameCode::parts`]: none of them without its own.
 #[must_use]
 pub fn parts() -> GameParts {
-    running().and_then(|g| g.parts).map_or_else(GameParts::default, |f| f())
+    parts_of(&games::running().id)
+}
+
+/// The parts of the game whose package is `id`: what a tool asks of a game that does not run.
+#[must_use]
+pub fn parts_of(id: &str) -> GameParts {
+    let code = GAMES.iter().find(|(game, _)| *game == id).and_then(|(_, g)| g.parts);
+    code.map_or_else(GameParts::default, |f| f())
 }
 
 /// The running game's [`GameCode::skip_title`].

@@ -109,6 +109,7 @@ pub(crate) static hos_control_on: Global<i32> = Global { get: |_| 0, set: |_, _|
 pub(crate) static hos_present_count: Global<i64> = Global { get: |_| 0, set: |_, _| {} };
 pub(crate) static hos_hid_given: Global<u64> = Global { get: |_| 0, set: |_, _| {} };
 pub(crate) static hos_main_base: Global<u64> = Global { get: |_| 0, set: |_, _| {} };
+pub(crate) static hos_program_id: Global<u64> = Global { get: |_| 0, set: |_, _| {} };
 pub(crate) static hos_main_size: Global<u64> = Global { get: |_| 0, set: |_, _| {} };
 pub(crate) static hos_main_code_end: Global<u64> = Global { get: |_| 0, set: |_, _| {} };
 // (side 1 runs while a test gives any switch an A/B: `hos_ab_value_at` then answers by name)

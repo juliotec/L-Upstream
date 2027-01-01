@@ -30,9 +30,12 @@ pub(crate) fn serve_page(net: &FakeNet, page: &Value) {
     net.serve(&format!("https://gamebanana.com/apiv11/Mod/{id}/ProfilePage"), page.to_string());
 }
 
+/// The game's id there, in these answers.
+const GAME_ID: u64 = 26242;
+
 #[test]
 fn each_order_asks_for_its_own_and_moves_to_an_option_of_its_list() {
-    let feed = browse_url("", Sort::Default, 2);
+    let feed = browse_url(GAME_ID, "", Sort::Default, 2);
     assert!(feed.starts_with("https://gamebanana.com/apiv11/Game/26242/Subfeed?"), "{feed}");
     assert!(!feed.contains("_sSort") && feed.contains("_nPage=2"), "{feed}");
     for (sort, order) in [
@@ -41,14 +44,14 @@ fn each_order_asks_for_its_own_and_moves_to_an_option_of_its_list() {
         (Sort::Newest, "Generic_Newest"),
         (Sort::Updated, "Generic_LatestUpdated"),
     ] {
-        let u = browse_url("", sort, 1);
+        let u = browse_url(GAME_ID, "", sort, 1);
         assert!(u.starts_with("https://gamebanana.com/apiv11/Mod/Index?"), "{u}");
         assert!(u.contains("_aFilters%5BGeneric_Game%5D=26242") && u.contains(&format!("_sSort={order}")), "{u}");
     }
     for (sort, order) in
         [(Sort::Default, "best_match"), (Sort::Popular, "popularity"), (Sort::Newest, "date"), (Sort::Updated, "udate")]
     {
-        let u = browse_url("hero & sword", sort, 1);
+        let u = browse_url(GAME_ID, "hero & sword", sort, 1);
         assert!(u.starts_with("https://gamebanana.com/apiv11/Util/Search/Results?"), "{u}");
         assert!(u.contains(&format!("_sOrder={order}")) && u.contains("_sSearchString=hero%20%26%20sword"), "{u}");
     }
@@ -72,8 +75,8 @@ fn the_browse_list_leaves_mature_and_other_games_mods_out_and_a_search_flags_the
     other["_aGame"]["_idRow"] = 1.into();
     let feed = json!({"_aRecords": [submission(1, "Hud"), submission(2, "Sword"), mature, other],
                       "_aMetadata": {"_bIsComplete": false}});
-    net.serve(&browse_url("", Sort::Default, 1), feed.to_string());
-    net.serve(&browse_url("hud", Sort::Default, 1), feed.to_string());
+    net.serve(&browse_url(GAME_ID, "", Sort::Default, 1), feed.to_string());
+    net.serve(&browse_url(GAME_ID, "hud", Sort::Default, 1), feed.to_string());
     net.serve(
         &files_url(&[1, 2]),
         json!([
@@ -85,7 +88,7 @@ fn the_browse_list_leaves_mature_and_other_games_mods_out_and_a_search_flags_the
         ])
         .to_string(),
     );
-    let r = search(&net, "", Sort::Default, 0, &Watch::none()).expect("a page");
+    let r = search(&net, GAME_ID, "", Sort::Default, 0, &Watch::none()).expect("a page");
     let ids: Vec<u64> = r["mods"].as_array().unwrap().iter().map(|m| m["mod"].as_u64().unwrap()).collect();
     assert_eq!(ids, [1, 2], "{r}");
     assert_eq!(r["page"], 1);
@@ -96,14 +99,14 @@ fn the_browse_list_leaves_mature_and_other_games_mods_out_and_a_search_flags_the
     assert_eq!(r["mods"][0]["page"], "https://gamebanana.com/mods/1");
     // (a search finds the mature mod and says so; another game's never)
     net.serve(&files_url(&[1, 2, 3]), "[]");
-    let r = search(&net, "hud", Sort::Default, 1, &Watch::none()).expect("a page");
+    let r = search(&net, GAME_ID, "hud", Sort::Default, 1, &Watch::none()).expect("a page");
     let found: Vec<(u64, bool)> =
         r["mods"].as_array().unwrap().iter().map(|m| (m["mod"].as_u64().unwrap(), m["mature"] == true)).collect();
     assert_eq!(found, [(1, false), (2, false), (3, true)]);
     assert_eq!(r["mods"][0]["install"], "unknown", "the files' request said nothing of it");
     // (a search with no match is an empty answer)
-    net.serve(&browse_url("nothing", Sort::Default, 1), "");
-    let r = search(&net, "nothing", Sort::Default, 1, &Watch::none()).expect("a page");
+    net.serve(&browse_url(GAME_ID, "nothing", Sort::Default, 1), "");
+    let r = search(&net, GAME_ID, "nothing", Sort::Default, 1, &Watch::none()).expect("a page");
     assert_eq!(r["mods"], json!([]));
     assert_eq!(r["has_next"], false);
     // (cancelled while the files are asked for: the search is cancelled, not a page of unknown choices)
@@ -113,7 +116,7 @@ fn the_browse_list_leaves_mature_and_other_games_mods_out_and_a_search_flags_the
         asked.get() > 1
     };
     let watch = Watch { cancelled: &cancelled, progress: &|_, _| {} };
-    assert_eq!(search(&net, "", Sort::Default, 1, &watch).map_err(|e| e.code), Err("cancelled".into()));
+    assert_eq!(search(&net, GAME_ID, "", Sort::Default, 1, &watch).map_err(|e| e.code), Err("cancelled".into()));
 }
 
 #[test]
@@ -157,7 +160,7 @@ fn a_mods_page_is_read_as_plain_text_with_its_current_files_and_pictures() {
         {"_sBaseUrl": "https://images.gamebanana.com/img/ss", "_sFile": "../escape.jpg"},
     ]});
     serve_page(&net, &page);
-    let d = details(&net, 5, &Watch::none()).expect("its page");
+    let d = details(&net, GAME_ID, 5, &Watch::none()).expect("its page");
     assert_eq!(d.name, "Hud");
     assert_eq!(d.description, "A mod & more.");
     assert_eq!(d.pictures, ["https://images.gamebanana.com/img/ss/mods/big.jpg"]);
@@ -173,11 +176,11 @@ fn a_mods_page_is_read_as_plain_text_with_its_current_files_and_pictures() {
     let mut other = profile_page(6, "Other", &[]);
     other["_aGame"]["_idRow"] = 1.into();
     serve_page(&net, &other);
-    assert_eq!(details(&net, 6, &Watch::none()).map_err(|e| e.code), Err("not_found".into()));
-    assert_eq!(details(&net, 9, &Watch::none()).map_err(|e| e.code), Err("network".into()));
+    assert_eq!(details(&net, GAME_ID, 6, &Watch::none()).map_err(|e| e.code), Err("not_found".into()));
+    assert_eq!(details(&net, GAME_ID, 9, &Watch::none()).map_err(|e| e.code), Err("network".into()));
     // (an answer that does not parse is no network trouble: `failed`, which trying again does not mend)
     net.serve("https://gamebanana.com/apiv11/Mod/12/ProfilePage", "{\"_idRow\": ".to_owned());
-    assert_eq!(details(&net, 12, &Watch::none()).map_err(|e| e.code), Err("failed".into()));
+    assert_eq!(details(&net, GAME_ID, 12, &Watch::none()).map_err(|e| e.code), Err("failed".into()));
 }
 
 #[test]

@@ -181,9 +181,30 @@ ids = ["oot"]
 | `["oot"]`, or several | those games |
 | `["*"]` | any game: a mod that uses only what every game has, or asks [`has()`](scripting.md#supporting-several-game-builds) first |
 
-In another game the mod stays off, and the Mods tab says it is for another one (`game`). A mod with hook sites of its own
-(`sites.toml`) should name its games, since a site is a place in one game's code: with `ids` left out it loads as the table
-says and `mod check` warns; with `["*"]` `mod check` refuses it.
+In another game the mod stays off, and the Mods tab says it is for another one (`game`); a build takes no patch and no
+hook site from it either. The builder keeps one profile for each game, so a mod is judged by the game its profile is for.
+
+A mod that is not for the default game also names the feature `games`:
+
+```toml
+requires = ["games"]
+
+[game]
+ids = ["another"]
+```
+
+A Longshot from before there were several games does not read `ids`, and would run the mod in the default game. It has no
+feature `games`, so it keeps the mod off and says why. `mod check` warns when no `ids` are given, and refuses:
+
+- `ids` that leave out the default game, with no `games` in `requires`;
+- a feature in `requires` that only a game the mod is not for has.
+
+**A game Longshot does not support** (one with no folder in `games/`) loads the mods for any game (`["*"]`), and those of
+its own that are files alone: no script, no content module, no hook sites. Such a mod names the game by its title id, 16
+lower-case hex digits (`ids = ["0100000000001000"]`). Another version of a supported game takes that game's mods the same
+way: those of files alone, put in the profile by hand or by an import. The mods index and other sources offer it only the mods
+for any game, as a listing does not say what a mod's files are. **A mod with no manifest** says no game: it belongs to the game of the profile it is put in, and `mod import` writes
+that game into the `mod.toml` it makes.
 
 ## The mod's listing
 

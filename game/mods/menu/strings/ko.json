@@ -966,6 +966,7 @@
   "About": "정보",
   "Credits": "크레딧",
   "Longshot does not support this game yet. Parts of it may be wrong, and only the settings that work in any game are here.": "Longshot은 아직 이 게임을 지원하지 않습니다. 일부가 올바르지 않을 수 있으며, 여기에는 모든 게임에서 작동하는 설정만 있습니다.",
+  "Longshot does not support this version of {game}. It supports {versions}. Parts of it may be wrong, and only the settings that work in any game are here.": "Longshot은 이 버전의 {game}을(를) 지원하지 않습니다. 지원하는 버전은 {versions}입니다. 일부가 올바르지 않을 수 있으며, 여기에는 모든 게임에서 작동하는 설정만 있습니다.",
   "Longshot is built with these, each under its own licence:": "Longshot은 다음으로 만들어졌으며, 각각 고유한 라이선스를 따릅니다:",
   "Record one": "하나 녹화하세요",
   "The third-party parts Longshot is built with, and their licences.": "Longshot이 사용하는 서드파티 구성 요소와 그 라이선스.",

@@ -189,6 +189,12 @@ impl Obtained {
         Self { code: has_code(files, &man), inline, man }
     }
 
+    /// The games it is for: a campaign's, those its inline submods are for too.
+    pub(super) fn games(&self) -> Vec<String> {
+        let own = std::iter::once(&self.man).chain(self.inline.iter().map(|s| &s.m));
+        games::shared_games(own.map(|m| games::mods_games(m.games.as_deref())))
+    }
+
     /// What it needs of other mods: a campaign's own inline submods meet its needs of them, at a version it takes, or
     /// any version of an id the pack has too (`has`) when both copies run, as [`format::Package::validate_member`]
     /// counts it.
@@ -379,6 +385,8 @@ fn run(cx: &BuilderCx<'_>, dir: &Path, folder: &Path, p: &Package, a: &Args, op:
     let mut withdrawn = Vec::new();
     let mut missing = Vec::new();
     let mut review = Vec::new();
+    // (the games each mod the pack pins is for, `None` for one neither its files nor its source say)
+    let mut pins_games = Vec::new();
     let mut previews = BTreeMap::<String, Vec<repo::RepoMod>>::new();
     let mut dependencies = BTreeMap::new();
     let mut rebuild = false;
@@ -465,7 +473,7 @@ fn run(cx: &BuilderCx<'_>, dir: &Path, folder: &Path, p: &Package, a: &Args, op:
         let mut code = false;
         let release = if pin.manual().is_none() {
             if let Some(s) = catalog::source(cx, pin)? {
-                let cached = catalog::release(cx, &s, pin);
+                let cached = catalog::listed(cx, &s, pin);
                 if plan && !kept && cached.is_none() && found.is_none() {
                     if !previews.contains_key(&s.url) {
                         previews.insert(s.url.clone(), catalog::preview(cx, &s)?);
@@ -473,9 +481,12 @@ fn run(cx: &BuilderCx<'_>, dir: &Path, folder: &Path, p: &Package, a: &Args, op:
                     let r = previews[&s.url]
                         .iter()
                         .find(|m| m.id == pin.id)
-                        .and_then(|m| m.releases.iter().find(|r| r.version == pin.version && r.sha256 == pin.sha256))
+                        .and_then(|m| {
+                            let r = m.releases.iter().find(|r| r.version == pin.version && r.sha256 == pin.sha256)?;
+                            Some((games::mods_games(m.games()), r.clone()))
+                        })
                         .ok_or_else(|| failed(format!("{} {} not found at that hash", pin.id, pin.version)))?;
-                    Some(r.clone())
+                    Some(r)
                 } else {
                     cached
                 }
@@ -485,6 +496,11 @@ fn run(cx: &BuilderCx<'_>, dir: &Path, folder: &Path, p: &Package, a: &Args, op:
         } else {
             None
         };
+        let (listed_games, release) = release.unzip();
+        pins_games.push(match &found {
+            Some(got) => Some(got.games()),
+            None => listed_games,
+        });
         if release.as_ref().is_some_and(|r| r.withdrawn) {
             withdrawn.push(pin.id.clone());
         }
@@ -617,6 +633,7 @@ fn run(cx: &BuilderCx<'_>, dir: &Path, folder: &Path, p: &Package, a: &Args, op:
     if plan {
         let mut v = p.summary();
         v["update"] = json!(editing);
+        v["games"] = json!(pins_games.into_iter().collect::<Option<Vec<_>>>().map(games::shared_games));
         v["mods"] = json!(review);
         v["unmet_dependencies"] = json!(unmet(&rows, &dependencies));
         v["resulting_mods"] = json!(rows.iter().map(Entry::summary).collect::<Vec<_>>());

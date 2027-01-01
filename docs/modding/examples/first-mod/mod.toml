@@ -10,6 +10,7 @@ permissions = ["state.read", "ui.hud"]
 requires = ["player.state.life", "player.state.maxLife"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]
 
 [[settings]]

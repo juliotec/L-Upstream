@@ -2,7 +2,7 @@
 //! is. The builder asks at a build and at a start ([`support`], [`for_build`]); the running game is told once
 //! ([`set_running`]) and asks for its own ([`running`]).
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{LazyLock, OnceLock};
 
@@ -30,6 +30,39 @@ pub struct Banner {
     pub frame: u32,
     /// The band's first row.
     pub top: i32,
+}
+
+/// A place of the shader programs a game's pipeline lists name, for the finish's shader list
+/// (`builder/crates/build-assets/src/named.rs`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Programs {
+    /// The game's own code, as constants.
+    Modules,
+    /// A RomFS folder of Nintendo's archives.
+    Folder {
+        /// The folder.
+        folder: String,
+    },
+    /// A zip whose entries are LZ4 blocks.
+    Lz4Zip {
+        /// The zip.
+        file: String,
+    },
+    /// The files of a RomFS folder made of IDRK entries.
+    Idrk {
+        /// The folder.
+        folder: String,
+        /// The types of entry that hold programs.
+        types: Vec<u32>,
+    },
+    /// A LINKDATA archive.
+    Linkdata {
+        /// Its data.
+        file: String,
+        /// Where each of its files is in that.
+        index: String,
+    },
 }
 
 /// Something a game's RomFS must hold: any one of the names.
@@ -63,7 +96,18 @@ const fn alone() -> u8 {
     1
 }
 
-/// What is a game's alone: no other game has it.
+/// How a launcher shows a game's saves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Saves {
+    /// Slot by slot: it knows their format.
+    Slots,
+    /// As one whole.
+    #[default]
+    Whole,
+}
+
+/// What is a game's own: only the games that name it have it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Own {
@@ -120,10 +164,17 @@ pub struct Game {
     /// The finish steps its files have what it takes for: `pipelines`, which every game has, when it says none.
     #[serde(default = "pipelines")]
     pub finish: Vec<Step>,
+    /// Where the shader programs its pipeline lists name are, in the order they are looked for: the step `shader-list` then
+    /// keeps those alone. None: it keeps every program of the default package's folders.
+    #[serde(default)]
+    pub programs: Vec<Programs>,
     /// How many players it takes on one screen, a controller each: 1 (every controller is player 1's) when it says none.
     /// 0: what the game's own calls say.
     #[serde(default = "alone")]
     pub players: u8,
+    /// How a launcher shows its saves.
+    #[serde(default)]
+    pub saves: Saves,
     /// The picture of its Steam tile, when it has one.
     pub banner: Option<Banner>,
     /// What its RomFS must hold.
@@ -147,6 +198,9 @@ pub struct Game {
     /// Switches it needs another value of, under the player's.
     #[serde(default)]
     pub switches: BTreeMap<String, String>,
+    /// Its id on GameBanana, for a game whose mods are offered from there.
+    #[serde(default)]
+    pub gamebanana: Option<u64>,
     /// Its shader programs the renderer has a role for (its `shaders.txt`): the lines without their comments, `;` between
     /// them. Read by the renderer (gpu/vk/game_shaders.h).
     #[serde(skip)]
@@ -259,7 +313,9 @@ pub fn generic() -> &'static Game {
         updates: Vec::new(),
         dump_size: None,
         finish: pipelines(),
+        programs: Vec::new(),
         players: 0,
+        saves: Saves::Whole,
         banner: None,
         needs: Vec::new(),
         own: Own::default(),
@@ -268,6 +324,7 @@ pub fn generic() -> &'static Game {
         rows: BTreeMap::new(),
         keys: BTreeMap::new(),
         switches: BTreeMap::new(),
+        gamebanana: None,
         shaders: String::new(),
     });
     &GENERIC
@@ -305,6 +362,83 @@ pub fn by_title(title: u64) -> Option<&'static Game> {
     games().iter().find(|g| g.title == title)
 }
 
+/// Whether `title` is a program id as a package, a profile and a build's folder have it: 16 lower-case hex digits.
+#[must_use]
+pub fn is_title(title: &str) -> bool {
+    title.len() == 16 && title.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Whether `s` is a build of a game as a profile names one: the first 8 lower-case hex digits of its main's build id.
+#[must_use]
+pub fn is_short_build(s: &str) -> bool {
+    s.len() == 8 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The default game's program id: a profile's that names none.
+#[must_use]
+pub fn default_title() -> &'static str {
+    &games()[0].title
+}
+
+/// A supported game as a launcher reads it (`longshot-builder games`, a release's version report).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Listed {
+    /// Its program id.
+    pub title: &'static str,
+    /// Its package.
+    pub id: &'static str,
+    /// Its name.
+    pub name: &'static str,
+    /// Whether a profile that names no game plays it.
+    pub default: bool,
+    /// The versions its package is made for.
+    pub versions: &'static [String],
+    /// How a launcher shows its saves.
+    pub saves: Saves,
+}
+
+/// Every supported game, the default one first.
+#[must_use]
+pub fn list() -> Vec<Listed> {
+    let listed = |g: &'static Game| Listed {
+        title: &g.title,
+        id: &g.id,
+        name: &g.name,
+        default: g.default,
+        versions: &g.versions,
+        saves: g.saves,
+    };
+    games().iter().map(listed).collect()
+}
+
+/// What a game file is, as a launcher reads it (`longshot-builder check`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Check {
+    /// Whether Longshot supports it: this game, in this version.
+    pub ok: bool,
+    /// Its main module's build id, short.
+    pub build: String,
+    /// What a profile that plays it names as its `game_build`; none, the first build of its game's package.
+    pub game_build: Option<String>,
+    /// The sentence for the player.
+    pub text: String,
+    /// Its program id.
+    pub title: Option<String>,
+    /// Its package.
+    pub game: Option<&'static str>,
+    /// Its name: the package's, else the dump's own.
+    pub name: Option<String>,
+    /// Its version as the console shows it.
+    pub version: Option<String>,
+    /// [`Support::word`].
+    pub support: &'static str,
+    /// The versions Longshot supports.
+    pub wants: Vec<String>,
+    /// Whether the game's icon was written where `--icon-out` asked; none when it was not asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<bool>,
+}
+
 /// What Longshot has for a game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Support {
@@ -316,6 +450,44 @@ pub enum Support {
     Generic,
     /// Not known: a build no package is made for, of a dump that does not say which game it is.
     Unknown,
+}
+
+impl Support {
+    /// Its word, for a launcher and a build's record.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            Support::Made(_) => "supported",
+            Support::OtherBuild(_) => "other_version",
+            Support::Generic => "unsupported",
+            Support::Unknown => "unknown",
+        }
+    }
+
+    /// The program id the game goes by, whose dump says `dumped`: its package's (a dump of a supported build can say
+    /// another), else the dump's.
+    #[must_use]
+    pub fn title(self, dumped: Option<u64>) -> Option<u64> {
+        self.game().and_then(|g| u64::from_str_radix(&g.title, 16).ok()).or(dumped)
+    }
+
+    /// The game's package, made for this build or not.
+    #[must_use]
+    pub fn game(self) -> Option<&'static Game> {
+        match self {
+            Support::Made(g) | Support::OtherBuild(g) => Some(g),
+            Support::Generic | Support::Unknown => None,
+        }
+    }
+
+    /// What this build runs with: its package, or the base alone.
+    #[must_use]
+    pub fn package(self) -> &'static Game {
+        match self {
+            Support::Made(g) => g,
+            _ => generic(),
+        }
+    }
 }
 
 /// What Longshot has for the game whose `main` has the build id `build`, and whose `main.npdm` the program id `title`
@@ -346,23 +518,219 @@ pub fn title_of_npdm(npdm: &[u8]) -> Option<u64> {
 /// The note in a game folder's `data/`: the build id of its game's `main`, which names its package.
 pub const NOTE: &str = "longshot_game.txt";
 
-static RUNNING: OnceLock<&'static Game> = OnceLock::new();
+static RUNNING: OnceLock<Support> = OnceLock::new();
+static RUNNING_TITLE: OnceLock<Option<u64>> = OnceLock::new();
 
-/// The running game, by its `main`'s build id: said once, at the game side's start. A second call is left out.
-pub fn set_running(build: &str) -> &'static Game {
-    RUNNING.get_or_init(|| for_build(build).unwrap_or_else(generic))
+/// The running game, by its `main`'s build id and its program id (0: not known): said once, at the game side's start. A
+/// second call is left out.
+pub fn set_running(build: &str, title: u64) -> &'static Game {
+    let title = (title != 0).then_some(title);
+    let support = *RUNNING.get_or_init(|| support(build, title));
+    RUNNING_TITLE.get_or_init(|| Target::made(support, title).title);
+    support.package()
 }
 
 /// The running game's package. Before [`set_running`] (a tool, a test): the default one.
 #[must_use]
 pub fn running() -> &'static Game {
-    RUNNING.get().copied().unwrap_or_else(|| &games()[0])
+    RUNNING.get().map_or_else(|| &games()[0], |s| s.package())
+}
+
+/// The game mods are judged for: what runs it, and which it is.
+#[derive(Clone, Copy, Debug)]
+pub struct Target<'a> {
+    /// The package it runs with: its own, or the base alone ([`generic`]).
+    pub game: &'a Game,
+    /// Its program id, when known.
+    pub title: Option<u64>,
+}
+
+impl PartialEq for Target<'_> {
+    fn eq(&self, o: &Self) -> bool {
+        self.game.id == o.game.id && self.title == o.title
+    }
+}
+
+impl Eq for Target<'_> {}
+
+impl Target<'static> {
+    /// The game a profile is for by its title (none: the default game), in the build `build` when one was made: before
+    /// that, the version its package is made for.
+    #[must_use]
+    pub fn of(title: Option<&str>, build: Option<&str>) -> Self {
+        let title = u64::from_str_radix(title.unwrap_or(default_title()), 16).ok();
+        let game = match build {
+            Some(b) => support(b, title).package(),
+            None => title.and_then(by_title).unwrap_or(generic()),
+        };
+        Target { game, title }
+    }
+
+    /// The game of this `support`, whose dump says the program id `dumped`.
+    #[must_use]
+    pub fn made(support: Support, dumped: Option<u64>) -> Self {
+        Target { game: support.package(), title: support.title(dumped) }
+    }
+
+    /// A game that takes mods for the games `ids`: the default one when it is among them, else the first with a package.
+    #[must_use]
+    pub fn for_mods(ids: &[String]) -> Option<Self> {
+        let game = games().iter().find(|g| ids.iter().any(|id| id == "*" || *id == g.id))?;
+        Some(Self::of(Some(&game.title), None))
+    }
+
+    /// The running game. Before [`set_running`]: the default one.
+    #[must_use]
+    pub fn running() -> Self {
+        let title = RUNNING_TITLE.get().copied().unwrap_or_else(|| u64::from_str_radix(default_title(), 16).ok());
+        Target { game: running(), title }
+    }
+}
+
+impl Target<'_> {
+    /// Whether a mod is for this game: `ids`, its manifest's `game.ids` (packages' ids or `*`; none: the default game).
+    /// In a game that runs with the base alone, a mod of files alone (`files_only`: it has no code) is for its title too:
+    /// by its package's id, or by the title itself, as the import of a mod with no manifest writes it.
+    #[must_use]
+    pub fn takes(&self, ids: Option<&[String]>, files_only: bool) -> bool {
+        let names = |g: &Game| ids.map_or(g.default, |ids| ids.contains(&g.id));
+        let any = ids.is_some_and(|ids| ids.iter().any(|id| id == "*"));
+        // (the base's own package is every unsupported game's: its id names none of them, so no code goes by it)
+        any || (self.game.supported() || files_only) && names(self.game)
+            || files_only
+                && self.title.is_some_and(|t| {
+                    by_title(t).is_some_and(names)
+                        || ids.is_some_and(|ids| ids.iter().any(|id| *id == format!("{t:016x}")))
+                })
+    }
+
+    /// The games `ids` names (a mod's, which this one does not take), for the player; in a version Longshot does not support,
+    /// the game's own mods are for the supported one.
+    #[must_use]
+    pub fn names_of(&self, ids: Option<&[String]>) -> String {
+        let ids = mods_games(ids);
+        match self.title.and_then(by_title).filter(|g| ids.contains(&g.id) && g.id != self.game.id) {
+            Some(own) => format!("the supported version of {}", own.name),
+            None => names_of(&ids),
+        }
+    }
+
+    /// The id a mod with no manifest gets as its `game.ids` when it is put in a profile of this game: [`Target::mod_id`], none
+    /// for the default game, which a mod that names none is for.
+    #[must_use]
+    pub fn import_id(&self) -> Option<String> {
+        let default = |t| by_title(t).is_some_and(|g| g.default);
+        (!self.title.map_or(self.game.default, default)).then(|| self.mod_id())
+    }
+
+    /// The folder of its own that mods' `global` data has beside the default game's, which stays where it was: its title.
+    #[must_use]
+    pub fn storage_title(&self) -> Option<String> {
+        self.import_id()?;
+        Some(self.title.map_or_else(|| self.game.id.clone(), |t| format!("{t:016x}")))
+    }
+
+    /// Its id on GameBanana, whatever its version.
+    #[must_use]
+    pub fn gamebanana(&self) -> Option<u64> {
+        self.title.and_then(by_title).map_or(self.game.gamebanana, |g| g.gamebanana)
+    }
+
+    /// The id a mod of files for this game names it by (`game.ids`): its package's, else its title.
+    #[must_use]
+    pub fn mod_id(&self) -> String {
+        match self.title {
+            Some(t) => by_title(t).map_or_else(|| format!("{t:016x}"), |g| g.id.clone()),
+            None => self.game.id.clone(),
+        }
+    }
+
+    /// The main build id its package is made for, the newest first in the package; none for the base alone.
+    #[must_use]
+    pub fn build(&self) -> Option<&str> {
+        self.game.builds.first().map(String::as_str)
+    }
+}
+
+/// The games a mod is for, as a list tells it: its manifest's `game.ids`, or the default game's id.
+#[must_use]
+pub fn mods_games(ids: Option<&[String]>) -> Vec<String> {
+    ids.filter(|ids| !ids.is_empty()).map_or_else(|| vec![games()[0].id.clone()], <[String]>::to_vec)
+}
+
+/// The games every one of `mods` is for, each a mod's [`mods_games`]: `["*"]` when each is for any, none when no game
+/// takes them all.
+#[must_use]
+pub fn shared_games(mods: impl IntoIterator<Item = Vec<String>>) -> Vec<String> {
+    let any = |ids: &[String]| ids.iter().any(|id| id == "*");
+    let mut shared = vec!["*".to_owned()];
+    for ids in mods {
+        if any(&shared) {
+            shared = ids;
+        } else if !any(&ids) {
+            shared.retain(|id| ids.contains(id));
+        }
+    }
+    shared
+}
+
+/// The names of the games `ids` names, for the player; an id with no package here as it is.
+#[must_use]
+pub fn names_of(ids: &[String]) -> String {
+    let name = |id: &String| games().iter().find(|g| g.id == *id).map_or(id.as_str(), |g| &g.name).to_owned();
+    ids.iter().map(name).collect::<Vec<_>>().join(", ")
+}
+
+/// The running game's package when it is made for other versions of it: the base alone runs this one.
+#[must_use]
+pub fn running_other_version() -> Option<&'static Game> {
+    match RUNNING.get() {
+        Some(Support::OtherBuild(g)) => Some(g),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn a_game_with_no_package_takes_mods_for_any_game_and_files_of_its_own() {
+        const OTHER: &str = "0100000000001000";
+        let ids = |s: &str| Some(vec![s.to_owned()]);
+        let (first, second) = (&games()[0], ids("another"));
+        let default = Target::of(None, None);
+        assert_eq!((default.game.id.as_str(), default.build()), (first.id.as_str(), Some(first.builds[0].as_str())));
+        let other = Target::of(Some(OTHER), None);
+        assert!(!other.game.supported() && other.build().is_none());
+        for files_only in [false, true] {
+            assert!(default.takes(None, files_only) && default.takes(ids(&first.id).as_deref(), files_only));
+            assert!(!default.takes(second.as_deref(), files_only) && !default.takes(ids(OTHER).as_deref(), files_only));
+            assert!(other.takes(ids("*").as_deref(), files_only) && !other.takes(None, files_only));
+            assert_eq!(other.takes(ids(OTHER).as_deref(), files_only), files_only, "its own files");
+            assert_eq!(other.takes(ids(&generic().id).as_deref(), files_only), files_only, "the base's id");
+        }
+        assert_eq!((default.storage_title(), other.storage_title()), (None, Some(OTHER.to_owned())));
+        assert_eq!((default.import_id(), other.import_id()), (None, Some(OTHER.to_owned())));
+        // (another version of the default game: its files, no code)
+        let old = Target::of(None, Some("00ff00ff00ff00ff"));
+        assert!(!old.game.supported());
+        assert!(old.takes(None, true) && old.takes(ids(&first.id).as_deref(), true) && !old.takes(None, false));
+        assert_eq!(old.names_of(None), format!("the supported version of {}", first.name));
+        assert_eq!((old.names_of(second.as_deref()), other.names_of(None)), ("another".into(), first.name.clone()));
+        // (a dump of the supported default game whose npdm says another program: its data is where the default game's is)
+        let odd = Target::made(Support::Made(first), Some(0x0100_0000_0000_1000));
+        assert_eq!((odd, odd.storage_title(), odd.import_id()), (default, None, None));
+        let odd = Target::made(Support::Generic, Some(0x0100_0000_0000_1000));
+        assert_eq!((odd, odd.storage_title()), (other, Some(OTHER.to_owned())));
+        assert_eq!(mods_games(None), std::slice::from_ref(&first.id));
+        let shared = |mods: &[&str]| shared_games(mods.iter().map(|m| m.split(' ').map(str::to_owned).collect()));
+        assert_eq!(shared(&["*", "a b", "*", "b c"]), ["b"]);
+        assert_eq!(shared(&["*", "*"]), ["*"]);
+        assert!(shared(&["a", "b", "*"]).is_empty());
+        assert_eq!(names_of(&[first.id.clone(), "another".into()]), format!("{}, another", first.name));
+    }
 
     fn root() -> &'static Path {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -387,6 +755,9 @@ mod tests {
                 "{}: a version each",
                 g.id
             );
+        }
+        for g in games() {
+            assert!(g.programs.is_empty() || g.does(Step::ShaderList), "{}: places nothing looks in", g.id);
         }
         for ((id, ..), g) in FILES.iter().zip(games()) {
             assert_eq!(*id, g.id);
@@ -437,6 +808,15 @@ mod tests {
     }
 
     #[test]
+    fn the_list_has_every_package_the_default_one_first() {
+        let list = list();
+        assert_eq!(list.iter().map(|g| g.id).collect::<Vec<_>>(), games().iter().map(|g| &g.id).collect::<Vec<_>>());
+        assert_eq!((list[0].default, list[0].title), (true, default_title()));
+        assert!(list.iter().all(|g| is_title(g.title)));
+        assert!(!is_title("0100000000001000/..") && !is_title("010000000000100A") && !is_title(""));
+    }
+
+    #[test]
     fn another_build_of_a_game_is_not_a_game_without_a_package() {
         let default = &games()[0];
         let title = u64::from_str_radix(&default.title, 16).unwrap();
@@ -444,6 +824,10 @@ mod tests {
         assert_eq!(support("0123456789abcdef", Some(title)), Support::OtherBuild(default));
         assert_eq!(support("0123456789abcdef", Some(0x0100_0000_0000_1000)), Support::Generic);
         assert_eq!(support("0123456789abcdef", None), Support::Unknown);
+        // (only a build a package is made for runs with it)
+        assert_eq!(Support::Made(default).package(), default);
+        assert_eq!(Support::OtherBuild(default).package(), generic());
+        assert_eq!(Support::OtherBuild(default).game(), Some(default));
     }
 
     #[test]
@@ -468,11 +852,10 @@ mod tests {
         assert!(["cheats", "nfc", "lens_of_truth_eye"].iter().all(|k| absent(&another).contains(k)));
         assert!(!absent(&owner).contains(&"cheats") && !absent(&owner).contains(&"lens_of_truth_eye"));
         assert!(absent(&owner).contains(&"nfc"));
-        assert_eq!(
-            absent(default),
-            ["mouse_aiming", "players"],
-            "the default game is played by one, and not with a mouse"
-        );
+        for key in ["mouse_aiming", "players"] {
+            assert!(absent(default).contains(&key), "the default game is played by one, and not with a mouse: {key}");
+        }
+        assert!(default.own.settings.iter().all(|s| !absent(default).contains(&s.split_once(':').unwrap().1)));
         assert!(!default.takes_mod("system/players"));
         assert!(generic().takes_mod("system/players"), "its calls say how many");
         owner.without = vec!["system/controls:motion_deadzone".into()];

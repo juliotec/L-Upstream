@@ -226,9 +226,15 @@ function SettingsPageOf({ page, tab, label, shown, open, go, end, target, search
     : binding !== null ? <BindingPage decls={decls} binding={binding} go={go} />
     : isChecklist(page) ? <ChecklistRows decls={decls} page={page} target={target} />
     : <PageRows decls={decls} layout={layout} up={up} page={page} go={go} target={target} />;
-  // (a game with no package of its own: the base alone runs it, said where the menu opens first)
-  const unsupported = page === TABS[0].key && !host.state().supported ? (
-    <Note>{t("Longshot does not support this game yet. Parts of it may be wrong, and only the settings that work in any game are here.")}</Note>
+  // (a game, or a version of one, with no package of its own: the base alone runs it, said where the menu opens first)
+  const { supported, otherVersion } = host.state();
+  const unsupported = page === TABS[0].key && !supported ? (
+    <Note>
+      {otherVersion
+        ? t("Longshot does not support this version of {game}. It supports {versions}. Parts of it may be wrong, and only the settings that work in any game are here.",
+          { game: otherVersion.name, versions: otherVersion.versions.join(", ") })
+        : t("Longshot does not support this game yet. Parts of it may be wrong, and only the settings that work in any game are here.")}
+    </Note>
   ) : null;
   const about = page === "debug" ? (
     <Link label={t("About")} focusKey={ABOUT}

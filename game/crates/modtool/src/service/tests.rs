@@ -862,6 +862,45 @@ fn search_leaves_unsafe_mods_out_unless_asked_and_details_say_each_tier() {
 }
 
 #[test]
+fn a_profile_is_offered_the_mods_of_its_game() {
+    let w = World::new("games");
+    let one = |id: &str, games: Value| {
+        let url = "https://cdn.example/x.lsmod";
+        let mut m = json!({"id": id, "releases": [release("1.0.0", &"1".repeat(64), url)]});
+        if !games.is_null() {
+            m["games"] = games;
+        }
+        m
+    };
+    let mods = json!([one("a/any", json!(["*"])), one("a/none", Value::Null), one("a/other", json!(["another"]))]);
+    w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
+    w.add("https://site.example/longshot-repo.json");
+    let search = |fits| {
+        let r = w.cli(Op::Search(SearchArgs { fits, ..SearchArgs::default() }));
+        r["mods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m["id"].as_str().unwrap().to_owned(), m.clone()))
+            .collect::<Vec<_>>()
+    };
+    let ids = |fits| search(fits).into_iter().map(|m| m.0).collect::<Vec<_>>().join(" ");
+    assert_eq!(ids(false), "a/any a/none a/other", "every mod, with its games");
+    let all = search(false);
+    assert_eq!(all[0].1["games"], json!(["*"]));
+    assert_eq!(all[1].1["games"], json!([games::games()[0].id]), "none said: the default game's");
+    assert_eq!((&all[2].1["games"], &all[2].1["held"]["code"]), (&json!(["another"]), &json!("game")));
+    assert_eq!(ids(true), "a/any a/none");
+    // (a profile of a game with no package)
+    let profile = w.b.profile_dir.as_ref().unwrap().join("profile.json");
+    std::fs::write(profile, r#"{"v":1,"name":"One","title":"0100000000001000","mods":[]}"#).unwrap();
+    assert_eq!(ids(true), "a/any");
+    let e = w.op(Caller::Cli, Op::GamebananaSearch(crate::ops::GamebananaSearch::default())).unwrap_err();
+    assert!(!e.text.is_empty());
+    assert_eq!(w.cli(Op::Gamebanana(crate::ops::GamebananaSwitch::default()))["offered"], false);
+}
+
+#[test]
 fn install_plans_and_brings_its_dependencies() {
     let w = World::new("deps");
     let lib = mod_files("a/lib", "1.2.0", "");
@@ -2211,6 +2250,7 @@ fn adding_over_a_mod_asks_first_and_a_new_one_loses_the_old_grants() {
     // (the same files again: a replace that keeps them)
     let p = add(&f1, true, false).unwrap();
     assert_eq!((p["replaces"].as_bool(), p["same_content"].as_bool()), (Some(true), Some(true)));
+    assert_eq!(p["games"], json!([games::games()[0].id]), "its manifest says none: the default game's");
     assert_eq!(add(&f1, false, false).unwrap_err().code, "refused", "a replace needs --replace");
     let r = add(&f1, false, true).unwrap();
     assert_eq!(r["grants_dropped"], false);

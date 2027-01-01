@@ -86,6 +86,7 @@ permissions = ["state.read"]
 requires = ["player.state.life", "player.state.maxLife"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]
 ```
 
@@ -96,6 +97,7 @@ builds = ["*"]
 | `name`, `version`, `license` | What the Mods tab shows. A version has three numbers |
 | `api` | The API version the mod is written for. While the API is 0.x, a mod for another minor version stays off and says why |
 | `runtime`, `entry` | `"js"`, and the file the game runs first |
+| `game.ids` | The game the mod is for, `["*"]` for any: [the games a mod is for](manifest.md#the-games-a-mod-is-for) |
 | `game.builds` | The game builds the mod works with: `*` for any |
 | `permissions` | What the mod may do. `state.read` lets it read the game ("Can see what happens in your game"). It is of the low risk, so the mod is turned on with no question; a riskier one, and the player is asked when they turn the mod on |
 | `requires` | Parts of the API the mod can't run without, here Link's life and its maximum. On a game build without them, the mod stays off and says why |

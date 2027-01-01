@@ -166,14 +166,15 @@ pub fn watch(pid: u32) -> crash::oom::Watch {
 /// settings: the modules, the licences their files need, Streamline's. `version`: the version folder, the game built
 /// in its `builds/`.
 /// `fixed`: the version's own modules (a launcher's installation, play.rs's `Resolved::upscalers`), shown and not chosen.
-pub fn setup(version: &Path, fixed: Option<&[build_driver::Upscaler]>) -> crate::play::SetUp {
-    setup_from(version, None, fixed, "")
+pub fn setup(version: &Path, profile: &Path, fixed: Option<&[build_driver::Upscaler]>) -> crate::play::SetUp {
+    setup_from(version, profile, None, fixed, "")
 }
 
 /// [`setup`] opened on `current`'s choices (its modules on, Streamline's): a profile set up before; `note` said under
 /// the copy.
 fn setup_from(
     version: &Path,
+    profile: &Path,
     current: Option<&build_driver::play::Profile>,
     fixed: Option<&[build_driver::Upscaler]>,
     note: &str,
@@ -246,7 +247,10 @@ fn setup_from(
         streamline_on: current.is_some_and(|p| p.streamline),
         modules_locked: fixed.is_some(),
         note: note.into(),
-        check: Some(check_copy),
+        check: Some(ui::CopyCheck::new({
+            let (profile, current) = (profile.to_path_buf(), current.cloned());
+            move |copy| check_copy(copy, &profile, current.as_ref())
+        })),
         goes_on: current.is_none(),
         modules,
         streamline,
@@ -265,8 +269,9 @@ fn setup_from(
 
 /// A copy the setup may take: the builder's own check of it (`longshot-builder check --game`: a .nup's package read,
 /// its main module the supported build; a dump folder's romfs holding the game's files, game-files' checks), its
-/// refusal said in the player's words.
-fn check_copy(copy: &Path) -> Result<(), String> {
+/// refusal said in the player's words. One Longshot does not support is taken when `current`, the profile at `profile`,
+/// plays that very version already: its file moved, say.
+fn check_copy(copy: &Path, profile: &Path, current: Option<&build_driver::play::Profile>) -> Result<(), String> {
     let game = build_driver::GameSource::from_path(copy).map_err(|e| e.to_string())?;
     // (a dump folder: its romfs holding the game's files, and no link in it or its exefs, as the build reads them:
     // build-driver's read.rs)
@@ -278,7 +283,9 @@ fn check_copy(copy: &Path) -> Result<(), String> {
         checks::refuse_dump_links(exefs).map_err(said)?;
     }
     let c = build_driver::stages::Stages::real().game.check(&game).map_err(|e| e.to_string())?;
-    if c.ok { Ok(()) } else { Err(c.text) }
+    // (its window has no question for one it does not support: a launcher's has, and the command line)
+    let taken = c.ok || current.is_some_and(|p| crate::play::allowed(p, &c));
+    if taken { Ok(()) } else { Err(crate::play::refusal(&c, profile, copy)) }
 }
 
 /// The profile's settings from the setup's answer: the copy; each module the player turned on or off there, the
@@ -307,6 +314,7 @@ pub fn settings_of(answer: &ui::SetupAnswer, locked: bool, windows: bool) -> cra
 /// that offers to choose it again (the setup, on the profile's choices), else in text. `version`: the version folder.
 pub fn game_missing(
     version: &Path,
+    profile: &Path,
     game: &Path,
     current: &build_driver::play::Profile,
     fixed: Option<&[build_driver::Upscaler]>,
@@ -323,7 +331,7 @@ pub fn game_missing(
         buttons: &["Choose your game file", "Close"],
     };
     match ui().page(&page) {
-        Ok(Some(0)) => setup_from(version, Some(current), fixed, ""),
+        Ok(Some(0)) => setup_from(version, profile, Some(current), fixed, ""),
         Ok(_) => SetUp::Cancelled,
         Err(_) => SetUp::NoWindow,
     }
@@ -495,10 +503,10 @@ fn report(outcome: &str, why: &str, release: Option<&str>, builder: &str, auto: 
 
 /// A build ended (`Err`: why it stopped): its statistics sent on its own when the player said yes; under `json` a
 /// failed build's report in a `build_report` event.
-pub fn build_ended(result: &Result<(), String>, release: Option<&str>, builder: &str) {
+pub fn build_ended(result: &Result<(), build_driver::play::Stopped>, release: Option<&str>, builder: &str) {
     let (outcome, why) = match result {
         Ok(()) => (br::COMPLETED, ""),
-        Err(w) => (br::FAILED, w.as_str()),
+        Err(w) => (br::FAILED, w.text.as_str()),
     };
     let who = crash::redact::Who::here();
     if STATISTICS.load(std::sync::atomic::Ordering::SeqCst) {
@@ -664,7 +672,7 @@ pub fn diagnostics(exe: &Path, args: &[String]) -> i32 {
     let version = exe.parent().unwrap_or(Path::new(".")).to_path_buf();
     let profile = profile.unwrap_or_else(|| build_driver::play::default_profile(&version));
     if folders.is_empty() {
-        folders = game_folders(&version);
+        folders = build_driver::play::game_folders(&version);
     }
     let mut b = crash::diag::Bundle::default();
     for f in &folders {
@@ -686,13 +694,6 @@ pub fn diagnostics(exe: &Path, args: &[String]) -> i32 {
         }
         Err(e) => failed("diagnostics_failed", format!("{}: {e}", out.display()), 1),
     }
-}
-
-/// Every game folder of the version folder at `version` (`builds/*`), for the records nobody showed.
-pub fn game_folders(version: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(build_driver::play::builds_dir(version))
-        .map(|d| d.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_dir()).collect())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

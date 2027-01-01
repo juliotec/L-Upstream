@@ -199,6 +199,7 @@ Releases of two sources are never mixed: an installed mod remembers its source, 
       "description": "Draws Link's hearts in a corner of the screen, and how many he lost since the game started.",
       "source_code": "https://git.example.org/mooki/heart-tracker",
       "tags": ["hud"],
+      "games": ["oot"],
       "icon": "https://example.org/mods/heart-tracker.png",
       "screenshots": ["https://example.org/mods/heart-tracker-1.png"],
       "updated": "2026-11-24T10:00:00Z",
@@ -246,6 +247,10 @@ Releases of two sources are never mixed: an installed mod remembers its source, 
   The site uses `listing.json` alongside it to show each version's description, Markdown and gallery. The
   name and icon are shared. For the fields read from a release and how to override them, see
   [submitting a mod](submitting.md#3-submit-it). The installed files still come from the pinned release.
+- A mod's `games` is its manifest's [`game.ids`](manifest.md#the-games-a-mod-is-for): the games' ids, or `["*"]` for any
+  game. Left out, the mod is the default game's. It is on the mod, for all its releases: a release already signed is never
+  changed, so a mod's games stay the same from release to release. For another game, publish a mod with an id of its own. A mod is offered to, and updated in, the profiles of its games. A mod for another game than the default one also has
+  `games` in each release's `requires`, which holds it back in a builder from before this key.
 - A release has `version` (a manifest version), `api` (the major of the manifest's `api`), `sha256`, `size` (its files'
   bytes), `permissions` (the manifest's), and its files one of two ways (or both):
   - **`files`**: release files, `.lsmod` packages at HTTPS URLs, each holding the same files (mirrors);
@@ -268,7 +273,7 @@ Releases of two sources are never mixed: an installed mod remembers its source, 
 ### Betas and what a release needs
 
 An install or an update takes **the newest release that loads on the player's Longshot**, judged before anything is
-fetched by the loader's own check of a mod alone: its `api`, a `longshot >= ...` in its `dependencies`, its
+fetched by the loader's own check of a mod alone, for the game of the player's profile: the mod's `games`, its `api`, a `longshot >= ...` in its `dependencies`, its
 `min_nightly`, its `game_builds` and its `requires`. A newer release that would not load is **held back**: the player is told why (`1.3.0
 needs Longshot >= 4.2.0; this is 4.1.0`) and is not offered it as an update. So a mod ships one id, and a release
 for a newer Longshot simply waits for the players who don't have it yet. Before the player's first game build, the

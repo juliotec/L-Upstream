@@ -9,4 +9,5 @@ entry = "src/main.tsx"
 permissions = ["stats.read", "ui.hud"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

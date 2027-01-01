@@ -269,6 +269,7 @@ fn version_record_omits_preview_only_services() {
     let info = run(&b, &["version-info"]);
     let names = info["features"].as_array().unwrap();
     assert!(info["system_mods"]["system/discord"].is_string());
+    assert_eq!(info["games"][0]["title"], games::default_title(), "the games it supports, the default one first");
     assert!(names.iter().any(|f| f == "gfx.world"));
     assert!(!names.iter().any(|f| f == "game.textShown" || f == "camera.override.collide"));
 }
@@ -499,6 +500,94 @@ fn adding_and_removing_a_bundled_sites_file_requires_a_build() {
 }
 
 #[test]
+fn the_list_says_the_games_of_each_pack() {
+    let (s, b) = setup("pack-list-games");
+    let games_now = || {
+        let rows = run(&b, &["modpack", "list"]);
+        rows["packs"].as_array().unwrap().iter().find(|r| r["folder"] == "local.mine").unwrap()["games"].clone()
+    };
+    run(&b, &["modpack", "new", "--name", "Mine"]);
+    assert_eq!(games_now(), json!(["*"]), "no mod yet");
+    // (each with the games its manifest says; `None`: no manifest, a mod of the emulators' layout)
+    let has = |mods: &[(&str, Option<&str>)]| {
+        let mut entries = Vec::new();
+        for (name, games) in mods {
+            let at = format!("profile/modpacks/local.mine/mods/{name}");
+            s.write(&format!("{at}/romfs/a.bin"), "a");
+            if let Some(games) = games {
+                s.write(&format!("{at}/mod.toml"), format!("id='me/{name}'\nname='M'\nversion='1.0.0'\n{games}"));
+            }
+            entries.push(json!({"id": format!("me/{name}"), "path": format!("mods/{name}"), "on": true}));
+        }
+        s.write("profile/modpacks/local.mine/profile.json", json!({"v": 1, "mods": entries}).to_string());
+    };
+    let default = games::games()[0].id.as_str();
+    let any = "[game]\nids=['*']\n";
+    has(&[("any", Some(any))]);
+    assert_eq!(games_now(), json!(["*"]));
+    has(&[("any", Some(any)), ("other", Some("[game]\nids=['another']\n"))]);
+    assert_eq!(games_now(), json!(["another"]));
+    has(&[("any", Some(any)), ("unsaid", Some(""))]);
+    assert_eq!(games_now(), json!([default]), "its manifest says none: the default game's");
+    has(&[("any", Some(any)), ("plain", None)]);
+    assert_eq!(games_now(), json!([default]), "no manifest: the profile's game's");
+    has(&[("other", Some("[game]\nids=['another']\n")), ("unsaid", Some(""))]);
+    assert_eq!(games_now(), json!([]), "no game loads both");
+    s.write(
+        "profile/modpacks/local.mine/profile.json",
+        json!({"v": 1, "mods": [{"id": "me/gone", "path": "mods/gone", "on": true}]}).to_string(),
+    );
+    assert_eq!(games_now(), Value::Null, "its files are not there");
+}
+
+#[test]
+fn a_pack_is_for_the_games_all_its_mods_are_for() {
+    let (s, b) = setup("pack-games");
+    let info = run(&b, &["version-info", "--version", "v5.0.0"]);
+    let others: Vec<&str> = games::games().iter().filter(|g| !g.default).map(|g| g.id.as_str()).collect();
+    assert_eq!(info["by_game"].as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>().len(), others.len());
+    for id in others {
+        assert_eq!(info["by_game"][id]["build"].as_str().unwrap().len(), 8, "{id}");
+    }
+    let pack = |name: &str, ids: [&str; 2]| {
+        let mut text =
+            "v=1\nid='me/a'\nname='A'\nversion='1.0.0'\nsummary=''\ndescription=''\nlongshot='>= 1'\n".to_owned();
+        let mut bundles = Vec::new();
+        for (n, id) in ids.iter().enumerate() {
+            let api = api::bindings::API_VERSION;
+            let toml = format!("id='me/m{n}'\nname='M'\nversion='1.0.0'\napi='{api}'\n[game]\nids=['{id}']\n");
+            let files = [("mod.toml", toml.as_bytes()), ("src/main.ts", b"export {};\n".as_slice())];
+            let hash = crate::hash::of_files(files);
+            text += &format!("[[mods]]\nid='me/m{n}'\nversion='1.0.0'\nsha256='{hash}'\nbundled='mods/{n}.lsmod'\n");
+            bundles.push((format!("mods/{n}.lsmod"), crate::zip::make(files.into_iter()).unwrap()));
+        }
+        let mut all = vec![("modpack.toml", text.as_bytes())];
+        all.extend(bundles.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
+        s.write(name, crate::zip::make(all.into_iter()).unwrap()).to_string_lossy().into_owned()
+    };
+    let default = games::games()[0].id.as_str();
+    assert_eq!(run(&b, &["modpack", "check", &pack("one.lsmodpack", [default, "*"])])["games"], json!([default]));
+    assert_eq!(run(&b, &["modpack", "check", &pack("any.lsmodpack", ["*", "*"])])["games"], json!(["*"]));
+    // (a pack's plan says them too, whatever game the profile is for)
+    let plan = |name: &str, ids: [&str; 2]| run(&b, &["modpack", "plan", &pack(name, ids)])["games"].clone();
+    assert_eq!(plan("one.lsmodpack", [default, "*"]), json!([default]));
+    assert_eq!(plan("other.lsmodpack", ["another", "*"]), json!(["another"]));
+    let (r, _) = b.run(&["modpack", "check", &pack("two.lsmodpack", [default, "another"])]);
+    assert!(r.unwrap_err().to_string().contains("different games"));
+    // (a game with no package here: what a release has for every game is asked all the same)
+    let other = pack("unknown.lsmodpack", ["another", "*"]);
+    let with = |key: &str, value: Value| {
+        let mut info = info.clone();
+        info[key] = value;
+        let file = s.write("info.json", info.to_string()).to_string_lossy().into_owned();
+        b.run(&["modpack", "check", &other, "--version-info", &file]).0.map_err(|e| e.to_string())
+    };
+    assert_eq!(with("version", json!("v5.0.0")), Ok(()));
+    assert!(with("api", json!("99.0")).unwrap_err().contains("me/m0"));
+    assert!(with("by_game", Value::Null).unwrap_err().contains("does not support another"));
+}
+
+#[test]
 fn a_packs_check_reads_its_bundled_mods_asset_patches_and_an_install_does_not() {
     use content::binpatch::{FEATURE, Given, Kind, make_from};
     let (s, b) = setup("pack-asset-patches");
@@ -634,13 +723,20 @@ fn pack_preparation_holds_a_build_without_switching_the_selected_version() {
     run(&b, &["modpack", "new", "--name", "Practice"]);
     let pack = s.path().join("profile/modpacks/local.practice");
     let version = s.path().join("versions/new");
-    remember(&pack, &version, "default", false).unwrap();
+    remember(&pack, &version, None, false).unwrap();
     let meta = metadata(&pack).unwrap();
-    assert_eq!(meta["build"]["version"], "new");
+    assert_eq!(meta["build"], json!({"version": "new", "stamp": "default", "folder": "default"}));
     assert_eq!(meta["version"], "v4.3.0");
     assert!(meta["played"].is_null());
-    remember(&pack, &version, "default", true).unwrap();
+    remember(&pack, &version, None, true).unwrap();
     assert_eq!(metadata(&pack).unwrap()["version"], "new");
+    // (another game's profile, in a version Longshot does not support)
+    let file = s.path().join("profile/profile.json");
+    let mut profile: Value = serde_json::from_slice(&read(&file).unwrap()).unwrap();
+    (profile["title"], profile["game_build"]) = (json!("0100000000001000"), json!("00ff00ff"));
+    fs::write(&file, profile.to_string()).unwrap();
+    remember(&pack, &version, Some("0123456789abcdef"), false).unwrap();
+    assert_eq!(metadata(&pack).unwrap()["build"]["folder"], "0100000000001000/0123456789abcdef-00ff00ff");
 }
 
 /// A pack removed: the player's answers of its mods, kept by a pack whose campaign reuses it, go with it, the trust
@@ -1221,6 +1317,51 @@ fn a_campaign_s_inline_submods_and_frozen_copies_count_for_its_pack_s_fit() {
     fs::remove_dir_all(folder.join("mods/maps")).unwrap();
     let rows = b.with(listing).unwrap()["packs"].clone();
     assert_eq!(rows[0]["fits"], false, "{rows}");
+}
+
+/// A campaign made for another game than the profile's: its pack does not fit, `mod installed` and the packs' list say
+/// the games, and an inline submod counts for its pack's games as a mod of it does.
+#[test]
+fn a_campaign_for_another_game_does_not_fit_the_profile() {
+    let (s, b) = setup("pack-campaign-games");
+    let dir = s.path().join("profile");
+    run(&b, &["modpack", "new", "--name", "Story"]);
+    let story = resolve(&dir, "local.story").unwrap();
+    let put = |tale: &str, maps: &str| {
+        let game = |ids: &str| format!("[game]\nids = [\"{ids}\"]\n");
+        let head = |id: &str| format!("id = \"{id}\"\nname = \"N\"\nversion = \"1.0.0\"\n");
+        let at = "profile/modpacks/local.story/mods/tale";
+        let needs = "dependencies = [\"me/tale.maps\"]\n[campaign]\n";
+        s.write(&format!("{at}/mod.toml"), format!("{}{needs}{}", head("me/tale"), game(tale)));
+        s.write(&format!("{at}/mods/maps/mod.toml"), format!("{}{}", head("me/tale.maps"), game(maps)));
+        s.write(
+            "profile/modpacks/local.story/profile.json",
+            json!({"v": 1, "mods": [{"id": "me/tale", "path": "mods/tale", "on": true}]}).to_string(),
+        );
+    };
+    let default = games::games()[0].id.as_str();
+    for (tale, maps, games, fits) in [
+        (default, "*", json!([default]), true),
+        ("*", default, json!([default]), true),
+        ("another", "*", json!(["another"]), false),
+        ("*", "another", json!(["another"]), false),
+        (default, "another", json!([]), false),
+    ] {
+        put(tale, maps);
+        let list = run(&b, &["modpack", "list"]);
+        assert_eq!(list["packs"][0]["games"], games, "{tale} {maps}");
+        let row = b.with(listing).unwrap()["packs"][0].clone();
+        assert_eq!(row["fits"], fits, "{tale} {maps}: {row}");
+        // (the campaign's own game first, else the inline submod it needs)
+        let why = if tale == "another" { "it is for another game" } else { "does not load me/tale.maps" };
+        assert_eq!(row["why"].as_str().is_some_and(|w| w.contains(why)), !fits, "{tale} {maps}: {row}");
+        assert_eq!(row["campaign"]["id"], "me/tale");
+        let entries = [json!({"id": "me/tale", "path": "mods/tale", "on": true})];
+        let mods =
+            b.with(|cx| crate::cmd::state::installed_document(cx, Some(story.clone()), &entries))["mods"].clone();
+        let of = |id: &str| mods.as_array().unwrap().iter().find(|m| m["id"] == id).unwrap()["games"].clone();
+        assert_eq!((of("me/tale"), of("me/tale.maps")), (json!([tale]), json!([maps])));
+    }
 }
 
 /// A campaign's own copy of an id the pack has too is judged as the game loads it: one that runs beside the pack's meets

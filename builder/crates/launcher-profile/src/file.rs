@@ -3,7 +3,7 @@
 //! ```json
 //! { "v": 1, "name": "Ana", "color": "#7CC242", "version": "v4.0.0",
 //!   "start_slot": "slot_02", "last_played": "2026-11-24T21:04:00.0000000Z", "copy_of": "default",
-//!   "game": "/games/game.nup", "upscalers": ["dlss", "xess"], "licenses": {"nvidia": "<the pin accepted>"} }
+//!   "title": "0400486024dec000", "game": "/games/game.nup", "upscalers": ["dlss", "xess"], "licenses": {"nvidia": "<the pin accepted>"} }
 //! ```
 //!
 //! Every key is optional; a file without `"v"` is read as v1 (the launcher's rule too). Each value is kept as the
@@ -331,6 +331,19 @@ impl Profile {
     #[must_use]
     pub fn game(&self) -> Option<String> {
         self.string("game")
+    }
+
+    /// `"title"`: the program id of the game the profile is for, 16 hex digits; none, the default game.
+    #[must_use]
+    pub fn title(&self) -> Option<String> {
+        self.string("title").map(|t| t.to_ascii_lowercase())
+    }
+
+    /// `"game_build"`: the build of the game the profile plays, the start of its main's build id (8 hex digits): part of
+    /// its game folder's name, and the player's yes to one Longshot does not support. None: the game's first supported one.
+    #[must_use]
+    pub fn game_build(&self) -> Option<String> {
+        self.string("game_build")
     }
 
     /// `"last_played"`: when it last played (ISO 8601), as written.

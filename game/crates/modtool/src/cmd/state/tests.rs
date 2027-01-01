@@ -98,6 +98,18 @@ fn a_launcher_accepts_an_emulator_mods_code_from_what_installed_says() {
 }
 
 #[test]
+fn installed_says_the_games_a_manifest_names() {
+    let (s, b) = fixture("state-games");
+    for (name, ids) in [("any", "'*'"), ("two", "'another', 'more'")] {
+        let toml = format!("id='me/{name}'\nname='M'\nversion='1.0.0'\n[game]\nids=[{ids}]\n");
+        s.write(&format!("profile/mods/{name}/mod.toml"), toml);
+    }
+    let r = result(&b, &["installed"]);
+    assert_eq!(by_id(&r, "me/any")["games"], json!(["*"]));
+    assert_eq!(by_id(&r, "me/two")["games"], json!(["another", "more"]));
+}
+
+#[test]
 fn installed_shows_every_mod_as_the_game_reads_it() {
     let (_s, b) = fixture("state-installed");
     let r = result(&b, &["installed"]);
@@ -118,6 +130,9 @@ fn installed_shows_every_mod_as_the_game_reads_it() {
     assert_eq!(m["switch"]["enabled"], "player");
     assert_eq!(good["state"], "not-loaded", "its dependency loads at a version it does not take");
     assert_eq!(good["manifest_problem"], Value::Null);
+    let default = &games::games()[0].id;
+    assert_eq!(good["games"], json!([default]), "its manifest says none: the default game's");
+    assert_eq!(by_id(&r, "local/old")["games"], json!([default]), "no manifest: the profile's game's");
 
     let bad = by_id(&r, "local/bad");
     assert_eq!(bad["state"], "broken");

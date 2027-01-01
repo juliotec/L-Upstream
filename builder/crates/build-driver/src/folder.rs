@@ -1215,6 +1215,22 @@ pub struct Record {
     /// [`crate::prebuilt_runtime::switch`] at the build: another now builds again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_switch: Option<String>,
+    /// What Longshot had for the game when it was built (games::Support::word). It, `title` and `name`: none in a record of
+    /// an earlier builder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support: Option<String>,
+    /// The game's program id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Its main's build id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    /// The build it is, as a profile's `game_build`: none for its package's first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_build: Option<String>,
+    /// The game's name: its package's, else its dump's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// The stamp of a game folder's last build for a profile (the record's `stamp`): each part a string compared whole.
@@ -1247,6 +1263,11 @@ impl Record {
             mods: None,
             runtime: None,
             runtime_switch: None,
+            support: None,
+            title: None,
+            build: None,
+            game_build: None,
+            name: None,
         }
     }
 

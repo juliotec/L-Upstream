@@ -10,4 +10,5 @@ permissions = ["state.read", "state.write"]
 multiplayer = "all"
 
 [game]
+ids = ["oot"]
 builds = ["*"]

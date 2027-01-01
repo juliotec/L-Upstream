@@ -13,11 +13,11 @@ pub(crate) fn copy_profile_settings(profile: &Path, stage: &Path, ids: impl Iter
 
 pub(super) fn copy_from(user: &Path, profile: &Path, stage: &Path, ids: impl Iterator<Item = String>) -> Result<()> {
     let cfg = storage_config(user, Some(profile), Arc::new(OsDisk));
-    let list = format!("profile/{}", cfg.profile().0);
+    let (global, list) = (cfg.global(), format!("profile/{}", cfg.profile().0));
     for id in ids {
         let name = api::storage::file_name(&format!("{id}+settings"));
         for (scope, from, to) in
-            [(Scope::Global, "global", "global"), (Scope::Profile, list.as_str(), "profile/default")]
+            [(Scope::Global, global.as_str(), "global"), (Scope::Profile, list.as_str(), "profile/default")]
         {
             let path = format!("modstore/{from}/{name}");
             let bytes = match OsDisk.read_inside(user, &path, file_max(scope)) {

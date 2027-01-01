@@ -10,4 +10,5 @@ permissions = ["hooks.change"]
 snapshot = { fov = "f32" }
 
 [game]
+ids = ["oot"]
 builds = ["*"]

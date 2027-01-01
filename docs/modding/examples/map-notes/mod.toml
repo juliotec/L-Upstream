@@ -10,6 +10,7 @@ permissions = ["state.read", "map.draw", "ui.hud"]
 requires = ["map.layer", "map.layer.file", "map.cursor", "map.focused", "player.state.position"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]
 
 [[settings]]

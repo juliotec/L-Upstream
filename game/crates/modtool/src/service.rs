@@ -58,6 +58,16 @@ impl Env<'_, '_> {
         Ok(profile::dir_of(self.cx)?)
     }
 
+    /// The game the profile is for.
+    fn game(&self) -> Result<games::Target<'static>, OpError> {
+        Ok(games::Target::of(crate::packs::title(&self.profile_dir()?).as_deref(), None))
+    }
+
+    /// What a mod with no manifest put in the profile names as its game ([`games::Target::import_id`]).
+    fn import_id(&self) -> Result<Option<String>, OpError> {
+        Ok(self.game()?.import_id())
+    }
+
     /// The store of source mods, under the builder's cache.
     fn store(&self) -> mod_store::Store {
         mod_store::Store::in_cache(&self.cx.cache_dir)
@@ -649,9 +659,10 @@ fn source_refresh(a: &RefreshArgs, env: &Env<'_, '_>) -> Result<Value, OpError> 
 /// name the revision too, so a caller paging can tell when one of them changed between two pages.
 fn revision_extra(betas: &compat::Betas, here: &compat::Here) -> Vec<u8> {
     // (every field by name: one added to `Here` does not build until it is here too)
-    let compat::Here { longshot, nightly, api, game_build, features } = here;
+    let compat::Here { longshot, nightly, api, game, game_build, features } = here;
     let mut text = serde_json::to_vec(betas).unwrap_or_default();
     text.extend_from_slice(format!("\n{longshot}\n{nightly:?}\n{}.{}\n", api.0, api.1).as_bytes());
+    text.extend_from_slice(format!("{}\n{:?}\n", game.game.id, game.title).as_bytes());
     text.extend_from_slice(game_build.as_deref().unwrap_or("").as_bytes());
     text.push(b'\n');
     for f in features {
@@ -733,6 +744,7 @@ fn search(a: &SearchArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
             json!({
                 "id": o.m.id, "name": o.m.name.as_deref().unwrap_or(&o.m.id), "summary": o.m.summary,
                 "description": o.m.description, "source_code": o.m.source_code, "tags": o.m.tags, "icon": icon, "source": o.source.spec(),
+                "games": games::mods_games(o.m.games()),
                 "from_repo": o.source.kind == Kind::Repo,
                 "latest": latest.map(|r| json!({"version": r.version, "api": r.api, "sha256": r.sha256, "size": r.size,
                                                 "prerelease": r.prerelease})),
@@ -893,7 +905,7 @@ fn details(a: &DetailsArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
         o.m.releases
             .iter()
             .map(|r| {
-                let held = here.check(r).err();
+                let held = here.check(o.m.games(), r).err();
                 json!({"version": r.version, "api": r.api, "sha256": r.sha256, "size": r.size,
                    "permissions": r.permissions, "git": r.git, "files": r.files, "prerelease": r.prerelease,
                    "dependencies": r.dependencies, "api_minor": r.api_minor, "fits": repo::fits(r),
@@ -927,7 +939,7 @@ fn details(a: &DetailsArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
                                         "prerelease": r.prerelease})),
         "held": held_json(picked.held.as_ref().map(|(r, h)| (*r, h))), "beta": beta,
         "game_api": api::bindings::API_VERSION,
-        "categories": o.m.categories,
+        "categories": o.m.categories, "games": games::mods_games(o.m.games()),
     }))
 }
 
@@ -940,7 +952,7 @@ fn is_update(version: &str, hash: &str, to: &Release, follow: bool) -> bool {
 }
 
 /// A pick's release held back, as the ops give it: `{version, prerelease, code, why}` (`code` the loader's reason:
-/// `api`, `longshot`, `game-build`, `feature`), or null.
+/// `api`, `longshot`, `game`, `game-build`, `feature`), or null.
 fn held_json(held: Option<(&Release, &compat::Held)>) -> Value {
     held.map_or(
         Value::Null,
@@ -1501,7 +1513,7 @@ fn plan(env: &Env<'_, '_>, first: Step) -> (Vec<Step>, Vec<Value>) {
                             // (advice for an installed one: a branch release too, of a source that follows the
                             // branch, as an update or a pin to its version takes it)
                             .filter(|r| !r.withdrawn && (!r.prerelease || (advice && o.source.follow_branch)))
-                            .filter(|r| here.check(r).is_ok())
+                            .filter(|r| here.check(o.m.games(), r).is_ok())
                             .filter(|r| manifest_version(&r.version).is_some_and(|v| d.takes(v)))
                             .max_by_key(|r| manifest_version(&r.version))
                             .cloned()?;
@@ -2151,7 +2163,8 @@ fn add_file(a: &PathArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
         let same = checked.as_ref().is_some_and(|h| h.as_deref() == Some(m.sha256.as_str()));
         let code_hash = if keep.is_some() { m.code_hash_package } else { m.code_hash_folder };
         return Ok(json!({"id": m.id, "version": m.version, "sha256": m.sha256, "replaces": checked.is_some(),
-                         "same_content": same, "code": m.code, "code_hash": code_hash, "permissions": m.permissions}));
+                         "same_content": same, "code": m.code, "code_hash": code_hash, "permissions": m.permissions,
+                         "games": games::mods_games(Some(&m.games))}));
     }
     refuse_replacing(&[(m.id.as_str(), checked.is_some())], &a.replace, false, "add")?;
     let p = prepare_add(env, &dir, m, keep.as_deref(), checked, None)?;
@@ -2264,7 +2277,7 @@ fn prepare_import(
     origin: Option<crate::gamebanana::Origin>,
 ) -> Result<Prepared, OpError> {
     env.check()?;
-    let mut made = crate::import::convert(src, name)?;
+    let mut made = crate::import::convert(src, name, env.import_id()?.as_deref())?;
     // (a patch set found in this mod's folder is a mod of its own: its files are not this one's left out)
     made.left_out.retain(|l| !found.iter().any(|f| f != src && f.starts_with(src) && src.join(l).starts_with(f)));
     let (staged, sha256) = made.stage(&dir.join("mods").join(&made.folder))?;
@@ -2531,7 +2544,7 @@ fn plan_found(
     let mut out = Vec::new();
     for src in found {
         env.check()?;
-        let mut made = crate::import::convert(src, name_of(src).as_deref())?;
+        let mut made = crate::import::convert(src, name_of(src).as_deref(), env.import_id()?.as_deref())?;
         made.left_out.retain(|l| !found.iter().any(|f| f != src && f.starts_with(src) && src.join(l).starts_with(f)));
         let sha256 = made.hash()?;
         let present = import_replaces(env, &dir, &made.id, src)?;

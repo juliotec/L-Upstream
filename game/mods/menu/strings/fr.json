@@ -956,6 +956,7 @@
   "About": "À propos",
   "Credits": "Crédits",
   "Longshot does not support this game yet. Parts of it may be wrong, and only the settings that work in any game are here.": "Longshot ne prend pas encore ce jeu en charge. Certaines parties peuvent être incorrectes, et seuls les réglages valables pour tous les jeux sont ici.",
+  "Longshot does not support this version of {game}. It supports {versions}. Parts of it may be wrong, and only the settings that work in any game are here.": "Longshot ne prend pas en charge cette version de {game}. Version prise en charge : {versions}. Certaines parties peuvent être incorrectes, et seuls les réglages valables pour tous les jeux sont ici.",
   "Longshot is built with these, each under its own licence:": "Longshot est construit avec ceux-ci, chacun sous sa propre licence :",
   "Record one": "Enregistrez-en un",
   "The third-party parts Longshot is built with, and their licences.": "Les composants tiers avec lesquels Longshot est construit, et leurs licences.",

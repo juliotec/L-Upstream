@@ -61,6 +61,18 @@ impl Romfs for Indexed {
         Ok(format!("{} {} {} {} {}", self.identity, e.offset, e.size, e.stored, e.codec))
     }
 
+    fn read_at(&self, rel: &str, at: u64, len: usize) -> Result<Vec<u8>> {
+        self.index.read_at(rel, at, len)
+    }
+
+    fn in_pieces(&self, rel: &str) -> bool {
+        self.index.in_pieces(rel)
+    }
+
+    fn size(&self, rel: &str) -> Result<u64> {
+        self.index.find(rel).map(|e| e.size).ok_or_else(|| Error::format("romfs", format!("no file {rel}")))
+    }
+
     fn has(&self, rel: &str) -> bool {
         self.index.find(rel).is_some()
     }
@@ -128,7 +140,11 @@ impl Assets for FinishAssets {
         if !at.game.does(Step::ShaderList) {
             return Ok(());
         }
-        with(at, |f| f.shader_list(r))
+        let places = &at.game.programs;
+        if places.is_empty() {
+            return with(at, |f| f.shader_list(r));
+        }
+        with(at, |f| f.named_shader_list(&at.game.id, places, &at.work.join("exefs"), r))
     }
 
     fn pipelines(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()> {

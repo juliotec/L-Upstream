@@ -622,17 +622,33 @@ pub fn id_valid(id: &str) -> bool {
     matches!(id.split_once('/'), Some((o, n)) if part(o) && part(n))
 }
 
-/// (id, permissions) of a `mod.toml`'s text, `None` when it is not one with a valid id.
+/// What a build reads of a mod's `mod.toml`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Head {
+    /// Its id.
+    pub id: String,
+    /// Its `permissions`.
+    pub permissions: Vec<String>,
+    /// The games it is for (`game.ids`), when it names any.
+    pub games: Option<Vec<String>>,
+    /// It is a script or has a content module: more than files.
+    pub scripts: bool,
+}
+
+/// A `mod.toml`'s text read, `None` when it is not one with a valid id.
 #[must_use]
-pub fn manifest_of(text: &[u8]) -> Option<(String, Vec<String>)> {
+pub fn manifest_of(text: &[u8]) -> Option<Head> {
     let doc = mod_manifest::to_value(text).ok()?;
     let id = doc.get("id")?.as_str().filter(|i| id_valid(i))?.to_owned();
-    let permissions = doc
-        .get("permissions")
-        .and_then(serde_json::Value::as_array)
-        .map(|a| a.iter().filter_map(|p| p.as_str().map(String::from)).collect())
-        .unwrap_or_default();
-    Some((id, permissions))
+    let strings = |v: Option<&serde_json::Value>| -> Option<Vec<String>> {
+        Some(v?.as_array()?.iter().filter_map(|p| p.as_str().map(String::from)).collect())
+    };
+    Some(Head {
+        id,
+        permissions: strings(doc.get("permissions")).unwrap_or_default(),
+        games: strings(doc.get("game").and_then(|g| g.get("ids"))),
+        scripts: doc.get("entry").is_some() || doc.get("content").is_some(),
+    })
 }
 
 /// Whether the manifest of the mod's folder `dir` asks to load last (`"order": "last"`): `false` without one that
@@ -705,7 +721,7 @@ fn inline_submods(
         }
         let sub = Below { of: campaign, dir: format!("mods/{name}") };
         let Some(manifest) = sub.read(mod_manifest::NAME, MANIFEST_MAX - 1) else { continue };
-        let Some((sub_id, permissions)) = manifest_of(&manifest) else { continue };
+        let Some(Head { id: sub_id, permissions, games, .. }) = manifest_of(&manifest) else { continue };
         let at = Path::new("mods").join(&name);
         let exefs = exefs_read(place) && permissions.iter().any(|p| p == EXEFS);
         let from = source.map_or_else(|| from_content(&sub), |s| from_source(&sub_id, s));
@@ -717,6 +733,7 @@ fn inline_submods(
             files: code_files(&sub, exefs),
             from,
             permissions,
+            games,
             manifest,
             campaign: Some(id.to_owned()),
             campaign_root: false,
@@ -740,6 +757,8 @@ pub struct CodeMod {
     pub path: PathBuf,
     /// Its `permissions`.
     pub permissions: Vec<String>,
+    /// The games it is for (`game.ids`), when it names any.
+    pub games: Option<Vec<String>>,
     /// Its `mod.toml` (empty for a mod of the emulators' layout).
     pub manifest: Vec<u8>,
     /// Its code files ([`code_files`]), empty for none.
@@ -872,7 +891,8 @@ fn find_playing(profile: &Path, store: Option<&Path>, story: bool) -> Vec<CodeMo
             match s.what {
                 What::Folder { manifest: true, .. } => {
                     let Some(text) = Fs.read_inside(&s.path, mod_manifest::NAME, MANIFEST_MAX - 1) else { continue };
-                    let Some((id, permissions)) = manifest_of(&text).filter(|(id, _)| folder_matches(&s.rel, id))
+                    let Some(Head { id, permissions, games, .. }) =
+                        manifest_of(&text).filter(|h| folder_matches(&s.rel, &h.id))
                     else {
                         continue;
                     };
@@ -886,6 +906,7 @@ fn find_playing(profile: &Path, store: Option<&Path>, story: bool) -> Vec<CodeMo
                             place: Place::Folder,
                             path: s.path.clone(),
                             permissions,
+                            games,
                             manifest: text.clone(),
                             files,
                             from,
@@ -907,7 +928,7 @@ fn find_playing(profile: &Path, store: Option<&Path>, story: bool) -> Vec<CodeMo
                 What::Package => {
                     let Ok(p) = mod_store::PackageFiles::open(&s.path, None) else { continue };
                     let Some(text) = p.read(mod_manifest::NAME, MANIFEST_MAX - 1).ok() else { continue };
-                    let Some((id, permissions)) = manifest_of(&text) else { continue };
+                    let Some(Head { id, permissions, games, .. }) = manifest_of(&text) else { continue };
                     let files = code_files(&InFiles(&p), false);
                     let from = from_content(&InFiles(&p));
                     add(
@@ -917,6 +938,7 @@ fn find_playing(profile: &Path, store: Option<&Path>, story: bool) -> Vec<CodeMo
                             place: Place::Package,
                             path: s.path.clone(),
                             permissions,
+                            games,
                             manifest: text.clone(),
                             files,
                             from,
@@ -948,6 +970,7 @@ fn find_playing(profile: &Path, store: Option<&Path>, story: bool) -> Vec<CodeMo
                         place: Place::Folder,
                         path: s.path,
                         permissions: vec![EXEFS.to_owned()],
+                        games: None,
                         manifest: Vec::new(),
                         files,
                         from,
@@ -1093,7 +1116,7 @@ fn add_pins(out: &[CodeMod], store_dir: &Path, list: &profile_mods::Profile) -> 
         let Ok(mod_store::PinState::Ready(_)) = store.check_pin(&e.id, &version, &hash) else { continue };
         let Some(files) = store.open(&e.id, &version).ok().filter(|f| f.hash() == hash) else { continue };
         let Some(text) = files.read(mod_manifest::NAME, MANIFEST_MAX - 1).ok() else { continue };
-        let Some((id, permissions)) = manifest_of(&text) else { continue };
+        let Some(Head { id, permissions, games, .. }) = manifest_of(&text) else { continue };
         if id != e.id {
             continue;
         }
@@ -1113,6 +1136,7 @@ fn add_pins(out: &[CodeMod], store_dir: &Path, list: &profile_mods::Profile) -> 
             place: Place::Pin,
             path,
             permissions,
+            games,
             files: code,
             from,
             campaign: None,

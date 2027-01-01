@@ -204,6 +204,7 @@ mod tests {
         let storage = Storage::new(StorageConfig {
             disk: Arc::new(MemDisk::new()),
             root: "/u/modstore".into(),
+            title: None,
             save_root: None,
             save_profile: None,
             mods_list: None,

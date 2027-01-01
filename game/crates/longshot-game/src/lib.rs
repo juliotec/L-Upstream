@@ -121,7 +121,7 @@ pub extern "C" fn game_init() -> c_int {
         return 0;
     }
     // (which game this is, before anything asks for its package: the mods and settings that are another game's are left out)
-    let package = games::set_running(&host_sys::info::build_id());
+    let package = games::set_running(&host_sys::info::build_id(), host_sys::info::program_id());
     host_sys::log::info(&format!("game: {} (package {})", package.name, package.id));
     game_core::engine::install(game_core::engine::Wiring {
         save_request: save_notes::request,

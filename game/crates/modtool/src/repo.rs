@@ -4,7 +4,7 @@
 //! ```json
 //! {"v": 1, "name": "…", "key": "<Ed25519 public key, base64>",
 //!  "mods": [{"id": "owner/name", "name": "…", "summary": "…", "description": "…", "source_code": "https://…",
-//!            "tags": ["…"], "icon": "https://…",
+//!            "tags": ["…"], "games": ["oot"], "icon": "https://…",
 //!            "screenshots": ["https://…"], "updated": "2026-11-24T10:00:00Z",
 //!            "releases": [
 //!    {"version": "1.2.0", "api": 55, "sha256": "<the mod's content hash>", "size": 12345, "permissions": [...],
@@ -16,6 +16,9 @@
 //! `"requires": ["player.state.life"]` (its `mod.toml`'s `requires`) and `"game_builds": ["<build id>"]` (its
 //! `game.builds`; left out for every build), and that it is a beta, `"prerelease": true`. An installer picks the newest
 //! release that passes the loader's own check of these ([`crate::compat`]).
+//!
+//! `games` is the mod's `game.ids`: the games' ids (`longshot-builder games`), or `["*"]` for any; left out, the default
+//! game. It is on the mod, not on a release: a release once signed is not changed.
 //!
 //! Read tolerantly where it can grow: a key this reader does not know is ignored, so an index that gains a field stays
 //! readable by the builders already shipped (a change they must not misread is a new `v`). Refused: a `v` other than 1,
@@ -112,6 +115,10 @@ pub struct RepoMod {
     /// What kind of mod it is (`ui`, `gameplay`, `graphics`...), the repo's own words beside its tags.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub categories: Vec<String>,
+    /// The games it is for: its `mod.toml`'s `game.ids` (empty: the default game; `["*"]`: any). On the mod, so that every
+    /// release of it has them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub games: Vec<String>,
     /// Its icon's URL (HTTPS).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
@@ -268,6 +275,14 @@ pub fn parse(bytes: &[u8]) -> Result<RepoFile, RepoError> {
     Ok(file)
 }
 
+impl RepoMod {
+    /// The games it is for, `None` when its index does not say.
+    #[must_use]
+    pub fn games(&self) -> Option<&[String]> {
+        (!self.games.is_empty()).then_some(self.games.as_slice())
+    }
+}
+
 fn check_mod(m: &RepoMod) -> Result<(), String> {
     if !api::manifest::id_valid(&m.id) {
         return Err("not a mod's id (owner/name)".into());
@@ -288,6 +303,15 @@ fn check_mod(m: &RepoMod) -> Result<(), String> {
         return Err(
             "description: empty, longer than 1024 bytes, or with a control character other than a line break".into()
         );
+    }
+    if m.games.len() > LIST_MAX {
+        return Err(format!("more than {LIST_MAX} games"));
+    }
+    if let Some(g) = m.games.iter().find(|g| !api::manifest::game_id_ok(g)) {
+        return Err(format!("games: \"{g}\" is not a game's id"));
+    }
+    if m.games.len() > 1 && m.games.iter().any(|g| g == "*") {
+        return Err("games: \"*\" with games' ids".into());
     }
     if m.releases.len() > RELEASES_MAX {
         return Err(format!("more than {RELEASES_MAX} releases"));
@@ -532,6 +556,11 @@ pub(crate) mod tests {
             (Some("Hearts."), Some("https://git.example/a/hud"))
         );
         assert!(parse(with(r#""source_code": "http://git.example/a/hud""#).as_bytes()).is_err());
+        assert_eq!(m.games(), None);
+        let games = |list: &str| parse(with(&format!(r#""games": {list}"#)).as_bytes());
+        assert_eq!(games(r#"["one", "two"]"#).unwrap().mods[0].games().unwrap(), ["one", "two"]);
+        assert!(games(r#"["*"]"#).is_ok());
+        assert!(games(r#"["*", "one"]"#).is_err() && games(r#"["Not an id"]"#).is_err());
         assert!(parse(with(r#""source_code": "https://git.example/a b""#).as_bytes()).is_err());
         assert!(parse(with(r#""description": """#).as_bytes()).is_err());
         // (a description's line breaks are the manifest's: any other control character is refused)

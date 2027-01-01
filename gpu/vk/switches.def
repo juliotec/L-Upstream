@@ -468,6 +468,7 @@ SW(RX_VK_COMPILER_SERVICE, kill, bool, "on for MoltenVK and KosmicKrisp (Metal's
 SW(RX_VK_COMPILE_QOS, attempt, string, "utility: the precompile's compiles behind the game ask Metal below the game's threads", "background asks at the background class; any other word keeps the thread's own.")
 SW(RX_VK_COMPILE_SHADERS, player, enum, "compile_shaders in longshot_options.ini, else the built-in default", "What a preparation builds: all (the predicted pipelines too) or most.")
 SW(RX_VK_COMPUTE_LOG_MS, diag, int, "compute compiles of 10 s or more named, 60 at most", "Names every driver compute compile that took that many ms or more, with its lanes and what it uses.")
+SW(RX_VK_COMPUTE_WAIT_MS, tune, int, "50 (a game's package may give its own: games/<id>/game.toml)", "The most a dispatch waits, in ms, for its compute pipeline when it is the first to need it; one still compiling after that is left out.")
 SW(RX_VK_COND_ALWAYS, diag, bool, "off: render conditions are evaluated", "=1 (test) makes every conditional-render condition hold, so everything conditional is drawn.")
 SW(RX_VK_COUNT_REWRITE, attempt, bool, "macOS: count draws rewritten only where drawIndirectCount is missing", "1 rewrites count draws on a device that has drawIndirectCount too, to compare the two.")
 SW(RX_VK_CPU_OVER_GPU, attempt, bool, "off: CPU writes are taken over GPU contents only for textures the GPU merely cleared", "Takes whole pages the CPU wrote after a GPU write over any GPU-written texture, not only cleared ones.")

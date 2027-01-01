@@ -5,6 +5,7 @@
 //! depend on how they are stored. [`Folder`] is an unpacked romfs (a developer's dump, the tests).
 
 use build_base::{Error, IoContext, Result, fsx};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// The game's files.
@@ -18,6 +19,29 @@ pub trait Romfs: Sync {
     /// What a cache key holds of a file: a string that changes whenever its contents do (a hash of them, or where
     /// they are in a .nup that never changes). Cheap: it is asked for every file an output is made from.
     fn fingerprint(&self, rel: &str) -> Result<String>;
+
+    /// `len` bytes of a file from `at`, where [`Romfs::in_pieces`] says so without the rest of it.
+    fn read_at(&self, rel: &str, at: u64, len: usize) -> Result<Vec<u8>> {
+        let whole = self.read(rel)?;
+        let from = usize::try_from(at).unwrap_or(usize::MAX);
+        let piece = from.checked_add(len).and_then(|end| whole.get(from..end));
+        piece.map(<[u8]>::to_vec).ok_or_else(|| Error::format(rel, "cut short"))
+    }
+
+    /// Whether a part of the file can be read alone.
+    fn in_pieces(&self, _rel: &str) -> bool {
+        false
+    }
+
+    /// A file's size.
+    fn size(&self, rel: &str) -> Result<u64> {
+        Ok(self.read(rel)?.len() as u64)
+    }
+
+    /// Which file it is, for one too large to read for its [`Romfs::fingerprint`].
+    fn identity(&self, rel: &str) -> Result<String> {
+        self.fingerprint(rel)
+    }
 
     /// Whether the file is there.
     fn has(&self, rel: &str) -> bool {
@@ -74,6 +98,30 @@ impl Romfs for Folder {
 
     fn fingerprint(&self, rel: &str) -> Result<String> {
         crate::cache::sha1_file(&self.path(rel))
+    }
+
+    fn read_at(&self, rel: &str, at: u64, len: usize) -> Result<Vec<u8>> {
+        let p = self.path(rel);
+        let mut f = std::fs::File::open(&p).at(&p)?;
+        let mut out = vec![0; len];
+        f.seek(SeekFrom::Start(at)).at(&p)?;
+        f.read_exact(&mut out).at(&p)?;
+        Ok(out)
+    }
+
+    fn in_pieces(&self, _rel: &str) -> bool {
+        true
+    }
+
+    fn size(&self, rel: &str) -> Result<u64> {
+        let p = self.path(rel);
+        Ok(std::fs::metadata(&p).at(&p)?.len())
+    }
+
+    fn identity(&self, rel: &str) -> Result<String> {
+        let p = self.path(rel);
+        let m = std::fs::metadata(&p).at(&p)?;
+        Ok(format!("{} {} {:?}", p.display(), m.len(), m.modified().at(&p)?))
     }
 
     fn has(&self, rel: &str) -> bool {

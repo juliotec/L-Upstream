@@ -629,6 +629,8 @@ pub enum FeatureKind {
     Field,
     /// A field of the manifest no member stands for.
     Manifest,
+    /// Nothing a script calls: what this Longshot does with a mod.
+    Host,
 }
 
 impl FeatureKind {
@@ -644,6 +646,7 @@ impl FeatureKind {
             FeatureKind::Module => "module",
             FeatureKind::Field => "field",
             FeatureKind::Manifest => "manifest field",
+            FeatureKind::Host => "of Longshot itself",
         }
     }
 }

@@ -770,7 +770,7 @@ impl Files {
     }
 
     /// Its manifest's name, `mod.toml`, an error when it has none.
-    fn manifest_name(&self) -> Result<&'static str> {
+    pub(crate) fn manifest_name(&self) -> Result<&'static str> {
         let name = manifest::file::NAME;
         if self.files().has(name) {
             Ok(name)

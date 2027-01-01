@@ -626,6 +626,41 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     Ok(built)
 }
 
+/// Whether the game just read is one this build may make: the profile's ([`BuildOptions::played`]), in the version it
+/// plays, which is a supported one or the one the player said yes to. A developer's build takes any.
+pub(crate) fn may_build(o: &BuildOptions, read: &stages::GameRead) -> Result<()> {
+    let Some(played) = &o.played else {
+        return game_files::checks::check_support(read.support, &read.build_id, &read.version, true);
+    };
+    if let Some(have) = read.program.map(|t| format!("{t:016x}"))
+        && played.program() != have
+    {
+        let name = read.support.game().map(|g| g.name.as_str()).or(read.title.as_deref());
+        return Err(crate::play::other_game(played.program(), &have, name));
+    }
+    // (one named stays that one, when this Longshot supports it by now or it became its package's first)
+    let named = played.build.as_deref() == Some(game_files::checks::short(&read.build_id));
+    let again = |unsupported| {
+        let profile = o.profile.as_deref().unwrap_or(Path::new("<profile>"));
+        crate::play::choose_again(profile, o.game.copy(), unsupported)
+    };
+    if let Err(e) = game_files::checks::check_support(read.support, &read.build_id, &read.version, named) {
+        let known = !matches!(read.support, games::Support::Unknown);
+        return Err(if known { Error::player(e.code(), format!("{e} {}", again(true))) } else { e });
+    }
+    if !named && (played.build.is_some() || read.build_named().is_some()) {
+        return Err(Error::player(
+            "other_version",
+            format!(
+                "Your game file is another version of the game now than the one this profile plays. To play the new \
+                 version, make a copy of your saves first. {}",
+                again(false)
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// [`build`]'s work, under the work folder's and the game folder's locks.
 fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<Built> {
     let mut clock = Clock::new();
@@ -733,6 +768,7 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
     }
     let o = &o;
     let read = st.game.read_exefs(&o.game, &p.work.exefs, &p.work.finish(), r)?;
+    may_build(o, &read)?;
     r.progress(0.3);
     let mut compile_opts = compile_options(p, &o.upscalers, fetched.ngx_sdk.as_deref())?;
     // (the Direct3D 12 back end only with the files it needs had, crate::runtimes: they would not be beside it)
@@ -843,6 +879,7 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
             let mod_sites = crate::modsites::collect(
                 o.profile.as_deref(),
                 Some(&crate::play::mod_store()),
+                crate::modsites::game_of(&p.work.exefs),
                 &patches.modules,
                 &mut |l| r.log(l),
             );
@@ -1155,6 +1192,14 @@ fn build_locked(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Resu
     let mut record = Record::new(&release, &o.game, &o.upscalers);
     record.left_out = fetched.left_out.iter().map(|(u, _)| *u).collect();
     record.stamp = o.stamp.clone();
+    record.support = Some(read.support.word().into());
+    record.title = read.program.map(|t| format!("{t:016x}"));
+    record.build = Some(read.build_id.clone());
+    record.game_build = match &o.played {
+        Some(played) => played.build.clone(),
+        None => read.build_named().map(str::to_owned),
+    };
+    record.name = read.support.game().map(|g| g.name.clone()).or(read.title);
     record.features = folder::features(&features);
     if !windows {
         record.features.retain(|f| f != crate::dev_runtime::XESS_CACHE_SIDECAR_FEATURE);
@@ -1281,11 +1326,19 @@ fn shaders_again(o: &BuildOptions, p: &Places, r: &Reporter) -> Result<Built> {
     Ok(Built { folder: p.out.clone(), exe, seconds: (seconds, 0.0, None) })
 }
 
-/// `check`: whether the game is the supported build, said as a `check` event.
-pub fn check(game: &GameSource, st: &Stages, r: &Reporter) -> Result<bool> {
-    let c = st.game.check(game)?;
-    r.send(Event::Check { ok: c.ok, build: c.build, text: c.text });
-    Ok(c.ok)
+/// `check`: whether the game is the supported build, said as a `check` event. `icon_out`: the game's icon is written there,
+/// when its copy has one; one that cannot be is a warning, and the answer is the same.
+pub fn check(game: &GameSource, icon_out: Option<&Path>, st: &Stages, r: &Reporter) -> Result<bool> {
+    let mut c = st.game.check(game)?;
+    let ok = c.ok;
+    if let Some(to) = icon_out {
+        c.icon = Some(game_files::title::write_icon(game.copy(), to).unwrap_or_else(|e| {
+            r.warn("icon_not_written", e.to_string());
+            false
+        }));
+    }
+    r.send(Event::Check(c));
+    Ok(ok)
 }
 
 // ---- one stage at a time (developers)
@@ -1594,6 +1647,59 @@ echo '@@done shaders'
             shaders_again(&options, &places, &reporter).unwrap();
             assert_eq!(std::fs::read_to_string(out.join("settings-seen")).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn a_build_is_of_the_profile_s_game_and_of_an_unsupported_one_only_when_the_player_says_so() {
+        let mut o = BuildOptions::new(GameSource::Nup("/g.nup".into()), "/out");
+        let plays = |title: &str, build: Option<&str>| {
+            Some(crate::play::PlayedGame { title: Some(title.into()), build: build.map(str::to_owned) })
+        };
+        let mut read = stages::GameRead {
+            build_id: "00ff00ff11223344".into(),
+            program: Some(0x0100_0000_0000_1000),
+            support: games::Support::Generic,
+            title: Some("A Game".into()),
+            ..stages::GameRead::default()
+        };
+        let code = |o: &BuildOptions, read: &stages::GameRead| may_build(o, read).map_err(|e| e.code());
+        assert_eq!(code(&o, &read), Ok(()), "a developer's build");
+        o.played = plays("0100000000001000", None);
+        assert_eq!(code(&o, &read), Err("unsupported_build"), "no yes");
+        o.played = plays("0100000000001000", Some("aabbccdd"));
+        assert_eq!(code(&o, &read), Err("unsupported_build"), "a yes to another version of it");
+        o.played = plays("0100000000001000", Some("00ff00ff"));
+        assert_eq!(code(&o, &read), Ok(()));
+        // (a later Longshot that supports it, and the supported version in the place of the one the player chose)
+        let generic = std::mem::replace(&mut read.support, games::Support::Made(&games::games()[0]));
+        assert_eq!(code(&o, &read), Ok(()));
+        o.played = plays("0100000000001000", Some("aabbccdd"));
+        assert_eq!(code(&o, &read), Err("other_version"));
+        o.profile = Some("/p".into());
+        let said = |o: &BuildOptions, read: &stages::GameRead| may_build(o, read).unwrap_err().to_string();
+        let command = "longshot-builder build --profile \"/p\" --game \"/g.nup\"";
+        assert!(said(&o, &read).ends_with(command), "{}", said(&o, &read));
+        read.support = generic;
+        assert!(said(&o, &read).ends_with(&format!("{command} --allow-unsupported")), "{}", said(&o, &read));
+        // (a game with two supported versions: neither profile takes the other's)
+        let two = games::Game { builds: vec!["11111111".into(), "00ff00ff".into()], ..games::games()[0].clone() };
+        read.support = games::Support::Made(Box::leak(Box::new(two)));
+        for (id, build, other) in [("1111111133", None, Some("00ff00ff")), ("00ff00ff33", Some("00ff00ff"), None)] {
+            read.build_id = id.into();
+            assert_eq!(read.build_named(), build);
+            o.played = plays("0100000000001000", build);
+            assert_eq!(code(&o, &read), Ok(()), "{id}");
+            o.played = plays("0100000000001000", other);
+            assert_eq!(code(&o, &read), Err("other_version"), "{id}");
+        }
+        read.support = generic;
+        o.played = plays("0100000000002000", Some("00ff00ff"));
+        let e = may_build(&o, &read).unwrap_err();
+        assert_eq!(e.code(), "other_game");
+        assert!(e.to_string().contains("this game file is A Game"), "{e}");
+        // (a dump that names no game is never built)
+        (read.program, read.support) = (None, games::Support::Unknown);
+        assert_eq!(code(&o, &read), Err("unsupported_build"));
     }
 
     #[test]

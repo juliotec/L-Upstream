@@ -275,10 +275,17 @@ fn named_with(
 const GAMES_SAVES: [&str; 4] =
     ["storage.save", "storage.saves.slots", "storage.saves.start", "storage.saves.titleSkip"];
 
+/// The game a feature is of, by its package's id: a member of a namespace of that game's own.
+#[must_use]
+pub fn game_of(name: &str) -> Option<&'static str> {
+    Namespace::ALL.iter().filter(|n| is_member(name, n.name())).find_map(|n| n.game())
+}
+
 /// Whether the feature is of the host's own services, there in every game; the others are the game's to say.
 fn host_own(name: &str) -> bool {
-    const OWN: [&str; 33] = [
+    const OWN: [&str; 34] = [
         "log",
+        "games",
         "game",
         "game.frame",
         "game.update",
@@ -339,7 +346,7 @@ fn host_own(name: &str) -> bool {
         "keyboardHost.",
     ];
     // (the game's, under a prefix of the host's)
-    let of_the_game = Namespace::ALL.iter().any(|n| n.is_a_games() && is_member(name, n.name()))
+    let of_the_game = game_of(name).is_some()
         || is_member(name, "ui.hud")
         || game_api::map::is_feature(name)
         || GAMES_SAVES.iter().any(|p| is_member(name, p))

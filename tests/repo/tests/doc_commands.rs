@@ -15,6 +15,7 @@ fn commands() -> Vec<(String, Vec<&'static str>)> {
             vec![
                 "build",
                 "check",
+                "games",
                 "perf-report",
                 "verify",
                 "steam-art",

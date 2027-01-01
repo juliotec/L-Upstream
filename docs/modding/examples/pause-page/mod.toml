@@ -10,4 +10,5 @@ permissions = ["ui.pausemenu"]
 requires = ["game.pauseMenu.addPage"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]

@@ -11,4 +11,5 @@ requires = ["actors.attach", "actors.detach", "game.mapLoaded"]
 multiplayer = "all"
 
 [game]
+ids = ["oot"]
 builds = ["*"]

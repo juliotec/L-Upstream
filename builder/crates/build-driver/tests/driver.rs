@@ -760,7 +760,19 @@ struct FakeGame {
 
 impl GameFiles for FakeGame {
     fn check(&self, _: &GameSource) -> Result<Check> {
-        Ok(Check { ok: true, build: "00ff0000".into(), text: "supported".into() })
+        Ok(Check {
+            ok: false,
+            build: "00ff0000".into(),
+            game_build: Some("00ff0000".into()),
+            text: "a made-up game".into(),
+            title: Some("0100000000001000".into()),
+            game: None,
+            name: None,
+            version: None,
+            support: "unsupported",
+            wants: vec![],
+            icon: None,
+        })
     }
     fn disk(&self, _: &Path) -> Disk {
         Disk { free: Some(1 << 20), spinning: Some(false) }
@@ -1066,6 +1078,59 @@ fn a_build_s_end_lets_go_of_the_trees_an_update_replaced() {
     assert!(!tree_old.exists() && !tool_old.exists(), "replaced, and unused for two days");
     assert!(tree_new.is_dir() && tool_new.is_dir());
     assert_eq!(events(&buf).last().unwrap()["type"], "done");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// The game read is held against the one the profile plays before anything of the game folder changes.
+#[test]
+fn a_build_stops_at_a_game_the_profile_does_not_play() {
+    let d = scratch("not-its-game");
+    let root = tree(&d);
+    let nup = d.join("game.nup");
+    std::fs::write(&nup, b"stand-in").unwrap();
+    let out = d.join("Longshot");
+    let mut o = BuildOptions::new(GameSource::Nup(nup), &out);
+    (o.root, o.work, o.store, o.jobs) = (Some(root), Some(d.join("work")), Some(d.join("store")), Some(2));
+    o.prepare_shaders = false;
+    o.played = Some(build_driver::play::PlayedGame { title: None, build: Some("aabbccdd".into()) });
+    let game = FakeGame { romfs_done: AtomicBool::new(false) };
+    let compile = FakeCompile { fail: AtomicBool::new(false) };
+    let lift = build_driver::stages::LiftStage;
+    let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
+    let r = Reporter::to(Format::Json, Box::new(Buf::default()));
+    assert_eq!(build::build(&o, &places(&o), &st, &r).unwrap_err().code(), "other_version");
+    assert!(build_driver::folder::Record::read(&out).is_err(), "nothing built");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// `check --icon-out`: the event says whether the picture was written, and a file it can't write to changes nothing else.
+#[test]
+fn a_check_says_whether_it_wrote_the_icon() {
+    let d = scratch("check-icon");
+    let exefs = d.join("dump/exefs");
+    std::fs::create_dir_all(d.join("dump/control")).unwrap();
+    let mut picture = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x08\0\0\0\x08".to_vec();
+    picture.extend(b"IEND\xaeB`\x82");
+    std::fs::write(d.join("dump/control/icon_Dutch.dat"), &picture).unwrap();
+    std::fs::write(d.join("mine.txt"), b"mine").unwrap();
+    let source = GameSource::Folder { exefs, romfs: d.join("dump/romfs") };
+    let game = FakeGame { romfs_done: AtomicBool::new(false) };
+    let compile = FakeCompile { fail: AtomicBool::new(false) };
+    let lift = build_driver::stages::LiftStage;
+    let st = Stages { game: &game, lift: &lift, compile: &compile, assets: &PendingAssets };
+    let check = |to: Option<PathBuf>| {
+        let buf = Buf::default();
+        let r = Reporter::to(Format::Json, Box::new(buf.clone()));
+        assert!(!build::check(&source, to.as_deref(), &st, &r).unwrap(), "the answer is the game's");
+        let ev = events(&buf);
+        let said = ev.iter().find(|e| e["type"] == "check").unwrap()["icon"].clone();
+        (said, ev.iter().any(|e| e["code"] == "icon_not_written"))
+    };
+    assert_eq!(check(None), (serde_json::Value::Null, false));
+    assert_eq!(check(Some(d.join("tile"))), (true.into(), false));
+    assert_eq!(std::fs::read(d.join("tile")).unwrap(), picture);
+    assert_eq!(check(Some(d.join("mine.txt"))), (false.into(), true));
+    assert_eq!(std::fs::read(d.join("mine.txt")).unwrap(), b"mine");
     std::fs::remove_dir_all(&d).unwrap();
 }
 

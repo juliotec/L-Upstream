@@ -190,8 +190,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{} frames, {:.2} GB stored for {:.2} GB", frames.len(), stored as f64 / 1e9, total as f64 / 1e9);
         }
         Some("check") => {
-            let (ok, build, _) = game_files::checks::check(Some(&path), None)?;
-            println!("supported: {ok} (build {build})");
+            let c = game_files::checks::check(Some(&path), None)?;
+            println!("{} (build {}): {}", c.support, c.build, c.text);
         }
         Some(other) => return Err(format!("unknown command {other}").into()),
     }

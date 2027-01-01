@@ -53,14 +53,14 @@ fn fixture(bad_checksum: bool) -> Vec<u8> {
     }
     let data_size = out.len() - 8192;
     // Optional icon, outside the executable data.
-    let mut media = vec![0; 100];
+    let jpeg = crate::title::tests::jpeg(8, 8);
+    let mut media = vec![0; 96];
     media[..8].copy_from_slice(b"NXMD\x01\0\x20\0");
-    for (at, v) in [(8, 100), (16, 1), (24, 96), (32, 2), (36, 4), (52, 96)] {
+    for (at, v) in [(8, 96 + jpeg.len()), (16, 1), (24, 96), (32, 2), (36, jpeg.len()), (52, 96)] {
         put(&mut media, at, v);
     }
-    let jpeg = [0xff, 0xd8, 0xff, 0xd9];
-    media[96..].copy_from_slice(&jpeg);
-    media[60..92].copy_from_slice(&Sha256::digest(jpeg));
+    media[60..92].copy_from_slice(&Sha256::digest(&jpeg));
+    media.extend(&jpeg);
     let media_at = append(&mut out, &media);
 
     // Base has an empty RomFS. Only the first update has both main and big.bin.
@@ -194,7 +194,7 @@ fn nx_check_extract_and_play() {
     let mut bytes = archive();
     bytes[0] = 0; // only the second page survives
     fs::write(&p, &bytes).unwrap();
-    assert!(crate::checks::check(Some(&p), None).unwrap().0);
+    assert!(crate::checks::check(Some(&p), None).unwrap().ok);
     let n = Nup::open(&p).unwrap();
     let t = n.pick_title(None).unwrap();
     assert_eq!(t.version, 65536);
@@ -213,6 +213,11 @@ fn nx_check_extract_and_play() {
     fs::write(&p, &bytes).unwrap();
     let idx = Index::open(&path).unwrap();
     assert_eq!(idx.read("big.bin").unwrap(), want);
+    assert!(idx.in_pieces("big.bin"));
+    for (at, len) in [(0, 1), (want.len() / 2, want.len() / 3), (want.len() - 5, 5), (0, want.len()), (want.len(), 0)] {
+        assert_eq!(idx.read_at("big.bin", at as u64, len).unwrap(), want[at..at + len], "{len} from {at}");
+    }
+    assert!(idx.read_at("big.bin", want.len() as u64 - 4, 5).is_err());
     #[cfg(unix)]
     {
         let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
@@ -340,9 +345,13 @@ fn nx_damaged_icon_is_only_a_metadata_error() {
     let media = le64(&b, 40) as usize;
     fs::write(&p, &b).unwrap();
     assert!(crate::title::from_nup(&Nup::open(&p).unwrap()).unwrap().unwrap().1.is_some());
+    let to = d.join("icon.jpg");
+    assert!(crate::title::write_icon(&p, &to).unwrap());
+    assert_eq!(fs::read(&to).unwrap(), crate::title::tests::jpeg(8, 8));
     b[media + 99] ^= 1;
     fs::write(&p, b).unwrap();
-    assert!(crate::checks::check(Some(&p), None).unwrap().0);
+    assert!(!crate::title::write_icon(&p, &to).unwrap(), "damaged: none");
+    assert!(crate::checks::check(Some(&p), None).unwrap().ok);
     assert!(crate::title::from_nup(&Nup::open(&p).unwrap()).is_err());
     fs::remove_dir_all(d).unwrap();
 }

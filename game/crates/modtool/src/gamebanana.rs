@@ -24,8 +24,6 @@ use crate::ops::OpError;
 
 /// GameBanana's host.
 pub const HOST: &str = "gamebanana.com";
-/// The game's id on GameBanana.
-pub const GAME_ID: u64 = 26242;
 /// Mods a page of a search or of the browse list.
 pub const PAGE_SIZE: usize = 15;
 /// The most bytes an answer of GameBanana's API may have.
@@ -370,20 +368,20 @@ fn api_url(path: &str) -> String {
 }
 
 /// The address a page of the browse list (`text` empty) or of a search asks for.
-fn browse_url(text: &str, sort: Sort, page: u32) -> String {
+fn browse_url(game: u64, text: &str, sort: Sort, page: u32) -> String {
     let mut pairs =
         vec![("_sModelName", "Mod".to_owned()), ("_nPerpage", PAGE_SIZE.to_string()), ("_nPage", page.to_string())];
     let path = if !text.is_empty() {
-        pairs.push(("_idGameRow", GAME_ID.to_string()));
+        pairs.push(("_idGameRow", game.to_string()));
         pairs.push(("_sSearchString", text.to_owned()));
         pairs.push(("_sOrder", sort.search_order().to_owned()));
         "Util/Search/Results".to_owned()
     } else if let Some(order) = sort.browse_sort() {
-        pairs.push(("_aFilters[Generic_Game]", GAME_ID.to_string()));
+        pairs.push(("_aFilters[Generic_Game]", game.to_string()));
         pairs.push(("_sSort", order.to_owned()));
         "Mod/Index".to_owned()
     } else {
-        format!("Game/{GAME_ID}/Subfeed")
+        format!("Game/{game}/Subfeed")
     };
     with_query(&api_url(&path), &pairs)
 }
@@ -419,16 +417,23 @@ fn mature(rated: bool, visibility: Option<&str>) -> bool {
     rated || visibility.is_some_and(|v| v != "show")
 }
 
-/// A page of the game's mods: the browse list (`text` empty, mature mods left out) or a search (they are found, and
+/// A page of the mods of `game` (its id there): the browse list (`text` empty, mature mods left out) or a search (they are found, and
 /// flagged), in the order `sort`, page `page` from 1. `{mods: [{mod, name, author, version, page, preview, install,
 /// mature}], page, has_next}`; `install` says what the mod's current files are: `"single"` (one, of an installable
 /// name), `"multiple"` (a choice), `"none"`, `"unsupported"` (one, of another kind) or `"unknown"` (the files could not
 /// be read: the mod's own page has them).
-pub fn search(net: &dyn Net, text: &str, sort: Sort, page: u32, watch: &Watch<'_>) -> Result<Value, OpError> {
+pub fn search(
+    net: &dyn Net,
+    game: u64,
+    text: &str,
+    sort: Sort,
+    page: u32,
+    watch: &Watch<'_>,
+) -> Result<Value, OpError> {
     let text = text.trim();
     let page = page.max(1);
     let searching = !text.is_empty();
-    let Some(feed) = get::<Feed>(net, &browse_url(text, sort, page), watch)? else {
+    let Some(feed) = get::<Feed>(net, &browse_url(game, text, sort, page), watch)? else {
         return Ok(json!({"mods": [], "page": page, "has_next": false}));
     };
     let mods: Vec<Submission> = feed
@@ -437,7 +442,7 @@ pub fn search(net: &dyn Net, text: &str, sort: Sort, page: u32, watch: &Watch<'_
         .filter(|m| {
             m.kind == "Mod"
                 && (searching || !mature(m.rated, m.visibility.as_deref()))
-                && m.game.as_ref().map_or(!searching, |g| g.id == GAME_ID)
+                && m.game.as_ref().map_or(!searching, |g| g.id == game)
         })
         .take(PAGE_SIZE)
         .collect();
@@ -469,11 +474,11 @@ fn file_choices(rows: Vec<Value>) -> BTreeMap<u64, &'static str> {
     rows.into_iter().filter_map(|row| serde_json::from_value::<FileListing>(row).ok()?.choice()).collect()
 }
 
-/// The mod `id`'s page: `not_found` when GameBanana has it not, or it is not one of this game's.
-pub fn details(net: &dyn Net, id: u64, watch: &Watch<'_>) -> Result<Details, OpError> {
+/// The mod `id`'s page: `not_found` when GameBanana has it not, or it is not one of `game`'s.
+pub fn details(net: &dyn Net, game: u64, id: u64, watch: &Watch<'_>) -> Result<Details, OpError> {
     let gone = || OpError::new("not_found", format!("GameBanana does not list the mod {id}"));
     let p = get::<Profile>(net, &api_url(&format!("Mod/{id}/ProfilePage")), watch)?.ok_or_else(gone)?;
-    if p.id != id || p.game.as_ref().is_none_or(|g| g.id != GAME_ID) {
+    if p.id != id || p.game.as_ref().is_none_or(|g| g.id != game) {
         return Err(OpError::new("not_found", format!("GameBanana's mod {id} is not one of this game's")));
     }
     Ok(Details {

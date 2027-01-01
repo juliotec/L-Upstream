@@ -68,7 +68,7 @@ or contacts npm; `install` never runs a mod's code either.
 ### init
 
 ```text
-Longshot.exe mod init [folder] [--id OWNER/NAME] [--test]
+Longshot.exe mod init [folder] [--id OWNER/NAME] [--game ID] [--test]
 ```
 
 A new mod in the folder (made when it is not there): `mod.toml` (its first line, `#:schema <url>`, naming the
@@ -79,7 +79,11 @@ id is `--id`'s (`owner/name`; `owner.name` is taken too), else `local/<the folde
 mod never published, and `longshot` and `system` are Longshot's own. A folder that has a `mod.toml` already is refused;
 a file of the others that is there already is kept.
 
-Result: `{"id", "dir", "written": [...], "kept": [...]}`.
+The mod is for the game of your profile, or `--game`'s: a game's id, or `*` for a mod of any game. One that is not the
+default game's logs a line when it is loaded, which works in every game, and has no starter test. In a profile of a game
+Longshot does not support, the new mod is one for any game.
+
+Result: `{"id", "dir", "game", "written": [...], "kept": [...]}`.
 
 The `tsconfig.json` is the one every example uses: `target` and `lib` ES2023, the language the game runs; `module`
 ESNext with `moduleResolution` Bundler, so an import names a `.js` file the game finds as its `.ts`; TSX through
@@ -173,6 +177,10 @@ The mod as the game would take it, without running it:
 
 - its manifest, by the game's own reader, and the lint rules: permissions declared and used, imports, data reads, the
   package's files, budgets, its `api` against this Longshot's;
+- the games it is for ([`game.ids`](manifest.md)): a warning when it names none, as it then counts as one for the default
+  game (`game.ids`); an error when it is not for that game and `requires` has no `games`, or when `requires` names a
+  feature that only a game it is not for has (`game.requires`); a warning for a campaign's inline mod that is not for
+  every game the campaign is for (`game.ids`);
 - every module it ships compiled as the game compiles it (TypeScript by oxc; JavaScript parsed) and linked from its
   entry and its content module as the game links them: each import an API module this version has (the content
   module's only those it may), a `mod:` dependency, or a file of the mod that ships;
@@ -765,11 +773,12 @@ With `--output json` these are stable: keys are only ever added. `null` is a val
   (bool, or `null` for a 0.x API release that gives no `api_minor`), by the loader's rule against `game_api`.
 - **Held back**: `held`, `{"version", "prerelease", "code", "why"}` or `null`: the newest release this player would
   be offered (a beta only with betas on) when it is newer than the one an install or an update takes and does not
-  load here; `code` the loader's reason (`api`, `longshot`, `game-build`, `feature`), `why` the sentence to show
+  load here; `code` the loader's reason (`api`, `longshot`, `game`, `game-build`, `feature`), `why` the sentence to show
   (`1.3.0 needs Longshot >= 4.2.0; this is 4.1.0`). `beta`: the player asked for the mod's betas (`beta <id> on`).
 - `search`: `{"mods": [{"id", "name", "summary", "description", "source_code", "tags", "categories", "icon", "source", "from_repo", "latest": {"version",
-  "api", "sha256", "size", "prerelease"}, "held", "beta", "installed", "clash", "risk", "unsafe", "replaces_game_files", "fits", "licence"}], "total", "page", "revision"}`, the
-  tier, fit and licence those of `latest`, the release an install takes (the newest that loads here; `null` when
+  "api", "sha256", "size", "prerelease"}, "held", "beta", "installed", "clash", "games", "risk", "unsafe", "replaces_game_files", "fits", "licence"}], "total", "page", "revision"}`, the
+  `games` the games the mod is for (ids, `["*"]` for any; the default game's id when its index says none; `details` has it
+  too), the tier, fit and licence those of `latest`, the release an install takes (the newest that loads here; `null` when
   none does), else of `held`. `icon` is the index's picture, else, for an installed mod, its own
   (below). `revision` names what the page was read from: the sources and their listings, the player's beta
   preferences, and the Longshot, nightly, API and game build it is judged for. It changes when one of those does, so a
@@ -806,7 +815,8 @@ With `--output json` these are stable: keys are only ever added. `null` is a val
   system mod.
 - `allow <id> --yes --sha256 HASH [--permissions a,b]` (a launcher that showed its own prompt): `{"accepted": true}`,
   written as the window's Accept writes it; `content_changed` when the files are not `HASH` now.
-- `add --plan`: `{"id", "version", "sha256", "replaces", "same_content", "code", "code_hash", "permissions"}`. `add`: `{"id",
+- `add --plan`: `{"id", "version", "sha256", "replaces", "same_content", "code", "code_hash", "permissions", "games"}`
+  (`games`: the games it is for, `["*"]`: any). `add`: `{"id",
   "version", "sha256", "replaced", "grants_dropped", "code", "restart"}`.
 - `import`: `[{"id", "sha256", "left_out", "code", "restart", "replaced", "grants_dropped"}]`; `replaced`: it took
   the place of the profile's mod of that id.
@@ -860,11 +870,13 @@ and `manifest` `null`. Only `build-state` needs the game: on a profile not set u
   (`mods.json`, `longshot_mods.txt`), which neither the game nor the build reads. `skipped`: the entries of `mods/` left
   out by name (a `-` or `_` first), `[{"path", "why"}]`. Each mod: `{"id", "name", "version", "kind", "system",
   "native", "required", "on", "live", "folder", "state", "why", "load_order", "manifest", "manifest_problem",
-  "code_hash", "trust", "warning", "build", "content", "in_profile", "sha256", "source", "pinned", "update" (`{"version", "sha256", "size", "prerelease"}` or `null`), "held", "beta", "path",
+  "code_hash", "trust", "warning", "build", "content", "in_profile", "sha256", "source", "pinned", "update" (`{"version", "sha256", "size", "prerelease"}` or `null`), "held", "beta", "games", "path",
   "icon", "images", "long_description"}` (the last three its own listing as files, above).
   - `system`: one of Longshot's built-in mods. `required`: a built-in mod the player cannot switch off (a launcher
     shows its switch on and locked; switching it off answers `system_required`). Every other built-in mod switches as
     the player's own do, its switch kept in `profile.json`, and `on` is that switch.
+  - `games`: the games it is for, by their ids; `["*"]` any, and `null` when it can't be said. A mod with no manifest is
+    for the profile's game.
   - `in_profile`: `profile.json` has an entry for it. `content`: what it brings, `{"romfs_files", "romfs_more",
     "cheats", "exefs_patches", "modules"}` (`romfs_more`: past 100000 files, not all counted; `cheats` the headers of
     its `cheats/` files, a mod of the emulators' layout).

@@ -10,4 +10,5 @@ permissions = ["actors.read", "state.read", "gfx.world"]
 requires = ["actors.list"]
 
 [game]
+ids = ["oot"]
 builds = ["*"]
