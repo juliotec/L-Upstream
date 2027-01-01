@@ -27,4 +27,6 @@ It is TSX, laid out as [the guide](../../scripting.md#getting-started) says:
 compiles it as it loads it: there is nothing to build.
 
 In the game, the rules apply where the game writes an actor's life; the source's kind (`sourceKind`) is read from the
-game but not yet confirmed by a run ([docs/dev/reference/actors.md](../../../../docs/dev/reference/actors.md)).
+game. Runs on Windows logged it for hits that dealt damage (`player` for those of Link's weapons and items that were
+tried, `other` for an enemy's blow or shot); no run of a rule with it is recorded, nor any on Linux
+([docs/dev/reference/actors.md](../../../../docs/dev/reference/actors.md#who-dealt-a-hit)).

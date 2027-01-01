@@ -690,6 +690,13 @@ matters). A frame where nothing changed renders nothing and sends nothing: an id
 on a timer and kept in state keeps its unchanged parts with `share(before, now)` (useHost does that itself), so the
 components given them are not drawn again.
 
+A mod has at most **4,000 nodes** at once, in all its roots together. What is out of sight counts too (a hidden page, what a
+closed window renders), and of a `List` the rows rendered now, the spare ones beside its view with them. A tree is at most 64
+deep, its root counted; a `Text`'s text or a `TextInput`'s value is at most 4,096 bytes of UTF-8. What a frame changes is
+sent as one batch, and the game refuses a batch past one of these whole, as a fault: the UI stays as it was. On the next flush
+the runtime tries to send every live tree again, so one that stays too large faults again
+([three faults in a minute](scripting.md#the-limits) stop the mod).
+
 ## Lists: only the rows that show
 
 ```tsx

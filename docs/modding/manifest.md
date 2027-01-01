@@ -376,13 +376,16 @@ parts.
 
 **`minNightly`** is the lowest nightly: `minNightly = 1748` keeps the mod off `nightly-1747` and older. It says nothing of
 a release, and comes on top of the `longshot` dependency, which a nightly still has to meet (`>=` and `>` always, `<`,
-`<=` and `=` never). So a mod that needs a fix made in a nightly says both, the release being the first one after that
-nightly:
+`<=` and `=` never). So a mod that needs a fix made in a nightly says both, the release being the first one
+confirmed to contain the fix:
 
 ```toml
 dependencies = ["longshot >= 4.3.0"]
 minNightly = 1748
 ```
+
+That need not be the first release after the nightly: a patch release can be made with chosen fixes alone. 4.3.1 is 4.3.0 and
+three fixes, without the others merged by then.
 
 `mod check` warns of a `minNightly` with no `longshot >=` beside it. A build of a checkout has no number: it loads the mod.
 A Longshot from before this field ignores it (4.2.0, and the nightlies before the one that added it), so for those only

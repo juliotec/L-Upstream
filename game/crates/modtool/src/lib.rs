@@ -51,6 +51,8 @@ mod record;
 pub use record::{Brought, brought, record_mods};
 pub mod repo;
 mod report;
+#[cfg(test)]
+mod rules_doc;
 mod scan;
 pub mod service;
 pub mod sources;

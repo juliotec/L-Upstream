@@ -37,9 +37,10 @@ of these rules at once, the mods together 1,024.
 | `add` | -1000 to 1000 quarter hearts | added after the scales (negative takes off) |
 | `min`, `max` | 0 to 1000 quarter hearts | the hit is at least `min` and at most `max` |
 | `where.target` | an actor's type | only hits on that type (`Enemy_Octorok`; the types `longshot/actors` shows). Link is `Player`. Its type, not its `file`: a rule is applied where the game writes a life, which has the actor's life component and not the actor, so actors that share life parameters (`NpcCommon`) are told apart by none |
-| `where.sourceKind` | `"player"` or `"other"` | only hits Link deals, or only the others (read from the game's code, **not confirmed by a run yet**: [docs/dev/reference/actors.md](../dev/reference/actors.md)) |
+| `where.sourceKind` | `"player"` or `"other"` | only hits Link deals, or only the others. In runs on Windows, a hit that dealt damage read `player` when it was from one of the weapons and items of Link's that were tried (his own bomb's blast on him too), and `other` for an enemy's blow or shot, a fall, fire on the ground and a ReDead's bite. No run of a rule with `sourceKind` itself is recorded, nor any on Linux ([docs/dev/reference/actors.md](../dev/reference/actors.md#who-dealt-a-hit)) |
 | `where.source` | `{ type?, owner? }` | only hits from that source, by type: `type` what hit (a projectile, or the attacker itself for a blow), `owner` who threw or shot it ([below](#who-dealt-a-hit-wheresource)) |
 | `where.damage` | `{ min?, max? }` | only hits of that size, the game's own, before any rule changed them |
+| `where.damageType` | a `DamageType` | only hits dealt with that kind of damage: `smallWeapon` (Link's sword), `arrow`, `bomb`, `fire` and the rest of [`DamageType`](reference.md#damagetype-enum). A fire or light arrow is `arrow` alone. A hit with no blow or shot (a fall, fire on the ground, an enemy's hold such as a ReDead's bite, a mod's scripted hit) never matches. Seen in a run on Windows: a rule on `fire` tripled Din's Fire and left the arrows as they were. Not every kind has been seen in a run: `DamageType` lists the ones seen, and the others are from the game's attack data. Not run on Linux yet |
 | `last` | `true` | a last rule: it takes the hit the other rules made ([below](#how-rules-combine)) |
 
 Every field may be left out, and every field of `where` given must hold for a hit to be changed. A rule is checked when
@@ -52,18 +53,23 @@ nothing in a rule is called.
 import { damageDealt, damageTaken } from "longshot/rules";
 
 damageTaken.add({ scale: 0.5, where: { source: { owner: "Enemy_Octorok" } } });   // whatever an Octorok hits Link with
-damageDealt.add({ scale: 2, where: { source: { type: "Player" } } });              // Link's own blows, not his arrows
+// hits whose source is Link himself (his sword; not his bomb)
+damageDealt.add({ scale: 2, where: { source: { type: "Player" } } });
 ```
 
 The game keeps, for each hit, the actor that hit and links a projectile to the actor that made it. `source.type` is the
-first: the rock, the arrow, the bomb, or the attacker itself when it struck. `source.owner` is the second: who threw or
-shot it (an Octorok for its rock, Link for his arrow), and for a blow the attacker itself. Both are types, as
-`ActorInfo.type` names them (`Player` for Link; a projectile with no health is named by its actor file). A hit with no
-source the game names (a fall, a trap that is not an actor, the scenery) never matches a rule with `source`. The same
-two are `actors.damaged`'s `sourceType` and `ownerType`, with their keys ([actors](actors.md#events)), so a mod can
-see what to name. Read from the game's own links at each hit, **not confirmed by a run yet**
-([docs/dev/reference/actors.md](../dev/reference/actors.md#who-dealt-a-hit)). The
-[rock-guard](examples/rock-guard) example halves whatever an Octorok hits Link with.
+first: a projectile that is an actor of its own (Link's bomb is `Item_Bomb`), or the attacker itself when it struck.
+`source.owner` is the second: who threw or shot it (Link for his bomb), and for a blow the attacker itself. Both are
+types, as `ActorInfo.type` names them (`Player` for Link; a projectile with no health is named by its actor file). Not
+everything shot is a source of its own: of the hits that dealt damage in the runs recorded, an Octorok's rock and Link's
+seed, boomerang and hookshot had the shooter itself as their source, a bomb had not. `owner` names the shooter either way. A
+hit with no source the game names (a fall, fire on the ground, an enemy's hold such as a ReDead's bite, a trap that is
+not an actor, the scenery) never matches a rule with `source`. The same two are `actors.damaged`'s `sourceType` and
+`ownerType`, with their keys ([actors](actors.md#events)), so a mod can see what to name. Read from the game's own links
+at each hit; runs on Windows logged the event's two for hits that dealt damage. A rule with `source` itself is **not
+confirmed by a run yet**, and nothing was run on Linux
+([docs/dev/reference/actors.md](../dev/reference/actors.md#who-dealt-a-hit)). The [rock-guard](examples/rock-guard)
+example asks to halve whatever an Octorok hits Link with.
 
 ## How rules combine
 
@@ -96,10 +102,10 @@ one that lowers a life.
 
 ## Testing rules
 
-The fake game deals hits as the game does: `game.damage({ target, hit, sourceKind, source, owner })` applies the rules
-the game was last given and writes the life (`target` is `"Player"` for Link, or an actor a test placed with
-`game.setActor`; `source` the key of what hit and `owner` who threw it, left out: the source itself).
-`game.rules` is that table, `game.rulesPublished` how many times it changed.
+The fake game applies the rules it was last given to a hit the test makes up, and writes the life:
+`game.damage({ target, hit, sourceKind, source, owner, damageType })` (who dealt it, and with what, is what the test
+says; `target` is `"Player"` for Link, or an actor a test placed with `game.setActor`; `source` the key of what hit and
+`owner` who threw it, left out: the source itself; `damageType` a `DamageType` name). `game.rules` is that table, `game.rulesPublished` how many times it changed.
 
 ```js
 "Link takes half from the next frame": async (game, assert) => {

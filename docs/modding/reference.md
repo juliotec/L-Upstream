@@ -2320,7 +2320,7 @@ An [event](#event). A place was checked: a chest opened, a piece of heart or a h
 granted.on(listener: (e: ItemGrantedEvent) => void, options?: SubscribeOptions) -> Subscription
 ```
 
-An [event](#event). An item reached Link's inventory, whatever gave it: a chest, a drop, a shop, a gift, an event, or a mod's `items.grant`. The game adds it on its own threads; the event is delivered at the next serial point, in the order the items were added. Rupees and hearts are not items here (`player.state()` has them).
+An [event](#event). An item reached Link's inventory, whatever gave it: a chest, a drop, a shop, a gift, an event, or a mod's `items.grant`. The game adds it on its own threads; the event is delivered at the next serial point, in the order the items were added. A rupee picked up or from a chest is told too; hearts are not (`player.state()` has both).
 
 | | |
 |---|---|
@@ -12769,8 +12769,8 @@ subscribed mod in load order, one callback at a time.
 
 ## Features
 
-What `has()` and a manifest's `requires` name: a closed list, so `has()` refuses any other name with
-`ArgumentError`. A build lacking one says false; the module `longshot`'s own members always exist and have none.
+What `has()` and a manifest's `requires` name: a closed list. `has()` is false for one this
+build lacks, and for a name that is no feature; the module `longshot`'s own members always exist and have none.
 A field's feature is the path of the function returning its record (or a list of it), then the field's name.
 
 | Feature | Kind |

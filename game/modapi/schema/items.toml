@@ -220,7 +220,7 @@ order = 4
 payload = "ItemGrantedEvent"
 doc = """An item reached Link's inventory, whatever gave it: a chest, a drop, a shop, a gift, an event, or a mod's \
 `items.grant`. The game adds it on its own threads; the event is delivered at the next serial point, in the order the \
-items were added. Rupees and hearts are not items here (`player.state()` has them)."""
+items were added. A rupee picked up or from a chest is told too; hearts are not (`player.state()` has both)."""
 
 [[event]]
 name = "equipmentConfirmed"

@@ -79,7 +79,7 @@ At most 512 settings. Every setting has:
 | `id` | yes | A lower-case letter, then letters, digits and `_` (and `-` with a `store`), at most 64; unique in the mod. What `get` and `set` take, and with `store = "options"` its key in the player's `settings.toml`, under the mod's id |
 | `type` | yes | `toggle`, `choice`, `slider`, `number`, `text`, `keybind`, `color` or `button` ([Buttons](#buttons)) |
 | `label` | yes | Its row's name, one line of 1 to 128 bytes, no line break or other control character; in the Mods tab, in the player's language from the mod's `strings/` ([In the player's language](#in-the-players-language)) |
-| `help` | no | What the help box says when its row is selected, up to 1024 bytes; it may have [line breaks](manifest.md#line-breaks) (a blank line between paragraphs); in the Mods tab, translated as `label` is |
+| `help` | no | What the help box says when its row is selected, up to 1024 bytes; it may have [line breaks](manifest.md#line-breaks) (a blank line between paragraphs); in the Mods tab, translated as `label` is. On a launcher's laid-out page the row may show its [first sentence](#a-launchers-layout) alone |
 | `scope` | no | Where its value is kept: `global`, `profile` (the default) or `save` ([Scopes](#scopes)) |
 | `store` | no | In place of `scope`: `"options"`, kept in the profile's `settings.toml` under its id, as Longshot's own settings are ([The options file](#the-options-file)); `"run"`, kept for the run alone (its default at every start) |
 | `restart` | no | `true`: it applies at the next start, and its row says so (the mod still reads the new value at once) |
@@ -547,6 +547,10 @@ list there. A mod whose page needs them names `settings.get.layout` in its `requ
 older than them (it does not have the feature), so a mod that should still be playable there leaves the requirement
 out and is shown as one list. `group` and `heading` are counted in characters, as the schema counts them. A
 `readOnly` row takes no change of the player's anywhere, a preset's neither; on an older Longshot it is an ordinary row.
+
+On a page laid out so, a row in Longshot Launcher 2.3.0 shows only the **first sentence** of its `help`, or its
+first line when that ends sooner; the rest is behind the row's **?**. So let the first sentence say what the setting does,
+and put defaults, conditions and warnings after it. The game's own pages show the whole help.
 
 ### In the player's language
 

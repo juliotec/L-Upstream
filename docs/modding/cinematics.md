@@ -143,7 +143,7 @@ of the last one.
 | `{ "enter": true }` | As Link enters its map (or its place, or comes `near`) |
 | `{ "death": "Enemy_Octorok" }` | As such an enemy dies, by its type or its actor file's name. [More](#an-enemys-death) |
 | `{ "life": "Enemy_Octorok", "below": 0.5 }` | As a hit takes such an enemy to half its life or less, a hit that kills it too |
-| `{ "item": "Item_Bomb" }` | As Link gets that item, whatever gives it: picked up, in a chest, bought, borrowed, given by a character, an event or a mod, or a song learned. Not an item he only puts back, nor ammunition he has no room for. Rupees and hearts are not items |
+| `{ "item": "Item_Bomb" }` | As Link gets that item, whatever gives it: picked up, in a chest, bought, borrowed, given by a character, an event or a mod, or a song learned. Not an item he only puts back, nor ammunition he has no room for. A rupee picked up or from a chest is told too (`Obj_Rupee_Green`); hearts are not items |
 | `{ "check": "KokiriForest/00a1b2c3d4e5f607" }` | As that place is checked: a chest opened, a piece of heart taken. The name is what [`items.checked`](items.md) gives as `location` |
 | `{ "song": "sunsSong" }` | As the ocarina recognises that song |
 
