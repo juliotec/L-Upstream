@@ -1177,6 +1177,10 @@
             "description": "Can make the game's characters and objects play their own sounds"
           },
           {
+            "const": "gfx.recolour",
+            "description": "Can change the colours of the game's own textures"
+          },
+          {
             "const": "progress.host",
             "description": "(Longshot's own system mods only) Can change your save's story progress, chests and collectibles"
           },
@@ -1449,6 +1453,10 @@
           {
             "const": "actors.sound",
             "description": "Can make the game's characters and objects play their own sounds"
+          },
+          {
+            "const": "gfx.recolour",
+            "description": "Can change the colours of the game's own textures"
           },
           {
             "const": "progress.host",

@@ -17,6 +17,11 @@
 //! 4. Each texture replaced has its numbers taken from the file the game is served for it ([`Game::served`]),
 //!    kept in `modcache/texture_hashes.txt` by the file's size and time so a later start reads only what changed.
 //!
+//! 5. Each texture a mod recolours (`gfx.recolour`, [`Recolour`]) that no pack's image replaces is a replacement too,
+//!    its image made when the renderer asks for it: the texture the game is served, decoded by the renderer's decoder
+//!    and recoloured ([`content::textures::tint`]). Nothing of it is written. While only the recolours change, the
+//!    packs are not looked at again: [`Scan::recoloured`] works from what the last start kept.
+//!
 //! The renderer then asks for the replacements and their images ([`State`], through `longshot-game`'s
 //! `game_texture_replacement*`). With no pack nothing is read: not the index, not a file of the game. Everything made
 //! here is made from the player's game and stays in `modcache/`, on the player's PC.
@@ -27,7 +32,7 @@
 //! own is drawn), and each change is a new stamp ([`title_logo_stamp`]), so a new logo is another replacement, as an
 //! edited pack image is.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -35,9 +40,11 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use content::assets::ktx2;
 use content::assets::png::{self, Image, encode_rgba};
 use content::textures::recipe::{self, Recipes};
+use content::textures::tint::{self, Spec};
 use content::textures::upscale::{self, Job};
 use content::textures::{
-    self as rules, HASHES_NAME, INDEX_NAME, Index, Known, MAX_DEPTH, MAX_DIRS, MAX_FILE, MAX_IMAGES, MAX_SIDE,
+    self as rules, Entry, HASHES_NAME, INDEX_NAME, Index, Known, MAX_DEPTH, MAX_DIRS, MAX_FILE, MAX_IMAGES, MAX_SIDE,
+    Shape,
 };
 
 use crate::disk::{Disk, EntryKind};
@@ -102,7 +109,33 @@ pub struct Pack {
     pub root: PathBuf,
 }
 
-/// One texture a pack replaces.
+/// A texture a mod recolours (`gfx.recolour`): its name as a pack's image names it (`<name>`, or `<file>/<name>` when
+/// several files have one so named) and the colour and pixels ([`Spec`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Recolour {
+    /// The texture, as `textures/<it>.png` would name it.
+    pub texture: String,
+    /// The mod that asks.
+    pub mod_id: String,
+    /// Its parts, in the order they are applied: each a colour and which pixels.
+    pub parts: Vec<Spec>,
+}
+
+/// A replacement's image made from the game's own texture, recoloured: the texture's file and name, and the parts.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Recoloured {
+    /// The texture's file, its RomFS path.
+    pub file: String,
+    /// Its name.
+    pub name: String,
+    /// How the served file's header said to decode the data its numbers are of: the file must still say the same when
+    /// the image is made, or the same data would decode as another picture.
+    pub shape: Shape,
+    /// Its parts, in the order they are applied.
+    pub parts: Vec<Spec>,
+}
+
+/// One texture a pack replaces, or a mod recolours.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Replacement {
     /// Its data's full hash.
@@ -120,6 +153,8 @@ pub struct Replacement {
     /// The image's size and time when read: an edited image is another replacement (a live one's: the logo's
     /// stamp, [`title_logo_stamp`]).
     pub stamp: (u64, u64),
+    /// A recolour's in place of an image file (`image` empty): another colour is another replacement.
+    pub recolour: Option<Recoloured>,
     /// A live one's part: its image the one a mod sets while the game runs ([`live_image`]), not `image`.
     pub live: Option<Live>,
     /// The texture's width, in pixels.
@@ -272,6 +307,24 @@ pub struct State {
     pub jobs: Vec<Job>,
     /// What to log, in order (`true`: a warning).
     pub log: Vec<(bool, String)>,
+    /// What a change of the recolours alone works from ([`Scan::recoloured`]).
+    pub scan: Scan,
+}
+
+/// What a start found of the packs, kept while they stay as they are: a recolour's new colour is worked out from it
+/// with no pack's folder walked and no index read again.
+#[derive(Debug, Default)]
+pub struct Scan {
+    /// The texture index (`None`: neither a pack nor a recolour has asked for it yet, or there is none).
+    index: Option<Arc<Index>>,
+    /// The textures a pack's image names, by their place in the index, and the pack.
+    picked: HashMap<usize, String>,
+    /// The packs' replacements, and the title logo's live ones.
+    packs: Vec<Replacement>,
+    /// The textures' numbers.
+    numbers: Numbers,
+    /// What the last look at the recolours logged: a line that still holds at the next is not said again.
+    said: HashSet<(bool, String)>,
 }
 
 static RECIPES: OnceLock<Recipes> = OnceLock::new();
@@ -289,10 +342,20 @@ pub fn target_level(target: usize) -> Option<(usize, &'static str)> {
     RECIPES.get()?.targets.get(target)?.as_ref().map(|s| (s.level, s.owner.as_str()))
 }
 
-/// Replacement `i`'s image decoded to RGBA8 (a PNG, or a KTX2 by its name), no side over `max_side` (0, or past
-/// [`MAX_SIDE`]: [`MAX_SIDE`]); why not, as the log says it.
-pub fn image(disk: &dyn Disk, r: &Replacement, max_side: u32) -> Result<Image, String> {
+/// Replacement `i`'s image decoded to RGBA8 (a PNG, or a KTX2 by its name; a recolour's made from the game's texture),
+/// no side over `max_side` (0, or past [`MAX_SIDE`]: [`MAX_SIDE`]); why not, as the log says it. `warn` gets what the log
+/// says of an image that is made all the same (a recolour's part that picks no pixel).
+pub fn image(
+    disk: &dyn Disk,
+    game: &dyn Game,
+    r: &Replacement,
+    max_side: u32,
+    warn: &mut Vec<String>,
+) -> Result<Image, String> {
     let max_side = if max_side == 0 || max_side > MAX_SIDE { MAX_SIDE } else { max_side };
+    if let Some(c) = &r.recolour {
+        return recoloured(game, c, (r.size, r.hash), max_side, warn);
+    }
     let file = disk.read(&r.image, MAX_FILE).map_err(|_| "it cannot be read, or is over 64 MB".to_owned())?;
     let ktx = r.image.extension().is_some_and(|e| e.eq_ignore_ascii_case("ktx2"));
     if ktx {
@@ -300,6 +363,46 @@ pub fn image(disk: &dyn Disk, r: &Replacement, max_side: u32) -> Result<Image, S
     } else {
         png::decode_rgba(&file, max_side).map_err(|e| e.to_string())
     }
+}
+
+/// A recolour's image: level 0 of the texture in the file the game is served for it, decoded by the renderer's decoder
+/// and recoloured. `matched` is the size and full hash of the data the replacement was made for: the file is read again
+/// here, later, and a mod's file switched or edited since serves other data, which is not recoloured in its place.
+fn recoloured(
+    game: &dyn Game,
+    c: &Recoloured,
+    matched: (u64, u64),
+    max_side: u32,
+    warn: &mut Vec<String>,
+) -> Result<Image, String> {
+    let b = game.read_served(&c.file).ok_or_else(|| format!("{} cannot be read", c.file))?;
+    let t = rules::find(&b, &c.name)
+        .filter(|t| t.kind == rules::Kind::Plain2d)
+        .ok_or_else(|| format!("{} has no plain 2D texture {}", c.file, c.name))?;
+    let data = t.bytes(&b).unwrap_or_default();
+    if (data.len() as u64, rules::full_hash(data)) != matched || t.shape() != c.shape {
+        return Err(format!("{} changed since its recolour was worked out (a mod's file switched or edited)", c.file));
+    }
+    if t.width > max_side || t.height > max_side {
+        return Err(format!("it is {}x{}, over the {max_side} a side the renderer takes", t.width, t.height));
+    }
+    let mut rgba = match game.decode(t.format, t.width, t.height, t.gobs, data) {
+        Decoded::Done(rgba) => rgba,
+        Decoded::NotTaken => return Err(format!("its format ({:x}) is not one the decoder takes", t.format)),
+        Decoded::Bad => return Err("it could not be decoded".to_owned()),
+        Decoded::NoDecoder => return Err("the renderer's texture decoder is not there".to_owned()),
+    };
+    let none = tint::apply(&c.parts, &mut rgba);
+    if none.len() == c.parts.len() {
+        return Err("none of its pixels is the part the recolour picks (its hue, look or lightness)".to_owned());
+    }
+    warn.extend(none.iter().map(|i| {
+        format!(
+            "none of its pixels is the recolour's part {} (its hue, look or lightness): the others are applied",
+            i + 1
+        )
+    }));
+    Ok(Image { width: t.width, height: t.height, rgba })
 }
 
 struct Log(Vec<(bool, String)>);
@@ -435,8 +538,17 @@ impl Walk<'_> {
 }
 
 /// The start: the packs among `mods` (each mod that loads and lists `gfx.textures`, in the Mods tab's order) read,
-/// with the recipes; `cache_dir` the mods' cache folder (`modcache/`).
-pub fn start(disk: &dyn Disk, game: &dyn Game, cache_dir: &Path, mods: &[Pack], title_logo: bool) -> State {
+/// with the recipes, and the mods' recolours (`recolours`, a later one of a texture in place of an earlier one; a
+/// pack's image wins over them); `cache_dir` the mods' cache folder (`modcache/`); `title_logo`: the title screen's
+/// logo's textures are live replacements too.
+pub fn start(
+    disk: &dyn Disk,
+    game: &dyn Game,
+    cache_dir: &Path,
+    mods: &[Pack],
+    recolours: &[Recolour],
+    title_logo: bool,
+) -> State {
     let mut log = Log(Vec::new());
     let mut recipes = Recipes::default();
     let mut packs: Vec<(&Pack, bool)> = Vec::new();
@@ -457,13 +569,13 @@ pub fn start(disk: &dyn Disk, game: &dyn Game, cache_dir: &Path, mods: &[Pack], 
     }
     let mut state = State { recipes, ..State::default() };
     let title_logo = if title_logo { game.title_logo() } else { None };
-    // (no pack and no title logo asked for: nothing read, not even the index)
-    let Some(index) =
-        (!packs.is_empty() || title_logo.is_some()).then(|| read_index(disk, game, cache_dir, &mut log)).flatten()
-    else {
+    // (no pack, no recolour and no title logo asked for: nothing read, not even the index)
+    let wanted = !packs.is_empty() || !recolours.is_empty() || title_logo.is_some();
+    let Some(index) = wanted.then(|| read_index(disk, game, cache_dir, &mut log)).flatten().map(Arc::new) else {
         state.log = log.0;
         return state;
     };
+    let mut numbers = Numbers::read(disk, game, cache_dir);
     let mut picks: HashMap<usize, (PathBuf, String)> = HashMap::new();
     let mut images = 0;
     for (m, own) in &packs {
@@ -551,42 +663,200 @@ pub fn start(disk: &dyn Disk, game: &dyn Game, cache_dir: &Path, mods: &[Pack], 
         }
         LOGO_FOUND.store(!live.is_empty(), Ordering::Relaxed);
     }
-    // (each picked texture's numbers, from the file the game is served for it: a file at a time)
-    // (kept for one build of the game: the game's own files have no time, and an update may keep their sizes)
-    let hashes_path = cache_dir.join(HASHES_NAME);
-    let head = format!("# game {}\n", game.build());
-    let mut known: Vec<Known> = disk
-        .read(&hashes_path, 64 << 20)
-        .ok()
-        .filter(|t| t.starts_with(head.as_bytes()))
-        .map(|t| rules::known_parse(&String::from_utf8_lossy(&t)))
-        .unwrap_or_default();
-    let read_count = known.len();
-    let mut used = vec![false; known.len()];
-    let lookup: HashMap<(String, String), usize> =
-        known.iter().enumerate().map(|(i, k)| ((k.source.clone(), k.name.clone()), i)).collect();
-    let mut order: Vec<usize> = picks.keys().chain(live.keys()).copied().collect();
-    order.sort_by(|&a, &b| index.entries()[a].file.cmp(&index.entries()[b].file).then(a.cmp(&b)));
-    let (mut from_cache, mut missing) = (0, 0);
-    let mut file: Option<(String, Option<Vec<u8>>)> = None;
-    for k in order {
+    let mut found = Vec::with_capacity(picks.len() + live.len());
+    for (k, n) in numbers.of(game, &index, picks.keys().chain(live.keys()).copied().collect(), &mut log) {
         let e = &index.entries()[k];
-        let Some(served) = game.served(&e.file) else {
-            missing += 1;
-            if missing <= 8 {
-                log.warn(format!("texture packs: {} cannot be read: {} is not replaced", e.file, e.label()));
-            }
-            continue;
-        };
-        let was = lookup
-            .get(&(served.source.clone(), e.name.clone()))
-            .copied()
-            .filter(|&i| known[i].file_size == served.size && known[i].mtime == served.mtime);
-        let numbers = if let Some(i) = was {
-            used[i] = true;
-            from_cache += 1;
-            known[i].clone()
+        found.push(if let Some(&part) = live.get(&k) {
+            Replacement { live: Some(part), ..n.replacement(e, "the title screen") }
         } else {
+            let (image, id) = &picks[&k];
+            let stamp = disk.meta(image).unwrap_or_default();
+            Replacement { image: image.clone(), stamp, ..n.replacement(e, id) }
+        });
+    }
+    let mut scan = Scan {
+        index: Some(index),
+        picked: picks.into_iter().map(|(k, (_, id))| (k, id)).collect(),
+        packs: found,
+        numbers,
+        said: HashSet::new(),
+    };
+    state.replacements = scan.with(game, recolours, &mut log);
+    scan.numbers.write(disk, cache_dir, true);
+    log.info(format!(
+        "texture packs: {} textures replaced ({} known from the last start)",
+        state.replacements.iter().filter(|r| r.live.is_none()).count(),
+        scan.numbers.from_cache
+    ));
+    state.scan = scan;
+    state.log = log.0;
+    state
+}
+
+impl Scan {
+    /// The texture index, once a pack or a recolour had it read.
+    #[must_use]
+    pub fn index(&self) -> Option<&Arc<Index>> {
+        self.index.as_ref()
+    }
+
+    /// The replacements on with these recolours and the packs as the start found them, and what to log that the last look
+    /// did not: what [`start`] gives when only the recolours changed since, no pack looked at again.
+    pub fn recoloured(
+        &mut self,
+        disk: &dyn Disk,
+        game: &dyn Game,
+        cache_dir: &Path,
+        recolours: &[Recolour],
+    ) -> (Vec<Replacement>, Vec<(bool, String)>) {
+        let mut log = Log(Vec::new());
+        if self.index.is_none() && !recolours.is_empty() {
+            // (the run's first recolour, and no pack on)
+            self.index = read_index(disk, game, cache_dir, &mut log).map(Arc::new);
+            self.numbers = Numbers::read(disk, game, cache_dir);
+        }
+        let before = std::mem::take(&mut self.said);
+        let replacements = self.with(game, recolours, &mut log);
+        // (the numbers of a recolour no longer on stay, for when it is on again: the next start leaves them out)
+        self.numbers.write(disk, cache_dir, false);
+        // (a mod that keeps changing one colour would repeat what is said of every other recolour each time)
+        log.0.retain(|line| !before.contains(line));
+        (replacements, log.0)
+    }
+
+    /// The packs' replacements, then those of the recolours of the textures no pack's image replaces.
+    fn with(&mut self, game: &dyn Game, recolours: &[Recolour], log: &mut Log) -> Vec<Replacement> {
+        let from = log.0.len();
+        let all = self.recolours_with(game, recolours, log);
+        self.said = log.0[from..].iter().cloned().collect();
+        all
+    }
+
+    fn recolours_with(&mut self, game: &dyn Game, recolours: &[Recolour], log: &mut Log) -> Vec<Replacement> {
+        let mut all = self.packs.clone();
+        let Some(index) = self.index.clone() else { return all };
+        // (each with its place among the recolours: the later, the later asked)
+        let mut tinted: HashMap<usize, (usize, &Recolour)> = HashMap::new();
+        for (asked, c) in recolours.iter().enumerate() {
+            match index.resolve(&c.texture) {
+                Err(why) => {
+                    log.warn(format!("texture recolours: {}: {} is not recoloured: {why}", c.mod_id, c.texture));
+                }
+                Ok(k) => {
+                    if let Some(by) = self.picked.get(&k) {
+                        log.info(format!(
+                            "texture recolours: {}: {} is not recoloured: {by}'s texture pack replaces it",
+                            c.mod_id,
+                            index.entries()[k].label()
+                        ));
+                    } else {
+                        tinted.insert(k, (asked, c));
+                    }
+                }
+            }
+        }
+        // (a pack's image wins over a recolour of the same data, as the renderer knows a replacement by its data's size
+        //  and hash: another texture's recolour with the same bytes would otherwise take the pack's place; the title
+        //  logo's live ones are on only while a logo is set, and win only then: `longshot-game`'s `with_logo`)
+        let packed: HashSet<(u64, u64)> =
+            self.packs.iter().filter(|r| r.live.is_none()).map(|r| (r.size, r.hash)).collect();
+        let numbered = self.numbers.of(game, &index, tinted.keys().copied().collect(), log);
+        // (so do two recolours of textures with the same data: the last asked is the one)
+        let mut last: HashMap<(u64, u64), usize> = HashMap::new();
+        for (k, n) in &numbered {
+            let l = last.entry((n.size, n.hash)).or_insert(*k);
+            if tinted[k].0 > tinted[l].0 {
+                *l = *k;
+            }
+        }
+        for (k, n) in numbered {
+            let (e, c) = (&index.entries()[k], tinted[&k].1);
+            if packed.contains(&(n.size, n.hash)) {
+                log.info(format!(
+                    "texture recolours: {}: {} is not recoloured: a texture pack replaces the same data",
+                    c.mod_id,
+                    e.label()
+                ));
+                continue;
+            }
+            let wins = last[&(n.size, n.hash)];
+            if wins != k {
+                // (the same parts on the same data: it shows them all the same)
+                if tinted[&wins].1.parts != c.parts {
+                    log.info(format!(
+                        "texture recolours: {}: {} is not recoloured: it holds the same data as {}, recoloured later by {}",
+                        c.mod_id,
+                        e.label(),
+                        index.entries()[wins].label(),
+                        tinted[&wins].1.mod_id
+                    ));
+                }
+                continue;
+            }
+            let made =
+                Recoloured { file: e.file.clone(), name: e.name.clone(), shape: n.shape, parts: c.parts.clone() };
+            all.push(Replacement { recolour: Some(made), ..n.replacement(e, &c.mod_id) });
+        }
+        all
+    }
+}
+
+/// The textures' numbers worked out so far, those of the last start read from the cache folder.
+#[derive(Debug, Default)]
+struct Numbers {
+    /// What the kept file starts with: they are kept for one build of the game (its own files have no time, and an
+    /// update may keep their sizes).
+    head: String,
+    known: Vec<Known>,
+    /// Asked for since [`Numbers::read`], each of `known`.
+    used: Vec<bool>,
+    /// `known`'s places, by the served file and the texture's name.
+    places: HashMap<(String, String), usize>,
+    /// How many were taken as they were kept.
+    from_cache: usize,
+    /// Some are not in the kept file.
+    grown: bool,
+}
+
+impl Numbers {
+    fn read(disk: &dyn Disk, game: &dyn Game, cache_dir: &Path) -> Numbers {
+        let head = format!("# game {}\n", game.build());
+        let known: Vec<Known> = disk
+            .read(&cache_dir.join(HASHES_NAME), 64 << 20)
+            .ok()
+            .filter(|t| t.starts_with(head.as_bytes()))
+            .map(|t| rules::known_parse(&String::from_utf8_lossy(&t)))
+            .unwrap_or_default();
+        let places = known.iter().enumerate().map(|(i, k)| ((k.source.clone(), k.name.clone()), i)).collect();
+        Numbers { head, used: vec![false; known.len()], known, places, from_cache: 0, grown: false }
+    }
+
+    /// The numbers of the index's textures `keys`, each from the file the game is served for it (a file at a time, in
+    /// the files' order); one with none is left out, and said.
+    fn of(&mut self, game: &dyn Game, index: &Index, mut keys: Vec<usize>, log: &mut Log) -> Vec<(usize, Numbered)> {
+        keys.sort_by(|&a, &b| index.entries()[a].file.cmp(&index.entries()[b].file).then(a.cmp(&b)));
+        let mut missing = 0;
+        let mut file: Option<(String, Option<Vec<u8>>)> = None;
+        let mut out = Vec::with_capacity(keys.len());
+        for k in keys {
+            let e = &index.entries()[k];
+            let Some(served) = game.served(&e.file) else {
+                missing += 1;
+                if missing <= 8 {
+                    log.warn(format!("texture packs: {} cannot be read: {} is not replaced", e.file, e.label()));
+                }
+                continue;
+            };
+            let at = (served.source.clone(), e.name.clone());
+            let was = self.places.get(&at).copied();
+            if let Some(i) =
+                was.filter(|&i| self.known[i].file_size == served.size && self.known[i].mtime == served.mtime)
+            {
+                self.used[i] = true;
+                self.from_cache += 1;
+                out.push((k, Numbered::of(&self.known[i])));
+                continue;
+            }
             if file.as_ref().is_none_or(|(f, _)| f != &e.file) {
                 file = Some((e.file.clone(), game.read_served(&e.file)));
             }
@@ -601,46 +871,81 @@ pub fn start(disk: &dyn Disk, game: &dyn Game, cache_dir: &Path, mods: &[Pack], 
             };
             let data = t.bytes(b).unwrap_or_default();
             let n = Known {
-                source: served.source.clone(),
+                source: served.source,
                 name: e.name.clone(),
                 file_size: served.size,
                 mtime: served.mtime,
                 signature: rules::signature(data),
                 hash: rules::full_hash(data),
                 size: data.len() as u64,
+                shape: t.shape(),
             };
-            known.push(n.clone());
-            used.push(true);
-            n
-        };
-        let (image, mod_id) = picks.remove(&k).unwrap_or_default();
-        let part = live.get(&k).copied();
-        let stamp = if part.is_some() { (0, 0) } else { disk.meta(&image).unwrap_or_default() };
-        state.replacements.push(Replacement {
-            stamp,
-            hash: numbers.hash,
-            signature: numbers.signature,
-            size: numbers.size,
-            image,
+            out.push((k, Numbered::of(&n)));
+            self.grown = true;
+            // (a file edited since takes the place of what was known of it)
+            if let Some(i) = was {
+                self.known[i] = n;
+                self.used[i] = true;
+            } else {
+                self.places.insert(at, self.known.len());
+                self.known.push(n);
+                self.used.push(true);
+            }
+        }
+        out
+    }
+
+    /// Those worked out, kept for the next start when the kept file lacks some; with `prune`, those not asked for are
+    /// left out of it.
+    fn write(&mut self, disk: &dyn Disk, cache_dir: &Path, prune: bool) {
+        let stale = prune && self.used.iter().any(|u| !u);
+        if !self.grown && !stale {
+            return;
+        }
+        if stale {
+            let mut used = self.used.iter();
+            self.known.retain(|_| used.next().is_some_and(|u| *u));
+            self.used = vec![true; self.known.len()];
+            self.places = self.known.iter().enumerate().map(|(i, k)| ((k.source.clone(), k.name.clone()), i)).collect();
+        }
+        self.grown = false;
+        let _ = disk.make_dirs(cache_dir)
+            && disk.write_atomic(
+                &cache_dir.join(HASHES_NAME),
+                format!("{}{}", self.head, rules::known_text(&self.known)).as_bytes(),
+            );
+    }
+}
+
+/// What a replacement takes of a texture's [`Known`].
+struct Numbered {
+    hash: u64,
+    signature: u64,
+    size: u64,
+    shape: Shape,
+}
+
+impl Numbered {
+    fn of(k: &Known) -> Numbered {
+        Numbered { hash: k.hash, signature: k.signature, size: k.size, shape: k.shape }
+    }
+
+    /// The index's texture `e` replaced for `mod_id`: by what, the caller says (`image`, `recolour` or `live`).
+    fn replacement(&self, e: &Entry, mod_id: &str) -> Replacement {
+        Replacement {
+            hash: self.hash,
+            signature: self.signature,
+            size: self.size,
+            image: PathBuf::new(),
             label: e.label(),
-            mod_id: if part.is_some() { "the title screen".to_owned() } else { mod_id },
-            live: part,
+            mod_id: mod_id.to_owned(),
+            stamp: (0, 0),
+            recolour: None,
+            live: None,
             width: e.width,
             height: e.height,
-        });
+        }
     }
-    // (what was worked out, kept for the next start: this run's alone)
-    if known.len() > read_count || used.iter().any(|u| !u) {
-        let keep: Vec<Known> = known.into_iter().zip(used).filter_map(|(k, u)| u.then_some(k)).collect();
-        let _ = disk.make_dirs(cache_dir)
-            && disk.write_atomic(&hashes_path, format!("{head}{}", rules::known_text(&keep)).as_bytes());
-    }
-    log.info(format!(
-        "texture packs: {} textures replaced ({from_cache} known from the last start)",
-        state.replacements.iter().filter(|r| r.live.is_none()).count()
-    ));
-    state.log = log.0;
-    state
 }
 
 /// A job's pictures, then its `job.json` (off the game's start: a thread of `longshot-game`'s). Each texture's

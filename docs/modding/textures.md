@@ -20,6 +20,7 @@ the endless loading screens that oversized RomFS textures do, and your images ar
 - [If a texture is not replaced](#if-a-texture-is-not-replaced)
 - [Recipes](#recipes)
 - [Upscale recipes](#upscale-recipes)
+- [Recolouring the game's textures](#recolouring-the-games-textures)
 - [How it works](#how-it-works)
 
 ## What a pack is
@@ -47,7 +48,8 @@ mods/
 ```
 
 `gfx.textures` is a low permission: a pack can change how the game looks, and nothing else. A pack has no script (`runtime`
-and `entry` are left out); a script mod cannot ask for `gfx.textures` yet. Turn the pack on in the Insert menu's Mods tab, or
+and `entry` are left out); a script mod cannot ask for `gfx.textures` yet (it recolours with `gfx.recolour`:
+[below](#recolouring-the-games-textures)). Turn the pack on in the Insert menu's Mods tab, or
 in the launcher; in a running game it
 takes effect [at once](#changes-while-the-game-runs).
 
@@ -146,7 +148,7 @@ RomFS mod) changes what the texture is: a pack's image then replaces that mod's 
 - `texture packs: <mod>: <image>: <why> (the game's own texture is drawn)`: the PNG could not be read;
 
 and while the game runs, `vk: texture packs: texture #... : <file>:<name> from <mod>` for the first textures replaced.
-A change of the packs logs `vk: texture packs: <n> textures are replaced when the game uploads them` again.
+A change of the packs logs `vk: texture packs: <n> textures are replaced when the game uploads them (list <number>)` again (the first 8 times, then every 500th).
 
 The texture is recognised by its bytes, which is checked against the game's file when it is uploaded. That the two are the
 same, byte for byte, for every texture is the part not yet confirmed in a game run (spike S5); a texture whose upload
@@ -234,6 +236,52 @@ What happens on the player's PC:
 
 The game never runs a model and never fetches anything for a recipe. A recipe is data, and may be all a mod has (no
 `textures/` folder). A mod has one upscale recipe; 64 mods at most have one.
+
+## Recolouring the game's textures
+
+A script mod can recolour one of the game's own colour textures while the game runs, with no image of its own:
+`gfx.textures.recolour` (permission `gfx.recolour`, low). The texture the game is served is read on the player's PC,
+decoded by the renderer's decoder, recoloured, and swapped in as a pack's image is, never written to the disk. Every
+model that samples the texture shows the colour, whichever shader draws it: a sword's blade, which no program hook
+reaches, takes it as its hilt does.
+
+```ts
+import gfx from "longshot/gfx";   // permissions = ["gfx.recolour"]
+
+// the Master Sword's steel red, its violet guard and gold kept: the near-grey, light pixels only
+gfx.textures.recolour("Mt_Weapon_Sword_Master_Alb", "#d02030", { look: "metal", lightLow: 0.55 });
+// the Kokiri Sword's blade gold, its wooden hilt and red eye kept
+gfx.textures.recolour("Mt_Weapon_Sword_Kokiri_Alb", "#e0b040", { look: "metal", lightLow: 0.52 });
+// several parts of one texture: the Kokiri Sword's blade blue, its wooden hilt green, the red eye kept
+gfx.textures.recolour("Mt_Weapon_Sword_Kokiri_Alb", [
+  { colour: "#2060e0", look: "metal", lightLow: 0.52 },
+  { colour: "#20c040", hue: 25, width: 12, look: "cloth", lightHigh: 0.5 },
+]);
+gfx.textures.recolour("Mt_Weapon_Sword_Kokiri_Alb", null);   // the game's own again
+```
+
+- **Which pixels** (`select`): a hue band (`hue`, `width`), a look (`plain`, `cloth`, `whole`, `metal`, `sheen`,
+  `vivid`: which chroma counts) and a lightness window (`lightLow`, `lightHigh`, OKLab, soft edged). Each pixel is a
+  weight from 0 to 1; the part's mean colour lands on the picked one, its shading kept as brightness, and two shades
+  that differed in the game still differ. `metal` takes the near-grey pixels instead of the colourful ones and paints
+  them flat: steel and silver, which have no hue to pick. The rules are the ones ootrr's cosmetics recolour the same
+  textures by when a seed is built (`content::textures::tint`).
+- **How far** (`strength`, 0 to 1): 1, or left out, moves the part all the way to the colour; less is a tint.
+- **Several parts**: a list in the colour's place, 1 to 8 objects of a `colour` and `select`'s fields. Each part is
+  picked from the texture as the game has it, never from what another part made of it, then they are applied in order:
+  where two pick the same pixel, the later goes over. A part that picks no pixel is said in the log, the others applied.
+- **Names** are a pack image's ([above](#naming-the-games-textures)), and only of colour textures (`_Alb`). `<name>` and
+  `<file>/<name>` of one texture are one recolour: a call by either takes the place of the last, or clears it.
+- **A pack's image wins**: a texture a pack replaces is not recoloured (the log says so).
+- **A change shows a moment later**: the recolours are handed on once they have been still for a few frames, then the
+  texture is made again off the game's threads. The first recolour of a run reads the texture index, as a pack's start
+  does; the first one ever makes it (a minute or more, once). A mod has at most 64 recolours, the mods 256; they last
+  until cleared or the mod stops.
+- **Shared textures**: a texture several models use changes on all of them.
+- **Not every colour is the texture's**: a part whose colour does not come from the texture you name keeps it, whatever
+  its pixels are made. The Master Sword's guard stays violet with the whole of `Mt_Weapon_Sword_Master_Alb` recoloured.
+- **Channel order**: the pixels are the texture's as stored; a texture whose channels the game reads in another order
+  is recoloured on the stored ones.
 
 ## How it works
 

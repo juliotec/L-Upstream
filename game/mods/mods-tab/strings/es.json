@@ -188,6 +188,7 @@
  "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor": "Puede dibujar sus propios marcadores en el mapa y el minimapa, mostrar u ocultar los iconos del mapa del juego, y mover el cursor y la planta del mapa",
  "Can make Navi say one of her lines": "Puede hacer que Navi diga una de sus frases",
  "Can make the game's characters and objects play their own sounds": "Puede hacer que los personajes y objetos del juego reproduzcan sus propios sonidos",
+ "Can change the colours of the game's own textures": "Puede cambiar los colores de las texturas propias del juego",
  "Can change your save's story progress, chests and collectibles": "Puede cambiar el progreso de la historia, los cofres y los coleccionables de tu partida",
  "{option} (changed)": "{option} (modificado)",
  "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "Nada de este mod está en el juego hasta que lo permitas. Una vez permitido, se carga en el próximo inicio.",

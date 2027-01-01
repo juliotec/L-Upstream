@@ -15,7 +15,7 @@ union Info { VkDescriptorBufferInfo b; VkDescriptorImageInfo i; };
 static_assert(sizeof(VkDescriptorBufferInfo) == 24 && sizeof(VkDescriptorImageInfo) == 24);
 struct alignas(64) Pkt {
     const uint8_t* at; const Program* p; PipeEntry* pe; uint64_t bind_gen;
-    uint64_t sig, reg, dgen, sgen, hooks;
+    uint64_t sig, reg, dgen, sgen, hooks, pack;   // (pack: texture_pack_generation)
     uint64_t stamp, pipe_key, desc_prev, vb_prev;   // (the packets the changes are against)
     uint64_t seq; VkBuffer ib; uint64_t ibo; uint32_t epoch; uint8_t desc_ok, vb_ok, ib_ok, why, by_memory;
     uint8_t n_w, n_d, full, n_ubo, n_touch, n_miss, n_special, n_depth, vb_first, vb_count, n_pool;
@@ -31,7 +31,7 @@ struct alignas(64) Pkt {
     uint32_t n_info; VkPipelineLayout layout;
     AheadReads reads;
 };
-struct Learn { int kind; uint32_t handle; uint8_t vt, depth, flags; uint32_t ver; uint64_t key; void* a; void* b; void* c; uint32_t id = 0; uint64_t sgen = 0; };   // (1 texture, 2 pipeline)
+struct Learn { int kind; uint32_t handle; uint8_t vt, depth, flags; uint32_t ver; uint64_t key; void* a; void* b; void* c; uint32_t id = 0; uint64_t sgen = 0, pack = 0; };   // (1 texture, 2 pipeline)
 struct RtPub { uint64_t hash = 0, sig = 0; uint8_t types[8]{}; int n = 0; uint32_t samples = 1; VkFormat f[8]{}; VkFormat depth{}; };
 struct Op { uint8_t kind, ns, is_ptr, depth; uint32_t index, used, count, binding; VkImageViewType vt; const Stage* st; const Shader::TextureDescriptor* t; };
 struct Recipe { uint64_t key = 0, variant = 0; uint8_t why = 0, odd = 0; bool by_memory = true; std::vector<Op> ops; };   // (by_memory: which variant is drawn may hang on uniform or storage memory)
@@ -101,7 +101,7 @@ struct Helper {
     RtPub rt;
     Targets at;
     uint64_t seq = 0, desc_last = 0, vb_last = 0;   // (packets are numbered from 1; 0: none)
-    uint64_t versions = 0, sgen = 0;
+    uint64_t versions = 0, sgen = 0, pack = 0;   // (pack: the texture_pack_generation `content` is of)
     HBank bank[2][kNvnStages];
     std::vector<uint8_t> bytes = std::vector<uint8_t>(16u << 20);
     uint64_t pos = 0;
@@ -179,7 +179,8 @@ static uint64_t handle_content(uint32_t handle, uint32_t vt, uint32_t depth) {
     return x | 1;
 }
 static bool by_content(Helper& H, uint32_t handle, uint32_t vt, uint32_t depth, uint64_t dgen) {
-    if (!handle) return false;
+    // (a pack's image came or went since H.pack was read: the table is of the images now, and `content` may name one before)
+    if (!handle || H.tex->pack_gen != H.pack) return false;
     const uint32_t ver = texture_slot_version((int)(handle & 0xFFFFF));
     const uint64_t x = handle_content(handle, vt, depth);
     const auto it = x ? H.content.find(x) : H.content.end();
@@ -201,6 +202,7 @@ static void learn_drain(Helper& H) {
             continue;
         }
         if (l.sgen != H.sgen) continue;   // (its sampler may be retired or registered anew since)
+        if (l.pack != H.pack) continue;   // (its view may be of a pack's image that went since)
         if (!l.handle) {
             H.tex->zero_sampler[l.depth] = (VkSampler)l.a;
             continue;
@@ -457,10 +459,11 @@ static void targets_seen(const NvnState& s, const Targets& at) {
 static bool usable(Pkt& k, const NvnState& s, const Targets& at) {   // (its descriptors and buffers)
     if (memory_tail_open()) return c.gens++, c.gen[5]++, false;   // (async DLSS: the frame's tail binds copies, which the helper does not know)
     if (k.hooks != hooks_generation()) return c.gens++, c.gen[5]++, false;
+    if (k.pack != texture_pack_generation()) return c.gens++, c.gen[5]++, false;   // (a pack's image, a recolour's, came or went)
     const int g = k.reg != registrations_generation() || k.sgen != sampler_registrations_generation() ? 0 : k.epoch != texture_epoch() ? 1 : k.bind_gen != s.bind_gen ? 2
                   : k.stamp != ahead_ident.load(std::memory_order_relaxed) ? 3 : k.dgen != texture_destroy_generation() ? 4 : -1;
     if (g >= 0) return c.gens++, c.gen[g]++, false;
-    if (!effects(k) || k.dgen != texture_destroy_generation() || k.stamp != ahead_ident.load(std::memory_order_relaxed)) return c.gens++, c.gen[5]++, false;
+    if (!effects(k) || k.pack != texture_pack_generation() || k.dgen != texture_destroy_generation() || k.stamp != ahead_ident.load(std::memory_order_relaxed)) return c.gens++, c.gen[5]++, false;
     for (int i = 0; i < k.n_depth; i++)
         if (k.depth[i] == at.depth && depth_writes_enabled(s, at)) return c.depth++, false;   // (read only: both as the packet has it)
     if (k.desc_ok)
@@ -569,12 +572,12 @@ static void teach_textures(const Pkt& k) {
         c.miss_all++, c.miss_no += !r.hit;
         if (!r.hit) continue;
         teach({1, m.handle, m.vt, m.depth, (uint8_t)((r.nonzero_dummy ? 1 : 0) | (r.depth_img ? 2 : 0)), (uint32_t)(r.fp_word >> 20), dg, (void*)r.img.sampler,
-               (void*)r.img.imageView, r.tex, r.tex ? r.tex->id : 0, sg});
+               (void*)r.img.imageView, r.tex, r.tex ? r.tex->id : 0, sg, t.pack_gen});
     }
 }
 static void check(const Pkt& k, const DescWriter& d, const Program& p) {
     if (eyes::drawing) return;   // (the helper has the game's buffers: bind_desc puts the cameras' copies in)
-    if (memory_tail_open() || k.reg != registrations_generation() || k.sgen != sampler_registrations_generation() || k.epoch != texture_epoch() || k.stamp != ahead_ident.load(std::memory_order_relaxed) || k.dgen != texture_destroy_generation()) {
+    if (memory_tail_open() || k.pack != texture_pack_generation() || k.reg != registrations_generation() || k.sgen != sampler_registrations_generation() || k.epoch != texture_epoch() || k.stamp != ahead_ident.load(std::memory_order_relaxed) || k.dgen != texture_destroy_generation()) {
         c.gens++;   // (it would have been refused)
         return;
     }
@@ -679,6 +682,8 @@ void ahead_prepare(const NvnState& s, const DrawArgs& d, const uint8_t* op, bool
     }
     const uint64_t sgen = sampler_registrations_generation();   // (read first: a change after it refuses the packet)
     if (H.sgen != sgen) H.sgen = sgen, H.content.clear();   // (the samplers kept by content: sync_generations empties the other table)
+    const uint64_t pack = texture_pack_generation();   // (as sgen)
+    if (H.pack != pack) H.pack = pack, H.content.clear();
     learn_drain(H);
     if (H.rt_serial != s.rt_serial || !H.rt_ok) {
         const uint64_t hash = rt_hash(s.rt);
@@ -708,7 +713,7 @@ void ahead_prepare(const NvnState& s, const DrawArgs& d, const uint8_t* op, bool
     const uint64_t seq = ++H.seq;
     Pkt& k = sh.ring[seq % kRing];
     k.by_memory = 1, k.at = op, k.p = p, k.bind_gen = s.bind_gen, k.sig = H.rt.sig, k.seq = seq, k.pe = nullptr, k.pipe_key = 0;
-    k.reg = registrations_generation(), k.dgen = texture_destroy_generation(), k.sgen = sgen, k.hooks = hooks_generation();
+    k.reg = registrations_generation(), k.dgen = texture_destroy_generation(), k.sgen = sgen, k.hooks = hooks_generation(), k.pack = pack;
     k.stamp = ahead_ident.load(std::memory_order_acquire), k.epoch = texture_epoch();
     k.n_w = k.n_d = k.full = k.n_ubo = k.n_touch = k.n_pool = k.n_miss = k.n_special = k.n_depth = k.n_tex = k.desc_ok = k.vb_ok = k.ib_ok = 0;
     tex_desc_memo::sync_generations(*H.tex, k.reg, k.sgen, texture_slot_version, true);

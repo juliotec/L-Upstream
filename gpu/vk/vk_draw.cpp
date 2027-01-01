@@ -7858,6 +7858,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                         continue;
                     }
                     const uint32_t pre_slot_ver = texture_slot_version((int)(handle & 0xFFFFF));
+                    const uint64_t pre_pack_gen = texture_pack_generation();   // (a pack's image that comes or goes meanwhile: not kept)
                     desc_fp_note(handle);
                     Texture* tex = nullptr;
                     upload_defer_ok = tm_defer;
@@ -7886,7 +7887,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                         tex_desc_memo::sync_generations(*tm_st, tm_reg, tm_sgen, texture_slot_version, desc_span_fast_on());
                     }
                     if (handle != 0 && samp != VK_NULL_HANDLE && (raw_view != VK_NULL_HANDLE || tex == nullptr) &&
-                        texture_slot_version((int)(handle & 0xFFFFF)) == pre_slot_ver) {
+                        texture_slot_version((int)(handle & 0xFFFFF)) == pre_slot_ver && texture_pack_generation() == pre_pack_gen) {
                         tm_st->next_dcc_shadow = dcc_shadow_sample;
                         tex_desc_memo::store(*tm_st, handle, vt, d.is_depth, tm_defer, samp, raw_view, tex, depth_img,
                                              tm_dgen, pre_slot_ver, tm_epoch);
@@ -7939,6 +7940,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                                                         texture_slot_version);
                 }
                 const uint32_t pre_slot_ver = (tm_mode == 2 && !is_table) ? texture_slot_version((int)(handle & 0xFFFFF)) : 0;
+                const uint64_t pre_pack_gen = texture_pack_generation();
                 const bool prev_fp_dummy = desc_fp_dummy;
                 const size_t prev_fp_n = tm_fp ? tm_fp->size() : 0;
                 desc_fp_note(handle);   // (Descriptor reuse)
@@ -8056,7 +8058,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     if (handle == 0 && sampler != VK_NULL_HANDLE) {
                         tm_st->zero_sampler[d.is_depth ? 1 : 0] = sampler;
                     } else if (handle != 0 && sampler != VK_NULL_HANDLE && (raw_view != VK_NULL_HANDLE || tex == nullptr) &&
-                               texture_slot_version((int)(handle & 0xFFFFF)) == pre_slot_ver) {
+                               texture_slot_version((int)(handle & 0xFFFFF)) == pre_slot_ver && texture_pack_generation() == pre_pack_gen) {
                         tm_st->next_dcc_shadow = dcc_shadow_sample;
                         tex_desc_memo::store(*tm_st, handle, vt, d.is_depth, tm_defer, sampler, raw_view, tex, depth_img,
                                              tm_dgen, pre_slot_ver, tm_epoch);

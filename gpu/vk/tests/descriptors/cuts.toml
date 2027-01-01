@@ -393,8 +393,15 @@ replace = [
 [[tdm_memo.mutant]]
 name = "skip_samp_sync"
 replace = [
-  ["if (!non_wiping || st.gen_tag == 0 || st.samp_gen != samp_gen) {", "if (!non_wiping || st.gen_tag == 0 || ((void)samp_gen, false)) {"],
-  ["st.reg_gen != reg_gen || st.samp_gen != samp_gen) {", "st.reg_gen != reg_gen || ((void)samp_gen, false)) {"],
+  ["if (!non_wiping || st.gen_tag == 0 || st.samp_gen != samp_gen ||", "if (!non_wiping || st.gen_tag == 0 || ((void)samp_gen, false) ||"],
+  ["st.reg_gen != reg_gen || st.samp_gen != samp_gen ||", "st.reg_gen != reg_gen || ((void)samp_gen, false) ||"],
+]
+
+[[tdm_memo.mutant]]
+name = "skip_pack_sync"
+replace = [
+  [" || st.pack_gen != pack_gen) {", ") {"],
+  [" || st.pack_gen != texture_pack_generation()) {", ") {"],
 ]
 
 [bank_cache]
@@ -462,6 +469,16 @@ name = "the slot's version is not read again after the slot"
 replace = [["x && texture_slot_version(slot) == l.ver)", "x)"]]
 output = "the texture of a slot registered meanwhile"
 
+[[ah_learn.mutant]]
+name = "a view taught before a pack's image changed is kept"
+replace = [["if (l.pack != H.pack) continue;", ""]]
+output = "the old image's view"
+
+[[ah_learn.mutant]]
+name = "what is kept by content is not asked of the packs"
+replace = [["!handle || H.tex->pack_gen != H.pack", "!handle"]]
+output = "the old image's view"
+
 [ah_effects]
 source = "gpu/vk/ahead_draw.h"
 between = ["static void teach(const Learn& l) {", "static void targets_seen("]
@@ -478,6 +495,11 @@ block = "static bool usable("
 [[ah_usable.mutant]]
 name = "a change of the mods' hooks is not asked"
 replace = [["if (k.hooks != hooks_generation())", "if (false)"]]
+output = "a stale packet was taken"
+
+[[ah_usable.mutant]]
+name = "a pack's image that came or went is not asked"
+replace = [["if (k.pack != texture_pack_generation())", "if (false)"], ["!effects(k) || k.pack != texture_pack_generation()", "!effects(k)"]]
 output = "a stale packet was taken"
 
 [ah_bind_desc]

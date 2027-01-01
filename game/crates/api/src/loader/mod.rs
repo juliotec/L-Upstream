@@ -627,6 +627,8 @@ pub struct Loader {
     textures_from: Vec<(String, PathBuf)>,
     /// Their set or their images changed since ([`Loader::take_textures_changed`]).
     textures_changed: bool,
+    /// The files the layers serve changed since ([`Loader::take_served_changed`]): a recolour's texture may be another.
+    served_changed: bool,
     /// The mods switched while the game runs whose files the layers serve now (ids, in the list's order).
     files_from: Vec<String>,
     /// The mods of `files_from` that are off or gone and still served: nothing could be built without them.
@@ -1364,6 +1366,7 @@ impl Loader {
             reshade_changed: false,
             textures_from: Vec::new(),
             textures_changed: false,
+            served_changed: false,
             files_from: Vec::new(),
             stale_files: Vec::new(),
             restart_note: &crate::services::restart_note::RESTART_NOTE,
@@ -2362,6 +2365,12 @@ impl Loader {
     /// removed, or a watched `textures/` folder changed. Asked once a change.
     pub fn take_textures_changed(&mut self) -> bool {
         std::mem::take(&mut self.textures_changed)
+    }
+
+    /// Whether the files the mods' layers serve changed since last asked (a RomFS mod switched, edited or gone), with a
+    /// texture pack on or not: the mods' recolours are made from the textures served, and are worked out again over them.
+    pub fn take_served_changed(&mut self) -> bool {
+        std::mem::take(&mut self.served_changed)
     }
 
     /// The folder a loading row's files are served from (its `romfs` and `patches` folders are in it), `None` when it

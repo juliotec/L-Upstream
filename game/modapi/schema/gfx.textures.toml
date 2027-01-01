@@ -1,0 +1,40 @@
+# The namespace gfx.textures: the game's own textures recoloured while the game runs (permission gfx.recolour). The
+# game side's half is api::services::gfx_textures (each mod's recolours, published to longshot-game::textures' reload)
+# and api::textures (a recolour is a texture pack's replacement whose image is made, not read: the texture the game is
+# served decoded by the renderer's decoder and recoloured by content::textures::tint); the renderer swaps it in as any
+# pack's image (docs/dev/reference/architecture.md#texture-packs-replace-at-upload). docs/modding/textures.md#recolouring-the-games-textures
+# is the guide.
+
+[namespace]
+name = "gfx.textures"
+since = "0.1"
+doc = """The game's own textures recoloured while the game runs: a part of a texture (a hue band, a look, a lightness \
+window) moved to a colour, its shading kept. The texture is the one the game is served, read on the player's PC; the \
+recoloured copy is never written to the disk. Every model that draws the texture shows the colour, whichever shader \
+draws it. A texture pack's image for the same texture wins over a recolour. A change shows a moment later: the \
+texture is made again off the game's threads (the first recolour of a run reads the texture index, as a texture \
+pack's start does, and the first one ever makes it). A mod has at most 64 recolours, the mods 256 together; they last \
+until cleared or the mod stops."""
+
+[[function]]
+name = "recolour"
+since = "0.1"
+permission = "gfx.recolour"
+contexts = ["mod"]
+doc = """Recolours a texture of the game's, by its name as a texture pack's image names it (`"Mt_Weapon_Sword_Master_Alb"`, \
+or `"<file>/<name>"` when several of the game's files have a texture so named): its pixels that `select` picks move to \
+`colour` (`#rrggbb`), the part's mean landing on it, its shading kept as brightness. A list recolours up to 8 parts of \
+it, each an object of a `colour` and `select`'s fields: each is picked from the texture as the game has it, then they \
+are applied in order, a later one over an earlier where both pick a pixel. `null` takes the mod's recolour of \
+it away (the game's own texture again). Another call for the same texture, by either name, takes the place of the last. Only a colour \
+texture's (its name ends in `_Alb`). What cannot be made (a texture the game has not, a format the decoder does not \
+take, no pixel picked) is said in the log, and the game's own texture is drawn. An ArgumentError for a colour that \
+is not `#rrggbb`, a name that does not end in `_Alb`, a `select` out of range or given with a list, or a list of no \
+part or more than 8."""
+ts = "recolour(texture: string, colour: string | ({ colour: string } & RecolourSelect)[] | null, select?: RecolourSelect): void"
+params = [
+  { name = "texture", type = "string", doc = "The texture's name, or `<file>/<name>`." },
+  { name = "colour", type = "value", doc = "`#rrggbb`, a list of parts, or null for the game's own." },
+  { name = "select", type = "RecolourSelect", optional = true, doc = "Which pixels, and how far; left out, every colourful one, all the way. Not with a list." },
+]
+throws = ["LimitError"]

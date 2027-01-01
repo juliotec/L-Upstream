@@ -21,6 +21,7 @@
 
 pub mod bright;
 pub mod recipe;
+pub mod tint;
 pub mod upscale;
 
 use std::fmt::Write as _;
@@ -214,6 +215,12 @@ pub struct Brti {
 }
 
 impl Brti {
+    /// How its data is decoded.
+    #[must_use]
+    pub fn shape(&self) -> Shape {
+        Shape { format: self.format, width: self.width, height: self.height, gobs: self.gobs }
+    }
+
     /// Its data in `b`, the whole file (`None` when it lies past `b`'s end).
     #[must_use]
     pub fn bytes<'a>(&self, b: &'a [u8]) -> Option<&'a [u8]> {
@@ -524,23 +531,44 @@ pub struct Known {
     pub hash: u64,
     /// Its size.
     pub size: u64,
+    /// How the file's header says to decode it.
+    pub shape: Shape,
 }
 
-/// The kept hashes of `text` (lines that do not read are left out).
+/// How a texture's data is decoded, by its header: the same data under another header is another picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Shape {
+    /// nn::gfx's format (channels << 8 | type).
+    pub format: u32,
+    /// Pixels across.
+    pub width: u32,
+    /// Pixels down.
+    pub height: u32,
+    /// log2 of its block-linear blocks' height in GOBs.
+    pub gobs: u32,
+}
+
+/// The kept hashes of `text` (lines that do not read, an older version's too, are left out).
 #[must_use]
 pub fn known_parse(text: &str) -> Vec<Known> {
     text.lines()
         .filter_map(|l| {
-            let c: Vec<&str> = l.splitn(7, '\t').collect();
-            (c.len() == 7).then_some(())?;
+            let c: Vec<&str> = l.splitn(11, '\t').collect();
+            (c.len() == 11).then_some(())?;
             Some(Known {
                 file_size: c[0].parse().ok()?,
                 mtime: c[1].parse().ok()?,
                 signature: u64::from_str_radix(c[2], 16).ok()?,
                 hash: u64::from_str_radix(c[3], 16).ok()?,
                 size: c[4].parse().ok()?,
-                name: c[5].to_owned(),
-                source: c[6].to_owned(),
+                shape: Shape {
+                    format: u32::from_str_radix(c[5], 16).ok()?,
+                    width: c[6].parse().ok()?,
+                    height: c[7].parse().ok()?,
+                    gobs: c[8].parse().ok()?,
+                },
+                name: c[9].to_owned(),
+                source: c[10].to_owned(),
             })
         })
         .collect()
@@ -553,8 +581,18 @@ pub fn known_text(known: &[Known]) -> String {
     for k in known {
         let _ = writeln!(
             s,
-            "{}\t{}\t{:016x}\t{:016x}\t{}\t{}\t{}",
-            k.file_size, k.mtime, k.signature, k.hash, k.size, k.name, k.source
+            "{}\t{}\t{:016x}\t{:016x}\t{}\t{:x}\t{}\t{}\t{}\t{}\t{}",
+            k.file_size,
+            k.mtime,
+            k.signature,
+            k.hash,
+            k.size,
+            k.shape.format,
+            k.shape.width,
+            k.shape.height,
+            k.shape.gobs,
+            k.name,
+            k.source
         );
     }
     s

@@ -188,6 +188,7 @@
  "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor": "지도와 미니맵에 자체 마커를 그리고, 게임의 지도 아이콘을 표시하거나 숨기며, 지도의 커서와 층을 움직일 수 있습니다",
  "Can make Navi say one of her lines": "나비가 대사 중 하나를 말하게 할 수 있습니다",
  "Can make the game's characters and objects play their own sounds": "게임의 캐릭터와 오브젝트가 자신의 소리를 내게 할 수 있습니다",
+ "Can change the colours of the game's own textures": "게임 자체 텍스처의 색상을 바꿀 수 있습니다",
  "Can change your save's story progress, chests and collectibles": "세이브의 스토리 진행, 상자, 수집품을 바꿀 수 있습니다",
  "{option} (changed)": "{option} (변경됨)",
  "Nothing of this mod is in the game until you allow it. Once allowed, it loads at the next start.": "허용하기 전까지 이 모드의 어떤 것도 게임에 적용되지 않습니다. 허용하면 다음 시작 때 불러옵니다.",

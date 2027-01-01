@@ -6484,8 +6484,15 @@ fn a_files_mod_is_added_switched_and_removed_while_the_game_runs() {
     assert_eq!(served(&LAYERS, &disk, "UI/y.bin").as_deref(), Some(&b"data"[..]));
     assert!(note(&l, "local/grass").contains("served from their next load"), "{}", note(&l, "local/grass"));
     assert_eq!(l.changed(), 0, "no restart offered");
+    assert!(
+        l.take_served_changed(),
+        "the files served changed, with no texture pack on: a recolour is worked out again"
+    );
+    assert!(!l.take_textures_changed(), "...but no pack is read again");
+    assert!(!l.take_served_changed(), "asked once a change");
     switch(&mut l, &main, &mut services, &mut s, "local/grass", false);
     assert!(served(&LAYERS, &disk, "UI/x.bin").is_none(), "the game's own again");
+    assert!(l.take_served_changed(), "switched off: served anew");
     assert_eq!(served(&LAYERS, &disk, "UI/y.bin").as_deref(), Some(&b"data"[..]));
     remove_tree(&disk, Path::new("/p/mods/a"));
     changed_now(&mut l, &main, &mut services, &mut s);

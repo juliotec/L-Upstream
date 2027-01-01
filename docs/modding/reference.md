@@ -4285,7 +4285,7 @@ import gfx from "longshot/gfx";
 
 Graphics of the mod's own (spec 10): screen effects, GLSL fragment shaders the renderer runs as a pass over the picture at a point the mod names (`effect`), or as a chain of passes over the finished picture at present (`outputEffect`). A shader sees the picture and its params, nothing else, and nothing reads its output back; and the mod's own glTF models (`model`), which its world layer (`gfx.world`) draws inside the scene with its shapes. Since 0.1.
 
-Exports: `effect`, `outputEffect`, `coat`, `setPost`, `renderer`, `screenshot`, `setReShadeSplit`, `model`, `world`, `programs`, `particles`, and `default`.
+Exports: `effect`, `outputEffect`, `coat`, `setPost`, `renderer`, `screenshot`, `setReShadeSplit`, `model`, `world`, `programs`, `textures`, `particles`, and `default`.
 
 ### effect()
 
@@ -4724,6 +4724,29 @@ Scales one float word of a uniform buffer of the program each time it is uploade
 | `program` | `string`: The program's key, 16 hex digits. |
 | `options` | [`value`](#values): `{ buffer, word, factor, reciprocal? }`. |
 | Returns | [ProgramHook](#programhook-handle): The hook, live until it is released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### textures
+
+A namespace: `textures` and its members. The game's own textures recoloured while the game runs: a part of a texture (a hue band, a look, a lightness window) moved to a colour, its shading kept. The texture is the one the game is served, read on the player's PC; the recoloured copy is never written to the disk. Every model that draws the texture shows the colour, whichever shader draws it. A texture pack's image for the same texture wins over a recolour. A change shows a moment later: the texture is made again off the game's threads (the first recolour of a run reads the texture index, as a texture pack's start does, and the first one ever makes it). A mod has at most 64 recolours, the mods 256 together; they last until cleared or the mod stops. Since 0.1. Feature `gfx.textures`.
+
+### textures.recolour()
+
+```
+textures.recolour(texture: string, colour: value, select?: RecolourSelect) -> void
+```
+
+Recolours a texture of the game's, by its name as a texture pack's image names it (`"Mt_Weapon_Sword_Master_Alb"`, or `"<file>/<name>"` when several of the game's files have a texture so named): its pixels that `select` picks move to `colour` (`#rrggbb`), the part's mean landing on it, its shading kept as brightness. A list recolours up to 8 parts of it, each an object of a `colour` and `select`'s fields: each is picked from the texture as the game has it, then they are applied in order, a later one over an earlier where both pick a pixel. `null` takes the mod's recolour of it away (the game's own texture again). Another call for the same texture, by either name, takes the place of the last. Only a colour texture's (its name ends in `_Alb`). What cannot be made (a texture the game has not, a format the decoder does not take, no pixel picked) is said in the log, and the game's own texture is drawn. An ArgumentError for a colour that is not `#rrggbb`, a name that does not end in `_Alb`, a `select` out of range or given with a list, or a list of no part or more than 8.
+
+| | |
+|---|---|
+| Permission | `gfx.recolour` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `gfx.textures.recolour` |
+| `texture` | `string`: The texture's name, or `<file>/<name>`. |
+| `colour` | [`value`](#values): `#rrggbb`, a list of parts, or null for the game's own. |
+| `select` | [RecolourSelect](#recolourselect-record): Which pixels, and how far; left out, every colourful one, all the way. Not with a list. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ### particles
@@ -11671,6 +11694,19 @@ An options record: every field may be left out. The options of `gfx.screenshot`.
 |---|---|---|---|
 | `name` | `string` | The file's name without `.png`: 1 to 64 of `A-Z a-z 0-9 _ -`; left out, the time it was asked, UTC (`20261130-142501-123`). |  |
 
+### RecolourSelect (record)
+
+An options record: every field may be left out. Which of a texture's pixels `gfx.textures.recolour` moves: each pixel a weight from its hue, its chroma (the look's ramp) and its lightness. Left out, every hue, the `plain` look and every lightness. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `hue` | `number` | The middle of a hue band, in degrees (0 red, 120 green, 240 blue), -360 to 720; with `width`. |  |
+| `width` | `number` | The band's half-width in degrees, 1 to 180 (pixels fade out to 1.5 times it); with `hue`. |  |
+| `look` | `string` | How the pixels are picked: `plain` (colourful ones), `cloth` (dull ones too: weave), `whole` (every pixel, greys too), `metal` (the near-grey ones only, painted flat: steel blades, silver), `sheen` (all but the greyest, in one flat colour: a mirror), `vivid` (strongly coloured ones only: gold beside a pale wrap). |  |
+| `lightLow` | `number` | The OKLab lightness a pixel must be above, 0 to 1 (soft edged): a blade's light steel, not its dark grip. |  |
+| `lightHigh` | `number` | And below, 0 to 1, above `lightLow`. |  |
+| `strength` | `number` | How far the pixels move to the colour, 0 (not at all) to 1 (all the way, left out): a subtle tint. |  |
+
 ### CameraTile (record)
 
 An options record: every field may be left out. One tile of a picture cut in `grid` by `grid` tiles (`CameraLens.tile`): each tile is drawn at the screen's size, so the tiles put side by side make a picture `grid` times as wide and as high. Since 0.1.
@@ -12992,6 +13028,8 @@ A field's feature is the path of the function returning its record (or a list of
 | `gfx.screenshot` | function |
 | `gfx.setPost` | function |
 | `gfx.setReShadeSplit` | function |
+| `gfx.textures` | namespace |
+| `gfx.textures.recolour` | function |
 | `gfx.world` | namespace |
 | `gfx.world.billboard` | function |
 | `gfx.world.box` | function |

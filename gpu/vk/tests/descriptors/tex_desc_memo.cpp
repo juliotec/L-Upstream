@@ -1,6 +1,7 @@
 // RX_VK_TEX_DESC_MEMO (gpu/vk/tex_desc_memo.h, whole, over tdm_stubs/'s headers) with the real driver_bank_word and
 // handle_of (cut): c2_handle_of and c0_ssbo_read equal them; zero and dummy handles, view type and depth, gpu_written
-// flips, exact-stale, generations, touches, the SSBO stamp, and a 3,000-step trace against a slow oracle.
+// flips, exact-stale, generations, touches, the SSBO stamp, a 3,000-step trace against a slow oracle, and a texture
+// pack's image that comes or goes.
 #include "check.h"
 #include "std_all.h"
 #include "vk_state.h"
@@ -38,6 +39,8 @@ static uint64_t g_reg_gen = 1;
 static uint64_t g_destroy_gen = 1;
 static uint64_t g_samp_gen = 1;
 static uint32_t g_tex_epoch = 1;
+static uint64_t g_pack_gen = 1;
+uint64_t texture_pack_generation() { return g_pack_gen; }
 static uint32_t g_slot_vers[256]{};
 static Texture g_textures[256]{};
 static int g_slot_tex_idx[256]{};
@@ -401,5 +404,48 @@ TEST_CASE("the memo answers as the real resolution does") {
                                      want.has_depth, g_destroy_gen, g_slot_vers[sl], g_tex_epoch);
             }
         }
+    }
+}
+
+// A pack's image (a mod's recolour) that comes or goes gives the texture another view and moves nothing else: no slot is
+// registered, no texture destroyed. The sword kept its last colour for seconds
+TEST_CASE("a texture pack's image that comes or goes is not answered from the memo") {
+    using namespace lsvk;
+    for (const bool non_wiping : {true, false}) {
+        CAPTURE(non_wiping);
+        auto memo = std::make_unique<tex_desc_memo::State>();
+        std::memset(memo.get(), 0, sizeof(*memo));
+        Texture tex{};
+        tex.id = 7;
+        const uint32_t handle = (1u << 20) | 7u;
+        const VkSampler samp = fake_sampler_for(1, false, false);
+        const auto sync = [&] {
+            tex_desc_memo::sync_generations(*memo, g_reg_gen, g_samp_gen, fake_slot_ver, non_wiping);
+        };
+        const auto store = [&](VkImageView view) {
+            tex_desc_memo::store(*memo, handle, VK_IMAGE_VIEW_TYPE_2D, false, true, samp, view, &tex, false,
+                                 g_destroy_gen, g_slot_vers[7], g_tex_epoch);
+        };
+        const auto answered = [&](VkImageView* view) {
+            tex_desc_memo::HitResult hr{};
+            const bool hit = tex_desc_memo::lookup(*memo, handle, VK_IMAGE_VIEW_TYPE_2D, false, true, g_tex_epoch,
+                                                   g_destroy_gen, true, 0xDEAD0001ull, hr, fake_still_resolved,
+                                                   zero_sampler_cb, touch_cb, fake_slot_ver);
+            if (hit) *view = hr.img.imageView;
+            return hit;
+        };
+        VkImageView got = VK_NULL_HANDLE;
+        const VkImageView views[] = {0xC001ull, 0xC002ull, 0xC001ull};   // (the game's own, the pack's, the game's again)
+        sync();
+        for (const VkImageView view : views) {
+            CHECK(!answered(&got));
+            store(view);
+            sync();   // (nothing changed: the memo still answers)
+            REQUIRE(answered(&got));
+            CHECK(got == view);
+            g_pack_gen++;
+            sync();
+        }
+        CHECK(!answered(&got));
     }
 }

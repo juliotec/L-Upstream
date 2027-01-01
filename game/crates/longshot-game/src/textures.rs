@@ -5,11 +5,11 @@
 //! recipe's job is written on a thread of its own, off the game's start.
 
 use core::ffi::{c_char, c_int, c_void};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use api::disk::OsDisk;
@@ -64,17 +64,24 @@ impl Game for HostGame {
     }
 
     fn texture_files(&self) -> Vec<(String, u64)> {
-        let mut out = Vec::new();
-        let mut dirs = 0;
-        walk("", 0, &mut dirs, &mut out);
-        if dirs > content::textures::MAX_DIRS {
-            host_sys::log::warn(&format!(
-                "texture packs: the RomFS has over {} folders: the rest are not indexed",
-                content::textures::MAX_DIRS
-            ));
-        }
-        out.sort();
-        out
+        // (the game's own RomFS, which does not change while it runs: walked once, as every reload of the packs and
+        // every recolour asks for it)
+        static FILES: OnceLock<Vec<(String, u64)>> = OnceLock::new();
+        FILES
+            .get_or_init(|| {
+                let mut out = Vec::new();
+                let mut dirs = 0;
+                walk("", 0, &mut dirs, &mut out);
+                if dirs > content::textures::MAX_DIRS {
+                    host_sys::log::warn(&format!(
+                        "texture packs: the RomFS has over {} folders: the rest are not indexed",
+                        content::textures::MAX_DIRS
+                    ));
+                }
+                out.sort();
+                out
+            })
+            .clone()
     }
 
     fn build(&self) -> String {
@@ -393,6 +400,18 @@ impl api::services::host::GameTextures for GameTextures {
     }
 }
 
+/// How often each kind of line was asked for ([`log_some`]).
+static SAID: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+
+/// Whether a line of this `kind` is logged now, and how many there were: the first 8, then every 500th. A mod may change a
+/// colour for as long as the game runs, and each makes the same lines: they would push all else out of a report's tail.
+fn log_some(kind: &str) -> Option<u64> {
+    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    let n = said.entry(kind.to_owned()).or_default();
+    *n += 1;
+    (*n <= 8 || n.is_multiple_of(500)).then_some(*n)
+}
+
 fn log(lines: Vec<(bool, String)>) {
     for (warn, line) in lines {
         if warn {
@@ -403,40 +422,69 @@ fn log(lines: Vec<(bool, String)>) {
     }
 }
 
-/// A replacement the renderer has been told of: kept for the process, so its id and its strings stay good while the
-/// renderer's threads hold them, whatever the packs are by then.
+/// A replacement the renderer has been told of: its id and its strings stay good while the renderer's threads hold
+/// them, whatever the packs are by then (see [`Told`]).
 struct Known {
     r: textures::Replacement,
-    name: CString,
-    mod_id: CString,
+    name: Arc<CString>,
+    mod_id: Arc<CString>,
 }
 
-/// Every replacement told, by its id (its place here), and the ids of those on now.
+/// How many recolours no longer on are kept, newest first, for the renderer's threads that still hold their ids (an image
+/// queued for decoding, an upload that read the table before): each colour a mod sets is one. As many as four changes of
+/// every recolour there can be at once, and the renderer lets a queued one go at its first look after a change. A dropped
+/// one's image is refused, and its texture shows what is on now. A pack's are all kept: they are as many as its images,
+/// and one switched off and on again has the images the renderer still holds.
+const RETIRED_KEPT: usize = 4 * api::services::gfx_textures::RECOLOURS_MAX;
+
+/// The replacements told, by id, and the ids of those on now. An id is never used twice, so one the renderer still
+/// holds can only be found or be gone, never be another replacement. The strings the renderer reads
+/// (`<file>:<name>`, the mod) are kept for the process, one each: they are as many as the game's textures and the mods.
 #[derive(Default)]
 struct Told {
-    all: Vec<Known>,
+    known: HashMap<u32, Known>,
     ids: HashMap<textures::Replacement, u32>,
+    next: u32,
     now: Vec<u32>,
+    /// The recolours' ids no longer on that are still kept, oldest first.
+    retired: VecDeque<u32>,
+    strings: HashMap<String, Arc<CString>>,
 }
 
 impl Told {
+    fn string(&mut self, s: &str) -> Arc<CString> {
+        let c = |s: &str| Arc::new(CString::new(s.replace('\0', "?")).unwrap_or_default());
+        Arc::clone(self.strings.entry(s.to_owned()).or_insert_with(|| c(s)))
+    }
+
     /// `replacements` are the ones on now: `true` when they are others than before.
     fn publish(&mut self, replacements: Vec<textures::Replacement>) -> bool {
-        let c = |s: &str| CString::new(s.replace('\0', "?")).unwrap_or_default();
         let now: Vec<u32> = replacements
             .into_iter()
             .map(|r| {
                 if let Some(&id) = self.ids.get(&r) {
                     return id;
                 }
-                let id = self.all.len() as u32;
+                let id = self.next;
+                self.next += 1;
                 self.ids.insert(r.clone(), id);
-                self.all.push(Known { name: c(&r.label), mod_id: c(&r.mod_id), r });
+                let (name, mod_id) = (self.string(&r.label), self.string(&r.mod_id));
+                self.known.insert(id, Known { r, name, mod_id });
                 id
             })
             .collect();
         let changed = now != self.now;
-        self.now = now;
+        let before = std::mem::replace(&mut self.now, now);
+        // (a set: a pack may replace thousands)
+        let on: HashSet<u32> = self.now.iter().copied().collect();
+        self.retired.retain(|id| !on.contains(id));
+        let recolour = |id: &u32| self.known.get(id).is_some_and(|k| k.r.recolour.is_some());
+        self.retired.extend(before.into_iter().filter(|id| !on.contains(id) && recolour(id)));
+        while self.retired.len() > RETIRED_KEPT {
+            if let Some(k) = self.retired.pop_front().and_then(|id| self.known.remove(&id)) {
+                self.ids.remove(&k.r);
+            }
+        }
         changed
     }
 }
@@ -474,11 +522,17 @@ fn publish_with_logo(found: Option<Vec<textures::Replacement>>) {
     publish(with_logo(&kept, logo));
 }
 
-/// Of `found`, those on with the logo's stamp `logo` (0: none set, the live ones left out), the live ones stamped so.
+/// Of `found`, those on with the logo's stamp `logo`. 0, none set: the live ones left out. Else the live ones stamped
+/// so, and no recolour of a texture with the same data: the renderer knows a replacement by its data, and the logo a mod
+/// set is what shows there until it is cleared.
 fn with_logo(found: &[textures::Replacement], logo: u64) -> Vec<textures::Replacement> {
+    if logo == 0 {
+        return found.iter().filter(|r| r.live.is_none()).cloned().collect();
+    }
+    let live: HashSet<(u64, u64)> = found.iter().filter(|r| r.live.is_some()).map(|r| (r.size, r.hash)).collect();
     found
         .iter()
-        .filter(|r| r.live.is_none() || logo != 0)
+        .filter(|r| r.recolour.is_none() || !live.contains(&(r.size, r.hash)))
         .map(|r| if r.live.is_some() { textures::Replacement { stamp: (logo, 0), ..r.clone() } } else { r.clone() })
         .collect()
 }
@@ -487,10 +541,35 @@ fn publish_found(found: Vec<textures::Replacement>) {
     publish_with_logo(Some(found));
 }
 
-/// The game's cache folder of the mods, and the packs [`reload`] was last asked for.
+/// The game's cache folder of the mods, the packs and recolours on now, and what [`reload`] was last asked for.
 static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
-static ASKED: Mutex<Option<Vec<textures::Pack>>> = Mutex::new(None);
+type Wanted = (Vec<textures::Pack>, Vec<textures::Recolour>);
+static NOW: Mutex<Option<Wanted>> = Mutex::new(None);
+static ASKED: Mutex<Option<Asked>> = Mutex::new(None);
 static RELOADING: Mutex<bool> = Mutex::new(false);
+/// What the last look at the packs found, for the recolours' changes until the next.
+static SCAN: Mutex<Option<textures::Scan>> = Mutex::new(None);
+/// The texture index, once read: the same for the run (it is of the game's own files).
+static INDEX: OnceLock<Arc<content::textures::Index>> = OnceLock::new();
+
+struct Asked {
+    wanted: Wanted,
+    /// The packs or the files served changed: they are looked at again. Not when only the recolours did.
+    scan: bool,
+}
+
+/// The texture index, once a pack or a recolour had it read. Any thread.
+pub fn index() -> Option<&'static Arc<content::textures::Index>> {
+    INDEX.get()
+}
+
+/// What a look found, kept for the recolours' next change.
+fn keep(scan: textures::Scan) {
+    if let Some(ix) = scan.index() {
+        let _ = INDEX.set(Arc::clone(ix));
+    }
+    *SCAN.lock().unwrap_or_else(PoisonError::into_inner) = Some(scan);
+}
 
 /// The packs and recipes worked out (`packs`: the loader's [`api::loader::Loader::texture_packs`]) and kept for the
 /// renderer, before it starts; the upscale jobs not done written on a thread of their own. Once.
@@ -500,10 +579,12 @@ pub fn start(game_dir: &Path, packs: &[textures::Pack], title_logo: bool) {
     let cache_dir = game_dir.join("modcache");
     let _ = CACHE_DIR.set(cache_dir.clone());
     let game = HostGame::new();
-    let mut state = textures::start(&OsDisk, &game, &cache_dir, packs, title_logo);
+    *NOW.lock().unwrap_or_else(PoisonError::into_inner) = Some((packs.to_vec(), Vec::new()));
+    let mut state = textures::start(&OsDisk, &game, &cache_dir, packs, &[], title_logo);
     log(std::mem::take(&mut state.log));
     textures::set_start_recipes(std::mem::take(&mut state.recipes));
     publish_found(std::mem::take(&mut state.replacements));
+    keep(std::mem::take(&mut state.scan));
     let jobs = std::mem::take(&mut state.jobs);
     if jobs.is_empty() {
         return;
@@ -518,36 +599,78 @@ pub fn start(game_dir: &Path, packs: &[textures::Pack], title_logo: bool) {
     }
 }
 
-/// The packs worked out again while the game runs, off the game's threads: the renderer takes them once they are.
-/// A later call before that is done takes its place. Recipes and upscale jobs stay the start's.
-pub fn reload(packs: Vec<textures::Pack>) {
+/// The packs (`None`: those on now) and the mods' recolours (`None`: those on now) worked out again while the game
+/// runs, off the game's threads: the renderer takes them once they are. A later call before that is done takes its
+/// place. With recolours alone the packs are not looked at again. Recipes and upscale jobs stay the start's.
+pub fn reload(packs: Option<Vec<textures::Pack>>, recolours: Option<Vec<textures::Recolour>>) {
     let Some(cache_dir) = CACHE_DIR.get() else { return };
     let mut reloading = RELOADING.lock().unwrap_or_else(PoisonError::into_inner);
-    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = Some(packs);
+    {
+        let scan = packs.is_some() || recolours.is_none();
+        let mut now = NOW.lock().unwrap_or_else(PoisonError::into_inner);
+        let (was_packs, was_recolours) = now.take().unwrap_or_default();
+        let wanted = (packs.unwrap_or(was_packs), recolours.unwrap_or(was_recolours));
+        *now = Some(wanted.clone());
+        let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+        // (one not begun yet that was to look at the packs: this one does in its place)
+        let scan = scan || asked.as_ref().is_some_and(|a| a.scan);
+        *asked = Some(Asked { wanted, scan });
+    }
     if *reloading {
         return;
     }
     let spawned = std::thread::Builder::new().name("lsmod-texpacks".into()).spawn(move || {
         loop {
-            let packs = {
+            let asked = {
                 // (both locks, as the caller takes them: a call between the last take and the end is not lost)
                 let mut reloading = RELOADING.lock().unwrap_or_else(PoisonError::into_inner);
-                let Some(packs) = ASKED.lock().unwrap_or_else(PoisonError::into_inner).take() else {
+                let Some(asked) = ASKED.lock().unwrap_or_else(PoisonError::into_inner).take() else {
                     *reloading = false;
                     return;
                 };
-                packs
+                asked
             };
-            let title_logo = TITLE_LOGO_ASKED.load(Ordering::Relaxed);
-            let mut state = textures::start(&OsDisk, &HostGame::new(), cache_dir, &packs, title_logo);
-            log(std::mem::take(&mut state.log));
-            publish_found(state.replacements);
+            let (packs, recolours) = &asked.wanted;
+            let t0 = std::time::Instant::now();
+            let kept = SCAN.lock().unwrap_or_else(PoisonError::into_inner).take().filter(|_| !asked.scan);
+            let (how, scan, replacements, mut lines) = if let Some(mut scan) = kept {
+                let (r, l) = scan.recoloured(&OsDisk, &HostGame::new(), cache_dir, recolours);
+                ("", scan, r, l)
+            } else {
+                let title_logo = TITLE_LOGO_ASKED.load(Ordering::Relaxed);
+                let s = textures::start(&OsDisk, &HostGame::new(), cache_dir, packs, recolours, title_logo);
+                (" with the packs", s.scan, s.replacements, s.log)
+            };
+            keep(scan);
+            if !recolours.is_empty()
+                && let Some(n) = log_some("worked out")
+            {
+                lines.push((
+                    false,
+                    format!(
+                        "texture recolours: {} worked out{how} in {:.1} ms ({n} so far)",
+                        recolours.len(),
+                        t0.elapsed().as_secs_f64() * 1e3
+                    ),
+                ));
+            }
+            log(lines);
+            publish_found(replacements);
         }
     });
     if spawned.is_err() {
         host_sys::log::warn("texture packs: no thread to read them again: they apply at the next start");
     } else {
         *reloading = true;
+    }
+}
+
+/// [`reload`] with the packs and recolours on now, when a recolour is on: the files the layers serve changed, and a
+/// recolour's numbers are those of the texture served (with no recolour, the packs' own change says when).
+pub fn reload_if_recoloured() {
+    let any = NOW.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_some_and(|(_, r)| !r.is_empty());
+    if any {
+        reload(None, None);
     }
 }
 
@@ -592,9 +715,9 @@ pub extern "C" fn game_texture_replacements_generation() -> u64 {
 pub unsafe extern "C" fn game_texture_replacement(i: c_int, out: *mut GameTextureReplacement) -> c_int {
     let (Ok(i), false) = (usize::try_from(i), out.is_null()) else { return 0 };
     let told = told();
-    let Some((&id, k)) = told.now.get(i).and_then(|id| Some((id, told.all.get(*id as usize)?))) else { return 0 };
+    let Some((&id, k)) = told.now.get(i).and_then(|id| Some((id, told.known.get(id)?))) else { return 0 };
     // SAFETY: the caller's contract: out is writable. The strings' bytes stay where they are for the process (a
-    // CString moved with its Vec keeps them), and nothing is taken out of `all`.
+    // CString's heap bytes do not move) in `strings`, which nothing is taken out of.
     unsafe {
         out.write(GameTextureReplacement {
             hash: k.r.hash,
@@ -624,10 +747,12 @@ pub unsafe extern "C" fn game_texture_replacement_image(
     w: *mut u32,
     h: *mut u32,
 ) -> *mut c_void {
-    let Some(r) = told().all.get(id as usize).map(|k| k.r.clone()) else { return core::ptr::null_mut() };
+    let Some(r) = told().known.get(&id).map(|k| k.r.clone()) else { return core::ptr::null_mut() };
     if w.is_null() || h.is_null() {
         return core::ptr::null_mut();
     }
+    let t0 = std::time::Instant::now();
+    let mut warn = Vec::new();
     // (a live one: the logo a mod set; none set any more, the game's own)
     let got = if r.live.is_some() {
         match textures::live_image(&r, max_side) {
@@ -635,10 +760,27 @@ pub unsafe extern "C" fn game_texture_replacement_image(
             Some(got) => got,
         }
     } else {
-        textures::image(&OsDisk, &r, max_side)
+        textures::image(&OsDisk, &HostGame::new(), &r, max_side, &mut warn)
     };
     match got {
         Ok(img) => {
+            for w in warn {
+                if log_some(&format!("{}: {}: warned", r.mod_id, r.label)).is_some() {
+                    host_sys::log::warn(&format!("texture recolours: {}: {}: {w}", r.mod_id, r.label));
+                }
+            }
+            if r.recolour.is_some()
+                && let Some(n) = log_some("made")
+            {
+                host_sys::log::info(&format!(
+                    "texture recolours: {}: {} made in {:.1} ms ({}x{}; {n} so far)",
+                    r.mod_id,
+                    r.label,
+                    t0.elapsed().as_secs_f64() * 1e3,
+                    img.width,
+                    img.height
+                ));
+            }
             // SAFETY: the caller's contract: w and h are writable.
             unsafe {
                 w.write(img.width);
@@ -654,7 +796,17 @@ pub unsafe extern "C" fn game_texture_replacement_image(
             p.cast()
         }
         Err(why) => {
-            let what = if r.live.is_some() { "the logo a mod set".to_owned() } else { r.image.display().to_string() };
+            // (a pack's image fails once; a recolour may at each colour)
+            if r.recolour.is_some() && log_some(&format!("{}: {}: failed", r.mod_id, r.label)).is_none() {
+                return core::ptr::null_mut();
+            }
+            let what = if r.recolour.is_some() {
+                format!("its recolour of {}", r.label)
+            } else if r.live.is_some() {
+                "the logo a mod set".to_owned()
+            } else {
+                r.image.display().to_string()
+            };
             host_sys::log::warn(&format!(
                 "texture packs: {}: {what}: {why} (the game's own texture is drawn)",
                 r.mod_id
@@ -718,10 +870,22 @@ mod tests {
             label: "Tex/A:A".into(),
             mod_id: "a/pack".into(),
             stamp: (10, stamp),
+            recolour: None,
             live: None,
             width: 4,
             height: 4,
         }
+    }
+
+    fn recolour(hash: u64, colour: u64) -> textures::Replacement {
+        let [r, g, ..] = colour.to_le_bytes();
+        let made = textures::Recoloured {
+            file: "Tex/A".into(),
+            name: "A".into(),
+            shape: texture("A", 4, 4).shape(),
+            parts: vec![content::textures::tint::Spec { to: [r, g, 0], ..Default::default() }],
+        };
+        textures::Replacement { image: PathBuf::new(), recolour: Some(made), ..replacement(hash, 0) }
     }
 
     fn texture(name: &str, width: u32, height: u32) -> content::textures::Brti {
@@ -819,7 +983,58 @@ mod tests {
         assert_eq!(t.now, [1]);
         assert!(t.publish(vec![replacement(1, 5), replacement(2, 0)]), "an image edited");
         assert_eq!(t.now, [2, 1]);
-        assert_eq!(t.all.len(), 3, "the old image's entry stays for the renderer's threads");
+        assert_eq!(t.known.len(), 3, "the old image's entry stays for the renderer's threads");
+    }
+
+    #[test]
+    fn thousands_of_colours_keep_a_bounded_number_of_records_and_ids_are_never_reused() {
+        let mut t = Told::default();
+        for i in 0..1500 {
+            assert!(t.publish(vec![recolour(7, i)]));
+            assert_eq!(t.now, [i as u32], "a new id each time");
+        }
+        assert_eq!(t.known.len(), RETIRED_KEPT + 1);
+        assert_eq!(t.ids.len(), t.known.len());
+        assert_eq!(t.strings.len(), 2, "the strings are kept once");
+        assert!(t.known.contains_key(&1499) && !t.known.contains_key(&0));
+        let back = recolour(7, 1490);
+        assert!(t.publish(vec![back]), "a retired one on again");
+        assert_eq!(t.now, [1490], "keeps its id");
+        assert!(!t.retired.contains(&1490));
+    }
+
+    #[test]
+    fn a_pack_of_any_size_switched_off_and_on_keeps_its_ids_whatever_colours_came_between() {
+        let mut t = Told::default();
+        let pack = || (0..200).map(|i| replacement(i, 0)).collect::<Vec<_>>();
+        t.publish(pack());
+        let ids = t.now.clone();
+        for i in 0..=RETIRED_KEPT as u64 {
+            t.publish(vec![recolour(9000, i)]);
+        }
+        t.publish(pack());
+        assert_eq!(t.now, ids);
+    }
+
+    #[test]
+    fn every_recolour_changed_at_once_keeps_the_ids_the_renderer_may_still_ask_for() {
+        let all = |c: u64| (0..api::services::gfx_textures::RECOLOURS_MAX as u64).map(|h| recolour(h, c)).collect();
+        let mut t = Told::default();
+        t.publish(all(0));
+        let queued = t.now.clone();
+        for c in 1..=4 {
+            t.publish(all(c));
+            assert!(queued.iter().all(|id| t.known.contains_key(id)), "{c} changes later");
+        }
+        t.publish(all(5));
+        assert!(!queued.iter().any(|id| t.known.contains_key(id)), "then they go");
+    }
+
+    #[test]
+    fn a_kind_of_line_is_logged_a_few_times_then_seldom() {
+        let logged = (0..1200).filter_map(|_| log_some("a test's")).collect::<Vec<_>>();
+        assert_eq!(logged, [1, 2, 3, 4, 5, 6, 7, 8, 500, 1000]);
+        assert_eq!(log_some("another's"), Some(1));
     }
 
     #[test]
@@ -837,5 +1052,14 @@ mod tests {
         assert_eq!(t.now, [0, 2]);
         assert!(t.publish(with_logo(&found, 0)), "put back");
         assert_eq!(t.now, [0]);
+    }
+    #[test]
+    fn a_set_logo_shows_over_a_recolour_of_its_texture_until_it_is_cleared() {
+        let logo = textures::Replacement { live: Some(textures::Live::Logo), ..replacement(2, 0) };
+        let (on_logo, elsewhere) = (recolour(2, 7), recolour(3, 7));
+        let found = [logo.clone(), on_logo.clone(), elsewhere.clone()];
+        assert_eq!(with_logo(&found, 0), [on_logo, elsewhere.clone()], "none set: both recolours");
+        let set = textures::Replacement { stamp: (5, 0), ..logo };
+        assert_eq!(with_logo(&found, 5), [set, elsewhere], "set: the logo, and the other texture's recolour");
     }
 }

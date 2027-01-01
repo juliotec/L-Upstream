@@ -858,11 +858,14 @@ How a texture pack's image takes a game texture's place (the Modding API spec's 
    storage it used before) looks the texture up again: the override stays with the same bytes, goes with others, and comes
    with another replaced texture's. When it comes or goes, or an image becomes ready, the draws' resolved views go stale by
    `texture_pack_generation`: `texture_view_of`'s cache checks it on every hit (after `RX_VK_EXACT_STALE`'s path, which keeps
-   a view through another texture's going, never through this), and so does the descriptor reuse (`DescBound::pgen`). Not
+   a view through another texture's going, never through this), and so do the descriptor reuse (`DescBound::pgen`), the
+   texture descriptor memo (`tex_desc_memo::State::pack_gen`, `gpu/vk/tex_desc_memo.h`) and the draws the draw-ahead
+   helper prepared (`ah::Pkt::pack`, `gpu/vk/ahead_draw.h`). Not
    `destroy_gen`, which the upscalers read as a texture gone. A view still resolved to an image let go would sample freed
    memory.
 5. **The game's thread never waits for a pack, and a pack's images are in the budget.** Images are decoded by the game side
-   (`game_texture_replacement_image`, size capped at `GAME_TEXTURE_PACK_MAX_SIDE` and the device's largest 2D image) on the
+   (`game_texture_replacement_image`, in the order they were asked for, one no texture waits for any more passed over
+   (`pack_decode_next`); size capped at `GAME_TEXTURE_PACK_MAX_SIDE` and the device's largest 2D image) on the
    renderer's `lsmod-texdec` thread; until one is ready its textures sample their own image. At most `kPackFrameBytes`
    (64 MB) of them go to the GPU a frame, the rest the next. One image serves every texture with those bytes; while held its
    bytes count in the texture cache's (`total_bytes`), and the ones no texture uses are kept up to `kPackKeep` (512 MB), then
@@ -883,19 +886,39 @@ The renderer also exports `lsvk_texture_decode` (`gpu/vk/texture_decode.cpp`, lo
 the back end loads, given to the game side as `hos_texture_decode`): level 0 of a BNTX texture made RGBA8 on the CPU for an
 upscale recipe's job, by texdecode's block-linear and ASTC decoders and its own BC1 to BC5 and BC7 ones (`gpu/vk/tests/texture/texture_decode.cpp`).
 8. **The packs may change while the game runs.** A replacement has an id, one for its bytes and its image (path, size and
-   time), which the game side keeps for the process: the renderer's decode thread and images are keyed by it, so a change
-   never moves one under them. When `game_texture_replacements_generation` moves, `texture_frame` reads the list into a
+   time), never used for another: the renderer's decode thread and images are keyed by it, so a change never moves one under
+   them. The game side keeps a pack's for the process, so a pack switched off and on again has the images still held. Of the
+   recolours (rule 9) no longer on it keeps the last `RETIRED_KEPT` (1024: four changes of every recolour there can be), as
+   each colour is one; an older one's image is refused. When `game_texture_replacements_generation` moves, `texture_frame` reads the list into a
    new table (never changing one an upload may be reading) and looks every uploaded texture up again, those with an
-   override first, for at most `kPackSweepNs` (1 ms) a frame (`pack_resweep`). An override is decided by the size and
+   override first, for at most `kPackSweepNs` (1 ms) a frame (`pack_resweep`); one not reached before the next change keeps
+   its place in the list, so changes that come faster than a whole look still reach every texture. An override is decided by the size and
    hash its upload matched, kept on the texture, so nothing is read for it. A texture without one is read only while its
    storage is still what was uploaded (`pack_storage_unchanged`); one written since is looked up at its next upload. A
    texture the GPU wrote keeps the game's content. A decode thread that does not start is tried again 5 s on. Recipes stay the start's, so a pack with one waits for the next start.
-9. **The title screen's logo is a replacement that changes while the game runs** (`game.titleMenu`'s `setLogo`:
-   [the title screen's look](title-look.md#the-logo)). Its textures are named from the index like a pack's when
-   the start asks for them (`api::textures::start`'s `title_logo`), but they are on only while a mod has set a logo, and
-   each new logo stamps them anew (`api::textures::title_logo_stamp`): to the renderer a new logo is another
-   replacement, as an edited pack image is, and the swap above takes it in. `game_texture_replacements_generation`
-   publishes the list again when the logo's stamp moved.
+9. **A mod's recolour is a replacement whose image is made.** `gfx.textures.recolour` (`api::services::gfx_textures`)
+   keeps each mod's recolours and hands them to `longshot-game`'s `textures::reload` once they have been still for
+   `SETTLE_FRAMES` frames; `api::textures::start` resolves each as a pack's image is and adds a `Replacement` with a
+   `recolour` and no image file, for a texture no pack's image replaces. Its colour is part of the replacement, so a new
+   colour is a new id, and the renderer takes it as rule 8 says. While only recolours change, the packs are not looked
+   at again: `api::textures::Scan`, what the last look found, is kept and gives the list from it. `game_texture_replacement_image` makes its image on the
+   renderer's `lsmod-texdec` thread: level 0 of the texture in the file the game is served, decoded by
+   `hos_texture_decode` (the renderer's decoder, loaded by then), recoloured by `content::textures::tint`. Nothing of it
+   is written.
+   A texture whose override is ready and whose bytes now take another image (a new colour) holds the one it had
+   (`Texture::pack_held`, still counted as a user of it): `pack_view` samples it until the new image is ready, then lets it
+   go (`pack_release_held`, the views going stale), so the game's own texels never show in between. A detach lets both go.
+   Colours may come faster than their images are made. One whose image still waits for its turn gives the turn to the newer
+   (`pack_queue_turn`); one whose decode has begun is shown first, then the newest is made (`pack_shown_first`; not for a
+   texture nobody has drawn for `kPackShowFrames`). So a texture always gets on to a newer colour, at the rate the images are
+   made, and has at most one image being made.
+10. **The title screen's logo is a replacement that changes while the game runs** (`game.titleMenu`'s `setLogo`:
+    [the title screen's look](title-look.md#the-logo)). Its textures are named from the index like a pack's when
+    the start asks for them (`api::textures::start`'s `title_logo`), but they are on only while a mod has set a logo, and
+    each new logo stamps them anew (`api::textures::title_logo_stamp`): to the renderer a new logo is another
+    replacement, as an edited pack image is, and the swap above takes it in. `game_texture_replacements_generation`
+    publishes the list again when the logo's stamp moved. While a logo is set, it shows over a mod's recolour (rule 9) of
+    the same texture, which is back once the logo is cleared (`with_logo`).
 
 ## Screen effects
 

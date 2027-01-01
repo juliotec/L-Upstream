@@ -3287,16 +3287,17 @@ uint64_t pack_keep() {
 }
 constexpr uint64_t kPackFrameBytes = 64ull << 20;   // (what pack images a frame puts on the GPU, at most: the rest wait)
 std::mutex pack_mu;   // (the images, their decode queue and the counts: the decode thread's and the uploads' threads')
-// (the packs as they are: a table is never changed once published, and none is freed, as an upload may still read the one
-//  before; a table is a few KB, made when the player changes a pack)
-std::atomic<const texture_pack::Table*> pack_table_now{nullptr};
-std::vector<std::unique_ptr<const texture_pack::Table>> pack_tables;
+// (the packs as they are: a table is never changed once published. A reader holds the one it read (pack_table), so one
+//  replaced goes when the last upload that read it is done: a recolour's every colour publishes a table, each as big as the
+//  packs, and none is kept past its readers)
+std::mutex pack_table_mu;
+std::shared_ptr<const texture_pack::Table> pack_table_now;   // (pack_table_mu)
 std::atomic<uint64_t> pack_seen{0};   // (the game side's generation the table is of)
 std::atomic<bool> pack_any{false};    // (a pack has replaced a texture in this run)
-const texture_pack::Table& pack_table() {
-    static const texture_pack::Table none;
-    const texture_pack::Table* t = pack_table_now.load(std::memory_order_acquire);
-    return t ? *t : none;
+std::shared_ptr<const texture_pack::Table> pack_table() {
+    static const auto none = std::make_shared<const texture_pack::Table>();
+    std::lock_guard lk(pack_table_mu);
+    return pack_table_now ? pack_table_now : none;
 }
 texture_pack::Images<PackImage> pack_images;
 std::deque<PackImage*> pack_queue;
@@ -3307,6 +3308,20 @@ uint64_t pack_frame_bytes = 0;           // (pack_mu: put on the GPU this frame)
 texture_pack::Counts pack_counts;
 int64_t pack_ns = 0, pack_attached = 0, pack_dropped = 0;
 
+/// (pack_mu) The next image to decode, the oldest queued one a texture still waits for. One let go before its turn (a newer
+/// colour took its place, its texture went) goes here with nothing decoded for it. Null: none waits
+PackImage* pack_decode_next() {
+    while (!pack_queue.empty()) {
+        PackImage* img = pack_queue.front();
+        pack_queue.pop_front();
+        if (img->users > 0) {
+            img->state = PACK_DECODING;
+            return img;
+        }
+        pack_images.take((uint64_t)img->index);
+    }
+    return nullptr;
+}
 /// The pack's decode thread (lsmod-texdec: the mod system's threads are named lsmod-*, docs/dev/reference/parity-gates.md): the game
 /// side decodes each queued image, one at a time
 void pack_decode_thread() {
@@ -3318,10 +3333,9 @@ void pack_decode_thread() {
         {
             std::unique_lock lk(pack_mu);
             pack_cv.wait(lk, [] { return !pack_queue.empty(); });
-            img = pack_queue.front();
-            pack_queue.pop_front();
-            img->state = PACK_DECODING;
+            img = pack_decode_next();
         }
+        if (!img) continue;
         uint32_t w = 0, h = 0;
         void* px = host->game_texture_replacement_image(img->index, most, &w, &h);   // (the game side logs why not)
         {
@@ -3385,9 +3399,13 @@ bool pack_load() {
     }
     pack_seen.store(listed, std::memory_order_release);   // (only now: a failure above is tried again)
     if (table->empty() && !pack_any.load(std::memory_order_acquire)) return false;
-    logf("vk: texture packs: %zu textures are replaced when the game uploads them", table->size());
-    pack_table_now.store(table.get(), std::memory_order_release);
-    pack_tables.push_back(std::move(table));
+    static int64_t tables = 0;   // (load_mu; the first ones, then every 500th: each colour of a recolour publishes one)
+    if (++tables <= 8 || tables % 500 == 0)
+        logf("vk: texture packs: %zu textures are replaced when the game uploads them (list %lld)", table->size(), (long long)tables);
+    {
+        std::lock_guard lk(pack_table_mu);
+        pack_table_now = std::move(table);   // (the one before goes with its last reader)
+    }
     pack_any.store(true, std::memory_order_release);
     return true;
 }
@@ -3457,9 +3475,30 @@ void pack_decode_queue(PackImage* img) {
     pack_queue.push_back(img);
     pack_cv.notify_one();
 }
+/// (pack_mu) `to`, queued in the place of `from`, takes `from`'s turn once no texture waits for that one: a texture whose
+/// colour changes before its turn comes keeps its place, however often it does (pack_decode_next passes over `from`)
+void pack_queue_turn(PackImage* from, PackImage* to) {
+    if (from->users > 0) return;
+    const auto was = std::find(pack_queue.begin(), pack_queue.end(), from);
+    const auto now = std::find(was, pack_queue.end(), to);
+    if (now != pack_queue.end()) std::iter_swap(was, now);
+}
+/// (pack_mu) The image a texture held while its new one was decoded, let go: the new one is ready, failed, or the override went
+void pack_release_held(Texture& tex) {
+    PackImage* held = tex.pack_held;
+    if (!held) return;
+    tex.pack_held = nullptr;
+    held->last_value = std::max({held->last_value, tex.last_value, rec_value});
+    texture_pack::Images<PackImage>::detach(held, frame_no);
+    pack_generation.fetch_add(1, std::memory_order_acq_rel);
+}
 // doc: docs/dev/reference/architecture.md#texture-packs-replace-at-upload (rule 4: the override goes when the texture stops being the file's)
 /// A texture's override taken away: the GPU wrote it, its storage holds other bytes now, or it goes (why null: no log)
 void pack_detach(Texture& tex, const char* why) {
+    if (tex.pack_held) {
+        std::lock_guard lk(pack_mu);
+        pack_release_held(tex);
+    }
     PackImage* img = tex.pack;
     if (!img) return;
     tex.pack = nullptr;
@@ -3490,7 +3529,8 @@ bool pack_attach(Texture& tex, const texture_pack::Wanted& w) {
     return true;
 }
 /// The two stages of texture_pack::lookup over a texture's storage now (known: an ASTC first upload's blocks_hash, else 0)
-const texture_pack::Wanted* pack_lookup(const Texture& tex, uint64_t total, uint64_t known) {
+/// (a copy: the table it was found in may be replaced and go once this returns)
+std::optional<texture_pack::Wanted> pack_lookup(const Texture& tex, uint64_t total, uint64_t known) {
     const auto t0 = std::chrono::steady_clock::now();
     static thread_local std::vector<uint8_t> scratch;
     auto read = [&](uint64_t off, uint8_t* out) {
@@ -3500,7 +3540,9 @@ const texture_pack::Wanted* pack_lookup(const Texture& tex, uint64_t total, uint
     };
     auto bytes = [&](uint64_t off, uint64_t n) { return guest_bytes(tex.gpu + off, n, scratch); };
     texture_pack::Counts c;
-    const texture_pack::Wanted* w = texture_pack::lookup(pack_table(), total, known, read, bytes, &c);
+    const auto table = pack_table();
+    const texture_pack::Wanted* found = texture_pack::lookup(*table, total, known, read, bytes, &c);
+    const std::optional<texture_pack::Wanted> w = found ? std::optional(*found) : std::nullopt;
     std::lock_guard lk(pack_mu);
     pack_counts.looked += c.looked, pack_counts.signatures += c.signatures, pack_counts.candidates += c.candidates;
     pack_counts.hashed += c.hashed, pack_counts.hashed_bytes += c.hashed_bytes, pack_counts.hits += c.hits;
@@ -3519,7 +3561,7 @@ void pack_attached_log(const Texture& tex, const texture_pack::Wanted& w) {   //
 /// pack's image as its override
 void pack_upload(Texture& tex, uint64_t total) {
     if (tex.pack || !total || !pack_replaceable(tex)) return;
-    const texture_pack::Wanted* w = pack_lookup(tex, total, tex.astc ? tex.blocks_hash : 0);
+    const std::optional<texture_pack::Wanted> w = pack_lookup(tex, total, tex.astc ? tex.blocks_hash : 0);
     if (!w) return;
     std::lock_guard lk(pack_mu);
     if (pack_attach(tex, *w)) pack_attached_log(tex, *w);
@@ -3528,7 +3570,8 @@ void pack_upload(Texture& tex, uint64_t total) {
 /// storage it used before), with a pack on: looked up again over the storage as it is now. The override stays when the bytes
 /// are still the ones it replaces, goes when they are not, and comes when they are another replaced texture's
 void pack_reupload(Texture& tex, uint64_t total) {
-    const texture_pack::Wanted* w = total && !tex.gpu_written && pack_replaceable(tex) ? pack_lookup(tex, total, 0) : nullptr;
+    const std::optional<texture_pack::Wanted> w =
+        total && !tex.gpu_written && pack_replaceable(tex) ? pack_lookup(tex, total, 0) : std::nullopt;
     if (tex.pack && w && tex.pack->index == w->index) return;
     if (tex.pack) pack_detach(tex, w ? "another image replaces what its storage holds" : "no pack replaces what its storage holds now");
     if (!w) return;
@@ -3551,22 +3594,54 @@ bool pack_storage_unchanged(const Texture& tex) {
         if (memory_written_since(r.guest, r.n, tex.upload_gen)) return false;
     return true;
 }
+constexpr uint64_t kPackShowFrames = 8;   // (a texture not used for this many frames shows nobody the image it waits for)
+/// (pack_mu) Whether the image a texture waits for is shown before another takes its place: its decode has begun, or it is
+/// decoded and the texture's next draw takes it. Colours that come faster than an image is made would otherwise each be let
+/// go before they are seen, and the old one stay for as long as they come
+bool pack_shown_first(const Texture& tex) {
+    const int state = tex.pack->state.load(std::memory_order_acquire);
+    return state == PACK_DECODING || (state == PACK_DECODED && frame_no - tex.last_frame < kPackShowFrames);
+}
 /// A texture looked at again after the packs changed. One with an override is decided by the size and hash its upload
 /// matched, kept on it: its storage may hold other bytes by now, and the image still holds the uploaded ones. One without
-/// is read only while its storage is still what was uploaded; else its next upload looks it up (pack_reupload)
-void pack_resweep(Texture& tex) {
-    if (tex.gpu_written) return;   // (the GPU's content: texture_written took any override)
-    const texture_pack::Wanted* w = nullptr;
+/// is read only while its storage is still what was uploaded; else its next upload looks it up (pack_reupload). True when
+/// it is to be looked at again: the image it waits for is shown first (pack_shown_first)
+bool pack_resweep(Texture& tex) {
+    if (tex.gpu_written) return false;   // (the GPU's content: texture_written took any override)
+    std::optional<texture_pack::Wanted> w;
     if (tex.pack) {
-        w = pack_table().find(tex.pack_size, tex.pack_hash);
-        if (w && tex.pack->index == w->index) return;
-        pack_detach(tex, w ? "another pack's image replaces it" : "no pack replaces it now");
+        if (const texture_pack::Wanted* f = pack_table()->find(tex.pack_size, tex.pack_hash)) w = *f;
+        if (w && tex.pack->index == w->index) return false;
+        // (another image for the same bytes, a recolour's new colour: the last one ready is sampled until the new one is, so
+        // the game's own texels do not show in between, however many colours come while one is decoded; pack_sampled lets
+        // it go)
+        if (w) {
+            std::lock_guard lk(pack_mu);
+            if (pack_shown_first(tex)) return true;
+            PackImage* const was = tex.pack;
+            tex.pack = nullptr;
+            if (was->state.load(std::memory_order_acquire) == PACK_READY) {
+                pack_release_held(tex);
+                tex.pack_held = was;
+            } else {
+                texture_pack::Images<PackImage>::detach(was, frame_no);   // (never on the GPU; a held one stays)
+            }
+            if (pack_attach(tex, *w)) {
+                pack_attached_log(tex, *w);
+                pack_queue_turn(was, tex.pack);
+            } else {
+                pack_release_held(tex);
+            }
+            return false;
+        }
+        pack_detach(tex, "no pack replaces it now");
     } else if (tex.uploaded && pack_replaceable(tex) && pack_storage_unchanged(tex)) {
         w = pack_lookup(tex, tex.guest_size, tex.astc ? tex.blocks_hash : 0);
     }
-    if (!w) return;
+    if (!w) return false;
     std::lock_guard lk(pack_mu);
     if (pack_attach(tex, *w)) pack_attached_log(tex, *w);
+    return false;
 }
 /// (RX_VK_LOG_TEX_HASH, spike S5) a first whole upload's L.size, full hash and signature, for nx2/texture_index.py --check-log;
 /// with a pack on, also over each replaced size the slack lets it be looked up at ("size <n> of <L.size>"). The lines are
@@ -3598,7 +3673,7 @@ void pack_log_hash(const Texture& tex, uint64_t total) {
     int n = 1;
     if (pack_on()) {
         uint64_t nearby[texture_pack::kMaxSizes];
-        for (int k = 0, m = pack_table().sizes_for(total, nearby); k < m; k++)
+        for (int k = 0, m = pack_table()->sizes_for(total, nearby); k < m; k++)
             if (nearby[k] != total) sizes[n++] = nearby[k];   // (not "near": windows.h defines it away)
     }
     for (int k = 0; k < n; k++) {
@@ -3692,6 +3767,16 @@ bool pack_to_gpu(PackImage& img, bool srgb) {
     img.state = PACK_READY;
     return true;
 }
+/// (pack_mu) The image a texture's draws sample now: its override once it is on the GPU, and the held one let go then, or once
+/// the override failed (none coming); the held one while the override is decoded or waits for a frame's allowance; else none
+/// (the game's own texels)
+PackImage* pack_sampled(Texture& tex) {
+    PackImage* use = tex.pack;
+    const int state = use->state.load(std::memory_order_acquire);
+    if (state == PACK_READY || state == PACK_FAILED) pack_release_held(tex);
+    else if (tex.pack_held && tex.pack_held->state.load(std::memory_order_acquire) == PACK_READY) use = tex.pack_held;
+    return use->state.load(std::memory_order_acquire) == PACK_READY ? use : nullptr;
+}
 // doc: docs/dev/reference/architecture.md#texture-packs-replace-at-upload (rule 3: a separate image, for sampling only)
 /// The override's view for a sampled view of the whole texture (null: the texture's own view is used: a view of some
 /// levels or layers, a format an 8-bit image does not stand for, or the pack's image not on the GPU yet: its copy is on the
@@ -3702,10 +3787,11 @@ VkImageView pack_view(Texture* tex, VkImageViewType type, VkFormat f, const unsi
     const PackFormat pf = pack_format(is_bc5(*tex) ? pack_sampled_format(*tex) : f);   // (BC5 has two channels, its texture four)
     const bool view_2d = (type == VK_IMAGE_VIEW_TYPE_2D || type == VK_IMAGE_VIEW_TYPE_2D_ARRAY) && layer0 == 0 && nlayers == 1;
     if (!pf.kind || !texture_pack::view_takes(true, view_2d, level0, nlevels, tex->levels)) return VK_NULL_HANDLE;
-    PackImage& img = *tex->pack;
     std::lock_guard lk(pack_mu);
-    if (img.state == PACK_DECODED && !pack_to_gpu(img, pf.kind == 2)) return VK_NULL_HANDLE;
-    if (img.state != PACK_READY) return VK_NULL_HANDLE;
+    if (tex->pack->state == PACK_DECODED) pack_to_gpu(*tex->pack, pf.kind == 2);
+    PackImage* use = pack_sampled(*tex);
+    if (!use) return VK_NULL_HANDLE;
+    PackImage& img = *use;
     const VkFormat vf = pf.kind == 2 ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
     const VkComponentMapping cm = pack_components(sw, pf.channels);
     const uint64_t key = (uint64_t)type << 56 ^ (uint64_t)vf << 32 ^ (uint64_t)cm.r << 24 ^ (uint64_t)cm.g << 16 ^
@@ -3727,18 +3813,20 @@ VkImageView pack_view(Texture* tex, VkImageViewType type, VkFormat f, const unsi
     if (format_out) *format_out = vf;
     return view;
 }
-// (render thread: the textures still to be looked up against a new table. Their keys, as a texture may go meanwhile)
-std::deque<Key> pack_sweep;
+// (render thread: the textures still to be looked up against a new table, those with an override apart, as they go first.
+// Their keys, as a texture may go meanwhile; each once, Texture::pack_listed)
+std::deque<Key> pack_sweep_overrides, pack_sweep;
 bool pack_failed_stale = false;   // (the packs changed since the failed images were last let go)
 constexpr int64_t kPackSweepNs = 1000000;   // (a frame's time for it, at least one texture)
 /// The packs changed: every uploaded texture is to be looked up again, those with an override first (a pack switched off
-/// goes at once)
+/// goes at once). One still listed from the last change keeps its place, before those looked at since: changes that come
+/// faster than all are looked at still reach every texture
 void pack_sweep_start() {
-    pack_sweep.clear();
     pack_failed_stale = true;
     for (const auto& [key, tex] : textures) {
-        if (tex->pack) pack_sweep.push_front(key);
-        else if (tex->uploaded) pack_sweep.push_back(key);
+        if (tex->pack_listed || !(tex->pack || tex->uploaded)) continue;
+        (tex->pack ? pack_sweep_overrides : pack_sweep).push_back(key);
+        tex->pack_listed = true;
     }
 }
 void pack_sweep_step() {
@@ -3747,22 +3835,26 @@ void pack_sweep_step() {
         // was made and no pixels were decoded)
         std::lock_guard lk(pack_mu);
         if (pack_failed_stale) pack_images.drop([](const PackImage& i) { return i.state == PACK_FAILED; });
-        if (pack_sweep.empty()) pack_failed_stale = false;
+        if (pack_sweep_overrides.empty() && pack_sweep.empty()) pack_failed_stale = false;
     }
-    if (pack_sweep.empty()) return;
+    if (pack_sweep_overrides.empty() && pack_sweep.empty()) return;
     const auto t0 = std::chrono::steady_clock::now();
     bool came = false;
-    while (!pack_sweep.empty()) {
-        const auto it = textures.find(pack_sweep.front());
-        pack_sweep.pop_front();
-        if (it != textures.end()) {
+    std::vector<Key> again;   // (looked at in the next frame: the image they wait for is shown first)
+    while (!pack_sweep_overrides.empty() || !pack_sweep.empty()) {
+        std::deque<Key>& from = pack_sweep_overrides.empty() ? pack_sweep : pack_sweep_overrides;
+        const Key key = from.front();
+        from.pop_front();
+        if (const auto it = textures.find(key); it != textures.end()) {
             Texture& tex = *it->second;
             PackImage* const had = tex.pack;
-            pack_resweep(tex);
+            tex.pack_listed = pack_resweep(tex);
+            if (tex.pack_listed) again.push_back(key);
             came |= tex.pack && tex.pack != had;
         }
         if (std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count() >= kPackSweepNs) break;
     }
+    pack_sweep_overrides.insert(pack_sweep_overrides.end(), again.begin(), again.end());
     // (an override that came: the views resolved to the game's image are stale. One that went said so itself: pack_detach)
     if (came) pack_generation.fetch_add(1, std::memory_order_acq_rel);
 }
@@ -11837,7 +11929,7 @@ void texture_moved(const nvn_tex* t, uint64_t from, uint64_t watch, bool stopped
         x->upload_gen = memory_generation();
         x->checked_epoch = 0;
         note_in_captures(*x);   // (as an upload there would)
-        if (!pack_sweep.empty()) pack_sweep.push_back(to);   // (the packs changed, and its turn was noted by its old address)
+        if (x->pack_listed) pack_sweep_overrides.push_back(to);   // (the packs changed, and its turn was noted by its old address)
         st_moves_bytes += (int64_t)x->guest_size;
         watch_tex(x, "moved by the game's compaction, its image kept");
     }

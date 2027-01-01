@@ -708,6 +708,7 @@ impl Loader {
             }
         }
         self.textures_changed |= !self.textures_from.is_empty();
+        self.served_changed = true;
     }
 
     /// A job made of the loader's state now, and run: on its own thread for a threaded host, else here and taken in at
@@ -830,6 +831,7 @@ impl Loader {
         services.content_not_added(self.not_added.clone());
         // (a texture pack's numbers are those of the files served: worked out again over the new ones)
         self.textures_changed |= !self.textures_from.is_empty() && served > 0;
+        self.served_changed |= served > 0;
         for (mid, kept) in declared {
             match kept {
                 Some(c) => services.content_added(&mid, c),

@@ -1231,6 +1231,13 @@ mod tests {
     }
 
     #[test]
+    fn every_permission_has_a_bit_of_its_own_past_the_64th_too() {
+        let bits = Permission::ALL.into_iter().fold(0u128, |b, p| b | p.bit());
+        assert_eq!(bits.count_ones() as usize, Permission::ALL.len());
+        assert_eq!(bits & 1, 0, "bit 0 is none");
+    }
+
+    #[test]
     fn a_hooks_tier_holds_the_ones_below_it() {
         let g = Grants::from_names(["hooks.change"]);
         assert!(g.has(&perm("hooks.observe")) && g.has(&perm("hooks.change")));

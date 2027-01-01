@@ -1741,6 +1741,21 @@ fields = [
 ]
 
 [[record]]
+name = "RecolourSelect"
+since = "0.1"
+options = true
+doc = """Which of a texture's pixels `gfx.textures.recolour` moves: each pixel a weight from its hue, its chroma (the look's \
+ramp) and its lightness. Left out, every hue, the `plain` look and every lightness."""
+fields = [
+  { name = "hue", type = "number", doc = "The middle of a hue band, in degrees (0 red, 120 green, 240 blue), -360 to 720; with `width`." },
+  { name = "width", type = "number", doc = "The band's half-width in degrees, 1 to 180 (pixels fade out to 1.5 times it); with `hue`." },
+  { name = "look", type = "string", doc = "How the pixels are picked: `plain` (colourful ones), `cloth` (dull ones too: weave), `whole` (every pixel, greys too), `metal` (the near-grey ones only, painted flat: steel blades, silver), `sheen` (all but the greyest, in one flat colour: a mirror), `vivid` (strongly coloured ones only: gold beside a pale wrap)." },
+  { name = "lightLow", type = "number", doc = "The OKLab lightness a pixel must be above, 0 to 1 (soft edged): a blade's light steel, not its dark grip." },
+  { name = "lightHigh", type = "number", doc = "And below, 0 to 1, above `lightLow`." },
+  { name = "strength", type = "number", doc = "How far the pixels move to the colour, 0 (not at all) to 1 (all the way, left out): a subtle tint." },
+]
+
+[[record]]
 name = "CameraTile"
 since = "0.1"
 options = true

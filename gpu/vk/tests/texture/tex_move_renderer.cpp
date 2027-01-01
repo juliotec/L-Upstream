@@ -136,7 +136,7 @@ Key texture_key(const nvn_tex* t, const VkFormatInfo&, int) { return {t->gpu, t-
 struct Texture {
     uint64_t gpu = 0, guest = 0, guest_size = 0, upload_gen = 0, checked_epoch = 0, last_value = 0, gpu_wrote_seen = 0;
     uint32_t id = 0, width = 0;
-    bool uploaded = false, image_empty = false, gpu_written = false, sparse = false, vw_listed = false;
+    bool uploaded = false, image_empty = false, gpu_written = false, sparse = false, vw_listed = false, pack_listed = false;
     lsvk::FlushLeft vw_left;
     int samples = VK_SAMPLE_COUNT_1_BIT;
     std::vector<int> block_attachments, shows;   // (shows: the image, a number a KB)
@@ -167,7 +167,7 @@ std::vector<uint32_t> gone;   // (images whose resolved views are stale)
 void gone_note(uint32_t id) { gone.push_back(id); }
 std::vector<uint64_t> in_captures;   // (addresses that joined the submit-time capture)
 void note_in_captures(const Texture& x) { in_captures.push_back(x.gpu); }
-std::deque<Key> pack_sweep;
+std::deque<Key> pack_sweep_overrides;
 void stream_note_created(uint64_t) {}
 void watch_tex(Texture*, const char*) {}
 int64_t st_moves[(size_t)tex_move::Why::Count], st_moves_bytes;
@@ -329,7 +329,7 @@ struct Game {
 };
 void reset(bool on) {
     memory_now.clear(), submitted.clear(), held.clear(), now = 1, marks.clear(), marks_older.clear(), page_gens.clear(), textures.clear(), by_gpu.clear(), jobs.clear(), captures.clear();
-    gpu_wrote_at.clear(), gone.clear(), unlisted.clear(), in_captures.clear(), pack_sweep.clear();
+    gpu_wrote_at.clear(), gone.clear(), unlisted.clear(), in_captures.clear(), pack_sweep_overrides.clear();
     right.clear(), move_watches = {}, moves_copied.clear(), moves_marked.clear(), tex_moving = {}, tex_in_work.clear(), tex_work_any = false;
     scanned_unqueued.clear(), scanned_ranges.clear(), scan_since_collect = false, older_found.clear();
     std::fill(std::begin(st_moves), std::end(st_moves), 0);
@@ -554,7 +554,7 @@ TEST_CASE("the work area is asked only while a texture is in it") {
 }
 TEST_CASE("a moved image is found by its new address alone, and all that knew the old one is told") {
     uint32_t id = 0;
-    CHECK(goes_along([&](Texture& x) { id = x.id, pack_sweep.push_back({x.gpu, x.width}); }));
+    CHECK(goes_along([&](Texture& x) { id = x.id, x.pack_listed = true, pack_sweep_overrides.push_back({x.gpu, x.width}); }));
     CHECK(by_gpu.count(kHeap) == 0);
     REQUIRE(by_gpu.count(kWork) == 1);
     CHECK(by_gpu.find(kWork)->second->id == id);
@@ -562,7 +562,7 @@ TEST_CASE("a moved image is found by its new address alone, and all that knew th
     CHECK(textures.count({kWork, 6}) == 1);
     CHECK(gone == std::vector<uint32_t>{id});
     CHECK(in_captures == std::vector<uint64_t>{kWork});
-    CHECK(pack_sweep.back() == Key{kWork, 6});
+    CHECK(pack_sweep_overrides.back() == Key{kWork, 6});
 }
 TEST_CASE("a texture beside a copy, written just after the line's capture, is shown") {
     reset(true);

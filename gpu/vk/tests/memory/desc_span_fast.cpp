@@ -17,6 +17,7 @@
 #include "gpu/vk/sparse_mirror.h"
 #include "gpu/vk/mac_paths.h"   // (kMacPaths: DescWriter::present's gate)
 namespace lsvk {
+uint64_t texture_pack_generation() { return 1; }   // (no pack comes or goes here: descriptors/tex_desc_memo.cpp)
 #define EXPECT(x) CHECK_MESSAGE((x), #x)
 static bool g_desc_span_fast = true;
 bool desc_span_fast_on() { return g_desc_span_fast; }

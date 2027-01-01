@@ -56,6 +56,7 @@ struct SsboEntry {
 struct State {
     uint64_t reg_gen;
     uint64_t samp_gen;
+    uint64_t pack_gen;   // (texture_pack_generation: a texture pack's image that comes or goes makes every kept view stale)
     uint32_t gen_tag;
     uint32_t slot0_ver;
     VkSampler zero_sampler[2];
@@ -136,7 +137,8 @@ inline constexpr uint32_t kSsboTable[kNvnStages] = {0x110, 0x510, 0x410, 0x210, 
 template <typename SlotVerFn>
 [[gnu::noinline]] inline void sync_generations_slow(State& st, uint64_t reg_gen, uint64_t samp_gen,
                                                     SlotVerFn&& slot_ver_fn, bool non_wiping = false) {
-    if (!non_wiping || st.gen_tag == 0 || st.samp_gen != samp_gen) {
+    const uint64_t pack_gen = texture_pack_generation();
+    if (!non_wiping || st.gen_tag == 0 || st.samp_gen != samp_gen || st.pack_gen != pack_gen) {
         st.gen_tag++;
         if (st.gen_tag == 0) {
             std::memset(st.ways, 0, sizeof st.ways);
@@ -147,13 +149,14 @@ template <typename SlotVerFn>
     }
     st.reg_gen = reg_gen;
     st.samp_gen = samp_gen;
+    st.pack_gen = pack_gen;
     st.slot0_ver = slot_ver_fn(0);
 }
 
 template <typename SlotVerFn>
 [[gnu::always_inline]] inline void sync_generations(State& st, uint64_t reg_gen, uint64_t samp_gen,
                                                     SlotVerFn&& slot_ver_fn, bool non_wiping = false) {
-    if (st.gen_tag == 0 || st.reg_gen != reg_gen || st.samp_gen != samp_gen) {
+    if (st.gen_tag == 0 || st.reg_gen != reg_gen || st.samp_gen != samp_gen || st.pack_gen != texture_pack_generation()) {
         sync_generations_slow(st, reg_gen, samp_gen, slot_ver_fn, non_wiping);
     }
 }

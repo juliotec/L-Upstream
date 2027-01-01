@@ -330,6 +330,9 @@ nothing of what it draws; knowing which key is the grass, a shadow map or a tone
 its own permission, lives until it is released (`ProgramHook.release()`) or the mod stops, and applies from the next
 frame. A mod has at most 256 hooks.
 
+To recolour a part of a model, its texture is often the simpler handle: `gfx.textures.recolour` changes a texture of the
+game's for every draw that samples it, whatever program draws it ([recolouring the game's textures](textures.md#recolouring-the-games-textures)).
+
 | Call | Permission | What it does |
 |---|---|---|
 | `watch(program)`, `seen(program, presents)` | `gfx.seen` (low) | whether a watched program was drawn or dispatched in the last `presents` presents (1 to 600) |

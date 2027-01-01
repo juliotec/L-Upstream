@@ -153,8 +153,13 @@ fn the_kept_hashes_read_back() {
         signature: 0xabc,
         hash: 0xdef1,
         size: 64,
+        shape: Shape { format: 0x0B06, width: 8, height: 16, gobs: 2 },
     }];
     assert_eq!(known_parse(&known_text(&k)), k);
+    assert!(
+        known_parse("123\t0\t0abc\tdef1\t64\tA\tromfs:Tex/A.bntx.zs\n").is_empty(),
+        "an older version's: read again"
+    );
     assert!(known_parse("damaged\tline\n").is_empty());
 }
 

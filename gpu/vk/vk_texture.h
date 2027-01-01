@@ -95,6 +95,8 @@ struct Texture {
     bool freed_listed = false;     // (finalized by the game and listed by blocks_hash: its image may serve a new texture)
     bool reuse_retire = false;     // (its image served one: it goes at the next texture_frame unless used again first)
     PackImage* pack = nullptr;     // (longshot) a texture pack's image its sampled views use instead: texture_pack.h
+    PackImage* pack_held = nullptr;   // (longshot) the image it had, sampled while `pack` (another image of the same bytes) is decoded
+    bool pack_listed = false;      // (in a list of the textures to be looked up again: vk_texture.cpp's pack_sweep)
     uint64_t pack_size = 0, pack_hash = 0;   // (and the size and full hash of the uploaded bytes that image replaces)
     uint32_t checked_epoch = 0;
     uint64_t last_frame = 0;  // the present it was last used in (the cache's age)

@@ -50,6 +50,8 @@ static program_hooks::Table hooks;
 static const program_hooks::Table* program_hooks_now() { return &hooks; }
 static uint64_t reg_gen = 1, samp_gen = 1, destroy_gen = 1;
 static uint32_t epoch = 1;
+static uint64_t pack_gen = 1;
+uint64_t texture_pack_generation() { return pack_gen; }
 static std::atomic<uint64_t> ahead_ident{1};
 static bool tail_open = false;
 static struct { nvn_tex t; uint32_t ver = 0; } slots[16];
@@ -70,7 +72,11 @@ static bool memory_tail_open() { return tail_open; }
 static bool depth_writes_enabled(const NvnState&, const Targets&) { return true; }
 static std::vector<const Texture*> touched;
 [[maybe_unused]] static bool upload_defer_ok = false;
-static bool texture_touch_quick(Texture* t, bool) { return touched.push_back(t), true; }
+static bool pack_changes_at_touch = false;   // (the touch uploads a texture whose override goes)
+static bool texture_touch_quick(Texture* t, bool) {
+    if (pack_changes_at_touch) pack_changes_at_touch = false, pack_gen++;
+    return touched.push_back(t), true;
+}
 static void texture_touch(Texture*, bool) {}
 static bool ahead_pools_ready(const void* const*, const uint64_t*, int) { return true; }
 static BufferRef gpu_buffer_bind(uint64_t, uint64_t, bool) { return {}; }
@@ -122,7 +128,7 @@ void fresh() {
 }
 /// The render thread tells the helper that what slot `id` holds now is texture t
 void teach(int id, Texture& t) {
-    ah::teach({1, (uint32_t)id, (uint8_t)k2D, 0, 0, slots[id].ver, destroy_gen, (void*)0x51, (void*)(uintptr_t)(0x1000 + t.id), &t, t.id, samp_gen});
+    ah::teach({1, (uint32_t)id, (uint8_t)k2D, 0, 0, slots[id].ver, destroy_gen, (void*)0x51, (void*)(uintptr_t)(0x1000 + t.id), &t, t.id, samp_gen, pack_gen});
 }
 /// The texture the helper takes for slot `id`, as descriptors() asks: by its number, then by what the slot holds
 const Texture* found(ah::Helper& H, int id, const Texture** sampled = nullptr) {
@@ -138,7 +144,7 @@ const Texture* found(ah::Helper& H, int id, const Texture** sampled = nullptr) {
 }
 std::unique_ptr<ah::Helper> helper() {
     auto H = std::make_unique<ah::Helper>();
-    H->sgen = samp_gen;
+    H->sgen = samp_gen, H->pack = pack_gen;
     return H;
 }
 
@@ -149,7 +155,7 @@ ah::Pkt& prepare(int at, uint8_t changed, bool full = false) {
     ah::Pkt& k = ah::sh.ring[seq % ah::kRing];
     std::memset(static_cast<void*>(&k), 0, sizeof k);
     k.at = ops + at, k.seq = seq, k.desc_prev = seq - 1, k.desc_ok = 1, k.vb_ok = 1, k.full = full;
-    k.reg = reg_gen, k.sgen = samp_gen, k.dgen = destroy_gen, k.epoch = epoch, k.stamp = ahead_ident, k.hooks = hooks.generation;
+    k.reg = reg_gen, k.sgen = samp_gen, k.dgen = destroy_gen, k.epoch = epoch, k.stamp = ahead_ident, k.hooks = hooks.generation, k.pack = pack_gen;
     k.n_w = 2, k.w[0] = {0, 3, 1, 0}, k.w[1] = {1, 3, 1, 1}, k.n_info = 2;
     k.n_d = changed;
     for (uint8_t i = 0; i < changed; i++) k.d[i] = {i, 3, 1, i};
@@ -186,6 +192,25 @@ TEST_CASE("a texture taught before its slot was registered anew is not kept as t
     }
 }
 
+TEST_CASE("a view taught before a pack's image changed is not kept") {
+    fresh();
+    auto H = helper();
+    register_slot(5, 0xA000), teach(5, tex_a);
+    SUBCASE("changed before the helper hears of it") {
+        pack_gen++, H->pack = pack_gen;
+        ah::learn_drain(*H);
+        CHECK_MESSAGE(found(*H, 5) == nullptr, "the old image's view");
+        teach(5, tex_b), ah::learn_drain(*H);
+        CHECK(found(*H, 5) == &tex_b);
+    }
+    SUBCASE("changed while the helper prepares a draw") {
+        ah::learn_drain(*H);
+        CHECK(found(*H, 5) == &tex_a);
+        pack_gen++;   // (after H.pack was read, before the table's sync)
+        CHECK_MESSAGE(found(*H, 5) == nullptr, "the old image's view");
+    }
+}
+
 TEST_CASE("the helper's look leaves gpu_written to the render thread") {
     fresh();
     auto H = helper();
@@ -208,6 +233,8 @@ TEST_CASE("a packet is refused once anything it was read against moved") {
     SUBCASE("a texture registration") { reg_gen++; }
     SUBCASE("a sampler registration") { samp_gen++; }
     SUBCASE("a texture gone") { destroy_gen++; }
+    SUBCASE("a pack's image, a recolour's") { pack_gen++; }
+    SUBCASE("a pack's image, by the packet's own first use of a texture") { k.touch[k.n_touch++] = &tex_a, pack_changes_at_touch = true; }
     SUBCASE("a new submission part") { epoch++; }
     SUBCASE("a range's buffer") { ahead_ident++; }
     SUBCASE("the state's bindings") { s.bind_gen++; }

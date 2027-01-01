@@ -65,6 +65,7 @@ pub mod game;
 pub mod gfx;
 pub mod gfx_output;
 pub mod gfx_programs;
+pub mod gfx_textures;
 pub mod hooks;
 pub mod host;
 pub mod i18n;
@@ -247,6 +248,7 @@ pub struct Services {
     hosts: RefCell<Rc<host::Hosts>>,
     gfx: RefCell<gfx::GfxService>,
     programs: RefCell<gfx_programs::ProgramsService>,
+    textures: RefCell<gfx_textures::TexturesService>,
     coat: RefCell<coat::CoatService>,
     post: RefCell<post::PostService>,
     pad: RefCell<pad_routes::PadRoutesService>,
@@ -367,6 +369,7 @@ impl Services {
             hosts: RefCell::default(),
             gfx: RefCell::new(gfx::GfxService::with_shots_dir(shots_dir)),
             programs: RefCell::default(),
+            textures: RefCell::default(),
             coat: RefCell::default(),
             post: RefCell::default(),
             pad: RefCell::default(),

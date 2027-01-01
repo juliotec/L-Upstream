@@ -196,6 +196,14 @@ public:
         return n;
     }
     size_t count() const { return by_hash_.size(); }
+    /// The image with that id, taken out of the list (the caller's to let go; null: none)
+    std::unique_ptr<Img> take(uint64_t hash) {
+        const auto it = by_hash_.find(hash);
+        if (it == by_hash_.end()) return nullptr;
+        std::unique_ptr<Img> img = std::move(it->second);
+        by_hash_.erase(it);
+        return img;
+    }
     /// The unused images `which` picks, taken out of the list whatever the budget (one being decoded never)
     template <class Which>
     std::vector<std::unique_ptr<Img>> drop(Which&& which) {

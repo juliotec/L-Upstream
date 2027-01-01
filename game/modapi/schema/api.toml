@@ -17,7 +17,7 @@ version = "0.1"
 namespaces = ["longshot", "log", "game", "game.flags", "game.pauseMenu", "game.titleMenu", "player", "storage",
               "storage.global", "storage.profile", "storage.save", "storage.save.flags", "storage.saves", "items",
               "settings", "permissions", "dev", "i18n", "time", "input", "input.pad", "input.pointer", "camera",
-              "actors", "world", "nav", "gfx", "gfx.world", "gfx.programs", "memory", "romfs", "hooks",
+              "actors", "world", "nav", "gfx", "gfx.world", "gfx.programs", "gfx.textures", "memory", "romfs", "hooks",
               "content", "content.read", "audio", "files", "check", "settingsHost", "modsHost", "stats", "benchmark", "map",
               "map.cursor", "playersHost", "keyboardHost"]
 
@@ -1020,6 +1020,16 @@ since = "0.1"
 # play by name from the actor's update; no sound of the mod's reaches the game. Low (#4048: a low one is granted without
 # asking), as navi: only what the actor would play itself, held to 8 a second a mod; it changes nothing of how the game
 # plays and writes nothing to the disk. Added last, so no permission's number moved.)
+
+[[permission]]
+name = "gfx.recolour"
+risk = "low"
+told = "Can change the colours of the game's own textures"
+since = "0.1"
+# (gfx.textures.recolour.) Low, as gfx.textures: it changes how the game looks and nothing else. The game's texture is
+# read and recoloured on the player's PC and never written: nothing of the game's leaves it. Not gfx.textures itself:
+# that one makes a mod a texture pack (the loader's), which a script mod is not. Added last, so no permission's number
+# moved.
 
 # A field of mod.toml that no member of the API stands for: a mod that needs a Longshot reading it names it in `requires`.
 [[feature]]

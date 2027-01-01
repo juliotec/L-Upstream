@@ -37,10 +37,12 @@ struct PackImage {
 };
 struct Texture {
     PackImage* pack = nullptr;
+    PackImage* pack_held = nullptr;
     uint64_t last_value = 0, gpu = 0x1000;
     uint32_t id = 1;
     uint64_t guest_size = 0, bytes_hash = 0;   // (bytes_hash: stands for what its storage holds)
-    bool uploaded = true, gpu_written = false;
+    bool uploaded = true, gpu_written = false, pack_listed = false;
+    uint64_t last_frame = 0;
     uint64_t pack_size = 0, pack_hash = 0, blocks_hash = 0;
     bool astc = false;
     // (where its storage is, for whether it still holds what was uploaded)
@@ -90,24 +92,25 @@ static Host host_stand{[] { return game_generation; },
                        []() { return maps; },
                        []() { return 0u; }};
 static Host* host = &host_stand;
-std::atomic<const texture_pack::Table*> pack_table_now{nullptr};
-std::vector<std::unique_ptr<const texture_pack::Table>> pack_tables;
+std::mutex pack_table_mu;
+std::shared_ptr<const texture_pack::Table> pack_table_now;
 std::atomic<uint64_t> pack_seen{0};
 std::atomic<bool> pack_any{false};
 void pack_decode_thread() {}
 bool pack_replaceable(const Texture&) { return true; }
 // (the lookup stood in for by the texture's one number: the real two stages are gpu/vk/tests/texture/texture_pack.cpp's)
-const texture_pack::Table& pack_table();
-const texture_pack::Wanted* pack_lookup(const Texture& tex, uint64_t total, uint64_t) {
+std::shared_ptr<const texture_pack::Table> pack_table();
+std::optional<texture_pack::Wanted> pack_lookup(const Texture& tex, uint64_t total, uint64_t) {
     looked++;
-    return pack_table().find(total, tex.bytes_hash);
+    const texture_pack::Wanted* w = pack_table()->find(total, tex.bytes_hash);
+    return w ? std::optional(*w) : std::nullopt;
 }
 void pack_attached_log(const Texture&, const texture_pack::Wanted&) {}
 std::unordered_map<int, std::unique_ptr<Texture>> textures;
 using Key = int;
-std::deque<Key> pack_sweep;
+std::deque<Key> pack_sweep_overrides, pack_sweep;
 bool pack_failed_stale = false;
-constexpr int64_t kPackSweepNs = 1000000000;
+static int64_t kPackSweepNs = 1000000000;   // (0: one texture a step)
 #include "cut/tp_swap.inc"
 
 static bool same(VkComponentMapping m, VkComponentSwizzle r, VkComponentSwizzle g, VkComponentSwizzle b, VkComponentSwizzle a) {
@@ -182,7 +185,7 @@ TEST_CASE("pack overrides: attached once a hash, detached safely, looked up agai
     const unsigned alpha[4] = {NVN_TEXTURE_SWIZZLE_A, NVN_TEXTURE_SWIZZLE_A, NVN_TEXTURE_SWIZZLE_A, NVN_TEXTURE_SWIZZLE_A};
     CHECK_MESSAGE((same(pack_components(alpha, 3), O, O, O, O)), "the alpha of an RGB format reads one");
     // ---- no pack: the game side is not even listed ----
-    CHECK_MESSAGE((!pack_load() && !pack_table_now.load() && !pack_any), "generation 0: nothing is read");
+    CHECK_MESSAGE((!pack_load() && !pack_table_now && !pack_any), "generation 0: nothing is read");
     // ---- a pack comes while textures are already uploaded ----
     for (int i = 1; i <= 3; i++) {
         auto t = std::make_unique<Texture>();
@@ -209,6 +212,75 @@ TEST_CASE("pack overrides: attached once a hash, detached safely, looked up agai
     pack_sweep_start();
     pack_sweep_step();
     CHECK_MESSAGE((textures[1]->pack && textures[1]->pack->index == 42 && textures[1]->pack != first && first->users == 0), "an edited image takes the old one's place");
+    // ---- another image for the same bytes while the last one is on the GPU (a recolour's new colour): the last one is held,
+    // sampled until the new one is ready, then let go; one that cannot be had lets it go at once ----
+    PackImage* ready = textures[1]->pack;
+    ready->state = PACK_READY;
+    game_list[0].id = 43;
+    game_generation = 21;
+    CHECK_MESSAGE((pack_load()), "recoloured");
+    pack_sweep_start();
+    pack_sweep_step();
+    CHECK_MESSAGE((textures[1]->pack && textures[1]->pack->index == 43 && textures[1]->pack_held == ready && ready->users == 1), "the ready image is held while the new one is decoded");
+    {
+        std::lock_guard lk(pack_mu);
+        CHECK_MESSAGE((pack_sampled(*textures[1]) == ready && textures[1]->pack_held == ready), "queued: the draws sample the held image");
+        textures[1]->pack->state = PACK_DECODED;
+        CHECK_MESSAGE((pack_sampled(*textures[1]) == ready), "decoded, not on the GPU yet: still the held one");
+    }
+    // (a second colour while the first new one waits for its turn: the last one ready stays held, the pending one goes)
+    PackImage* pending = textures[1]->pack;
+    pending->state = PACK_QUEUED;
+    game_list[0].id = 44;
+    game_generation = 211;
+    CHECK_MESSAGE((pack_load()), "recoloured again while queued");
+    pack_sweep_start();
+    pack_sweep_step();
+    CHECK_MESSAGE((textures[1]->pack && textures[1]->pack->index == 44 && textures[1]->pack_held == ready && ready->users == 1 && pending->users == 0), "a colour asked while one waits: the ready one stays held, the pending one is let go");
+    before = pack_generation;
+    {
+        std::lock_guard lk(pack_mu);
+        CHECK_MESSAGE((pack_sampled(*textures[1]) == ready), "...and is what the draws sample meanwhile");
+        textures[1]->pack->state = PACK_READY;
+        CHECK_MESSAGE((pack_sampled(*textures[1]) == textures[1]->pack), "the new one ready: sampled");
+    }
+    CHECK_MESSAGE((!textures[1]->pack_held && ready->users == 0 && pack_generation != before), "...and the held one let go: the views go stale");
+    PackImage* now = textures[1]->pack;
+    PackImage* failed = pack_images.find(42);
+    REQUIRE(failed != nullptr);
+    failed->state = PACK_FAILED;
+    game_list[0].id = 42;
+    game_generation = 22;
+    CHECK_MESSAGE((pack_load()), "back to an image that failed");
+    pack_sweep_start();
+    pack_sweep_step();
+    CHECK_MESSAGE((textures[1]->pack && textures[1]->pack->index == 42 && textures[1]->pack->state == PACK_QUEUED && textures[1]->pack_held == now), "one that failed is decoded again, the last one held meanwhile");
+    {
+        std::lock_guard lk(pack_mu);
+        textures[1]->pack->state = PACK_FAILED;
+        CHECK_MESSAGE((!pack_sampled(*textures[1]) && !textures[1]->pack_held && now->users == 0), "it failed again: none coming, the held one let go, the game's own drawn");
+        textures[1]->pack->state = PACK_QUEUED;
+        textures[1]->pack_held = now;   // (as the sweep left it, for the detach below)
+        texture_pack::Images<PackImage>::attach(now);
+    }
+    pack_detach(*textures[1], nullptr);   // (it takes the lock itself)
+    CHECK_MESSAGE((!textures[1]->pack && !textures[1]->pack_held && now->users == 0), "a detach lets the held image go too");
+    game_list[0].id = 43;
+    game_generation = 23;
+    CHECK_MESSAGE((pack_load()), "the recolour again");
+    pack_sweep_start();
+    pack_sweep_step();
+    // ---- a replaced table goes with its last reader, not kept for the process ----
+    {
+        std::weak_ptr<const texture_pack::Table> old = pack_table();
+        std::shared_ptr<const texture_pack::Table> reading = pack_table();
+        game_generation = 24;
+        game_list[0].id = 45;
+        CHECK_MESSAGE((pack_load()), "another colour: another table");
+        CHECK_MESSAGE((!old.expired() && reading->find(64, 101)), "the one before stays while a lookup reads it");
+        reading.reset();
+        CHECK_MESSAGE((old.expired()), "...and goes once it is done");
+    }
     // ---- the pack switched off: every override goes ----
     game_list.clear();
     game_generation = 3;
@@ -274,4 +346,145 @@ TEST_CASE("pack overrides: attached once a hash, detached safely, looked up agai
     CHECK_MESSAGE((!pack_storage_unchanged(v)), "a page mapped elsewhere");
     mapped_at = 0x5000, written = {0x5000};
     CHECK_MESSAGE((!pack_storage_unchanged(v)), "a page's memory written");
+}
+
+// ---- colours that come faster than their images are made ----
+namespace {
+uint32_t next_id = 1000;
+void fresh() {
+    textures.clear();
+    pack_queue.clear(), pack_sweep.clear(), pack_sweep_overrides.clear(), written.clear(), game_list.clear();
+    pack_images = {};
+    kPackSweepNs = 1000000000, frame_no = 1000;
+}
+void add_texture(int key) {
+    auto t = std::make_unique<Texture>();
+    t->guest_size = 64, t->bytes_hash = t->pack_hash = 500 + key, t->guest = 0x10000 + 0x100 * key, t->id = key;
+    textures[key] = std::move(t);
+}
+/// Every texture in `keys` given a colour never used before
+void new_colours(const std::vector<int>& keys) {
+    game_list.clear();
+    for (int k : keys) game_list.push_back({500ull + k, 1, 64, "f:x", "a/paint", next_id++});
+    game_generation++;
+    REQUIRE(pack_load());
+    pack_sweep_start();
+}
+/// A frame: the lists looked at, and each of `keys` drawn (a decoded image goes to the GPU then). How many colours came on screen
+int frame(const std::vector<int>& keys) {
+    frame_no++;
+    pack_sweep_step();
+    std::lock_guard lk(pack_mu);
+    int shown = 0;
+    for (int k : keys) {
+        Texture& t = *textures[k];
+        t.last_frame = frame_no;
+        if (!t.pack) continue;
+        if (t.pack->state == PACK_DECODED) t.pack->state = PACK_READY, shown++;
+        pack_sampled(t);
+    }
+    return shown;
+}
+}  // namespace
+TEST_CASE("five textures whose colours change faster than all are made: each keeps showing new ones, and nothing piles up") {
+    fresh();
+    const std::vector<int> keys{1, 2, 3, 4, 5};
+    for (int k : keys) add_texture(k);
+    // (as measured: an image takes 36 ms, about 2.2 frames of 60 a second; new colours every 10 frames ask for 180 ms of it)
+    PackImage* making = nullptr;
+    double done_at = 0;
+    std::map<int, int> shown;
+    size_t longest = 0;
+    int made = 0;
+    for (int f = 0; f < 1200; f++) {
+        if (f % 10 == 0) new_colours(keys);
+        frame_no++;
+        pack_sweep_step();
+        std::lock_guard lk(pack_mu);
+        for (int k : keys) {
+            Texture& t = *textures[k];
+            t.last_frame = frame_no;
+            if (t.pack && t.pack->state == PACK_DECODED) t.pack->state = PACK_READY, shown[k]++;
+            if (t.pack) pack_sampled(t);
+        }
+        if (making && f >= done_at) making->state = PACK_DECODED, making = nullptr, made++;
+        if (!making && (making = pack_decode_next())) done_at = f + 2.2;
+        longest = std::max(longest, pack_queue.size());
+    }
+    int all = 0;
+    for (int k : keys) {
+        CHECK_MESSAGE(shown[k] >= 60, "texture " << k << " showed " << shown[k] << " colours in 20 s");
+        all += shown[k];
+    }
+    CHECK_MESSAGE(made - all <= 5, "no image is made for nobody: " << made << " made, " << all << " shown");
+    CHECK_MESSAGE(longest <= 30, "the queue does not grow: " << longest);
+    // (the changes over: each settles on its last colour)
+    for (int i = 0; i < 40; i++) {
+        frame(keys);
+        std::lock_guard lk(pack_mu);
+        if (PackImage* img = pack_decode_next()) img->state = PACK_DECODED;
+    }
+    for (int k : keys) CHECK(textures[k]->pack->index == (int)game_list[k - 1].id);
+    CHECK(pack_sweep_overrides.empty());
+}
+TEST_CASE("one large texture whose image takes longer than its colour lasts: each decode begun is shown, then the newest") {
+    fresh();
+    add_texture(1);
+    new_colours({1});
+    frame({1});
+    PackImage* first = nullptr;
+    {
+        std::lock_guard lk(pack_mu);
+        first = pack_decode_next();
+    }
+    REQUIRE((first && first == textures[1]->pack && first->state == PACK_DECODING));
+    for (int i = 0; i < 3; i++) {   // (three colours while it is made)
+        new_colours({1});
+        frame({1});
+        CHECK_MESSAGE((textures[1]->pack == first && first->users == 1), "the decode begun is kept");
+    }
+    CHECK_MESSAGE(pack_queue.empty(), "none of those waits in the queue meanwhile");
+    first->state = PACK_DECODED;
+    CHECK_MESSAGE(frame({1}) == 1, "made: shown");
+    frame({1});
+    CHECK_MESSAGE((textures[1]->pack->index == (int)game_list[0].id && textures[1]->pack_held == first), "then the newest colour is made, the shown one held");
+    // (decoded while nobody draws the texture: the newest colour does not wait for it)
+    {
+        std::lock_guard lk(pack_mu);
+        pack_decode_next()->state = PACK_DECODED;
+    }
+    new_colours({1});
+    frame({});
+    CHECK_MESSAGE(textures[1]->pack->index != (int)game_list[0].id, "just drawn: its next draw shows it");
+    for (int i = 0; i < 8; i++) frame({});
+    CHECK_MESSAGE(textures[1]->pack->index == (int)game_list[0].id, "not drawn for a while: the newest takes its place");
+}
+TEST_CASE("an image let go before its turn is not decoded, and leaves the list") {
+    fresh();
+    add_texture(1), add_texture(2);
+    new_colours({1, 2});
+    frame({1, 2});
+    const uint64_t gone = (uint64_t)textures[1]->pack->index;
+    pack_detach(*textures[1], "test");
+    std::lock_guard lk(pack_mu);
+    CHECK(pack_decode_next() == textures[2]->pack);
+    CHECK((pack_decode_next() == nullptr && !pack_images.find(gone) && pack_images.count() == 1));
+}
+TEST_CASE("changes that come faster than every texture is looked at still reach the last one") {
+    fresh();
+    for (int k = 1; k <= 50; k++) add_texture(k);
+    int last = 0;
+    for (const auto& [k, t] : textures)
+        if (k != 1) last = k;
+    kPackSweepNs = 0;
+    // (a new colour of 1 every 5 frames, one texture looked at a frame; the last of the 50 waits for its first colour)
+    int took = -1;
+    for (int f = 0; f < 400 && took < 0; f++) {
+        if (f % 5 == 0) new_colours({1, last});
+        frame_no++;
+        if (PackImage* img = textures[1]->pack) img->state = PACK_READY;
+        pack_sweep_step();
+        if (textures[last]->pack) took = f;
+    }
+    CHECK_MESSAGE(took >= 0, "its first colour is never reached");
 }

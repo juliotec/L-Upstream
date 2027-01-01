@@ -11,6 +11,7 @@ struct Texture {
     uint32_t levels = 1;
     uint32_t touched_epoch = 0;
 };
+uint64_t texture_pack_generation();
 inline bool texture_color_dcc_on_fast() { return true; }
 inline bool is_dcc_color_texture(const Texture* t) { return texture_color_dcc_on_fast() && t && t->color_dcc; }
 inline bool texture_dcc_any_shadow_live() { return true; }

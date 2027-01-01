@@ -360,18 +360,61 @@ replace = [["std::memset(dest.data(), 0, dest.size());", ""]]
 source = "gpu/vk/vk_texture.cpp"
 parts = [{between = ["enum { PACK_QUEUED", "\n"]}, {between = ["struct PackFormat {", "PackFormat pack_format(VkFormat f) {"]},
          {block = "PackFormat pack_format(VkFormat f) {"}, {block = "VkComponentMapping pack_components(const unsigned sw[4], int channels) {"},
-         {block = "void pack_decode_queue(PackImage* img) {"}, {block = "void pack_detach(Texture& tex, const char* why) {"},
-         {block = "bool pack_attach(Texture& tex, const texture_pack::Wanted& w) {"}]
+         {block = "void pack_decode_queue(PackImage* img) {"}, {block = "PackImage* pack_decode_next() {"}, {block = "void pack_queue_turn(PackImage* from, PackImage* to) {"},
+         {block = "void pack_release_held(Texture& tex) {"},
+         {block = "void pack_detach(Texture& tex, const char* why) {"},
+         {block = "bool pack_attach(Texture& tex, const texture_pack::Wanted& w) {"}, {block = "PackImage* pack_sampled(Texture& tex) {"}]
 
 [[tp_lifetime.mutant]]
 name = "a detach leaves the draws' resolved views in place"
 replace = [["    pack_generation.fetch_add(1, std::memory_order_acq_rel);   // (a draw's view resolved", "    // ("]]
 
+[[tp_lifetime.mutant]]
+name = "the held image is never sampled while the new one is decoded"
+replace = [["use = tex.pack_held;", ";"]]
+
+[[tp_lifetime.mutant]]
+name = "an image nobody waits for is decoded"
+replace = [["        if (img->users > 0) {\n            img->state", "        if (true) {\n            img->state"]]
+
+[[tp_lifetime.mutant]]
+name = "a held image is never let go"
+replace = [["    tex.pack_held = nullptr;\n    held->last_value", "    return;\n    held->last_value"]]
+
 [tp_swap]
 source = "gpu/vk/vk_texture.cpp"
-parts = [{block = "const texture_pack::Table& pack_table() {"}, {block = "bool pack_load() {"}, {block = "void pack_reupload(Texture& tex, uint64_t total) {"},
-         {block = "bool pack_storage_unchanged(const Texture& tex) {"}, {block = "void pack_resweep(Texture& tex) {"},
+parts = [{block = "std::shared_ptr<const texture_pack::Table> pack_table() {"}, {block = "bool pack_load() {"}, {block = "void pack_reupload(Texture& tex, uint64_t total) {"},
+         {block = "bool pack_storage_unchanged(const Texture& tex) {"}, {between = ["constexpr uint64_t kPackShowFrames", "\n"]},
+         {block = "bool pack_shown_first(const Texture& tex) {"}, {block = "bool pack_resweep(Texture& tex) {"},
          {block = "void pack_sweep_start() {"}, {block = "void pack_sweep_step() {"}]
+
+[[tp_swap.mutant]]
+name = "a colour asked while the last one waits lets the held image go"
+replace = [["detach(was, frame_no);", "detach(was, frame_no), pack_release_held(tex);"]]
+
+[[tp_swap.mutant]]
+name = "a decode begun is let go when another colour comes"
+replace = [["            if (pack_shown_first(tex)) return true;\n", ""]]
+
+[[tp_swap.mutant]]
+name = "a decoded image nobody sees holds the newest colour up"
+replace = [[" && frame_no - tex.last_frame < kPackShowFrames", ""]]
+
+[[tp_swap.mutant]]
+name = "a colour that changes before its turn goes to the queue's end"
+replace = [["                pack_queue_turn(was, tex.pack);\n", ""]]
+
+[[tp_swap.mutant]]
+name = "a texture that waits for its image to be shown is not looked at again"
+replace = [["again.push_back(key);", ";"]]
+
+[[tp_swap.mutant]]
+name = "each change of the packs starts the look over from the first texture"
+replace = [["    pack_failed_stale = true;\n", "    pack_failed_stale = true;\n    pack_sweep.clear();\n    for (auto& [k, t] : textures) t->pack_listed = false;\n"]]
+
+[[tp_swap.mutant]]
+name = "a replaced table is kept for the process"
+replace = [["        pack_table_now = std::move(table);", "        static std::vector<std::shared_ptr<const texture_pack::Table>> kept;\n        if (pack_table_now) kept.push_back(pack_table_now);\n        pack_table_now = std::move(table);"]]
 
 # (batch 23-24: texture staging published to the device before a copy reads it, CPU and ASTC paths)
 [tsp_staging]
@@ -610,7 +653,7 @@ name = "the new place does not join the captures"
 replace = [["        note_in_captures(*x);", "        "]]
 [[tm_texture.mutant]]
 name = "a pack sweep looks for the old address"
-replace = [["        if (!pack_sweep.empty()) pack_sweep.push_back(to);", "        "]]
+replace = [["        if (x->pack_listed) pack_sweep_overrides.push_back(to);", "        "]]
 [[tm_texture.mutant]]
 name = "the game's copy counts as a write"
 replace = [["        x->upload_gen = memory_generation();\n", ""]]

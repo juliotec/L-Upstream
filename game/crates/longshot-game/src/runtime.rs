@@ -698,8 +698,19 @@ pub fn frame(main: &MainThread, frame: u64) {
         game_sites::cost_step!("resolved", resolved(&rt.loader, &rt.services));
         game_sites::cost_step!("loader", rt.loader.frame(main, &mut rt.services, &mut rt.scripts));
         crate::reshade_presets::frame(&mut rt.loader);
+        let served = rt.loader.take_served_changed();
         if rt.loader.take_textures_changed() {
-            crate::textures::reload(rt.loader.texture_packs());
+            crate::textures::reload(Some(rt.loader.texture_packs()), None);
+        } else if served {
+            // (no pack changed, but the files served did: the recolours on now are made from them)
+            crate::textures::reload_if_recoloured();
+        }
+        if let Some(index) = crate::textures::index() {
+            rt.services.recolours_index(index);
+        }
+        // (the mods' recolours, once they rest: made as the texture packs' replacements are)
+        if let Some(recolours) = rt.services.recolours_take() {
+            crate::textures::reload(None, Some(recolours));
         }
         crate::mod_tests::frame(main, rt);
         // (what inspect() reads, made only while a mod that may read it runs)
