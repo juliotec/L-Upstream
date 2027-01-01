@@ -453,6 +453,65 @@ update.on(() => log.info(`{key} ${{save.get("{key}")}}`));"#
     passes(&s, "t");
 }
 
+/// `storage.save` stays the slot's while Link does not update for minutes (a long scene, a load after a long pause menu, a
+/// PC back from sleep), and goes with the title screen.
+#[test]
+fn a_saves_data_stays_while_link_does_not_update_and_goes_at_the_title() {
+    let s = Scratch::new("long-stop");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/longstop", "name": "L", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["storage", "state.read"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { update } from "longshot/game";
+import { save } from "longshot/storage";
+import log from "longshot/log";
+let set = false;
+save.loaded.on((e) => log.info(`loaded ${e.slot}`));
+update.on(() => {
+  if (!set) save.set("k", 1);
+  set = true;
+  log.info(`${save.slot()} ${save.get("k") ?? "none"}`);
+});"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "three minutes, then the title and back": async (game, assert) => {
+    const last = () => game.logs.at(-1)?.text;
+    const loads = () => game.logs.map((l) => l.text).filter((t) => t.startsWith("loaded "));
+    game.enterMap("test-field");
+    await game.frames(2);
+    game.saveGame(3);
+    await game.frames(2);
+    assert.equal(last(), "3 1", "saved in slot 3");
+    const before = loads().length;
+    game.setState({ mode: "paused" });
+    await game.frames(4, { dt: 45 });
+    assert.equal(last(), "3 1", "Link not updated for three minutes");
+    game.setState({ mode: "play" });
+    await game.frames(2);
+    assert.equal(last(), "3 1", "and back in play");
+    assert.equal(loads().length, before, "no other playthrough told");
+    game.toTitle();
+    await game.frames(2);
+    assert.equal(last(), "null none", "the title screen");
+    assert.deepEqual(loads().slice(before), ["loaded null"], "told once");
+    game.loadSlot(3);
+    await game.frames(2);
+    assert.equal(last(), "3 1", "the slot loaded");
+    assert.deepEqual(loads().slice(before), ["loaded null", "loaded 3"]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "three minutes, then the title and back").status, Status::Passed, "{r:#?}");
+}
+
 /// `game.state().savedPlace` is the save caption's place in play, and nothing on the title screen, where the game keeps
 /// the last save's flags (as `map` and `age`).
 #[test]

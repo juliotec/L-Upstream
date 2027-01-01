@@ -204,6 +204,11 @@ fn trace_write(phase: &str, write: u64, slot: i32) {
 
 #[cfg(test)]
 mod tests {
+    use game_core::{
+        debug::{clear_queued_actions, queue_action, queued_actions},
+        state::{at_title, fake::Game},
+    };
+
     use super::*;
 
     /// The tests that set [`NOTES`], one at a time.
@@ -260,8 +265,6 @@ mod tests {
     /// Every load reads the save's progress file, one from the pause menu too (which `save.load` does not see).
     #[test]
     fn a_save_read_drops_the_cheats_actions_still_waiting() {
-        use game_core::debug::{clear_queued_actions, queue_action, queued_actions};
-
         let _alone = SETS_NOTES.lock().unwrap_or_else(PoisonError::into_inner);
         let note = |kind, rel: &std::ffi::CStr| {
             clear_queued_actions();
@@ -336,6 +339,190 @@ mod tests {
         *NOTES.lock().unwrap_or_else(PoisonError::into_inner) = previous;
         let before = || (Some(22), Some("\"in the tower\"".to_owned()));
         assert_eq!(got, [before(), before()], "straight on, and with the title screen seen on the way");
+    }
+
+    /// Seconds and frames of the host's clock, and the save's mount, its account [`UID`]'s.
+    const SECOND: i64 = 1_000_000_000;
+    const FRAME: i64 = SECOND / 60;
+    const MOUNT: u64 = 7;
+    const UID: &std::ffi::CStr = c"00000000000000000000000000000001";
+
+    /// The mods' storage with mod `a/b`'s store open, hearing the save's notes.
+    fn a_mods_storage(main: &game_sites::MainThread) -> api::storage::Storage {
+        let mut storage = api::storage::Storage::new(api::storage::StorageConfig {
+            disk: std::sync::Arc::new(api::disk::MemDisk::new()),
+            root: "/u/modstore".into(),
+            title: None,
+            save_root: None,
+            save_profile: None,
+            mods_list: None,
+            save_user: Box::new(|| UID.to_str().ok().map(str::to_owned)),
+        });
+        storage.attach(main, "a/b", api::manifest::Version::new(1, 0, 0));
+        set(storage.notes());
+        storage
+    }
+
+    /// A save loaded from a pause menu open for `menu` seconds, frame by frame as a load was logged in the game (its
+    /// pause let go as the load begins, no map for ten frames, Link's first update two seconds after): the slot and the
+    /// mod's data once Link plays, and how often the frames from the file's read on began the title.
+    fn loaded_after_a_menu_of(menu: i64) -> (Option<i32>, Option<String>, u32) {
+        use api::journal::Journal;
+        use api::storage::Storage;
+        use game_sites::MainThread;
+
+        let game = Game::new();
+        let main = MainThread::for_tests();
+        let mut storage = a_mods_storage(&main);
+        let mut journal = Journal::new();
+        let mut frame = |storage: &mut Storage, now: i64| {
+            host_sys::fake::set_now(now);
+            let title = at_title();
+            storage.frame(&main, now, title, &mut journal);
+            title == Some(true)
+        };
+
+        // In play, the mod's data saved in slot 22.
+        let opened = 1_000 * SECOND;
+        host_sys::fake::set_now(opened);
+        // SAFETY: UID is a NUL-terminated string that outlives the call.
+        unsafe { game_save_mount(MOUNT, UID.as_ptr()) };
+        game.map(b"field\0");
+        game.link_updates();
+        assert!(!frame(&mut storage, opened));
+        storage.set(&main, "a/b", api::storage::Scope::Save, "k", "1").unwrap();
+        storage.notes().note_on(Note::Written(22), MOUNT);
+        assert!(!frame(&mut storage, opened));
+
+        // The pause menu, Link not updated since.
+        game.pause_menu(true);
+        for s in 1..=menu {
+            assert!(!frame(&mut storage, opened + s * SECOND), "the pause menu up for {s} s");
+        }
+
+        // Load: frame by frame from the pause let go.
+        let load = opened + menu * SECOND;
+        let (mut titles, mut was) = (0, false);
+        for n in 0..122 {
+            let now = load + n * FRAME;
+            host_sys::fake::set_now(now);
+            match n {
+                0 => {
+                    game.pause_menu(false);
+                    game.loading(true);
+                }
+                14 => game.map(b"\0"),
+                // SAFETY: the path is a NUL-terminated string that outlives the call.
+                15 => unsafe { game_save_note(READ, c"slot_22/progress.sav".as_ptr(), MOUNT) },
+                24 => {
+                    game.map(b"field\0");
+                    game.loading(false);
+                }
+                _ => {}
+            }
+            let title = frame(&mut storage, now);
+            titles += u32::from(n > 15 && title && !was);
+            was = title;
+        }
+        let now = load + 122 * FRAME;
+        host_sys::fake::set_now(now);
+        game.link_updates();
+        assert!(!frame(&mut storage, now), "Link plays");
+        let data = storage.get(&main, "a/b", api::storage::Scope::Save, "k").unwrap();
+        (storage.slot(&main), data.map(|v| v.to_string()), titles)
+    }
+
+    #[test]
+    fn a_save_loaded_from_a_long_open_pause_menu_keeps_the_mods_data() {
+        // (Link's update starts again some two seconds after the menu's pause ends. With him not updated for 90 s, the
+        // load's last frames read as the title, which ended the playthrough just loaded: every mod's save data and the
+        // slot were gone, with no word.)
+        let _alone = SETS_NOTES.lock().unwrap_or_else(PoisonError::into_inner);
+        let previous = NOTES.lock().unwrap_or_else(PoisonError::into_inner).take();
+        // (89 s: the 90 s run out during the load, and no read of the state saw the menu's pause past them)
+        let got = [10, 87, 89, 106].map(|menu| (menu, loaded_after_a_menu_of(menu)));
+        *NOTES.lock().unwrap_or_else(PoisonError::into_inner) = previous;
+        let whole = || (Some(22), Some("1".to_owned()), 0);
+        assert_eq!(got, [(10, whole()), (87, whole()), (89, whole()), (106, whole())]);
+    }
+
+    /// Back at the title from play in slot 22, the title's screen up for `stay` seconds, then slot 22 read (`load`) or a
+    /// new game, and Link's first update two seconds on (the title's screen until half a second past the read, no map
+    /// for ten frames): the slot and the mod's data once Link plays, and what `storage.save.loaded` told since play.
+    fn from_the_title_after(stay: i64, load: bool) -> (Option<i32>, Option<String>, Vec<Option<i32>>) {
+        use api::journal::Journal;
+        use api::storage::{Scope, Storage};
+        use game_sites::MainThread;
+
+        let game = Game::new();
+        let main = MainThread::for_tests();
+        let mut storage = a_mods_storage(&main);
+        let mut journal = Journal::new();
+        let mut told = Vec::new();
+        let mut frame = |storage: &mut Storage, now: i64| {
+            host_sys::fake::set_now(now);
+            storage.frame(&main, now, at_title(), &mut journal);
+            told.extend(storage.take_loaded(&main));
+        };
+
+        let played = 1_000 * SECOND;
+        host_sys::fake::set_now(played);
+        // SAFETY: UID is a NUL-terminated string that outlives the call.
+        unsafe { game_save_mount(MOUNT, UID.as_ptr()) };
+        game.map(b"field\0");
+        game.link_updates();
+        frame(&mut storage, played);
+        storage.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        storage.notes().note_on(Note::Written(22), MOUNT);
+        frame(&mut storage, played);
+        assert_eq!(storage.slot(&main), Some(22));
+
+        // The title: its screen updates, the map's name stays, and the game's load flag is set.
+        game.loading(true);
+        for s in 1..=stay {
+            game.title_screen(Some(played + s * SECOND));
+            frame(&mut storage, played + s * SECOND);
+            assert_eq!(storage.slot(&main), None, "{s} s after play: no slot at the title");
+        }
+        let chosen = played + stay * SECOND;
+        for n in 1..=122 {
+            let now = chosen + n * FRAME;
+            host_sys::fake::set_now(now);
+            if n <= 30 {
+                game.title_screen(Some(now));
+            }
+            match n {
+                2 => game.map(b"\0"),
+                // SAFETY: the path is a NUL-terminated string that outlives the call.
+                3 if load => unsafe { game_save_note(READ, c"slot_22/progress.sav".as_ptr(), MOUNT) },
+                12 => {
+                    game.map(b"field\0");
+                    game.loading(false);
+                }
+                122 => game.link_updates(),
+                _ => {}
+            }
+            frame(&mut storage, now);
+        }
+        let data = storage.get(&main, "a/b", Scope::Save, "k").unwrap();
+        (storage.slot(&main), data.map(|v| v.to_string()), told)
+    }
+
+    #[test]
+    fn the_title_ends_a_playthrough_once_however_long_the_player_stays() {
+        // (About 80 s at the title, then Continue: Link's 90 s ran out while the save loaded, so the title began a second
+        // time, after the save was read, and let its data go.)
+        let _alone = SETS_NOTES.lock().unwrap_or_else(PoisonError::into_inner);
+        let previous = NOTES.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let got = [1, 80, 88, 89, 90, 300].map(|stay| (stay, from_the_title_after(stay, true)));
+        let new = [1, 88, 300].map(|stay| (stay, from_the_title_after(stay, false)));
+        *NOTES.lock().unwrap_or_else(PoisonError::into_inner) = previous;
+        for (stay, got) in got {
+            assert_eq!(got, (Some(22), Some("1".to_owned()), vec![None, Some(22)]), "{stay} s, then Continue");
+        }
+        for (stay, got) in new {
+            assert_eq!(got, (None, None, vec![None, None]), "{stay} s, then New Game: nothing of slot 22's");
+        }
     }
 
     #[test]

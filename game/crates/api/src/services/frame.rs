@@ -4,7 +4,6 @@
 
 use std::rc::Rc;
 
-use game_api::state::Mode;
 use game_sites::{MainThread, Phase};
 
 use crate::bindings::{ApiServices, EventId, Feature, Frame, GameServices, Permission};
@@ -59,7 +58,7 @@ impl Services {
         game_sites::cost_step!("services.writes_frame", self.writes_frame_step(main));
         game_sites::cost_step!("services.resets", self.resets_step());
         // (the save's moments: the stores and the journal follow them)
-        let on_title = self.game.state.read().map(|s| s.mode == Mode::Title);
+        let on_title = self.game.state.at_title();
         game_sites::cost_step!("services.save_frame", self.save_frame(main, host_sys::time::now_ns(), on_title));
         // (the answers settled since the last frame handed to their scripts)
         game_sites::cost_step!("services.settle", scripts.settle(main, self));

@@ -235,6 +235,21 @@ pub fn read() -> Option<State> {
     Some(s)
 }
 
+/// Whether the player is at the title, for what ends with a playthrough (the mods' save data): the title's screen or the
+/// file select seen since Link's last update, or Link not updated yet in this run. `None` before the game's flags exist.
+///
+/// Not [`Mode::Title`], which is also said of a game with no map, as in every load, and of one whose Link has not updated
+/// for [`IN_MAP_NS`]: the end of a save's load from a pause menu open that long, a long scene, a PC back from sleep.
+/// Every new game and every load from the title passes one of these two screens, and neither updates in a load, in play
+/// or in the pause menu ([`crate::layout::menus::TITLE_SCREEN_VTABLE`]). So it holds from the title's first frame to
+/// Link's first update in the save or the new game, however long the load takes.
+#[must_use]
+pub fn at_title() -> Option<bool> {
+    GameData::current()?;
+    let link = crate::player::seen_ns();
+    Some(link.is_none_or(|link| crate::menus::title_seen_ns().is_some_and(|title| title > link)))
+}
+
 /// The hash of the save caption's place.
 static CAPTION_PLACE: LazyLock<u32> = LazyLock::new(|| crate::flags::hash(b"CaptionData.LocationName"));
 
@@ -246,6 +261,9 @@ fn play_of(updated: bool, menu: bool, title: bool, note_wait: crate::video::Note
 impl StateGame for crate::Game {
     fn read(&self) -> Option<State> {
         read()
+    }
+    fn at_title(&self) -> Option<bool> {
+        at_title()
     }
     fn saved_place(&self) -> Option<String> {
         GameData::current()?.text(*CAPTION_PLACE)
@@ -284,6 +302,87 @@ impl StateGame for crate::Game {
     }
     fn hold(&self, main: &MainThread, on: bool) -> bool {
         crate::pause::hold(main, on)
+    }
+}
+
+/// A game a load is seen in, for the tests of the crates above: its flags (the map, and whether one loads) and its pause
+/// manager with `GamePause`'s count, in the stand-in host's memory.
+#[cfg(any(test, feature = "fake"))]
+pub mod fake {
+    use host_sys::{call::CallResult, fake};
+
+    use crate::layout::{flags, pause, state};
+    use crate::locations::{Location, fake as locations};
+
+    /// The game, its memory this test thread's.
+    pub struct Game(());
+
+    impl Game {
+        const ROOT: u64 = 0x8600_0000;
+        const FLAGS: u64 = Self::ROOT + 0x1000;
+        const ENTRIES: u64 = Self::ROOT + 0x2000;
+        const LOADING: u64 = Self::ENTRIES;
+        const MAP: u64 = Self::ENTRIES + 0x200;
+        const TEXT: u64 = Self::ROOT + 0x3000;
+        const PAUSES: u64 = Self::ROOT + 0x4000;
+        const PAUSE: u64 = Self::PAUSES + 0x100;
+
+        /// The stand-in host's memory and this thread's locations made anew, with no map and nothing paused.
+        #[must_use]
+        #[expect(clippy::new_without_default, reason = "it resets the stand-in host")]
+        pub fn new() -> Self {
+            fake::reset();
+            locations::reset();
+            crate::menus::fake_title(None);
+            fake::map(Self::ROOT, 0x5000);
+            locations::set(Location::flags_manager, Self::ROOT);
+            fake::write_u64(Self::ROOT, Self::ROOT + 8);
+            fake::write_u64(Self::ROOT + 8, Self::FLAGS);
+            for (container, flag, entry) in [
+                (flags::BOOL, state::FLAG_LOADING_BANC, Self::LOADING),
+                (flags::TEXT, state::FLAG_CURRENT_BANC, Self::MAP),
+            ] {
+                let header = Self::FLAGS + container.at;
+                assert!(flags::HEADER_COUNT.write(header, 1) && flags::HEADER_SIZE.write(header, 1));
+                assert!(flags::HEADER_ENTRIES.write(header, entry) && flags::HEADER_TABLE.write(header, entry + 0x180));
+                fake::write_u32(entry + 0x180, flag);
+            }
+            fake::write_u64(Self::MAP + flags::TEXT.value, Self::TEXT);
+            locations::set(Location::pause_manager, Self::ROOT + 0x20);
+            fake::write_u64(Self::ROOT + 0x20, Self::PAUSES);
+            assert!(pause::MGR_COUNT.write(Self::PAUSES, 1) && pause::MGR_ENTRIES.write(Self::PAUSES, Self::PAUSE));
+            assert!(pause::ENTRY_HASH.write(Self::PAUSE, crate::flags::hash(b"GamePause")));
+            for (location, addr) in [(Location::pause_request, 0x8100_0000), (Location::pause_release, 0x8100_0010)] {
+                fake::add_function(addr, |_| CallResult::default());
+                locations::set(location, addr);
+            }
+            Self(())
+        }
+
+        /// The map's name, ended by a 0 (`b"\0"`: no map).
+        pub fn map(&self, name: &[u8]) {
+            fake::write(Self::TEXT, name);
+        }
+
+        /// Whether a map loads.
+        pub fn loading(&self, on: bool) {
+            fake::write(Self::LOADING + flags::BOOL.value, &[u8::from(on)]);
+        }
+
+        /// The pause menu opened or closed.
+        pub fn pause_menu(&self, up: bool) {
+            assert!(pause::ENTRY_COUNT.write(Self::PAUSE, u32::from(up)));
+        }
+
+        /// Link's update, now.
+        pub fn link_updates(&self) {
+            crate::player::seen(Self::ROOT);
+        }
+
+        /// The title's screen last updated at `at` (`None`: never).
+        pub fn title_screen(&self, at: Option<i64>) {
+            crate::menus::fake_title(at);
+        }
     }
 }
 

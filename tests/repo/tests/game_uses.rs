@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 const LEFT: &[(&str, usize)] = &[
     ("game/crates/api", 591),
     ("game/crates/longshot-game", 131),
-    ("game/crates/modtool", 330),
+    ("game/crates/modtool", 329),
     ("game/mods/controls", 1),
 ];
 

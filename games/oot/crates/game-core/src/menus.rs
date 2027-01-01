@@ -92,15 +92,22 @@ pub(crate) fn pause_up() -> bool {
 #[cfg(test)]
 pub(crate) fn forget_screens() {
     SPRINT_MENU_SEEN.store(false, Ordering::Relaxed);
-    for at in [&MENU_NS, &PAUSE_NS, &TITLE_NS] {
+    for at in [&MENU_NS, &PAUSE_NS] {
         at.store(0, Ordering::Relaxed);
     }
+    with_title(|t| t.store(0, Ordering::Relaxed));
 }
 
 /// The pause menu or a panel's page updated now, or long ago, for a test.
 #[cfg(any(test, feature = "fake"))]
 pub fn fake_menu(up: bool) {
     MENU_NS.store(if up { host_sys::time::now_ns() } else { 0 }, Ordering::Relaxed);
+}
+
+/// When the title's screen last updated (`None`: never), for a fake game.
+#[cfg(any(test, feature = "fake"))]
+pub fn fake_title(at: Option<i64>) {
+    with_title(|t| t.store(at.unwrap_or(0), Ordering::Relaxed));
 }
 
 fn recent_menu(last: &AtomicI64) -> bool {
@@ -119,7 +126,25 @@ pub fn sprint_active() -> bool {
 // ---- the title's screen ----
 
 /// When the title's screen last updated (0: never).
+#[cfg(not(any(test, feature = "fake")))]
 static TITLE_NS: AtomicI64 = AtomicI64::new(0);
+
+// (a fake game's title is its thread's, as its Link is, `player::LAST_SEEN`: the one is compared with the other)
+#[cfg(any(test, feature = "fake"))]
+std::thread_local! {
+    static TITLE_NS: AtomicI64 = const { AtomicI64::new(0) };
+}
+
+fn with_title<R>(f: impl FnOnce(&AtomicI64) -> R) -> R {
+    #[cfg(not(any(test, feature = "fake")))]
+    {
+        f(&TITLE_NS)
+    }
+    #[cfg(any(test, feature = "fake"))]
+    {
+        TITLE_NS.with(f)
+    }
+}
 
 /// How long after its last update the title's screen still counts as up: longer than a hitch between the title's movies,
 /// so the rate does not flip with them.
@@ -128,7 +153,7 @@ const TITLE_UP_NS: i64 = 500_000_000;
 /// Whether the title screen or the file select is up now: its screen updated within [`TITLE_UP_NS`]. Any thread.
 #[must_use]
 pub fn title_up() -> bool {
-    let at = TITLE_NS.load(Ordering::Relaxed);
+    let at = with_title(|t| t.load(Ordering::Relaxed));
     at != 0 && host_sys::time::now_ns() - at < TITLE_UP_NS
 }
 
@@ -141,9 +166,10 @@ pub fn fake_screen_now(title: bool) {
 /// The fake game: no screen updated yet (a new world).
 #[cfg(feature = "fake")]
 pub fn fake_reset() {
-    for at in [&TITLE_NS, &MENU_NS, &PAUSE_NS] {
+    for at in [&MENU_NS, &PAUSE_NS] {
         at.store(0, Ordering::Relaxed);
     }
+    with_title(|t| t.store(0, Ordering::Relaxed));
     SPRINT_MENU_SEEN.store(false, Ordering::Relaxed);
 }
 
@@ -151,14 +177,14 @@ pub fn fake_reset() {
 /// thread.
 #[must_use]
 pub fn title_seen_ns() -> Option<i64> {
-    let at = TITLE_NS.load(Ordering::Relaxed);
+    let at = with_title(|t| t.load(Ordering::Relaxed));
     (at != 0).then_some(at)
 }
 
 /// Record which screen updated before platform-specific mouse handling.
 pub(crate) fn note_screen(vt: u64) {
     if vt == layout::TITLE_SCREEN_VTABLE {
-        TITLE_NS.store(host_sys::time::now_ns(), Ordering::Relaxed);
+        with_title(|t| t.store(host_sys::time::now_ns(), Ordering::Relaxed));
     } else if layout::SPRINT_MENU_VTABLES.contains(&vt) {
         let now = host_sys::time::now_ns();
         SPRINT_MENU_SEEN.store(true, Ordering::Relaxed);

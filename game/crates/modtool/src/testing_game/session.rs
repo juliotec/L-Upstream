@@ -284,6 +284,8 @@ impl Session {
         super::hooks::OPTIONS.with(|o| *o.borrow_mut() = Arc::clone(&options));
         let map = Arc::new(super::map::FakeMap::default());
         game_code::testing("start", &serde_json::Value::Null);
+        // (the screens' times are forgotten there: the new world is at its title)
+        world.title_screen();
         let own = game_code::parts();
         let game = game_api::GameParts {
             // (its map screens, its screen fade, and what the game's own code fakes, are there whatever sites the build it poses as has)
@@ -814,7 +816,7 @@ impl Session {
         // the playthrough)
         {
             let s = &self.services;
-            let on_title = game_core::state::read().map(|state| state.mode == game_core::state::Mode::Title);
+            let on_title = game_core::state::at_title();
             s.storage.borrow_mut().frame(&self.main, host_sys::time::now_ns(), on_title, &mut s.journal.borrow_mut());
         }
         for (key, json) in settings {

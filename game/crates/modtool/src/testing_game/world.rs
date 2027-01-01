@@ -2082,7 +2082,14 @@ impl World {
 
     pub fn set_map(&mut self, map: &str) {
         self.set_flag_hash(ls::FLAG_CURRENT_BANC, &FlagValue::Text(map.to_owned()));
+        self.title_screen();
         pick_up_window_map_change();
+    }
+
+    /// The title's screen, up for as long as there is no map: the last thing seen while a save loads from it, too.
+    pub fn title_screen(&self) {
+        let map = matches!(self.flag_hash(ls::FLAG_CURRENT_BANC), Some(FlagValue::Text(m)) if !m.is_empty());
+        game_core::menus::fake_title((!map).then_some(i64::MAX));
     }
 
     /// Link's age: the child (`true`) or the adult.
@@ -2117,6 +2124,8 @@ impl World {
             }
             self.set_map("");
         }
+        // (a slot's load put its save's map back)
+        self.title_screen();
         self.seen();
     }
 

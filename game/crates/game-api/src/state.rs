@@ -58,6 +58,11 @@ pub trait StateGame: Send + Sync {
     fn read(&self) -> Option<State> {
         None
     }
+    /// Whether the player is back at the title, which ends the playthrough (the mods' save data): `None` when it cannot
+    /// be told. A game whose [`Mode::Title`] is a guess answers by a sure sign here.
+    fn at_title(&self) -> Option<bool> {
+        self.read().map(|s| s.mode == Mode::Title)
+    }
     /// The place's name the save shows, as the player reads it.
     fn saved_place(&self) -> Option<String> {
         None

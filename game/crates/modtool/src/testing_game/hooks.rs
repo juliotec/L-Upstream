@@ -227,7 +227,7 @@ fn saves(g: &mut Game, s: &Services, main: &MainThread, op: &str, a: &J) -> Resu
     for n in said {
         notes.note(n);
     }
-    let on_title = game_core::state::read().map(|st| st.mode == game_core::state::Mode::Title);
+    let on_title = game_core::state::at_title();
     s.storage.borrow_mut().frame(main, host_sys::time::now_ns(), on_title, &mut s.journal.borrow_mut());
     Ok(J::Null)
 }
