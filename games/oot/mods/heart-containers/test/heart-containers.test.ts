@@ -4,8 +4,9 @@
 // (game_core::travel's test). The map files are the test's own fixtures, not the game's.
 
 import type { FakeGame, Tests } from "longshot/testing";
+import { scanActorIds } from "../src/byml.ts";
 import { CONTAINER_GYAML, DUNGEONS, mapFile as path } from "../src/containers.ts";
-import { bigMapFile, mapFile } from "./map-file.ts";
+import { bigMapFile, bigTableMapFile, mapFile } from "./map-file.ts";
 
 /** A container's id in the fixtures: the dungeon's number in its last digit. */
 const idOf = (i: number) => `00000000c0ffee0${i}`;
@@ -54,16 +55,60 @@ export default {
     assert.equal(game.stats.heartContainers, null, "off: no count");
   },
 
-  "large map files are read within the CPU budget, over several frames": async (game, assert) => {
-    // (each map 60,000 actors, the container last: read in one continuation, as it was before, the actors ran
-    // past the callback's 5 ms and faulted, as the game's own maps did)
-    DUNGEONS.forEach((dungeon, i) => game.romfs.add(path(dungeon), bigMapFile(CONTAINER_GYAML, idOf(i), 60_000)));
-    for (let i = 0; i < DUNGEONS.length; i++)
+  "large map files are read within the CPU budget, over several frames": {
+    timeout: 6_200,
+    run: async (game, assert) => {
+      // (each map 60,000 actors, the container last: read in one continuation, as it was before, the actors ran
+      // past the callback's 5 ms and faulted, as the game's own maps did)
+      const first = bigMapFile(CONTAINER_GYAML, idOf(0), 60_000);
+      const scan = scanActorIds(first, CONTAINER_GYAML, 1);
+      let yields = 0;
+      let r = scan.next();
+      while (!r.done) {
+        yields++;
+        if (yields % 8 === 0)
+          await game.frames(1);
+        r = scan.next();
+      }
+      assert.equal(yields, 468, "60,000 actors before the container yield every 128 actors (not 512)");
+      assert.deepEqual(r.value, [idOf(0)]);
+      DUNGEONS.forEach((dungeon, i) =>
+        game.romfs.add(path(dungeon), i === 0 ? first : bigMapFile(CONTAINER_GYAML, idOf(i), 60_000)));
+      for (let i = 0; i < DUNGEONS.length; i++)
+        game.checkPlace(idOf(i));
+      game.enterMap("test-field").setPlayer({ life: 12, maxLife: 12 });
+      await game.frames(5_000);
+      assert.deepEqual(game.faults.map((f) => f.message), [], "no fault");
+      assert.ok(game.logs.some((l) => l.text.includes("8 of 8 found in the RomFS")), "every container found");
+      assert.equal(game.stats.heartContainers, 8);
+    },
+  },
+
+  "large unsorted key and string tables yield while scanning": async (_game, assert) => {
+    const id = idOf(0);
+    const d = bigTableMapFile(CONTAINER_GYAML, id, 2_000, 2_000);
+    const scan = scanActorIds(d, CONTAINER_GYAML, 1);
+    let yields = 0;
+    let r = scan.next();
+    while (!r.done) {
+      yields++;
+      r = scan.next();
+    }
+    assert.ok(yields >= 14, `expected bounded yields across both key and string tables, got ${yields}`);
+    assert.deepEqual(r.value, [id]);
+  },
+
+  "title screen keeps polling placements without gating on player.state()": async (game, assert) => {
+    maps(game);
+    for (let i = 0; i < 3; i++)
       game.checkPlace(idOf(i));
     game.enterMap("test-field").setPlayer({ life: 12, maxLife: 12 });
-    await game.frames(2_000);
-    assert.deepEqual(game.faults.map((f) => f.message), [], "no fault");
-    assert.ok(game.logs.some((l) => l.text.includes("8 of 8 found in the RomFS")), "every container found");
-    assert.equal(game.stats.heartContainers, 8);
+    await game.frames(400);
+    assert.equal(game.stats.heartContainers, null, "five flags unknown");
+    game.toTitle();
+    for (let i = 3; i < DUNGEONS.length; i++)
+      game.checkPlace(idOf(i));
+    await game.frames(150);
+    assert.equal(game.stats.heartContainers, 8, "updated via flags.placement even with player.state() === null");
   },
 } satisfies Tests;

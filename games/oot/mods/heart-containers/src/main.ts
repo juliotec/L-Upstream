@@ -7,7 +7,7 @@
 // (`provideStat("heartContainers")`): what `player.state()`'s `heartPieces` and the Discord status's `{heart_pieces}`
 // show. The containers' ids are read once, the first time Link is in play, from the player's own map files, on
 // Longshot's reader thread (romfs.load, never the game's main thread), one file at a time, and each one's actors
-// over several frames (512 a frame: a large map's BYML in one continuation ran past its CPU budget); their flags every
+// over several frames (256 key/string entries or 128 actors a frame: a large map's BYML in one continuation ran past its CPU budget); their flags every
 // 2 s after. Off, or before the ids are read, no count is given, and the pieces of heart are not known (the game as
 // shipped has no such count).
 

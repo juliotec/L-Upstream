@@ -359,6 +359,58 @@ export default {
     assert.doesNotMatch(String(key(game, "@effect:0").props.help ?? ""), /The mod has it off/);
   },
 
+  "cost: closing an effects page stops background rereads and closed-menu channel flips; reopen catches up": async (
+    game: Game, assert: Assert) => {
+    const mods = [{ id: "local/heart-log", name: "Heart Log", page: {
+      effects: [{}],
+      settings: [{ key: "style", label: "Style", kind: "choice", choices: ["Dot", "Ring"] }],
+    } }];
+    await start(game, { mods });
+    await press(game, "local/heart-log");
+    assert.ok(key(game, "@effect:0"), "effect switch shown while open");
+    assert.deepEqual(key(game, "@setting:style").props.options, ["Dot", "Ring"], "choice setting shown while open");
+
+    game.menu.open(false);
+    await drawn(game);
+    const commitsClosed = game.ui.commits;
+
+    // (past REREAD_EVERY = 30 frames with shown.n > 0: no periodic reread or UI commit while closed)
+    const framesFrom = game.scriptTime.frames.length;
+    await game.frames(35);
+    const most = Math.max(0, ...(game.scriptTime.frames as number[]).slice(framesFrom));
+    assert.equal(game.ui.commits, commitsClosed, "no UI commits while closed past REREAD_EVERY");
+    assert.ok(most < 0.5 * game.cpuScale,
+      `closed effects page stayed under ${(0.5 * game.cpuScale).toFixed(2)} ms: ${most.toFixed(2)}`);
+
+    // (a safeStart flip changes the channel even with the menu closed, alongside setting/option changes: no commit until reopen)
+    const updatedMods = [{ id: "local/heart-log", name: "Heart Log", page: {
+      effects: [{}],
+      settings: [{ key: "style", label: "Style", help: "Updated.", kind: "choice", choices: ["One", "Two"] }],
+    } }];
+    game.modsTab.put({ mods: updatedMods, safeStart: 2 });
+    await game.frames(5);
+    assert.equal(game.ui.commits, commitsClosed, "no UI commits on closed-menu safeStart channel flip");
+
+    // (reopening resubscribes and refreshes immediately: safeStart, ModView settings, and SettingInput options)
+    game.menu.open(true);
+    await drawn(game);
+    assert.equal(key(game, "@effect:0").props.disabled, true, "safeStart applied on reopen");
+    assert.equal(key(game, "@setting:style").props.help, "Updated.", "ModView settings refreshed on reopen");
+    assert.deepEqual(key(game, "@setting:style").props.options, ["One", "Two"], "SettingInput options refreshed on reopen");
+
+    // (a permission prompt raised while closed does not commit until reopen, then renders at once)
+    game.menu.open(false);
+    await drawn(game);
+    const commitsBeforePrompt = game.ui.commits;
+    game.modsTab.put({ mods: updatedMods, prompt: { serial: 1, modId: "local/asker", modName: "Asker", version: "1.0.0",
+      asked: ["storage"] } });
+    await game.frames(5);
+    assert.equal(game.ui.commits, commitsBeforePrompt, "no UI commit for a prompt while closed");
+    game.menu.open(true);
+    await drawn(game);
+    assert.ok(key(game, "@yes") && key(game, "@no"), "prompt rendered immediately on reopen");
+  },
+
   "Restart now is the list's own line": async (game: Game, assert: Assert) => {
     await start(game, { mods: MODS, changed: 1, rebuild: ["local/heart-log"], builder: true });
     assert.equal(game.ui.text(key(game, "@restart")), "Build, then start");

@@ -46,17 +46,44 @@ class Byml {
   }
 
   /** The index of `text` in the string table at `table` (ASCII; another text is never found), -1 when it has none:
-   *  looked up once, so a dictionary's keys and an actor's Gyaml are numbers compared after. */
-  indexOf(table: number, text: string): number {
+   *  stays linear because string tables in modded or test BYMLs need not be sorted, yielding every
+   *  TABLE_ENTRIES_PER_STEP entries. */
+  *scanIndexOf(table: number, text: string): Generator<void, number, void> {
     const d = this.d, n = d.length;
     if (table === 0 || table >= n || d[table] !== TABLE)
       return -1;
     const count = this.rd(table + 1, 3);
     for (let i = 0; i < count; i++) {
+      if (i > 0 && i % TABLE_ENTRIES_PER_STEP === 0)
+        yield;
       if (this.entryIs(table, i, text))
         return i;
     }
     return -1;
+  }
+
+  /** The indices of `Actors`, `Gyaml`, and `Hash` in the key table in one linear pass (yielding every
+   *  TABLE_ENTRIES_PER_STEP entries, stopping as soon as all three are found). */
+  *scanKeyIndices(): Generator<void, [number, number, number], void> {
+    const d = this.d, n = d.length;
+    const table = this.keys;
+    if (table === 0 || table >= n || d[table] !== TABLE)
+      return [-1, -1, -1];
+    let actors = -1, gyaml = -1, hash = -1;
+    const count = this.rd(table + 1, 3);
+    for (let i = 0; i < count; i++) {
+      if (i > 0 && i % TABLE_ENTRIES_PER_STEP === 0)
+        yield;
+      if (actors < 0 && this.entryIs(table, i, "Actors"))
+        actors = i;
+      else if (gyaml < 0 && this.entryIs(table, i, "Gyaml"))
+        gyaml = i;
+      else if (hash < 0 && this.entryIs(table, i, "Hash"))
+        hash = i;
+      if (actors >= 0 && gyaml >= 0 && hash >= 0)
+        break;
+    }
+    return [actors, gyaml, hash];
   }
 
   /** Whether entry `i` of the string table at `table` is `text`. */
@@ -90,9 +117,12 @@ class Byml {
   }
 }
 
+/** How many entries of a key or string table are scanned before yielding. */
+export const TABLE_ENTRIES_PER_STEP = 256;
+
 /** How many of the actors' list is read before a scan yields (each yield lets the caller wait for the next frame, so
  *  a large map file is read over several frames, each well within a callback's CPU budget). */
-export const ACTORS_PER_STEP = 512;
+export const ACTORS_PER_STEP = 128;
 
 /**
  * The placement ids (16 lower-case hex digits, as `game.flags.placement` takes them) of the actors whose Gyaml is
@@ -108,7 +138,8 @@ export function bymlActorIds(d: Uint8Array, gyaml: string, cap: number): string[
 }
 
 /**
- * {@link bymlActorIds} in steps: it yields after each ACTORS_PER_STEP actors, and returns the ids (or null) when done.
+ * {@link bymlActorIds} in steps: it yields every TABLE_ENTRIES_PER_STEP key/string table entries and every
+ * ACTORS_PER_STEP actors, and returns the ids (or null) when done.
  */
 export function* scanActorIds(d: Uint8Array, gyaml: string, cap: number): Generator<void, string[] | null, void> {
   if (d.length < 16 || !((d[0] === 0x59 && d[1] === 0x42) || (d[0] === 0x42 && d[1] === 0x59)))
@@ -117,8 +148,8 @@ export function* scanActorIds(d: Uint8Array, gyaml: string, cap: number): Genera
   b.keys = b.rd(4, 4);
   b.strs = b.rd(8, 4);
   // (the keys and the kind looked for, as their tables' numbers, once)
-  const ACTORS = b.indexOf(b.keys, "Actors"), GYAML = b.indexOf(b.keys, "Gyaml"), HASH = b.indexOf(b.keys, "Hash");
-  const kindIndex = b.indexOf(b.strs, gyaml);
+  const [ACTORS, GYAML, HASH] = yield* b.scanKeyIndices();
+  const kindIndex = yield* b.scanIndexOf(b.strs, gyaml);
   const actors = b.get(b.rd(12, 4), ACTORS);
   if (actors === null || actors[0] !== LIST)
     return null;

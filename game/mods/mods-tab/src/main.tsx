@@ -36,6 +36,9 @@ import type { Page } from "./view.ts";
 
 /** The slot of the menu's tree the tab is drawn in (its Mods tab's body), and its owner. */
 const SLOT = { mod: "system/menu", name: "mods" } as const;
+/** The host events `useHost` subscribes to while the Insert menu is open (none while closed). */
+const HOST_EVENTS = [host.stateChanged, host.profileChanged] as const;
+const NO_EVENTS = [] as const;
 /** An Off asked once (the mod is needed by running mods) turns it off when asked again within this. */
 const OFF_ASKED_MS = 5000;
 /** The frames a control the menu's search led to keeps asking for the focus, once its page is shown. */
@@ -110,6 +113,8 @@ interface Cx {
   readonly writable: boolean;
   /** The menu's language (longshot/i18n lang). */
   readonly lang: string;
+  /** Whether the Insert menu is currently open (gates polling and host event subscriptions). */
+  readonly menuOpen: boolean;
 }
 
 /** An input's props shared by all: its focus key (what the line Back comes up to has the focus again by), its help,
@@ -383,8 +388,15 @@ function SettingInput({ cx, modId, s: row }: { cx: Cx; modId: string; s: ModsHos
   const label = fitLabel(labelIn(s.group, s.label));
   const set = (value: unknown) => edit("setting", { id: modId, key: s.id, value });
   // (a choice's labels read for its row alone, while it is shown: the tab holds none of them)
-  const options = useHost(() => s.type === "choice" ? host.options(modId, s.id) : [],
-    [host.stateChanged, host.profileChanged], [modId, s.id, s.type]) ?? [];
+  const keptOptions = useRef<string[]>([]);
+  const readOptions = useHost(
+    () => (cx.menuOpen ? (s.type === "choice" ? host.options(modId, s.id) : []) : keptOptions.current),
+    cx.menuOpen ? HOST_EVENTS : NO_EVENTS,
+    [modId, s.id, s.type],
+  );
+  if (readOptions !== undefined)
+    keptOptions.current = readOptions;
+  const options = readOptions ?? [];
   // (Delete on it: its default)
   // (its help, then the line of help of the option shown, then why it is locked, as the Insert menu's help card says them)
   const props = { label, ...focusOf(cx, `@setting:${s.id}`, settingHelp(s.help ?? "", s.hint, s.locked)),
@@ -458,7 +470,7 @@ function ModView({ cx, r }: { cx: Cx; r: ModsHostMod }) {
   const hadEffects = useRef(false);
   if (p && p.effects.length)
     hadEffects.current = true;
-  const polled = hadEffects.current;
+  const polled = hadEffects.current && cx.menuOpen;
   useEffect(() => {
     if (!polled)
       return undefined;
@@ -474,11 +486,14 @@ function ModView({ cx, r }: { cx: Cx; r: ModsHostMod }) {
   const key = keyOf(cx.st.page);
   const wanted = cx.st.parts?.[key] ?? 0;
   const asked = settingOfFocus(cx.st.target) ?? "";
-  const read = useHost(() => host.settings(r.id, wanted, asked), [host.stateChanged, host.profileChanged],
-    [r.id, wanted, asked]);
   // (the part read before kept while the same mod is read again (a search's ask over, or another part on its way): its
   //  rows and buttons not gone for a frame, which would take the focus off them and jump to the mod's switch)
-  const last = useRef<{ id: string; got: NonNullable<typeof read> } | null>(null);
+  const last = useRef<{ id: string; got: NonNullable<ReturnType<typeof host.settings>> } | null>(null);
+  const read = useHost(
+    () => (cx.menuOpen ? host.settings(r.id, wanted, asked) : last.current?.id === r.id ? last.current.got : undefined),
+    cx.menuOpen ? HOST_EVENTS : NO_EVENTS,
+    [r.id, wanted, asked],
+  );
   if (read !== undefined)
     last.current = { id: r.id, got: read };
   const got = read ?? (last.current?.id === r.id ? last.current.got : undefined);
@@ -761,12 +776,18 @@ function Body({ cx, p }: { cx: Cx; p: Page }) {
   }
 }
 
-function ModsTab() {
+function ModsTab({ menuOpen }: { menuOpen: boolean }) {
   const [st, set] = useState<State>(START);
   const pages = useRef(new Map<string, Page>());
   const [again, setAgain] = useState(0);
-  reread.bump = () => setAgain((n) => n + 1);
+  const events = menuOpen ? HOST_EVENTS : NO_EVENTS;
+  reread.bump = () => {
+    if (menuOpen)
+      setAgain((n) => n + 1);
+  };
   useFrame(() => {
+    if (!menuOpen)
+      return;
     if (shown.n > 0 && ++shown.idle >= REREAD_EVERY) {
       shown.idle = 0;
       reread.frames = Math.max(reread.frames, 1);
@@ -776,16 +797,19 @@ function ModsTab() {
       setAgain((n) => n + 1);
     }
   });
-  const read = useHost(readTab, [host.stateChanged, host.profileChanged], [again]);
   // (undefined in the render whose `again` moved on: the tab drawn last stays until the next frame's read)
   const kept = useRef<ModsHostTab | null>(null);
+  const read = useHost(() => (menuOpen ? readTab() : kept.current ?? readTab()), events, [again]);
   const tab = read ?? kept.current ?? readTab();
   kept.current = tab;
-  const state = useHost(host.state, [host.stateChanged, host.profileChanged]);
+  const keptState = useRef<ReturnType<typeof host.state> | null>(null);
+  const state = useHost(() => (menuOpen ? host.state() : keptState.current ?? host.state()),
+    events, []) ?? keptState.current ?? host.state();
+  keptState.current = state;
   cur.st = st;
   cur.set = set;
   cur.tab = tab;
-  const cx: Cx = { tab, st, set, writable: state.channel, lang: langNow() };
+  const cx: Cx = { tab, st, set, writable: state.channel, lang: langNow(), menuOpen };
   // (a key of its own: the next question's buttons are new, so it starts on Deny, not on the Allow just pressed)
   if (tab.prompt)
     return <Prompt key={tab.prompt.serial} tab={tab} />;
@@ -869,7 +893,7 @@ function Opened() {
       setDrawn(true);
     }
   });
-  return drawn ? <ModsTab /> : null;
+  return drawn ? <ModsTab menuOpen={menuOpen} /> : null;
 }
 
 mount(<Opened />, { surface: "slot", mod: SLOT.mod, name: SLOT.name });

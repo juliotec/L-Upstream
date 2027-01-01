@@ -5,7 +5,7 @@ A system mod.
 Counts how many of the eight boss heart containers Link has taken. The game keeps only the pieces of heart Link holds
 now (0 to 3), so Longshot makes the total he found from his hearts, those pieces and this count: it is what
 `player.state()`'s `heartPieces` and the Discord status's `{heart_pieces}` show. The containers' ids are read once, the
-first time Link is in play, from the player's own map files (on Longshot's reader thread, 512 actors a frame); their
+first time Link is in play, from the player's own map files (on Longshot's reader thread, 256 key/string entries or 128 actors a frame); their
 flags are read every 2 s after. While it is off, or before the ids are read, the pieces of heart are not known.
 
 ## Settings and keys

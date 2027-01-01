@@ -141,3 +141,87 @@ export function bigMapFile(gyaml: string, id: string, others: number): Uint8Arra
   put(id64 + 4, parseInt(id.slice(0, 8), 16));
   return d;
 }
+
+/**
+ * A little-endian map file with `extraKeys` unsorted keys before Actors/Gyaml/Hash and `extraStrs` unsorted strings
+ * before `gyaml`, to prove table scans stay linear and yield within bounded steps.
+ */
+export function bigTableMapFile(gyaml: string, id: string, extraKeys: number, extraStrs: number): Uint8Array {
+  const keyList = [
+    ...Array.from({ length: extraKeys }, (_, i) => (i % 2 === 0 ? `z_k_${i}` : `a_k_${i}`)),
+    "Actors",
+    "Gyaml",
+    "Hash",
+  ];
+  const strList = [
+    ...Array.from({ length: extraStrs }, (_, i) => (i % 2 === 0 ? `z_s_${i}` : `a_s_${i}`)),
+    gyaml,
+  ];
+  const tableSize = (items: readonly string[]) => {
+    let rel = 4 + 4 * (items.length + 1);
+    for (const s of items)
+      rel += s.length + 1;
+    return (rel + 3) & ~3;
+  };
+  const keys = 0x10;
+  const strs = keys + tableSize(keyList);
+  const root = strs + tableSize(strList);
+  const list = root + 12;
+  const actor = list + 12;
+  const id64 = actor + 20;
+  const d = new Uint8Array(id64 + 8);
+  const put = (o: number, v: number) => {
+    for (let i = 0; i < 4; i++)
+      d[o + i] = Math.floor(v / 2 ** (8 * i)) & 0xff;
+  };
+  const put3 = (o: number, v: number) => {
+    for (let i = 0; i < 3; i++)
+      d[o + i] = (v >> (8 * i)) & 0xff;
+  };
+  const text = (o: number, s: string) => {
+    for (let i = 0; i < s.length; i++)
+      d[o + i] = s.charCodeAt(i);
+  };
+  const writeTable = (off: number, items: readonly string[]) => {
+    d[off] = 0xc2;
+    put3(off + 1, items.length);
+    let rel = 4 + 4 * (items.length + 1);
+    for (let i = 0; i < items.length; i++) {
+      put(off + 4 + 4 * i, rel);
+      text(off + rel, items[i]!);
+      rel += items[i]!.length + 1;
+    }
+    put(off + 4 + 4 * items.length, rel);
+  };
+  text(0, "YB");
+  put(4, keys);
+  put(8, strs);
+  put(12, root);
+  writeTable(keys, keyList);
+  writeTable(strs, strList);
+  const actorsKey = extraKeys, gyamlKey = extraKeys + 1, hashKey = extraKeys + 2;
+  const gyamlStr = extraStrs;
+  // the root: {Actors: the list}
+  d[root] = 0xc1;
+  put3(root + 1, 1);
+  put3(root + 4, actorsKey);
+  d[root + 7] = 0xc0;
+  put(root + 8, list);
+  // the list: one dictionary
+  d[list] = 0xc0;
+  put3(list + 1, 1);
+  d[list + 4] = 0xc1;
+  put(list + 8, actor);
+  // the actor: {Gyaml: gyamlStr, Hash: u64 id}
+  d[actor] = 0xc1;
+  put3(actor + 1, 2);
+  put3(actor + 4, gyamlKey);
+  d[actor + 7] = 0xa0;
+  put(actor + 8, gyamlStr);
+  put3(actor + 12, hashKey);
+  d[actor + 15] = 0xd5;
+  put(actor + 16, id64);
+  put(id64, parseInt(id.slice(8), 16));
+  put(id64 + 4, parseInt(id.slice(0, 8), 16));
+  return d;
+}
