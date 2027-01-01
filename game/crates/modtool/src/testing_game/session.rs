@@ -387,6 +387,8 @@ impl Session {
             s.set_log_rings(r);
             Box::new(s) as Box<dyn api::bindings::ApiServices>
         });
+        // (a game for each test, and each loads the mod's modules: each compiled once in the process)
+        script::ts::keep_compiles();
         let scripts = QuickJsHost::new(script::NATIVES, workers);
         // (its workers' turns run between the frames only, in the frame's wait: an answer lands at the same frame every run)
         scripts.workers_hold();

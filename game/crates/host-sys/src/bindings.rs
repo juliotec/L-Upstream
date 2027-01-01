@@ -132,7 +132,8 @@ pub fn binding(set: Set, button: i32, slot: i32) -> i32 {
 pub(crate) fn pad_slot(button: usize, slot: usize) -> i32 {
     let (b, s) = (i32::try_from(button).unwrap_or(-1), i32::try_from(slot).unwrap_or(-1));
     if fake::with(|f| !f.binds.contains_key(&(Set::Pad as i32, b, s))) {
-        return binds::Table::default().binding(binds::Set::Pad, button, slot);
+        static DEFAULTS: std::sync::LazyLock<binds::Table> = std::sync::LazyLock::new(binds::Table::default);
+        return DEFAULTS.binding(binds::Set::Pad, button, slot);
     }
     binding(Set::Pad, b, s)
 }

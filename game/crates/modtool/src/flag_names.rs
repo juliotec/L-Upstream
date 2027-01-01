@@ -2,7 +2,8 @@
 //! four columns a line, names sorted and each once, no two names of one hash (the game's MurmurHash3 of a flag's name:
 //! two names of one hash are a collision), no number of the game's files in a name (a placement's id), a kind and a
 //! category of the documented sets, every category explained in docs/modding/flag-names.md and every flag it names in
-//! the list.
+//! the list. Tests alone, among the crate's own: a test program of their own under tests/ would have the whole crate
+//! built a second time, as a library, for nothing else.
 use game_core::flags::hash;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};

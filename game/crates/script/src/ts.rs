@@ -22,8 +22,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use crate::qjs::{JsResult, Val};
 use crate::runtime::ModState;
@@ -35,6 +35,8 @@ const RECORD: &str = "LSTS2 ";
 const CACHE_MAX: usize = 64 << 20;
 /// System mods' modules compiled ahead, kept for the run.
 const PREPARED_MAX: usize = 512;
+/// Modules whose compiles are kept for the process ([`keep_compiles`]).
+const KEPT_MAX: usize = 4096;
 
 /// The cache's key of a module (nx2/mod_ts.py's `cache_key` makes the same).
 #[must_use]
@@ -86,6 +88,31 @@ pub struct Compiled {
     pub compile_ns: i64,
 }
 
+/// The compiles kept for the process, by their key ([`keep_compiles`]), once asked for.
+static KEPT: OnceLock<Mutex<HashMap<String, (String, String)>>> = OnceLock::new();
+
+/// Keeps each module's compile in memory from now on, for every [`Compiler`] of this process: the builder's `mod test`
+/// makes a game for each test, with compilers of its own, and each game loads the same modules. A compile depends on
+/// nothing but its key's path and source, so one kept is the one it would make again. The game never asks for it.
+pub fn keep_compiles() {
+    KEPT.get_or_init(Mutex::default);
+}
+
+/// A module compiled, or found as it was compiled before ([`keep_compiles`]), with the CPU ns the compile took.
+fn transform_kept(key: &str, src: &str, rel: &str, tsx: bool) -> Result<(String, String, i64), String> {
+    let kept = || KEPT.get().map(|k| k.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    if let Some((code, map)) = kept().and_then(|k| k.get(key).cloned()) {
+        return Ok((code, map, 0));
+    }
+    let t0 = host_sys::time::thread_user_ns();
+    let (code, map) = transform_caught(src, rel, tsx)?;
+    let compile_ns = host_sys::time::thread_user_ns() - t0;
+    if let Some(mut k) = kept().filter(|k| k.len() < KEPT_MAX) {
+        k.insert(key.to_owned(), (code.clone(), map.clone()));
+    }
+    Ok((code, map, compile_ns))
+}
+
 /// The game's compiler: its cache's folder, and the system mods' modules compiled ahead. Shared by the main thread,
 /// the workers and the loader's thread (`Arc`).
 #[derive(Debug, Default)]
@@ -118,7 +145,7 @@ impl Compiler {
             }
         }
         // (a module that does not compile is compiled again at its start, which says why)
-        if let Ok((code, map)) = transform_caught(src, rel, tsx) {
+        if let Ok((code, map, _)) = transform_kept(&key, src, rel, tsx) {
             let mut p = self.prepared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if p.len() < PREPARED_MAX {
                 p.entry(key).or_insert((code, map));
@@ -147,9 +174,7 @@ impl Compiler {
         {
             return Ok(Compiled { code, map, compile_ns: 0 });
         }
-        let t0 = host_sys::time::thread_user_ns();
-        let (code, map) = transform_caught(src, rel, tsx)?;
-        let compile_ns = host_sys::time::thread_user_ns() - t0;
+        let (code, map, compile_ns) = transform_kept(&key, src, rel, tsx)?;
         if let Some(p) = &path {
             self.write(p, &key, &code, &map);
         }
@@ -252,6 +277,25 @@ mod tests {
         let err = check_folder(&c, &dir, false).unwrap_err();
         assert!(err.starts_with("src/ui.tsx:"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A module another compiler of the process compiled is found as it made it; another source or path is not, and an
+    /// error is made again.
+    #[test]
+    fn a_kept_compile_is_the_one_it_would_make_again() {
+        keep_compiles();
+        let src = "export const kept: number = 1;\n";
+        let first = Compiler::default().compile("src/kept.ts", src, false).unwrap();
+        let again = Compiler::default().compile("src/kept.ts", src, true).unwrap();
+        assert_eq!((&again.code, &again.map, again.compile_ns), (&first.code, &first.map, 0));
+        let other = Compiler::default().compile("src/kept.ts", "export const kept: number = 2;\n", false).unwrap();
+        assert!(other.code.contains("kept = 2"), "{}", other.code);
+        let moved = Compiler::default().compile("src/moved.ts", src, false).unwrap();
+        assert!(moved.map.contains("src/moved.ts"), "{}", moved.map);
+        for _ in 0..2 {
+            let e = Compiler::default().compile("src/bad.ts", "let a = ;\n", false).unwrap_err();
+            assert!(e.starts_with("src/bad.ts:1:9: "), "{e}");
+        }
     }
 
     #[test]

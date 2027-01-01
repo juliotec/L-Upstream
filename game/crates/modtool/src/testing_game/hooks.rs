@@ -46,12 +46,9 @@ impl script::testing::TestHooks for FakeHooks {
         services: Option<&Services>,
         main: Option<&MainThread>,
         op: &str,
-        args: &str,
-    ) -> Result<String, String> {
-        let args: J = serde_json::from_str(args).map_err(|e| format!("game.{op}: its arguments: {e}"))?;
-        let mut g = self.game.borrow_mut();
-        let out = call(&mut g, services, main, op, &args)?;
-        Ok(out.to_string())
+        args: &J,
+    ) -> Result<J, String> {
+        call(&mut self.game.borrow_mut(), services, main, op, args)
     }
 
     fn only(&self) -> Option<usize> {

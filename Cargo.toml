@@ -315,7 +315,8 @@ missing_docs = "warn"
 all = { level = "warn", priority = -1 }
 
 # The mod tool's tests run the system mods' scripts and lay out their UI: unoptimised, they took 11 minutes, optimised
-# in these crates under 3 (2026-12-03). These crates rebuild more slowly after an edit.
+# in these crates under 3 (2026-12-03). These crates rebuild more slowly after an edit. modtool itself is not among
+# them: optimised, its tests took 190 s of CPU time to compile, 26 s without, and ran only a little faster.
 [profile.dev.package.game-ui]
 opt-level = 2
 
@@ -335,9 +336,6 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.api]
-opt-level = 2
-
-[profile.dev.package.modtool]
 opt-level = 2
 
 [profile.dev.package.serde_json]
@@ -417,6 +415,12 @@ opt-level = 2
 [profile.dev.package.icu_segmenter]
 opt-level = 2
 
+[profile.dev.package.icu_locale_core]
+opt-level = 2
+
+[profile.dev.package.icu_provider]
+opt-level = 2
+
 [profile.dev.package.icu_properties]
 opt-level = 2
 
@@ -448,6 +452,59 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.content]
+opt-level = 2
+
+# (and what its fake game reads the game's memory with at each step, and the TypeScript compiler the mods' modules go
+# through, a few MB of sources for each test program)
+[profile.dev.package.guest]
+opt-level = 2
+
+[profile.dev.package.mod-manifest]
+opt-level = 2
+
+[profile.dev.package.oxc_allocator]
+opt-level = 2
+
+[profile.dev.package.oxc_ast]
+opt-level = 2
+
+[profile.dev.package.oxc_ast_visit]
+opt-level = 2
+
+[profile.dev.package.oxc_codegen]
+opt-level = 2
+
+[profile.dev.package.oxc_data_structures]
+opt-level = 2
+
+[profile.dev.package.oxc_ecmascript]
+opt-level = 2
+
+[profile.dev.package.oxc_parser]
+opt-level = 2
+
+[profile.dev.package.oxc_semantic]
+opt-level = 2
+
+[profile.dev.package.oxc_sourcemap]
+opt-level = 2
+
+[profile.dev.package.oxc_span]
+opt-level = 2
+
+[profile.dev.package.oxc_str]
+opt-level = 2
+
+[profile.dev.package.oxc_syntax]
+opt-level = 2
+
+[profile.dev.package.oxc_transformer]
+opt-level = 2
+
+[profile.dev.package.oxc_traverse]
+opt-level = 2
+
+[profile.dev.package.json-escape-simd]
 opt-level = 2
 
 # (the zip reader and its CRC-32: mod-store's large-entry test unpacks and checks 512 MiB through them)

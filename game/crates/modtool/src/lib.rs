@@ -27,6 +27,8 @@ pub mod download;
 pub mod emulators;
 pub mod error;
 pub mod files;
+#[cfg(test)]
+mod flag_names;
 pub mod gamebanana;
 mod gamedata;
 mod handle;

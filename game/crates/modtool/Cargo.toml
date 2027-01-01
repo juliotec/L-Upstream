@@ -7,6 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 publish = false
 
+[lib]
+# (no doc test in it: cargo built the whole crate once more, as a library, for them alone)
+doctest = false
+
 [dependencies]
 mod-manifest.workspace = true
 games.workspace = true
@@ -99,7 +103,7 @@ libc.workspace = true
 content = { workspace = true, features = ["testkit"] }
 # (mod re's tests: the synthetic image and its index)
 re-index = { workspace = true, features = ["testkit"] }
-# (the flag name list against the game's hash and its doc: tests/flag_names.rs)
+# (the flag name list against the game's hash and its doc: src/flag_names.rs)
 regex.workspace = true
 # (the tests' 7z archives, written with its writer)
 sevenz-rust2 = { workspace = true, features = ["compress"] }

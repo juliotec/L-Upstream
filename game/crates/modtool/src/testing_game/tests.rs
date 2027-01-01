@@ -3896,10 +3896,12 @@ fn the_particle_limit_is_both_its_patches_or_neither() {
         "",
         r#"export default { "both or neither": async (game, assert) => {
     await game.frames(1);
-    assert.equal(game.content.error, null);
-    const made = Object.keys(game.content.outputs).filter((k) => k.startsWith("patches/"));
+    // (read once: each read of game.content makes the whole report again)
+    const { error, outputs } = game.content;
+    assert.equal(error, null);
+    const made = Object.keys(outputs).filter((k) => k.startsWith("patches/"));
     assert.equal(made.length, 4095, "the module's own alone");
-    const raised = made.filter((k) => game.content.outputs[k].ops[0].path === "MaxEmitterSet");
+    const raised = made.filter((k) => outputs[k].ops[0].path === "MaxEmitterSet");
     assert.deepEqual(raised, [], "the slots are not raised alone");
   } };"#,
     );

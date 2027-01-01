@@ -81,15 +81,17 @@ pub trait TestHooks {
         None
     }
 
-    /// A call of the fake game's (`native.fake(op, args)`): `args` and the result are JSON texts; `Err`'s text is
-    /// handed to the script after a `!`, for the fake game's source to throw. The services and the main thread's token are lent while a test's code runs.
+    /// A call of the fake game's (`native.fake(op, args)`), whose arguments and result the script gives and gets as JSON
+    /// texts (read and written in this crate, which a debug build optimises too: a test asks for the whole UI tree again
+    /// and again); `Err`'s text is handed to the script after a `!`, for the fake game's source to throw. The services
+    /// and the main thread's token are lent while a test's code runs.
     fn fake_call(
         &self,
         services: Option<&api::services::Services>,
         main: Option<&game_sites::MainThread>,
         op: &str,
-        args: &str,
-    ) -> Result<String, String> {
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
         let _ = (services, main, args);
         Err(format!("game.{op}: no fake game here"))
     }
@@ -336,7 +338,10 @@ fn n_fake(m: &ModState, args: &[Val]) -> JsResult<Val> {
         _ => String::from("null"),
     };
     let Some(h) = hooks(m) else { return Err(cx.throw_internal("no fake game")) };
-    let r = m.shared.full.with(|s| m.shared.main.with(|main| h.fake_call(s, main, &op, &json)));
+    let r = serde_json::from_str(&json)
+        .map_err(|e| format!("game.{op}: its arguments: {e}"))
+        .and_then(|a| m.shared.full.with(|s| m.shared.main.with(|main| h.fake_call(s, main, &op, &a))))
+        .and_then(|v| serde_json::to_string(&v).map_err(|e| format!("game.{op}: its result: {e}")));
     // (a failure is its text after a `!`, which no JSON starts with: the fake game's source throws it as its own)
     match r {
         Ok(text) => cx.string(&text),
