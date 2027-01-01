@@ -828,15 +828,16 @@ the law each time (15 of 15); 24 ms left gaps up to 27.5 ms on the screen, and h
 
 At each swapchain made (`dlssg_swapchain_made`, from `create_swapchain`) the floor is read from the EDID of the
 window's screen: Windows' display path for the window's monitor, then the monitor's device node and its `EDID` value
-(`QueryDisplayConfig`, cfgmgr32; no rights asked). On HDMI only, and only from the HDMI Forum's block in the CTA-861
-extension ([`edid_vrr.h`](../../../gpu/vk/edid_vrr.h)): a screen with its VRR turned off in its own menu gives a floor
-of 0 there while its range limits still say 30 Hz. The log says it once per change (`the toggle's hold 22.0 ms, from
-<screen>'s VRR floor (HDMI, 48-240 Hz in its EDID)`, or why it took the default).
+(`QueryDisplayConfig`, cfgmgr32; no rights asked). On HDMI it reads the HDMI Forum's block in the CTA-861 extension; on
+DisplayPort/eDP it checks a valid HDMI Forum block (`HF-VSDB`) first for DP->HDMI 2.1 adapters (even if its floor is
+outside 40 to 52 Hz), then reads DisplayID 2.0/2.1's Adaptive-Sync Data Block (`0x2B`; [`edid_vrr.h`](../../../gpu/vk/edid_vrr.h)). Base EDID `0xFD` range limits are never used: a screen with its VRR
+turned off in its own menu gives a floor of 0 in the HDMI Forum block while its range limits still say 30 Hz. The log says it
+once per change (`the toggle's hold 22.0 ms, from <screen>'s VRR floor (HDMI, 48-240 Hz in its EDID)`, or why it took the default).
 
 Pitfalls:
 
 - Only a 48 Hz floor was measured. The rule is used for floors of 40 to 52 Hz (20.4 to 26.2 ms) and 22 ms elsewhere,
-  on DisplayPort (its ranges are not read), and where the EDID is not read; `RX_VK_DLSSG_TOGGLE=<us>` sets the hold
+  on non-HDMI/non-DisplayPort outputs, and where no HDMI Forum or DisplayID 2.x Adaptive-Sync block is read; `RX_VK_DLSSG_TOGGLE=<us>` sets the hold
   by hand. By the rule, 22 ms is too short for a floor under 40 Hz (1 / 30 Hz is 33 ms): whether it changes the law
   there is not known either way, and the reader's bounds cap what holds that change nothing cost (three, then quiet
   for 30 s, doubled each time).

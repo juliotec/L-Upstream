@@ -1,6 +1,6 @@
-// (gpu/vk/tests/dlssg/tests.cmake) gpu/vk/edid_vrr.h: the VRR range an HDMI screen gives in its EDID, and dlssg_pace.h's toggle
-// hold from its floor. Made-up EDIDs: a base block and a CTA-861 extension, with the blocks a 48-240 Hz screen on HDMI
-// gives (range limits, AMD's FreeSync block, the HDMI Forum's), and the same screen with its VRR off in its menu
+// (gpu/vk/tests/dlssg/tests.cmake) gpu/vk/edid_vrr.h: the VRR range an HDMI or DisplayPort screen gives in its EDID,
+// and dlssg_pace.h's toggle hold from its floor. Made-up EDIDs: HDMI HF-VSDB in CTA-861, DisplayID 2.0/2.1 Adaptive-Sync
+// (tag 0x2B in 0x70 extension), and negative cases ensuring base 0xFD range limits are never used.
 #include "gpu/vk/dlssg_pace.h"
 #include "gpu/vk/edid_vrr.h"
 #include "std_all.h"
@@ -30,6 +30,35 @@ struct Edid {
     }
     edid_vrr::Range range() const { return edid_vrr::hdmi_forum(e.data(), e.size()); }
 };
+static std::vector<uint8_t> make_displayid_2b(uint8_t ver, uint8_t rev_byte,
+                                              const std::vector<std::vector<uint8_t>>& descs,
+                                              size_t extra_ext_before = 0) {
+    const size_t desc_bytes = (size_t)((rev_byte >> 4) & 7) + 6;
+    std::vector<uint8_t> e(256 + extra_ext_before * 128, 0);
+    const uint8_t head[8] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
+    for (int i = 0; i < 8; i++) e[i] = head[i];
+    e[126] = (uint8_t)(1 + extra_ext_before);
+    const size_t base = 128 + extra_ext_before * 128;
+    if (extra_ext_before) e[128] = 0x70, e[129] = 0x20, e[130] = 0;
+    const size_t payload_len = descs.size() * desc_bytes;
+    e[base] = 0x70;
+    e[base + 1] = ver;
+    e[base + 2] = (uint8_t)(3 + payload_len);
+    e[base + 5] = 0x2B;
+    e[base + 6] = rev_byte;
+    e[base + 7] = (uint8_t)payload_len;
+    size_t pos = base + 8;
+    for (const auto& d : descs) {
+        for (size_t i = 0; i < desc_bytes; i++) e[pos + i] = i < d.size() ? d[i] : 0;
+        pos += desc_bytes;
+    }
+    return e;
+}
+static std::vector<uint8_t> sync_desc(uint8_t flags, int lo, int hi) {
+    // VESA DisplayID 2.0/2.1 encodes max refresh as max - 1.
+    const int enc_hi = hi - 1;
+    return {flags, 0, (uint8_t)lo, (uint8_t)(enc_hi & 0xFF), (uint8_t)((enc_hi >> 8) & 0x03), 0};
+}
 static void edids() {
     // (the 48-240 Hz screen on HDMI: the HDMI Forum's block, after AMD's)
     Edid on(48, 240);
@@ -64,6 +93,8 @@ static void edids() {
     // (the base block alone, and a block cut short: none, nothing read past the end)
     CHECK(edid_vrr::hdmi_forum(on.e.data(), 128).min_hz == 0);
     CHECK(edid_vrr::hdmi_forum(on.e.data(), 200).min_hz == 0);
+    CHECK(edid_vrr::hdmi_forum(nullptr, 256).min_hz == 0);
+    CHECK(edid_vrr::displayport(nullptr, 256).min_hz == 0);
     // (an HDMI Forum block said longer than the extension holds, near its end: not read past it)
     Edid cut(48, 240);
     const uint8_t hf[4] = {(uint8_t)(3 << 5 | 31), 0xD8, 0x5D, 0xC4};
@@ -88,6 +119,73 @@ static void edids() {
     displayid.hdmi_forum(48, 240);
     displayid.e[128] = 0x70;
     CHECK(displayid.range().min_hz == 0);
+
+    // DisplayPort / eDP VRR range: DisplayID 2.0/2.1 Adaptive-Sync (0x2B) only, max encoded as max - 1.
+    {
+        auto dp = make_displayid_2b(0x20, 0x00, {sync_desc(0x05, 48, 165)});   // native + FAVT+AVT (mode 1)
+        const auto r = edid_vrr::displayport(dp.data(), dp.size());
+        CHECK(r.min_hz == 48 && r.max_hz == 165);
+    }
+    {
+        // High refresh (> 255 Hz), Native preferred over non-native descriptor.
+        auto dp = make_displayid_2b(0x21, 0x00, {sync_desc(0x04, 30, 144), sync_desc(0x05, 48, 360)});
+        const auto r = edid_vrr::displayport(dp.data(), dp.size());
+        CHECK(r.min_hz == 48 && r.max_hz == 360);
+    }
+    {
+        // All-non-native falls back to first valid descriptor (also FAVT-only mode 0 accepted).
+        auto dp = make_displayid_2b(0x20, 0x00, {sync_desc(0x00, 48, 120)});
+        const auto r = edid_vrr::displayport(dp.data(), dp.size());
+        CHECK(r.min_hz == 48 && r.max_hz == 120);
+    }
+    {
+        // Descriptor stride > 6 bytes via rev bits [6:4] = 2 (stride = 8).
+        auto dp = make_displayid_2b(0x20, 0x20, {sync_desc(0x04, 40, 144), sync_desc(0x05, 48, 240)});
+        const auto r = edid_vrr::displayport(dp.data(), dp.size());
+        CHECK(r.min_hz == 48 && r.max_hz == 240);
+    }
+    {
+        // Adaptive-Sync 0x2B in a second DisplayID extension block is still found.
+        auto dp = make_displayid_2b(0x20, 0x00, {sync_desc(0x05, 48, 180)}, 1);
+        const auto r = edid_vrr::displayport(dp.data(), dp.size());
+        CHECK(r.min_hz == 48 && r.max_hz == 180);
+    }
+    {
+        // Reserved operation modes (bits 3:2 == 2 or 3) are rejected.
+        auto dp = make_displayid_2b(0x20, 0x00, {sync_desc(0x09, 48, 165), sync_desc(0x0D, 48, 240)});
+        const auto r = edid_vrr::displayport(dp.data(), dp.size());
+        CHECK(r.min_hz == 0 && r.max_hz == 0);
+    }
+    {
+        // DisplayID 1.x (0x12) is ignored.
+        auto dp = make_displayid_2b(0x12, 0x00, {sync_desc(0x05, 48, 165)});
+        const auto r = edid_vrr::displayport(dp.data(), dp.size());
+        CHECK(r.min_hz == 0 && r.max_hz == 0);
+    }
+    {
+        // Malformed DisplayID section length (> 121 payload bytes) is rejected, not clamped.
+        auto dp = make_displayid_2b(0x20, 0x00, {sync_desc(0x05, 48, 165)});
+        dp[130] = 122;
+        const auto r = edid_vrr::displayport(dp.data(), dp.size());
+        CHECK(r.min_hz == 0 && r.max_hz == 0);
+    }
+    {
+        // Truncated 0x2B block payload is rejected safely.
+        auto dp = make_displayid_2b(0x20, 0x00, {sync_desc(0x05, 48, 165)});
+        dp[135] = 12;
+        const auto r = edid_vrr::displayport(dp.data(), dp.size());
+        CHECK(r.min_hz == 0 && r.max_hz == 0);
+    }
+    {
+        // Negative: base EDID 0xFD range limits are NEVER used as a VRR range (fixed-refresh / VRR-off safety).
+        std::vector<uint8_t> dp_only(128, 0);
+        uint8_t* d = &dp_only[72];
+        d[3] = 0xFD, d[4] = 0x02, d[5] = 48, d[6] = 45;
+        CHECK(edid_vrr::displayport(dp_only.data(), dp_only.size()).min_hz == 0);
+        Edid hdmi_off(30, 240);
+        hdmi_off.hdmi_forum(0, 0);
+        CHECK(edid_vrr::displayport(hdmi_off.e.data(), hdmi_off.e.size()).min_hz == 0);
+    }
 }
 static void floors() {
     using namespace dlssg_pace;
@@ -109,7 +207,7 @@ static void floors() {
 int main() {
     edids();
     floors();
-    std::puts("PASS: the HDMI Forum block's VRR range alone is read from an EDID, and the toggle's hold follows its floor "
-              "near 48 Hz (22 ms at 48 Hz)");
+    std::puts("PASS: HDMI HF-VSDB and DisplayID 2.x Adaptive-Sync (0x2B) VRR ranges are read (never 0xFD), "
+              "and the toggle's hold follows its floor near 48 Hz (22 ms at 48 Hz)");
     return 0;
 }

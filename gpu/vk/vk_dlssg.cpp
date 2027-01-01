@@ -1020,7 +1020,7 @@ Pace& pace() {
 
 /// The game window's screen: whether it is on HDMI, its name and its EDID, from Windows' display paths and the monitor's
 /// device node (documented calls, no rights asked; cfgmgr32's loaded here, the DLL links user32 alone). False with why
-bool window_edid(bool& hdmi, std::string& name, std::vector<uint8_t>& edid, const char*& why) {
+bool window_edid(bool& hdmi, bool& dp, std::string& name, std::vector<uint8_t>& edid, const char*& why) {
     why = "the game's window has no screen yet";
     MONITORINFOEXW mi{};
     mi.cbSize = sizeof mi;
@@ -1045,7 +1045,13 @@ bool window_edid(bool& hdmi, std::string& name, std::vector<uint8_t>& edid, cons
         DISPLAYCONFIG_TARGET_DEVICE_NAME target{};
         target.header = {DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, sizeof target, p.targetInfo.adapterId, p.targetInfo.id};
         if (DisplayConfigGetDeviceInfo(&target.header) != ERROR_SUCCESS) return false;
+        // DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_USB_TUNNEL is an enum member (18), not a macro;
+        // older MinGW headers omit it, so use its Windows SDK value directly.
+        constexpr auto kDisplayPortUsbTunnel = static_cast<DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY>(18);
         hdmi = target.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_HDMI;
+        dp = target.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EXTERNAL ||
+             target.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED ||
+             target.outputTechnology == kDisplayPortUsbTunnel;
         char utf8[256] = "";
         WideCharToMultiByte(CP_UTF8, 0, target.monitorFriendlyDeviceName[0] ? target.monitorFriendlyDeviceName : mi.szDevice, -1,
                             utf8, sizeof utf8 - 1, nullptr, nullptr);
@@ -1098,16 +1104,29 @@ void dlssg_swapchain_made() {
     if (!dlssg_active()) return;   // (given up: nothing is held, and the log says nothing of a hold)
     Pace& p = pace();
     if (!p.from_screen) return;
-    bool hdmi = false;
+    bool hdmi = false, dp = false;
     std::string name;
     std::vector<uint8_t> edid;
     const char* why = "";
     int64_t us = 0;
     char said[160] = "";
-    if (!window_edid(hdmi, name, edid, why)) {
+    if (!window_edid(hdmi, dp, name, edid, why)) {
         snprintf(said, sizeof said, "the default: %s", why);
+    } else if (!hdmi && !dp) {
+        snprintf(said, sizeof said, "the default: %s is neither HDMI nor DisplayPort", name.c_str());
     } else if (!hdmi) {
-        snprintf(said, sizeof said, "the default: %s is not on HDMI (DisplayPort's VRR range is not read)", name.c_str());
+        // Check HF-VSDB first (DP->HDMI 2.1 adapters), then DisplayID 2.x Adaptive-Sync (0x2B).
+        const edid_vrr::Range hf_v = edid_vrr::hdmi_forum(edid.data(), edid.size());
+        const edid_vrr::Range v = hf_v.min_hz ? hf_v : edid_vrr::displayport(edid.data(), edid.size());
+        const char* src = hf_v.min_hz ? "HDMI Forum block" : "DisplayID 0x2B";
+        if (!v.min_hz) {
+            snprintf(said, sizeof said, "the default: %s on DisplayPort, its EDID gives no Adaptive-Sync/VRR range", name.c_str());
+        } else if (!(us = dlssg_pace::toggle_for_floor(v.min_hz))) {
+            snprintf(said, sizeof said, "the default: %s on DisplayPort, VRR %s, a floor outside %d to %d Hz, the rule's", name.c_str(),
+                     vrr_range(v).c_str(), dlssg_pace::kFloorLowHz, dlssg_pace::kFloorHighHz);
+        } else {
+            snprintf(said, sizeof said, "from %s's VRR floor (DisplayPort, %s from %s)", name.c_str(), vrr_range(v).c_str(), src);
+        }
     } else if (const edid_vrr::Range v = edid_vrr::hdmi_forum(edid.data(), edid.size()); !v.min_hz) {
         snprintf(said, sizeof said, "the default: %s on HDMI, its EDID gives no HDMI VRR range (VRR off in the screen's menu?)",
                  name.c_str());
