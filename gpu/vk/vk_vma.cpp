@@ -30,6 +30,7 @@
 #include "memory_priority.h"
 #include "target_pool.h"
 #include "vma_block_reserve.h"
+#include "vram_spill_retry.h"
 #if defined(__APPLE__)
 #include "system_memory.h"
 #include "unified_budget.h"
@@ -745,6 +746,12 @@ bool target_pool_takes(const VkImageCreateInfo& ci, ImageNeed* need) {
     const VkMemoryRequirements* mr = need ? need->get() : image_requirements(ci, &asked) ? &asked : nullptr;
     return !mr || (mr->memoryTypeBits >> target_image_pool_type & 1);
 }
+static std::atomic<const TargetReclaim*> target_reclaim_fns{nullptr};
+void vma_set_target_reclaim(const TargetReclaim& r) { target_reclaim_fns.store(&r, std::memory_order_release); }
+static bool target_vram_retry_on() {
+    static const bool v = env_on_or("RX_VK_TARGET_VRAM_RETRY", 1);   // (longshot_env.h: unset is on)
+    return v;
+}
 bool create_image(const VkImageCreateInfo& ci, VkImage& image, VmaAllocation& allocation, bool dedicated, bool target, bool textures,
                   ImageNeed* need) {
     const auto made = [&] {
@@ -814,6 +821,60 @@ bool create_image(const VkImageCreateInfo& ci, VkImage& image, VmaAllocation& al
         VmaAllocationCreateInfo vai = ai;
         vai.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
         if (vmaCreateImage(vma, &ci, &vai, &image, &allocation, nullptr) == VK_SUCCESS) return made();
+    }
+    if (target_vram_retry_on() && target) {
+        VkMemoryRequirements req_asked{};
+        const VkMemoryRequirements* req = need ? need->get() : nullptr;
+        uint64_t req_size = req ? req->size : 0;
+        if (!req_size) {
+            (void)image_requirements(ci, &req_asked);   // (keep req_asked.size even when requiresDedicatedAllocation makes it return false)
+            req_size = req_asked.size;
+        }
+        const uint64_t est = (uint64_t)ci.extent.width * ci.extent.height *
+                             std::max<uint32_t>(1u, ci.extent.depth) *
+                             std::max<uint32_t>(1u, ci.arrayLayers) *
+                             std::max<uint32_t>(1u, (uint32_t)ci.samples) * 4;
+        const uint64_t want_bytes = req_size ? req_size : std::max<uint64_t>(1ull, est);
+        const bool already_dedicated = dedicated && !(ai.flags & VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT);
+        const auto try_local = [&](bool want_dedicated) {
+            if (!want_dedicated && !dedicated) {
+                if (VmaPool pool = target_images_pool(); pool && target_pool_takes(ci, need)) {
+                    VmaAllocationCreateInfo pai = ai;
+                    pai.pool = pool;
+                    pai.usage = VMA_MEMORY_USAGE_UNKNOWN;
+                    pai.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
+                    pai.pUserData = &target_blocks_tag;
+                    if (vmaCreateImage(vma, &ci, &pai, &image, &allocation, nullptr) == VK_SUCCESS) return true;
+                }
+            }
+            VmaAllocationCreateInfo rai = ai;
+            rai.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
+            if (want_dedicated) rai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+            else rai.flags &= ~VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+            return vmaCreateImage(vma, &ci, &rai, &image, &allocation, nullptr) == VK_SUCCESS;
+        };
+        const auto reap_vram = [](uint64_t want) -> uint64_t {
+            uint64_t bi[2]{}, bb[2]{}, ai_b[2]{}, ab[2]{};
+            reaper_bytes(bi, bb);
+            const uint64_t got = reap_now(want, true);
+            reaper_bytes(ai_b, ab);
+            const uint64_t before = bi[0] + bb[0], after = ai_b[0] + ab[0];
+            return got ? got : (before > after ? before - after : 0);
+        };
+        const TargetReclaim* reclaim = target_reclaim_fns.load(std::memory_order_acquire);
+        if (const auto rescued = vram_spill_retry::try_device_local(
+                true, already_dedicated, true, want_bytes, try_local, reap_vram,
+                [&](uint64_t w) { return reclaim && reclaim->drain_pool ? reclaim->drain_pool(w) : 0; },
+                [&](uint64_t w) { return reclaim && reclaim->drain_staging ? reclaim->drain_staging(w) : 0; },
+                [&](uint64_t w) { return reclaim && reclaim->evict_cold ? reclaim->evict_cold(w) : 0; });
+            rescued != vram_spill_retry::Outcome::failed) {
+            static std::atomic<int> told_rescued{0};
+            if (told_rescued++ < 8)
+                logf("vk: VRAM tight: rescued %ux%u target (format %d, %.1f MB) into VRAM via %s",
+                     ci.extent.width, ci.extent.height, (int)ci.format,
+                     allocation_size(allocation) / 1048576.0, vram_spill_retry::outcome_name(rescued));
+            return made();
+        }
     }
     // (longshot) VRAM is full (a 4 GB card at a high resolution, #96): an image left unmade is a black screen, so it goes
     // to system memory instead, slow but drawn

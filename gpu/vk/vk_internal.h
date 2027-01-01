@@ -962,6 +962,14 @@ void reaper_bytes(uint64_t images[2], uint64_t buffers[2]);
 /// they give back to the driver (their dedicated allocations) covers `want`; none while a compaction pass is open. Returns that:
 /// a share of a block freed gives the driver nothing back, so the arbiter goes on asking the other pools
 uint64_t reap_now(uint64_t want, bool vram);
+/// (longshot) Callbacks create_image calls on a cold DEVICE_LOCAL OOM for a render target, after reap_now, to reclaim
+/// VRAM synchronously before spilling to system memory. Passed struct must have static lifetime.
+struct TargetReclaim {
+    uint64_t (*drain_pool)(uint64_t want_bytes) = nullptr;
+    uint64_t (*drain_staging)(uint64_t want_bytes) = nullptr;
+    uint64_t (*evict_cold)(uint64_t want_bytes) = nullptr;
+};
+void vma_set_target_reclaim(const TargetReclaim& r);
 /// What an allocation really takes (VkMemoryRequirements.size: padding, alignment, the driver's metadata), 0 for none
 uint64_t allocation_size(VmaAllocation allocation);
 /// A memory object of its own (VMA's dedicated memory), which its free gives back to the driver whole; false for a share of a

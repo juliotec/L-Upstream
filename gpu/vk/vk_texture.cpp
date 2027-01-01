@@ -797,6 +797,45 @@ size_t pool_trim() {
         t = target_pool::idle_out(frame_no, t->second, trim_idle) ? taken_by_size.erase(t) : std::next(t);
     return n;
 }
+// (set only around non-probe create() render-target allocation at vk_texture.cpp:5251, where replay_mu is guaranteed held)
+thread_local bool in_target_create = false;
+/// (vk_vma.cpp create_image cold path) Pop oldest idle VRAM entries under pool_mu, then destroy views and images synchronously
+/// outside pool_mu (never destroy_image_later) so VMA sees freed VRAM immediately.
+uint64_t pool_drain_for_vram(uint64_t want_bytes) {
+    if (!want_bytes || !in_target_create) return 0;
+    std::vector<Pooled> doomed;
+    uint64_t freed = 0;
+    {
+        std::lock_guard lk(pool_mu);
+        for (auto at = pool_by_age.begin(); at != pool_by_age.end() && freed < want_bytes;) {
+            if (!allocation_in_vram(at->allocation)) {
+                ++at;
+                continue;
+            }
+            Pooled& p = *at;
+            const uint64_t b = p.alloc_bytes ? p.alloc_bytes : p.bytes;
+            pool_unindex(at);
+            if (auto bucket = target_pool.find(p.key); bucket != target_pool.end()) {
+                auto& q = bucket->second;
+                if (auto it = std::find(q.begin(), q.end(), at); it != q.end()) q.erase(it);
+                if (q.empty()) target_pool.erase(bucket);
+            }
+            pool_bytes -= std::min(pool_bytes, p.bytes);
+            pool_n--;
+            st_pool_destroyed++;
+            freed += b;
+            doomed.push_back(std::move(p));
+            at = pool_by_age.erase(at);
+        }
+    }
+    for (Pooled& p : doomed) {
+        rec::RetiredCompleted retired(p.ring);
+        for (auto& kv : p.views)
+            if (kv.second) vkDestroyImageView(dev.device, kv.second, nullptr);
+        if (p.image) destroy_image(p.image, p.allocation);
+    }
+    return freed;
+}
 
 // (each thread's own: the display thread's present records barriers too; declared before upload_astc_gpu resets it)
 thread_local VkCommandBuffer last_barrier_cmd = VK_NULL_HANDLE;   // (the command buffer this thread's last full barrier went into, and the work count then)
@@ -5493,7 +5532,7 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
     x.eyes = stereo::eyes_of(ci, as_target, x.sparse);
     ci.arrayLayers *= x.eyes;
     if (output_probe) {
-        if (!x.sparse && create_image(ci, x.image, x.allocation, false, as_target))
+        if (!x.sparse && create_image(ci, x.image, x.allocation, false, false))
             *output_probe = {x.image, x.allocation, ci};
         return nullptr;   // (no commands, tracking, or texture cache entry for this image)
     }
@@ -5573,7 +5612,14 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
                      pool_pressure, pool_linux_cap && !pool_vram_short,
                      target_pool::pressure_cap(pool_cap(), pool_pressure, pool_linux_cap, pool_floor_bytes(), pool_emergency)) &&
                  create_image_in_class(need, x.image, x.allocation)) &&
-               !create_image(ci, x.image, x.allocation, false, as_target && !is_bc(x.format) && !is_astc(x.format), false, &need) &&
+               !([&] {
+                   struct TargetCreateScope {
+                       bool prev = in_target_create;
+                       TargetCreateScope() { in_target_create = true; }
+                       ~TargetCreateScope() { in_target_create = prev; }
+                   } scope;
+                   return create_image(ci, x.image, x.allocation, false, as_target && !is_bc(x.format) && !is_astc(x.format), false, &need);
+               }()) &&
                // (a compressed image refused: made again without its raw attachment usage, then without its raw storage
                // usage; its raw views are then not made)
                !((ci.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && is_bc(x.format) &&
@@ -10156,7 +10202,88 @@ uint64_t account_ask(const mem_account::Ask& a, uint64_t used, uint64_t allowed)
     }
     return given;
 }
+uint64_t staging_drain_for_vram(uint64_t want_bytes) {
+    if (!want_bytes || !in_target_create) return 0;
+    uint64_t freed = 0;
+    for (auto it = arenas.begin(); it != arenas.end() && freed < want_bytes;) {
+        if (it->value <= completed_value && it->value != rec_value && allocation_in_vram(it->allocation)) {
+            const uint64_t sz = it->size;
+            {
+                rec::RetiredCompleted retired(it->ring);
+                destroy_buffer(it->buffer, it->allocation);
+            }
+            freed += sz;
+            it = arenas.erase(it);
+            continue;
+        }
+        ++it;
+    }
+    return freed;
+}
+uint64_t evict_cold_textures_for_vram(uint64_t want_bytes) {
+    if (!want_bytes || !in_target_create || image_compact_active()) return 0;
+    struct Cand { uint64_t last; Texture* tex; uint64_t alloc_bytes; };
+    std::vector<Cand> cands;
+    for (auto& kv : textures) {
+        Texture* t = kv.second.get();
+        if (!t || t == present_source || !t->image || !t->allocation || t->pool_key || t->sparse || t->retiring || t->reuse_retire ||
+            t->gpu_written || !t->uploaded)
+            continue;
+        if (!t->sparse_chunks.empty() || !t->block_attachments.empty()) continue;
+        if (t->last_value > completed_value || t->last_value == rec_value) continue;
+        if (t->last_frame >= frame_no || frame_no - t->last_frame < 16) continue;
+        if (!allocation_in_vram(t->allocation)) continue;
+        cands.push_back({t->last_frame, t, allocation_size(t->allocation)});
+    }
+    if (cands.empty()) return 0;
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
+        return a.last != b.last ? a.last < b.last : a.alloc_bytes > b.alloc_bytes;
+    });
+    const AheadHold ahead_hold;
+    std::unordered_set<Texture*> gone;
+    uint64_t freed = 0;
+    const uint64_t mark = rec::ring_mark();
+    for (const Cand& c : cands) {
+        if (freed >= want_bytes || gone.size() >= 64) break;
+        Texture* tex = c.tex;
+        gone_note(tex->id);
+        watch_tex(tex, "evicted");
+        {
+            std::lock_guard lk(from_memory_mu);
+            if (evicted_from_memory.size() > 50000) evicted_from_memory.clear();
+            evicted_from_memory[evicted_key(tex->gpu, tex->width, tex->height, tex->nvn_format)] = tex->guest_size;
+        }
+        if (remade_log_on()) {
+            std::lock_guard lk(evicted_mu);
+            if (evicted_at.size() > 20000) evicted_at.clear();
+            evicted_at[evicted_key(tex->gpu, tex->width, tex->height, tex->nvn_format)] = {frame_no, tex->gpu_written};
+            remade.erase(tex);
+        }
+        forget_gpu(tex);
+        total_bytes -= std::min(total_bytes, tex->bytes + tex->pad);
+        {
+            rec::RetiredCompleted retired(mark);
+            for (auto& kv : tex->views)
+                if (kv.second) vkDestroyImageView(dev.device, kv.second, nullptr);
+            tex->views.clear();
+            destroy_image(tex->image, tex->allocation);
+            tex->image = VK_NULL_HANDLE;
+            tex->allocation = nullptr;
+        }
+        freed += c.alloc_bytes;
+        gone.insert(tex);
+    }
+    if (gone.empty()) return 0;
+    rendered_forget(gone);
+    for (auto it = textures.begin(); it != textures.end() && !gone.empty();) {
+        if (gone.erase(it->second.get())) it = textures.erase(it);
+        else ++it;
+    }
+    return freed;
+}
 [[maybe_unused]] const bool account_registered = [] {
+    static const TargetReclaim kReclaim{pool_drain_for_vram, staging_drain_for_vram, evict_cold_textures_for_vram};
+    vma_set_target_reclaim(kReclaim);
     using namespace mem_account;
     static const auto both = [](Report& r, const uint64_t* bytes) { r.held[VRAM] = bytes[VRAM], r.held[RAM] = bytes[RAM]; };
     add({"textures", [](Report& r) { r.held[VRAM] = account.textures; }});
