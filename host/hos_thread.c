@@ -1265,13 +1265,15 @@ static const NameSpec *match_name_spec(const NameSpec *s, int n, const char *nam
    59.9 fps (58.7) with the game's threads kept to the first CCD. So they are kept to those cores. 0 for none: one L3 for all, L3s
    of one size (a 7950X, both CCDs alike), L3s that do not all share as many logical processors (a hybrid CPU's two kinds of
    core: a Ryzen AI 9 HX 370 has 4 Zen 5 cores on a 16 MB L3 and 8 Zen 5c on an 8 MB one, and the game is not squeezed onto the 4;
-   an X3D's CCDs are alike but for the cache), or fewer than 8 cores on the largest (the 12-core 7900X3D and 9900X3D have 6 there:
-   not measured, left as they were). Measured with SMT off only: with it the 8 cores are 16 logical processors.
+   an X3D's CCDs are alike but for the cache), fewer than 6 cores on the largest (covers 12-core dual-CCD X3D CPUs such as
+   the 7900X3D and 9900X3D with 6 cores per CCD, while still excluding 4-core/asymmetric CCDs), or fewer than 6 of those cores
+   in the process's affinity mask (process_cpus). Measured with SMT off on 9950X3D; the 9900X3D was measured with SMT on only.
    HOS_CACHE_CORES=0: none. Windows only, as the reserved core's choice above: Linux keeps the last core, which on these CPUs is
    on the CCD without the cache.
-   (the choice: each L3's logical processor mask and size, n of them, and each core's mask, ncores of them.
+   (the choice: each L3's logical processor mask and size, n of them, each core's mask, ncores of them, and allowed (process_cpus).
    host/tests/threads/reserved_core.cpp) */
-static uint64_t pick_cache_cores(const uint64_t *masks, const uint64_t *sizes, int n, const uint64_t *cores, int ncores) {
+static uint64_t pick_cache_cores(const uint64_t *masks, const uint64_t *sizes, int n, const uint64_t *cores, int ncores,
+                                 uint64_t allowed) {
     uint64_t best = 0, most = 0, least = ~0ull;
     int width = 0, alike = 1;   /* (how many logical processors an L3 is shared by, and whether all are shared by as many) */
     for (int i = 0; i < n; i++) {
@@ -1283,10 +1285,11 @@ static uint64_t pick_cache_cores(const uint64_t *masks, const uint64_t *sizes, i
         if (sizes[i] < least) least = sizes[i];
     }
     if (!best || least == most || !alike) return 0;
+    const uint64_t usable = best & allowed;
     int physical = 0;
-    for (int i = 0; i < ncores; i++) physical += (cores[i] & best) != 0;
-    if (physical < 8) return 0;
-    return best;
+    for (int i = 0; i < ncores; i++) physical += (cores[i] & usable) != 0;
+    if (physical < 6) return 0;
+    return usable;
 }
 /* (longshot) The logical processors this process may run on (its affinity mask: `start /affinity`, a launcher's, Process
    Lasso's, taskset's), for the reserved core's choice; every one when the mask cannot be read (Windows gives 0 for a process
@@ -1371,7 +1374,7 @@ uint64_t hos_cache_cpus(void) {
             at += e->Size;
         }
     free(buf);
-    mask = pick_cache_cores(masks, sizes, n, cores, ncores);
+    mask = pick_cache_cores(masks, sizes, n, cores, ncores, process_cpus());
     if (mask) {
         uint64_t most = 0, least = ~0ull;
         for (int i = 0; i < n; i++) {

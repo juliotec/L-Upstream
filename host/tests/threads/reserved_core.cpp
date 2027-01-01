@@ -155,6 +155,12 @@ static void r9_7950x3d() {   // (with SMT: the 96 MB L3 on cores 0-7, 32 MB on 8
     M.ncores = 16;
     M.nl3 = 2, M.l3[0] = 0xFFFF, M.l3size[0] = 96u << 20, M.l3[1] = 0xFFFF0000, M.l3size[1] = 32u << 20;
 }
+static void r9_9900x3d() {   // (with SMT: the 96 MB L3 on cores 0-5, 32 MB on 6-11)
+    M = Machine{};
+    for (int k = 0; k < 12; k++) M.core[k] = 3ull << (2 * k);
+    M.ncores = 12;
+    M.nl3 = 2, M.l3[0] = 0xFFF, M.l3size[0] = 96u << 20, M.l3[1] = 0xFFF000, M.l3size[1] = 32u << 20;
+}
 static void ultra_265kf() {   // (Linux: 20 cores without SMT, the performance ones 0-7 in cpu_core's list)
     M = Machine{};
     for (int k = 0; k < 20; k++) M.core[k] = 1ull << k;
@@ -183,9 +189,16 @@ TEST_CASE("the reserved core: the last of the fastest kind, inside the process's
     r9_7950x3d();
     reserved(won, 0xFFFFFFFF, 0);   // (the cache cores split: none)
     reserved(won, 0, 0);
+    reserved(won, 0xFFFF0003, 0xC0000000);   // (fewer than 6 cache cores allowed: do not skip reservation)
     M.reserve = "1";                // (HOS_RESERVE_CORE=1: the last core; kept to the cache CCD, a core of it)
     reserved(won, 0xFFFFFFFF, 0xC0000000), reserved(won, 0x0000FFFF, 0x0000C000), reserved(won, 0, 0xC0000000);
     M.proc_ok = false, reserved(won, 0xFFFFFFFF, 0xC0000000), M.proc_ok = true;
+    r9_9900x3d();
+    reserved(won, 0xFFFFFF, 0);              // (all 6 cache cores allowed: cache split active, no reserved core)
+    reserved(won, 0, 0);
+    reserved(won, 0xFFF003, 0xC00000);       // (restricted mask with only 1 cache core allowed: fall back to reservation)
+    reserved(won, 0xFFF3FF, 0xC00000);       // (5 cache cores allowed: below 6-core floor, fall back to reservation)
+    M.proc_ok = false, reserved(won, 0xFFF003, 0), M.proc_ok = true;   // (unreadable mask: treat all cores as allowed)
     eight_smt();   // Windows, the legacy path (hybrid by SMT)
     M.ex_fails = true;
     for (const auto& [proc, want] : {std::pair<uint64_t, uint64_t>{0xFFFF, 0xC000}, {0x0FFF, 0x0C00}, {0x5555, 0}, {0, 0xC000}})
@@ -246,7 +259,7 @@ TEST_CASE("Linux cpulists, and the cores that share the largest L3") {
         CHECK(lin::parse_cpu_list(text) == want);
     }
     struct L3 { uint64_t mask, size; int per; };   // (per: logical processors a core, 2 with SMT)
-    const auto cache = [](std::initializer_list<L3> l3) {
+    const auto cache = [](std::initializer_list<L3> l3, uint64_t allowed = ~0ull) {
         uint64_t masks[8], sizes[8], cores[64];
         int n = 0, ncores = 0;
         for (const L3& c : l3) {
@@ -254,14 +267,19 @@ TEST_CASE("Linux cpulists, and the cores that share the largest L3") {
             for (int bit = 0; bit < 64; bit += c.per)
                 if (c.mask >> bit & 1) cores[ncores++] = ((1ull << c.per) - 1) << bit;
         }
-        return win::pick_cache_cores(masks, sizes, n, cores, ncores);
+        return win::pick_cache_cores(masks, sizes, n, cores, ncores, allowed);
     };
     const uint64_t MB = 1 << 20;
     CHECK(cache({{0xFF, 96 * MB, 1}, {0xFF00, 32 * MB, 1}}) == 0xFF);                // 9950X3D, SMT off: 8 cores
     CHECK(cache({{0xFFFF, 96 * MB, 2}, {0xFFFF0000, 32 * MB, 2}}) == 0xFFFF);        // 9950X3D / 7950X3D with SMT
     CHECK(cache({{0xFFFF0000, 96 * MB, 2}, {0xFFFF, 32 * MB, 2}}) == 0xFFFF0000);    // (the cache on the second CCD)
-    CHECK(cache({{0xFFF, 96 * MB, 2}, {0xFFF000, 32 * MB, 2}}) == 0);                // 7900X3D: 6 cores are too few
-    CHECK(cache({{0x3F, 96 * MB, 1}, {0xFC0, 32 * MB, 1}}) == 0);
+    CHECK(cache({{0xFFF, 96 * MB, 2}, {0xFFF000, 32 * MB, 2}}) == 0xFFF);            // 7900X3D / 9900X3D with SMT: 6 cores
+    CHECK(cache({{0x3F, 96 * MB, 1}, {0xFC0, 32 * MB, 1}}) == 0x3F);                 // 7900X3D / 9900X3D, SMT off: 6 cores
+    CHECK(cache({{0xFFF, 96 * MB, 2}, {0xFFF000, 32 * MB, 2}}, 0xFFF003) == 0);      // 9900X3D restricted to 1 cache core
+    CHECK(cache({{0xFFF, 96 * MB, 2}, {0xFFF000, 32 * MB, 2}}, 0xFFF3FF) == 0);      // 9900X3D restricted to 5 cache cores
+    CHECK(cache({{0xFFF, 96 * MB, 2}, {0xFFF000, 32 * MB, 2}}, 0x555) == 0x555);     // 6 physical cache cores (1 thread each)
+    CHECK(cache({{0xFF, 96 * MB, 2}, {0xFF00, 32 * MB, 2}}) == 0);                   // 4 cores per CCD: too few
+    CHECK(cache({{0x1F, 96 * MB, 1}, {0x3E0, 32 * MB, 1}}) == 0);                    // 5 cores per CCD: too few
     CHECK(cache({{0xFF, 16 * MB, 2}, {0xFFFF00, 8 * MB, 2}}) == 0);                  // Ryzen AI 9 HX 370
     CHECK(cache({{0xF, 16 * MB, 1}, {0xFF0, 8 * MB, 1}}) == 0);
     CHECK(cache({{0xFF, 16 * MB, 2}, {0xFF00, 8 * MB, 1}}) == 0);                    // (4 cores on the largest)
@@ -271,7 +289,7 @@ TEST_CASE("Linux cpulists, and the cores that share the largest L3") {
     CHECK(cache({}) == 0);
     CHECK(cache({{0xFF, 96 * MB, 1}, {0xFF00, 96 * MB, 1}, {0xFF0000, 32 * MB, 1}}) == 0xFFFF);   // (two of the largest)
     const uint64_t masks[2] = {0xFF, 0xFF00}, sizes[2] = {96 * MB, 32 * MB};
-    CHECK(win::pick_cache_cores(masks, sizes, 2, nullptr, 0) == 0);   // (the cores could not be read)
+    CHECK(win::pick_cache_cores(masks, sizes, 2, nullptr, 0, ~0ull) == 0);   // (the cores could not be read)
 }
 
 TEST_CASE("the replay thread's log says where it really runs") {

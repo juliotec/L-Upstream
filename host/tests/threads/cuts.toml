@@ -27,6 +27,10 @@ replace = [["            if (mask & ~allowed) continue;\n", ""]]
 name = "an unreadable process mask taken as no processor"
 replace = [["|| !proc) return ~0ull;", "|| !proc) return 0;"]]
 
+[[rc_hos_region.mutant]]
+name = "hos_cache_cpus not passing the process's mask"
+replace = [["mask = pick_cache_cores(masks, sizes, n, cores, ncores, process_cpus());", "mask = pick_cache_cores(masks, sizes, n, cores, ncores, ~0ull);"]]
+
 [rc_replay_pin]
 source = "gpu/vk/vk_replay.cpp"
 block = "struct ReplayPin {"
