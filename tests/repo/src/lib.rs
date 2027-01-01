@@ -1,4 +1,6 @@
 //! Helpers for the repo-wide rules in `tests/` (tests/README.md): the checkout's root and its tracked files.
+use regex::Regex;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
@@ -100,4 +102,69 @@ pub fn read_lossy(rel: &str) -> String {
 /// The 1-based line of byte offset `at` in `text`.
 pub fn line_of(text: &str, at: usize) -> usize {
     text[..at].matches('\n').count() + 1
+}
+
+/// GitHub's anchor for a Markdown heading: lower case, the punctuation left out (not - or _), spaces as -.
+#[must_use]
+pub fn slug(heading: &str) -> String {
+    heading
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == ' ')
+        .collect::<String>()
+        .replace(' ', "-")
+}
+
+/// A Markdown page without its code: fenced blocks (backticks or tildes) and words of code are blanked, each line kept,
+/// so what is left is what a reader sees as text, on its own line.
+#[must_use]
+pub fn without_code(text: &str) -> String {
+    let code = Regex::new(r"``[^\n]*?``|`[^`\n]*`").unwrap();
+    let (mut out, mut fence) = (String::with_capacity(text.len()), None::<(char, usize)>);
+    for line in text.lines() {
+        let start = line.trim_start_matches([' ', '\t', '>']);
+        let mark = ['`', '~'].into_iter().find_map(|c| {
+            let n = start.chars().take_while(|x| *x == c).count();
+            (n >= 3).then_some((c, n))
+        });
+        match (fence, mark) {
+            // (a fence ends with its own mark, as long or longer, and nothing after it)
+            (Some((c, n)), Some((d, m))) if c == d && m >= n && start[m..].trim().is_empty() => fence = None,
+            (Some(_), _) => {}
+            (None, Some(m)) => fence = Some(m),
+            (None, None) => out.push_str(&code.replace_all(line, "")),
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Every anchor of a Markdown text: its headings' (a repeated one gets -1, -2 ...) and those marked in it
+/// (`<a id="name">`). Code holds none, but a heading's own words of code count in its anchor.
+#[must_use]
+pub fn anchors_in(text: &str) -> BTreeSet<String> {
+    let heading = Regex::new(r"^#{1,6}\s+(.*?)\s*#*\s*$").unwrap();
+    let mark = Regex::new(r#"<a\s+(?:id|name)="([^"]+)""#).unwrap();
+    let (mut seen, mut out) = (BTreeMap::<String, usize>::new(), BTreeSet::new());
+    let seen_text = without_code(text);
+    for (line, bare) in text.lines().zip(seen_text.lines()) {
+        out.extend(mark.captures_iter(bare).map(|m| m[1].to_owned()));
+        if !bare.starts_with('#') {
+            continue;
+        }
+        if let Some(m) = heading.captures(line) {
+            let s = slug(&m[1]);
+            let n = seen.entry(s.clone()).or_default();
+            out.insert(if *n == 0 { s.clone() } else { format!("{s}-{n}") });
+            *n += 1;
+        }
+    }
+    out
+}
+
+/// [`anchors_in`] a file of the checkout.
+#[must_use]
+pub fn anchors_of(doc: &str) -> BTreeSet<String> {
+    anchors_in(&read(doc))
 }

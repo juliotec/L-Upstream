@@ -107,7 +107,7 @@ Qualcomm's 3-pass compute variant, a much smaller upscaler than FSR 3.1. Its pas
 - The inputs are exactly the render size. A change of the render size alone (the dynamic resolution) makes its
   render-size images again and keeps the picture's history; a change of the output size starts a new history.
 - With Native HDR and PsychoV35 it takes the RGBA16F scene as linear light, as the other engines do
-  ([below](#native-hdr-and-psychov35)); its own tone map, `c / (1 + max)`, takes any range.
+  ([below](#the-rgba16f-scene)); its own tone map, `c / (1 + max)`, takes any range.
 - Its Render resolution steps are FSR 3.1's, 100 % being its native anti-aliasing. The picture is not sharpened by the
   passes: the Sharpness row sharpens it at the present, as every upscaler's.
 - The texture LOD bias is FSR 3.1's.

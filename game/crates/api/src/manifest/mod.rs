@@ -1,7 +1,8 @@
 //! A mod's manifest, `mod.toml`, read and checked (the Modding API spec's sections 5.1 to 5.3, 9.8, 12.4 and 14.1).
-//! Every field, default and rule is written for mod authors in `docs/modding/manifest.md`; the launcher keeps the
-//! same rules and passes the same vectors (`game/crates/api/vectors/manifest.json`: which manifests are taken, and which
-//! top-level field refuses the others). A change of a rule here is a change of those vectors and of that page.
+//! Every field, default and rule is written for mod authors in `docs/modding/manifest.md`, and pinned by
+//! `game/crates/api/vectors/manifest.json` (which manifests are taken, and which top-level field refuses the others).
+//! The launcher reads none itself: it asks the builder, which reads them here. A change of a rule here is a change of
+//! those vectors and of that page.
 //!
 //! The text is judged by [`strict_json`]'s rules for it first (RFC 8259, UTF-8, no key twice, [`strict_json::MAX`] bytes),
 //! then read with serde into a tree, then checked field by field into a [`ModManifest`]. A refusal names the

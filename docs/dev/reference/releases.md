@@ -320,7 +320,7 @@ To check an old download, fetch both for its tag into one folder, then run
 `python -I ../Tooling/scripts/release.py verify <folder>/SHA256SUMS` from this checkout and compare the file's SHA-256
 (`sha256sum`; on Windows `Get-FileHash`) with its line.
 
-- **After a [key rotation](#rotating-the-key)**, an older record is signed by a key `main` no longer has: run `verify`
+- **After a change of the [release key](#one-time-setup)**, an older record is signed by a key `main` no longer has: run `verify`
   from a checkout of a commit before the old key was removed. If that key leaked, its signature alone proves nothing:
   trust the record only if the package store shows it was uploaded before the leak.
 - **A tag published twice** also has `<tag>.again-<8 hex>` (the start of that `SHA256SUMS`'s own SHA-256), listed among
@@ -686,7 +686,7 @@ What a repository needs before its first release (the organization's secret is s
 | `next` or `notes`: "git-cliff is needed" | `export GIT_CLIFF=$(python -I ../Tooling/scripts/release.py git-cliff <folder>)` |
 | A launcher offers nothing on a channel | `release.py channels`, then check that release's files and signature |
 | A draft is left after a failed run | re-run it (the draft is reused), or delete the draft |
-| The launcher: "not signed by a key this launcher trusts" | a release signed with a key the launcher lacks: release the launcher with the key first ([rotating the key](#rotating-the-key)) |
+| The launcher: "not signed by a key this launcher trusts" | a release signed with a key the launcher lacks: release the launcher with the key first ([the key](#one-time-setup)) |
 | A launcher doesn't see a new release | it checks at start and on Retry, and never sees a draft: check the publish finished |
 | A launcher's update falls back to the full file | the delta did not apply or its result's SHA-256 was not the manifest's (`fetch`'s `log` events say which); the full file is the answer, nothing to fix unless it happens to every player |
 | `fetch`: `no_builder_in_release` | the release has no manifest for the platform: a make_game.py release, which `fetch` doesn't install |

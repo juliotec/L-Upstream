@@ -230,6 +230,8 @@ one of the game's, its `FlowchartFileName` the flow it plays. Take a talk whose 
 ```ts
 patch({ target: "RSDB/EventSetting.Product.111.rstbl.byml.zs",
   rows: [{ op: "add", key: "Mb_Talk_Smith", from: "Npc_Hylia_001_Adult_D_T" }] });
+patch({ target: "RSDB/GameAnalyzedEventInfo.Product.111.rstbl.byml.zs",   // what its flow uses: without it, no talk starts
+  rows: [{ op: "add", key: "Mb_Talk_Smith", from: "Npc_Hylia_001_Adult_D_T" }] });
 actor({ id: "Smith", from: "Npc_Hylia_035_Child", talk: "Mb_Talk_Smith" });
 ```
 

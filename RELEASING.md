@@ -10,7 +10,7 @@ release is, versions and the two channels (stable and nightly), and the steps.
 | Fix a tag CI refused | [When CI refuses a tag](docs/dev/reference/releases.md#when-ci-refuses-a-tag) |
 | Get the nightly to be tagged tested on Windows | [Windows tester](docs/dev/reference/releases.md#windows-tester) |
 | Bump a tool in `tools.lock` | [Bumping a tool](docs/dev/reference/releases.md#bumping-a-tool) |
-| Rotate the release key | [Rotating the key](docs/dev/reference/releases.md#rotating-the-key) |
+| Make a new release key | [One-time setup](docs/dev/reference/releases.md#one-time-setup), its first step |
 | Set up a repository's secret, upload address and limits | [One-time setup](docs/dev/reference/releases.md#one-time-setup) |
 | Fix a failed release run | [Troubleshooting](docs/dev/reference/releases.md#troubleshooting) |
 

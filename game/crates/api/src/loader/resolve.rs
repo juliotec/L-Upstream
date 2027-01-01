@@ -1,7 +1,7 @@
 //! The dependency resolver: which enabled mods load, and in which order. Its algorithm, step by step, is
-//! `docs/modding/manifest.md#how-the-resolver-decides`; the launcher's resolver follows the same steps, and both
-//! pass `game/crates/api/vectors/resolve.json`. Each step decides for every mod at once against the set as it was when the
-//! step began, so the answer never depends on the order mods are looked at in.
+//! `docs/modding/manifest.md#how-the-resolver-decides`, pinned by `game/crates/api/vectors/resolve.json`; the launcher
+//! has none of its own, it asks the builder, which runs this one. Each step decides for every mod at once against the
+//! set as it was when the step began, so the answer never depends on the order mods are looked at in.
 
 use crate::manifest::{DepKind, ModManifest, Version};
 

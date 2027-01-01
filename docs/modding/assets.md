@@ -229,11 +229,13 @@ game's`), so look at the actor in the game, and if it is drawn without that text
 A mod's file served at that model's path is checked as a mod's model is, textures and all. Keep the copied actor's bone names where your model has
 the same parts. The bones the copied actor's components name that its own model lacks too are said in the log.
 
-**No tool writes this game's models yet.** The game's models are BFRES 10.4 with data the community's tools do not write
-(the mesh programs' per-shape data is one of the open questions); a converter from glTF on the player's PC, built on the
-copied actor's own model, is designed in [docs/dev/reference/assets.md](../dev/reference/assets.md#gltf-to-bfres-a-mesh-in-a-copied-model)
-and not built. Until then `content.model` is for files you can make yourself; for an object of one material, a
-[static mesh](#static-meshes) is made from a glTF.
+**You seldom need a model file of the game's own kind.** They are BFRES 10.4, with data the community's tools do not
+write (the mesh programs' per-shape data). Your model made in Blender and exported as glTF goes in with
+`model({ gltf })`, a mesh of one material put in a copy of a game model on the player's PC
+([Models from glTF](#models-from-gltf); how it is done:
+[docs/dev/reference/assets.md](../dev/reference/assets.md#gltf-to-bfres-a-mesh-in-a-copied-model)). An object that
+doesn't move can be a [static mesh](#static-meshes), which takes several materials in one picture. `content.model` is
+for a file of the game's own kind that you already have.
 
 ## Animations
 

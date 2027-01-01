@@ -12,7 +12,7 @@ game's Rust takes too; this crate says its `Error` and `Result` again.
   text for a person otherwise; `VERSION`, the events' `"v"`.
 - [`src/jobs.rs`](src/jobs.rs): how many workers a step may run (`--jobs`, `LONGSHOT_JOBS`, a ceiling for every step).
 - [`src/memory.rs`](src/memory.rs): the memory gate: a big job starts only when the memory free holds it.
-- [`src/game_args.rs`](src/game_args.rs): the game's command line read as the game reads it, for the user folder and
+- [`build-base`'s `src/game_args.rs`](../build-base/src/game_args.rs): the game's command line read as the game reads it, for the user folder and
   both sandboxes.
 - [`src/res.rs`](src/res.rs): Windows `.res` and `.ico` files, as the builder writes them.
 - [`src/vulkan.rs`](src/vulkan.rs): the Vulkan loader asked for its GPUs as the game asks at its start (`doctor`'s,

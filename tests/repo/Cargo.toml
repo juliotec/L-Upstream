@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+regex.workspace = true
 serde.workspace = true
 toml.workspace = true
 
@@ -15,4 +16,3 @@ toml.workspace = true
 mod-manifest.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-regex.workspace = true

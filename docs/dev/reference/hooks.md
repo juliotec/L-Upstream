@@ -802,7 +802,7 @@ builds.e0f3ccfa = { field = 0xf0 }
 | `name` | dot-separated words, as a site's; its line in its package's `locations!` list (`games/<id>/src/locations.rs`, Ocarina's `games/oot/crates/game-core/src/locations.rs`) is `<ident> = "<name>"` (the ident is the name with dots made underscores) |
 | `builds.<id>` | where it is in that build: `{ fn = "f_<address>" }`, a function the lift found, or `{ data = <address> }`, a guest address in main's module outside its `.text`, or `{ field = <offset> }`, a field's offset in one of the game's structs (1 to `0xfffff`) |
 
-A package's Rust reads its own through the `Location` its `src/locations.rs` makes with [`locations!`](../../../game/crates/game-code/src/locations.rs) (`.addr()`, `.func()`), Ocarina's through `game_core::locations::Location` (`.addr()`, `.func()`, and `.field::<T>()` for a field,
+A package's Rust reads its own through the `Location` its `src/locations.rs` makes with [`locations!`](../../../games/oot/crates/game-core/src/locations.rs) (`.addr()`, `.func()`), Ocarina's through `game_core::locations::Location` (`.addr()`, `.func()`, and `.field::<T>()` for a field,
 a `mem::Field` at its offset or `None`; `locations::fields([...])` reads several and names the ones a build lacks). The lift checks every location the build
 has (`builder/crates/sites` `named`): one the game's list does not have, a function the lift did not find or a datum in
 main's code stops it, naming each, as a signature not found does; the addresses go into `gen/locations.c`

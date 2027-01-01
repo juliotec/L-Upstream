@@ -3,7 +3,7 @@
 //! that exists and, after #, a heading in it (GitHub's anchor for it). The functions that enforce a documented rule
 //! keep theirs (REQUIRED): an agent reading one sees where its rule is written before it "simplifies" it away.
 use regex::Regex;
-use repo_checks::{read, read_lossy, root, walk};
+use repo_checks::{anchors_of, read, read_lossy, root, slug, walk};
 use std::collections::{BTreeMap, BTreeSet};
 
 const DIRS: [&str; 5] = ["host", "game", "games", "gpu", "scripts"];
@@ -35,38 +35,6 @@ const REQUIRED: [(&str, &str, &str); 12] = [
 fn anchor() -> Regex {
     // (Python's lookahead (?=[\s)]|$) is a following group here: the target and fragment are what is captured)
     Regex::new(r"(?://|#)\s*doc: (\S+?)(?:#([^\s)]+))?(?:[\s)]|$)").unwrap()
-}
-
-/// GitHub's anchor for a Markdown heading: lower case, the punctuation left out (not - or _), spaces as -.
-fn slug(heading: &str) -> String {
-    heading
-        .trim()
-        .to_lowercase()
-        .chars()
-        .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == ' ')
-        .collect::<String>()
-        .replace(' ', "-")
-}
-
-/// Every heading's anchor in a Markdown file (a repeated one gets -1, -2 ...); fenced code is not headings.
-fn anchors_of(doc: &str) -> BTreeSet<String> {
-    let heading = Regex::new(r"^#{1,6}\s+(.*?)\s*#*\s*$").unwrap();
-    let (mut seen, mut out, mut fence) = (BTreeMap::<String, usize>::new(), BTreeSet::new(), false);
-    for line in read(doc).lines() {
-        if line.trim_start().starts_with("```") {
-            fence = !fence;
-        }
-        if fence {
-            continue;
-        }
-        if let Some(m) = heading.captures(line) {
-            let s = slug(&m[1]);
-            let n = seen.entry(s.clone()).or_default();
-            out.insert(if *n == 0 { s.clone() } else { format!("{s}-{n}") });
-            *n += 1;
-        }
-    }
-    out
 }
 
 /// anchors: (where, target file, fragment); the ones that do not resolve, as messages.
