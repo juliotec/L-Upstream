@@ -45,6 +45,7 @@
 #include "vk_reactive.h"
 #include "vk_coat.h"   // (longshot: a mod's coat, taken once a present)
 #include "vk_dlssg.h"   // (NVIDIA DLSS Frame Generation through Streamline)
+#include "unseen_acquire.h"   // (Linux/Wayland unseen-window acquire recovery, #4614)
 #include "vk_fsr3_inputs.h"   // (the camera jitter while AMD FSR 3.1 upscales)
 #include "status_line.h"
 #include "session_summary.h"
@@ -10272,20 +10273,23 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     uint32_t index = 0;
     const int64_t acquire_t0 = fence_t0 ? fps_clock() : 0;   // (then the swapchain's image: the display's pace)
     if (fence_t0) fps_wait(fps_stats::kGpuWait, acquire_t0 - fence_t0);
-#ifdef _WIN32
-    const uint64_t acquire_timeout = UINT64_MAX;
-#else
+#ifndef _WIN32
     // (linux: a Wayland compositor gives no image back while the window cannot be seen: its screen asleep, another workspace. A wait
     // without end there held the presentation thread, and with it the game, until the screen came back. 100 ms, then the window is
     // taken as not shown: frames are not waited for and not shown, and the game goes on at its speed, as on Windows, until an image
-    // comes back)
-    static bool unseen = false;
-    const uint64_t acquire_timeout = unseen ? 0 : 100000000ull;
+    // comes back. While unseen, periodically probe with a short non-zero timeout so the driver's WSI reads release events, Refs #4614)
+    static unseen_acquire::State unseen_state;
 #endif
     if (held_image.held && held_image.generation != dev.swapchain_generation) held_image_drop();   // (its swapchain is gone)
     const bool was_held = held_image.held;
     const bool was_ahead = was_held && held_image.ahead;   // (acquire ahead: asked for on the presenter right after the present before)
     if (!was_held && !acquire_fence_ready()) return;   // (no fence to acquire with: the frame is not shown)
+#ifdef _WIN32
+    const uint64_t acquire_timeout = UINT64_MAX;
+#else
+    const uint64_t acquire_now_ns = unseen_state.unseen ? (uint64_t)fps_clock() : 0;
+    const uint64_t acquire_timeout = unseen_state.timeout_for(dev.swapchain_generation, acquire_now_ns);
+#endif
     if (was_held) index = held_image.index;   // (acquired at an earlier present, not free then: no other acquire meanwhile)
     VkResult res = VK_SUCCESS;
     const bool image_count = acquire_ahead_counted();   // (image_waits: acquire_ahead set only, the default costs nothing)
@@ -10305,13 +10309,12 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
 #ifndef _WIN32
     if (res == VK_TIMEOUT || res == VK_NOT_READY) {
         if (image_count) image_waits_note(fps_clock() - image_t0);   // (the 100 ms waited, though no frame is shown)
-        if (!unseen) logf("vk: the window is not shown (no image back in 100 ms): frames are not shown until it is");
-        unseen = true;
+        if (unseen_state.mark_unseen((uint64_t)fps_clock()))
+            logf("vk: the window is not shown (no image back in 100 ms): frames are not shown until it is");
         panel_alone(f);
         return;
     }
-    if (unseen && (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR)) {
-        unseen = false;
+    if ((res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR) && unseen_state.mark_shown()) {
         logf("vk: the window is shown again");
     }
 #endif

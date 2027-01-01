@@ -44,6 +44,7 @@ ls_test(present_semaphores SOURCES present_semaphores.cpp CUTS sem_reflex_reset 
 ls_test(swapchain_colorspace SOURCES swapchain_colorspace.cpp)
 # (batch 25-26: the swapchain within the surface's limits; the start's caps retry, #2348)
 ls_test(swapchain_compat SOURCES swapchain_compat.cpp)
+ls_test(unseen_acquire SOURCES unseen_acquire.cpp INCLUDES "${REPO}/gpu/vk" WARN)
 ls_test(startup_surface_retry SOURCES startup_surface_retry.cpp CUTS startup_surface_caps startup_swapchain startup_win32
         FLAGS -Wno-unused-parameter -Wno-unused-variable WARN)
 # (batch 27-28)

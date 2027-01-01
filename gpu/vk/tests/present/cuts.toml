@@ -149,7 +149,7 @@ replace = [["            panel_alone(f);\n            held_image", "            
 
 [[free_acquire.mutant]]
 name = "the menu's panel not drawn as the acquire gives no image"
-replace = [["        unseen = true;\n        panel_alone(f);", "        unseen = true;"]]
+replace = [["        panel_alone(f);\n        return;", "        return;"]]
 
 [free_submit]
 source = "gpu/vk/vk_replay.cpp"

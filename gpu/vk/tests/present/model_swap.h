@@ -2,6 +2,8 @@
 // present_held_image, present_acquire_ahead). Each check includes its own model (a "world") once per platform side.
 #pragma once
 #include "std_all.h"
+#include "gpu/vk/unseen_acquire.h"
+namespace unseen_acquire = mkwvk::unseen_acquire;
 #include <condition_variable>
 #include <utility>
 using VkResult = int;
