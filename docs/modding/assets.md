@@ -231,7 +231,7 @@ the same parts. The bones the copied actor's components name that its own model 
 
 **No tool writes this game's models yet.** The game's models are BFRES 10.4 with data the community's tools do not write
 (the mesh programs' per-shape data is one of the open questions); a converter from glTF on the player's PC, built on the
-copied actor's own model, is designed in [docs/dev/reference/assets.md](../dev/reference/assets.md#gltf-to-bfres-design)
+copied actor's own model, is designed in [docs/dev/reference/assets.md](../dev/reference/assets.md#gltf-to-bfres-a-mesh-in-a-copied-model)
 and not built. Until then `content.model` is for files you can make yourself; for an object of one material, a
 [static mesh](#static-meshes) is made from a glTF.
 

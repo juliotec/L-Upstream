@@ -10,7 +10,7 @@ loads, with worked examples. How to pack a mod into a `.lsmod` file, and every r
 
 > **Where this stands.** The reader and the resolver described here are Longshot's own, and the game's loader applies
 > them at every start and whenever the mod list changes. The
-> launcher applies the same rules with its own resolver ([below](#for-the-launcher-one-set-of-rules-two-implementations)).
+> launcher asks Longshot's builder, which applies the same ones ([below](#for-the-launcher)).
 
 - [mod.toml](#modtoml)
 - [Three examples](#three-examples)
@@ -23,7 +23,7 @@ loads, with worked examples. How to pack a mod into a `.lsmod` file, and every r
 - [How the resolver decides](#how-the-resolver-decides)
 - [Worked examples](#worked-examples)
 - [Why a mod is off: the reason codes](#why-a-mod-is-off-the-reason-codes)
-- [For the launcher: one set of rules, two implementations](#for-the-launcher-one-set-of-rules-two-implementations)
+- [For the launcher](#for-the-launcher)
 
 ## mod.toml
 
@@ -494,7 +494,7 @@ It answers with the mods that load, in load order, and every enabled mod that do
 [reason code](#why-a-mod-is-off-the-reason-codes) and the mod, feature, build or claim the reason is about.
 
 Each step decides for every mod at once, against the set of mods as it was when the step began. So the answer never
-depends on the order the resolver happens to look at mods in, and the launcher's resolver gives the same answer.
+depends on the order the resolver happens to look at mods in, and the launcher, which asks the builder, shows the same answer.
 
 1. **Pick each enabled mod's version.** Only the first entry of an id in the list counts. A pinned version
    (`"version": "1.0.0"` in the list) must be installed exactly (`version-not-installed`); otherwise the newest installed

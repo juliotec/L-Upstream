@@ -1069,10 +1069,6 @@ its own): without one the placement is still the game's actor, and the stage say
 
 ```ts
 import { text } from "longshot/content";
-## Texts
-
-```ts
-import { text } from "longshot/content";
 
 text({ file: "ActorMsg/Npc.msbt", label: "MyMod_Greeting", text: { en: "The woods are quiet today.", fr: "Les bois sont calmes aujourd'hui." } });
 ```

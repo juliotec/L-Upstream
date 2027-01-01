@@ -729,12 +729,44 @@ lines are passed over. `"create": true` on an op that names one, the talk's firs
 that one in, with their own lines (that one alone: a second one of the name, by its `"instance"`, is another).
 `from` goes with every kind of patch but `texts` (whose `"create"` makes a message file).
 
+A whole talk is four patch files. Its words, one file a language (`Mals/USen...` is American English):
+
 ```json
-{ "target": "Event/EventFlow/Npc_M1a2b3c4d_Smith.bfevfl.zs", "from": "Event/EventFlow/Npc_Hylia_001_Adult.bfevfl.zs",
+{ "target": "Mals/USen.Product.110.sarc.zs", "file": "EventFlowMsg/Mb_Talk_Smith.msbt", "create": true,
+  "texts": [ { "op": "set", "label": "hello", "text": "The forge is hot today." } ] }
+```
+
+Its flow, one line said by whoever starts the talk:
+
+```json
+{ "target": "Event/EventFlow/Mb_Talk_Smith.bfevfl.zs", "from": "Event/EventFlow/Npc_Hylia_001_Adult.bfevfl.zs",
   "flow": [
-    { "op": "action", "id": "Hello", "actor": "Npc_EventStarter", "action": "EventTalk", "params": { "...": "..." } },
+    { "op": "action", "id": "Hello", "actor": "Npc_EventStarter", "action": "EventTalk",
+      "params": { "MessageId": "EventFlowMsg/Mb_Talk_Smith:hello", "ASName": "", "IsWaitEnd": true, "IsCloseDialog": true,
+        "EndDialogOption": 0, "IsAnimeDriven": false, "IsPlayASAllSlot": false, "ChoiceNumber": 0, "ChoiceLabel1": 0,
+        "ChoiceLabel2": 0, "ChoiceLabel3": 0, "ChoiceLabel4": 0, "ChoiceDefaultNo": 0, "ChoiceCancelNo": 0,
+        "IsNotBecomeSpeaker": false, "ChangeMstxtForActor": false, "IsAnonymous": false, "NotPlayLipSyncAnim": false,
+        "IsOverrideStyle": false, "OverrideStyle": 0, "IsNotOpenIfSkipedMostRecent": false,
+        "MaintainPerformanceState": 0 } },
     { "op": "entry", "id": "Start", "entry": "Talk", "to": "Hello" } ] }
 ```
+
+And its rows, one file a table: the event's, and the one of what its flow uses (without it the event does not start).
+
+```json
+{ "target": "RSDB/EventSetting.Product.111.rstbl.byml.zs",
+  "rows": [ { "op": "add", "key": "Mb_Talk_Smith", "from": "Npc_Hylia_001_Adult_D_T",
+              "set": { "FlowchartFileName": "Work/Event/EventFlow/Mb_Talk_Smith.evfc" } } ] }
+```
+
+```json
+{ "target": "RSDB/GameAnalyzedEventInfo.Product.111.rstbl.byml.zs",
+  "rows": [ { "op": "add", "key": "Mb_Talk_Smith", "from": "Npc_Hylia_001_Adult_D_T" } ] }
+```
+
+Who says it is a character whose [`talk`](content.md#a-talk-of-its-own) is `"Mb_Talk_Smith"`, or the starter a script
+gives [`playEvent`](game-events.md#starting-an-event-of-the-game-playevent). Put a word of your own in the names in place
+of `Mb`: two mods with one name are one file.
 
 To see a flow's events and their names, read your own copy of the file with any BFEVFL reader (the
 [evfl](https://github.com/leoetlino/evfl) library prints them). The patched flow is written by Longshot's own writer,

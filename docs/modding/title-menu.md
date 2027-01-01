@@ -8,7 +8,7 @@ Continue, choose which of your saves it loads and add an entry of its own to the
 - show **its own logo, video and music** in place of the game's.
 
 Any mod can use them. Ask `longshot.has("game.titleMenu.setLogo")`, and the same for `setVideo` and `setMusic`, for
-the running game's support for each. Every function is in [the reference](reference.md#gametitlemenu).
+the running game's support for each. Every function is in [the reference](reference.md#titlemenu).
 
 - [Continue, taken over](#continue-taken-over)
 - [An entry of your own](#an-entry-of-your-own)

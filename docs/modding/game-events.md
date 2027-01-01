@@ -34,6 +34,55 @@ name list exists.
 - A load that is under way when the mod starts listening is told only at its end, with `from` `null`.
 - A load that ends with no map (back to the title screen) tells no `mapLoaded`.
 
+### Keeping the loading screen up: holdMap
+
+What a mod puts in a map as it starts (actors, models, music) takes a moment, and the player would see it appear.
+`holdMap()` keeps the loading screen over the map until the mod lets it go: the map is loaded under it, and Link and the
+world stand still. It needs `state.write` (and `gfx.world` for the model drawn here).
+
+```ts
+import { holdMap, mapLoaded, mapLoading } from "longshot/game";
+import type { Model, WorldShape } from "longshot";
+import gfx from "longshot/gfx";
+import log from "longshot/log";
+
+let model: Model | null = null;               // read once, drawn again at each visit
+let sign: WorldShape | null = null;
+let loads = 0;
+
+mapLoading.on(() => {
+  loads++;
+  sign?.release();                            // what the mod draws stays until it is released, on any map
+  sign = null;
+});
+
+mapLoaded.on(async ({ map }) => {
+  if (map !== "KokiriForest_Child") return;
+  const load = loads;
+  const hold = holdMap();
+  try {
+    model ??= await gfx.model("models/sign.glb");
+    if (load !== loads) return;               // Link left while it was read
+    sign = gfx.world.model(model, { x: -11.5, y: 110.3, z: -1.7 });
+  } catch (e) {
+    log.warn(`no sign: ${e}`);
+  } finally {
+    hold.release();                           // the screen goes, whatever happened
+  }
+});
+```
+
+- Take it while the map loads (in `mapLoading`) or in its `mapLoaded`. Later it is a `ContextError`.
+- The screen goes once every mod has let go of its hold, or after 10 seconds, with a line in the log that names the mod.
+- Under the screen the game may not be in play yet (a save just loaded, a doorway's arrival). A call that waits for play
+  must not be awaited there: the hold would last its 10 seconds.
+- A map that opens with an event of its own (a new game's opening, a story scene, a warp song) is not held: it shows as
+  the game has it, and the log names the event.
+- `has("game.holdMap")` says whether this start has it. A mod added while the game runs has it from the next start.
+- What a [content module](content.md) adds (placements, models) is part of the map: it is there with no hold.
+
+Every detail is in [the reference](reference.md#holdmap).
+
 ## saveWriting
 
 `saveWriting` fires at the next event poll for each observed save request, including the player's, an autosave or a Transition autosave enabled in the Insert menu. The power menu uses the same request during play and while paused. The event carries only `{ frame }`. A request can be held back or discarded, so the event gives no confirmation that a write began or succeeded. The game's built-in System Save can write without an observed request.

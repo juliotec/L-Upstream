@@ -7,9 +7,9 @@ own rows: the player changes them there (or in the launcher, with the game close
 a declared setting on it as its standard row); one that wants a page
 for testing mounts a `DebugPage` ([A debug page](ui.md#a-debug-page)), which the Mods tab opens from its Debug line.
 
-The example is [rupee-alarm](examples/rupee-alarm). The rules here are the game's manifest reader's,
-which the launcher keeps too (the fake game uses the game's own):
-`game/crates/api/vectors/manifest.json` holds all three to the same cases.
+The example is [rupee-alarm](examples/rupee-alarm). The rules here are the game's manifest reader's.
+The fake game and the builder, which the launcher asks, use the same reader, and
+`game/crates/api/vectors/manifest.json` lists the cases it is held to.
 
 ## Declaring them
 

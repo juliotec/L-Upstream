@@ -79,7 +79,7 @@ check runs on what it compiled, every time. A shader that doesn't compile is the
 (`effects/tone.glsl:3: error: ...`), in the log and the Mods tab: that effect is off, and the game and the mod go on.
 A mod's package carries no `.spv` (`mod pack` leaves them out), and one beside the `.glsl` is not read.
 
-`Longshot.exe mod shaders [folder]` ([shaders](tools.md#shaders)) compiles every `.glsl` in the folder with the same
+`Longshot.exe mod shaders [folder]` ([shaders](tools.md#screen-effects-glslang)) compiles every `.glsl` in the folder with the same
 compiler, so you see an error, or the template's reason for refusing a shader, before you start the game. It writes
 the `.glsl.spv` beside each, for a look at the SPIR-V; `--check` compiles without writing.
 

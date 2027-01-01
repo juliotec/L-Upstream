@@ -17,7 +17,7 @@ where to host the mod, how to make a release, how to submit it, and a CI workflo
 LongshotMods' [README](https://git.magicbean.dev/MagicBeanDev/LongshotMods/src/branch/main/README.md) and its
 [submitter's guide](https://git.magicbean.dev/MagicBeanDev/LongshotMods/src/branch/main/docs/submitting.md).
 
-To run a repo of your own instead, signed with your own key, see [publishing](publishing.md#set-up-your-own-repository).
+To run a repo of your own instead, signed with your own key, see [publishing](publishing.md#run-your-own-index).
 
 **Steps:** [1. Host it](#1-host-the-mod) · [2. Make a release](#2-make-a-release) · [3. Submit it](#3-submit-it) ·
 [4. Checked and published](#4-checked-merged-and-published) · [Later](#later-releases-co-owners-withdrawals) ·

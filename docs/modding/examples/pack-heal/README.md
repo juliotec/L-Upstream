@@ -25,4 +25,4 @@ It is TypeScript, laid out as [the guide](../../scripting.md#getting-started) sa
 compiles it as it loads it: there is nothing to build.
 
 In the game, the write is made where GameActor's per-frame method begins, before that frame's hits; this has not been
-run in the game yet ([docs/dev/reference/actors.md](../../../../docs/dev/reference/actors.md#writes-to-actors)).
+run in the game yet ([docs/dev/reference/actors.md](../../../../docs/dev/reference/actors.md#writes)).

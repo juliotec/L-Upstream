@@ -206,14 +206,19 @@ component), a placement moved or swapped. Only a pack with a `[campaign]` root m
 The campaign framework is the first part of a larger merge. Its goal is to bring
 [Zirem's Longshot-ModAPI](https://git.magicbean.dev/Zirem/Longshot-ModAPI) and a second project into Longshot's Mod API,
 on top of the `[campaign]` manifest field and mod packs above.
-The pieces planned next are:
 
-- a content kit of data tables (an actor and enemy library, items, map edits) that a campaign and a plain mod share;
-- a runtime library for campaign flags, spawns that depend on conditions, and links from enemies and actions to flags
-  (an npm package a campaign vendors into its mods, as [packages](packages.md) has it);
-- the engine gaps those need.
+Here now, for a campaign and for any mod:
 
-How each piece of the projects being merged maps onto the API is written up as that work starts.
+- flags kept with the playthrough, declared in `mod.toml` and [shared between a campaign's
+  mods](storage.md#shared-save-flags);
+- [characters](content.md#characters) with a [talk](content.md#a-talk-of-its-own) and a [day](content.md#a-schedule) of
+  their own, [lights](content.md#lights), [items](content.md#items) and [models](assets.md#models-from-gltf);
+- [cutscenes](cinematics.md) from files, and [the game's own events](game-events.md#starting-an-event-of-the-game-playevent)
+  started by name;
+- [its own title screen](title-menu.md): logo, video and music.
+
+Planned next: the same things made from data files alone (a map, a talk, a character, an item, a shop each a file of the
+campaign's folder), so that a campaign needs no code for them; then the editors below.
 
 ### What moves from Zirem's work
 

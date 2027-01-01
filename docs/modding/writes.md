@@ -276,6 +276,21 @@ it (Link stays; the travel settles with `why`) and to take the travel, Link arri
 A door that a mod sends Link through gives its actor's key as `starter` (`has("world.travel.starter")`): the
 game walks him through it as it fades. An input recording keeps the travel, not its starter: replayed, Link starts it.
 
+```ts
+import { list } from "longshot/actors";
+import log from "longshot/log";
+import world from "longshot/world";
+
+// Link leaves for another map by the doorway nearest to him (`state.write` and `actors.read`)
+async function leave(map: string) {
+  const here = list({ type: "Player" })[0]?.position;
+  const doors = { file: "FieldAndDungeonEntranceEventRequestActor", nearest: true, limit: 1 };
+  const door = here && list({ ...doors, near: { position: here, within: 20 } })[0];
+  const { done, why } = await world.travel(map, door ? { starter: door.key } : {});
+  if (!done) log.info(`still here: ${why}`);
+}
+```
+
 For an action that belongs to the current map, use `world.travel(destination, { whileHere: true })` or
 `player.setAge(age, { whileHere: true })`. List the corresponding feature in the manifest's `requires` or check
 `has("world.travel.whileHere")` or `has("player.setAge.whileHere")` before calling. If the action needs the guard
