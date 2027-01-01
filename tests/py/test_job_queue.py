@@ -215,13 +215,15 @@ class NoiseOfARun(unittest.TestCase):
                         self.scope = os.path.join(d, "app.slice", a[len("--unit="):] + ".scope")
                         os.makedirs(self.scope)
                         level[self.scope] = 3.0
-            def wait(self, timeout=None):
-                if self.scope and not late:
+                if self.scope and not late:   # (here, before the first sample: on a busy PC one comes before wait)
                     where[self.pid] = self.scope
+            def wait(self, timeout=None):
                 until(1)
                 if self.scope and late:
                     where[self.pid] = self.scope
-                    until(3)   # (a sample under way as it moved may still say the PC's: the one after it cannot)
+                    with open(noise, encoding="utf-8") as f:
+                        n = f.read().count("\n")
+                    until(n + 2)   # (a sample under way as it moved may still say the PC's: the one after it cannot)
                 return 0
             def poll(self):
                 return 0

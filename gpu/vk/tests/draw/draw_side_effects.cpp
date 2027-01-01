@@ -213,7 +213,8 @@ bool jobs_wait_for(const std::atomic<bool>& ready, double) {
     if (&ready == &current->ready && fast_translation) publish();
     return ready.load(std::memory_order_acquire);
 }
-uint64_t texture_frame_no() { return 1; }
+uint64_t frame_no = 1;
+uint64_t texture_frame_no() { return frame_no; }
 bool targets_persistent(const Targets& at) { return at.persistent; }
 bool exposure_log_on() { return false; }
 void exposure_note(NvnState&, const Program&) {}
@@ -274,6 +275,7 @@ void decision(const Program* cp, const Targets& at) {
 int failures;
 void fx_check(bool ok, const char* label) { if (!ok) { ++failures; std::printf("FAIL %s\n", label); } }
 void scenario(int kind, bool translated, bool pipeline_hot, bool persistent, bool fast = true, bool checked = true) {
+    ++frame_no;   // (the bound is a frame's, in real time: on a busy PC one frame for all would be spent before the last)
     scans = early_reads = translation_waits = bounded_waits = pipeline_waits = draws = output = st_pending_skips = st_waits = admissions = 0;
     Program p; current = &p; effect = kind; fast_translation = fast;
     if (translated) publish();
