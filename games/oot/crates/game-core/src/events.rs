@@ -8,7 +8,9 @@
 //! and no map loads. The starter is Link unless the ask names an actor (by its address and serial, checked again when
 //! it is sent: one gone by then is refused). The event manager refuses an event at some moments of play and takes the
 //! same one a few frames later (seen in the game: right after another event, as a skip prompt shows), so one refused is
-//! sent again for a while ([`AGAIN_FOR_NS`]). A name the game has no event of is refused at once, unsent ([`known`]).
+//! sent again for a while ([`AGAIN_FOR_NS`]). An event the player skips is marked over for two frames before its end plays,
+//! in the dark, some seconds more: one refused in those waits for that end ([`GOES_ON_NS`]). A name the game has no event
+//! of is refused at once, unsent ([`known`]).
 //! What came of each ask is kept by its [`Ticket`] ([`state`]).
 
 use std::collections::VecDeque;
@@ -88,6 +90,9 @@ pub(crate) const BEGIN_NS: i64 = 500_000_000;
 /// How long an ask the event manager refused is sent again, and how far apart.
 pub(crate) const AGAIN_FOR_NS: i64 = 2_000_000_000;
 pub(crate) const AGAIN_EVERY_NS: i64 = 100_000_000;
+/// An event seen playing this soon after an ask was first refused is why it was: the ask waits behind it, as one asked
+/// while it plays, and its time to be sent again starts after it. (16 ms in the game, a skipped event going on to its end.)
+pub(crate) const GOES_ON_NS: i64 = 100_000_000;
 
 struct Queue {
     next: i32,
@@ -308,6 +313,15 @@ fn again(mut a: Ask, now: i64) -> bool {
     true
 }
 
+/// An event plays at `now`: the oldest ask waiting, first refused less than [`GOES_ON_NS`] ago, was refused for it and
+/// waits for its end as if never sent.
+fn goes_on(now: i64) {
+    if let Some(a) = lock().waiting.front_mut().filter(|a| a.refused.is_some_and(|(first, _)| now - first < GOES_ON_NS))
+    {
+        a.refused = None;
+    }
+}
+
 /// The oldest ask waiting, dropped once it was first refused more than [`AGAIN_FOR_NS`] before `now` (another event or
 /// a map's load kept it from being sent again meanwhile): told not taken then, never started long after its time. Its
 /// name.
@@ -337,6 +351,9 @@ pub(crate) fn link_update(g: &mut GuestCtx<'_>, link: u64) {
     }
     let playing = crate::travel::event_playing();
     let now = host_sys::time::now_ns();
+    if playing {
+        goes_on(now);
+    }
     // (first of all: an event playing or a load holds back what is sent, not this answer)
     if let Some(name) = overdue(now) {
         log::info(&format!("events: {name}: not started: {}", Refusal::NotTaken));

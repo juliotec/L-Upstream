@@ -1662,18 +1662,19 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 }
                 Node::Dict(d)
             };
-            let enums_of = |key: &str| {
+            let enums_of = |key: &str| -> Result<Vec<Node>, String> {
                 let mut enums = Vec::new();
                 for (name, values) in a[key].as_object().into_iter().flatten() {
                     let names: Vec<&str> = values.as_array().into_iter().flatten().filter_map(J::as_str).collect();
                     let hashes = names.iter().map(|n| Node::UInt(game_core::flags::hash(n.as_bytes()))).collect();
+                    let name = flag_name(g, name, "setGameDataList")?;
                     enums.push(dict(vec![
                         ("Hash", Node::UInt(game_core::flags::hash(name.as_bytes()))),
                         ("RawValues", Node::Array(names.iter().map(|n| Node::String(n.as_bytes().to_vec())).collect())),
                         ("Values", Node::Array(hashes)),
                     ]));
                 }
-                enums
+                Ok(enums)
             };
             let mut exps = Vec::new();
             for (name, ops) in a["boolExps"].as_object().into_iter().flatten() {
@@ -1696,8 +1697,8 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 "Data",
                 dict(vec![
                     ("BoolExp", Node::Array(exps)),
-                    ("Enum", Node::Array(enums_of("enums"))),
-                    ("EnumArray", Node::Array(enums_of("enumArrays"))),
+                    ("Enum", Node::Array(enums_of("enums")?)),
+                    ("EnumArray", Node::Array(enums_of("enumArrays")?)),
                 ]),
             )]);
             let bytes =

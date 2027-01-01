@@ -3960,6 +3960,51 @@ pub(crate) mod tests {
         events::fake_reset();
     }
 
+    /// An event skipped is over for two frames, then plays its end: an ask refused in between waits for that end, whatever
+    /// it lasts, and has its own time to be sent again after it.
+    #[test]
+    fn an_ask_refused_as_a_skipped_event_goes_on_waits_for_its_end() {
+        use crate::events::{self, Outcome, Refusal, State};
+        const LINK: u64 = 0x1238;
+        const FRAME: i64 = 16_666_667;
+        let _alone = events::alone_for_tests();
+        let game = AgeGame::new(true, false, true);
+        let update = || {
+            let mut raw = guest::Ctx::zeroed();
+            raw.x[31] = AgeGame::SP;
+            events::link_update(&mut GuestCtx::new(&mut raw), LINK);
+        };
+        let plays = |on: bool| assert!(layout::EVENT_PLAYING.write(event_manager().expect("there"), u64::from(on)));
+        // (`answer`: what the event manager says once the end is over)
+        for answer in [1, 0] {
+            game.answer.set(0);
+            let sent = game.requests.get();
+            let next = events::ask("Mb_Get_Prize", None).expect("asked");
+            update();
+            assert_eq!((events::state(next), game.requests.get()), (State::Waiting, sent + 1), "refused in the gap");
+            fake::advance(FRAME);
+            plays(true);
+            update();
+            fake::advance(3 * events::AGAIN_FOR_NS);
+            update();
+            assert_eq!(events::state(next), State::Waiting, "the end plays");
+            plays(false);
+            game.answer.set(answer);
+            update();
+            assert_eq!(game.requests.get(), sent + 2, "sent as it is over");
+            if answer == 1 {
+                assert_eq!(events::state(next), State::Done(Outcome::Started));
+                fake::advance(events::BEGIN_NS);
+                continue;
+            }
+            assert_eq!(events::state(next), State::Waiting, "refused again: its own time starts");
+            fake::advance(events::AGAIN_FOR_NS);
+            update();
+            assert_eq!(events::state(next), State::Done(Outcome::Refused(Refusal::NotTaken)));
+        }
+        events::fake_reset();
+    }
+
     #[test]
     fn a_refused_age_switch_changes_no_age() {
         let game = AgeGame::new(true, true, true);

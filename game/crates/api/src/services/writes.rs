@@ -521,7 +521,7 @@ impl Services {
             return fail(a, ApiError::argument(m));
         }
         if k == FlagKind::Enum {
-            match enum_value(super::flag_exps::table(), hash, value) {
+            match enum_value(super::flag_exps::table(&self.hosts().files), hash, value) {
                 EnumValue::Named => {}
                 EnumValue::NotYet => {
                     a.status = WriteStatus::Later;

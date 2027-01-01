@@ -5156,6 +5156,39 @@ update.on(() => log.info(`exp ${flags.evaluate("Door_IsAfter_Step01_Exp")} ${fla
 }
 
 #[test]
+fn a_mods_own_enum_by_its_id() {
+    // (its values' names and its list were asked of a game name alone: ":Mood" was unknown to enumValue, not to get)
+    let s = a_mod(
+        "mood",
+        "",
+        r#"import { flags } from "longshot/game";
+export default {
+  "mood": async (game, assert) => {
+    game.setGameDataList({
+      enums: { ":Mood": ["Calm", "Angry"] },
+      enumArrays: { "other/mod:Moods": ["Calm", "Angry"] },
+    });
+    game.enterMap("test-field")
+      .setFlag(":Mood", "Angry", { kind: "enum" })
+      .setFlag("other/mod:Moods", ["Calm", "Angry"], { kind: "enumarray" });
+    await game.frames(1);
+    assert.deepEqual(flags.enumValues(":Mood"), ["Calm", "Angry"]);
+    assert.equal(flags.enumValue(":Mood"), "Angry");
+    assert.deepEqual(flags.enumArray("other/mod:Moods"), ["Calm", "Angry"]);
+    for (const name of [":", ":Nothing"]) {
+      assert.throws(() => flags.enumValue(name), { name: "UnknownNameError", list: "flags", value: name });
+      assert.throws(() => flags.enumValues(name), { name: "UnknownNameError", list: "flags", value: name });
+      assert.throws(() => flags.enumArray(name), { name: "UnknownNameError", list: "flags", value: name });
+      assert.throws(() => flags.evaluate(name), { name: "UnknownNameError", list: "flags", value: name });
+    }
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "mood").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
 fn array_flags_by_name() {
     let s = a_mod(
         "arrays",

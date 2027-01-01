@@ -1,7 +1,7 @@
 //! `game.flags.evaluate`, `enumValue`, `enumValues` and `enumArray`: the game's BoolExp flags and its enums' value
-//! names, from the player's `GameDataList` (its last `GameData/GameDataList.Product.<n>.byml.zs`, as the loader finds
-//! it), read once and kept. The rules are worked out by [`game_core::flag_exp`]; the flags' values are read as
-//! `flags.get` reads them.
+//! names, from the `GameDataList` the game is served (its last `GameData/GameDataList.Product.<n>.byml.zs`, as the
+//! loader finds it, with the flags the mods' content adds), read once and kept. The rules are worked out by
+//! [`game_core::flag_exp`]; the flags' values are read as `flags.get` reads them.
 //!
 //! **Read off the frame.** Decoding the list takes about 11 ms (1.4 MB), more than a mod's frame budget, so the game
 //! reads it on a thread of its own, started by [`warm`] at the first frames (long before play): until it is in, the
@@ -12,6 +12,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use content::byml::{Document, Node};
 use game_core::flag_exp::{Op, Table};
+
+use super::host::ServedFiles;
+
+/// The files the game is served, as [`super::host::Hosts`] has them.
+type Files = Option<Arc<dyn ServedFiles>>;
 
 /// The decoded list's bytes, at most (the game's is 1.4 MB).
 const LIST_MAX: usize = 16 << 20;
@@ -56,9 +61,19 @@ fn list_path() -> Option<String> {
         .map(|n| format!("GameData/{n}"))
 }
 
+/// The list decoded, as the game is served it: a mod's flags are in the mods' layer, never in the game's own file (whose
+/// names alone had a mod's enum refused by `flags.set`). The game's own when the layer's does not read.
+fn read(files: &Files, path: &str) -> Option<Vec<u8>> {
+    files
+        .as_ref()
+        .and_then(|f| f.served(path))
+        .and_then(|host| host_sys::files::zs_read(&host, LIST_MAX))
+        .or_else(|| host_sys::romfs::read_zs(path, LIST_MAX))
+}
+
 /// The list read and kept, by its path and size.
-fn load(path: String, size: u64) -> Option<Arc<Table>> {
-    let t = host_sys::romfs::read_zs(&path, LIST_MAX).and_then(|b| decode(&b));
+fn load(files: &Files, path: String, size: u64) -> Option<Arc<Table>> {
+    let t = read(files, &path).and_then(|b| decode(&b));
     if t.is_none() {
         host_sys::log::warn(&format!("flags: {path} could not be read: flags.evaluate and enumValue answer nothing"));
     }
@@ -71,16 +86,17 @@ fn decode(bytes: &[u8]) -> Option<Arc<Table>> {
 }
 
 /// Starts reading the game's list on a thread of its own, once (the game; nothing in the fake game).
-pub(crate) fn warm() {
+pub(crate) fn warm(files: &Files) {
     if host_sys::FAKE || STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
-    let spawned = std::thread::Builder::new().name("flags-list".into()).spawn(|| {
+    let files = files.clone();
+    let spawned = std::thread::Builder::new().name("flags-list".into()).spawn(move || {
         // (the host's RomFS index serves any thread)
         if let Some(path) = list_path()
             && let Some(size) = host_sys::romfs::stat(&path)
         {
-            load(path, size);
+            load(&files, path, size);
         } else {
             *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some((String::new(), 0, None));
         }
@@ -92,7 +108,7 @@ pub(crate) fn warm() {
 }
 
 /// The table now.
-pub(crate) fn table() -> Lookup {
+pub(crate) fn table(files: &Files) -> Lookup {
     if !host_sys::FAKE {
         // (the game's list never changes while it runs: what the thread read is the answer)
         return match KEPT.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
@@ -100,13 +116,13 @@ pub(crate) fn table() -> Lookup {
             Some((_, _, None)) => Lookup::Missing,
             None if STARTED.load(Ordering::Acquire) => Lookup::Loading,
             None => {
-                warm();
+                warm(files);
                 Lookup::Loading
             }
         };
     }
     let Some(path) = list_path() else { return Lookup::Missing };
-    let Some(bytes) = host_sys::romfs::read_zs(&path, LIST_MAX) else { return Lookup::Missing };
+    let Some(bytes) = read(files, &path) else { return Lookup::Missing };
     FAKE_KEPT.with(|kept| {
         let mut kept = kept.borrow_mut();
         if let Some((old, t)) = kept.as_ref()
@@ -184,6 +200,11 @@ mod tests {
     use content::byml::Dict;
     use game_core::flags::FlagKind;
 
+    /// The made-up list's enum flag.
+    fn step() -> u32 {
+        game_core::flags::hash(b"Step")
+    }
+
     fn dict(entries: Vec<(&str, Node)>) -> Node {
         let mut d = Dict::new();
         for (k, v) in entries {
@@ -231,12 +252,12 @@ mod tests {
     #[test]
     fn the_players_list_is_read_and_kept() {
         host_sys::fake::reset();
-        assert!(matches!(table(), Lookup::Missing), "no list, no table");
+        assert!(matches!(table(&None), Lookup::Missing), "no list, no table");
         // (the fake RomFS's .zs files are kept decoded)
         host_sys::fake::put_romfs("GameData/GameDataList.Product.100.byml.zs", b"not a byml");
         host_sys::fake::put_romfs("GameData/GameDataList.Product.110.byml.zs", &list(["A", "B", "C"]));
-        let Lookup::Ready(t) = table() else { panic!("the last list by name is read") };
-        let step = game_core::flags::hash(b"Step");
+        let Lookup::Ready(t) = table(&None) else { panic!("the last list by name is read") };
+        let step = step();
         let [a, b, c] = [b"A", b"B", b"C"].map(|n| game_core::flags::hash(n));
         assert_eq!(t.enum_values(step).unwrap().collect::<Vec<_>>(), ["A", "B", "C"]);
         assert_eq!(t.enum_name(step, c), Some("C"));
@@ -252,7 +273,35 @@ mod tests {
         assert_eq!(t.evaluate(2, &mut at(c, 0)), Some(true));
         assert_eq!(t.evaluate(2, &mut at(c, 1)), Some(false));
         assert_eq!(t.evaluate(2, &mut at(a, 0)), Some(false));
-        assert!(matches!(table(), Lookup::Ready(k) if Arc::ptr_eq(&t, &k)), "kept, not read again");
+        assert!(matches!(table(&None), Lookup::Ready(k) if Arc::ptr_eq(&t, &k)), "kept, not read again");
+    }
+
+    /// One served file for every path asked.
+    struct Layer(std::path::PathBuf);
+
+    impl ServedFiles for Layer {
+        fn served(&self, _: &str) -> Option<std::path::PathBuf> {
+            self.0.is_file().then(|| self.0.clone())
+        }
+    }
+
+    #[test]
+    fn a_mods_enum_is_named_by_the_list_the_game_is_served() {
+        host_sys::fake::reset();
+        let path = "GameData/GameDataList.Product.110.byml.zs";
+        host_sys::fake::put_romfs(path, &list(["A", "B", "C"]));
+        let layer = std::env::temp_dir().join(format!("longshot-flag-list-{}.byml.zs", std::process::id()));
+        // (the stand-in host's .zs files are kept decoded)
+        std::fs::write(&layer, list(["A", "B", "Mine"])).unwrap();
+        let files: Files = Some(Arc::new(Layer(layer.clone())));
+        let step = step();
+        let names = |files: &Files| match table(files) {
+            Lookup::Ready(t) => t.enum_values(step).unwrap().map(str::to_owned).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        assert_eq!(names(&files), ["A", "B", "Mine"], "the mods' list, not the game's own");
+        std::fs::remove_file(&layer).unwrap();
+        assert_eq!(names(&files), ["A", "B", "C"], "no mod changes it: the game's own");
     }
 
     #[test]
@@ -265,18 +314,18 @@ mod tests {
         host_sys::fake::reset();
         host_sys::fake::put_romfs(path, &first);
         assert!(
-            matches!(table(), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["A", "B", "C"])
+            matches!(table(&None), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["A", "B", "C"])
         );
         host_sys::fake::put_romfs(path, &second);
         assert!(
-            matches!(table(), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["D", "E", "F"])
+            matches!(table(&None), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["D", "E", "F"])
         );
         std::thread::spawn(move || {
             host_sys::fake::put_romfs(path, &first);
-            assert!(matches!(table(), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["A", "B", "C"]));
+            assert!(matches!(table(&None), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["A", "B", "C"]));
         }).join().unwrap();
         assert!(
-            matches!(table(), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["D", "E", "F"])
+            matches!(table(&None), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["D", "E", "F"])
         );
     }
 }

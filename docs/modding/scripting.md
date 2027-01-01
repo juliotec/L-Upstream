@@ -581,9 +581,9 @@ of flag that `get` does not answer well:
 - **BoolExp flags** (names ending `_Exp`) are never stored: each is a rule over other flags, worked out when asked.
   `flags.evaluate(name)` works it out now, as the game would: `true`, `false`, or `null` when it cannot be answered
   (the flags not made yet, before the title screen, or a kind Longshot does not read).
-- **The rules come from the player's own game** (its `GameDataList`), read once on a thread of its own as the game
-  starts. In the first frames, until it is read, `evaluate` and `enumValue` answer `null` and `enumValues` an empty
-  list.
+- **The rules come from the player's own game** (its `GameDataList`, with the flags that mods' content adds), read once
+  on a thread of its own as the game starts. In the first frames, until it is read, `evaluate` and `enumValue` answer
+  `null` and `enumValues` an empty list.
 - **Enum flags** hold one of a list of names, such as a challenge's step (`Step_SageOfForest`: `NotReady`, `Ready`,
   `Step01`, ..., `Complete`). `get` gives the value's hash; `flags.enumValue(name)` gives its name, and
   `flags.enumValues(name)` all the names in the game's order, so "after a step" (the game's checks: strictly after) is an index compare.
@@ -598,8 +598,8 @@ const now = flags.enumValue("Step_DoorOfTime");
 if (now !== null && steps.indexOf(now) >= steps.indexOf("Step03")) log.info("the door's quest is at Step03 or later");
 ```
 
-Both read the rules and the names from the player's own game (its `GameDataList`); a name it does not have throws
-`UnknownNameError`. The flows' queries that ask them are `GameDataActor`'s `EventQueryIsGameDataBoolExp`
+Both read the rules and the names from that list (an enum that a mod's content adds too); a name it does not have
+throws `UnknownNameError`. The flows' queries that ask them are `GameDataActor`'s `EventQueryIsGameDataBoolExp`
 (`GameDataName`) and `ChallengeSystemActor`'s `EventExecuteProgressChallengeStep` (`ChallengeName`, `StepName`):
 `longshot/game`'s `flowStep`, where the build has it, shows them as the game asks.
 

@@ -2016,7 +2016,7 @@ items; Longshot reads and writes the flag of that game name, your word and the i
 | `bool` | `Bool` | `false` | `get` 0 or 1, `set` |
 | `int` | `Int` | `0` (32 bits, signed) | `get`, `set` |
 | `uint` | `UInt` | `0` (0 to 4294967295) | `get` |
-| `enum` | `Enum` | the first of `values` (1 to 512 names) | `get`: the value's hash (MurmurHash3 x86 32 of its name) |
+| `enum` | `Enum` | the first of `values` (1 to 512 names) | `get`, `set`: the value's hash (MurmurHash3 x86 32 of its name); `enumValue`: its name |
 | `float` | `Float` | `0.0` | not read (the game's other code can) |
 | `string` | `String64` | `""` (at most 63 bytes) | not read |
 

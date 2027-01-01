@@ -470,7 +470,7 @@ impl Services {
         // (the GameDataList read off the frame, once, so a mod's first `flags.evaluate` does not wait for it: in a game
         // with those flags, another's list of that name is its own)
         if (self.game.has)("game.flags.evaluate") {
-            super::flag_exps::warm();
+            super::flag_exps::warm(&self.hosts().files);
         }
         // (a listener looked for first, with no list made: most frames no mod listens to most of them)
         let listens = |s: &Services, ev: EventId| -> Vec<(ModId, Option<Value>)> {
@@ -1116,13 +1116,14 @@ impl GameFlagsApi for Services {
             }
         }
         // (a BoolExp is the list's, never stored: known once the list is read)
-        let exp = matches!(super::flag_exps::table(), super::flag_exps::Lookup::Ready(t) if t.has_exp(hash));
+        let exp = matches!(super::flag_exps::table(&self.hosts().files), super::flag_exps::Lookup::Ready(t) if t.has_exp(hash));
         Ok(exp.then_some(GameFlagKind::BoolExp))
     }
 
-    fn evaluate(&self, _cx: &mut CallCx<'_>, name: &str) -> ApiResult<Option<bool>> {
+    fn evaluate(&self, cx: &mut CallCx<'_>, name: &str) -> ApiResult<Option<bool>> {
         use super::flag_exps::Lookup;
-        let table = match super::flag_exps::table() {
+        let name = &*flag_name(cx.mod_id, name).ok_or_else(|| no_flag(name))?;
+        let table = match super::flag_exps::table(&self.hosts().files) {
             Lookup::Ready(t) => t,
             // (the game's first frames: the list is being read, so not known now)
             Lookup::Loading => return Ok(None),
@@ -1139,9 +1140,10 @@ impl GameFlagsApi for Services {
         Ok(table.evaluate(hash, &mut |_, h| flag_value(h).ok().flatten()))
     }
 
-    fn enum_value(&self, _cx: &mut CallCx<'_>, name: &str) -> ApiResult<Option<String>> {
+    fn enum_value(&self, cx: &mut CallCx<'_>, name: &str) -> ApiResult<Option<String>> {
         use super::flag_exps::Lookup;
-        let table = match super::flag_exps::table() {
+        let name = &*flag_name(cx.mod_id, name).ok_or_else(|| no_flag(name))?;
+        let table = match super::flag_exps::table(&self.hosts().files) {
             Lookup::Ready(t) => t,
             Lookup::Loading => return Ok(None),
             Lookup::Missing => return Err(no_game_data_list()),
@@ -1160,9 +1162,10 @@ impl GameFlagsApi for Services {
         Ok(now.and_then(|v| table.enum_name(hash, v)).map(str::to_owned))
     }
 
-    fn enum_values(&self, _cx: &mut CallCx<'_>, name: &str) -> ApiResult<Vec<String>> {
+    fn enum_values(&self, cx: &mut CallCx<'_>, name: &str) -> ApiResult<Vec<String>> {
         use super::flag_exps::Lookup;
-        let table = match super::flag_exps::table() {
+        let name = &*flag_name(cx.mod_id, name).ok_or_else(|| no_flag(name))?;
+        let table = match super::flag_exps::table(&self.hosts().files) {
             Lookup::Ready(t) => t,
             // (not known yet: none, rather than a guess)
             Lookup::Loading => return Ok(Vec::new()),
@@ -1190,9 +1193,10 @@ impl GameFlagsApi for Services {
         Ok(values)
     }
 
-    fn enum_array(&self, _cx: &mut CallCx<'_>, name: &str) -> ApiResult<Json> {
+    fn enum_array(&self, cx: &mut CallCx<'_>, name: &str) -> ApiResult<Json> {
         use super::flag_exps::Lookup;
-        let table = match super::flag_exps::table() {
+        let name = &*flag_name(cx.mod_id, name).ok_or_else(|| no_flag(name))?;
+        let table = match super::flag_exps::table(&self.hosts().files) {
             Lookup::Ready(t) => t,
             Lookup::Loading => return Json::tree(serde_json::Value::Null),
             Lookup::Missing => return Err(no_game_data_list()),
