@@ -395,7 +395,27 @@ Result: `{"file", "bones"}`.
 ```text
 Longshot.exe mod catalog [folder] [--out DIR] [--game DIR] [--actors A,B,...] [--maps M,N,...] [--all-maps] [--renderer FILE]
 Longshot.exe mod catalog [folder] [--list] [--kinds K,...] [--find WORDS] [--take KIND:NAME,...] [--yes]
+Longshot.exe mod catalog --for FILE.blend|FOLDER [--kinds K,...] [--out DIR] [--game DIR] [--yes]
+Longshot.exe mod catalog --open FILE.blend [--blender FILE] [--kinds K,...] [--out DIR] [--game DIR] [--yes]
 ```
+
+**What it is for:** to build with the game's own objects in Blender, seeing the real ones while your file only keeps
+boxes with their names, and to look up what the game has. Nothing of the game gets in what you share.
+
+**What you need:** Longshot with your own game built by it, and Blender for `--open`. There is nothing to set up: the first
+run makes the catalog, in the builder's own cache.
+
+**How to use it:** [The game's objects in Blender](catalog-tutorial.md) goes through it step by step. In short (the last
+two in a mod's folder, such as one `mod init` made):
+
+| Command | What it does |
+|---|---|
+| `Longshot.exe mod catalog --open cave.blend` | opens your file in Blender, with the game's models shown in its boxes |
+| `Longshot.exe mod catalog --for cave.blend` | for a file somebody sent you: takes what it uses from your own game, without Blender |
+| `Longshot.exe mod catalog --kinds model --find "obj pot"` | lists the game's models with both words in their name |
+| `Longshot.exe mod catalog --take "model:Obj_Pot_A.Obj_Pot_A_01"` | takes one of them, with its pictures |
+
+**With none of these options** it takes what the mod's own files name.
 
 The game's models and textures a mod names, from **your own copy of the game**, as a local catalog for Blender: a map's
 `actor = "<Actor>"` empties and its `game_texture` materials then show the game's own model and picture while you work
@@ -421,17 +441,23 @@ them), or in `--game`'s folder (a built game's: its romfs index there or in its 
 not read).
 
 It writes `game/models/<Actor>.glb` (each shape's first LOD in the model's space, a material each, its albedo
-`../textures/<Tex>.png`, the normal map's name in the material's extras: the game's hold two channels),
+`../textures/<Tex>.png`, the normal map's name in the material's extras: the game's hold two channels; earth, sand and
+grass are a layer of one picture of the game's, written alone as `MaterialAlb.<layer>.png`, and of a surface that mixes
+two, as a path in grass or plaster over bare stone, the first is shown; a colour the game lays over a picture is on it
+where that is known, as on tinted plaster),
 `game/textures/<Tex>.png` (level 0, decoded by the game's own renderer library `longshot_vk` found in the game folder,
 or `--renderer`; without it the models are written untextured) and `index.json` (name to file, what is missing: a map, a
 character's schedule, a model, one of its shapes or a texture that does not read is named there with its reason, and
 the rest goes on; a map or a schedule stays named until a run that names the map reads it). A name given to `--actors` or `--maps` that the game has not, and a `--renderer` that does not load,
 are refused before anything is written. An entry already written from the same build of the game is not made again; a
 catalog of another build, or of another game, is made again, its maps too, the files its index lists removed first.
-`--out` defaults to the builder's cache (`<cache>/catalog/<mod id>`) and is refused inside a mod's folder, where an
-`index.json` is something else's, or where one of the catalog's own folders is a link: like
-[`data`](#data)'s output the catalog is your game's, so **never commit or ship it**: its `index.json` carries the same
-notice, and `check` and `pack` refuse a folder holding it, every file under it.
+`--out` defaults to the builder's cache (`<cache>/catalog/<mod id>`; for a `.blend` in no mod, its name) and is refused
+inside a mod's folder, where an `index.json`, `list.jsonl`, `blender.json` or `.cache.json` is something else's
+or can't be read, where one of the catalog's own folders is a link, or inside a git repository (the folder has a
+`.gitignore` of its own that passes over all of it, should it be moved into one). A file of yours in one of its folders,
+under a name it would write, is never replaced nor removed: a pick names it and goes on with the rest, any other run
+stops there. Like [`data`](#data)'s output the catalog is your game's, so **never commit or ship it**: its `index.json` carries
+the same notice, and `check` and `pack` refuse a folder holding it, every file under it.
 
 **Everything the game has, by kind.** `--list` writes `list.jsonl` in the catalog's folder: every `map` (the boss rooms
 too), every `model` (an actor's or not, such as broken pieces) and `texture`, every `motion`, every `effect`, `material`
@@ -476,10 +502,42 @@ A `sound` is any sound, voice or piece of music, to listen to: a WAV in `game/so
 loops, the actors that play it, and the line that plays it or puts yours in its place; one that no call plays by its name
 says so, and a voice nothing ties to a character says its speaker is not known.
 
-**What the catalog is for.** Keep stand-ins in your `.blend` (an empty with the actor's name, a material with the game
-texture's name), and the game's own models and pictures in the catalog alone. A Blender tool on a PC with its owner's
-catalog can show them in the stand-ins' place while you work, without saving or exporting them, and a PC without a
-catalog shows the stand-ins.
+**What the catalog is for: `--open`.** Your `.blend` keeps stand-ins, and the game's own models and pictures stay in the
+catalog alone. `mod catalog --open maps/cave.blend` opens the file in your Blender (4.2 or later; on the PATH, where its
+installer puts it, or `--blender`) with a **Longshot** tab in the 3D view's sidebar (N). Blender is all you install for
+it: no Python, no add-on.
+
+- **Add an object of the game** puts a stand-in at the 3D cursor: a plain box of the size of the actor's model, with its
+  name on it (a metre of side for one your catalog has not). Move and turn it as the object it stands for: its origin is
+  the actor's own. What makes it one is its custom property `actor`; an empty with that property is one too. Change the
+  property and the box is the other actor's, at the next save or when the models are shown again. A box you
+  change in anything (its shape, its material, a UV map) is yours from then on: it is never made again, and the terminal
+  says so.
+- A material with the custom property `game_texture` stands for one of the game's textures. Its picture is shown on a
+  material with nodes, in the **Base Color** of its Principled BSDF, when nothing is linked there.
+- **Show the game's models** shows those of your catalog in the boxes, and its pictures on the materials (their colour
+  alone). They come one after the other as the file opens, and the bar at the bottom says how many are left (Esc: the
+  boxes alone). To see their colours, switch the view to **Material Preview** (Z): Blender opens in its grey view, and a
+  surface stays white while its shader compiles. What is shown is Blender's runtime data, which it writes in no file you
+  save. A PC without a catalog shows the boxes. A material of the game you put on a mesh of yours, or a part of a model
+  you put in a folder of yours, is not saved either: the tab names it, for you to put one of your own in its place.
+
+**Before you send a file whose properties you typed by hand**, open it once with `--open` and save it. The save writes in
+the file what each stand-in and each material stands for, which is what `--for` reads on the other PC. Of a file never
+saved so, it finds only the names with a `_` in them.
+
+Blender's own safety copies (its autosave and `quit.blend`, in its temporary folder) hold none of it either. One
+exception: a copy you make yourself of a part of a model is in them until your next save.
+
+**Only what a map uses: `--for`.** For a map someone sent you, `mod catalog --for cave.blend` takes from your own game
+what its stand-ins stand for, with the pictures of those models, and nothing else: no mod is needed around the file. For
+a mod's folder it takes what the folder names, of every kind: the names in its code, its data, its `.glb`s and its
+`.blend`s, a movement or an actor's own sound only with its actor. It says how much that is before it writes, takes only
+what is not there yet, and writes nothing in the file or the folder. `--open` does the same first for its file. What
+your game has not (another version's, or another mod's actor) is named, its stand-in stays, and the rest is taken; so is
+a model the game packs in clusters (about one in eight: cliffs, walls, ivy, a candlestick), not read yet, and one
+nothing of which is drawn (a fade, a shadow). The files are read, nothing is run: a name a script puts together as it
+runs (`"Obj_Pot_" + n`) is not seen; `--take` adds it.
 
 **Every model, clip, picture and sound of the catalog is marked** `longshot_catalog`, so one that ends up in a mod is
 recognised wherever it lies and whatever it is called: in the names of its mesh, materials and clip and in their custom

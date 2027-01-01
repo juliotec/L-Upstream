@@ -19,6 +19,7 @@ use std::rc::Rc;
 use serde_json::{Map, Value, json};
 
 use super::super::data::Reader;
+use super::needs::Needs;
 use super::{Folder, Renderer, marked};
 use crate::args::Args;
 use crate::error::{Error, Result};
@@ -36,10 +37,11 @@ pub(super) const KINDS: [&dyn Kind; 8] = [
     &super::sound::Sounds,
     &super::texture::Textures,
 ];
-/// The list's shape: another one is made again.
-const LIST: u32 = 1;
+/// The list's shape and what its rows are made by: raised with either, so that a list an older version left is made again
+/// (2: the grounds' layers are textures of their own).
+const LIST: u32 = 2;
 /// The list's file.
-const LIST_FILE: &str = "list.jsonl";
+pub(super) const LIST_FILE: &str = "list.jsonl";
 /// The most bytes written without `--yes`.
 const ASK: u64 = 2 << 30;
 /// The most rows `--find` prints.
@@ -66,6 +68,10 @@ pub(crate) trait Kind: Sync {
     fn list(&self, game: &mut Game<'_>) -> Result<Vec<Row>>;
     /// About how many bytes `row` takes once written. Asked for the picked rows only, so it may read its file's header.
     fn size(&self, game: &mut Game<'_>, row: &Row) -> std::result::Result<u64, String>;
+    /// Whether a map or a mod that has the names `needs` uses `row`.
+    fn needed(&self, row: &Row, needs: &Needs) -> bool {
+        needs.name(&row.name, &row.used)
+    }
     /// The kind whose entries come with this one's when it is picked, if any (a model's pictures).
     fn brings(&self) -> Option<&'static str> {
         None
@@ -116,7 +122,7 @@ impl Row {
     }
 
     /// A row of the list's file, with its kind; None for a line that is none.
-    fn of(v: &Value) -> Option<(String, Self)> {
+    pub(super) fn of(v: &Value) -> Option<(String, Self)> {
         let texts = |k: &str| texts(&v[k]);
         let text = |k: &str| v[k].as_str().unwrap_or_default().to_owned();
         Some((
@@ -274,7 +280,8 @@ pub(super) fn texts(v: &Value) -> Vec<String> {
 /// (the guard reads a file's start alone).
 pub(super) fn noted(doc: &Value) -> String {
     let doc = doc.to_string();
-    format!("{{\"notice\":{},{}\n", json!(gamedata::NOTICE), doc.strip_prefix('{').unwrap_or(&doc))
+    let rest = doc.strip_prefix('{').unwrap_or(&doc);
+    format!("{{\"notice\":{}{}{rest}\n", json!(gamedata::NOTICE), if rest == "}" { "" } else { "," })
 }
 
 /// A number of bytes, to read.
@@ -343,22 +350,27 @@ fn rows(
     Ok(have)
 }
 
-/// `mod catalog` with `--list`, `--find` or `--take`, in the catalog's folder `target` of the mod `id`.
+/// `mod catalog` with `--list`, `--find` or `--take`, in the catalog's folder `target` of the mod `id`; or, with `needs`,
+/// what goes with those names.
 pub(super) fn run(
     kinds: &[&dyn Kind],
     a: &Args,
+    needs: Option<&Needs>,
     (id, stamp): (&str, &str),
     game: &mut Game<'_>,
     target: &Path,
     out: &mut Out,
 ) -> Result<()> {
-    let picks = picks(kinds, a)?;
-    if picks.is_empty() && !a.has("--list") && a.value("--find").is_none() {
+    let mut picks = picks(kinds, a)?;
+    if needs.is_none() && picks.is_empty() && !a.has("--list") && a.value("--find").is_none() {
         return Err(Error::Usage("mod catalog: --kinds goes with --list or --find, which it narrows".to_owned()));
     }
     let named = super::list_of(a.value("--kinds"));
     let mut wanted = named.iter().map(|k| kind_named(kinds, k, "--kinds")).collect::<Result<Vec<_>>>()?;
-    if wanted.is_empty() {
+    if let Some(needs) = needs.filter(|_| wanted.is_empty()) {
+        // (a file of stand-ins has models and pictures alone: the other kinds are long to list)
+        wanted = kinds.iter().filter(|k| needs.code || ["model", "texture"].contains(&k.name())).copied().collect();
+    } else if wanted.is_empty() {
         wanted = if picks.is_empty() { kinds.to_vec() } else { picks.iter().map(|(k, _)| *k).collect() };
     }
     // (each once, in their order: two picks of one kind are one list to read, and to search)
@@ -370,7 +382,8 @@ pub(super) fn run(
             wanted.push(*k);
         }
     }
-    for (k, _) in &picks {
+    let all = needs.map_or(&[][..], |_| &wanted[..]);
+    for k in picks.iter().map(|(k, _)| k).chain(all) {
         let brings = k.brings().and_then(|b| kinds.iter().find(|x| x.name() == b)).copied();
         if let Some(b) = brings.filter(|b| !wanted.iter().chain(&brought).any(|w| w.name() == b.name())) {
             brought.push(b);
@@ -378,12 +391,22 @@ pub(super) fn run(
     }
     let folder = Folder::open(target)?;
     let file = target.join("index.json");
-    let mut index: Value =
-        std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| {
-            json!({"catalog": super::SHAPE, "mod": id, "game": stamp, "actors": {}, "textures": {}, "maps": {},
-                "characters": {}, "missing": []})
-        });
-    if index["game"] != stamp {
+    let fresh = || {
+        json!({"catalog": super::SHAPE, "mod": id, "game": stamp, "actors": {}, "textures": {}, "maps": {},
+            "characters": {}, "missing": []})
+    };
+    let mut index = match super::json_of(&file)? {
+        Value::Null => fresh(),
+        index => index,
+    };
+    let stale = index["game"] != stamp;
+    if stale && needs.is_some() && index["maps"].as_object().is_none_or(Map::is_empty) {
+        out.line("the catalog there is of another game, or another build of it: made again".to_owned());
+        for f in super::listed(&index) {
+            folder.forget(&f)?;
+        }
+        index = fresh();
+    } else if stale {
         return Err(Error::Failed(format!(
             "--out {}: the catalog there is of another game, of another build of it, or of a run that stopped: `mod \
              catalog` with no --list, --find or --take makes it again first",
@@ -426,10 +449,34 @@ pub(super) fn run(
         }
     }
     let shown: Vec<Value> = found.iter().take(SHOWN).map(|(k, r)| r.json(k)).collect();
+    let mut unknown = Vec::new();
+    if let Some(needs) = needs {
+        for k in &wanted {
+            let hits = list.of(*k).iter().filter(|r| k.needed(r, needs));
+            picks.extend(hits.map(|r| (*k, r.name.clone())));
+        }
+        unknown = not_there(needs, game, &list)?;
+        for name in &unknown {
+            out.line(format!("not in your game: {name} (of another version, or of a mod): its stand-in stays"));
+        }
+        if picks.is_empty() {
+            out.line("it names nothing of the game's to take".to_owned());
+        }
+    }
     let taken = take(&list, &picks, game, &folder, &mut index, a.has("--yes"), out)?;
+    super::shown::write(&folder, &index)?;
     out.result(json!({"folder": target.display().to_string(), "found": found.len(), "rows": shown,
-        "made": taken.made, "kept": taken.kept, "missing": taken.missing, "notes": taken.notes}));
+        "made": taken.made, "kept": taken.kept, "missing": taken.missing, "notes": taken.notes, "unknown": unknown}));
     Ok(())
+}
+
+/// The stand-ins of what this game has not, as `actor:NAME` and `texture:NAME`.
+fn not_there(needs: &Needs, game: &mut Game<'_>, list: &List<'_>) -> Result<Vec<String>> {
+    let actors: BTreeSet<String> = game.reader.table("ActorInfo")?.iter().map(super::super::data::row_id).collect();
+    let textures: BTreeSet<&str> = list.rows.get("texture").into_iter().flatten().map(|r| r.name.as_str()).collect();
+    let actors = needs.stand_ins("actor").filter(|n| !actors.contains(*n)).map(|n| format!("actor:{n}"));
+    let textures = needs.stand_ins("texture").filter(|n| !textures.contains(n)).map(|n| format!("texture:{n}"));
+    Ok(actors.chain(textures).collect())
 }
 
 /// The game's list, as far as it was read: each kind's rows.
@@ -503,6 +550,11 @@ fn take(
         if let Some(t) = there {
             bring(&texts(&t["brings"]));
             kept += 1;
+            continue;
+        }
+        // (looked at before the index lists it: the next run would take it for the catalog's)
+        if let Some(why) = r.files.iter().find_map(|f| folder.mine(f).err()) {
+            missing.push(format!("{key} ({why})"));
             continue;
         }
         let size = r.unread.clone().map_or_else(|| k.size(game, r), Err);
@@ -660,7 +712,7 @@ mod tests {
         let mut open = Game::new(reader, None);
         let target = v.path().join("out");
         let mut out = Out::to(OutputMode::Text, Box::new(std::io::sink()));
-        let r = run(&[&Shells], &a, ("me/m", "stamp"), &mut open, &target, &mut out);
+        let r = run(&[&Shells], &a, None, ("me/m", "stamp"), &mut open, &target, &mut out);
         let index = std::fs::read(target.join("index.json")).unwrap_or_default();
         (r, serde_json::from_slice(&index).unwrap_or_default())
     }
@@ -739,6 +791,13 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&list).expect("the list"), good, "{other}: made again");
             assert_eq!(std::fs::read(v.path().join("mine.txt")).expect("it"), b"mine");
         }
+        // (a list an older version left lacks the rows only this one makes)
+        let old = good.replace(&format!("\"list\":{LIST}"), &format!("\"list\":{}", LIST - 1));
+        let old: String = old.lines().filter(|l| !l.contains("\"plain\"")).map(|l| format!("{l}\n")).collect();
+        assert!(old.lines().count() < good.lines().count() && !old.contains(&format!("\"list\":{LIST}")));
+        std::fs::write(&list, old).expect("written");
+        assert!(shells(&v, &["--take", "shell:plain"]).0.is_ok());
+        assert_eq!(std::fs::read_to_string(&list).expect("the list"), good, "an older version's: made again");
         // (a kind that writes one file an entry: that one alone is an entry's own)
         let row = |files: &[&str]| Row {
             name: "Pot".to_owned(),

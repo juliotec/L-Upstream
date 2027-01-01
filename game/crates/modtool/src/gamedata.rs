@@ -46,7 +46,7 @@ pub(crate) fn marked(name: &str) -> String {
 /// Whether `file` is of a kind that must carry [`ASSET`] and its `bytes` don't.
 #[must_use]
 pub(crate) fn unmarked(file: &str, bytes: &[u8]) -> bool {
-    looked_at(Path::new(file)) && !holds(&mut &*bytes)
+    looked_at(Path::new(file)) && !marks(bytes)
 }
 
 /// Whether the file at `path` is one [`ASSET`] is looked for in, by its name's end.
@@ -57,25 +57,33 @@ fn looked_at(path: &Path) -> bool {
     ASSET_ENDS.contains(&end)
 }
 
-/// Whether the file at `path` carries [`ASSET`], anywhere in it (a `.blend` saved with Compress by Blender 3.0 or later
-/// is unpacked for it; an older one's gzip isn't).
-fn is_asset(path: &Path) -> bool {
-    if !looked_at(path) {
-        return false;
-    }
-    let Ok(mut f) = std::fs::File::open(path) else { return false };
+/// Whether the file at `path` carries [`ASSET`], anywhere in it.
+pub(crate) fn is_asset(path: &Path) -> bool {
+    looked_at(path) && pieces(path, ASSET.len() - 1, &mut marks)
+}
+
+fn marks(piece: &[u8]) -> bool {
+    piece.windows(ASSET.len()).any(|w| w == ASSET.as_bytes())
+}
+
+/// Gives `f` what the file at `path` holds, a piece at a time, each after the first starting with the last `keep` bytes
+/// of the one before, until `f` says it is enough: whether it did. A `.blend` saved with Compress by Blender 3.0 or
+/// later is unpacked for it (an older one's gzip isn't); of a damaged file, what can be read.
+pub(crate) fn pieces(path: &Path, keep: usize, f: &mut dyn FnMut(&[u8]) -> bool) -> bool {
+    let mut held = Held { piece: vec![0u8; (1 << 16) + keep], have: 0, keep };
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
     let mut magic = [0u8; 4];
-    let packed = f.read_exact(&mut magic).is_ok() && magic == ZSTD;
-    if std::io::Seek::rewind(&mut f).is_err() {
+    let packed = file.read_exact(&mut magic).is_ok() && magic == ZSTD;
+    if std::io::Seek::rewind(&mut file).is_err() {
         return false;
     }
-    let mut f = std::io::BufReader::new(f);
+    let mut file = std::io::BufReader::new(file);
     if !packed {
-        return holds(&mut f);
+        return held.read(&mut file, f);
     }
     // (Blender packs a file as many frames one after the other, then an index in a frame to skip, where this ends)
-    while let Ok(mut frame) = ruzstd::decoding::StreamingDecoder::new(&mut f) {
-        if holds(&mut frame) {
+    while let Ok(mut frame) = ruzstd::decoding::StreamingDecoder::new(&mut file) {
+        if held.read(&mut frame, f) {
             return true;
         }
     }
@@ -85,23 +93,28 @@ fn is_asset(path: &Path) -> bool {
 /// A zstd frame's first bytes.
 const ZSTD: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
 
-/// Whether `r` holds [`ASSET`], read a piece at a time (a damaged file: what can be read of it).
-fn holds(r: &mut impl Read) -> bool {
-    let keep = ASSET.len() - 1;
-    let mut piece = vec![0u8; 1 << 16];
-    let mut have = 0;
-    loop {
-        let n = match r.read(&mut piece[have..]) {
-            Ok(0) | Err(_) => return false,
-            Ok(n) => n,
-        };
-        have += n;
-        if piece[..have].windows(ASSET.len()).any(|w| w == ASSET.as_bytes()) {
-            return true;
+/// The piece of a file being read: `have` bytes of it, carried from one frame to the next.
+struct Held {
+    piece: Vec<u8>,
+    have: usize,
+    keep: usize,
+}
+
+impl Held {
+    fn read(&mut self, r: &mut dyn Read, f: &mut dyn FnMut(&[u8]) -> bool) -> bool {
+        loop {
+            let n = match r.read(&mut self.piece[self.have..]) {
+                Ok(0) | Err(_) => return false,
+                Ok(n) => n,
+            };
+            self.have += n;
+            if f(&self.piece[..self.have]) {
+                return true;
+            }
+            let from = self.have.saturating_sub(self.keep);
+            self.piece.copy_within(from..self.have, 0);
+            self.have -= from;
         }
-        let from = have.saturating_sub(keep);
-        piece.copy_within(from..have, 0);
-        have -= from;
     }
 }
 

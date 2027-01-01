@@ -281,6 +281,11 @@ impl Kind for Shaders {
         row.files.is_empty()
     }
 
+    /// (nothing of it is taken, and its name is a common word)
+    fn needed(&self, _: &Row, _: &super::needs::Needs) -> bool {
+        false
+    }
+
     fn writer(&self) -> u32 {
         1
     }

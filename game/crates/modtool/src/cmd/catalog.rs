@@ -1,4 +1,5 @@
-//! `mod catalog [folder] [--out DIR] [--game DIR] [--renderer FILE] [--actors A,B,...] [--maps M,N,...] [--all-maps]`: the
+//! `mod catalog [folder] [--out DIR] [--game DIR] [--renderer FILE] [--actors A,B,...] [--maps M,N,...] [--all-maps]
+//! [--for FILE.blend|FOLDER] [--open FILE.blend] [--blender FILE]`: the
 //! game's models and textures a mod names, read from the player's own game into a local catalog for Blender: `game/models/<Actor>.glb`
 //! (each shape's first LOD, its materials pointing at the textures), `game/textures/<Tex>.png`, and `index.json`.
 //! Made on this PC from the player's own game: like `mod data`'s output it never goes in a mod, a package or a
@@ -21,6 +22,10 @@
 //! starts (`type`: `OnPlayerTalk`, `OnNearPlayer`, `OnActorGathering`; `row`: the EventSetting row). A mod's tool reads
 //! them to write a starting file for one of the game's characters.
 //!
+//! `--for` takes what one `.blend` or one mod's folder uses alone ([`needs`]), of every kind, with no mod needed around a
+//! `.blend`: a map someone sent, shown with the reader's own game. `--open` does so, then opens the file in Blender with
+//! the models shown in its stand-ins ([`super::blender`]). Neither writes in the file or the folder.
+//!
 //! The textures are decoded by the game's own renderer library (`longshot_vk`'s `lsvk_texture_decode`, no Vulkan
 //! needed), found in the game folder the files were read by (`--renderer` to name it). Without it the models are still
 //! written, untextured. What the game has and does not read (a map, a schedule, a model, a texture) is named in the
@@ -36,6 +41,8 @@ mod map;
 mod material;
 mod model;
 mod motion;
+mod needs;
+mod shown;
 mod sound;
 mod texture;
 
@@ -45,7 +52,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use build_assets::romfs::Romfs;
-use content::assets::bfres_read;
+use content::assets::{bfres_read, material_read};
 use serde_json::{Value, json};
 
 use crate::args::Args;
@@ -55,10 +62,14 @@ use crate::gamedata;
 use crate::moddir::{self, ModDir};
 use crate::out::Out;
 
+use self::needs::Needs;
+
 /// The catalog's index shape.
 const SHAPE: u32 = 1;
 /// The model writer's version, in each model's stamp: a change of what a model is written as makes them again.
-const WRITER: u32 = 6;
+const WRITER: u32 = 8;
+/// The glTF extension that lays a picture more than once across a UV of 1.
+const LAID: &str = "KHR_texture_transform";
 /// The text files a mod's names are gathered from.
 const TEXT_EXT: [&str; 7] = ["ts", "tsx", "js", "json", "py", "toml", "md"];
 /// The folders never walked (a catalog's own neither, by its index's mark: [`gather`]).
@@ -86,8 +97,23 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
         "catalog",
         args,
         &["--all-maps", "--list", "--yes"],
-        &["--out", "--game", "--renderer", "--actors", "--maps", "--kinds", "--find", "--take"],
+        &[
+            "--out",
+            "--game",
+            "--renderer",
+            "--actors",
+            "--maps",
+            "--kinds",
+            "--find",
+            "--take",
+            "--for",
+            "--open",
+            "--blender",
+        ],
     )?;
+    if a.value("--for").or(a.value("--open")).is_some() {
+        return run_for(&a, cx, out);
+    }
     let asked = kind::asked(&a);
     if asked && (a.has("--all-maps") || a.value("--actors").or(a.value("--maps")).is_some()) {
         return Err(Error::Usage(
@@ -103,15 +129,11 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
         .value("--out")
         .map_or_else(|| cx.cache_dir.join("catalog").join(id.replace('/', ".")), |o| resolved(Path::new(o)));
     refuse_mods(&target)?;
-    // (a folder with an index of something else is not a catalog's: it would be overwritten, and until then a run that
-    // stops half-way would leave game files under an index with no mark)
-    let index_file = target.join("index.json");
-    if index_file.is_file() && !gamedata::is_game_data(&index_file) {
-        return Err(Error::Failed(format!(
-            "--out {}: its index.json is not a catalog's: name another folder",
-            target.display()
-        )));
+    if a.value("--out").is_some() {
+        refuse_checkouts(&target)?;
     }
+    refuse_others(&target)?;
+    let index_file = target.join("index.json");
     // (`--game`: a built game's folder (a runtime) read itself, never the builder's own game: a builder run from
     // elsewhere (a development build) reads the game all the same)
     let game = match a.value("--game") {
@@ -123,7 +145,7 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     if asked {
         let decoder = Renderer::find(a.value("--renderer").map(Path::new), game.game.as_deref())?;
         let mut open = kind::Game::new(reader, decoder);
-        return kind::run(&kind::KINDS, &a, (&id, &game_stamp(&game)), &mut open, &target, out);
+        return kind::run(&kind::KINDS, &a, None, (&id, &game_stamp(&game)), &mut open, &target, out);
     }
     let info = reader.table("ActorInfo")?;
     let models: BTreeMap<String, String> =
@@ -131,7 +153,7 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     let actors_known: BTreeSet<String> = info.iter().map(super::data::row_id).collect();
 
     // (what the command line names is checked before anything is written: a name the game has not is a slip of the hand)
-    let has_texture = |w: &str| romfs.has(&format!("Tex/{w}.bntx.zs"));
+    let has_texture = |w: &str| romfs.has(&texture::file_of(w).0);
     let added = list_of(a.value("--actors"));
     let unknown: Vec<&str> =
         added.iter().map(String::as_str).filter(|w| !actors_known.contains(*w) && !has_texture(w)).collect();
@@ -148,8 +170,7 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     let decoder = Renderer::find(a.value("--renderer").map(Path::new), game.game.as_deref())?;
 
     // the names the folder uses
-    let mut words = BTreeSet::new();
-    gather(&dir, 0, &mut words);
+    let mut words = Needs::of(&dir).words;
     words.extend(added);
     // (whole game maps: their placements, their actors added)
     let folder = Folder::open(&target)?;
@@ -159,8 +180,7 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     // another build, or of a run that stopped half-way, is made again, its maps too: a run adds maps, it never forgets
     // them)
     let stamp = game_stamp(&game);
-    let mut old: Value =
-        std::fs::read(&index_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let mut old = json_of(&index_file)?;
     let same_game = old["game"].as_str() == Some(stamp.as_str());
     if !same_game {
         let before = old["maps"].as_object().cloned().unwrap_or_default();
@@ -263,11 +283,14 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     // (a stamp also says the writer's version: a file of an older one may lack the mark that `mod check` knows it by)
     let model_stamp = format!("{stamp}:w{WRITER}");
     let texture_stamp = format!("{stamp}:w{}", texture::WRITER);
-    let cache_file = target.join(".cache.json");
-    let cache: BTreeMap<String, String> = same_game
-        .then_some(&cache_file)
-        .and_then(|f| serde_json::from_slice(&std::fs::read(f).ok()?).ok())
-        .unwrap_or_default();
+    let cache_file = target.join(CACHE);
+    let cache = if same_game { json_of(&cache_file)? } else { Value::Null };
+    let cache: BTreeMap<String, String> = cache
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, s)| Some((k.clone(), s.as_str()?.to_owned())))
+        .collect();
     // (what an older writer left goes first, whether this run makes it again or not: a picked entry's file is the pick's)
     let picked = listed(&json!({"taken": taken}));
     let (now, before): (BTreeMap<_, _>, BTreeMap<_, _>) = cache
@@ -275,12 +298,8 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
         .partition(|(key, s)| if key.starts_with("texture:") { *s == texture_stamp } else { *s == model_stamp });
     let mut cache = now;
     for key in before.keys() {
-        let rel = match key.split_once(':') {
-            Some(("texture", name)) => format!("game/textures/{name}.png"),
-            Some(("model", name)) => format!("game/models/{name}.glb"),
-            _ => continue,
-        };
-        if own_file(&rel) && !picked.contains(&rel) {
+        let Some(rel) = cached_file(key) else { continue };
+        if !picked.contains(&rel) {
             folder.forget(&rel)?;
         }
     }
@@ -315,14 +334,14 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
                 // (one the reader refuses is said and passed over, never the end of the run: the rest of a whole map's
                 // models would be made again at each run, up to the same one)
                 let read = reader.read(&rel).map_err(|e| e.to_string());
-                let model = match read.and_then(|b| bfres_read::read(&b).map_err(|e| e.to_string())) {
-                    Ok(model) => model,
+                let (file, model, pictures) = match read.and_then(|b| written(actor, &b).map_err(|e| e.to_string())) {
+                    Ok(made) => made,
                     Err(e) => {
                         missing.push(format!("{rel} (not read: {e})"));
                         continue;
                     }
                 };
-                folder.put(&glb_rel, &glb(actor, &model))?;
+                folder.put(&glb_rel, &file)?;
                 made += 1;
                 // (a shape it lost is said at each run: such a model is read again, never kept)
                 if model.unread.is_empty() {
@@ -331,7 +350,7 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
                     cache.remove(&key);
                     missing.push(format!("{rel} ({})", model.unread.join("; ")));
                 }
-                model.materials.into_iter().flat_map(|m| m.textures).collect()
+                pictures
             }
         };
         let used: Vec<String> = names.into_iter().filter(|t| has_texture(t)).collect();
@@ -360,7 +379,7 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
             untextured += 1;
             continue;
         };
-        let rel = format!("Tex/{tex}.bntx.zs");
+        let (rel, layer) = texture::file_of(tex);
         let b = match reader.read(&rel) {
             Ok(b) => b,
             Err(e) => {
@@ -368,7 +387,7 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
                 continue;
             }
         };
-        match texture::png(&b, dec) {
+        match texture::png(&b, layer, dec) {
             Ok(png) => {
                 folder.put(&png_rel, &png)?;
                 cache.insert(key, texture_stamp.clone());
@@ -397,8 +416,8 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
         "missing": missing,
     });
     folder.put("index.json", marked(&index)?.as_bytes())?;
-    let c = serde_json::to_string_pretty(&cache).map_err(|e| Error::Failed(e.to_string()))? + "\n";
-    folder.put(".cache.json", c.as_bytes())?;
+    shown::write(&folder, &index)?;
+    folder.put(CACHE, kind::noted(&json!(cache)).as_bytes())?;
     out.line(format!(
         "wrote {}: {} actors, {} textures ({made} made, {kept} kept){} (made of your own game: never commit or ship it)",
         target.display(),
@@ -408,6 +427,88 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     ));
     out.result(json!({"folder": target.display().to_string(), "made": made, "kept": kept, "missing": missing}));
     Ok(())
+}
+
+/// `mod catalog --for` or `--open`: what one `.blend` or one mod's folder uses, and Blender with it.
+fn run_for(a: &Args, cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
+    let others = ["--actors", "--maps", "--find", "--take"].iter().any(|o| a.value(o).is_some());
+    if others || a.has("--all-maps") || a.has("--list") || !a.at_most("catalog", 0)?.is_empty() {
+        return Err(Error::Usage("mod catalog: --for and --open are a run of their own, with --kinds alone".into()));
+    }
+    let (open, given) = (a.value("--open"), a.value("--open").or(a.value("--for")).unwrap_or_default());
+    if open.is_some() && a.value("--for").is_some() {
+        return Err(Error::Usage("mod catalog: --open takes what its file needs already, without --for".into()));
+    }
+    let path = resolved(Path::new(given));
+    let is_blend = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("blend"));
+    if !(path.is_file() && is_blend || path.is_dir() && open.is_none()) {
+        let what = if open.is_some() { "a .blend file" } else { "a .blend file or a mod's folder" };
+        return Err(Error::Failed(format!("{}: {what} is needed", path.display())));
+    }
+    // (found before anything is taken: the run is for nothing without it)
+    let absolute = |f: &str| resolved(Path::new(f));
+    let blender = open.map(|_| super::blender::find(a.value("--blender").map(absolute))).transpose()?;
+    let (id, own) = place(cx, &path)?;
+    let target = a.value("--out").map_or(own, absolute);
+    refuse_mods(&target)?;
+    if a.value("--out").is_some() {
+        refuse_checkouts(&target)?;
+    }
+    refuse_others(&target)?;
+    let game = match a.value("--game") {
+        Some(g) => super::data::open_game_at(&absolute(g)),
+        None => super::data::open_game(cx),
+    };
+    let game = match game {
+        // (no game on this PC: the stand-ins are shown as they are)
+        Err(e) if open.is_some() => {
+            out.line(format!("nothing taken: {e}"));
+            None
+        }
+        game => Some(game?),
+    };
+    if let Some(game) = game {
+        let reader = super::data::Reader::new(game.romfs.as_ref())?;
+        let decoder = Renderer::find(a.value("--renderer").map(Path::new), game.game.as_deref())?;
+        let mut read = kind::Game::new(reader, decoder);
+        let needs = Needs::of(&path);
+        kind::run(&kind::KINDS, a, Some(&needs), (&id, &game_stamp(&game)), &mut read, &target, out)?;
+    } else if let Ok(index) = std::fs::read(target.join("index.json")) {
+        // (what an earlier run took is shown without a game)
+        shown::write(&Folder::open(&target)?, &serde_json::from_slice(&index).unwrap_or_default())?;
+    }
+    let Some(blender) = blender else { return Ok(()) };
+    let scratch =
+        crate::download::ScratchDir::new(cx.cache_dir.join("tmp").join(format!("blender-{}", std::process::id())))?;
+    let script = scratch.path().join(super::blender::STAND_INS.0);
+    let ask = scratch.path().join("ask.json");
+    for (file, text) in [(&script, super::blender::STAND_INS.1), (&ask, &json!({"catalog": target}).to_string())] {
+        std::fs::write(file, text).map_err(|e| Error::io(file, e))?;
+    }
+    out.line(format!("{} is open in Blender: N in the 3D view, then the Longshot tab", path.display()));
+    // (what it says goes where our own notes do: the script warns there of what a save should not hold)
+    let ours = || std::process::Stdio::from(std::io::stderr());
+    let mut run = std::process::Command::new(&blender);
+    run.arg(&path).arg("--python").arg(&script).arg("--").arg(&ask).stdout(ours()).stderr(ours());
+    let ended = run.status().map_err(|e| Error::Failed(format!("{}: did not start: {e}", blender.display())))?;
+    if !ended.success() {
+        return Err(Error::Failed(format!(
+            "{}: ended with an error ({ended}): what it said is above",
+            blender.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Whose catalog the one for `path` is, and the folder it is in: of the mod it is in (`mod catalog`'s own), else of the
+/// file by its name.
+pub(crate) fn place(cx: &BuilderCx<'_>, path: &Path) -> Result<(String, PathBuf)> {
+    let id = match path.ancestors().find(|d| api::manifest::file::has(d)) {
+        Some(root) => ModDir::open(root)?.manifest()?.id.clone(),
+        None => path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+    };
+    let word = kind::file("catalog", &id.replace('/', "."), "");
+    Ok((id, cx.cache_dir.join(word)))
 }
 
 /// The files a catalog's index lists, in its own folders alone (`game/models/<name>.glb`): an index is a file anyone may
@@ -463,6 +564,85 @@ fn refuse_mods(target: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Refuses a folder that holds something else than a catalog: one with a list or an index of its own, which would be
+/// overwritten and the files an index names removed (and until then a run that stops half-way would leave game files
+/// under an index with no mark), or with a `.gitignore` of its own, which does not pass the game's files over. One that is
+/// there and can't be read is refused too: it is not known to be a catalog's.
+fn refuse_others(target: &Path) -> Result<()> {
+    let there = |f: &str| is_there(&target.join(f));
+    let other = |f: &&str| there(f) && !is_noted(&target.join(f));
+    let read = |f: &str| std::fs::read(target.join(f)).ok();
+    let file = if let Some(file) = ["index.json", kind::LIST_FILE, shown::FILE].into_iter().find(other) {
+        file
+    } else if other(&CACHE) && !read(CACHE).is_some_and(|c| old_cache(&c)) {
+        CACHE
+    } else if there(".gitignore") && read(".gitignore").as_deref() != Some(IGNORE_ALL) {
+        ".gitignore"
+    } else {
+        return Ok(());
+    };
+    Err(Error::Failed(format!(
+        "--out {}: its {file} is not a catalog's, or can't be read: name another folder",
+        target.display()
+    )))
+}
+
+/// Whether something is at `path`, a link that leads nowhere too, and what can't be looked at.
+fn is_there(path: &Path) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    !std::fs::symlink_metadata(path).is_err_and(|e| matches!(e.kind(), NotFound | NotADirectory))
+}
+
+/// Whether the file at `path` is a JSON of a catalog's: with the notice, and not `mod data`'s document, which has it too.
+fn is_noted(path: &Path) -> bool {
+    const DATA: &[u8] = b"{\"data\":";
+    let mut start = [0u8; DATA.len()];
+    let read = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut start));
+    read.is_ok() && start != *DATA && gamedata::is_game_data(path)
+}
+
+/// The file a key of the cache (`model:NAME`, `texture:NAME`) is of.
+fn cached_file(key: &str) -> Option<String> {
+    let rel = match key.split_once(':')? {
+        ("texture", name) => format!("game/textures/{name}.png"),
+        ("model", name) => format!("game/models/{name}.glb"),
+        _ => return None,
+    };
+    own_file(&rel).then_some(rel)
+}
+
+/// Whether `text` is a cache as `mod catalog` wrote it before it had the notice: each key `model:NAME` or `texture:NAME`,
+/// each value a stamp (`<the game>:<size>:<time or hash>`, then the writer's `:w<n>`, which the first ones had not).
+/// An empty one is: it says nothing that could be lost.
+fn old_cache(text: &[u8]) -> bool {
+    let number = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    let stamp = |s: &str| {
+        let parts: Vec<&str> = s.split(':').collect();
+        let game = matches!(&parts[..], [at, size, time, ..] if !at.is_empty() && number(size)
+            && !time.is_empty() && time.bytes().all(|b| b.is_ascii_hexdigit()));
+        let writer = |w: &&str| w.strip_prefix('w').is_some_and(number);
+        game && parts.len() <= 4 && parts.get(3).is_none_or(writer)
+    };
+    let entry = |(k, s): (&String, &String)| (k.starts_with("model:") || k.starts_with("texture:")) && stamp(s);
+    serde_json::from_slice::<BTreeMap<String, String>>(text).is_ok_and(|c| c.iter().all(entry))
+}
+
+/// The JSON of a file of the catalog's own; null where there is none, or one that is damaged. One that can't be read is an
+/// error: it would be written over as if there were none, and what it says forgotten.
+fn json_of(file: &Path) -> Result<Value> {
+    match std::fs::read(file) {
+        Ok(text) => Ok(serde_json::from_slice(&text).unwrap_or_default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
+        Err(e) => Err(Error::io(file, e)),
+    }
+}
+
+/// What each entry was made from: the game's stamp and the writer's, by entry, after the notice.
+const CACHE: &str = ".cache.json";
+
+/// The `.gitignore` of a catalog's folder: git passes all of it over, wherever it is or is moved to.
+const IGNORE_ALL: &[u8] = b"*\n";
+
 /// A catalog's folder, the one way its files are written and removed: each only where the folder really is, looked at
 /// again every time, so a link made in it (before the run or during it) never leads a file elsewhere.
 #[derive(Debug)]
@@ -470,6 +650,8 @@ struct Folder {
     target: PathBuf,
     /// Where it (the empty name) and each of its own folders really is.
     real: BTreeMap<&'static str, PathBuf>,
+    /// The files its index or its cache says were written there before.
+    written: BTreeSet<String>,
 }
 
 impl Folder {
@@ -479,7 +661,11 @@ impl Folder {
         let io = |e| Error::io(target, e);
         std::fs::create_dir_all(target).map_err(io)?;
         refuse_mods(target)?;
-        let mut folder = Self { target: target.to_path_buf(), real: BTreeMap::new() };
+        refuse_others(target)?;
+        let mut written: BTreeSet<String> = listed(&json_of(&target.join("index.json"))?).into_iter().collect();
+        let cache = json_of(&target.join(CACHE))?;
+        written.extend(cache.as_object().into_iter().flatten().filter_map(|(key, _)| cached_file(key)));
+        let mut folder = Self { target: target.to_path_buf(), real: BTreeMap::new(), written };
         let root = target.canonicalize().map_err(io)?;
         for name in folders().into_keys() {
             let own = folder.path(name);
@@ -491,6 +677,7 @@ impl Folder {
             folder.real.insert(name, real);
         }
         folder.real.insert("", root);
+        folder.put(".gitignore", IGNORE_ALL)?;
         Ok(folder)
     }
 
@@ -508,9 +695,24 @@ impl Folder {
         if self.real.get(inside) == Some(&real) { Ok(file) } else { Err(leads_out(folder)) }
     }
 
+    /// The same, of a file the catalog may write over or remove: none is there, or one that an earlier run wrote (the
+    /// index or the cache says so, or the file itself: a run that stopped has listed nothing). Anything else of that name
+    /// is somebody's own. (The files beside its folders are looked at as it is opened.)
+    fn mine(&self, rel: &str) -> Result<PathBuf> {
+        let file = self.at(rel)?;
+        let known = !rel.contains('/') || self.written.contains(rel);
+        if known || !is_there(&file) || gamedata::is_asset(&file) || is_noted(&file) {
+            return Ok(file);
+        }
+        Err(Error::Failed(format!(
+            "{}: there already, and not written by mod catalog: move it, or name another folder",
+            file.display()
+        )))
+    }
+
     /// Its file `rel`, written whole.
     fn put(&self, rel: &str, bytes: &[u8]) -> Result<()> {
-        let file = self.at(rel)?;
+        let file = self.mine(rel)?;
         // (the file it is written in first is a new one, never a link left there under its name)
         if let Some(name) = file.file_name() {
             remove(&file.with_file_name(format!(".{}.part", name.to_string_lossy())))?;
@@ -520,7 +722,7 @@ impl Folder {
 
     /// Its file `rel` removed, if it is there.
     fn forget(&self, rel: &str) -> Result<()> {
-        remove(&self.at(rel)?)
+        remove(&self.mine(rel)?)
     }
 }
 
@@ -580,9 +782,32 @@ fn resolved(p: &Path) -> PathBuf {
 
 /// The mod whose folder `target` is in, by its path or by where it really is (a link to a mod's folder).
 fn mod_around(target: &Path) -> Option<PathBuf> {
+    around(target).into_iter().flatten().find(|d| api::manifest::file::has(d))
+}
+
+/// The folders around `target`, itself first: by its path, then by where it really is.
+fn around(target: &Path) -> [Vec<PathBuf>; 2] {
+    let up = |p: &Path| p.ancestors().map(Path::to_path_buf).collect::<Vec<_>>();
     let real = target.ancestors().find_map(|d| d.canonicalize().ok());
-    let real = real.as_deref().into_iter().flat_map(Path::ancestors);
-    target.ancestors().chain(real).find(|d| api::manifest::file::has(d)).map(Path::to_path_buf)
+    [up(target), real.as_deref().map(up).unwrap_or_default()]
+}
+
+/// Refuses an `--out` in a git checkout, where one `git add` takes the game's files along. A folder git is told to pass
+/// over whole (a `.gitignore` of `*`, as a catalog's own) is none of it. (The default folder is not asked about: a home
+/// folder kept in git holds it.)
+fn refuse_checkouts(target: &Path) -> Result<()> {
+    let passed_over = |d: &Path| std::fs::read_to_string(d.join(".gitignore")).is_ok_and(|t| t.trim() == "*");
+    // (`.git` is a file in a worktree and in a submodule)
+    let checkout = |folders: &Vec<PathBuf>| {
+        folders.iter().take_while(|d| !passed_over(d)).find(|d| d.join(".git").exists()).cloned()
+    };
+    let Some(repository) = around(target).iter().find_map(checkout) else { return Ok(()) };
+    Err(Error::Failed(format!(
+        "--out {}: inside the git repository {}: the catalog is your own game's files, which one `git add` would take \
+         along: name a folder outside it, or leave --out away",
+        target.display(),
+        repository.display()
+    )))
 }
 
 /// A game map's placement files, its `_Static` one then its `_Dynamic` one, with the layer each is.
@@ -851,44 +1076,6 @@ fn game_stamp(game: &super::data::GameFiles) -> String {
     format!("{place:08x}:{}:{:08x}", tables.len(), content::patch::flag_hash(text.as_bytes()))
 }
 
-/// Every word with an underscore of the folder's text files and `.glb` JSON chunks (a catalog in it left out: the game's
-/// names, not the mod's).
-fn gather(dir: &Path, depth: usize, words: &mut BTreeSet<String>) {
-    if gamedata::is_game_data(&dir.join("index.json")) {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(kind) = entry.file_type() else { continue };
-        let path = entry.path();
-        if kind.is_dir() {
-            if depth < 32 && !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
-                gather(&path, depth + 1, words);
-            }
-            continue;
-        }
-        if !kind.is_file() {
-            continue;
-        }
-        let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-        let text = if TEXT_EXT.contains(&ext.as_str()) {
-            entry.metadata().is_ok_and(|m| m.len() <= TEXT_MAX).then(|| std::fs::read(&path).ok()).flatten()
-        } else if ext == "glb" {
-            glb_json(&path)
-        } else {
-            None
-        };
-        if let Some(t) = text {
-            for w in t.split(|c: &u8| !(c.is_ascii_alphanumeric() || *c == b'_')) {
-                if w.len() >= 4 && w.len() <= 96 && w.contains(&b'_') && w[0].is_ascii_alphabetic() {
-                    words.insert(String::from_utf8_lossy(w).into_owned());
-                }
-            }
-        }
-    }
-}
-
 /// A `.glb`'s JSON chunk, its first, read alone: the names are in it, whatever the size of the shapes and pictures after.
 fn glb_json(path: &Path) -> Option<Vec<u8>> {
     let mut f = std::fs::File::open(path).ok()?;
@@ -905,10 +1092,52 @@ fn glb_json(path: &Path) -> Option<Vec<u8>> {
     (json.len() as u64 == len).then_some(json)
 }
 
+/// The model of a game file, unpacked: its `.glb`, what was read, and the pictures it goes with.
+fn written(
+    name: &str,
+    file: &[u8],
+) -> std::result::Result<(Vec<u8>, bfres_read::Model, Vec<String>), bfres_read::ReadError> {
+    let mut model = bfres_read::read(file)?;
+    let seen = material_read::seen(file);
+    let pictures = pictures(&model, &seen);
+    let glb = glb(name, &model, &seen);
+    model.unread.extend(unseen(&model, &seen));
+    Ok((glb, model, pictures))
+}
+
+/// What is said of a model nothing of which is drawn: a fade, a shadow's board, what closes a room from outside. Its
+/// stand-in stays a box.
+fn unseen(m: &bfres_read::Model, seen: &[material_read::Seen]) -> Option<String> {
+    let none = !m.primitives.is_empty() && !m.primitives.iter().any(|p| drawn(m, seen, p));
+    none.then(|| "nothing of it is drawn: it is a fade or a shadow, never seen itself".to_owned())
+}
+
+/// Whether a shape is drawn. One whose material names no texture is a fade or effect shell the game draws over the model
+/// only in passing: it hides the model in Blender, as does one that is never seen itself (what only throws a tree's
+/// shadow, or stops the light behind a wall).
+fn drawn(m: &bfres_read::Model, seen: &[material_read::Seen], p: &bfres_read::Primitive) -> bool {
+    let never = seen.get(p.material).is_some_and(|s| s.never);
+    let textured = m.materials.get(p.material).is_some_and(|mat| !mat.textures.is_empty());
+    !p.positions.is_empty() && !p.indices.is_empty() && textured && !never
+}
+
+/// The layer of the game's grounds a material with no colour of its own is drawn with, and how it is laid.
+fn ground_of(m: &bfres_read::Material, seen: Option<&material_read::Seen>) -> Option<(u32, [f32; 2])> {
+    seen.and_then(|s| s.ground).filter(|_| m.albedo().is_none())
+}
+
+/// The pictures of a model: those its materials name, and the layers of the grounds they are drawn with.
+fn pictures(m: &bfres_read::Model, seen: &[material_read::Seen]) -> Vec<String> {
+    let grounds = m.materials.iter().enumerate().filter_map(|(i, mat)| ground_of(mat, seen.get(i)));
+    let named = m.materials.iter().flat_map(|mat| mat.textures.iter().cloned());
+    named.chain(grounds.map(|(layer, _)| texture::ground(layer))).collect()
+}
+
 /// A model as a binary glTF: one mesh, one primitive a shape, a material per game material (its albedo the
 /// `../textures/<Tex>.png` beside it), the shapes' names kept. A model of more than one bone has its skeleton, by the
-/// names `mod skeleton` gives, and its shapes hang on it.
-pub(crate) fn glb(name: &str, m: &bfres_read::Model) -> Vec<u8> {
+/// names `mod skeleton` gives, and its shapes hang on it. `seen` is what is seen of each material (one it has not is drawn
+/// whole).
+pub(crate) fn glb(name: &str, m: &bfres_read::Model, seen: &[material_read::Seen]) -> Vec<u8> {
     let mut bin: Vec<u8> = Vec::new();
     let mut views = Vec::new();
     let mut accessors = Vec::new();
@@ -922,13 +1151,7 @@ pub(crate) fn glb(name: &str, m: &bfres_read::Model) -> Vec<u8> {
     };
     let mut prims = Vec::new();
     let skinned = m.bones.len() > 1;
-    for p in &m.primitives {
-        // (a shape whose material names no texture is a fade or effect shell the game draws over the model only in
-        // passing: left out, or it hides the model in Blender)
-        let textured = m.materials.get(p.material).is_some_and(|mat| !mat.textures.is_empty());
-        if p.positions.is_empty() || p.indices.is_empty() || !textured {
-            continue;
-        }
+    for p in m.primitives.iter().filter(|p| drawn(m, seen, p)) {
         let f3 = |v: &[[f32; 3]]| v.iter().flat_map(|a| a.iter().flat_map(|c| c.to_le_bytes())).collect::<Vec<u8>>();
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
         for q in &p.positions {
@@ -991,13 +1214,27 @@ pub(crate) fn glb(name: &str, m: &bfres_read::Model) -> Vec<u8> {
     let materials: Vec<Value> = m
         .materials
         .iter()
-        .map(|mat| {
+        .enumerate()
+        .map(|(i, mat)| {
             let mut v = json!({"name": crate::gamedata::marked(&mat.name),
                 "extras": {(crate::gamedata::ASSET): name, "name": mat.name, "textures": mat.textures},
                 "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.9}});
-            if let Some(alb) = mat.albedo() {
+            let ground = ground_of(mat, seen.get(i));
+            let layer = ground.map(|(layer, _)| texture::ground(layer));
+            if let Some(alb) = mat.albedo().or(layer.as_deref()) {
                 v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": image_of(alb, &mut images)});
+                if let Some((_, times)) = ground.filter(|(_, times)| *times != [1.0, 1.0]) {
+                    v["pbrMetallicRoughness"]["baseColorTexture"]["extensions"] = json!({(LAID): {"scale": times}});
+                }
                 v["extras"]["game_texture"] = json!(alb);
+                if let Some([r, g, b]) = seen.get(i).and_then(|s| s.tint) {
+                    v["pbrMetallicRoughness"]["baseColorFactor"] = json!([r, g, b, 1.0]);
+                }
+                // (seen from both sides too, as glTF's default is not: a leaf is one card)
+                if seen.get(i).is_some_and(|s| s.cut) {
+                    v["alphaMode"] = json!("MASK");
+                    v["doubleSided"] = json!(true);
+                }
             }
             // (the game's normal maps hold two channels, x and y: a glTF normal map wants three, so it is named in
             // extras only, for the Blender materials to rebuild z from)
@@ -1007,7 +1244,7 @@ pub(crate) fn glb(name: &str, m: &bfres_read::Model) -> Vec<u8> {
             v
         })
         .collect();
-    let doc = json!({
+    let mut doc = json!({
         "asset": {"version": "2.0", "generator": "Longshot.exe mod catalog (made of your own game's model: never ship it)"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
@@ -1020,8 +1257,11 @@ pub(crate) fn glb(name: &str, m: &bfres_read::Model) -> Vec<u8> {
         "bufferViews": views,
         "buffers": [{"byteLength": bin.len()}],
     });
+    let laid = |m: &Value| m["pbrMetallicRoughness"]["baseColorTexture"]["extensions"].is_object();
+    if doc["materials"].as_array().is_some_and(|all| all.iter().any(laid)) {
+        doc["extensionsUsed"] = json!([LAID]);
+    }
     // (a model with no drawn shape, only effect shells, is a node with no mesh: glTF wants a mesh's primitives)
-    let mut doc = doc;
     if !prims.is_empty() {
         doc["nodes"][0]["mesh"] = json!(0);
         doc["meshes"] = json!([{"name": crate::gamedata::marked(name), "primitives": prims,
@@ -1153,7 +1393,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let g = glb("Obj_Pot", &m);
+        let g = glb("Obj_Pot", &m, &[]);
         let (json, bin) = content::assets::gltf::glb(&g).expect("a glb");
         let v: Value = serde_json::from_slice(json).unwrap();
         assert_eq!(v["nodes"][0]["extras"]["catalog"], 1);
@@ -1169,6 +1409,61 @@ mod tests {
         assert_eq!(v["materials"][0]["extras"]["game_texture"], "Pot_Alb");
         assert_eq!(v["accessors"][0]["count"], 3);
         assert_eq!(bin.map_or(0, <[u8]>::len) % 4, 0);
+        assert_eq!(v["materials"][0]["alphaMode"], Value::Null, "drawn whole");
+
+        // (leaves are cut out by their picture, and what only throws their shadow is not drawn)
+        let again = |seen| {
+            let g = glb("Obj_Tree", &m, &[seen]);
+            serde_json::from_slice::<Value>(content::assets::gltf::glb(&g).expect("a glb").0).expect("JSON")
+        };
+        let cut = again(material_read::Seen { cut: true, ..Default::default() });
+        assert_eq!((&cut["materials"][0]["alphaMode"], cut["meshes"].is_array()), (&json!("MASK"), true));
+        let never = material_read::Seen { cut: true, never: true, ..Default::default() };
+        assert_eq!(again(never)["meshes"], Value::Null);
+        assert!(unseen(&m, &[never]).is_some_and(|w| w.starts_with("nothing of it is drawn")), "and it is said");
+        assert_eq!(unseen(&m, &[]), None);
+        assert_eq!(unseen(&bfres_read::Model::default(), &[]), None, "no shape read: each says why itself");
+    }
+
+    #[test]
+    fn a_tint_is_laid_over_the_picture() {
+        let wall = bfres_read::Material { name: "Wall".into(), textures: vec!["Wall_Alb".into()] };
+        let m = bfres_read::Model { materials: vec![wall], ..Default::default() };
+        let tint = |tint| {
+            let g = glb("Fake", &m, &[material_read::Seen { tint, ..Default::default() }]);
+            let v: Value = serde_json::from_slice(content::assets::gltf::glb(&g).expect("a glb").0).expect("JSON");
+            v["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"].clone()
+        };
+        assert_eq!(tint(Some([1.0, 0.5, 0.25])), json!([1.0, 0.5, 0.25, 1.0]));
+        assert_eq!(tint(None), Value::Null);
+    }
+
+    #[test]
+    fn a_ground_shows_the_layer_the_game_draws_it_with() {
+        let mat = |name: &str, textures: &[&str]| bfres_read::Material {
+            name: name.into(),
+            textures: textures.iter().map(|t| (*t).to_owned()).collect(),
+        };
+        let m = bfres_read::Model {
+            materials: vec![mat("Earth", &["MaterialAlb"]), mat("Path", &["MaterialAlb"]), mat("Wall", &["Wall_Alb"])],
+            ..Default::default()
+        };
+        let on = |layer, times| material_read::Seen { ground: Some((layer, times)), ..Default::default() };
+        // (a wall the ground runs up keeps its own colour)
+        let seen = [on(6, [1.0, 1.0]), on(29, [3.0, 3.0]), on(6, [1.0, 1.0])];
+        let g = glb("Fake", &m, &seen);
+        let v: Value = serde_json::from_slice(content::assets::gltf::glb(&g).expect("a glb").0).expect("JSON");
+        let uris: Vec<&str> = (0..3).filter_map(|i| v["images"][i]["uri"].as_str()).collect();
+        assert_eq!(
+            uris,
+            ["../textures/MaterialAlb.6.png", "../textures/MaterialAlb.29.png", "../textures/Wall_Alb.png"]
+        );
+        let laid = |i: usize| &v["materials"][i]["pbrMetallicRoughness"]["baseColorTexture"]["extensions"];
+        assert_eq!((laid(0), laid(2)), (&Value::Null, &Value::Null));
+        assert_eq!(laid(1)["KHR_texture_transform"]["scale"], json!([3.0, 3.0]));
+        assert_eq!(v["extensionsUsed"], json!(["KHR_texture_transform"]));
+        let named = ["MaterialAlb", "MaterialAlb", "Wall_Alb", "MaterialAlb.6", "MaterialAlb.29"];
+        assert_eq!(pictures(&m, &seen), named, "each layer is written with it");
     }
 
     /// A model's bones at rest leave each vertex where it is, one carried whole and one by two bones: what a skin wrongly
@@ -1200,7 +1495,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let g = glb("Npc", &m);
+        let g = glb("Npc", &m, &[]);
         let (json, bin) = content::assets::gltf::glb(&g).expect("a glb");
         let (v, bin): (Value, &[u8]) = (serde_json::from_slice(json).unwrap(), bin.unwrap());
         assert_eq!((&v["scenes"][0]["nodes"], &v["skins"][0]["joints"]), (&json!([0, 1]), &json!([1, 2])));
@@ -1257,8 +1552,7 @@ mod tests {
         s.write("m/src/catalog/a.ts", "const look = \"Npc_Goron_GON_001\";");
         s.write("m/game/index.json", format!("{{\"catalog\": 1, \"notice\": \"{}\"}}", gamedata::NOTICE));
         s.write("m/game/maps.json", "Obj_Of_A_Catalog_A");
-        let mut w = BTreeSet::new();
-        gather(&s.path().join("m"), 0, &mut w);
+        let w = Needs::of(&s.path().join("m")).words;
         assert!(
             w.contains("Land_Goron_Prop_A_75") && w.contains("CmnTex_Rock_A_Alb") && w.contains("Npc_Goron_GON_001")
         );
@@ -1279,8 +1573,7 @@ mod tests {
         glb.resize(TEXT_MAX as usize + 1, 0);
         s.write("m/large.glb", &glb);
         s.write("m/short.glb", &glb[..24]);
-        let mut w = BTreeSet::new();
-        gather(&s.path().join("m"), 0, &mut w);
+        let w = Needs::of(&s.path().join("m")).words;
         assert_eq!(w, BTreeSet::from(["Npc_Fake_Baker".to_owned()]));
     }
 
@@ -1564,7 +1857,7 @@ mod tests {
     fn catalog(b: &crate::testing::FakeBuilder, m: &str, out: &Path, args: &[&str]) -> (Value, String) {
         let out_dir = out.to_string_lossy();
         let (r, text) = b.run(&[&["catalog", m, "--out", &*out_dir][..], args].concat());
-        assert!(r.is_ok(), "{text}");
+        assert!(r.is_ok(), "{r:?}: {text}");
         let index = std::fs::read(out.join("index.json")).expect("the index");
         (serde_json::from_slice(&index).expect("JSON"), text)
     }
@@ -1824,8 +2117,8 @@ mod tests {
         let (one, two) = (v.path().join("one"), v.path().join("two"));
         catalog(&b, &m, &out, &["--game", &*one.to_string_lossy(), "--actors", "Obj_Fake_Pot,Obj_Only_One"]);
         // (the first game's picture, as a renderer makes it, and a model a stopped run of it left unlisted)
-        v.write("out/game/textures/Obj_Fake_Pot_Alb.png", "the first game's");
-        v.write("out/game/models/Obj_Bad_Jar.glb", "the first game's");
+        v.write("out/game/textures/Obj_Fake_Pot_Alb.png", "the first game's, longshot_catalog");
+        v.write("out/game/models/Obj_Bad_Jar.glb", "the first game's, longshot_catalog");
         v.write("out/game/models/mine.txt", "the author's");
         v.write("beside.glb", "the author's");
         let index = std::fs::read_to_string(out.join("index.json")).expect("the index");
@@ -1943,20 +2236,150 @@ mod tests {
         assert_eq!(index["actors"], json!({}));
     }
 
-    /// HumanBean 8876: a folder with another tool's `index.json` is refused, and left as it is.
+    /// HumanBean 8876: a folder with another tool's `index.json`, `list.jsonl`, `blender.json` or `.cache.json`, or a
+    /// `.gitignore` of its own, is refused by every run that writes in it, and left as it is.
     #[test]
-    fn a_folder_with_an_index_of_something_else_is_refused() {
+    fn a_folder_with_files_of_something_else_is_refused() {
         let v = Scratch::new("catalog-out");
         fake_game(&v, "game", &["Obj_Fake_Pot"]);
         let m = fake_mod(&v);
-        v.write("site/index.json", "{\"pages\": []}");
+        // (an index that names a file as a catalog's does: it would be removed)
+        let data = format!("{{\"data\":1,\"notice\":\"{}\",\"lists\":{{}}}}", gamedata::NOTICE);
+        let own = [
+            ("data/index.json", data.as_str()),
+            ("site/index.json", "{\"actors\": {\"Pot\": {\"file\": \"game/models/Pot.glb\"}}}"),
+            ("notes/.gitignore", "/drafts\n"),
+            ("scene/blender.json", "{\"actors\": {}}"),
+            ("log/list.jsonl", "{\"mine\": 1}\n"),
+            ("tool/.cache.json", "{\"pages\": [1]}"),
+            ("theme/.cache.json", "{\"theme\": \"dark\"}"),
+            ("build/.cache.json", "{\"model:car\": \"v2\"}"),
+        ];
+        v.write("site/game/models/Pot.glb", "mine");
+        v.write("cave.blend", b"BLENDER\0Obj_Fake_Pot\0");
+        let blend = v.path().join("cave.blend").display().to_string();
         let mut b = crate::testing::FakeBuilder::new("catalog-out");
         b.version_dir = Some(v.path().join("game"));
-        let site = v.path().join("site");
-        let (r, text) = b.run(&["catalog", &m, "--out", &site.to_string_lossy()]);
-        assert!(r.is_err_and(|e| e.to_string().contains("not a catalog's")), "{text}");
-        assert_eq!(std::fs::read_to_string(site.join("index.json")).expect("its own"), "{\"pages\": []}");
-        assert_eq!(std::fs::read_dir(&site).expect("the folder").count(), 1, "nothing written in it");
+        for (file, text) in own {
+            v.write(file, text);
+            let (name, _) = file.split_once('/').expect("its folder");
+            let out = v.path().join(name);
+            let count = || std::fs::read_dir(&out).expect("the folder").count();
+            let before = count();
+            for run in [&["catalog", &*m][..], &["catalog", &m, "--list"], &["catalog", "--for", &blend]] {
+                let (r, said) = b.run(&[run, &["--out", &out.to_string_lossy()]].concat());
+                assert!(r.is_err_and(|e| e.to_string().contains("not a catalog's")), "{file}, {run:?}: {said}");
+                assert_eq!(std::fs::read_to_string(v.path().join(file)).expect("its own"), text, "{run:?}");
+                assert_eq!(count(), before, "{file}, {run:?}: nothing written in it");
+            }
+        }
+        assert!(v.path().join("site/game/models/Pot.glb").is_file(), "nothing removed");
+
+        // (one that is there and can't be read is not taken for none: a folder, which no PC reads as a file, and a link to
+        // nothing)
+        let refused = |name: &str, file: &str| {
+            let out = v.path().join(name);
+            let (r, said) = b.run(&["catalog", &m, "--list", "--out", &out.to_string_lossy()]);
+            assert!(r.is_err_and(|e| e.to_string().contains("or can't be read")), "{file}: {said}");
+            assert_eq!(std::fs::read_dir(&out).expect("the folder").count(), 1, "{file}: nothing written beside it");
+        };
+        for (i, file) in
+            ["index.json", "list.jsonl", "blender.json", ".cache.json", ".gitignore"].into_iter().enumerate()
+        {
+            v.write(&format!("dir{i}/{file}/mine.txt"), "mine");
+            refused(&format!("dir{i}"), file);
+            #[cfg(unix)]
+            {
+                std::fs::create_dir(v.path().join(format!("link{i}"))).expect("a folder");
+                let link = v.path().join(format!("link{i}/{file}"));
+                std::os::unix::fs::symlink("nowhere", link).expect("a link");
+                refused(&format!("link{i}"), file);
+            }
+        }
+        assert!(json_of(&v.path().join("dir0/index.json")).is_err(), "nor by a run that is past that");
+        assert_eq!(json_of(&v.path().join("dir0/none.json")).expect("none"), Value::Null);
+    }
+
+    /// A file of somebody's own under a name the catalog writes in its own folders is never replaced nor removed: the run
+    /// says which, and a pick goes on with the rest. Nor is it listed, or the next run would take it for the catalog's.
+    #[test]
+    fn a_file_of_somebody_s_own_in_its_folders_stays() {
+        let v = Scratch::new("catalog-own");
+        fake_game(&v, "game", &["Obj_Fake_Pot", "Obj_Fake_Jar"]);
+        let m = fake_mod(&v);
+        let mut b = crate::testing::FakeBuilder::new("catalog-own");
+        b.version_dir = Some(v.path().join("game"));
+        let out = v.path().join("out");
+        let mine = v.write("out/game/models/Obj_Fake_Pot.glb", "mine");
+        let picked = v.write("out/game/model-files/Fake.Obj_Fake_Pot.glb", "mine too");
+        let out_dir = out.to_string_lossy();
+        // (the picks first: after a mod's run that stopped in a new folder, they are refused until one is whole)
+        for _ in 0..2 {
+            let (index, text) = catalog(&b, &m, &out, &["--take", "model:*"]);
+            assert!(
+                text.contains("model:Fake.Obj_Fake_Pot (") && text.contains("not written by mod catalog"),
+                "{text}"
+            );
+            assert_eq!(std::fs::read(&picked).expect("it"), b"mine too");
+            let taken = index["taken"].as_object().expect("what was taken");
+            assert!(taken.contains_key("model:Fake.Obj_Fake_Jar") && !taken.contains_key("model:Fake.Obj_Fake_Pot"));
+            let (r, text) = b.run(&["catalog", &m, "--out", &out_dir, "--actors", "Obj_Fake_Pot"]);
+            assert!(r.is_err_and(|e| e.to_string().contains("not written by mod catalog")), "{text}");
+            assert_eq!(std::fs::read(&mine).expect("it"), b"mine");
+        }
+        // (one a stopped run wrote and never listed is known by its mark)
+        std::fs::write(&mine, glb("Obj_Fake_Pot", &bfres_read::Model::default(), &[])).expect("written");
+        let (index, _) = catalog(&b, &m, &out, &["--actors", "Obj_Fake_Pot"]);
+        assert_eq!(index["actors"]["Obj_Fake_Pot"]["file"], "game/models/Obj_Fake_Pot.glb");
+    }
+
+    /// A catalog's `.cache.json` has the notice, and one from before it had is known by its entries. Another tool's is never
+    /// written over, also beside a catalog's index; nor is one that can't be read.
+    #[test]
+    fn a_cache_is_a_catalog_s_by_its_notice_or_its_entries() {
+        let v = Scratch::new("catalog-cache");
+        fake_game(&v, "game", &["Obj_Fake_Pot"]);
+        let m = fake_mod(&v);
+        let mut b = crate::testing::FakeBuilder::new("catalog-cache");
+        b.version_dir = Some(v.path().join("game"));
+        let out = v.path().join("out");
+        let with = ["--actors", "Obj_Fake_Pot"];
+        let (index, _) = catalog(&b, &m, &out, &with);
+        let file = out.join(CACHE);
+        let stamp = index["game"].as_str().expect("the game's stamp");
+        assert!(gamedata::is_game_data(&file));
+        let empty: Value = serde_json::from_str(&kind::noted(&json!({}))).expect("JSON with no entry too");
+        assert_eq!(empty, json!({"notice": gamedata::NOTICE}));
+        assert!(catalog(&b, &m, &out, &with).1.contains("0 made, 1 kept"), "it reads back");
+        let old = json!({"model:Obj_Fake_Pot": format!("{stamp}:w{WRITER}")}).to_string();
+        std::fs::write(&file, old).expect("written");
+        assert!(catalog(&b, &m, &out, &with).1.contains("0 made, 1 kept"), "an older catalog's");
+        assert!(gamedata::is_game_data(&file), "and it has the notice from then on");
+
+        let out_dir = out.to_string_lossy().into_owned();
+        let refused = |said: &str| {
+            let (r, text) = b.run(&["catalog", &m, "--out", &out_dir, "--actors", "Obj_Fake_Pot"]);
+            assert!(r.is_err_and(|e| e.to_string().contains("its .cache.json is not a catalog's")), "{said}: {text}");
+        };
+        for other in ["{\"theme\": \"dark\"}", "[1]", "not JSON"] {
+            std::fs::write(&file, other).expect("written");
+            refused(other);
+            assert_eq!(std::fs::read_to_string(&file).expect("its own"), other);
+        }
+        std::fs::remove_file(&file).expect("removed");
+        v.write("out/.cache.json/mine.txt", "mine");
+        refused("one that can't be read");
+        assert!(out.join(".cache.json/mine.txt").is_file());
+
+        let older = [("model:A", "data:16703288:1796397650:w3"), ("texture:B", "1513a6d1:9:1798072693293471584")];
+        let text = |all: &[(&str, &str)]| json!(all.iter().copied().collect::<BTreeMap<_, _>>()).to_string();
+        assert!(
+            old_cache(text(&older).as_bytes()) && old_cache(text(&[("model:A", "0a1b2c3d:12:00ff00ff:w8")]).as_bytes())
+        );
+        for (key, value) in [("A", older[0].1), ("model:A", "1:2"), ("model:A", "a:2:3:x4"), ("model:A", "a:2:3:w4:5")]
+        {
+            assert!(!old_cache(text(&[older[1], (key, value)]).as_bytes()), "{key} {value}");
+        }
     }
 
     /// A texture's header that says more pixels than its data can hold asks for no memory.
@@ -1966,6 +2389,40 @@ mod tests {
         assert_eq!(rgba_size(144, 144, 144 * 16), Some(144 * 144 * 4), "ASTC 12x12, the densest");
         assert_eq!(rgba_size(16384, 16384, 4096), None);
         assert_eq!((rgba_size(0, 4, 64), rgba_size(4, 0, 64), rgba_size(16385, 1, 1 << 20)), (None, None, None));
+    }
+
+    /// A repository never takes the catalog: `--out` in one is refused, in a worktree's too, and git is told to pass over
+    /// the folder wherever it is moved to.
+    #[test]
+    fn a_folder_in_a_git_repository_is_refused_and_a_catalog_tells_git_to_pass_it_over() {
+        let v = Scratch::new("catalog-git");
+        fake_game(&v, "game", &["Obj_Fake_Pot"]);
+        let m = fake_mod(&v);
+        let mut b = crate::testing::FakeBuilder::new("catalog-git");
+        b.version_dir = Some(v.path().join("game"));
+        v.write("cave.blend", b"BLENDER\0Obj_Fake_Pot\0");
+        let blend = v.path().join("cave.blend").display().to_string();
+        v.write("cloned/.git/HEAD", "");
+        v.write("worktree/.git", "gitdir: elsewhere");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(v.path().join("cloned"), v.path().join("link")).expect("a link to it");
+        let places = if cfg!(unix) { &["cloned", "worktree", "link"][..] } else { &["cloned", "worktree"] };
+        for place in places {
+            let out = v.path().join(place).join("art/catalog");
+            for run in [&["catalog", &*m][..], &["catalog", &m, "--list"], &["catalog", "--for", &blend]] {
+                let (r, text) = b.run(&[run, &["--out", &out.to_string_lossy()]].concat());
+                assert!(r.is_err_and(|e| e.to_string().contains("inside the git repository")), "{place}: {text}");
+                assert!(!out.exists(), "nothing written");
+            }
+        }
+        let out = v.path().join("mine");
+        assert!(b.run(&["catalog", &m, "--out", &out.to_string_lossy()]).0.is_ok());
+        assert_eq!(std::fs::read_to_string(out.join(".gitignore")).expect("its .gitignore"), "*\n");
+        // (a home folder kept in git: the default folder is in it, and passed over)
+        std::fs::write(b.cache.path().join(".git"), "").expect("a repository around the cache");
+        let (r, text) = b.run(&["catalog", &m]);
+        assert!(r.is_ok(), "{text}");
+        assert!(b.cache.path().join("catalog/me.m/.gitignore").is_file());
     }
 
     /// Review of #4534: `--out ../catalog` from inside the mod is beside it, not in it. A link into a mod is in it.

@@ -182,7 +182,7 @@ folder), is over 4 MB (for `json`, past its own [limit](#limits-and-errors)), is
 `json`, or that the package leaves out. A path built at run time is not checked, and `list`'s files are not counted: a
 folder with more than 4,096 passes here, and `list` throws `LimitError` when the mod runs. The rule that no game file
 ships still holds: a file of the game's kind outside `romfs/` (a `.bin`, a `.byml`, a SARC...) is refused, so name your
-own binary data otherwise (`.dat`).
+own binary data otherwise (`.dat`). A Blender file (`.blend`) of yours is fine, saved with Compress or not.
 
 In [the fake game](scripting.md#testing-with-the-fake-game) a mod reads its own folder by the same rules, limits and
 messages; its reads settle at the next frame, and the 16 MB is that of the reads of one frame.

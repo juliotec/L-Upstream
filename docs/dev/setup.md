@@ -44,7 +44,8 @@ build`, `work/` in your development folder (`~/.local/share/longshot-dev`, `%LOC
 `mise tasks` lists the tasks: `setup`, `build` (`longshot-builder` with your arguments), `build-dev` (its `compile`
 alone), `tools` (tools.lock's build tools into the checkout), `rust` (`builder/`'s checks: rustfmt, clippy, `cargo test`),
 `dev`, `test`, `test-changed`, `lint`, `ci` (what CI checks on every change) and `tracy-tools`. Run any Python script from the checkout root with `python -I` (or `mise exec -- python -I ...` for the pinned
-interpreter). Python is for the development tools and the checks only: the builder is Rust, and no player needs Python.
+interpreter). Python is for the development tools, the checks and what runs inside Blender
+([why](standards.md#code)): the builder is Rust, and no player or modder needs to install Python.
 
 ## 2. Get the team's tooling
 

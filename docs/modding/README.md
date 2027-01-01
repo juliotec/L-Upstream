@@ -76,6 +76,8 @@ How to do one thing, each starting with an example:
 - [The game's moments](game-events.md): maps loading, saves, flags changing, the pause.
 - [Flag names](flag-names.md): the game's flags by name, by category, for trackers and achievements.
 - [Content](content.md): adding items, actors (and their components), models, placements, texts and flags.
+- [The game's objects in Blender](catalog-tutorial.md): a tutorial, step by step: find an object of your own game, see it
+  in Blender, keep only a box with its name in your file, and send the file to a friend.
 - [Assets](assets.md): skins (PNG images on a copied actor's model), models of your own and animations (glTF, through
   `Longshot.exe mod anim`; or clips of the game's, with `animationFile`).
 - [Audio](audio.md): the mod's own sounds, played as they are or placed in the world.

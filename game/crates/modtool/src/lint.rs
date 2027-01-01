@@ -392,12 +392,31 @@ fn json_call_problem(rel: &str, text: &str) -> Option<String> {
     })
 }
 
+/// Whether the file is a Blender file saved with Compress, which is a new Blender's own choice: a Zstandard frame, as many
+/// of the game's files are, with Blender's own first bytes in it.
+fn is_blend(rel: &str, path: &Path) -> bool {
+    use std::io::Read as _;
+    // (Blender's older saves beside a file: name.blend1, .blend2)
+    let ext = rel.rsplit_once('.').map_or("", |(_, e)| e).to_ascii_lowercase();
+    if ext.trim_end_matches(|c: char| c.is_ascii_digit()) != "blend" {
+        return false;
+    }
+    let Ok(f) = std::fs::File::open(path) else { return false };
+    let mut first = [0u8; 7];
+    ruzstd::decoding::StreamingDecoder::new(std::io::BufReader::new(f))
+        .is_ok_and(|mut frame| frame.read_exact(&mut first).is_ok())
+        && first == *b"BLENDER"
+}
+
 /// The game format a file is, by its first bytes or its extension, or `None`.
 fn game_format(rel: &str, path: &Path) -> Option<String> {
     use std::io::Read as _;
     let mut head = [0u8; 8];
     let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
     let head = &head[..n];
+    if is_blend(rel, path) {
+        return None;
+    }
     if let Some((_, what)) = MAGICS.iter().find(|(magic, _)| head.starts_with(magic)) {
         return Some((*what).to_owned());
     }
@@ -1180,6 +1199,29 @@ createPausePage({ id: "journal", label: "Journal" });"#,
         let big = format!("// x\n{}", "x".repeat(2 * 1024 * 1024 + 10));
         let s = test_mod("lint-big", json!({}), &[("main.js", &big)]);
         assert!(has(&lint_of(s.path()), &["error", "at most 2 MB"]));
+    }
+
+    #[test]
+    fn a_blender_file_saved_with_compress_is_the_authors_and_a_game_file_named_so_is_not() {
+        let zstd = |bytes: &[u8]| ruzstd::encoding::compress_to_vec(bytes, ruzstd::encoding::CompressionLevel::Fastest);
+        let s = test_mod("lint-blend", json!({}), &[("maps/open.blend", "BLENDER-v405")]);
+        for (rel, inside) in [
+            ("maps/cave.blend", b"BLENDER17-01v0503 and the rest".as_slice()),
+            ("maps/cave.blend1", b"BLENDER17-01v0503"),
+            ("maps/pack.blend", b"SARC and the rest"),
+            ("maps/short.blend", b"BLEN"),
+            ("maps/cave.dat", b"BLENDER17-01v0503"),
+        ] {
+            std::fs::write(s.path().join(rel), zstd(inside)).unwrap();
+        }
+        let l = lint_of(s.path());
+        let refused = |rel: &str| has(&l, &[&format!("error {rel}"), "a Zstandard frame, outside romfs/"]);
+        for rel in ["maps/open.blend", "maps/cave.blend", "maps/cave.blend1"] {
+            assert!(!refused(rel), "{rel}: {l:#?}");
+        }
+        for rel in ["maps/pack.blend", "maps/short.blend", "maps/cave.dat"] {
+            assert!(refused(rel), "{rel}: {l:#?}");
+        }
     }
 
     #[test]

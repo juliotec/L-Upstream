@@ -35,15 +35,22 @@ pub struct Material {
 }
 
 impl Material {
-    /// Its albedo: the first texture whose name ends `_Alb` (`None`: a material with none, as water or a fade shell).
+    /// Its albedo: the first texture whose name ends `_Alb` (`None`: a material with none, as water or a fade shell), or
+    /// `_Alb.0`, `_Alb.01`: the first of the looks an actor picks from, as townsfolk's clothes and the great chest.
     #[must_use]
     pub fn albedo(&self) -> Option<&str> {
-        self.textures.iter().map(String::as_str).find(|t| t.ends_with("_Alb"))
+        self.texture("_Alb")
     }
-    /// Its normal map: the first texture whose name ends `_Nrm`.
+    /// Its normal map: the first texture whose name ends `_Nrm`, or `_Nrm.0`.
     #[must_use]
     pub fn normal(&self) -> Option<&str> {
-        self.textures.iter().map(String::as_str).find(|t| t.ends_with("_Nrm"))
+        self.texture("_Nrm")
+    }
+
+    fn texture(&self, end: &str) -> Option<&str> {
+        let numbered = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+        let kind = |t: &str| t.rsplit_once('.').filter(|(_, n)| numbered(n)).map_or(t, |(name, _)| name).ends_with(end);
+        self.textures.iter().map(String::as_str).find(|t| kind(t))
     }
 }
 
@@ -310,7 +317,8 @@ pub fn read(model: &[u8]) -> Result<Model, ReadError> {
             return Err("its vertices are not in the model".to_owned());
         }
         if lods == 0 {
-            return Err("it has no mesh".to_owned());
+            // (cliffs, some candlesticks: small clusters of triangles of a packed format only the game's shaders read)
+            return Err("its mesh is packed in clusters, a format not read yet".to_owned());
         }
         // (from here on an offset is the pool's and a few 32-bit sizes at most: no sum of them passes 64 bits)
         if !fits(pool, 0) {
@@ -484,6 +492,19 @@ pub fn read(model: &[u8]) -> Result<Model, ReadError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_with_looks_to_pick_from_is_the_colour_as_one_without_is() {
+        let of = |names: &[&str]| Material { name: "Mt".into(), textures: names.iter().map(|n| (*n).into()).collect() };
+        for (names, albedo, normal) in [
+            (&["Box_Nrm.00", "Box_Alb.00", "Box_Alb.01"][..], Some("Box_Alb.00"), Some("Box_Nrm.00")),
+            (&["Box_Rgh", "Box_Alb"], Some("Box_Alb"), None),
+            (&["Box_Alb.", "Box_Alb.x1", "Box_Alb_2", ".0"], None, None),
+        ] {
+            let m = of(names);
+            assert_eq!((m.albedo(), m.normal()), (albedo, normal), "{names:?}");
+        }
+    }
 
     #[test]
     fn halves_read_back() {

@@ -61,9 +61,12 @@ A switch is an environment variable the game reads ([how switches work](referenc
   (one may cover a short run of plain calls). Everything else is safe Rust. The workspace also asks for docs on every
   public item; clippy runs with warnings as errors, and rustfmt checks the layout (`mise run rust`, CI's `rust` job). A new
   crate is named in its pull request and pinned in `Cargo.lock`. No player's build runs Python.
-- **Python runs with `-I`.** It is for the development tools and the checks. Tests use the standard library only; a
-  check that needs a package (unicorn, numpy) declares it. Line endings are LF (`.gitattributes`; `*.bat` files are
-  CRLF).
+- **Python runs with `-I`.** It is for the development tools and the checks. One exception: what a `mod` command does
+  inside Blender (`game/crates/modtool/src/cmd/blender/`) is Python, because Blender's scripts can be nothing else. It
+  runs in the Python that Blender brings, so no modder installs one. It only reads and shows the scene: rules, checks,
+  file formats and messages are in Rust, where the game shares them and they are tested without Blender. Tests use
+  the standard library only; a check that needs a package (unicorn, numpy) declares it. Line endings are LF
+  (`.gitattributes`; `*.bat` files are CRLF).
 - **`third_party/` is not modified.** Its parts are upstream copies with their notices in `PROVENANCE.md`. A fix goes
   outside them, in a new folder with its own provenance note. For a deliberate refresh from upstream, say so in the
   part's note and run `python -I scripts/check_third_party.py --update <part>` in the same commit.

@@ -271,6 +271,70 @@ pub fn read(model: &[u8], names: &Names) -> Result<Each, MaterialError> {
     Ok(each.collect())
 }
 
+/// The picture that holds the colours of the game's grounds (earth, sand, grass, stone), a layer each. A material that
+/// names it says which layer it is drawn with in its parameters.
+pub const GROUNDS: &str = "MaterialAlb";
+
+/// What a drawing of a material outside the game (the catalog's `.glb`) follows of how the game draws it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Seen {
+    /// Cut out by its picture's alpha: leaves, hair, a web.
+    pub cut: bool,
+    /// Never seen itself: it has no colour of its own and does not glow (what only throws a shadow or stops the light).
+    pub never: bool,
+    /// The layer of [`GROUNDS`] it is drawn with, and how many times it goes across a UV of 1: of a ground that blends
+    /// two, the first.
+    pub ground: Option<(u32, [f32; 2])>,
+    /// The colour its picture is multiplied by (as light: 0.5 is half of it).
+    pub tint: Option<[f32; 3]>,
+}
+
+/// What is seen of each material of `model`, in the model's order; a material that doesn't read is drawn whole.
+///
+/// Four of its options and three of its parameters tell it. Their hashes are here, so the file of the names is not
+/// needed.
+#[must_use]
+pub fn seen(model: &[u8]) -> Vec<Seen> {
+    const ALPHA: (u64, &str) = (0xb8ba_8fcf_6f96_4ed9, "ns_enable_alpha");
+    const ALBEDO: (u64, &str) = (0xc840_145d_b626_3994, "ns_enable_albedo");
+    const EMISSION: (u64, &str) = (0xaad7_3571_621b_9820, "ns_enable_emission");
+    const LAYER: (u64, &str) = (0xcb1f_ab41_7509_a902, "ns_param_texture0_array_index");
+    const LAID: (u64, &str) = (0x5e0f_8e35_9deb_7624, "ns_tex_mtx0");
+    // (what a colour is for goes with the material's graph. In this one, of plaster and wood with bare stone under them,
+    // it is the tint of the first picture, as on Kakariko's pink walls; what the others do with theirs is not known)
+    const GRAPH: (u64, &str) = (0x0d8a_1bd2_bf2c_9d42, "ns_expression_evaluate_graph");
+    const TINTED: &str = "1967602002";
+    const TINT: (u64, &str) = (0xe647_277d_46e8_c1d8, "ns_param_color1");
+    let names =
+        Names([ALPHA, ALBEDO, EMISSION, LAYER, LAID, GRAPH, TINT].map(|(hash, word)| (hash, word.to_owned())).into());
+    let one = |m: &Shading| {
+        // (an option a material leaves as the shader has it is not in its list: a colour, no glow, no cut)
+        let is = |(_, word): (u64, &str), left: bool| {
+            m.options.iter().find(|(name, _)| name == word).map_or(left, |(_, value)| value == "true")
+        };
+        let value = |(_, word): (u64, &str)| m.params.iter().find(|(name, _)| name == word).map(|(_, v)| *v);
+        let layer = match value(LAYER) {
+            Some(Param::Int(n)) => u32::try_from(n).ok(),
+            Some(Param::UInt(n)) => Some(n),
+            _ => None,
+        };
+        let times = match value(LAID) {
+            Some(Param::Texture(_, [x, y, ..])) if x.is_finite() && y.is_finite() => [x, y],
+            _ => [1.0, 1.0],
+        };
+        let ground = layer.filter(|_| m.pictures.iter().any(|(_, name)| name == GROUNDS)).map(|n| (n, times));
+        let tinted = m.options.iter().any(|(name, value)| name == GRAPH.1 && value == TINTED);
+        let tint = match value(TINT).filter(|_| tinted) {
+            Some(Param::Float4([r, g, b, _])) if [r, g, b].iter().all(|c| (0.0..=1.0).contains(c)) => Some([r, g, b]),
+            _ => None,
+        };
+        let tint = tint.filter(|t| *t != [1.0; 3]);
+        Seen { cut: is(ALPHA, false), never: !is(ALBEDO, true) && !is(EMISSION, false), ground, tint }
+    };
+    let each = read(model, &names).unwrap_or_default();
+    each.iter().map(|(_, m)| m.as_ref().map(one).unwrap_or_default()).collect()
+}
+
 /// Test helpers: a model with a material, and the file of the names, laid out by hand (the `testkit` feature gives them
 /// to other crates' tests).
 #[cfg(any(test, feature = "testkit"))]
@@ -318,6 +382,46 @@ pub mod make {
         put_u64(&mut b, 0xB8, hashes as u64);
         let words = dictionary(&mut b, &words);
         put_u64(&mut b, 0xC0, words);
+        b
+    }
+
+    /// [`model`], its material with these options alone: each one's hash, on or off.
+    #[must_use]
+    pub fn with_switches(switches: &[(u64, bool)]) -> Vec<u8> {
+        let mut b = model();
+        let options = dictionary(&mut b, &switches.iter().map(|s| s.0).collect::<Vec<_>>());
+        put_u64(&mut b, SHADER + 0x40, options);
+        let bits = room(&mut b, 8);
+        put_u64(&mut b, bits, switches.iter().enumerate().map(|(i, s)| u64::from(s.1) << i).sum());
+        put_u64(&mut b, PART + 0x28, bits as u64);
+        put_u64(&mut b, PART + 0x38, 0);
+        put_u16(&mut b, PART + 0x46, switches.len() as u16);
+        put_u16(&mut b, PART + 0x48, switches.len() as u16);
+        b
+    }
+
+    /// [`model`], its material a ground: the layer `layer` of [`GROUNDS`], laid `times` across.
+    #[must_use]
+    pub fn with_ground(layer: u32, times: [f32; 2]) -> Vec<u8> {
+        let mut b = model();
+        let textures = r64(&b, MATERIAL as u64 + 0x20) as usize;
+        pointer(&mut b, textures, GROUNDS);
+        let params = room(&mut b, 2 * PARAM_SIZE as usize);
+        for (i, (hash, offset, ty)) in
+            [(0xcb1f_ab41_7509_a902, 0u16, 4u8), (0x5e0f_8e35_9deb_7624, 4, 30)].into_iter().enumerate()
+        {
+            let p = params + i * PARAM_SIZE as usize;
+            put_u64(&mut b, p + 0x08, hash);
+            put_u16(&mut b, p + 0x10, offset);
+            b[p + 0x12] = ty;
+        }
+        put_u64(&mut b, SHADER + 0x20, params as u64);
+        put_u16(&mut b, SHADER + 0x4A, 2);
+        put_u16(&mut b, SHADER + 0x4C, 28);
+        let values = room(&mut b, 28);
+        put_u32(&mut b, values, layer);
+        (0..2).for_each(|i| put_u32(&mut b, values + 8 + 4 * i, times[i].to_bits()));
+        put_u64(&mut b, MATERIAL + 0x58, values as u64);
         b
     }
 
@@ -405,6 +509,51 @@ mod tests {
             pictures: vec![pair("_a0", "Stone_Alb")],
         };
         assert_eq!(read(&model(), &names), Ok(vec![("Mt_Stone".to_owned(), Ok(want))]));
+    }
+
+    #[test]
+    fn leaves_are_cut_out_and_what_only_throws_a_shadow_is_never_seen() {
+        let (alpha, albedo, emission) = (0xb8ba_8fcf_6f96_4ed9, 0xc840_145d_b626_3994, 0xaad7_3571_621b_9820);
+        let of = |switches: &[(u64, bool)]| seen(&with_switches(switches));
+        let is = |cut, never| vec![Seen { cut, never, ..Seen::default() }];
+        assert_eq!(of(&[(0xABC, true)]), is(false, false), "an option left out is as the shader has it");
+        assert_eq!(of(&[(alpha, true), (0xABC, false)]), is(true, false));
+        assert_eq!(of(&[(alpha, true), (albedo, false)]), is(true, true));
+        assert_eq!(of(&[(albedo, false), (emission, true)]), is(false, false), "it glows");
+        assert_eq!(seen(b"no model"), []);
+    }
+
+    #[test]
+    fn a_ground_is_drawn_with_the_layer_its_parameters_name() {
+        let ground = |b: &[u8]| seen(b)[0].ground;
+        let mut b = with_ground(29, [3.0, 2.0]);
+        assert_eq!(ground(&b), Some((29, [3.0, 2.0])));
+        assert_eq!(ground(&with_ground(u32::MAX, [1.0, 1.0])), None, "no layer has a number below 0");
+        // (the same parameters in a material with a picture of its own say nothing)
+        let textures = r64(&b, MATERIAL as u64 + 0x20) as usize;
+        pointer(&mut b, textures, "Stone_Alb");
+        assert_eq!(ground(&b), None);
+    }
+
+    #[test]
+    fn a_colour_is_a_tint_only_in_the_graph_it_is_known_of() {
+        let tinted = |graph: &str, tint: [f32; 4]| {
+            let mut b = model();
+            // (its options wet and cull are the graph and one not known, its first parameter the tint)
+            let options = dictionary(&mut b, &[0xABC, 0x0d8a_1bd2_bf2c_9d42, 1]);
+            put_u64(&mut b, SHADER + 0x40, options);
+            let others = r64(&b, PART as u64 + 0x30) as usize;
+            pointer(&mut b, others, graph);
+            let params = r64(&b, SHADER as u64 + 0x20) as usize;
+            put_u64(&mut b, params + 0x08, 0xe647_277d_46e8_c1d8);
+            let values = r64(&b, MATERIAL as u64 + 0x58) as usize;
+            (0..4).for_each(|i| crate::bin::put_u32(&mut b, values + 4 * i, tint[i].to_bits()));
+            seen(&b)[0].tint
+        };
+        assert_eq!(tinted("1967602002", [1.0, 0.65, 0.65, 1.0]), Some([1.0, 0.65, 0.65]));
+        assert_eq!(tinted("2178063321", [1.0, 0.65, 0.65, 1.0]), None, "another graph");
+        assert_eq!(tinted("1967602002", [1.0; 4]), None, "no tint");
+        assert_eq!(tinted("1967602002", [f32::NAN, 0.5, 0.5, 1.0]), None);
     }
 
     #[test]

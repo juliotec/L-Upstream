@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::super::data::{Row as Line, row_id};
 use super::kind::{Game, Kind, Row, To, file};
+use super::needs::Needs;
 
 /// The models.
 pub(crate) struct Models;
@@ -62,27 +63,29 @@ impl Kind for Models {
         game.reader.read(&row.from).map(|b| b.len() as u64).map_err(|e| format!("not read: {e}"))
     }
 
+    fn needed(&self, row: &Row, needs: &Needs) -> bool {
+        needs.has(&row.name) || row.used.iter().any(|a| needs.has(a))
+    }
+
     fn brings(&self) -> Option<&'static str> {
         Some("texture")
     }
 
     fn brought(&self, game: &mut Game<'_>, row: &Row) -> Result<Vec<String>, String> {
-        Ok(read(game, row)?.materials.into_iter().flat_map(|m| m.textures).collect())
+        let b = game.reader.read(&row.from).map_err(|e| format!("not read: {e}"))?;
+        let model = content::assets::bfres_read::read(&b).map_err(|e| format!("not read: {e}"))?;
+        Ok(super::pictures(&model, &content::assets::material_read::seen(&b)))
     }
 
     fn write(&self, game: &mut Game<'_>, row: &Row, to: &mut To<'_>) -> Result<(), String> {
-        let model = read(game, row)?;
-        to.put(&row.files[0], &super::glb(&row.name, &model))?;
+        let b = game.reader.read(&row.from).map_err(|e| format!("not read: {e}"))?;
+        let (file, model, _) = super::written(&row.name, &b).map_err(|e| format!("not read: {e}"))?;
+        to.put(&row.files[0], &file)?;
         if !model.unread.is_empty() {
             to.lost(&model.unread.join("; "));
         }
         Ok(())
     }
-}
-
-fn read(game: &mut Game<'_>, row: &Row) -> Result<content::assets::bfres_read::Model, String> {
-    let b = game.reader.read(&row.from).map_err(|e| format!("not read: {e}"))?;
-    content::assets::bfres_read::read(&b).map_err(|e| format!("not read: {e}"))
 }
 
 #[cfg(test)]

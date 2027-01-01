@@ -29,6 +29,13 @@ impl Scratch {
         // real_dir does)
         std::fs::create_dir_all(&base).expect("scratch base");
         let base = crate::cmd::vendor::real_dir(&base).expect("scratch base resolved");
+        // (git passes it over: it is in a checkout, where `mod catalog` writes nothing. Written aside, then put in place:
+        // another test never reads half of it)
+        if !base.join(".gitignore").exists() {
+            let aside = base.join(format!(".gitignore-{name}-{}", std::process::id()));
+            std::fs::write(&aside, "*\n").expect("scratch .gitignore");
+            std::fs::rename(&aside, base.join(".gitignore")).expect("scratch .gitignore in place");
+        }
         let dir = base.join(format!("modtool-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch folder");
